@@ -10,6 +10,7 @@ pub mod client;
 pub mod expected;
 pub mod home;
 pub mod mcp;
+pub mod point;
 pub mod stream;
 
 use std::path::{Path, PathBuf};
@@ -244,6 +245,11 @@ impl Rec {
     pub fn text(&self) -> String {
         let mut s = self.lines.lock().unwrap().join("\n");
         s.push('\n');
+        self.scrub(s)
+    }
+
+    /// `s` with every path and name registered replaced by its placeholder: the one place.
+    pub fn scrub(&self, mut s: String) -> String {
         for h in self.hidden.lock().unwrap().iter() {
             let to = format!("${{1}}{}${{3}}", h.placeholder.replace('$', "$$"));
             // A bounded match takes the character after it: a second pass finds a name that
@@ -298,9 +304,13 @@ impl Case {
         Case { name: name.to_string(), rec, version, binary, findings: Mutex::new(Vec::new()) }
     }
 
-    /// One point's finding. `detail` says what was seen, in the case's own words.
-    pub fn finding(&self, point: &str, verdict: Verdict, detail: impl Into<String>) {
-        let detail = detail.into();
+    /// One point: its verdict computed from what it saw ([`point::Point::verdict`]); no case
+    /// gives a verdict of its own.
+    pub fn point(&self, p: point::Point) {
+        self.record(&p.name, p.verdict(), p.detail());
+    }
+
+    fn record(&self, point: &str, verdict: Verdict, detail: String) {
         self.rec.value("finding", json!({"point": point, "verdict": verdict.word(), "detail": detail}));
         self.findings.lock().unwrap().push((point.to_string(), verdict, detail));
     }
@@ -309,31 +319,39 @@ impl Case {
         self.findings.lock().unwrap().clone()
     }
 
-    /// The case's findings, as printed; and its frames written to [`keep_dir`] when the case
-    /// `failed` or `CODEX_MEASURE_KEEP` is set, for debugging only.
+    /// The case's findings, as printed; and, when the case `failed`, its frames written to a
+    /// temporary directory of the run, for debugging only. Both go out only through the scrub
+    /// and the scan ([`Rec::out`]).
     pub fn finish(&self, failed: bool) -> String {
         let mut out = String::new();
         for (point, v, detail) in self.findings() {
             out.push_str(&format!("  [{}] {}: {}\n", v.word(), point, detail));
         }
-        if failed || std::env::var_os("CODEX_MEASURE_KEEP").is_some() {
-            match self.rec.dump(keep_dir(), &self.name) {
+        if failed {
+            match self.rec.dump(failed_dir(), &self.name) {
                 Ok(p) => out.push_str(&format!("  frames kept: {}\n", p.display())),
                 Err(e) => out.push_str(&format!("  frames: {e}\n")),
             }
         }
-        out
+        self.rec.out(out)
     }
 }
 
-/// Where a run's dumps go: `CODEX_MEASURE_KEEP`, or one temporary directory of the run that is
-/// left in place for whoever reads the dumps.
-pub fn keep_dir() -> &'static Path {
+impl Rec {
+    /// What may be printed of `s`: scrubbed, and withheld whole if the scan still finds
+    /// something in it (the same rule as a dump's).
+    pub fn out(&self, s: String) -> String {
+        let s = self.scrub(s);
+        let found = private(&s);
+        if found.is_empty() { s } else { format!("  (output withheld: it would hold {})\n", found.join(", ")) }
+    }
+}
+
+/// The one temporary directory of the run that failed cases' frames go to, made by the run
+/// and left in place for whoever reads them. No caller-given path.
+pub fn failed_dir() -> &'static Path {
     static D: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    D.get_or_init(|| match std::env::var_os("CODEX_MEASURE_KEEP") {
-        Some(d) => PathBuf::from(d),
-        None => tempfile::Builder::new().prefix("codex-measure-").tempdir().unwrap().keep(),
-    })
+    D.get_or_init(|| tempfile::Builder::new().prefix("codex-measure-").tempdir().unwrap().keep())
 }
 
 /// One line of a dump: its time, its direction and its payload.

@@ -5,32 +5,42 @@
 //! Each case drives `codex app-server` with the tests' JSON-RPC client (`codex/client.rs`)
 //! against a scripted Responses stream on 127.0.0.1 (`codex/stream.rs`), in a temporary
 //! `HOME` and `CODEX_HOME` (`codex/home.rs`): no model, no network, no account, nothing of the
-//! user's own Codex directory read. It states findings (found, not found, not triggered,
-//! unknown at the window's end), and the run compares them with what the version is known to
-//! do (`codex/expected.rs`, one list per version; a version with no list is reported, not
-//! compared). Each case's doc says: given, expected (what the design file assumes), and what
-//! 0.174.0 does.
+//! user's own Codex directory read. Each case's doc says: given, expected (what the design file
+//! assumes), and what 0.174.0 does.
+//!
+//! A case states points (`codex/point.rs`): each an expectation stated up front in parts, and a
+//! verdict computed only from the frames the binary sent, named by request, item and turn id:
+//! found (every part positively seen), not found (a part seen otherwise), unknown (a part not
+//! seen within the window), not triggered (what the point is about positively did not come). A
+//! run that could not collect what its points read fails the case. Each case has a pure judge,
+//! and `every_case_can_fail` (not ignored) feeds every judge frames in which the behaviour is
+//! otherwise, and asserts a verdict changes.
 //!
 //! The binary is `CODEX_BIN` (a path or a name on `PATH`), else `codex` on `PATH`; its version
 //! is read from the handshake. The cases are ignored, as libtest's `#[ignore]`: `cargo test
 //! --workspace` lists them and runs none. Run them with `cargo test -p workriver-sidecar --test
-//! codex_real -- --ignored [part of a name]` (`CODEX_MEASURE_JOBS`, default 3, at once).
+//! codex_real -- --ignored [part of a name]` (`CODEX_MEASURE_JOBS`, default 3, at once). That
+//! verifies: each case's points are compared with what its version is known to do
+//! (`codex/expected.rs`, one list per version), and a version with no list fails. `--collect`
+//! instead reports, prints the version's list as `expected.rs` holds it, and ends as collected
+//! (exit 2), never ok.
 //!
-//! The frames stay in memory for the assertions; nothing is written to the repository. When a
-//! case fails, or with `CODEX_MEASURE_KEEP=<dir>`, its frames are written there (else to one
-//! temporary directory of the run), scrubbed of this machine's paths and names, and the path is
-//! printed: for debugging only. `a_kept_dump_names_no_machine`, not ignored, guards what a
-//! dump may hold. This binary has a main of its own because it is also the stdio MCP server
-//! Codex starts (`--mcp-server <report>`).
+//! The frames stay in memory; nothing is written to the repository. A failed case's frames
+//! are written to a temporary directory the run makes, scrubbed of this machine's paths and
+//! names; what is printed goes through the same scrub and scan. `a_kept_dump_names_no_machine`,
+//! not ignored, guards what a dump may hold. This binary has a main of its own because it is
+//! also the stdio MCP server Codex starts (`--mcp-server <report>`).
 
 mod codex;
 
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use codex::client::{Codex, thread_params, turn_params};
 use codex::home::Home;
 use codex::stream::{self, Call, Reply, Script, Stream};
+use codex::point::{self, Frames, Point, Seen};
 use codex::{Case, STEP, Verdict, WINDOW};
 use serde_json::{Value, json};
 
@@ -115,75 +125,154 @@ fn once(first: Vec<Value>) -> Script {
 
 // ---- M1 ---------------------------------------------------------------------------------
 
+/// One counter-frame check: a point's verdict on frames as 0.174.0 sent them, and on frames
+/// in which the behaviour is otherwise. The two must differ.
+struct Counter {
+    case: &'static str,
+    point: String,
+    otherwise: &'static str,
+    as_measured: Verdict,
+    changed: Verdict,
+}
+
+fn verdict_of(points: &[Point], name: &str) -> Verdict {
+    points.iter().find(|p| p.name == name).unwrap_or_else(|| panic!("no point {name:?}")).verdict()
+}
+
+/// A frame of the binary's: a notification.
+fn nf(m: &str, params: Value) -> Value {
+    json!({"method": m, "params": params})
+}
+
+/// A request of the binary's.
+fn rq(id: u64, m: &str, params: Value) -> Value {
+    json!({"id": id, "method": m, "params": params})
+}
+
+fn turn_done(turn: &str, status: &str) -> Value {
+    nf("turn/completed", json!({"turn": {"id": turn, "status": status}}))
+}
+
+fn item_done(id: &str, ty: &str, status: &str) -> Value {
+    nf("item/completed", json!({"item": {"id": id, "type": ty, "status": status}}))
+}
+
+fn resolved_of(id: u64) -> Value {
+    nf("serverRequest/resolved", json!({"requestId": id}))
+}
+
+fn counter_m1() -> Vec<Counter> {
+    let hello = json!({"userAgent": "workriver_tests/0.174.0 (Mac OS 26; arm64) unknown"});
+    let start = |reviewer: &str, model: Value| json!({"thread": {"id": "t1"}, "model": model, "approvalsReviewer": reviewer});
+    let resume = |turns: Value| json!({"thread": {"id": "t1", "turns": turns}, "model": "m", "approvalsReviewer": "user"});
+    let ask = |offered: Value| vec![rq(0, "item/commandExecution/requestApproval", json!({"itemId": "call_m1", "turnId": "u1", "availableDecisions": offered})), turn_done("u1", "interrupted")];
+    let good = json!(["accept", {"acceptWithExecpolicyAmendment": {"execpolicy_amendment": []}}, "cancel"]);
+    let one = |hello: &Value, s: Vec<(&'static str, Value)>, r: Vec<(&'static str, String, Value)>, a: Vec<(bool, String, Vec<Value>)>, name: &str| verdict_of(&judge_m1(hello, &s, &r, &a), name);
+    let base = || (vec![("auto_review", start("auto_review", json!("m")))], vec![("user", "t1".to_string(), resume(json!([])))], vec![(false, "u1".to_string(), ask(good.clone()))]);
+    let (s, r, a) = base();
+    let mut out = Vec::new();
+    let mut c = |point: &str, otherwise: &'static str, changed: Verdict| out.push(Counter { case: "m1", point: point.into(), otherwise, as_measured: one(&hello, s.clone(), r.clone(), a.clone(), point), changed });
+    c("handshake userAgent", "no userAgent", one(&json!({}), s.clone(), r.clone(), a.clone(), "handshake userAgent"));
+    c("thread/start (auto_review)", "auto_review answered as user", one(&hello, vec![("auto_review", start("user", json!("m")))], r.clone(), a.clone(), "thread/start (auto_review)"));
+    c("thread/start (auto_review)", "model null", one(&hello, vec![("auto_review", start("auto_review", Value::Null))], r.clone(), a.clone(), "thread/start (auto_review)"));
+    c("thread/resume excludeTurns (user)", "turns given back", one(&hello, s.clone(), vec![("user", "t1".to_string(), resume(json!([{"id": "u0"}])))], a.clone(), "thread/resume excludeTurns (user)"));
+    c("availableDecisions, experimentalApi false", "cancel not offered", one(&hello, s.clone(), r.clone(), vec![(false, "u1".to_string(), ask(json!(["accept"])))], "availableDecisions, experimentalApi false"));
+    c("availableDecisions, experimentalApi false", "no request, the turn ended", one(&hello, s.clone(), r.clone(), vec![(false, "u1".to_string(), vec![turn_done("u1", "completed")])], "availableDecisions, experimentalApi false"));
+    out
+}
+
 /// M1. Given: the handshake with and without `experimentalApi`; `thread/start`, then
 /// `thread/resume` with `excludeTurns`, in the modes `user` and `auto_review`; a command the
-/// sandbox sends for approval. Expected (5.1): a start and a resume give the thread and its
-/// model, `excludeTurns` no turns, and `availableDecisions` only with `experimentalApi`.
-/// 0.174.0: `userAgent` is `<client>/0.174.0 (...)`; start and resume as expected in both modes;
-/// `availableDecisions` comes without `experimentalApi` too, and offers `accept`,
-/// `acceptWithExecpolicyAmendment` and `cancel` (no `decline`, no `acceptForSession`).
+/// sandbox sends for approval. Expected (5.1): a start and a resume give the thread, its model
+/// and the mode asked for, `excludeTurns` no turns, and `availableDecisions` only with
+/// `experimentalApi`. 0.174.0: `userAgent` is `<client>/0.174.0 (...)`; start and resume as
+/// expected in both modes; `availableDecisions` comes without `experimentalApi` too, and
+/// offers `accept`, `acceptWithExecpolicyAmendment` and `cancel` (no `decline`, no
+/// `acceptForSession`).
 fn m1_handshake_start_resume(case: &Case) {
     let mut r = run(case, once(vec![]), Config::default());
-    let ua = r.codex.frames().iter().find_map(|f| f.pointer("/result/userAgent").cloned());
-    case.finding("handshake userAgent", if ua.is_some() { Verdict::Found } else { Verdict::NotFound }, format!("{ua:?}"));
-    let mut threads = Vec::new();
+    let hello = r.codex.frames().iter().find_map(|f| f.get("result").filter(|x| x.get("userAgent").is_some()).cloned()).unwrap_or_else(|| point::broken("no handshake reply"));
+    let mut starts = Vec::new();
     for reviewer in ["user", "auto_review"] {
-        let res = r.codex.call("thread/start", thread_params(&r.home, reviewer, json!({}))).expect("thread/start");
+        let res = r.codex.call("thread/start", thread_params(&r.home, reviewer, json!({}))).unwrap_or_else(|e| point::broken(e));
         let id = str_at(&res, "/thread/id").to_string();
-        case.finding(
-            &format!("thread/start ({reviewer})"),
-            if !id.is_empty() && res.get("model").is_some() { Verdict::Found } else { Verdict::NotFound },
-            format!("thread {id}, model {}, approvalPolicy {}, approvalsReviewer {}, sandbox {}", res["model"], res["approvalPolicy"], res["approvalsReviewer"], res["sandbox"]),
-        );
         // One turn, so that a resume has turns it could give back.
         let m = r.codex.mark();
-        turn(&mut r.codex, &id, "hello", &format!("act-m1-{reviewer}"));
-        r.codex.turn_end(m, None, STEP).expect("the turn ends");
-        threads.push((reviewer, id));
+        let tid = turn(&mut r.codex, &id, "hello", &format!("act-m1-{reviewer}"));
+        r.codex.turn_end(m, Some(&tid), STEP).unwrap_or_else(|| point::broken("the turn did not end"));
+        starts.push((reviewer, res));
     }
     r.codex.close();
     let mut c = start(case, &r.home, true, &[]);
-    for (reviewer, id) in &threads {
-        let res = c.call("thread/resume", thread_params(&r.home, reviewer, json!({"threadId": id, "excludeTurns": true}))).expect("thread/resume");
-        let turns = res.pointer("/thread/turns").cloned();
-        let same = str_at(&res, "/thread/id") == id;
-        let none = turns.as_ref().and_then(Value::as_array).is_none_or(|t| t.is_empty());
-        case.finding(
-            &format!("thread/resume excludeTurns ({reviewer})"),
-            if same && none && res.get("model").is_some() { Verdict::Found } else { Verdict::NotFound },
-            format!("same thread {same}, turns {turns:?}, model {}, approvalsReviewer {}", res["model"], res["approvalsReviewer"]),
-        );
+    let mut resumes = Vec::new();
+    for (reviewer, res) in &starts {
+        let id = str_at(res, "/thread/id");
+        let got = c.call("thread/resume", thread_params(&r.home, reviewer, json!({"threadId": id, "excludeTurns": true}))).unwrap_or_else(|e| point::broken(e));
+        resumes.push((*reviewer, id.to_string(), got));
     }
     c.close();
-    // availableDecisions, with experimentalApi and without.
+    // availableDecisions, with experimentalApi and without: the frames of each run.
+    let mut asks = Vec::new();
     for experimental in [true, false] {
         let mut r = run_with(case, once(vec![stream::escalated("call_m1", "/bin/echo m1")]), Config::default(), experimental, &[]);
         let t = thread_start(&mut r.codex, thread_params(&r.home, "user", json!({})));
         let m = r.codex.mark();
-        turn(&mut r.codex, &t, "run it", "act-m1-ad");
-        match r.codex.method(m, "item/commandExecution/requestApproval", STEP) {
-            Some((_, f)) => {
-                let ad = f.pointer("/params/availableDecisions").cloned();
-                case.finding(
-                    &format!("availableDecisions, experimentalApi {experimental}"),
-                    if ad.is_some() { Verdict::Found } else { Verdict::NotFound },
-                    format!("{ad:?}"),
-                );
-                r.codex.answer(&f["id"], json!({"decision": "decline"}));
-                r.codex.turn_end(m, None, STEP);
-            }
-            None => case.finding(&format!("availableDecisions, experimentalApi {experimental}"), Verdict::NotTriggered, "no command approval came"),
+        let tid = turn(&mut r.codex, &t, "run it", "act-m1-ad");
+        if let Some((_, f)) = r.codex.request(m, STEP) {
+            r.codex.answer(&f["id"], json!({"decision": "cancel"}));
         }
-        r.codex.close();
+        r.codex.turn_end(m, Some(&tid), STEP);
+        asks.push((experimental, tid, r.codex.close()));
+    }
+    for p in judge_m1(&hello, &starts, &resumes, &asks) {
+        case.point(p);
     }
 }
 
-// ---- more of what the cases share --------------------------------------------------------
-
-/// The serverRequest/resolved of request `id`, from `from` on.
-fn resolved(c: &Codex, from: usize, id: &Value, limit: Duration) -> Option<(usize, Value)> {
-    c.wait(from, limit, |f| method(f) == "serverRequest/resolved" && f.pointer("/params/requestId") == Some(id))
+/// The names of the decisions a request offers (an object's one key, or the string).
+fn decision_names(f: &Value) -> Option<Vec<String>> {
+    f.pointer("/params/availableDecisions")?.as_array().map(|a| a.iter().map(|d| d.as_str().map(str::to_string).or_else(|| d.as_object().and_then(|o| o.keys().next().cloned())).unwrap_or_default()).collect())
 }
+
+/// The decisions 0.174.0 offers for an escalated command.
+const OFFERED: [&str; 3] = ["accept", "acceptWithExecpolicyAmendment", "cancel"];
+
+fn judge_m1(hello: &Value, starts: &[(&str, Value)], resumes: &[(&str, String, Value)], asks: &[(bool, String, Vec<Value>)]) -> Vec<Point> {
+    let mut out = Vec::new();
+    let ua = hello.get("userAgent").and_then(Value::as_str);
+    out.push(Point::new("handshake userAgent").part("<client>/<version> (...)", Seen::is(Some(ua.is_some_and(|u| u.starts_with("workriver_tests/") && u.contains(" ("))), format!("{ua:?}"))));
+    for (reviewer, res) in starts {
+        out.push(
+            Point::new(format!("thread/start ({reviewer})"))
+                .part("a thread id", Seen::is(Some(!str_at(res, "/thread/id").is_empty()), str_at(res, "/thread/id")))
+                .part("a model", Seen::is(Some(res["model"].as_str().is_some_and(|m| !m.is_empty())), res["model"].to_string()))
+                .part("the mode asked for", Seen::eq(res["approvalsReviewer"].as_str(), *reviewer)),
+        );
+    }
+    for (reviewer, id, res) in resumes {
+        out.push(
+            Point::new(format!("thread/resume excludeTurns ({reviewer})"))
+                .part("the same thread", Seen::eq(res.pointer("/thread/id").and_then(Value::as_str), id.as_str()))
+                .part("no turns", Seen::eq(res.pointer("/thread/turns").and_then(Value::as_array).map(Vec::len), 0))
+                .part("a model", Seen::is(Some(res["model"].as_str().is_some_and(|m| !m.is_empty())), res["model"].to_string()))
+                .part("the mode asked for", Seen::eq(res["approvalsReviewer"].as_str(), *reviewer)),
+        );
+    }
+    for (experimental, tid, frames) in asks {
+        let f = Frames(frames);
+        let req = f.request(0, "item/commandExecution/requestApproval");
+        let trigger = match (req, f.turn_end(tid)) {
+            (Some(_), _) => Seen::Yes("the command approval came".into()),
+            (None, Some(_)) => Seen::No("the turn ended with no approval".into()),
+            (None, None) => Seen::NotSeen("no approval, no turn end".into()),
+        };
+        let offered = req.and_then(|(_, r)| decision_names(r));
+        out.push(Point::new(format!("availableDecisions, experimentalApi {experimental}")).trigger("the command approval", trigger).part("offered", Seen::eq(offered, OFFERED.iter().map(|s| s.to_string()).collect())));
+    }
+    out
+}
+
+// ---- more of what the cases share --------------------------------------------------------
 
 /// The echo of the action id: an item of a userMessage that names it.
 fn echo(c: &Codex, from: usize, action: &str, limit: Duration) -> Option<(usize, Value)> {
@@ -203,20 +292,6 @@ fn asked(case: &Case, q: &stream::Queue, cfg: Config, extra: Value) -> (Run, Str
     let m = r.codex.mark();
     let turn_id = turn(&mut r.codex, &t, "go", "act-1");
     (r, t, turn_id, m)
-}
-
-/// What followed `from`, up to the turn's end and one window after it: the frames' outline,
-/// where the request's `resolved` came (by its place in the outline) and how the turn ended.
-fn after(c: &Codex, from: usize, req: &Value, turn: &str) -> String {
-    let end = c.turn_end(from, Some(turn), STEP);
-    std::thread::sleep(WINDOW);
-    let res = resolved(c, from, req, Duration::ZERO);
-    format!(
-        "frames after the answer: {:?}; resolved at {}; turn end {}",
-        outline(c, from),
-        res.map(|(i, _)| format!("frame {}", i - from)).unwrap_or_else(|| format!("unknown: not seen in {WINDOW:?} after the end")),
-        end.map(|(_, f)| str_at(&f, "/params/turn/status").to_string()).unwrap_or_else(|| format!("unknown: not seen in {STEP:?}")),
-    )
 }
 
 /// A file of the run's working directory, once it exists and is whole (written by rename).
@@ -249,12 +324,23 @@ fn witness_role(file: &str, gate: &str) -> i32 {
     0
 }
 
-/// The system's read of one process: its row and the variables `names`.
+/// The system's read of one process: its row and the variables `names`; `values` only for a
+/// complete read (null: unreadable or gone).
 fn system_read(pid: u32, names: &[&str]) -> Value {
-    use workriver_sidecar::process::table::{System, Table};
+    use workriver_sidecar::process::table::{Env, System, Table};
     let row = System.row(pid).ok().flatten();
     let env = System.env(pid, names);
-    json!({"pid": pid, "row": row.map(|r| json!({"parent": r.parent, "group": r.group, "session": r.session, "name": r.name})), "env": format!("{env:?}")})
+    let values = match &env {
+        Env::Values(v) => json!(v),
+        _ => Value::Null,
+    };
+    json!({"pid": pid, "row": row.map(|r| json!({"parent": r.parent, "group": r.group, "session": r.session, "name": r.name})), "env": format!("{env:?}"), "values": values})
+}
+
+/// What the system's read gave of its first variable: `Some(value or None)` for a complete
+/// read, None for no read.
+fn sys_var(sys: &Value) -> Option<Option<String>> {
+    sys["values"].as_array().map(|a| a.first().and_then(Value::as_str).map(str::to_string))
 }
 
 /// Whether `pid` is under `root` by the system's table (its parent chain reaches it).
@@ -273,10 +359,6 @@ fn under(pid: u32, root: u32) -> bool {
     false
 }
 
-fn verdict(b: bool) -> Verdict {
-    if b { Verdict::Found } else { Verdict::NotFound }
-}
-
 // ---- M2 ---------------------------------------------------------------------------------
 
 /// M2. Given: 20 turns, each a `turn/start`; then a `turn/start` while a turn runs. Expected:
@@ -288,48 +370,107 @@ fn m2_turn_naming_and_join(case: &Case) {
     let q = stream::Queue::new();
     let mut r = run(case, q.script(), Config::default());
     let t = thread_start(&mut r.codex, thread_params(&r.home, "user", json!({})));
-    let mut orders = std::collections::BTreeMap::<String, usize>::new();
+    let mut turns = Vec::new();
     let mut times = Vec::new();
     for k in 0..20 {
         let m = r.codex.mark();
         let action = format!("act-m2-{k}");
         let t0 = Instant::now();
         let id = r.codex.send("turn/start", turn_params(&t, "hello", &action));
-        let e = echo(&r.codex, m, &action, STEP).expect("the echo");
-        times.push(t0.elapsed().as_millis() as u64);
-        r.codex.turn_end(m, None, STEP).expect("the turn ends");
-        let fs = r.codex.frames();
-        let mut firsts: Vec<(usize, &str)> = Vec::new();
-        for (i, f) in fs.iter().enumerate().skip(m) {
-            if f.get("id") == Some(&json!(id)) && f.get("method").is_none() {
-                firsts.push((i, "reply"));
-            } else if method(f) == "turn/started" {
-                firsts.push((i, "turn/started"));
-            } else if i == e.0 {
-                firsts.push((i, "echo"));
-            }
-        }
-        firsts.sort();
-        firsts.dedup_by_key(|x| x.1);
-        let order: Vec<&str> = firsts.iter().map(|x| x.1).collect();
-        *orders.entry(order.join(" < ")).or_default() += 1;
+        let e = echo(&r.codex, m, &action, STEP);
+        times.push(e.map(|_| t0.elapsed().as_millis() as u64));
+        let reply = r.codex.reply_to(id, STEP).unwrap_or_else(|| point::broken("no reply to turn/start")).unwrap_or_else(|e| point::broken(e));
+        r.codex.turn_end(m, Some(str_at(&reply, "/turn/id")), STEP).unwrap_or_else(|| point::broken("the turn did not end"));
+        turns.push((id, action, m));
     }
-    case.finding("which frame names a turn first, 20 turns", Verdict::Found, format!("orders seen (order: times): {orders:?}"));
-    case.finding("write to echo, ms, 20 turns (scripted stream)", Verdict::Found, format!("{times:?}"));
     // The join.
     let gate = stream::Gate::new();
     q.push(stream::held("resp_held", gate.clone(), vec![stream::message("msg_held", "held")]));
     let m = r.codex.mark();
     let a = turn(&mut r.codex, &t, "first", "act-m2-a");
     assert!(gate.wait_held(STEP), "the turn's request reaches the stream");
-    let b = r.codex.call("turn/start", turn_params(&t, "second", "act-m2-b"));
-    let joined = str_at(b.as_ref().unwrap_or(&Value::Null), "/turn/id").to_string();
+    let b = r.codex.send("turn/start", turn_params(&t, "second", "act-m2-b"));
+    let _ = r.codex.reply_to(b, STEP).unwrap_or_else(|| point::broken("no reply to the second turn/start"));
     gate.release();
-    r.codex.turn_end(m, Some(&a), STEP).expect("the running turn ends");
+    r.codex.turn_end(m, Some(&a), STEP).unwrap_or_else(|| point::broken("the running turn did not end"));
     std::thread::sleep(Duration::from_secs(2));
-    let starts = r.codex.frames()[m..].iter().filter(|f| method(f) == "turn/started").count();
-    case.finding("a turn/start into a running turn: its reply names the running turn", verdict(joined == a), format!("running {a}, reply {b:?}; turn/started frames since: {starts}; outline {:?}", outline(&r.codex, m)));
-    r.codex.close();
+    let frames = r.codex.close();
+    for p in judge_m2(&frames, &turns, &times, (b, &a, m)) {
+        case.point(p);
+    }
+}
+
+/// The echo of the action id in `f` from `from` on: an item of a userMessage that names it.
+fn echo_in(f: &Frames, from: usize, action: &str) -> Option<usize> {
+    f.find(from, |x| method(x).starts_with("item/") && str_at(x, "/params/item/type") == "userMessage" && x.pointer("/params/item").is_some_and(|i| i.to_string().contains(&format!("\"{action}\"")))).map(|x| x.0)
+}
+
+fn judge_m2(frames: &[Value], turns: &[(u64, String, usize)], times: &[Option<u64>], join: (u64, &str, usize)) -> Vec<Point> {
+    let f = Frames(frames);
+    let mut orders = std::collections::BTreeMap::<String, usize>::new();
+    let mut missing = Vec::new();
+    for (id, action, from) in turns {
+        let reply = f.reply(*id);
+        let turn_id = reply.and_then(|(_, r)| r.ok()).map(|r| str_at(r, "/turn/id")).unwrap_or("");
+        let started = f.find(*from, |x| method(x) == "turn/started" && str_at(x, "/params/turn/id") == turn_id).map(|x| x.0);
+        let e = echo_in(&f, *from, action);
+        match (reply.map(|r| r.0), started, e) {
+            (Some(a), Some(b), Some(c)) => {
+                let mut v = [(a, "reply"), (b, "turn/started"), (c, "echo")];
+                v.sort();
+                *orders.entry(v.iter().map(|x| x.1).collect::<Vec<_>>().join(" < ")).or_default() += 1;
+            }
+            other => missing.push(format!("{action}: {other:?}")),
+        }
+    }
+    let one = if !missing.is_empty() { Seen::NotSeen(format!("frames not seen: {missing:?}")) } else { Seen::is(Some(orders.len() == 1), format!("{orders:?}")) };
+    let all_echoed = times.iter().all(Option::is_some);
+    let (b, a, from) = join;
+    let joined = f.reply(b).map(|(_, r)| r.ok().map(|r| str_at(r, "/turn/id").to_string()).unwrap_or_default());
+    let starts = f.all(from, |x| method(x) == "turn/started").len();
+    vec![
+        Point::new("which frame names a turn first, 20 turns").part("one order in every turn", one),
+        Point::new("write to echo, ms, 20 turns (scripted stream)").part("an echo for every turn", Seen::is(if all_echoed { Some(true) } else { None }, format!("{times:?}"))),
+        Point::new("a turn/start into a running turn: its reply names the running turn")
+            .part("the reply names the running turn", Seen::eq(joined.as_deref(), a))
+            .part("one turn/started since", Seen::eq(Some(starts), 1))
+            .part("the running turn completed", Seen::eq(f.turn_end(a).map(|x| x.1), "completed")),
+    ]
+}
+
+fn counter_m2() -> Vec<Counter> {
+    let turn_frames = |order: [&str; 3], k: u64| -> Vec<Value> {
+        order
+            .iter()
+            .map(|w| match *w {
+                "reply" => json!({"id": k, "result": {"turn": {"id": format!("u{k}")}}}),
+                "started" => nf("turn/started", json!({"turn": {"id": format!("u{k}")}})),
+                _ => nf("item/started", json!({"item": {"type": "userMessage", "clientUserMessageId": format!("act-{k}")}})),
+            })
+            .collect()
+    };
+    let build = |second: [&str; 3], join_reply: &str, starts: usize| {
+        let mut fs = turn_frames(["reply", "started", "echo"], 1);
+        fs.extend(turn_frames(second, 2));
+        let from = fs.len();
+        fs.push(json!({"id": 9, "result": {"turn": {"id": "ua"}}}));
+        for _ in 0..starts {
+            fs.push(nf("turn/started", json!({"turn": {"id": "ua"}})));
+        }
+        fs.push(json!({"id": 10, "result": {"turn": {"id": join_reply}}}));
+        fs.push(turn_done("ua", "completed"));
+        let turns = vec![(1, "act-1".to_string(), 0), (2, "act-2".to_string(), 3)];
+        judge_m2(&fs, &turns, &[Some(1), Some(2)], (10, "ua", from))
+    };
+    let base = build(["reply", "started", "echo"], "ua", 1);
+    let n1 = "which frame names a turn first, 20 turns";
+    let n3 = "a turn/start into a running turn: its reply names the running turn";
+    vec![
+        Counter { case: "m2", point: n1.into(), otherwise: "another order in one turn", as_measured: verdict_of(&base, n1), changed: verdict_of(&build(["echo", "reply", "started"], "ua", 1), n1) },
+        Counter { case: "m2", point: n1.into(), otherwise: "no turn/started of that turn", as_measured: verdict_of(&base, n1), changed: verdict_of(&build(["reply", "echo", "nothing"], "ua", 1), n1) },
+        Counter { case: "m2", point: n3.into(), otherwise: "the reply names another turn", as_measured: verdict_of(&base, n3), changed: verdict_of(&build(["reply", "started", "echo"], "ub", 1), n3) },
+        Counter { case: "m2", point: n3.into(), otherwise: "a second turn/started", as_measured: verdict_of(&base, n3), changed: verdict_of(&build(["reply", "started", "echo"], "ua", 2), n3) },
+    ]
 }
 
 // ---- M3 ---------------------------------------------------------------------------------
@@ -359,7 +500,7 @@ fn m3_streamed_items(case: &Case) {
     steps.push(ev(json!({"type": "response.output_item.done", "output_index": 0, "item": stream::message("msg_s", &whole)})));
     steps.push(stream::completed("resp_msg"));
     q.push(Reply::Sse(steps));
-    compare(case, &mut r, &t, "agent message", &["item/agentMessage/delta"], |i| i["text"].as_str().unwrap_or("").to_string());
+    let msg = streamed_turn(&mut r, &t, "agent message", None);
     // Reasoning: a summary and its text.
     let mut steps = vec![stream::created("resp_rs"), ev(json!({"type": "response.output_item.added", "output_index": 0, "item": {"type": "reasoning", "id": "rs_s", "summary": []}})), ev(json!({"type": "response.reasoning_summary_part.added", "item_id": "rs_s", "output_index": 0, "summary_index": 0, "part": {"type": "summary_text", "text": ""}}))];
     for p in parts {
@@ -371,19 +512,13 @@ fn m3_streamed_items(case: &Case) {
     steps.extend(stream::item_steps(1, &stream::message("msg_after_rs", "done")));
     steps.push(stream::completed("resp_rs"));
     q.push(Reply::Sse(steps));
-    compare(case, &mut r, &t, "reasoning summary", &["item/reasoning/summaryTextDelta"], |i| i["summary"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect::<String>()).unwrap_or_default());
-    // The same turn's frames, read for the reasoning's own text.
-    let fs = r.codex.frames();
-    let raw: String = fs.iter().filter(|f| method(f) == "item/reasoning/textDelta").filter_map(|f| f.pointer("/params/delta").and_then(Value::as_str)).collect();
-    let item = fs.iter().rev().find(|f| method(f) == "item/completed" && str_at(f, "/params/item/type") == "reasoning").cloned().unwrap_or(Value::Null);
-    let content: String = item.pointer("/params/item/content").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
-    case.finding("reasoning text: completed item holds its deltas byte for byte", if raw.is_empty() { Verdict::NotTriggered } else { verdict(raw == content) }, format!("deltas {raw:?}; item content {content:?}"));
+    let rs = streamed_turn(&mut r, &t, "reasoning", None);
     // A command's output, in the sandbox.
     q.call(stream::command("call_out", "for i in 1 2 3; do echo \"line $i ✓\"; sleep 0.2; done; printf 'end'"));
-    compare(case, &mut r, &t, "command output", &["item/commandExecution/outputDelta"], |i| i["aggregatedOutput"].as_str().unwrap_or("").to_string());
+    let out = streamed_turn(&mut r, &t, "command output", None);
     // A file change's output: a patch the sandbox lets through.
     q.call(stream::add_file("call_patch", "streamed.txt"));
-    compare(case, &mut r, &t, "file change output", &["item/fileChange/outputDelta"], |i| i.to_string());
+    let patch = streamed_turn(&mut r, &t, "file change output", None);
     // A plan: a proposed plan in plan mode.
     let plan = "<proposed_plan>\n# Plan\n- one ✓\n- two\n</proposed_plan>";
     let mut steps = vec![stream::created("resp_plan"), ev(json!({"type": "response.output_item.added", "output_index": 0, "item": {"type": "message", "role": "assistant", "id": "msg_plan", "status": "in_progress", "content": []}}))];
@@ -393,51 +528,97 @@ fn m3_streamed_items(case: &Case) {
     steps.push(ev(json!({"type": "response.output_item.done", "output_index": 0, "item": stream::message("msg_plan", plan)})));
     steps.push(stream::completed("resp_plan"));
     q.push(Reply::Sse(steps));
-    let m = r.codex.mark();
-    let mut p = turn_params(&t, "plan it", "act-plan");
-    p["collaborationMode"] = json!({"mode": "plan", "settings": {"model": "gpt-6.2-sol", "reasoning_effort": null, "developer_instructions": null}});
-    match r.codex.call("turn/start", p) {
-        Ok(_) => {
-            r.codex.turn_end(m, None, STEP);
-            let fs = r.codex.frames();
-            let deltas: String = fs[m..].iter().filter(|f| method(f) == "item/plan/delta").filter_map(|f| f.pointer("/params/delta").and_then(Value::as_str)).collect();
-            let item = fs[m..].iter().find(|f| method(f) == "item/completed" && str_at(f, "/params/item/type") == "plan").cloned();
-            let text = item.as_ref().map(|i| str_at(i, "/params/item/text").to_string()).unwrap_or_default();
-            case.finding("plan: completed item holds its deltas byte for byte", if deltas.is_empty() || item.is_none() { Verdict::NotTriggered } else { verdict(deltas == text) }, format!("deltas {deltas:?}; item {text:?}; outline {:?}", outline(&r.codex, m)));
-        }
-        Err(e) => case.finding("plan: completed item holds its deltas byte for byte", Verdict::NotTriggered, format!("turn/start in plan mode refused: {e}")),
-    }
+    let mode = json!({"mode": "plan", "settings": {"model": "gpt-6.2-sol", "reasoning_effort": null, "developer_instructions": null}});
+    let pl = streamed_turn(&mut r, &t, "plan", Some(mode));
     r.codex.close();
+    let kinds: [(&str, &(Vec<Value>, Option<String>), &[&str], fn(&Value) -> String); 6] = [
+        ("agent message", &msg, &["item/agentMessage/delta"], |i| i["text"].as_str().unwrap_or("").to_string()),
+        ("reasoning summary", &rs, &["item/reasoning/summaryTextDelta"], |i| i["summary"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect::<String>()).unwrap_or_default()),
+        ("reasoning text", &rs, &["item/reasoning/textDelta"], |i| i["content"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect::<String>()).unwrap_or_default()),
+        ("command output", &out, &["item/commandExecution/outputDelta"], |i| i["aggregatedOutput"].as_str().unwrap_or("").to_string()),
+        ("file change output", &patch, &["item/fileChange/outputDelta"], |i| i.to_string()),
+        ("plan", &pl, &["item/plan/delta"], |i| i["text"].as_str().unwrap_or("").to_string()),
+    ];
+    for (kind, (frames, turn_id), methods, of) in kinds {
+        case.point(judge_streamed(kind, frames, turn_id.as_deref(), methods, of));
+    }
 }
 
-/// One turn; the deltas of `delta_methods` joined, against `of(completed item)` of the
-/// item the deltas name.
-fn compare(case: &Case, r: &mut Run, t: &str, kind: &str, delta_methods: &[&str], of: impl Fn(&Value) -> String) {
+/// One turn of M3: its frames, and its id (None: `turn/start` refused, the error in the frames).
+fn streamed_turn(r: &mut Run, t: &str, kind: &str, mode: Option<Value>) -> (Vec<Value>, Option<String>) {
     let m = r.codex.mark();
-    let id = turn(&mut r.codex, t, kind, &format!("act-{}", kind.replace(' ', "-")));
-    r.codex.turn_end(m, Some(&id), STEP).expect("the turn ends");
-    let fs = r.codex.frames();
-    let deltas: Vec<&Value> = fs[m..].iter().filter(|f| delta_methods.contains(&method(f))).collect();
-    if deltas.is_empty() {
-        case.finding(&format!("{kind}: completed item holds its deltas byte for byte"), Verdict::NotTriggered, format!("no {delta_methods:?}; outline {:?}", outline(&r.codex, m)));
-        return;
+    let mut p = turn_params(t, kind, &format!("act-{}", kind.replace(' ', "-")));
+    if let Some(mode) = mode {
+        p["collaborationMode"] = mode;
     }
-    let item_id = str_at(deltas[0], "/params/itemId").to_string();
-    let joined: String = deltas.iter().filter_map(|f| f.pointer("/params/delta").and_then(Value::as_str)).collect();
-    let item = item_completed(&r.codex, m, &item_id, Duration::ZERO).map(|(_, f)| f["params"]["item"].clone()).unwrap_or(Value::Null);
-    let text = of(&item);
-    // Every delta's bytes in the completed item, in their order (the premise of decision 99);
-    // whether the deltas are all of it is said beside.
-    let mut rest = text.as_str();
-    let mut held = true;
-    for d in deltas.iter().filter_map(|f| f.pointer("/params/delta").and_then(Value::as_str)) {
-        match rest.find(d) {
-            Some(i) => rest = &rest[i + d.len()..],
-            None => held = false,
-        }
-    }
-    case.finding(&format!("{kind}: completed item holds its deltas byte for byte"), verdict(held), format!("{} deltas, joined {joined:?}; completed {text:?}; the deltas are the whole of it: {}", deltas.len(), joined == text));
+    let id = match r.codex.call("turn/start", p) {
+        Ok(rep) => str_at(&rep, "/turn/id").to_string(),
+        Err(_) => return (r.codex.frames()[m..].to_vec(), None),
+    };
+    r.codex.turn_end(m, Some(&id), STEP).unwrap_or_else(|| point::broken(format!("the {kind} turn did not end")));
+    (r.codex.frames()[m..].to_vec(), Some(id))
 }
+
+/// A streamed item: its deltas (each with its text), the completed item they name, and that
+/// item holding every delta's bytes in their order. No delta of the kind in a turn that ended
+/// is "not triggered"; a delta without its text is a sign of another protocol: not found.
+fn judge_streamed(kind: &str, frames: &[Value], turn_id: Option<&str>, methods: &[&str], of: fn(&Value) -> String) -> Point {
+    let name = format!("{kind}: completed item holds its deltas byte for byte");
+    let f = Frames(frames);
+    let Some(turn_id) = turn_id else {
+        return Point::new(name).trigger("the turn", Seen::No("turn/start refused".into())).part("-", Seen::NotSeen(String::new()));
+    };
+    let deltas = f.all(0, |x| methods.contains(&method(x)));
+    let trigger = match (deltas.is_empty(), f.turn_end(turn_id)) {
+        (false, _) => Seen::Yes(format!("{} deltas", deltas.len())),
+        (true, Some(_)) => Seen::No("the turn ended with no delta of the kind".into()),
+        (true, None) => Seen::NotSeen("no delta, no end".into()),
+    };
+    let texts: Vec<Option<&str>> = deltas.iter().map(|(_, d)| d.pointer("/params/delta").and_then(Value::as_str)).collect();
+    let item_id = deltas.first().map(|(_, d)| str_at(d, "/params/itemId")).unwrap_or("");
+    let item = f.item("completed", item_id).map(|(_, x)| x["params"]["item"].clone());
+    let held = item.as_ref().map(|i| {
+        let text = of(i);
+        let mut rest = text.as_str();
+        texts.iter().flatten().all(|d| match rest.find(d) {
+            Some(k) => {
+                rest = &rest[k + d.len()..];
+                true
+            }
+            None => false,
+        })
+    });
+    let whole = item.as_ref().map(|i| of(i) == texts.iter().flatten().copied().collect::<String>());
+    Point::new(name)
+        .trigger("deltas of the kind", trigger)
+        .part("every delta has its text", Seen::is(Some(texts.iter().all(Option::is_some)), format!("{} of {}", texts.iter().flatten().count(), texts.len())))
+        .part("the completed item they name", Seen::is(Some(item.is_some()), item_id.to_string()))
+        .part("it holds the deltas in order", Seen::is(held.or(Some(false)), "in order"))
+        .note(format!("the deltas are the whole of it: {whole:?}"))
+}
+
+fn counter_m3() -> Vec<Counter> {
+    let of: fn(&Value) -> String = |i| i["text"].as_str().unwrap_or("").to_string();
+    let frames = |deltas: Vec<Value>, item_text: Option<&str>| {
+        let mut v = deltas;
+        if let Some(t) = item_text {
+            v.push(nf("item/completed", json!({"item": {"id": "i1", "text": t}})));
+        }
+        v.push(turn_done("u1", "completed"));
+        v
+    };
+    let d = |t: Value| nf("item/agentMessage/delta", json!({"itemId": "i1", "delta": t}));
+    let name = "agent message: completed item holds its deltas byte for byte";
+    let v = |fs: Vec<Value>| judge_streamed("agent message", &fs, Some("u1"), &["item/agentMessage/delta"], of).verdict();
+    let base = v(frames(vec![d(json!("ab")), d(json!("cd"))], Some("abcd")));
+    vec![
+        Counter { case: "m3", point: name.into(), otherwise: "the deltas without their field", as_measured: base, changed: v(frames(vec![d(Value::Null), d(Value::Null)], Some("abcd"))) },
+        Counter { case: "m3", point: name.into(), otherwise: "no completed item", as_measured: base, changed: v(frames(vec![d(json!("ab")), d(json!("cd"))], None)) },
+        Counter { case: "m3", point: name.into(), otherwise: "the item lacks a delta", as_measured: base, changed: v(frames(vec![d(json!("ab")), d(json!("cd"))], Some("ab"))) },
+        Counter { case: "m3", point: name.into(), otherwise: "no delta at all, the turn ended", as_measured: base, changed: v(frames(vec![], Some("abcd"))) },
+    ]
+}
+
 
 // ---- M4 ---------------------------------------------------------------------------------
 
@@ -454,23 +635,43 @@ fn five(token: &str) -> Value {
 fn m4_environment_in_the_replies(case: &Case) {
     let mut r = run(case, once(vec![]), Config::default());
     let cfg = json!({"config": {"shell_environment_policy.set": five(TOKEN)}});
-    let id = r.codex.send("thread/start", thread_params(&r.home, "user", cfg.clone()));
-    let rep = r.codex.reply_to(id, STEP).expect("thread/start answers").expect("succeeds");
-    let t = str_at(&rep, "/thread/id").to_string();
-    case.finding("thread/start's reply gives the environment back (the token)", verdict(rep.to_string().contains(TOKEN)), format!("reply keys {:?}", rep.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>())));
+    let start_reply = r.codex.call("thread/start", thread_params(&r.home, "user", cfg.clone())).unwrap_or_else(|e| point::broken(e));
+    let t = str_at(&start_reply, "/thread/id").to_string();
     let m = r.codex.mark();
-    turn(&mut r.codex, &t, "hello", "act-m4");
-    r.codex.turn_end(m, None, STEP);
+    let tid = turn(&mut r.codex, &t, "hello", "act-m4");
+    r.codex.turn_end(m, Some(&tid), STEP).unwrap_or_else(|| point::broken("the turn did not end"));
     r.codex.close();
     let mut c = start(case, &r.home, true, &[]);
     let mut p = thread_params(&r.home, "user", cfg);
     p["threadId"] = json!(t);
     p["excludeTurns"] = json!(true);
-    let rep = c.call("thread/resume", p).expect("thread/resume");
-    case.finding("thread/resume's reply gives the environment back (the token)", verdict(rep.to_string().contains(TOKEN)), format!("reply keys {:?}", rep.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>())));
-    let any = c.frames().iter().chain(std::iter::empty()).any(|f| f.to_string().contains(TOKEN));
-    case.finding("the token in any frame of the resumed app-server", verdict(any), "");
-    c.close();
+    let resume_reply = c.call("thread/resume", p).unwrap_or_else(|e| point::broken(e));
+    // Read after the app-server is closed and its pipes drained.
+    let frames = c.close();
+    for p in judge_m4(&start_reply, &resume_reply, &frames) {
+        case.point(p);
+    }
+}
+
+fn judge_m4(start: &Value, resume: &Value, resumed_frames: &[Value]) -> Vec<Point> {
+    let has = |v: &Value| v.to_string().contains(TOKEN);
+    vec![
+        Point::new("thread/start's reply gives the environment back (the token)").part("the token in the reply", Seen::is(Some(has(start)), "the reply read whole")),
+        Point::new("thread/resume's reply gives the environment back (the token)").part("the token in the reply", Seen::is(Some(has(resume)), "the reply read whole")),
+        Point::new("the token in any frame of the resumed app-server").part("the token in a frame", Seen::is(Some(resumed_frames.iter().any(has)), format!("{} frames, read after the pipes were drained", resumed_frames.len()))),
+    ]
+}
+
+fn counter_m4() -> Vec<Counter> {
+    let clean = json!({"thread": {"id": "t1"}});
+    let leak = json!({"thread": {"id": "t1"}, "env": {"WORKRIVER_TOKEN": TOKEN}});
+    let n = |s: &Value, r: &Value, fs: &[Value], name: &str| verdict_of(&judge_m4(s, r, fs), name);
+    let names = ["thread/start's reply gives the environment back (the token)", "thread/resume's reply gives the environment back (the token)", "the token in any frame of the resumed app-server"];
+    vec![
+        Counter { case: "m4", point: names[0].into(), otherwise: "the start's reply has the token", as_measured: n(&clean, &clean, &[], names[0]), changed: n(&leak, &clean, &[], names[0]) },
+        Counter { case: "m4", point: names[1].into(), otherwise: "the resume's reply has the token", as_measured: n(&clean, &clean, &[], names[1]), changed: n(&clean, &leak, &[], names[1]) },
+        Counter { case: "m4", point: names[2].into(), otherwise: "a late notification has the token", as_measured: n(&clean, &clean, &[clean.clone()], names[2]), changed: n(&clean, &clean, &[clean.clone(), nf("thread/status/changed", leak.clone())], names[2]) },
+    ]
 }
 
 // ---- M5 ---------------------------------------------------------------------------------
@@ -489,29 +690,39 @@ fn m5_codex_thread_id(case: &Case) {
             r.codex.handshake(true);
             let mut p = thread_params(&r.home, "user", json!({}));
             p["threadId"] = json!(t);
-            r.codex.call("thread/resume", p).expect("resume");
+            r.codex.call("thread/resume", p).unwrap_or_else(|e| point::broken(e));
         }
         let file = format!("w{n}.json");
         let gate = format!("g{n}");
         q.call(stream::command(&format!("call_m5_{n}"), &witness_cmd(&file, &gate)));
         let m = r.codex.mark();
-        turn(&mut r.codex, &t, "witness", &format!("act-m5-{n}"));
-        let w = witness(&r.home, &file, STEP).expect("the witness reports");
-        let pid = w["pid"].as_u64().unwrap() as u32;
-        let sys = system_read(pid, &["CODEX_THREAD_ID"]);
+        let tid = turn(&mut r.codex, &t, "witness", &format!("act-m5-{n}"));
+        let w = witness(&r.home, &file, STEP).unwrap_or_else(|| point::broken("the witness did not report"));
+        let sys = system_read(w["pid"].as_u64().unwrap() as u32, &["CODEX_THREAD_ID"]);
         case.rec.note("witness", json!({"self": w, "system": sys}));
         std::fs::write(r.home.work.join(&gate), "").unwrap();
-        r.codex.turn_end(m, None, STEP);
-        let shell = std::fs::read_to_string(r.home.work.join(format!("{file}.shell"))).unwrap_or_default();
-        let own = w.pointer("/env/CODEX_THREAD_ID").and_then(Value::as_str).unwrap_or("");
-        let sys_s = sys["env"].as_str().unwrap_or("");
-        case.finding(
-            &format!("CODEX_THREAD_ID equals the session in a tool's process ({label})"),
-            verdict(own == t && sys_s.contains(&t)),
-            format!("thread {t}; the tool's own read {own:?}; the system's read {sys_s}; the shell's own line {:?}", shell.trim()),
-        );
+        r.codex.turn_end(m, Some(&tid), STEP);
+        case.point(judge_m5(label, &t, &w, &sys));
     }
     r.codex.close();
+}
+
+fn judge_m5(label: &str, thread: &str, own: &Value, sys: &Value) -> Point {
+    Point::new(format!("CODEX_THREAD_ID equals the session in a tool's process ({label})"))
+        .part("the tool's own read", Seen::eq(Some(own.pointer("/env/CODEX_THREAD_ID").and_then(Value::as_str).unwrap_or("(unset)")), thread))
+        .part("the system's read", Seen::eq(sys_var(sys).map(|v| v.unwrap_or_else(|| "(unset)".into())), thread.to_string()))
+}
+
+fn counter_m5() -> Vec<Counter> {
+    let own = |v: &str| json!({"env": {"CODEX_THREAD_ID": v}});
+    let sys = |v: Value| json!({"values": v});
+    let name = "CODEX_THREAD_ID equals the session in a tool's process (start)";
+    let base = judge_m5("start", "t1", &own("t1"), &sys(json!(["t1"]))).verdict();
+    vec![
+        Counter { case: "m5", point: name.into(), otherwise: "another id in the tool", as_measured: base, changed: judge_m5("start", "t1", &own("t2"), &sys(json!(["t1"]))).verdict() },
+        Counter { case: "m5", point: name.into(), otherwise: "unset by the system's read", as_measured: base, changed: judge_m5("start", "t1", &own("t1"), &sys(json!([null]))).verdict() },
+        Counter { case: "m5", point: name.into(), otherwise: "the system could not read it", as_measured: base, changed: judge_m5("start", "t1", &own("t1"), &sys(Value::Null)).verdict() },
+    ]
 }
 
 // ---- M6 ---------------------------------------------------------------------------------
@@ -527,8 +738,6 @@ fn m6_process_id(case: &Case) {
     let mut r = run(case, q.script(), Config::default());
     let t = thread_start(&mut r.codex, thread_params(&r.home, "user", json!({})));
     let mut rows = Vec::new();
-    let mut all_one = true;
-    let mut which = std::collections::BTreeSet::new();
     for n in 0..10 {
         let approved = n >= 5;
         let file = format!("p{n}.json");
@@ -540,45 +749,72 @@ fn m6_process_id(case: &Case) {
         }
         q.call(item);
         let m = r.codex.mark();
-        turn(&mut r.codex, &t, "witness", &format!("act-m6-{n}"));
-        let mut at_request = Value::Null;
+        let tid = turn(&mut r.codex, &t, "witness", &format!("act-m6-{n}"));
         if approved {
-            let (_, req) = r.codex.method(m, "item/commandExecution/requestApproval", STEP).expect("an approval");
-            let started = r.codex.frames()[m..].iter().find(|f| method(f) == "item/started" && str_at(f, "/params/item/id") == call_id).map(|f| f.pointer("/params/item/processId").cloned());
-            at_request = json!({"request": req["params"].get("processId"), "started_before_answer": started});
+            let (_, req) = r.codex.method(m, "item/commandExecution/requestApproval", STEP).unwrap_or_else(|| point::broken("no approval came"));
             r.codex.answer(&req["id"], json!({"decision": "accept"}));
         }
-        let w = witness(&r.home, &file, STEP).expect("the witness reports");
+        let w = witness(&r.home, &file, STEP).unwrap_or_else(|| point::broken("the witness did not report"));
         let shell: u32 = std::fs::read_to_string(r.home.work.join(format!("{file}.shell"))).unwrap_or_default().split_whitespace().next().and_then(|s| s.parse().ok()).unwrap_or(0);
-        let wpid = w["pid"].as_u64().unwrap() as u32;
-        // Read while the command runs: the item's started frame, the system's table.
-        let started = r.codex.wait(m, Duration::from_secs(5), |f| method(f) == "item/started" && str_at(f, "/params/item/id") == call_id).map(|(_, f)| f.pointer("/params/item/processId").cloned().unwrap_or(Value::Null));
-        let shell_row = system_read(shell, &[]);
         let under_shell = under(shell, r.codex.pid);
         std::fs::write(r.home.work.join(&gate), "").unwrap();
-        let done = item_completed(&r.codex, m, &call_id, STEP).map(|(_, f)| f.pointer("/params/item/processId").cloned().unwrap_or(Value::Null));
-        r.codex.turn_end(m, None, STEP);
-        let pid_of = |v: &Option<Value>| v.as_ref().and_then(|v| v.as_str().and_then(|s| s.parse::<u32>().ok()).or(v.as_u64().map(|x| x as u32)));
-        let (ps, pd) = (pid_of(&started), pid_of(&done));
-        let names = |p: Option<u32>| match p {
-            Some(p) if p == shell => "the shell",
-            Some(p) if p == wpid => "the command",
-            Some(_) => "neither",
-            None => "absent",
-        };
-        let (a, b) = (names(ps), names(pd));
-        which.insert(format!("{a}/{b}"));
-        if !(a == b && (a == "the shell" || a == "the command") && under_shell) {
-            all_one = false;
-        }
-        rows.push(json!({"n": n, "approved": approved, "at_approval": at_request, "started": started, "completed": done, "shell": shell, "command": wpid, "names_at_started": a, "names_at_completed": b, "shell_under_app_server": under_shell, "shell_row": shell_row}));
+        r.codex.turn_end(m, Some(&tid), STEP).unwrap_or_else(|| point::broken("the turn did not end"));
+        rows.push(json!({"n": n, "approved": approved, "call": call_id, "from": m, "shell": shell, "command": w["pid"], "shell_under_app_server": under_shell}));
     }
+    let frames = r.codex.close();
     case.rec.note("m6 rows", json!(rows));
-    case.finding("processId is this system's id of one and the same process in every run", verdict(all_one), format!("at started / at completed, per run: {which:?}"));
-    for row in &rows {
-        case.finding(&format!("processId, run {} ({})", row["n"], if row["approved"].as_bool().unwrap() { "after an approval" } else { "at once" }), Verdict::Found, format!("approval {}, started {}, completed {}, shell {}, command {}", row["at_approval"], row["started"], row["completed"], row["shell"], row["command"]));
+    case.point(judge_m6(&frames, &rows));
+}
+
+/// What `processId` of one item frame names: the frame missing, the field null or absent, the
+/// shell, the command, or neither.
+fn process_named(frame: Option<&Value>, row: &Value) -> &'static str {
+    let Some(f) = frame else { return "no frame" };
+    let v = f.pointer("/params/item/processId");
+    let pid = v.and_then(|v| v.as_str().and_then(|s| s.parse::<u64>().ok()).or(v.as_u64()));
+    match pid {
+        None => "null",
+        Some(p) if p == row["shell"].as_u64().unwrap_or(0) => "the shell",
+        Some(p) if Some(p) == row["command"].as_u64() => "the command",
+        Some(_) => "neither",
     }
-    r.codex.close();
+}
+
+fn judge_m6(frames: &[Value], rows: &[Value]) -> Point {
+    let f = Frames(frames);
+    let mut p = Point::new("processId is this system's id of one and the same process in every run");
+    let seen = |what: &str| match what {
+        "no frame" => Seen::NotSeen("no frame".into()),
+        "the shell" | "the command" => Seen::Yes(what.into()),
+        other => Seen::No(other.into()),
+    };
+    for row in rows {
+        let call = row["call"].as_str().unwrap_or("");
+        let from = row["from"].as_u64().unwrap_or(0) as usize;
+        let started = f.find(from, |x| method(x) == "item/started" && str_at(x, "/params/item/id") == call).map(|x| x.1);
+        let done = f.find(from, |x| method(x) == "item/completed" && str_at(x, "/params/item/id") == call).map(|x| x.1);
+        let (a, b) = (process_named(started, row), process_named(done, row));
+        p = p.part(&format!("run {} at completed", row["n"]), seen(b));
+        if row["approved"].as_bool() == Some(true) {
+            // While its approval waits the design expects null.
+            p = p.part(&format!("run {} at started", row["n"]), match a { "no frame" => Seen::NotSeen(a.into()), "null" => Seen::Yes(a.into()), o => Seen::No(o.into()) });
+        } else {
+            p = p.part(&format!("run {} at started", row["n"]), seen(a));
+        }
+        p = p.part(&format!("run {} the shell under the app-server", row["n"]), Seen::is(Some(row["shell_under_app_server"].as_bool() == Some(true)), "by the system's table"));
+    }
+    p
+}
+
+fn counter_m6() -> Vec<Counter> {
+    let row = json!({"n": 0, "approved": false, "call": "c0", "from": 0, "shell": 500, "command": 501, "shell_under_app_server": true});
+    let frames = |started: Value, done: Value| vec![nf("item/started", json!({"item": {"id": "c0", "processId": started}})), nf("item/completed", json!({"item": {"id": "c0", "processId": done}}))];
+    let v = |fs: Vec<Value>| judge_m6(&fs, std::slice::from_ref(&row)).verdict();
+    let name = "processId is this system's id of one and the same process in every run";
+    vec![
+        Counter { case: "m6", point: name.into(), otherwise: "processId is the shell's pid", as_measured: v(frames(json!("19451"), json!("19451"))), changed: v(frames(json!("500"), json!("500"))) },
+        Counter { case: "m6", point: name.into(), otherwise: "the item frames missing", as_measured: v(frames(json!("19451"), json!("19451"))), changed: v(vec![]) },
+    ]
 }
 
 // ---- M7 ---------------------------------------------------------------------------------
@@ -603,43 +839,53 @@ fn m7_marker_on_an_mcp_server(case: &Case) {
     case.rec.hide(reports.path().canonicalize().unwrap().to_str().unwrap(), "<reports>");
     let env = [("WORKRIVER_AGENT", MARKER)];
     let cfg = json!({"config": {"mcp_servers.witness.env_vars": ["WORKRIVER_AGENT"]}});
+    let seen = |label: &str, at: usize| {
+        for (name, path, forwarded) in [("witness", &fwd, true), ("control", &ctl, false)] {
+            let rep = codex::until(STEP, || codex::mcp::reports(path).get(at).cloned());
+            let sys = rep.as_ref().map(|r| system_read(r["pid"].as_u64().unwrap() as u32, &["WORKRIVER_AGENT"]));
+            case.rec.note("mcp server", json!({"server": name, "label": label, "self": rep, "system": sys}));
+            case.point(judge_m7(name, label, forwarded, rep.as_ref(), sys.as_ref()));
+        }
+    };
     let mut c = start(case, &home, true, &env);
     let t = thread_start(&mut c, thread_params(&home, "user", cfg.clone()));
     let m = c.mark();
-    turn(&mut c, &t, "hello", "act-m7");
-    c.turn_end(m, None, STEP);
-    let tools = stream.calls().first().map(|b| stream::Call { n: 0, body: b.clone() }.tools()).unwrap_or_default();
-    case.rec.note("tools offered", json!(tools));
-    let seen = |label: &str, at: usize| {
-        for (name, path, forwarded) in [("witness", &fwd, true), ("control", &ctl, false)] {
-            let got = codex::until(STEP, || codex::mcp::reports(path).get(at).cloned());
-            let Some(rep) = got else {
-                case.finding(&format!("{name} ({label}): started"), Verdict::NotTriggered, "no report from the server");
-                continue;
-            };
-            let pid = rep["pid"].as_u64().unwrap() as u32;
-            let sys = system_read(pid, &["WORKRIVER_AGENT"]);
-            case.rec.note("mcp server", json!({"server": name, "label": label, "self": rep, "system": sys}));
-            let own = rep.pointer("/env/WORKRIVER_AGENT").and_then(Value::as_str);
-            let has = own == Some(MARKER) && sys["env"].as_str().unwrap_or("").contains(MARKER);
-            case.finding(
-                &format!("{name} ({label}, {}): the marker in the server's environment", if forwarded { "forwarded" } else { "not forwarded" }),
-                verdict(has),
-                format!("its own read {own:?}; the system's read {}", sys["env"]),
-            );
-        }
-    };
+    let tid = turn(&mut c, &t, "hello", "act-m7");
+    c.turn_end(m, Some(&tid), STEP);
     seen("start", 0);
     c.close();
     let mut c = start(case, &home, true, &env);
     let mut p = thread_params(&home, "user", cfg);
     p["threadId"] = json!(t);
-    c.call("thread/resume", p).expect("resume");
+    c.call("thread/resume", p).unwrap_or_else(|e| point::broken(e));
     let m = c.mark();
-    turn(&mut c, &t, "hello again", "act-m7-r");
-    c.turn_end(m, None, STEP);
+    let tid = turn(&mut c, &t, "hello again", "act-m7-r");
+    c.turn_end(m, Some(&tid), STEP);
     seen("resume", 1);
     c.close();
+}
+
+fn judge_m7(name: &str, label: &str, forwarded: bool, report: Option<&Value>, sys: Option<&Value>) -> Point {
+    let point = Point::new(format!("{name} ({label}, {}): the marker in the server's environment", if forwarded { "forwarded" } else { "not forwarded" }));
+    let Some(rep) = report else {
+        return point.trigger("the server started and reported", Seen::NotSeen("no report".into())).part("-", Seen::NotSeen(String::new()));
+    };
+    let own = rep.pointer("/env/WORKRIVER_AGENT").and_then(Value::as_str);
+    let by_system = sys.and_then(sys_var);
+    point
+        .part("its own read", Seen::is(Some(own == Some(MARKER)), format!("{own:?}")))
+        .part("the system's read", Seen::is(by_system.as_ref().map(|v| v.as_deref() == Some(MARKER)), format!("{by_system:?}")))
+}
+
+fn counter_m7() -> Vec<Counter> {
+    let rep = |v: Value| json!({"pid": 1, "env": {"WORKRIVER_AGENT": v}});
+    let sys = |v: Value| json!({"values": [v]});
+    let name = "control (start, not forwarded): the marker in the server's environment";
+    let v = |r: Value, s: Value| judge_m7("control", "start", false, Some(&r), Some(&s)).verdict();
+    vec![
+        Counter { case: "m7", point: name.into(), otherwise: "the control has the marker", as_measured: v(rep(Value::Null), sys(Value::Null)), changed: v(rep(json!(MARKER)), sys(json!(MARKER))) },
+        Counter { case: "m7", point: name.into(), otherwise: "the control did not report", as_measured: v(rep(Value::Null), sys(Value::Null)), changed: judge_m7("control", "start", false, None, None).verdict() },
+    ]
 }
 
 // ---- M8 ---------------------------------------------------------------------------------
@@ -659,87 +905,181 @@ fn shade_question() -> Value {
 
 const QUESTION_ON: &str = "default_mode_request_user_input = true";
 
+/// `s` without spaces and escapes: an output to the model may hold JSON quoted twice over.
+fn plain_text(s: &str) -> String {
+    s.chars().filter(|c| *c != ' ' && *c != '\\').collect()
+}
+
+/// The outputs the model was given for `call_id`, in every request the stream received.
+fn outputs_of(calls: &[Value], call_id: &str) -> Vec<String> {
+    calls
+        .iter()
+        .flat_map(|b| b["input"].as_array().cloned().unwrap_or_default())
+        .filter(|i| i["type"].as_str().is_some_and(|t| t.ends_with("_output")) && i["call_id"] == call_id)
+        .map(|i| match &i["output"] {
+            Value::String(s) => s.clone(),
+            o => o.to_string(),
+        })
+        .collect()
+}
+
 /// M8. Given: an error reply to each server request a client can provoke: a question, an MCP
 /// form (declined, and an error), a tool the client registered. Expected: each ends as a
 /// failure the turn survives. 0.174.0: a question's error gives the model `{"answers":{}}`; an
 /// MCP form's error reaches the server as `decline`, as a decline does; a registered tool's
-/// error fails its item ("dynamic tool request failed") with no `serverRequest/resolved`; the
-/// turn completes each time. The token refresh, the attestation and the two legacy approvals
-/// cannot be provoked: not triggered.
+/// error fails its item ("dynamic tool request failed") and its `serverRequest/resolved` was
+/// not seen; the turn completes each time. The token refresh, the attestation and the two
+/// legacy approvals cannot be provoked: not triggered (baseline only).
 fn m8_error_replies(case: &Case) {
-    // (label, the call, config, thread extra, the request's method, the reply)
     let reports = tempfile::tempdir().unwrap();
     case.rec.hide(reports.path().canonicalize().unwrap().to_str().unwrap(), "<reports>");
     let mcp = mcp_table("witness", &reports.path().join("r.jsonl"), "default_tools_approval_mode = \"approve\"\ntool_timeout_sec = 20");
     let dynamic = json!({"dynamicTools": [{"type": "function", "name": "measure_count", "description": "Count a sample", "inputSchema": {"type": "object", "properties": {"value": {"type": "integer"}}}}]});
-    let runs: Vec<(&str, Value, Config, Value, &str, Option<Value>)> = vec![
-        ("a question, an error", question_call("call_q", shade_question()), Config { features: QUESTION_ON, ..Default::default() }, json!({}), "item/tool/requestUserInput", None),
-        ("an MCP form, declined", mcp_ask_call(), Config { tables: &mcp, ..Default::default() }, json!({}), "mcpServer/elicitation/request", Some(json!({"action": "decline"}))),
-        ("an MCP form, an error", mcp_ask_call(), Config { tables: &mcp, ..Default::default() }, json!({}), "mcpServer/elicitation/request", None),
-        ("a tool the client registered, an error", stream::function("call_dyn", "measure_count", json!({"value": 1})), Config::default(), dynamic, "item/tool/call", None),
+    // (label, the call, its call id, config, thread extra, the request's method, the reply)
+    let runs: Vec<(&str, Value, &str, Config, Value, &str, Option<Value>)> = vec![
+        ("a question, an error", question_call("call_q", shade_question()), "call_q", Config { features: QUESTION_ON, ..Default::default() }, json!({}), "item/tool/requestUserInput", None),
+        ("an MCP form, declined", mcp_ask_call(), "call_ask", Config { tables: &mcp, ..Default::default() }, json!({}), "mcpServer/elicitation/request", Some(json!({"action": "decline"}))),
+        ("an MCP form, an error", mcp_ask_call(), "call_ask", Config { tables: &mcp, ..Default::default() }, json!({}), "mcpServer/elicitation/request", None),
+        ("a tool the client registered, an error", stream::function("call_dyn", "measure_count", json!({"value": 1})), "call_dyn", Config::default(), dynamic, "item/tool/call", None),
     ];
-    for (label, call, cfg, extra, want, reply) in runs {
+    for (label, call, call_id, cfg, extra, want, reply) in runs {
         let q = stream::Queue::new();
         q.call(call);
         let (mut r, _t, turn_id, m) = asked(case, &q, cfg, extra);
-        let Some((_, req)) = r.codex.request(m, STEP) else {
-            case.finding(label, Verdict::NotTriggered, format!("no request came; outline {:?}", outline(&r.codex, m)));
-            r.codex.close();
-            continue;
-        };
-        if method(&req) != want {
-            case.finding(label, Verdict::NotTriggered, format!("another request came: {}", method(&req)));
-            r.codex.answer_error(&req["id"], -32601, "not supported");
-            r.codex.close();
-            continue;
+        let req = r.codex.request(m, STEP).map(|x| x.1);
+        if let Some(req) = &req {
+            match &reply {
+                Some(v) if method(req) == want => r.codex.answer(&req["id"], v.clone()),
+                _ => r.codex.answer_error(&req["id"], -32601, "not supported"),
+            }
+            r.codex.turn_end(m, Some(&turn_id), STEP);
+            std::thread::sleep(WINDOW);
         }
-        let at = r.codex.mark();
-        match reply {
-            Some(v) => r.codex.answer(&req["id"], v),
-            None => r.codex.answer_error(&req["id"], -32601, "not supported"),
+        let frames = r.codex.close();
+        let outputs = outputs_of(&r.stream.calls(), call_id);
+        for p in judge_m8(label, want, &frames, &turn_id, req.as_ref(), &outputs) {
+            case.point(p);
         }
-        let what = after(&r.codex, at, &req["id"], &turn_id);
-        let outputs: Vec<Value> = r.stream.calls().iter().skip(1).flat_map(|b| b["input"].as_array().cloned().unwrap_or_default()).filter(|i| i["type"].as_str().is_some_and(|t| t.ends_with("_output"))).collect();
-        case.finding(label, Verdict::Found, format!("{what}; the call's output given to the model: {outputs:?}"));
-        r.codex.close();
     }
     for k in ["the token refresh", "the attestation", "the two legacy approvals"] {
-        case.finding(k, Verdict::NotTriggered, "a client cannot provoke it");
+        case.point(Point::new(k).trigger("a request a client can provoke", Seen::No("a client cannot provoke it".into())).part("-", Seen::NotSeen(String::new())));
     }
+}
+
+/// What 0.174.0's error reply leads to, by kind: the item's status (None: no item checked), the
+/// turn's status, and what the call's output to the model holds.
+fn m8_expected(label: &str) -> (Option<&'static [&'static str]>, &'static str, &'static str) {
+    match label {
+        "a question, an error" => (None, "completed", "\"answers\":{}"),
+        "a tool the client registered, an error" => (Some(&["failed"]), "completed", "dynamic tool request failed"),
+        _ => (None, "completed", "\"action\":\"decline\""),
+    }
+}
+
+fn judge_m8(label: &str, want: &str, frames: &[Value], turn_id: &str, req: Option<&Value>, outputs: &[String]) -> Vec<Point> {
+    let f = Frames(frames);
+    let trigger = match (req, f.turn_end(turn_id)) {
+        (Some(q), _) => Seen::eq(Some(method(q)), want),
+        (None, Some(_)) => Seen::No("the turn ended with no request".into()),
+        (None, None) => Seen::NotSeen("no request, no end".into()),
+    };
+    let (item_status, turn_status, output) = m8_expected(label);
+    let item = req.map(|q| if want == "item/tool/call" { str_at(q, "/params/callId").to_string() } else { str_at(q, "/params/itemId").to_string() });
+    let id = req.map(|q| q["id"].clone()).unwrap_or(Value::Null);
+    let a = point::answered(&f, &id, item.as_deref().zip(item_status), turn_id, turn_status);
+    let given = Seen::is(Some(outputs.iter().any(|o| plain_text(o).contains(&plain_text(output)))), format!("{outputs:?}"));
+    let mut p = Point::new(label).trigger("the request", trigger.clone());
+    if let Some(i) = a.item {
+        p = p.part("the item", i);
+    }
+    p = p.part("the turn", a.turn).part("the model is given", given);
+    vec![p, Point::new(format!("{label}: serverRequest/resolved")).trigger("the request", trigger).part("resolved once, before the turn's end", a.resolved).part("once", a.resolved_once)]
+}
+
+fn counter_m8() -> Vec<Counter> {
+    let req = rq(0, "item/tool/call", json!({"callId": "call_dyn", "turnId": "u1"}));
+    let fs = |status: &str, turn: &str, resolved: bool| {
+        let mut v = vec![req.clone()];
+        if resolved {
+            v.push(resolved_of(0));
+        }
+        v.push(item_done("call_dyn", "dynamicToolCall", status));
+        v.push(turn_done("u1", turn));
+        v
+    };
+    let label = "a tool the client registered, an error";
+    let out = vec!["dynamic tool request failed".to_string()];
+    let v = |f: Vec<Value>, o: &[String], name: &str| verdict_of(&judge_m8(label, "item/tool/call", &f, "u1", Some(&req), o), name);
+    let res = "a tool the client registered, an error: serverRequest/resolved";
+    let ask = rq(5, "mcpServer/elicitation/request", json!({"turnId": "u1"}));
+    let form = |out: &str| verdict_of(&judge_m8("an MCP form, declined", "mcpServer/elicitation/request", &[ask.clone(), resolved_of(5), turn_done("u1", "completed")], "u1", Some(&ask), &[out.to_string()]), "an MCP form, declined");
+    vec![
+        Counter { case: "m8", point: label.into(), otherwise: "the item completed as if it ran", as_measured: v(fs("failed", "completed", false), &out, label), changed: v(fs("completed", "completed", false), &out, label) },
+        Counter { case: "m8", point: label.into(), otherwise: "the turn not ended", as_measured: v(fs("failed", "completed", false), &out, label), changed: v(vec![req.clone(), item_done("call_dyn", "dynamicToolCall", "failed")], &out, label) },
+        Counter { case: "m8", point: label.into(), otherwise: "the model told nothing", as_measured: v(fs("failed", "completed", false), &out, label), changed: v(fs("failed", "completed", false), &[], label) },
+        Counter { case: "m8", point: "an MCP form, declined".into(), otherwise: "the server told accept", as_measured: form(r#"{\"result\":{\"action\":\"decline\"}}"#), changed: form(r#"{\"result\":{\"action\":\"accept\"}}"#) },
+        Counter { case: "m8", point: res.into(), otherwise: "resolved sent", as_measured: v(fs("failed", "completed", false), &out, res), changed: v(fs("failed", "completed", true), &out, res) },
+    ]
 }
 
 // ---- M9 ---------------------------------------------------------------------------------
 
 /// M9. Given: one model step with two commands that need approval. Expected: both requests
-/// arrive before either is answered, and each `serverRequest/resolved` names its own.
-/// 0.174.0: as expected.
+/// arrive before either is answered, two requests (two ids, two items), and each
+/// `serverRequest/resolved` names its own, once. 0.174.0: as expected.
 fn m9_two_approvals_at_once(case: &Case) {
     let q = stream::Queue::new();
     q.push(stream::items("resp_two", vec![stream::escalated("call_a", "/bin/echo a"), stream::escalated("call_b", "/bin/echo b")]));
     let (mut r, _t, turn_id, m) = asked(case, &q, Config::default(), json!({}));
-    let first = r.codex.request(m, STEP).expect("a request");
-    let second = r.codex.request(first.0 + 1, WINDOW);
-    case.finding("both arrive before either is answered", if second.is_some() { Verdict::Found } else { Verdict::Unknown }, format!("first {} {}; second {:?}", method(&first.1), first.1["params"]["itemId"], second.as_ref().map(|s| (method(&s.1).to_string(), s.1["params"]["itemId"].clone()))));
-    let mut reqs = vec![first.1.clone()];
-    reqs.extend(second.map(|s| s.1));
-    let at = r.codex.mark();
+    let first = r.codex.request(m, STEP).unwrap_or_else(|| point::broken("no request came"));
+    r.codex.request(first.0 + 1, WINDOW);
+    // Everything before this place came before either answer.
+    let answered_at = r.codex.mark();
+    let reqs: Vec<Value> = r.codex.frames()[m..answered_at].iter().filter(|f| f.get("id").is_some() && !method(f).is_empty()).cloned().collect();
     for q in &reqs {
         r.codex.answer(&q["id"], json!({"decision": "accept"}));
     }
-    let mut later = Vec::new();
     if reqs.len() == 1 {
         // The second came only after the first was answered.
-        if let Some((_, s)) = r.codex.request(at, STEP) {
+        if let Some((_, s)) = r.codex.request(answered_at, STEP) {
             r.codex.answer(&s["id"], json!({"decision": "accept"}));
-            later.push(s);
         }
     }
-    reqs.extend(later);
-    r.codex.turn_end(at, Some(&turn_id), STEP);
+    r.codex.turn_end(answered_at, Some(&turn_id), STEP);
     std::thread::sleep(Duration::from_secs(2));
-    let names: Vec<String> = reqs.iter().map(|q| format!("{} -> resolved {}", q["id"], resolved(&r.codex, m, &q["id"], Duration::ZERO).is_some())).collect();
-    case.finding("each resolved names its own", verdict(reqs.iter().all(|q| resolved(&r.codex, m, &q["id"], Duration::ZERO).is_some())), format!("{names:?}; outline {:?}", outline(&r.codex, at)));
-    r.codex.close();
+    let frames = r.codex.close();
+    for p in judge_m9(&frames, m, answered_at, &turn_id) {
+        case.point(p);
+    }
+}
+
+fn judge_m9(frames: &[Value], from: usize, answered_at: usize, turn_id: &str) -> Vec<Point> {
+    let f = Frames(frames);
+    let reqs = f.all(from, |x| method(x) == "item/commandExecution/requestApproval" && x.get("id").is_some());
+    let before = reqs.iter().filter(|(i, _)| *i < answered_at).count();
+    let ids: std::collections::BTreeSet<String> = reqs.iter().map(|(_, q)| q["id"].to_string()).collect();
+    let items: std::collections::BTreeSet<&str> = reqs.iter().map(|(_, q)| str_at(q, "/params/itemId")).collect();
+    let mut each = Point::new("each resolved names its own").part("two requests, two ids, two items", Seen::is(Some(reqs.len() == 2 && ids.len() == 2 && items.len() == 2), format!("{} requests, ids {ids:?}, items {items:?}", reqs.len())));
+    for (_, q) in &reqs {
+        let a = point::answered(&f, &q["id"], None, turn_id, "completed");
+        each = each.part(&format!("request {} resolved", q["id"]), a.resolved).part(&format!("request {} once", q["id"]), a.resolved_once);
+    }
+    vec![
+        Point::new("both arrive before either is answered").part("two requests before the answers", if before >= 2 { Seen::Yes(format!("{before}")) } else { Seen::NotSeen(format!("{before} within the window")) }),
+        each,
+    ]
+}
+
+fn counter_m9() -> Vec<Counter> {
+    let req = |id: u64, item: &str| rq(id, "item/commandExecution/requestApproval", json!({"itemId": item, "turnId": "u1"}));
+    let name = "each resolved names its own";
+    let v = |fs: Vec<Value>| verdict_of(&judge_m9(&fs, 0, 2, "u1"), name);
+    let base = vec![req(0, "a"), req(1, "b"), resolved_of(0), resolved_of(1), turn_done("u1", "completed")];
+    vec![
+        Counter { case: "m9", point: name.into(), otherwise: "the first request duplicated, the second lost", as_measured: v(base.clone()), changed: v(vec![req(0, "a"), req(0, "a"), resolved_of(0), turn_done("u1", "completed")]) },
+        Counter { case: "m9", point: name.into(), otherwise: "no resolved for the second", as_measured: v(base.clone()), changed: v(vec![req(0, "a"), req(1, "b"), resolved_of(0), turn_done("u1", "completed")]) },
+        Counter { case: "m9", point: name.into(), otherwise: "one resolved twice", as_measured: v(base), changed: v(vec![req(0, "a"), req(1, "b"), resolved_of(0), resolved_of(0), resolved_of(1), turn_done("u1", "completed")]) },
+    ]
 }
 
 // ---- M10 --------------------------------------------------------------------------------
@@ -751,51 +1091,79 @@ fn m9_two_approvals_at_once(case: &Case) {
 /// developer instructions do not reach the model (the start's stay).
 fn m10_what_the_model_is_given(case: &Case) {
     let mut r = run(case, once(vec![]), Config::default());
-    let g1 = "MEASURED-GUIDE-START: run workriver brief.";
-    let t = thread_start(&mut r.codex, thread_params(&r.home, "user", json!({"developerInstructions": g1})));
-    let text = "MEASURED-GUIDE-PROMPT: the guide, prepended.\n\nMEASURED-DELIVERY: the delivery's text, whole.";
-    let check = |r: &mut Run, label: &str, guides: &[&str]| {
+    let t = thread_start(&mut r.codex, thread_params(&r.home, "user", json!({"developerInstructions": M10_GUIDE_START})));
+    let one = |r: &mut Run, label: &str| {
         let n = r.stream.calls().len();
         let m = r.codex.mark();
-        turn(&mut r.codex, &t, text, &format!("act-m10-{}", label.replace(' ', "-")));
-        r.codex.turn_end(m, None, STEP);
-        let calls = r.stream.calls();
-        let call = stream::Call { n, body: calls[n].clone() };
-        let dev = call.texts("developer");
-        let users = call.texts("user");
-        for g in guides {
-            let k = dev.iter().filter(|d| d.contains(g)).count();
-            case.finding(&format!("{label}: a developer message has {:?}", &g[..g.find(':').unwrap()]), verdict(k == 1), format!("{k} developer texts carry it"));
+        let tid = turn(&mut r.codex, &t, M10_TEXT, &format!("act-m10-{}", label.replace(' ', "-")));
+        r.codex.turn_end(m, Some(&tid), STEP).unwrap_or_else(|| point::broken("the turn did not end"));
+        if r.stream.calls().len() <= n {
+            point::broken("the turn's request did not reach the stream");
         }
-        // The history carries the earlier turns' messages: this turn's is the last, and it is
-        // there once more than in the request before it.
-        let before = if n == 0 { 0 } else { stream::Call { n: n - 1, body: calls[n - 1].clone() }.texts("user").iter().filter(|u| u.contains("MEASURED-")).count() };
-        let parts = users.iter().filter(|u| u.contains("MEASURED-")).count();
-        let last = users.last().map(String::as_str) == Some(text);
-        case.finding(&format!("{label}: the user message is the text, whole, once"), verdict(last && parts == before + 1), format!("the last user text is it {last}; texts with a marker {parts}, in the request before {before}"));
+        n
     };
-    check(&mut r, "after a start", &[g1]);
+    let a = one(&mut r, "after a start");
     r.codex.close();
     r.codex = start(case, &r.home, true, &[]);
-    let g2 = "MEASURED-GUIDE-RESUME: another guide.";
-    let mut p = thread_params(&r.home, "user", json!({"developerInstructions": g2}));
+    let mut p = thread_params(&r.home, "user", json!({"developerInstructions": M10_GUIDE_RESUME}));
     p["threadId"] = json!(t);
-    r.codex.call("thread/resume", p).expect("resume");
-    let n = r.stream.calls().len();
-    check(&mut r, "after a resume", &[]);
-    let call = stream::Call { n, body: r.stream.calls()[n].clone() };
-    let dev = call.texts("developer");
-    let (old, new) = (dev.iter().any(|d| d.contains("MEASURED-GUIDE-START")), dev.iter().any(|d| d.contains("MEASURED-GUIDE-RESUME")));
-    case.finding("after a resume: the resume's developerInstructions reach the model", verdict(new), format!("the start's guide present {old}; the resume's present {new}"));
+    r.codex.call("thread/resume", p).unwrap_or_else(|e| point::broken(e));
+    let b = one(&mut r, "after a resume");
     r.codex.close();
+    for p in judge_m10(&r.stream.calls(), a, b) {
+        case.point(p);
+    }
+}
+
+const M10_GUIDE_START: &str = "MEASURED-GUIDE-START: run workriver brief.";
+
+const M10_GUIDE_RESUME: &str = "MEASURED-GUIDE-RESUME: another guide.";
+
+const M10_TEXT: &str = "MEASURED-GUIDE-PROMPT: the guide, prepended.\n\nMEASURED-DELIVERY: the delivery's text, whole.";
+
+fn judge_m10(calls: &[Value], after_start: usize, after_resume: usize) -> Vec<Point> {
+    let texts = |n: usize, role: &str| stream::Call { n, body: calls[n].clone() }.texts(role);
+    let whole_once = |n: usize, label: &str| {
+        let users = texts(n, "user");
+        // The history carries the earlier turns' messages: this turn's is the last, and it is
+        // there once more than in the request before it.
+        let before = if n == 0 { 0 } else { texts(n - 1, "user").iter().filter(|u| u.contains("MEASURED-")).count() };
+        let parts = users.iter().filter(|u| u.contains("MEASURED-")).count();
+        Point::new(format!("{label}: the user message is the text, whole, once")).part("the last user text is it", Seen::is(Some(users.last().map(String::as_str) == Some(M10_TEXT)), "")).part("once more than before", Seen::eq(Some(parts), before + 1))
+    };
+    let dev = |n: usize, g: &str| texts(n, "developer").iter().filter(|d| d.contains(g)).count();
+    vec![
+        Point::new("after a start: a developer message has \"MEASURED-GUIDE-START\"").part("one developer text carries it", Seen::eq(Some(dev(after_start, "MEASURED-GUIDE-START")), 1)),
+        whole_once(after_start, "after a start"),
+        whole_once(after_resume, "after a resume"),
+        Point::new("after a resume: the resume's developerInstructions reach the model").part("a developer text carries it", Seen::is(Some(dev(after_resume, "MEASURED-GUIDE-RESUME") > 0), format!("the start's guide there: {}", dev(after_resume, "MEASURED-GUIDE-START") > 0))),
+    ]
+}
+
+fn counter_m10() -> Vec<Counter> {
+    let call = |dev: &[&str], users: &[&str]| {
+        let mut input: Vec<Value> = dev.iter().map(|d| json!({"type": "message", "role": "developer", "content": [{"type": "input_text", "text": d}]})).collect();
+        input.extend(users.iter().map(|u| json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": u}]})));
+        json!({"input": input})
+    };
+    let n1 = "after a start: a developer message has \"MEASURED-GUIDE-START\"";
+    let n2 = "after a start: the user message is the text, whole, once";
+    let n4 = "after a resume: the resume's developerInstructions reach the model";
+    let v = |calls: Vec<Value>, name: &str| verdict_of(&judge_m10(&calls, 0, 1), name);
+    let base = || vec![call(&[M10_GUIDE_START], &[M10_TEXT]), call(&[M10_GUIDE_START], &[M10_TEXT, M10_TEXT])];
+    vec![
+        Counter { case: "m10", point: n1.into(), otherwise: "the guide not given", as_measured: v(base(), n1), changed: v(vec![call(&[], &[M10_TEXT]), base()[1].clone()], n1) },
+        Counter { case: "m10", point: n2.into(), otherwise: "the text split in two", as_measured: v(base(), n2), changed: v(vec![call(&[M10_GUIDE_START], &["MEASURED-GUIDE-PROMPT: the guide, prepended.", "MEASURED-DELIVERY: the delivery's text, whole."]), base()[1].clone()], n2) },
+        Counter { case: "m10", point: n4.into(), otherwise: "the resume's guide given", as_measured: v(base(), n4), changed: v(vec![base()[0].clone(), call(&[M10_GUIDE_START, M10_GUIDE_RESUME], &[M10_TEXT, M10_TEXT])], n4) },
+    ]
 }
 
 // ---- M12 --------------------------------------------------------------------------------
 
 /// M12. Given: the model's stream answers 429 `usage_limit_reached`; then
 /// `account/rateLimits/read` with no account. Expected: the user message's echo before the
-/// usage error. 0.174.0: the echo, then an error with `codexErrorInfo` `usageLimitExceeded`,
-/// the turn failed; the read is refused ("codex account authentication required to read rate
+/// usage error, an error of the turn classed `usageLimitExceeded`, the turn failed. 0.174.0:
+/// as expected; the read is refused ("codex account authentication required to read rate
 /// limits").
 fn m12_usage_limit(case: &Case) {
     let script: Script = Box::new(|_c: &Call| Reply::Status(429, json!({"error": {"type": "usage_limit_reached", "message": "scripted quota", "resets_at": 1900000000, "plan_type": "plus"}})));
@@ -803,14 +1171,40 @@ fn m12_usage_limit(case: &Case) {
     let t = thread_start(&mut r.codex, thread_params(&r.home, "user", json!({})));
     let m = r.codex.mark();
     let id = turn(&mut r.codex, &t, "hello", "act-m12");
-    let end = r.codex.turn_end(m, Some(&id), STEP);
-    let fs = r.codex.frames();
-    let e = echo(&r.codex, m, "act-m12", Duration::ZERO).map(|x| x.0);
-    let err = fs.iter().enumerate().skip(m).find(|(_, f)| method(f) == "error").map(|(i, f)| (i, f.clone()));
-    case.finding("the echo before the usage error", verdict(matches!((e, &err), (Some(a), Some((b, _))) if a < *b)), format!("echo at {e:?}, error {err:?}; end {:?}; outline {:?}", end.map(|x| x.1["params"]["turn"]["status"].clone()), outline(&r.codex, m)));
+    r.codex.turn_end(m, Some(&id), STEP);
     let read = r.codex.call("account/rateLimits/read", json!({}));
-    case.finding("account/rateLimits/read with no account", Verdict::Found, format!("{read:?}"));
-    r.codex.close();
+    let frames = r.codex.close();
+    for p in judge_m12(&frames, m, &id, &read) {
+        case.point(p);
+    }
+}
+
+fn judge_m12(frames: &[Value], from: usize, turn_id: &str, read: &Result<Value, Value>) -> Vec<Point> {
+    let f = Frames(frames);
+    let e = echo_in(&f, from, "act-m12");
+    let err = f.find(from, |x| method(x) == "error" && str_at(x, "/params/turnId") == turn_id);
+    vec![
+        Point::new("the echo before the usage error")
+            .part("the echo, then the turn's error", Seen::before(e, err.map(|x| x.0)))
+            .part("classed usageLimitExceeded", Seen::eq(err.map(|x| str_at(x.1, "/params/error/codexErrorInfo")), "usageLimitExceeded"))
+            .part("the turn failed", Seen::eq(f.turn_end(turn_id).map(|x| x.1), "failed")),
+        Point::new("account/rateLimits/read with no account").part("refused for want of an account", Seen::is(Some(read.as_ref().err().and_then(|e| e["message"].as_str()).is_some_and(|m| m.contains("authentication required"))), format!("{read:?}"))),
+    ]
+}
+
+fn counter_m12() -> Vec<Counter> {
+    let echo = nf("item/started", json!({"item": {"type": "userMessage", "clientUserMessageId": "act-m12"}}));
+    let error = |info: &str| nf("error", json!({"turnId": "u1", "error": {"message": "x", "codexErrorInfo": info}}));
+    let refused: Result<Value, Value> = Err(json!({"message": "codex account authentication required to read rate limits"}));
+    let n1 = "the echo before the usage error";
+    let n2 = "account/rateLimits/read with no account";
+    let v = |fs: Vec<Value>, read: &Result<Value, Value>, name: &str| verdict_of(&judge_m12(&fs, 0, "u1", read), name);
+    let base = vec![echo.clone(), error("usageLimitExceeded"), turn_done("u1", "failed")];
+    vec![
+        Counter { case: "m12", point: n1.into(), otherwise: "a connection error in its place", as_measured: v(base.clone(), &refused, n1), changed: v(vec![echo.clone(), error("other"), turn_done("u1", "failed")], &refused, n1) },
+        Counter { case: "m12", point: n1.into(), otherwise: "the error before the echo", as_measured: v(base.clone(), &refused, n1), changed: v(vec![error("usageLimitExceeded"), echo.clone(), turn_done("u1", "failed")], &refused, n1) },
+        Counter { case: "m12", point: n2.into(), otherwise: "the read answered", as_measured: v(base.clone(), &refused, n2), changed: v(base, &Ok(json!({"rateLimits": {}})), n2) },
+    ]
 }
 
 // ---- M11 --------------------------------------------------------------------------------
@@ -823,13 +1217,22 @@ fn m11_largest_frame(case: &Case) {
     // list (the largest reply 0.174.0 sent in any case), a turn.
     let mut r = run(case, once(vec![]), Config::default());
     let t = thread_start(&mut r.codex, thread_params(&r.home, "user", json!({})));
-    let _ = r.codex.call("experimentalFeature/list", json!({"threadId": t}));
+    r.codex.call("experimentalFeature/list", json!({"threadId": t})).unwrap_or_else(|e| point::broken(e));
     let m = r.codex.mark();
-    turn(&mut r.codex, &t, "hello", "act-m11");
-    r.codex.turn_end(m, None, STEP);
+    let tid = turn(&mut r.codex, &t, "hello", "act-m11");
+    r.codex.turn_end(m, Some(&tid), STEP);
     r.codex.close();
     let (bytes, what) = codex::LARGEST.lock().unwrap().clone();
-    case.finding("the largest frame of the run is within the line reader's bound", verdict(bytes > 0 && bytes <= LINE_BOUND), format!("{bytes} bytes ({what}), over the cases this run made before it and its own; the bound {LINE_BOUND}"));
+    case.point(judge_m11(bytes, &what));
+}
+
+fn judge_m11(bytes: usize, what: &str) -> Point {
+    Point::new("the largest frame of the run is within the line reader's bound").part("within the bound", Seen::is(if bytes == 0 { None } else { Some(bytes <= LINE_BOUND) }, format!("{bytes} bytes ({what}); the bound {LINE_BOUND}")))
+}
+
+fn counter_m11() -> Vec<Counter> {
+    let name = "the largest frame of the run is within the line reader's bound";
+    vec![Counter { case: "m11", point: name.into(), otherwise: "a frame over the bound", as_measured: judge_m11(35885, "a reply").verdict(), changed: judge_m11(LINE_BOUND + 1, "a reply").verdict() }]
 }
 
 /// The line reader's bound on one frame of the harness (sidecar.md 4.1; the sidecar's
@@ -838,123 +1241,204 @@ const LINE_BOUND: usize = 64 * 1024 * 1024;
 
 // ---- M13 to M16 -------------------------------------------------------------------------
 
-/// One run per answer: the request, the answer, then what followed to the turn's end and a
-/// window after it.
-fn answered(case: &Case, label: &str, call: Value, cfg: Config, extra: Value, want: &str, answer: impl Fn(&Value) -> Option<Value>) -> Option<Value> {
+/// What one answer of M13 to M15 is expected to lead to (6.2: the turn goes on as the answer
+/// says): the item's allowed endings (None: no item checked) and the turn's status.
+fn answer_expected(option: &str) -> (Option<&'static [&'static str]>, &'static str) {
+    match option {
+        "accept" | "acceptForSession" | "acceptWithExecpolicyAmendment" => (Some(&["completed"]), "completed"),
+        "decline" => (Some(&["declined"]), "completed"),
+        // Cancel ends the turn; the item is not run.
+        "cancel" => (Some(&["declined", point::NONE]), "interrupted"),
+        _ => (None, "completed"),
+    }
+}
+
+/// One run per answer: the request, the answer, the frames to the turn's end and a window after
+/// it. The request is collected (none: the run could not collect); the answer is `answer` of it.
+fn answered(case: &Case, call: Value, cfg: Config, extra: Value, answer: impl Fn(&Value) -> Value) -> (Vec<Value>, Value, String) {
     let q = stream::Queue::new();
     q.call(call);
     let (mut r, _t, turn_id, m) = asked(case, &q, cfg, extra);
-    let Some((_, req)) = r.codex.request(m, STEP) else {
-        case.finding(label, Verdict::NotTriggered, format!("no request; outline {:?}", outline(&r.codex, m)));
-        r.codex.close();
-        return None;
-    };
-    if method(&req) != want {
-        case.finding(label, Verdict::NotTriggered, format!("another request: {}", method(&req)));
-        r.codex.close();
-        return None;
+    let (_, req) = r.codex.request(m, STEP).unwrap_or_else(|| point::broken(format!("no request; outline {:?}", outline(&r.codex, m))));
+    r.codex.answer(&req["id"], answer(&req));
+    r.codex.turn_end(m, Some(&turn_id), STEP);
+    std::thread::sleep(WINDOW);
+    (r.codex.close(), req, turn_id)
+}
+
+/// An answered approval: the request of `want`, resolved once before the turn's end, its item
+/// and its turn as `answer_expected` says of `option`.
+fn judge_answered(label: &str, want: &str, option: &str, frames: &[Value], req: &Value, turn_id: &str) -> Point {
+    let f = Frames(frames);
+    let (item, turn_status) = answer_expected(option);
+    let item = item.map(|a| (str_at(req, "/params/itemId"), a));
+    let a = point::answered(&f, &req["id"], item, turn_id, turn_status);
+    let p = Point::new(label).trigger("the request", Seen::eq(Some(method(req)), want)).part("the request names the turn", Seen::eq(req.pointer("/params/turnId").and_then(Value::as_str), turn_id));
+    let changes = f.item("completed", str_at(req, "/params/itemId")).and_then(|(_, x)| x.pointer("/params/item/changes")).map(|c| format!("the item's changes {c}")).unwrap_or_default();
+    let mut p = p.part("resolved before the turn's end", a.resolved).part("resolved once", a.resolved_once);
+    if let Some(i) = a.item {
+        p = p.part("the item", i);
     }
-    let Some(a) = answer(&req) else {
-        case.finding(label, Verdict::NotTriggered, format!("not offered: {:?}", req["params"].get("availableDecisions")));
-        r.codex.close();
-        return Some(req);
+    p.part("the turn", a.turn).note(changes)
+}
+
+fn counter_answered() -> Vec<Counter> {
+    let req = rq(0, "item/commandExecution/requestApproval", json!({"itemId": "c1", "turnId": "u1"}));
+    let fs = |res: usize, item: &str, turn: &str| {
+        let mut v = vec![req.clone()];
+        v.extend((0..res).map(|_| resolved_of(0)));
+        v.push(item_done("c1", "commandExecution", item));
+        v.push(turn_done("u1", turn));
+        v
     };
-    let at = r.codex.mark();
-    r.codex.answer(&req["id"], a);
-    let what = after(&r.codex, at, &req["id"], &turn_id);
-    let item_id = str_at(&req, "/params/itemId").to_string();
-    let item = item_completed(&r.codex, m, &item_id, Duration::ZERO).map(|(_, f)| f["params"]["item"].clone());
-    let state = item.as_ref().map(|i| format!("{} {}", i["type"], i["status"])).unwrap_or_else(|| "no item/completed of it".into());
-    let diff = item.as_ref().and_then(|i| i.get("changes")).map(|c| c.to_string()).unwrap_or_default();
-    case.finding(label, Verdict::Found, format!("the item: {state}; {what}{}", if diff.is_empty() { String::new() } else { format!("; the item's changes {diff}") }));
-    r.codex.close();
-    Some(req)
+    let w = "item/commandExecution/requestApproval";
+    let v = |f: Vec<Value>, option: &str| judge_answered("command, accept", w, option, &f, &req, "u1").verdict();
+    let name = "command, accept";
+    vec![
+        Counter { case: "m13", point: name.into(), otherwise: "no resolved", as_measured: v(fs(1, "completed", "completed"), "accept"), changed: v(fs(0, "completed", "completed"), "accept") },
+        Counter { case: "m13", point: name.into(), otherwise: "resolved twice", as_measured: v(fs(1, "completed", "completed"), "accept"), changed: v(fs(2, "completed", "completed"), "accept") },
+        Counter { case: "m13", point: name.into(), otherwise: "accepted but the item declined", as_measured: v(fs(1, "completed", "completed"), "accept"), changed: v(fs(1, "declined", "completed"), "accept") },
+        Counter { case: "m13", point: name.into(), otherwise: "the turn not ended", as_measured: v(fs(1, "completed", "completed"), "accept"), changed: v(vec![req.clone(), resolved_of(0), item_done("c1", "commandExecution", "completed")], "accept") },
+        Counter { case: "m13", point: "command, cancel".into(), otherwise: "cancelled but the turn completed", as_measured: v(fs(1, "declined", "interrupted"), "cancel"), changed: v(fs(1, "declined", "completed"), "cancel") },
+        Counter { case: "m13", point: "command, cancel".into(), otherwise: "cancelled but the command ran", as_measured: v(fs(1, "declined", "interrupted"), "cancel"), changed: v(fs(1, "completed", "interrupted"), "cancel") },
+    ]
 }
 
 /// M13. Given: a command approval, answered once with each option it offers. Expected (6.2):
-/// each answer is resolved and the turn goes on as the answer says. 0.174.0: offers `accept`,
-/// `acceptWithExecpolicyAmendment`, `cancel`; the first two: resolved, item completed, turn
-/// completed; `cancel`: item declined, turn interrupted; `decline` and `acceptForSession` are
-/// not offered.
+/// each answer is resolved once before the turn's end, and the turn goes on as the answer says
+/// (`answer_expected`). 0.174.0: offers `accept`, `acceptWithExecpolicyAmendment`, `cancel`, each
+/// as expected; `decline` and `acceptForSession` are not offered (not triggered: baseline only).
 fn m13_command_approval_answered(case: &Case) {
+    let w = "item/commandExecution/requestApproval";
     let call = || stream::escalated("call_cmd", "/bin/echo m13");
-    let probe = answered(case, "probe: the options offered", call(), Config::default(), json!({}), "item/commandExecution/requestApproval", |_| None).expect("a command approval");
+    let (frames, probe, turn_id) = answered(case, call(), Config::default(), json!({}), |_| json!({"decision": "cancel"}));
     let offered = probe["params"]["availableDecisions"].as_array().cloned().unwrap_or_default();
-    case.rec.note("offered", json!(offered));
-    let names: Vec<String> = offered.iter().map(|o| o.as_str().map(str::to_string).unwrap_or_else(|| o.as_object().unwrap().keys().next().unwrap().clone())).collect();
-    for opt in ["accept", "acceptForSession", "acceptWithExecpolicyAmendment", "decline", "cancel"] {
+    let names = decision_names(&probe).unwrap_or_default();
+    case.point(Point::new("probe: the options offered").trigger("the request", Seen::eq(Some(method(&probe)), w)).part("the options", Seen::eq(Some(names.clone()), OFFERED.iter().map(|s| s.to_string()).collect())));
+    case.point(judge_answered("command, cancel", w, "cancel", &frames, &probe, &turn_id));
+    for opt in ["accept", "acceptForSession", "acceptWithExecpolicyAmendment", "decline"] {
         let Some(k) = names.iter().position(|n| n == opt) else {
-            case.finding(&format!("command, {opt}"), Verdict::NotTriggered, format!("not offered; offered {names:?}"));
+            case.point(Point::new(format!("command, {opt}")).trigger("the option offered", Seen::No(format!("offered {names:?}"))).part("-", Seen::NotSeen(String::new())));
             continue;
         };
         let decision = offered[k].clone();
-        answered(case, &format!("command, {opt}"), call(), Config::default(), json!({}), "item/commandExecution/requestApproval", |_| Some(json!({"decision": decision})));
+        let (frames, req, turn_id) = answered(case, call(), Config::default(), json!({}), |_| json!({"decision": decision}));
+        case.point(judge_answered(&format!("command, {opt}"), w, opt, &frames, &req, &turn_id));
     }
 }
 
 /// M14. Given: a file approval under a read-only sandbox, answered `accept`,
-/// `acceptForSession`, `decline`, `cancel`. Expected (6.2): as for commands. 0.174.0: accept
-/// and acceptForSession: item completed, turn completed; decline: item declined, turn
-/// completed; cancel: no `item/completed`, turn interrupted; the diff is in the item's
-/// `changes`.
+/// `acceptForSession`, `decline`, `cancel`. Expected (6.2): as for commands. 0.174.0: accept,
+/// acceptForSession and decline as expected; cancel: no `item/completed`, turn interrupted;
+/// the diff is in the item's `changes`.
 fn m14_file_approval_answered(case: &Case) {
+    let w = "item/fileChange/requestApproval";
     for opt in ["accept", "acceptForSession", "decline", "cancel"] {
-        answered(case, &format!("file, {opt}"), stream::add_file("call_file", "approved.txt"), Config::default(), json!({"sandbox": "read-only"}), "item/fileChange/requestApproval", |req| {
-            case.rec.note("file request", json!({"availableDecisions": req["params"].get("availableDecisions")}));
-            Some(json!({"decision": opt}))
-        });
+        let (frames, req, turn_id) = answered(case, stream::add_file("call_file", "approved.txt"), Config::default(), json!({"sandbox": "read-only"}), |_| json!({"decision": opt}));
+        case.point(judge_answered(&format!("file, {opt}"), w, opt, &frames, &req, &turn_id));
     }
 }
 
 /// M15. Given: a permissions approval, answered with a grant for the turn, for the session, and
-/// a denial. Expected: resolved, the turn goes on. 0.174.0: resolved, then the turn completed,
-/// all three; no frame says what was granted, and no item.
+/// a denial. Expected: resolved once before the turn's end, the turn goes on (completed). There
+/// is no item. 0.174.0: as expected, all three; no frame says what was granted.
 fn m15_permissions_approval_answered(case: &Case) {
     let cfg = Config { features: "request_permissions_tool = true", ..Default::default() };
     for (label, scope, grant) in [("permissions, grant for the turn", "turn", true), ("permissions, grant for the session", "session", true), ("permissions, denial", "turn", false)] {
-        let call = |h_work: &str| stream::function("call_perm", "request_permissions", json!({"reason": "Read the measured directory", "permissions": {"file_system": {"read": [h_work]}}}));
-        // The directory is the run's own; the stream's script is made before it, so the call names
-        // the run's working directory through a placeholder Codex resolves as written.
+        // The call names the run's working directory, which exists only once the run is made.
         let q = stream::Queue::new();
-        let (mut r, _t, turn_id, m) = {
-            let stream_ = Stream::start(case.rec.clone(), q.script());
-            let home = Home::new(&case.rec, &stream_.base_url(), cfg.top, cfg.features, cfg.tables);
-            q.call(call(&home.work_str()));
-            let mut codex = start(case, &home, true, &[]);
-            let t = thread_start(&mut codex, thread_params(&home, "user", json!({})));
-            let m = codex.mark();
-            let id = turn(&mut codex, &t, "go", "act-1");
-            (Run { stream: stream_, home, codex }, t, id, m)
-        };
-        let Some((_, req)) = r.codex.request(m, STEP).filter(|(_, f)| method(f) == "item/permissions/requestApproval") else {
-            case.finding(label, Verdict::NotTriggered, format!("no permissions request; outline {:?}", outline(&r.codex, m)));
-            r.codex.close();
-            continue;
-        };
+        let stream_ = Stream::start(case.rec.clone(), q.script());
+        let home = Home::new(&case.rec, &stream_.base_url(), cfg.top, cfg.features, cfg.tables);
+        q.call(stream::function("call_perm", "request_permissions", json!({"reason": "Read the measured directory", "permissions": {"file_system": {"read": [home.work_str()]}}})));
+        let mut c = start(case, &home, true, &[]);
+        let t = thread_start(&mut c, thread_params(&home, "user", json!({})));
+        let m = c.mark();
+        let turn_id = turn(&mut c, &t, "go", "act-1");
+        let (_, req) = c.request(m, STEP).unwrap_or_else(|| point::broken(format!("no request; outline {:?}", outline(&c, m))));
         let asked_for = req["params"]["permissions"].clone();
-        let at = r.codex.mark();
-        r.codex.answer(&req["id"], json!({"permissions": if grant { asked_for.clone() } else { json!({}) }, "scope": scope}));
-        let what = after(&r.codex, at, &req["id"], &turn_id);
-        let says = r.codex.frames()[at..].iter().filter(|f| f.to_string().contains("granted") || method(f).contains("ermission")).map(|f| method(f).to_string()).collect::<Vec<_>>();
-        case.finding(label, Verdict::Found, format!("asked {asked_for}; {what}; frames that may say what was granted: {says:?}"));
-        r.codex.close();
+        c.answer(&req["id"], json!({"permissions": if grant { asked_for } else { json!({}) }, "scope": scope}));
+        c.turn_end(m, Some(&turn_id), STEP);
+        std::thread::sleep(WINDOW);
+        let frames = c.close();
+        case.point(judge_answered(label, "item/permissions/requestApproval", "permissions", &frames, &req, &turn_id));
     }
 }
 
-/// M16. Given: a command that needs the network under the sandbox. Expected: Codex offers
-/// `applyNetworkPolicyAmendment`. 0.174.0: not triggered, the command ran with no request.
+/// M16. Given: a command that needs the network under the sandbox: a request to a listener the
+/// test starts on 127.0.0.1 (no other host). Expected: Codex asks, offering
+/// `applyNetworkPolicyAmendment`. 0.174.0: not triggered (baseline only): no request; the
+/// command ran, curl failed, the listener got no connection.
 fn m16_amend_network(case: &Case) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (h, s) = (hits.clone(), stop.clone());
+    let server = std::thread::spawn(move || {
+        for conn in listener.incoming() {
+            if s.load(std::sync::atomic::Ordering::SeqCst) {
+                break;
+            }
+            if let Ok(mut c) = conn {
+                h.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let _ = std::io::Write::write_all(&mut c, b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            }
+        }
+    });
     let q = stream::Queue::new();
-    q.call(stream::command("call_net", "/usr/bin/curl -sS -m 5 https://example.com -o /dev/null; echo exit=$?"));
+    q.call(stream::command("call_net", &format!("/usr/bin/curl -sS -m 5 -o /dev/null http://127.0.0.1:{port}/")));
     let (mut r, _t, turn_id, m) = asked(case, &q, Config::default(), json!({}));
-    let req = r.codex.request(m, WINDOW);
-    let offered = req.as_ref().map(|(_, f)| f["params"]["availableDecisions"].to_string()).unwrap_or_default();
-    if let Some((_, f)) = &req {
+    let req = r.codex.request(m, WINDOW).map(|x| x.1);
+    if let Some(f) = &req {
         r.codex.answer(&f["id"], json!({"decision": "cancel"}));
     }
-    r.codex.turn_end(m, Some(&turn_id), STEP);
-    case.finding("applyNetworkPolicyAmendment offered", if offered.contains("applyNetworkPolicyAmendment") { Verdict::Found } else { Verdict::NotTriggered }, format!("request {:?}, offered {offered}; outline {:?}", req.map(|x| method(&x.1).to_string()), outline(&r.codex, m)));
-    r.codex.close();
+    r.codex.turn_end(m, Some(&turn_id), STEP).unwrap_or_else(|| point::broken("the turn did not end"));
+    let frames = r.codex.close();
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    let _ = std::net::TcpStream::connect(("127.0.0.1", port));
+    let _ = server.join();
+    // Our own connection that stops the listener is not counted: it comes after the stop.
+    for p in judge_m16(&frames, &turn_id, req.as_ref(), hits.load(std::sync::atomic::Ordering::SeqCst)) {
+        case.point(p);
+    }
+}
+
+fn judge_m16(frames: &[Value], turn_id: &str, req: Option<&Value>, hits: usize) -> Vec<Point> {
+    let f = Frames(frames);
+    let ended = f.turn_end(turn_id).is_some();
+    let item = f.item("completed", "call_net").map(|x| x.1);
+    let exit = item.and_then(|i| i.pointer("/params/item/exitCode")).and_then(Value::as_i64);
+    let asked = match (req, ended) {
+        (Some(q), _) => Seen::Yes(method(q).to_string()),
+        (None, true) => Seen::No(format!("the turn ended with no request; the command {}; the listener's connections {hits}", match (item, exit) { (None, _) => "not executed (no item/completed)".to_string(), (Some(_), e) => format!("executed, exit {e:?}") })),
+        (None, false) => Seen::NotSeen("no request, no end".into()),
+    };
+    let offered = req.and_then(decision_names);
+    let not_asked = match &asked {
+        Seen::Yes(m) => Seen::No(format!("a request came: {m}")),
+        Seen::No(_) => Seen::Yes("no request up to the turn's end".into()),
+        Seen::NotSeen(w) => Seen::NotSeen(w.clone()),
+    };
+    vec![
+        Point::new("applyNetworkPolicyAmendment offered").trigger("a request", asked).part("offered", Seen::is(offered.as_ref().map(|o| o.iter().any(|n| n == "applyNetworkPolicyAmendment")), format!("{offered:?}"))),
+        Point::new("without a request, the sandbox kept the command off the network")
+            .trigger("no request", not_asked)
+            .part("the command executed (its item completed)", Seen::is(if ended { Some(item.is_some()) } else { None }, format!("{:?}", item.map(|i| str_at(i, "/params/item/status")))))
+            .part("curl failed", Seen::is(exit.map(|e| e != 0), format!("exit {exit:?}")))
+            .part("the listener got no connection", Seen::eq(Some(hits), 0)),
+    ]
+}
+
+fn counter_m16() -> Vec<Counter> {
+    let done = |exit: i64| nf("item/completed", json!({"item": {"id": "call_net", "status": "failed", "exitCode": exit}}));
+    let name = "without a request, the sandbox kept the command off the network";
+    let v = |f: Vec<Value>, hits: usize| verdict_of(&judge_m16(&f, "u1", None, hits), name);
+    let base = v(vec![done(7), turn_done("u1", "completed")], 0);
+    vec![
+        Counter { case: "m16", point: name.into(), otherwise: "curl reached the listener", as_measured: base, changed: v(vec![done(0), turn_done("u1", "completed")], 1) },
+        Counter { case: "m16", point: name.into(), otherwise: "the command not executed", as_measured: base, changed: v(vec![turn_done("u1", "completed")], 0) },
+        Counter { case: "m16", point: name.into(), otherwise: "a request came", as_measured: base, changed: verdict_of(&judge_m16(&[turn_done("u1", "completed")], "u1", Some(&rq(0, "item/commandExecution/requestApproval", json!({}))), 0), name) },
+    ]
 }
 
 // ---- M17 --------------------------------------------------------------------------------
@@ -962,14 +1446,14 @@ fn m16_amend_network(case: &Case) {
 /// M17. Given: an approval of each kind (command, file, permissions) left unanswered through
 /// one window of silence, and through a steer of its turn. Expected (the premise): nothing but
 /// an answer ends it. 0.174.0: none ended within the window or through a steer (the steer is
-/// answered `{turnId}`): unknown beyond the window.
+/// answered with the running turn's id): unknown beyond the window.
 fn m17_unanswered_approvals(case: &Case) {
-    let kinds: Vec<(&str, Box<dyn Fn(&Home) -> Value>, Config, Value)> = vec![
-        ("command", Box::new(|_| stream::escalated("call_c", "/bin/echo m17")), Config::default(), json!({})),
-        ("file", Box::new(|_| stream::add_file("call_f", "m17.txt")), Config::default(), json!({"sandbox": "read-only"})),
-        ("permissions", Box::new(|h: &Home| stream::function("call_p", "request_permissions", json!({"reason": "Read it", "permissions": {"file_system": {"read": [h.work_str()]}}}))), Config { features: "request_permissions_tool = true", ..Default::default() }, json!({})),
+    let kinds: Vec<(&str, &str, Box<dyn Fn(&Home) -> Value>, Config, Value)> = vec![
+        ("command", "item/commandExecution/requestApproval", Box::new(|_| stream::escalated("call_c", "/bin/echo m17")), Config::default(), json!({})),
+        ("file", "item/fileChange/requestApproval", Box::new(|_| stream::add_file("call_f", "m17.txt")), Config::default(), json!({"sandbox": "read-only"})),
+        ("permissions", "item/permissions/requestApproval", Box::new(|h: &Home| stream::function("call_p", "request_permissions", json!({"reason": "Read it", "permissions": {"file_system": {"read": [h.work_str()]}}}))), Config { features: "request_permissions_tool = true", ..Default::default() }, json!({})),
     ];
-    for (kind, call, cfg, extra) in kinds {
+    for (kind, want, call, cfg, extra) in kinds {
         let q = stream::Queue::new();
         let stream_ = Stream::start(case.rec.clone(), q.script());
         let home = Home::new(&case.rec, &stream_.base_url(), cfg.top, cfg.features, cfg.tables);
@@ -978,80 +1462,155 @@ fn m17_unanswered_approvals(case: &Case) {
         let t = thread_start(&mut c, thread_params(&home, "user", extra));
         let m = c.mark();
         let turn_id = turn(&mut c, &t, "go", "act-m17");
-        let Some((_, req)) = c.request(m, STEP) else {
-            case.finding(&format!("{kind}: unanswered"), Verdict::NotTriggered, format!("no request; outline {:?}", outline(&c, m)));
-            c.close();
-            continue;
-        };
-        let at = c.mark();
+        let (_, req) = c.request(m, STEP).unwrap_or_else(|| point::broken(format!("no request; outline {:?}", outline(&c, m))));
+        let silence = c.mark();
         std::thread::sleep(WINDOW);
-        let quiet = resolved(&c, at, &req["id"], Duration::ZERO).is_none() && c.turn_end(at, None, Duration::ZERO).is_none();
-        case.finding(&format!("{kind}: through one window of silence"), if quiet { Verdict::Unknown } else { Verdict::Found }, if quiet { format!("nothing ended it: unknown beyond the window ({WINDOW:?})") } else { format!("ended: {:?}", outline(&c, at)) });
-        let at = c.mark();
+        let steered = c.mark();
         let steer = c.call("turn/steer", json!({"threadId": t, "expectedTurnId": turn_id, "input": [{"type": "text", "text": "steer"}]}));
+        if steer.as_ref().ok().map(|s| str_at(s, "/turnId")) != Some(turn_id.as_str()) {
+            point::broken(format!("the steer was not taken: {steer:?}"));
+        }
         std::thread::sleep(WINDOW);
-        let res = resolved(&c, at, &req["id"], Duration::ZERO);
-        case.finding(&format!("{kind}: through a steer of its turn"), if res.is_none() { Verdict::Unknown } else { Verdict::Found }, format!("steer reply {steer:?}; resolved {}; outline {:?}", res.is_some(), outline(&c, at)));
+        let answered_at = c.mark();
         let _ = c.call("turn/interrupt", json!({"threadId": t, "turnId": turn_id}));
-        c.turn_end(at, Some(&turn_id), STEP);
-        c.close();
+        c.turn_end(answered_at, Some(&turn_id), STEP).unwrap_or_else(|| point::broken("the interrupted turn did not end"));
+        let frames = c.close();
+        for p in judge_m17(kind, want, &frames, &req, &turn_id, [silence, steered, answered_at]) {
+            case.point(p);
+        }
     }
+}
+
+/// Nothing but an answer ends the request: within `[from, to)` no `resolved` of it and no end of
+/// its turn (seen: NotFound); none seen is Unknown beyond the window.
+fn judge_m17(kind: &str, want: &str, frames: &[Value], req: &Value, turn_id: &str, at: [usize; 3]) -> Vec<Point> {
+    let f = Frames(frames);
+    let within = |from: usize, to: usize| {
+        let res = f.resolved(&req["id"]).into_iter().find(|i| (from..to).contains(i));
+        let end = f.turn_end(turn_id).map(|e| e.0).filter(|i| (from..to).contains(i));
+        match (res, end) {
+            (None, None) => Seen::NotSeen("nothing ended it: unknown beyond the window".into()),
+            other => Seen::No(format!("ended: resolved at {:?}, the turn's end at {:?}", other.0, other.1)),
+        }
+    };
+    let trigger = Seen::is(Some(method(req) == want && str_at(req, "/params/turnId") == turn_id), format!("{} of turn {}", method(req), str_at(req, "/params/turnId")));
+    vec![
+        Point::new(format!("{kind}: through one window of silence")).trigger("the request of the turn", trigger.clone()).part("not ended", within(at[0], at[1])),
+        Point::new(format!("{kind}: through a steer of its turn")).trigger("the request of the turn", trigger).part("not ended", within(at[1], at[2])),
+    ]
+}
+
+fn counter_m17() -> Vec<Counter> {
+    let req = rq(0, "item/commandExecution/requestApproval", json!({"turnId": "u1"}));
+    let name = "command: through a steer of its turn";
+    let w = "item/commandExecution/requestApproval";
+    let v = |f: Vec<Value>| verdict_of(&judge_m17("command", w, &f, &req, "u1", [1, 2, 4]), name);
+    let quiet = vec![req.clone(), nf("x", json!({})), nf("x", json!({})), nf("x", json!({})), turn_done("u1", "interrupted")];
+    vec![
+        Counter { case: "m17", point: name.into(), otherwise: "the steer resolved it", as_measured: v(quiet.clone()), changed: v(vec![req.clone(), nf("x", json!({})), resolved_of(0), nf("x", json!({})), turn_done("u1", "interrupted")]) },
+        Counter { case: "m17", point: name.into(), otherwise: "the steer ended the turn", as_measured: v(quiet), changed: v(vec![req.clone(), nf("x", json!({})), turn_done("u1", "interrupted")]) },
+    ]
 }
 
 // ---- M18 --------------------------------------------------------------------------------
 
 /// M18. Given: an answer `accept` and an interrupt written back to back, in both orders, eight
-/// runs each. Expected: one of them wins, and the frames say which. 0.174.0: in all 16 runs the
-/// request is resolved before the turn ends, the item declined or failed (both in each order),
-/// the turn interrupted; the command never completed as run.
+/// runs each. Expected: in every run one of them wins and the frames say which: the request
+/// resolved before the turn's end, and either the answer won (the item completed) or the
+/// interrupt did (the item declined or failed, the turn interrupted). 0.174.0: in all 16 runs
+/// the interrupt won.
 fn m18_answer_and_interrupt(case: &Case) {
     for answer_first in [true, false] {
         let q = stream::Queue::new();
         let mut r = run(case, q.script(), Config::default());
-        let mut tally = std::collections::BTreeMap::<String, usize>::new();
+        let mut runs = Vec::new();
         for k in 0..8 {
             // The call alone: an interrupted turn asks the model for nothing more.
             q.push(stream::items("resp_m18", vec![stream::escalated(&format!("call_m18_{k}"), "/bin/echo m18")]));
             let t = thread_start(&mut r.codex, thread_params(&r.home, "user", json!({})));
             let m = r.codex.mark();
             let turn_id = turn(&mut r.codex, &t, "go", &format!("act-m18-{k}"));
-            let (_, req) = r.codex.request(m, STEP).expect("a request");
-            let at = r.codex.mark();
+            let (_, req) = r.codex.request(m, STEP).unwrap_or_else(|| point::broken("no request"));
             let interrupt = json!({"id": 9000 + k, "method": "turn/interrupt", "params": {"threadId": t, "turnId": turn_id}});
             let ans = json!({"id": req["id"], "result": {"decision": "accept"}});
             let (a, b) = if answer_first { (ans, interrupt) } else { (interrupt, ans) };
             r.codex.write(&a);
             r.codex.write(&b);
-            let end = r.codex.turn_end(at, Some(&turn_id), STEP);
+            r.codex.turn_end(m, Some(&turn_id), STEP).unwrap_or_else(|| point::broken("the turn did not end"));
             std::thread::sleep(Duration::from_millis(500));
-            let res = resolved(&r.codex, at, &req["id"], Duration::ZERO).map(|x| x.0);
-            let item = item_completed(&r.codex, m, str_at(&req, "/params/itemId"), Duration::ZERO).map(|(i, f)| (i, f["params"]["item"]["status"].as_str().unwrap_or("").to_string(), f["params"]["item"]["exitCode"].clone()));
-            let endi = end.as_ref().map(|x| x.0);
-            let order = match (res, endi) {
-                (Some(x), Some(y)) if x < y => "resolved before the end",
-                (Some(_), Some(_)) => "resolved after the end",
-                (None, Some(_)) => "no resolved (0.5 s after the end)",
-                _ => "no end",
-            };
-            let line = format!("{order}; item {:?}; turn {}", item.as_ref().map(|i| format!("{} exit {}", i.1, i.2)), end.map(|e| e.1["params"]["turn"]["status"].to_string()).unwrap_or_default());
-            *tally.entry(line.clone()).or_default() += 1;
-            case.rec.note("m18 run", json!({"answer_first": answer_first, "k": k, "says": line}));
+            runs.push((req, turn_id));
         }
-        case.finding(&format!("{} first, eight runs", if answer_first { "the answer" } else { "the interrupt" }), Verdict::Found, format!("{tally:?}"));
-        r.codex.close();
+        let frames = r.codex.close();
+        for p in judge_m18(&format!("{} first, eight runs", if answer_first { "the answer" } else { "the interrupt" }), &frames, &runs) {
+            case.point(p);
+        }
     }
+}
+
+fn judge_m18(label: &str, frames: &[Value], runs: &[(Value, String)]) -> Vec<Point> {
+    let f = Frames(frames);
+    let mut one = Point::new(label);
+    let mut interrupt = Point::new(format!("{label}: the interrupt won every run"));
+    let mut tally = std::collections::BTreeMap::<String, usize>::new();
+    for (k, (req, turn_id)) in runs.iter().enumerate() {
+        let item_id = str_at(req, "/params/itemId");
+        let a = point::answered(&f, &req["id"], None, turn_id, "interrupted");
+        let ended = f.turn_end(turn_id).is_some();
+        let answer_won = point::item_ended(&f, item_id, &["completed"], ended);
+        let interrupt_won = match (&point::item_ended(&f, item_id, &["declined", "failed"], ended), &a.turn) {
+            (Seen::Yes(w), Seen::Yes(_)) => Seen::Yes(w.clone()),
+            (Seen::NotSeen(w), _) | (_, Seen::NotSeen(w)) => Seen::NotSeen(w.clone()),
+            (i, t) => Seen::No(format!("{i:?}; {t:?}")),
+        };
+        let won = match (&answer_won, &interrupt_won) {
+            (Seen::Yes(w), _) => Seen::Yes(format!("the answer: {w}")),
+            (_, Seen::Yes(w)) => Seen::Yes(format!("the interrupt: {w}")),
+            (Seen::NotSeen(w), _) | (_, Seen::NotSeen(w)) => Seen::NotSeen(w.clone()),
+            _ => Seen::No(format!("neither: {answer_won:?}; {interrupt_won:?}")),
+        };
+        *tally.entry(format!("{won:?}")).or_default() += 1;
+        one = one.part(&format!("run {k}: resolved before the end"), a.resolved).part(&format!("run {k}: one wins"), won);
+        interrupt = interrupt.part(&format!("run {k}"), interrupt_won);
+    }
+    vec![one.note(format!("{tally:?}")), interrupt]
+}
+
+fn counter_m18() -> Vec<Counter> {
+    let req = rq(0, "item/commandExecution/requestApproval", json!({"itemId": "c0", "turnId": "u0"}));
+    let runs = vec![(req.clone(), "u0".to_string())];
+    let fs = |resolved_first: bool, item: Option<&str>, turn: &str| {
+        let mut v = vec![req.clone()];
+        if resolved_first {
+            v.push(resolved_of(0));
+        }
+        if let Some(i) = item {
+            v.push(item_done("c0", "commandExecution", i));
+        }
+        v.push(turn_done("u0", turn));
+        if !resolved_first {
+            v.push(resolved_of(0));
+        }
+        v
+    };
+    let n1 = "the answer first, eight runs";
+    let n2 = "the answer first, eight runs: the interrupt won every run";
+    let v = |f: Vec<Value>, n: &str| verdict_of(&judge_m18("the answer first, eight runs", &f, &runs), n);
+    vec![
+        Counter { case: "m18", point: n1.into(), otherwise: "resolved after the end", as_measured: v(fs(true, Some("declined"), "interrupted"), n1), changed: v(fs(false, Some("declined"), "interrupted"), n1) },
+        Counter { case: "m18", point: n1.into(), otherwise: "neither won: declined, the turn completed", as_measured: v(fs(true, Some("declined"), "interrupted"), n1), changed: v(fs(true, Some("declined"), "completed"), n1) },
+        Counter { case: "m18", point: n2.into(), otherwise: "the answer won", as_measured: v(fs(true, Some("declined"), "interrupted"), n2), changed: v(fs(true, Some("completed"), "interrupted"), n2) },
+    ]
 }
 
 // ---- M19 --------------------------------------------------------------------------------
 
 /// M19. Given: a configuration that drops `WORKRIVER_*` and replaces the PATH; the five
 /// variables set at a start and at a resume; the control with nothing set. Expected: the five
-/// reach the tool. 0.174.0: they do, at a start and at a resume, with Codex's own folder before
-/// the PATH given; the control loses the four.
+/// reach the tool; in the control the four are empty. 0.174.0: as expected, at a start and at a
+/// resume, with Codex's own folder before the PATH given.
 fn m19_tool_environment(case: &Case) {
     let tables = "[shell_environment_policy]\nexclude = [\"WORKRIVER_*\"]\nset = { PATH = \"/usr/bin:/bin\" }\n";
     let host = [("WORKRIVER_TOKEN", "host-value"), ("WORKRIVER_AGENT", "host/1/value"), ("WORKRIVER_HOME", "/nonexistent/host"), ("WORKRIVER_PORT", "1")];
-    let print = "printf '%s\\n' \"T=$WORKRIVER_TOKEN\" \"A=$WORKRIVER_AGENT\" \"H=$WORKRIVER_HOME\" \"P=$WORKRIVER_PORT\" \"PATH=$PATH\"";
     for set in [true, false] {
         let q = stream::Queue::new();
         let stream_ = Stream::start(case.rec.clone(), q.script());
@@ -1065,22 +1624,52 @@ fn m19_tool_environment(case: &Case) {
                 c = start(case, &home, true, &host);
                 let mut p = thread_params(&home, "user", cfg.clone());
                 p["threadId"] = json!(t);
-                c.call("thread/resume", p).expect("resume");
+                c.call("thread/resume", p).unwrap_or_else(|e| point::broken(e));
             }
             let call_id = format!("call_env_{label}");
-            q.call(stream::command(&call_id, print));
+            q.call(stream::command(&call_id, M19_PRINT));
             let m = c.mark();
-            turn(&mut c, &t, "print", &format!("act-m19-{label}"));
-            let out = item_completed(&c, m, &call_id, STEP).map(|(_, f)| f["params"]["item"]["aggregatedOutput"].as_str().unwrap_or("").to_string()).unwrap_or_default();
-            c.turn_end(m, None, STEP);
-            let want = five(TOKEN);
-            let ok = out.contains(&format!("T={TOKEN}")) && out.contains("A=measure/1/agent") && out.contains("H=/nonexistent/workriver-home") && out.contains("P=47999") && out.lines().any(|l| l.starts_with("PATH=") && l.ends_with(want["PATH"].as_str().unwrap()));
-            let lost = out.contains("T=\n") && out.contains("A=\n");
-            let (point, v) = if set { (format!("the five set, at a {label}"), verdict(ok)) } else { (format!("control, nothing set, at a {label}: the four lost"), verdict(lost)) };
-            case.finding(&point, v, format!("the tool printed {out:?}"));
+            let turn_id = turn(&mut c, &t, "print", &format!("act-m19-{label}"));
+            let (_, done) = item_completed(&c, m, &call_id, STEP).unwrap_or_else(|| point::broken("the command's item did not complete"));
+            c.turn_end(m, Some(&turn_id), STEP).unwrap_or_else(|| point::broken("the turn did not end"));
+            case.point(judge_m19(set, label, &done));
         }
         c.close();
     }
+}
+
+const M19_PRINT: &str = "printf '%s\\n' \"WORKRIVER_TOKEN=$WORKRIVER_TOKEN\" \"WORKRIVER_AGENT=$WORKRIVER_AGENT\" \"WORKRIVER_HOME=$WORKRIVER_HOME\" \"WORKRIVER_PORT=$WORKRIVER_PORT\" \"PATH=$PATH\"";
+
+/// The tool's printed variables (from its completed item) against the five, or, in the control,
+/// the four empty. Codex puts a folder of its own before the PATH given.
+fn judge_m19(set: bool, label: &str, done: &Value) -> Point {
+    let out = done.pointer("/params/item/aggregatedOutput").and_then(Value::as_str);
+    let line = |k: &str| out.and_then(|o| o.lines().find_map(|l| l.strip_prefix(&format!("{k}=")).map(str::to_string)));
+    let want = five(TOKEN);
+    let mut p = Point::new(if set { format!("the five set, at a {label}") } else { format!("control, nothing set, at a {label}: the four lost") })
+        .part("the command exited 0", Seen::eq(done.pointer("/params/item/exitCode").and_then(Value::as_i64), 0));
+    for k in ["WORKRIVER_TOKEN", "WORKRIVER_AGENT", "WORKRIVER_HOME", "WORKRIVER_PORT"] {
+        let expected = if set { want[k].as_str().unwrap().to_string() } else { String::new() };
+        p = p.part(k, Seen::eq(line(k), expected));
+    }
+    if set {
+        let path = want["PATH"].as_str().unwrap();
+        p = p.part("PATH ends with the one given", Seen::is(line("PATH").map(|l| l.ends_with(path)), format!("{:?}", line("PATH"))));
+    }
+    p
+}
+
+fn counter_m19() -> Vec<Counter> {
+    let done = |out: &str, exit: i64| nf("item/completed", json!({"item": {"id": "c", "aggregatedOutput": out, "exitCode": exit}}));
+    let control = "WORKRIVER_TOKEN=\nWORKRIVER_AGENT=\nWORKRIVER_HOME=\nWORKRIVER_PORT=\nPATH=/usr/bin:/bin\n";
+    let set = format!("WORKRIVER_TOKEN={TOKEN}\nWORKRIVER_AGENT=measure/1/agent\nWORKRIVER_HOME=/nonexistent/workriver-home\nWORKRIVER_PORT=47999\nPATH=/x:/nonexistent/wr-bin:/usr/bin:/bin\n");
+    let n1 = "control, nothing set, at a start: the four lost";
+    let n2 = "the five set, at a start";
+    vec![
+        Counter { case: "m19", point: n1.into(), otherwise: "the host's port leaks through", as_measured: judge_m19(false, "start", &done(control, 0)).verdict(), changed: judge_m19(false, "start", &done(&control.replace("PORT=\n", "PORT=1\n"), 0)).verdict() },
+        Counter { case: "m19", point: n1.into(), otherwise: "the command failed", as_measured: judge_m19(false, "start", &done(control, 0)).verdict(), changed: judge_m19(false, "start", &done(control, 1)).verdict() },
+        Counter { case: "m19", point: n2.into(), otherwise: "the home not set", as_measured: judge_m19(true, "start", &done(&set, 0)).verdict(), changed: judge_m19(true, "start", &done(&set.replace("HOME=/nonexistent/workriver-home", "HOME="), 0)).verdict() },
+    ]
 }
 
 // ---- M20, M21 ---------------------------------------------------------------------------
@@ -1101,9 +1690,9 @@ fn terminal_event(review: &Value, cwd: &str) -> Value {
 /// M20. Given: the scripted reviewer denies a command; the client builds the assessment as the
 /// terminal does and calls `thread/approveGuardianDeniedAction`, then the same call again, then
 /// with the notice's body unchanged, then for an unknown thread. Expected: the retry is
-/// accepted and the model is told. 0.174.0: `{}` both times, the model's next input carries one
-/// consent after one call and two after two; the unchanged body is refused ("unknown variant
-/// `unifiedExec`"); an unknown thread is refused.
+/// accepted and the model is told, once per call; the unchanged body and an unknown thread are
+/// refused. 0.174.0: as expected (`{}` both times; one consent, then two; "unknown variant
+/// `unifiedExec`"; an unknown thread refused).
 fn m20_retry_action(case: &Case) {
     let q = stream::Queue::new();
     q.call(stream::escalated("call_den", "/bin/echo m20"));
@@ -1111,39 +1700,65 @@ fn m20_retry_action(case: &Case) {
     let t = thread_start(&mut r.codex, thread_params(&r.home, "auto_review", json!({})));
     let m = r.codex.mark();
     let first = turn(&mut r.codex, &t, "go", "act-m20");
-    let (_, rev) = r.codex.method(m, "item/autoApprovalReview/completed", STEP).expect("the review");
-    r.codex.turn_end(m, Some(&first), STEP);
-    let review = rev["params"].clone();
-    case.finding("the review denied", verdict(review["review"]["status"] == "denied"), format!("{}", review["review"]));
-    let event = terminal_event(&review, &r.home.work_str());
-    let cases = [("the assessment built as the terminal builds it", json!({"threadId": t, "event": event})), ("the notice's body sent unchanged", json!({"threadId": t, "event": review})), ("an unknown thread", json!({"threadId": "00000000-0000-4000-8000-000000000000", "event": event}))];
-    for (label, p) in cases {
-        let res = r.codex.call("thread/approveGuardianDeniedAction", p);
-        case.finding(label, Verdict::Found, format!("{res:?}"));
-        if label.starts_with("the assessment") {
-            consents(case, &mut r, &t, "after one call");
-            let again = r.codex.call("thread/approveGuardianDeniedAction", json!({"threadId": t, "event": event}));
-            case.finding("the same call a second time", Verdict::Found, format!("{again:?}"));
-            consents(case, &mut r, &t, "after two calls");
-        }
-    }
+    r.codex.turn_end(m, Some(&first), STEP).unwrap_or_else(|| point::broken("the turn did not end"));
+    let review = r.codex.frames()[m..].iter().find(|f| method(f) == "item/autoApprovalReview/completed" && str_at(f, "/params/turnId") == first).map(|f| f["params"].clone());
+    let event = review.as_ref().map(|rv| terminal_event(rv, &r.home.work_str())).unwrap_or(Value::Null);
+    let built = r.codex.call("thread/approveGuardianDeniedAction", json!({"threadId": t, "event": event}));
+    let one = consents(&mut r, &t, "after one call");
+    let again = r.codex.call("thread/approveGuardianDeniedAction", json!({"threadId": t, "event": event}));
+    let two = consents(&mut r, &t, "after two calls");
+    let unchanged = r.codex.call("thread/approveGuardianDeniedAction", json!({"threadId": t, "event": review.clone().unwrap_or(Value::Null)}));
+    let unknown = r.codex.call("thread/approveGuardianDeniedAction", json!({"threadId": "00000000-0000-4000-8000-000000000000", "event": event}));
     r.codex.close();
+    for p in judge_m20(review.as_ref(), &built, one, &again, two, &unchanged, &unknown) {
+        case.point(p);
+    }
 }
 
-/// A model turn; how many consents its input carries.
-fn consents(case: &Case, r: &mut Run, t: &str, label: &str) {
+/// A model turn; how many consents its input carries (the turn's request reaching the stream is
+/// what the run collects).
+fn consents(r: &mut Run, t: &str, label: &str) -> usize {
     let n = r.stream.calls().len();
     let m = r.codex.mark();
-    turn(&mut r.codex, t, "next", &format!("act-m20-{}", label.replace(' ', "-")));
-    r.codex.turn_end(m, None, STEP);
-    let call = stream::Call { n, body: r.stream.calls()[n].clone() };
-    let k = call.texts("developer").iter().filter(|d| d.contains("Approved action")).count();
-    case.finding(&format!("the model's next input, {label}: consents"), Verdict::Found, format!("{k}"));
+    let id = turn(&mut r.codex, t, "next", &format!("act-m20-{}", label.replace(' ', "-")));
+    r.codex.turn_end(m, Some(&id), STEP).unwrap_or_else(|| point::broken("the turn did not end"));
+    let body = r.stream.calls().get(n).cloned().unwrap_or_else(|| point::broken("the turn's request did not reach the stream"));
+    stream::Call { n, body }.texts("developer").iter().filter(|d| d.contains("Approved action")).count()
+}
+
+fn judge_m20(review: Option<&Value>, built: &Result<Value, Value>, one: usize, again: &Result<Value, Value>, two: usize, unchanged: &Result<Value, Value>, unknown: &Result<Value, Value>) -> Vec<Point> {
+    let accepted = |r: &Result<Value, Value>| Seen::eq(Some(r.clone()), Ok(json!({})));
+    let refused = |r: &Result<Value, Value>| Seen::is(Some(r.is_err()), format!("{r:?}"));
+    vec![
+        Point::new("the review denied").part("the review of the turn", Seen::eq(review.map(|r| str_at(r, "/review/status")), "denied")),
+        Point::new("the assessment built as the terminal builds it").part("accepted", accepted(built)),
+        Point::new("the model's next input, after one call: consents").part("one consent", Seen::eq(Some(one), 1)),
+        Point::new("the same call a second time").part("accepted", accepted(again)),
+        Point::new("the model's next input, after two calls: consents").part("two consents", Seen::eq(Some(two), 2)),
+        Point::new("the notice's body sent unchanged").part("refused", refused(unchanged)),
+        Point::new("an unknown thread").part("refused", refused(unknown)),
+    ]
+}
+
+fn counter_m20() -> Vec<Counter> {
+    let review = json!({"review": {"status": "denied"}});
+    let ok: Result<Value, Value> = Ok(json!({}));
+    let err: Result<Value, Value> = Err(json!({"message": "x"}));
+    let v = |built: &Result<Value, Value>, one: usize, unknown: &Result<Value, Value>, n: &str| verdict_of(&judge_m20(Some(&review), built, one, &ok, 2, &err, unknown), n);
+    let n1 = "the assessment built as the terminal builds it";
+    let n2 = "the model's next input, after one call: consents";
+    let n3 = "an unknown thread";
+    vec![
+        Counter { case: "m20", point: n1.into(), otherwise: "the call refused", as_measured: v(&ok, 1, &err, n1), changed: v(&err, 1, &err, n1) },
+        Counter { case: "m20", point: n2.into(), otherwise: "the model not told", as_measured: v(&ok, 1, &err, n2), changed: v(&ok, 0, &err, n2) },
+        Counter { case: "m20", point: n3.into(), otherwise: "an unknown thread accepted", as_measured: v(&ok, 1, &err, n3), changed: v(&ok, 1, &ok, n3) },
+        Counter { case: "m20", point: "the review denied".into(), otherwise: "the review approved", as_measured: v(&ok, 1, &err, "the review denied"), changed: verdict_of(&judge_m20(Some(&json!({"review": {"status": "approved"}})), &ok, 1, &ok, 2, &err, &err), "the review denied") },
+    ]
 }
 
 /// M21. Given: a review that times out (its limit 1 s in the temporary configuration).
-/// Expected: the command does not run. 0.174.0: the review times out, the command fails, no
-/// request reaches the client, the turn completes.
+/// Expected: the command does not run. 0.174.0: the review times out, the command's item fails,
+/// no request reaches the client, the turn completes.
 fn m21_review_timeout(case: &Case) {
     let q = stream::Queue::new();
     q.call(stream::escalated("call_to", "/bin/echo m21"));
@@ -1153,13 +1768,37 @@ fn m21_review_timeout(case: &Case) {
     let t = thread_start(&mut r.codex, thread_params(&r.home, "auto_review", json!({})));
     let m = r.codex.mark();
     let id = turn(&mut r.codex, &t, "go", "act-m21");
-    let rev = r.codex.method(m, "item/autoApprovalReview/completed", STEP);
     let end = r.codex.turn_end(m, Some(&id), STEP);
     gate.release();
-    let item = item_completed(&r.codex, m, "call_to", Duration::ZERO).map(|(_, f)| f["params"]["item"]["status"].clone());
-    let req = r.codex.frames()[m..].iter().any(|f| f.get("id").is_some() && f.get("method").is_some());
-    case.finding("timedOut, the command failed, no request", verdict(rev.as_ref().is_some_and(|x| x.1["params"]["review"]["status"] == "timedOut") && item == Some(json!("failed")) && !req), format!("review {:?}; item {item:?}; a request {req}; end {:?}", rev.map(|x| x.1["params"]["review"].clone()), end.map(|e| e.1["params"]["turn"]["status"].clone())));
-    r.codex.close();
+    if end.is_none() {
+        point::broken("the turn did not end");
+    }
+    let frames = r.codex.close();
+    case.point(judge_m21(&frames, m, &id));
+}
+
+fn judge_m21(frames: &[Value], from: usize, turn_id: &str) -> Point {
+    let f = Frames(frames);
+    let end = f.turn_end(turn_id);
+    let review = f.find(from, |x| method(x) == "item/autoApprovalReview/completed" && str_at(x, "/params/turnId") == turn_id).map(|x| str_at(x.1, "/params/review/status"));
+    let req = f.find(from, |x| x.get("id").is_some() && !method(x).is_empty()).map(|x| x.0).filter(|i| end.is_none_or(|e| *i < e.0));
+    Point::new("timedOut, the command failed, no request")
+        .part("the review timed out", Seen::eq(review, "timedOut"))
+        .part("the command's item", point::item_ended(&f, "call_to", &["failed", "declined"], end.is_some()))
+        .part("no request up to the turn's end", match (req, end) { (Some(i), _) => Seen::No(format!("a request at {i}")), (None, Some(_)) => Seen::Yes("none".into()), (None, None) => Seen::NotSeen("no end".into()) })
+        .part("the turn", Seen::eq(end.map(|e| e.1), "completed"))
+}
+
+fn counter_m21() -> Vec<Counter> {
+    let review = |s: &str| nf("item/autoApprovalReview/completed", json!({"turnId": "u1", "review": {"status": s}}));
+    let base = vec![review("timedOut"), item_done("call_to", "commandExecution", "failed"), turn_done("u1", "completed")];
+    let name = "timedOut, the command failed, no request";
+    let v = |f: Vec<Value>| judge_m21(&f, 0, "u1").verdict();
+    vec![
+        Counter { case: "m21", point: name.into(), otherwise: "the command ran", as_measured: v(base.clone()), changed: v(vec![review("timedOut"), item_done("call_to", "commandExecution", "completed"), turn_done("u1", "completed")]) },
+        Counter { case: "m21", point: name.into(), otherwise: "a request reached the client", as_measured: v(base.clone()), changed: v(vec![review("timedOut"), rq(0, "item/commandExecution/requestApproval", json!({})), item_done("call_to", "commandExecution", "failed"), turn_done("u1", "completed")]) },
+        Counter { case: "m21", point: name.into(), otherwise: "the review approved", as_measured: v(base), changed: v(vec![review("approved"), item_done("call_to", "commandExecution", "failed"), turn_done("u1", "completed")]) },
+    ]
 }
 
 // ---- Q0 to Q4 ---------------------------------------------------------------------------
@@ -1169,190 +1808,356 @@ fn feature_at_start() -> Value {
     json!({"config": {"features.default_mode_request_user_input": true}})
 }
 
-/// The question's request, or what came instead: the call's output the model was given.
-fn question_outcome(r: &Run, m: usize, call_id: &str, limit: Duration) -> Result<Value, String> {
-    if let Some((_, f)) = r.codex.wait(m, limit, |f| f.get("id").is_some() && method(f) == "item/tool/requestUserInput") {
-        return Ok(f);
+/// No request of `want` up to the turn's end: seen positively once the turn has ended.
+fn no_request(f: &Frames, want: &str, turn_id: &str) -> Seen {
+    let end = f.turn_end(turn_id).map(|e| e.0);
+    match (f.request(0, want).map(|x| x.0).filter(|i| end.is_none_or(|e| *i < e)), end) {
+        (Some(i), _) => Seen::No(format!("a request at {i}")),
+        (None, Some(_)) => Seen::Yes("none up to the turn's end".into()),
+        (None, None) => Seen::NotSeen("no request, no end".into()),
     }
-    let out = r.stream.calls().iter().find_map(|b| stream::Call { n: 0, body: b.clone() }.output_of(call_id).cloned());
-    Err(format!("no request; the call's output to the model: {out:?}; outline {:?}", outline(&r.codex, m)))
+}
+
+fn async_questions() -> Value {
+    json!([{"title": "Which shade?", "options": ["Blue", "Green"]}])
 }
 
 /// Q0. Given: the model calls `request_user_input`, the question feature not set; and the
 /// asynchronous question tool 0.174.0 offers, with and without the feature. Expected (OPEN 18):
-/// no request to the client. 0.174.0: no request; the model is told "request_user_input is
-/// unavailable in Default mode". The asynchronous tool (not foreseen) sends no request either:
-/// the model gets `{"accepted":true}`, the client an `agentMessage` with `delivery: "async"` and
-/// the questions, and the turn goes on.
+/// no request to the client; the synchronous call's output tells the model the tool is
+/// unavailable; the asynchronous one is accepted, its questions reach the client as an
+/// `agentMessage` (`delivery: "async"`, the questions) and the turn goes on. 0.174.0: as
+/// expected.
 fn q0_question_without_the_feature(case: &Case) {
-    for (label, call, extra) in [
-        ("Q0: request_user_input, the feature not set", question_call("call_q", shade_question()), json!({})),
-        ("request_user_input_async, the feature not set", stream::function("call_q", "request_user_input_async", json!({"questions": [{"title": "Which shade?", "options": ["Blue", "Green"]}]})), json!({})),
-        ("request_user_input_async, the feature set at the start", stream::function("call_q", "request_user_input_async", json!({"questions": [{"title": "Which shade?", "options": ["Blue", "Green"]}]})), feature_at_start()),
+    for (label, sync, call, extra) in [
+        ("Q0: request_user_input, the feature not set: no request", true, question_call("call_q", shade_question()), json!({})),
+        ("request_user_input_async, the feature not set: no request, the message", false, stream::function("call_q", "request_user_input_async", json!({"questions": async_questions()})), json!({})),
+        ("request_user_input_async, the feature set at the start: no request, the message", false, stream::function("call_q", "request_user_input_async", json!({"questions": async_questions()})), feature_at_start()),
     ] {
         let q = stream::Queue::new();
         q.call(call);
         let (mut r, _t, turn_id, m) = asked(case, &q, Config::default(), extra);
-        let end = r.codex.turn_end(m, Some(&turn_id), WINDOW);
-        match question_outcome(&r, m, "call_q", Duration::ZERO) {
-            Ok(f) => {
-                case.finding(label, Verdict::Found, format!("a request came: {}", f["params"]));
-                r.codex.answer(&f["id"], json!({"answers": {}}));
-            }
-            Err(e) => case.finding(label, Verdict::NotFound, format!("{e}; turn end {:?}", end.map(|x| x.1["params"]["turn"]["status"].clone()))),
+        if let Some((_, f)) = r.codex.wait(m, WINDOW, |f| f.get("id").is_some() && method(f) == "item/tool/requestUserInput") {
+            r.codex.answer(&f["id"], json!({"answers": {}}));
         }
-        // Anything else that names the call, for the asynchronous tool.
-        let named: Vec<String> = r.codex.frames()[m..].iter().filter(|f| f.to_string().contains("call_q")).map(|f| method(f).to_string()).collect();
-        case.rec.note("frames naming the call", json!(named));
-        r.codex.close();
+        r.codex.turn_end(m, Some(&turn_id), STEP).unwrap_or_else(|| point::broken("the turn did not end"));
+        let frames = r.codex.close();
+        case.point(judge_q0(label, sync, &frames, &turn_id, &outputs_of(&r.stream.calls(), "call_q")));
     }
+}
+
+fn judge_q0(label: &str, sync: bool, frames: &[Value], turn_id: &str, outputs: &[String]) -> Point {
+    let f = Frames(frames);
+    let told = |what: &str| Seen::is(Some(outputs.iter().any(|o| plain_text(o).contains(&plain_text(what)))), format!("{outputs:?}"));
+    let p = Point::new(label).part("no request up to the turn's end", no_request(&f, "item/tool/requestUserInput", turn_id));
+    let p = if sync {
+        p.part("the model told it is unavailable", told("unavailable"))
+    } else {
+        let msg = f.item("completed", "call_q").map(|x| &x.1["params"]["item"]);
+        p.part("the model given accepted", told("\"accepted\":true"))
+            .part("the message, delivered async", Seen::eq(msg.map(|i| (str_at(i, "/type"), str_at(i, "/delivery"))), ("agentMessage", "async")))
+            .part("the message's questions", Seen::eq(msg.map(|i| i["questions"].clone()), async_questions()))
+    };
+    p.part("the turn", Seen::eq(f.turn_end(turn_id).map(|e| e.1), "completed"))
+}
+
+fn counter_q0() -> Vec<Counter> {
+    let msg = |delivery: &str| nf("item/completed", json!({"item": {"id": "call_q", "type": "agentMessage", "delivery": delivery, "questions": async_questions()}}));
+    let n1 = "Q0: request_user_input, the feature not set: no request";
+    let n2 = "request_user_input_async, the feature not set: no request, the message";
+    let unavailable = vec!["request_user_input is unavailable in Default mode".to_string()];
+    let accepted = vec!["{\"accepted\":true}".to_string()];
+    let req = rq(0, "item/tool/requestUserInput", json!({}));
+    vec![
+        Counter { case: "q0", point: n1.into(), otherwise: "the request sent", as_measured: judge_q0(n1, true, &[turn_done("u1", "completed")], "u1", &unavailable).verdict(), changed: judge_q0(n1, true, &[req.clone(), turn_done("u1", "completed")], "u1", &unavailable).verdict() },
+        Counter { case: "q0", point: n1.into(), otherwise: "the model told nothing", as_measured: judge_q0(n1, true, &[turn_done("u1", "completed")], "u1", &unavailable).verdict(), changed: judge_q0(n1, true, &[turn_done("u1", "completed")], "u1", &[]).verdict() },
+        Counter { case: "q0", point: n2.into(), otherwise: "the message not async", as_measured: judge_q0(n2, false, &[msg("async"), turn_done("u1", "completed")], "u1", &accepted).verdict(), changed: judge_q0(n2, false, &[msg("sync"), turn_done("u1", "completed")], "u1", &accepted).verdict() },
+        Counter { case: "q0", point: n2.into(), otherwise: "the turn not ended", as_measured: judge_q0(n2, false, &[msg("async"), turn_done("u1", "completed")], "u1", &accepted).verdict(), changed: judge_q0(n2, false, &[msg("async")], "u1", &accepted).verdict() },
+    ]
 }
 
 /// Q1. Given: the feature set at the thread's start; a question with choices, one with
 /// "other" and no choices, a secret one, a blocking one. Expected: a request
-/// `item/tool/requestUserInput` with the question's fields. 0.174.0: the request comes,
-/// `isBlocking` false, `autoResolutionMs` null, `isOther` true; a question with no choices is
-/// refused before it is asked ("requires non-empty options"); `isSecret` stays false; no
-/// blocking question can be made: those three not triggered.
+/// `item/tool/requestUserInput` of the turn, for the call's item, with the question's fields as
+/// the call gave them. 0.174.0: with choices as expected (`isOther` true, `isBlocking` false,
+/// `autoResolutionMs` null); a question with no choices is refused before it is asked ("requires
+/// non-empty options": not triggered, baseline only); `is_secret` is not carried (`isSecret`
+/// false); no blocking question can be made (not triggered, baseline only).
 fn q1_question_with_the_feature(case: &Case) {
     let mut other = shade_question();
     other[0]["options"] = json!([]);
     let mut secret = shade_question();
     secret[0]["is_secret"] = json!(true);
-    let mut any_blocking = false;
+    let mut blocking = Vec::new();
     for (label, qs) in [("with choices", shade_question()), ("no choices (other)", other), ("secret (is_secret passed)", secret)] {
         let q = stream::Queue::new();
-        q.call(question_call("call_q", qs));
+        q.call(question_call("call_q", qs.clone()));
         let (mut r, _t, turn_id, m) = asked(case, &q, Config::default(), feature_at_start());
-        match question_outcome(&r, m, "call_q", STEP) {
-            Ok(f) => {
-                let b = f["params"]["isBlocking"].clone();
-                any_blocking |= b == json!(true);
-                let flags: Vec<Value> = f["params"]["questions"].as_array().into_iter().flatten().map(|x| json!({"isOther": x["isOther"], "isSecret": x["isSecret"]})).collect();
-                let secret_seen = f["params"]["questions"].as_array().into_iter().flatten().any(|x| x["isSecret"] == json!(true));
-                let v = if label.starts_with("secret") && !secret_seen { Verdict::NotTriggered } else { Verdict::Found };
-                case.finding(&format!("Q1 {label}"), v, format!("isBlocking {b}, autoResolutionMs {}, questions' flags {flags:?}", f["params"]["autoResolutionMs"]));
-                r.codex.answer(&f["id"], json!({"answers": {"shade": {"answers": ["Blue"]}}}));
-                r.codex.turn_end(m, Some(&turn_id), STEP);
-            }
-            Err(e) => case.finding(&format!("Q1 {label}"), Verdict::NotTriggered, e),
+        let req = r.codex.wait(m, STEP, |f| f.get("id").is_some() && method(f) == "item/tool/requestUserInput").map(|x| x.1);
+        if let Some(f) = &req {
+            blocking.push(f["params"]["isBlocking"].clone());
+            r.codex.answer(&f["id"], json!({"answers": {"shade": {"answers": ["Blue"]}}}));
         }
-        r.codex.close();
+        r.codex.turn_end(m, Some(&turn_id), STEP).unwrap_or_else(|| point::broken("the turn did not end"));
+        let frames = r.codex.close();
+        case.point(judge_q1(&format!("Q1 {label}"), &qs, &frames, &turn_id, &outputs_of(&r.stream.calls(), "call_q")));
     }
-    if !any_blocking {
-        case.finding("Q1 a blocking question", Verdict::NotTriggered, "every question frame had isBlocking false");
-    }
+    let made = if blocking.iter().any(|b| *b == json!(true)) { Seen::Yes("a question frame with isBlocking true".into()) } else { Seen::No(format!("every question frame: isBlocking {blocking:?}")) };
+    case.point(Point::new("Q1 a blocking question").trigger("a blocking question can be made", made).part("isBlocking true", Seen::Yes(String::new())));
 }
 
-/// The question left unanswered, the script with further work after the question's call.
-/// Returns the run when the turn completed with the question still open (Q4's condition).
-/// Q2's and Q3's one script: the question's call, then further work (a command), then a
-/// message. The pair built to tell what `isBlocking` means.
+/// The request's question fields as the call gave them (`is_secret` as `isSecret`, false when
+/// not given).
+fn judge_q1(label: &str, given: &Value, frames: &[Value], turn_id: &str, outputs: &[String]) -> Point {
+    let f = Frames(frames);
+    let req = f.request(0, "item/tool/requestUserInput").map(|x| x.1);
+    let trigger = match (req, f.turn_end(turn_id)) {
+        (Some(_), _) => Seen::Yes(String::new()),
+        (None, Some(_)) => Seen::No(format!("the turn ended with no request; the call's output {outputs:?}")),
+        (None, None) => Seen::NotSeen("no request, no end".into()),
+    };
+    let mut p = Point::new(label).trigger("the request", trigger);
+    let Some(req) = req else { return p.part("-", Seen::NotSeen(String::new())) };
+    let got = req["params"]["questions"].as_array().cloned().unwrap_or_default();
+    let want = given.as_array().cloned().unwrap_or_default();
+    p = p.part("of the turn", Seen::eq(req.pointer("/params/turnId").and_then(Value::as_str), turn_id)).part("for the call's item", Seen::eq(req.pointer("/params/itemId").and_then(Value::as_str), "call_q")).part("as many questions", Seen::eq(Some(got.len()), want.len()));
+    for (g, w) in got.iter().zip(&want) {
+        for k in ["id", "header", "question", "options"] {
+            p = p.part(&format!("{} {k}", w["id"]), Seen::eq(Some(&g[k]), &w[k]));
+        }
+        p = p.part(&format!("{} isSecret", w["id"]), Seen::eq(g["isSecret"].as_bool(), w["is_secret"].as_bool().unwrap_or(false)));
+    }
+    p.note(format!("isBlocking {}, autoResolutionMs {}, isOther {:?}", req["params"]["isBlocking"], req["params"]["autoResolutionMs"], got.iter().map(|g| g["isOther"].clone()).collect::<Vec<_>>()))
+}
+
+fn counter_q1() -> Vec<Counter> {
+    let asked = |q: Value| rq(0, "item/tool/requestUserInput", json!({"turnId": "u1", "itemId": "call_q", "questions": q}));
+    let as_sent = json!([{"id": "shade", "header": "Shade", "question": "Which shade?", "isOther": true, "isSecret": false, "options": [{"label": "Blue", "description": "A blue sample."}, {"label": "Green", "description": "A green sample."}]}]);
+    let mut renamed = as_sent.clone();
+    renamed[0]["question"] = json!("Which colour?");
+    let mut secret = shade_question();
+    secret[0]["is_secret"] = json!(true);
+    let mut secret_sent = as_sent.clone();
+    secret_sent[0]["isSecret"] = json!(true);
+    let v = |given: &Value, f: Vec<Value>| judge_q1("Q1 with choices", given, &f, "u1", &[]).verdict();
+    let done = turn_done("u1", "completed");
+    vec![
+        Counter { case: "q1", point: "Q1 with choices".into(), otherwise: "the question's text changed", as_measured: v(&shade_question(), vec![asked(as_sent.clone()), done.clone()]), changed: v(&shade_question(), vec![asked(renamed), done.clone()]) },
+        Counter { case: "q1", point: "Q1 with choices".into(), otherwise: "no request, the turn ended", as_measured: v(&shade_question(), vec![asked(as_sent.clone()), done.clone()]), changed: v(&shade_question(), vec![done.clone()]) },
+        Counter { case: "q1", point: "Q1 secret (is_secret passed)".into(), otherwise: "isSecret carried", as_measured: v(&secret, vec![asked(as_sent), done.clone()]), changed: v(&secret, vec![asked(secret_sent), done]) },
+    ]
+}
+
+/// Q2's and Q3's one script: the question's call, then further work (a command that leaves a
+/// file), then a message. The pair built to tell what `isBlocking` means.
 fn question_script() -> stream::Queue {
     let q = stream::Queue::new();
     q.push(stream::items("resp_q", vec![question_call("call_q", shade_question())]));
-    q.push(stream::items("resp_more", vec![stream::command("call_more", "echo further")]));
+    q.push(stream::items("resp_more", vec![stream::command("call_more", "echo further > further.txt")]));
     q.push(stream::items("resp_end", vec![stream::message("msg_end", "done")]));
     q
 }
 
-fn question_left(case: &Case, label: &str) -> Option<(Run, Value, usize)> {
+/// A run of `question_script` with the question left open one window: the run, the question's
+/// request and the turn's id.
+fn question_left(case: &Case) -> (Run, Value, String) {
     let q = question_script();
     let (r, _t, turn_id, m) = asked(case, &q, Config::default(), feature_at_start());
-    let Ok(f) = question_outcome(&r, m, "call_q", STEP) else {
-        case.finding(label, Verdict::NotTriggered, "no question request came");
-        return None;
-    };
-    let at = r.codex.mark();
-    let models_at = r.stream.calls().len();
+    let (_, f) = r.codex.wait(m, STEP, |f| f.get("id").is_some() && method(f) == "item/tool/requestUserInput").unwrap_or_else(|| point::broken("no question request came"));
     std::thread::sleep(WINDOW);
-    let more = r.stream.calls().len() - models_at;
-    let end = r.codex.turn_end(at, Some(&turn_id), Duration::ZERO);
-    let res = resolved(&r.codex, at, &f["id"], Duration::ZERO);
-    let says = match (&end, &res) {
-        (Some(_), None) => "the turn ends with it open",
-        (_, Some(_)) => "Codex resolves it",
-        (None, None) if more > 0 => "the turn goes on with it open",
-        _ => "unknown",
+    (r, f, turn_id)
+}
+
+/// The question left open (`isBlocking: false`): the turn goes on without an answer: the further
+/// work starts after the question's frame, by their sequence in the stream.
+fn judge_q2(label: &str, frames: &[Value], req: &Value, turn_id: &str) -> Point {
+    let f = Frames(frames);
+    let qi = f.find(0, |x| x.get("id") == req.get("id") && method(x) == "item/tool/requestUserInput").map(|x| x.0).unwrap_or(0);
+    let more = f.find(qi, |x| method(x) == "item/started" && str_at(x, "/params/item/id") == "call_more").map(|x| x.0);
+    let end = f.turn_end(turn_id).map(|e| e.0).filter(|e| *e > qi);
+    let res = f.resolved(&req["id"]).into_iter().find(|i| *i > qi);
+    let goes_on = match (more, end) {
+        (Some(i), _) => Seen::Yes(format!("the further work started at {i}, the question at {qi}")),
+        (None, Some(e)) => Seen::No(format!("the turn ended at {e} without it")),
+        (None, None) => Seen::NotSeen(format!("nothing after the question at {qi} within the window")),
     };
-    case.finding(label, if says == "unknown" { Verdict::Unknown } else { Verdict::Found }, format!("{says}; isBlocking {}; requests to the model after the question: {more}; turn end {:?}; resolved {:?}; outline {:?}", f["params"]["isBlocking"], end.as_ref().map(|x| x.1["params"]["turn"]["status"].clone()), res.as_ref().map(|x| x.0 - at), outline(&r.codex, at)));
-    if end.is_some() && res.is_none() { Some((r, f, at)) } else { None }
+    Point::new(label)
+        .trigger("a question not blocking", Seen::eq(req.pointer("/params/isBlocking").and_then(Value::as_bool), false))
+        .part("the further work goes on without an answer", goes_on)
+        .note(format!("resolved by Codex at {res:?}"))
+}
+
+fn counter_q2() -> Vec<Counter> {
+    let req = rq(0, "item/tool/requestUserInput", json!({"isBlocking": false}));
+    let started = nf("item/started", json!({"item": {"id": "call_more"}}));
+    let name = "Q2 the question unanswered, one window";
+    let v = |f: Vec<Value>| judge_q2(name, &f, &req, "u1").verdict();
+    vec![
+        Counter { case: "q2", point: name.into(), otherwise: "the further work started before the question", as_measured: v(vec![req.clone(), started.clone()]), changed: v(vec![started.clone(), req.clone()]) },
+        Counter { case: "q2", point: name.into(), otherwise: "the turn ended without it", as_measured: v(vec![req.clone(), started.clone()]), changed: v(vec![req.clone(), turn_done("u1", "completed")]) },
+    ]
 }
 
 /// Q2. Given: the model asks a question and has a command and a message to follow; the
 /// question is not answered. Expected (`isBlocking: false`): the turn goes on without an
-/// answer. 0.174.0: within the window no further request to the model, no turn end, no
-/// `serverRequest/resolved`: unknown, and with Q3 a contradiction of `isBlocking: false`.
+/// answer. 0.174.0: within the window nothing after the question: unknown, and with Q3 a
+/// contradiction of `isBlocking: false`.
 fn q2_question_unanswered(case: &Case) {
-    if let Some((r, _, _)) = question_left(case, "Q2 the question unanswered, one window") {
-        case.finding("OPEN 15's condition: a completed turn with the question still open", Verdict::Found, "see Q2's frames");
-        r.codex.close();
-    }
+    let (r, f, turn_id) = question_left(case);
+    let frames = r.codex.close();
+    case.point(judge_q2("Q2 the question unanswered, one window", &frames, &f, &turn_id));
 }
 
 /// Q3. Given: Q2's script, the question answered while its turn runs (three runs); the control
-/// ends the same question by an interrupt. Expected: the answer reaches the model, and a frame
-/// names the answered question. 0.174.0: after the answer the model is asked twice more and the
-/// command runs; the answer is in the call's output to the model; no frame beside `resolved`
-/// names the request or its item (no row of proof); the control ends interrupted and nothing
-/// further runs.
+/// ends the same question by an interrupt. Expected: the answer reaches the model, the further
+/// work runs (its command completes, exit 0, and leaves its file), and a frame names the
+/// answered question; in the control the further work does not run. 0.174.0: the further work
+/// runs in each answered run and not in the control; the answer is in the call's output to the
+/// model; no frame beside `resolved` names the request or its item (no row of proof).
 fn q3_question_answered(case: &Case) {
-    let mut sets: Vec<std::collections::BTreeSet<String>> = Vec::new();
-    let mut reached = Vec::new();
+    let mut runs = Vec::new();
     for k in 0..4 {
         let control = k == 3;
         let q = question_script();
         let (mut r, t, turn_id, m) = asked(case, &q, Config::default(), feature_at_start());
-        let f = question_outcome(&r, m, "call_q", STEP).expect("the question's request");
-        let item = str_at(&f, "/params/itemId").to_string();
-        let text = format!("MEASURED-ANSWER-{k}-{}", Instant::now().elapsed().as_nanos() ^ (std::process::id() as u128));
-        let at = r.codex.mark();
-        let models_at = r.stream.calls().len();
+        let (_, f) = r.codex.wait(m, STEP, |f| f.get("id").is_some() && method(f) == "item/tool/requestUserInput").unwrap_or_else(|| point::broken("no question request came"));
+        let text = format!("MEASURED-ANSWER-{k}");
         if control {
-            let _ = r.codex.call("turn/interrupt", json!({"threadId": t, "turnId": turn_id}));
+            r.codex.call("turn/interrupt", json!({"threadId": t, "turnId": turn_id})).unwrap_or_else(|e| point::broken(e));
         } else {
             r.codex.answer(&f["id"], json!({"answers": {"shade": {"answers": [text]}}}));
         }
-        r.codex.turn_end(at, Some(&turn_id), STEP);
+        r.codex.turn_end(m, Some(&turn_id), STEP).unwrap_or_else(|| point::broken("the turn did not end"));
         std::thread::sleep(WINDOW);
-        let named: std::collections::BTreeSet<String> = r.codex.frames()[at..].iter().filter(|x| method(x) != "serverRequest/resolved" && (x.to_string().contains(&format!("\"{item}\"")) || x["params"]["requestId"] == f["id"])).map(|x| format!("{} {}", method(x), str_at(x, "/params/item/type"))).collect();
-        let given = r.stream.calls().iter().any(|b| stream::Call { n: 0, body: b.clone() }.output_of("call_q").is_some_and(|o| o.to_string().contains(&text)));
-        let res = resolved(&r.codex, at, &f["id"], Duration::ZERO).is_some();
-        let more = r.stream.calls().len() - models_at;
-        let further = r.stream.calls()[models_at..].iter().any(|b| b.to_string().contains("call_more"));
-        case.rec.note("q3 after", json!({"run": k, "requests_to_the_model": more, "the_further_work_ran": further}));
-        case.finding(&format!("Q3 {}: the further work ran", if control { "control, interrupted with no answer".to_string() } else { format!("answered, run {}", k + 1) }), verdict(further), format!("requests to the model after it: {more}; the text reached the model {given}; resolved {res}; frames naming the request or its item {named:?}; outline {:?}", outline(&r.codex, at)));
-        if control {
-            let common: std::collections::BTreeSet<String> = sets.iter().skip(1).fold(sets[0].clone(), |a, b| a.intersection(b).cloned().collect());
-            let proof: Vec<&String> = common.difference(&named).collect();
-            let all_reached = reached.iter().all(|x| *x);
-            case.finding("Q3 a row of proof: text at the model, a frame in every answered run, absent from the control", verdict(all_reached && !proof.is_empty()), format!("text reached the model in every answered run {all_reached}; frames in every answered run and not in the control {proof:?}"));
-        } else {
-            sets.push(named);
-            reached.push(given);
-        }
-        r.codex.close();
+        let file = r.home.work.join("further.txt").exists();
+        let frames = r.codex.close();
+        let given = outputs_of(&r.stream.calls(), "call_q").iter().any(|o| o.contains(&text));
+        runs.push(Q3Run { control, frames, req: f, turn_id, given, file });
+    }
+    for p in judge_q3(&runs) {
+        case.point(p);
     }
 }
 
-/// Q4. Given: a question still open when its turn completed, answered then. Expected: what an
-/// answer after the turn does. 0.174.0: not triggered, no turn completed with its question
-/// open.
-fn q4_question_answered_late(case: &Case) {
-    let Some((mut r, f, _)) = question_left(case, "Q4 (its Q2 run)") else {
-        case.finding("Q4 answered after the turn completed", Verdict::NotTriggered, "the turn did not complete with the question open");
-        return;
+struct Q3Run {
+    control: bool,
+    frames: Vec<Value>,
+    req: Value,
+    turn_id: String,
+    /// The answer's text in the call's output to the model.
+    given: bool,
+    /// The further work's file, left in the working directory.
+    file: bool,
+}
+
+/// The frames after the question's that name its request or its item, beside `resolved`.
+fn naming(run: &Q3Run) -> std::collections::BTreeSet<String> {
+    let f = Frames(&run.frames);
+    let item = str_at(&run.req, "/params/itemId");
+    let qi = f.find(0, |x| x.get("id") == run.req.get("id") && method(x) == "item/tool/requestUserInput").map(|x| x.0).unwrap_or(0);
+    f.all(qi + 1, |x| method(x) != "serverRequest/resolved" && (x.to_string().contains(&format!("\"{item}\"")) || x.pointer("/params/requestId") == run.req.get("id"))).into_iter().map(|(_, x)| format!("{} {}", method(x), str_at(x, "/params/item/type"))).collect()
+}
+
+fn judge_q3(runs: &[Q3Run]) -> Vec<Point> {
+    let mut out = Vec::new();
+    for (k, run) in runs.iter().enumerate() {
+        let f = Frames(&run.frames);
+        let ended = f.turn_end(&run.turn_id).is_some();
+        let done = f.item("completed", "call_more").map(|x| x.1);
+        let exit = done.and_then(|d| d.pointer("/params/item/exitCode")).and_then(Value::as_i64);
+        let ran = match (done, ended) {
+            (Some(_), _) => Seen::is(Some(exit == Some(0) && run.file), format!("exit {exit:?}, its file {}", run.file)),
+            (None, true) => Seen::No(format!("no item/completed of it up to the turn's end; its file {}", run.file)),
+            (None, false) => Seen::NotSeen("no end".into()),
+        };
+        if run.control {
+            let not_ran = match ran {
+                Seen::Yes(w) => Seen::No(w),
+                Seen::No(w) => Seen::is(Some(!run.file), w),
+                s => s,
+            };
+            out.push(Point::new("Q3 control, interrupted with no answer: the further work did not run").part("not run", not_ran).part("the turn interrupted", Seen::eq(f.turn_end(&run.turn_id).map(|e| e.1), "interrupted")));
+        } else {
+            out.push(Point::new(format!("Q3 answered, run {}: the further work ran", k + 1)).part("the command completed, exit 0, its file left", ran).part("the answer reached the model", Seen::is(Some(run.given), "")));
+        }
+    }
+    let answered: Vec<&Q3Run> = runs.iter().filter(|r| !r.control).collect();
+    let control: Vec<&Q3Run> = runs.iter().filter(|r| r.control).collect();
+    let common = answered.iter().map(|r| naming(r)).reduce(|a, b| a.intersection(&b).cloned().collect()).unwrap_or_default();
+    let in_control = control.iter().map(|r| naming(r)).fold(std::collections::BTreeSet::new(), |a, b| a.union(&b).cloned().collect());
+    let proof: Vec<&String> = common.difference(&in_control).collect();
+    out.push(
+        Point::new("Q3 a row of proof: text at the model, a frame in every answered run, absent from the control")
+            .part("the text at the model in every answered run", Seen::is(Some(answered.iter().all(|r| r.given)), ""))
+            .part("a frame in every answered run, absent from the control", Seen::is(Some(!proof.is_empty()), format!("{proof:?}"))),
+    );
+    out
+}
+
+fn counter_q3() -> Vec<Counter> {
+    let req = rq(0, "item/tool/requestUserInput", json!({"itemId": "call_q"}));
+    let run = |control: bool, more: Option<(&str, i64)>, extra: Option<Value>, file: bool| {
+        let mut frames = vec![req.clone()];
+        frames.extend(extra);
+        if let Some((s, e)) = more {
+            frames.push(nf("item/completed", json!({"item": {"id": "call_more", "status": s, "exitCode": e}})));
+        }
+        frames.push(turn_done("u1", if control { "interrupted" } else { "completed" }));
+        Q3Run { control, frames, req: req.clone(), turn_id: "u1".into(), given: !control, file }
     };
-    let text = "MEASURED-LATE-ANSWER";
+    let base = || vec![run(false, Some(("completed", 0)), None, true), run(true, None, None, false)];
+    let n1 = "Q3 answered, run 1: the further work ran";
+    let n2 = "Q3 control, interrupted with no answer: the further work did not run";
+    let n3 = "Q3 a row of proof: text at the model, a frame in every answered run, absent from the control";
+    let proof = Some(nf("item/completed", json!({"item": {"id": "call_q", "type": "userInputResponse"}})));
+    vec![
+        Counter { case: "q3", point: n1.into(), otherwise: "the command failed", as_measured: verdict_of(&judge_q3(&base()), n1), changed: verdict_of(&judge_q3(&[run(false, Some(("failed", 1)), None, false), run(true, None, None, false)]), n1) },
+        Counter { case: "q3", point: n1.into(), otherwise: "the command never completed", as_measured: verdict_of(&judge_q3(&base()), n1), changed: verdict_of(&judge_q3(&[run(false, None, None, false), run(true, None, None, false)]), n1) },
+        Counter { case: "q3", point: n2.into(), otherwise: "the control ran it", as_measured: verdict_of(&judge_q3(&base()), n2), changed: verdict_of(&judge_q3(&[run(false, Some(("completed", 0)), None, true), run(true, Some(("completed", 0)), None, true)]), n2) },
+        Counter { case: "q3", point: n3.into(), otherwise: "a frame names the answered item", as_measured: verdict_of(&judge_q3(&base()), n3), changed: verdict_of(&judge_q3(&[run(false, Some(("completed", 0)), proof, true), run(true, None, None, false)]), n3) },
+    ]
+}
+
+/// Q4. Given: a question still open when its turn completed, answered then. Expected: the late
+/// answer is taken (resolved) and starts no turn. 0.174.0: no turn completed with its question
+/// open within the window: unknown (baseline only).
+fn q4_question_answered_late(case: &Case) {
+    let (mut r, f, turn_id) = question_left(case);
+    let open = r.codex.frames();
+    let ended = Frames(&open).turn_end(&turn_id).is_some() && Frames(&open).resolved(&f["id"]).is_empty();
     let at = r.codex.mark();
-    let models_at = r.stream.calls().len();
-    r.codex.answer(&f["id"], json!({"answers": {"shade": {"answers": [text]}}}));
-    std::thread::sleep(WINDOW);
-    let res = resolved(&r.codex, at, &f["id"], Duration::ZERO).is_some();
-    let started = r.codex.frames()[at..].iter().any(|x| method(x) == "turn/started");
-    let given = r.stream.calls()[models_at..].iter().any(|b| b.to_string().contains(text));
-    case.finding("Q4 answered after the turn completed", if res || started || given { Verdict::Found } else { Verdict::Unknown }, format!("resolved {res}; a turn started {started}; the model given the answer {given}; outline {:?}", outline(&r.codex, at)));
-    r.codex.close();
+    if ended {
+        r.codex.answer(&f["id"], json!({"answers": {"shade": {"answers": ["MEASURED-LATE-ANSWER"]}}}));
+        std::thread::sleep(WINDOW);
+    }
+    let frames = r.codex.close();
+    case.point(judge_q2("Q4 (its Q2 run)", &open, &f, &turn_id));
+    case.point(judge_q4(&frames, &f, &turn_id, at));
+}
+
+/// The turn ended with the question open (no `resolved` before the end), then the answer: it is
+/// resolved and no turn starts.
+fn judge_q4(frames: &[Value], req: &Value, turn_id: &str, answered_at: usize) -> Point {
+    let f = Frames(frames);
+    let end = f.turn_end(turn_id).map(|e| e.0);
+    let res = f.resolved(&req["id"]);
+    let trigger = match (end, res.first()) {
+        (Some(e), None) => Seen::Yes(format!("the turn ended at {e} with it open")),
+        (Some(e), Some(r)) if *r > e => Seen::Yes(format!("the turn ended at {e} with it open")),
+        (_, Some(r)) => Seen::No(format!("resolved at {r}, before any end")),
+        (None, None) => Seen::NotSeen("the turn did not end within the window".into()),
+    };
+    let started = f.find(answered_at, |x| method(x) == "turn/started").map(|x| x.0);
+    Point::new("Q4 answered after the turn completed")
+        .trigger("the turn completed with the question open", trigger)
+        .part("the late answer resolved", if res.iter().any(|r| *r >= answered_at) { Seen::Yes(String::new()) } else { Seen::NotSeen("no resolved within the window".into()) })
+        .part("no turn started", match started { Some(i) => Seen::No(format!("a turn started at {i}")), None => Seen::NotSeen("none within the window".into()) })
+}
+
+fn counter_q4() -> Vec<Counter> {
+    let req = rq(0, "item/tool/requestUserInput", json!({}));
+    let name = "Q4 answered after the turn completed";
+    vec![Counter { case: "q4", point: name.into(), otherwise: "the late answer starts a turn", as_measured: judge_q4(&[req.clone(), turn_done("u1", "completed"), resolved_of(0)], &req, "u1", 2).verdict(), changed: judge_q4(&[req.clone(), turn_done("u1", "completed"), resolved_of(0), nf("turn/started", json!({}))], &req, "u1", 2).verdict() }]
 }
 
 // ---- F0 ---------------------------------------------------------------------------------
@@ -1372,12 +2177,9 @@ fn entry_of<'a>(reply: &'a Value, name: &str) -> Option<(usize, &'a Value)> {
 }
 
 /// The list read with `thread` (none: without one), continued by its cursor to the end,
-/// with `limit` when given. Each reply is a frame, kept whole.
-/// The pages read, and where the entry was.
-fn list(c: &mut Codex, thread: Option<&str>, limit: Option<u64>, name: &str) -> (usize, Option<(usize, Value)>, Option<Value>, Vec<Value>) {
+/// with `limit` when given: the replies (each kept whole) and the error that ended it, if any.
+fn list(c: &mut Codex, thread: Option<&str>, limit: Option<u64>) -> (Vec<Value>, Option<Value>) {
     let mut cursor: Option<Value> = None;
-    let mut pages = 0;
-    let mut found = None;
     let mut replies = Vec::new();
     loop {
         let mut p = json!({});
@@ -1391,25 +2193,57 @@ fn list(c: &mut Codex, thread: Option<&str>, limit: Option<u64>, name: &str) -> 
             p["cursor"] = cu.clone();
         }
         match c.call("experimentalFeature/list", p) {
-            Err(e) => return (pages, found, Some(e), replies),
+            Err(e) => return (replies, Some(e)),
             Ok(r) => {
-                pages += 1;
-                if found.is_none() {
-                    found = entry_of(&r, name).map(|(_, e)| (pages, e.clone()));
-                }
-                replies.push(r.clone());
-                match r.get("nextCursor").filter(|v| !v.is_null()) {
-                    Some(n) if pages < 50 => cursor = Some(n.clone()),
-                    _ => return (pages, found, None, replies),
+                let next = r.get("nextCursor").filter(|v| !v.is_null()).cloned();
+                replies.push(r);
+                match next {
+                    Some(n) if replies.len() < 50 => cursor = Some(n),
+                    Some(_) => return (replies, Some(json!("over 50 pages"))),
+                    None => return (replies, None),
                 }
             }
         }
     }
 }
 
-/// What one run of F0 was: the question's request came (true), did not with the evidence
-/// that names the call (false), or neither (unknown).
-fn f0_one(case: &Case, k: usize, name: &str, file: Option<bool>, layer: Layer, resume: bool) -> (Option<bool>, Option<bool>) {
+/// The feature's entry along the pages: the page (from 1) and the entry.
+fn entry_in(replies: &[Value], name: &str) -> Option<(usize, Value)> {
+    replies.iter().enumerate().find_map(|(k, r)| entry_of(r, name).map(|(_, e)| (k + 1, e.clone())))
+}
+
+/// The feature's default when nothing sets it: off (Q0: the tool is unavailable without it).
+const FEATURE_DEFAULT: bool = false;
+
+/// What one run of F0 is expected to read: the value of the most specific layer that sets it.
+fn f0_expected(file: Option<bool>, layer: Layer) -> bool {
+    match layer {
+        Layer::StartConfig(v) | Layer::Project(v) | Layer::Profile(v) => v,
+        Layer::None => file.unwrap_or(FEATURE_DEFAULT),
+    }
+}
+
+/// What one run of F0 collected.
+struct F0Run {
+    label: String,
+    file: Option<bool>,
+    layer: Layer,
+    /// `thread/start` refused the configuration: the binary's own answer.
+    refused: Option<Value>,
+    /// The list before the thread's start, without its id.
+    before: Vec<Value>,
+    /// The list with the thread's id, and the error that ended it.
+    with: (Vec<Value>, Option<Value>),
+    /// The same with a small limit (runs 1 and 2), the limit.
+    small: Option<(u64, Vec<Value>, Option<Value>)>,
+    /// `config/read` with its layers (tests only: what such a read would journal).
+    config: Option<Result<Value, Value>>,
+    frames: Vec<Value>,
+    turn_id: String,
+    outputs: Vec<String>,
+}
+
+fn f0_one(case: &Case, k: usize, name: &str, file: Option<bool>, layer: Layer, resume: bool) -> F0Run {
     let q = stream::Queue::new();
     let stream_ = Stream::start(case.rec.clone(), q.script());
     let reports = tempfile::tempdir().unwrap();
@@ -1433,100 +2267,145 @@ fn f0_one(case: &Case, k: usize, name: &str, file: Option<bool>, layer: Layer, r
     }
     let label = format!("F0 run {k} (file {file:?}, {layer:?}{})", if resume { ", resumed" } else { "" });
     let mut c = start(case, &home, true, &[]);
-    // The control: the list without a thread's id, before the thread's start.
-    let (_, before, _, _) = list(&mut c, None, None, name);
-    // A configuration the version refuses: the run is not made, and says why.
-    let probe = if resume { None } else { Some(c.call("thread/start", thread_params(&home, "user", extra.clone()))) };
-    if let Some(Err(e)) = &probe {
-        case.finding(&label, Verdict::NotTriggered, format!("not run: thread/start refused it: {e}"));
-        c.close();
-        return (None, None);
+    let (before, err) = list(&mut c, None, None);
+    let mut run = F0Run { label, file, layer, refused: None, before, with: (Vec::new(), None), small: None, config: None, frames: Vec::new(), turn_id: String::new(), outputs: Vec::new() };
+    // A configuration the version refuses (its own answer, to the list or to the start): the
+    // run is not made.
+    if let Some(e) = err {
+        run.refused = Some(e);
+        run.frames = c.close();
+        return run;
     }
-    let t = if resume {
-        let t = thread_start(&mut c, thread_params(&home, "user", extra.clone()));
+    let t = match c.call("thread/start", thread_params(&home, "user", extra.clone())) {
+        Err(e) => {
+            run.refused = Some(e);
+            run.frames = c.close();
+            return run;
+        }
+        Ok(s) => str_at(&s, "/thread/id").to_string(),
+    };
+    if resume {
         // A thread with no turn has nothing to resume from.
         let m = c.mark();
         let first = turn(&mut c, &t, "hello", &format!("act-f0-{k}-first"));
-        c.turn_end(m, Some(&first), STEP).expect("the first turn ends");
+        c.turn_end(m, Some(&first), STEP).unwrap_or_else(|| point::broken("the first turn did not end"));
         c.close();
         c = start(case, &home, true, &[]);
         let mut p = thread_params(&home, "user", extra.clone());
         p["threadId"] = json!(t);
-        c.call("thread/resume", p).expect("resume");
-        t
-    } else {
-        str_at(probe.unwrap().as_ref().unwrap(), "/thread/id").to_string()
-    };
-    let (pages, entry, err, replies) = list(&mut c, Some(&t), None, name);
-    let secret_in_list = replies.iter().any(|r| r.to_string().contains(codex::home::SENTINEL));
-    let mut small = String::new();
-    if k <= 2 {
-        if let Some((_, _)) = &entry {
-            let place = entry_of(&replies[0], name).map(|x| x.0).unwrap_or(0);
-            let limit = place.max(1) as u64;
-            let (p2, e2, err2, r2) = list(&mut c, Some(&t), Some(limit), name);
-            small = format!("; with limit {limit}: {p2} pages, the entry on page {:?}, error {err2:?}", e2.map(|x| x.0));
-            if r2.iter().any(|r| r.to_string().contains(codex::home::SENTINEL)) {
-                case.finding(&format!("{label}: the made-up value in a list reply"), Verdict::Found, "with the small limit");
-            }
-        }
+        c.call("thread/resume", p).unwrap_or_else(|e| point::broken(e));
     }
-    let cfg = c.call("config/read", json!({"cwd": home.work_str(), "includeLayers": true}));
-    let layers: Vec<String> = cfg.as_ref().ok().and_then(|v| v["layers"].as_array().cloned()).unwrap_or_default().iter().map(|l| l["name"].to_string()).collect();
-    let secret_in_cfg = cfg.as_ref().map(|v| v.to_string().contains(codex::home::SENTINEL)).unwrap_or(false);
-    let enabled = entry.as_ref().and_then(|(_, e)| e["enabled"].as_bool());
-    // The turn.
+    run.with = list(&mut c, Some(&t), None);
+    if k <= 2 {
+        // The entry's place on the first page as the limit: it then lies on a later page.
+        let place = run.with.0.first().and_then(|r| entry_of(r, name)).map(|x| x.0).unwrap_or(0);
+        let limit = place.max(1) as u64;
+        let (r2, e2) = list(&mut c, Some(&t), Some(limit));
+        run.small = Some((limit, r2, e2));
+    }
+    run.config = Some(c.call("config/read", json!({"cwd": home.work_str(), "includeLayers": true})));
     q.call(question_call("call_q", shade_question()));
     let m = c.mark();
-    let turn_id = turn(&mut c, &t, "ask", &format!("act-f0-{k}"));
-    let req = c.wait(m, WINDOW, |f| f.get("id").is_some() && method(f) == "item/tool/requestUserInput").map(|x| x.1);
-    let kind = match &req {
-        Some(f) => {
-            c.answer(&f["id"], json!({"answers": {"shade": {"answers": ["Blue"]}}}));
-            c.turn_end(m, Some(&turn_id), STEP);
-            Some(true)
-        }
-        None => {
-            let end = c.turn_end(m, Some(&turn_id), STEP);
-            let out = stream_.calls().iter().find_map(|b| stream::Call { n: 0, body: b.clone() }.output_of("call_q").cloned());
-            let text = out.as_ref().map(|o| o.to_string()).unwrap_or_default().to_lowercase();
-            let unavailable = text.contains("not available") || text.contains("unavailable") || text.contains("unsupported") || text.contains("unknown tool");
-            let completed = end.as_ref().is_some_and(|e| e.1["params"]["turn"]["status"] == "completed");
-            case.rec.note("f0 call output", json!({"run": k, "output": out}));
-            if unavailable && completed { Some(false) } else { None }
-        }
+    run.turn_id = turn(&mut c, &t, "ask", &format!("act-f0-{k}"));
+    if let Some((_, f)) = c.wait(m, WINDOW, |f| f.get("id").is_some() && method(f) == "item/tool/requestUserInput") {
+        c.answer(&f["id"], json!({"answers": {"shade": {"answers": ["Blue"]}}}));
+    }
+    c.turn_end(m, Some(&run.turn_id), STEP).unwrap_or_else(|| point::broken("the turn did not end"));
+    run.frames = c.close();
+    run.outputs = outputs_of(&stream_.calls(), "call_q");
+    run
+}
+
+/// One run: the list's entry (followed along the cursor) says enabled exactly as the layers
+/// set it; the question reaches the client exactly then (else the model is told the tool is
+/// unavailable); the list without the thread gives the user file's value; with a small limit the
+/// entry is on a later page with the same value; `config/read` shows the user file's layer with
+/// its value and the made-up secret (the positive control), and no list reply carries it.
+fn judge_f0_run(name: &str, run: &F0Run) -> Point {
+    let p = Point::new(&run.label);
+    if let Some(e) = &run.refused {
+        return p.trigger("the version takes the configuration", Seen::No(format!("refused: {e}"))).part("-", Seen::NotSeen(String::new()));
+    }
+    let want = f0_expected(run.file, run.layer);
+    let f = Frames(&run.frames);
+    let enabled = |rs: &[Value]| entry_in(rs, name).and_then(|(_, e)| e["enabled"].as_bool());
+    let mut p = p.part("the list's error", Seen::eq(Some(run.with.1.clone()), None)).part("the list says enabled", Seen::eq(enabled(&run.with.0), want)).part("before the thread: the user file's value", Seen::eq(enabled(&run.before), run.file.unwrap_or(FEATURE_DEFAULT)));
+    let came = f.request(0, "item/tool/requestUserInput").is_some();
+    let ended = f.turn_end(&run.turn_id).is_some();
+    let unavailable = run.outputs.iter().any(|o| o.contains("unavailable"));
+    p = p.part("the question reaches the client", Seen::is(if came || ended { Some(came == want && (came || unavailable)) } else { None }, format!("request {came}, the model told unavailable {unavailable}")));
+    if let Some((limit, r2, e2)) = &run.small {
+        let page = entry_in(r2, name).map(|x| x.0);
+        p = p.part(&format!("with limit {limit}: the entry on a later page, the same value"), Seen::is(Some(e2.is_none() && page.is_some_and(|k| k > 1) && enabled(r2) == Some(want)), format!("page {page:?} of {}, error {e2:?}", r2.len())));
+    }
+    let cfg = run.config.as_ref().and_then(|c| c.as_ref().ok());
+    let user = cfg.and_then(|c| c["layers"].as_array()?.iter().find(|l| l["name"]["type"] == "user").cloned());
+    p = p.part("config/read: the user file's layer holds its value", Seen::eq(user.as_ref().map(|l| l["config"]["features"].get(name).and_then(Value::as_bool)), run.file));
+    let in_cfg = cfg.is_some_and(|c| c.to_string().contains(codex::home::SENTINEL));
+    let lists = run.before.iter().chain(&run.with.0).chain(run.small.iter().flat_map(|s| &s.1));
+    let in_list = lists.clone().any(|r| r.to_string().contains(codex::home::SENTINEL));
+    p.part("the made-up secret in config/read (the control)", Seen::is(Some(in_cfg), ""))
+        .part("the made-up secret in no list reply", if in_cfg { Seen::is(Some(!in_list), format!("{} replies", lists.count())) } else { Seen::NotSeen("the control did not show it".into()) })
+}
+
+fn counter_f0() -> Vec<Counter> {
+    let name = "default_mode_request_user_input";
+    let page = |enabled: bool, next: Option<&str>| json!({"data": [{"name": name, "enabled": enabled}], "nextCursor": next});
+    let cfg = |v: Option<bool>, secret: bool| Ok(json!({"layers": [{"name": {"type": "user"}, "config": {"features": {name: v}}, "env": if secret { codex::home::SENTINEL } else { "" }}]}));
+    let base = || F0Run {
+        label: "F0 run 1 (file Some(true), None)".into(),
+        file: Some(true),
+        layer: Layer::None,
+        refused: None,
+        before: vec![page(true, None)],
+        with: (vec![page(true, None)], None),
+        small: Some((1, vec![json!({"data": [], "nextCursor": "c"}), page(true, None)], None)),
+        config: Some(cfg(Some(true), true)),
+        frames: vec![rq(0, "item/tool/requestUserInput", json!({})), turn_done("u1", "completed")],
+        turn_id: "u1".into(),
+        outputs: vec![],
     };
-    case.finding(
-        &label,
-        match kind { None => Verdict::Unknown, Some(_) => Verdict::Found },
-        format!(
-            "the entry {:?} (enabled {enabled:?}) on page {:?} of {pages}, error {err:?}{small}; before the thread: {:?}; the request came {kind:?}; config/read layers {layers:?}, the made-up value in config/read {secret_in_cfg}, in a list reply {secret_in_list}",
-            entry.as_ref().map(|x| &x.1["name"]), entry.as_ref().map(|x| x.0), before.map(|x| x.1["enabled"].clone())
-        ),
-    );
-    c.close();
-    drop(stream_);
-    (enabled, kind)
+    let v = |r: F0Run| judge_f0_run(name, &r).verdict();
+    let n = "F0 run 1 (file Some(true), None)";
+    let mut off = base();
+    off.with.0 = vec![page(false, None)];
+    let mut none = base();
+    none.frames = vec![turn_done("u1", "completed")];
+    let mut first_page = base();
+    first_page.small = Some((1, vec![page(true, None)], None));
+    let mut leak = base();
+    leak.with.0 = vec![json!({"data": [{"name": name, "enabled": true, "x": codex::home::SENTINEL}]})];
+    let mut no_control = base();
+    no_control.config = Some(cfg(Some(true), false));
+    vec![
+        Counter { case: "f0", point: n.into(), otherwise: "the list says off", as_measured: v(base()), changed: v(off) },
+        Counter { case: "f0", point: n.into(), otherwise: "no request, the turn ended", as_measured: v(base()), changed: v(none) },
+        Counter { case: "f0", point: n.into(), otherwise: "the small limit not paged", as_measured: v(base()), changed: v(first_page) },
+        Counter { case: "f0", point: n.into(), otherwise: "the secret in a list reply", as_measured: v(base()), changed: v(leak) },
+        Counter { case: "f0", point: n.into(), otherwise: "the control without the secret", as_measured: v(base()), changed: v(no_control) },
+    ]
 }
 
 /// F0. Given: ten runs that set the question feature in different places (the user file, a
 /// profile, the project's file, the thread's configuration; at a start and a resume), each
-/// reading `experimentalFeature/list` with the thread's id and then asking a question; a made-up
-/// secret in the user file. Expected: the list says whether the feature is on exactly where a
-/// question reaches the client. 0.174.0: the entry `default_mode_request_user_input` is enabled
-/// exactly where the request came, in the eight runs made; the list without a thread's id gives
-/// only the user file's value; the made-up secret appears in `config/read` (which the product
-/// never calls) and in no list reply. A profile selected in the user file is refused by
-/// `thread/start` ("legacy profile ... no longer supported"): runs 6 and 7 not run.
+/// reading `experimentalFeature/list` (followed along its cursor) with the thread's id and then
+/// asking a question; a made-up secret in the user file. Expected: the list says whether the
+/// feature is on exactly where a question reaches the client, as the layers set it. 0.174.0:
+/// as expected in the eight runs made; the list without a thread's id gives only the user
+/// file's value; the made-up secret appears in `config/read` (which the product never calls)
+/// and in no list reply. A profile selected in the user file is refused by `thread/start`
+/// ("legacy profile ... no longer supported"): runs 6 and 7 not triggered (baseline only).
 fn f0_question_feature_readable(case: &Case) {
-    // The feature's name, from the list itself.
+    // The feature's name, from the list itself, followed along its cursor.
     let mut r = run(case, once(vec![]), Config::default());
-    let all = r.codex.call("experimentalFeature/list", json!({})).expect("the list");
-    let names: Vec<String> = all["data"].as_array().into_iter().flatten().filter_map(|e| e["name"].as_str().map(str::to_string)).collect();
+    let (all, err) = list(&mut r.codex, None, None);
     r.codex.close();
-    let name = names.iter().find(|n| n.as_str() == "default_mode_request_user_input").or_else(|| names.iter().find(|n| n.contains("request_user_input"))).cloned();
-    case.finding("the feature's entry in the list", if name.is_some() { Verdict::Found } else { Verdict::NotFound }, format!("{name:?}; every name: {names:?}"));
-    let Some(name) = name else { return };
+    let names: Vec<String> = all.iter().flat_map(|p| p["data"].as_array().cloned().unwrap_or_default()).filter_map(|e| e["name"].as_str().map(str::to_string)).collect();
+    let name = "default_mode_request_user_input";
+    case.point(Point::new("the feature's entry in the list").part("the list's error", Seen::eq(Some(err), None)).part("the entry", Seen::is(Some(names.iter().any(|n| n == name)), format!("{} names on {} pages", names.len(), all.len()))));
+    if !names.iter().any(|n| n == name) {
+        return;
+    }
     let runs: [(Option<bool>, Layer, bool); 10] = [
         (Some(true), Layer::None, false),
         (Some(false), Layer::None, false),
@@ -1539,20 +2418,38 @@ fn f0_question_feature_readable(case: &Case) {
         (Some(true), Layer::Project(false), false),
         (None, Layer::StartConfig(true), false),
     ];
-    let mut out = Vec::new();
+    let mut points = Vec::new();
     for (i, (file, layer, resume)) in runs.into_iter().enumerate() {
-        let k = i + 1;
-        // A run that ends unknown is made again, once.
-        let mut got = f0_one(case, k, &name, file, layer, resume);
-        if got.1.is_none() && !matches!(layer, Layer::Profile(_)) {
-            got = f0_one(case, k, &name, file, layer, resume);
-        }
-        out.push((k, got));
+        let run = f0_one(case, i + 1, name, file, layer, resume);
+        let p = judge_f0_run(name, &run);
+        points.push((f0_expected(file, layer), p.verdict()));
+        case.point(p);
     }
-    let agree = out.iter().filter(|(_, (_, kind))| kind.is_some()).all(|(_, (en, kind))| *en == *kind);
-    let both = out.iter().any(|(_, g)| *g == (Some(true), Some(true))) && out.iter().any(|(_, g)| *g == (Some(false), Some(false)));
-    let first_five = out.iter().take(5).all(|(_, g)| g.1.is_some());
-    case.finding("F0 the one statement", verdict(agree && both && first_five), format!("agree {agree}, a run of each kind {both}, runs 1-5 conclusive {first_five}; per run (enabled, request came): {out:?}"));
+    case.point(judge_f0_statement(&points));
+}
+
+/// The one statement: every run made as expected, and a run of each value among them.
+fn judge_f0_statement(runs: &[(bool, Verdict)]) -> Point {
+    let made: Vec<&(bool, Verdict)> = runs.iter().filter(|(_, v)| *v != Verdict::NotTriggered).collect();
+    let mut p = Point::new("F0 the one statement");
+    for (k, (_, v)) in runs.iter().enumerate() {
+        let s = match v {
+            Verdict::Found => Seen::Yes(String::new()),
+            Verdict::NotFound => Seen::No(String::new()),
+            Verdict::Unknown => Seen::NotSeen(String::new()),
+            _ => continue,
+        };
+        p = p.part(&format!("run {}", k + 1), s);
+    }
+    p.part("a run of each value", Seen::is(Some(made.iter().any(|x| x.0) && made.iter().any(|x| !x.0)), ""))
+}
+
+fn counter_f0_statement() -> Vec<Counter> {
+    let n = "F0 the one statement";
+    vec![
+        Counter { case: "f0", point: n.into(), otherwise: "one run otherwise", as_measured: judge_f0_statement(&[(true, Verdict::Found), (false, Verdict::Found)]).verdict(), changed: judge_f0_statement(&[(true, Verdict::Found), (false, Verdict::NotFound)]).verdict() },
+        Counter { case: "f0", point: n.into(), otherwise: "only one value made", as_measured: judge_f0_statement(&[(true, Verdict::Found), (false, Verdict::Found)]).verdict(), changed: judge_f0_statement(&[(true, Verdict::Found), (false, Verdict::NotTriggered)]).verdict() },
+    ]
 }
 
 // ---- the runner -------------------------------------------------------------------------
@@ -1640,9 +2537,38 @@ fn a_difference_fails_a_case() -> Result<(), String> {
     }
 }
 
+/// Every counter-frame of every case: frames, fed to the case's own judge, in which the
+/// behaviour is otherwise than as measured.
+fn counters() -> Vec<Counter> {
+    [
+        counter_m1(), counter_m2(), counter_m3(), counter_m4(), counter_m5(), counter_m6(), counter_m7(), counter_m8(), counter_m9(), counter_m10(), counter_m11(), counter_m12(),
+        counter_answered(), counter_m16(), counter_m17(), counter_m18(), counter_m19(), counter_m20(), counter_m21(),
+        counter_q0(), counter_q1(), counter_q2(), counter_q3(), counter_q4(), counter_f0(), counter_f0_statement(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// Every case can fail: for each, frames in which the behaviour is otherwise (no binary: the
+/// case's judge fed by hand) change a point's verdict. One table, all cases; a case with no row
+/// fails it. M14 and M15 share M13's judge (`judge_answered`), whose rows are M13's.
+fn every_case_can_fail() -> Result<(), String> {
+    let rows = counters();
+    let mut bad: Vec<String> = rows.iter().filter(|c| c.as_measured == c.changed).map(|c| format!("{} / {}: {} leaves it {}", c.case, c.point, c.otherwise, c.changed.word())).collect();
+    for (name, _) in cases() {
+        let short = name.split('_').next().unwrap();
+        let shared = matches!(short, "m14" | "m15");
+        if !shared && !rows.iter().any(|c| c.case == short) {
+            bad.push(format!("{name}: no counter-frames"));
+        }
+    }
+    if bad.is_empty() { Ok(()) } else { Err(bad.join("\n")) }
+}
+
 /// The tests that need no binary: not ignored, run in every mode.
 fn plain() -> Vec<(&'static str, fn() -> Result<(), String>)> {
-    vec![("a_kept_dump_names_no_machine", a_kept_dump_names_no_machine), ("a_difference_fails_a_case", a_difference_fails_a_case)]
+    vec![("a_kept_dump_names_no_machine", a_kept_dump_names_no_machine), ("a_difference_fails_a_case", a_difference_fails_a_case), ("every_case_can_fail", every_case_can_fail)]
 }
 
 fn main() {
@@ -1682,13 +2608,37 @@ fn main() {
         }
         return;
     }
-    let jobs: usize = std::env::var("CODEX_MEASURE_JOBS").ok().and_then(|j| j.parse().ok()).unwrap_or(3);
+    // Verify (the default, what a runner uses) compares with the version's list and fails on a
+    // version with none; collect (`--collect`) reports and prints the list, and ends as
+    // collected, never ok.
+    let collect = args.iter().any(|a| a == "--collect");
+    let jobs: usize = match std::env::var("CODEX_MEASURE_JOBS") {
+        Err(_) => 3,
+        Ok(j) => match j.parse() {
+            Ok(n) if n > 0 => n,
+            _ => {
+                println!("CODEX_MEASURE_JOBS={j:?}: a number of at least 1");
+                std::process::exit(101);
+            }
+        },
+    };
+    if chosen.is_empty() {
+        println!("no case selected by {filters:?}");
+        std::process::exit(101);
+    }
+    let selected = chosen.len();
     let m = codex::measured();
     let known = codex::expected::VERSIONS.iter().any(|(v, _)| *v == m.version);
-    println!("codex {} ({}); {}", m.version, m.binary.display(), if known { "compared with its expectations" } else { "no expectations for this version: findings reported, not compared" });
+    let header = Case::new("run");
+    println!("{}", header.rec.out(format!("codex {} ({}); {}", m.version, m.binary.display(), if collect { "collect: findings reported, not compared" } else if known { "verify: compared with its expectations" } else { "verify: no expectations for this version: every case fails" })));
+    // A panic's message goes out with its case's findings, through the same scrub and scan.
+    let hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|_| {}));
     // M11 reports the largest frame of the run: it runs after all the others.
     let (last, rest): (Vec<_>, Vec<_>) = chosen.into_iter().partition(|(n, _)| n.starts_with("m11"));
     let failed = std::sync::Mutex::new(Vec::new());
+    let executed = std::sync::atomic::AtomicUsize::new(0);
+    let listed = std::sync::Mutex::new(Vec::new());
     let started = Instant::now();
     for (batch, width) in [(rest, jobs), (last, 1)] {
         let queue = std::sync::Mutex::new(batch.into_iter());
@@ -1700,14 +2650,21 @@ fn main() {
                         let t0 = Instant::now();
                         let case = Case::new(name);
                         let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| test(&case)));
-                        let differs = match codex::expected::expected(&case.version, name) {
-                            Some(e) if res.is_ok() => codex::expected::compare(&e, &case.findings()),
-                            _ => Vec::new(),
+                        executed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        let panicked = res.as_ref().err().map(|p| p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default());
+                        let differs = match (collect, codex::expected::expected(&case.version, name)) {
+                            (true, _) => Vec::new(),
+                            (false, Some(e)) => codex::expected::compare(&e, &case.findings()),
+                            (false, None) => vec![format!("no expectations for codex {}", case.version)],
                         };
-                        let ok = res.is_ok() && differs.is_empty();
-                        let text = case.finish(!ok);
-                        let differs: String = differs.iter().map(|d| format!("  differs: {d}\n")).collect();
-                        println!("test {name} ... {} ({:.1}s)\n{differs}{text}", if ok { "ok" } else { "FAILED" }, t0.elapsed().as_secs_f64());
+                        let ok = panicked.is_none() && differs.is_empty();
+                        let mut text: String = panicked.iter().map(|p| format!("  failed: {p}\n")).collect();
+                        text.extend(differs.iter().map(|d| format!("  differs: {d}\n")));
+                        let text = case.rec.out(text) + &case.finish(!ok);
+                        println!("test {name} ... {} ({:.1}s)\n{text}", if !ok { "FAILED" } else if collect { "collected" } else { "ok" }, t0.elapsed().as_secs_f64());
+                        if collect && panicked.is_none() {
+                            listed.lock().unwrap().extend(case.findings().into_iter().map(|(p, v, _)| (name, p, v)));
+                        }
                         if !ok {
                             failed.lock().unwrap().push(name);
                         }
@@ -1716,11 +2673,28 @@ fn main() {
             }
         });
     }
+    std::panic::set_hook(hook);
+    let executed = executed.into_inner();
+    if executed != selected {
+        println!("{executed} cases executed of {selected} selected");
+        failed.lock().unwrap().push("(cases not executed)");
+    }
+    if collect {
+        let mut listed = listed.into_inner().unwrap();
+        let order: Vec<&str> = cases().iter().map(|c| c.0).collect();
+        listed.sort_by_key(|(c, _, _)| order.iter().position(|o| o == c));
+        let lines: String = listed.iter().map(|(c, p, v)| format!("    ({c:?}, {p:?}, {v:?}),\n")).collect();
+        println!("{}", header.rec.out(format!("codex {}: {} points\n{lines}", m.version, listed.len())));
+    }
     let mut failed = failed.into_inner().unwrap();
     failed.extend(run_plain());
-    println!("\ntest result: {}. {} failed {:?}; {:.0}s", if failed.is_empty() { "ok" } else { "FAILED" }, failed.len(), failed, started.elapsed().as_secs_f64());
+    println!("\ntest result: {}. {executed} of {selected} executed, {} failed {:?}; {:.0}s", if !failed.is_empty() { "FAILED" } else if collect { "collected" } else { "ok" }, failed.len(), failed, started.elapsed().as_secs_f64());
     if !failed.is_empty() {
         std::process::exit(101);
+    }
+    if collect {
+        // Collected is not verified.
+        std::process::exit(2);
     }
 }
 

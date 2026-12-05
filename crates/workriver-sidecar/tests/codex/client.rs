@@ -20,7 +20,9 @@ pub struct Codex {
     next: u64,
     rec: Rec,
     pub pid: u32,
-    readers: Vec<std::thread::JoinHandle<()>>,
+    /// Each reader thread says here that its pipe has ended.
+    readers: std::sync::mpsc::Receiver<()>,
+    ended: bool,
 }
 
 /// The environment the app-server is started with: the temporary directories, a plain
@@ -75,8 +77,9 @@ impl Codex {
         let frames: Arc<(Mutex<Vec<Value>>, Condvar)> = Arc::new((Mutex::new(Vec::new()), Condvar::new()));
         let out = child.stdout.take().unwrap();
         let err = child.stderr.take().unwrap();
-        let (f, r) = (frames.clone(), rec.clone());
-        let a = std::thread::spawn(move || {
+        let (done, readers) = std::sync::mpsc::channel();
+        let (f, r, d) = (frames.clone(), rec.clone(), done.clone());
+        std::thread::spawn(move || {
             for line in BufReader::new(out).lines() {
                 let Ok(line) = line else { break };
                 r.line("in", &line);
@@ -84,16 +87,18 @@ impl Codex {
                 f.0.lock().unwrap().push(v);
                 f.1.notify_all();
             }
+            let _ = d.send(());
         });
         let r = rec.clone();
-        let b = std::thread::spawn(move || {
+        std::thread::spawn(move || {
             for line in BufReader::new(err).lines() {
                 let Ok(line) = line else { break };
                 r.line("err", &line);
             }
+            let _ = done.send(());
         });
         let stdin = child.stdin.take();
-        Codex { child, stdin, frames, next: 0, rec: rec.clone(), pid, readers: vec![a, b] }
+        Codex { child, stdin, frames, next: 0, rec: rec.clone(), pid, readers, ended: false }
     }
 
     /// `initialize` and `initialized`. The reply.
@@ -204,54 +209,67 @@ impl Codex {
         self.rec.note(what, v);
     }
 
-    /// Closes the input and waits up to 5 s for the exit, then ends the process group the
-    /// binary leads (it is this test's: it was started here, in a session of its own).
-    pub fn close(mut self) -> Option<std::process::ExitStatus> {
+    /// Closes the input, waits up to 5 s for the binary to exit, then ends what it leaves
+    /// ([`Codex::end`]). Every frame it sent, read after its pipes are drained: the one place a
+    /// scan of what the binary said is made.
+    pub fn close(mut self) -> Vec<Value> {
         drop(self.stdin.take());
-        let end = Instant::now() + Duration::from_secs(5);
-        let status = loop {
-            if let Ok(Some(s)) = self.child.try_wait() {
-                break Some(s);
-            }
-            if Instant::now() >= end {
-                break None;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        };
-        let status = match status {
-            Some(s) => Some(s),
-            None => {
-                // SAFETY: a signal to the group this test's own child leads.
-                unsafe { libc::kill(-(self.pid as i32), libc::SIGKILL) };
-                self.child.wait().ok()
-            }
-        };
-        self.rec.note("app-server exit", json!(status.map(|s| format!("{s:?}"))));
-        for r in self.readers.drain(..) {
-            let _ = r.join();
-        }
-        status
+        let gone = exited(self.pid, Duration::from_secs(5));
+        self.end();
+        self.rec.note("app-server exit", json!(if gone { "exited" } else { "ended by the test" }));
+        self.frames()
     }
 
     /// Kills the binary at once (and its group), as a crash.
     pub fn kill(mut self) {
-        // SAFETY: as in `close`.
+        self.end();
+    }
+
+    /// The bounded end of what this client started, in close and in Drop alike: the group the
+    /// binary leads is killed whether or not its leader has exited (while the leader is not yet
+    /// reaped its id, the group's, cannot be another's), the leader reaped, and the reader
+    /// threads waited for at most 5 s: a pipe a stray child still holds does not hang the run.
+    fn end(&mut self) {
+        if self.ended {
+            return;
+        }
+        self.ended = true;
+        drop(self.stdin.take());
+        // SAFETY: a signal to the group this test's own child leads; the child is not reaped.
         unsafe { libc::kill(-(self.pid as i32), libc::SIGKILL) };
         let _ = self.child.wait();
-        drop(self.stdin.take());
-        for r in self.readers.drain(..) {
-            let _ = r.join();
+        let end = Instant::now() + Duration::from_secs(5);
+        for _ in 0..2 {
+            let left = end.saturating_duration_since(Instant::now());
+            if self.readers.recv_timeout(left).is_err() {
+                self.rec.note("reader", json!("a pipe was still open 5 s after the end"));
+                break;
+            }
         }
+    }
+}
+
+/// Whether the child `pid` exited within `limit`, without reaping it.
+fn exited(pid: u32, limit: Duration) -> bool {
+    let end = Instant::now() + limit;
+    loop {
+        // SAFETY: a wait that leaves the child as it is (WNOWAIT) and does not block.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        let r = unsafe { libc::waitid(libc::P_PID, pid, &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT) };
+        if r == 0 && unsafe { info.si_pid() } != 0 {
+            return true;
+        }
+        if Instant::now() >= end {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
 impl Drop for Codex {
     fn drop(&mut self) {
-        if let Ok(None) = self.child.try_wait() {
-            // SAFETY: as in `close`; a case that panicked leaves nothing running.
-            unsafe { libc::kill(-(self.pid as i32), libc::SIGKILL) };
-            let _ = self.child.wait();
-        }
+        // A case that panicked leaves nothing running.
+        self.end();
     }
 }
 
