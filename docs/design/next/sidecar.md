@@ -37,7 +37,10 @@ on the subscription). N2.0 read which processes there are and signalled none: a 
 is not verified by it. Two probes followed it on the same version and system, with a
 scripted provider and no subscription turn: "the retry probe" (one retry after a denial by
 Codex's automatic review; 5.5) and "the exit probe" (what a normal exit of the app-server
-leaves; 6.1).
+leaves; 6.1). "The probe ahead of N3" is the one probe of Claude after N0: the direct
+`claude` CLI 2.1.336 on macOS, **with an API key and no subscription login**; its report
+is `spikes/n3-ahead/REPORT.md` on the branch `spike/n3-ahead` (never merged). Section 10.1
+holds what it measured and what it did not.
 
 ## 1. The shape, in one page
 
@@ -938,7 +941,7 @@ change. The frame itself is beside the body, in `raw` (4.1).
 
 | Kind | Body | Its notice |
 |---|---|---|
-| `launch` | `harness`, `version?`, `model?`, `session`, `resumed`, `guide?` (the hash of the guide the session holds, 5.1), `pid`, `start` (null when it could not be read), `pgid`, `sid`, **`boot`** (2.4; absent when it could not be read, and then nothing this generation recorded ties anything) | — (the first `state` carries what X11 needs) |
+| `launch` | `harness`, `version?`, `model?`, `session`, `resumed`, `guide?` (the hash of the session's recorded guide, 5.1), `pid`, `start` (null when it could not be read), `pgid`, `sid`, **`boot`** (2.4; absent when it could not be read, and then nothing this generation recorded ties anything) | — (the first `state` carries what X11 needs) |
 | `state` | `state`; on the first after "up" also `session`, `runs_model?`, `runs_version?`, so that a replay gives the notice X11 needs | `state` |
 | `prompt` | `action`, `text`, `guide?` (the hash of the guide put before the text, 5.1) | — |
 | `message` | `item`, `text`, `phase?` | — |
@@ -1960,7 +1963,8 @@ TERM gives no event, so this one deadline stays.
    (`leave`, section 10), not the core's: for Codex nothing is written and the closed
    input is the whole of it (measured, below); decision 93's "interrupt, input closed"
    names what a harness may need, and N3 says what Claude needs without changing the
-   core. Measured by the exit probe (Codex 0.172.0, macOS): the app-server exits 10 to
+   core (10.1, row 10, has the times a closed input alone took to end the direct CLI;
+   what a signal does to it was not measured). Measured by the exit probe (Codex 0.172.0, macOS): the app-server exits 10 to
    22 ms after its input closes, with status 0, and with it go the foreground command
    and its shell and a ready stdio MCP server, none of them there 0.5 s later. A
    background job and a `nohup` job were not there to see: both were gone before the
@@ -2123,7 +2127,9 @@ agent's tree) is not taken by it.
 - **The adapter says which variable and which value** (`Adapter::second_marker`, section
   10: for Codex `CODEX_THREAD_ID` and the session; none for a harness that has no such
   variable). The core, the sweep and the process list know "a second marker", a name and
-  a value, and no harness. N3 looks for Claude's.
+  a value, and no harness. N3 looks for Claude's: the probe ahead of N3 saw
+  `CLAUDE_CODE_SESSION_ID` on the tool processes, the detached children and the MCP
+  servers it looked at (10.1, row 6), and ran no sweep by it.
 - **An extra clue, never the only tie that is relied on.** It is an internal variable of
   the harness and not a promised interface: a version may drop or rename it, and then
   everything is as it was before decision 96. N2.4's contract test shows it for the
@@ -2142,8 +2148,8 @@ agent's tree) is not taken by it.
   or alive. **At a close of the present generation it also ends what an earlier
   generation of the same session left** and the sweep before this generation's spawn
   could not end: the same stated limit, and what decision 144 asks of every start.
-- **MCP servers**: not measured for this variable, and probably without it (they do not
-  get the harness's environment, above). Nothing counts on it for them.
+- **MCP servers**: for Codex not measured for this variable, and probably without it
+  (they do not get the harness's environment, above). Nothing counts on it for them.
 - Unlike the marker it has no tag of a data directory. A thread id is Codex's own and is
   not made twice, so two data directories do not meet in it; a second marker is used
   only with a value this directory's own agent row or file gives.
@@ -2619,8 +2625,8 @@ nothing else:
 | A single classifier refusal has no request; the third in a row is one | `notice` with `show`: S8 and X9's message. A request is a request, whatever its reason (`why_kind`) |
 | Tool children are not in `claude`'s group; MCP servers are | The close is the snapshot (parent, session, the two markers), then the normal exit, the group, and what is tied (6.1). Which of the ties holds a harness's processes is each adapter's to measure: for Codex the tool shell is tied by its parent alone |
 | The model asks the user a question (`AskUserQuestion`) | A request of kind `question` with the flat `form` of 5.5; the card is the same |
-| A single classifier refusal has no request (above) | If Claude offers a way to allow one retry, it is a request that holds nothing, with a time limit, as Codex's `denied` (4.5, 5.5); if not, the `notice` stands |
-| The user's login-shell PATH decides whether hooks and MCP servers work | 2.1, 2.4 |
+| A single classifier refusal has no request (above) | If Claude offers a way to allow one retry, it is a request that holds nothing, with a time limit, as Codex's `denied` (4.5, 5.5); if not, the `notice` stands. **The probe ahead of N3 found none in the two places it looked** (the CLI's help and the handshake's capabilities; an API key, 2.1.336; 10.1, row 9) |
+| The user's login-shell PATH decides whether hooks and MCP servers work | 2.1, 2.4. The probe ahead of N3 saw four hooks find an executable on the login shell's PATH (10.1, row 11); its MCP servers were started by an absolute path, so it shows nothing of the PATH for them |
 | Resume is an argument (`--resume`) | `command` sees `launch.resume` |
 | The handshake cannot show that approvals, stop or resume work | Nothing is refused at the handshake; the behaviour test is N3's |
 | `rate_limit_event` | `Quota`, `QuotaBack` |
@@ -2628,20 +2634,168 @@ nothing else:
 
 N3 must show the four answers of 5.6 for Claude. `Limits` is where "deduplicates by id"
 would let the core issue a `possibly_issued` prompt again; with no sidecar restart no path
-of N2 uses it, and it stays false for Codex.
+of N2 uses it, and it stays false for Codex. The probe ahead of N3 measured a completed
+input only (10.1, row 1), which is not the case this is for: Claude's answer is N3's.
 
-**What N3's design must answer, with no change to the core or the frames:**
+**What N3's design must answer, with no change to the core or the frames.** Where the
+probe ahead of N3 measured something of a question, the row says so and 10.1 has it.
+**Every row is open**, and 10.1's list adds to them.
 
 | Question | Why |
 |---|---|
-| Claude's interrupt names no turn. When the sidecar's view lags, it can hit the next turn Claude started by itself. What is reported then? | `stopped_by` and the stop's delivery must not claim a turn the stop did not end |
-| A new Claude session's id may not be known before its first turn. How is `session` given at "up"? (Claude takes a `--session-id` of the caller's choosing) | X11 completes a launch on the first `state` with the session; "up" must not have to wait for a turn |
-| What proves that an answer was taken (5.5's table, for Claude) | The same rule: an effect matched to the request, never the order of frames |
-| How the guide reaches a resumed session (5.1's table, for Claude) | A resumed session may hold an old guide |
-| What says the quota is back (8.2) | `hello.quota` and `take.free` are the core's; the proof is the adapter's |
-| What names Claude's turn, so that a stop can be carried out (4.5)? Can Claude end a span that holds requests only, with no turn of its own running? | `take.turn` is the core's, from the fact "the harness's turn, by its id", which is the adapter's. Until the adapter gives it a stop waits. If Claude can end a span with no turn of its own, the adapter says so by one more fact; nothing of N2 needs it |
-| Does Claude put a variable that names the session into what it runs (6.2)? | `second_marker`: the sweeps take whatever the adapter names, or none |
-| How Claude is asked to exit, and what its normal exit leaves (6.1 step 4, for Codex: the closed input, and the exit probe) | `leave` is the adapter's. The close ends what is tied whatever the answer; the answer says what the page should expect to see `alive` |
+| Claude's interrupt names no turn. When the sidecar's view lags, it can hit the next turn Claude started by itself. What is reported then? **Measured (10.1, row 4): four interrupts had a receipt; no field naming a turn was found at the top level of three requests, and the top-level fields of the main `result` whose name holds "turn" were counts. The fields were picked by name. Open** | `stopped_by` and the stop's delivery must not claim a turn the stop did not end |
+| A new Claude session's id may not be known before its first turn. How is `session` given at "up"? (Claude takes a `--session-id` of the caller's choosing.) **Measured (10.1, row 7): in two starts left 2 s without an input, the id the caller chose was in no frame. Open, with what shows that a resume took** | X11 completes a launch on the first `state` with the session; "up" must not have to wait for a turn |
+| What proves that an answer was taken (5.5's table, for Claude). **Measured (10.1, row 5): a tool result that names the tool use came for a command that was not allowed. Open** | The same rule: an effect matched to the request, never the order of frames |
+| How the guide reaches a resumed session (5.1's table, for Claude). **Measured (10.1, row 8): in three resumes the answers did not follow a guide given with the resume. Open** | A resumed session may hold an old guide |
+| What says the quota is back (8.2). **Not tested** (10.1) | `hello.quota` and `take.free` are the core's; the proof is the adapter's |
+| What names Claude's turn, so that a stop can be carried out (4.5)? Can Claude end a span that holds requests only, with no turn of its own running? | `take.turn` is the core's, from the fact "the harness's turn, by its id", which is the adapter's. Until the adapter gives it a stop waits. If Claude can end a span with no turn of its own, the adapter says so by one more fact; nothing of N2 needs it. **Measured (10.1, row 4): no field naming a turn at the top level of three requests; the main `result`'s top-level fields whose name holds "turn" were counts; the fields were picked by name, and nothing else was looked at. Open** |
+| Does Claude put a variable that names the session into what it runs (6.2)? **Measured (10.1, row 6): `CLAUDE_CODE_SESSION_ID` on the processes looked at; two names for a turn absent. Open** | `second_marker`: the sweeps take whatever the adapter names, or none |
+| How Claude is asked to exit, and what its normal exit leaves (6.1 step 4, for Codex: the closed input, and the exit probe). **Measured (10.1, row 10): a closed input alone ended it with status 0 in seven runs, within 0.13 s when idle and after 2.6 to 3.9 s with a command running or an approval pending. Open** | `leave` is the adapter's. The close ends what is tied whatever the answer; the answer says what the page should expect to see `alive` |
+
+### 10.1 Measured ahead of N3: the direct CLI
+
+One probe ran before N3's detailed design. Its report is `spikes/n3-ahead/REPORT.md` on
+the branch `spike/n3-ahead` (commit 7b81d83; never merged). **This section says what
+that report measured, with its counts and its limits, and nothing a measurement does not
+carry.** A consequence is written only where a rule this design already has gives it,
+and the rule's place is named. Everything else is a question at the end, for N3's
+detailed design: nothing here decides it.
+
+**Its conditions, which bound every row below.** `claude` 2.1.336, macOS, the two-way
+JSON stream with `--replay-user-messages` and permission prompts on stdio, a temporary
+configuration, home and project, fixture tools. **An API key, not a subscription login**
+(`system/init` said so before the first probe). The live rows asked for one model
+(Sonnet). **80 user frames were sent in all**: that number counts frames, with the failed,
+the interrupted and the deliberately repeated ones, not turns that ran. A first key
+failed at the model (HTTP 400): what was run with it is kept as an observation of the
+local transport (a write, an echo, a hook, a handshake with an MCP server) and shows
+nothing of a model's success.
+
+| # | Measured (runs) | What it does not show | An existing rule that speaks of it |
+|---|---|---|---|
+| 1 | **An input that had completed, sent again with the same UUID, was echoed and its effect was not repeated.** Three sequences A, B, A in one process (A and B the same text, two UUIDs; the effect a byte appended to a file): the file held 1, 2, 2 bytes each time. The repeated A was echoed, with no assistant frame and no `result` in the 15 s watched. Once more after a resume in a new process: A again left 2; a new UUID made 3 | Exactly-once through a failure. A repeat of an input that had **not** completed (cut before its echo, or during its turn) was never sent | [delivery.md](delivery.md) B4 and 5.3 here: a delivery has at most one attempt that may have reached the harness, and a `possibly_issued` prompt is never written again; B4's accepted gap stands (decision 123: a loss of power can lose the mark, and then one message that was written is written a second time). The three sequences are evidence for an input that had completed, and for no other |
+| 2 | **In the crash windows sampled, the write left no row and the echo did.** The CLI was killed at three points, six times each, and the session's own file read for the input's UUID: before the write 0 of 6 (an unsent UUID, the control); right after the write was flushed 0 of 6; right after the matching echo was read 6 of 6 | That the turn ran, that a tool had its effect or that an answer was taken: the echo shows a user row and no more. Other moments than these three | 4.2: the mark is durable before the first byte, and a write without its confirmation is `possibly_issued`, which ends `unknown`. Which frame is Claude's echo is N3's to state ([delivery.md](delivery.md) section 5, the table per harness) |
+| 3 | **A resumed process, left idle, said nothing of the past.** After each of those 18 kills a new process resumed the session and was watched for 1 s with no input: only the handshake's answer came, never the input's UUID. Three more kills with a permission request pending: the resumed process did not ask again in the 3 s watched, and the command's file was not made | Anything beyond the resumed process's own output in those 1 s and 3 s. What the model does with the history once it is given an input | 5.6 as it stands: no sidecar reads history to settle anything; an `unknown` of a dead generation stays `unknown`, and every other delivery of it is settled from the dead generation's own file ([delivery.md](delivery.md) 5.2: no mark, a message goes back to `waiting`, an answer or a stop is `moot`). The measurement changes none of it |
+| 4 | **An interrupt had a receipt. No turn was found in the places looked at.** Six trials in which a sub-agent in the background asked for a permission **after** the main `result`, each such request with its agent id. Four had an interrupt, each with a matching receipt: two before the next input, two after the next input had been written (in the stricter one that input's echo had not come in 5 s). **In all four the driver also denied the pending request**, and the file was absent. The two controls without an interrupt: a denial alone, no file; an approval of the exact command alone, the file. Three requests were read field by field: none had a field naming a turn at its top level, and the main `result`'s fields with "turn" in their name were counts | **That an interrupt stopped anything**: with the denial in every one of the four, the absent file is the denial's effect as much as the interrupt's. Which turn an interrupt ended. That the next turn had begun because its input was written. A turn in the receipt's other fields, in a request below its top level, or in any other frame: not looked at | Section 10's first table, second row: a stop's outcome is "the interrupt was issued", and whether it stopped the turn is the span's end. What names Claude's turn is a question below |
+| 5 | **Neither the write of an answer nor a tool result that names the tool use showed that the answer had its effect.** Two races of "allow" against an interrupt, one in each order: both times the tool result for that tool use came with an error and no file was made; only with the interrupt first did a cancellation come that carried the request's id. Two commands asked for in parallel (1 run): one request came within the 5 s it was held, the second only after the first was approved; the two request ids differed; **both tool-use ids appeared in tool results, and only the first command's file was made**; the second was absent after an interrupt and then a denial. A question of the model (`AskUserQuestion`): answered, the answer was in the final text (1); interrupted unanswered, a cancellation frame and an error result (1) | Two requests held open at once. More than one run of each condition. That a tool-use id is the request's id, or evidence for it: the two are different ids, and a result naming the tool use came for the command that was never allowed | 5.5's rule: an effect matched to the request, never the order of frames. What that effect is for Claude is a question below |
+| 6 | **The processes looked at carried `CLAUDE_CODE_SESSION_ID`, the session's id; two names for a turn were absent.** Four tool processes (two in the foreground, two detached in the turn before): all four had it equal to the session; `CLAUDE_CODE_TURN_ID` and `CLAUDE_TURN_ID` were in none. A child detached in one turn wrote 0.97 s before the next turn's tool did, with the same value. Every MCP server instrumented had it too, and no `CLAUDE_SESSION_ID` | A sweep by it: no process was looked for system-wide. A carrier of the turn under any other name. Which start of a session a process is of | 6.2: a second marker is the adapter's to name, is an extra clue, does not tell one start from the next, is used only with the lock held and the fence unchanged, and the same session opened outside workriver gives the same value. 5.7: with no certain carrier of the turn, `author_turn` stays empty and `posts` is `unknown` |
+| 7 | **In two starts the session id the caller chose was in no frame before the first input.** Both were left idle 2 s. In one traced start the first frame that held the id after an input was `command_lifecycle` | A longer wait. Whether `system/init` comes before the first input: the probe looked for the id, not for that frame. **That the CLI took the id asked for in general, or what it does with one it cannot take: no control with an invalid id or an invalid resume was run** | None gives a consequence. "The session at "up"", below |
+| 8 | **In three resumes a guide given with the resume did not change the answers.** Two resumes with another guide in `--append-system-prompt`: the old conversation's word (VIOLET) came back and the new guide's word (RIVER) did not. One controlled sequence of three launches: the first, with the original guide, answered AMBER and VIOLET; its resume with the new guide answered AMBER and VIOLET again; a new session with the new guide and the same question answered RIVER, without VIOLET | What instructions the model was given at the resume: only answers were read. Whether the argument was dropped or was taken and outweighed. A resume with no such argument. Any other source of instructions | 5.1 records the same of Codex and has a rule for it; whether it is Claude's is a question. "The guide at a resume", below |
+| 9 | **Six denials were six notices; two of them stated the classifier as the reason.** `auto` mode, a rule of the probe's that denies one file. Three sequences of two attempts, each a new input: six `permission_denied` notices, no request, no file. The two notices of the last sequence stated the classifier as the reason; for the other four no reason is reported. Neither the installed CLI's help nor the capabilities read at the handshake named an operation that allows one denied action | A third denial in a row. A subscription login: its classifier, its modes and its rate-limit events may differ. An operation that is not in those two places | Section 10's first table: "if not, the `notice` stands" |
+| 10 | **A closed input alone ended the CLI, with status 0, seven times.** Idle: 0.018 and 0.129 s. While a short command ran: 3.67, 3.76 and 3.93 s, and each command had finished its last write. With a permission request pending: 2.61 and 3.64 s, and the command's file was not made. Before the close the CLI's tree had 1, 4 and 1 processes; none of those lived after the exit | A deadline. A long command. **Anything of a signal in a close**: only the closed input was tried. Every descendant: no leftover was looked for | 6.1 steps 4 and 5 as they stand: the harness is asked to exit in its adapter's way and its input is closed; "at the leader's exit, or 1 s after the input was closed, TERM; 2 s after that, KILL". Five of the seven exits came later than 1 s. What a TERM in that second does to the CLI was not measured |
+| 11 | **Four local starts: the MCP server's helper was not in the argument list the probe built for its wrapper; four hooks found the login PATH's executable; four MCP servers were initialized; one was called.** A login profile that prints a greeting and adds a directory: four `SessionStart` hooks found the executable there and wrote their file. Four MCP servers configured in the project's file, each by an interpreter's and a script's absolute path, got `initialize` and `tools/list`. Two of the four starts were with the key that failed at the model and a third had a permission request left unanswered: **only the fourth completed a `tools/call`**, after its permission was answered | The arguments of the CLI itself, after the wrapper: they were not read. That the PATH decides whether an MCP server starts: these were started by absolute paths. Other shells. A user-level or managed configuration. More than one call | 2.1 and 2.4 (the PATH taken from the login shell, a greeting kept out of it); the `Adapter` trait's "no MCP configuration in the arguments" |
+
+#### The session at "up"
+
+What the design says now, and it stands: X11 completes a launch on the first report that
+the harness is up, "with its session, model and version" (runtime.md 12.1; 2.3 here), and
+`agent.session` is "the harness's own session id" (data.md). runtime.md 8 lists the session among
+what the handshake can check, in `system/init`, and its command names no `--session-id`.
+
+What row 7 adds is one fact: in two starts, 2 s each, the session id the caller chose
+was in no frame before an input. The probe looked for that value; a frame that held
+another session value would not have been noticed. It does not say where the session of "up"
+comes from, and choosing the id is not evidence that the harness took it. The questions
+are in the list below (the fourth).
+
+#### The guide at a resume
+
+What the design says now: 5.1's table, written for Codex. Its third row was measured
+there (`thread/resume` accepts the instructions and the model's next request still
+carries the old guide, or none) and has a rule: while the session's recorded guide
+differs, the adapter puts this binary's guide before the text of the next prompt it
+writes, the `prompt` row carries the hash, and only that action's confirmation makes the
+hash the session's recorded guide.
+
+What row 8 adds: in three resumes of Claude the answers did not follow the guide given
+with the resume. It does not say what the resumed session holds. Whether Claude's
+adapter takes 5.1's third row is N3's to decide (the fifth question below).
+
+Two things an existing rule gives, if it does:
+
+- **Which message carries the guide is the existing order's to say**, and nothing new:
+  the next message handed, by [delivery.md](delivery.md) B6. The restart message of
+  section 9 is a level-1 message with the arrival number of the moment it is written,
+  and "level-1 messages that waited earlier are handed before it" (delivery.md section
+  7). The order is the level first, then the arrival number: a level-1 message that
+  waited before the restart goes before it; a message of level 2 to 4 goes after it,
+  however long it waited. **The guide goes with the message that is in fact handed
+  first**, whichever that is.
+- **The recorded hash says which guide's delivery was last confirmed** (5.1: "only
+  confirmation of that action"). It does not say what the model is given at a later
+  resume, whether an older instruction is still in force, or which of two the model
+  follows.
+
+#### Not tested
+
+- **A quota's reset**: nothing was run to exhaustion. 8.2's question (what says the quota
+  is back) is as open as before.
+- **Two approvals held open at once**: no run had both open (row 5).
+- **A subscription login.** Every row is from an API key. Rate-limit events, the
+  classifier's modes and what it denies, and what an account is entitled to may differ.
+  **N0 saw, on a subscription and on 2.1.329 to 2.1.332, a request at the third denial
+  in a row** (runtime.md 8): this probe ran two in a row and no third, so that stands as
+  N0's and is to be seen again on the present version, not found anew.
+- A repeat of an input that was cut before its echo (row 1).
+- **A TERM in a close, alone or after `leave` and the closed input, and what it leaves**
+  (row 10). A kill of the CLI was done, at the crash windows and with a request pending
+  (rows 2 and 3): that is evidence of a crash, not of a close.
+- A resume or a session id the CLI cannot take (row 7).
+- Linux. Another version than 2.1.336, another model.
+
+#### Open for N3's detailed design
+
+Questions these rows leave or raise. None is settled here, and none gets a rule here.
+
+1. **What names Claude's turn**, when none was found in the places looked at (row 4)?
+   The same question for every fact that carries a turn, not only for a stop:
+   - `Echo { action, turn }`: the span a message is `taken` in (4.5: "a confirmation
+     binds the delivery to the span of the harness turn it names");
+   - `Request { id, turn, .. }`: the span of a request that comes after a `result`, or
+     from a sub-agent (row 4);
+   - `TurnStarted` and `TurnEnded { turn, .. }`: where a span ends, and so where `used`
+     and a stop's evidence are looked for.
+   [delivery.md](delivery.md) section 5 leaves the echo, the first output and a refused
+   prompt to N3, and section 8 leaves to it how Claude is given an input during a turn.
+2. **A stop** (4.5: handed only for a harness turn the harness has named). What is
+   reported when an interrupt written for one turn meets the next? **A span that holds
+   requests only**: section 10's first table says "for Claude: refuse the open
+   requests", 4.5 says a stop of such a span waits and that no adapter of N2 can end
+   one. Which requests are refused, and when is that span ended?
+3. **An input that meets a running turn**: a turn Claude started by itself, or a
+   sub-agent's request still open. To which span do its echo and its output belong?
+   (Row 4's next input, written before an interrupt, had no echo in 5 s.)
+4. **The session.** Three pieces of evidence, each open: for "up" (the handshake's
+   answer alone, or a frame that names the session: before an input the id the caller
+   chose was in no frame, and no other value was looked for); for `resumed` (what shows that a resume took, when no invalid resume was
+   run); for the id (the harness's own word, or the one asked for with `--session-id`,
+   which runtime.md 8's command does not list). And one ending: **if a resume turns out
+   to have failed only after the first input**, the launch is already complete, the
+   session is recorded and X11 has posted the message "your session was resumed"
+   (section 9), which by then either still waits or has been handed: how does each
+   end? Also: can a session that was never given an input be resumed, and
+   where do `runs_model` and `runs_version` come from at "up"?
+5. **The guide.** Does Claude's adapter take 5.1's third row? What is passed in the
+   argument at a resume: this binary's guide, the recorded one, or none? One of the
+   three was run: a new guide in the argument, three resumes (row 8); a resume with
+   the old guide or with none was not. Not run at all: a guide put before a prompt's
+   text (is it followed?), and whether it reaches the model again after a second
+   resume or after a compaction.
+6. **What is `Proved` for an answer** (5.5), when a tool result that names the tool use
+   came for a command that was not allowed (row 5)? Is a cancellation that carries the
+   request's id `Withdrawn`?
+7. **What does `leave` write** (6.1 step 4), and what ends the CLI in a close when a
+   command runs or a request is open (row 10)? An interrupt has a receipt (row 4); a
+   closed input after an interrupt was not run.
+8. **The second marker.** Is `CLAUDE_CODE_SESSION_ID` Claude's (6.2), and is it among the
+   harness's per-session variables that 2.4 removes? Row 6 shows it on fixture processes
+   and shows no sweep.
+9. **Deduplication** (5.6's second answer, `Limits`): row 1 is a completed input only.
+10. **The classifier.** Whether a single denial can be allowed one retry is unknown:
+    none was found in two places, under an API key (row 9). Apart from that, N0's
+    request at the third denial is to be seen again on the present version and login.
+11. **A post's turn**: is there a carrier other than the two variable names looked for
+    (row 6)?
 
 ## 11. The one-way doors of N2
 
