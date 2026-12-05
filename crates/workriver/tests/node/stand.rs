@@ -185,7 +185,13 @@ impl Node {
         // A close found nothing: the three lists empty, as a close records it (never `{}`,
         // which is no record a close makes, and which a reader takes for a broken store).
         (a.state, a.closed_generation, a.close_outcome) = (state, closed.then_some(a.generation), closed.then(|| agents::CloseOutcome::default().json()));
-        self.put_row(&a);
+        // The row and the close are two units, on two sides. A reader never sees a closed row
+        // without its close, or the close taken back under a closed row (X12 would take either
+        // for a close of workriver's and start the manager again): a close is written before its
+        // row, any other life after its row.
+        if !closed {
+            self.put_row(&a);
+        }
         // Who closed it and at which try are the close's own row, carried out (there is no
         // other record of a close), on the side that keeps the agent's deliveries (a manager's
         // on P); an earlier one counts no more (withdrawn: rows only grow).
@@ -225,6 +231,9 @@ impl Node {
                 Ok::<_, Fault>(())
             })
             .unwrap();
+        if closed {
+            self.put_row(&a);
+        }
     }
 
     pub fn set_runs_model(&self, id: &AgentId, runs: Option<&str>) {
