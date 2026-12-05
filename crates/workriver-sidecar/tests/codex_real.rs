@@ -140,10 +140,27 @@ struct Counter {
     as_measured: Verdict,
     changed: Verdict,
     becomes: Verdict,
+    /// Frames the judge must not read (an anchor): the verdict stays the list's own.
+    unread: bool,
 }
 
 fn row(case: &'static str, point: impl Into<String>, otherwise: impl Into<String>, as_measured: Verdict, changed: Verdict, becomes: Verdict) -> Counter {
-    Counter { case, point: point.into(), otherwise: otherwise.into(), as_measured, changed, becomes }
+    Counter { case, point: point.into(), otherwise: otherwise.into(), as_measured, changed, becomes, unread: false }
+}
+
+/// A row of frames added where the judge must not read them: the verdict must not change.
+fn same(case: &'static str, point: impl Into<String>, otherwise: impl Into<String>, as_measured: Verdict, changed: Verdict) -> Counter {
+    Counter { case, point: point.into(), otherwise: otherwise.into(), as_measured, changed, becomes: as_measured, unread: true }
+}
+
+/// Frames a judge must refuse: the collection fault fails the case (`point::broken`).
+fn must_fail() -> Vec<(&'static str, Box<dyn Fn()>)> {
+    let (_, methods, of) = m3_kinds()[0];
+    let m3 = move |frames: Vec<Value>| -> Box<dyn Fn()> { Box::new(move || drop(judge_streamed("agent message", &frames, "u1", methods, of))) };
+    vec![
+        ("m3: a delta that names no item", m3(vec![nf(methods[0], json!({"delta": "a"})), nf("item/completed", json!({"item": {"id": "i1", "text": "a"}})), turn_done("u1", "completed")])),
+        ("m3: a completed item without its id", m3(vec![nf(methods[0], json!({"itemId": "i1", "delta": "a"})), nf("item/completed", json!({"item": {"text": "a"}})), turn_done("u1", "completed")])),
+    ]
 }
 
 use Verdict::{Found, NotFound, Unknown};
@@ -366,7 +383,8 @@ fn witness_role(file: &str, gate: &str) -> i32 {
     std::fs::write(format!("{file}.tmp"), v.to_string()).unwrap();
     std::fs::rename(format!("{file}.tmp"), file).unwrap();
     let end = Instant::now() + Duration::from_secs(60);
-    while !Path::new(gate).exists() && Instant::now() < end {
+    // A gate that cannot be looked at is no gate seen: the witness fails (its command with it).
+    while !Path::new(gate).try_exists().unwrap_or_else(|e| panic!("the gate {gate}: {e}")) && Instant::now() < end {
         std::thread::sleep(Duration::from_millis(20));
     }
     0
@@ -626,39 +644,64 @@ fn streamed_turn(r: &mut Run, t: &str, kind: &str, mode: Option<Value>) -> (Vec<
     (r.codex.frames()[m..].to_vec(), id)
 }
 
-/// A streamed item: its deltas (each with its text), the completed item they name, and that
-/// item holding every delta's bytes in their order. No delta of the kind in a turn that ended
-/// is "not triggered"; a delta without its text is a sign of another protocol: not found.
+/// A streamed item: its deltas (each with its text), grouped by the item each names, and each
+/// group held, byte for byte and in order, by ITS completed item. Frames are named by id: a
+/// delta or an item without one fails the case. No delta of the kind in a turn that ended is
+/// "not triggered"; a delta without its text is a sign of another protocol: not found.
 fn judge_streamed(kind: &str, frames: &[Value], turn_id: &str, methods: &[&str], of: fn(&Value) -> String) -> Point {
     let name = format!("{kind}: completed item holds its deltas byte for byte");
     let f = Frames(frames);
+    let named = |x: &Value, at: &str| x.pointer(at).and_then(Value::as_str).filter(|s| !s.is_empty()).is_some();
+    for (i, x) in f.all(0, |x| methods.contains(&method(x)) || method(x) == "item/started" || method(x) == "item/completed") {
+        let at = if methods.contains(&method(x)) { "/params/itemId" } else { "/params/item/id" };
+        if !named(x, at) {
+            point::broken(format!("{kind}: frame {i} ({}) names no item", method(x)));
+        }
+    }
     let deltas = f.all(0, |x| methods.contains(&method(x)));
     let trigger = match (deltas.is_empty(), f.turn_end(turn_id)) {
         (false, _) => Seen::Yes(format!("{} deltas", deltas.len())),
         (true, Some(_)) => Seen::No("the turn ended with no delta of the kind".into()),
         (true, None) => Seen::NotSeen("no delta, no end".into()),
     };
-    let texts: Vec<Option<&str>> = deltas.iter().map(|(_, d)| d.pointer("/params/delta").and_then(Value::as_str)).collect();
-    let item_id = deltas.first().map(|(_, d)| str_at(d, "/params/itemId")).unwrap_or("");
-    let item = f.item("completed", item_id).map(|(_, x)| x["params"]["item"].clone());
-    let held = item.as_ref().map(|i| {
-        let text = of(i);
+    let mut groups: Vec<(&str, Vec<Option<&str>>)> = Vec::new();
+    for (_, d) in &deltas {
+        let id = str_at(d, "/params/itemId");
+        let text = d.pointer("/params/delta").and_then(Value::as_str);
+        match groups.iter_mut().find(|g| g.0 == id) {
+            Some(g) => g.1.push(text),
+            None => groups.push((id, vec![text])),
+        }
+    }
+    let all_text = deltas.iter().all(|(_, d)| d.pointer("/params/delta").and_then(Value::as_str).is_some());
+    let mut missing = Vec::new();
+    let mut not_held = Vec::new();
+    let mut whole = Vec::new();
+    for (id, texts) in &groups {
+        let Some(item) = f.item("completed", id).map(|(_, x)| x["params"]["item"].clone()) else {
+            missing.push(id.to_string());
+            continue;
+        };
+        let text = of(&item);
         let mut rest = text.as_str();
-        texts.iter().flatten().all(|d| match rest.find(d) {
+        let held = texts.iter().flatten().all(|d| match rest.find(d) {
             Some(k) => {
                 rest = &rest[k + d.len()..];
                 true
             }
             None => false,
-        })
-    });
-    let whole = item.as_ref().map(|i| of(i) == texts.iter().flatten().copied().collect::<String>());
+        });
+        if !held {
+            not_held.push(id.to_string());
+        }
+        whole.push((id.to_string(), text == texts.iter().flatten().copied().collect::<String>()));
+    }
     Point::new(name)
         .trigger("deltas of the kind", trigger)
-        .part("every delta has its text", Seen::is(Some(texts.iter().all(Option::is_some)), format!("{} of {}", texts.iter().flatten().count(), texts.len())))
-        .part("the completed item they name", Seen::is(Some(item.is_some()), item_id.to_string()))
-        .part("it holds the deltas in order", Seen::is(held.or(Some(false)), "in order"))
-        .note(format!("the deltas are the whole of it: {whole:?}"))
+        .part("every delta has its text", Seen::is(Some(all_text), format!("{} deltas of {} items", deltas.len(), groups.len())))
+        .part("the completed item each group names", Seen::is(Some(missing.is_empty()), format!("not completed: {missing:?}")))
+        .part("each item holds its own deltas in order", Seen::is(Some(missing.is_empty() && not_held.is_empty()), format!("not held: {not_held:?}")))
+        .note(format!("the deltas are the whole of each item: {whole:?}"))
 }
 
 fn counter_m3() -> Vec<Counter> {
@@ -685,6 +728,9 @@ fn counter_m3() -> Vec<Counter> {
         out.push(row("m3", &n, "the deltas without their text", base, v(frames(vec![Value::Null, Value::Null], Some("abcd"))), NotFound));
         out.push(row("m3", &n, "the item lacks a delta", base, v(frames(vec![json!("ab"), json!("cd")], Some("ab"))), NotFound));
         out.push(row("m3", &n, "no delta, the turn ended", base, v(frames(vec![], Some("abcd"))), Verdict::NotTriggered));
+        // Two items' deltas; only the first item completed, holding both deltas' text.
+        let two = vec![nf(methods[0], json!({"itemId": "i1", "delta": "a"})), nf(methods[0], json!({"itemId": "i2", "delta": "b"})), nf("item/completed", json!({"item": item("ab")})), turn_done("u1", "completed")];
+        out.push(row("m3", &n, "a second item's delta, that item never completed", base, v(two), NotFound));
     }
     out
 }
@@ -2356,7 +2402,7 @@ fn q3_question_answered(case: &Case) {
         }
         r.codex.turn_end(m, Some(&turn_id), STEP).unwrap_or_else(|| point::broken("the turn did not end"));
         std::thread::sleep(WINDOW);
-        let file = r.home.work.join("further.txt").exists();
+        let file = r.home.work.join("further.txt").try_exists().unwrap_or_else(|e| point::broken(format!("further.txt: {e}")));
         let frames = r.codex.close();
         let given = outputs_of(&r.stream.calls(), "call_q").iter().any(|o| o.contains(&text));
         runs.push(Q3Run { control, frames, req: f, turn_id, given, file });
@@ -2440,13 +2486,15 @@ fn judge_q3(runs: &[Q3Run]) -> Vec<Point> {
 fn counter_q4() -> Vec<Counter> {
     let req = rq(0, "item/tool/requestUserInput", json!({"itemId": "call_q"}));
     let n = "Q4 answered after the turn completed";
-    // As 0.174.0 sent them: the question, the turn completed with it open; the late answer at
-    // 2, nothing after it within the window.
-    let v = |f: Vec<Value>| judge_q4(&f, &req, "u1", 2).verdict();
-    let base = v(vec![req.clone(), turn_done("u1", "completed")]);
+    let v = |f: Vec<Value>, open: usize, answered: bool| judge_q4(&f, open, answered, &req, "u1").verdict();
+    // As 0.174.0 sent them: the question, and within the window no end: no answer sent.
+    let base = v(vec![req.clone()], 1, false);
+    let after = || vec![resolved_of(0), nf("turn/started", json!({"turn": {"id": "u2"}}))];
+    let late = |end: &str| [vec![req.clone(), turn_done("u1", end)], after()].concat();
     vec![
-        row("q4", n, "the turn ended interrupted, not completed", base, v(vec![req.clone(), turn_done("u1", "interrupted")]), Verdict::NotTriggered),
-        row("q4", n, "the late answer resolved, then a turn started", base, v(vec![req.clone(), turn_done("u1", "completed"), resolved_of(0), nf("turn/started", json!({"turn": {"id": "u2"}}))]), NotFound),
+        row("q4", n, "the turn ended interrupted, not completed", base, v(vec![req.clone(), turn_done("u1", "interrupted")], 2, false), Verdict::NotTriggered),
+        row("q4", n, "the late answer resolved, then a turn started", base, v(late("completed"), 2, true), NotFound),
+        same("q4", n, "no answer sent; at the close the turn completed, it resolved, a turn started", base, v([vec![req.clone()], late("completed")[1..].to_vec()].concat(), 1, false)),
     ]
 }
 
@@ -2523,26 +2571,28 @@ fn f0_base(k: usize, file: Option<bool>, layer: Layer, resume: bool) -> F0Run {
 /// open within the window: unknown (baseline only).
 fn q4_question_answered_late(case: &Case) {
     let (mut r, f, turn_id) = question_left(case);
-    let open = r.codex.frames();
+    let at = r.codex.mark();
+    let open = r.codex.frames()[..at].to_vec();
     // The late answer is sent only after a turn that completed (its status read) with the
     // question open; any other end is not this case's trigger, and the judge says so.
     let completed = Frames(&open).turn_end(&turn_id).is_some_and(|e| e.1 == "completed") && Frames(&open).resolved(&f["id"]).is_empty();
-    let at = r.codex.mark();
     if completed {
         r.codex.answer(&f["id"], json!({"answers": {"shade": {"answers": ["MEASURED-LATE-ANSWER"]}}}));
         std::thread::sleep(WINDOW);
     }
     let frames = r.codex.close();
     case.point(judge_q2("Q4 (its Q2 run)", &open, &f, &turn_id));
-    case.point(judge_q4(&frames, &f, &turn_id, at));
+    case.point(judge_q4(&frames, at, completed, &f, &turn_id));
 }
 
 /// The turn ended with the question open (no `resolved` before the end), then the answer: it is
-/// resolved and no turn starts.
-fn judge_q4(frames: &[Value], req: &Value, turn_id: &str, answered_at: usize) -> Point {
-    let f = Frames(frames);
-    let end = f.turn_end(turn_id);
-    let res = f.resolved(&req["id"]);
+/// resolved and no turn starts. The trigger is read in the frames before the answer's place
+/// (`open`); what came after is read only when the answer was sent there: of an answer never
+/// sent, nothing that arrived later (at the close) is a verdict.
+fn judge_q4(frames: &[Value], open: usize, answered: bool, req: &Value, turn_id: &str) -> Point {
+    let before = Frames(&frames[..open]);
+    let end = before.turn_end(turn_id);
+    let res = before.resolved(&req["id"]);
     let trigger = match (end, res.first()) {
         (None, Some(r)) => Seen::No(format!("resolved at {r}, before any end")),
         (Some((e, _)), Some(r)) if *r < e => Seen::No(format!("resolved at {r}, before the end at {e}")),
@@ -2550,10 +2600,14 @@ fn judge_q4(frames: &[Value], req: &Value, turn_id: &str, answered_at: usize) ->
         (Some((e, _)), _) => Seen::Yes(format!("the turn completed at {e} with it open")),
         (None, None) => Seen::NotSeen("the turn did not end within the window".into()),
     };
-    let started = f.find(answered_at, |x| method(x) == "turn/started").map(|x| x.0);
-    Point::new("Q4 answered after the turn completed")
-        .trigger("the turn completed with the question open", trigger)
-        .part("the late answer resolved", if res.iter().any(|r| *r >= answered_at) { Seen::Yes(String::new()) } else { Seen::NotSeen("no resolved within the window".into()) })
+    let p = Point::new("Q4 answered after the turn completed").trigger("the turn completed with the question open", trigger);
+    if !answered {
+        let none = || Seen::NotSeen("no late answer was sent".into());
+        return p.part("the late answer resolved", none()).part("no turn started", none());
+    }
+    let f = Frames(frames);
+    let started = f.find(open, |x| method(x) == "turn/started").map(|x| x.0);
+    p.part("the late answer resolved", if f.resolved(&req["id"]).iter().any(|r| *r >= open) { Seen::Yes(String::new()) } else { Seen::NotSeen("no resolved within the window".into()) })
         .part("no turn started", match started { Some(i) => Seen::No(format!("a turn started at {i}")), None => Seen::NotSeen("none within the window".into()) })
 }
 
@@ -2940,8 +2994,10 @@ fn counters() -> Vec<Counter> {
 
 /// Every point can fail, by 0.174.0's list (the version the counter-frames copy): each point
 /// marked checked has rows; each row's frames as measured give the list's verdict through the
-/// case's own judge, and its frames otherwise give the other verdict it states. A point with no
-/// rows is marked baseline only in the list, and no row names a point the list does not have.
+/// case's own judge, and its frames otherwise give the other verdict it states (or, for frames
+/// the judge must not read, the same one; every checked point has at least one row that
+/// changes it). A point with no rows is marked baseline only in the list, and no row names a
+/// point the list does not have. Frames a judge must refuse fail it (`must_fail`).
 fn every_case_can_fail() -> Result<(), String> {
     use codex::expected::{Kind, VERSIONS};
     let rows = counters();
@@ -2953,13 +3009,13 @@ fn every_case_can_fail() -> Result<(), String> {
         match kind {
             Kind::Baseline if !mine.is_empty() => bad.push(format!("{case} / {point}: marked baseline only, yet it has counter-frames")),
             Kind::Baseline => {}
-            Kind::Checked if mine.is_empty() => bad.push(format!("{case} / {point}: no counter-frames, and not marked baseline only")),
+            Kind::Checked if !mine.iter().any(|r| !r.unread) => bad.push(format!("{case} / {point}: no counter-frames that change it, and not marked baseline only")),
             Kind::Checked => {
                 for r in mine {
                     if r.as_measured != *verdict {
                         bad.push(format!("{case} / {point}: as measured the judge gives {}, the list says {}", r.as_measured.word(), verdict.word()));
                     }
-                    if r.becomes == *verdict {
+                    if !r.unread && r.becomes == *verdict {
                         bad.push(format!("{case} / {point}: {}: the other verdict stated is the list's own", r.otherwise));
                     }
                     if r.changed != r.becomes {
@@ -2972,6 +3028,16 @@ fn every_case_can_fail() -> Result<(), String> {
     for r in &rows {
         if !list.iter().any(|(c, p, ..)| short(c) == r.case && *p == r.point) {
             bad.push(format!("{} / {}: a row for a point the list does not have", r.case, r.point));
+        }
+    }
+    // Quiet while they run: each panic is the expected outcome, not a message for the output.
+    let hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|_| {}));
+    let refused: Vec<(&str, bool)> = must_fail().into_iter().map(|(what, judge)| (what, std::panic::catch_unwind(std::panic::AssertUnwindSafe(judge)).is_err())).collect();
+    std::panic::set_hook(hook);
+    for (what, failed) in refused {
+        if !failed {
+            bad.push(format!("{what}: judged instead of failing the case"));
         }
     }
     if bad.is_empty() { Ok(()) } else { Err(bad.join("\n")) }

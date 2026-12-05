@@ -38,7 +38,12 @@ pub fn binary() -> PathBuf {
     let path = std::env::var_os("PATH").unwrap_or_default();
     std::env::split_paths(&path)
         .map(|d| d.join(&named))
-        .find(|p| p.is_file())
+        // A place that cannot be looked at is not skipped for a later one on PATH.
+        .find(|p| match std::fs::metadata(p) {
+            Ok(m) => m.is_file(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(e) => panic!("{}: {e}", p.display()),
+        })
         .unwrap_or_else(|| panic!("no {} on PATH: set CODEX_BIN to the codex binary to measure", named.display()))
 }
 
