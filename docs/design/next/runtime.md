@@ -305,13 +305,14 @@ free, so no message is handed and messages wait in the database. The agent leave
 ## 7. Recovery (direction, N2)
 
 1. First the harness's own resume: a new generation that resumes `agent.session`.
-2. If that fails, a new session whose first prompt is the mechanism guide and the output of
-   `workriver brief`.
+2. If that fails, a new session. The mechanism guide is given at that session's start
+   and tells the agent to run `workriver brief`; the agent is told of the restart by an
+   ordinary message, and no prompt is written to a harness that is not a delivery
+   ([sidecar.md](sidecar.md) 5.1 and section 9).
 
-How the guide reaches a session is [sidecar.md](sidecar.md) 5.1, for a new one and for a
-resumed one. Measured for Codex and, ahead of N3, for Claude (sidecar.md 10.1): **a guide
-given with the resume does not take effect; a resumed session holds the guide it started
-with**, and a changed guide is the head of the next message handed to it.
+How the guide reaches a resumed session is sidecar.md 5.1, for Codex. For Claude it is
+N3's: ahead of N3, in three resumes the answers did not follow a guide given with the
+resume (sidecar.md 10.1, row 8).
 
 Before the new generation starts, what the dead one left running is ended: by its
 marker, by the second marker where the harness gives one, and by the sessions of its
@@ -382,10 +383,10 @@ Kept from revision 2, with the review's narrowing (P2-7):
   session in `system/init`; the one capability relied on (`interrupt_receipt_v1`). **It
   cannot check** that `can_use_tool` callbacks come, that hook and rule asks reach the host,
   that the classifier falls back to asking, or that resume works. No version allow-list.
-  **The session is not among what can be checked before the first input** (measured ahead
-  of N3, 2.1.336: no frame named it in 2 s without an input, though the caller had chosen
-  it): what "up" and everything before the first input use instead is sidecar.md 10.1.
-  Whether `system/init` itself comes before an input was not looked at.
+  Ahead of N3 (2.1.336): in two starts left 2 s without an input, the session id the
+  caller chose was in no frame; whether `system/init` itself comes before an input was
+  not looked at. What "up", a resume that took and the session rest on for Claude is
+  open for N3 (sidecar.md 10.1).
 - **A `result` is not quiet**: an approval may come after it, the harness may start a turn
   by itself, an empty result may come while input closes. The sidecar keeps reading, keeps
   several requests pending at once, and counts turns itself.
@@ -393,7 +394,9 @@ Kept from revision 2, with the review's narrowing (P2-7):
 - **The classifier**: a single refusal is a notice with no request to answer; from the third
   in a row it is a request. Shown as measured; the samples were few and used a rule the
   probe controlled. Ahead of N3, with an API key: six single refusals, six notices, and
-  no operation that allows one retry (sidecar.md 10.1); a third in a row was not run.
+  no operation that allows one retry in the two places looked at (sidecar.md 10.1); a
+  third in a row was not run, so the request at the third is N0's and is to be seen
+  again on the present version.
 - **PATH**: the daemon takes the user's login shell's full PATH once at its start, with a
   bounded, marked output so a greeting is not taken for a path, and gives it to the harness.
 - **MCP configuration is never passed on the command line** (it would show in the process's
@@ -405,8 +408,9 @@ Kept from revision 2, with the review's narrowing (P2-7):
   "not tested" or the failure's summary.
 - Not claimed: that hooks, skills and MCP behave as in a terminal under every configuration.
   N3 states what was verified.
-- **Measured ahead of N3, and not tested by it**: sidecar.md 10.1 has both lists. Not
-  tested: a quota's reset, two approvals held at once, a subscription login.
+- **Measured ahead of N3, and not tested by it**: sidecar.md 10.1 has both lists and the
+  questions left for N3. Not tested: a quota's reset, two approvals held at once, a
+  subscription login, a signal in a close.
 - Codex: `codex app-server --listen stdio://`. The full option mapping for its three request
   kinds is a contract test of N2.
 - Code that knows a harness lives only in the sidecar's `adapter/`.
