@@ -20,7 +20,9 @@ The main document is [README.md](README.md). Each section says its status.
 
 Claude is hosted by **a Rust sidecar that speaks the local `claude`'s two-way JSON stream**.
 "Measured" below means the N0 probe (real subscription, `claude` 2.1.329 / 330 / 332) and
-its review.
+its review. One probe of Claude followed it, ahead of N3 (`claude` 2.1.336, an API key
+and no subscription login): what it measured is in [sidecar.md](sidecar.md) section 10.1
+and is named where it changes a sentence here.
 
 ## 1. Processes and connections (direction, N2)
 
@@ -306,6 +308,11 @@ free, so no message is handed and messages wait in the database. The agent leave
 2. If that fails, a new session whose first prompt is the mechanism guide and the output of
    `workriver brief`.
 
+How the guide reaches a session is [sidecar.md](sidecar.md) 5.1, for a new one and for a
+resumed one. Measured for Codex and, ahead of N3, for Claude (sidecar.md 10.1): **a guide
+given with the resume does not take effect; a resumed session holds the guide it started
+with**, and a changed guide is the head of the next message handed to it.
+
 Before the new generation starts, what the dead one left running is ended: by its
 marker, by the second marker where the harness gives one, and by the sessions of its
 recorded command processes (the user's decisions 94, 96, 97). When it is up, the agent
@@ -375,13 +382,18 @@ Kept from revision 2, with the review's narrowing (P2-7):
   session in `system/init`; the one capability relied on (`interrupt_receipt_v1`). **It
   cannot check** that `can_use_tool` callbacks come, that hook and rule asks reach the host,
   that the classifier falls back to asking, or that resume works. No version allow-list.
+  **The session is not among what can be checked before the first input** (measured ahead
+  of N3, 2.1.336: no frame named it in 2 s without an input, though the caller had chosen
+  it): what "up" and everything before the first input use instead is sidecar.md 10.1.
+  Whether `system/init` itself comes before an input was not looked at.
 - **A `result` is not quiet**: an approval may come after it, the harness may start a turn
   by itself, an empty result may come while input closes. The sidecar keeps reading, keeps
   several requests pending at once, and counts turns itself.
 - **A stop is judged by the turn's end**, not by the interrupt's acknowledgement.
 - **The classifier**: a single refusal is a notice with no request to answer; from the third
   in a row it is a request. Shown as measured; the samples were few and used a rule the
-  probe controlled.
+  probe controlled. Ahead of N3, with an API key: six single refusals, six notices, and
+  no operation that allows one retry (sidecar.md 10.1); a third in a row was not run.
 - **PATH**: the daemon takes the user's login shell's full PATH once at its start, with a
   bounded, marked output so a greeting is not taken for a path, and gives it to the harness.
 - **MCP configuration is never passed on the command line** (it would show in the process's
@@ -393,6 +405,8 @@ Kept from revision 2, with the review's narrowing (P2-7):
   "not tested" or the failure's summary.
 - Not claimed: that hooks, skills and MCP behave as in a terminal under every configuration.
   N3 states what was verified.
+- **Measured ahead of N3, and not tested by it**: sidecar.md 10.1 has both lists. Not
+  tested: a quota's reset, two approvals held at once, a subscription login.
 - Codex: `codex app-server --listen stdio://`. The full option mapping for its three request
   kinds is a contract test of N2.
 - Code that knows a harness lives only in the sidecar's `adapter/`.
