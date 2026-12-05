@@ -823,7 +823,32 @@ conversation stays the one that was open.
   head names the worker made for it.
 - **Messages** are windowed (`react-virtuoso` 4.18.24) and read in pages of 50 (perf.md
   3.1). Scrolling up reads the page before. A jump (from "needs you", an address) needs a
-  read anchored at a message (section 14.1).
+  read anchored at a message (section 14.1). A page is read when the list draws a row near
+  that end (not by the list's `startReached`, which waits 200 ms). A forward read starts at
+  the position the service gave for going on (`newer` while more remains, else `upto`),
+  never at another field taken to be equal. **A read's answer is for the list shown when it
+  was asked**: once that list is gone (read anew, ended by a failure, closed with its view)
+  the answer changes nothing, a failure as much as a page, and clears nothing of the list
+  shown. Everything a list holds is its own (its positions, its page up and its page on under
+  way): a list read anew starts with none of it, and an answer is checked and used in one
+  step. A list ended by another page machine asks nothing more, so the page's reload is asked
+  once; an ask made of a list drawn before the last page came reads nothing. A notice that comes while a list that does not reach the newest
+  goes on is kept, and read once a page reaches the newest.
+- **When a page comes above**, its rows have their real heights before they are put above
+  the view: they are drawn first, hidden, inside the list's scroller above its rows (the same
+  layout, so the same width, fractions and scrollbar included), measured once (once their
+  heights exist they are neither drawn there nor measured again), and given to the
+  virtual list with those heights before its first index goes down, which moves the view by
+  their sum. So nothing in the view moves when
+  the page comes or when its rows are drawn, whether the reader is still or moving the view,
+  and nothing is put back afterwards or judges who moved the view. `react-virtuoso` 4.18.24
+  takes heights for rows put above only with the project's patch
+  (`frontend/web/patches/README.md`): without it each such row gets the last measured row's
+  height, and a measurement taken while the page is being put above lands on the wrong rows.
+- **A draft has no conversation yet**: an intent's channel is usable once it is delegated
+  (chat.md section 1). The page reads an intent's list once the intent read says it has a
+  machine, with the list's placeholder (section 11) until that read answers; a draft's
+  conversation says it starts once delegated, and reads nothing.
 - **A message**: the author's mark and name (an agent: name and role; the user: "you"; the
   system: no mark, a quieter line), its time, its recipient as a chip ("→ teamlead", "→
   you"), its text as Markdown with its references drawn as chips (a task: `i14#5` and its
@@ -1947,7 +1972,7 @@ graph, tested there, and deleting the old folders breaks no build.
 | As is | `ui/`, `lib/`, `theme.ts`, `index.css`'s tokens, `attachments/`, `content/diagram/`, `code/{files,load,select}.ts` and `FileDiff`, `agents/Mark.tsx`, `attention/{sound,notice}.ts`, `machines/format.tsx`, `api/http.ts` and the load log |
 | Adapted | `session/` and `content/Chips` (above); `content/{Markdown,Prose}` (the chips of 3.4; the bare URL, below), `conversations/Turns.tsx` → `chat/`, `work/{Nodes,layout,Findings,GateForm}` → `intents/` and `chat/cards/`, `code/{CodeLayer,Commits,useCode}`, `agents/Agents.tsx`, `machines/{Machines,Settings}`, `attention/NeedsBar` |
 | Dropped at the cutover | Section 2's list, and `mock/`, `api/{actions,terminal,session}.ts`'s old calls, `app/App.tsx`, every `select.ts` over the old whole-state snapshot. `@xterm/xterm` leaves this package: it is the client's ([client.md](client.md)) |
-| New dependencies | `react-virtuoso` 4.18.24 (MIT; chat.md 9); `linkify-it` 6.1.0 (MIT, +4.4 KB gzip; decision 147); `eventsource-parser` (MIT; the stream read by `fetch`); `@playwright/test` (Apache-2.0, development only). **`package.json` and the lock file have one writer at a time**: P1's first commit adds all four; P0's result, if it is another layout library, is added by P3 |
+| New dependencies | `react-virtuoso` 4.18.24 (MIT; chat.md 9; patched for rows put above: `frontend/web/patches/README.md`); `linkify-it` 6.1.0 (MIT, +4.4 KB gzip; decision 147); `eventsource-parser` (MIT; the stream read by `fetch`); `@playwright/test` (Apache-2.0, development only). **`package.json` and the lock file have one writer at a time**: P1's first commit adds all four; P0's result, if it is another layout library, is added by P3 |
 
 - **The dictionaries are split by domain** in P1's first commit (one i18next namespace per
   folder of `src/next/`, three files each), with `app/`'s table of views, one line a

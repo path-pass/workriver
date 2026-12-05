@@ -165,6 +165,9 @@ settings:
 overrides:
   minimatch@<11.0.1: ^11.0.1
 
+patchedDependencies:
+  react-virtuoso@4.18.24: 8dab85b66c42916613192da687bb842f7adf744564af6d1b8ad69e9d276a86d3
+
 importers:
 
   .:
@@ -234,7 +237,7 @@ importers:
         version: 10.1.0(@types/react@19.3.0)(react@19.3.1)
       react-virtuoso:
         specifier: 4.18.24
-        version: 4.18.24(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        version: 4.18.24(patch_hash=8dab85b66c42916613192da687bb842f7adf744564af6d1b8ad69e9d276a86d3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       remark-gfm:
         specifier: ^4.0.1
         version: 4.0.1
@@ -6601,7 +6604,7 @@ snapshots:
     optionalDependencies:
       '@types/react': 19.3.0
 
-  react-virtuoso@4.18.24(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
+  react-virtuoso@4.18.24(patch_hash=8dab85b66c42916613192da687bb842f7adf744564af6d1b8ad69e9d276a86d3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
     dependencies:
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)

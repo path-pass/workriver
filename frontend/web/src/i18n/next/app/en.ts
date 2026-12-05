@@ -28,6 +28,7 @@ const en = {
   machines: 'Machines',
   projectChannel: 'project channel',
   intentChannel: 'intent channel',
+  noChannel: 'A draft has no channel yet: its conversation starts once it is delegated.',
   goTo: 'Go to',
   goToPlaceholder: 'A project or an intent, by name or title',
   nothingFound: 'Nothing by that name.',

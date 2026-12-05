@@ -1,0 +1,380 @@
+// The long channel (page.md 21.7, P2a): a jump lands on its message wherever it is in the
+// conversation, and a tab hidden while more than three pages came catches up to the newest
+// when shown again (rule 4: page after page, until a page has no `newer`).
+import type { Page } from '@playwright/test'
+import { project, signIn, type Daemon } from './daemon'
+import { expect, settled, test } from './fixtures'
+
+interface Message {
+  id: string
+}
+interface ChatPage {
+  messages: Message[]
+  older?: string
+}
+
+/** The page machine a chat read names, as the session says it. */
+async function hub(d: Daemon): Promise<string> {
+  const s = await d.api.get<{ page_machine: { n: number; machine: string } }>('/api/session')
+  return `${s.page_machine.n}:${s.page_machine.machine}`
+}
+
+/** Every message of a channel's main line, oldest first, read back page by page. */
+async function whole(d: Daemon, place: string): Promise<Message[]> {
+  const h = await hub(d)
+  const all: Message[] = []
+  let before: string | undefined
+  for (;;) {
+    const q = new URLSearchParams({ place, hub: h, limit: '200', ...(before ? { before } : {}) })
+    const p = await d.api.get<ChatPage>(`/api/chat?${q}`)
+    all.unshift(...p.messages)
+    if (!p.older) return all
+    before = p.older
+  }
+}
+
+/** Shows or hides the tab, as the browser does when it goes to the background and back. */
+async function visibility(page: Page, state: 'hidden' | 'visible') {
+  await page.evaluate(s => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => s })
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => s === 'hidden' })
+    document.dispatchEvent(new Event('visibilitychange'))
+  }, state)
+}
+
+const list = (page: Page) => page.locator('[data-conversation-list]')
+
+/** Signs in and waits for the page under its session, so that a new address keeps it. */
+async function signedIn(page: Page, d: Daemon) {
+  await signIn(page, d)
+  await expect(page.locator('[data-level="one"]')).toBeVisible()
+}
+
+test('a_jump_lands_on_the_message_wherever_it_is', async ({ page, d }) => {
+  // `small`'s long channel: harbor's first intent, ended, of some 430 messages (nine pages).
+  const harbor = await project(d, 'harbor')
+  const ended = await d.api.get<{ items: { id: string; no: number }[] }>(`/api/projects/${harbor.id}/intents?state=ended`)
+  const i1 = ended.items.find(i => i.no === 1)!
+  const messages = await whole(d, `intent:${i1.id}`)
+  expect(messages.length).toBeGreaterThan(400)
+  await signedIn(page, d)
+  const at = `/p/${harbor.id}/i/${i1.id}`
+  // The oldest, one in the middle, the newest: each drawn in view and marked as the one jumped to.
+  for (const m of [messages[0]!, messages[Math.floor(messages.length / 2)]!, messages[messages.length - 1]!]) {
+    await page.goto(`${new URL(page.url()).origin}${at}#m-${m.id}`)
+    const row = page.locator(`[data-message="${m.id}"]`)
+    await expect(row).toBeInViewport()
+    await expect(row).toHaveAttribute('data-at', '')
+    await expect(page.locator('[data-at]')).toHaveCount(1)
+  }
+  // Paging up from a jump goes on above it, and the bottom of the list goes on below it.
+  const middle = Math.floor(messages.length / 2)
+  await page.goto(`${new URL(page.url()).origin}${at}#m-${messages[middle]!.id}`)
+  await expect(page.locator(`[data-message="${messages[middle]!.id}"]`)).toBeInViewport()
+  const held = Number(await list(page).getAttribute('data-count'))
+  // Scrolled to the top (again, as a user goes on scrolling: right after the landing the list
+  // may still be putting it in place) an older page comes above.
+  const scroller = list(page).locator('[data-virtuoso-scroller]')
+  await expect
+    .poll(async () => {
+      await scroller.evaluate(e => (e.scrollTop = 0))
+      return Number(await list(page).getAttribute('data-count'))
+    })
+    .toBeGreaterThan(held)
+  // And at its bottom, a newer page below it: this list does not reach the newest.
+  await expect(list(page)).not.toHaveAttribute('data-end', '')
+  const above = Number(await list(page).getAttribute('data-count'))
+  await expect
+    .poll(async () => {
+      await scroller.evaluate(e => (e.scrollTop = e.scrollHeight))
+      return Number(await list(page).getAttribute('data-count'))
+    })
+    .toBeGreaterThan(above)
+  // A message of another channel is not here.
+  const other = (await whole(d, `project:${harbor.id}`))[0]!
+  await page.goto(`${new URL(page.url()).origin}${at}#m-${other.id}`)
+  await expect(page.locator('[data-not-here]').last()).toBeVisible()
+})
+
+test('a_tab_hidden_over_three_pages_catches_up_to_the_newest', async ({ page, d }) => {
+  test.setTimeout(180_000)
+  const harbor = await project(d, 'harbor')
+  await signedIn(page, d)
+  // The project's channel, read from the newest.
+  await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}`)
+  await expect(list(page)).toHaveAttribute('data-end', '')
+  await settled(page)
+  const before = Number(await list(page).getAttribute('data-count'))
+  await visibility(page, 'hidden')
+  const reads: string[] = []
+  page.on('request', r => r.url().includes('/api/chat?') && reads.push(r.url()))
+  // 151 messages while hidden: a to-do started posts its card in the project's channel.
+  const cards: string[] = []
+  for (let k = 0; k < 151; k++) {
+    const add = await d.api.post(`/api/projects/${harbor.id}/todos`, { title: `Made-up to-do ${k + 1}` })
+    expect(add.status).toBe(200)
+    const start = await d.api.post(`/api/todos/${add.body.todo.id}/start`)
+    expect(start.status).toBe(200)
+    cards.push(start.body.card)
+  }
+  await page.waitForTimeout(1500)
+  expect(reads, 'a hidden tab reads nothing').toEqual([])
+  await visibility(page, 'visible')
+  // Shown again: every message it was not given, once each, and the newest drawn at the bottom.
+  await expect(list(page)).toHaveAttribute('data-count', String(before + 151), { timeout: 30_000 })
+  await expect(page.locator(`[data-message="${cards[cards.length - 1]}"]`)).toBeInViewport()
+  const after = reads.filter(u => new URL(u).searchParams.has('after'))
+  expect(after.length, 'page after page: three of 50, then the rest').toBeGreaterThanOrEqual(4)
+  await settled(page)
+  await expect(list(page)).toHaveAttribute('data-count', String(before + 151))
+})
+
+test('a_draft_has_no_conversation_until_it_is_delegated', async ({ page, d }) => {
+  // An intent's channel is usable once it is delegated (chat.md 1): a draft's is not read.
+  const harbor = await project(d, 'harbor')
+  const draft = harbor.intents.find(i => i.state === 'draft' && i.machine === null)!
+  const reads: string[] = []
+  page.on('request', r => r.url().includes('/api/chat?') && reads.push(r.url()))
+  await signedIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${draft.id}`)
+  await expect(page.locator('[data-no-channel]')).toBeVisible()
+  await settled(page)
+  expect(reads.filter(u => u.includes(draft.id))).toEqual([])
+  // A delegated intent's is.
+  const delegated = harbor.intents.find(i => i.machine !== null)!
+  await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${delegated.id}`)
+  await expect(list(page)).toBeVisible()
+  expect(reads.filter(u => u.includes(delegated.id)).length).toBeGreaterThan(0)
+})
+
+test('the_view_moves_only_by_the_reader_while_a_page_comes_above', async ({ page, d }) => {
+  const harbor = await project(d, 'harbor')
+  const ended = await d.api.get<{ items: { id: string; no: number }[] }>(`/api/projects/${harbor.id}/intents?state=ended`)
+  const i1 = ended.items.find(i => i.no === 1)!
+  await signedIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${i1.id}`)
+  await expect(list(page)).toHaveAttribute('data-count', '50')
+  await settled(page)
+  // The older page is held until the reader is moving, so that it comes while the view moves.
+  let release!: () => void
+  const held = new Promise<void>(ok => (release = ok))
+  await page.route('**/api/chat?*before=*', async r => {
+    await held
+    await r.continue()
+  })
+  const asked = page.waitForRequest(r => r.url().includes('/api/chat?') && r.url().includes('before='))
+  const scroller = list(page).locator('[data-virtuoso-scroller]')
+  // The rows the reader will pass are drawn once first (the top, which asks for the older page,
+  // then back down), so that what moves the view below is only the page that comes.
+  await scroller.evaluate(async s => {
+    const frames = async (n: number) => {
+      for (let k = 0; k < n; k++) await new Promise(ok => requestAnimationFrame(ok))
+    }
+    for (let y = s.scrollTop; y > 0; y -= 300) {
+      s.scrollTop = y
+      await frames(2)
+    }
+    s.scrollTop = 0
+    await frames(10)
+    s.scrollTop = 600
+    await frames(30)
+  })
+  await asked
+  // The reader drags the view by its scrollbar: the scroll moves, no input event comes. Up,
+  // 24 px a frame for a second, on into the page that comes meanwhile, then still for a second.
+  // After each move the row at the top of the view is where the move put it; on the next frame
+  // it is still there: nothing but the reader moved the view, not the page put above, not its
+  // rows drawn.
+  const moving = scroller.evaluate(async s => {
+    const list = s.closest<HTMLElement>('[data-conversation-list]')!
+    const held = Number(list.dataset.count)
+    const frame = () => new Promise(ok => requestAnimationFrame(ok))
+    const box = () => s.getBoundingClientRect().top
+    const top = () => {
+      const row = [...s.querySelectorAll<HTMLElement>('[data-message]')].find(x => x.getBoundingClientRect().bottom > box())!
+      return { id: row.dataset.message!, at: row.getBoundingClientRect().top - box() }
+    }
+    const off = (k: { id: string; at: number }) => {
+      const row = s.querySelector<HTMLElement>(`[data-message="${k.id}"]`)
+      return row ? Math.abs(row.getBoundingClientRect().top - box() - k.at) : Infinity
+    }
+    let worst = 0
+    for (let f = 0; f < 120; f++) {
+      if (f < 60) s.scrollTop -= 24
+      const kept = top()
+      await frame()
+      worst = Math.max(worst, off(kept))
+    }
+    return { added: Number(list.dataset.count) - held, worst }
+  })
+  await page.waitForTimeout(200)
+  release()
+  const r = await moving
+  expect(r.added, 'the older page came while the view moved').toBe(50)
+  expect(r.worst, 'the most a row moved in a frame by anything but the reader').toBeLessThanOrEqual(1)
+})
+
+test('a_page_put_above_is_drawn_hidden_and_measured_once', async ({ page, d }) => {
+  const harbor = await project(d, 'harbor')
+  const ended = await d.api.get<{ items: { id: string; no: number }[] }>(`/api/projects/${harbor.id}/intents?state=ended`)
+  const i1 = ended.items.find(i => i.no === 1)!
+  await signedIn(page, d)
+  // Every measurement of a row drawn hidden (a message outside the list's own rows), counted.
+  await page.addInitScript(() => {
+    const w = window as unknown as { hidden: number }
+    w.hidden = 0
+    const own = Element.prototype.getBoundingClientRect
+    Element.prototype.getBoundingClientRect = function (this: Element) {
+      if (this.hasAttribute('data-message') && this.closest('[aria-hidden="true"]') && !this.closest('[data-index]')) w.hidden++
+      return own.call(this)
+    }
+  })
+  await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${i1.id}`)
+  await expect(list(page)).toHaveAttribute('data-count', '50')
+  await settled(page)
+  expect(await page.evaluate(() => (window as unknown as { hidden: number }).hidden)).toBe(0)
+  await list(page).locator('[data-virtuoso-scroller]').evaluate(e => (e.scrollTop = 0))
+  await expect(list(page)).toHaveAttribute('data-count', '100')
+  await page.evaluate(async () => {
+    for (let f = 0; f < 10; f++) await new Promise(ok => requestAnimationFrame(ok))
+  })
+  // Its 50 rows, each once: not again while its heights are given before it is put above.
+  expect(await page.evaluate(() => (window as unknown as { hidden: number }).hidden)).toBe(50)
+})
+
+test('a_row_put_above_at_a_fractional_width_has_the_height_it_is_drawn_at', async ({ page, d }) => {
+  const harbor = await project(d, 'harbor')
+  const ended = await d.api.get<{ items: { id: string; no: number }[] }>(`/api/projects/${harbor.id}/intents?state=ended`)
+  const i1 = ended.items.find(i => i.no === 1)!
+  await signedIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${i1.id}`)
+  await expect(list(page)).toHaveAttribute('data-count', '50')
+  await settled(page)
+  // The older page is read and held, to choose the width before it is put above.
+  let release!: () => void
+  const held = new Promise<void>(ok => (release = ok))
+  let older!: (m: { id: string; text: string }[]) => void
+  const read = new Promise<{ id: string; text: string }[]>(ok => (older = ok))
+  await page.route('**/api/chat?*before=*', async r => {
+    const res = await r.fetch()
+    const body = await res.json()
+    older(body.messages)
+    await held
+    await r.fulfill({ response: res, json: body })
+  })
+  const scroller = list(page).locator('[data-virtuoso-scroller]')
+  await scroller.evaluate(e => (e.scrollTop = 0))
+  // Nearest the view first.
+  const coming = (await read).slice().reverse()
+  // A width with a fraction at which one of the rows coming breaks a line otherwise than at that
+  // width rounded (as a box given a copied clientWidth would), the list set to it, and that
+  // row's sizes watched.
+  const chosen = await scroller.evaluate((s, coming) => {
+    const rows = s.querySelector<HTMLElement>('[data-testid="virtuoso-item-list"]')!
+    const outer = s.closest<HTMLElement>('[data-conversation-list]')!
+    const probe = document.createElement('div')
+    probe.style.cssText = 'position:absolute;visibility:hidden;left:0;top:0'
+    outer.append(probe)
+    const model = s.querySelector<HTMLElement>('[data-message]')!.cloneNode(true) as HTMLElement
+    probe.append(model)
+    const high = (text: string, w: number) => {
+      probe.style.width = `${w}px`
+      model.querySelector('p')!.textContent = text
+      return model.getBoundingClientRect().height
+    }
+    const full = rows.getBoundingClientRect().width
+    let found: { id: string; w: number } | undefined
+    for (let x = Math.floor(full) - 1; x > full - 120 && !found; x--) {
+      for (const m of coming) {
+        const f = [0.25, 0.75].find(f => high(m.text, x + f) !== high(m.text, Math.round(x + f)))
+        if (f !== undefined) {
+          found = { id: m.id, w: x + f }
+          break
+        }
+      }
+    }
+    probe.remove()
+    if (!found) return undefined
+    outer.style.width = `${outer.getBoundingClientRect().width - (full - found.w)}px`
+    outer.style.flex = 'none'
+    const sizes: number[] = []
+    new MutationObserver(() => {
+      const row = s.querySelector<HTMLElement>(`[data-index] [data-message="${found.id}"]`)?.closest<HTMLElement>('[data-known-size]')
+      if (row && sizes[sizes.length - 1] !== Number(row.dataset.knownSize)) sizes.push(Number(row.dataset.knownSize))
+    }).observe(s, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-known-size'] })
+    ;(window as unknown as { sizes: number[] }).sizes = sizes
+    return { ...found, width: rows.getBoundingClientRect().width }
+  }, coming)
+  expect(chosen, 'a width at a line break of a row coming').toBeDefined()
+  expect(chosen!.width).toBeCloseTo(chosen!.w, 2)
+  release()
+  await expect(list(page)).toHaveAttribute('data-count', '100')
+  // Up until the row is drawn, and a while after.
+  await scroller.evaluate(async (s, id) => {
+    const frame = () => new Promise(ok => requestAnimationFrame(ok))
+    for (let f = 0; f < 400 && !s.querySelector(`[data-index] [data-message="${id}"]`); f++) {
+      s.scrollTop -= 20
+      await frame()
+    }
+    for (let f = 0; f < 10; f++) await frame()
+  }, chosen!.id)
+  const row = page.locator(`[data-index] [data-message="${chosen!.id}"]`)
+  const real = await row.evaluate(r => Math.round(r.closest('[data-known-size]')!.getBoundingClientRect().height))
+  // The size the list had for it before it was drawn is the size it is drawn at: never corrected.
+  expect(await page.evaluate(() => (window as unknown as { sizes: number[] }).sizes)).toEqual([real])
+})
+
+test('a_list_the_reader_brought_back_to_its_bottom_follows_a_new_message', async ({ page, d }) => {
+  const harbor = await project(d, 'harbor')
+  expect((await whole(d, `project:${harbor.id}`)).length, 'more than a page: one comes above').toBeGreaterThan(50)
+  // The new message's to-do, made beforehand: its start posts its card in the project's channel.
+  const add = await d.api.post(`/api/projects/${harbor.id}/todos`, { title: 'Made-up to-do at the bottom' })
+  await signedIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}`)
+  await expect(list(page)).toHaveAttribute('data-end', '')
+  await settled(page)
+  const held = Number(await list(page).getAttribute('data-count'))
+  const scroller = list(page).locator('[data-virtuoso-scroller]')
+  // Up to the top: the older page comes above (a while after, the reader still by then), and
+  // the reader goes straight back to the bottom as soon as it is drawn; the new message comes
+  // right after.
+  await page.route('**/api/chat?*before=*', async r => {
+    await new Promise(ok => setTimeout(ok, 400))
+    await r.continue()
+  })
+  const asked = page.waitForRequest(r => r.url().includes('/api/chat?') && r.url().includes('before='))
+  await scroller.evaluate(e => (e.scrollTop = 0))
+  await asked
+  await scroller.evaluate(async (e, held) => {
+    const list = e.closest<HTMLElement>('[data-conversation-list]')!
+    while (Number(list.dataset.count) === held) await new Promise(ok => requestAnimationFrame(ok))
+    for (let f = 0; f < 10; f++) {
+      e.scrollTop = e.scrollHeight
+      await new Promise(ok => requestAnimationFrame(ok))
+    }
+  }, held)
+  const start = await d.api.post(`/api/todos/${add.body.todo.id}/start`)
+  expect(start.status).toBe(200)
+  // It is drawn at the bottom, in view, and the list stays at its bottom.
+  await expect(page.locator(`[data-message="${start.body.card}"]`)).toBeInViewport({ ratio: 1 })
+  await expect.poll(() => scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeLessThanOrEqual(2)
+})
+
+test('an_intent_whose_read_waits_shows_the_list_placeholder', async ({ page, d }) => {
+  // page.md 11: a list being read shows its placeholder, also while the intent's own read waits.
+  const harbor = await project(d, 'harbor')
+  const delegated = harbor.intents.find(i => i.machine !== null)!
+  await signedIn(page, d)
+  let release!: () => void
+  const held = new Promise<void>(ok => (release = ok))
+  await page.route(`**/api/intents/${delegated.id}`, async r => {
+    await held
+    await r.continue()
+  })
+  await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${delegated.id}`)
+  const right = page.locator('[data-conversation-title] ~ [data-placeholder]')
+  await expect(right).toBeVisible()
+  release()
+  await expect(list(page)).toBeVisible()
+  await expect(right).toHaveCount(0)
+})

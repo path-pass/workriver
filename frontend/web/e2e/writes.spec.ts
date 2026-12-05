@@ -130,12 +130,14 @@ test("W10: a draft's teamlead", async ({ page, d }) => {
 test('W11: rank an intent by keys, in one write', async ({ page, d }) => {
   await enter(page, d, 'harbor')
   const names = () => page.locator('[data-level="two"] [data-intent]').evaluateAll(rs => rs.map(r => r.getAttribute('data-intent')))
-  await expect.poll(names).toEqual(['i12', 'i13', 'i14', 'i15'])
+  // Every intent that has started (page.md 4, "Which intents"): the seed's i16 is the draft a
+  // started to-do made (W18a), ranked last.
+  await expect.poll(names).toEqual(['i12', 'i13', 'i14', 'i15', 'i16'])
   await pick(page, 'i12')
   const writes: string[] = []
   page.on('request', r => r.method() === 'POST' && writes.push(r.url()))
   await row(page, 'i12').locator('.row-main').press('Alt+ArrowDown')
-  await expect.poll(names).toEqual(['i13', 'i12', 'i14', 'i15'])
+  await expect.poll(names).toEqual(['i13', 'i12', 'i14', 'i15', 'i16'])
   expect(writes.filter(u => u.endsWith('/rank'))).toHaveLength(1)
 })
 

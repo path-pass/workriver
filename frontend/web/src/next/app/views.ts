@@ -11,7 +11,8 @@ export const VIEWS = {
   'project.todos': 'P7',
   'project.manager': 'P7',
   machines: 'P7',
-  conversation: 'P2b',
+  // The channel's list is P2a's; the rest of the conversation (state lines, threads, the box) P2b's.
+  conversation: 'P2a',
   needs: 'P6',
 } as const
 

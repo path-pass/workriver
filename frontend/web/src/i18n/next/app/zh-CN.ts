@@ -30,6 +30,7 @@ const zhCN: OneForm<typeof en> = {
   machines: '机器',
   projectChannel: '项目频道',
   intentChannel: 'intent 频道',
+  noChannel: '草稿还没有频道：委派之后才开始对话。',
   goTo: '前往',
   goToPlaceholder: '项目或 intent，按名称或标题',
   nothingFound: '没有这个名字。',
