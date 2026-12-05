@@ -8,7 +8,7 @@
 // The page's marks (perf.md 5, `?perf=1`): `chat:mount` when the list first draws messages,
 // `chat:bottom` when it is first aligned to the bottom, `chat:at` when the message jumped to is
 // drawn, `chat:older` when an older page is drawn above.
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Virtuoso, type ListItem } from 'react-virtuoso'
 import { cn } from '@/lib/utils'
 import { contentLang } from '@/i18n'
@@ -68,26 +68,24 @@ function List({ held, at, older, onward }: { held: Held; at?: string; older: (fi
   const { t } = useChatText()
   // The marks of the list's opening and of each older page drawn (perf.md 5).
   const marked = useRef({ mount: false, bottom: false, at: false, older: false })
-  const scroller = useRef<HTMLElement | null>(null)
-  // Rows put above the list come with their heights: they are drawn first, hidden, at the
-  // list's width (`measure`), and given to the virtual list with the heights they have
-  // (`heightEstimates`, which it takes for the rows a lower first index puts above:
-  // patches/README.md). So nothing in the view moves when they are drawn, and the list moves
-  // the view by their sum alone, whoever else moves it.
+  // Rows put above the list come with their heights. They are drawn first, hidden, inside the
+  // list's scroller above its rows (`Measure`: the same layout, so the same width, fractions
+  // and scrollbar included), and measured; then given to the virtual list (`heightEstimates`)
+  // while its first index is still the old one, and only then put above by a lower first
+  // index, which takes them (patches/README.md). So nothing in the view moves when they are
+  // drawn, and the list moves the view by their sum alone, whoever else moves it.
   const given = useRef(held)
-  const measure = useRef<HTMLDivElement>(null)
-  const [above, setAbove] = useState<{ of: Held; heights: number[] }>()
-  const coming = held.first < given.current.first && above?.of !== held ? held.items.slice(0, given.current.first - held.first) : []
+  const [above, setAbove] = useState<{ of: Held; heights: number[]; put: boolean }>()
+  const known = above?.of === held ? above : undefined
+  const coming = held.first < given.current.first && !known?.put ? held.items.slice(0, given.current.first - held.first) : []
   const shown = coming.length > 0 ? given.current : held
+  const took = useCallback((of: Held, heights: number[]) => {
+    marked.current.older = true
+    setAbove(a => (a?.of === of ? a : { of, heights, put: false }))
+  }, [])
   useLayoutEffect(() => {
     given.current = shown
-    const m = measure.current
-    if (coming.length === 0 || !m) return
-    m.style.width = `${scroller.current?.clientWidth ?? m.clientWidth}px`
-    // Rounded as the virtual list rounds what it measures.
-    const heights = [...m.children].map(r => Math.round(r.getBoundingClientRect().height))
-    marked.current.older = true
-    setAbove({ of: held, heights })
+    if (coming.length > 0 && known && !known.put) setAbove({ ...known, put: true })
   })
   if (shown.items.length === 0) {
     return (
@@ -125,12 +123,11 @@ function List({ held, at, older, onward }: { held: Held; at?: string; older: (fi
     <div className="relative min-h-0 flex-1" data-conversation-list="" data-count={items.length} data-first={items[0]!.id} data-last={items[items.length - 1]!.id} data-end={shown.end ? '' : undefined} role="log" aria-label={t('list')}>
       <Virtuoso
         style={{ height: '100%' }}
-        scrollerRef={e => {
-          scroller.current = e instanceof HTMLElement ? e : null
-        }}
         data={items}
         firstItemIndex={shown.first}
-        heightEstimates={above?.of === shown ? above.heights : undefined}
+        heightEstimates={known?.heights}
+        components={{ Header: Measure }}
+        context={{ of: held, coming, at, took }}
         initialTopMostItemIndex={jumped >= 0 ? { index: jumped, align: 'center' } : { index: items.length - 1, align: 'end' }}
         alignToBottom
         // A row's height before it is measured: given, the list skips its probe drawing (measured
@@ -148,13 +145,23 @@ function List({ held, at, older, onward }: { held: Held; at?: string; older: (fi
         }}
         itemContent={(_, m) => <Row m={m} at={m.id === at} />}
       />
-      {coming.length > 0 && (
-        <div ref={measure} className="invisible absolute top-0 left-0 h-0 overflow-hidden" aria-hidden>
-          {coming.map(m => (
-            <Row key={m.id} m={m} at={m.id === at} />
-          ))}
-        </div>
-      )}
+    </div>
+  )
+}
+
+/** The rows coming above, drawn hidden at the top of the list's scroller, measured, and told. */
+function Measure({ context: { of, coming, at, took } }: { context: { of: Held; coming: Message[]; at?: string; took: (of: Held, heights: number[]) => void } }) {
+  const box = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    // Rounded as the virtual list rounds what it measures.
+    if (coming.length > 0 && box.current) took(of, [...box.current.children].map(r => Math.round(r.getBoundingClientRect().height)))
+  })
+  if (coming.length === 0) return null
+  return (
+    <div ref={box} className="invisible h-0 overflow-hidden" aria-hidden>
+      {coming.map(m => (
+        <Row key={m.id} m={m} at={m.id === at} />
+      ))}
     </div>
   )
 }

@@ -1,5 +1,5 @@
 diff --git a/dist/index.mjs b/dist/index.mjs
-index 8b0bcf43db301fed6faee92e9b875ca939384385..8a6b915b890900a67ae4ae8254dba559b5e190df 100644
+index 8b0bcf43db301fed6faee92e9b875ca939384385..8435b229d7ff11d0580e92bef4faa5d72fae59a9 100644
 --- a/dist/index.mjs
 +++ b/dist/index.mjs
 @@ -975,7 +975,7 @@ const Uo = {
@@ -46,37 +46,22 @@ index 8b0bcf43db301fed6faee92e9b875ca939384385..8a6b915b890900a67ae4ae8254dba559
    st(uo, mr)
  ), pr = ({ height: t }) => /* @__PURE__ */ A("div", { style: { height: t } }), gr = { overflowAnchor: "none", position: on(), zIndex: 1 }, mo = { overflowAnchor: "none" }, Ir = { ...mo, display: "inline-block", height: "100%" }, Bn = /* @__PURE__ */ E.memo(function({ showTopList: e = !1 }) {
 -  const n = _("listState"), o = Tt("sizeRanges"), r = _("useWindowScroll"), s = _("customScrollParent"), i = Tt("windowScrollContainerState"), l = Tt("scrollContainerState"), u = s || r ? i : l, f = _("itemContent"), d = _("context"), I = _("groupContent"), h = _("trackItemSizes"), m = _("itemSize"), T = _("log"), b = Tt("gap"), g = _("horizontalDirection"), { callbackRef: x } = $n(
-+  const n = _("listState"), o0 = Tt("sizeRanges"), pp = E.useRef(!1), fi = E.useRef(null), o = E.useCallback((R0) => pp.current || o0(R0), [o0]), r = _("useWindowScroll"), s = _("customScrollParent"), i = Tt("windowScrollContainerState"), l = Tt("scrollContainerState"), u = s || r ? i : l, f = _("itemContent"), d = _("context"), I = _("groupContent"), h = _("trackItemSizes"), m = _("itemSize"), T = _("log"), b = Tt("gap"), g = _("horizontalDirection"), { callbackRef: x } = $n(
++  const n = _("listState"), o0 = Tt("sizeRanges"), pp = E.useRef(0), dv = E.useRef(0), fi = E.useRef(null), [, bump] = E.useReducer((x0) => x0 + 1, 0), o = E.useCallback((R0) => pp.current === 0 && o0(R0), [o0]), r = _("useWindowScroll"), s = _("customScrollParent"), i = Tt("windowScrollContainerState"), l = Tt("scrollContainerState"), u = s || r ? i : l, f = _("itemContent"), d = _("context"), I = _("groupContent"), h = _("trackItemSizes"), m = _("itemSize"), T = _("log"), b = Tt("gap"), g = _("horizontalDirection"), { callbackRef: x } = $n(
      o,
      m,
      h,
-@@ -2574,9 +2576,12 @@ const mr = /* @__PURE__ */ Y(() => {
+@@ -2572,7 +2574,13 @@ const mr = /* @__PURE__ */ Y(() => {
+     _("skipAnimationFrameInResizeObserver")
+   ), [c, C] = E.useState(0);
    un("deviation", (P) => {
-     c !== P && C(P);
-   });
-+  un("firstItemIndex", (P) => {
-+    P < (fi.current ?? P) && (pp.current = !0), fi.current = P;
+-    c !== P && C(P);
++    c !== P && C(P), dv.current = P, P === 0 && pp.current === 1 && (pp.current = 2, bump());
 +  });
++  un("firstItemIndex", (P) => {
++    P < (fi.current ?? P) && dv.current !== 0 && (pp.current = 1), fi.current = P;
++  });
++  he(() => {
++    pp.current === 2 && (pp.current = 0);
+   });
    const S = Tt("deviationCommitted");
    he(() => {
--    S(c);
-+    c === 0 && (pp.current = !1), S(c);
-   }, [c, S]);
-   const w = _("EmptyPlaceholder"), L = _("ScrollSeekPlaceholder") ?? pr, W = _("ListComponent"), a = _("ItemComponent"), p = _("GroupComponent"), R = _("computeItemKey"), O = _("isSeeking"), B = _("groupIndices").length > 0, F = _("alignToBottom"), G = _("initialItemFinalLocationReached"), q = e ? {} : {
-     boxSizing: "border-box",
-@@ -2811,6 +2816,7 @@ const wr = ({ children: t }) => {
-       totalCount: "totalCount",
-       groupCounts: "groupCounts",
-       topItemCount: "topItemCount",
-+      heightEstimates: "heightEstimates",
-       firstItemIndex: "firstItemIndex",
-       initialTopMostItemIndex: "initialTopMostItemIndex",
-       components: "components",
-@@ -2821,7 +2827,6 @@ const wr = ({ children: t }) => {
-       fixedGroupHeight: "fixedGroupHeight",
-       // Must be set above 'fixedItemHeight'
-       fixedItemHeight: "fixedItemHeight",
--      heightEstimates: "heightEstimates",
-       itemSize: "itemSize",
-       scrollSeekConfiguration: "scrollSeekConfiguration",
-       headerFooterTag: "HeaderFooterTag",

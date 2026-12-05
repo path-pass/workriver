@@ -214,6 +214,88 @@ test('the_view_moves_only_by_the_reader_while_a_page_comes_above', async ({ page
   expect(r.worst, 'the most a row moved in a frame by anything but the reader').toBeLessThanOrEqual(1)
 })
 
+test('a_row_put_above_at_a_fractional_width_has_the_height_it_is_drawn_at', async ({ page, d }) => {
+  const harbor = await project(d, 'harbor')
+  const ended = await d.api.get<{ items: { id: string; no: number }[] }>(`/api/projects/${harbor.id}/intents?state=ended`)
+  const i1 = ended.items.find(i => i.no === 1)!
+  await signedIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${i1.id}`)
+  await expect(list(page)).toHaveAttribute('data-count', '50')
+  await settled(page)
+  // The older page is read and held, to choose the width before it is put above.
+  let release!: () => void
+  const held = new Promise<void>(ok => (release = ok))
+  let older!: (m: { id: string; text: string }[]) => void
+  const read = new Promise<{ id: string; text: string }[]>(ok => (older = ok))
+  await page.route('**/api/chat?*before=*', async r => {
+    const res = await r.fetch()
+    const body = await res.json()
+    older(body.messages)
+    await held
+    await r.fulfill({ response: res, json: body })
+  })
+  const scroller = list(page).locator('[data-virtuoso-scroller]')
+  await scroller.evaluate(e => (e.scrollTop = 0))
+  // Nearest the view first.
+  const coming = (await read).slice().reverse()
+  // A width with a fraction at which one of the rows coming breaks a line otherwise than at that
+  // width rounded (as a box given a copied clientWidth would), the list set to it, and that
+  // row's sizes watched.
+  const chosen = await scroller.evaluate((s, coming) => {
+    const rows = s.querySelector<HTMLElement>('[data-testid="virtuoso-item-list"]')!
+    const outer = s.closest<HTMLElement>('[data-conversation-list]')!
+    const probe = document.createElement('div')
+    probe.style.cssText = 'position:absolute;visibility:hidden;left:0;top:0'
+    outer.append(probe)
+    const model = s.querySelector<HTMLElement>('[data-message]')!.cloneNode(true) as HTMLElement
+    probe.append(model)
+    const high = (text: string, w: number) => {
+      probe.style.width = `${w}px`
+      model.querySelector('p')!.textContent = text
+      return model.getBoundingClientRect().height
+    }
+    const full = rows.getBoundingClientRect().width
+    let found: { id: string; w: number } | undefined
+    for (let x = Math.floor(full) - 1; x > full - 120 && !found; x--) {
+      for (const m of coming) {
+        const f = [0.25, 0.75].find(f => high(m.text, x + f) !== high(m.text, Math.round(x + f)))
+        if (f !== undefined) {
+          found = { id: m.id, w: x + f }
+          break
+        }
+      }
+    }
+    probe.remove()
+    if (!found) return undefined
+    outer.style.width = `${outer.getBoundingClientRect().width - (full - found.w)}px`
+    outer.style.flex = 'none'
+    const sizes: number[] = []
+    new MutationObserver(() => {
+      const row = s.querySelector<HTMLElement>(`[data-index] [data-message="${found.id}"]`)?.closest<HTMLElement>('[data-known-size]')
+      if (row && sizes[sizes.length - 1] !== Number(row.dataset.knownSize)) sizes.push(Number(row.dataset.knownSize))
+    }).observe(s, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-known-size'] })
+    ;(window as unknown as { sizes: number[] }).sizes = sizes
+    return { ...found, width: rows.getBoundingClientRect().width }
+  }, coming)
+  expect(chosen, 'a width at a line break of a row coming').toBeDefined()
+  expect(chosen!.width).toBeCloseTo(chosen!.w, 2)
+  release()
+  await expect(list(page)).toHaveAttribute('data-count', '100')
+  // Up until the row is drawn, and a while after.
+  await scroller.evaluate(async (s, id) => {
+    const frame = () => new Promise(ok => requestAnimationFrame(ok))
+    for (let f = 0; f < 400 && !s.querySelector(`[data-index] [data-message="${id}"]`); f++) {
+      s.scrollTop -= 20
+      await frame()
+    }
+    for (let f = 0; f < 10; f++) await frame()
+  }, chosen!.id)
+  const row = page.locator(`[data-index] [data-message="${chosen!.id}"]`)
+  const real = await row.evaluate(r => Math.round(r.closest('[data-known-size]')!.getBoundingClientRect().height))
+  // The size the list had for it before it was drawn is the size it is drawn at: never corrected.
+  expect(await page.evaluate(() => (window as unknown as { sizes: number[] }).sizes)).toEqual([real])
+})
+
 test('a_list_the_reader_brought_back_to_its_bottom_follows_a_new_message', async ({ page, d }) => {
   const harbor = await project(d, 'harbor')
   expect((await whole(d, `project:${harbor.id}`)).length, 'more than a page: one comes above').toBeGreaterThan(50)

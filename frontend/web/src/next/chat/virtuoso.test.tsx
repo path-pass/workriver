@@ -1,6 +1,7 @@
 // The patch the conversation's list needs of react-virtuoso (patches/README.md): rows put above
-// by a lower `firstItemIndex` take their heights from `heightEstimates`, and the list moves by
-// their sum. Without the patch (a fresh install that skipped it, an upgrade) each such row is
+// by a lower `firstItemIndex` take their heights from `heightEstimates` (given before), and the
+// list moves by their sum. What the patch leaves as it was is checked in real browsers against
+// the unpatched build (e2e/virtuoso.spec.ts). Without the patch (a fresh install that skipped it, an upgrade) each such row is
 // given the last measured row's height, and this fails.
 import { readFileSync } from 'node:fs'
 import { act, createRef } from 'react'
@@ -39,6 +40,9 @@ it('puts rows above at the heights given, and moves the list by their sum', asyn
   const ref = createRef<VirtuosoHandle>()
   const old = rows(10, 10)
   act(() => root.render(list(ref, old, 1000)))
+  // The heights are given first, while the first index is the old one (the list's own size
+  // props keep their order), then the rows are put above.
+  act(() => root.render(list(ref, old, 1000, [10, 20, 30])))
   act(() => root.render(list(ref, [...rows(7, 3), ...old], 997, [10, 20, 30])))
   // The list's own move for the rows put above (its margin until the scroll by the same
   // amount, a frame later): their sum, not three rows of the last height.

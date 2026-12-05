@@ -835,8 +835,10 @@ conversation stays the one that was open.
   once; an ask made of a list drawn before the last page came reads nothing. A notice that comes while a list that does not reach the newest
   goes on is kept, and read once a page reaches the newest.
 - **When a page comes above**, its rows have their real heights before they are put above
-  the view: they are drawn first, hidden, at the list's width, and given to the virtual list
-  with those heights, which moves the view by their sum. So nothing in the view moves when
+  the view: they are drawn first, hidden, inside the list's scroller above its rows (the same
+  layout, so the same width, fractions and scrollbar included), measured, and given to the
+  virtual list with those heights before its first index goes down, which moves the view by
+  their sum. So nothing in the view moves when
   the page comes or when its rows are drawn, whether the reader is still or moving the view,
   and nothing is put back afterwards or judges who moved the view. `react-virtuoso` 4.18.24
   takes heights for rows put above only with the project's patch
