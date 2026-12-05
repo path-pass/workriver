@@ -229,7 +229,7 @@ fn daemon(args: &[String]) -> i32 {
                     std::mem::forget(s);
                     c.stop_dead(&x, 1);
                     c.rt.gate(gate);
-                    assert_eq!(c.parts().agents.resume(&c.tl(), &x).unwrap(), 2);
+                    assert_eq!(c.resume(&x), 2);
                     vec![x.as_str().to_owned()]
                 }
             } else if let Some(script) = args.iter().position(|a| a == "--script").map(|i| args[i + 1].clone()) {
@@ -272,7 +272,7 @@ fn daemon(args: &[String]) -> i32 {
                             }
                         });
                         c.rt.gate(sidecars::Gates { sweep_at: Some(hold), ..sidecars::Gates::default() });
-                        assert_eq!(c.parts().agents.resume(&c.tl(), &x).unwrap(), 2);
+                        assert_eq!(c.resume(&x), 2);
                         vec![x.as_str().to_owned()]
                     }
                     // V3: the lead with `far` (its sends refused), crashed, its next generation
@@ -306,7 +306,7 @@ fn daemon(args: &[String]) -> i32 {
                         c.sweeps(&held, &taps, |_, _| {});
                         guard(&held.refuse).insert(s.pid("second"));
                         std::mem::forget((s, held, taps));
-                        assert_eq!(c.parts().agents.resume(&c.tl(), &x).unwrap(), 2);
+                        assert_eq!(c.resume(&x), 2);
                         c.until("generation 2 up", || c.agent(&x).generation == 2 && c.state(&x) == AgentState::Idle);
                         c.stop_dead(&x, 2);
                         vec![x.as_str().to_owned(), entry_line(&e)]
@@ -695,6 +695,40 @@ impl Case {
     /// A raw read of one number of the store.
     fn count(&self, sql: &str) -> i64 {
         self.n.raw().query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+
+    /// The lead's resume of `a`, once the claim's own predicate holds (`agents::may_claim`, read
+    /// as the claim reads it: its close, its file read to its end, nothing of it unsettled),
+    /// never guessed from signs of it. A wait that runs out says which part was false.
+    fn resume(&self, a: &AgentId) -> u32 {
+        let end = Instant::now() + BOUND;
+        loop {
+            let (close, read, settled) = self.claim_parts(a);
+            if close && read && settled {
+                break;
+            }
+            if Instant::now() > end {
+                panic!("waited {BOUND:?} for a claim of {a}: its close settled {close}, its file read to its end {read}, nothing unsettled {settled}\n{}", self.dump());
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        self.parts().agents.resume(&self.tl(), a).unwrap_or_else(|e| panic!("the resume of {a}: {e:?}, the claim's parts now {:?}", self.claim_parts(a)))
+    }
+
+    /// The parts of `agents::may_claim` for `a`, in one read: [`agents::claimable`], no
+    /// `agent_unread` row owed, nothing unsettled on its keeper's side.
+    fn claim_parts(&self, a: &AgentId) -> (bool, bool, bool) {
+        let b = self.b();
+        let (close, settled) = b
+            .read(|v| {
+                let row = agents::agent(b, v, a)?.expect("the agent's row");
+                let close = agents::claimable(&row, &agents::closes(b, v, &row)?);
+                let unsettled = workriver::delivery::unsettled(b, v, &agents::keeper(&row), a, row.generation, row.accounted())?;
+                Ok::<_, workriver_unit::Fault>((close, !unsettled))
+            })
+            .unwrap();
+        let read = self.count(&format!("SELECT COUNT(*) FROM agent_unread WHERE agent_id = '{}' AND read = 0", a.as_str())) == 0;
+        (close, read, settled)
     }
 
     /// The lead's caller, for its present generation.
@@ -1852,7 +1886,7 @@ fn k2() {
     c.holds("no generation claimed before the resume", || c.agent(&x).generation == g && c.state(&x) == AgentState::Stopped && c.spy.spawns_of(&x) == 1);
     assert_eq!(c.dstate(&first).0, State::Unknown, "what was taken by the dead generation");
     assert_eq!(c.position(&x), Some((g, head_of(&dir))), "the dead generation's file read to its end");
-    let g2 = c.parts().agents.resume(&c.tl(), &x).unwrap();
+    let g2 = c.resume(&x);
     assert_eq!(g2, g + 1);
     c.until("the next generation up", || c.agent(&x).generation == g2 && c.state(&x) == AgentState::Idle);
     assert_eq!(c.spy.spawns_of(&x), 2, "generation 2 spawned once");
@@ -3050,7 +3084,7 @@ fn g2() {
         let listed = std::thread::scope(|scope| {
             let h = scope.spawn(|| agents.processes().unwrap());
             c.until("the list's read is held", || reached.exists());
-            assert_eq!(c.parts().agents.resume(&c.tl(), &x).unwrap(), 2);
+            assert_eq!(c.resume(&x), 2);
             c.until("generation 2 is up", || c.state(&x) == AgentState::Idle && c.agent(&x).generation == 2);
             std::fs::write(&go, "").unwrap();
             h.join().unwrap()
@@ -3368,7 +3402,7 @@ fn w5() {
     c.sweeps(&held, &taps, |_, _| {});
     c.stop_dead(&x, 1);
     held.unlistable.store(true, Ordering::SeqCst);
-    assert_eq!(c.parts().agents.resume(&c.tl(), &x).unwrap(), 2);
+    assert_eq!(c.resume(&x), 2);
     c.until("asked again", || c.asked_of("launch:") >= 2);
     c.until("the launch failed", || c.state(&x) == AgentState::Stopped && c.agent(&x).generation == 2);
     assert!(taps.swept_of("launch:").iter().all(|f| *f), "{:?}", taps.swept_of("launch:"));
@@ -3459,7 +3493,7 @@ fn v6() {
         }
         c.stop_dead(&x, 1);
         let before = guard(&c.spy.asked).len();
-        assert_eq!(c.parts().agents.resume(&c.tl(), &x).unwrap(), 2);
+        assert_eq!(c.resume(&x), 2);
         c.until("generation 2 up", || c.agent(&x).generation == 2 && c.state(&x) == AgentState::Idle);
         let launch = format!("launch:{}/", x.as_str());
         let befores: Vec<String> = guard(&c.spy.asked)[before..].iter().filter(|a| a.0.0.starts_with(&launch)).map(|a| a.0.0.clone()).collect();
@@ -3499,7 +3533,7 @@ fn v7() {
                 });
             }
             c.stop_dead(&x, 1);
-            assert_eq!(c.parts().agents.resume(&c.tl(), &x).unwrap(), 2);
+            assert_eq!(c.resume(&x), 2);
             let launch = format!("launch:{}/2", x.as_str());
             match case {
                 "after_failed" => c.until("the failed Swept", || taps.swept_of(&launch) == vec![true]),
@@ -3555,13 +3589,12 @@ fn v10() {
             std::fs::write(dir.join("hold-exit"), "").unwrap();
             std::fs::write(dir.join("harness-stop"), "").unwrap();
             c.until("the row stopped", || c.state(&x) == AgentState::Stopped);
-            c.given_settled(&x);
             // The next harness of this directory is not told to stop.
             std::fs::remove_file(dir.join("harness-stop")).unwrap();
             assert!(alive(sidecar.0, sidecar.1), "the sidecar has not exited");
-            assert_eq!(c.parts().agents.resume(&c.tl(), &x).unwrap(), 2);
+            assert_eq!(c.resume(&x), 2);
             let launch = format!("launch:{}/2", x.as_str());
-            c.until("put aside for the lock", || taps.at_of("lock", &launch) >= 1);
+            c.until("put aside for the lock", || taps.at_of("aside", &launch) >= 1);
             let asked = Instant::now();
             c.holds("nothing spawned, the record not done", || c.spy.spawns_of(&x) == 1 && machine(&c.data).iter().all(|a| a.id != launch || a.state != "done"));
             match case {
@@ -3668,7 +3701,7 @@ fn w9() {
                 }
                 _ => {}
             }
-            assert_eq!(c.parts().agents.resume(&c.tl(), &x).unwrap_or_else(|e| panic!("{case}: {e:?}")), 2, "{case}");
+            assert_eq!(c.resume(&x), 2, "{case}");
             c.until("generation 2 spawned", || c.spy.spawns_of(&x) == 2);
             if case == "unreadable" {
                 std::fs::set_permissions(&output, std::fs::Permissions::from_mode(0o600)).unwrap();
@@ -4235,7 +4268,7 @@ fn u3() {
                     assert_eq!((e.len(), e[0].listed, e[0].fence), (1, ListedAs::LeftoverBySecond, Some(1)), "{l:?}");
                     // It outlives the resume's own sweep (the table refuses it there).
                     guard(&held.refuse).insert(s.pid("second"));
-                    assert_eq!(c.parts().agents.resume(&c.tl(), &x).unwrap(), 2);
+                    assert_eq!(c.resume(&x), 2);
                     c.until("generation 2 up", || c.agent(&x).generation == 2 && c.state(&x) == AgentState::Idle);
                     guard(&held.refuse).clear();
                     let sends = guard(&held.sends).len();
@@ -4265,13 +4298,13 @@ fn u3() {
                     let s = c.spawn_shapes(&x, 1, &["far"]);
                     guard(&held.refuse).insert(s.pid("far"));
                     c.stop_dead(&x, 1);
-                    assert_eq!(c.parts().agents.resume(&c.tl(), &x).unwrap(), 2);
+                    assert_eq!(c.resume(&x), 2);
                     c.until("generation 2 up", || c.agent(&x).generation == 2 && c.state(&x) == AgentState::Idle);
                     let l = c.list();
                     let e = entries_of(&l, s.of("far"));
                     assert_eq!((e.len(), e[0].listed, e[0].fence), (1, ListedAs::Leftover, Some(2)), "{l:?}");
                     c.stop_dead(&x, 2);
-                    assert_eq!(c.parts().agents.resume(&c.tl(), &x).unwrap(), 3);
+                    assert_eq!(c.resume(&x), 3);
                     c.until("generation 3 up", || c.agent(&x).generation == 3 && c.state(&x) == AgentState::Idle);
                     guard(&held.refuse).clear();
                     c.rt.sweep(&order, &SweepTarget::Processes(e));
@@ -4657,7 +4690,7 @@ fn v8() {
                 }
             }
             let claimed = Instant::now();
-            assert_eq!(c.parts().agents.resume(&c.tl(), &x).unwrap(), 2);
+            assert_eq!(c.resume(&x), 2);
             let spawned = |c: &Case| guard(&c.spy.spawned).iter().find(|s| s.0 == x && s.1 == 2).map(|s| s.2.clone());
             match case {
                 "swept_late" | "spawn_held" => {
@@ -4716,7 +4749,7 @@ fn v5b() {
         let c = Case::new();
         let x = c.x();
         c.stop_dead(&x, 1);
-        assert_eq!(c.parts().agents.resume(&c.tl(), &x).unwrap(), 2);
+        assert_eq!(c.resume(&x), 2);
         c.until("generation 2 up", || c.state(&x) == AgentState::Idle && c.agent(&x).generation == 2);
         let (held, taps) = (Arc::new(Held::default()), Arc::new(Taps::default()));
         c.sweeps(&held, &taps, |_, _| {});
@@ -4728,7 +4761,7 @@ fn v5b() {
         assert!(guard(&held.sends).is_empty(), "nothing sent: {:?}", guard(&held.sends));
         let rec = machine(&c.data).into_iter().find(|a| a.id == action.0).unwrap();
         assert_eq!(rec.outcome.as_ref().map(|o| o["superseded"].clone()), Some(serde_json::json!(true)), "{rec:?}");
-        assert_eq!(c.parts().agents.resume(&c.tl(), &x).unwrap(), 3);
+        assert_eq!(c.resume(&x), 3);
         c.until("generation 3 up: no lock kept", || c.state(&x) == AgentState::Idle && c.agent(&x).generation == 3);
     }
     none_left();
@@ -4848,7 +4881,7 @@ fn h3() {
         std::fs::write(dir.join("unrecorded-2"), "").unwrap();
         std::fs::write(dir.join("linger"), "").unwrap();
         let spawns = c.spy.spawns_of(&x);
-        assert_eq!(c.parts().agents.resume(&c.tl(), &x).unwrap(), 2);
+        assert_eq!(c.resume(&x), 2);
         c.until("the sidecar killed before the record named it", || {
             workriver_sidecar::host::lock::try_once(&dir).is_ok() && workriver_sidecar::launch::HarnessFile::read(&dir).is_some_and(|h| h.generation == 2 && h.before_start())
         });

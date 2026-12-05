@@ -63,10 +63,18 @@ pub(super) struct Hands {
     hands: Mutex<HashMap<AgentId, Hand>>,
     free: Condvar,
     queue: Handle,
-    /// A test's hold of the lock's waiter between its wait's return and the lock's release.
+    /// A test's hold at a named point: `waiter_got` (the waiter, between its wait's return and
+    /// the lock's release), `read` (a reader admitted, its turn held) and `read_woken` (a reader
+    /// that waited, woken, before it looks again), each with the hand's mutex let go; and,
+    /// under the mutex (it must not block there), `read_queued` and `turn_queued` (a reader,
+    /// an execution, about to wait for the turn).
     #[cfg(feature = "stand-in")]
-    pub waiter_got: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    pub at: Mutex<Option<Point>>,
 }
+
+/// A test's hold at a point of the hand.
+#[cfg(feature = "stand-in")]
+pub(super) type Point = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// What a try for the lock in a turn gave.
 pub(super) enum Tried {
@@ -94,8 +102,18 @@ impl Hands {
             free: Condvar::new(),
             queue,
             #[cfg(feature = "stand-in")]
-            waiter_got: Mutex::default(),
+            at: Mutex::default(),
         })
+    }
+
+    fn at(&self, _point: &str) {
+        #[cfg(feature = "stand-in")]
+        {
+            let at = guard(&self.at).clone();
+            if let Some(at) = at {
+                at(_point);
+            }
+        }
     }
 
     fn turn_of(self: &Arc<Hands>, agent: &AgentId) -> Turn {
@@ -106,6 +124,7 @@ impl Hands {
     pub fn turn(self: &Arc<Hands>, agent: &AgentId) -> Turn {
         let mut h = guard(&self.hands);
         while h.get(agent).is_some_and(|a| a.turn.is_some()) {
+            self.at("turn_queued");
             h = self.free.wait(h).unwrap_or_else(std::sync::PoisonError::into_inner);
         }
         h.entry(agent.clone()).or_default().turn = Some(Kind::Execute);
@@ -118,7 +137,14 @@ impl Hands {
     pub fn read(self: &Arc<Hands>, agent: &AgentId, owe: bool) -> Option<Turn> {
         let mut h = guard(&self.hands);
         while h.get(agent).is_some_and(|a| a.turn == Some(Kind::Read)) {
+            self.at("read_queued");
             h = self.free.wait(h).unwrap_or_else(std::sync::PoisonError::into_inner);
+            #[cfg(feature = "stand-in")]
+            {
+                drop(h);
+                self.at("read_woken");
+                h = guard(&self.hands);
+            }
         }
         let a = h.entry(agent.clone()).or_default();
         if a.turn.is_some() {
@@ -126,6 +152,8 @@ impl Hands {
             return None;
         }
         a.turn = Some(Kind::Read);
+        drop(h);
+        self.at("read");
         Some(self.turn_of(agent))
     }
 
@@ -188,13 +216,7 @@ impl Hands {
         let (hands, who) = (Arc::clone(self), agent.clone());
         let started = helper("sidecar-lock", move || {
             let got = lock::wait(&dir);
-            #[cfg(feature = "stand-in")]
-            {
-                let hold = guard(&hands.waiter_got).clone();
-                if let Some(hold) = hold {
-                    hold();
-                }
-            }
+            hands.at("waiter_got");
             let mut h = guard(&hands.hands);
             let a = h.entry(who.clone()).or_default();
             match got {

@@ -1857,10 +1857,10 @@ descriptor does.
    sidecar inherits it. No start and no sweep of workriver's can come in between. **That
    is all the lock excludes**: a process an earlier generation left can still start
    another after the sweep's read; one that shows a marker is in the next list, one that
-   shows none is not found (6.1's stated limit). **From the moment that sweep is asked
-   until the spawn is made or the launch has failed, the runtime answers `NotStarted`
-   for that generation** (2.6), whether it holds the lock yet or the sweep is still put
-   aside for it (item 6).
+   shows none is not found (6.1's stated limit). **From the moment that launch's record is
+   made (its sweep asked, or its deadline read first, 2.7) until the spawn is made or the
+   launch has failed, the runtime answers `NotStarted` for that generation** (2.6), whether
+   it holds the lock yet or the sweep is still put aside for it (item 6).
 4. **In the daemon, one execution at a time per agent, and one per action id; one worker
    ever passes an action's `possibly_issued`.** One asked for again while it runs starts
    nothing; its end comes. **The record (`machine.sqlite`) is the action**: the target it
@@ -1870,8 +1870,12 @@ descriptor does.
    request that names another kind, generation, agent or entries than its record is
    answered from the record**, never refused, the same for every kind: what the runtime
    reports of it (the `Swept`'s agent and generation, the launch it holds as not started)
-   is the record's. Every asked id has a record, an empty list's too, so its receipt cannot
-   be replaced. By its stage: `accepted`, nothing was sent, and whoever is
+   is the record's. **Only the request that makes the record touches the launch's state**
+   (held as not started, told off): one that finds a record reads it and changes nothing
+   there. Every asked id has a record, an empty list's too, so its receipt cannot be
+   replaced, and **every end of an action is recorded**: a sweep before a spawn whose launch
+   was told off while it was put aside, or that found a start since, ends `done` as
+   superseded, so its id asked again is answered, never carried out. By its stage: `accepted`, nothing was sent, and whoever is
    asked carries it out; `done`, it is answered from the record; `possibly_issued` with no
    worker of it running (the daemon stopped, a panic, the write of `done` failed), nothing
    is read or sent: it becomes `done` with the outcome written beside the mark, for good.

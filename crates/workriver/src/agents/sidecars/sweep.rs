@@ -209,9 +209,12 @@ impl Exec {
                 Tried::Failed(e) => return Err(format!("the instance lock: {e}")),
                 Tried::Held { .. } => {
                     tracing::info!(agent = %agent, action = %action, "the instance lock is held: the execution is put aside for it");
-                    if self.hands.aside(turn, dir.clone()).recv().is_err() {
+                    let woken = self.hands.aside(turn, dir.clone());
+                    self.at("aside", action);
+                    if woken.recv().is_err() {
                         return Err("the wait for the instance lock ended without it".into());
                     }
+                    self.at("woken", action);
                     if !wanted() {
                         return Ok(None);
                     }
@@ -421,9 +424,6 @@ impl Exec {
         if let SweepTarget::Marker { agent, generation } | SweepTarget::Before { agent, generation } = &target {
             g.of = Some((agent.clone(), *generation));
         }
-        if let SweepTarget::Before { agent, generation } = &target {
-            self.hands.asked(agent, *generation);
-        }
         let (me, action) = (Arc::clone(self), action.clone());
         #[cfg(feature = "stand-in")]
         if guard(&self.gates).no_thread {
@@ -437,7 +437,10 @@ impl Exec {
     }
 
     /// The record of `action`, found by its id; made from `asked` when there is none (a launch
-    /// with its deadline, 2.7: asked again, the record keeps the time it has).
+    /// with its deadline, 2.7: asked again, the record keeps the time it has). **Only the
+    /// request that makes the record touches the launch's state** (2.2: from here the
+    /// generation is not started, until its spawn or `kill`): one that finds it reads it and
+    /// changes nothing there.
     fn accept(&self, action: &ActionId, asked: &SweepTarget) -> Result<Rec, String> {
         let record = self.record()?;
         if let Some(rec) = record.read(&action.0)? {
@@ -452,7 +455,11 @@ impl Exec {
             }
             SweepTarget::Processes(entries) => ("processes", 0, Value::Array(entries.iter().map(entry_json).collect()), None, None),
         };
-        record.accept(&action.0, kind, generation, &target.to_string(), agent, deadline.as_ref())
+        let (rec, made) = record.accept(&action.0, kind, generation, &target.to_string(), agent, deadline.as_ref())?;
+        if let (true, SweepTarget::Before { agent, generation }) = (made, asked) {
+            self.hands.asked(agent, *generation);
+        }
+        Ok(rec)
     }
 
     /// The execution of the action its record is: answered from the record, or carried out.
@@ -474,19 +481,20 @@ impl Exec {
     /// The sweep before the spawn of `agent`'s generation `g` (section 9; 6.4): every
     /// generation below it, the lock taken and **kept for the spawn** (B3). Put aside while
     /// a sidecar holds the lock; a launch told off meanwhile ends there, superseded. With the
-    /// lock, a fence at or above `g` is a start since: nothing is sent, superseded.
+    /// lock, a fence at or above `g` is a start since: nothing is sent, superseded. Each end is
+    /// recorded, so the id asked again is answered.
     fn before(&self, action: &ActionId, agent: &AgentId, g: u32) -> Result<(CloseOutcome, bool), String> {
         let wanted = || !self.hands.is_told_off(agent, g);
+        let superseded = || self.done(&action.0, &CloseOutcome::default(), true).map(|()| (CloseOutcome::default(), true));
         let Some(turn) = self.hand(agent, action, &wanted)? else {
-            return Ok((CloseOutcome::default(), true));
+            return superseded();
         };
         if !wanted() {
-            return Ok((CloseOutcome::default(), true));
+            return superseded();
         }
         let fence = self.fence(agent)?;
         if fence >= g {
-            self.done(&action.0, &CloseOutcome::default(), true)?;
-            return Ok((CloseOutcome::default(), true));
+            return superseded();
         }
         let mut by = By::default();
         for h in 1..g {

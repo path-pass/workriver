@@ -598,7 +598,10 @@ fn the_list_never_reads_the_waiter_as_a_stranger() {
         let held = stranger(&rt, &agent);
         let (reached, release) = (Arc::new(std::sync::atomic::AtomicBool::new(false)), Arc::new(std::sync::atomic::AtomicBool::new(false)));
         let (r, l) = (Arc::clone(&reached), Arc::clone(&release));
-        *lock(&rt.exec.hands.waiter_got) = Some(Arc::new(move || {
+        *lock(&rt.exec.hands.at) = Some(Arc::new(move |point: &str| {
+            if point != "waiter_got" {
+                return;
+            }
             r.store(true, std::sync::atomic::Ordering::SeqCst);
             let by = Instant::now() + Duration::from_secs(20);
             while !l.load(std::sync::atomic::Ordering::SeqCst) && Instant::now() < by {
@@ -633,11 +636,13 @@ fn the_list_never_reads_the_waiter_as_a_stranger() {
     }
 }
 
-/// Rule 2: a reader's turn is waited for by another reader. Two list reads at once (each table
-/// call slow): neither says the daemon acts on the agent, neither says "held, by nothing
-/// identified": each reads its lock and its harness.
+/// Rule 2: a reader's turn is waited for by another reader. A list read held inside its turn
+/// (a barrier at its admission), a second one queued behind it (a barrier where it waits):
+/// neither says the daemon acts on the agent, neither says "held, by nothing identified": each
+/// reads its lock and its harness.
 #[test]
 fn two_list_reads_at_once_each_read_the_agent() {
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
     let data = tempfile::tempdir().unwrap();
     let table = Scripted::new(BOOT);
     let (rt, _h) = rig(data.path(), &table);
@@ -645,17 +650,120 @@ fn two_list_reads_at_once_each_read_the_agent() {
     launched(&rt, &agent, 1);
     table.add(58, 1, 58, 58, 68, None);
     harness_named(&rt, &agent, 58, 68);
-    table.slow(Duration::from_millis(300));
+    let [inside, queued, release] = [(); 3].map(|_| Arc::new(AtomicBool::new(false)));
+    {
+        let (i, q, r) = (Arc::clone(&inside), Arc::clone(&queued), Arc::clone(&release));
+        *lock(&rt.exec.hands.at) = Some(Arc::new(move |point: &str| match point {
+            "read" if !i.swap(true, SeqCst) => {
+                let by = Instant::now() + Duration::from_secs(20);
+                while !r.load(SeqCst) && Instant::now() < by {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+            "read_queued" => q.store(true, SeqCst),
+            _ => {}
+        }));
+    }
     let (a, b) = std::thread::scope(|s| {
         let a = s.spawn(|| rt.processes(&[]).unwrap());
-        std::thread::sleep(Duration::from_millis(100));
-        let b = rt.processes(&[]).unwrap();
-        (a.join().unwrap(), b)
+        until("the first reader inside its turn", || inside.load(SeqCst));
+        let b = s.spawn(|| rt.processes(&[]).unwrap());
+        until("the second reader queued behind it", || queued.load(SeqCst));
+        release.store(true, SeqCst);
+        (a.join().unwrap(), b.join().unwrap())
     });
     for seen in [&a, &b] {
         assert!(said_of(seen, &agent).is_empty(), "{:?}", seen.incomplete);
         assert!(seen.dirs.iter().any(|d| d.left.as_ref().is_some_and(|l| l.0.pid == 58)), "the harness its record names: {:?}", seen.dirs);
     }
+}
+
+/// Rule 2: a reader queued behind another reader loses the turn to an execution queued too
+/// (a barrier where the reader is woken, until the execution has the turn): it reads nothing
+/// and says the daemon acts on the agent.
+#[test]
+fn a_queued_reader_loses_the_turn_to_an_execution() {
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+    let data = tempfile::tempdir().unwrap();
+    let table = Scripted::new(BOOT);
+    let (rt, _h) = rig(data.path(), &table);
+    let agent = AgentId::new();
+    launched(&rt, &agent, 1);
+    let [read_queued, turn_queued, executing, done] = [(); 4].map(|_| Arc::new(AtomicBool::new(false)));
+    {
+        let (rq, tq, e) = (Arc::clone(&read_queued), Arc::clone(&turn_queued), Arc::clone(&executing));
+        *lock(&rt.exec.hands.at) = Some(Arc::new(move |point: &str| match point {
+            "read_queued" => rq.store(true, SeqCst),
+            "turn_queued" => tq.store(true, SeqCst),
+            "read_woken" => {
+                let by = Instant::now() + Duration::from_secs(20);
+                while !e.load(SeqCst) && Instant::now() < by {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+            _ => {}
+        }));
+    }
+    let first = rt.exec.hands.read(&agent, false).expect("the first reader's turn");
+    let seen = std::thread::scope(|s| {
+        let reader = s.spawn(|| rt.processes(&[]).unwrap());
+        until("the reader queued", || read_queued.load(SeqCst));
+        s.spawn(|| {
+            let t = rt.exec.hands.turn(&agent);
+            executing.store(true, SeqCst);
+            until("the reader answered", || done.load(SeqCst));
+            drop(t);
+        });
+        until("the execution queued", || turn_queued.load(SeqCst));
+        drop(first);
+        let seen = reader.join().unwrap();
+        done.store(true, SeqCst);
+        seen
+    });
+    let said = said_of(&seen, &agent);
+    assert!(said.iter().any(|i| i.contains("an execution of the daemon acts on it")), "{said:?}");
+}
+
+/// Rule 2: a third holder takes the lock between the waiter's wake and the try in the turn
+/// (a barrier where the execution is woken): the execution is put aside again, holding
+/// nothing, and is served when that holder lets go.
+#[test]
+fn a_lock_taken_between_the_wake_and_the_try_puts_the_execution_aside_again() {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    let data = tempfile::tempdir().unwrap();
+    let table = Scripted::new(BOOT);
+    let (rt, _h) = rig(data.path(), &table);
+    let agent = AgentId::new();
+    launched(&rt, &agent, 1);
+    let held = stranger(&rt, &agent);
+    let asides = Arc::new(AtomicUsize::new(0));
+    let third = Arc::new(std::sync::Mutex::new(None));
+    {
+        let (n, t, dir) = (Arc::clone(&asides), Arc::clone(&third), rt.dir(&agent));
+        lock(&rt.exec.gates).sweep_at = Some(Arc::new(move |point: &str, _: &ActionId| match point {
+            "aside" => {
+                n.fetch_add(1, SeqCst);
+            }
+            // The first wake only: the third holder takes it once.
+            "woken" if n.load(SeqCst) == 1 => {
+                let mut t = lock(&t);
+                if t.is_none() {
+                    *t = Some(workriver_sidecar::host::lock::try_once(&dir).unwrap_or_else(|_| panic!("the lock let go by the waiter")));
+                }
+            }
+            _ => {}
+        }));
+    }
+    rt.sweep(&ActionId::launch(&agent, 2), &SweepTarget::Before { agent: agent.clone(), generation: 2 });
+    until("put aside", || asides.load(SeqCst) == 1);
+    drop(held);
+    until("put aside again", || asides.load(SeqCst) == 2);
+    assert!(!rt.exec.hands.keeps(&agent, 2), "nothing kept while the third holds it");
+    assert!(rt.exec.hands.look_turn(&agent).is_some(), "no turn held while put aside");
+    lock(&third).take();
+    until("served when the third lets go", || rt.exec.hands.keeps(&agent, 2));
+    assert_eq!(asides.load(SeqCst), 2);
+    rt.exec.hands.told_off(&agent, 2);
 }
 
 /// Rule 2 (P2-5): the turn of the sweep before a spawn ends, its told-off read and its lock kept
@@ -678,4 +786,66 @@ fn a_launch_told_off_before_the_keep_keeps_nothing() {
     assert!(!rt.exec.hands.keeps(&agent, 2), "no lock kept for a launch told off");
     assert!(rt.exec.hands.look_turn(&agent).is_some(), "no turn left held");
     assert!(workriver_sidecar::host::lock::try_once(&rt.dir(&agent)).is_ok(), "the lock is free");
+}
+
+/// P2-1 (rule 1): only the request that makes an action's record touches the launch's state;
+/// every end of an action is recorded. A sweep before a spawn told off while it is put aside
+/// ends `done`, superseded; asked again under its id, it is answered from the record: no sweep,
+/// no lock kept, and the launch stays told off.
+#[test]
+fn a_launch_told_off_while_aside_is_answered_when_asked_again() {
+    let data = tempfile::tempdir().unwrap();
+    let table = Scripted::new(BOOT);
+    let (rt, h) = rig(data.path(), &table);
+    let agent = AgentId::new();
+    launched(&rt, &agent, 1);
+    let held = stranger(&rt, &agent);
+    let (action, before) = (ActionId::launch(&agent, 2), SweepTarget::Before { agent: agent.clone(), generation: 2 });
+    rt.sweep(&action, &before);
+    until("put aside for the lock", || rt.exec.hands.waiting(&agent));
+    rt.exec.hands.told_off(&agent, 2);
+    drop(held);
+    until("the sweep ends", || !lock(&rt.exec.running).contains(&action.0));
+    assert_eq!(stage(data.path(), &action), Stage::Done, "its end is recorded");
+    assert!(outcome(data.path(), &action)["superseded"].as_bool().unwrap(), "as superseded");
+    run(&rt, &action, &before);
+    assert!(rt.exec.hands.is_told_off(&agent, 2) && !rt.exec.hands.not_started(&agent, 2), "the launch stays told off");
+    assert!(!rt.exec.hands.keeps(&agent, 2), "no lock kept");
+    assert!(workriver_sidecar::host::lock::try_once(&rt.dir(&agent)).is_ok(), "the lock is free");
+    assert!(table.sends().is_empty(), "nothing sent");
+    assert!(h.swept(&action).iter().all(|s| s.superseded && s.failed.is_none()), "each answer superseded: it starts nothing");
+}
+
+/// P2-1: a sweep before a spawn asked again after its spawn is answered from its record and
+/// leaves the launch's state alone: the generation spawned is not "not started" again.
+#[test]
+fn a_done_launch_asked_again_leaves_its_spawn_alone() {
+    let data = tempfile::tempdir().unwrap();
+    let table = Scripted::new(BOOT);
+    let (rt, _h) = rig(data.path(), &table);
+    let agent = AgentId::new();
+    launched(&rt, &agent, 1);
+    let (action, before) = (ActionId::launch(&agent, 2), SweepTarget::Before { agent: agent.clone(), generation: 2 });
+    run(&rt, &action, &before);
+    let l = rt.exec.hands.kept(&agent, 2).expect("the kept lock");
+    rt.exec.hands.spawned(&agent, 2, true);
+    drop(l);
+    assert!(!rt.exec.hands.not_started(&agent, 2));
+    run(&rt, &action, &before);
+    assert!(!rt.exec.hands.not_started(&agent, 2), "the spawned generation is not \"not started\" again");
+    assert_ne!(rt.observe(&agent, 2), crate::agents::runtime::Observed::NotStarted);
+}
+
+/// P2-1: the request that makes a launch's record may be the read of its deadline (2.7, before
+/// its sweep is asked): from there the generation is not started; the sweep asked after it
+/// finds the record, and the deadline's failure of the launch sees `NotStarted`.
+#[test]
+fn a_launch_record_made_by_its_deadline_is_not_started() {
+    let data = tempfile::tempdir().unwrap();
+    let table = Scripted::new(BOOT);
+    let (rt, _h) = rig(data.path(), &table);
+    let agent = AgentId::new();
+    launched(&rt, &agent, 1);
+    rt.exec.launch_left(&agent, 2).unwrap();
+    assert_eq!(rt.observe(&agent, 2), crate::agents::runtime::Observed::NotStarted);
 }
