@@ -3821,7 +3821,9 @@ found on the version in `VERSION`, and a start is not refused for another versio
   and a request is resolved.
 - **A conclusion the frame does not state, drawn from a behaviour a case measured, is
   drawn only for a generation whose harness reported the version it was shown on**,
-  and for no other. There are three such, and each has its cautious branch already:
+  and for no other. There are three such (and a fourth, which writes no outcome and
+  names no process: "Whether the question feature is on, read at an agent's start",
+  below), and each has its cautious branch already:
   that an answer was taken, from an item, from the turn going on or from an interrupted
   end (the rows of proof: "in doubt"); that a number is a process's id ("no mapping");
   that a variable names the session ("no mapping"). Rule M says it of all three in the
@@ -3837,6 +3839,7 @@ found on the version in `VERSION`, and a start is not refused for another versio
 | A row of proof holds for a kind and option (M13 to M16; Q3 for a question) | The adapter says `Proved` by it, when its own handshake gave that version | No kind and option has a row: the answer is written as on any version, `Resolved` is said at its frame, and `Unproved` with it. The answer ends "in doubt" (`no_echo`), "cannot be confirmed", and its sender is told (row 24 of delivery.md), whether Codex took it or not. The exemption M8 gives row 3 goes with the rows. The user chose this way (decision 161; OPEN 19) |
 | `CODEX_THREAD_ID` equals the session in a tool's process, at a start and at a resume (M5) | The table's entry for `codex` names it, for a session of a generation that reported that version, with a harness running or not | The entry names none. Decision 96 is then not in effect for that generation: this file says so in 6.2, and if M5 did not show it at all the user is told (the idea was his) |
 | `processId` is this system's process id of one and the same process of a command (M6) | The adapter maps it to `pid`, when its own handshake gave that version | The adapter does not map it: a `tool` row has no `pid`, the field stays in the kept frame alone, and decision 97's tie by a recorded command's session finds nothing for that generation. If M6 did not show it at all the user is told |
+| A read's field says whether a question's request will reach the client (F0) | The adapter writes that read after the thread's reply and says what the field gives, when its own handshake gave that version: the reminder when it is off | The adapter writes no read. Another version, or none: one `notice` row with `show` false, "cannot tell". F0 did not show it at all: no row, and the user is told (decision 165 was his wish) |
 
 **The one fact every path reads** is the version the harness itself reported at its
 handshake (`userAgent`, 5.1), and each path has it from the record of the generation
@@ -3922,6 +3925,110 @@ not stop on them, and this file then says that `holds` rests on the schema's wor
 alone. A question that
 holds nothing and that nothing ends stays `pending` until it is answered or its
 generation ends: history 2 above.
+
+#### Whether the question feature is on, read at an agent's start
+
+The user's decision 165 («workriver能检测到设置？ 启动的时候可以检测一下加个提醒»): when a
+Codex agent starts, workriver detects whether Codex's question feature is on, and
+reminds the user when it is not. Decision 164 stands: workriver sets nothing of that
+feature. Everything in this part but those two decisions is *proposed*, and nothing
+in it is a rule of its own: it is rule M and rule C read for one more behaviour.
+
+**What is known, and it is the schema's word only** (`codex app-server
+generate-json-schema --experimental`, run on codex-cli 0.174.0 for this part; no
+app-server was started and no call was made):
+
+| | The schema declares | Not known |
+|---|---|---|
+| `config/read` | Params `cwd?` (described: the effective configuration as seen from that directory, project layers included) and `includeLayers`. The reply: `config`, `origins`, and `layers?`, each layer with a `config` of no declared type. The type of `config` declares 26 properties, none of them `features`, and allows others | Whether the reply has a `features` entry at all; whether a feature nobody set is in it; whether what it gives is what a thread then runs with |
+| `experimentalFeature/list` | Params `cursor?`, `limit?`, `threadId?` (described: with it, "enablement is computed from that thread's refreshed config, including project-local config for the thread's cwd"). The reply: `data`, each entry `name` ("stable key used in config.toml and CLI flag toggles"), `enabled` ("currently enabled in the loaded config"), `defaultEnabled`, `stage`; and `nextCursor?` | Whether the question feature is one of the entries, and under which name; whether `enabled` there agrees with what Codex does |
+| The feature's name | `default_mode_request_user_input` (the key N2.0 set under `features`, on 0.172.0) is in no file of the generated schema. `request_user_input` is in four, each time in the description of a type of the question's request, never as a key | Whether that key is the feature's name on 0.174.0, and whether it is the only setting that decides if a question is sent |
+
+So whether workriver can detect the setting is **not known**, and by rule M nothing is
+built until case F0 has shown it.
+
+**What "can be read" means: one statement, which F0 either shows or does not.** *There
+is one call (a method, its parameters, the moment it is written after the thread's
+reply) and one field of its reply, such that in every configuration F0 ran the field
+gave a value, the same value in every run of that configuration, and the value said
+"on" exactly in the configurations where the question's request reached the client.*
+A read that says "on" where no request came, or "off" where one came, in any run, does
+not agree, and the adapter does not use it; such a run is also a finding of its own,
+written into this file as what it was. With two reads that agree, the one that names
+the thread is used (its description says it is computed from the thread's own
+configuration; that is the schema's word and F0's configurations, no more). With none,
+see "not shown" below.
+
+**What is built, by the two rules** (*proposed*):
+
+- **By C, the adapter says it and the core records it, by an entry that exists**: the
+  facts of `read`, and of them `Fact::Notice {text, level, show}`. The core writes the
+  `notice` row and, where `show` is true, sends the `notice` frame (4.3, 3.3), as it
+  does for every notice. **Nothing is added for it**: no fact, no event kind, no field
+  of `Up`, of the `launch` row, of `state` or of `hello`, no frame, no column of the
+  agent's row, nothing of the daemon's. The head of this section stays true: no row of
+  `crates/workriver` is added or changed, and no frame's handling.
+- **The read is not on the way to "up".** The adapter writes the call after the reply
+  to `thread/start` or `thread/resume` that gave `Up`, as a call of its own with its
+  own id, and says what its reply gives when that reply is read. `Up`, the first
+  `state`, a prompt and its echo wait for nothing of it. A reply that never comes gives
+  no word, and nothing stands in for it (decision 87: no clock is put on it). So every
+  generation's start reads once, a resume as a new thread does: the configuration is
+  the user's and may have changed between two starts.
+- **By M, the conclusion is drawn only where it was shown.** That a field of a reply
+  says whether a question will be sent is a conclusion from a measured behaviour, the
+  fourth of the kind in "What a finding means for a version", and it has the same
+  bound: it is drawn only in a generation whose handshake gave the recorded version.
+
+| What the adapter has | It says | Recorded, and sent |
+|---|---|---|
+| The reply, the field says "off"; its own handshake gave the recorded version | `Notice`, `level` `warning`, `show` true: **the reminder** | A `notice` row; the `notice` frame to the daemon |
+| The same, the field says "on" | `Notice`, `level` `info`, `show` false | A `notice` row in the file, and no frame |
+| **Cannot tell**: an error reply; a reply without the field, or with a value F0 did not record. Or the handshake gave another version, or none (decision 161's rule): **then the call is not written at all** | `Notice`, `level` `info`, `show` false, saying which of these it was | A `notice` row in the file, and no frame |
+| No reply read | Nothing | Nothing. The call the adapter wrote is in no row (the file keeps what the harness sent, 4.1); that no row followed is all the record says |
+
+The notices' texts are commit 5's **[two-way]**; what each must say is fixed here. The
+reminder: that Codex's question feature is off for this agent, so its model's
+questions will not come to the page; the setting's name as F0 recorded it; that it is
+set in the user's own Codex configuration, and that workriver does not change it.
+"Cannot tell" says that it could not be read and why (the version, by its number; or
+the reply's error, as it came), and says nothing of on or off. The level `info` is new
+as a value (the merged code writes `error`, `warning` and `stderr`); a reader that
+does not know it draws a quiet line ([page.md](page.md) 5.3).
+
+**Not shown** (F0 found no read that agrees; or found one that disagrees and no
+other): the adapter writes no call and says nothing, on any version. Decision 165 is
+then not in effect; this file says so here, with what F0 saw, and the user is told
+(the wish was his). No branch is built for it: a start then is what it is today.
+
+**What the user gets from N2.4, stated as it is.** A `notice` is a line in the agent's
+own output ([page.md](page.md) 5.3: a quiet line, amber where `level` says so). The
+daemon does nothing with a `notice` frame today ([runtime.md](runtime.md) 12.3's S8
+row: "nothing of `agent`"), so the reminder is not under "needs you", is no message to
+the user, and is seen by one who opens that agent's place. Its text is English in
+every language of the page, as every notice the sidecar writes is ([page.md](page.md)
+section 12: a `notice` is not translated). Whether that is reminder enough, where else
+it is shown, and its sentence in the page's three languages are the page's ("Not in
+N2.4"); if the page needs to tell this notice from another, that is a named field of
+the `notice` row, added then by the design that reads it and not here, where nothing
+would read it.
+
+**Turned down** (*proposed*): a field of `Up` and of the `launch` row. A read written
+after the thread's reply cannot be in a fact given at that reply, and holding `Up`
+back for it would make every start wait on a call no case has yet seen answered. To
+reach the daemon as a field it would also need one in `state` and `hello` and a column
+of the agent's row, for a value nothing but a reminder reads. **Also turned down**: a
+`notice` at every start on an unmeasured version shown to the user ("cannot tell"
+with `show` true): after each Codex update every start would remind him of something
+workriver does not know, where the row in the file says the same to whoever looks.
+
+**In which commit.** Commit 4: case F0, with its recordings, beside Q0 (the same
+temporary configuration and the same script); the findings written into this part.
+Commit 5: the call and the notices, in `session` (about 40 lines of source, 150 of
+tests), and cases F1 to F3; **only if F0 showed a read**, else commit 5 has nothing
+of this and F1 to F3 do not exist, as a Replay case without its recording does not.
+The commits' table below is read with this paragraph: its rows 4 and 5 are not
+changed for it.
 
 #### The commits
 
@@ -4023,6 +4130,7 @@ it must show is in the third column, and what is built on each finding in the fo
 | Q2 | The question left unanswered. Progress is read, not waited for: the stream's receiving end (did the binary ask the model for more while that request id was open), `turn/completed`, a `serverRequest/resolved` of that id | One of: the turn goes on with it open; the turn ends with it open; Codex resolves it, and when; none of these in the window: "unknown" | History 2's branches; the reading of `isBlocking`, which only the two things named above contradict (for a frame with `false`, this case's script has further work after the question's call and is the unanswered run of the pair, Q3's the answered one); OPEN 15, which is asked when this case or Q4 recorded a completed turn with that id still open |
 | Q3 | The question answered while its turn runs | The frames that follow, and what the model is given. The answer's text is one the test makes up for that run and that occurs nowhere else. **A row of proof only if all three hold**: (1) that text is read at the stream's receiving end, in what the model is given for that question's call; (2) a frame the client reads after the answer names the request or its item, in every such run; (3) that frame is absent from the control, run beside it: the same question ended with no answer by an interrupt of its turn (and by whatever else Q2 found to end one), where the same `serverRequest/resolved` comes and the text does not reach the model. **A frame that only ends the request is no row**: `resolved` comes in the control too | Q6. No such frame, or the text not seen at the receiving end: a question keeps no row, "cannot be confirmed" |
 | Q4 | The question answered after `turn/completed`. **Only if Q2 left it open**; else "not triggered" | Whether a `resolved` of that id comes, a turn starts, the model is given the answer; none in the window: "unknown" | History 2, steps 3 to 4a |
+| F0 | **Whether the question feature can be read** (decision 165). The temporary `CODEX_HOME` and Q0's script, in which the model calls the question tool, once for each configuration: the key N2.0 set, `true` in the temporary `config.toml`; `false` there; not set anywhere; and not set there but given `true` in the `config` of `thread/start`, as N2.0 gave it. In each, on a fresh app-server: `config/read` with `cwd` and `includeLayers`, before the thread's start and after its reply; `experimentalFeature/list`, every page, without `threadId` before the start and with it after the reply; then the turn. The first configuration again with `thread/resume` in the place of the start | Per configuration and call: the reply whole; whether it names the feature, under which name, with which value, and for `config/read` in which of `config`, `origins` and `layers`; an error reply as it came. Per configuration: whether the question's request reached the client (Q0's and Q1's observation). **Then the one statement of "Whether the question feature is on"**: which call and field, if any, gave a value in every run that said "on" exactly where the request came. A value "on" with no request, or "off" with one, is written as that | F1 to F3 and the read in commit 5: for the call and field shown, on the recorded version. None shown: nothing is built, and the user is told. **Not triggered, and so "not verified"**: a project's own configuration, a profile, a managed requirement (`configRequirements/read` is declared and not called), a feature changed while the app-server runs (`experimentalFeature/enablement/set` is declared and not called) |
 
 **The cases that hold the product.** **Needs**: Core, Replay, Real or Live. **Turns
 red**: the change to the product that the case must catch; each is made by hand once
@@ -4082,6 +4190,9 @@ before the commit is delivered, and the case seen red.
 | R3 | Replay (recorded: Q1) | A question with one secret question | Refused as R1, by an error; nothing of it in a `request` row | A secret question shown |
 | Q5 | Replay (recorded: Q1) | A question as a request: `form` as 5.5; `holds` as `isBlocking`; an answer `{<id>: [text]}` | Written as `{answers: {<id>: {answers: […]}}}`; `other` true where `isOther` | `holds` true whatever the frame says |
 | Q6 | Replay (recorded: Q3 and Q2; made for history 2) | A question answered; a question resolved with no answer; **history 2**: its turn ends with it open, and it is answered in a later turn | Answered: `Proved` by the row Q3 recorded, or, with none, `Resolved` and `Unproved` at its `resolved`. No answer: `withdrawn` at its `resolved`. History 2: nothing at the turn's end; then as "answered" | A question settled at its turn's end |
+| F1 | Replay (recorded: F0; exists only if F0 showed a read) | A start with the feature off; one with it on; a resume with it off | The call F0 showed is written once, after the reply that gave `Up`, and not before. Off: one `notice` row, `warning`, `show` true, and its `notice` frame; the text has the setting's name. On: one row, `info`, `show` false, and no frame. Nothing else differs between the two: the state, `take`, the rows of the turn that follows | The reminder said when the field says on; none when it says off; the call written before the thread's |
+| F2 | Replay (made: F0's lines with the handshake's `userAgent` giving another version, and one that does not parse; and, on the recorded version, an error reply, and a reply without the field) | **Cannot tell** | Another version, or none: no call is written; one row, `info`, `show` false, that names the version and says nothing of on or off; no frame. The error and the missing field: the same row with that reason. In none of them a reminder | A reply read as "off" when the field is absent; the conclusion drawn on a version it was not shown on; "cannot tell" sent to the user |
+| F3 | Replay (made: F0's lines with the read's reply taken out; and with it put after the first prompt's echo) | **The read is not on the way to "up"** | With no reply: `Up` at the thread's reply, `state idle`, a prompt written and confirmed by its echo, and no `notice` row of this at all. With the late reply: the same, and the row where the reply is read, in the middle of a turn, with nothing of the turn changed | `Up`, or the first prompt, waiting for the read's reply; a start failed by it |
 | D1 | Replay (recorded: M20) | The denial | A request `denied`, `holds: false`, `expires` 1 minute, one option `approve_retry`, `summary` the command, `why` the rationale, `item` the target, or none | A second option; `holds` true |
 | D2 | Replay (recorded: M20) | The answer, `{}` | `Proved`, and no `Resolved`: `done`, `Answered`, `settled` `answered` | — |
 | D3 | Core; and Replay | **An answer delivered twice** (the request in `owed` again) | One call written | — (the core's rule; on the real binary it is X5) |
@@ -4159,6 +4270,7 @@ its notification: T6. `leave`: L1 to L3. The way for `guide`, `usage`, `diff`,
 | Linux | 14.2, on EC2, with N2.3's and N2.7's |
 | An MCP form answered; history read to settle anything (5.6); `harness check` | Not planned |
 | Claude | N3 |
+| Where the reminder that Codex's question feature is off is shown besides the line in the agent's output, whether it comes under "needs you", and its sentence in the page's three languages (decision 165) | The page: N4. N2.4 gives the `notice` row and its frame, in English |
 
 #### Limits stated, not asked
 
@@ -4182,6 +4294,12 @@ its notification: T6. `leave`: L1 to L3. The way for `guide`, `usage`, `diff`,
 - The request of an answer proved late keeps its one `settled` row, `withdrawn`, while
   the answer's delivery says `effect`: the request's row says how it ended as far as
   was known then, and is not written twice.
+- Whether the question feature is on is read once at each generation's start, and only
+  where F0 showed a read that agrees, on the version it ran on. A configuration changed
+  while the agent runs is not seen until its next start. On another version the row
+  says "cannot tell" and nobody is reminded; if F0 shows no read, nothing is read and
+  decision 165 is not in effect. The reminder is a line in the agent's output, in
+  English: it is not under "needs you" until the page puts it there.
 
 #### OPEN, for the user
 
