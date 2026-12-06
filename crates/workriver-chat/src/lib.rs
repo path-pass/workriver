@@ -195,13 +195,7 @@ impl<B: ChatStore> Chat<B> {
 
     /// Posts a message in the caller's unit and returns its id (chat.md sections 2 and 3). The
     /// message gets its `pos` in this unit: one above its channel's highest.
-    #[allow(clippy::too_many_arguments)]
-    pub fn post(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Place, text: &str, routing: Routing, turn: AuthorTurn, record: Option<RecordRef>) -> Result<MessageId> {
-        if let Some(t) = &turn.0
-            && scope.agent().is_none_or(|(id, _)| *id != t.agent)
-        {
-            return refuse(Refusal::TurnOfAnother);
-        }
+    pub fn post(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Place, text: &str, routing: Routing, record: Option<RecordRef>) -> Result<MessageId> {
         let key = self.reach(B::view(tx), &scope.post, &place)?;
         self.check_root(B::view(tx), &key, &place)?;
         let text = text::clean(text);
@@ -218,7 +212,6 @@ impl<B: ChatStore> Chat<B> {
             channel: &key,
             root: place.root.as_ref(),
             author: &author,
-            turn: turn.0.as_ref().map(|t| (t.generation, t.n)),
             kind: if record.is_some() { Kind::System } else { Kind::Text },
             text: &text,
             record: record.as_ref(),
@@ -257,7 +250,6 @@ impl<B: ChatStore> Chat<B> {
             channel: &key,
             root: m.place.root.as_ref(),
             author: &Author::Human,
-            turn: None,
             kind: Kind::Text,
             text: &m.text,
             record: None,
@@ -349,29 +341,8 @@ impl<B: ChatStore> Chat<B> {
         Ok(Some(format!("From {who}, in {place}; message {}.\n\n{}", m.id, m.text)))
     }
 
-    /// Whether `turn` answered `message` (chat.md 3.2): `answered` when its agent posted in
-    /// the message's place in that turn; `not_answered` only when the sidecar saw the turn's
-    /// posts completely (`posts`) and none is there; `ended` otherwise, and when the message
-    /// is not here.
-    pub fn replied(&self, read: &B::View<'_>, message: &MessageId, turn: &Turn, posts: Posts) -> Result<Reply> {
-        let Some(m) = self.b.message(OWN, read, message)? else { return Ok(Reply::Ended) };
-        let intent = match &m.place.channel {
-            Channel::Intent(i) => Some(i.clone()),
-            Channel::Project(_) => None,
-        };
-        let channel = ChannelKey { project: m.project.clone(), intent };
-        Ok(if self.b.posted_in(OWN, read, &channel, m.place.root.as_ref(), turn)? {
-            Reply::Answered
-        } else if posts == Posts::Complete {
-            Reply::NotAnswered
-        } else {
-            Reply::Ended
-        })
-    }
-
-    /// A message's place, when `scope` may read the message (chat.md 3.2): where a post that
-    /// names no place goes, once `delivery` named the message its author's turn was taken in;
-    /// whether a recipient may see the message it is given. Three answers: here, and the place
+    /// A message's place, when `scope` may read the message: whether a recipient may see the
+    /// message it is given, and where a notice about it goes. Three answers: here, and the place
     /// or none when `scope` may not read it; or not here, the message or its channel's intent.
     pub fn place_of(&self, read: &B::View<'_>, scope: &Scope, message: &MessageId) -> Result<Read<Option<Place>>> {
         let Some(m) = self.b.message(OWN, read, message)? else { return Ok(Read::NotHere(format!("message {message}"))) };

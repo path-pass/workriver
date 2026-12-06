@@ -44,7 +44,7 @@ impl<B: ChatStore + WorkStore + ProjectsStore> ChatPosts<'_, B> {
             routing.ord = Some(self.counter.next_ord(unit)?);
         }
         let record = RecordRef { kind: p.kind.into(), id: p.id };
-        Ok(self.chat.post(unit, &by.scope, p.place.clone(), p.text, routing, by.turn.clone(), Some(record))?)
+        Ok(self.chat.post(unit, &by.scope, p.place.clone(), p.text, routing, Some(record))?)
     }
 }
 

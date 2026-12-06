@@ -11,7 +11,7 @@
 //! `counter` is the inputs' table (data.md 6.2: `ord` and `arrival`); its slice is not built,
 //! so `delivery` registers it with its `arrival` rows until `inputs` owns it.
 
-use workriver_chat::{Recipient, Reply, Source};
+use workriver_chat::{Recipient, Source};
 use workriver_store::rusqlite::{self, Connection, OptionalExtension, Row, params};
 use workriver_store::{Inserts, Part, Places, Shown, Sqlite, Stream, Streams, Table, Unit, Version, View, fault};
 use workriver_unit::{Fault, FaultKind, MachineId, Place, Side, Where};
@@ -24,7 +24,7 @@ const DELIVERY: Table = Table {
     name: "delivery",
     columns: &[
         "thing_id", "owner", "created_at", "updated_at", "kind", "origin", "by", "recipient", "project_id", "intent_id", "agent_id", "generation", "turn", "request", "at_message", "order_no", "arrival_no", "state",
-        "reason", "handed_to", "not_made", "reply", "taken_in", "closed_try",
+        "reason", "handed_to", "not_made", "taken_in", "closed_try",
     ],
     key: &["thing_id", "owner"],
     streams: Streams::Either,
@@ -54,7 +54,7 @@ fn create(c: &Connection) -> rusqlite::Result<()> {
              project_id TEXT NOT NULL, intent_id TEXT, agent_id TEXT,
              generation INTEGER, turn INTEGER, request INTEGER, at_message TEXT,
              order_no INTEGER NOT NULL, arrival_no INTEGER NOT NULL,
-             state TEXT NOT NULL, reason TEXT, handed_to INTEGER, not_made INTEGER NOT NULL DEFAULT 0, reply TEXT, taken_in INTEGER, closed_try INTEGER,
+             state TEXT NOT NULL, reason TEXT, handed_to INTEGER, not_made INTEGER NOT NULL DEFAULT 0, taken_in INTEGER, closed_try INTEGER,
              PRIMARY KEY (thing_id, owner));
          CREATE INDEX delivery_waiting ON delivery(owner, agent_id, order_no, arrival_no) WHERE state = 'waiting';
          CREATE INDEX delivery_object ON delivery(owner, agent_id, kind, generation, turn, request, state, arrival_no);
@@ -76,10 +76,10 @@ fn create(c: &Connection) -> rusqlite::Result<()> {
 
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
-const COLUMNS: &str = "thing_id, owner, kind, origin, by, recipient, project_id, intent_id, agent_id, generation, turn, request, at_message, order_no, arrival_no, state, reason, handed_to, not_made, reply, taken_in, closed_try";
+const COLUMNS: &str = "thing_id, owner, kind, origin, by, recipient, project_id, intent_id, agent_id, generation, turn, request, at_message, order_no, arrival_no, state, reason, handed_to, not_made, taken_in, closed_try";
 
 /// The same columns of the row `d` (for a read that joins another table).
-const D_COLUMNS: &str = "d.thing_id, d.owner, d.kind, d.origin, d.by, d.recipient, d.project_id, d.intent_id, d.agent_id, d.generation, d.turn, d.request, d.at_message, d.order_no, d.arrival_no, d.state, d.reason, d.handed_to, d.not_made, d.reply, d.taken_in, d.closed_try";
+const D_COLUMNS: &str = "d.thing_id, d.owner, d.kind, d.origin, d.by, d.recipient, d.project_id, d.intent_id, d.agent_id, d.generation, d.turn, d.request, d.at_message, d.order_no, d.arrival_no, d.state, d.reason, d.handed_to, d.not_made, d.taken_in, d.closed_try";
 
 /// A list of states as SQL, from their codes (constants of this module, never input).
 fn states_sql(states: &[State]) -> String {
@@ -162,12 +162,6 @@ fn parsed<T, E>(s: &str, parse: impl Fn(&str) -> Result<T, E>, what: &str) -> Re
     parse(s).map_err(|_| broken(what))
 }
 
-const REPLIES: [(Reply, &str); 3] = [(Reply::Answered, "answered"), (Reply::NotAnswered, "not_answered"), (Reply::Ended, "ended")];
-
-fn reply_code(r: Reply) -> &'static str {
-    REPLIES.iter().find(|(x, _)| *x == r).map(|(_, c)| *c).unwrap_or("")
-}
-
 /// A row's values before their codes are checked, in [`COLUMNS`]' order.
 struct Raw {
     thing: String,
@@ -189,7 +183,6 @@ struct Raw {
     reason: Option<String>,
     handed_to: Option<u32>,
     not_made: u32,
-    reply: Option<String>,
     taken_in: Option<u32>,
     closed_try: Option<i64>,
 }
@@ -215,9 +208,8 @@ fn raw(r: &Row<'_>) -> rusqlite::Result<Raw> {
         reason: r.get(16)?,
         handed_to: r.get(17)?,
         not_made: r.get(18)?,
-        reply: r.get(19)?,
-        taken_in: r.get(20)?,
-        closed_try: r.get(21)?,
+        taken_in: r.get(19)?,
+        closed_try: r.get(20)?,
     })
 }
 
@@ -247,7 +239,6 @@ fn delivery(r: Raw) -> Result<Delivery, Fault> {
         reason: r.reason.as_deref().map(|c| Reason::from_code(c).ok_or_else(|| broken("a reason"))).transpose()?,
         handed_to: r.handed_to,
         not_made: r.not_made,
-        reply: r.reply.as_deref().map(|c| REPLIES.iter().find(|(_, x)| *x == c).map(|(r, _)| *r).ok_or_else(|| broken("a reply"))).transpose()?,
         taken_in: r.taken_in,
         closed_try: r.closed_try,
     })
@@ -275,8 +266,8 @@ impl Port for Sqlite {
         unit.conn()
             .prepare_cached(&format!(
                 "INSERT INTO delivery(thing_id, owner, created_at, updated_at, kind, origin, by, recipient, project_id, intent_id, agent_id,
-                                      generation, turn, request, at_message, order_no, arrival_no, state, reason, handed_to, not_made, reply, taken_in, closed_try)
-                 VALUES (?1, ?2, {NOW}, {NOW}, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)"
+                                      generation, turn, request, at_message, order_no, arrival_no, state, reason, handed_to, not_made, taken_in, closed_try)
+                 VALUES (?1, ?2, {NOW}, {NOW}, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)"
             ))
             .and_then(|mut st| {
                 st.execute(params![
@@ -299,7 +290,6 @@ impl Port for Sqlite {
                     d.reason.map(Reason::code),
                     d.handed_to,
                     d.not_made,
-                    d.reply.map(reply_code),
                     d.taken_in,
                     d.closed_try,
                 ])
@@ -316,7 +306,7 @@ impl Port for Sqlite {
         let n = unit
             .conn()
             .prepare_cached(&format!(
-                "UPDATE delivery SET state = ?3, reason = ?4, agent_id = ?5, taken_in = ?6, handed_to = ?7, not_made = ?8, reply = ?9,
+                "UPDATE delivery SET state = ?3, reason = ?4, agent_id = ?5, taken_in = ?6, handed_to = ?7, not_made = ?8,
                                      updated_at = CASE WHEN state = ?3 THEN updated_at ELSE {NOW} END
                   WHERE thing_id = ?1 AND owner = ?2"
             ))
@@ -330,7 +320,6 @@ impl Port for Sqlite {
                     d.taken_in,
                     d.handed_to,
                     d.not_made,
-                    d.reply.map(reply_code),
                 ])
             })
             .map_err(fault)?;

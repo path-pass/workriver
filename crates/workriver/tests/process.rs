@@ -32,7 +32,7 @@ use workriver::delivery::{Delivery, NewThing, Order, Origin, Reason, Sender, Sta
 use workriver::ids::{AgentId, IntentId, MessageId, ThingId};
 use workriver::node::{self as daemon_node, Opened, Settings, Unbuilt};
 use workriver::projects::PageMachine;
-use workriver_chat::{AuthorTurn, Channel, Place, Places, Recipient, Routing, Scope, Who};
+use workriver_chat::{Channel, Place, Places, Recipient, Routing, Scope, Who};
 use workriver_sidecar::file::{Evidence, Notices};
 use workriver_sidecar::launch::HarnessFile;
 use workriver_sidecar::protocol::FromDaemon;
@@ -829,7 +829,7 @@ impl Case {
         let place = Place { channel: Channel::Intent(self.names.intent.clone()), root: None };
         let side = self.side();
         let routing = Routing { side: (to != Recipient::Human).then(|| side.clone()), recipient: Some(to), ord: None };
-        n.b.write(&side, |u| n.chat.post(u, &scope, place.clone(), text, routing.clone(), AuthorTurn(None), None).map_err(access::Error::from)).unwrap()
+        n.b.write(&side, |u| n.chat.post(u, &scope, place.clone(), text, routing.clone(), None).map_err(access::Error::from)).unwrap()
     }
 
     /// The handle's `More`, as a route puts it after it recorded an order.

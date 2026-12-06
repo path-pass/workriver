@@ -5,12 +5,11 @@
 //! the same reports ([`file`]). Nothing here decides a delivery's state: the delivery
 //! module's table does, from the entry.
 
-use workriver_chat::{Posts, Turn};
 use workriver_sidecar::file::Evidence;
 use workriver_sidecar::protocol::{self as p, Decoded, ToDaemon};
 
 use super::runtime::{CloseOutcome, Process};
-use crate::delivery::{self, Ask, Carries, Deliveries, DeliveryStore, Done, File, NotWritten, Of, Reason, Report, Situation, TurnEnd, What};
+use crate::delivery::{self, Turn, Ask, Carries, Deliveries, DeliveryStore, Done, File, NotWritten, Of, Reason, Report, Situation, TurnEnd, What};
 use crate::ids::AgentId;
 use crate::projects::ProjectsStore;
 use workriver_chat::ChatStore;
@@ -25,7 +24,7 @@ pub enum Entry {
     /// id names.
     Report { action: String, report: Report },
     /// `turn_ended` (rows 21 to 23, 9): evidence for everything taken in that turn.
-    TurnEnded { turn: u32, how: TurnEnd, stopped_by: Option<String>, posts: Posts },
+    TurnEnded { turn: u32, how: TurnEnd, stopped_by: Option<String> },
     /// `pending_settled` (row 9): the request ended, so what waits to answer it is gone.
     RequestGone { request: u64, reason: Reason },
     /// `stopped` (rows 9, 10): the harness of this generation is gone.
@@ -43,7 +42,7 @@ pub fn entry(frame: &ToDaemon) -> Entry {
         ToDaemon::Take { free, turn, open } => Entry::Take(Situation { free: *free, turn: *turn, open: open.clone() }),
         ToDaemon::Outcome { action, how, .. } => Entry::Report { action: action.clone(), report: report(*how) },
         ToDaemon::Used { action, turn, .. } => Entry::Report { action: action.clone(), report: Report::Used { turn: *turn } },
-        ToDaemon::TurnEnded { turn, how, stopped_by, posts, .. } => Entry::TurnEnded { turn: *turn, how: turn_end(*how), stopped_by: stopped_by.clone(), posts: self::posts(*posts) },
+        ToDaemon::TurnEnded { turn, how, stopped_by, .. } => Entry::TurnEnded { turn: *turn, how: turn_end(*how), stopped_by: stopped_by.clone() },
         ToDaemon::PendingSettled { request, how, .. } => Entry::RequestGone { request: *request, reason: settled(*how) },
         ToDaemon::Stopped { .. } => Entry::HarnessGone,
         ToDaemon::Closed { outcome, .. } => Entry::Closed(close_outcome(outcome)),
@@ -101,13 +100,6 @@ fn turn_end(how: p::TurnHow) -> TurnEnd {
         p::TurnHow::Finished => TurnEnd::Finished,
         p::TurnHow::Interrupted => TurnEnd::Interrupted,
         p::TurnHow::Unknown => TurnEnd::Unknown,
-    }
-}
-
-fn posts(posts: p::Posts) -> Posts {
-    match posts {
-        p::Posts::Complete => Posts::Complete,
-        p::Posts::Unknown => Posts::Unknown,
     }
 }
 
@@ -180,7 +172,7 @@ pub fn apply<B: DeliveryStore + ChatStore + ProjectsStore>(d: &Deliveries<'_, B>
     match entry {
         Entry::Take(s) => d.take(unit, agent, generation, s, carried),
         Entry::Report { action, report } => none(d.report(unit, agent, generation, action, report.clone())?),
-        Entry::TurnEnded { turn, how, stopped_by, posts } => none(d.turn_ended(unit, &Turn { agent: agent.clone(), generation, n: *turn }, *how, stopped_by.as_deref(), *posts)?),
+        Entry::TurnEnded { turn, how, stopped_by } => none(d.turn_ended(unit, &Turn { agent: agent.clone(), generation, n: *turn }, *how, stopped_by.as_deref())?),
         Entry::RequestGone { request, reason } => none(d.gone(unit, &Of::Request { agent: agent.clone(), generation, request: *request }, *reason)?),
         Entry::HarnessGone => none(d.harness_gone(unit, agent, generation)?),
         Entry::Closed(_) => none(d.closed(unit, agent, generation)?),

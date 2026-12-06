@@ -20,7 +20,7 @@
 //! - An attempt is of (agent, generation): each one recorded stays, whoever holds the
 //!   delivery after; a sidecar takes only what no attempt of its agent was recorded for at
 //!   its generation or later (B4).
-//! - What is known only grows: the reply, and the turn an echo names.
+//! - What is known only grows: the turn an echo names.
 //! - An event is applied whole or not at all. A read of a record another stream writes has
 //!   three answers ([`workriver_unit::Read`]): here (and then yes or no), not here yet, or here and wrong.
 //!   Not here is never taken as no: the entry answers [`Error::NotYet`] and the caller rolls
@@ -39,7 +39,7 @@
 //! `ask` it returns after the commit; [`Deliveries::owed`] after a `hello`;
 //! [`Deliveries::report`] and [`Deliveries::turn_ended`] for the sidecar's notices,
 //! [`Deliveries::closed`] for its `closed` and [`Deliveries::harness_gone`] for its
-//! `stopped`; [`Deliveries::posted`] in the unit of a post certain of its turn;
+//! `stopped`;
 //! [`Deliveries::dead`] and [`Deliveries::swept`] for a generation known dead and its sweep;
 //! [`Deliveries::claim_one`], [`Deliveries::gone`], [`Deliveries::take_back`] and
 //! [`Deliveries::take_backs`] when objects and things change. After each it tells the agents
@@ -58,13 +58,21 @@ pub use posts::ChatNotices;
 pub use store::{Delivery, DeliveryChanged, Obj, Origin};
 pub use table::{Change, Event, Evidence, File, Kind, Left, NotWritten, Object, ROWS, Reason, Report, Row, Sender, State, TurnEnd, evidence, step, teaches};
 
-use workriver_chat::{Chat, ChatStore, Posts, Recipient, Reply, Source, Turn};
+use workriver_chat::{Chat, ChatStore, Recipient, Source};
 use workriver_unit::{Backend, Fault, FaultKind, Side};
 
 use crate::access::Facts;
 use crate::ids::{AgentId, IntentId, MessageId, ProjectId, ThingId};
 use crate::projects::ProjectsStore;
 use store::{Own, Port};
+
+/// A turn: `(agent, generation, turn)` names it (data.md section 3).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Turn {
+    pub agent: AgentId,
+    pub generation: u32,
+    pub n: u32,
+}
 
 /// `delivery`'s storage port, as a bound: its methods are not reachable through it (code.md
 /// 4.5 item 2), as with `merges`.
@@ -381,16 +389,6 @@ fn thing_of(action: &str) -> Option<ThingId> {
     ThingId::parse(id).ok()
 }
 
-/// What a reply is known to be only grows (chat.md 3.2): `answered` is certain and stays;
-/// `ended` and `not_answered` are each what a turn's end showed, and neither replaces the
-/// other; nothing known is replaced by less.
-fn grows(old: Option<Reply>, new: Reply) -> Option<Reply> {
-    match (old, new) {
-        (None, n) | (Some(_), n @ Reply::Answered) => Some(n),
-        (Some(o), _) => Some(o),
-    }
-}
-
 fn chat_fault(e: workriver_chat::Error) -> Fault {
     match e {
         workriver_chat::Error::Fault(f) => f,
@@ -642,7 +640,6 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
             reason: None,
             handed_to: None,
             not_made: 0,
-            reply: None,
             taken_in: None,
             closed_try: None,
         };
@@ -715,7 +712,6 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
             reason: None,
             handed_to: None,
             not_made: 0,
-            reply: None,
             taken_in: None,
             closed_try: None,
         };
@@ -1078,11 +1074,11 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
 
     /// `turn_ended` (rows 21 to 23, 25 and 9): evidence about everything the generation took
     /// in that turn, joined by the keeper's own rows (B3): each message whose echo named the
-    /// turn ends by how it ended and its reply grows by whether the turn answered it; each stop
+    /// turn ends by how it ended; each stop
     /// of the turn that was taken (or whose end is `unknown`) by whether `stopped_by` names it;
     /// a stop of the turn that waits is `moot`. A stop still handed was not taken: the end of
     /// its turn is no evidence about it.
-    pub fn turn_ended(&self, unit: &mut B::Unit<'_>, turn: &Turn, how: TurnEnd, stopped_by: Option<&str>, posts: Posts) -> Result<Done, Error> {
+    pub fn turn_ended(&self, unit: &mut B::Unit<'_>, turn: &Turn, how: TurnEnd, stopped_by: Option<&str>) -> Result<Done, Error> {
         let side = self.b.unit_side(O, unit);
         let mut done = Done::default();
         let (agent, g) = (&turn.agent, turn.generation);
@@ -1093,7 +1089,6 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
                 let mut d = d.clone();
                 // A message's end is by how the turn ended alone: naming is a stop's.
                 self.apply(unit, &mut d, &Event::Report(Report::TurnEnded { how, by_this: false }), &mut done)?;
-                self.reply(unit, &mut d, turn, posts)?;
             }
             if page.len() < PAGE as usize {
                 break;
@@ -1115,36 +1110,6 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
         }
         self.each_of(unit, &o, &[State::Waiting], &Event::Gone(Reason::TurnEnded), &mut done)?;
         Ok(done)
-    }
-
-    /// Writes what the turn showed of a message's reply, as it grows.
-    fn reply(&self, unit: &mut B::Unit<'_>, d: &mut Delivery, turn: &Turn, posts: Posts) -> Result<(), Error> {
-        let shown = self.chat.replied(B::view(unit), &d.message()?, turn, posts).map_err(chat_fault)?;
-        let grown = grows(d.reply, shown);
-        if grown != d.reply {
-            d.reply = grown;
-            self.b.update(O, unit, d)?;
-        }
-        Ok(())
-    }
-
-    /// In the unit of a post certain of its turn: the reply of every message taken in that
-    /// turn grows by it (chat reads whether the post is in that message's place), once the
-    /// turn's end has written one (before, the end reads it). Choosing a place for a post that
-    /// names none is another question ([`Deliveries::bound`]).
-    pub fn posted(&self, unit: &mut B::Unit<'_>, turn: &Turn) -> Result<(), Error> {
-        let side = self.b.unit_side(O, unit);
-        let mut after = None;
-        loop {
-            let page = self.b.turn_messages(O, B::view(unit), &side, &turn.agent, turn.generation, turn.n, after, PAGE)?;
-            for d in page.iter().filter(|d| d.reply.is_some()) {
-                self.reply(unit, &mut d.clone(), turn, Posts::Unknown)?;
-            }
-            if page.len() < PAGE as usize {
-                return Ok(());
-            }
-            after = page.last().map(|d| d.arrival_no);
-        }
     }
 
     /// Rows 9, 10, 17, 18: `agent`'s `generation` is known dead, one event for everything of
@@ -1248,16 +1213,6 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
     /// A thing's delivery on a side.
     pub fn delivery(&self, view: &B::View<'_>, side: &Side, thing: &ThingId) -> Result<Option<Delivery>, Fault> {
         self.b.get(O, view, side, thing)
-    }
-
-    /// The message the agent took in that turn (row 11), which is where its post without a
-    /// place goes (`access::chat::post_place`): only when exactly one was taken in it
-    /// (chat.md 3.2: only with certainty).
-    pub fn bound(&self, view: &B::View<'_>, side: &Side, turn: &Turn) -> Result<Option<MessageId>, Fault> {
-        match self.b.turn_messages(O, view, side, &turn.agent, turn.generation, turn.n, None, 2)?.as_slice() {
-            [d] => d.message().map(Some),
-            _ => Ok(None),
-        }
     }
 
     /// Calls `f` after every committed change to the deliveries.

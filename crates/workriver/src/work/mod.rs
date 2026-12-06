@@ -362,15 +362,14 @@ impl Acting {
     }
 }
 
-fn acting<B: ProjectsStore>(c: &Caller<'_, B>, p: &Principal<'_>, side: &Side) -> Result<Acting, Error> {
-    let turn = c.turn(p)?;
-    let poster = chat::scope(p).map(|scope| Poster { scope, turn, side: side.clone() });
+fn acting(p: &Principal<'_>, side: &Side) -> Result<Acting, Error> {
+    let poster = chat::scope(p).map(|scope| Poster { scope, side: side.clone() });
     Ok(Acting { who: p.who(), agent: p.agent_id().cloned(), poster })
 }
 
 /// workriver itself, the author of a system message in a unit opened for `side`: no turn.
 fn system(side: &Side) -> Result<Poster, Error> {
-    Ok(Poster { scope: chat::scope(&Principal::workriver())?, turn: chat::AuthorTurn(None), side: side.clone() })
+    Ok(Poster { scope: chat::scope(&Principal::workriver())?, side: side.clone() })
 }
 
 fn task_target(intent: &Intent, task: &Task) -> Target {
@@ -496,7 +495,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let intent = self.intent(view, id)?;
             let row = authorize(&p, action, &Target::intent(&intent.project, id))?;
             require_serving(self.b, view, self.here, row)?;
-            let by = acting(c, &p, &side)?;
+            let by = acting(&p, &side)?;
             f(unit, by, row, intent)
         })
     }
@@ -703,7 +702,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let row = authorize(&p, Action::IntentSupersede, &target)?;
             require_serving(self.b, view, self.here, row)?;
             open(row, &before)?;
-            let by = acting(c, &p, &side)?;
+            let by = acting(&p, &side)?;
             let after = self.make(view, &before.project, new, Some(&before))?;
             self.b.insert_intent(O, unit, &after)?;
             self.end(unit, &by, before, note, Some(&after.id))?;
@@ -912,7 +911,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let intent = self.intent(view, id)?;
             let row = authorize(&p, Action::TeamFinish, &Target::intent(&intent.project, id))?;
             require_on_machine(&p, &self.here.me, row)?;
-            let by = acting(c, &p, &side)?;
+            let by = acting(&p, &side)?;
             let mut team = self.working(view, row, id)?;
             nonempty("the handoff", handoff)?;
             if let Some(t) = self.b.unsettled_task(O, view, id)? {
@@ -1015,7 +1014,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let row = authorize(&p, action, &target)?;
             require_on_machine(&p, &self.here.me, row)?;
             self.working(view, row, &intent.id)?;
-            let by = acting(c, &p, &side)?;
+            let by = acting(&p, &side)?;
             f(unit, by, row, intent, line)
         })
     }
@@ -1190,7 +1189,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let intent = self.intent(view, &task.intent)?;
             let row = authorize(&p, action, &target(view, &intent, &task)?)?;
             require_on_machine(&p, &self.here.me, row)?;
-            let by = acting(c, &p, &side)?;
+            let by = acting(&p, &side)?;
             f(unit, by, row, intent, task)
         })
     }

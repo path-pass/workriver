@@ -121,15 +121,6 @@ pub struct Scope {
     pub post: Places,
 }
 
-impl Scope {
-    pub(crate) fn agent(&self) -> Option<(&AgentId, Role)> {
-        match &self.who {
-            Who::Agent { id, role } => Some((id, *role)),
-            _ => None,
-        }
-    }
-}
-
 /// The one fact of others chat needs: an intent channel's project, read from the intent's
 /// row, which another stream writes: not here while this copy does not hold that row; here
 /// and none only before the first delegation; after the intent ends or is abandoned it still
@@ -185,18 +176,6 @@ pub struct Routing {
     pub ord: Option<Ord>,
 }
 
-/// A turn: `(agent, generation, turn)` names it (data.md section 3).
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Turn {
-    pub agent: AgentId,
-    pub generation: u32,
-    pub n: u32,
-}
-
-/// The turn an agent posted in, only when the caller could say so with certainty.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct AuthorTurn(pub Option<Turn>);
-
 /// The structured record a system message shows (chat.md section 7).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecordRef {
@@ -210,14 +189,6 @@ pub enum Kind {
     System,
 }
 
-/// Whether the sidecar saw a turn's posts completely: every post of it carried its turn,
-/// and none can still arrive (chat.md 3.2).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Posts {
-    Complete,
-    Unknown,
-}
-
 /// A message as a reader gets it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Message {
@@ -225,8 +196,6 @@ pub struct Message {
     pub project: ProjectId,
     pub place: Place,
     pub author: Author,
-    /// `(generation, turn)` of an agent's post, when it was certain.
-    pub author_turn: Option<(u32, u32)>,
     pub kind: Kind,
     /// Whole, or only its beginning when `long` ([`crate::Chat::full`] fetches the rest).
     pub text: String,
@@ -383,16 +352,6 @@ pub struct Addressed {
     pub mark: Seen,
 }
 
-/// Whether a turn answered a message (chat.md 3.2): `answered` when the agent posted in
-/// the message's place in that turn; `not_answered` only when the sidecar saw the turn's
-/// posts completely and none is there; `ended` otherwise.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Reply {
-    Answered,
-    NotAnswered,
-    Ended,
-}
-
 /// Why chat refused a call. Each is the caller's to show or to correct.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refusal {
@@ -409,8 +368,6 @@ pub enum Refusal {
     EmptyText,
     /// The recipient and its side do not fit the author, the place or each other.
     Routing(&'static str),
-    /// The turn given is not the author's.
-    TurnOfAnother,
     /// Only the user has this (a read position, a void, a resend, the unread counts, a
     /// subscription).
     NotTheUser,
@@ -435,7 +392,6 @@ impl fmt::Display for Refusal {
             Refusal::RootIsReply => f.write_str("a reply cannot have replies"),
             Refusal::EmptyText => f.write_str("the text is empty"),
             Refusal::Routing(why) | Refusal::NotResendable(why) => f.write_str(why),
-            Refusal::TurnOfAnother => f.write_str("the turn is not the author's"),
             Refusal::NotTheUser => f.write_str("only the user has this"),
             Refusal::NotVoidable => f.write_str("not an input of the user that can still be voided"),
             Refusal::TooMany => f.write_str("more ids than one read takes"),

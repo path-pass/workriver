@@ -4,8 +4,8 @@
 //! crate's; `access` keeps the rules: section 5's table, who may reach whom, the owner of a
 //! channel. Chat filters with the scope and looks up nothing but `team_of`.
 
-use workriver_chat::{self as wc, Chat, ChatStore, Refusal};
-pub use workriver_chat::{AuthorTurn, Channel, Place, Places, Recipient, Routing, Scope, Turn};
+use workriver_chat::{self as wc, Refusal};
+pub use workriver_chat::{Channel, Place, Places, Recipient, Routing, Scope};
 use workriver_unit::Side;
 
 use super::inventory::AgentRef;
@@ -23,7 +23,6 @@ fn why(r: &Refusal) -> Why {
         Refusal::RootIsReply => "chat.root_is_reply",
         Refusal::EmptyText => "chat.empty_text",
         Refusal::Routing(_) => "chat.routing",
-        Refusal::TurnOfAnother => "chat.turn_of_another",
         Refusal::NotTheUser => "chat.not_the_user",
         Refusal::NotVoidable => "chat.not_voidable",
         Refusal::NotResendable(_) => "chat.not_resendable",
@@ -135,14 +134,12 @@ pub fn holds(places: &Places, project: Option<&ProjectId>, place: &Place, messag
 }
 
 /// Who posts a record's message, as the command that writes the record knows it in its
-/// unit: the author's scope; its turn, when the entry knows it for certain (chat.md 4), and
-/// none for workriver's own posts; and the side the unit was opened for, said where it was
+/// unit: the author's scope, and the side the unit was opened for, said where it was
 /// opened. A post in a unit of the page machine's side takes an `ord`, one of a machine's
 /// none (chat.md 4).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Poster {
     pub scope: Scope,
-    pub turn: AuthorTurn,
     pub side: Side,
 }
 
@@ -229,14 +226,3 @@ fn show(r: &Recipient) -> String {
     }
 }
 
-/// The place of a post: the one it names, else the place of the message its author's turn
-/// was taken in (`bound`: what `delivery` knows for certain of that turn, delivery.md row
-/// 11), as `by` may read it, asked before the post is authorized and routed. Neither refuses
-/// the post: the agent names the place its prompt gave it.
-pub fn post_place<B: ChatStore>(chat: &Chat<B>, view: &B::View<'_>, by: &Scope, named: Option<Place>, bound: Option<&MessageId>) -> Result<Place, Error> {
-    if let Some(place) = named {
-        return Ok(place);
-    }
-    let Some(message) = bound else { return Err(Error::Invalid(Why::new("chat.no_place", "the post names no place and the message of its turn is not known for certain: name the place"))) };
-    chat.place_of(view, by, message)?.here_or(|what| Error::Missing(Why::new("chat.no_place", format!("the post names no place and {what}, the message of its turn, is not here yet"))))?.ok_or_else(|| Error::Invalid(Why::new("chat.no_place", "the post names no place and the message of its turn is not one it may read: name the place")))
-}

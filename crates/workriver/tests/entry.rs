@@ -1989,7 +1989,7 @@ fn to_the_user(n: usize) -> Fx {
                 let place = workriver_chat::Place::main(workriver_chat::Channel::Intent(team.intent.clone()));
                 for k in 1..=n {
                     let routing = workriver_chat::Routing { recipient: Some(workriver_chat::Recipient::Human), side: None, ord: None };
-                    w.n.chat.post(u, &scope, place.clone(), &format!("for the user {k}"), routing, workriver_chat::AuthorTurn(None), None)?;
+                    w.n.chat.post(u, &scope, place.clone(), &format!("for the user {k}"), routing, None)?;
                 }
                 Ok(())
             })

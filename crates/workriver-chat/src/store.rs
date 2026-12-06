@@ -8,7 +8,7 @@
 
 use workriver_unit::{Backend, Fault, Side, Where};
 
-use crate::model::{Addressed, Author, IntentId, Kind, Message, MessageId, Ord, Pos, ProjectId, Recipient, RecordRef, Seen, Source, Turn};
+use crate::model::{Addressed, Author, IntentId, Kind, Message, MessageId, Ord, Pos, ProjectId, Recipient, RecordRef, Seen, Source};
 
 /// The witness of a call from inside chat.
 #[derive(Clone, Copy)]
@@ -27,8 +27,6 @@ pub struct NewMessage<'a> {
     pub channel: &'a ChannelKey,
     pub root: Option<&'a MessageId>,
     pub author: &'a Author,
-    /// `(generation, turn)`, only when certain.
-    pub turn: Option<(u32, u32)>,
     pub kind: Kind,
     pub text: &'a str,
     pub record: Option<&'a RecordRef>,
@@ -135,9 +133,6 @@ pub trait Port: Backend {
     /// Up to `limit` messages that name `side`, with an agent or a role as recipient, whose
     /// take-back was asked, by id after `after`.
     fn voided(&self, own: Own, view: &Self::View<'_>, side: &Side, after: Option<&MessageId>, limit: u32) -> Result<Vec<Addressed>, Fault>;
-
-    /// Whether the agent posted in the place in that turn.
-    fn posted_in(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, root: Option<&MessageId>, turn: &Turn) -> Result<bool, Fault>;
 
     /// Whether a message re-sends `id`.
     /// Needs: serial with every other resend of the same message.

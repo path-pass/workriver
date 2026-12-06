@@ -19,13 +19,13 @@ use workriver_store::rusqlite::{self, Connection, OptionalExtension, Row, params
 use workriver_store::{Changed, Part, Places, Sqlite, Stream, Streams, Table, Unit, Version, View, fault};
 use workriver_unit::{Fault, FaultKind, Side, Within};
 
-use crate::model::{Addressed, AgentId, Author, Channel, IntentId, Kind, MachineId, Message, MessageId, Ord, Place, Pos, ProjectId, Recipient, RecordRef, Seen, Source, Turn};
+use crate::model::{Addressed, AgentId, Author, Channel, IntentId, Kind, MachineId, Message, MessageId, Ord, Place, Pos, ProjectId, Recipient, RecordRef, Seen, Source};
 use crate::store::{ChannelKey, ChatChanged, Cut, MentionFrom, MentionPlace, NewMessage, Own, Port};
 
 const MESSAGE: Table = Table {
     name: "message",
     columns: &[
-        "id", "owner", "created_at", "project_id", "intent_id", "thread_root", "author", "author_generation", "author_turn", "kind", "text", "record_kind", "record_id", "recipient", "recipient_side", "ord", "void_at", "resend_of",
+        "id", "owner", "created_at", "project_id", "intent_id", "thread_root", "author", "kind", "text", "record_kind", "record_id", "recipient", "recipient_side", "ord", "void_at", "resend_of",
         "order_no", "pos",
     ],
     key: &["id"],
@@ -59,7 +59,7 @@ fn create(c: &Connection) -> rusqlite::Result<()> {
         "CREATE TABLE message(
              id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, created_at TEXT NOT NULL,
              project_id TEXT NOT NULL, intent_id TEXT, thread_root TEXT,
-             author TEXT NOT NULL, author_generation INTEGER, author_turn INTEGER,
+             author TEXT NOT NULL,
              kind TEXT NOT NULL, text TEXT NOT NULL, record_kind TEXT, record_id TEXT,
              recipient TEXT, recipient_side TEXT, ord INTEGER, void_at TEXT, resend_of TEXT,
              order_no INTEGER, pos INTEGER NOT NULL);
@@ -68,7 +68,6 @@ fn create(c: &Connection) -> rusqlite::Result<()> {
          CREATE INDEX message_channel ON message(project_id, intent_id, pos);
          CREATE INDEX message_side ON message(recipient_side, ord);
          CREATE INDEX message_voided ON message(recipient_side, id) WHERE void_at IS NOT NULL;
-         CREATE INDEX message_turn ON message(author, author_generation, author_turn);
          CREATE INDEX message_resend ON message(resend_of) WHERE resend_of IS NOT NULL;
          CREATE TABLE chat_read(
              project_id TEXT NOT NULL, intent_id TEXT NOT NULL, thread_root TEXT NOT NULL,
@@ -147,7 +146,7 @@ fn recipient_of(code: &str) -> Result<Recipient, Fault> {
 
 /// The columns of a message as [`message_row`] reads them: the text as bytes, cut to `?1`
 /// bytes when it is longer than `?2` (bytes, so a NUL in it cuts nothing).
-const COLUMNS: &str = "m.id, m.project_id, m.intent_id, m.thread_root, m.author, m.author_generation, m.author_turn, m.kind,
+const COLUMNS: &str = "m.id, m.project_id, m.intent_id, m.thread_root, m.author, m.kind,
      CASE WHEN length(CAST(m.text AS BLOB)) > ?2 THEN substr(CAST(m.text AS BLOB), 1, ?1) ELSE CAST(m.text AS BLOB) END,
      length(CAST(m.text AS BLOB)) > ?2, m.record_kind, m.record_id, m.recipient, m.recipient_side, m.ord, m.void_at,
      m.resend_of, m.created_at, m.pos, m.order_no";
@@ -159,7 +158,6 @@ struct Raw {
     intent: Option<String>,
     root: Option<String>,
     author: String,
-    turn: Option<(u32, u32)>,
     kind: String,
     text: Vec<u8>,
     long: bool,
@@ -175,9 +173,7 @@ struct Raw {
 }
 
 fn message_row(r: &Row<'_>) -> rusqlite::Result<Raw> {
-    let generation: Option<u32> = r.get(5)?;
-    let turn: Option<u32> = r.get(6)?;
-    let record = match (r.get::<_, Option<String>>(10)?, r.get::<_, Option<String>>(11)?) {
+    let record = match (r.get::<_, Option<String>>(8)?, r.get::<_, Option<String>>(9)?) {
         (Some(kind), Some(id)) => Some(RecordRef { kind, id }),
         _ => None,
     };
@@ -187,19 +183,18 @@ fn message_row(r: &Row<'_>) -> rusqlite::Result<Raw> {
         intent: r.get(2)?,
         root: r.get(3)?,
         author: r.get(4)?,
-        turn: generation.zip(turn),
-        kind: r.get(7)?,
-        text: r.get(8)?,
-        long: r.get(9)?,
+        kind: r.get(5)?,
+        text: r.get(6)?,
+        long: r.get(7)?,
         record,
-        recipient: r.get(12)?,
-        side: r.get(13)?,
-        ord: r.get(14)?,
-        void: r.get::<_, Option<String>>(15)?.is_some(),
-        resend_of: r.get(16)?,
-        created_at: r.get(17)?,
-        pos: r.get(18)?,
-        order_no: r.get(19)?,
+        recipient: r.get(10)?,
+        side: r.get(11)?,
+        ord: r.get(12)?,
+        void: r.get::<_, Option<String>>(13)?.is_some(),
+        resend_of: r.get(14)?,
+        created_at: r.get(15)?,
+        pos: r.get(16)?,
+        order_no: r.get(17)?,
     })
 }
 
@@ -225,7 +220,6 @@ fn complete(raw: Raw) -> Result<Message, Fault> {
         project,
         place: Place { channel, root: raw.root.as_deref().map(|r| id(MessageId::parse, r)).transpose()? },
         author: author_of(&raw.author)?,
-        author_turn: raw.turn,
         kind: kind_of(&raw.kind)?,
         text,
         long: raw.long,
@@ -332,9 +326,9 @@ impl Port for Sqlite {
         let id = id(MessageId::parse, &workriver_unit::new_id())?;
         let at = now(conn)?;
         conn.prepare_cached(
-            "INSERT INTO message(id, owner, created_at, project_id, intent_id, thread_root, author, author_generation, author_turn,
+            "INSERT INTO message(id, owner, created_at, project_id, intent_id, thread_root, author,
                                  kind, text, record_kind, record_id, recipient, recipient_side, ord, void_at, resend_of, order_no, pos)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, NULL, ?17, ?18,
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, NULL, ?15, ?16,
                      (SELECT coalesce(max(pos), 0) + 1 FROM message INDEXED BY message_channel WHERE project_id = ?4 AND intent_id IS ?5))",
         )
         .and_then(|mut st| {
@@ -346,8 +340,6 @@ impl Port for Sqlite {
                 m.channel.intent.as_ref().map(|i| i.as_str()),
                 m.root.map(|r| r.as_str()),
                 author_code(m.author),
-                m.turn.map(|t| t.0),
-                m.turn.map(|t| t.1),
                 if m.kind == Kind::System { "system" } else { "text" },
                 m.text,
                 m.record.map(|r| r.kind.as_str()),
@@ -426,19 +418,6 @@ impl Port for Sqlite {
               WHERE m.recipient_side = ?1 AND m.void_at IS NOT NULL AND m.id > ?2 AND {TO_AGENT} ORDER BY m.id LIMIT ?3"
         );
         addressed(view.conn(), &sql, params![owner(side), after.map_or("", |a| a.as_str()), limit])
-    }
-
-    fn posted_in(&self, _: Own, view: &View<'_>, channel: &ChannelKey, root: Option<&MessageId>, turn: &Turn) -> Result<bool, Fault> {
-        view.conn()
-            .prepare_cached(
-                "SELECT EXISTS (SELECT 1 FROM message
-                                 WHERE author = ?1 AND author_generation = ?2 AND author_turn = ?3
-                                   AND project_id = ?4 AND intent_id IS ?5 AND thread_root IS ?6)",
-            )
-            .and_then(|mut st| {
-                st.query_row(params![turn.agent.as_str(), turn.generation, turn.n, channel.project.as_str(), channel.intent.as_ref().map(|i| i.as_str()), root.map(|r| r.as_str())], |r| r.get(0))
-            })
-            .map_err(fault)
     }
 
     fn resent(&self, _: Own, view: &View<'_>, id: &MessageId) -> Result<bool, Fault> {
@@ -532,7 +511,7 @@ fn page_sql(thread: bool, forward: bool) -> String {
              UNION ALL
              SELECT {COLUMNS} FROM message m
               WHERE m.id = ?7 AND m.thread_root IS NULL AND m.project_id = ?3 AND m.intent_id IS ?4 AND m.pos {bound}
-             ORDER BY 19 {order} LIMIT ?6"
+             ORDER BY 17 {order} LIMIT ?6"
         )
     } else {
         format!(
@@ -694,7 +673,7 @@ mod tests {
             channel(&c, n, true);
             let ids: Vec<MessageId> = [3, 30, 50].iter().map(|k| MessageId::parse(&format!("0193a000-0000-7000-8000-{k:012x}")).unwrap()).collect();
             let args = [int(0), int(i64::MAX), text(&id_list(&ids))];
-            let got: Vec<i64> = c.prepare(&messages_in_sql()).unwrap().query_map(params_from_iter(args.clone()), |r| r.get(18)).unwrap().map(Result::unwrap).collect();
+            let got: Vec<i64> = c.prepare(&messages_in_sql()).unwrap().query_map(params_from_iter(args.clone()), |r| r.get(16)).unwrap().map(Result::unwrap).collect();
             assert_eq!(got.len(), 3, "each id asked, by its key, with its pos");
             seen.push(steps(&c, &messages_in_sql(), &args));
         }
@@ -809,7 +788,7 @@ mod tests {
             channel(&c, n, true);
             let at = |forward: bool, bound: i64| {
                 let args = page_args(&ChannelKey { project: ProjectId::parse(P).unwrap(), intent: Some(IntentId::parse(I).unwrap()) }, None, bound, 50, WHOLE);
-                let got: Vec<i64> = c.prepare(&page_sql(false, forward)).unwrap().query_map(params_from_iter(args.clone()), |r| r.get(18)).unwrap().map(Result::unwrap).collect();
+                let got: Vec<i64> = c.prepare(&page_sql(false, forward)).unwrap().query_map(params_from_iter(args.clone()), |r| r.get(16)).unwrap().map(Result::unwrap).collect();
                 assert_eq!(got.len(), 50);
                 steps(&c, &page_sql(false, forward), &args)
             };
@@ -834,7 +813,7 @@ mod tests {
             let key = ChannelKey { project: ProjectId::parse(P).unwrap(), intent: Some(IntentId::parse(I).unwrap()) };
             let root_id = MessageId::parse(root).unwrap();
             let args = page_args(&key, Some(&root_id), 1, 2, WHOLE);
-            let got: Vec<i64> = c.prepare(&page_sql(true, true)).unwrap().query_map(params_from_iter(args.clone()), |r| r.get(18)).unwrap().map(Result::unwrap).collect();
+            let got: Vec<i64> = c.prepare(&page_sql(true, true)).unwrap().query_map(params_from_iter(args.clone()), |r| r.get(16)).unwrap().map(Result::unwrap).collect();
             assert_eq!(got, [2, 3]);
             let back = page_args(&key, Some(&root_id), n, 2, WHOLE);
             seen.push([steps(&c, &page_sql(true, true), &args), steps(&c, &page_sql(true, false), &back)]);
@@ -858,7 +837,7 @@ mod tests {
             c.execute("INSERT INTO chat_read VALUES (?1, ?2, '', 'hub', 'then', 'now', ?3)", params![P, I, n - 5]).unwrap();
             let [prefix, whole] = cut_args(WHOLE);
             let args = [prefix, whole, text(P), text(I), Value::Null, int(0), text("hub"), int(50)];
-            let rows: Vec<i64> = c.prepare(&unread_rows_sql()).unwrap().query_map(params_from_iter(args.clone()), |r| r.get(18)).unwrap().map(Result::unwrap).collect();
+            let rows: Vec<i64> = c.prepare(&unread_rows_sql()).unwrap().query_map(params_from_iter(args.clone()), |r| r.get(16)).unwrap().map(Result::unwrap).collect();
             assert_eq!(rows, ((n - 4)..=n).collect::<Vec<_>>());
             seen.push(steps(&c, &unread_rows_sql(), &args));
         }

@@ -12,7 +12,7 @@
 //! delivery is not applied at all; or here and wrong (a message the system may not read, a
 //! routing the rows refuse), which is a fault, as a storage error is.
 
-use workriver_chat::{AuthorTurn, Channel, Chat, ChatStore, Place, RecordRef, Recipient};
+use workriver_chat::{Channel, Chat, ChatStore, Place, RecordRef, Recipient};
 use workriver_unit::{Fault, FaultKind, Side};
 
 use super::{Delivery, Error, Kind, Notices, Sender, State};
@@ -88,7 +88,7 @@ impl<B: ChatStore + WorkStore + ProjectsStore> Notices<B> for ChatNotices<'_, B>
             routing.ord = Some(self.counter.next_ord(unit)?);
         }
         let record = RecordRef { kind: "delivery_failed".into(), id: d.thing.to_string() };
-        self.chat.post(unit, &scope, place, &text(d), routing, AuthorTurn(None), Some(record)).map_err(|e| fault(e.into()))?;
+        self.chat.post(unit, &scope, place, &text(d), routing, Some(record)).map_err(|e| fault(e.into()))?;
         Ok(())
     }
 }

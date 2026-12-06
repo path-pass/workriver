@@ -35,7 +35,8 @@ use node::doc::DocRow;
 use workriver::access::Role;
 use workriver::delivery::{Ask, Carries, File, Kind, NewThing, NotWritten, Of, Order, Origin, Reason, Report, Sender, Situation, State, TurnEnd};
 use workriver::ids::{AgentId, ThingId};
-use workriver_chat::{Posts, Recipient, Turn, Who};
+use workriver::delivery::Turn;
+use workriver_chat::{Recipient, Who};
 use workriver_unit::{Backend, Side};
 
 struct Rng(u64);
@@ -429,8 +430,7 @@ impl Sim {
             }
         }
         self.k.objects.with(|m| m.turns_ended.insert((a.clone(), g, turn)));
-        let posts = if self.rng.chance(50) { Posts::Complete } else { Posts::Unknown };
-        self.k.on(&self.me(), |d, u| d.turn_ended(u, &Turn { agent: a.clone(), generation: g, n: turn }, how, stopped_by.as_deref(), posts));
+        self.k.on(&self.me(), |d, u| d.turn_ended(u, &Turn { agent: a.clone(), generation: g, n: turn }, how, stopped_by.as_deref()));
     }
 
     fn take_back(&mut self) {

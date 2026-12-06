@@ -209,7 +209,6 @@ impl Node {
                         reason: None,
                         handed_to: None,
                         not_made: 0,
-                        reply: None,
                         taken_in: None,
                         closed_try,
                     };

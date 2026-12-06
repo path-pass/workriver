@@ -12,15 +12,15 @@ use workriver_chat::*;
 use workriver_unit::Side;
 
 fn worker_post(n: &Node, place: Place, text: &str) -> MessageId {
-    n.post(&on(X), &worker(), place, text, Routing::default(), AuthorTurn(None)).unwrap()
+    n.post(&on(X), &worker(), place, text, Routing::default()).unwrap()
 }
 
 fn input(n: &Node, text: &str) -> MessageId {
-    n.post(&Side::Project, &user(), intent_main(), text, to(WORKER, on(X)), AuthorTurn(None)).unwrap()
+    n.post(&Side::Project, &user(), intent_main(), text, to(WORKER, on(X))).unwrap()
 }
 
 fn notice(n: &Node, text: &str) -> MessageId {
-    n.post_as_is(&on(X), &system(), intent_main(), text, Routing::default(), AuthorTurn(None)).unwrap()
+    n.post_as_is(&on(X), &system(), intent_main(), text, Routing::default()).unwrap()
 }
 
 fn back(n: &Node, before: Option<Cursor>, limit: u32) -> Page {

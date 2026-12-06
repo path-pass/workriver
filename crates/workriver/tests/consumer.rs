@@ -1782,7 +1782,7 @@ fn a_page_of_the_roles_cursor_costs_the_same_however_deep_in_one_project() {
     // One unclaimed teamlead message per intent of one project, written straight into the
     // store as copies of the first with another thing and intent.
     let raw = t.k.w.n.raw();
-    let cols = "owner, created_at, updated_at, kind, origin, by, recipient, project_id, agent_id, generation, turn, request, at_message, order_no, arrival_no, state, reason, handed_to, not_made, reply, taken_in, closed_try";
+    let cols = "owner, created_at, updated_at, kind, origin, by, recipient, project_id, agent_id, generation, turn, request, at_message, order_no, arrival_no, state, reason, handed_to, not_made, taken_in, closed_try";
     let mut st = raw.prepare(&format!("INSERT INTO delivery(thing_id, intent_id, {cols}) SELECT ?1, ?2, {cols} FROM delivery WHERE thing_id = ?3")).unwrap();
     for _ in 0..640 {
         st.execute([ThingId::new().as_str(), <workriver::ids::IntentId as workriver::ids::Fresh>::new().as_str(), first.as_str()]).unwrap();
@@ -2480,7 +2480,7 @@ fn the_roles_channels_are_read_to_the_65th_at_the_consumer_s_page() {
         t.run();
         assert_eq!(t.state(&first).0, State::Unclaimed);
         let raw = t.k.w.n.raw();
-        let cols = "owner, created_at, updated_at, kind, origin, by, recipient, project_id, agent_id, generation, turn, request, at_message, order_no, arrival_no, state, reason, handed_to, not_made, reply, taken_in, closed_try";
+        let cols = "owner, created_at, updated_at, kind, origin, by, recipient, project_id, agent_id, generation, turn, request, at_message, order_no, arrival_no, state, reason, handed_to, not_made, taken_in, closed_try";
         let mut st = raw.prepare(&format!("INSERT INTO delivery(thing_id, intent_id, {cols}) SELECT ?1, ?2, {cols} FROM delivery WHERE thing_id = ?3")).unwrap();
         for _ in 0..n - 1 {
             st.execute([ThingId::new().as_str(), <workriver::ids::IntentId as workriver::ids::Fresh>::new().as_str(), first.as_str()]).unwrap();
@@ -2500,7 +2500,7 @@ fn a_channel_s_unclaimed_messages_are_read_to_the_65th_at_the_consumer_s_page() 
         let first = thing(&t.k.post(t.crew, Who::Human, Recipient::Teamlead, "for the role"));
         t.run();
         let raw = t.k.w.n.raw();
-        let cols = "owner, created_at, updated_at, kind, origin, by, recipient, project_id, intent_id, agent_id, generation, turn, request, at_message, order_no, state, reason, handed_to, not_made, reply, taken_in, closed_try";
+        let cols = "owner, created_at, updated_at, kind, origin, by, recipient, project_id, intent_id, agent_id, generation, turn, request, at_message, order_no, state, reason, handed_to, not_made, taken_in, closed_try";
         let mut st = raw.prepare(&format!("INSERT INTO delivery(thing_id, arrival_no, {cols}) SELECT ?1, arrival_no + ?2, {cols} FROM delivery WHERE thing_id = ?3")).unwrap();
         for i in 1..n {
             st.execute(workriver_store::rusqlite::params![ThingId::new().as_str(), (i * 1000) as i64, first.as_str()]).unwrap();

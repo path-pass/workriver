@@ -11,7 +11,7 @@ use workriver_chat::*;
 use workriver_unit::{FaultKind, Side};
 
 fn say(n: &Node, place: Place, text: &str) -> MessageId {
-    n.post(&on(X), &worker(), place, text, Routing::default(), AuthorTurn(None)).unwrap()
+    n.post(&on(X), &worker(), place, text, Routing::default()).unwrap()
 }
 
 fn read(n: &Node, scope: &Scope, place: Place, before: Option<Cursor>, limit: u32) -> Page {
@@ -121,11 +121,11 @@ fn sorted(mut v: Vec<(Place, u32)>) -> Vec<(Place, u32)> {
 fn unread_counts_the_users_messages_after_the_read_position_per_place() {
     let n = node(X);
     assert_eq!(unread(&n), vec![], "zero everywhere");
-    let root = n.post(&on(X), &lead(), intent_main(), "q1", to_user(), AuthorTurn(None)).unwrap();
-    n.post(&on(X), &lead(), intent_main(), "not for the user", Routing::default(), AuthorTurn(None)).unwrap();
-    n.post(&on(X), &worker(), in_thread(&root), "q2 in the thread", to_user(), AuthorTurn(None)).unwrap();
-    n.post(&on(X), &worker(), in_thread(&root), "q3 in the thread", to_user(), AuthorTurn(None)).unwrap();
-    n.post(&Side::Project, &manager(), project_main(), "m1", to_user(), AuthorTurn(None)).unwrap();
+    let root = n.post(&on(X), &lead(), intent_main(), "q1", to_user()).unwrap();
+    n.post(&on(X), &lead(), intent_main(), "not for the user", Routing::default()).unwrap();
+    n.post(&on(X), &worker(), in_thread(&root), "q2 in the thread", to_user()).unwrap();
+    n.post(&on(X), &worker(), in_thread(&root), "q3 in the thread", to_user()).unwrap();
+    n.post(&Side::Project, &manager(), project_main(), "m1", to_user()).unwrap();
     assert_eq!(unread(&n), sorted(vec![(intent_main(), 1), (in_thread(&root), 2), (project_main(), 1)]));
     n.write(&Side::Project, |u| n.chat.mark_read(u, &user(), intent_main(), 4)).unwrap();
     assert_eq!(unread(&n), sorted(vec![(in_thread(&root), 2), (project_main(), 1)]));
@@ -177,12 +177,12 @@ fn the_users_page_hears_of_changes_and_a_paused_one_holds_one_notice() {
 fn a_message_written_between_two_page_reads_is_not_shown_twice() {
     let n = node(X);
     for i in 1..=4 {
-        n.post(&Side::Project, &user(), intent_main(), &format!("msg {i}"), to(WORKER, on(X)), AuthorTurn(None)).unwrap();
+        n.post(&Side::Project, &user(), intent_main(), &format!("msg {i}"), to(WORKER, on(X))).unwrap();
     }
     let first = n.read(|v| n.chat.read(v, &user(), intent_main(), None, 2)).unwrap();
     let texts = |p: &Page| p.messages.iter().map(|m| m.text.clone()).collect::<Vec<_>>();
     assert_eq!(texts(&first), ["msg 3", "msg 4"]);
-    n.post(&on(X), &lead(), intent_main(), "newer, by the team", Routing::default(), AuthorTurn(None)).unwrap();
+    n.post(&on(X), &lead(), intent_main(), "newer, by the team", Routing::default()).unwrap();
     let second = n.read(|v| n.chat.read(v, &user(), intent_main(), first.older.clone(), 2)).unwrap();
     assert_eq!(texts(&second), ["msg 1", "msg 2"]);
     assert_eq!(second.older, None);
@@ -195,7 +195,7 @@ fn a_message_written_between_two_page_reads_is_not_shown_twice() {
 #[test]
 fn the_largest_stored_position_is_read() {
     let n = node(X);
-    n.post(&on(X), &lead(), intent_main(), "only", Routing::default(), AuthorTurn(None)).unwrap();
+    n.post(&on(X), &lead(), intent_main(), "only", Routing::default()).unwrap();
     n.raw().execute("UPDATE message SET pos = ?1", [i64::MAX]).unwrap();
     assert_eq!(n.page(&user(), intent_main()).messages.len(), 1);
 }

@@ -4,7 +4,7 @@
 //! `delivery` the port is the bound [`super::DeliveryStore`] and nothing more, and every
 //! method takes [`Own`], which only `delivery` can make (code.md 4.5 item 2).
 
-use workriver_chat::{Recipient, Reply, Source};
+use workriver_chat::{Recipient, Source};
 use workriver_unit::{Backend, Fault, Side, Where};
 
 use super::table::{Kind, Reason, Sender, State};
@@ -58,8 +58,6 @@ pub struct Delivery {
     pub handed_to: Option<u32>,
     /// How many attempts were recorded and shown not made.
     pub not_made: u32,
-    /// A message's, after its turn ended.
-    pub reply: Option<Reply>,
     /// A message's: the turn its echo or its `used` named, of the generation in `handed_to`;
     /// known from the first report that names it, whatever the state.
     pub taken_in: Option<u32>,
@@ -93,8 +91,8 @@ pub trait Port: Backend {
     /// Writes a new delivery row as the unit's side's. Refused when `d.side` is not the
     /// unit's side, or the side already has a row for the thing.
     fn put(&self, own: Own, unit: &mut Self::Unit<'_>, d: &Delivery) -> Result<(), Fault>;
-    /// Writes what may change of a row: its state, reason, agent, `handed_to`, `not_made`,
-    /// reply and `taken_in`. Its kind, thing, sender, object, two numbers and `closed_try`
+    /// Writes what may change of a row: its state, reason, agent, `handed_to`, `not_made`
+    /// and `taken_in`. Its kind, thing, sender, object, two numbers and `closed_try`
     /// stay.
     fn update(&self, own: Own, unit: &mut Self::Unit<'_>, d: &Delivery) -> Result<(), Fault>;
     /// The side's row for a thing.

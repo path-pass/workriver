@@ -43,7 +43,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, anyhow, bail};
 use fastrand::Rng;
-use workriver_chat::{AuthorTurn, Channel, Chat, Place, Recipient, Routing};
+use workriver_chat::{Channel, Chat, Place, Recipient, Routing};
 use workriver_store::{Sqlite, Stream};
 use workriver_unit::{Backend, Side};
 
@@ -569,7 +569,6 @@ impl Gen {
             reason: None,
             handed_to: Some(a.generation),
             not_made: 0,
-            reply: None,
             taken_in: None,
             closed_try,
         };
@@ -943,7 +942,7 @@ impl Gen {
             for (text, to) in texts.iter().zip(&to) {
                 let ord = a.stand.next_ord(u)?;
                 let routing = Routing { side: to.as_ref().filter(|r| **r != Recipient::Human).map(|_| side.clone()), recipient: to.clone(), ord: Some(ord) };
-                a.chat.post(u, &scope, place.clone(), text, routing, AuthorTurn(None), None).map_err(|e| anyhow!("post: {e}"))?;
+                a.chat.post(u, &scope, place.clone(), text, routing, None).map_err(|e| anyhow!("post: {e}"))?;
             }
             Ok(())
         })?;
@@ -961,7 +960,7 @@ impl Gen {
             for (text, (agent, machine)) in texts.iter().zip(&to) {
                 let ord = a.stand.next_ord(u)?;
                 let routing = Routing { side: Some(Side::Machine(machine.clone())), recipient: Some(Recipient::Agent(agent.clone())), ord: Some(ord) };
-                a.chat.post(u, &scope, place.clone(), text, routing, AuthorTurn(None), None).map_err(|e| anyhow!("post: {e}"))?;
+                a.chat.post(u, &scope, place.clone(), text, routing, None).map_err(|e| anyhow!("post: {e}"))?;
             }
             Ok(())
         })?;
@@ -977,7 +976,7 @@ impl Gen {
             let scope = access::chat::scope(&user.principal(<Sqlite as Backend>::view(u))?)?;
             let ord = a.stand.next_ord(u)?;
             let routing = Routing { side: Some(Side::Machine(to.a.machine.clone())), recipient: Some(Recipient::Agent(to.a.id.clone())), ord: Some(ord) };
-            a.chat.post(u, &scope, place.clone(), text, routing, AuthorTurn(None), None).map_err(|e| anyhow!("post: {e}"))?;
+            a.chat.post(u, &scope, place.clone(), text, routing, None).map_err(|e| anyhow!("post: {e}"))?;
             Ok(())
         })
     }
@@ -1160,7 +1159,7 @@ impl Gen {
                 for text in &texts {
                     let ord = a.stand.next_ord(u)?;
                     let routing = Routing { side: None, recipient: None, ord: Some(ord) };
-                    a.chat.post(u, &scope, Place { channel: Channel::Project(project.clone()), root: None }, text, routing, AuthorTurn(None), None).map_err(|e| anyhow!("post: {e}"))?;
+                    a.chat.post(u, &scope, Place { channel: Channel::Project(project.clone()), root: None }, text, routing, None).map_err(|e| anyhow!("post: {e}"))?;
                 }
                 Ok(())
             })?;

@@ -203,21 +203,20 @@ impl Keeper {
     /// Posts `text` in the team's channel as `who`, to `to`, from the side a post of that
     /// author is written on (the user's and the manager's in P, with an `ord`).
     pub fn post(&self, crew: &Crew, who: workriver_chat::Who, to: Recipient, text: &str) -> workriver::ids::MessageId {
-        self.post_at(&crew.team.intent, None, None, who, to, text)
+        self.post_at(&crew.team.intent, None, who, to, text)
     }
 
-    /// Posts `text` in an intent's channel, in the thread of `root` if one, in `turn` if
-    /// one, as `who`, to `to`.
+    /// Posts `text` in an intent's channel, in the thread of `root` if one, as `who`, to
+    /// `to`.
     pub fn post_at(
         &self,
         intent: &workriver::ids::IntentId,
         root: Option<&workriver::ids::MessageId>,
-        turn: Option<&workriver_chat::Turn>,
         who: workriver_chat::Who,
         to: Recipient,
         text: &str,
     ) -> workriver::ids::MessageId {
-        use workriver_chat::{AuthorTurn, Channel, Place, Places, Routing, Scope, Who};
+        use workriver_chat::{Channel, Place, Places, Routing, Scope, Who};
         use workriver_unit::Side;
         let n = &self.w.n;
         let side = match &who {
@@ -235,7 +234,7 @@ impl Keeper {
         n.b.write(&side, |u| {
             let ord = if side == Side::Project { Some(workriver::inputs::Counter::next_ord(n.stand, u)?) } else { None };
             let routing = Routing { side: (to != Recipient::Human).then(|| at.clone()), recipient: Some(to.clone()), ord };
-            n.chat.post(u, &scope, place.clone(), text, routing, AuthorTurn(turn.cloned()), None).map_err(workriver::access::Error::from)
+            n.chat.post(u, &scope, place.clone(), text, routing, None).map_err(workriver::access::Error::from)
         })
         .unwrap()
     }

@@ -11,14 +11,15 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use node::deliver::Keeper;
 use node::world::*;
-use workriver::access::chat::{self, Channel, Place, PlaceFacts, Scope};
+use workriver::access::chat::{self, Channel, Place, Scope};
 use workriver::access::{Action, Caller, Error, Facts, Target, authorize};
 use workriver::ids::{AgentId, IntentId, MachineId, MessageId, TaskId};
 use workriver::merges::Way;
 use workriver::work::{self, Delivery, Kind, Level, NewFinding, NewLine, NewTask, Others, Task, TaskDetail, TeamState};
 use workriver::delivery::{Carries, Report, Situation, State, TurnEnd, What};
-use workriver_chat::{Author, AuthorTurn, Message, Posts, Recipient, Reply, Turn};
-use workriver_store::{Sqlite, Stream, View};
+use workriver::delivery::Turn;
+use workriver_chat::{Author, Message, Recipient};
+use workriver_store::{Stream, View};
 use workriver_unit::{Backend, FaultKind, Side};
 
 /// The user's chat scope, as `access` builds it in a view.
@@ -122,15 +123,15 @@ fn start(k: &Keeper, agent: &AgentId, side: &Side) -> Option<(MessageId, String,
     Some((MessageId::parse(id).unwrap(), text, Turn { agent: agent.clone(), generation, n }, ask.action))
 }
 
-/// The turn a prompt started ends, the sidecar having seen its posts as `posts` says.
-fn end_turn(k: &Keeper, side: &Side, turn: &Turn, posts: Posts) {
-    k.on(side, |d, u| d.turn_ended(u, turn, TurnEnd::Finished, None, posts));
+/// The turn a prompt started ends.
+fn end_turn(k: &Keeper, side: &Side, turn: &Turn) {
+    k.on(side, |d, u| d.turn_ended(u, turn, TurnEnd::Finished, None));
 }
 
 /// The next message for `agent`, handed over whole: prompted, and its turn ended.
 fn hand_over(k: &Keeper, agent: &AgentId, side: &Side) -> Option<(MessageId, String)> {
     let (id, form, turn, _) = start(k, agent, side)?;
-    end_turn(k, side, &turn, Posts::Unknown);
+    end_turn(k, side, &turn);
     Some((id, form))
 }
 
@@ -254,8 +255,6 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
     assert_eq!(unread.iter().map(|u| (u.place.clone(), u.count)).collect::<Vec<_>>(), vec![(thread(&intent, &t_gate.thread_root), 1)]);
     // Nothing in the project's channel.
     assert!(all(w, &Place::main(Channel::Project(w.project.clone()))).is_empty());
-    // No command here said its turn: no post carries one.
-    assert!(main.iter().chain(&implement_thread).chain(&review_thread).chain(&gate_thread).all(|m| m.author_turn.is_none()));
 
     // Hand-over, by (order number, arrival number) alone. The teamlead: the manager's turn
     // (a manager's message) first, then its workers' notices in the order they arrived.
@@ -276,69 +275,12 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
         assert!(hand_over(&k, a, side).is_none());
     }
     assert!(k.w.n.b.read(|v| k.d().delivery(v, &on_me, &node::deliver::thing(&gate_thread[0].id))).unwrap().is_none());
-    // Every message to a role has its delivery on its message's side, ended as its turn ended.
+    // Every message to a role has its delivery on its message's side, in effect.
     let read = all(w, &intent_channel(&intent));
     for m in read.iter().filter(|m| matches!(m.recipient, Some(Recipient::Manager | Recipient::Teamlead))) {
         let d = delivery_of(&k, m.recipient_side.as_ref().unwrap(), &m.id);
-        assert_eq!((d.state, d.reply), (State::Effect, Some(Reply::Ended)), "{:?}", m.record);
+        assert_eq!(d.state, State::Effect, "{:?}", m.record);
     }
-}
-
-#[test]
-fn a_record_s_post_carries_its_author_s_certain_turn_and_answers_the_delivery_of_that_turn() {
-    // Robustness P2-3: every record post was written with no turn.
-    let k = keeper();
-    let w = &k.w;
-    let on_me = Side::Machine(w.n.me.clone());
-    let t = w.team("turn");
-    let (worker, wc) = w.worker(&t, &model("claude", None));
-    let id = w.task(&t, Kind::Implement, None);
-    w.work().assign(&t.tl, &id, &worker.id).unwrap();
-    w.work().start_task(&wc, &id).unwrap();
-
-    // Its assignment handed over; in that turn the worker delivers, the entry certain of the
-    // turn: the note carries it, and when the turn ends the assignment was answered.
-    let (m, _, turn, _) = start(&k, &worker.id, &on_me).unwrap();
-    // A turn of another generation, or of another agent, is not the caller's.
-    let stale = Turn { generation: turn.generation + 1, ..turn.clone() };
-    assert!(matches!(w.work().deliver(&wc.clone().in_turn(stale), &id, &note("x")), Err(Error::NotAllowed(_))));
-    let theirs = Turn { agent: t.lead.id.clone(), ..turn.clone() };
-    assert!(matches!(w.work().deliver(&wc.clone().in_turn(theirs), &id, &note("x")), Err(Error::NotAllowed(_))));
-    w.work().deliver(&wc.clone().in_turn(turn.clone()), &id, &note("done in the turn")).unwrap();
-    end_turn(&k, &on_me, &turn, Posts::Unknown);
-    let thread = replies(w, &t.intent, &task(w, &id).thread_root);
-    assert_eq!((card(&thread[1]).0, card(&thread[1]).1, thread[1].author_turn), ("task", id.as_str(), Some((turn.generation, turn.n))));
-    assert_eq!((&thread[0].id, delivery_of(&k, &on_me, &m).reply), (&m, Some(Reply::Answered)));
-
-    // A delivery whose command did not know its turn: the note carries none, and the
-    // assignment's turn ends with nothing certain to show.
-    let other = w.task(&t, Kind::Implement, None);
-    w.work().assign(&t.tl, &other, &worker.id).unwrap();
-    w.work().start_task(&wc, &other).unwrap();
-    let (m, _, turn, _) = start(&k, &worker.id, &on_me).unwrap();
-    w.work().deliver(&wc, &other, &note("done, turn unknown")).unwrap();
-    end_turn(&k, &on_me, &turn, Posts::Unknown);
-    let thread = replies(w, &t.intent, &task(w, &other).thread_root);
-    assert_eq!((thread[1].author_turn, delivery_of(&k, &on_me, &m).reply), (None, Some(Reply::Ended)));
-
-    // So do `merges`' posts: the teamlead's request and the manager's turn, each in a turn of
-    // its own agent the entry is certain of.
-    let line = w.line(&t, Some(&w.remote));
-    w.work().close_line(&t.tl, &line, "the handoff").unwrap();
-    let lead_turn = Turn { agent: t.lead.id.clone(), generation: t.lead.generation, n: 41 };
-    let request = w.merges().request(&t.tl.clone().in_turn(lead_turn), &line, "feat/x", "aaa111").unwrap();
-    let merge = w.merges().queue(&w.mc, &request).unwrap();
-    let manager_turn = Turn { agent: w.manager.id.clone(), generation: w.manager.generation, n: 42 };
-    w.merges().turn(&w.mc.clone().in_turn(manager_turn), &request).unwrap();
-    let main = all(w, &intent_channel(&t.intent));
-    let turns: Vec<_> = main.iter().filter(|m| m.record.as_ref().is_some_and(|r| r.kind.starts_with("merge"))).map(|m| (card(m).1.to_string(), m.author_turn)).collect();
-    assert_eq!(turns, vec![(request.to_string(), Some((t.lead.generation, 41))), (merge.to_string(), Some((w.manager.generation, 42)))]);
-
-    // workriver's own posts carry no turn: a gate made to wait.
-    let gate = w.work().add_task(&t.tl, &t.intent, &NewTask { after: vec![id.clone()], ..new_task(Kind::Gate, "try") }).unwrap();
-    assert!(w.work().make_gate_wait(&Caller::workriver(), &gate).unwrap());
-    let waits = &replies(w, &t.intent, &task(w, &gate).thread_root)[0];
-    assert_eq!((waits.author.clone(), waits.author_turn), (Author::System, None));
 }
 
 #[test]
@@ -398,56 +340,6 @@ fn a_superseded_intent_s_teamlead_is_handed_nothing_once_its_team_is_settled() {
     assert!(w.work().teams_to_stop().unwrap().contains(&t.intent));
     w.work().stop_team(&Caller::workriver(), &t.intent).unwrap();
     assert_eq!(w.n.b.read(|v| work::show_team(w.n.b, v, &w.user, &t.intent)).unwrap().map(|team| team.state), Some(TeamState::Stopped));
-}
-
-#[test]
-fn a_post_that_names_no_place_answers_where_its_turn_s_delivery_was() {
-    let k = keeper();
-    let w = &k.w;
-    let me = w.n.me.clone();
-    let on_me = Side::Machine(me.clone());
-    let t = w.team("answer");
-    let id = w.work().add_task(&t.tl, &t.intent, &new_task(Kind::Implement, "do it")).unwrap();
-    let (worker, wc) = w.worker(&t, &model("claude", None));
-    w.work().assign(&t.tl, &id, &worker.id).unwrap();
-    let place = thread(&t.intent, &task(w, &id).thread_root);
-
-    // `delivery` hands the assignment over and the prompt starts a turn.
-    let (m, _, turn, _) = start(&k, &worker.id, &on_me).unwrap();
-    let chat = w.n.chat;
-
-    // The worker answers without naming a place, in its turn: the entry asks `delivery` for
-    // the message the turn was taken in and chat for its place, then authorizes, routes and
-    // posts there, all in one unit.
-    let posted = w.n.b
-        .write(&on_me, |u| {
-            let view = Sqlite::view(u);
-            let pr = wc.principal(view)?;
-            let by = chat::scope(&pr)?;
-            let bound = k.d().bound(view, &on_me, &turn)?;
-            let at = chat::post_place(chat, view, &by, None, bound.as_ref())?;
-            let team = work::team_of(w.n.b, view, &t.intent)?.here_or(|w| Error::Missing(w.into()))?;
-            authorize(&pr, Action::ChatPost, &Target::place(&w.project, at.clone()))?;
-            let routing = chat::routing(&by, &at, Some(&Recipient::Teamlead), &PlaceFacts { team }, None)?;
-            Ok::<_, Error>((at.clone(), chat.post(u, &by, at, "a question", routing, AuthorTurn(Some(turn.clone())), None)?))
-        })
-        .unwrap();
-    assert_eq!(posted.0, place);
-    // Its turn ends having posted there: the delivery was answered.
-    end_turn(&k, &on_me, &turn, Posts::Complete);
-    let in_thread = replies(w, &t.intent, &task(w, &id).thread_root);
-    assert_eq!(in_thread.iter().map(|m| m.id.clone()).collect::<Vec<_>>(), vec![m.clone(), posted.1.clone()]);
-    assert_eq!(delivery_of(&k, &on_me, &m).reply, Some(Reply::Answered));
-    assert_eq!((in_thread[1].recipient.clone(), in_thread[1].author.clone()), (Some(Recipient::Teamlead), Author::Agent(worker.id.clone())));
-
-    // Another turn of the agent took no message: no place. A worker of another intent may
-    // not post in this thread.
-    let later = Turn { n: turn.n + 1000, ..turn.clone() };
-    assert_eq!(w.n.b.read(|v| k.d().bound(v, &on_me, &later)).unwrap(), None);
-    let other = w.team("other");
-    let (stranger, sc) = w.worker(&other, &model("claude", None));
-    let refused = w.n.b.read(|v| authorize(&sc.principal(v)?, Action::ChatPost, &Target::place(&w.project, place.clone())).map(|_| ()));
-    assert!(matches!(refused, Err(Error::NotAllowed(_))), "{refused:?} for {}", stranger.id);
 }
 
 #[test]
@@ -550,8 +442,8 @@ fn a_blind_reviewer_is_handed_its_thread_and_nothing_out_of_it() {
     let (worker, _) = w.blind_worker(&t, &review, &model("codex", None));
     let review_root = task(w, &review).thread_root;
     let lead = workriver_chat::Who::Agent { id: t.lead.id.clone(), role: workriver::access::Role::Teamlead };
-    let in_thread = k.post_at(&t.intent, Some(&review_root), None, lead.clone(), Recipient::Agent(worker.id.clone()), "a reply in the review's thread");
-    let mention = k.post_at(&t.intent, None, None, lead, Recipient::Agent(worker.id.clone()), "out of its thread");
+    let in_thread = k.post_at(&t.intent, Some(&review_root), lead.clone(), Recipient::Agent(worker.id.clone()), "a reply in the review's thread");
+    let mention = k.post_at(&t.intent, None, lead, Recipient::Agent(worker.id.clone()), "out of its thread");
 
     let got = handed(&k, &worker.id, &on_me);
     let texts: Vec<_> = got.iter().map(|(_, form)| form.clone()).collect();
@@ -574,7 +466,7 @@ fn a_worker_a_message_waits_for_never_becomes_blind() {
     let t = w.team("ordinary");
     let (worker, _) = w.worker(&t, &model("codex", None));
     let lead = workriver_chat::Who::Agent { id: t.lead.id.clone(), role: workriver::access::Role::Teamlead };
-    let m = k.post_at(&t.intent, None, None, lead, Recipient::Agent(worker.id.clone()), "in the intent's channel");
+    let m = k.post_at(&t.intent, None, lead, Recipient::Agent(worker.id.clone()), "in the intent's channel");
     k.on(&on_me, |d, u| d.arrive_messages(u, true, 500));
     assert_eq!(delivery_of(&k, &on_me, &m).state, State::Waiting);
     let review = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..new_task(Kind::Review, "review") }).unwrap();
