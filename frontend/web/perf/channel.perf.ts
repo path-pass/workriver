@@ -15,7 +15,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
-import { idleShare, met, p95, report, samples, settledPage, stats, target } from './measure'
+import { idleShare, met, p95, report, samples, settledPage, stats, target, yearData, yearRequired } from './measure'
 
 interface Long {
   project: string
@@ -45,8 +45,11 @@ function longest(data: string): Long {
   }
 }
 
+let fullYear: boolean
+
 test.beforeAll(async () => {
   const data = process.env.PERF_DATA
+  fullYear = yearData(data)
   if (data) long = longest(data)
   t = await target()
   if (!data) {
@@ -172,9 +175,10 @@ test('item 3: open the long channel (a click on its intent → usable), mount an
     click_to_bottom_mark_ms: stats(s.map(x => x.bottom)),
     click_to_aligned_ms: stats(s.map(x => x.aligned)),
     tiers_ms: ITEM_3,
-    met: met(p95(s.map(x => x.aligned)), ITEM_3),
+    met: fullYear ? met(p95(s.map(x => x.aligned)), ITEM_3) : 'not measured',
   })
   // The blocking tier fails the script; the aim is reported.
+  test.skip(!fullYear, yearRequired)
   expect(p95(s.map(x => x.aligned))).toBeLessThanOrEqual(ITEM_3.blocking)
 })
 
@@ -187,6 +191,8 @@ test('item 11: paging up 50 (the top reached → the older page drawn, the ancho
   const off: number[] = []
   // 50 samples and 3 warm-ups, as many as the channel has pages above its first (all on `year`).
   const n = Math.min(50, Math.floor(long.messages / 50) - 4)
+  if (fullYear) expect(n, 'the blocking tier requires 50 paging samples').toBe(50)
+  test.skip(n < 1, 'Not measured: no pages left after warm-up')
   const xs = await samples(n, async () => {
     const r = await page.evaluate(async sel => {
       const s = document.querySelector<HTMLElement>(sel)!
@@ -246,11 +252,12 @@ test('item 11: paging up 50 (the top reached → the older page drawn, the ancho
     anchor_off_any_frame_px: stats(off.slice(3)),
     page_errors: errors,
     tiers_ms: ITEM_11,
-    met: met(p95(xs), ITEM_11),
+    met: fullYear ? met(p95(xs), ITEM_11) : 'not measured',
   })
   // The anchor holds on every frame of every sample; the blocking tier fails the script.
   expect(Math.max(...off.slice(3))).toBeLessThanOrEqual(1)
   expect(errors).toEqual([])
+  test.skip(!fullYear, yearRequired)
   expect(p95(xs)).toBeLessThanOrEqual(ITEM_11.blocking)
 })
 
@@ -313,9 +320,10 @@ test('item 12 on the long channel: 10 s of scrolling up from its newest', async 
     frames_over_25ms: stats(runs.map(r => r.over25)),
     worst: { fewest_frames_in_1s: fewest, longest_frame_ms: Math.round(longest * 10) / 10 },
     tiers: { aim: 'no dropped frame', blocking: 'never under 30 fps over any 1 s window; no frame over 100 ms' },
-    met: fewest >= 30 && longest <= 100 ? (runs.every(r => r.over25 === 0) ? 'aim (no interval over 1.5 frames)' : 'blocking') : 'missed',
+    met: !fullYear ? 'not measured' : fewest >= 30 && longest <= 100 ? (runs.every(r => r.over25 === 0) ? 'aim (no interval over 1.5 frames)' : 'blocking') : 'missed',
   })
   // The blocking tier, over every window of every sample, fails the script.
+  test.skip(!fullYear, yearRequired)
   expect(fewest).toBeGreaterThanOrEqual(30)
   expect(longest).toBeLessThanOrEqual(100)
 })
@@ -328,5 +336,6 @@ test('idle CPU on the long channel (decision 148, WebKit)', async ({ page, brows
   page.on('request', () => requests++)
   const r = await idleShare(page)
   report({ item: 'idle CPU (decision 148): the long channel open', browser: 'webkit', data: t.data, percent_of_one_core: r.share, requests_while_idle: requests, ...r })
+  test.skip(!fullYear, yearRequired)
   expect(r.share).toBeLessThanOrEqual(1)
 })

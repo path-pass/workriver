@@ -1,10 +1,6 @@
-//! A second backend beside SQLite needs this crate alone (code.md 4.5): the example ports of
-//! workriver-store's tests and their owners' rules are compiled here, where no crate but
-//! workriver-unit is reachable, against a backend that is not SQLite. A port or a rule that
-//! named the store, `rusqlite` or SQL would not compile here.
-//!
-//! The backend is a compile test, not a stand-in for tests: it holds nothing and every
-//! port call fails, so the one test below shows only that the owners' rules run on it.
+//! Compile the notes and tally example owners from the store tests against a backend that
+//! depends only on workriver-unit. These examples exercise the generic port API and
+//! propagate a backend failure through their rules.
 
 #[path = "../../workriver-store/tests/port/notes.rs"]
 mod notes;
@@ -66,7 +62,7 @@ impl TallyStore for Elsewhere {
 }
 
 #[test]
-fn the_owners_rules_run_on_another_backend_through_the_same_ports() {
+fn the_example_owners_propagate_backend_failures() {
     let b = Elsewhere;
     let n = notes::note("n1", "one");
     assert_eq!(notes::write(&b, &Side::Project, &n), Err(unreachable()));

@@ -132,14 +132,12 @@ describe('the views and the stream (page.md 14.3, 21.2 rule 4)', () => {
       },
     })
     expect(asked).toEqual([undefined])
-    hidden = true
     hub.closeView(r)
     finish()
     await tick()
     expect(asked).toEqual([undefined])
 
     // Hidden: it stops, and shown again it reads from the start to the end.
-    hidden = false
     const seen: (string | undefined)[] = []
     let hold!: () => void
     let shown: number[] = []

@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
-use workriver::delivery::{self, Answer, Deliveries, Delivery, Kind, Object, Objects, Reason};
+use workriver::delivery::{self, Answer, Deliveries, Delivery, Kind, Object, Objects, Reason, State};
 use workriver::ids::{AgentId, ThingId};
 use workriver_chat::Recipient;
 use workriver_store::rusqlite::{self, OptionalExtension};
@@ -142,6 +142,31 @@ impl Keeper {
             m.manager = Some(w.manager.id.clone());
         });
         Keeper { w, objects, notices }
+    }
+
+    /// Record each inserted state and each subsequent change, including intermediate states in one transaction.
+    pub fn watch_moves(&self) {
+        self.w.n.raw().execute_batch(
+            "CREATE TABLE IF NOT EXISTS stand_moves(seq INTEGER PRIMARY KEY, thing TEXT NOT NULL, kind TEXT NOT NULL, from_state TEXT, to_state TEXT NOT NULL);
+             CREATE TRIGGER IF NOT EXISTS stand_moved_in AFTER INSERT ON delivery BEGIN
+               INSERT INTO stand_moves(thing, kind, from_state, to_state) VALUES (new.thing_id, new.kind, NULL, new.state); END;
+             CREATE TRIGGER IF NOT EXISTS stand_moved AFTER UPDATE OF state ON delivery WHEN old.state IS NOT new.state BEGIN
+               INSERT INTO stand_moves(thing, kind, from_state, to_state) VALUES (new.thing_id, new.kind, old.state, new.state); END;",
+        )
+        .unwrap();
+    }
+
+    /// Each recorded change after the first `checked`: (thing, kind, from, to), in order.
+    pub fn moves_after(&self, checked: usize) -> Vec<(String, delivery::Kind, Option<State>, State)> {
+        let raw = self.w.n.raw();
+        let mut st = raw.prepare("SELECT thing, kind, from_state, to_state FROM stand_moves WHERE seq > ?1 ORDER BY seq").unwrap();
+        st.query_map([i64::try_from(checked).unwrap()], |r| {
+            let from: Option<String> = r.get(2)?;
+            Ok((r.get::<_, String>(0)?, delivery::Kind::from_code(&r.get::<_, String>(1)?).unwrap(), from.map(|f| State::from_code(&f).unwrap()), State::from_code(&r.get::<_, String>(3)?).unwrap()))
+        })
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
     }
 
     pub fn d(&self) -> Deliveries<'_, Sqlite> {

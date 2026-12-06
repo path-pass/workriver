@@ -1,6 +1,7 @@
 // An intent's flow (page.md 5.1, 21.7's P3): a node sets the task's address and an address
 // (a chip's) picks its node; a change redraws only what it changed; a change in another intent
 // reads nothing of the open one; the line key folds and is remembered.
+import { readsOfIntent, watchDeliveredNode } from '../perf/flowChecks'
 import type { Page } from '@playwright/test'
 import { project, signIn, type Daemon } from './daemon'
 import { expect, settled, test } from './fixtures'
@@ -188,11 +189,11 @@ test.fixme('a_change_in_another_intent_reads_nothing_of_the_open_one', async ({ 
   const made = (await tasksOf()).find(t => t.title === 'elsewhere')!
   await settled(page)
   const reads: string[] = []
-  page.on('request', r => new URL(r.url()).pathname.startsWith('/api/') && reads.push(new URL(r.url()).pathname))
+  page.on('request', readsOfIntent(i.id, reads))
   expect((await post(`call POST /api/tasks/${made.id}/start {}`)).status).toBe(200)
   await expect.poll(async () => (await tasksOf()).find(t => t.id === made.id)!.state, { timeout: 30_000 }).toBe('doing')
   await settled(page)
-  expect(reads.filter(r => r.includes(i.id)), 'nothing of the open intent').toEqual([])
+  expect(reads, 'nothing of the open intent').toEqual([])
 })
 
 test('the_key_folds_and_is_remembered', async ({ page, d }) => {
@@ -232,4 +233,26 @@ test('the_key_folds_and_is_remembered', async ({ page, d }) => {
   await page.reload()
   await expect(page.locator('[data-line-key] [data-line]').first()).toBeVisible()
   await expect(page.locator('[data-line-key]')).not.toHaveAttribute('data-folded', '')
+})
+
+test('the flow probes see a channel read in its query and timestamp the delivered node in the page', async ({ page }) => {
+  const reads: string[] = []
+  page.on('request', readsOfIntent('open', reads))
+  await page.route('http://fixture.test/**', route => route.fulfill({ body: '' }))
+  await page.goto('http://fixture.test/')
+  await page.evaluate(async () => {
+    await fetch('/api/chat?place=intent%3Aother')
+    await fetch('/api/chat?place=intent%3Aopen')
+  })
+  expect(reads).toEqual(['/api/chat?place=intent%3Aopen'])
+
+  await page.setContent('<div class="fnode" data-task="mine" data-look="doing"></div>')
+  await page.evaluate(watchDeliveredNode, 'mine')
+  expect(await page.evaluate(() => performance.getEntriesByName('delivered-node'))).toEqual([])
+  const changed = await page.evaluate(() => {
+    document.querySelector('.fnode')!.setAttribute('data-look', 'done')
+    return performance.now()
+  })
+  const mark = await page.waitForFunction(() => performance.getEntriesByName('delivered-node')[0]?.startTime)
+  expect(await mark.jsonValue()).toBeGreaterThanOrEqual(changed)
 })

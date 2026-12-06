@@ -62,3 +62,8 @@ pub fn rows() -> Vec<DocRow> {
         .map(|c| DocRow { id: c[0].to_string(), from: states(c[1]), kinds: kinds(c[3]), to: states(c[6]) })
         .collect()
 }
+
+/// Whether one row of section 4 has the arrow `from` → `to` for `kind`.
+pub fn arrow(row: &DocRow, kind: Kind, from: Option<State>, to: State) -> bool {
+    row.kinds.contains(&kind) && row.from.contains(&from) && row.to.contains(&Some(to))
+}

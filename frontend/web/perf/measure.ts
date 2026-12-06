@@ -1,6 +1,7 @@
 // What the measurements share: the daemon, the statistics of perf.md 5, the report.
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, mkdirSync, openSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
 import { join, resolve } from 'node:path'
 import { BINARY, daemon, freePort, served, type Daemon } from '../e2e/daemon'
 
@@ -45,6 +46,39 @@ export async function target(data = process.env.PERF_DATA, port?: number): Promi
   }
 }
 
+/** The seeded marker records a directory, not a profile. Check the actual channel and graph workloads. */
+export function yearData(data = process.env.PERF_DATA): boolean {
+  if (!data) return false
+  // The same view of the file as the one the measured target is chosen from (channel.perf.ts, flow.perf.ts).
+  const db = new DatabaseSync(`file:${join(data, 'workriver.sqlite')}?immutable=1`, { readOnly: true })
+  try {
+    const row = db.prepare(`
+      WITH channels AS (
+        SELECT count(*) AS messages FROM message JOIN intent ON intent.id = message.intent_id
+        WHERE thread_root IS NULL GROUP BY intent_id
+      ), largest AS (
+        SELECT intent_id, count(*) AS tasks FROM task JOIN intent ON intent.id = task.intent_id
+        GROUP BY intent_id ORDER BY tasks DESC, intent_id LIMIT 1
+      )
+      SELECT (SELECT count(*) FROM task) >= 30000
+        AND (SELECT count(*) FROM message) >= 500000
+        AND (SELECT max(messages) FROM channels) >= 60000
+        AND (SELECT count(*) FROM channels WHERE messages > 10000) >= 6
+        AND EXISTS (
+          SELECT 1 FROM largest WHERE tasks >= 1500
+            AND (SELECT count(*) FROM line WHERE intent_id = largest.intent_id) >= 120
+            AND (SELECT count(*) FROM finding JOIN task ON task.id = finding.task_id
+                 WHERE task.intent_id = largest.intent_id) >= 4000
+        ) AS full
+    `).get()
+    return row?.full === 1
+  } finally {
+    db.close()
+  }
+}
+
+export const yearRequired = 'Not measured: the blocking tier requires the full year data set'
+
 /** The sample at quantile `q` (p95: the 48th of 50), as measured. */
 function quantile(xs: number[], q: number) {
   const s = [...xs].sort((a, b) => a - b)
@@ -53,13 +87,14 @@ function quantile(xs: number[], q: number) {
 
 /** The p95 of samples as measured: a tier is judged on this, never on the rounded report. */
 export function p95(xs: number[]) {
+  if (xs.length < 50) throw new Error(`p95 requires 50 samples, got ${xs.length}`)
   return quantile(xs, 0.95)
 }
 
-/** p50 and p95 (the 48th of 50) of samples, in ms, rounded for the report. */
+/** Descriptive samples in ms. Report p95 only with at least 50 observations. */
 export function stats(xs: number[]) {
   const r = (x: number) => Math.round(x * 10) / 10
-  return { n: xs.length, p50: r(quantile(xs, 0.5)), p95: r(p95(xs)), max: r(Math.max(...xs)) }
+  return { n: xs.length, p50: r(quantile(xs, 0.5)), ...(xs.length >= 50 ? { p95: r(p95(xs)) } : {}), max: r(Math.max(...xs)) }
 }
 
 /** Which tier a p95 as measured met (perf.md 2): the aim, only the blocking one, or none. */
