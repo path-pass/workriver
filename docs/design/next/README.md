@@ -1158,12 +1158,14 @@ crate exports the SQLite backend; each port method that leans on the backend has
     agent's line says so with the time and the count behind it, and the user's close
     releases it (a stop waits until the harness answers: decision 137).
 24. Approvals: one answer in progress per request (the control: without it two are); a
-    second answer waits and is `moot`, `already_answered`, when the first takes effect; a
-    request stays pending until an answer takes effect. An answer that does not fit is
+    second answer waits and is `moot`, `already_answered`, when the request ends with the
+    first written to it; a request stays pending until its sidecar reports it settled. An
+    answer that does not fit is
     refused when written. Each with its own fixture: never marked and the request ended →
-    `moot`, `request_ended`; marked, not proved, the generation dead → `unknown`, and
-    **promoted to `effect` when evidence that names it arrives later**; refused by the
-    harness → `no_effect`. A stop is `effect` only when the turn's end names it or it was
+    `moot`, `request_ended`; written, and the harness then said the request is over →
+    `effect`, **whatever the turn did between** (workriver does not verify what the
+    harness did with an answer: decision 169); marked, no outcome, the generation dead →
+    `unknown`; refused by the harness → `no_effect`. A stop is `effect` only when the turn's end names it or it was
     the only stop issued for that turn (two stops for one turn, an end that names
     neither: both `moot`). A `denied` card: a click is an answer delivery; at its 1 minute
     the request ends and a waiting answer is `moot`.
@@ -1339,7 +1341,7 @@ the eleven fixes interact, how they were reconciled. Nothing is changed silently
 2. **Fix 2 and decision 52 pull apart, and both are kept.** Decision 52 says an approval
    answer whose agent restarted reads "did not take effect". Fix 2 says a request that
    disappeared is not proof the answer had no effect. Reconciled: the *stored* row keeps
-   the facts apart (never written: `moot`, `request_ended`; written and not proved:
+   the facts apart (never written: `moot`, `request_ended`; written, and the agent gone before its request ended:
    `unknown`, which claims nothing about the old write), and the *page* shows the first as
    "not delivered" and the second as "cannot be confirmed". (Revision 3.5: before, both
    were one receipt code shown as "did not take effect".) Late evidence that

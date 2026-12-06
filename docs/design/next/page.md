@@ -1040,17 +1040,17 @@ still answerable.
 - **An answer is a delivery** (order number 300; inputs.md 2.3). **Every answer written is
   listed**, oldest first, each with its state line. While an answer of the user's waits or
   is in progress the buttons are hidden, so a second is not sent by a double click; one
-  sent anyway waits, and is "not delivered: answered by another answer" when the first
-  takes effect (delivery.md section 7). At `effect`: "answered: <the option>" and the words
-  of what was observed, by sidecar.md 5.5's table ("answered: run and always allow · the
-  command ran"; "answered: cancel · the turn stopped"), and the card folds to one line. The
-  option is what the user chose; the sentence is all that the record claims, and it is
-  never "took effect" (sidecar.md 14.1.3, OPEN 24). An answer that ended without effect while the request is still pending:
-  the buttons come back.
+  sent anyway waits, and is "not delivered: answered by another answer" when the request
+  ends with the first (delivery.md section 7). At `effect`: "answered: <the option>", and
+  the card folds to one line. **The card says what the user chose and that the harness
+  then closed the request, and nothing of what came of it** (the user's decision 169;
+  sidecar.md 5.5): what the harness did is in the agent's output, next to the card. An
+  error reply to the answer: "did not take effect: the harness refused it", the general sentence of that
+  reason (section 9). An answer that ended without
+  effect while the request is still pending: the buttons come back.
 - **Settled without the user** ("the harness withdrew the request", "the agent restarted
-  and the request ended with it"): one line, folded. An answer that could not be confirmed
-  leaves the card to the request's own end (inputs.md 2.3: no uncertain answer closes a
-  card).
+  and the request ended with it"): one line, folded. The card is open or closed by
+  its request's own state, never by an answer's (inputs.md 2.3).
 
 ### 8.4 A model's question (W27, kind `question`)
 
@@ -1058,14 +1058,8 @@ still answerable.
   buttons and, when `other` is allowed, a field "another answer". "Send" once all are
   answered.
 - **After sending**: the answers, and the state line, by sidecar.md 5.5's table of the answer (the card itself is open or closed by the request's own state, the second table there).
-  An answer to a question ends "cannot be confirmed" until the use case that checks its
-  observation is merged (sidecar.md 14.1.3, Y8); from then on it ends `effect` when Codex
-  closed the request and a further item of the turn then started, and its sentence is that
-  observation's: "the request closed and the agent went on". **No "took effect" on this card**: no frame tells workriver what the model was
-  given (sidecar.md 14.1.3, OPEN 24, the user's to confirm). **Once that was read it stands**:
-  a turn interrupted afterwards changes nothing of the card. An answer whose turn was
-  interrupted or failed before anything went on ends "cannot be confirmed", with the notice
-  of 7.1 (B7), as any such end.
+  At `effect`: "answered", with the answers given, as on any card (8.3): workriver saw
+  Codex close the request and says nothing of what the model was given.
 - **Every question card says that the answer is stored.** A question the model marked secret
   reaches workriver unmarked on codex-cli 0.174.0 (sidecar.md 5.5; OPEN 23).
 - **A question whose frame marks it secret** is refused by the adapter and has no card: a notice in the
@@ -1083,13 +1077,13 @@ still answerable.
 - **At zero, still pending** (the agent's machine not heard): "time is up; waiting for the
   agent's machine"; the button stays; a click is refused by the rules that stand ("this
   offer had ended; nothing was sent").
-- **After the click**: "submitting…", then "retry approval submitted; the agent sees it at
-  its next step; the retry is reviewed again". **No "took effect" on this card** (inputs.md
-  2.3): its state is `effect`, drawn in water with that sentence alone. What came of the retry is not
+- **After the click**: "in progress", then "answered: approve one retry", as on any card
+  (8.3; inputs.md 2.3). The card's own text says beforehand that the agent sees the
+  approval at its next step and that a retry is reviewed again. What came of the retry is not
   shown; a retry is a new command in the agent's output (decision 92's stated limit).
 - **Expired unanswered**: "not approved in time: recorded as declined", folded; it leaves
   "needs you".
-- **An error reply**: "Codex did not take the approval; nothing was recorded".
+- **An error reply**: "did not take effect: the harness refused it", as on any card.
 - It holds nothing: the agent's line does not say "waiting for you" for it.
 - **A review that timed out** (90 s) is a notice in the agent's place, no card.
 
@@ -1114,7 +1108,7 @@ B2) map onto the words; a gate answer and a sweep have a receipt.
 | Kind | Took effect |
 |---|---|
 | Message | "took effect"; after its turn ended, nothing more, or "read, not answered" (`reply` `not_answered`, chat.md 3.2) |
-| Approval answer | Never "took effect": "answered: <option>" and the words of the observation its option names (sidecar.md 5.5: "the command ran", "the change was applied", "the change was declined", "the turn stopped", "the request closed and the agent went on"). A `denied` card: its own sentence (8.5); a `question`: its answers and that sentence |
+| Approval answer | "answered: <option>"; a `question`: "answered" and its answers. Nothing of what came of it (sidecar.md 5.5) |
 | Stop (the user's) | "stopped" |
 | Close (the user's) | "closed"; "closed; N processes are still running" when its outcome left some (5.3 row 5) |
 | Gate answer | "answered: pass" / "answered: fail" |
@@ -1134,7 +1128,7 @@ section 4.1, its words):
 | `intent_abandoned` | "not delivered: the intent is abandoned" |
 | `not_visible` | "not delivered: it sees only its review's thread" |
 | `input_lost` | Not shown: there is nothing to show it on |
-| `refused` | "did not take effect: the harness refused it"; a `denied` card: "Codex did not take the approval; nothing was recorded" |
+| `refused` | "did not take effect: the harness refused it" |
 | `ended_otherwise` | "did not take effect: the turn ended another way" (a stop) |
 | `no_output` | "did not take effect: the turn ended with no output" |
 | `stopped` | "did not take effect: the turn was stopped first" |
