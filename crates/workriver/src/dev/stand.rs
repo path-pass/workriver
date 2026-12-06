@@ -180,13 +180,12 @@ impl work::Others<Sqlite> for Stand {
 
 impl Stand {
     /// The machine an intent's agents run on: the one it is delegated to (data.md 2), not
-    /// the side of the unit they are claimed in. A claim for an intent not delegated here is
-    /// a broken caller.
+    /// the side of the unit they are claimed in. Both callers establish the delegation
+    /// invariant in the same unit before claiming an agent.
     fn delegated_to(&self, unit: &Unit<'_>, intent: &IntentId) -> Result<MachineId, Fault> {
-        match work::intent(self.b, Sqlite::view(unit), intent)? {
-            Some(work::Intent { machine: Some(m), .. }) => Ok(m),
-            _ => Err(Fault::new(FaultKind::Broken, format!("an agent is claimed for intent {intent}, which is not delegated here"))),
-        }
+        Ok(work::intent(self.b, Sqlite::view(unit), intent)?
+            .and_then(|row| row.machine)
+            .expect("a claimed agent's intent must be delegated to a machine"))
     }
 }
 
