@@ -290,7 +290,7 @@ Per harness:
 | | Codex ([sidecar.md](sidecar.md) section 5.2) | Claude |
 |---|---|---|
 | The echo | `item/started` or `item/completed` of a `userMessage` whose `clientId` is the action id. The success reply to `turn/start` is not the echo: it can come before the item and carries no action id | N3 states it |
-| Output | The first item of the model that starts after the echo in that turn: a message, reasoning, a tool call. N2.4's contract test fixes the list | N3 states it |
+| Output | The first item of the model that starts after the echo in that turn: a message, reasoning, a tool call. Which item kinds count is the Codex adapter's list (sidecar.md 5.2) | N3 states it |
 | A refused prompt | An error reply to `turn/start` | N3 |
 
 ### 5.1 What the sidecar reports, and the state it gives
@@ -499,9 +499,10 @@ one part of it is weaker:
 
 What is recorded: the sidecar's file holds the turn's first row, the echo and every
 output row in order, so that a message joined can always be read from it. The state says
-`effect`, which for a joined message means "output followed it". N2.4's contract test
-measures whether Codex shows where the model first reads a joined input; if it does,
-`used` is reported at that moment.
+`effect`, which for a joined message means "output followed it". No use case measured
+where the model first reads a joined input (sidecar.md 14.1.3, M2, shows only that a
+`turn/start` into a running turn joins it), so `used` stays the first item that starts
+after the echo.
 
 **Later, not built now: the condition goes** (decision 116). Messages may then be written
 into a running turn, anyone's.

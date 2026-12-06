@@ -1054,14 +1054,16 @@ still answerable.
 - A flat form (sidecar.md 5.5): each question its header, its text, its choices as radio
   buttons and, when `other` is allowed, a field "another answer". "Send" once all are
   answered.
-- **After sending**: the answers, and the state line. Until N2.4 shows which frames prove an
-  answer was taken, an answer to a question ends "cannot be confirmed" (sidecar.md 5.5's
-  table): that is its state, and **its sentence is chosen by the request's kind**, as for a
-  `denied` card: "sent; workriver cannot yet tell whether the model took your answer: look
-  at the agent's output". By B7 each such end also brings the notice of 7.1 to the user:
-  the plain consequence of the rules, not a case of its own, and gone when N2.4 can prove
-  an answer and it ends "took effect".
-- **A question marked secret** is refused by the adapter and has no card: a notice in the
+- **After sending**: the answers, and the state line. An answer to a question ends `effect`
+  when Codex closed the request and the agent's turn went on (sidecar.md 5.5's table), and
+  **its sentence is chosen by the request's kind**, as for a `denied` card: "answered; the
+  agent went on". **No "took effect" on this card**: no frame tells workriver what the model
+  was given (sidecar.md 14.1.3, OPEN 24, the user's to confirm). An answer whose turn was
+  interrupted instead ends "cannot be confirmed", with the notice of 7.1 (B7), as any such
+  end.
+- **Every question card says that the answer is stored.** A question the model marked secret
+  reaches workriver unmarked on codex-cli 0.174.0 (sidecar.md 5.5; OPEN 23).
+- **A question whose frame marks it secret** is refused by the adapter and has no card: a notice in the
   agent's place, "the agent asked for something workriver cannot show: a secret question";
   nothing in "needs you" (decision 91). An MCP server's form: the same, with its notice.
 
