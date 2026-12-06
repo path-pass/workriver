@@ -532,7 +532,7 @@ the two numbers.
 | `by?` | For `local`: who asked (an agent's id, `workriver`) | At arrival |
 | `recipient?`, `project_id`, `intent_id?` | A message: its recipient as written, and its channel, so that a role's unclaimed messages are found | At arrival |
 | `agent_id?` | The agent. Empty while `unclaimed`, and in a `moot` for which the side found no agent | At arrival, or at the claim (row 3); emptied when a role's message goes back (row 9) |
-| `generation?`, `turn?`, `request?` | The object as named. An answer: the generation and the request. A stop: the generation and the turn. A close: the generation. A message names none; its `turn` is the turn its echo is in, set with `taken` | At arrival; a message's `turn` at row 11 |
+| `generation?`, `turn?`, `request?` | The object as named. An answer: the generation and the request. A stop: the generation and the turn. A close: the generation. A message names none; its `turn` is the turn its evidence names (the echo, or the first output), set with `effect` | At arrival; a message's `turn` at row 21 |
 | `order_no` INTEGER | The order number, **copied from the thing's own row** (for `local`: computed in the writing unit). It is here so that one index orders by it; the port's write refuses a value that differs from the thing's | At arrival. Never changes |
 | `arrival_no` INTEGER | From this side's `arrival` counter | At arrival. Never changes, also when a role's message goes back to `unclaimed` |
 | `state` | `unclaimed` / `waiting` / `handed` / `taken` / `effect` / `no_effect` / `unknown` / `taken_back` / `moot` | The side that keeps it, by the rows of [delivery.md](delivery.md) section 4 and no other way |

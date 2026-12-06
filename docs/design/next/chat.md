@@ -159,8 +159,8 @@ role is the one thing in it chat cannot read, so the caller passes it, from the 
 
 **An agent that answers without naming a place answers in the place
 of the message that started its turn, but only when the daemon knows that delivery for
-certain** (the post carries its turn, and that turn is the one the delivery is `taken`
-in, and it is the only delivery taken in that turn). Where it does not, the post without a place is refused: the agent names the place,
+certain** (the post carries its turn, and that turn is the one the delivery's evidence
+names, and it is the only message delivered in that turn). Where it does not, the post without a place is refused: the agent names the place,
 which the prompt gave it. The caller asks `delivery` for that message and chat for its
 place before it authorizes and routes the post, so `post` always takes a place.
 
@@ -182,7 +182,7 @@ Further:
   message is in the post's place is answered; the others of the turn stay as they are. The
   place is the post's own, named or chosen as above. It never becomes `not_answered`.
 - **`reply` is a fact about the turn, not a state.** The state says whether the message
-  took effect, which is the model's first output; an agent can use a message and answer
+  took effect, which is the harness's echo of it or the model's first output after it; an agent can use a message and answer
   nowhere.
 - **A post's turn is recorded only when it is certain.** In N1 the stand-in says it. How a
   real harness makes it certain is N2's; where it cannot, the column is empty, and the page

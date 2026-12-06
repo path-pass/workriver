@@ -286,7 +286,7 @@ In the user's words. The numbers are the ones the decisions were recorded under.
 | 104 | «一条一条，加个优先度 1、2、3 优先度高的先投送» | One at a time: what waits is in the database only; the sidecar asks for the next; the daemon stores `handed` first and then gives it. A message has a priority; the higher is handed first, then by arrival | [delivery.md](delivery.md) §2, §6; [sidecar.md](sidecar.md) §4.4, §15 |
 | 105 | «1最高»; «不由谁定，写死了 人高于manager高于teamlead高于worker 就是sidecar要消息 主进程按优先度，时间排序投递»; «那就4级» | Four levels, fixed by who wrote the message and set by nobody: 1 the user, 2 a manager, 3 a teamlead, 4 a worker | [delivery.md](delivery.md) §6; [chat.md](chat.md) §2 |
 | 106 | «我希望统一成一个机制» | Everything sent to an agent goes through one mechanism with one set of states: a message, a stop of the running turn, a close, the answer to an approval or a question | [delivery.md](delivery.md), whole |
-| 107 | The page "a message's life", second draft, question 1 = a | A message "took effect" when the model gives its first output in the turn the message started, not at the turn's end | [delivery.md](delivery.md) §5; [sidecar.md](sidecar.md) §5.2 |
+| 107 | The page "a message's life", second draft, question 1 = a | A message "took effect" when the model gives its first output in the turn the message started, not at the turn's end. **Replaced on 2026-12-06** («现在的两步保留 条件改成or»): both kinds of evidence are kept and either is enough, the harness's echo of the message or the model's first output after it; one state, not two in sequence | [delivery.md](delivery.md) §5; [sidecar.md](sidecar.md) §5.2 |
 | 108 | «a ；优先级的存储全部设计成数字» | A message written by the system has level 1, like the user's. The whole order is stored as one number (a close, a stop, an answer, then the message levels), not a kind that code maps to an order: smaller first, then the arrival number. The numbers are the design's: 100, 200, 300, 1000, 2000, 3000, 4000, with gaps | [delivery.md](delivery.md) §6; [data.md](data.md) §6.2 |
 | 109 | Question 3 = a | Starvation of a lower level is not handled. The page shows each waiting message's place and how long it has waited | [delivery.md](delivery.md) §6; [chat.md](chat.md) §3.2 |
 | 110 | «先按a做 简单» | After the user stops a running turn the agent takes the next waiting delivery by the ordinary rule; no "held by the user" mark and no "continue". Known: stopping and writing nothing makes the agent go on with what waits. For now | [delivery.md](delivery.md) §7 |
@@ -1098,8 +1098,8 @@ crate exports the SQLite backend; each port method that leans on the backend has
     names, and for every other state that the row does not apply. Among them: a `take`
     that says free → one message `handed`, committed before the `ask` (the daemon killed
     between the two: given in the next `owed`, one write); a turn running → the message
-    stays `waiting` and nothing is given to the sidecar; the echo → `taken`; the first
-    output → `effect`, and a turn that ends with none → `no_effect`; a refusal →
+    stays `waiting` and nothing is given to the sidecar; the echo → `effect`; with no echo, the first
+    output → `effect`; a turn's end moves no message; a refusal →
     `no_effect`; the harness dying after the write → `unknown`, and a later `used` →
     `effect`, while a late echo alone moves nothing; **no arrow that is not in the table** (a model of the table is checked after
     every step of the invariants test). The reply: a post with a certain turn makes it
@@ -1162,7 +1162,7 @@ crate exports the SQLite backend; each port method that leans on the backend has
     first written to it; a request stays pending until its sidecar reports it settled. An
     answer that does not fit is
     refused when written. Each with its own fixture: never marked and the request ended →
-    `moot`, `request_ended`; written, and the harness then said the request is over →
+    `moot`, `request_ended`; written, its exchange with the harness complete (for a reply: the write done) →
     `effect`, **whatever the turn did between** (workriver does not verify what the
     harness did with an answer: decision 169); marked, no outcome, the generation dead →
     `unknown`; refused by the harness → `no_effect`. A stop is `effect` only when the turn's end names it or it was
@@ -1341,11 +1341,14 @@ the eleven fixes interact, how they were reconciled. Nothing is changed silently
 2. **Fix 2 and decision 52 pull apart, and both are kept.** Decision 52 says an approval
    answer whose agent restarted reads "did not take effect". Fix 2 says a request that
    disappeared is not proof the answer had no effect. Reconciled: the *stored* row keeps
-   the facts apart (never written: `moot`, `request_ended`; written, and the agent gone before its request ended:
+   the facts apart (never written: `moot`, `request_ended`; marked, and the agent gone before its exchange was complete:
    `unknown`, which claims nothing about the old write), and the *page* shows the first as
    "not delivered" and the second as "cannot be confirmed". (Revision 3.5: before, both
-   were one receipt code shown as "did not take effect".) Late evidence that
-   names the answer may still promote it to "took effect".
+   were one receipt code shown as "did not take effect".) The one thing that
+   moves such an answer to "took effect" afterwards is its own recorded outcome, `done`,
+   answered, reported late (replayed from the sidecar's file: [delivery.md](delivery.md)
+   row 25). Nothing read of the agent's output does: no later tool result or item is
+   evidence about an answer (decision 169).
 3. **Fix 3 and fix 1 meet at a manager the user closed.** Fix 3 says a known close by the
    user must survive a switch; fix 1 says the new page machine must not guess the old
    manager's state. Reconciled by both of fix 3's options at once, each where it is cheap:

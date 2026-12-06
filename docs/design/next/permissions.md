@@ -211,7 +211,7 @@ reaction named, in one transaction.
 | S4 | `pending` settled | A request of its agent | X19: `approval.settled`; X7 for the answer it is evidence for |
 | S5 | `take` | Its agent's waiting deliveries | X8: at most one, `waiting` to `handed`; then `ask` |
 | S5 | `outcome` of an action (for a prompt its echo); `used` | An action of its agent | X7: the delivery of that action id, on the side that keeps it |
-| S6 | `turn_ended` | A turn of its agent | X18: `agent.turn`; X7 for the stop it is evidence for and for the message it names (no output: `no_effect` or `unknown`; its `reply`), in that delivery's stream |
+| S6 | `turn_ended` | A turn of its agent | X18: `agent.turn`; X7 for the stop it is evidence for and for the `reply` of the message it names, in that delivery's stream |
 | S7 | `closed` | Its agent | X7: every close delivery of that generation takes effect. X18: `agent.closed`, `close_outcome`, once per generation (an earlier generation's outcome in the row does not count); **its tokens end**; X16 |
 | S8 | `notice`, `head` | Its agent | X9: a message for a classifier's refusal; the page is told the output grew |
 

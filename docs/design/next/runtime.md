@@ -51,7 +51,7 @@ The only boundary between the daemon and a harness. JSON-RPC on the WebSocket.
 | Sidecar → daemon, at each connect | `hello {agent, generation, protocol, session?, state, turn, pending, head, harness, version?, runs_model?}` |
 | Daemon → sidecar, the subscription (fixed now, section 12.1) | `owed {requests}` after each `hello`: every delivery handed to this generation that has not ended, close first · `more`: something waits for this agent; no content · `ask {request}`: **one** delivery, in answer to a `take`, sent after its `handed` is committed. A request is `{action, generation}` with `prompt {text}`, `stop {turn}`, `answer {request, option \| answer}` or `close` |
 | Daemon → sidecar, reads (N2) | `read {…}` · `request {request}` · `events {after}` |
-| Sidecar → daemon | `take {free, turn?, open}`: the sidecar asks for one delivery and states its situation · `state` · `pending {added, settled}` · `turn_ended {turn, how, stopped_by?}` (it names no prompt: evidence for every delivery taken in that turn) · `outcome {action, how}` (for a prompt, its echo) · `used {action, turn}` (the model's first output in the turn a prompt started) · `head` · `notice` · `quota {until?}` · `compacted` · `closed {outcome}` |
+| Sidecar → daemon | `take {free, turn?, open}`: the sidecar asks for one delivery and states its situation · `state` · `pending {added, settled}` · `turn_ended {turn, how, stopped_by?}` (it names no prompt: evidence for a stop taken in that turn) · `outcome {action, how}` (for a prompt, its echo) · `used {action, turn}` (the model's first output after a prompt; either of the two makes the message `effect`) · `head` · `notice` · `quota {until?}` · `compacted` · `closed {outcome}` |
 
 **The daemon sends and does not wait.** Nothing it sends has a reply it waits for, except
 the reads, which answer the page's reader and write no row. A request's outcome comes back
@@ -950,8 +950,8 @@ sidecar reports the outcomes again. Then, per kind:
 | S3, S4 | `pending` | Nothing of `agent`: `approval`, by X19 ([inputs.md](inputs.md) section 2.3) | | |
 | S5 | `take` | Nothing of `agent`. At most one delivery of this agent: `waiting` to `handed` (12.1 item 3; X8) | The delivery fits what the `take` says | Hands a second message while one is `handed` or `taken`; hands anything from `agent.state` |
 | S5 | `outcome` of an action (for a prompt its echo) | The delivery of that action (X7), by [delivery.md](delivery.md) section 5.1. The row: `turn` and `working`, only when a prompt's outcome names a turn above the row's | The delivery is `handed` to this agent and generation. For a delivery that is `unknown`: an answer's `outcome`, done, reported later makes it `effect` (row 25); **a prompt's echo leaves it `unknown`** | Moves a row whose turn is already that one or later; moves a delivery that has ended otherwise; **moves anything from `unknown` to `taken`** |
-| S5 | `used` | The message's delivery: `taken` to `effect` (row 21); `unknown` to `effect` (row 25) | The delivery is `taken` in that turn, or `unknown`, for this agent and generation | Anything of `agent` |
-| S6 | `turn_ended` | `turn`, upward only. `state` to `idle`, only when that turn is not below the row's and the row is `working` or `blocked`. The delivery it names: a message `taken` with no output to `no_effect` or `unknown` (rows 22, 23), and its `reply`; a stop to `effect` or `no_effect` (rows 13, 14) | For a delivery (X7): the action it names, with the agent and generation | Changes the row for a turn below the row's. Its evidence is still passed on, and settles only what names it |
+| S5 | `used` | The message's delivery: `handed` to `effect` (row 21; nothing when its echo came first); `unknown` to `effect` (row 25) | The delivery is `handed`, or `unknown`, for this agent and generation | Anything of `agent` |
+| S6 | `turn_ended` | `turn`, upward only. `state` to `idle`, only when that turn is not below the row's and the row is `working` or `blocked`. A message's `reply`, and nothing of its delivery; a stop taken for that turn to `effect`, `no_effect` or `unknown` (rows 21 to 23) | For a delivery (X7): the action it names, with the agent and generation | Changes the row for a turn below the row's. Its evidence is still passed on, and settles only what names it |
 | S7 | `closed` | `state` to `closed`, `closed_generation` with `close_outcome`, the tokens' end; every close delivery of that generation to `effect`, and what waits for the agent by row 9 (the agent is closed); all in one unit on the agent's own side. With no close row for that generation, who closed is workriver | Recorded once per generation: it is skipped only when `closed_generation` is this generation and `close_outcome` is set | Is taken as recorded because an earlier generation's outcome is in the row |
 
 - When its harness dies, the sidecar reports an outcome for everything it was given and
@@ -966,7 +966,7 @@ sidecar reports the outcomes again. Then, per kind:
 - After reporting a turn's end the sidecar reports later activity under a higher turn,
   including an approval arriving after Claude's result. N2 specifies this for real
   harnesses and allows `turn_ended.how` to be unknown. N1 uses the stand-in. A message
-  whose turn's end was missed over a daemon restart stays `taken`, or `effect` without
+  whose turn's end was missed over a daemon restart stays `effect` without
   its `reply`, until the missed notice is replayed by `events {after}`; nothing is
   inferred from a `hello`.
 - N2 must confirm S7's treatment of a close by hand when no close had arrived.
@@ -1055,7 +1055,7 @@ is idle. Two things decide, each in one place:
   writes at once. If its situation changed between the `take` and the `ask` (the harness
   started a turn by itself), or the delivery reaches it only in a later `owed`, it writes
   the prompt all the same; under Codex it joins the running turn, is echoed there and is
-  `taken` there. "Not written" is only for a harness that is not up or gone, and for a
+  `effect` there. "Not written" is only for a harness that is not up or gone, and for a
   close read first. "Between turns" is the condition under which the sidecar asks, not a
   principle (decision 116, [delivery.md](delivery.md) section 8).
 - **One attempt of a kind on an object at a time** ([delivery.md](delivery.md) B5). While a
@@ -1233,7 +1233,7 @@ lock's file names as the sidecar, goes through the sequence for a generation tha
 not answer (sidecar.md 6.4), never through a wait for the lock.
 
 What a sidecar says is section 2's list, with `take`, `outcome {action, how}` and `used`: `how` is
-done (for a prompt the turn its echo is in; for an answer that it was written and the harness then said its request is over; for a
+done (for a prompt the turn its echo is in; for an answer that its exchange with the harness is complete, or the harness said its request is over; for a
 stop that the interrupt was issued or that the turn had already ended), refused (the
 harness refused it outright), not written (closed, the harness is gone, or the request
 ended), or in doubt (written, and the evidence never came). **Fixed now**: these messages and what they mean.

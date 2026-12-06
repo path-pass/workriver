@@ -1099,7 +1099,7 @@ B2) map onto the words; a gate answer and a sweep have a receipt.
 |---|---|---|---|---|
 | **not delivered** | Neutral, a hollow dot | No row yet; `unclaimed`; `waiting` | None yet | Why, when known, the first that holds: "desk-mini offline"; "nobody holds the role"; the hold reason ("this agent's running sidecar is older: delivered after its restart", for a message or a close; "…: this run cannot carry it", for an answer or a stop); else its place and its wait: "2nd in line · 3 min". "Came back 2 times" when `not_made` is above zero. "Take back" on the user's own message (7.1) |
 | **not delivered**, ended | Neutral, a crossed dot | `moot` | — | The reason (below). Nothing to do: it is over |
-| **in progress** | Amber, a moving dot (still under "reduce motion"), and how long | `handed`; `taken` | `accepted` (a sweep) | "in progress · 2 min"; on hover, when it was handed and, for a message, when the harness took it and in which turn |
+| **in progress** | Amber, a moving dot (still under "reduce motion"), and how long | `handed`; `taken` | `accepted` (a sweep) | "in progress · 2 min"; on hover, when it was handed |
 | **took effect** | Water | `effect` | `confirmed` | By kind (below) |
 | **did not take effect** | Neutral | `no_effect` | `not_accepted` | The reason (below) |
 | **cannot be confirmed** | Orange | `unknown` | — | "cannot be confirmed", the agent's present state, and a link to its output since |
@@ -1130,8 +1130,6 @@ section 4.1, its words):
 | `input_lost` | Not shown: there is nothing to show it on |
 | `refused` | "did not take effect: the harness refused it" |
 | `ended_otherwise` | "did not take effect: the turn ended another way" (a stop) |
-| `no_output` | "did not take effect: the turn ended with no output" |
-| `stopped` | "did not take effect: the turn was stopped first" |
 
 A receipt's (inputs.md 1.2): `no_target` "it is not there"; `intent_abandoned` "the
 intent is abandoned"; `voided` "taken back"; `already_answered` "answered by another
