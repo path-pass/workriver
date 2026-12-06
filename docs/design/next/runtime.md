@@ -323,8 +323,8 @@ reports it, and `take.free` is as for any idle agent. The data service, applying
 notice, sets `agent.sign_in_expired_at` (kept, not moved, when already set). A turn of
 any agent of that machine and harness that ends normally (`turn_ended` with `how:
 finished` and no `why`) clears it, in the unit that applies it (12.3, S6), on every agent
-not closed there, not only its own (the user's «a» of 2026-12-06): one success shows the
-sign-in works. **No message is posted for it**: the message above is for quota alone.
+there, closed ones too, not only its own (the user's «a» of 2026-12-06): one success shows
+the sign-in works. **No message is posted for it**: the message above is for quota alone.
 "Needs you" has one line per machine and harness while some agent there, not closed,
 carries `sign_in_expired_at`, with since when (the earliest); it has no control, and it
 leaves when no such agent does. workriver sends no prompt for it either.
@@ -344,7 +344,10 @@ What the user will see:
   succeeds.
 - Whether a harness picks up the new authentication without a restart has not been
   measured; nor has it been measured that the agents of one machine and one harness share
-  one sign-in, which clearing all of them on one success assumes.
+  one sign-in, which clearing all of them on one success assumes. A known consequence, with
+  no check against it: a turn that began before the sign-in expired and ends normally
+  after it clears the fact though the sign-in is still expired; the next failed turn sets
+  it again, so the "needs you" line leaves and comes back with a later "since".
 
 ## 7. Recovery (direction, N2)
 
@@ -989,7 +992,7 @@ sidecar reports the outcomes again. Then, per kind:
 | S5 | `take` | Nothing of `agent`. At most one delivery of this agent: `waiting` to `handed` (12.1 item 3; X8) | The delivery fits what the `take` says | Hands a second message while one is `handed`; hands anything from `agent.state` |
 | S5 | `outcome` of an action (for a prompt: its echo, or the end of the call that wrote it) | The delivery of that action (X7), by [delivery.md](delivery.md) section 5.1. The row: `turn` and `working`, only when a prompt's outcome names a turn above the row's | The delivery is `handed` to this agent and start. For a delivery that is `unknown`: evidence of done reported later makes it `effect` (row 25) | Moves a row whose turn is already that one or later; moves a delivery that has ended otherwise |
 | S5 | `used` | The message's delivery: `handed` to `effect` (row 21; nothing when other evidence came first); `unknown` to `effect` (row 25) | The delivery is `handed`, or `unknown`, for this agent and start | Anything of `agent` |
-| S6 | `turn_ended` | `turn`, upward only. `state` to `idle`, only when that turn is not below the row's and the row is `working` or `blocked`. With `why: sign_in_expired`, `sign_in_expired_at`, set when empty and kept when set; with `how: finished` and no `why`, `sign_in_expired_at` emptied on every agent not closed of that machine and harness, its own included, and the reminder deadline of each other one that is `idle` set from then (section 6). Nothing of any delivery | — | Changes the row for a turn below the row's. Its evidence is still passed on, and settles only what names it |
+| S6 | `turn_ended` | `turn`, upward only. `state` to `idle`, only when that turn is not below the row's and the row is `working` or `blocked`. With `why: sign_in_expired`, `sign_in_expired_at`, set when empty and kept when set; with `how: finished` and no `why`, `sign_in_expired_at` emptied on every agent of that machine and harness, closed ones and its own included, and the reminder deadline of each other one that is `idle` set from then (section 6). Nothing of any delivery | — | Changes the row for a turn below the row's. Its evidence is still passed on, and settles only what names it |
 | S7 | `closed` | `state` to `closed`, `closed_generation` with `close_outcome`, the tokens' end; every close delivery of that start to `effect`, and what waits for the agent by row 9 (the agent is closed); all in one unit. With no close row for that start, who closed is workriver | Recorded once per start: it is skipped only when `closed_generation` is this start and `close_outcome` is set | Is taken as recorded because an earlier start's outcome is in the row |
 
 - When its harness dies, the sidecar reports an outcome for everything it was given and
