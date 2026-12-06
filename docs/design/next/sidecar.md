@@ -3789,8 +3789,9 @@ pipe fails or when a close fences it gives no `Written`, ever. So a death after 
 queueing and before the bytes are out leaves the mark alone: "in doubt" (`gone`),
 `unknown`. The thread already tells a waiting caller whether a write was written
 whole (`write_acked`, which the tests' fail point uses); `Written` is that word, sent
-to the loop without anyone waiting. It is given for an answer's write and for no
-other: nothing else is settled by a write.
+to the loop without anyone waiting. **The thread sends it for every write that names
+an action** (it knows no kinds); **the core acts on it for an answer alone** and
+drops it for a prompt or a stop, which no write settles.
 
 Nothing else is a word about a request or its answer: not an item's start or end, not
 a turn's end, not the order of two frames. **What the harness did with an answer is
@@ -3804,9 +3805,9 @@ An answer: the response. The request over with no answer: the adapter's own
 a request that holds nothing are said by an adapter that has them and by no other;
 the `denied` card is Codex's, and no rule needs it. The adapter's own number of a
 request, and "an answer is written only when its reply can name one call", are
-JSON-RPC's. A prompt's evidence on a harness that does not echo during the turn (the
-reply to the prompt's call as its echo; one prompt outstanding at a time, which is
-proposed and not yet decided) is [delivery.md](delivery.md) section 5.
+JSON-RPC's. A prompt's evidence on a harness that does not echo (the reply to the
+prompt's call, and no live update; one prompt outstanding at a time) is
+[delivery.md](delivery.md) section 5, with the question it leaves for the user.
 
 **What each word names.** A request's identity in the record is the `seq` of its
 `request` row (5.5). The harness's own id is not one: it is used again across launches,
@@ -4736,7 +4737,7 @@ new version.
 | What | Why nothing changes |
 |---|---|
 | `hello` and all its fields; `state`, `stopped`, `quota`, `pending_added`, `pending_settled`, `notice`, `compacted`, `head`, `closed` | They report what is so of the agent and its requests. None is about a delivery |
-| `outcome {seq, action, how, again?}` and the spelling of `done`, `not_written` (`closed`, `harness_gone`, `request_ended`, `cannot_read`, and the added `in_progress` and `nothing_to_stop`; `not_supported` is removed) and `in_doubt` (`no_echo`, `gone`) | The reports of 5.1 of delivery.md are these, read anew by the daemon: prompted is "taken", not "delivered" |
+| `outcome {seq, action, how, again?}` and the spelling of `done`, `not_written` (`closed`, `harness_gone`, `request_ended`, `cannot_read`, and the added `in_progress` and `nothing_to_stop`; `not_supported` is removed) and `in_doubt` (`no_echo`, `gone`) | The reports of 5.1 of delivery.md are these, read anew by the daemon. (As this section was written, prompted was "taken"; it is `effect` now, by either evidence: delivery.md row 21) |
 | `turn_ended {seq, turn, how, stopped_by?, posts}` (`by_action` is removed: an end names no delivery) | It is the evidence of rows 21 to 23 for a stop. It moves no message |
 | `events {after}`, the position, the replay (3.5) | Unchanged |
 | `refused {reason, speaks?, then?}` and the three `then` | Unchanged. What a refused sidecar does with a held prompt has no object any more |

@@ -280,7 +280,7 @@ is never evidence.
 
 | Kind | About to act | Taken | Done | Refused outright | Its object went first |
 |---|---|---|---|---|---|
-| Message | The sidecar's mark before the first byte | — | **Either of two, whichever comes first** (the user's decision of 2026-12-06, «现在的两步保留 条件改成or», which replaces decision 107's two steps in sequence). **The echo**: the harness's own frame that names this message. **The model's first output that is this message's**: live output of the model that the harness's protocol ties to it (below). Output that cannot be tied to one message is evidence of none, and **order in time ties nothing**. Not the turn's end | An error reply to the write that the adapter knows as a refusal | A close was read first |
+| Message | The sidecar's mark before the first byte | — | **Either of two, whichever comes first** (the user's decision of 2026-12-06, «现在的两步保留 条件改成or», which replaces decision 107's two steps in sequence). **The echo**: the harness's own frame that names this message. **The model's output that is this message's**: what the harness's protocol ties to it (below). Output that cannot be tied to one message is evidence of none, and **order in time ties nothing**. Not the turn's end | An error reply to the write that the adapter knows as a refusal | A close was read first |
 | Answer | The mark | — | The sidecar's `outcome`, done, answered, whichever way it came to it (sidecar.md 5.5: the answer's exchange with the harness complete, which for a reply is its write done; or the harness's word that the request is over). The keeper takes that outcome as it is and asks for nothing more. It says nothing of what the harness did with the answer; that is the agent's output | The harness refused the answer | The request was withdrawn or ended before the write |
 | Stop | The mark | — | That turn ended interrupted, and this stop is the one named, or the only one made on it | An error reply to the interrupt | The turn was not running |
 | Close | The mark | — | The harness's processes are gone | — | — |
@@ -298,22 +298,22 @@ nothing else does** (B3: only evidence that names the delivery counts).
 
 | | A harness that echoes during the turn (Codex; Claude Code, N3 states its item) | A harness that does not (an ACP agent, by its schema; none was run) |
 |---|---|---|
-| The echo | The item that carries the action id | **The reply to the call that wrote the prompt** (`session/prompt`), which the protocol ties to it by the call's own id. It comes when the harness has finished with the prompt, at the turn's end |
-| The model's first output that is this message's | The first item of the model that starts after the echo, in the echo's turn | Live output of the model (a message, a thought, a tool call's start) while this prompt's call is outstanding **and is the only one outstanding with that harness**: by the protocol that is this prompt's turn. Not a replay of history, not a session's housekeeping (its mode, its commands, its usage), not a child's output |
-| A prompt that ends with no output | Was `effect` at its echo | `effect` at its reply: the echo comes late, and the next message is then handed |
-| A refused prompt | An error reply to the write | The same |
+| The echo | The item that carries the action id | None |
+| The model's output that is this message's | The first item of the model that starts after the echo, in the echo's turn | **The reply to the call that wrote the prompt** (`session/prompt`), and nothing else: the protocol ties it to the prompt by the call's own id. A `session/update` carries no id of a prompt, so **no live update is evidence**, with one prompt outstanding or with several: the agent's own work may send one first |
+| What that evidence says | The harness has the message | The same, for **any result** of the call, whatever its stop reason (`end_turn`, `cancelled`, `refusal`, `max_tokens`, `max_turn_requests`): the delivery is `effect`. What the turn then did is the turn's end, shown as that and never as the delivery's state |
+| A refused prompt | An error reply to the write | An error reply to the call |
+| The harness gone first | `unknown` | `unknown` |
 
-**So a harness that does not echo during the turn has one prompt outstanding at a
-time. Proposed by the manager; not yet decided by the user.** Its adapter writes no
-prompt while one of its own is outstanding: a message read then (the narrow window of
-decision 116, where a turn began between the `take` and the hand-over) is "not
-written", `in_progress`, and waits again (row 14a), and is handed when the agent is
-free. On such a harness a message therefore never joins a running turn (ACP's base
-protocol does not say that a second prompt joins the first). Without this, two
-prompts would be outstanding with nothing to say whose an output is, and no output
-could be evidence. **A stated limit**: an agent that sends output of work of its own
-while a prompt's call is outstanding cannot be told from that prompt's output; the
-reply, which names the prompt, is not affected.
+**The cost of that, on a harness with no echo, stated for the user** (a question,
+below): its message is shown "in progress" for the whole turn and "took effect" only
+at the turn's end; and **one prompt is outstanding at a time**: its adapter writes no
+prompt while a call of its own is unanswered (ACP's base protocol does not say what a
+second prompt does while one runs), so a message read then is "not written",
+`in_progress`, waits again (row 14a) and is handed when the agent is free. That holds
+wherever a prompt is read with one outstanding: the narrow window of decision 116,
+and a delivery given again in `owed`. Such a harness never has a message join a
+running turn. The other choice, not taken here because it can be wrong: count a live
+update as the message's while exactly one prompt is outstanding.
 
 **What still has a state between `handed` and its end is a stop**: `taken`, when its
 interrupt was written and its turn's end is still to say what became of it. A
@@ -438,10 +438,10 @@ Nothing here is a rule. Each line is what the base rules give for a case.
 | A higher level arrives while lower ones wait | It is handed before them, and never before the message being attempted | B6, B5 |
 | A lower level waits while higher ones keep coming | It waits. Starvation is not handled (decision 109); the page shows each waiting message's place and how long it has waited | B6 |
 | Twenty messages wait | Twenty turns, one after another | B5: one message is attempted at a time |
-| A message was handed and no echo comes | No other message is handed. No time limit ends it (decision 87 says the same). The agent's line says "held at an unconfirmed message", for how long, and how many wait behind it. The user's close ends it; a stop does not (the next row) | B3: time is not evidence |
+| A message was handed and neither of its two evidences has come | No other message is handed (as soon as either comes it is `effect`, and the next may be). No time limit ends it (decision 87 says the same). The agent's line says "held at an unconfirmed message", for how long, and how many wait behind it. The user's close ends it; a stop does not (the next row) | B3: time is not evidence |
 | A stop is given for a turn whose message the harness has not answered yet | The stop waits: the situation states no turn that can be stopped, so its condition is not met, and it is not handed to be reported as done or as too late. When the harness names its turn the sidecar takes again, the stop is handed and the interrupt is written. **If the harness never answers, the stop keeps waiting and the message stays in progress**; the close ends both (the stop `moot`, `agent_closed`; the message `unknown`). The page shows how long the message has been unconfirmed; nothing is settled by that time (decision 87) | B5; decision 137 («sidecar接受停止 不应该是先扣下来 agent回复收到，sidercar执行停止吗») |
 | A stop is given for a turn that holds only open requests | It waits, for the same reason: the harness has no turn to interrupt. When the requests settle the span ends and the stop is `moot`, `turn_ended` (row 9) | B5, B1 |
-| The situation changed between the `take` and the `ask`; or a delivery committed `handed` reaches the sidecar only in a later `owed` | The sidecar makes the attempt it was given: it writes the message. Under Codex it joins the running turn. Nothing else is said or built for this (decision 116, section 8) | B4: the attempt is recorded and is the only one |
+| The situation changed between the `take` and the `ask`; or a delivery committed `handed` reaches the sidecar only in a later `owed` | The sidecar makes the attempt it was given: it writes the message. Under Codex it joins the running turn. Where the adapter cannot write a prompt while one is outstanding (a harness with no echo, section 5), in the window and at an `owed` alike: "not written", `in_progress`, and it waits again (row 14a). Nothing else is said or built for this (decision 116, section 8) | B4: the attempt is recorded and is the only one |
 | The same sidecar connects again | `owed` gives it what was handed to it and has not ended; it answers from its file and acts once. A repeated `take` gives nothing that was handed | B4 |
 | The daemon of the agent's machine is down | Nothing is handed, a stop and a close included. Running turns go on and their evidence is in the sidecar's file | B3, B4: only the keeper records an attempt. The cost was accepted with decision 104 |
 | The agent's running sidecar is older and did not state this kind of request or this shape of answer | The delivery waits and the page says why; other deliveries pass it, as they pass anything whose condition is not met. A message or a close is handed after the agent's restart. An answer or a stop is `moot` when that generation ends: its request or its turn ends with it | B5, B6, B1 |
@@ -452,9 +452,9 @@ Nothing here is a rule. Each line is what the base rules give for a case.
 | A role has no holder; its holder is closed while the message waits | `unclaimed`; back to `unclaimed`. The next holder gets it (decision 112) | B1: the object is not fixed |
 | A message to an agent that is closed | `moot`, `agent_closed` | B2 |
 | A stop of a turn that has ended; an answer to a request that has ended | `moot` | B2 |
-| The user stops a turn | The message of that turn is `effect` already, by its echo or its output, and stays so. An answer to that turn's requests that waits, or was handed and not written, is `moot`; one that was written gets its outcome when its request ends, as any other. What waits is not touched: the harness is between turns and the sidecar takes the next delivery. If the user stops and writes nothing, the agent goes on with what waits; if the user wrote, that message is level 1 and comes next (decision 110) | B2, B5, B6 |
+| The user stops a turn | The message of that turn is `effect` already, by its echo or its output, and stays so. An answer to that turn's requests that waits, or was handed and not written, is `moot`; one whose outcome is recorded keeps it; one marked and still without outcome gets it as any other does (sidecar.md 5.5). What waits is not touched: the harness is between turns and the sidecar takes the next delivery. If the user stops and writes nothing, the agent goes on with what waits; if the user wrote, that message is level 1 and comes next (decision 110) | B2, B5, B6 |
 | A close arrives | The keeper knows from then that the object of every other delivery of that agent is gone (B1); the close's row is that record (no fence). Every other waiting delivery of the agent is `moot` in that unit (a role's message: `unclaimed`), and later arrivals for that agent are `moot`. The close itself waits: nothing of it was attempted | B1, B2 |
-| A close is carried out while things are in progress | The sidecar reports each before `closed`: a message that had its echo or its output is `effect` and stays; written with neither, `unknown`; handed and not yet written, `moot`, `agent_closed`; an answer written whose request has not ended, `unknown`; a stop that was written, `unknown` (its turn ends `unknown`, row 23); one not written, `moot` | B2 |
+| A close is carried out while things are in progress | The sidecar reports each before `closed`: a message that had its echo or its output is `effect` and stays; written with neither, `unknown`; handed and not yet written, `moot`, `agent_closed`; an answer whose outcome is recorded keeps it (`done`, answered, stays `effect`: a close moves nothing that has ended); an answer marked and still without outcome, `unknown`, whatever the shape of its exchange; a stop that was written, `unknown` (its turn ends `unknown`, row 23); one not written, `moot` | B2 |
 | A close and a stop arrive in one unit; a close arrives while a stop waits | The close's arrival makes the stop `moot`, `agent_closed`: its turn is gone for it (B1). Only the close is handed | B1, B6 |
 | A close is written on another machine than the agent's | The close counts, and what waits ends, when it arrives on the agent's side | B3: the keeper acts on what it knows |
 | A close of a generation that is already closed | `effect` (row 6c): at arrival, or when the close before it takes effect | B2: known true |
