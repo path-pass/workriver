@@ -281,7 +281,7 @@ is never evidence.
 | Kind | About to act | Taken | Done | Refused outright | Its object went first |
 |---|---|---|---|---|---|
 | Message | The sidecar's mark before the first byte | **The echo**: the harness's own item that carries the action id | **The model's first output after the echo, in the turn the echo is in** (decision 107). Not the turn's end | An error reply to the write that the adapter knows as a refusal | A close was read first |
-| Answer | The mark | — | The harness took the answer (the adapter's proof), and the request, if it was still open, settled answered: a proof after the request's end makes the answer `effect` and leaves the request as it was settled (row 25) | The harness refused the answer | The request was withdrawn or ended before the write |
+| Answer | The mark | — | The adapter's proof: the observation the answer's option names was read (sidecar.md 5.5: "the command ran", "the turn stopped", …; it does not say that the harness took all the option promises), and the request, if it was still open, settled answered: a proof after the request's end makes the answer `effect` and leaves the request as it was settled (row 25) | The harness refused the answer | The request was withdrawn or ended before the write |
 | Stop | The mark | — | That turn ended interrupted, and this stop is the one named, or the only one made on it | An error reply to the interrupt | The turn was not running |
 | Close | The mark | — | The harness's processes are gone | — | — |
 

@@ -1058,9 +1058,10 @@ still answerable.
   buttons and, when `other` is allowed, a field "another answer". "Send" once all are
   answered.
 - **After sending**: the answers, and the state line, by the one mapping of sidecar.md 5.5.
-  An answer to a question ends `effect` when Codex closed the request and the agent's turn
-  then went on, and its sentence is that observation's: "the request closed and the agent
-  went on". **No "took effect" on this card**: no frame tells workriver what the model was
+  An answer to a question ends "cannot be confirmed" until the use case that checks its
+  observation is merged (sidecar.md 14.1.3, Y8); from then on it ends `effect` when Codex
+  closed the request and a further item of the turn then started, and its sentence is that
+  observation's: "the request closed and the agent went on". **No "took effect" on this card**: no frame tells workriver what the model was
   given (sidecar.md 14.1.3, OPEN 24, the user's to confirm). **Once that was read it stands**:
   a turn interrupted afterwards changes nothing of the card. An answer whose turn was
   interrupted or failed before anything went on ends "cannot be confirmed", with the notice
