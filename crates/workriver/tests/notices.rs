@@ -95,7 +95,7 @@ fn a_message_names_its_conversation() {
     assert_eq!(joined(&got, |n| &n.places), at(&[in_intent(&project, &intent)]));
     // A reply is in its thread, inside the intent: the channel's view, which shows the root's
     // replies, contains it.
-    k.post_at(&intent, Some(&root), None, lead, Recipient::Agent(crew.x.id.clone()), "in the thread");
+    k.post_at(&intent, Some(&root), lead, Recipient::Agent(crew.x.id.clone()), "in the thread");
     let got = take(&notices);
     assert_eq!(joined(&got, |n| &n.places), at(&[in_intent(&project, &intent).with(Within::Conversation(root))]));
 }
@@ -224,7 +224,7 @@ fn a_queue_that_spans_intents_names_its_project() {
     use workriver_unit::Side;
     let k = Keeper::new();
     let (a, b) = (k.w.team("one"), k.w.team("two"));
-    let send = |i: &IntentId, text| k.post_at(i, None, None, Who::Human, Recipient::Agent(k.w.manager.id.clone()), text);
+    let send = |i: &IntentId, text| k.post_at(i, None, Who::Human, Recipient::Agent(k.w.manager.id.clone()), text);
     let first = send(&a.intent, "first");
     let second = send(&b.intent, "second");
     k.arrive(&Side::Project);
@@ -246,7 +246,7 @@ fn a_title_shown_elsewhere_says_everywhere() {
     let k = Keeper::new();
     let (a, b) = (k.w.team("author"), k.w.team("reader"));
     let task = k.w.task(&a, Kind::Implement, None);
-    let msg = k.post_at(&b.intent, None, None, Who::Human, Recipient::Teamlead, task.as_str());
+    let msg = k.post_at(&b.intent, None, Who::Human, Recipient::Teamlead, task.as_str());
     let notices = work_of(&k.w);
     k.w.work().edit_task(&a.tl, &task, &workriver::work::TaskEdit { title: Some("new title".into()), text: None }).unwrap();
     let got = joined(&take(&notices), |n| &n.places);

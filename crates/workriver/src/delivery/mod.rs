@@ -11,23 +11,21 @@
 //! is to be sent (an [`Ask`], `more`, a sweep) is sent by the caller after that unit commits.
 //!
 //! Four rules hold everywhere, each written once:
-//! - One hand ([`Deliveries::take`] and the daemon's attempt in [`Deliveries::dead`]): the
-//!   first by (order number, arrival number) of what can be attempted, its take-back read
+//! - One hand ([`Deliveries::take`] and the daemon's attempt in [`Deliveries::daemon_take`]):
+//!   the first by (order number, written number) of what can be attempted, its take-back read
 //!   first (4.2), B5's exclusion read from the rows of its object.
 //! - One way into waiting: what arrives, is claimed or comes back to waiting has its object
 //!   resolved the same way first: its take-back, its object as its owner shows it, and for a
 //!   message whether the recipient may see its place (4.1's `not_visible`).
-//! - An attempt is of (agent, generation): each one recorded stays, whoever holds the
-//!   delivery after; a sidecar takes only what no attempt of its agent was recorded for at
-//!   its generation or later (B4).
-//! - What is known only grows: the reply, and the turn an echo names.
+//! - Every `handed` row of an agent is its present start's: a start known dead ends all of
+//!   them (rows 17 and 18) before another is claimed (runtime.md 12.4).
 //! - An event is applied whole or not at all. A read of a record another stream writes has
 //!   three answers ([`workriver_unit::Read`]): here (and then yes or no), not here yet, or here and wrong.
 //!   Not here is never taken as no: the entry answers [`Error::NotYet`] and the caller rolls
 //!   its unit back, keeps the position that acknowledges the event, and tries again when that
 //!   stream changes. Here and wrong is a fault, never "not yet".
-//! - One vocabulary of evidence (B3): a dead generation's file is read into the reports the
-//!   sidecar would have sent ([`File`]), and they go through the same table.
+//! - Nothing is read of what a dead start left: what was handed to it is `unknown` (row 17),
+//!   its sender told, and a close handed to it is its sweep's (row 18).
 //!
 //! What it reads of other owners comes through two seams the caller hands it, until those
 //! owners are built: [`Objects`] (what `agents` and `inputs` say of a delivery's object, a
@@ -39,8 +37,9 @@
 //! `ask` it returns after the commit; [`Deliveries::owed`] after a `hello`;
 //! [`Deliveries::report`] and [`Deliveries::turn_ended`] for the sidecar's notices,
 //! [`Deliveries::closed`] for its `closed` and [`Deliveries::harness_gone`] for its
-//! `stopped`; [`Deliveries::posted`] in the unit of a post certain of its turn;
-//! [`Deliveries::dead`] and [`Deliveries::swept`] for a generation known dead and its sweep;
+//! `stopped` (the start's end, which both of them and [`Deliveries::dead`] reach);
+//! [`Deliveries::dead`] and [`Deliveries::swept`] for a generation known dead and its sweep,
+//! [`Deliveries::left_start`] for a start the agent's row has left;
 //! [`Deliveries::claim_one`], [`Deliveries::gone`], [`Deliveries::take_back`] and
 //! [`Deliveries::take_backs`] when objects and things change. After each it tells the agents
 //! of [`Done::more`] `more` and starts the sweeps of [`Done::sweep`].
@@ -56,15 +55,23 @@ use std::collections::BTreeSet;
 
 pub use posts::ChatNotices;
 pub use store::{Delivery, DeliveryChanged, Obj, Origin};
-pub use table::{Change, Event, Evidence, File, Kind, Left, NotWritten, Object, ROWS, Reason, Report, Row, Sender, State, TurnEnd, evidence, step, teaches};
+pub use table::{Arrow, Change, Event, Evidence, Kind, Left, NotWritten, Object, ROWS, Reason, Report, Row, Sender, State, evidence, step};
 
-use workriver_chat::{Chat, ChatStore, Posts, Recipient, Reply, Source, Turn};
+use workriver_chat::{Chat, ChatStore, Recipient, Source};
 use workriver_unit::{Backend, Fault, FaultKind, Side};
 
 use crate::access::Facts;
 use crate::ids::{AgentId, IntentId, MessageId, ProjectId, ThingId};
 use crate::projects::ProjectsStore;
 use store::{Own, Port};
+
+/// A turn: `(agent, generation, turn)` names it (data.md section 3).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Turn {
+    pub agent: AgentId,
+    pub generation: u32,
+    pub n: u32,
+}
 
 /// `delivery`'s storage port, as a bound: its methods are not reachable through it (code.md
 /// 4.5 item 2), as with `merges`.
@@ -77,8 +84,6 @@ const O: Own = Own(());
 /// How many rows one read of a list takes.
 const PAGE: u32 = 64;
 
-const IN_PROGRESS: &[State] = &[State::Handed, State::Taken];
-
 /// What the owners of a delivery's object say of it. It only reads. `agents` and `inputs`
 /// implement it when they are built.
 pub trait Objects<B: Backend>: Send + Sync {
@@ -87,9 +92,6 @@ pub trait Objects<B: Backend>: Send + Sync {
     /// for a role, its holder or none; an answer's request, a stop's turn, a close's
     /// generation. Whether a recipient may see a message's place is delivery's to ask.
     fn object(&self, view: &B::View<'_>, d: &Delivery) -> Result<Object, Fault>;
-    /// Whether the take-back of `d`'s thing was asked, for a thing that is not a message
-    /// (its row's `void_at`). A local thing has none.
-    fn void(&self, view: &B::View<'_>, d: &Delivery) -> Result<bool, Fault>;
     /// The answer `d` carries, as its row holds it; none when that row is not in this copy
     /// yet (an answer always has one).
     fn answer(&self, view: &B::View<'_>, d: &Delivery) -> Result<Option<Answer>, Fault>;
@@ -99,13 +101,13 @@ pub trait Objects<B: Backend>: Send + Sync {
 }
 
 /// Whether `agent`'s `generation` has something unsettled on `side` (runtime.md 12.4): a
-/// delivery handed to it still in progress, a close of it that waits or is handed, an answer
+/// delivery handed to the agent (its present start's), a close of it that waits or is handed, an answer
 /// or a stop of it that waits; and when that generation is `closed` (its close accounted
 /// for), anything that waits for the agent at all, which row 9 ends. A new generation is
 /// claimed, and a new holder takes, only when there is none, read in the claiming unit.
 pub fn unsettled<B: DeliveryStore>(b: &B, view: &B::View<'_>, side: &Side, agent: &AgentId, generation: u32, closed: bool) -> Result<bool, Fault> {
     let o = Obj { kind: Kind::Close, agent: agent.clone(), generation: Some(generation), turn: None, request: None };
-    Ok(!b.handed_to(O, view, side, agent, generation, IN_PROGRESS, None, 1)?.is_empty()
+    Ok(!b.handed(O, view, side, agent, None, 1)?.is_empty()
         || !b.of_object(O, view, side, &o, &[State::Waiting, State::Handed], None, 1)?.is_empty()
         || b.waits(O, view, side, agent, (!closed).then_some(generation))?)
 }
@@ -381,16 +383,6 @@ fn thing_of(action: &str) -> Option<ThingId> {
     ThingId::parse(id).ok()
 }
 
-/// What a reply is known to be only grows (chat.md 3.2): `answered` is certain and stays;
-/// `ended` and `not_answered` are each what a turn's end showed, and neither replaces the
-/// other; nothing known is replaced by less.
-fn grows(old: Option<Reply>, new: Reply) -> Option<Reply> {
-    match (old, new) {
-        (None, n) | (Some(_), n @ Reply::Answered) => Some(n),
-        (Some(o), _) => Some(o),
-    }
-}
-
 fn chat_fault(e: workriver_chat::Error) -> Fault {
     match e {
         workriver_chat::Error::Fault(f) => f,
@@ -432,8 +424,9 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
             if let Some(a) = &c.agent {
                 next.agent = a.clone();
             }
-            next.handed_to = c.handed_to.or(next.handed_to);
-            next.not_made += u32::from(c.not_made);
+            if c.turn.is_some() {
+                next.turn = c.turn;
+            }
             if to == State::Moot {
                 next.reason = self.first_reason(B::view(unit), &next, c.reason)?;
             }
@@ -443,10 +436,6 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
         }
         if c.to.is_some() {
             self.b.update(O, unit, &next)?;
-        }
-        // B4: the attempt is recorded, of (agent, generation), and stays.
-        if let (Some(g), Some(a)) = (c.handed_to, &next.agent) {
-            self.b.attempt(O, unit, &next.thing, a, g)?;
         }
         *d = next;
         self.carry_out(unit, d, &c, done)?;
@@ -471,7 +460,7 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
         if let (true, Some(a)) = (c.more, &d.agent) {
             done.more.insert(a.clone());
         }
-        if let (true, Some(a), Some(g)) = (c.sweep, &d.agent, d.handed_to) {
+        if let (true, Some(a), Some(g)) = (c.sweep, &d.agent, d.generation) {
             let s = Sweep { agent: a.clone(), generation: g, action: d.action() };
             if !done.sweep.contains(&s) {
                 done.sweep.push(s);
@@ -546,21 +535,23 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
             if page.len() < PAGE as usize {
                 return Ok(());
             }
-            after = page.last().map(|w| (w.order_no, w.arrival_no));
+            after = page.last().map(|w| (w.order_no, w.no));
         }
     }
 
-    /// Rows 6 to 6c: gives a thing its row on the unit's side, once, its object resolved the
-    /// one way.
+    /// Rows 1, 2, 6a and 6c: gives a thing its row on the unit's side, once, its object
+    /// resolved the one way; then its take-back if one was asked (rows 8, 4), else a role's
+    /// claim (row 3). Arrival copies between sides and decides nothing the rows do not name.
     fn arrive_row(&self, unit: &mut B::Unit<'_>, mut d: Delivery, void: bool) -> Result<Done, Error> {
         let mut done = Done::default();
         if self.b.get(O, B::view(unit), &d.side, &d.thing)?.is_some() {
             return Ok(done);
         }
         let (also_void, object) = self.resolve(B::view(unit), &d)?;
-        let event = Event::Arrive { void: void || also_void, object };
-        let c = step(None, d.kind, &event, &d.by).ok_or_else(|| broken(format!("no arrival for {:?} {} on {event:?}", d.kind, d.thing)))?;
-        d.state = c.to.ok_or_else(|| broken(format!("an arrival of {} with no state", d.thing)))?;
+        let role = matches!(d.recipient, Some(Recipient::Manager | Recipient::Teamlead));
+        let event = Event::Written { role, object };
+        let c = step(None, d.kind, &event, &d.by).ok_or_else(|| broken(format!("no row writes {:?} {} on {event:?}", d.kind, d.thing)))?;
+        d.state = c.to.ok_or_else(|| broken(format!("a write of {} with no state", d.thing)))?;
         d.reason = c.reason;
         if let Some(a) = &c.agent {
             d.agent = a.clone();
@@ -571,9 +562,14 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
         if c.notify {
             self.notices.failed(unit, &d)?;
         }
-        d.arrival_no = self.b.next_arrival(O, unit)?;
+        d.no = self.b.next_no(O, unit)?;
         self.b.put(O, unit, &d)?;
         self.carry_out(unit, &d, &c, &mut done)?;
+        if void || also_void {
+            self.apply(unit, &mut d, &Event::TakeBack, &mut done)?;
+        } else if d.state == State::Unclaimed {
+            self.enter(unit, &mut d, &mut done)?;
+        }
         Ok(done)
     }
 
@@ -608,7 +604,7 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
         Ok(Paged { items: out, next })
     }
 
-    /// One message's arrival (rows 6 to 6c) on the unit's side, once; the bound of its source
+    /// One message's arrival (rows 1, 2, 6a) on the unit's side, once; the bound of its source
     /// moves to it when `bound` (everything before it in that source arrived). A message that
     /// cannot arrive yet holds itself only: the caller goes on with the next, its bound not
     /// moved.
@@ -637,13 +633,9 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
             request: None,
             at: Some(a.message.clone()),
             order_no: a.order_no,
-            arrival_no: 0,
+            no: 0,
             state: State::Waiting,
             reason: None,
-            handed_to: None,
-            not_made: 0,
-            reply: None,
-            taken_in: None,
             closed_try: None,
         };
         let done = self.arrive_row(unit, d, a.void)?;
@@ -681,11 +673,11 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
     /// at most `limit`, each ended in its own unit ([`Deliveries::take_back`]).
     pub fn withdrawn(&self, view: &B::View<'_>, side: &Side, after: Option<i64>, limit: u32) -> Result<Paged<ThingId, i64>, Fault> {
         let limit = bounded(limit);
-        let page = Paged::of(self.b.withdrawn(O, view, side, after, limit + 1)?, limit, |d| d.arrival_no);
+        let page = Paged::of(self.b.withdrawn(O, view, side, after, limit + 1)?, limit, |d| d.no);
         Ok(Paged { items: page.items.into_iter().map(|d| d.thing).collect(), next: page.next })
     }
 
-    /// Arrival of an answer, a stop or a close (rows 6 to 6c), in the caller's unit of the
+    /// Arrival of an answer, a stop or a close (rows 1, 6a, 6c), in the caller's unit of the
     /// side that keeps it: the unit that writes a local thing, or one for a thing of P.
     pub fn arrive(&self, unit: &mut B::Unit<'_>, t: &NewThing) -> Result<Done, Error> {
         let kind = t.order.kind();
@@ -710,25 +702,21 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
             request,
             at,
             order_no,
-            arrival_no: 0,
+            no: 0,
             state: State::Waiting,
             reason: None,
-            handed_to: None,
-            not_made: 0,
-            reply: None,
-            taken_in: None,
             closed_try: None,
         };
         self.arrive_row(unit, d, false)
     }
 
     /// A role's `unclaimed` messages in a channel on `side`, at most `limit` after `after`
-    /// (their arrival numbers): each is claimed, or ended, in its own unit
+    /// (their written numbers): each is claimed, or ended, in its own unit
     /// ([`Deliveries::claim_one`]).
     #[allow(clippy::too_many_arguments)]
     pub fn unclaimed(&self, view: &B::View<'_>, side: &Side, role: &Recipient, project: &ProjectId, intent: Option<&IntentId>, after: Option<i64>, limit: u32) -> Result<Paged<Delivery, i64>, Fault> {
         let limit = bounded(limit);
-        Ok(Paged::of(self.b.unclaimed(O, view, side, role, project, intent, after, limit + 1)?, limit, |d| d.arrival_no))
+        Ok(Paged::of(self.b.unclaimed(O, view, side, role, project, intent, after, limit + 1)?, limit, |d| d.no))
     }
 
     /// Every `unclaimed` message of a channel claimed or ended, all in the caller's one unit (a
@@ -774,7 +762,7 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
             if page.len() < PAGE as usize {
                 return Ok(());
             }
-            after = page.last().map(|d| d.arrival_no);
+            after = page.last().map(|d| d.no);
         }
     }
 
@@ -803,7 +791,7 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
                     if page.len() < PAGE as usize {
                         break;
                     }
-                    after = page.last().map(|d| d.arrival_no);
+                    after = page.last().map(|d| d.no);
                 }
             }
         }
@@ -829,31 +817,55 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
             if page.len() < PAGE as usize {
                 return Ok(());
             }
-            after = page.last().map(|d| (d.order_no, d.arrival_no));
+            after = page.last().map(|d| (d.order_no, d.no));
         }
     }
 
-    /// Rows 9 and 10, the one entry for "the harness of this generation is gone", which the
-    /// sidecar's `stopped` and `closed` and a generation known dead all reach: what waits of
-    /// its answers and stops went with it (B1); its messages wait for the agent, and its
-    /// closes are decided by their own evidence (`closed`) or by the daemon (`dead`).
+    /// Rows 17, 9 and 10, the one entry for "the agent's present start `generation` is gone"
+    /// (5.1, the start), which the sidecar's `stopped` and `closed` and a start known dead all
+    /// reach, in the unit that records it: what is handed to it and is not a close is
+    /// `unknown`, its sender told (every handed row is the present start's); what waits of its
+    /// answers and stops went with it (B1); its messages wait for the agent, and its closes are
+    /// decided by their own evidence (`closed`) or by the daemon (`dead`).
     pub fn harness_gone(&self, unit: &mut B::Unit<'_>, agent: &AgentId, generation: u32) -> Result<Done, Error> {
+        let side = self.b.unit_side(O, unit);
+        let mut done = Done::default();
+        let mut after = None;
+        loop {
+            let page = self.b.handed(O, B::view(unit), &side, agent, after, PAGE)?;
+            for d in &page {
+                self.apply(unit, &mut d.clone(), &Event::HarnessGone, &mut done)?;
+            }
+            if page.len() < PAGE as usize {
+                break;
+            }
+            after = page.last().map(|d| d.no);
+        }
+        self.waiting_of(unit, agent, generation, &|_| Event::HarnessGone, &mut done)?;
+        Ok(done)
+    }
+
+    /// Rows 9 and 10 for `generation`, a start the agent's row has left: nothing is handed to
+    /// it (every handed row is the present start's), and what waits of its answers and stops
+    /// went with it.
+    pub fn left_start(&self, unit: &mut B::Unit<'_>, agent: &AgentId, generation: u32) -> Result<Done, Error> {
         let mut done = Done::default();
         self.waiting_of(unit, agent, generation, &|_| Event::HarnessGone, &mut done)?;
         Ok(done)
     }
 
+    /// Whether the sender asked to take `d` back: only a message can be (rows 4, 8, 20), and
+    /// its take-back is chat's `void_at` while arrival copies between sides.
     fn void(&self, view: &B::View<'_>, d: &Delivery) -> Result<bool, Fault> {
-        match d.kind {
-            Kind::Message => Ok(self.chat.addressed_one(view, &d.message()?).map_err(chat_fault)?.is_some_and(|a| a.void)),
-            _ if d.origin == Origin::Row => self.objects.void(view, d),
-            _ => Ok(false),
+        if d.kind != Kind::Message {
+            return Ok(false);
         }
+        Ok(self.chat.addressed_one(view, &d.message()?).map_err(chat_fault)?.is_some_and(|a| a.void))
     }
 
     /// Rows 4, 8 and 20: the sender takes a thing back; the answer is the state it is in
-    /// after (`handed` or `taken`: already handed). None when the thing has not arrived
-    /// here: its arrival is row 6b.
+    /// after (`handed`: already handed). None when the thing has not arrived here: its
+    /// arrival reads the take-back.
     pub fn take_back(&self, unit: &mut B::Unit<'_>, thing: &ThingId) -> Result<(Option<State>, Done), Error> {
         let side = self.b.unit_side(O, unit);
         let mut done = Done::default();
@@ -876,11 +888,11 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
     /// B5's exclusion, from the keeper's own rows: an attempt on the object is in progress.
     fn excluded(&self, view: &B::View<'_>, d: &Delivery) -> Result<bool, Fault> {
         let Some(o) = d.object() else { return Ok(false) };
-        Ok(!self.b.of_object(O, view, &d.side, &o, IN_PROGRESS, None, 1)?.is_empty())
+        Ok(!self.b.of_object(O, view, &d.side, &o, &[State::Handed], None, 1)?.is_empty())
     }
 
-    /// The one hand (rows 7 and 18): commits `handed` to `generation` for the first by (order
-    /// number, arrival number) of the agent's waiting deliveries that `by` can attempt now,
+    /// The one hand (rows 7 and 18): commits `handed` for the first by (order number, written
+    /// number) of the agent's waiting deliveries that `by` can attempt now,
     /// and gives it with its content. On the way: one with no attempt possible is passed; a
     /// take-back already asked ends its delivery (row 8). Messages are last in the order and
     /// share one condition (data.md 6.2): when theirs is not met the walk stops there.
@@ -901,10 +913,9 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
                 if !meets || self.excluded(B::view(unit), d)? {
                     continue;
                 }
-                // A sidecar's attempt: what it carries, and no attempt recorded for its agent
-                // at its generation or later (B4: an attempt not made is tried by the next).
+                // A sidecar's attempt: what it carries.
                 if let By::Sidecar(_, c) = by
-                    && (!c.what.iter().any(|w| w == d.kind.carried_as()) || self.b.attempted(O, B::view(unit), &d.side, &d.thing, agent, generation)?)
+                    && !c.what.iter().any(|w| w == d.kind.carried_as())
                 {
                     continue;
                 }
@@ -933,7 +944,7 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
             if page.len() < PAGE as usize {
                 return Ok(None);
             }
-            after = page.last().map(|d| (d.order_no, d.arrival_no));
+            after = page.last().map(|d| (d.order_no, d.no));
         }
     }
 
@@ -969,22 +980,23 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
         })
     }
 
-    /// Row 12: what was handed to `generation` and has not ended, every one, close first.
+    /// Row 12: what is handed to the agent (its present start, `generation`), every one, close
+    /// first.
     /// It is read page by page; what it owes is every request, whole: when one's content
     /// cannot be read in this copy the answer is [`Error::NotYet`], never a shorter list.
     pub fn owed(&self, view: &B::View<'_>, side: &Side, agent: &AgentId, generation: u32) -> Result<Vec<Ask>, Error> {
         let mut all = Vec::new();
         let mut after = None;
         loop {
-            let page = self.b.handed_to(O, view, side, agent, generation, IN_PROGRESS, after, PAGE)?;
-            after = page.last().map(|d| d.arrival_no);
+            let page = self.b.handed(O, view, side, agent, after, PAGE)?;
+            after = page.last().map(|d| d.no);
             let last = page.len() < PAGE as usize;
             all.extend(page);
             if last {
                 break;
             }
         }
-        all.sort_by_key(|d| (d.order_no, d.arrival_no));
+        all.sort_by_key(|d| (d.order_no, d.no));
         let mut asks = Vec::new();
         for d in all {
             asks.push(Ask { action: d.action(), generation, what: self.what(view, &d)? });
@@ -992,43 +1004,21 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
         Ok(asks)
     }
 
-    /// The delivery an action id names, of the agent and handed to `generation`.
-    fn named(&self, view: &B::View<'_>, side: &Side, agent: &AgentId, generation: u32, action: &str) -> Result<Option<Delivery>, Error> {
+    /// The delivery an action id names, of the agent.
+    fn named(&self, view: &B::View<'_>, side: &Side, agent: &AgentId, action: &str) -> Result<Option<Delivery>, Error> {
         let Some(thing) = thing_of(action) else { return Ok(None) };
-        Ok(self.b.get(O, view, side, &thing)?.filter(|d| d.action() == action && d.agent.as_ref() == Some(agent) && d.handed_to == Some(generation)))
+        Ok(self.b.get(O, view, side, &thing)?.filter(|d| d.action() == action && d.agent.as_ref() == Some(agent)))
     }
 
-    /// Rows 11, 13 to 16, 21, 25: the sidecar of `generation` reports of the delivery its
-    /// action id names, in the caller's unit. A report of another generation, one that names
-    /// no delivery of the agent, or one whose turn is not the turn known of it, is no evidence
-    /// about it and changes nothing. The turn a report names is known from then on (B3),
-    /// whatever the state: a late echo after `in_doubt` still binds its turn.
-    pub fn report(&self, unit: &mut B::Unit<'_>, agent: &AgentId, generation: u32, action: &str, report: Report) -> Result<Done, Error> {
+    /// Rows 13 to 16, 21, 25: the bound sidecar of the agent reports of the delivery its
+    /// action id names, in the caller's unit. One that names no delivery of the agent, or is
+    /// not a row's evidence from its state, changes nothing.
+    pub fn report(&self, unit: &mut B::Unit<'_>, agent: &AgentId, action: &str, report: Report) -> Result<Done, Error> {
         let side = self.b.unit_side(O, unit);
         let mut done = Done::default();
-        let Some(mut d) = self.named(B::view(unit), &side, agent, generation, action)? else { return Ok(done) };
-        self.reported(unit, &mut d, report, &mut done)?;
+        let Some(mut d) = self.named(B::view(unit), &side, agent, action)? else { return Ok(done) };
+        self.apply(unit, &mut d, &Event::Report(report), &mut done)?;
         Ok(done)
-    }
-
-    /// The one path of a report about `d`, the sidecar's or one its file proves (B3): the turn
-    /// it names is checked against the one known, or taught where the report is evidence for
-    /// that (row 11); then the table, and what it settles, in the caller's unit. A report of
-    /// another turn than the one known is about something else and proves nothing of `d`.
-    fn reported(&self, unit: &mut B::Unit<'_>, d: &mut Delivery, report: Report, done: &mut Done) -> Result<(), Error> {
-        if let Some(turn) = report.turn() {
-            match (d.taken_in, teaches(d.kind, d.state, &report)) {
-                (Some(known), _) if known != turn => return Ok(()),
-                (Some(_), _) => {}
-                (None, Some(t)) => {
-                    d.taken_in = Some(t);
-                    self.b.update(O, unit, d)?;
-                }
-                // A turn with nothing known to join it to is evidence of nothing.
-                (None, None) => return Ok(()),
-            }
-        }
-        self.apply(unit, d, &Event::Report(report), done)
     }
 
     /// The sidecar's `closed` (rows 6c, 13), or the pass for a generation the agent's row shows
@@ -1066,120 +1056,34 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
     /// sweep is in progress (row 18).
     pub fn sweeping(&self, view: &B::View<'_>, side: &Side, agent: &AgentId, generation: u32, action: &str) -> Result<bool, Fault> {
         let Some(thing) = thing_of(action) else { return Ok(false) };
-        Ok(self.b.get(O, view, side, &thing)?.is_some_and(|d| d.kind == Kind::Close && d.state == State::Handed && d.action() == action && d.agent.as_ref() == Some(agent) && d.handed_to == Some(generation)))
+        Ok(self.b.get(O, view, side, &thing)?.is_some_and(|d| d.kind == Kind::Close && d.state == State::Handed && d.action() == action && d.agent.as_ref() == Some(agent) && d.generation == Some(generation)))
     }
 
-    /// "The agent is closed", one event however it came about (a close's arrival, row 6; its
+    /// "The agent is closed", one event however it came about (a close written, row 1; its
     /// sidecar's own `closed`; the sweep's end): what waits for it ends by row 9, `moot`,
     /// `agent_closed`, its sender told, and a role's message goes back unclaimed.
     fn agent_closed(&self, unit: &mut B::Unit<'_>, agent: &AgentId, done: &mut Done) -> Result<(), Error> {
         self.agent_gone(unit, agent, Reason::AgentClosed, done)
     }
 
-    /// `turn_ended` (rows 21 to 23, 25 and 9): evidence about everything the generation took
-    /// in that turn, joined by the keeper's own rows (B3): each message whose echo named the
-    /// turn ends by how it ended and its reply grows by whether the turn answered it; each stop
-    /// of the turn that was taken (or whose end is `unknown`) by whether `stopped_by` names it;
-    /// a stop of the turn that waits is `moot`. A stop still handed was not taken: the end of
-    /// its turn is no evidence about it.
-    pub fn turn_ended(&self, unit: &mut B::Unit<'_>, turn: &Turn, how: TurnEnd, stopped_by: Option<&str>, posts: Posts) -> Result<Done, Error> {
-        let side = self.b.unit_side(O, unit);
+    /// `turn_ended` (row 9): a turn's end moves no delivery but the stops of that turn that
+    /// wait, which are `moot`, `turn_ended`. What was handed in it ends by its own evidence.
+    pub fn turn_ended(&self, unit: &mut B::Unit<'_>, turn: &Turn) -> Result<Done, Error> {
         let mut done = Done::default();
-        let (agent, g) = (&turn.agent, turn.generation);
-        let mut after = None;
-        loop {
-            let page = self.b.turn_messages(O, B::view(unit), &side, agent, g, turn.n, after, PAGE)?;
-            for d in &page {
-                let mut d = d.clone();
-                // A message's end is by how the turn ended alone: naming is a stop's.
-                self.apply(unit, &mut d, &Event::Report(Report::TurnEnded { how, by_this: false }), &mut done)?;
-                self.reply(unit, &mut d, turn, posts)?;
-            }
-            if page.len() < PAGE as usize {
-                break;
-            }
-            after = page.last().map(|d| d.arrival_no);
-        }
-        let o = Obj { kind: Kind::Stop, agent: agent.clone(), generation: Some(g), turn: Some(turn.n), request: None };
-        let mut after = None;
-        loop {
-            let page = self.b.of_object(O, B::view(unit), &side, &o, &[State::Taken, State::Unknown], after, PAGE)?;
-            for d in &page {
-                let by_this = stopped_by == Some(d.action().as_str());
-                self.apply(unit, &mut d.clone(), &Event::Report(Report::TurnEnded { how, by_this }), &mut done)?;
-            }
-            if page.len() < PAGE as usize {
-                break;
-            }
-            after = page.last().map(|d| d.arrival_no);
-        }
+        let o = Obj { kind: Kind::Stop, agent: turn.agent.clone(), generation: Some(turn.generation), turn: Some(turn.n), request: None };
         self.each_of(unit, &o, &[State::Waiting], &Event::Gone(Reason::TurnEnded), &mut done)?;
         Ok(done)
     }
 
-    /// Writes what the turn showed of a message's reply, as it grows.
-    fn reply(&self, unit: &mut B::Unit<'_>, d: &mut Delivery, turn: &Turn, posts: Posts) -> Result<(), Error> {
-        let shown = self.chat.replied(B::view(unit), &d.message()?, turn, posts).map_err(chat_fault)?;
-        let grown = grows(d.reply, shown);
-        if grown != d.reply {
-            d.reply = grown;
-            self.b.update(O, unit, d)?;
-        }
-        Ok(())
-    }
-
-    /// In the unit of a post certain of its turn: the reply of every message taken in that
-    /// turn grows by it (chat reads whether the post is in that message's place), once the
-    /// turn's end has written one (before, the end reads it). Choosing a place for a post that
-    /// names none is another question ([`Deliveries::bound`]).
-    pub fn posted(&self, unit: &mut B::Unit<'_>, turn: &Turn) -> Result<(), Error> {
-        let side = self.b.unit_side(O, unit);
-        let mut after = None;
-        loop {
-            let page = self.b.turn_messages(O, B::view(unit), &side, &turn.agent, turn.generation, turn.n, after, PAGE)?;
-            for d in page.iter().filter(|d| d.reply.is_some()) {
-                self.reply(unit, &mut d.clone(), turn, Posts::Unknown)?;
-            }
-            if page.len() < PAGE as usize {
-                return Ok(());
-            }
-            after = page.last().map(|d| d.arrival_no);
-        }
-    }
-
-    /// Rows 9, 10, 17, 18: `agent`'s `generation` is known dead, one event for everything of
-    /// it, in the caller's unit: what was handed to it ends by what its file shows (`file`,
-    /// the reader's, given each delivery, in the reports' own terms), a close handed to it
-    /// being swept (row 18, [`Done::sweep`]); its harness is gone with it
-    /// ([`Deliveries::harness_gone`]). The daemon's attempt at a close that waits is its own
-    /// entry ([`Deliveries::daemon_take`]).
-    pub fn dead(&self, unit: &mut B::Unit<'_>, agent: &AgentId, generation: u32, file: &dyn Fn(&Delivery) -> File) -> Result<Done, Error> {
-        let side = self.b.unit_side(O, unit);
-        let mut done = Done::default();
-        let mut after = None;
-        loop {
-            let page = self.b.handed_to(O, B::view(unit), &side, agent, generation, IN_PROGRESS, after, PAGE)?;
-            for d in &page {
-                let mut d = d.clone();
-                let file = file(&d);
-                // What the file proves goes the live report's one path, in order; what is
-                // still in progress after it ends by how far the record went (row 17).
-                if let File::Proves(reports) = &file {
-                    for r in reports {
-                        self.reported(unit, &mut d, r.clone(), &mut done)?;
-                    }
-                }
-                if d.state.in_progress() {
-                    self.apply(unit, &mut d, &Event::Dead(file), &mut done)?;
-                }
-            }
-            if page.len() < PAGE as usize {
-                break;
-            }
-            after = page.last().map(|d| d.arrival_no);
-        }
-        let gone = self.harness_gone(unit, agent, generation)?;
-        done.more.extend(gone.more);
+    /// Rows 9, 10, 17, 18: `agent`'s `generation`, its present start, is known dead, in the
+    /// caller's unit: nothing is read of what it left. The start is gone
+    /// ([`Deliveries::harness_gone`]), and a close handed to it is its sweep's (row 18,
+    /// [`Done::sweep`]). The daemon's attempt at a close that waits is its own entry
+    /// ([`Deliveries::daemon_take`]).
+    pub fn dead(&self, unit: &mut B::Unit<'_>, agent: &AgentId, generation: u32) -> Result<Done, Error> {
+        let mut done = self.harness_gone(unit, agent, generation)?;
+        let o = Obj { kind: Kind::Close, agent: agent.clone(), generation: Some(generation), turn: None, request: None };
+        self.each_of(unit, &o, &[State::Handed], &Event::Dead, &mut done)?;
         Ok(done)
     }
 
@@ -1194,19 +1098,28 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
     }
 
     /// What the keeper's rows on `side` may owe that only the daemon's pass acts on, page by
-    /// page after `after` ([`DeliveryStore`]'s `owing`): each agent and generation with a
-    /// delivery that has not ended (in progress, a close open, an answer or a stop waiting),
-    /// and each agent with a message waiting (no generation). The pass reads the agent's row
+    /// page after `after` ([`DeliveryStore`]'s `owing`): each agent and generation with an
+    /// answer, a stop or a close that waits or is handed, and each agent with a message that
+    /// waits or is handed (no generation). The pass reads the agent's row
     /// to know whether its object is gone.
     pub fn owing(&self, view: &B::View<'_>, side: &Side, after: Option<(&AgentId, Option<u32>)>, limit: u32) -> Result<Paged<OwingKey, OwingKey>, Fault> {
         let limit = bounded(limit);
         Ok(Paged::of(self.b.owing(O, view, side, after, limit + 1)?, limit, Clone::clone))
     }
 
-    /// Whether something other than a close is in progress handed to `agent`'s `generation` on
-    /// `side`.
-    pub fn in_progress(&self, view: &B::View<'_>, side: &Side, agent: &AgentId, generation: u32) -> Result<bool, Fault> {
-        Ok(self.b.handed_to(O, view, side, agent, generation, IN_PROGRESS, None, PAGE)?.iter().any(|d| d.kind != Kind::Close))
+    /// Whether something other than a close is handed to `agent` on `side`.
+    pub fn in_progress(&self, view: &B::View<'_>, side: &Side, agent: &AgentId) -> Result<bool, Fault> {
+        let mut after = None;
+        loop {
+            let page = self.b.handed(O, view, side, agent, after, PAGE)?;
+            if page.iter().any(|d| d.kind != Kind::Close) {
+                return Ok(true);
+            }
+            if page.len() < PAGE as usize {
+                return Ok(false);
+            }
+            after = page.last().map(|d| d.no);
+        }
     }
 
     /// The closes of `agent`'s `generation` on `side` that are handed: each its sweep in
@@ -1227,37 +1140,9 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
         Ok(Paged::of(self.b.roles_unclaimed(O, view, side, after, limit + 1)?, limit, Clone::clone))
     }
 
-    /// Row 17a: what was handed to the agent's `generation` on a former page machine cannot
-    /// be known.
-    pub fn not_knowable(&self, unit: &mut B::Unit<'_>, agent: &AgentId, generation: u32) -> Result<Done, Error> {
-        let side = self.b.unit_side(O, unit);
-        let mut done = Done::default();
-        let mut after = None;
-        loop {
-            let page = self.b.handed_to(O, B::view(unit), &side, agent, generation, IN_PROGRESS, after, PAGE)?;
-            for d in &page {
-                self.apply(unit, &mut d.clone(), &Event::NotKnowable, &mut done)?;
-            }
-            if page.len() < PAGE as usize {
-                return Ok(done);
-            }
-            after = page.last().map(|d| d.arrival_no);
-        }
-    }
-
     /// A thing's delivery on a side.
     pub fn delivery(&self, view: &B::View<'_>, side: &Side, thing: &ThingId) -> Result<Option<Delivery>, Fault> {
         self.b.get(O, view, side, thing)
-    }
-
-    /// The message the agent took in that turn (row 11), which is where its post without a
-    /// place goes (`access::chat::post_place`): only when exactly one was taken in it
-    /// (chat.md 3.2: only with certainty).
-    pub fn bound(&self, view: &B::View<'_>, side: &Side, turn: &Turn) -> Result<Option<MessageId>, Fault> {
-        match self.b.turn_messages(O, view, side, &turn.agent, turn.generation, turn.n, None, 2)?.as_slice() {
-            [d] => d.message().map(Some),
-            _ => Ok(None),
-        }
     }
 
     /// Calls `f` after every committed change to the deliveries.

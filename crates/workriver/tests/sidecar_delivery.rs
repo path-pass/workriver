@@ -9,7 +9,7 @@
 //! Every move of every case must be an arrow of the document's table.
 //!
 //! Two parts. The first is a table with one case per row of section 4 that a sidecar's
-//! report or file drives, named by the row's number; the rows that are the daemon's alone
+//! report or death drives, named by the row's number; the rows that are the daemon's alone
 //! are listed, and the table is held to the document. The second drives random histories
 //! and checks invariants that name no scenario. `DELIVERY_SEED=<n>` replays one history,
 //! `DELIVERY_HISTORIES=<n>` sets how many run.
@@ -35,7 +35,6 @@ use workriver_sidecar::protocol::ToDaemon;
 use workriver_store::rusqlite;
 
 const M1: &str = "m1";
-const M2: &str = "m2";
 
 /// One agent's world: worker `x` of the crew, its sidecar, and the daemon.
 struct World {
@@ -213,7 +212,7 @@ impl World {
         self.t.rig(&self.t.x(), |r| r.path.clone())
     }
 
-    /// The generation is known dead (its sidecar killed, or exited): the daemon reads its
+    /// The generation is known dead (its sidecar killed, or exited): nothing is read of its
     /// file.
     fn dead(&self) {
         self.t.held.borrow_mut().clear();
@@ -276,7 +275,7 @@ impl World {
             // Every move is an arrow of section 4.
             assert!(self.doc.iter().any(|r| arrow(r, *kind, *from, *to)), "[grows] {thing} {kind:?}: {from:?} → {to:?} is no arrow of delivery.md");
             // Back to waiting only when no attempt that may have reached the object was made.
-            if *to == State::Waiting && from.is_some_and(|f| matches!(f, State::Handed | State::Taken)) {
+            if *to == State::Waiting && *from == Some(State::Handed) {
                 let d = self.t.row(&ThingId::parse(thing).unwrap());
                 assert_eq!(self.t.writes.borrow().get(&d.action()).copied().unwrap_or(0), 0, "[attempt] {thing} back to waiting after it was written");
             }
@@ -285,7 +284,7 @@ impl World {
         let raw = self.t.k.w.n.raw();
         let busy: i64 = raw
             .query_row(
-                "SELECT count(*) FROM (SELECT count(*) AS n FROM delivery WHERE state IN ('handed', 'taken')
+                "SELECT count(*) FROM (SELECT count(*) AS n FROM delivery WHERE state = 'handed'
                  GROUP BY owner, agent_id, kind, CASE WHEN kind = 'message' THEN 0 ELSE generation END, CASE WHEN kind = 'stop' THEN turn ELSE 0 END, CASE WHEN kind = 'answer' THEN request ELSE 0 END) WHERE n > 1",
                 [],
                 |r| r.get(0),
@@ -297,7 +296,7 @@ impl World {
             panic!("[once] {a} written {n} times");
         }
         // The live sidecar holds nothing that waits (a killed one may leave a row read and
-        // nothing more: row 17 reads it).
+        // nothing more: nothing is read of it, row 17).
         if !self.connected() || self.exited() {
             return;
         }
@@ -329,10 +328,10 @@ use State::*;
 
 // ---- the table ------------------------------------------------------------------------
 
-fn row_6() {
+fn row_1() {
     let w = World::idle();
     w.message(M1, 1);
-    w.expect("6", M1, None, Waiting);
+    w.expect("1", M1, None, Waiting);
 }
 
 fn row_6c() {
@@ -377,23 +376,8 @@ fn row_10() {
     w.dead();
     assert_eq!(w.state(M1), Waiting, "a waiting message outlives its generation");
     w.next();
-    assert_eq!(w.get(M1).handed_to, Some(2));
+    assert_eq!(w.state(M1), Handed, "handed to the next start");
     assert_eq!(w.prompt_writes(M1), 1);
-}
-
-fn row_11() {
-    let w = World::idle();
-    w.message(M1, 1);
-    started(&w, "h1");
-    echo(&w, M1, "h1");
-    w.expect("11", M1, Some(Handed), Taken);
-    assert_eq!(w.get(M1).taken_in, Some(1), "the turn the echo named");
-    // A stop whose interrupt was written: the first step of its evidence.
-    let w = World::idle();
-    started(&w, "h1");
-    w.stop("s1", 1);
-    w.line(json!({"t": "interrupted", "turn": "h1"}));
-    w.expect("11", "s1", Some(Handed), Taken);
 }
 
 fn row_12() {
@@ -440,17 +424,16 @@ fn row_14() {
 }
 
 fn row_14a() {
-    // A request the sidecar cannot read, though it stated it carries its kind.
+    // A request the sidecar cannot read, though it stated it carries its kind: that sidecar
+    // would not read it again.
     let w = World::idle();
     started(&w, "h1");
     let seq = request(&w, 1, "h1");
     w.answer("a1", seq, "no-such-option");
-    w.expect("14a", "a1", Some(Handed), Waiting);
-    assert_eq!(w.get("a1").not_made, 1);
+    w.expect_why("14a", "a1", Some(Handed), Moot, Reason::CannotRead);
     // Two calls of one harness's id that both await a reply: a reply cannot say which it
-    // answers, so nothing is written (sidecar.md 14.1.3). Each answer is waiting again,
-    // `not_made` 1; that generation is never handed it again (row 7); at the harness's end
-    // it is moot (row 9).
+    // answers, so nothing is written (sidecar.md 14.1.3). An answer is owed to one request of
+    // that sidecar, and nothing would hand it again: `moot` at once.
     let w = World::idle();
     started(&w, "h1");
     let a = request(&w, 7, "h1");
@@ -458,21 +441,12 @@ fn row_14a() {
     w.answer("b1", b, "accept");
     w.answer("a1", a, "accept");
     for x in ["b1", "a1"] {
-        w.expect("14a", x, Some(Handed), Waiting);
-        assert_eq!(w.get(x).not_made, 1, "{x}");
+        w.expect("14a", x, Some(Handed), Moot);
     }
     w.line(json!({"t": "say", "text": "more"}));
     w.deliver();
-    for x in ["b1", "a1"] {
-        assert_eq!(w.state(x), Waiting, "{x}");
-        assert_eq!(w.get(x).not_made, 1, "{x}: not handed to this generation again");
-    }
     assert!(w.t.rig(&w.t.x(), |r| r.written.iter().all(|(v, _)| v["t"] != "answer")));
-    w.harness_ends();
-    for x in ["b1", "a1"] {
-        assert_eq!(w.state(x), Moot, "{x}");
-    }
-    // A message that reaches a sidecar whose harness is gone.
+    // A message that reaches a sidecar whose harness is gone: waiting again, in its place.
     let w = World::idle();
     w.hold(true);
     w.message(M1, 1);
@@ -480,27 +454,11 @@ fn row_14a() {
     w.line(json!({"t": "fail", "reason": "it broke"}));
     w.deliver();
     w.expect("14a", M1, Some(Handed), Waiting);
-    // ... and the next generation writes it, once (B4: the attempt and its record are of one
-    // generation).
+    // ... and the next start writes it, once.
     w.dead();
     w.next();
-    assert_eq!(w.get(M1).handed_to, Some(2));
     assert_eq!(w.state(M1), Handed);
-    assert_eq!(w.prompt_writes(M1), 1, "the next generation writes it");
-    // A generation killed after it accepted the request and before anything else: the row
-    // `accepted` with no outcome is no attempt, and the next generation writes it once.
-    let w = World::idle();
-    w.hold(true);
-    w.message(M1, 1);
-    w.hold(false);
-    let conn = rusqlite::Connection::open(w.file()).unwrap();
-    conn.execute("INSERT INTO action(id, generation, kind, target, state, outcome, seq, at) VALUES (?1, 1, 'prompt', '{}', 'accepted', NULL, NULL, 't')", [w.action(M1)]).unwrap();
-    drop(conn);
-    w.dead();
-    w.expect("17", M1, Some(Handed), Waiting);
-    w.next();
-    assert_eq!(w.state(M1), Handed);
-    assert_eq!(w.prompt_writes(M1), 1, "the next generation writes it");
+    assert_eq!(w.prompt_writes(M1), 1, "the next start writes it");
 }
 
 fn row_15() {
@@ -537,49 +495,39 @@ fn row_16() {
 }
 
 fn row_17() {
-    // The mark and no echo: cannot be confirmed.
+    // A message written, and its start dies: not knowable.
     let w = World::idle();
     w.message(M1, 1);
     w.dead();
     w.expect("17", M1, Some(Handed), Unknown);
-    // No mark: back to waiting, and a later generation takes it.
+    // A message its sidecar never read: the same, since nothing is read of the dead start.
     let w = World::idle();
     w.hold(true);
     w.message(M1, 1);
     w.hold(false);
     w.dead();
-    w.expect("17", M1, Some(Handed), Waiting);
+    w.expect("17", M1, Some(Handed), Unknown);
     w.next();
-    assert_eq!(w.get(M1).handed_to, Some(2));
-    assert_eq!(w.prompt_writes(M1), 1);
-    // A file that cannot be read is no evidence.
+    assert_eq!(w.state(M1), Unknown, "not handed again");
+    assert_eq!(w.prompt_writes(M1), 0);
+    // A row `accepted` with no outcome in the file changes nothing: the file is not read.
     let w = World::idle();
+    w.hold(true);
     w.message(M1, 1);
-    let path = w.file();
-    for suffix in ["", "-wal", "-shm"] {
-        let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
-    }
+    w.hold(false);
+    let conn = rusqlite::Connection::open(w.file()).unwrap();
+    conn.execute("INSERT INTO action(id, generation, kind, target, state, outcome, seq, at) VALUES (?1, 1, 'prompt', '{}', 'accepted', NULL, NULL, 't')", [w.action(M1)]).unwrap();
+    drop(conn);
     w.dead();
     w.expect("17", M1, Some(Handed), Unknown);
-    // A stop with no mark: its turn went with its generation.
+    // A stop handed: the same.
     let w = World::idle();
     started(&w, "h1");
     w.hold(true);
     w.stop("s1", 1);
     w.dead();
-    w.expect_why("17", "s1", Some(Handed), Moot, Reason::TurnEnded);
-    // The echo, and output never sent: the file's own `used` row decides.
-    let w = World::idle();
-    w.message(M1, 1);
-    started(&w, "h1");
-    echo(&w, M1, "h1");
-    w.offline();
-    w.offline_line(json!({"t": "output", "turn": "h1", "text": "hi"}));
-    w.dead();
-    w.expect("21", M1, Some(Taken), Effect);
-    // The echo's own row cannot be read, its action row and its `used` can: the join of
-    // `used` to the echo is the action row's (B3), and the file decides: the echo and the
-    // output it proves go by their own rows, as a live report's (delivery.md 5.2).
+    w.expect("17", "s1", Some(Handed), Unknown);
+    // The echo and the output the file holds, never sent: nothing is judged from them.
     let w = World::idle();
     w.message(M1, 1);
     let id = w.action(M1);
@@ -587,74 +535,8 @@ fn row_17() {
     w.offline_line(json!({"t": "started", "turn": "h1"}));
     w.offline_line(json!({"t": "echo", "id": id, "turn": "h1"}));
     w.offline_line(json!({"t": "output", "turn": "h1", "text": "hi"}));
-    rusqlite::Connection::open(w.file()).unwrap().execute("UPDATE event SET body = '{' WHERE kind = 'outcome'", []).unwrap();
     w.dead();
-    w.expect("11", M1, Some(Handed), Taken);
-    w.expect("21", M1, Some(Taken), Effect);
-    // A `used` that cannot be joined to its echo (it names another turn) is evidence of
-    // nothing: that delivery stays unknown, and the others are settled all the same.
-    let w = World::idle();
-    w.message(M1, 1);
-    started(&w, "h1");
-    echo(&w, M1, "h1");
-    w.hold(true);
-    w.stop("s1", 1);
-    w.hold(false);
-    w.deliver();
-    w.offline();
-    w.offline_line(json!({"t": "output", "turn": "h1", "text": "hi"}));
-    rusqlite::Connection::open(w.file()).unwrap().execute("UPDATE event SET body = json_set(body, '$.turn', 7) WHERE kind = 'used'", []).unwrap();
-    w.dead();
-    w.expect("17", M1, Some(Taken), Unknown);
-    w.expect("17", "s1", Some(Handed), Unknown);
-    // The evidence of a delivery is the rows that match its whole identity (generation,
-    // action, the echo's turn). An earlier `used` that names the later message, in another
-    // turn, is not its evidence and does not end the search: the later message's own
-    // `used` proves it.
-    let w = World::idle();
-    w.message(M1, 1);
-    started(&w, "h1");
-    echo(&w, M1, "h1");
-    w.line(json!({"t": "output", "turn": "h1", "text": "one"}));
-    w.line(json!({"t": "ended", "turn": "h1", "how": "completed"}));
-    w.message(M2, 1);
-    let id2 = w.action(M2);
-    w.offline();
-    w.offline_line(json!({"t": "started", "turn": "h2"}));
-    w.offline_line(json!({"t": "echo", "id": id2, "turn": "h2"}));
-    w.offline_line(json!({"t": "output", "turn": "h2", "text": "two"}));
-    w.offline_line(json!({"t": "ended", "turn": "h2", "how": "completed"}));
-    let conn = rusqlite::Connection::open(w.file()).unwrap();
-    let first_used: i64 = conn.query_row("SELECT MIN(seq) FROM event WHERE kind = 'used'", [], |r| r.get(0)).unwrap();
-    conn.execute("UPDATE event SET body = json_set(body, '$.action', ?2) WHERE seq = ?1", rusqlite::params![first_used, id2]).unwrap();
-    drop(conn);
-    w.dead();
-    w.expect("21", M2, Some(Taken), Effect);
-    // A stored `used` that matches no delivery of that generation contributes nothing, and
-    // the replay goes on: the message and the stop are settled by what the file shows.
-    let w = World::idle();
-    w.message(M1, 1);
-    started(&w, "h1");
-    echo(&w, M1, "h1");
-    w.hold(true);
-    w.stop("s1", 1);
-    w.hold(false);
-    w.deliver();
-    w.offline();
-    w.offline_line(json!({"t": "output", "turn": "h1", "text": "hi"}));
-    rusqlite::Connection::open(w.file()).unwrap().execute("UPDATE event SET body = json_set(body, '$.action', 'prompt:m9/human') WHERE kind = 'used'", []).unwrap();
-    w.dead();
-    w.expect("17", M1, Some(Taken), Unknown);
-    w.expect("17", "s1", Some(Handed), Unknown);
-    // The position is the last row read, whether or not it gave a notice: a last page that
-    // holds only an unreadable row moves it past that row.
-    let w = World::idle();
-    w.message(M1, 1);
-    w.offline();
-    let head = Reader::open(&w.file()).unwrap().head().unwrap();
-    rusqlite::Connection::open(w.file()).unwrap().execute("INSERT INTO event(seq, generation, turn, kind, at, body) VALUES (?1, 1, 4294967297, 'compacted', 't', '{}')", [head as i64 + 1]).unwrap();
-    w.dead();
-    assert_eq!(w.t.position(&w.t.x()), Some((1, head + 1)), "the position is the last row read");
+    w.expect("17", M1, Some(Handed), Unknown);
 }
 
 fn row_18a() {
@@ -666,60 +548,23 @@ fn row_18a() {
 }
 
 fn row_21() {
+    // A message: its echo, whichever evidence comes first; the turn it names is kept.
     let w = World::idle();
     w.message(M1, 1);
     started(&w, "h1");
     echo(&w, M1, "h1");
+    w.expect("21", M1, Some(Handed), Effect);
+    assert_eq!(w.get(M1).turn, Some(1), "the turn the echo named");
+    // Evidence after it moves nothing.
     w.line(json!({"t": "output", "turn": "h1", "text": "hi"}));
-    w.expect("21", M1, Some(Taken), Effect);
-    let action = w.action(M1);
-    let used: Vec<u32> = w.t.rig(&w.t.x(), |r| {
-        r.sent.iter().filter_map(|f| match f {
-            ToDaemon::Used { action: a, turn, .. } if *a == action => Some(*turn),
-            _ => None,
-        }).collect()
-    });
-    assert_eq!(used, vec![1], "one `used`, in the turn of the echo");
-    // A stop that ended its turn: the turn's end names it.
+    w.line(json!({"t": "ended", "turn": "h1", "how": "completed"}));
+    assert_eq!((w.state(M1), w.get(M1).turn), (Effect, Some(1)));
+    // A stop: its interrupt written.
     let w = World::idle();
     started(&w, "h1");
     w.stop("s1", 1);
     w.line(json!({"t": "interrupted", "turn": "h1"}));
-    w.line(json!({"t": "ended", "turn": "h1", "how": "interrupted"}));
-    w.expect("21", "s1", Some(Taken), Effect);
-}
-
-fn row_22() {
-    let w = World::idle();
-    w.message(M1, 1);
-    started(&w, "h1");
-    echo(&w, M1, "h1");
-    w.line(json!({"t": "ended", "turn": "h1", "how": "completed"}));
-    w.expect_why("22", M1, Some(Taken), NoEffect, Reason::NoOutput);
-    // A stop written, and its turn ended another way (decision 120).
-    let w = World::idle();
-    started(&w, "h1");
-    w.stop("s1", 1);
-    w.line(json!({"t": "ended", "turn": "h1", "how": "completed"}));
-    w.expect_why("22", "s1", Some(Taken), NoEffect, Reason::EndedOtherwise);
-}
-
-fn row_23() {
-    let w = World::idle();
-    w.message(M1, 1);
-    started(&w, "h1");
-    echo(&w, M1, "h1");
-    w.harness_ends();
-    w.expect("23", M1, Some(Taken), Unknown);
-    // A stop whose interrupt's reply was read, and the harness dies before the turn's end:
-    // the reply proves the write only; how the turn ended is not known (B2).
-    let w = World::idle();
-    started(&w, "h1");
-    w.stop("s1", 1);
-    w.line(json!({"t": "nothing", "turn": "h1"}));
-    w.expect("11", "s1", Some(Handed), Taken);
-    w.harness_ends();
-    w.expect("23", "s1", Some(Taken), Unknown);
+    w.expect("21", "s1", Some(Handed), Effect);
 }
 
 fn row_25() {
@@ -731,19 +576,16 @@ fn row_25() {
     assert_eq!(w.state(M1), Unknown);
     started(&w, "h1");
     echo(&w, M1, "h1");
-    assert_eq!(w.state(M1), Unknown, "a late echo alone moves nothing");
-    w.line(json!({"t": "output", "turn": "h1", "text": "hi"}));
     w.expect("25", M1, Some(Unknown), Effect);
 }
 
 /// The rows a sidecar's report or file drives, each with its case.
 const ROWS: &[(&str, fn())] = &[
-    ("6", row_6),
+    ("1", row_1),
     ("6c", row_6c),
     ("7", row_7),
     ("9", row_9),
     ("10", row_10),
-    ("11", row_11),
     ("12", row_12),
     ("13", row_13),
     ("14", row_14),
@@ -753,15 +595,12 @@ const ROWS: &[(&str, fn())] = &[
     ("17", row_17),
     ("18a", row_18a),
     ("21", row_21),
-    ("22", row_22),
-    ("23", row_23),
     ("25", row_25),
 ];
 
-/// The rows that are the daemon's alone: the writing unit, roles, take-back, another
-/// machine, the daemon's own attempt at a close and B7's notice. Nothing a sidecar says is
-/// their event.
-const DAEMONS: &[&str] = &["1", "2", "3", "4", "5", "6a", "6b", "8", "17a", "18", "19", "20", "24"];
+/// The rows that are the daemon's alone: roles, take-back, another machine, the daemon's own
+/// attempt at a close and B7's notice. Nothing a sidecar says is their event.
+const DAEMONS: &[&str] = &["2", "3", "4", "5", "6a", "8", "18", "19", "20", "24"];
 
 #[test]
 fn every_row_a_sidecar_drives_goes_as_the_table_says() {
@@ -1051,8 +890,8 @@ impl History {
         b.read(|v| agents::closes_of(b, v, &a, self.w.g.get())).unwrap().closed()
     }
 
-    /// The generation is over (its sidecar exited, or was killed): the daemon reads its file,
-    /// and the next one binds, until four have run.
+    /// The generation is over (its sidecar exited, or was killed): what was handed to it is
+    /// `unknown`, and the next one binds, until four have run.
     fn generation_over(&mut self) -> bool {
         self.w.dead();
         self.h = Harness::default();
@@ -1146,7 +985,7 @@ impl History {
     fn ended(&self) {
         let raw = self.w.t.k.w.n.raw();
         let busy: Vec<(String, String)> = raw
-            .prepare("SELECT thing_id, state FROM delivery WHERE agent_id = ?1 AND state IN ('handed', 'taken')")
+            .prepare("SELECT thing_id, state FROM delivery WHERE agent_id = ?1 AND state = 'handed'")
             .unwrap()
             .query_map([self.w.t.x().as_str()], |r| Ok((r.get(0)?, r.get(1)?)))
             .unwrap()

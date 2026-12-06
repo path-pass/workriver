@@ -19,7 +19,7 @@ use workriver::delivery::{Deliveries, Delivery, NewThing, Order, Origin, Reason,
 use workriver::ids::{AgentId, MessageId, ThingId};
 use workriver_chat::{Recipient, Who};
 use workriver_sidecar::core::{Effect, Input};
-use workriver_sidecar::file::{Evidence, Notices, Reader, Step};
+use workriver_sidecar::file::Step;
 use workriver_sidecar::protocol::{self as p, Decoded, FromDaemon, ToDaemon};
 use workriver_sidecar::testing::Rig;
 use workriver_store::Sqlite;
@@ -50,18 +50,7 @@ pub struct Machine {
     /// The sweeps running, by action id: one asked again while it runs starts nothing
     /// (sidecar.md 6.0, B4), as the real runtime's.
     pub running: Mutex<HashSet<String>>,
-    /// S3 (sidecar.md 14.1.3): the second marker `FAKE_SESSION=<session>` named for the
-    /// version [`MEASURED`] alone; off, none for any.
-    pub one_version: AtomicBool,
-    /// The processes standing by, each carrying only a second marker: (variable, value, pid).
-    pub standing: Mutex<Vec<(String, String, u32)>>,
-    /// Run once inside the next read of the processes, between the list's two reads of the
-    /// rows.
-    pub during: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
-
-/// The version the tests' function of second markers names one for.
-pub const MEASURED: &str = "1.0";
 
 impl Runtime for Machine {
     fn spawn(&self, launch: &Launch) -> Result<ChildId, Fail> {
@@ -90,36 +79,8 @@ impl Runtime for Machine {
         if self.dead.lock().unwrap().contains(&(agent.clone(), generation)) { Observed::Dead } else { Observed::NotKnown }
     }
 
-    fn evidence(&self, agent: &AgentId, generation: u32, action: &str) -> Evidence {
-        match self.files.lock().unwrap().get(&(agent.clone(), generation)) {
-            Some(path) => Reader::evidence_at(path, generation, action),
-            None => Evidence::Unreadable,
-        }
-    }
-
-    fn notices(&self, agent: &AgentId, generation: u32, after: u64, limit: usize) -> Result<Notices, String> {
-        let path = self.files.lock().unwrap().get(&(agent.clone(), generation)).cloned().ok_or("no file")?;
-        Reader::open(&path).and_then(|r| r.notices(generation, after, limit)).map_err(|e| e.to_string())
-    }
-
-    fn second_marker(&self, _: &str, version: Option<&str>, session: &str) -> Option<(String, String)> {
-        (self.one_version.load(Ordering::SeqCst) && version == Some(MEASURED)).then(|| ("FAKE_SESSION".to_string(), session.to_string()))
-    }
-
-    fn processes(&self, second: &[(String, String)]) -> Result<workriver::agents::Seen, String> {
-        if !self.one_version.load(Ordering::SeqCst) {
-            return Err("the test's machine lists no processes".into());
-        }
-        if let Some(f) = self.during.lock().unwrap().take() {
-            f();
-        }
-        let standing = self.standing.lock().unwrap();
-        let procs = second
-            .iter()
-            .enumerate()
-            .flat_map(|(i, pair)| standing.iter().filter(move |(n, v, _)| (n, v) == (&pair.0, &pair.1)).map(move |(_, _, pid)| (workriver_sidecar::process::Identity { pid: *pid, start: 1, boot: "b".into() }, workriver::agents::SeenBy::Second(i), "standing".to_string())))
-            .collect();
-        Ok(workriver::agents::Seen { boot: "b".into(), procs, dirs: Vec::new(), incomplete: Vec::new() })
+    fn processes(&self) -> Result<workriver::agents::Seen, String> {
+        Err("the test's machine lists no processes".into())
     }
 
     fn deadline(&self, _: &AgentId, _: u32) -> Result<Option<Duration>, String> {
@@ -525,8 +486,7 @@ impl T {
 
     /// What must hold of a request the consumer published, when it published it: its
     /// delivery is recorded handed before it is given, and a message is the first by (order
-    /// number, arrival number) among the agent's messages that wait and may be attempted in
-    /// this generation (delivery.md 6).
+    /// number, written number) among the agent's messages that wait (delivery.md 6).
     fn handed(&self, request: &p::Request) {
         let thing = request.action.split_once(':').map(|(_, rest)| rest.split('/').next().unwrap_or(rest)).unwrap();
         let raw = self.k.w.n.raw();
@@ -538,11 +498,10 @@ impl T {
             .prepare(
                 "SELECT w.thing_id FROM delivery w JOIN delivery h ON h.owner = w.owner AND h.agent_id = w.agent_id
                  WHERE h.thing_id = ?1 AND h.kind = 'message' AND w.kind = 'message' AND w.state = 'waiting'
-                   AND (w.order_no < h.order_no OR (w.order_no = h.order_no AND w.arrival_no < h.arrival_no))
-                   AND NOT EXISTS (SELECT 1 FROM delivery_attempt a WHERE a.thing_id = w.thing_id AND a.owner = w.owner AND a.agent_id = w.agent_id AND a.generation = ?2)",
+                   AND (w.order_no < h.order_no OR (w.order_no = h.order_no AND w.no < h.no))",
             )
             .unwrap()
-            .query_map(workriver_store::rusqlite::params![thing, request.generation], |r| r.get(0))
+            .query_map([thing], |r| r.get(0))
             .unwrap()
             .map(Result::unwrap)
             .collect();

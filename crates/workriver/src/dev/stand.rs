@@ -97,11 +97,6 @@ impl agents::Others<Sqlite> for Stand {
         self.flag(view, &format!("waits:{agent}"))
     }
 
-    /// The stand-in `inputs`: a take-back asked of a thing with a row (`void:<thing>`).
-    fn void(&self, view: &View<'_>, d: &Delivery) -> Result<bool, Fault> {
-        self.flag(view, &format!("void:{}", d.thing))
-    }
-
     /// The stand-in `inputs`: an answer is the option a test set (`option:<thing>:<id>`), or
     /// `accept`.
     fn answer(&self, view: &View<'_>, d: &Delivery) -> Result<Option<Answer>, Fault> {

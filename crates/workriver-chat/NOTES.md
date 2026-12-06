@@ -6,11 +6,11 @@ services.md 11.3 step 2 (one writer in chat: `pos` at the post). What the text s
 not repeated here; these are the places where it is silent or could not be built as written.
 
 **Delivery is not chat's.** Whether a message reached its agent, in what order messages are
-handed over, which turn a delivery is bound to and whether that turn answered it are the
+handed over and which turn a message took effect in are the
 `delivery` module's (`crates/workriver/src/delivery/`, `docs/design/next/delivery.md`): it
 is the only writer of a delivery's state. Chat keeps the messages, their places and their
 `pos` in a channel, and answers `delivery`'s questions about a message (`addressed`, `form`,
-`place_of`, `replied`). Chat has no receipt, no delivery table and no hand-over bounds. What
+`place_of`). Chat has no receipt, no delivery table and no hand-over bounds. What
 arrives on a side (`recipient_side`, `ord`, `Source`, `Seen`) stays as delivery reads it
 until step 3 of services.md 11.3.
 
@@ -66,7 +66,7 @@ until step 3 of services.md 11.3.
     item 3: a place read to its end costs one probe however long its history);
     `message(recipient_side, ord)` for what arrives on a side, in order; the partial
     `message(recipient_side, id) WHERE void_at IS NOT NULL` for the voided ones;
-    `message(author, author_generation, author_turn)` for a turn's posts; the partial
+    the partial
     `message(resend_of)`.
 12. Without statistics SQLite picks other indexes, so the queries name theirs
     (`INDEXED BY`); unit tests assert the plans and the VM steps.

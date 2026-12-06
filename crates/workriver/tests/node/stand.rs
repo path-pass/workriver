@@ -204,13 +204,9 @@ impl Node {
                         request: None,
                         at: None,
                         order_no: 0,
-                        arrival_no: 0,
+                        no: 0,
                         state: delivery::State::Effect,
                         reason: None,
-                        handed_to: None,
-                        not_made: 0,
-                        reply: None,
-                        taken_in: None,
                         closed_try,
                     };
                     delivery::dev::put_delivery(self.b, u, &d)?;

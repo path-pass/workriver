@@ -70,7 +70,7 @@ fn a_backlog_is_caught_up_a_bounded_page_at_a_time() {
         }
     }
     assert_eq!((last, pages), (N, (N as usize - 1).div_ceil(MOST_PER_PAGE as usize)));
-    let next = x.post(&on(X), &lead(), intent_main(), "after the backlog", Routing::default(), AuthorTurn(None)).unwrap();
+    let next = x.post(&on(X), &lead(), intent_main(), "after the backlog", Routing::default()).unwrap();
     let page = x.read(|v| x.chat.read_after(v, &user(), intent_main(), from.clone(), MOST_PER_PAGE)).unwrap();
     assert_eq!(page.messages.iter().map(|m| (m.id.clone(), m.pos)).collect::<Vec<_>>(), [(next, N + 1)]);
 }

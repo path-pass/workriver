@@ -115,8 +115,6 @@ pub trait Others<B: Backend>: Send + Sync {
     /// `work` and `inputs`: the agent waits on the user: a gate of its task is waiting, or
     /// an approval of it is pending (runtime.md 6).
     fn waits_on_user(&self, view: &B::View<'_>, agent: &AgentId) -> Result<bool, Fault>;
-    /// `inputs`: the take-back of a thing with a row of its own was asked (its `void_at`).
-    fn void(&self, view: &B::View<'_>, d: &Delivery) -> Result<bool, Fault>;
     /// `inputs`: the answer an answer's delivery carries, as its row holds it; none when that
     /// row is not in this copy yet.
     fn answer(&self, view: &B::View<'_>, d: &Delivery) -> Result<Option<delivery::Answer>, Fault>;
@@ -166,11 +164,10 @@ fn after(n: u32, what: &str) -> Result<u32, Error> {
 
 /// The entries of one read, grouped by the rows read with it (sidecar.md 6.3): by our exact
 /// marker, the agent's present generation while it is not known dead and its close is not
-/// accounted for, else a leftover; by the second marker (`asked`: whose pair it is), the
-/// agent's while a generation of it is starting or alive, else a leftover; the harness a dead
+/// accounted for, else a leftover; the harness a dead
 /// sidecar left as an entry of its own, found by its record. Each carries its directory's
 /// fence and whether its lock's file names it as the sidecar.
-fn listing(rows: &[Agent], asked: &[(AgentId, (String, String))], seen: Seen) -> Listing {
+fn listing(rows: &[Agent], seen: Seen) -> Listing {
     let row = |id: &AgentId| rows.iter().find(|a| a.id == *id);
     let ended = |a: &Agent| a.state == AgentState::Stopped || a.accounted();
     let dir = |id: &AgentId| seen.dirs.iter().find(|d| d.agent == *id);
@@ -194,21 +191,12 @@ fn listing(rows: &[Agent], asked: &[(AgentId, (String, String))], seen: Seen) ->
         };
         Listed { entry, listed }
     };
-    for (id, by, command) in &seen.procs {
-        match by {
-            SeenBy::Marker { agent, generation, value } => {
-                let listed = match row(agent) {
-                    Some(a) if a.generation == *generation && !ended(a) => ListedAs::Generation,
-                    _ => ListedAs::Leftover,
-                };
-                out.entries.push(entry(id, agent, Found::Marker(format!("{}={value}", workriver_sidecar::launch::MARKER)), listed, command));
-            }
-            SeenBy::Second(i) => {
-                let Some((agent, (name, value))) = asked.get(*i) else { continue };
-                let listed = if row(agent).is_none_or(ended) { ListedAs::LeftoverBySecond } else { ListedAs::Generation };
-                out.entries.push(entry(id, agent, Found::Marker(format!("{name}={value}")), listed, command));
-            }
-        }
+    for (id, SeenBy { agent, generation, value }, command) in &seen.procs {
+        let listed = match row(agent) {
+            Some(a) if a.generation == *generation && !ended(a) => ListedAs::Generation,
+            _ => ListedAs::Leftover,
+        };
+        out.entries.push(entry(id, agent, Found::Marker(format!("{}={value}", workriver_sidecar::launch::MARKER)), listed, command));
     }
     for d in &seen.dirs {
         let Some((id, command)) = &d.left else { continue };
@@ -373,15 +361,14 @@ pub fn claimable(a: &Agent, c: &Closes) -> bool {
     (a.state == AgentState::Stopped && !c.owed()) || (a.state == AgentState::Closed && c.accounted)
 }
 
-/// A new generation of `a` may be claimed: its present one is [`claimable`], its file was
-/// read to its end if it is known dead (no `agent_unread` row: its notices come before any
-/// claim, delivery.md 5.2), and the keeper's rows have nothing unsettled of it (runtime.md
+/// A new generation of `a` may be claimed: its present one is [`claimable`] and the keeper's
+/// rows have nothing unsettled of it (runtime.md
 /// 12.4: nothing handed to it in progress, no close of it waiting or handed, no answer or stop
 /// of it waiting; and, once it is closed, nothing waiting for the agent, which row 9 ends
 /// first). Read in the claiming unit. What waits for a stopped agent is no bar: it goes on
 /// to the next generation.
 pub fn may_claim<B: AgentsStore + DeliveryStore>(b: &B, view: &B::View<'_>, a: &Agent) -> Result<bool, Fault> {
-    Ok(claimable(a, &closes(b, view, a)?) && b.unread(O, view, &a.id)?.is_none() && !delivery::unsettled(b, view, &keeper(a), &a.id, a.generation, a.accounted())?)
+    Ok(claimable(a, &closes(b, view, a)?) && !delivery::unsettled(b, view, &keeper(a), &a.id, a.generation, a.accounted())?)
 }
 
 /// X12's predicate: the project's manager is to run, its project open, unless the user closed
@@ -1071,7 +1058,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
         };
         let routing = access_chat::routing(&by, place, Some(&to), &PlaceFacts { team }, named.as_ref())?;
         let record = workriver_chat::RecordRef { kind: "agent".into(), id: a.id.to_string() };
-        self.chat.post(unit, &by, place.clone(), text, routing, workriver_chat::AuthorTurn(None), Some(record))?;
+        self.chat.post(unit, &by, place.clone(), text, routing, Some(record))?;
         Ok(())
     }
 
@@ -1090,28 +1077,25 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     // --- the list (sidecar.md 6.3) ---
 
     /// The machine page's list of processes (sidecar.md 6.3), made when asked: the runtime's
-    /// one read of the table ([`Runtime::processes`]), asked with the second markers of this
-    /// machine's agents that have a session and whose present generation reported a version
-    /// (the row's `runs_version`, 14.1.3), grouped by their rows. **An entry is one fact**:
+    /// one read of the table ([`Runtime::processes`]): the processes that carry workriver's
+    /// own marker for this data directory, grouped by this machine's agents' rows. **An entry
+    /// is one fact**:
     /// the rows are read before and after the runtime's read (which reads the fences before and
     /// after its own), and the whole is read again while what the grouping uses of them
     /// changed, so no entry pairs what one start showed with the fence of the next.
     pub fn processes(&self) -> Result<Listing, Error> {
         /// What the grouping reads of a row.
-        fn key(a: &Agent) -> (AgentId, u32, bool, Option<String>, String, Option<String>) {
-            (a.id.clone(), a.generation, a.state == AgentState::Stopped || a.accounted(), a.session.clone(), a.harness.clone(), a.runs_version.clone())
+        fn key(a: &Agent) -> (AgentId, u32, bool) {
+            (a.id.clone(), a.generation, a.state == AgentState::Stopped || a.accounted())
         }
         const TRIES: usize = 5;
         let rows = || self.b.read(|view| Ok::<_, Error>(self.b.in_states(O, view, self.me(), &AgentState::ALL)?));
         for _ in 0..TRIES {
             let before = rows()?;
-            let asked: Vec<(AgentId, (String, String))> =
-                before.iter().filter_map(|a| a.session.as_ref().and_then(|s| self.runtime.second_marker(&a.harness, a.runs_version.as_deref(), s)).map(|p| (a.id.clone(), p))).collect();
-            let pairs: Vec<(String, String)> = asked.iter().map(|(_, p)| p.clone()).collect();
-            let seen = self.runtime.processes(&pairs).map_err(|why| Error::Fault(Fault::new(FaultKind::Unavailable, format!("the processes cannot be listed: {why}"))))?;
+            let seen = self.runtime.processes().map_err(|why| Error::Fault(Fault::new(FaultKind::Unavailable, format!("the processes cannot be listed: {why}"))))?;
             let after = rows()?;
             if before.iter().map(key).eq(after.iter().map(key)) {
-                return Ok(listing(&before, &asked, seen));
+                return Ok(listing(&before, seen));
             }
         }
         Err(Error::Fault(Fault::new(FaultKind::Unavailable, format!("the agents changed under {TRIES} reads of the processes in a row"))))

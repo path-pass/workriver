@@ -35,7 +35,7 @@ impl<B: ChatStore + WorkStore + ProjectsStore> ChatPosts<'_, B> {
         if by.side == Side::Project {
             routing.ord = Some(self.counter.next_ord(unit)?);
         }
-        Ok(self.chat.post(unit, &by.scope, channel.clone(), text, routing, by.turn.clone(), Some(record))?)
+        Ok(self.chat.post(unit, &by.scope, channel.clone(), text, routing, Some(record))?)
     }
 }
 

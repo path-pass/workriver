@@ -8,7 +8,7 @@ use workriver_chat::*;
 use workriver_unit::Side;
 
 fn say(n: &Node, place: Place, text: &str) -> MessageId {
-    n.post(&on(X), &worker(), place, text, Routing::default(), AuthorTurn(None)).unwrap()
+    n.post(&on(X), &worker(), place, text, Routing::default()).unwrap()
 }
 
 fn beginnings(n: &Node, scope: &Scope, ids: &[MessageId]) -> Result<Vec<Message>> {
@@ -24,7 +24,7 @@ fn each_message_is_given_as_a_page_gives_it_in_the_order_asked() {
     let root = x.make_task(&on(X), "review", false).unwrap();
     let c = say(&x, in_thread(&root), "in a thread");
     // One from the page machine's side, to the teamlead.
-    let d = x.post(&Side::Project, &user(), intent_main(), "an input", to_lead(), AuthorTurn(None)).unwrap();
+    let d = x.post(&Side::Project, &user(), intent_main(), "an input", to_lead()).unwrap();
 
     let got = beginnings(&x, &user(), &[c.clone(), d.clone(), a.clone(), b.clone()]).unwrap();
     assert_eq!(got.iter().map(|m| m.id.clone()).collect::<Vec<_>>(), [c.clone(), d.clone(), a.clone(), b.clone()]);
@@ -52,7 +52,7 @@ fn what_the_scope_may_not_read_and_what_is_not_here_are_left_out_alike() {
     let root = x.make_task(&on(X), "review", false).unwrap();
     let inside = say(&x, in_thread(&root), "in the thread");
     let outside = say(&x, intent_main(), "outside");
-    let elsewhere = x.post(&on(X), &other_lead(), main_of(OTHER_INTENT), "another intent", Routing::default(), AuthorTurn(None)).unwrap();
+    let elsewhere = x.post(&on(X), &other_lead(), main_of(OTHER_INTENT), "another intent", Routing::default()).unwrap();
     let nowhere = MessageId::parse("0193a000-0000-7000-8000-00000000ffff").unwrap();
     let all = [outside.clone(), inside.clone(), nowhere, elsewhere.clone(), root.clone()];
     // A blind worker: its thread, its root and its replies, and nothing else; no error.

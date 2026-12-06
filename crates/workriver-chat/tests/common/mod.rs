@@ -123,16 +123,16 @@ impl Node {
     }
 
     /// Posts as the caller would: a post for the page machine's side takes the next `ord`.
-    pub fn post(&self, side: &Side, scope: &Scope, place: Place, text: &str, mut routing: Routing, turn: AuthorTurn) -> Result<MessageId> {
+    pub fn post(&self, side: &Side, scope: &Scope, place: Place, text: &str, mut routing: Routing) -> Result<MessageId> {
         if *side == Side::Project && routing.ord.is_none() {
             routing.ord = Some(self.next_ord());
         }
-        self.post_as_is(side, scope, place, text, routing, turn)
+        self.post_as_is(side, scope, place, text, routing)
     }
 
     /// Posts with the routing exactly as given.
-    pub fn post_as_is(&self, side: &Side, scope: &Scope, place: Place, text: &str, routing: Routing, turn: AuthorTurn) -> Result<MessageId> {
-        self.write(side, |u| self.chat.post(u, scope, place.clone(), text, routing.clone(), turn.clone(), None))
+    pub fn post_as_is(&self, side: &Side, scope: &Scope, place: Place, text: &str, routing: Routing) -> Result<MessageId> {
+        self.write(side, |u| self.chat.post(u, scope, place.clone(), text, routing.clone(), None))
     }
 
     pub fn page(&self, scope: &Scope, place: Place) -> Page {
@@ -151,7 +151,7 @@ impl Node {
     /// both when `fail`.
     pub fn make_task(&self, side: &Side, id: &str, fail: bool) -> Result<MessageId> {
         self.write(side, |u| {
-            let root = self.chat.post(u, &system(), intent_main(), &format!("task {id}"), Routing::default(), AuthorTurn(None), Some(RecordRef { kind: "task".into(), id: id.into() }))?;
+            let root = self.chat.post(u, &system(), intent_main(), &format!("task {id}"), Routing::default(), Some(RecordRef { kind: "task".into(), id: id.into() }))?;
             u.conn().execute("INSERT INTO task(id, owner, thread_root) VALUES (?1, ?2, ?3)", params![id, u.owner(), root.as_str()]).map_err(fault)?;
             if fail {
                 return Err(Error::Fault(Fault::new(FaultKind::Refused, "the rule refused after both")));
@@ -235,14 +235,6 @@ pub fn to_manager() -> Routing {
 
 pub fn to_user() -> Routing {
     Routing { recipient: Some(Recipient::Human), side: None, ord: None }
-}
-
-pub fn turn(a: &str, generation: u32, n: u32) -> Turn {
-    Turn { agent: agent(a), generation, n }
-}
-
-pub fn certain(a: &str, generation: u32, n: u32) -> AuthorTurn {
-    AuthorTurn(Some(turn(a, generation, n)))
 }
 
 pub fn refused<T: std::fmt::Debug>(r: Result<T>) -> Refusal {

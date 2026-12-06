@@ -9,12 +9,12 @@ use workriver_chat::*;
 use workriver_unit::Side;
 
 fn say(n: &Node, place: Place, text: &str) -> MessageId {
-    n.post(&on(X), &worker(), place, text, Routing::default(), AuthorTurn(None)).unwrap()
+    n.post(&on(X), &worker(), place, text, Routing::default()).unwrap()
 }
 
 /// An input of the user's to the worker, written in P.
 fn input(n: &Node, place: Place, text: &str) -> MessageId {
-    n.post(&Side::Project, &user(), place, text, to(WORKER, on(X)), AuthorTurn(None)).unwrap()
+    n.post(&Side::Project, &user(), place, text, to(WORKER, on(X))).unwrap()
 }
 
 fn around(n: &Node, scope: &Scope, place: Place, at: &MessageId, limit: u32) -> Result<Page> {
@@ -105,8 +105,8 @@ fn around_one_elsewhere_is_not_here() {
     let n = node(X);
     let root = say(&n, intent_main(), "root");
     let reply = say(&n, in_thread(&root), "reply");
-    let other = n.post(&on(X), &other_lead(), main_of(OTHER_INTENT), "elsewhere", Routing::default(), AuthorTurn(None)).unwrap();
-    let in_project = n.post(&Side::Project, &manager(), project_main(), "in the project", Routing::default(), AuthorTurn(None)).unwrap();
+    let other = n.post(&on(X), &other_lead(), main_of(OTHER_INTENT), "elsewhere", Routing::default()).unwrap();
+    let in_project = n.post(&Side::Project, &manager(), project_main(), "in the project", Routing::default()).unwrap();
     let missing = MessageId::parse("0193a000-0000-7000-8000-00000000abcd").unwrap();
     for (at, place) in [(&reply, intent_main()), (&other, intent_main()), (&in_project, intent_main()), (&missing, intent_main()), (&root, project_main())] {
         assert_eq!(refused(around(&n, &user(), place, at, 10)), Refusal::NoSuchMessage, "{at}");
@@ -114,7 +114,7 @@ fn around_one_elsewhere_is_not_here() {
     // A project's channel, read around and on to its end.
     let p = around(&n, &user(), project_main(), &in_project, 10).unwrap();
     assert_eq!((texts(&p), p.newer.clone()), (vec!["in the project".to_string()], None));
-    n.post(&Side::Project, &manager(), project_main(), "later", Routing::default(), AuthorTurn(None)).unwrap();
+    n.post(&Side::Project, &manager(), project_main(), "later", Routing::default()).unwrap();
     assert_eq!(texts(&after(&n, &user(), project_main(), &p.upto, 10)), ["later"]);
     // A thread holds its root and its replies.
     assert_eq!(texts(&around(&n, &user(), in_thread(&root), &root, 10).unwrap()), ["root", "reply"]);
@@ -215,12 +215,12 @@ fn unread_rows_are_by_conversation_then_pos_with_two_threads_written_in_turn() {
     let b = say(&n, intent_main(), "root b");
     let (first, second) = if a.as_str() < b.as_str() { (a, b) } else { (b, a) };
     for i in 1..=3 {
-        n.post(&on(X), &worker(), in_thread(&second), &format!("second {i}"), to_user(), AuthorTurn(None)).unwrap();
-        n.post(&on(X), &worker(), in_thread(&first), &format!("first {i}"), to_user(), AuthorTurn(None)).unwrap();
+        n.post(&on(X), &worker(), in_thread(&second), &format!("second {i}"), to_user()).unwrap();
+        n.post(&on(X), &worker(), in_thread(&first), &format!("first {i}"), to_user()).unwrap();
     }
-    n.post(&on(X), &lead(), intent_main(), "main", to_user(), AuthorTurn(None)).unwrap();
-    n.post(&on(X), &lead(), intent_main(), "not for the user", Routing::default(), AuthorTurn(None)).unwrap();
-    n.post(&Side::Project, &manager(), project_main(), "project", to_user(), AuthorTurn(None)).unwrap();
+    n.post(&on(X), &lead(), intent_main(), "main", to_user()).unwrap();
+    n.post(&on(X), &lead(), intent_main(), "not for the user", Routing::default()).unwrap();
+    n.post(&Side::Project, &manager(), project_main(), "project", to_user()).unwrap();
     // The mention index's key: the project's channel ('' intent) first, then the intent's main
     // line ('' root), then its threads by root; oldest first inside each.
     let want = ["project", "main", "first 1", "first 2", "first 3", "second 1", "second 2", "second 3"];
@@ -242,9 +242,9 @@ fn unread_rows_are_by_conversation_then_pos_with_two_threads_written_in_turn() {
 #[test]
 fn an_unread_row_is_read_by_r14() {
     let n = node(X);
-    n.post(&on(X), &lead(), intent_main(), "in the intent", to_user(), AuthorTurn(None)).unwrap();
-    n.post(&on(X), &other_lead(), main_of(OTHER_INTENT), "in the other intent", to_user(), AuthorTurn(None)).unwrap();
-    n.post(&Side::Project, &manager(), project_main(), "in the project", to_user(), AuthorTurn(None)).unwrap();
+    n.post(&on(X), &lead(), intent_main(), "in the intent", to_user()).unwrap();
+    n.post(&on(X), &other_lead(), main_of(OTHER_INTENT), "in the other intent", to_user()).unwrap();
+    n.post(&Side::Project, &manager(), project_main(), "in the project", to_user()).unwrap();
     assert_eq!(unread_rows(&n, &user(), Within::All, 50).len(), 3);
     // The user's rows, read under a scope that reads one intent: the others are not among
     // them, whichever way they are asked for.
@@ -264,7 +264,7 @@ fn reply_counts_are_right_at_zero_and_at_800() {
     let busy = say(&n, intent_main(), "800 replies");
     n.write(&on(X), |u| {
         for i in 0..800 {
-            n.chat.post(u, &worker(), in_thread(&busy), &format!("r{i}"), Routing::default(), AuthorTurn(None), None)?;
+            n.chat.post(u, &worker(), in_thread(&busy), &format!("r{i}"), Routing::default(), None)?;
         }
         Ok(())
     })

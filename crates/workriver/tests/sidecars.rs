@@ -28,7 +28,7 @@ fn runtime(data: &Path) -> (Sidecars, Handle) {
 
 /// A runtime whose sidecar is `command` (given the instance directory).
 fn runtime_with(data: &Path, command: &str) -> (Sidecars, Handle) {
-    let s = Settings { data: data.to_owned(), port: 0, path: String::new(), tag: "test".into(), command: vec![command.into()], bounds: Bounds::default(), second: workriver::agents::sidecars::Second::none() };
+    let s = Settings { data: data.to_owned(), port: 0, path: String::new(), tag: "test".into(), command: vec![command.into()], bounds: Bounds::default() };
     let h = Handle::new();
     (Sidecars::new(s, h.clone()), h)
 }
@@ -352,7 +352,7 @@ fn a_log_that_is_not_a_file_refuses_the_spawn() {
 fn a_kill_says_what_it_did() {
     let _one = one_at_a_time();
     let data = tempfile::tempdir().unwrap();
-    let s = Settings { data: data.path().to_owned(), port: 0, path: String::new(), tag: "test".into(), command: vec!["/bin/sh".into(), "-c".into(), "exec /bin/sleep 30".into(), "sh".into()], bounds: Bounds::default(), second: workriver::agents::sidecars::Second::none() };
+    let s = Settings { data: data.path().to_owned(), port: 0, path: String::new(), tag: "test".into(), command: vec!["/bin/sh".into(), "-c".into(), "exec /bin/sleep 30".into(), "sh".into()], bounds: Bounds::default() };
     let h = Handle::new();
     let rt = Sidecars::new(s, h.clone());
     assert_eq!(rt.kill(&AgentId::new(), 1), Killed::NoChild);

@@ -88,9 +88,8 @@ pub struct Merges<'a, B: Backend> {
 /// A turn that is not the caller's is refused at once.
 type Author = Result<Poster, Error>;
 
-fn author<B: ProjectsStore>(c: &Caller<'_, B>, p: &crate::access::Principal<'_>, side: &Side) -> Result<Author, Error> {
-    let turn = c.turn(p)?;
-    Ok(chat::scope(p).map(|scope| Poster { scope, turn, side: side.clone() }))
+fn author(p: &crate::access::Principal<'_>, side: &Side) -> Result<Author, Error> {
+    Ok(chat::scope(p).map(|scope| Poster { scope, side: side.clone() }))
 }
 
 fn found<T>(what: &str, id: &impl std::fmt::Display, t: Option<T>) -> Result<T, Error> {
@@ -121,7 +120,7 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
             if request.machine != self.here.me {
                 return Err(Error::Invalid(format!("{row}: merge request {id} is machine {}'s", request.machine).into()));
             }
-            let by = author(c, &p, &side)?;
+            let by = author(&p, &side)?;
             f(unit, by, row, intent, request)
         })
     }
@@ -140,7 +139,7 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
             let row = authorize(&p, Action::MergeRequest, &Target::intent(&intent.project, &intent.id))?;
             work::require_on_machine(&p, &self.here.me, row)?;
             work::require_working(self.b, view, &self.here.me, row, &intent.id)?;
-            let by = author(c, &p, &side)?;
+            let by = author(&p, &side)?;
             if l.state != LineState::Closed {
                 return Err(Error::Invalid(format!("{row}: line {} is {:?}, not closed", l.no, l.state).into()));
             }
@@ -233,7 +232,7 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
                 return Err(Error::Invalid(format!("{row}: merge request {id} has a result here").into()));
             }
             let merge = self.b.merge_of(O, view, id)?;
-            let by = author(c, &p, &side)?;
+            let by = author(&p, &side)?;
             f(unit, by, row, intent, request, merge)
         })
     }

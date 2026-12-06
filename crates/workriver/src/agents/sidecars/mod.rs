@@ -35,7 +35,6 @@ use workriver_sidecar::process::set::{Kept, Set, Tie};
 
 use axum::extract::ws::WebSocket;
 use workriver_sidecar::dir::{self, Policy};
-use workriver_sidecar::file::{Evidence, Notices, Reader};
 use workriver_sidecar::host::lock;
 use workriver_sidecar::launch::{self as wl, HarnessFile};
 use workriver_sidecar::protocol::{Decoded, FromDaemon, ToDaemon};
@@ -122,27 +121,6 @@ pub struct Settings {
     /// executable, `host`, `--dir`.
     pub command: Vec<OsString>,
     pub bounds: Bounds,
-    /// The adapters' table of second markers (6.2): (harness, version, session) to (variable,
-    /// value).
-    pub second: Second,
-}
-
-/// The adapters' table of second markers the runtime is made with (sidecar.md 6.2, 14.1.2
-/// commit 6): in the product the adapters' (empty until N2.4), in the tests the fake's.
-#[derive(Clone)]
-pub struct Second(pub Arc<dyn Fn(&str, Option<&str>, &str) -> Option<(String, String)> + Send + Sync>);
-
-impl Second {
-    /// No harness names a second marker.
-    pub fn none() -> Second {
-        Second(Arc::new(|_, _, _| None))
-    }
-}
-
-impl std::fmt::Debug for Second {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Second")
-    }
 }
 
 /// How a frame of a connection becomes an event of the queue: the entry's authentication
@@ -537,7 +515,7 @@ impl Sidecars {
             Some(t) if now.duration_since(t) >= self.s.bounds.harness_kill => libc::SIGKILL,
             _ => return,
         };
-        let mut set = Set::recorded(table, sweep::look(&self.s, Vec::new(), None, Vec::new()), vec![Kept::open(id.clone(), Tie::Record, String::new())]);
+        let mut set = Set::recorded(table, sweep::look(&self.s, Vec::new()), vec![Kept::open(id.clone(), Tie::Record, String::new())]);
         set.signal(table, sig);
         let sent = set.entries().iter().any(|e| e.sends() > 0);
         let outcome = set.outcome(table);
@@ -569,7 +547,7 @@ impl Sidecars {
             return Observed::NotKnown;
         }
         let marker = format!("{agent}/{generation}/{}", self.s.tag);
-        match Set::read(table, sweep::look(&self.s, vec![marker], None, Vec::new())) {
+        match Set::read(table, sweep::look(&self.s, vec![marker])) {
             Ok(set) if set.entries().is_empty() && set.incomplete.is_empty() => {
                 lock(&self.pauses).remove(&key);
                 Observed::Dead
@@ -809,20 +787,8 @@ impl Runtime for Sidecars {
         Observed::NotKnown
     }
 
-    fn evidence(&self, agent: &AgentId, generation: u32, action: &str) -> Evidence {
-        Reader::evidence_at(&self.dir(agent).join(wl::OUTPUT_FILE), generation, action)
-    }
-
-    fn notices(&self, agent: &AgentId, generation: u32, after: u64, limit: usize) -> Result<Notices, String> {
-        Reader::open(&self.dir(agent).join(wl::OUTPUT_FILE)).and_then(|r| r.notices(generation, after, limit)).map_err(|e| e.to_string())
-    }
-
-    fn second_marker(&self, harness: &str, version: Option<&str>, session: &str) -> Option<(String, String)> {
-        (self.s.second.0)(harness, version, session)
-    }
-
-    fn processes(&self, second: &[(String, String)]) -> Result<Seen, String> {
-        self.read_processes(second)
+    fn processes(&self) -> Result<Seen, String> {
+        self.read_processes()
     }
 
     /// 6.4: one execution per action id, in a worker of its own; its one `Swept` comes
@@ -855,7 +821,7 @@ mod tests {
 
     fn runtime(data: &Path, command: Vec<OsString>) -> (Sidecars, Handle) {
         let h = Handle::new();
-        let s = Settings { data: data.to_owned(), port: 0, path: String::new(), tag: "test".into(), command, bounds: Bounds::default(), second: Second::none() };
+        let s = Settings { data: data.to_owned(), port: 0, path: String::new(), tag: "test".into(), command, bounds: Bounds::default() };
         (Sidecars::new(s, h.clone()), h)
     }
 

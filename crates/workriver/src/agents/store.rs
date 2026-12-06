@@ -228,19 +228,6 @@ pub trait Port: Backend {
     fn put_stuck(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &AgentId, stuck: &Stuck) -> Result<(), Fault>;
     /// The streak of `agent`'s bindings ends: its row goes.
     fn drop_stuck(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &AgentId) -> Result<(), Fault>;
-    /// The generation of `agent` known dead whose file is not yet read to its end (runtime.md
-    /// 12.4, delivery.md 5.2): what the daemon owes it before any new generation. A local row,
-    /// one per agent, written in the unit that records the death ([`super::Agents::died`]).
-    fn unread(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Option<u32>, Fault>;
-    /// The agents with such a generation on this machine, by agent id after `after`, at most
-    /// `limit`.
-    fn unread_page(&self, own: Own, view: &Self::View<'_>, after: Option<&AgentId>, limit: u32) -> Result<Vec<(AgentId, u32)>, Fault>;
-    /// `agent`'s `generation` is known dead: its file is owed a read to its end, unless that
-    /// generation's death was recorded before (a second record owes nothing more).
-    fn put_unread(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &AgentId, generation: u32) -> Result<(), Fault>;
-    /// `agent`'s `generation`'s file is read to its end (a row of another generation stays
-    /// owed).
-    fn read_to_end(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &AgentId, generation: u32) -> Result<(), Fault>;
     /// Calls `f` after every committed change to these records, outside the unit.
     fn watch(&self, own: Own, f: Box<dyn Fn(AgentsChanged) + Send + Sync>);
 }

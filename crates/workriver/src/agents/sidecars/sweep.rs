@@ -15,10 +15,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use workriver_sidecar::file::Reader;
 use workriver_sidecar::host::lock::Holder;
 use workriver_sidecar::launch as wl;
-use workriver_sidecar::process::set::{Daemon, Index, Kept, Look, Recorded, Set, State, Tie, index};
+use workriver_sidecar::process::set::{Daemon, Index, Kept, Look, Set, State, Tie, index};
 use workriver_sidecar::process::{Identity, System, Table};
 use workriver_sidecar::protocol::{CloseOutcome, Process};
 
@@ -144,12 +143,12 @@ pub(super) fn left(d: &Deadline) -> Result<Duration, String> {
     Ok(Duration::from_nanos(d.at.saturating_sub(clock()?)))
 }
 
-/// What a set is looked for by in the daemon: it acts itself, and is named by `<data>/lock`
-/// (2.1), read again at each send.
-pub(super) fn look(s: &Settings, markers: Vec<String>, second: Option<(String, String)>, sessions: Vec<Recorded>) -> Look {
+/// What a set is looked for by in the daemon: our exact `markers`, nothing else (6.2); it
+/// acts itself, and is named by `<data>/lock` (2.1), read again at each send.
+pub(super) fn look(s: &Settings, markers: Vec<String>) -> Look {
     let lock = s.data.join("lock");
     let daemon = Daemon::read(move || Holder::read(&lock).map(|h| h.identity()));
-    Look { me: std::process::id(), daemon, within: Vec::new(), held: None, markers, by_marker: true, second, sessions, by: None }
+    Look { me: std::process::id(), daemon, within: Vec::new(), held: None, markers, by_marker: true, second: None, sessions: Vec::new(), by: None }
 }
 
 impl Exec {
@@ -298,71 +297,22 @@ impl<'a> Mark<'a> {
     }
 }
 
-/// What a sweep looks for: the exact markers, the second marker, the recorded sessions, and
-/// what it could not look by.
-#[derive(Default)]
-struct By {
-    markers: Vec<String>,
-    second: Option<(String, String)>,
-    sessions: Vec<Recorded>,
-    incomplete: Vec<String>,
-}
-
 impl Exec {
-    /// What the marker sweep takes of `agent`'s generation `h` (6.4): its exact marker; and,
-    /// when `bound` (the lock held and the fence `h`), the second marker of its session and
-    /// the sessions of its recorded commands, read from its rows. **Whether there is anything
-    /// to look by is asked of the launch's record first**: not marked, nothing ran and
-    /// nothing is looked for; marked and no row of it, or no launch record: `incomplete`.
-    fn by_generation(&self, agent: &AgentId, h: u32, bound: bool, by: &mut By) -> Result<(), String> {
-        const UNREAD: &str = "its record could not be read: what carries no marker of ours was not looked for";
-        let marker = format!("{}/{h}/{}", agent.as_str(), self.s.tag);
-        match self.record()?.marked(agent, h)? {
-            Some(false) => return Ok(()),
-            None => {
-                by.markers.push(marker);
-                by.incomplete.push(format!("generation {h} has no launch record: {UNREAD}"));
-                return Ok(());
-            }
-            Some(true) => by.markers.push(marker),
-        }
-        if !bound {
-            return Ok(());
-        }
-        let file = self.s.data.join("agents").join(agent.as_str()).join(wl::OUTPUT_FILE);
-        let rows = Reader::open(&file).and_then(|r| Ok((r.launched(h)?, r.stopped(h)?, r.commands(h)?)));
-        match rows {
-            Ok((Some(l), _, commands)) => {
-                let Some(boot) = l.boot else {
-                    by.incomplete.push(format!("generation {h}'s launch row names no boot: what it recorded ties nothing"));
-                    return Ok(());
-                };
-                if !l.session.is_empty() {
-                    // The version its own `launch` row recorded: a second marker is a finding
-                    // of one version (14.1.3); the agent's row is not read for it.
-                    by.second = (self.s.second.0)(&l.harness, l.version.as_deref(), &l.session);
-                }
-                by.sessions.extend(commands.ran.iter().map(|r| Recorded { sid: r.sid, leader: r.leader, boot: boot.clone() }));
-                by.incomplete.extend(commands.incomplete);
-            }
-            // It ended before it came up: it ran no command, and its marker is all it left.
-            Ok((None, true, _)) => {}
-            Ok((None, false, _)) | Err(_) => by.incomplete.push(format!("generation {h}: {UNREAD}")),
+    /// What the marker sweep takes of `agent`'s generation `h` (6.4): its exact marker, unless
+    /// the launch's record says nothing of it ran (not marked). Nothing is read of what that
+    /// generation wrote (delivery.md row 17): a process that carries no marker of ours is not
+    /// looked for.
+    fn by_generation(&self, agent: &AgentId, h: u32, markers: &mut Vec<String>) -> Result<(), String> {
+        if self.record()?.marked(agent, h)? != Some(false) {
+            markers.push(format!("{}/{h}/{}", agent.as_str(), self.s.tag));
         }
         Ok(())
     }
 
-    /// One scan of what `by` names, the mark written, then the sequence.
-    fn sweep(&self, table: &dyn Table, action: &ActionId, by: By) -> Result<CloseOutcome, String> {
-        let look = look(&self.s, by.markers, by.second, by.sessions);
-        let mut set = if look.markers.is_empty() && look.second.is_none() && look.sessions.is_empty() {
-            Set::recorded(table, look, Vec::new())
-        } else {
-            Set::read(table, look)?
-        };
-        for i in by.incomplete {
-            set.incomplete.push(i);
-        }
+    /// One scan of the `markers`, the mark written, then the sequence.
+    fn sweep(&self, table: &dyn Table, action: &ActionId, markers: Vec<String>) -> Result<CloseOutcome, String> {
+        let look = look(&self.s, markers);
+        let mut set = if look.markers.is_empty() { Set::recorded(table, look, Vec::new()) } else { Set::read(table, look)? };
         self.issue(&mut Mark::new(action), set.interrupted(INTERRUPTED_ENTRY))?;
         Ok(self.end(table, action, std::slice::from_mut(&mut set)))
     }
@@ -497,11 +447,11 @@ impl Exec {
         if fence >= g {
             return superseded();
         }
-        let mut by = By::default();
+        let mut markers = Vec::new();
         for h in 1..g {
-            self.by_generation(agent, h, h == fence, &mut by)?;
+            self.by_generation(agent, h, &mut markers)?;
         }
-        let outcome = self.sweep(&*self.table(), action, by)?;
+        let outcome = self.sweep(&*self.table(), action, markers)?;
         self.done(&action.0, &outcome, false)?;
         self.at("keep", action);
         // Told off while it ran: nothing is kept, the turn and its lock go (one operation).
@@ -509,16 +459,15 @@ impl Exec {
         Ok((outcome, false))
     }
 
-    /// The marker sweep of a dead generation `g`'s close (6.4): its exact marker; with the lock
-    /// and the fence `g`, its session's second marker and its recorded commands' sessions.
+    /// The marker sweep of a dead generation `g`'s close (6.4): its exact marker, under the
+    /// agent's lock.
     fn marker(&self, action: &ActionId, agent: &AgentId, g: u32) -> Result<(CloseOutcome, bool), String> {
         let Some(_turn) = self.hand(agent, action, &|| true)? else {
             return Ok((CloseOutcome::default(), true));
         };
-        let fence = self.fence(agent)?;
-        let mut by = By::default();
-        self.by_generation(agent, g, fence == g, &mut by)?;
-        let outcome = self.sweep(&*self.table(), action, by)?;
+        let mut markers = Vec::new();
+        self.by_generation(agent, g, &mut markers)?;
+        let outcome = self.sweep(&*self.table(), action, markers)?;
         self.done(&action.0, &outcome, false)?;
         Ok((outcome, false))
     }
@@ -540,7 +489,12 @@ fn entry_of(v: &Value) -> Result<Entry, String> {
     let text = |k: &str| v.get(k).and_then(Value::as_str).ok_or_else(bad);
     let found = match v.get("found").ok_or_else(bad)? {
         Value::String(s) if s == "record" => Found::Record,
-        f => Found::Marker(f.get("marker").and_then(Value::as_str).ok_or_else(bad)?.to_string()),
+        // Our marker, `WORKRIVER_AGENT=<value>`: nothing else finds a process (6.2).
+        f => {
+            let m = f.get("marker").and_then(Value::as_str).ok_or_else(bad)?;
+            m.strip_prefix(wl::MARKER).and_then(|v| v.strip_prefix('=')).ok_or_else(bad)?;
+            Found::Marker(m.to_string())
+        }
     };
     let fence = match v.get("fence") {
         Some(Value::Null) => None,
@@ -596,25 +550,25 @@ fn add(out: &mut CloseOutcome, o: CloseOutcome) {
 
 impl Exec {
     /// One entry as a set of its own, by what it was found by (6.4's table): its exact marker,
-    /// the second marker, or its maker's record (checked by the caller, under the lock). Taken
+    /// or its maker's record (checked by the caller, under the lock). Taken
     /// as every entry already taken is, by the admission's one check on the execution's one
     /// listing (`rows`, [`Set::recorded_on`]), a chain stopping at `stops`. With `why`: shown,
     /// never signalled.
     fn entry_set(&self, table: &dyn Table, rows: &Index, e: &Entry, stops: &[u32], why: Option<String>) -> Set {
         let id = Identity { pid: e.pid, start: e.start, boot: e.boot.clone() };
-        let (tie, markers, second) = match &e.found {
-            Found::Marker(m) => match m.split_once('=') {
-                Some((n, v)) if n == wl::MARKER => (Tie::Marker(v.to_string()), vec![v.to_string()], None),
-                Some((n, v)) => (Tie::Second, Vec::new(), Some((n.to_string(), v.to_string()))),
-                None => (Tie::Second, Vec::new(), None),
-            },
-            Found::Record => (Tie::Record, Vec::new(), None),
+        // A marker is ours: the record's read refuses any other ([`entry_of`]).
+        let (tie, markers) = match &e.found {
+            Found::Marker(m) => {
+                let v = m.split_once('=').map_or(m.as_str(), |(_, v)| v).to_string();
+                (Tie::Marker(v.clone()), vec![v])
+            }
+            Found::Record => (Tie::Record, Vec::new()),
         };
         let mut kept = Kept::open(id, tie, listed(e));
         if let Some(why) = why {
             kept.state = State::Unverifiable(why);
         }
-        let mut l = look(&self.s, markers, second, Vec::new());
+        let mut l = look(&self.s, markers);
         l.within = stops.to_vec();
         Set::recorded_on(table, l, vec![kept], rows)
     }
