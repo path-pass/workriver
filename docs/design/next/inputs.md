@@ -100,8 +100,8 @@ delivery's state:
   reconnect) is answered from the record: the recorded outcome, or nothing while its own
   write still awaits confirmation.
 - A sidecar is one process for one start of an agent ([sidecar.md](sidecar.md) section 1).
-  When it is gone, what was handed to it is `unknown` and its sender is told; no file of
-  it is read; a message that waits is handed to the agent's next start
+  When it is gone, what was handed to it is `unknown` and its sender is told; no dead
+  sidecar's file is read for anything; a message that waits is handed to the agent's next start
   ([delivery.md](delivery.md) section 5.2).
 - What the machine's service itself carries out is one attempt as well: one worker ever
   passes an action's `possibly_issued` ([sidecar.md](sidecar.md) 6.0, B4). A sweep cut
@@ -273,14 +273,15 @@ An answer is a delivery of kind `answer` ([delivery.md](delivery.md)); there is 
 ### 2.4 Operation on an agent
 
 The user may stop any agent's current turn and close any agent. Closing leftover processes
-is the user's alone. A teamlead does the first two to its own workers with a local command.
+is the user's alone. A teamlead does the first two to its own workers with a command.
 
 **A stop and a close are deliveries** ([delivery.md](delivery.md)): order numbers 200 and
 100, so they are handed before any message that waits. A stop fits while the turn it names
 runs; a close always fits. **With no sidecar connected a stop waits, and a close waits
 unless its sidecar is known dead: then the machine's service carries it out.** A teamlead's
 command writes its delivery row itself (`origin` `local`) in the command's own unit, and
-answers from it at once. **That row is what says a close of that start was asked**:
+answers from it there, without waiting for any delivery; while its machine is cut off the
+command is kept like any other ([services.md](services.md) section 7). **That row is what says a close of that start was asked**:
 while a close of (agent, start) is `waiting`, `handed` or `effect`,
 the other deliveries of the agent have no object ([delivery.md](delivery.md) B1). There is no
 fence beside it (the manager's decision from the base rules, 2026-12-03; [README](README.md)
@@ -307,7 +308,7 @@ What the writing unit does with each ([delivery.md](delivery.md) rows 1, 6a, 6c)
 
 | Kind | When written | Otherwise |
 |---|---|---|
-| `stop` | The agent is at that start and the row records no end of that turn: `waiting` (also while the row is `lost`, `starting` or `waiting_quota`: those say nothing of the turn, and the stop is handed when a binding takes it) | `moot`: `no_target` (no such agent, or a turn above the row's), `agent_restarted`, `agent_closed` (a close was written for it, or it is closed), `turn_ended` **only from an end the row records**: a later turn, that turn's end (`agent.ended_turn`, which a lost connection does not erase), or the start known dead. The first that applies, in the order of [delivery.md](delivery.md) section 4.1 |
+| `stop` | The agent is at that start and the row records no end of that turn: `waiting` (also while the row is `lost`, `starting` or `waiting_account`: those say nothing of the turn, and the stop is handed when a binding takes it) | `moot`: `no_target` (no such agent, or a turn above the row's), `agent_restarted`, `agent_closed` (a close was written for it, or it is closed), `turn_ended` **only from an end the row records**: a later turn, that turn's end (`agent.ended_turn`, which a lost connection does not erase), or the start known dead. The first that applies, in the order of [delivery.md](delivery.md) section 4.1 |
 | `close` | The agent **is at that start** (**including while it is `starting`**): `waiting`. Already closed: `effect`, from the recorded outcome | `moot`: `no_target`; `agent_restarted` when it has moved to a newer start: the user never saw that one, and a stale close never changes it |
 | `sweep` | Taken up always; it acts only on the processes it names | Each is checked again at the signal |
 
@@ -353,7 +354,8 @@ the close is accounted for):
   used up ([runtime.md](runtime.md) section 12.4).
 - An agent is started again only by the rules that start agents
   ([permissions.md](permissions.md) X1, X10, X12): a manager or a teamlead whose process
-  died, and a worker too when its sidecar ended because its machine service restarted
+  died. A worker ended by its machine service's restart gets its new start in the unit
+  that records the deaths, for each such worker X10's conditions allow
   ([services.md](services.md) 5.3). A close of workriver's own never keeps an agent closed
   against a start that its rules call for.
 - While a teamlead is closed its intent shows it; the workers may finish and deliver what
@@ -466,9 +468,11 @@ in progress before `state stopped`, then releases its lock and exits
 
 ### 4.8 The sidecar is gone: it died, or its machine service restarted
 
-No file of it is read, and nothing of it is waited for ([delivery.md](delivery.md)
-section 5.2). Whether the agent is started is decided by the rules that start agents
-([permissions.md](permissions.md) X1, X10, X12; [services.md](services.md) 5.3).
+No dead sidecar's file is read for anything, and nothing of it is waited for
+([delivery.md](delivery.md) section 5.2). Whether the agent is started is decided by the
+rules that start agents ([permissions.md](permissions.md) X1, X10, X12), and a worker ended
+by its machine service's restart by the unit that records the deaths
+([services.md](services.md) 5.3).
 
 | Kind | State | The page shows | The system | The user |
 |---|---|---|---|---|
