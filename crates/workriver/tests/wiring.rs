@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use node::deliver::Keeper;
 use node::world::*;
 use workriver::access::chat::{self, Channel, Place, Scope};
-use workriver::access::{Action, Caller, Error, Facts, Target, authorize};
+use workriver::access::{Action, Error, Facts, Target, authorize};
 use workriver::ids::{AgentId, IntentId, MachineId, MessageId, TaskId};
 use workriver::merges::Way;
 use workriver::work::{self, Delivery, Kind, Level, NewFinding, NewLine, NewTask, Others, Task, TaskDetail, TeamState};
@@ -161,7 +161,7 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
     // team (the agents' runtime stood in: its launch completes).
     let intent = w.work().add_intent(&w.user, &w.project, &new_intent("wired")).unwrap();
     w.work().delegate(&w.user, &intent, &me, None, None).unwrap();
-    let lead = w.work().start_team(&Caller::workriver(), &intent).unwrap().expect("X1 starts the team");
+    let lead = w.work().start_team(&intent).unwrap().expect("X1 starts the team");
     seat(&k, &lead);
     w.launched(&intent, Ok(()));
     w.n.set_life(&lead, "running", false, None);
@@ -196,7 +196,7 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
 
     // A gate after the review waits for the user (X17).
     let gate = w.work().add_task(&tl, &intent, &NewTask { after: vec![review.clone()], ..new_task(Kind::Gate, "try it") }).unwrap();
-    assert!(w.work().make_gate_wait(&Caller::workriver(), &gate).unwrap());
+    assert!(w.work().make_gate_wait(&gate).unwrap());
 
     // The line closes with its handoff; its merge is requested, the manager answers in the
     // channel (README 5.6), and its result is recorded.
@@ -340,7 +340,7 @@ fn a_superseded_intent_s_teamlead_is_handed_nothing_once_its_team_is_settled() {
     // X2 stops the old team; what reaches its teamlead now is `delivery`'s and the agents'
     // to decide (its object), not chat's.
     assert!(w.work().teams_to_stop().unwrap().contains(&t.intent));
-    w.work().stop_team(&Caller::workriver(), &t.intent).unwrap();
+    w.work().stop_team(&t.intent).unwrap();
     assert_eq!(w.n.b.read(|v| work::show_team(w.n.b, v, &w.user, &t.intent)).unwrap().map(|team| team.state), Some(TeamState::Stopped));
 }
 

@@ -9,8 +9,8 @@ mod permissions;
 
 use node::*;
 use workriver::access::chat::{Channel, Place};
-use workriver::access::{self, Action, AgentRef, BlindTask, Caller, Error, PeerFacts, Principal, Role, TaskRef, Target, Who};
-use workriver::ids::{AgentId, Fresh, IntentId, MachineId, MessageId, ProjectId, TaskId};
+use workriver::access::{self, Action, AgentRef, BlindTask, Caller, Error, Principal, Role, TaskRef, Target, Who};
+use workriver::ids::{AgentId, Fresh, IntentId, MessageId, ProjectId, TaskId};
 use workriver_unit::Backend;
 
 use Action as A;
@@ -49,12 +49,10 @@ const CASES: &[(&str, &[Action], &str)] = &[
     ("W32", &[A::AttachmentAdd], "user; manager:channels"),
     ("W33", &[A::HarnessDetect], "user"),
     ("W34", &[A::HarnessCheck], "user"),
-    ("W35", &[A::SyncRepair], "user"),
     ("L1", &[A::RouteSet], "user"),
     ("L2", &[A::HubServe], "user"),
     ("L3", &[A::HubEmergency], "user"),
     ("L4", &[A::HubKeep], "user"),
-    ("L5", &[A::HarnessDetectHere, A::HarnessCheckHere], "user"),
     ("T1", &[A::TeamFinish], "teamlead:intent"),
     ("T2", &[A::LineWrite], "teamlead:intent; second:project"),
     ("T3", &[A::LineEnd], "teamlead:intent"),
@@ -110,23 +108,9 @@ const CASES: &[(&str, &[Action], &str)] = &[
     ("S6", &[A::SidecarTurnEnded], "sidecar:its-agent"),
     ("S7", &[A::SidecarClosed], "sidecar:its-agent"),
     ("S8", &[A::SidecarNotice], "sidecar:its-agent"),
-    ("P0", &[A::PeerPing], "peer:paired"),
-    ("P1", &[A::PeerHello], "peer:paired"),
-    ("P2", &[A::PeerPullOwn], "peer:page"),
-    ("P3", &[A::PeerPushProject], "peer:page"),
-    ("P4", &[A::PeerPushOther], "peer:page"),
-    ("P5", &[A::PeerChanged], "peer:to-page"),
-    ("P6", &[A::PeerStoppedSource], "peer:serve-to-page"),
-    ("P7", &[A::PeerFetchAttachment], "peer:page|agent-machine"),
-    ("P8", &[A::PeerFetchOutput], "peer:page"),
-    ("P9", &[A::PeerDetect], "peer:page"),
-    ("P10", &[A::PeerCheck], "peer:page"),
-    ("P11", &[A::PeerDiff], "peer:page"),
-    ("P12", &[A::PeerLoad], "peer:page"),
     ("X1", &[A::StartTeam], "workriver"),
     ("X2", &[A::StopTeam], "workriver"),
     ("X3", &[A::CloseFinishedTeamlead], "workriver"),
-    ("X4", &[A::OrderArrived], "workriver"),
     ("X5", &[A::AcceptInput], "workriver"),
     ("X6", &[A::Dispatch], "workriver"),
     ("X7", &[A::Reconcile], "workriver"),
@@ -137,13 +121,10 @@ const CASES: &[(&str, &[Action], &str)] = &[
     ("X12", &[A::StartStopManagers], "workriver"),
     ("X13", &[A::DetectHarnesses], "workriver"),
     ("X14", &[A::SendReminder], "workriver"),
-    ("X15", &[A::ApplyStream], "workriver"),
     ("X16", &[A::MarkRequestsGone], "workriver"),
     ("X17", &[A::MakeGateWait], "workriver"),
     ("X18", &[A::RecordSidecarNotice], "workriver"),
     ("X19", &[A::OpenSettleApproval], "workriver"),
-    ("X20", &[A::RememberPageMachine], "workriver"),
-    ("X21", &[A::CarryOutRepair], "workriver"),
     ("X22", &[A::RecordCheck], "workriver"),
     ("X23", &[A::CarryOutTeamleadOrder], "workriver"),
     ("X25", &[A::SpawnLaunch], "workriver"),
@@ -175,7 +156,7 @@ fn allowed(text: &'static str) -> Vec<(Who, Vec<&'static str>)> {
 }
 
 /// The records the cases speak of: one project with intents I1 and I2, another project
-/// with intent I3; this machine, machine B (the peer) and machine C.
+/// with intent I3; this machine and machine B (the peer).
 struct World {
     /// Holds the data directory the principals' tokens are in.
     _n: Node,
@@ -244,12 +225,6 @@ impl World {
         p.intent().cloned().unwrap_or_else(|| self.i1.clone())
     }
 
-    fn peer(&self, f: impl FnOnce(&mut PeerFacts)) -> Target {
-        let mut facts = PeerFacts::default();
-        f(&mut facts);
-        Target::peer(facts)
-    }
-
     /// A target within `scope` for `p`.
     fn fit(&self, scope: &str, p: &Principal) -> Target {
         let i = self.intent_of(p);
@@ -267,14 +242,6 @@ impl World {
             "channels" => place_target(&self.p1, p.intent().cloned(), None),
             "thread" => place_target(&self.p1, Some(self.i1.clone()), Some(self.blind.thread_root.clone())),
             "its-agent" => Target::agent(self.worker.clone()),
-            "paired" => self.peer(|_| {}),
-            "page" => self.peer(|f| f.page_machine = Some(mid(B))),
-            "to-page" => self.peer(|f| f.answerer_is_page_machine = true),
-            "serve-to-page" => self.peer(|f| {
-                f.answerer_is_page_machine = true;
-                f.for_serve = true;
-            }),
-            "agent-machine" => self.peer(|f| f.agent_machine = Some(mid(B))),
             _ => panic!("{scope}"),
         }
     }
@@ -282,7 +249,6 @@ impl World {
     /// A target outside `scope` for `p`, and outside the row's other scopes too.
     fn misfit(&self, scope: &str, p: &Principal) -> Target {
         let i = self.intent_of(p);
-        let c = Some(mid(C));
         match scope {
             "project" => Target::project(&self.p2),
             "intent" => Target::intent(&self.p1, &self.i2),
@@ -303,13 +269,6 @@ impl World {
             "thread" => place_target(&self.p1, Some(self.i1.clone()), Some(message_id())),
             // Its agent at another generation.
             "its-agent" => Target::agent(AgentRef { generation: 2, ..self.worker.clone() }),
-            // A call that is not a peer call; an unregistered peer is not bound at all.
-            "paired" => Target::none(),
-            "page" => self.peer(|f| f.page_machine = c),
-            "to-page" => self.peer(|_| {}),
-            // The page machine, but not a session of `workriver serve`.
-            "serve-to-page" => self.peer(|f| f.answerer_is_page_machine = true),
-            "agent-machine" => self.peer(|f| f.agent_machine = c),
             _ => panic!("{scope}"),
         }
     }
@@ -420,14 +379,6 @@ fn section_8_substitution_is_refused() {
         assert!(access::authorize(worker, A::ReadAttachment, &elsewhere).is_err());
         // T15 with a worker of another intent.
         assert!(access::authorize(teamlead, A::AgentStop, &Target::agent(w.other_worker.clone())).is_err());
-        // P7, P8, P11 naming an object of another machine.
-        let peer = &principals[6];
-        let of = |m: Option<MachineId>| Target::peer(PeerFacts { agent_machine: m, ..PeerFacts::default() });
-        assert!(access::authorize(peer, A::PeerFetchAttachment, &of(Some(mid(C)))).is_err());
-        assert!(access::authorize(peer, A::PeerFetchAttachment, &of(Some(mid(B)))).is_ok());
-        for action in [A::PeerFetchOutput, A::PeerDiff] {
-            assert!(access::authorize(peer, action, &of(Some(mid(B)))).is_err(), "{action}: machine B is not the page machine");
-        }
     });
 }
 
@@ -449,7 +400,7 @@ fn section_8_a_credential_serves_one_purpose() {
     w.run(|principals| {
         // A sidecar and a peer call no route of sections 3 to 6.
         for p in [&principals[5], &principals[6]] {
-            for row in access::rows().iter().filter(|r| !matches!(r.section, access::Section::Sidecar | access::Section::Peer)) {
+            for row in access::rows().iter().filter(|r| r.section != access::Section::Sidecar) {
                 for action in row.actions {
                     assert!(access::authorize(p, *action, &Target::none()).is_err(), "{} {action}", p.who());
                 }
@@ -516,19 +467,6 @@ fn task_show_is_one_action_r7_or_r8_by_who_calls() {
         let own = Target::task(&w.p1, &w.i1, TaskRef { id: w.blind.task.clone(), agent: Some(w.blind_agent.id.clone()) });
         assert_eq!(row_id(access::authorize(blind, A::ReadTasks, &own)), Ok("R8"));
         assert_eq!(row_id(access::authorize(&principals[3], A::ReadTasks, &Target::intent(&w.p1, &w.i1))), Ok("R7"));
-    });
-}
-
-#[test]
-fn p6_is_for_a_serve_session_to_the_page_machine_and_p5_is_not() {
-    let w = world();
-    w.run(|principals| {
-        let peer = &principals[6];
-        let ordinary = Target::peer(PeerFacts { answerer_is_page_machine: true, ..PeerFacts::default() });
-        assert!(access::authorize(peer, A::PeerChanged, &ordinary).is_ok());
-        assert!(access::authorize(peer, A::PeerStoppedSource, &ordinary).is_err());
-        let serve = Target::peer(PeerFacts { answerer_is_page_machine: true, for_serve: true, ..PeerFacts::default() });
-        assert!(access::authorize(peer, A::PeerStoppedSource, &serve).is_ok());
     });
 }
 

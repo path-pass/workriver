@@ -7,7 +7,7 @@ mod node;
 
 use node::world::*;
 use node::*;
-use workriver::access::{Caller, Error, Principal, Role};
+use workriver::access::{Caller, Error, Role};
 use workriver::ids::{Fresh, InputId, IntentId, TaskId};
 use workriver::work::EACH_IN_A_LIST;
 use workriver::projects::{self, Approvals, NewProject};
@@ -152,7 +152,7 @@ fn w15_superseding_is_one_packet_and_the_new_teamlead_reads_the_old_intent() {
     assert_eq!(intent_of(&w, &new).supersedes.as_ref(), Some(&old.intent));
     // R4: the new intent's teamlead reads the intent it supersedes; a worker does not.
     w.work().delegate(&w.mc, &new, &w.n.me, None, None).unwrap();
-    let lead = w.work().start_team(&wr(), &new).unwrap().unwrap();
+    let lead = w.work().start_team(&new).unwrap().unwrap();
     w.n.set_life(&lead, "running", false, None);
     let tl = w.n.caller_of(&w.n.stand_agent(&lead));
     assert_eq!(w.n.b.read(|v| work::show_intent(w.n.b, v, &tl, &old.intent)).unwrap().id, old.intent);
@@ -196,32 +196,29 @@ fn x1_starts_a_team_once_with_project_state_current() {
     let w = World::new();
     let id = w.intent("one");
     // Not delegated, or delegated to another machine: nothing.
-    assert_eq!(w.work().start_team(&wr(), &id).unwrap(), None);
+    assert_eq!(w.work().start_team(&id).unwrap(), None);
     w.work().delegate(&w.mc, &id, &w.n.me, None, None).unwrap();
     // The gate: project state not current holds it back.
     w.n.flag("gate_closed", true);
-    assert_eq!(w.work().start_team(&wr(), &id).unwrap(), None);
+    assert_eq!(w.work().start_team(&id).unwrap(), None);
     assert_eq!(team_of(&w, &id), None);
     w.n.flag("gate_closed", false);
     assert_eq!(w.work().teams_to_start().unwrap(), vec![id.clone()]);
     let before = w.n.packets();
-    let lead = w.work().start_team(&wr(), &id).unwrap().expect("a team to start");
+    let lead = w.work().start_team(&id).unwrap().expect("a team to start");
     // The team and the teamlead's claim: one unit of this machine's stream.
     assert_eq!(w.n.packets(), (before.0, before.1 + 1));
     let team = team_of(&w, &id).unwrap();
     assert_eq!((team.state, team.lead.as_ref(), team.tried, &team.machine), (TeamState::Starting, Some(&lead), 0, &w.n.me));
     assert_eq!(w.n.teamleads(&id), vec![(lead.clone(), 1, Life::Starting)]);
     // Again: nothing more (a reaction is safe to run again).
-    assert_eq!(w.work().start_team(&wr(), &id).unwrap(), None);
+    assert_eq!(w.work().start_team(&id).unwrap(), None);
     assert!(w.work().teams_to_start().unwrap().is_empty());
     assert_eq!(w.n.teamleads(&id).len(), 1);
-    // Only workriver itself runs it.
-    not_allowed(w.work().start_team(&w.user, &id));
-    not_allowed(w.work().start_team(&w.mc, &id));
     // A delegation to another machine starts nothing here.
     let elsewhere = w.intent("elsewhere");
     w.work().delegate(&w.mc, &elsewhere, &mid(B), None, None).unwrap();
-    assert_eq!(w.work().start_team(&wr(), &elsewhere).unwrap(), None);
+    assert_eq!(w.work().start_team(&elsewhere).unwrap(), None);
 }
 
 #[test]
@@ -229,7 +226,7 @@ fn x11_a_failed_launch_fails_the_team_and_w13_starts_it_again() {
     let w = World::new();
     let id = w.intent("one");
     w.work().delegate(&w.mc, &id, &w.n.me, None, None).unwrap();
-    let lead = w.work().start_team(&wr(), &id).unwrap().unwrap();
+    let lead = w.work().start_team(&id).unwrap().unwrap();
     // W13 before anything failed or stopped: refused.
     invalid(w.work().start_team_again(&w.user, &id), "neither closed nor stopped");
     w.launched(&id, Err("codex is not installed"));
@@ -242,7 +239,7 @@ fn x11_a_failed_launch_fails_the_team_and_w13_starts_it_again() {
     assert_eq!(w.work().start_team_again(&w.mc, &id).unwrap(), 1);
     assert_eq!(intent_of(&w, &id).start_by, Some(StartBy::Agent(w.manager.id.clone())));
     // X1 acts on the raised try: the same teamlead, its next generation.
-    assert_eq!(w.work().start_team(&wr(), &id).unwrap(), Some(lead.clone()));
+    assert_eq!(w.work().start_team(&id).unwrap(), Some(lead.clone()));
     assert_eq!(w.n.teamleads(&id), vec![(lead, 2, Life::Starting)]);
     let team = team_of(&w, &id).unwrap();
     assert_eq!((team.state, team.tried, team.fail_reason), (TeamState::Starting, 1, None));
@@ -260,10 +257,10 @@ fn w13_what_the_user_closed_only_the_user_starts_again() {
     w.n.set_life(&t.lead.id, "stopped", false, None);
     w.work().start_team_again(&w.mc, &t.intent).unwrap();
     w.n.set_life(&t.lead.id, "closed", true, Some(0));
-    assert_eq!(w.work().start_team(&wr(), &t.intent).unwrap(), None);
+    assert_eq!(w.work().start_team(&t.intent).unwrap(), None);
     // The user's newer start does.
     assert_eq!(w.work().start_team_again(&w.user, &t.intent).unwrap(), 2);
-    assert_eq!(w.work().start_team(&wr(), &t.intent).unwrap(), Some(t.lead.id.clone()));
+    assert_eq!(w.work().start_team(&t.intent).unwrap(), Some(t.lead.id.clone()));
     // The team was working: it stays working while its teamlead starts again.
     assert_eq!(team_of(&w, &t.intent).unwrap().state, TeamState::Working);
 }
@@ -275,14 +272,14 @@ fn x2_stops_the_team_of_an_abandoned_intent_and_names_its_agents_to_close() {
     let (worker, _) = w.worker(&t, &model("codex", None));
     // Not abandoned: nothing.
     assert!(w.work().teams_to_stop().unwrap().is_empty());
-    assert_eq!(w.work().stop_team(&wr(), &t.intent).unwrap(), Vec::new());
+    assert_eq!(w.work().stop_team(&t.intent).unwrap(), Vec::new());
     w.work().abandon(&w.mc, &t.intent, None).unwrap();
     assert_eq!(w.work().teams_to_stop().unwrap(), vec![t.intent.clone()]);
     w.n.flag("gate_closed", true);
-    assert!(w.work().stop_team(&wr(), &t.intent).unwrap().is_empty());
+    assert!(w.work().stop_team(&t.intent).unwrap().is_empty());
     assert_eq!(team_of(&w, &t.intent).unwrap().state, TeamState::Working);
     w.n.flag("gate_closed", false);
-    let mut close = w.work().stop_team(&wr(), &t.intent).unwrap();
+    let mut close = w.work().stop_team(&t.intent).unwrap();
     close.sort();
     let mut want = vec![t.lead.id.clone(), worker.id.clone()];
     want.sort();
@@ -290,11 +287,10 @@ fn x2_stops_the_team_of_an_abandoned_intent_and_names_its_agents_to_close() {
     assert_eq!(team_of(&w, &t.intent).unwrap().state, TeamState::Stopped);
     // The closes are found again from the rows: run again, it names those still not closed.
     w.n.set_life(&worker.id, "closed", false, None);
-    assert_eq!(w.work().stop_team(&wr(), &t.intent).unwrap(), vec![t.lead.id.clone()]);
+    assert_eq!(w.work().stop_team(&t.intent).unwrap(), vec![t.lead.id.clone()]);
     w.n.set_life(&t.lead.id, "closed", false, None);
-    assert!(w.work().stop_team(&wr(), &t.intent).unwrap().is_empty());
+    assert!(w.work().stop_team(&t.intent).unwrap().is_empty());
     assert!(w.work().teams_to_stop().unwrap().is_empty());
-    not_allowed(w.work().stop_team(&w.user, &t.intent));
 }
 
 // --- lines (T2-T4) ---
@@ -653,23 +649,22 @@ fn x17_a_gate_waits_when_its_predecessors_are_delivered_and_x5_answers_it() {
     let before = w.task(&t, Kind::Implement, None);
     let gate = w.work().add_task(&t.tl, &t.intent, &NewTask { after: vec![before.clone()], ..new_task(Kind::Gate, "try it") }).unwrap();
     assert_eq!(w.work().gates_to_wait().unwrap(), vec![gate.clone()]);
-    assert!(!w.work().make_gate_wait(&wr(), &gate).unwrap());
+    assert!(!w.work().make_gate_wait(&gate).unwrap());
     w.work().assign(&t.tl, &before, &worker.id).unwrap();
     w.work().start_task(&wc, &before).unwrap();
     w.work().deliver(&wc, &before, &note("done")).unwrap();
-    assert!(w.work().make_gate_wait(&wr(), &gate).unwrap());
-    assert!(w.work().make_gate_wait(&wr(), &gate).unwrap());
+    assert!(w.work().make_gate_wait(&gate).unwrap());
+    assert!(w.work().make_gate_wait(&gate).unwrap());
     let posted = w.n.posted("gate_waits");
     assert_eq!((posted.len(), posted[0].recipient.as_deref()), (1, Some("user")));
     assert_eq!(task_of(&w, &w.user, &gate).unwrap().task.state, TaskState::Waiting);
-    not_allowed(w.work().make_gate_wait(&w.user, &gate));
     // inputs' X5, in its unit: waiting → answered, with the answer.
     let answer = InputId::new();
     let me = w.n.me.clone();
-    w.n.b.write(&Side::Machine(me), |u| work::answer_gate(w.n.b, u, &Principal::workriver(), &gate, GateResult::Pass, &answer)).unwrap();
+    w.n.b.write(&Side::Machine(me), |u| work::answer_gate(w.n.b, u, &gate, GateResult::Pass, &answer)).unwrap();
     let d = task_of(&w, &w.user, &gate).unwrap();
     assert_eq!((d.task.state, d.task.result, d.task.answer), (TaskState::Answered, Some(GateResult::Pass), Some(answer.clone())));
-    let again = w.n.b.write(&Side::Machine(w.n.me.clone()), |u| work::answer_gate(w.n.b, u, &Principal::workriver(), &gate, GateResult::Fail, &answer));
+    let again = w.n.b.write(&Side::Machine(w.n.me.clone()), |u| work::answer_gate(w.n.b, u, &gate, GateResult::Fail, &answer));
     invalid(again, "not a waiting gate");
 }
 
@@ -680,7 +675,7 @@ fn a_gate_whose_predecessor_was_dropped_does_not_wait_and_shows_it() {
     let before = w.task(&t, Kind::Implement, None);
     let gate = w.work().add_task(&t.tl, &t.intent, &NewTask { after: vec![before.clone()], ..new_task(Kind::Gate, "try it") }).unwrap();
     w.work().drop_task(&t.tl, &before).unwrap();
-    assert!(!w.work().make_gate_wait(&wr(), &gate).unwrap());
+    assert!(!w.work().make_gate_wait(&gate).unwrap());
     let d = task_of(&w, &t.tl, &gate).unwrap();
     assert_eq!((d.task.state, d.predecessor_dropped), (TaskState::Todo, true));
     // The teamlead may drop a gate.
@@ -710,7 +705,7 @@ fn t1_team_finish_is_refused_until_everything_is_settled() {
     invalid(w.work().finish_team(&t.tl, &t.intent, "h"), "Todo");
     w.work().drop_task(&t.tl, &open).unwrap();
     let gate = w.task(&t, Kind::Gate, None);
-    assert!(w.work().make_gate_wait(&wr(), &gate).unwrap());
+    assert!(w.work().make_gate_wait(&gate).unwrap());
     invalid(w.work().finish_team(&t.tl, &t.intent, "h"), "Waiting");
     w.work().drop_task(&t.tl, &gate).unwrap();
     // An open line.
@@ -772,7 +767,7 @@ fn after_team_finish_everything_that_adds_work_is_fenced() {
     invalid(w.work().finish_team(&t.tl, &t.intent, "again"), "not working");
     // Nothing starts a finished team again.
     w.n.set_life(&t.lead.id, "stopped", false, None);
-    assert_eq!(w.work().start_team(&wr(), &t.intent).unwrap(), None);
+    assert_eq!(w.work().start_team(&t.intent).unwrap(), None);
 }
 
 #[test]
@@ -895,10 +890,10 @@ fn x2_a_kill_between_stopped_and_the_closes_finds_every_agent_again() {
     let t = w.team("one");
     let (worker, _) = w.worker(&t, &model("codex", None));
     w.work().abandon(&w.mc, &t.intent, None).unwrap();
-    assert_eq!(w.work().stop_team(&wr(), &t.intent).unwrap().len(), 2);
+    assert_eq!(w.work().stop_team(&t.intent).unwrap().len(), 2);
     // The daemon dies here: the list is lost, nobody closed anything. At its start:
     assert_eq!(w.work().teams_to_stop().unwrap(), vec![t.intent.clone()]);
-    let mut again = w.work().stop_team(&wr(), &t.intent).unwrap();
+    let mut again = w.work().stop_team(&t.intent).unwrap();
     again.sort();
     let mut both = vec![t.lead.id.clone(), worker.id.clone()];
     both.sort();
@@ -907,7 +902,7 @@ fn x2_a_kill_between_stopped_and_the_closes_finds_every_agent_again() {
     w.n.flag("gate_closed", true);
     assert_eq!(w.work().teams_to_stop().unwrap(), vec![t.intent.clone()]);
     w.n.set_life(&worker.id, "closed", false, None);
-    assert_eq!(w.work().stop_team(&wr(), &t.intent).unwrap(), vec![t.lead.id.clone()]);
+    assert_eq!(w.work().stop_team(&t.intent).unwrap(), vec![t.lead.id.clone()]);
 }
 
 #[test]
@@ -920,17 +915,17 @@ fn x1_two_start_requests_in_a_row_make_one_launch() {
     copy(&w.n, &b, &workriver_store::Stream::PROJECT);
     let here = b.not_serving();
     let work = b.work(&here);
-    let lead = work.start_team(&wr(), &id).unwrap().unwrap();
-    b.b.write(&Side::Machine(b.me.clone()), |u| work::launched(b.b, u, &Principal::workriver(), &b.me, &id, Err("no harness"))).unwrap();
+    let lead = work.start_team(&id).unwrap().unwrap();
+    b.b.write(&Side::Machine(b.me.clone()), |u| work::launched(b.b, u, &b.me, &id, Err("no harness"))).unwrap();
     b.set_life(&lead, "stopped", false, None);
     copy(&b, &w.n, b.b.machine());
     w.work().start_team_again(&w.user, &id).unwrap();
     copy(&w.n, &b, &workriver_store::Stream::PROJECT);
-    assert_eq!(work.start_team(&wr(), &id).unwrap(), Some(lead.clone()));
+    assert_eq!(work.start_team(&id).unwrap(), Some(lead.clone()));
     // The page has not seen that claim and takes a second request.
     w.work().start_team_again(&w.user, &id).unwrap();
     copy(&w.n, &b, &workriver_store::Stream::PROJECT);
-    assert_eq!(work.start_team(&wr(), &id).unwrap(), None);
+    assert_eq!(work.start_team(&id).unwrap(), None);
     // One spawn for one generation; `tried` reaches the second request.
     assert_eq!(b.teamleads(&id), vec![(lead, 2, Life::Starting)]);
     let bu = b.user_of();
@@ -945,14 +940,14 @@ fn x11_a_failed_restart_of_a_working_teams_teamlead_keeps_the_team_working_with_
     let t = w.team("one");
     w.n.set_life(&t.lead.id, "stopped", false, None);
     w.work().start_team_again(&w.user, &t.intent).unwrap();
-    assert_eq!(w.work().start_team(&wr(), &t.intent).unwrap(), Some(t.lead.id.clone()));
+    assert_eq!(w.work().start_team(&t.intent).unwrap(), Some(t.lead.id.clone()));
     w.launched(&t.intent, Err("harness unavailable"));
     let team = team_of(&w, &t.intent).unwrap();
     assert_eq!((team.state, team.fail_reason.as_deref()), (TeamState::Working, Some("harness unavailable")));
     // The next claim empties the reason.
     w.n.set_life(&t.lead.id, "stopped", false, None);
     w.work().start_team_again(&w.user, &t.intent).unwrap();
-    w.work().start_team(&wr(), &t.intent).unwrap().unwrap();
+    w.work().start_team(&t.intent).unwrap().unwrap();
     assert_eq!(team_of(&w, &t.intent).unwrap().fail_reason, None);
 }
 
@@ -962,9 +957,9 @@ fn x11_a_launch_completing_for_a_stopped_team_leaves_it_stopped() {
     let w = World::new();
     let id = w.intent("one");
     w.work().delegate(&w.mc, &id, &w.n.me, None, None).unwrap();
-    w.work().start_team(&wr(), &id).unwrap().unwrap();
+    w.work().start_team(&id).unwrap().unwrap();
     w.work().abandon(&w.mc, &id, None).unwrap();
-    w.work().stop_team(&wr(), &id).unwrap();
+    w.work().stop_team(&id).unwrap();
     w.launched(&id, Ok(()));
     assert_eq!(team_of(&w, &id).unwrap().state, TeamState::Stopped);
 }
@@ -982,7 +977,7 @@ fn w13_is_refused_for_an_ended_team_and_for_a_manager_after_the_users_close() {
     // A failed team whose teamlead the user closed: the manager may not, the user may.
     let id = w.intent("two");
     w.work().delegate(&w.mc, &id, &w.n.me, None, None).unwrap();
-    let lead = w.work().start_team(&wr(), &id).unwrap().unwrap();
+    let lead = w.work().start_team(&id).unwrap().unwrap();
     w.launched(&id, Err("no harness"));
     w.n.set_life(&lead, "closed", true, Some(0));
     invalid(w.work().start_team_again(&w.mc, &id), "only the user");
@@ -997,7 +992,7 @@ fn x17_a_gate_found_then_its_intent_abandoned_asks_nothing() {
     let gate = w.task(&t, Kind::Gate, None);
     assert!(w.work().gates_to_wait().unwrap().contains(&gate));
     w.work().abandon(&w.mc, &t.intent, None).unwrap();
-    assert!(!w.work().make_gate_wait(&wr(), &gate).unwrap());
+    assert!(!w.work().make_gate_wait(&gate).unwrap());
     assert_eq!(task_of(&w, &w.user, &gate).unwrap().task.state, TaskState::Todo);
     assert!(w.n.posted("gate_waits").is_empty());
     // A team no longer working: the same.
@@ -1007,8 +1002,8 @@ fn x17_a_gate_found_then_its_intent_abandoned_asks_nothing() {
     w.work().drop_task(&u.tl, &gate).unwrap();
     let gate = w.task(&u, Kind::Gate, None);
     w.work().supersede(&w.mc, &u.intent, &new_intent("three"), None).unwrap();
-    w.work().stop_team(&wr(), &u.intent).unwrap();
-    assert!(!w.work().make_gate_wait(&wr(), &gate).unwrap());
+    w.work().stop_team(&u.intent).unwrap();
+    assert!(!w.work().make_gate_wait(&gate).unwrap());
 }
 
 #[test]
@@ -1144,8 +1139,8 @@ fn failed_on_b(w: &World) -> (Node, IntentId, workriver::ids::AgentId) {
     w.work().delegate(&w.mc, &id, &b.me, None, None).unwrap();
     copy(&w.n, &b, &workriver_store::Stream::PROJECT);
     let here = b.not_serving();
-    let lead = b.work(&here).start_team(&wr(), &id).unwrap().unwrap();
-    b.b.write(&Side::Machine(b.me.clone()), |u| work::launched(b.b, u, &Principal::workriver(), &b.me, &id, Err("no harness"))).unwrap();
+    let lead = b.work(&here).start_team(&id).unwrap().unwrap();
+    b.b.write(&Side::Machine(b.me.clone()), |u| work::launched(b.b, u, &b.me, &id, Err("no harness"))).unwrap();
     b.set_life(&lead, "stopped", false, None);
     copy(&b, &w.n, b.b.machine());
     (b, id, lead)
@@ -1161,13 +1156,13 @@ fn x1_a_retry_arriving_after_the_launch_completed_only_takes_tried_up() {
     let here = b.not_serving();
     w.work().start_team_again(&w.user, &id).unwrap();
     copy(&w.n, &b, &workriver_store::Stream::PROJECT);
-    assert_eq!(b.work(&here).start_team(&wr(), &id).unwrap(), Some(lead.clone()));
-    b.b.write(&Side::Machine(b.me.clone()), |u| work::launched(b.b, u, &Principal::workriver(), &b.me, &id, Ok(()))).unwrap();
+    assert_eq!(b.work(&here).start_team(&id).unwrap(), Some(lead.clone()));
+    b.b.write(&Side::Machine(b.me.clone()), |u| work::launched(b.b, u, &b.me, &id, Ok(()))).unwrap();
     b.set_life(&lead, "running", false, None);
     // The page has not seen B since and still shows the failed team: a second retry.
     w.work().start_team_again(&w.user, &id).unwrap();
     copy(&w.n, &b, &workriver_store::Stream::PROJECT);
-    assert_eq!(b.work(&here).start_team(&wr(), &id).unwrap(), None);
+    assert_eq!(b.work(&here).start_team(&id).unwrap(), None);
     assert_eq!(b.teamleads(&id), vec![(lead, 2, Life::Running)]);
     let bu = b.user_of();
     let team = b.b.read(|v| work::show_team(b.b, v, &bu, &id)).unwrap().unwrap();
@@ -1284,12 +1279,12 @@ fn x1_the_users_start_after_the_users_close_is_not_hidden_by_a_managers_later_on
                 w.work().start_team_again(c, &id).unwrap();
                 if !together {
                     copy(&w.n, &b, &workriver_store::Stream::PROJECT);
-                    claims.extend(b.work(&here).start_team(&wr(), &id).unwrap());
+                    claims.extend(b.work(&here).start_team(&id).unwrap());
                 }
             }
             copy(&w.n, &b, &workriver_store::Stream::PROJECT);
             for _ in 0..2 {
-                claims.extend(b.work(&here).start_team(&wr(), &id).unwrap());
+                claims.extend(b.work(&here).start_team(&id).unwrap());
             }
             let case = format!("user first: {user_first}, together: {together}");
             assert_eq!(claims, vec![lead.clone()], "{case}");
@@ -1313,12 +1308,12 @@ fn x1_a_managers_start_alone_after_the_users_close_starts_nothing_and_is_taken_u
     b.set_life(&lead, "closed", true, Some(0));
     w.work().start_team_again(&w.mc, &id).unwrap();
     copy(&w.n, &b, &workriver_store::Stream::PROJECT);
-    assert_eq!(b.work(&here).start_team(&wr(), &id).unwrap(), None);
+    assert_eq!(b.work(&here).start_team(&id).unwrap(), None);
     assert!(b.work(&here).teams_to_start().unwrap().is_empty());
     assert_eq!(b.teamleads(&id), vec![(lead.clone(), 1, Life::Closed)]);
     w.work().start_team_again(&w.user, &id).unwrap();
     copy(&w.n, &b, &workriver_store::Stream::PROJECT);
-    assert_eq!(b.work(&here).start_team(&wr(), &id).unwrap(), Some(lead.clone()));
+    assert_eq!(b.work(&here).start_team(&id).unwrap(), Some(lead.clone()));
     assert_eq!(b.teamleads(&id), vec![(lead, 2, Life::Starting)]);
 }
 

@@ -318,7 +318,7 @@ impl Fx {
         let q = w.merges().request(&other.tl, &other_line, "feat/q", "q1").unwrap();
         let (other_row, _) = w.worker(&other, &model("codex", None));
         let gate = w.task(&team, Kind::Gate, None);
-        assert!(w.work().make_gate_wait(&workriver::access::Caller::workriver(), &gate).unwrap(), "the gate waits");
+        assert!(w.work().make_gate_wait(&gate).unwrap(), "the gate waits");
         let finished = w.team("finished");
         w.work().finish_team(&finished.tl, &finished.intent, "what the team did").unwrap();
         w.n.set_life(&finished.lead.id, "closed", false, None);

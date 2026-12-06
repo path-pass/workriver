@@ -1079,7 +1079,7 @@ fn a_role_s_unclaimed_message_ends_when_its_intent_is_abandoned() {
     t.run();
     assert_eq!(t.state(&m).0, State::Unclaimed);
     w.work().abandon(&w.mc, &t.crew.team.intent, None).unwrap();
-    w.work().stop_team(&workriver::access::Caller::workriver(), &t.crew.team.intent).unwrap();
+    w.work().stop_team(&t.crew.team.intent).unwrap();
     t.tell(Event::Changed);
     t.run();
     assert_eq!(t.state(&m), (State::Moot, Some(Reason::IntentAbandoned)), "row 9: the role's intent is abandoned");
@@ -1548,7 +1548,7 @@ fn a_role_s_message_ends_in_its_own_unit_whatever_another_s_sender_lacks() {
     assert_eq!(t.state(&from_user).0, State::Unclaimed);
     away(&t, &y, true);
     w.work().abandon(&w.mc, &t.crew.team.intent, None).unwrap();
-    w.work().stop_team(&workriver::access::Caller::workriver(), &t.crew.team.intent).unwrap();
+    w.work().stop_team(&t.crew.team.intent).unwrap();
     t.tell(Event::Changed);
     t.run();
     assert_eq!(t.state(&from_user), (State::Moot, Some(Reason::IntentAbandoned)), "another's 'not yet' holds only itself");
@@ -2635,7 +2635,7 @@ fn every_unclaimed_message_of_a_channel_is_claimed_past_a_page() {
     assert_eq!(t.state(&from_user).0, State::Unclaimed);
     away(&t, &y, true);
     w.work().abandon(&w.mc, &t.crew.team.intent, None).unwrap();
-    w.work().stop_team(&workriver::access::Caller::workriver(), &t.crew.team.intent).unwrap();
+    w.work().stop_team(&t.crew.team.intent).unwrap();
     t.tell(Event::Changed);
     t.run();
     assert_eq!(t.state(&from_user), (State::Moot, Some(Reason::IntentAbandoned)), "the 65th, behind a page that waits");

@@ -1,7 +1,7 @@
 //! A page machine that is also its own team's machine, with one project of three
 //! repositories and its manager: the setting of `work`'s and `merges`' tests.
 
-use workriver::access::{AgentRef, Principal, Role};
+use workriver::access::{AgentRef, Role};
 use workriver::ids::{AgentId, IntentId, LineId, ProjectId, RepositoryId, TaskId};
 use workriver::projects::{self, Approvals, Here, Model, NewProject, Source};
 use workriver::agents::Detected;
@@ -86,14 +86,14 @@ impl World {
     /// X11's team part, as `agents` will call it.
     pub fn launched(&self, intent: &IntentId, outcome: Result<(), &str>) {
         let me = self.n.me.clone();
-        self.n.b.write(&Side::Machine(me.clone()), |u| work::launched(self.n.b, u, &Principal::workriver(), &me, intent, outcome)).unwrap();
+        self.n.b.write(&Side::Machine(me.clone()), |u| work::launched(self.n.b, u, &me, intent, outcome)).unwrap();
     }
 
     /// An intent delegated here, its team started by X1 and its teamlead's launch complete.
     pub fn team(&self, title: &str) -> Team {
         let intent = self.intent(title);
         self.work().delegate(&self.mc, &intent, &self.n.me, None, None).unwrap();
-        let lead = self.work().start_team(&super::Caller::workriver(), &intent).unwrap().expect("X1 starts the team");
+        let lead = self.work().start_team(&intent).unwrap().expect("X1 starts the team");
         self.launched(&intent, Ok(()));
         self.n.set_life(&lead, "running", false, None);
         let lead = self.n.stand_agent(&lead);

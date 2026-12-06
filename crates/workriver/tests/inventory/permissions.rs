@@ -34,7 +34,6 @@ fn table_header(heading: &str) -> &'static str {
         Some("4.") => "| # | Operation | Action · canonical target | Allowed | State required |",
         Some("6.") => "| # | Read | Target · what is returned | Allowed | Scope |",
         Some("7.1") => "| # | Notice | Target | Written by |",
-        Some("7.2") => "| # | Call | Allowed | State required at the answerer | Effect |",
         Some("7.3") => "| # | Reaction | Target | State required | May write |",
         _ => panic!("unexpected permission table under {heading}"),
     }

@@ -48,7 +48,7 @@ use workriver_store::{Sqlite, Stream};
 use workriver_unit::{Backend, Side};
 
 use super::stand::Stand;
-use crate::access::{self, AgentRef, Bound, Caller, Connection, Principal, Role, Standing};
+use crate::access::{self, AgentRef, Bound, Caller, Connection, Role, Standing};
 use crate::agents::{self, Agent, AgentObjects, AgentState, By};
 use crate::delivery::{self, ChatNotices, Deliveries, Kind as DKind, Origin, Sender, State as DState};
 use crate::ids::{AgentId, IntentId, LineId, MachineId, ProjectId, RepositoryId, TaskId, ThingId};
@@ -748,8 +748,8 @@ impl Gen {
         // The team, on its machine: X1 claims the teamlead, its launch completes.
         let session = format!("session-{}", self.r.u32(..));
         let mx = &self.machines[x];
-        let lead = m("team start", mx.work().start_team(&Caller::workriver(), &intent))?.ok_or_else(|| anyhow!("no teamlead claimed"))?;
-        m("launched", mx.b.write(&mx.side(), |u| work::launched(mx.b, u, &Principal::workriver(), &mx.me, &intent, Ok(()))))?;
+        let lead = m("team start", mx.work().start_team(&intent))?.ok_or_else(|| anyhow!("no teamlead claimed"))?;
+        m("launched", mx.b.write(&mx.side(), |u| work::launched(mx.b, u, &mx.me, &intent, Ok(()))))?;
         let mut la = mx.agent(&lead)?;
         la.state = AgentState::Idle;
         la.state_since = self.now;
@@ -881,7 +881,7 @@ impl Gen {
             let mx = &self.machines[x];
             let new = NewTask { kind: Kind::Gate, title: "Try the build on a real device".into(), text: "Run `/usr/local/bin/app --check` and say what it prints.".into(), line: None, blind: false, after: Vec::new(), reviews: None, cause: None };
             let gate = m("gate add", mx.work().add_task(&tl.c, intent, &new))?;
-            m("gate waits", mx.work().make_gate_wait(&Caller::workriver(), &gate))?;
+            m("gate waits", mx.work().make_gate_wait(&gate))?;
         }
         Ok(())
     }
