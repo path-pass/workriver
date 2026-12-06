@@ -1057,7 +1057,7 @@ still answerable.
 - A flat form (sidecar.md 5.5): each question its header, its text, its choices as radio
   buttons and, when `other` is allowed, a field "another answer". "Send" once all are
   answered.
-- **After sending**: the answers, and the state line, by the one mapping of sidecar.md 5.5.
+- **After sending**: the answers, and the state line, by sidecar.md 5.5's table of the answer (the card itself is open or closed by the request's own state, the second table there).
   An answer to a question ends "cannot be confirmed" until the use case that checks its
   observation is merged (sidecar.md 14.1.3, Y8); from then on it ends `effect` when Codex
   closed the request and a further item of the turn then started, and its sentence is that
