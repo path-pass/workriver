@@ -1600,8 +1600,9 @@ the `seq` of its `request` event** **[one-way]** (it is in `approval.request`).
   | 11 | **`Proved` of an answer in doubt**, by row 9 or by row 10 alike, for as long as the harness's lines are read: after a close too, until the harness's end | `word`, its second half | `{"done":"answered"}` | `unknown` becomes `effect` (row 25) | As row 7 |
 
   Row 11 is one rule: **what is in doubt can still be proved, and nothing else moves
-  it** (an `AnswerRefused` or an `Unproved` of an answer in doubt is logged, delivery.md
-  B3). It changes the answer and nothing of the request.
+  it** (an `AnswerRefused` of an answer in doubt is logged and moves nothing, delivery.md
+  B3; an `Unproved` of one is ignored, with no log). It changes the answer and nothing
+  of the request.
 
   *The request.* Its state is its own `settled` row, written once (`Core::settle`, and
   `settle_all` for what is still open):
@@ -1609,9 +1610,12 @@ the `seq` of its `request` event** **[one-way]** (it is in `approval.request`).
   | The request is | When | Given by |
   |---|---|---|
   | Open | From its `request` row until it has a `settled` row. An open request with an answer written whose `resolved` was read holds nothing (`holds` false), and is still open | `resolved` |
-  | `answered` | `Proved` while it is open | `word` |
-  | `withdrawn` | Its `resolved` with no answer written; its limit passed with no answer written; `AnswerRefused` while it is open; `Unproved` while it is open | `resolved`; `expire`; `word` |
+  | `answered` | `Proved` while it is open **and an answer to it is written** | `word` |
+  | `withdrawn` | Its `resolved` with no answer written; its limit passed with no answer written; `AnswerRefused` or `Unproved` while it is open **and an answer to it is written** | `resolved`; `expire`; `word` |
   | `gone` | It is still open at a close or at the harness's end, with an answer written or without | `settle_all` |
+
+  A word of the adapter about an open request to which no answer was written is logged
+  and settles nothing (`word`): the request stays open.
 
   So an answer refused by row 1 for a request that was `answered` long before leaves
   that request `answered`; one refused by row 2 while the harness is ending leaves its
@@ -1647,12 +1651,10 @@ the `seq` of its `request` event** **[one-way]** (it is in `approval.request`).
   observation is read. The core settles by the adapter's four words and
   the harness's death alone, each naming its record by the adapter's number of the
   request (14.1.3, rule E, whose two tables are the core's): `Resolved` settles a
-  request with no answer written (`withdrawn`), and of one with an answer written says
-  only that the harness waits on it no more; an answer is `done` at `Proved`, `refused`
-  at `AnswerRefused` (its request `withdrawn`), and "in doubt" at `Unproved` (its request
-  `withdrawn`) or at the harness's death; a `Proved` of an answer "in doubt" makes it
-  `done` and leaves its request as it was settled. A request whose `resolved` was not
-  read is open, whatever its turn did. The core infers nothing from an item or a turn's
+  request with no answer written, and of one with an answer written says only that the
+  harness waits on it no more; what each word and the harness's end then make of the
+  answer and of the request is the two tables above, and nothing else. A request is
+  not settled by its turn's end: the core infers nothing from an item or a turn's
   end.
 - **A request that ends with no answer written**: its `serverRequest/resolved`. Then
   `pending_settled` `withdrawn`. Measured on 0.172.0: after an interrupt the turn's end
