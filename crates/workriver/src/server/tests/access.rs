@@ -802,8 +802,9 @@ fn a_long_command_outlives_its_proof() {
     let boss = at_place(&d, "p1");
     let asked = boss.call("/api/ask", Some(json!({ "unit": "u1", "task": 1, "text": "Which clock?", "context": [] }))).unwrap();
     let id = asked["body"]["id"].as_str().unwrap().to_string();
-    wait_until("the agent is started and asked", || !fake.sent.lock().unwrap().is_empty());
-    let name = fake.started.lock().unwrap()[0].2.clone();
+    let name = format!("why-{id}");
+    let session = format!("s-{name}");
+    wait_until("the question's agent is asked", || fake.sent.lock().unwrap().iter().any(|(to, _)| to == &session));
     let before = kernel.fetched.load(std::sync::atomic::Ordering::Relaxed);
     let answerer = at_place(&d, &format!("place-{name}"));
     let (q, started) = (id.clone(), std::time::Instant::now());
