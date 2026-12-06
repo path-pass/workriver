@@ -36,7 +36,6 @@ const INTENT: Table = Table {
         "start_by",
         "close_note",
         "human_try",
-        "ranked_no",
         "size",
     ],
     key: &["id"],
@@ -131,10 +130,9 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
             project_id TEXT NOT NULL, no INTEGER NOT NULL, title TEXT NOT NULL, goal TEXT NOT NULL, state TEXT NOT NULL,
             rank INTEGER NOT NULL, machine_id TEXT, brief TEXT, lead_harness TEXT, lead_model TEXT,
             supersedes TEXT, split_from TEXT, start_try INTEGER NOT NULL, start_by TEXT, close_note TEXT,
-            human_try INTEGER NOT NULL, ranked_no INTEGER NOT NULL, size TEXT);
+            human_try INTEGER NOT NULL, size TEXT);
          CREATE INDEX intent_project ON intent(project_id, no);
          CREATE INDEX intent_rank ON intent(project_id, rank, no, id);
-         CREATE INDEX intent_ranked ON intent(ranked_no);
          CREATE INDEX intent_machine ON intent(machine_id, state);
          CREATE INDEX intent_supersedes ON intent(supersedes);
          CREATE INDEX intent_split_from ON intent(split_from);
@@ -246,7 +244,7 @@ fn first<R, T>(view: &View<'_>, sql: &str, args: impl workriver_store::rusqlite:
 
 // --- intent ---
 
-const INTENT_COLUMNS: &str = "id, project_id, no, title, goal, state, rank, machine_id, brief, lead_harness, lead_model, supersedes, split_from, start_try, start_by, close_note, human_try, ranked_no, size";
+const INTENT_COLUMNS: &str = "id, project_id, no, title, goal, state, rank, machine_id, brief, lead_harness, lead_model, supersedes, split_from, start_try, start_by, close_note, human_try, size";
 
 struct IntentRow {
     id: String,
@@ -266,7 +264,6 @@ struct IntentRow {
     start_by: Option<String>,
     close_note: Option<String>,
     human_try: i64,
-    ranked: i64,
     size: Option<String>,
 }
 
@@ -289,8 +286,7 @@ fn intent_row(r: &Row<'_>) -> SqlResult<IntentRow> {
         start_by: r.get(14)?,
         close_note: r.get(15)?,
         human_try: r.get(16)?,
-        ranked: r.get(17)?,
-        size: r.get(18)?,
+        size: r.get(17)?,
     })
 }
 
@@ -318,7 +314,6 @@ fn intent(r: IntentRow) -> Result<Intent, Fault> {
         start_try: r.start_try,
         start_by,
         human_try: r.human_try,
-        ranked: r.ranked,
         close_note: r.close_note,
     })
 }
@@ -519,41 +514,22 @@ fn json<T: std::fmt::Display>(items: &[T]) -> String {
     serde_json::Value::from(items.iter().map(|i| i.to_string()).collect::<Vec<_>>()).to_string()
 }
 
-// A page starts at its place by an index: a range on the key, from values the caller gives
-// (`work::Page` 1, 6). The first page passes the lowest place there is: no number is below
-// `i64::MIN` and no id is below the empty text. Never a nullable cursor in an `OR`, which
-// the planner cannot seek with.
+/// A project's intents by rank, then number, then id: every attempt (`?2`), or the current
+/// ones in a phase (`?3`: 0 any, 1 under way, 2 ended).
+const INTENTS: &str = "SELECT id, project_id, no, title, goal, state, rank, machine_id, brief, lead_harness, lead_model, supersedes, split_from, start_try, start_by, close_note, human_try, size
+     FROM intent WHERE project_id = ?1
+       AND (?2 OR NOT EXISTS (SELECT 1 FROM intent successor WHERE successor.supersedes = intent.id))
+       AND (?3 = 0 OR (?3 = 1) = (state IN ('draft', 'delegated')))
+     ORDER BY rank, no, id";
 
-/// The lowest place: before every row.
-const LOW: (i64, &str) = (i64::MIN, "");
+/// An intent's lines.
+const LINES: &str = "SELECT id, intent_id, no, title, repository_id, branch, base, worktree, state, handoff_message_id
+     FROM line WHERE intent_id = ?1 ORDER BY no, id";
 
-/// A page of a project's intents ranked by the reading's epoch, by rank, then number, then
-/// id, after a place.
-const INTENTS_PAGE: &str = "SELECT id, project_id, no, title, goal, state, rank, machine_id, brief, lead_harness, lead_model, supersedes, split_from, start_try, start_by, close_note, human_try, ranked_no, size
-     FROM intent WHERE project_id = ?1 AND (rank, no, id) > (?2, ?3, ?4) AND ranked_no <= ?5
-       AND (?7 OR NOT EXISTS (SELECT 1 FROM intent successor WHERE successor.supersedes = intent.id))
-       AND (?8 = 0 OR (?8 = 1) = (state IN ('draft', 'delegated')))
-     ORDER BY rank, no, id LIMIT ?6";
-
-/// A page of an intent's lines.
-const LINES_PAGE: &str = "SELECT id, intent_id, no, title, repository_id, branch, base, worktree, state, handoff_message_id
-     FROM line WHERE intent_id = ?1 AND (no, id) > (?2, ?3) ORDER BY no, id LIMIT ?4";
-
-/// A page of an intent's tasks.
-const TASKS_PAGE: &str = "SELECT id, intent_id, no, line_id, kind, title, text, state, agent_id, blind, thread_root, reviews, reviewed_sha, cause,
+/// An intent's tasks.
+const TASKS: &str = "SELECT id, intent_id, no, line_id, kind, title, text, state, agent_id, blind, thread_root, reviews, reviewed_sha, cause,
             asked_harness, asked_model, ran_model, delivery_message_id, result, answer_id
-     FROM task WHERE intent_id = ?1 AND (no, id) > (?2, ?3) ORDER BY no, id LIMIT ?4";
-
-/// A page of a task's findings.
-const FINDINGS_PAGE: &str = "SELECT id, task_id, no, level, text, state, decided_note, fix_task_id
-     FROM finding WHERE task_id = ?1 AND (no, id) > (?2, ?3) ORDER BY no, id LIMIT ?4";
-
-/// A page of a task's evidence, and of what one agent added of it.
-const EVIDENCE_PAGE: &str = "SELECT id, task_id, agent_id, command, result FROM evidence WHERE task_id = ?1 AND id > ?2 ORDER BY id LIMIT ?3";
-const EVIDENCE_PAGE_BY: &str = "SELECT id, task_id, agent_id, command, result FROM evidence WHERE task_id = ?1 AND agent_id = ?2 AND id > ?3 ORDER BY id LIMIT ?4";
-
-/// A page of a task's notes.
-const NOTES_PAGE: &str = "SELECT id, intent_id, task_id, agent_id, text FROM note WHERE task_id = ?1 AND id > ?2 ORDER BY id LIMIT ?3";
+     FROM task WHERE intent_id = ?1 ORDER BY no, id";
 
 /// The delivered reviews of (line, commit) pairs.
 const REVIEWS_OF: &str = "SELECT t.id, t.intent_id, t.no, t.line_id, t.kind, t.title, t.text, t.state, t.agent_id, t.blind, t.thread_root, t.reviews,
@@ -566,10 +542,10 @@ const FINDING_COUNTS: &str = "SELECT t.line_id, f.state, EXISTS (SELECT 1 FROM t
      FROM json_each(?1) j JOIN task t ON t.line_id = j.value AND t.kind = 'review' JOIN finding f ON f.task_id = t.id
      GROUP BY t.line_id, f.state, handled ORDER BY t.line_id";
 
-/// A page of a line's implementation tasks.
-const IMPLEMENTATIONS_PAGE: &str = "SELECT id, intent_id, no, line_id, kind, title, text, state, agent_id, blind, thread_root, reviews, reviewed_sha, cause,
+/// A line's implementation tasks.
+const IMPLEMENTATIONS: &str = "SELECT id, intent_id, no, line_id, kind, title, text, state, agent_id, blind, thread_root, reviews, reviewed_sha, cause,
             asked_harness, asked_model, ran_model, delivery_message_id, result, answer_id
-     FROM task WHERE line_id = ?1 AND kind = 'implement' AND (no, id) > (?2, ?3) ORDER BY no, id LIMIT ?4";
+     FROM task WHERE line_id = ?1 AND kind = 'implement' ORDER BY no, id";
 
 fn single(r: &Row<'_>) -> SqlResult<(String,)> {
     Ok((r.get(0)?,))
@@ -585,8 +561,8 @@ impl Port for Sqlite {
             .execute(
                 &format!(
                     "INSERT INTO intent(id, owner, created_at, updated_at, project_id, no, title, goal, state, rank, machine_id, brief,
-                                        lead_harness, lead_model, supersedes, split_from, start_try, start_by, close_note, human_try, ranked_no, size)
-                     VALUES (?1, ?2, {NOW}, {NOW}, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)"
+                                        lead_harness, lead_model, supersedes, split_from, start_try, start_by, close_note, human_try, size)
+                     VALUES (?1, ?2, {NOW}, {NOW}, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)"
                 ),
                 params![
                     i.id.as_str(),
@@ -607,7 +583,6 @@ impl Port for Sqlite {
                     start_by(&i.start_by),
                     i.close_note,
                     i.human_try,
-                    i.ranked,
                     i.size.map(Size::letter)
                 ],
             )
@@ -622,7 +597,7 @@ impl Port for Sqlite {
                 &format!(
                     "UPDATE intent SET updated_at = {NOW}, title = ?2, goal = ?3, state = ?4, rank = ?5, machine_id = ?6, brief = ?7,
                             lead_harness = ?8, lead_model = ?9, supersedes = ?10, split_from = ?11, start_try = ?12, start_by = ?13,
-                            close_note = ?14, human_try = ?15, ranked_no = ?16, size = ?17
+                            close_note = ?14, human_try = ?15, size = ?16
                      WHERE id = ?1"
                 ),
                 params![
@@ -641,7 +616,6 @@ impl Port for Sqlite {
                     start_by(&i.start_by),
                     i.close_note,
                     i.human_try,
-                    i.ranked,
                     i.size.map(Size::letter)
                 ],
             )
@@ -651,10 +625,6 @@ impl Port for Sqlite {
 
     fn intent(&self, _: Own, view: &View<'_>, id: &IntentId) -> Result<Option<Intent>, Fault> {
         first(view, &format!("SELECT {INTENT_COLUMNS} FROM intent WHERE id = ?1"), [id.as_str()], intent_row, intent)
-    }
-
-    fn last_ranked(&self, _: Own, view: &View<'_>) -> Result<Option<i64>, Fault> {
-        view.conn().query_row("SELECT max(ranked_no) FROM intent", [], number).map_err(fault)
     }
 
     fn last_intent_no(&self, _: Own, view: &View<'_>, project: &ProjectId) -> Result<Option<i64>, Fault> {
@@ -913,9 +883,8 @@ impl Port for Sqlite {
         first(view, &format!("SELECT {LINE_COLUMNS} FROM line WHERE intent_id = ?1 AND state = 'open' ORDER BY no, id LIMIT 1"), [intent.as_str()], line_row, line)
     }
 
-    fn tasks_page(&self, _: Own, view: &View<'_>, intent: &IntentId, after: Option<(i64, &TaskId)>, limit: u32) -> Result<Vec<Task>, Fault> {
-        let (no, id) = after.map_or(LOW, |(n, i)| (n, i.as_str()));
-        all(view, TASKS_PAGE, params![intent.as_str(), no, id, limit], task_row, task)
+    fn tasks(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Vec<Task>, Fault> {
+        all(view, TASKS, [intent.as_str()], task_row, task)
     }
 
     fn unsettled_task(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Option<Task>, Fault> {
@@ -926,61 +895,26 @@ impl Port for Sqlite {
         all(view, "SELECT id FROM task WHERE intent_id = ?1 AND kind = 'gate' AND state = 'todo' ORDER BY no, id", [intent.as_str()], single, |r| id("task", &r.0, TaskId::parse))
     }
 
-    fn findings_of(&self, _: Own, view: &View<'_>, tasks: &[TaskId], each: u32) -> Result<Vec<Finding>, Fault> {
-        all(
-            view,
-            &format!(
-                "SELECT {FINDING_COLUMNS} FROM (SELECT *, row_number() OVER (PARTITION BY task_id ORDER BY no, id) AS k FROM finding
-                 WHERE task_id IN (SELECT value FROM json_each(?1))) WHERE k <= ?2 ORDER BY task_id, no, id"
-            ),
-            params![json(tasks), each],
-            finding_row,
-            finding,
-        )
+    fn findings_of(&self, _: Own, view: &View<'_>, tasks: &[TaskId]) -> Result<Vec<Finding>, Fault> {
+        all(view, &format!("SELECT {FINDING_COLUMNS} FROM finding WHERE task_id IN (SELECT value FROM json_each(?1)) ORDER BY task_id, no, id"), [json(tasks)], finding_row, finding)
     }
 
-    fn findings_page(&self, _: Own, view: &View<'_>, task: &TaskId, after: Option<(i64, &FindingId)>, limit: u32) -> Result<Vec<Finding>, Fault> {
-        let (no, id) = after.map_or(LOW, |(n, i)| (n, i.as_str()));
-        all(view, FINDINGS_PAGE, params![task.as_str(), no, id, limit], finding_row, finding)
+    fn notes_of(&self, _: Own, view: &View<'_>, tasks: &[TaskId]) -> Result<Vec<Note>, Fault> {
+        all(view, "SELECT id, intent_id, task_id, agent_id, text FROM note WHERE task_id IN (SELECT value FROM json_each(?1)) ORDER BY task_id, id", [json(tasks)], five, note)
     }
 
-    fn notes_of(&self, _: Own, view: &View<'_>, tasks: &[TaskId], each: u32) -> Result<Vec<Note>, Fault> {
-        all(
-            view,
-            "SELECT id, intent_id, task_id, agent_id, text FROM (SELECT *, row_number() OVER (PARTITION BY task_id ORDER BY id) AS k FROM note
-             WHERE task_id IN (SELECT value FROM json_each(?1))) WHERE k <= ?2 ORDER BY task_id, id",
-            params![json(tasks), each],
-            five,
-            note,
-        )
-    }
-
-    fn notes_page(&self, _: Own, view: &View<'_>, task: &TaskId, after: Option<&NoteId>, limit: u32) -> Result<Vec<Note>, Fault> {
-        all(view, NOTES_PAGE, params![task.as_str(), after.map_or(LOW.1, |a| a.as_str()), limit], five, note)
-    }
-
-    fn evidence_in(&self, _: Own, view: &View<'_>, task: &TaskId, id: &EvidenceId) -> Result<bool, Fault> {
-        view.conn().prepare_cached("SELECT EXISTS (SELECT 1 FROM evidence WHERE id = ?1 AND task_id = ?2)").and_then(|mut st| st.query_row([id.as_str(), task.as_str()], |r| r.get(0))).map_err(fault)
-    }
-
-    fn note_in(&self, _: Own, view: &View<'_>, task: &TaskId, id: &NoteId) -> Result<bool, Fault> {
-        view.conn().prepare_cached("SELECT EXISTS (SELECT 1 FROM note WHERE id = ?1 AND task_id = ?2)").and_then(|mut st| st.query_row([id.as_str(), task.as_str()], |r| r.get(0))).map_err(fault)
-    }
-
-    fn intents_page(&self, _: Own, view: &View<'_>, list: IntentList<'_>, after: Option<(i64, i64, &IntentId)>, epoch: i64, limit: u32) -> Result<Vec<Intent>, Fault> {
-        let (rank, no, id) = after.map_or((LOW.0, LOW.0, LOW.1), |(r, n, i)| (r, n, i.as_str()));
+    fn intents(&self, _: Own, view: &View<'_>, list: IntentList<'_>) -> Result<Vec<Intent>, Fault> {
         let (project, all_attempts, phase) = match list {
             IntentList::Current(project) => (project, false, 0),
             IntentList::All(project) => (project, true, 0),
             IntentList::CurrentIn(project, Phase::UnderWay) => (project, false, 1),
             IntentList::CurrentIn(project, Phase::Ended) => (project, false, 2),
         };
-        all(view, INTENTS_PAGE, params![project.as_str(), rank, no, id, epoch, limit, all_attempts, phase], intent_row, intent)
+        all(view, INTENTS, params![project.as_str(), all_attempts, phase], intent_row, intent)
     }
 
-    fn lines_page(&self, _: Own, view: &View<'_>, intent: &IntentId, after: Option<(i64, &LineId)>, limit: u32) -> Result<Vec<Line>, Fault> {
-        let (no, id) = after.map_or(LOW, |(n, i)| (n, i.as_str()));
-        all(view, LINES_PAGE, params![intent.as_str(), no, id, limit], line_row, line)
+    fn lines(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Vec<Line>, Fault> {
+        all(view, LINES, [intent.as_str()], line_row, line)
     }
 
     fn lines_here(&self, _: Own, view: &View<'_>, lines: &[LineId]) -> Result<Vec<LineId>, Fault> {
@@ -993,9 +927,8 @@ impl Port for Sqlite {
         all(view, REVIEWS_OF, [pairs], task_row, task)
     }
 
-    fn implementations_page(&self, _: Own, view: &View<'_>, line: &LineId, after: Option<(i64, &TaskId)>, limit: u32) -> Result<Vec<Task>, Fault> {
-        let (no, id) = after.map_or(LOW, |(n, i)| (n, i.as_str()));
-        all(view, IMPLEMENTATIONS_PAGE, params![line.as_str(), no, id, limit], task_row, task)
+    fn implementations(&self, _: Own, view: &View<'_>, line: &LineId) -> Result<Vec<Task>, Fault> {
+        all(view, IMPLEMENTATIONS, [line.as_str()], task_row, task)
     }
 
     fn deps_of(&self, _: Own, view: &View<'_>, tasks: &[TaskId]) -> Result<Vec<(TaskId, TaskId, Option<TaskState>)>, Fault> {
@@ -1022,23 +955,14 @@ impl Port for Sqlite {
         )
     }
 
-    fn evidence_of(&self, _: Own, view: &View<'_>, tasks: &[TaskId], by: Option<&AgentId>, each: u32) -> Result<Vec<Evidence>, Fault> {
+    fn evidence_of(&self, _: Own, view: &View<'_>, tasks: &[TaskId], by: Option<&AgentId>) -> Result<Vec<Evidence>, Fault> {
         all(
             view,
-            "SELECT id, task_id, agent_id, command, result FROM (SELECT *, row_number() OVER (PARTITION BY task_id ORDER BY id) AS k FROM evidence
-             WHERE task_id IN (SELECT value FROM json_each(?1)) AND (?2 IS NULL OR agent_id = ?2)) WHERE k <= ?3 ORDER BY task_id, id",
-            params![json(tasks), by.map(|a| a.as_str()), each],
+            "SELECT id, task_id, agent_id, command, result FROM evidence WHERE task_id IN (SELECT value FROM json_each(?1)) AND (?2 IS NULL OR agent_id = ?2) ORDER BY task_id, id",
+            params![json(tasks), by.map(|a| a.as_str())],
             five,
             evidence,
         )
-    }
-
-    fn evidence_page(&self, _: Own, view: &View<'_>, task: &TaskId, by: Option<&AgentId>, after: Option<&EvidenceId>, limit: u32) -> Result<Vec<Evidence>, Fault> {
-        let after = after.map_or(LOW.1, |a| a.as_str());
-        match by {
-            Some(by) => all(view, EVIDENCE_PAGE_BY, params![task.as_str(), by.as_str(), after, limit], five, evidence),
-            None => all(view, EVIDENCE_PAGE, params![task.as_str(), after, limit], five, evidence),
-        }
     }
 
     fn watch(&self, _: Own, f: Box<dyn Fn(WorkChanged) + Send + Sync>) {
@@ -1112,7 +1036,6 @@ mod tests {
             start_try: 0,
             start_by: None,
             human_try: 0,
-            ranked: 1,
             close_note: None,
         };
         b.write(&Side::Project, |u| b.insert_intent(O, u, &intent)).unwrap();
@@ -1138,29 +1061,23 @@ mod tests {
         st.query_map(args, |r| r.get::<_, String>(3)).unwrap().collect::<SqlResult<Vec<_>>>().unwrap()
     }
 
-    /// The reads a page of a project's merge requests makes, and every page of `work`, seek by an
-    /// index and scan no table, and a page sorts nothing (README 9.1 item 34: query plans
-    /// asserted).
+    /// `work`'s reads of a list seek by an index and scan no table, and a list's own read sorts
+    /// nothing (README 9.1 item 34: query plans asserted).
     #[test]
-    fn the_reads_of_a_page_seek_and_never_scan_a_table() {
+    fn the_reads_of_a_list_seek_and_never_scan_a_table() {
         let one = json(&["a"]);
         type Args<'a> = Vec<&'a dyn workriver_store::rusqlite::ToSql>;
-        let (low, none) = (LOW.0, LOW.1);
-        let cases: Vec<(&str, &str, Args<'_>)> = vec![
-            ("reviews_of", REVIEWS_OF, vec![&r#"[["a","b"]]"#]),
-            ("finding_counts", FINDING_COUNTS, vec![&one]),
-            ("implementations_page", IMPLEMENTATIONS_PAGE, vec![&"a", &low, &none, &10]),
-            ("intents_page", INTENTS_PAGE, vec![&"p", &low, &low, &none, &5, &10, &false, &1]),
-            ("lines_page", LINES_PAGE, vec![&"i", &low, &none, &10]),
-            ("tasks_page", TASKS_PAGE, vec![&"i", &3, &"t", &10]),
-            ("findings_page", FINDINGS_PAGE, vec![&"t", &3, &"f", &10]),
-            ("evidence_page", EVIDENCE_PAGE, vec![&"t", &"e", &10]),
-            ("evidence_page_by", EVIDENCE_PAGE_BY, vec![&"t", &"a", &"e", &10]),
-            ("notes_page", NOTES_PAGE, vec![&"t", &"n", &10]),
+        let cases: Vec<(&str, &str, Args<'_>, bool)> = vec![
+            ("reviews_of", REVIEWS_OF, vec![&r#"[["a","b"]]"#], false),
+            ("finding_counts", FINDING_COUNTS, vec![&one], false),
+            ("implementations", IMPLEMENTATIONS, vec![&"a"], true),
+            ("intents", INTENTS, vec![&"p", &false, &1], true),
+            ("lines", LINES, vec![&"i"], true),
+            ("tasks", TASKS, vec![&"i"], true),
         ];
-        for (name, sql, args) in cases {
+        for (name, sql, args, sorted) in cases {
             let plan = plan(sql, &args);
-            let bad: Vec<&String> = plan.iter().filter(|l| (l.starts_with("SCAN") && !l.contains("VIRTUAL TABLE") && !l.contains("CONSTANT")) || (name.contains("_page") && l.contains("TEMP B-TREE"))).collect();
+            let bad: Vec<&String> = plan.iter().filter(|l| (l.starts_with("SCAN") && !l.contains("VIRTUAL TABLE") && !l.contains("CONSTANT")) || (sorted && l.contains("TEMP B-TREE"))).collect();
             assert!(bad.is_empty(), "{name}: {plan:?}");
         }
     }

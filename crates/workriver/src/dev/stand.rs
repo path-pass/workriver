@@ -147,11 +147,15 @@ impl work::Others<Sqlite> for Stand {
     }
 
     fn texts(&self, view: &View<'_>, scope: &Scope, messages: &[MessageId]) -> Result<Vec<(MessageId, String)>, Fault> {
-        match self.chat.beginnings(view, scope, messages) {
-            Ok(got) => Ok(got.into_iter().map(|m| (m.id, m.text)).collect()),
-            Err(wc::Error::Refused(r)) => Err(fault_of(r)),
-            Err(wc::Error::Fault(f)) => Err(f),
+        let mut out = Vec::new();
+        for batch in messages.chunks(wc::MOST_PER_PAGE as usize) {
+            match self.chat.beginnings(view, scope, batch) {
+                Ok(got) => out.extend(got.into_iter().map(|m| (m.id, m.text))),
+                Err(wc::Error::Refused(r)) => return Err(fault_of(r)),
+                Err(wc::Error::Fault(f)) => return Err(f),
+            }
         }
+        Ok(out)
     }
 
     fn current(&self, view: &View<'_>) -> Result<bool, Fault> {

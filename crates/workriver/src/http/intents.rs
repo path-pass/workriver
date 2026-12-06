@@ -1,6 +1,6 @@
 //! Intents and their tasks (page.md 14.1 and 21.2's A1 row): `intents/{id}` (R4, with R5,
 //! R6 and R9 by rule 1), `intents/{id}/tasks` and `tasks/{id}` (R7; R8 for a blind
-//! worker), with each task's evidence, findings and notes going on by routes of their own;
+//! worker), each task with its evidence, findings and notes; lists whole (services.md 4.3);
 //! writes W8 to W17, each answering the intent it wrote ([`receipt`]: after the commit, never
 //! a failure).
 
@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::routing::{get, post};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -16,7 +16,7 @@ use workriver_unit::Backend;
 
 use super::Entry;
 use super::answer::{Answer, Called, Refusal, blocking, receipt};
-use super::projects::{ModelIn, Params, body, limit};
+use super::projects::{ModelIn, body};
 use super::wire::{self, id};
 use crate::ids::{IntentId, MachineId, ProjectId, TaskId};
 use crate::views;
@@ -27,9 +27,6 @@ pub(super) fn routes() -> Router<Arc<Entry>> {
         .route("/api/intents/{id}", get(one))
         .route("/api/intents/{id}/tasks", get(tasks))
         .route("/api/tasks/{id}", get(task))
-        .route("/api/tasks/{id}/evidence", get(evidence))
-        .route("/api/tasks/{id}/findings", get(findings))
-        .route("/api/tasks/{id}/notes", get(notes))
         .route("/api/projects/{id}/intents", post(add))
         .route("/api/intents/{id}/edit", post(edit))
         .route("/api/intents/{id}/lead", post(lead))
@@ -68,58 +65,13 @@ async fn one(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>
     .await
 }
 
-/// How many tasks a page holds (page.md 14.1: 500), read in one view.
-pub const TASKS_PER_PAGE: u32 = 500;
-
-/// `GET /api/intents/{id}/tasks` (R7), in its order, up to [`TASKS_PER_PAGE`] a page.
-async fn tasks(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, Query(q): Params) -> Answer {
+/// `GET /api/intents/{id}/tasks` (R7), whole, in its order.
+async fn tasks(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer {
     let id = intent_id(&id)?;
     blocking(move || {
         let b = e.parts.b;
-        let at = q.get("after").map(|a| wire::task_at_of(a, &id)).transpose()?;
-        let limit = limit(&q, TASKS_PER_PAGE)?;
-        let page = b.read(|v| views::tasks(b, v, e.parts.work.others, &called.caller, &id, at.as_ref(), limit))?;
-        Ok(axum::Json(wire::page(page.items.iter().map(wire::task).collect(), page.next.as_ref().map(|a| wire::task_at(&id, a)))))
-    })
-    .await
-}
-
-/// `GET /api/tasks/{id}/evidence?after=` (R7; a blind worker's own): the task's evidence after
-/// the position its first page (in the task) or the page before gave, 50 a page.
-async fn evidence(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, Query(q): Params) -> Answer {
-    let id = id_task(&id)?;
-    let at = q.get("after").map(|a| wire::evidence_at_of(a, &id)).transpose()?;
-    let limit = limit(&q, work::EACH_IN_A_LIST)?;
-    blocking(move || {
-        let b = e.parts.b;
-        let page = b.read(|v| work::evidence(b, v, &called.caller, &id, at.as_ref(), limit))?;
-        Ok(axum::Json(wire::evidence_page(&id, &page)))
-    })
-    .await
-}
-
-/// `GET /api/tasks/{id}/findings?after=` (R7), 50 a page.
-async fn findings(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, Query(q): Params) -> Answer {
-    let id = id_task(&id)?;
-    let at = q.get("after").map(|a| wire::finding_at_of(a, &id)).transpose()?;
-    let limit = limit(&q, work::EACH_IN_A_LIST)?;
-    blocking(move || {
-        let b = e.parts.b;
-        let page = b.read(|v| work::findings(b, v, &called.caller, &id, at.as_ref(), limit))?;
-        Ok(axum::Json(wire::findings_page(&id, &page)))
-    })
-    .await
-}
-
-/// `GET /api/tasks/{id}/notes?after=` (R7), 50 a page.
-async fn notes(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, Query(q): Params) -> Answer {
-    let id = id_task(&id)?;
-    let at = q.get("after").map(|a| wire::note_at_of(a, &id)).transpose()?;
-    let limit = limit(&q, work::EACH_IN_A_LIST)?;
-    blocking(move || {
-        let b = e.parts.b;
-        let page = b.read(|v| work::notes(b, v, &called.caller, &id, at.as_ref(), limit))?;
-        Ok(axum::Json(wire::notes_page(&id, &page)))
+        let all = b.read(|v| work::tasks(b, v, e.parts.work.others, &called.caller, &id))?;
+        Ok(axum::Json(json!({"items": all.iter().map(wire::task).collect::<Vec<_>>()})))
     })
     .await
 }

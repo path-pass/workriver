@@ -64,7 +64,7 @@ test('size_is_carried_and_shown', async ({ page, d }) => {
   await enter(page, d, 'harbor')
   const projects = await d.api.get<{ items: { id: string; title: string }[] }>('/api/projects')
   const harbor = projects.items.find(p => p.title === 'harbor')!
-  const side = await d.api.get<{ items: { no: number; size: 'S' | 'M' | 'L' | null }[] }>(`/api/projects/${harbor.id}/sidebar?limit=200`)
+  const side = await d.api.get<{ items: { no: number; size: 'S' | 'M' | 'L' | null }[] }>(`/api/projects/${harbor.id}/sidebar`)
   expect(side.items.some(i => i.size !== null) && side.items.some(i => i.size === null)).toBe(true)
   for (const i of side.items) {
     const mark = row(page, `i${i.no}`).locator('[data-size]')

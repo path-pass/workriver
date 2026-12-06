@@ -60,7 +60,7 @@ pub use consumer::{Consumer, Handled, PASS_AGAIN};
 pub use daemon::{Daemon, Handle, Queue, SHARE, Timings};
 pub use objects::AgentObjects;
 pub use runtime::{ActionId, ChildId, CloseOutcome, Conn, DirSeen, Entry, Event, Fail, Found, Killed, Launch, ListedAs, Listed, Listing, Observed, Process, ProcessOutcome, Runtime, Seen, SeenBy, SweepTarget, Swept};
-pub use store::{Agent, AgentAt, AgentState, AgentsChanged, By, Harness, Position, Quota, Reminder, Stuck};
+pub use store::{Agent, AgentState, AgentsChanged, By, Harness, Position, Quota, Reminder, Stuck};
 
 use store::{Own, Port};
 use workriver_chat::{Chat, ChatStore};
@@ -97,7 +97,7 @@ impl<B: Port> AgentsStore for B {}
 /// The witness every port call carries.
 const O: Own = Own(());
 
-/// The most rows one list returns.
+/// How many rows the consumer and the daemon's pass take at once.
 pub const MOST_PER_PAGE: u32 = 200;
 
 /// The idle reminders' thresholds (runtime.md 6; two-way).
@@ -580,10 +580,6 @@ pub fn harnesses<B: AgentsStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, m
 
 // --- reads (R12) ---
 
-fn clamp(limit: u32) -> u32 {
-    limit.clamp(1, MOST_PER_PAGE)
-}
-
 /// R12 an agent's state (`agent status`): the user; a manager in its project; a teamlead or
 /// worker in its intent.
 pub fn show_agent<B: AgentsStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, id: &AgentId) -> Result<Agent, Error> {
@@ -593,11 +589,9 @@ pub fn show_agent<B: AgentsStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, 
     Ok(a)
 }
 
-/// R12 `agent list`: a page of a project's agents (`intent` none) or an intent's, the live
-/// ones or the closed ones (`closed`, page.md 14.1: they page apart), in the order they were
-/// made, those after `after`, each with its key.
-#[allow(clippy::too_many_arguments)]
-pub fn list_agents<B: AgentsStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, project: &ProjectId, intent: Option<&IntentId>, closed: bool, after: Option<&AgentAt>, limit: u32) -> Result<Vec<(AgentAt, Agent)>, Error> {
+/// R12 `agent list`: a project's agents (`intent` none) or an intent's, the live ones or the
+/// closed ones (`closed`, page.md 14.1: they are read apart), in the order they were made.
+pub fn list_agents<B: AgentsStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, project: &ProjectId, intent: Option<&IntentId>, closed: bool) -> Result<Vec<Agent>, Error> {
     let p = c.principal(view)?;
     let target = match intent {
         Some(i) => {
@@ -610,12 +604,7 @@ pub fn list_agents<B: AgentsStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Ca
         None => Target::project(project),
     };
     authorize(&p, Action::ReadAgent, &target)?;
-    if let Some(a) = after
-        && !b.agent(O, view, &a.id)?.is_some_and(|x| &x.project == project && intent.is_none_or(|i| x.intent.as_ref() == Some(i)))
-    {
-        return Err(work::anchor_gone());
-    }
-    Ok(b.page(O, view, project, intent, closed, after, clamp(limit))?)
+    Ok(b.agents(O, view, project, intent, closed)?)
 }
 
 /// Calls `f` after every committed change to `agents`' records, outside the unit: `node`

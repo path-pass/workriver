@@ -52,13 +52,6 @@ pub enum By {
     Workriver,
 }
 
-/// Where a page of agents stands: the key of the last row, when it was made and its id.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AgentAt {
-    pub created_at: String,
-    pub id: AgentId,
-}
-
 /// An agent's row (data.md 6.2).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Agent {
@@ -198,12 +191,9 @@ pub trait Port: Backend {
     /// The manager of `project` that runs on `machine`, if one was ever made there.
     /// Needs: read in a unit, no other unit makes one before it commits.
     fn manager(&self, own: Own, view: &Self::View<'_>, project: &ProjectId, machine: &MachineId) -> Result<Option<Agent>, Fault>;
-    /// A page of the live agents (not closed) of a project (`intent` none) or of an intent,
-    /// or of the closed ones (`closed`), in the order they were made: after the key `after`
-    /// (when made, then id: the whole key, whether its row is still there or not), at most
-    /// `limit`, each with its key.
-    #[allow(clippy::too_many_arguments)]
-    fn page(&self, own: Own, view: &Self::View<'_>, project: &ProjectId, intent: Option<&IntentId>, closed: bool, after: Option<&AgentAt>, limit: u32) -> Result<Vec<(AgentAt, Agent)>, Fault>;
+    /// The live agents (not closed) of a project (`intent` none) or of an intent, or the
+    /// closed ones (`closed`), in the order they were made (when made, then id).
+    fn agents(&self, own: Own, view: &Self::View<'_>, project: &ProjectId, intent: Option<&IntentId>, closed: bool) -> Result<Vec<Agent>, Fault>;
 
     /// Writes a harness row of `harness.machine` as it now is, made or replaced: the whole row
     /// from what the unit read. Needs: a harness row read in a unit cannot change before that

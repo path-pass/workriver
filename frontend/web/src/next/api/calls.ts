@@ -1,8 +1,7 @@
-// The calls of the page (page.md 14.1, 14.2; 21.2's A1 row), each one request (a list, to its
-// end: pages.ts). One POST per act of the user, naming the exact target.
+// The calls of the page (page.md 14.1, 14.2; 21.2's A1 row), each one request (a list whole:
+// services.md 4.3). One POST per act of the user, naming the exact target.
 import { http, type Receipt } from './client'
-import type { Life } from './live'
-import { toTheEnd, withQuery, type Page } from './pages'
+import { withQuery } from './pages'
 import type { Agent, ChatPage, Intent, IntentParts, Machine, Message, Model, Project, Repository, SessionInfo, Source, Task } from './types'
 
 const enc = encodeURIComponent
@@ -15,23 +14,19 @@ export const projects = () => http().get<{ items: Project[] }>('/api/projects').
 
 export const project = (id: string) => http().get<{ project: Project; repositories?: Repository[] }>(`/api/projects/${enc(id)}`)
 
-/** Level two's intents under way, in rank order, to the end (while the view that reads lives). */
-export const sidebar = (project: string, life: Life) =>
-  toTheEnd<Intent>(after => http().get<Page<Intent>>(withQuery(`/api/projects/${enc(project)}/sidebar`, { after })), life)
+/** Level two's intents under way, in rank order. */
+export const sidebar = (project: string) => http().get<{ items: Intent[] }>(`/api/projects/${enc(project)}/sidebar`).then(r => r.items)
 
-/** A project's ended intents, one page (50). */
-export const endedIntents = (project: string, after?: string) =>
-  http().get<Page<Intent>>(withQuery(`/api/projects/${enc(project)}/intents`, { state: 'ended', after }))
+/** A project's ended intents. */
+export const endedIntents = (project: string) => http().get<{ items: Intent[] }>(`/api/projects/${enc(project)}/intents?state=ended`).then(r => r.items)
 
 export const intent = (id: string) => http().get<IntentParts>(`/api/intents/${enc(id)}`)
 
-/** An intent's tasks for its flow, 500 a page, to the end (while the view that reads lives). */
-export const tasks = (intent: string, life: Life) =>
-  toTheEnd<Task>(after => http().get<Page<Task>>(withQuery(`/api/intents/${enc(intent)}/tasks`, { after })), life)
+/** An intent's tasks for its flow. */
+export const tasks = (intent: string) => http().get<{ items: Task[] }>(`/api/intents/${enc(intent)}/tasks`).then(r => r.items)
 
-/** A project's live agents (or an intent's), to the end (while the view that reads lives). */
-export const liveAgents = (project: string, life: Life, intent?: string) =>
-  toTheEnd<Agent>(after => http().get<Page<Agent>>(withQuery('/api/agents', { project, intent, state: 'live', after })), life)
+/** A project's live agents (or an intent's). */
+export const liveAgents = (project: string, intent?: string) => http().get<{ items: Agent[] }>(withQuery('/api/agents', { project, intent, state: 'live' })).then(r => r.items)
 
 export const agent = (id: string) => http().get<{ agent: Agent }>(`/api/agents/${enc(id)}`).then(r => r.agent)
 

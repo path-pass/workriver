@@ -140,10 +140,6 @@ pub struct Todo {
     pub size: Option<Size>,
     /// Its place in the order of the project's to-dos.
     pub rank: i64,
-    /// One above the highest `ranked` of every to-do here, taken when it is made and each time
-    /// its rank changes: a reading in rank order leaves out a to-do whose number is above the
-    /// highest there was when the reading began (as an intent's, `work::Page` 4).
-    pub ranked: i64,
     pub added_by: AddedBy,
     pub state: TodoState,
     /// The intent it became, set with `started`.
@@ -152,23 +148,6 @@ pub struct Todo {
     /// not written yet.
     pub created_at: String,
     pub updated_at: String,
-}
-
-/// Where a reading of a project's open to-dos in rank order stands (R21): after this place
-/// (rank, id), among the to-dos ranked by `epoch`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TodoAt {
-    pub rank: i64,
-    pub id: TodoId,
-    pub epoch: i64,
-}
-
-/// Where a reading of a project's archived to-dos, newest first, stands (R21): before this
-/// place (when it was last written, id).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ArchivedAt {
-    pub at: String,
-    pub id: TodoId,
 }
 
 /// How a machine took the page machine's role (sync.md 5.1).
@@ -251,19 +230,14 @@ pub trait ProjectsStore: Backend {
     fn update_todo(&self, unit: &mut Self::Unit<'_>, todo: &Todo) -> Result<(), Fault>;
     /// Needs: read in a unit, it cannot change before that unit commits (the state check).
     fn todo(&self, view: &Self::View<'_>, id: &TodoId) -> Result<Option<Todo>, Fault>;
-    /// The highest `ranked` of every to-do here, if one is.
-    /// Needs: read in a unit, no other unit ranks one before it commits (the next number).
-    fn last_todo_ranked(&self, view: &Self::View<'_>) -> Result<Option<i64>, Fault>;
     /// The highest rank of a project's open to-dos, if one is open.
     /// Needs: read in a unit, no other unit ranks one before it commits (the end of the order).
     fn last_open_rank(&self, view: &Self::View<'_>, project: &ProjectId) -> Result<Option<i64>, Fault>;
-    /// Up to `limit` of a project's open to-dos ranked by `epoch` (`ranked` not above it), by
-    /// rank, then id, after the place `after` (rank, id), or from the first. Each page seeks
-    /// its place by an index.
-    fn open_todos_page(&self, view: &Self::View<'_>, project: &ProjectId, after: Option<(i64, &TodoId)>, epoch: i64, limit: u32) -> Result<Vec<Todo>, Fault>;
-    /// Up to `limit` of a project's archived to-dos, newest first (by when they were last
-    /// written, then id, both descending), before the place `before`, or from the newest.
-    fn archived_todos_page(&self, view: &Self::View<'_>, project: &ProjectId, before: Option<(&str, &TodoId)>, limit: u32) -> Result<Vec<Todo>, Fault>;
+    /// A project's open to-dos by rank, then id.
+    fn open_todos(&self, view: &Self::View<'_>, project: &ProjectId) -> Result<Vec<Todo>, Fault>;
+    /// A project's archived to-dos, newest first (by when they were last written, then id,
+    /// both descending).
+    fn archived_todos(&self, view: &Self::View<'_>, project: &ProjectId) -> Result<Vec<Todo>, Fault>;
     /// How many of a project's to-dos are archived.
     fn archived_count(&self, view: &Self::View<'_>, project: &ProjectId) -> Result<i64, Fault>;
 

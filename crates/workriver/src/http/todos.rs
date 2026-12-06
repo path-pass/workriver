@@ -15,7 +15,7 @@ use workriver_unit::Backend;
 
 use super::Entry;
 use super::answer::{Answer, Called, Refusal, blocking, receipt};
-use super::projects::{Params, body, limit};
+use super::projects::{Params, body};
 use super::wire::{self, id};
 use crate::ids::{ProjectId, TodoId};
 use crate::projects::{self, NewTodo, Size, TodoEdit};
@@ -52,8 +52,8 @@ pub fn size_edit(s: Option<Option<String>>) -> Result<Option<Option<Size>>, Refu
     s.map(|s| s.as_deref().map(size).transpose()).transpose()
 }
 
-/// `GET /api/projects/{id}/todos` (R21): the open to-dos in rank order, 50 a page, with the
-/// count of the archived ones; `?state=archived`: the archived ones, newest first, 50 a page.
+/// `GET /api/projects/{id}/todos` (R21): the open to-dos in rank order, whole, with the count
+/// of the archived ones; `?state=archived`: the archived ones, newest first, whole.
 async fn list(State(e): State<Arc<Entry>>, called: Called, Path(project): Path<String>, Query(q): Params) -> Answer {
     let project = id(&project, ProjectId::parse, "project id")?;
     let archived = match q.get("state").map(String::as_str) {
@@ -61,21 +61,14 @@ async fn list(State(e): State<Arc<Entry>>, called: Called, Path(project): Path<S
         Some("archived") => true,
         Some(other) => return Err(Refusal::invalid("http.bad_state", format!("{other:?} is not a list of to-dos: open or archived"))),
     };
-    let limit = limit(&q, projects::TODOS_PER_PAGE)?;
     blocking(move || {
         let b = e.parts.b;
         if archived {
-            let at = q.get("after").map(|a| wire::archived_at_of(a, &project)).transpose()?;
-            let page = b.read(|v| projects::archived_todos(b, v, &called.caller, &project, at.as_ref(), limit))?;
-            let next = page.next.as_ref().map(|a| wire::archived_at(&project, a));
-            Ok(axum::Json(wire::page(page.items.iter().map(wire::todo).collect(), next)))
+            let all = b.read(|v| projects::archived_todos(b, v, &called.caller, &project))?;
+            Ok(axum::Json(json!({"items": all.iter().map(wire::todo).collect::<Vec<_>>()})))
         } else {
-            let at = q.get("after").map(|a| wire::todo_at_of(a, &project)).transpose()?;
-            let open = b.read(|v| projects::open_todos(b, v, &called.caller, &project, at.as_ref(), limit))?;
-            let next = open.page.next.as_ref().map(|a| wire::todo_at(&project, a));
-            let mut out = wire::page(open.page.items.iter().map(wire::todo).collect(), next);
-            out["archived"] = json!(open.archived);
-            Ok(axum::Json(out))
+            let open = b.read(|v| projects::open_todos(b, v, &called.caller, &project))?;
+            Ok(axum::Json(json!({"items": open.items.iter().map(wire::todo).collect::<Vec<_>>(), "archived": open.archived})))
         }
     })
     .await

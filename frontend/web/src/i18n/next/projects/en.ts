@@ -21,7 +21,6 @@ const en = {
   endedCount_one: 'ended ({{count}})',
   endedCount_other: 'ended ({{count}})',
   noEnded: 'None has ended.',
-  more: 'More…',
   noMachine: 'no machine yet',
   teamlead: 'teamlead',
   intentMenu: 'Actions of {{name}}',

@@ -373,7 +373,7 @@ fn a_team_s_handoff_is_a_notice_to_the_manager_showing_its_team_and_work_reads_b
     w.work().start_task(&wc, &id).unwrap();
     w.work().deliver(&wc, &id, &note(&long)).unwrap();
     let beginning = (1..=12).map(|i| format!("line {i} of a long delivery note")).collect::<Vec<_>>().join("\n");
-    let listed = w.n.b.read(|v| work::tasks(w.n.b, v, w.n.stand, &t.tl, &t.intent, None, 50)).unwrap().items;
+    let listed = w.n.b.read(|v| work::tasks(w.n.b, v, w.n.stand, &t.tl, &t.intent)).unwrap();
     assert_eq!(listed.iter().map(|d| d.delivery_note.clone()).collect::<Vec<_>>(), vec![Some(beginning.clone())]);
 
     w.n.set_life(&worker.id, "closed", false, None);

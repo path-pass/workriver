@@ -415,13 +415,9 @@ fn a_todo_is_added_edited_ranked() {
     projects::edit_todo(w.n.b, &w.here, &w.user, &a, &TodoEdit { size: Some(None), ..TodoEdit::default() }).unwrap();
     assert_eq!(todo(&w, &a).size, None);
     invalid(projects::edit_todo(w.n.b, &w.here, &w.user, &a, &TodoEdit { title: Some("".into()), ..TodoEdit::default() }), "empty");
-    // A rank moves it; the same rank again is no move (its rank number stays).
+    // A rank moves it.
     projects::rank_todo(w.n.b, &w.here, &w.manager, &c, todo(&w, &a).rank - 1).unwrap();
     assert_eq!(order(&w), ["c", "a2", "b"]);
-    let ranked = todo(&w, &c).ranked;
-    assert!(ranked > todo(&w, &b).ranked, "a move takes a new rank number");
-    projects::rank_todo(w.n.b, &w.here, &w.manager, &c, todo(&w, &c).rank).unwrap();
-    assert_eq!(todo(&w, &c).ranked, ranked);
 }
 
 #[test]
@@ -435,7 +431,7 @@ fn archive_and_restore_to_the_end() {
     let titles = |t: Vec<Todo>| t.into_iter().map(|t| t.title).collect::<Vec<_>>();
     assert_eq!(titles(rd::todos(&w.n, &w.user, &w.project).unwrap()), ["b", "c"]);
     assert_eq!(titles(rd::archived(&w.n, &w.user, &w.project).unwrap()), ["a"]);
-    let count = w.n.b.read(|v| projects::open_todos(w.n.b, v, &w.user, &w.project, None, 50)).unwrap().archived;
+    let count = w.n.b.read(|v| projects::open_todos(w.n.b, v, &w.user, &w.project)).unwrap().archived;
     assert_eq!(count, 1);
     // Restored, it is open again at the end of the order, where it was first no more.
     projects::restore_todo(w.n.b, &w.here, &w.user, &ids[0]).unwrap();
@@ -471,27 +467,6 @@ fn a_rank_beyond_the_bound_is_refused_and_appending_after_the_bound_works() {
     let order = rd::todos(&w.n, &w.user, &w.project).unwrap().into_iter().map(|t| t.title).collect::<Vec<_>>();
     assert_eq!(order, ["a", "c", "b"]);
     assert_eq!((todo(&w, &c).rank, todo(&w, &b).rank), (MOST_RANK + 1, MOST_RANK + 2));
-}
-
-#[test]
-fn a_reading_of_todos_leaves_out_what_was_ranked_after_it_began() {
-    let w = world();
-    let ids: Vec<TodoId> = (0..4).map(|i| add_todo(&w, &w.user, &format!("t{i}")).unwrap()).collect();
-    let first = w.n.b.read(|v| projects::open_todos(w.n.b, v, &w.user, &w.project, None, 2)).unwrap().page;
-    assert_eq!(first.items.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["t0", "t1"]);
-    let at = first.next.clone().expect("it goes on");
-    // After the reading began: t0, read already, moves to the end; t3 moves before the place;
-    // a new one is added. None of them is read in the rest of this reading.
-    let last = todo(&w, &ids[3]).rank;
-    projects::rank_todo(w.n.b, &w.here, &w.user, &ids[0], last + 10).unwrap();
-    projects::rank_todo(w.n.b, &w.here, &w.user, &ids[3], -5).unwrap();
-    add_todo(&w, &w.user, "new").unwrap();
-    let rest = w.n.b.read(|v| projects::open_todos(w.n.b, v, &w.user, &w.project, Some(&at), 50)).unwrap().page;
-    assert_eq!(rest.items.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["t2"]);
-    assert!(rest.next.is_none());
-    // A reading that begins now reads each once.
-    let titles: Vec<String> = rd::todos(&w.n, &w.user, &w.project).unwrap().into_iter().map(|t| t.title).collect();
-    assert_eq!(titles, ["t3", "t1", "t2", "t0", "new"]);
 }
 
 #[test]
@@ -707,13 +682,13 @@ fn reads_share_the_caller_s_view_for_one_snapshot() {
     let (project, repositories, todos) = w
         .n
         .b
-        .read(|v| Ok::<_, Error>((projects::show_project(w.n.b, v, &w.manager, &w.project)?, projects::repositories(w.n.b, v, &w.manager, &w.project)?, projects::open_todos(w.n.b, v, &w.manager, &w.project, None, 50)?)))
+        .read(|v| Ok::<_, Error>((projects::show_project(w.n.b, v, &w.manager, &w.project)?, projects::repositories(w.n.b, v, &w.manager, &w.project)?, projects::open_todos(w.n.b, v, &w.manager, &w.project)?)))
         .unwrap();
-    assert_eq!((project.title.as_str(), repositories.len(), todos.page.items.len()), ("one", 1, 1));
+    assert_eq!((project.title.as_str(), repositories.len(), todos.items.len()), ("one", 1, 1));
 }
 
 #[test]
-fn r21_open_to_dos_come_in_rank_order_and_archived_ones_newest_first_in_pages() {
+fn r21_open_to_dos_come_in_rank_order_and_archived_ones_newest_first() {
     let w = world();
     let ids: Vec<TodoId> = (0..5).map(|i| add_todo(&w, &w.manager, &format!("t{i}")).unwrap()).collect();
     projects::archive_todo(w.n.b, &w.here, &w.manager, &ids[0]).unwrap();
@@ -721,13 +696,9 @@ fn r21_open_to_dos_come_in_rank_order_and_archived_ones_newest_first_in_pages() 
     let titles = |t: Vec<Todo>| t.into_iter().map(|t| t.title).collect::<Vec<_>>();
     assert_eq!(titles(rd::todos(&w.n, &w.manager, &w.project).unwrap()), ["t1", "t2", "t4"]);
     assert_eq!(titles(rd::archived(&w.n, &w.manager, &w.project).unwrap()), ["t3", "t0"], "newest first");
-    let open = w.n.b.read(|v| projects::open_todos(w.n.b, v, &w.manager, &w.project, None, 2)).unwrap();
-    assert_eq!((open.page.items.len(), open.page.next.is_some(), open.archived), (2, true, 2));
-    // A position read up to a to-do of another project is no position of this list.
-    let theirs = projects::add_todo(w.n.b, &w.here, &w.user, &w.other, &NewTodo { title: "x".into(), ..NewTodo::default() }).unwrap();
-    let at = TodoAt { rank: 1, id: theirs, epoch: 100 };
-    invalid(w.n.b.read(|v| projects::open_todos(w.n.b, v, &w.manager, &w.project, Some(&at), 2)), "no longer in this list");
-    not_allowed(w.n.b.read(|v| projects::open_todos(w.n.b, v, &w.other_manager, &w.project, None, 2)));
+    let open = w.n.b.read(|v| projects::open_todos(w.n.b, v, &w.manager, &w.project)).unwrap();
+    assert_eq!((open.items.len(), open.archived), (3, 2));
+    not_allowed(w.n.b.read(|v| projects::open_todos(w.n.b, v, &w.other_manager, &w.project)));
 }
 
 #[test]

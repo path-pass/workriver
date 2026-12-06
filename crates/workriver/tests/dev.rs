@@ -749,6 +749,9 @@ fn earlier_rows(data: &Path) -> BTreeMap<String, String> {
 /// run's stream, so every later id moved. Compared with the generator before it, table by table:
 /// those are the only counts that changed, but `packet` (14 fewer units) and the plain messages
 /// that bring chat to its count (4 more).
+/// Pinned again when lists came back whole (services.md U8): `intent` lost `ranked_no`, the
+/// number a reading's position skipped what was ranked after it by. Compared with the generator
+/// before it, on the columns both have: every value is the same.
 const DEMO_17_BEFORE_TODOS: &[(&str, &str)] = &[
     ("file/019b76df-1027-7006-9c85-649b41efeb30/action", "5 08b4d5b5bb7d0d6e441dc8eef36b927b52f5c02532ac402f2a888bb67be98e46"),
     ("file/019b76df-1027-7006-9c85-649b41efeb30/event", "74 e461307c3f2226f23566fe23195d1aec952b7c287885b497084b0d3c73698d1b"),
@@ -779,7 +782,7 @@ const DEMO_17_BEFORE_TODOS: &[(&str, &str)] = &[
     ("store/evidence", "16 48ef0118627394958dc0507e5f427333322bda94aad96dff0ff4f488017e0847"),
     ("store/finding", "50 b672195e2e9c85f10e05635db86413bb1aa6b00d32c33fc9ffb11f51218baa70"),
     ("store/hub", "1 d3e7f300e6c3328eb35505ec90eae46d0334995e926a8861b0ce07a174af2145"),
-    ("store/intent", "8 84c7e83e313ca39478475eaeadc2d4677e6b287aaae3162709890fd9917eb5a2"),
+    ("store/intent", "8 f239dd25cf6c8eccde10151ec5493c946d57c38e78ae53fff7b2c7a1fb9c26b0"),
     ("store/line", "14 eb990b346c21ba015c10e6391380ecfa7aecb734b65b52b06eb393cb452c23d2"),
     ("store/machine", "2 85865b680d1463f7f7ba935e34e9a4356456ad65172b2ea7287e1abdbd2cef07"),
     ("store/machine_harness", "0 39b868d46a8d660cf7d9b92e5e10a73326f1dbfec1b994e634554bb45e786d3d"),
