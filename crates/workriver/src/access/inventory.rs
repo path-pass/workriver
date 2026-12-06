@@ -50,14 +50,11 @@ pub enum Action {
     AttachmentAdd,
     HarnessDetect,
     HarnessCheck,
-    SyncRepair,
     // Section 4: the user's local entries.
     RouteSet,
     HubServe,
     HubEmergency,
     HubKeep,
-    HarnessDetectHere,
-    HarnessCheckHere,
     // Section 5: writes on a team's machine.
     TeamFinish,
     LineWrite,
@@ -112,49 +109,10 @@ pub enum Action {
     SidecarTurnEnded,
     SidecarClosed,
     SidecarNotice,
-    // Section 7.2: peer calls.
-    PeerPing,
-    PeerHello,
-    PeerPullOwn,
-    PeerPushProject,
-    PeerPushOther,
-    PeerChanged,
-    PeerStoppedSource,
-    PeerFetchAttachment,
-    PeerFetchOutput,
-    PeerDetect,
-    PeerCheck,
-    PeerDiff,
-    PeerLoad,
-    // Section 7.3: reactions.
-    StartTeam,
-    StopTeam,
-    CloseFinishedTeamlead,
-    OrderArrived,
-    AcceptInput,
-    Dispatch,
-    Reconcile,
-    HandMessage,
-    PostForRecord,
-    RecoverAgent,
-    CompleteLaunch,
-    StartStopManagers,
-    DetectHarnesses,
-    SendReminder,
-    ApplyStream,
-    MarkRequestsGone,
-    MakeGateWait,
-    RecordSidecarNotice,
-    OpenSettleApproval,
-    RememberPageMachine,
-    CarryOutRepair,
-    RecordCheck,
-    CarryOutTeamleadOrder,
-    SpawnLaunch,
 }
 
 impl Action {
-    /// The action's name as permissions.md writes it, or the reaction's.
+    /// The action's name as permissions.md writes it.
     pub fn name(self) -> &'static str {
         use Action::*;
         match self {
@@ -188,13 +146,10 @@ impl Action {
             AttachmentAdd => "attachment.add",
             HarnessDetect => "harness.detect",
             HarnessCheck => "harness.check",
-            SyncRepair => "sync.repair",
             RouteSet => "route.set",
             HubServe => "hub.serve",
             HubEmergency => "hub.emergency",
             HubKeep => "hub.keep",
-            HarnessDetectHere => "harness.detect here",
-            HarnessCheckHere => "harness.check here",
             TeamFinish => "team.finish",
             LineWrite => "line.write",
             LineEnd => "line.end",
@@ -246,23 +201,51 @@ impl Action {
             SidecarTurnEnded => "sidecar turn_ended",
             SidecarClosed => "sidecar closed",
             SidecarNotice => "sidecar notice",
-            PeerPing => "peer ping",
-            PeerHello => "peer hello",
-            PeerPullOwn => "peer pull",
-            PeerPushProject => "peer push of P",
-            PeerPushOther => "peer push of another stream",
-            PeerChanged => "peer changed",
-            PeerStoppedSource => "peer stopped-source status",
-            PeerFetchAttachment => "peer fetch an attachment",
-            PeerFetchOutput => "peer fetch output or a request",
-            PeerDetect => "peer detect harnesses",
-            PeerCheck => "peer behaviour test",
-            PeerDiff => "peer run git for a diff",
-            PeerLoad => "peer fetch machine load",
+        }
+    }
+}
+
+impl fmt::Display for Action {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// One reaction of section 7.3, which workriver performs as itself. It is not an
+/// [`Action`]: [`authorize`] takes no reaction, so none is authorized at run time
+/// (code.md section 5 item 8). Its row is listed all the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Reaction {
+    StartTeam,
+    StopTeam,
+    CloseFinishedTeamlead,
+    AcceptInput,
+    Dispatch,
+    Reconcile,
+    HandMessage,
+    PostForRecord,
+    RecoverAgent,
+    CompleteLaunch,
+    StartStopManagers,
+    DetectHarnesses,
+    SendReminder,
+    MarkRequestsGone,
+    MakeGateWait,
+    RecordSidecarNotice,
+    OpenSettleApproval,
+    RecordCheck,
+    CarryOutTeamleadOrder,
+    SpawnLaunch,
+}
+
+impl Reaction {
+    /// The reaction as permissions.md names it.
+    pub fn name(self) -> &'static str {
+        use Reaction::*;
+        match self {
             StartTeam => "start a team",
             StopTeam => "stop a team",
             CloseFinishedTeamlead => "close a finished team's teamlead",
-            OrderArrived => "order arrived messages",
             AcceptInput => "accept an input",
             Dispatch => "dispatch an accepted action",
             Reconcile => "record or reconcile",
@@ -273,23 +256,14 @@ impl Action {
             StartStopManagers => "start and stop managers",
             DetectHarnesses => "detect harnesses",
             SendReminder => "send an idle reminder",
-            ApplyStream => "apply a packet or a whole content",
             MarkRequestsGone => "mark requests gone",
             MakeGateWait => "make a gate wait",
             RecordSidecarNotice => "record a sidecar's notice",
             OpenSettleApproval => "open or settle an approval",
-            RememberPageMachine => "remember a higher page machine",
-            CarryOutRepair => "carry out a repair",
             RecordCheck => "record a behaviour test",
             CarryOutTeamleadOrder => "carry out a teamlead's stop or close",
             SpawnLaunch => "spawn a claimed launch",
         }
-    }
-}
-
-impl fmt::Display for Action {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.name())
     }
 }
 
@@ -306,8 +280,6 @@ pub enum Section {
     Read,
     /// 7.1: sidecar notices.
     Sidecar,
-    /// 7.2: peer calls.
-    Peer,
     /// 7.3: reactions.
     Reaction,
 }
@@ -350,16 +322,6 @@ pub enum Scope {
     Itself,
     /// 7.1: "its agent", that generation.
     SidecarAgent,
-    /// 7.2: any paired machine (a peer principal is one).
-    PeerPaired,
-    /// 7.2: the page machine, as the answerer remembers it.
-    PeerIsPageMachine,
-    /// 7.2: any paired machine, to the page machine (the answerer is it).
-    PeerToPageMachine,
-    /// 7.2 P6: a machine running `workriver serve`, to the page machine it has on record.
-    PeerServeToPageMachine,
-    /// 7.2 P7: a team's machine, for one of its agents.
-    PeerForItsAgent,
 }
 
 /// One row of the inventory.
@@ -375,6 +337,8 @@ pub struct Row {
     /// intents): the scope the second object, [`Target::second`], must be in too. It must
     /// be named, also for a principal whose scope is "—".
     pub second: Option<Scope>,
+    /// A row of section 7.3 names its reaction here and no action.
+    pub reaction: Option<Reaction>,
 }
 
 impl Row {
@@ -410,21 +374,6 @@ pub struct AgentRef {
     pub machine: MachineId,
 }
 
-/// What the answerer of a peer call knows of the caller and itself. That the caller is a
-/// registered machine is its binding (a peer principal is one).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct PeerFacts {
-    /// The page machine the answerer remembers as the highest.
-    pub page_machine: Option<MachineId>,
-    /// The answerer is that page machine.
-    pub answerer_is_page_machine: bool,
-    /// For a fetch on behalf of an agent: the machine that agent runs on.
-    pub agent_machine: Option<MachineId>,
-    /// The session was opened by `workriver serve` on the caller, as its `hello` said, and
-    /// the answerer is the page machine that caller has on record.
-    pub for_serve: bool,
-}
-
 /// The canonical target, resolved by the owning module inside the operation's transaction
 /// from the id it was given. Only the facts its row's scope compares need be set; a fact a
 /// scope needs and does not find refuses.
@@ -442,7 +391,6 @@ pub struct Target {
     pub second: Option<Box<Target>>,
     /// The intents that supersede this one or were split from it.
     pub followed_by: Vec<IntentId>,
-    pub peer: Option<PeerFacts>,
 }
 
 impl Target {
@@ -475,10 +423,6 @@ impl Target {
             Channel::Project(_) => None,
         };
         Target { project: Some(project.clone()), intent, place: Some(place), ..Target::default() }
-    }
-
-    pub fn peer(facts: PeerFacts) -> Target {
-        Target { peer: Some(facts), ..Target::default() }
     }
 
     /// This target, with `second` as the second object of a row that relates two.
@@ -537,17 +481,13 @@ fn within(p: &Principal<'_>, scope: Scope, t: &Target) -> bool {
         ChatPost => t.place.as_ref().is_some_and(|place| chat::places(p).is_ok_and(|(_, s)| chat::holds(&s, t.project.as_ref(), place, None))),
         Itself => p.agent_id().is_some() && t.agent.as_ref().map(|a| &a.id) == p.agent_id(),
         SidecarAgent => p.sidecar().is_some_and(|(agent, generation)| t.agent.as_ref().is_some_and(|a| &a.id == agent && a.generation == generation)),
-        PeerPaired => p.peer_machine().is_some() && t.peer.is_some(),
-        PeerIsPageMachine => t.peer.as_ref().is_some_and(|f| f.page_machine.is_some() && f.page_machine.as_ref() == p.peer_machine()),
-        PeerToPageMachine => t.peer.as_ref().is_some_and(|f| f.answerer_is_page_machine),
-        PeerServeToPageMachine => t.peer.as_ref().is_some_and(|f| f.answerer_is_page_machine && f.for_serve),
-        PeerForItsAgent => t.peer.as_ref().is_some_and(|f| f.agent_machine.is_some() && f.agent_machine.as_ref() == p.peer_machine()),
     }
 }
 
 use Action as A;
+use Reaction as R;
 use Scope as S;
-use Section::*;
+use Section::{Local, PageMachine, Read, TeamMachine};
 use Who::*;
 
 const ANY: &[Scope] = &[S::Any];
@@ -558,7 +498,6 @@ const POSTS: &[Scope] = &[S::ChatPost];
 const USER: &[(Who, &[Scope])] = &[(User, ANY)];
 const USER_MANAGER: &[(Who, &[Scope])] = &[(User, ANY), (Manager, PROJECT)];
 const SIDECAR: &[(Who, &[Scope])] = &[(Who::Sidecar, &[S::SidecarAgent])];
-const PAGE_MACHINE: &[(Who, &[Scope])] = &[(Who::Peer, &[S::PeerIsPageMachine])];
 const WORKRIVER: &[(Who, &[Scope])] = &[(Workriver, ANY)];
 const TEAMLEAD: &[(Who, &[Scope])] = &[(Teamlead, INTENT)];
 const TEAMLEAD_WORKERS: &[(Who, &[Scope])] = &[(Teamlead, &[S::WorkerOfIntent])];
@@ -568,12 +507,17 @@ const INTENT_READ: &[(Who, &[Scope])] = &[(User, ANY), (Manager, PROJECT), (Team
 const CHAT_READ: &[(Who, &[Scope])] = &[(User, ANY), (Manager, READS), (Teamlead, READS), (Worker, READS), (BlindWorker, READS)];
 
 const fn row(id: &'static str, section: Section, actions: &'static [Action], allowed: &'static [(Who, &'static [Scope])]) -> Row {
-    Row { id, section, actions, allowed, second: None }
+    Row { id, section, actions, allowed, second: None, reaction: None }
 }
 
 /// A row that relates two objects: the second's scope is `second`.
 const fn pair(id: &'static str, section: Section, actions: &'static [Action], allowed: &'static [(Who, &'static [Scope])], second: Scope) -> Row {
-    Row { id, section, actions, allowed, second: Some(second) }
+    Row { id, section, actions, allowed, second: Some(second), reaction: None }
+}
+
+/// A row of section 7.3: workriver itself performs `reaction`.
+const fn reaction(id: &'static str, reaction: Reaction) -> Row {
+    Row { id, section: Section::Reaction, actions: &[], allowed: WORKRIVER, second: None, reaction: Some(reaction) }
 }
 
 static INVENTORY: &[Row] = &[
@@ -609,13 +553,11 @@ static INVENTORY: &[Row] = &[
     row("W32", PageMachine, &[A::AttachmentAdd], &[(User, ANY), (Manager, POSTS)]),
     row("W33", PageMachine, &[A::HarnessDetect], USER),
     row("W34", PageMachine, &[A::HarnessCheck], USER),
-    row("W35", PageMachine, &[A::SyncRepair], USER),
     // Section 4: local entries of the user, on any machine. L6 is R23 and R18.
     row("L1", Local, &[A::RouteSet], USER),
     row("L2", Local, &[A::HubServe], USER),
     row("L3", Local, &[A::HubEmergency], USER),
     row("L4", Local, &[A::HubKeep], USER),
-    row("L5", Local, &[A::HarnessDetectHere, A::HarnessCheckHere], USER),
     // Section 5: writes on a team's machine (that machine's stream).
     row("T1", TeamMachine, &[A::TeamFinish], TEAMLEAD),
     pair("T2", TeamMachine, &[A::LineWrite], TEAMLEAD, S::OwnProject),
@@ -680,43 +622,25 @@ static INVENTORY: &[Row] = &[
     row("S6", Section::Sidecar, &[A::SidecarTurnEnded], SIDECAR),
     row("S7", Section::Sidecar, &[A::SidecarClosed], SIDECAR),
     row("S8", Section::Sidecar, &[A::SidecarNotice], SIDECAR),
-    // Section 7.2: peer calls.
-    row("P0", Section::Peer, &[A::PeerPing], &[(Who::Peer, &[S::PeerPaired])]),
-    row("P1", Section::Peer, &[A::PeerHello], &[(Who::Peer, &[S::PeerPaired])]),
-    row("P2", Section::Peer, &[A::PeerPullOwn], PAGE_MACHINE),
-    row("P3", Section::Peer, &[A::PeerPushProject], PAGE_MACHINE),
-    row("P4", Section::Peer, &[A::PeerPushOther], PAGE_MACHINE),
-    row("P5", Section::Peer, &[A::PeerChanged], &[(Who::Peer, &[S::PeerToPageMachine])]),
-    row("P6", Section::Peer, &[A::PeerStoppedSource], &[(Who::Peer, &[S::PeerServeToPageMachine])]),
-    row("P7", Section::Peer, &[A::PeerFetchAttachment], &[(Who::Peer, &[S::PeerIsPageMachine, S::PeerForItsAgent])]),
-    row("P8", Section::Peer, &[A::PeerFetchOutput], PAGE_MACHINE),
-    row("P9", Section::Peer, &[A::PeerDetect], PAGE_MACHINE),
-    row("P10", Section::Peer, &[A::PeerCheck], PAGE_MACHINE),
-    row("P11", Section::Peer, &[A::PeerDiff], PAGE_MACHINE),
-    row("P12", Section::Peer, &[A::PeerLoad], PAGE_MACHINE),
     // Section 7.3: reactions, as workriver itself.
-    row("X1", Reaction, &[A::StartTeam], WORKRIVER),
-    row("X2", Reaction, &[A::StopTeam], WORKRIVER),
-    row("X3", Reaction, &[A::CloseFinishedTeamlead], WORKRIVER),
-    row("X4", Reaction, &[A::OrderArrived], WORKRIVER),
-    row("X5", Reaction, &[A::AcceptInput], WORKRIVER),
-    row("X6", Reaction, &[A::Dispatch], WORKRIVER),
-    row("X7", Reaction, &[A::Reconcile], WORKRIVER),
-    row("X8", Reaction, &[A::HandMessage], WORKRIVER),
-    row("X9", Reaction, &[A::PostForRecord], WORKRIVER),
-    row("X10", Reaction, &[A::RecoverAgent], WORKRIVER),
-    row("X11", Reaction, &[A::CompleteLaunch], WORKRIVER),
-    row("X12", Reaction, &[A::StartStopManagers], WORKRIVER),
-    row("X13", Reaction, &[A::DetectHarnesses], WORKRIVER),
-    row("X14", Reaction, &[A::SendReminder], WORKRIVER),
-    row("X15", Reaction, &[A::ApplyStream], WORKRIVER),
-    row("X16", Reaction, &[A::MarkRequestsGone], WORKRIVER),
-    row("X17", Reaction, &[A::MakeGateWait], WORKRIVER),
-    row("X18", Reaction, &[A::RecordSidecarNotice], WORKRIVER),
-    row("X19", Reaction, &[A::OpenSettleApproval], WORKRIVER),
-    row("X20", Reaction, &[A::RememberPageMachine], WORKRIVER),
-    row("X21", Reaction, &[A::CarryOutRepair], WORKRIVER),
-    row("X22", Reaction, &[A::RecordCheck], WORKRIVER),
-    row("X23", Reaction, &[A::CarryOutTeamleadOrder], WORKRIVER),
-    row("X25", Reaction, &[A::SpawnLaunch], WORKRIVER),
+    reaction("X1", R::StartTeam),
+    reaction("X2", R::StopTeam),
+    reaction("X3", R::CloseFinishedTeamlead),
+    reaction("X5", R::AcceptInput),
+    reaction("X6", R::Dispatch),
+    reaction("X7", R::Reconcile),
+    reaction("X8", R::HandMessage),
+    reaction("X9", R::PostForRecord),
+    reaction("X10", R::RecoverAgent),
+    reaction("X11", R::CompleteLaunch),
+    reaction("X12", R::StartStopManagers),
+    reaction("X13", R::DetectHarnesses),
+    reaction("X14", R::SendReminder),
+    reaction("X16", R::MarkRequestsGone),
+    reaction("X17", R::MakeGateWait),
+    reaction("X18", R::RecordSidecarNotice),
+    reaction("X19", R::OpenSettleApproval),
+    reaction("X22", R::RecordCheck),
+    reaction("X23", R::CarryOutTeamleadOrder),
+    reaction("X25", R::SpawnLaunch),
 ];

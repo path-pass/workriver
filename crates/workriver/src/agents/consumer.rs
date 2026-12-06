@@ -591,7 +591,6 @@ impl Consumer {
         }
         let taken = ag.b.write(&ag.mine(), |unit| {
             let Some(mut a) = ag.b.agent(O, B::view(unit), id)? else { return Ok(Err(format!("no agent {id} here"))) };
-            authorize(&Principal::workriver(), Action::RecordSidecarNotice, &Target::agent(reference(&a)))?;
             if a.generation != generation {
                 return Ok(Err(format!("generation {generation} of agent {id} is not its present one")));
             }
@@ -1354,7 +1353,6 @@ impl Consumer {
         let action = &s.action.0;
         let account = |unit: &mut B::Unit<'_>| -> Result<(), Error> {
             let a = ag.row(B::view(unit), id)?;
-            authorize(&Principal::workriver(), Action::RecordSidecarNotice, &Target::agent(reference(&a)))?;
             if a.generation != g || !ag.delivery.sweeping(B::view(unit), &side, id, g, action)? {
                 return Ok(());
             }
@@ -1414,7 +1412,6 @@ impl Consumer {
         let launch = ag.b.write(&ag.mine(), |unit| {
             let view = B::view(unit);
             let now = ag.row(view, id)?;
-            authorize(&Principal::workriver(), Action::SpawnLaunch, &Target::agent(reference(&now)))?;
             if now.state != AgentState::Starting || now.generation != g || closes(ag.b, view, &now)?.closed() || ag.team_stopped(view, &now)? {
                 return Ok(None);
             }
@@ -1781,7 +1778,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
         if a.role == Role::Teamlead
             && let Some(i) = &a.intent
         {
-            work::launched(self.b, unit, &Principal::workriver(), me, i, outcome.as_ref().map(|_| ()).map_err(String::as_str))?;
+            work::launched(self.b, unit, me, i, outcome.as_ref().map(|_| ()).map_err(String::as_str))?;
         }
         Ok(())
     }
@@ -1791,7 +1788,6 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     fn fail_launch(&self, id: &AgentId, generation: u32, why: &str, missing: bool) -> Result<(), Error> {
         self.b.write(&self.mine(), |unit| {
             let a = self.row(B::view(unit), id)?;
-            authorize(&Principal::workriver(), Action::CompleteLaunch, &Target::agent(reference(&a)))?;
             if a.state != AgentState::Starting || a.generation != generation || closes(self.b, B::view(unit), &a)?.closed() {
                 return Ok(());
             }
@@ -1859,7 +1855,6 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     fn lost(&self, id: &AgentId, generation: u32) -> Result<(), Error> {
         self.b.write(&self.mine(), |unit| {
             let mut a = self.row(B::view(unit), id)?;
-            authorize(&Principal::workriver(), Action::RecordSidecarNotice, &Target::agent(reference(&a)))?;
             if a.generation != generation || !a.state.running() || a.accounted() {
                 return Ok(());
             }

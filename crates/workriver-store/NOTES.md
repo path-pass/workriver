@@ -16,21 +16,18 @@ to 3.4). Where the text could be read more than one way, this is how the code re
    row names this machine and it remembers no higher one, before the first write of P or
    any forwarding. Until then a write of P is refused as not based.
 
-4. **Peers and the retention limit.** The store knows no peers. `Store::trim` takes the seq
-   each registered peer has applied (offline ones included) and a limit counted in packets.
-
-5. **The verification inside an apply.** `apply_verified` and `apply_whole_verified` run the
+4. **The verification inside an apply.** `apply_verified` and `apply_whole_verified` run the
    caller's check after the change and before the commit, reading only; plain `apply` and
    `apply_whole` have none. The check sync.md 5.2 rule 1 needs over a whole push (the
    announced `hub` row is the push's last packet) belongs to the exchange: it can be built
    on top, with one transaction per packet and a comparison at the push's end, without a
    change to this crate or its tables.
 
-6. **"No foreign key" in both directions.** A synced table declares none, and no other
+5. **"No foreign key" in both directions.** A synced table declares none, and no other
    table declares one into a synced table: it would make an apply or a whole content's
    delete fail on another stream's row.
 
-7. **The guard on the caller's SQL** (`guard.rs`) is not in the design. It turns a mistake
+6. **The guard on the caller's SQL** (`guard.rs`) is not in the design. It turns a mistake
    in trusted code that would silently lose sync (a `COMMIT`, a schema change, a write to
    `packet`) into an error; its comment lists what it does not cover. Savepoints are
    allowed in a write. A full rollback during the callback invalidates that write, even if
@@ -38,24 +35,24 @@ to 3.4). Where the text could be read more than one way, this is how the code re
    checks that a transaction is still open before recording its version or changing progress.
    A step that committed its own SQL may already have persisted those changes.
 
-8. **A stream with no packet.** Its whole content has no watermark and no row; applying it
+7. **A stream with no packet.** Its whole content has no watermark and no row; applying it
    removes the receiver's progress row. A copy with no progress counts as based.
 
-9. **The table's kind of stream.** `Table::streams` (project, machine, either) is checked
+8. **The table's kind of stream.** `Table::streams` (project, machine, either) is checked
    with the rest of data.md 5.2: a row in the wrong kind of stream is refused.
 
-10. **What a commit reports.** `write`, `apply` and `apply_whole` return a `Commit`: the
+9. **What a commit reports.** `write`, `apply` and `apply_whole` return a `Commit`: the
     stream, its new mark, the tables changed (not the keys: a whole content may hold every
-    row of a stream), and where each table's changed rows are (item 17). Sending notices is the business of the one holder of the `Store`:
+    row of a stream), and where each table's changed rows are (item 16). Sending notices is the business of the one holder of the `Store`:
     `Sqlite`, which hands the changed tables to its `on_commit` listeners. If a listener
     panics, the panic hook receives the original panic and the dispatcher reports the
     failed listener on stderr. It continues with the remaining listeners and returns the
     committed operation's result.
 
-11. **No principal and no notices inside the store.** No rule of data.md reads a principal;
+10. **No principal and no notices inside the store.** No rule of data.md reads a principal;
     the owning module authorizes with its own argument.
 
-12. **What the session extension would skip is refused before it is asked**: generated and
+11. **What the session extension would skip is refused before it is asked**: generated and
     hidden columns, a conflict clause other than ABORT, a patchset, an insert without every
     value, an update with no new value or without the old value of a column it changes,
     and an empty increment. For each changeset the store counts the records during validation
@@ -63,14 +60,14 @@ to 3.4). Where the text could be read more than one way, this is how the code re
     The comparison excludes the whole content's initial delete and the store's bookkeeping.
     A mismatch returns `NotApplied` with the names of the tables in that changeset.
 
-13. **The local tables a write changed** (code.md 4.5 item 6) are taken from the guard's
+12. **The local tables a write changed** (code.md 4.5 item 6) are taken from the guard's
     authorizer: in a write it notes each table of `main` a statement may insert into,
     update or delete from, when the statement is prepared (the guard empties the statement
     cache first, so every statement of the closure is prepared). So a notice may name a
     local table no row of which changed, never miss one. Synced tables come from the
     `Commit` alone.
 
-14. **Fault kinds at a port** (code.md 4.5 item 4). Both `SqliteFailure` and
+13. **Fault kinds at a port** (code.md 4.5 item 4). Both `SqliteFailure` and
     `SqlInputError` use the primary SQLite result code. The fault retains the original
     text for diagnosis. `sync` reads the store's `Error` directly.
 
@@ -90,10 +87,10 @@ to 3.4). Where the text could be read more than one way, this is how the code re
     `BadMeta`, `Registry`, `SchemaTooNew` and a registered schema mismatch (`Schema`)
     are `Broken`. The store's own refusals of a write or apply are `Refused`.
 
-15. **A panic inside a unit** rolls its transaction back and turns the guard off, so the
+14. **A panic inside a unit** rolls its transaction back and turns the guard off, so the
     lock it poisoned guards a consistent store; `Sqlite` takes the lock back and goes on.
 
-16. **Derived local tables** (not in the design). An owner may register local, unsynced
+15. **Derived local tables** (not in the design). An owner may register local, unsynced
     tables of the newest schema version as derived (`Schema::with_derived`): each holds only
     what that owner computed from synced rows, so emptying it loses nothing but the time to
     compute it again. The store empties every derived table inside the transaction of every
@@ -112,7 +109,7 @@ to 3.4). Where the text could be read more than one way, this is how the code re
     that rewrites a table a derived table was computed from must empty that derived table
     in the same step (the store does not know which it reads).
 
-17. **Where the changed rows are** (code.md 4.5, "Notices that say where"; N4's A7). A
+16. **Where the changed rows are** (code.md 4.5, "Notices that say where"; N4's A7). A
     table registers its rows' place columns with its shape (`Table::places`): none
     (`Places::Anywhere`), columns (`Places::Columns`), or columns completed by its owner's
     lookup (`Places::Lookup`). The check, which walks every change once, gathers their

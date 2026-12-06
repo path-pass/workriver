@@ -540,7 +540,6 @@ pub struct Detected {
 pub fn record_harnesses<B: AgentsStore>(b: &B, me: &MachineId, detected: &[Detected]) -> Result<(), Error> {
     let now = crate::ids::now();
     b.write(&Side::Machine(me.clone()), |unit| {
-        authorize(&Principal::workriver(), Action::DetectHarnesses, &Target::none())?;
         let known = b.harnesses(O, B::view(unit), me)?;
         for d in detected {
             nonempty("a harness's name", &d.harness)?;
@@ -856,12 +855,10 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     /// `agents`' part of X2's second target: each agent `work` named of a `stopped` team gets
     /// workriver's own close, arrived on its side. Run again, it closes none twice.
     pub fn close_for_stopped(&self, ids: &[AgentId]) -> Result<Each<AgentId, Option<More>>, Error> {
-        let p = Principal::workriver();
         let one = |id: &AgentId| {
             self.b.write(&self.mine(), |unit| {
                 let view = B::view(unit);
                 let a = self.row(view, id)?;
-                authorize(&p, Action::StopTeam, &Target::agent(reference(&a)))?;
                 if a.state == AgentState::Closed || &a.machine != self.me() || closes(self.b, view, &a)?.closed() || !self.team_stopped(view, &a)? {
                     return Ok(None);
                 }
@@ -967,7 +964,6 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     /// the page service stops (`all`), else those of a project that is no longer open. Each
     /// close arrives on the manager's side (P), in a unit of P that writes nothing of M.
     pub fn stop_managers(&self, all: bool) -> Result<Each<AgentId, Option<More>>, Error> {
-        let p = Principal::workriver();
         let live = self.b.read(|view| {
             let mut out = Vec::new();
             for a in self.b.managers(O, view, self.me())? {
@@ -981,7 +977,6 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
             self.b.write(&keeper(m), |unit| {
                 let view = B::view(unit);
                 let a = self.row(view, &m.id)?;
-                authorize(&p, Action::StartStopManagers, &Target::agent(reference(&a)))?;
                 let open = projects::project(self.b, view, &a.project)?.is_some_and(|pr| pr.state == ProjectState::Open);
                 if a.state == AgentState::Closed || closes(self.b, view, &a)?.closed() || (!all && open) {
                     return Ok(None);
@@ -1108,7 +1103,6 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     /// recipient and a `reminder` row, in one unit that checks everything again. Returns what
     /// it sent and the deadline of the next one.
     pub fn remind(&self, now: SystemTime) -> Result<Reminding, Error> {
-        let p = Principal::workriver();
         let idle = self.b.read(|view| Ok::<_, Error>(self.b.in_states(O, view, self.me(), &[AgentState::Idle])?))?;
         let mut out = Reminding::default();
         for a in idle {
@@ -1129,7 +1123,6 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
                 let sent = self.b.write(&self.mine(), |unit| {
                     let view = B::view(unit);
                     let row = self.row(view, &a.id)?;
-                    authorize(&p, Action::SendReminder, &Target::agent(reference(&row)))?;
                     if row.state != AgentState::Idle || row.state_since != a.state_since || row.generation != a.generation || self.b.reminded(O, view, &reminder)? {
                         return Ok(false);
                     }

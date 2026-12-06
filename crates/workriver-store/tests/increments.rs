@@ -1,4 +1,4 @@
-//! README 9.1 item 4, data.md 5.1 and 5.3: applying increments; retention and trimming.
+//! README 9.1 item 4, data.md 5.1 and 5.3: applying increments; retention.
 
 mod common;
 
@@ -34,7 +34,7 @@ fn one_below_the_retained_floor_is_passed_over_and_changes_nothing() {
     let b = Machine::new(B);
     let ps = three(&a);
     carry(&a, &b, &P).unwrap();
-    assert_eq!(b.store.trim(&P, &[2], 100).unwrap(), 2);
+    assert_eq!(b.raw().execute("DELETE FROM packet WHERE stream = ?1 AND seq <= 2", [P.name()]).unwrap(), 2, "1 and 2 are no longer retained");
     let before = b.notes();
     let mut other = ps[0].clone();
     other.id = "another".into();
@@ -186,45 +186,7 @@ fn packets_are_offered_only_while_every_one_after_the_progress_is_retained() {
     assert_eq!(h.packets_after(&P, 1).unwrap().unwrap().len(), 2);
     assert_eq!(h.packets_after(&P, 3).unwrap().unwrap().len(), 0);
     assert_eq!(h.packets_after(&P, 9).unwrap().unwrap().len(), 0);
-    a.store.trim(&P, &[1], 100).unwrap();
+    a.raw().execute("DELETE FROM packet WHERE stream = ?1 AND seq <= 1", [P.name()]).unwrap();
     assert!(h.packets_after(&P, 0).unwrap().is_none(), "packet 1 is gone: the whole content is sent");
     assert_eq!(h.packets_after(&P, 1).unwrap().unwrap().len(), 2);
-}
-
-#[test]
-fn a_packet_is_trimmed_once_every_peer_has_it_or_past_the_limit_and_the_progress_keeps_its_time() {
-    let a = Machine::new(A);
-    for n in 1..=6 {
-        a.note(&P, &format!("n{n}"), "t").unwrap();
-    }
-    let sixth = a.packets(&P, 5).remove(0);
-    assert!(!sixth.at.is_empty());
-    assert_eq!(a.progress(&P).unwrap().mark, sixth.mark_for_test());
-    assert_eq!(a.store.trim(&P, &[4, 2], 100).unwrap(), 2, "every peer has 1 and 2");
-    assert_eq!(a.store.trim(&P, &[4, 2], 3).unwrap(), 1, "past the limit of 3 for the peer that stays away");
-    assert_eq!(a.packet_count(&P), 3);
-    assert_eq!(a.store.trim(&P, &[], 100).unwrap(), 3, "no peer: nothing is kept to be sent");
-    // The progress survives its packets, time included; so does a receiver's.
-    assert_eq!(a.progress(&P).unwrap().mark, sixth.mark_for_test());
-    let b = Machine::new(B);
-    let w = a.whole(&P);
-    assert_eq!(w.mark.as_ref().unwrap().at, sixth.at);
-    b.apply_whole(&w).unwrap();
-    assert_eq!(b.progress(&P).unwrap().mark.at, sixth.at);
-    a.note(&P, "n7", "t").unwrap();
-    let seventh = a.packets(&P, 6).remove(0);
-    b.apply(&seventh).unwrap();
-    assert_eq!(b.progress(&P).unwrap().mark.at, seventh.at);
-    b.store.trim(&P, &[], 0).unwrap();
-    assert_eq!(b.progress(&P).unwrap().mark.at, seventh.at);
-}
-
-trait MarkForTest {
-    fn mark_for_test(&self) -> workriver_store::Mark;
-}
-
-impl MarkForTest for Packet {
-    fn mark_for_test(&self) -> workriver_store::Mark {
-        workriver_store::Mark { seq: self.seq, id: self.id.clone(), at: self.at.clone() }
-    }
 }

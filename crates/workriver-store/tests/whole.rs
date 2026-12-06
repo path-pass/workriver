@@ -13,7 +13,7 @@ fn behind() -> (Machine, Machine) {
     carry(&a, &b, &P).unwrap();
     a.note(&P, "n2", "two").unwrap();
     a.sql(&P, "UPDATE note SET text = 'uno' WHERE id = 'n1'").unwrap();
-    a.store.trim(&P, &[], 0).unwrap();
+    a.raw().execute("DELETE FROM packet WHERE stream = ?1", [P.name()]).unwrap();
     assert!(a.store.read_handle().packets_after(&P, b.seq(&P)).unwrap().is_none());
     (a, b)
 }

@@ -791,13 +791,11 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// and the launch under way or done answers for the request. A new claim is made only
     /// for a team with no teamlead or one whose teamlead is stopped, lost or closed. Returns
     /// the teamlead newly claimed, a hint only. Safe to run again.
-    pub fn start_team(&self, c: &Caller<'_, B>, id: &IntentId) -> Result<Option<AgentId>, Error> {
+    pub fn start_team(&self, id: &IntentId) -> Result<Option<AgentId>, Error> {
         let me = &self.here.me;
         self.b.write(&Side::Machine(me.clone()), |unit| {
             let view = B::view(unit);
-            let p = c.principal(view)?;
             let Some(intent) = self.b.intent(O, view, id)? else { return Ok(None) };
-            authorize(&p, Action::StartTeam, &Target::intent(&intent.project, id))?;
             if !self.others.current(view)? || intent.state != IntentState::Delegated || intent.machine.as_ref() != Some(me) {
                 return Ok(None);
             }
@@ -869,17 +867,11 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// `stopped`, and nothing else is written. Its second: a `stopped` team, with no
     /// condition: nothing is written. Either way it names the agents of the intent that are
     /// not `closed`, for `agents` to close; run again, it names only those still not closed.
-    pub fn stop_team(&self, c: &Caller<'_, B>, id: &IntentId) -> Result<Vec<AgentId>, Error> {
+    pub fn stop_team(&self, id: &IntentId) -> Result<Vec<AgentId>, Error> {
         let me = &self.here.me;
         self.b.write(&Side::Machine(me.clone()), |unit| {
             let view = B::view(unit);
-            let p = c.principal(view)?;
             let intent = self.b.intent(O, view, id)?;
-            let target = match &intent {
-                Some(i) => Target::intent(&i.project, id),
-                None => Target { intent: Some(id.clone()), ..Target::none() },
-            };
-            authorize(&p, Action::StopTeam, &target)?;
             let Some(mut team) = self.b.team(O, view, id, me)? else { return Ok(Vec::new()) };
             let ended = intent.as_ref().is_none_or(|i| i.state == IntentState::Abandoned);
             if matches!(team.state, TeamState::Starting | TeamState::Working | TeamState::Failed) && ended && self.others.current(view)? {
@@ -1423,15 +1415,13 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// that writes. Sets it `waiting` and posts to the user in its thread. A gate with a
     /// dropped predecessor is left as it is: the read shows that. Returns whether it waits.
     /// Safe to run again.
-    pub fn make_gate_wait(&self, c: &Caller<'_, B>, id: &TaskId) -> Result<bool, Error> {
+    pub fn make_gate_wait(&self, id: &TaskId) -> Result<bool, Error> {
         let me = &self.here.me;
         let side = Side::Machine(me.clone());
         self.b.write(&side, |unit| {
             let view = B::view(unit);
-            let p = c.principal(view)?;
             let Some(mut task) = self.b.task(O, view, id)? else { return Ok(false) };
             let intent = self.intent(view, &task.intent)?;
-            authorize(&p, Action::MakeGateWait, &task_target(&intent, &task))?;
             if task.kind != Kind::Gate || task.state != TaskState::Todo {
                 return Ok(task.kind == Kind::Gate && task.state == TaskState::Waiting);
             }
@@ -1453,14 +1443,13 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
 
 /// The gate's part of X5, in the unit `inputs` opened for this machine to accept a gate's
 /// answer: the gate `waiting` becomes `answered`, with its result and the answer. `inputs`
-/// posts the answer's message. `p` is the reaction's principal.
-pub fn answer_gate<B: WorkStore>(b: &B, unit: &mut B::Unit<'_>, p: &Principal<'_>, id: &TaskId, result: GateResult, answer: &InputId) -> Result<(), Error> {
+/// posts the answer's message.
+pub fn answer_gate<B: WorkStore>(b: &B, unit: &mut B::Unit<'_>, id: &TaskId, result: GateResult, answer: &InputId) -> Result<(), Error> {
     let view = B::view(unit);
     let mut task = found("task", id, b.task(O, view, id)?)?;
-    let intent = found("intent", &task.intent, b.intent(O, view, &task.intent)?)?;
-    let row = authorize(p, Action::AcceptInput, &task_target(&intent, &task))?;
+    found("intent", &task.intent, b.intent(O, view, &task.intent)?)?;
     if task.kind != Kind::Gate || task.state != TaskState::Waiting {
-        return Err(Error::Invalid(format!("{row}: task {} is a {:?} that is {:?}, not a waiting gate", task.no, task.kind, task.state).into()));
+        return Err(Error::Invalid(format!("X5: task {} is a {:?} that is {:?}, not a waiting gate", task.no, task.kind, task.state).into()));
     }
     task.state = TaskState::Answered;
     task.result = Some(result);
@@ -1472,12 +1461,10 @@ pub fn answer_gate<B: WorkStore>(b: &B, unit: &mut B::Unit<'_>, p: &Principal<'_
 /// The team's part of X11, in the unit `agents` opened for this machine to complete or fail
 /// the teamlead's launch. Only a `starting` team changes state: `working`, or `failed` with
 /// the reason. A `working` team whose teamlead's new start failed stays `working` and keeps
-/// the reason (shown as Stuck). Any other team is left as it is. `p` is the reaction's
-/// principal.
-pub fn launched<B: WorkStore>(b: &B, unit: &mut B::Unit<'_>, p: &Principal<'_>, me: &MachineId, intent: &IntentId, outcome: Result<(), &str>) -> Result<(), Error> {
+/// the reason (shown as Stuck). Any other team is left as it is.
+pub fn launched<B: WorkStore>(b: &B, unit: &mut B::Unit<'_>, me: &MachineId, intent: &IntentId, outcome: Result<(), &str>) -> Result<(), Error> {
     let view = B::view(unit);
-    let i = found("intent", intent, b.intent(O, view, intent)?)?;
-    authorize(p, Action::CompleteLaunch, &Target::intent(&i.project, intent))?;
+    found("intent", intent, b.intent(O, view, intent)?)?;
     let mut team = found("team of intent", intent, b.team(O, view, intent, me)?)?;
     match (team.state, outcome) {
         (TeamState::Starting, Ok(())) => team.state = TeamState::Working,

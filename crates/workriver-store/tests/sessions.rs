@@ -280,7 +280,7 @@ fn a_caught_panic_in_the_callers_code_leaves_the_store_usable() {
     a.note(&P, "n2", "after").unwrap();
     assert_eq!(a.notes().len(), 1, "the panicking write rolled back");
     // The guard is off again: the store's own statements run.
-    a.store.trim(&P, &[], 0).unwrap();
+    a.store.rebase_own_project().unwrap();
 }
 
 #[test]
@@ -288,7 +288,7 @@ fn the_callers_code_cannot_reach_the_store_from_inside_a_write() {
     let a = Machine::new(A);
     a.note(&P, "n1", "one").unwrap();
     let r = a.store.write(&P, |_| {
-        a.store.trim(&P, &[], 0)?;
+        a.store.rebase_own_project()?;
         Ok::<_, Error>(())
     });
     assert!(r.is_err());
