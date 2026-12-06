@@ -681,7 +681,7 @@ ordinary approval.
   manager's guide as a consequence of the commands, not checked.
 - **Stuck**: a worker stopped or idle → the idle reminders and the teamlead; a teamlead
   that died → recovered by workriver; one the user closed → stays closed until the user
-  starts it again, its workers going on meanwhile; quota → shown, nothing done; a sign-in expired → its line under "needs you", the user authenticates there, nothing is done, and the agent goes on at the next thing handed to it ([runtime.md](runtime.md) section 6); a machine
+  starts it again, its workers going on meanwhile; quota → shown, nothing done; a sign-in expired → its line under "needs you", the user authenticates there, nothing is done, and the agent goes on at the next message handed to it, with no idle reminder meanwhile ([runtime.md](runtime.md) section 6); a machine
   cut off → shown, the user decides to wait or supersede; a machine removed → the project
   is given another machine, the intent superseded and its successor delegated
   ([services.md](services.md) section 6.5).
