@@ -16,7 +16,7 @@ use workriver::access::{Action, Caller, Error, Facts, Target, authorize};
 use workriver::ids::{AgentId, IntentId, MachineId, MessageId, TaskId};
 use workriver::merges::Way;
 use workriver::work::{self, Delivery, Kind, Level, NewFinding, NewLine, NewTask, Others, Task, TaskDetail, TeamState};
-use workriver::delivery::{Carries, Report, Situation, State, TurnEnd, What};
+use workriver::delivery::{Carries, Report, Situation, State, What};
 use workriver::delivery::Turn;
 use workriver_chat::{Author, Message, Recipient};
 use workriver_store::{Stream, View};
@@ -117,15 +117,15 @@ fn start(k: &Keeper, agent: &AgentId, side: &Side) -> Option<(MessageId, String,
     let ask = k.on(side, |d, u| d.take(u, agent, generation, &free, &carries)).0?;
     let What::Prompt { text } = ask.what else { panic!("a message is handed as a prompt: {ask:?}") };
     let n = TURNS.fetch_add(1, Ordering::Relaxed);
-    k.on(side, |d, u| d.report(u, agent, generation, &ask.action, Report::Prompted { turn: n }));
-    k.on(side, |d, u| d.report(u, agent, generation, &ask.action, Report::Used { turn: n }));
+    k.on(side, |d, u| d.report(u, agent, &ask.action, Report::Prompted { turn: n }));
+    k.on(side, |d, u| d.report(u, agent, &ask.action, Report::Used { turn: n }));
     let id = ask.action.strip_prefix("prompt:").and_then(|r| r.split('/').next()).expect("a prompt's action names its message");
     Some((MessageId::parse(id).unwrap(), text, Turn { agent: agent.clone(), generation, n }, ask.action))
 }
 
 /// The turn a prompt started ends.
 fn end_turn(k: &Keeper, side: &Side, turn: &Turn) {
-    k.on(side, |d, u| d.turn_ended(u, turn, TurnEnd::Finished, None));
+    k.on(side, |d, u| d.turn_ended(u, turn));
 }
 
 /// The next message for `agent`, handed over whole: prompted, and its turn ended.

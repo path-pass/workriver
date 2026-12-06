@@ -26,19 +26,19 @@ use workriver_unit::Backend;
 // ---- frame → entry → row: one case per row of delivery.md 5.1 ------------------------------
 
 #[test]
-fn row_11_an_echo_makes_a_message_taken_in_its_turn() {
+fn row_21_an_echo_makes_a_message_effect_in_its_turn() {
     let t = up();
     let m = message(&t, "one");
     started(&t, "h1");
     t.line(&t.x(), json!({"t": "echo", "id": t.row(&m).action(), "turn": "h1"}));
-    assert_eq!(t.state(&m).0, State::Taken);
-    assert_eq!(t.row(&m).taken_in, Some(1));
+    assert_eq!(t.state(&m).0, State::Effect);
+    assert_eq!(t.row(&m).turn, Some(1));
     assert_eq!(t.agent(&t.x()).state, AgentState::Working, "the same frame says the agent works");
     t.no_failures();
 }
 
 #[test]
-fn row_21_used_in_the_echoed_turn_is_effect() {
+fn row_21_used_after_the_echo_moves_nothing() {
     let t = up();
     let m = message(&t, "one");
     started(&t, "h1");
@@ -49,13 +49,13 @@ fn row_21_used_in_the_echoed_turn_is_effect() {
 }
 
 #[test]
-fn row_22_a_turn_that_finished_without_used_is_no_effect_no_output() {
+fn a_turn_that_finished_without_output_judges_nothing_of_its_message() {
     let t = up();
     let m = message(&t, "one");
     started(&t, "h1");
     t.line(&t.x(), json!({"t": "echo", "id": t.row(&m).action(), "turn": "h1"}));
     t.line(&t.x(), json!({"t": "ended", "turn": "h1", "how": "completed"}));
-    assert_eq!(t.state(&m), (State::NoEffect, Some(Reason::NoOutput)));
+    assert_eq!(t.state(&m), (State::Effect, None));
     assert_eq!(t.agent(&t.x()).state, AgentState::Idle, "the turn's end makes the agent idle");
     t.no_failures();
 }
@@ -126,7 +126,7 @@ fn row_9_an_answer_to_a_request_not_open_waits_until_its_generation_ends() {
 }
 
 #[test]
-fn row_11_and_21_a_stop_interrupts_its_turn_and_is_effect() {
+fn row_21_a_stop_interrupts_its_turn_and_is_effect() {
     let t = up();
     started(&t, "h1");
     assert_eq!(t.agent(&t.x()).turn, 1);
@@ -142,7 +142,7 @@ fn row_11_and_21_a_stop_interrupts_its_turn_and_is_effect() {
     });
     let s = ThingId::parse(&s.unwrap()[0]).unwrap();
     t.line(&t.x(), json!({"t": "interrupted", "turn": "h1"}));
-    assert_eq!(t.state(&s).0, State::Taken, "the interrupt was written");
+    assert_eq!(t.state(&s).0, State::Effect, "the interrupt was written");
     t.line(&t.x(), json!({"t": "ended", "turn": "h1", "how": "interrupted"}));
     assert_eq!(t.state(&s).0, State::Effect);
     t.no_failures();
@@ -195,7 +195,7 @@ fn a_frame_below_the_position_changes_nothing_and_the_position_moves_with_each_e
         t.tell(Event::Frame { conn, frame: Decoded::Known(f) });
     }
     t.run();
-    assert_eq!(t.state(&m).0, State::Taken);
+    assert_eq!(t.state(&m).0, State::Effect);
     assert_eq!(t.position(&t.x()).unwrap().1, after);
     t.no_failures();
 }
@@ -307,19 +307,17 @@ fn frames_sent_while_the_daemon_was_down_are_applied_from_the_position() {
 }
 
 #[test]
-fn the_sidecar_dies_with_a_message_written_and_echoed_its_file_decides() {
+fn the_sidecar_dies_with_a_message_handed_and_it_is_unknown() {
     let t = up();
     let m = message(&t, "one");
-    started(&t, "h1");
-    t.line(&t.x(), json!({"t": "echo", "id": t.row(&m).action(), "turn": "h1"}));
     t.kill(&t.x());
     assert_eq!(t.agent(&t.x()).state, AgentState::Stopped);
-    assert_eq!(t.state(&m).0, State::Unknown, "the echo and no used: not knowable (row 23)");
+    assert_eq!(t.state(&m).0, State::Unknown, "row 17: not knowable");
     t.no_failures();
 }
 
 #[test]
-fn the_sidecar_dies_with_frames_it_never_sent_and_they_are_read_from_its_file() {
+fn the_sidecar_dies_with_frames_it_never_sent_and_nothing_is_judged_from_them() {
     let t = up();
     let m = message(&t, "one");
     {
@@ -334,23 +332,20 @@ fn the_sidecar_dies_with_frames_it_never_sent_and_they_are_read_from_its_file() 
         car.r.harness(json!({"t": "output", "turn": "h1", "text": "ok"}));
     }
     t.kill(&t.x());
-    assert_eq!(t.state(&m).0, State::Effect, "the notices above the position were applied (5.2 step 1)");
+    assert_eq!(t.state(&m).0, State::Unknown, "row 17: the echo and the output in its file are not read");
     t.no_failures();
 }
 
 #[test]
-fn a_message_never_written_goes_back_to_waiting_when_its_generation_dies() {
+fn a_message_not_yet_handed_waits_for_the_next_start_when_its_start_dies() {
     let t = up();
-    // Hand it, but the sidecar dies before the ask arrives.
     t.cars.borrow_mut().get_mut(&t.x()).unwrap().reconnects = false;
     let m = t.k.post(t.crew, t.lead(), Recipient::Agent(t.x()), "one");
     let m = thing(&m);
-    // The arrival and the take happen; the ask is published to a sidecar that is killed now.
+    // Its sidecar is killed before the message arrives and is handed.
     t.kill(&t.x());
-    let (s, _) = t.state(&m);
-    assert!(matches!(s, State::Waiting | State::Handed), "{s:?}");
     t.run();
-    assert_eq!(t.state(&m).0, State::Waiting, "no mark in a readable file: back to waiting (row 17, B4)");
+    assert_eq!(t.state(&m).0, State::Waiting, "row 10: a waiting message belongs to the agent");
     t.no_failures();
 }
 
@@ -358,8 +353,6 @@ fn a_message_never_written_goes_back_to_waiting_when_its_generation_dies() {
 fn both_die_the_daemon_and_the_sidecar_and_the_new_daemon_settles_the_dead_generation() {
     let t = up();
     let m = message(&t, "one");
-    started(&t, "h1");
-    t.line(&t.x(), json!({"t": "echo", "id": t.row(&m).action(), "turn": "h1"}));
     {
         let mut cars = t.cars.borrow_mut();
         let car = cars.get_mut(&t.x()).unwrap();
@@ -473,12 +466,11 @@ struct Snap {
     generation: Option<u32>,
     turn: Option<u32>,
     request: Option<i64>,
-    handed_to: Option<u32>,
 }
 
 fn snapshot(t: &T) -> std::collections::BTreeMap<(String, String), Snap> {
     let raw = t.k.w.n.raw();
-    let mut st = raw.prepare("SELECT thing_id, owner, kind, state, agent_id, generation, turn, request, handed_to FROM delivery").unwrap();
+    let mut st = raw.prepare("SELECT thing_id, owner, kind, state, agent_id, generation, turn, request FROM delivery").unwrap();
     st.query_map([], |r| {
         Ok((
             (r.get::<_, String>(0)?, r.get::<_, String>(1)?),
@@ -489,7 +481,6 @@ fn snapshot(t: &T) -> std::collections::BTreeMap<(String, String), Snap> {
                 generation: r.get(5)?,
                 turn: r.get(6)?,
                 request: r.get(7)?,
-                handed_to: r.get(8)?,
             },
         ))
     })
@@ -507,7 +498,7 @@ fn is_end(s: State) -> bool {
 }
 
 fn in_progress(s: State) -> bool {
-    matches!(s, State::Handed | State::Taken)
+    s == State::Handed
 }
 
 /// What the test plays of one agent's harness.
@@ -721,12 +712,13 @@ impl History {
         if !t.failures.borrow().is_empty() {
             fail(format!("[failures] {:?}", t.failures.borrow()));
         }
-        // 10: a generation known dead and settled holds nothing in progress.
+        // 10: a start known dead and settled holds nothing handed: every handed row is the
+        // present start's.
         for a in self.agents() {
             let row = t.agent(&a);
             if t.consumer.borrow().bound(&a).is_none()
                 && matches!(row.state, AgentState::Stopped | AgentState::Closed)
-                && let Some((k, r)) = now.iter().find(|(_, r)| r.agent.as_deref() == Some(a.as_str()) && in_progress(r.state) && r.handed_to == Some(row.generation))
+                && let Some((k, r)) = now.iter().find(|(_, r)| r.agent.as_deref() == Some(a.as_str()) && in_progress(r.state))
             {
                 fail(format!("[dead] {k:?} {r:?} in progress for the dead generation {} of {a}", row.generation));
             }
@@ -806,7 +798,7 @@ fn random_histories_through_the_consumer_keep_the_invariants() {
 /// The close deliveries of `a`: (state, the start counter its arrival recorded).
 fn closes(t: &T, a: &AgentId) -> Vec<(State, Option<i64>)> {
     let raw = t.k.w.n.raw();
-    let mut st = raw.prepare("SELECT state, closed_try FROM delivery WHERE kind = 'close' AND agent_id = ?1 ORDER BY arrival_no").unwrap();
+    let mut st = raw.prepare("SELECT state, closed_try FROM delivery WHERE kind = 'close' AND agent_id = ?1 ORDER BY no").unwrap();
     st.query_map([a.as_str()], |r| Ok((State::from_code(&r.get::<_, String>(0)?).unwrap(), r.get(1)?))).unwrap().map(Result::unwrap).collect()
 }
 
@@ -892,40 +884,12 @@ fn a_close_records_its_try_on_its_row_and_the_agent_row_only_what_is_so() {
     assert_eq!(closes(&t, &x)[0].0, State::Effect);
 }
 
-#[test]
-fn a_close_taken_back_before_its_attempt_leaves_the_agent_free_to_resume() {
-    let t = up();
-    let x = t.x();
-    // The connection ends and the machine cannot say: the agent is lost, its close waits.
-    t.cars.borrow_mut().get_mut(&x).unwrap().reconnects = false;
-    let conn = t.consumer.borrow().bound(&x).unwrap().0;
-    t.cars.borrow_mut().get_mut(&x).unwrap().conn = None;
-    t.tell(Event::Disconnected { conn });
-    t.run();
-    assert_eq!(t.agent(&x).state, AgentState::Lost);
-    let (_, _) = t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
-    t.run();
-    assert_eq!(closes(&t, &x)[0].0, State::Waiting);
-    let thing: String = t.k.w.n.raw().query_row("SELECT thing_id FROM delivery WHERE kind = 'close'", [], |r| r.get(0)).unwrap();
-    let thing = ThingId::parse(&thing).unwrap();
-    t.k.w.n.b.write(&t.me(), |u| t.d.take_back(u, &thing).map(drop).map_err(|e| match e {
-        delivery::Error::Fault(f) => f,
-        other => panic!("{other}"),
-    })).unwrap();
-    assert_eq!(closes(&t, &x)[0].0, State::TakenBack);
-    // Its process is then known dead: no close arrived and not withdrawn, so it may resume.
-    t.m.dead.lock().unwrap().insert((x.clone(), 1));
-    t.deadline(&x);
-    assert_eq!(t.agent(&x).state, AgentState::Stopped);
-    assert_eq!(t.ag().resume(&t.crew.team.tl, &x).unwrap(), 2);
-}
-
 // ---- what the daemon owes deliveries is read in the pass, from the keeper's own rows --------
 
 /// The latest close delivery of `a`.
 fn close_of(t: &T, a: &AgentId) -> ThingId {
     let raw = t.k.w.n.raw();
-    let c: String = raw.query_row("SELECT thing_id FROM delivery WHERE kind = 'close' AND agent_id = ?1 ORDER BY arrival_no DESC LIMIT 1", [a.as_str()], |r| r.get(0)).unwrap();
+    let c: String = raw.query_row("SELECT thing_id FROM delivery WHERE kind = 'close' AND agent_id = ?1 ORDER BY no DESC LIMIT 1", [a.as_str()], |r| r.get(0)).unwrap();
     ThingId::parse(&c).unwrap()
 }
 
@@ -962,21 +926,19 @@ fn a_new_generation_is_claimed_only_once_what_the_dead_one_was_handed_is_settled
     let x = t.x();
     let y = t.crew.y.id.clone();
     let m = t.post(Who::Agent { id: y.clone(), role: Role::Worker }, &x, "from y");
-    started(&t, "h1");
-    t.line(&x, json!({"t": "echo", "id": t.row(&m).action(), "turn": "h1"}));
-    assert_eq!(t.state(&m).0, State::Taken);
+    assert_eq!(t.state(&m).0, State::Handed);
     // Its end tells y, whose row is not here yet: it waits.
     away(&t, &y, true);
     t.cars.borrow_mut().get_mut(&x).unwrap().reconnects = false;
     t.kill(&x);
     assert_eq!(t.agent(&x).state, AgentState::Stopped);
-    assert_eq!(t.state(&m).0, State::Taken);
+    assert_eq!(t.state(&m).0, State::Handed);
     assert!(t.ag().resume(&t.crew.team.tl, &x).is_err(), "something handed to generation 1 is not settled: no generation 2");
     assert_eq!(t.agent(&x).generation, 1);
     away(&t, &y, false);
     t.tell(Event::Changed);
     t.run();
-    assert!(!t.row(&m).state.in_progress(), "the pass settles it from the rows: {:?}", t.state(&m));
+    assert_eq!(t.state(&m).0, State::Unknown, "the pass settles it from the rows");
     assert_eq!(t.ag().resume(&t.crew.team.tl, &x).unwrap(), 2);
 }
 
@@ -1433,27 +1395,6 @@ fn user_close(t: &T, a: &AgentId, g: u32, side: &workriver_unit::Side) -> ThingI
 }
 
 #[test]
-fn a_user_s_close_of_the_manager_taken_back_leaves_nothing_behind() {
-    let t = up();
-    let manager = manager_up(&t);
-    let g = t.agent(&manager).generation;
-    lose(&t, &manager);
-    let c = user_close(&t, &manager, g, &workriver_unit::Side::Project);
-    t.tell(Event::Changed);
-    t.run();
-    assert_eq!(on_p(&t, &c).0, State::Waiting);
-    t.k.w.n.b.write(&workriver_unit::Side::Project, |u| t.d.take_back(u, &c).map(drop).map_err(|e| match e {
-        delivery::Error::Fault(f) => f,
-        other => panic!("{other}"),
-    })).unwrap();
-    assert_eq!(on_p(&t, &c).0, State::TakenBack);
-    // Its process is then known dead: no close of the user's stands, so it is recovered.
-    t.m.dead.lock().unwrap().insert((manager.clone(), g));
-    t.deadline(&manager);
-    assert_eq!(t.agent(&manager).generation, g + 1, "the manager is wanted again");
-}
-
-#[test]
 fn the_user_s_close_governs_however_many_closes_came_before_it() {
     let t = up();
     let x = t.x();
@@ -1528,9 +1469,7 @@ fn a_live_frame_after_its_generation_s_close_is_accounted_changes_no_delivery() 
     let t = up();
     let x = t.x();
     let m = message(&t, "one");
-    started(&t, "h1");
-    t.line(&x, json!({"t": "echo", "id": t.row(&m).action(), "turn": "h1"}));
-    assert_eq!(t.state(&m).0, State::Taken);
+    assert_eq!(t.state(&m).0, State::Handed);
     t.cars.borrow_mut().get_mut(&x).unwrap().reconnects = false;
     let (_, more) = t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
     t.tell(Event::More { agents: more.into_iter().collect() });
@@ -1782,7 +1721,7 @@ fn a_page_of_the_roles_cursor_costs_the_same_however_deep_in_one_project() {
     // One unclaimed teamlead message per intent of one project, written straight into the
     // store as copies of the first with another thing and intent.
     let raw = t.k.w.n.raw();
-    let cols = "owner, created_at, updated_at, kind, origin, by, recipient, project_id, agent_id, generation, turn, request, at_message, order_no, arrival_no, state, reason, handed_to, not_made, taken_in, closed_try";
+    let cols = "owner, created_at, updated_at, kind, origin, by, recipient, project_id, agent_id, generation, turn, request, at_message, order_no, no, state, reason, closed_try";
     let mut st = raw.prepare(&format!("INSERT INTO delivery(thing_id, intent_id, {cols}) SELECT ?1, ?2, {cols} FROM delivery WHERE thing_id = ?3")).unwrap();
     for _ in 0..640 {
         st.execute([ThingId::new().as_str(), <workriver::ids::IntentId as workriver::ids::Fresh>::new().as_str(), first.as_str()]).unwrap();
@@ -1883,56 +1822,6 @@ fn file_of(t: &T, a: &AgentId) -> String {
 
 // T1: a dead generation whose file was not read to its end is owed.
 
-/// A worker closes by itself while unbound: its file says `closed`, and the message waiting
-/// for it cannot end until its sender is here. The generation is known dead; its file is
-/// read to its end only once the sender is back, and no new generation is claimed before.
-#[test]
-fn an_offline_worker_s_close_read_from_its_file_waits_for_its_sender_and_holds_the_claim() {
-    let t = up();
-    let x = t.x();
-    let y = t.crew.y.id.clone();
-    started(&t, "h1");
-    let m = t.post(Who::Agent { id: y.clone(), role: Role::Worker }, &x, "before the close");
-    assert_eq!(t.state(&m).0, State::Waiting);
-    lose(&t, &x);
-    away(&t, &y, true);
-    t.cars.borrow_mut().get_mut(&x).unwrap().r.step(Input::Signal);
-    t.collect();
-    assert!(t.rig(&x, |r| r.exited.is_some()));
-    t.kill(&x);
-    assert_eq!(t.agent(&x).state, AgentState::Stopped);
-    assert_eq!(t.state(&m).0, State::Waiting);
-    assert!(t.ag().resume(&t.crew.team.tl, &x).is_err(), "its file is not read to its end: no new generation");
-    assert_eq!(t.agent(&x).generation, 1);
-    away(&t, &y, false);
-    for _ in 0..3 {
-        t.tell(Event::Changed);
-        t.run();
-    }
-    assert_eq!(t.state(&m), (State::Moot, Some(Reason::AgentClosed)));
-    assert!(t.agent(&x).accounted(), "the close its file holds is recorded");
-    assert!(t.ag().resume(&t.crew.team.tl, &x).is_err(), "a closed agent is not resumed");
-}
-
-#[test]
-fn an_explicit_observation_settles_the_same_offline_close() {
-    let t = up();
-    let x = t.x();
-    let y = t.crew.y.id.clone();
-    started(&t, "h1");
-    let m = t.post(Who::Agent { id: y.clone(), role: Role::Worker }, &x, "before the close");
-    lose(&t, &x);
-    away(&t, &y, true);
-    t.cars.borrow_mut().get_mut(&x).unwrap().r.step(Input::Signal);
-    t.collect();
-    t.kill(&x);
-    assert_eq!(t.state(&m).0, State::Waiting);
-    away(&t, &y, false);
-    t.deadline(&x);
-    assert_eq!(t.state(&m), (State::Moot, Some(Reason::AgentClosed)));
-    assert!(t.agent(&x).accounted());
-}
-
 /// Not a cancellation: a stopped worker's file read to its end, its waiting message goes on
 /// to the generation a resume claims.
 #[test]
@@ -1959,7 +1848,7 @@ fn a_stopped_worker_s_waiting_message_goes_on_to_its_resume() {
 
 /// A manager's file is replaced (another identity): a frame of the new file moves M and its
 /// P unit fails. The next binding of the same new file replays it: P's position names the
-/// old file, so P is at the new file's start and the turn's end is applied there.
+/// old file, so P is at the new file's start and the echo is applied there.
 #[test]
 fn a_replaced_file_is_seen_by_each_stream_whichever_write_failed() {
     let t = up();
@@ -1967,8 +1856,7 @@ fn a_replaced_file_is_seen_by_each_stream_whichever_write_failed() {
     let m = t.post(Who::Human, &a, "busy");
     let action = t.k.w.n.b.read(|v| t.d.delivery(v, &workriver_unit::Side::Project, &m)).unwrap().unwrap().action();
     t.line(&a, json!({"t": "started", "turn": "h1"}));
-    t.line(&a, json!({"t": "echo", "id": action, "turn": "h1"}));
-    assert_eq!(on_p(&t, &m).0, State::Taken);
+    assert_eq!(on_p(&t, &m).0, State::Handed);
     let old = t.consumer.borrow().bound(&a).unwrap().0;
     t.handle(Event::Frame { conn: old, frame: Decoded::Unknown { method: Some("later".into()), seq: Some(100) } });
     let first = file_of(&t, &a);
@@ -1982,11 +1870,11 @@ fn a_replaced_file_is_seen_by_each_stream_whichever_write_failed() {
     let p = positions(&t, &a);
     assert_eq!((p[0].1.as_str(), p[0].2), ("replacement", 3), "M: {p:?}");
     assert_eq!((p[1].1.as_str(), p[1].2), (first.as_str(), 100), "P still names the old file: {p:?}");
-    // The new file grew; its turn's end at 10 is replayed.
+    // The new file grew; its echo at 10 is replayed.
     hello_again(&t, &a, agents::Conn(8002), 101, Some("replacement"));
     assert_eq!(t.consumer.borrow().bound(&a).unwrap().0, agents::Conn(8002));
-    t.handle(Event::Frame { conn: agents::Conn(8002), frame: Decoded::Known(ToDaemon::TurnEnded { seq: 10, turn: 1, how: p::TurnHow::Finished, stopped_by: None, posts: p::Posts::Complete }) });
-    assert_eq!(on_p(&t, &m).0, State::NoEffect, "the new file's turn ended: {:?}", positions(&t, &a));
+    t.handle(Event::Frame { conn: agents::Conn(8002), frame: Decoded::Known(ToDaemon::Outcome { seq: 10, action, how: p::How::Done(p::Done::Prompted { turn: 1 }), again: false }) });
+    assert_eq!(on_p(&t, &m).0, State::Effect, "the new file's echo: {:?}", positions(&t, &a));
 }
 
 /// The same file seen again with a head below the position is the same file: nothing is
@@ -2107,7 +1995,7 @@ fn waiting_for_twenty(t: &T, n: usize) -> Vec<AgentId> {
     let ids: Vec<_> = (0..20).map(|_| AgentId::new()).collect();
     for i in 0..n {
         tx.execute(
-            "INSERT INTO delivery(thing_id, owner, created_at, updated_at, kind, origin, by, project_id, order_no, arrival_no, state, agent_id)
+            "INSERT INTO delivery(thing_id, owner, created_at, updated_at, kind, origin, by, project_id, order_no, no, state, agent_id)
              SELECT ?1, owner, created_at, updated_at, 'message', origin, by, project_id, order_no, ?2, 'waiting', ?3 FROM delivery WHERE thing_id = ?4",
             workriver_store::rusqlite::params![ThingId::new().as_str(), (i + 100) as i64, ids[i % 20].as_str(), seed.as_str()],
         )
@@ -2155,20 +2043,20 @@ fn what_is_owed_is_every_key_once_in_order_across_pages() {
     let mut expected = std::collections::BTreeSet::new();
     for _ in 0..45 {
         let a = <AgentId as workriver::ids::Fresh>::new();
-        for (kind, state, g, hand) in [
-            ("message", "waiting", None, None),
-            ("answer", "waiting", Some(1), None),
-            ("close", "handed", Some(2), Some(2)),
-            ("message", "taken", None, Some(2)),
-            ("stop", "waiting", Some(3), None),
+        for (kind, state, g) in [
+            ("message", "waiting", None),
+            ("answer", "waiting", Some(1)),
+            ("close", "handed", Some(2)),
+            ("message", "handed", None),
+            ("stop", "waiting", Some(3)),
         ] {
             tx.execute(
-                "INSERT INTO delivery(thing_id, owner, created_at, updated_at, kind, origin, by, project_id, order_no, arrival_no, state, agent_id, generation, handed_to)
-                 SELECT ?1, owner, created_at, updated_at, ?2, origin, by, project_id, order_no, arrival_no, ?3, ?4, ?5, ?6 FROM delivery WHERE thing_id = ?7",
-                workriver_store::rusqlite::params![ThingId::new().as_str(), kind, state, a.as_str(), g, hand, seed.as_str()],
+                "INSERT INTO delivery(thing_id, owner, created_at, updated_at, kind, origin, by, project_id, order_no, no, state, agent_id, generation)
+                 SELECT ?1, owner, created_at, updated_at, ?2, origin, by, project_id, order_no, no, ?3, ?4, ?5 FROM delivery WHERE thing_id = ?6",
+                workriver_store::rusqlite::params![ThingId::new().as_str(), kind, state, a.as_str(), g, seed.as_str()],
             )
             .unwrap();
-            expected.insert((a.clone(), g.or(hand)));
+            expected.insert((a.clone(), g));
         }
     }
     tx.execute("DELETE FROM delivery WHERE thing_id = ?1", [seed.as_str()]).unwrap();
@@ -2220,37 +2108,6 @@ fn a_slow_start_needs_positive_evidence_of_death() {
     t.m.dead.lock().unwrap().insert((x.clone(), 2));
     t.deadline(&x);
     assert_eq!(t.state(&close_of(&t, &x)).0, State::Effect);
-}
-
-#[test]
-fn one_of_two_user_closes_taken_back_the_other_governs_across_archive_and_open() {
-    let t = up();
-    let a = manager_up(&t);
-    let g = t.agent(&a).generation;
-    lose(&t, &a);
-    let p = workriver_unit::Side::Project;
-    let c1 = user_close(&t, &a, g, &p);
-    let c2 = user_close(&t, &a, g, &p);
-    t.k.w.n.b.write(&p, |u| t.d.take_back(u, &c1).map(drop).map_err(|e| match e {
-        delivery::Error::Fault(f) => f,
-        other => panic!("{other}"),
-    })).unwrap();
-    assert_eq!(on_p(&t, &c1).0, State::TakenBack);
-    assert_eq!(on_p(&t, &c2).0, State::Waiting);
-    t.m.dead.lock().unwrap().insert((a.clone(), g));
-    t.deadline(&a);
-    assert_eq!(on_p(&t, &c2).0, State::Effect);
-    let w = &t.k.w;
-    for state in ["archived", "open"] {
-        w.n.raw().execute("UPDATE project SET state = ?1 WHERE id = ?2", [state, w.project.as_str()]).unwrap();
-        t.tell(Event::Changed);
-        t.run();
-        assert_eq!(t.agent(&a).generation, g);
-    }
-    w.n.raw().execute("UPDATE project SET start_try = start_try + 1 WHERE id = ?1", [w.project.as_str()]).unwrap();
-    t.tell(Event::Changed);
-    t.run();
-    assert_eq!(t.agent(&a).generation, g + 1);
 }
 
 // T5: the live generation is checked before every exit that leaves a binding installed.
@@ -2343,37 +2200,13 @@ fn each_stream_is_applied_only_above_its_own_position() {
     let m = t.post(Who::Human, &a, "busy");
     let action = t.k.w.n.b.read(|v| t.d.delivery(v, &workriver_unit::Side::Project, &m)).unwrap().unwrap().action();
     t.line(&a, json!({"t": "started", "turn": "h1"}));
-    t.line(&a, json!({"t": "echo", "id": action, "turn": "h1"}));
-    assert_eq!(on_p(&t, &m).0, State::Taken);
+    assert_eq!(on_p(&t, &m).0, State::Handed);
     t.k.w.n.raw().execute("UPDATE agent_position SET seq = 100 WHERE agent_id = ?1 AND stream = 'project'", [a.as_str()]).unwrap();
     let conn = t.consumer.borrow().bound(&a).unwrap().0;
-    t.handle(Event::Frame { conn, frame: Decoded::Known(ToDaemon::TurnEnded { seq: 50, turn: 1, how: p::TurnHow::Finished, stopped_by: None, posts: p::Posts::Complete }) });
-    assert_eq!(on_p(&t, &m).0, State::Taken, "P's position is above the frame: its entry is not applied");
+    t.handle(Event::Frame { conn, frame: Decoded::Known(ToDaemon::Outcome { seq: 50, action, how: p::How::Done(p::Done::Prompted { turn: 1 }), again: false }) });
+    assert_eq!(on_p(&t, &m).0, State::Handed, "P's position is above the frame: its entry is not applied");
     let p = positions(&t, &a);
     assert_eq!((p[0].2, p[1].2), (50, 100), "M moved, P did not: {p:?}");
-}
-
-/// A dead generation's file that is not the one the positions name (it was made again) is
-/// read from its own start: the close it holds is recorded.
-#[test]
-fn a_dead_generation_s_file_made_again_is_read_from_its_start() {
-    let t = up();
-    let x = t.x();
-    started(&t, "h1");
-    let conn = t.consumer.borrow().bound(&x).unwrap().0;
-    t.handle(Event::Frame { conn, frame: Decoded::Unknown { method: Some("later".into()), seq: Some(1000) } });
-    lose(&t, &x);
-    t.cars.borrow_mut().get_mut(&x).unwrap().r.step(Input::Signal);
-    t.collect();
-    let path = t.m.files.lock().unwrap().get(&(x.clone(), 1)).cloned().unwrap();
-    workriver_store::rusqlite::Connection::open(&path).unwrap().execute("UPDATE meta SET value = 'made again' WHERE key = 'file'", []).unwrap();
-    t.kill(&x);
-    for _ in 0..3 {
-        t.tell(Event::Changed);
-        t.run();
-    }
-    assert!(t.agent(&x).accounted(), "the close the file holds is recorded: {:?}", positions(&t, &x));
-    assert_eq!(positions(&t, &x)[0].1, "made again");
 }
 
 /// The generation is read again in the unit that moves a position: a live frame whose unit
@@ -2388,34 +2221,6 @@ fn a_unit_that_finds_the_row_moved_on_moves_no_position() {
     t.k.w.n.raw().execute_batch("DROP TRIGGER claim_between").unwrap();
     assert!(positions(&t, &x).iter().all(|p| p.2 < 100), "{:?}", positions(&t, &x));
     assert!(t.consumer.borrow().bound(&x).is_none());
-}
-
-/// A dead generation's read moves a position only while that generation is the row's: one
-/// that left it while the file was read (a trigger stands for the claim) keeps the position
-/// of the generation that followed.
-#[test]
-fn a_dead_read_moves_no_position_of_a_generation_the_row_has_left() {
-    let t = up();
-    let x = t.x();
-    started(&t, "h1");
-    lose(&t, &x);
-    t.cars.borrow_mut().get_mut(&x).unwrap().r.step(Input::Signal);
-    t.collect();
-    t.k.w.n.raw().execute_batch(
-        "CREATE TRIGGER claim_between AFTER UPDATE ON agent WHEN NEW.close_outcome IS NOT NULL AND OLD.close_outcome IS NULL BEGIN
-           UPDATE agent SET generation = generation + 1 WHERE id = NEW.id;
-           INSERT OR REPLACE INTO agent_position(agent_id, stream, generation, file, seq) VALUES (NEW.id, 'machine', NEW.generation + 1, 'the next', 7);
-         END",
-    )
-    .unwrap();
-    t.kill(&x);
-    for _ in 0..3 {
-        t.tell(Event::Changed);
-        t.run();
-    }
-    t.k.w.n.raw().execute_batch("DROP TRIGGER claim_between").unwrap();
-    assert_eq!(t.agent(&x).generation, 2, "the claim stood in for happened");
-    assert_eq!(positions(&t, &x), vec![("machine".to_string(), "the next".to_string(), 7)]);
 }
 
 // ---- round 4 ---------------------------------------------------------------------------------
@@ -2446,7 +2251,7 @@ fn owed_keys(t: &T, n: usize) {
     tx.execute("DELETE FROM delivery WHERE thing_id <> ?1", [seed.as_str()]).unwrap();
     for i in 0..n {
         tx.execute(
-            "INSERT INTO delivery(thing_id, owner, created_at, updated_at, kind, origin, by, project_id, order_no, arrival_no, state, agent_id)
+            "INSERT INTO delivery(thing_id, owner, created_at, updated_at, kind, origin, by, project_id, order_no, no, state, agent_id)
              SELECT ?1, owner, created_at, updated_at, 'message', origin, by, project_id, order_no, ?2, 'waiting', printf('00000000-0000-7000-8000-%012x', ?2) FROM delivery WHERE thing_id = ?3",
             workriver_store::rusqlite::params![ThingId::new().as_str(), (i + 1) as i64, seed.as_str()],
         )
@@ -2480,7 +2285,7 @@ fn the_roles_channels_are_read_to_the_65th_at_the_consumer_s_page() {
         t.run();
         assert_eq!(t.state(&first).0, State::Unclaimed);
         let raw = t.k.w.n.raw();
-        let cols = "owner, created_at, updated_at, kind, origin, by, recipient, project_id, agent_id, generation, turn, request, at_message, order_no, arrival_no, state, reason, handed_to, not_made, taken_in, closed_try";
+        let cols = "owner, created_at, updated_at, kind, origin, by, recipient, project_id, agent_id, generation, turn, request, at_message, order_no, no, state, reason, closed_try";
         let mut st = raw.prepare(&format!("INSERT INTO delivery(thing_id, intent_id, {cols}) SELECT ?1, ?2, {cols} FROM delivery WHERE thing_id = ?3")).unwrap();
         for _ in 0..n - 1 {
             st.execute([ThingId::new().as_str(), <workriver::ids::IntentId as workriver::ids::Fresh>::new().as_str(), first.as_str()]).unwrap();
@@ -2500,8 +2305,8 @@ fn a_channel_s_unclaimed_messages_are_read_to_the_65th_at_the_consumer_s_page() 
         let first = thing(&t.k.post(t.crew, Who::Human, Recipient::Teamlead, "for the role"));
         t.run();
         let raw = t.k.w.n.raw();
-        let cols = "owner, created_at, updated_at, kind, origin, by, recipient, project_id, intent_id, agent_id, generation, turn, request, at_message, order_no, state, reason, handed_to, not_made, taken_in, closed_try";
-        let mut st = raw.prepare(&format!("INSERT INTO delivery(thing_id, arrival_no, {cols}) SELECT ?1, arrival_no + ?2, {cols} FROM delivery WHERE thing_id = ?3")).unwrap();
+        let cols = "owner, created_at, updated_at, kind, origin, by, recipient, project_id, intent_id, agent_id, generation, turn, request, at_message, order_no, state, reason, closed_try";
+        let mut st = raw.prepare(&format!("INSERT INTO delivery(thing_id, no, {cols}) SELECT ?1, no + ?2, {cols} FROM delivery WHERE thing_id = ?3")).unwrap();
         for i in 1..n {
             st.execute(workriver_store::rusqlite::params![ThingId::new().as_str(), (i * 1000) as i64, first.as_str()]).unwrap();
         }
@@ -2607,7 +2412,7 @@ fn keys_of(t: &T, seed: &ThingId, owner: &str, from: usize, n: usize) {
     let raw = t.k.w.n.raw();
     for i in from..from + n {
         raw.execute(
-            "INSERT INTO delivery(thing_id, owner, created_at, updated_at, kind, origin, by, project_id, order_no, arrival_no, state, agent_id)
+            "INSERT INTO delivery(thing_id, owner, created_at, updated_at, kind, origin, by, project_id, order_no, no, state, agent_id)
              SELECT ?1, ?2, created_at, updated_at, 'message', origin, by, project_id, order_no, ?3, 'waiting', printf('ffffffff-0000-7000-8000-%012x', ?3) FROM delivery WHERE thing_id = ?4",
             workriver_store::rusqlite::params![ThingId::new().as_str(), owner, (i + 1) as i64, seed.as_str()],
         )
@@ -2694,55 +2499,6 @@ fn a_death_recorded_again_owes_no_second_read() {
     assert_eq!(t.ag().resume(&t.crew.team.tl, &x).unwrap(), 2);
 }
 
-/// The reviewer's case: a launch whose sidecar closed before the daemon applied its frames,
-/// observed dead after a restart while the row is `starting` with no close: its file is owed
-/// a read, which waits for the sender's stream and then records the close.
-#[test]
-fn a_launch_observed_dead_keeps_its_file_owed_until_read() {
-    let t = T::new();
-    let x = t.x();
-    let y = t.crew.y.id.clone();
-    t.m.dead.lock().unwrap().insert((x.clone(), 1));
-    t.deadline(&x);
-    assert_eq!(t.agent(&x).state, AgentState::Stopped);
-    let msg = t.post(Who::Agent { id: y.clone(), role: Role::Worker }, &x, "before the close");
-    assert_eq!(t.state(&msg).0, State::Waiting);
-    let g = t.ag().resume(&t.crew.team.tl, &x).unwrap();
-    assert_eq!(g, 2);
-    t.handle(Event::Changed);
-    t.carry_out();
-    // The sweep before the spawn answered; its `Swept` handled: the spawn.
-    t.before_answered(&x, 2);
-    t.collect();
-    {
-        let mut cars = t.cars.borrow_mut();
-        let car = cars.get_mut(&x).unwrap();
-        car.conn = None;
-        car.reconnects = false;
-        car.r.step(Input::Disconnected);
-        car.r.step(Input::Signal);
-    }
-    t.collect();
-    assert!(t.rig(&x, |r| r.exited.is_some()));
-    assert_eq!(t.agent(&x).state, AgentState::Starting);
-    away(&t, &y, true);
-    t.cars.borrow_mut().get_mut(&x).unwrap().gone = true;
-    t.m.dead.lock().unwrap().insert((x.clone(), g));
-    t.restart();
-    assert_eq!(unread_of(&t, &x), vec![(2, 0)], "its file is owed a read");
-    assert!(t.ag().resume(&t.crew.team.tl, &x).is_err());
-    t.deadlines.borrow_mut().clear();
-    t.deadline(&x);
-    assert!(t.deadlines.borrow().contains(&x), "observed again while its file waits");
-    away(&t, &y, false);
-    for _ in 0..3 {
-        t.tell(Event::Changed);
-        t.run();
-    }
-    assert!(t.agent(&x).accounted(), "the close its file holds is recorded");
-    assert_eq!(t.state(&msg), (State::Moot, Some(Reason::AgentClosed)));
-}
-
 /// A launch observed dead whose file holds no close: once read to its end, the launch is
 /// claimed again as before (12.4), not held.
 #[test]
@@ -2819,8 +2575,8 @@ fn one_key_of_what_is_owed_costs_the_same_however_many_closes_are_handed() {
         let tx = raw.unchecked_transaction().unwrap();
         for i in 0..n {
             tx.execute(
-                "INSERT INTO delivery(thing_id, owner, created_at, updated_at, kind, origin, by, project_id, order_no, arrival_no, state, agent_id, generation, handed_to)
-                 SELECT ?1, owner, created_at, updated_at, 'close', origin, by, project_id, order_no, ?2, 'handed', ?3, 1, 1 FROM delivery WHERE thing_id = ?4",
+                "INSERT INTO delivery(thing_id, owner, created_at, updated_at, kind, origin, by, project_id, order_no, no, state, agent_id, generation)
+                 SELECT ?1, owner, created_at, updated_at, 'close', origin, by, project_id, order_no, ?2, 'handed', ?3, 1 FROM delivery WHERE thing_id = ?4",
                 workriver_store::rusqlite::params![ThingId::new().as_str(), (1000 + i) as i64, <AgentId as workriver::ids::Fresh>::new().as_str(), seed.as_str()],
             )
             .unwrap();
@@ -2888,7 +2644,7 @@ fn every_unclaimed_message_of_a_channel_is_claimed_past_a_page() {
     // Arrived after the 64: the channel's 65th.
     let from_user = thing(&t.k.post(t.crew, Who::Human, Recipient::Teamlead, "from the user"));
     t.run();
-    let arrival = |m: &ThingId| t.row(m).arrival_no;
+    let arrival = |m: &ThingId| t.row(m).no;
     assert!(from_y.iter().all(|m| arrival(m) < arrival(&from_user)));
     assert!(from_y.iter().all(|m| t.state(m).0 == State::Unclaimed));
     assert_eq!(t.state(&from_user).0, State::Unclaimed);

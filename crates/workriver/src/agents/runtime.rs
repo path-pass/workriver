@@ -8,7 +8,6 @@
 
 use std::fmt;
 
-use workriver_sidecar::file::{Evidence, Notices};
 use workriver_sidecar::protocol::{Decoded, FromDaemon, Hello, ToDaemon};
 
 use crate::access::Role;
@@ -392,12 +391,6 @@ pub trait Runtime: Send + Sync {
     /// wait. With `NotKnown` it has arranged the event that brings the next look (sidecar.md
     /// 2.6): the child's exit, the lock's thread, or its own timer, as [`Event::Look`].
     fn observe(&self, agent: &AgentId, generation: u32) -> Observed;
-    /// What the file of a generation known dead shows of one action (sidecar.md 4.2, its one
-    /// reader of an action row).
-    fn evidence(&self, agent: &AgentId, generation: u32, action: &str) -> Evidence;
-    /// The notices of a generation known dead above `after`, read from its file through the
-    /// bounded page (sidecar.md 4.2 step 1). `Err`: the file cannot be read.
-    fn notices(&self, agent: &AgentId, generation: u32, after: u64, limit: usize) -> Result<Notices, String>;
     /// The second marker the adapter of `harness` names for `session` of a generation that
     /// reported `version` (sidecar.md 6.2, 14.1.3): the adapters' table, which the runtime is
     /// made with; none for a harness that has none, or for a version it was not shown on.

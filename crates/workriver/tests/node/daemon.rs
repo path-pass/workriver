@@ -19,7 +19,7 @@ use workriver::delivery::{Deliveries, Delivery, NewThing, Order, Origin, Reason,
 use workriver::ids::{AgentId, MessageId, ThingId};
 use workriver_chat::{Recipient, Who};
 use workriver_sidecar::core::{Effect, Input};
-use workriver_sidecar::file::{Evidence, Notices, Reader, Step};
+use workriver_sidecar::file::Step;
 use workriver_sidecar::protocol::{self as p, Decoded, FromDaemon, ToDaemon};
 use workriver_sidecar::testing::Rig;
 use workriver_store::Sqlite;
@@ -88,18 +88,6 @@ impl Runtime for Machine {
 
     fn observe(&self, agent: &AgentId, generation: u32) -> Observed {
         if self.dead.lock().unwrap().contains(&(agent.clone(), generation)) { Observed::Dead } else { Observed::NotKnown }
-    }
-
-    fn evidence(&self, agent: &AgentId, generation: u32, action: &str) -> Evidence {
-        match self.files.lock().unwrap().get(&(agent.clone(), generation)) {
-            Some(path) => Reader::evidence_at(path, generation, action),
-            None => Evidence::Unreadable,
-        }
-    }
-
-    fn notices(&self, agent: &AgentId, generation: u32, after: u64, limit: usize) -> Result<Notices, String> {
-        let path = self.files.lock().unwrap().get(&(agent.clone(), generation)).cloned().ok_or("no file")?;
-        Reader::open(&path).and_then(|r| r.notices(generation, after, limit)).map_err(|e| e.to_string())
     }
 
     fn second_marker(&self, _: &str, version: Option<&str>, session: &str) -> Option<(String, String)> {
@@ -525,8 +513,7 @@ impl T {
 
     /// What must hold of a request the consumer published, when it published it: its
     /// delivery is recorded handed before it is given, and a message is the first by (order
-    /// number, arrival number) among the agent's messages that wait and may be attempted in
-    /// this generation (delivery.md 6).
+    /// number, written number) among the agent's messages that wait (delivery.md 6).
     fn handed(&self, request: &p::Request) {
         let thing = request.action.split_once(':').map(|(_, rest)| rest.split('/').next().unwrap_or(rest)).unwrap();
         let raw = self.k.w.n.raw();
@@ -538,11 +525,10 @@ impl T {
             .prepare(
                 "SELECT w.thing_id FROM delivery w JOIN delivery h ON h.owner = w.owner AND h.agent_id = w.agent_id
                  WHERE h.thing_id = ?1 AND h.kind = 'message' AND w.kind = 'message' AND w.state = 'waiting'
-                   AND (w.order_no < h.order_no OR (w.order_no = h.order_no AND w.arrival_no < h.arrival_no))
-                   AND NOT EXISTS (SELECT 1 FROM delivery_attempt a WHERE a.thing_id = w.thing_id AND a.owner = w.owner AND a.agent_id = w.agent_id AND a.generation = ?2)",
+                   AND (w.order_no < h.order_no OR (w.order_no = h.order_no AND w.no < h.no))",
             )
             .unwrap()
-            .query_map(workriver_store::rusqlite::params![thing, request.generation], |r| r.get(0))
+            .query_map([thing], |r| r.get(0))
             .unwrap()
             .map(Result::unwrap)
             .collect();

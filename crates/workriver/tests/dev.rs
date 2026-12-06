@@ -737,6 +737,11 @@ fn earlier_rows(data: &Path) -> BTreeMap<String, String> {
 /// the run's stream, so every later id of the run moved; and the generator's agents' posts
 /// came to be written on the page machine (one writer), on its stream. `message.pos` is a
 /// later column; `chat_order` is gone.
+/// Pinned again when delivery came to have one keeper (services.md 11.3 step 3): `message`
+/// lost the author's turn and generation (no reply tracking), `delivery` lost `handed_to`,
+/// `not_made`, `taken_in` and `reply` and has `no` for `arrival_no`, and an effect message
+/// names its turn; `delivery_attempt` is gone and the counter is named `delivery`. Compared
+/// with the generator before it, on the columns both have: every other value is the same.
 const DEMO_17_BEFORE_TODOS: &[(&str, &str)] = &[
     ("file/019b76df-1027-7006-9c85-649b41efeb30/action", "5 9ad79003ad24aed70514d64485db0b3fca6ddeeea7e7eb94842d0ab56aaa3c92"),
     ("file/019b76df-1027-7006-9c85-649b41efeb30/event", "77 cd64947a31a9a10306555b09a89d016d17c5129dba7a0d53025edfbe64c898f7"),
@@ -761,9 +766,8 @@ const DEMO_17_BEFORE_TODOS: &[(&str, &str)] = &[
     ("file/019b9164-84d9-7006-8ff4-dad1af3b0a8d/sqlite_sequence", "1 39316f6b0799356f0362ed3b91a12162892cd099cd645ac75e4f337382721785"),
     ("store/agent", "30 b567862e16e101e0866af8f1e00de7a9be94833d45fc246032a724bbf4ad8231"),
     ("store/chat_read", "2 c7568b66b647e897f8fb9061489779951a6b78eb90ad2bbe490e3330ac1d9ce1"),
-    ("store/counter", "3 1e16989375c0bd56cc8042530abe920052d15be6fff2487a056d7b9b140e13a4"),
-    ("store/delivery", "155 6d4f0ee871eabc7e3410d9279c3cd3cfd22905cf9133d821d0070204ee2314c8"),
-    ("store/delivery_attempt", "0 b874ab03a84f31a14fd2b9edef5929b73af4db777eca364c575869bc60846564"),
+    ("store/counter", "3 edc44ba790fab5f1c55d80a4ad90ab3a79ae221b03cea085d477c201fd133fc3"),
+    ("store/delivery", "155 49fc9d67312aa41436433dd5800537c568ca1735090feef6b4deadc74aeb9728"),
     ("store/delivery_seen", "3 7a5ef69a9bb0a8d92f8dadfc53a388e9a38cd66cc511dd8f044851232c256445"),
     ("store/evidence", "16 ad3866d7016926463bdd8c0f97e71c09f506bd0b78b0c6634df01e4420f6f1b0"),
     ("store/finding", "50 96e800d4e0686956e0a5baacfe7508361c322b4196e51d6b1f65c79508ec5945"),
@@ -775,7 +779,7 @@ const DEMO_17_BEFORE_TODOS: &[(&str, &str)] = &[
     ("store/merge", "4 f1a3577b9f062cf0300cb0d9689eddec04a9b65f2a7c426eaa98162b2f4ada09"),
     ("store/merge_request", "4 adecaf292dedc6d25512232bac45746a7153137c98b172dec6c9447e21fc24db"),
     ("store/merge_result", "4 3a8e232d51c39cbff4d2e8751e4bac99ab87dbd109ce43f5c749fee394ad6575"),
-    ("store/message", "400 3c10ffe7eb591efe70ed690f33a55653f0802bcd76f2efe23ff13df1d2f85b42"),
+    ("store/message", "400 69346b8ca8d392b5eacda6fbd2c11d96978968cf6995629b1975b2ded9f0d33f"),
     ("store/note", "0 df4d546d31418fc94545cdadce8fde450a536ebcd0027bd2b72171417fef7359"),
     ("store/project", "2 c15735a6a3fbf11ba4a81fc646d61a56162fdfe4a94e0f2028da893ec6b46d8b"),
     ("store/project_machine", "0 8ed4cff40eeddf5051e1a558568a1b17968d1fe993de0b3732ce6dc6f20065c7"),
@@ -1040,10 +1044,8 @@ fn every_seeded_row_is_in_its_writers_stream() {
         // Every agent's row, the manager's too, on the machine it runs on: a manager on the
         // page machine, a team's agents on the team's machine.
         ("agent", format!("CASE WHEN x.role = 'manager' THEN '{page}' ELSE {team} END")),
-        // A delivery to a manager on P, to a teamlead or worker on its machine; its tries
-        // with it.
+        // A delivery to a manager on P, to a teamlead or worker on its machine.
         ("delivery", format!("COALESCE({agent_side}, CASE WHEN x.recipient = 'manager' THEN 'hub' ELSE {team} END)")),
-        ("delivery_attempt", agent_side.into()),
         // The user's and every agent's own words on P (one writer in chat: services.md 11.3
         // step 2); a message a module writes with its record, a system message or an agent's
         // that shows one, in the stream of that record (on the team's machine until step 4).

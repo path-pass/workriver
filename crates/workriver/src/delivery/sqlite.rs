@@ -1,6 +1,5 @@
 //! The SQLite adapter of `delivery`: the only code of `delivery` that names the store, SQL,
-//! a table or a column. Its share of the schema is [`part`]: `delivery`, `delivery_attempt`
-//! and `counter`
+//! a table or a column. Its share of the schema is [`part`]: `delivery` and `counter`
 //! (registered for either kind of stream: P's rows for the page machine's side, a machine's
 //! for its own; data.md 6.2) and the local derived `delivery_seen` (data.md 6.3), all made by
 //! schema version 1.
@@ -8,8 +7,8 @@
 //! One read joins chat's `message` (its `void_at`), in this same database: what the reaction
 //! to take-backs has left to do is a fact of both (`withdrawn`).
 //!
-//! `counter` is the inputs' table (data.md 6.2: `ord` and `arrival`); its slice is not built,
-//! so `delivery` registers it with its `arrival` rows until `inputs` owns it.
+//! `counter` is the inputs' table (data.md 6.2: `ord` and `delivery`); its slice is not built,
+//! so `delivery` registers it with its `delivery` rows until `inputs` owns it.
 
 use workriver_chat::{Recipient, Source};
 use workriver_store::rusqlite::{self, Connection, OptionalExtension, Row, params};
@@ -23,8 +22,8 @@ use crate::ids::{AgentId, IntentId, MessageId, ProjectId, ThingId};
 const DELIVERY: Table = Table {
     name: "delivery",
     columns: &[
-        "thing_id", "owner", "created_at", "updated_at", "kind", "origin", "by", "recipient", "project_id", "intent_id", "agent_id", "generation", "turn", "request", "at_message", "order_no", "arrival_no", "state",
-        "reason", "handed_to", "not_made", "taken_in", "closed_try",
+        "thing_id", "owner", "created_at", "updated_at", "kind", "origin", "by", "recipient", "project_id", "intent_id", "agent_id", "generation", "turn", "request", "at_message", "order_no", "no", "state",
+        "reason", "closed_try",
     ],
     key: &["thing_id", "owner"],
     streams: Streams::Either,
@@ -32,17 +31,15 @@ const DELIVERY: Table = Table {
     // project (its project's manager is addressed in each): a new delivery, or a change of
     // its state, agent or order, moves the place in the line, shown in another intent's
     // conversation and in the agent's own view, of the others; such a change names the project.
-    places: Places::Shown(&Places::Columns(&["project_id", "intent_id"]), Shown { columns: &["state", "agent_id", "order_no", "arrival_no"], inserts: Inserts::All, keep: 1 }),
+    places: Places::Shown(&Places::Columns(&["project_id", "intent_id"]), Shown { columns: &["state", "agent_id", "order_no", "no"], inserts: Inserts::All, keep: 1 }),
 };
-
-const ATTEMPT: Table = Table { name: "delivery_attempt", columns: &["thing_id", "owner", "created_at", "agent_id", "generation"], key: &["thing_id", "owner", "agent_id", "generation"], streams: Streams::Either, places: Places::Anywhere };
 
 const COUNTER: Table = Table { name: "counter", columns: &["name", "owner", "next"], key: &["name", "owner"], streams: Streams::Either, places: Places::Anywhere };
 
 /// `delivery`'s whole share of the store's schema: its synced tables at version 1 with the
 /// step that makes them, and its derived table.
 pub fn part() -> Part {
-    Part { versions: vec![Version { tables: vec![DELIVERY, ATTEMPT, COUNTER], step: create }], derived: &["delivery_seen"], at_open: None }
+    Part { versions: vec![Version { tables: vec![DELIVERY, COUNTER], step: create }], derived: &["delivery_seen"], at_open: None }
 }
 
 /// Creates the tables and indexes (the step of schema version 1).
@@ -53,22 +50,16 @@ fn create(c: &Connection) -> rusqlite::Result<()> {
              kind TEXT NOT NULL, origin TEXT NOT NULL, by TEXT NOT NULL, recipient TEXT,
              project_id TEXT NOT NULL, intent_id TEXT, agent_id TEXT,
              generation INTEGER, turn INTEGER, request INTEGER, at_message TEXT,
-             order_no INTEGER NOT NULL, arrival_no INTEGER NOT NULL,
-             state TEXT NOT NULL, reason TEXT, handed_to INTEGER, not_made INTEGER NOT NULL DEFAULT 0, taken_in INTEGER, closed_try INTEGER,
+             order_no INTEGER NOT NULL, no INTEGER NOT NULL,
+             state TEXT NOT NULL, reason TEXT, closed_try INTEGER,
              PRIMARY KEY (thing_id, owner));
-         CREATE INDEX delivery_waiting ON delivery(owner, agent_id, order_no, arrival_no) WHERE state = 'waiting';
-         CREATE INDEX delivery_object ON delivery(owner, agent_id, kind, generation, turn, request, state, arrival_no);
-         CREATE INDEX delivery_handed ON delivery(owner, agent_id, handed_to, state, arrival_no) WHERE handed_to IS NOT NULL;
-         CREATE INDEX delivery_unclaimed ON delivery(owner, recipient, project_id, ifnull(intent_id, ''), arrival_no) WHERE state = 'unclaimed';
-         CREATE INDEX delivery_turn ON delivery(owner, agent_id, handed_to, taken_in, arrival_no) WHERE taken_in IS NOT NULL;
-         CREATE INDEX delivery_movable ON delivery(owner, arrival_no) WHERE kind = 'message' AND state IN ('waiting', 'unclaimed');
-         CREATE INDEX delivery_in_progress ON delivery(owner, agent_id, handed_to) WHERE state IN ('handed', 'taken') AND kind <> 'close';
-         CREATE INDEX delivery_open_close ON delivery(owner, agent_id, generation) WHERE kind = 'close' AND state IN ('waiting', 'handed');
-         CREATE INDEX delivery_waiting_key ON delivery(owner, agent_id, ifnull(generation, -1)) WHERE state = 'waiting';
+         CREATE INDEX delivery_waiting ON delivery(owner, agent_id, order_no, no) WHERE state = 'waiting';
+         CREATE INDEX delivery_object ON delivery(owner, agent_id, kind, generation, turn, request, state, no);
+         CREATE INDEX delivery_handed ON delivery(owner, agent_id, no) WHERE state = 'handed';
+         CREATE INDEX delivery_unclaimed ON delivery(owner, recipient, project_id, ifnull(intent_id, ''), no) WHERE state = 'unclaimed';
+         CREATE INDEX delivery_movable ON delivery(owner, no) WHERE kind = 'message' AND state IN ('waiting', 'unclaimed');
+         CREATE INDEX delivery_open ON delivery(owner, agent_id, ifnull(generation, -1)) WHERE state IN ('waiting', 'handed');
          CREATE INDEX delivery_user_close ON delivery(owner, project_id, closed_try) WHERE kind = 'close' AND by = 'human' AND state IN ('waiting', 'handed', 'effect');
-         CREATE TABLE delivery_attempt(
-             thing_id TEXT NOT NULL, owner TEXT NOT NULL, created_at TEXT NOT NULL, agent_id TEXT NOT NULL, generation INTEGER NOT NULL,
-             PRIMARY KEY (thing_id, owner, agent_id, generation));
          CREATE TABLE counter(name TEXT NOT NULL, owner TEXT NOT NULL, next INTEGER NOT NULL, PRIMARY KEY (name, owner));
          CREATE TABLE delivery_seen(owner TEXT NOT NULL, source TEXT NOT NULL, mark INTEGER NOT NULL, PRIMARY KEY (owner, source));",
     )
@@ -76,53 +67,32 @@ fn create(c: &Connection) -> rusqlite::Result<()> {
 
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
-const COLUMNS: &str = "thing_id, owner, kind, origin, by, recipient, project_id, intent_id, agent_id, generation, turn, request, at_message, order_no, arrival_no, state, reason, handed_to, not_made, taken_in, closed_try";
+const COLUMNS: &str = "thing_id, owner, kind, origin, by, recipient, project_id, intent_id, agent_id, generation, turn, request, at_message, order_no, no, state, reason, closed_try";
 
 /// The same columns of the row `d` (for a read that joins another table).
-const D_COLUMNS: &str = "d.thing_id, d.owner, d.kind, d.origin, d.by, d.recipient, d.project_id, d.intent_id, d.agent_id, d.generation, d.turn, d.request, d.at_message, d.order_no, d.arrival_no, d.state, d.reason, d.handed_to, d.not_made, d.taken_in, d.closed_try";
+const D_COLUMNS: &str = "d.thing_id, d.owner, d.kind, d.origin, d.by, d.recipient, d.project_id, d.intent_id, d.agent_id, d.generation, d.turn, d.request, d.at_message, d.order_no, d.no, d.state, d.reason, d.closed_try";
 
 /// A list of states as SQL, from their codes (constants of this module, never input).
 fn states_sql(states: &[State]) -> String {
     states.iter().map(|s| format!("'{}'", s.code())).collect::<Vec<_>>().join(", ")
 }
 
-/// One arm of what is owed (`owing`): the same agent's next key above a key, and the first
-/// key of the next agent, each a seek in the arm's partial index ordered by (agent, key).
+/// What is owed (`owing`): the same agent's next key above a key, and the first key of the
+/// next agent, each a seek in `delivery_open` ordered by (agent, key): a delivery that waits
+/// or is handed, by its generation (a message's none, as -1).
 struct Arm {
     same: &'static str,
     later: &'static str,
 }
 
-/// The arms of `owing`: what is in progress handed to a generation (a close's is the close
-/// arm's, and the in-progress index holds no close, so a seek of this arm never passes over
-/// closes), a close open for a generation, and what waits (an answer's or a stop's
-/// generation, a message's none, as -1).
-const OWING: [Arm; 3] = [
-    Arm {
-        same: "SELECT agent_id, handed_to FROM delivery INDEXED BY delivery_in_progress
-                WHERE owner = ?1 AND state IN ('handed', 'taken') AND agent_id = ?2 AND handed_to > ?3 AND kind <> 'close'
-                ORDER BY handed_to LIMIT 1",
-        later: "SELECT agent_id, handed_to FROM delivery INDEXED BY delivery_in_progress
-                 WHERE owner = ?1 AND state IN ('handed', 'taken') AND agent_id > ?2 AND handed_to IS NOT NULL AND kind <> 'close'
-                 ORDER BY agent_id, handed_to LIMIT 1",
-    },
-    Arm {
-        same: "SELECT agent_id, generation FROM delivery INDEXED BY delivery_open_close
-                WHERE owner = ?1 AND kind = 'close' AND state IN ('waiting', 'handed') AND agent_id = ?2 AND generation > ?3
-                ORDER BY generation LIMIT 1",
-        later: "SELECT agent_id, generation FROM delivery INDEXED BY delivery_open_close
-                 WHERE owner = ?1 AND kind = 'close' AND state IN ('waiting', 'handed') AND agent_id > ?2 AND generation IS NOT NULL
-                 ORDER BY agent_id, generation LIMIT 1",
-    },
-    Arm {
-        same: "SELECT agent_id, ifnull(generation, -1) FROM delivery INDEXED BY delivery_waiting_key
-                WHERE owner = ?1 AND state = 'waiting' AND agent_id = ?2 AND ifnull(generation, -1) > ?3
-                ORDER BY ifnull(generation, -1) LIMIT 1",
-        later: "SELECT agent_id, ifnull(generation, -1) FROM delivery INDEXED BY delivery_waiting_key
-                 WHERE owner = ?1 AND state = 'waiting' AND agent_id > ?2
-                 ORDER BY agent_id, ifnull(generation, -1) LIMIT 1",
-    },
-];
+const OWING: Arm = Arm {
+    same: "SELECT agent_id, ifnull(generation, -1) FROM delivery INDEXED BY delivery_open
+            WHERE owner = ?1 AND state IN ('waiting', 'handed') AND agent_id = ?2 AND ifnull(generation, -1) > ?3
+            ORDER BY ifnull(generation, -1) LIMIT 1",
+    later: "SELECT agent_id, ifnull(generation, -1) FROM delivery INDEXED BY delivery_open
+             WHERE owner = ?1 AND state IN ('waiting', 'handed') AND agent_id > ?2
+             ORDER BY agent_id, ifnull(generation, -1) LIMIT 1",
+};
 
 /// `arm`'s first key above `after`: the same agent's, else the next agent's.
 fn next_key(conn: &Connection, arm: &Arm, owner: &str, after: &(String, i64)) -> Result<Option<(String, i64)>, Fault> {
@@ -178,12 +148,9 @@ struct Raw {
     request: Option<i64>,
     at: Option<String>,
     order_no: u32,
-    arrival_no: i64,
+    no: i64,
     state: String,
     reason: Option<String>,
-    handed_to: Option<u32>,
-    not_made: u32,
-    taken_in: Option<u32>,
     closed_try: Option<i64>,
 }
 
@@ -203,13 +170,10 @@ fn raw(r: &Row<'_>) -> rusqlite::Result<Raw> {
         request: r.get(11)?,
         at: r.get(12)?,
         order_no: r.get(13)?,
-        arrival_no: r.get(14)?,
+        no: r.get(14)?,
         state: r.get(15)?,
         reason: r.get(16)?,
-        handed_to: r.get(17)?,
-        not_made: r.get(18)?,
-        taken_in: r.get(19)?,
-        closed_try: r.get(20)?,
+        closed_try: r.get(17)?,
     })
 }
 
@@ -234,12 +198,9 @@ fn delivery(r: Raw) -> Result<Delivery, Fault> {
         request: r.request.map(|q| q as u64),
         at: r.at.as_deref().map(|m| parsed(m, MessageId::parse, "a message id")).transpose()?,
         order_no: r.order_no,
-        arrival_no: r.arrival_no,
+        no: r.no,
         state: State::from_code(&r.state).ok_or_else(|| broken("a state"))?,
         reason: r.reason.as_deref().map(|c| Reason::from_code(c).ok_or_else(|| broken("a reason"))).transpose()?,
-        handed_to: r.handed_to,
-        not_made: r.not_made,
-        taken_in: r.taken_in,
         closed_try: r.closed_try,
     })
 }
@@ -266,8 +227,8 @@ impl Port for Sqlite {
         unit.conn()
             .prepare_cached(&format!(
                 "INSERT INTO delivery(thing_id, owner, created_at, updated_at, kind, origin, by, recipient, project_id, intent_id, agent_id,
-                                      generation, turn, request, at_message, order_no, arrival_no, state, reason, handed_to, not_made, taken_in, closed_try)
-                 VALUES (?1, ?2, {NOW}, {NOW}, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)"
+                                      generation, turn, request, at_message, order_no, no, state, reason, closed_try)
+                 VALUES (?1, ?2, {NOW}, {NOW}, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)"
             ))
             .and_then(|mut st| {
                 st.execute(params![
@@ -285,12 +246,9 @@ impl Port for Sqlite {
                     d.request.map(|q| q as i64),
                     d.at.as_ref().map(|m| m.as_str()),
                     d.order_no,
-                    d.arrival_no,
+                    d.no,
                     d.state.code(),
                     d.reason.map(Reason::code),
-                    d.handed_to,
-                    d.not_made,
-                    d.taken_in,
                     d.closed_try,
                 ])
             })
@@ -306,7 +264,7 @@ impl Port for Sqlite {
         let n = unit
             .conn()
             .prepare_cached(&format!(
-                "UPDATE delivery SET state = ?3, reason = ?4, agent_id = ?5, taken_in = ?6, handed_to = ?7, not_made = ?8,
+                "UPDATE delivery SET state = ?3, reason = ?4, agent_id = ?5, turn = ?6,
                                      updated_at = CASE WHEN state = ?3 THEN updated_at ELSE {NOW} END
                   WHERE thing_id = ?1 AND owner = ?2"
             ))
@@ -317,9 +275,7 @@ impl Port for Sqlite {
                     d.state.code(),
                     d.reason.map(Reason::code),
                     d.agent.as_ref().map(|a| a.as_str()),
-                    d.taken_in,
-                    d.handed_to,
-                    d.not_made,
+                    d.turn,
                 ])
             })
             .map_err(fault)?;
@@ -333,26 +289,10 @@ impl Port for Sqlite {
         Ok(rows(view.conn(), &format!("SELECT {COLUMNS} FROM delivery WHERE thing_id = ?1 AND owner = ?2"), params![thing.as_str(), owner(side)])?.pop())
     }
 
-    fn attempt(&self, _: Own, unit: &mut Unit<'_>, thing: &ThingId, agent: &AgentId, generation: u32) -> Result<(), Fault> {
+    fn next_no(&self, _: Own, unit: &mut Unit<'_>) -> Result<i64, Fault> {
         let me = unit.owner().to_string();
         unit.conn()
-            .prepare_cached(&format!("INSERT OR IGNORE INTO delivery_attempt(thing_id, owner, created_at, agent_id, generation) VALUES (?1, ?2, {NOW}, ?3, ?4)"))
-            .and_then(|mut st| st.execute(params![thing.as_str(), me, agent.as_str(), generation]))
-            .map_err(fault)?;
-        Ok(())
-    }
-
-    fn attempted(&self, _: Own, view: &View<'_>, side: &Side, thing: &ThingId, agent: &AgentId, generation: u32) -> Result<bool, Fault> {
-        view.conn()
-            .prepare_cached("SELECT 1 FROM delivery_attempt WHERE thing_id = ?1 AND owner = ?2 AND agent_id = ?3 AND generation >= ?4 LIMIT 1")
-            .and_then(|mut st| st.exists(params![thing.as_str(), owner(side), agent.as_str(), generation]))
-            .map_err(fault)
-    }
-
-    fn next_arrival(&self, _: Own, unit: &mut Unit<'_>) -> Result<i64, Fault> {
-        let me = unit.owner().to_string();
-        unit.conn()
-            .prepare_cached("INSERT INTO counter(name, owner, next) VALUES ('arrival', ?1, 2) ON CONFLICT(name, owner) DO UPDATE SET next = next + 1 RETURNING next - 1")
+            .prepare_cached("INSERT INTO counter(name, owner, next) VALUES ('delivery', ?1, 2) ON CONFLICT(name, owner) DO UPDATE SET next = next + 1 RETURNING next - 1")
             .and_then(|mut st| st.query_row([me], |r| r.get(0)))
             .map_err(fault)
     }
@@ -363,8 +303,8 @@ impl Port for Sqlite {
             view.conn(),
             &format!(
                 "SELECT {COLUMNS} FROM delivery INDEXED BY delivery_waiting
-                  WHERE owner = ?1 AND agent_id = ?2 AND state = 'waiting' AND (order_no, arrival_no) > (?3, ?4)
-                  ORDER BY order_no, arrival_no LIMIT ?5"
+                  WHERE owner = ?1 AND agent_id = ?2 AND state = 'waiting' AND (order_no, no) > (?3, ?4)
+                  ORDER BY order_no, no LIMIT ?5"
             ),
             params![owner(side), agent.as_str(), o, a, limit],
         )
@@ -376,24 +316,23 @@ impl Port for Sqlite {
             &format!(
                 "SELECT {COLUMNS} FROM delivery INDEXED BY delivery_object
                   WHERE owner = ?1 AND agent_id = ?2 AND kind = ?3 AND generation IS ?4 AND turn IS ?5 AND request IS ?6
-                    AND state IN ({}) AND arrival_no > ?7
-                  ORDER BY arrival_no LIMIT ?8",
+                    AND state IN ({}) AND no > ?7
+                  ORDER BY no LIMIT ?8",
                 states_sql(states)
             ),
             params![owner(side), o.agent.as_str(), o.kind.code(), o.generation, o.turn, o.request.map(|q| q as i64), after.unwrap_or(i64::MIN), limit],
         )
     }
 
-    fn handed_to(&self, _: Own, view: &View<'_>, side: &Side, agent: &AgentId, generation: u32, states: &[State], after: Option<i64>, limit: u32) -> Result<Vec<Delivery>, Fault> {
+    fn handed(&self, _: Own, view: &View<'_>, side: &Side, agent: &AgentId, after: Option<i64>, limit: u32) -> Result<Vec<Delivery>, Fault> {
         rows(
             view.conn(),
             &format!(
                 "SELECT {COLUMNS} FROM delivery INDEXED BY delivery_handed
-                  WHERE owner = ?1 AND agent_id = ?2 AND handed_to = ?3 AND state IN ({}) AND arrival_no > ?4
-                  ORDER BY arrival_no LIMIT ?5",
-                states_sql(states)
+                  WHERE owner = ?1 AND agent_id = ?2 AND state = 'handed' AND no > ?3
+                  ORDER BY no LIMIT ?4"
             ),
-            params![owner(side), agent.as_str(), generation, after.unwrap_or(i64::MIN), limit],
+            params![owner(side), agent.as_str(), after.unwrap_or(i64::MIN), limit],
         )
     }
 
@@ -402,40 +341,24 @@ impl Port for Sqlite {
             view.conn(),
             &format!(
                 "SELECT {COLUMNS} FROM delivery INDEXED BY delivery_unclaimed
-                  WHERE owner = ?1 AND recipient = ?2 AND project_id = ?3 AND ifnull(intent_id, '') = ?4 AND state = 'unclaimed' AND arrival_no > ?5
-                  ORDER BY arrival_no LIMIT ?6"
+                  WHERE owner = ?1 AND recipient = ?2 AND project_id = ?3 AND ifnull(intent_id, '') = ?4 AND state = 'unclaimed' AND no > ?5
+                  ORDER BY no LIMIT ?6"
             ),
             params![owner(side), role.code(), project.as_str(), intent.map_or("", |i| i.as_str()), after.unwrap_or(i64::MIN), limit],
-        )
-    }
-
-    fn turn_messages(&self, _: Own, view: &View<'_>, side: &Side, agent: &AgentId, generation: u32, turn: u32, after: Option<i64>, limit: u32) -> Result<Vec<Delivery>, Fault> {
-        rows(
-            view.conn(),
-            &format!(
-                "SELECT {COLUMNS} FROM delivery INDEXED BY delivery_turn
-                  WHERE owner = ?1 AND agent_id = ?2 AND handed_to = ?3 AND taken_in = ?4 AND taken_in IS NOT NULL AND arrival_no > ?5
-                  ORDER BY arrival_no LIMIT ?6"
-            ),
-            params![owner(side), agent.as_str(), generation, turn, after.unwrap_or(i64::MIN), limit],
         )
     }
 
     fn owing(&self, _: Own, view: &View<'_>, side: &Side, after: Option<(&AgentId, Option<u32>)>, limit: u32) -> Result<Vec<(AgentId, Option<u32>)>, Fault> {
         let owner = owner(side);
         let start: (String, i64) = after.map_or((String::new(), -2), |(a, g)| (a.to_string(), g.map_or(-1, i64::from)));
-        // Each arm's next key after the cursor, by seeks in its own index; only the arm whose
-        // key was taken is read again. The cost of a page is its keys', not the rows'.
-        let mut next: Vec<Option<(String, i64)>> = OWING.iter().map(|arm| next_key(view.conn(), arm, &owner, &start)).collect::<Result<_, _>>()?;
+        // Each next key after the cursor, by seeks in the index: the cost of a page is its
+        // keys', not the rows'.
         let mut pairs = Vec::new();
+        let mut key = start;
         while pairs.len() < limit as usize {
-            let Some(key) = next.iter().flatten().min().cloned() else { break };
-            for (arm, n) in OWING.iter().zip(next.iter_mut()) {
-                if n.as_ref() == Some(&key) {
-                    *n = next_key(view.conn(), arm, &owner, &key)?;
-                }
-            }
-            pairs.push(key);
+            let Some(next) = next_key(view.conn(), &OWING, &owner, &key)? else { break };
+            pairs.push(next.clone());
+            key = next;
         }
         pairs
             .into_iter()
@@ -457,7 +380,7 @@ impl Port for Sqlite {
             &format!(
                 "SELECT {COLUMNS} FROM delivery INDEXED BY delivery_object
                   WHERE owner = ?1 AND agent_id = ?2 AND kind = 'close' AND generation = ?3 AND state IN ('waiting', 'handed', 'effect')
-                  ORDER BY by <> 'human', arrival_no LIMIT 1"
+                  ORDER BY by <> 'human', no LIMIT 1"
             ),
             params![owner(side), agent.as_str(), generation],
         )?
@@ -523,8 +446,8 @@ impl Port for Sqlite {
             view.conn(),
             &format!(
                 "SELECT {D_COLUMNS} FROM delivery d INDEXED BY delivery_movable JOIN message m ON m.id = d.thing_id
-                  WHERE d.owner = ?1 AND d.kind = 'message' AND d.state IN ('waiting', 'unclaimed') AND m.void_at IS NOT NULL AND d.arrival_no > ?2
-                  ORDER BY d.arrival_no LIMIT ?3"
+                  WHERE d.owner = ?1 AND d.kind = 'message' AND d.state IN ('waiting', 'unclaimed') AND m.void_at IS NOT NULL AND d.no > ?2
+                  ORDER BY d.no LIMIT ?3"
             ),
             params![owner(side), after.unwrap_or(i64::MIN), limit],
         )
@@ -553,8 +476,8 @@ impl Port for Sqlite {
     fn watch(&self, _: Own, f: Box<dyn Fn(DeliveryChanged) + Send + Sync>) {
         self.on_commit(move |tables| {
             // A delivery is in its project and its intent (none for one in the project's
-            // channel, or for a change shown in the whole project's line); its attempts and
-            // the counters are no part of the notice.
+            // channel, or for a change shown in the whole project's line); the counters are no
+            // part of the notice.
             let mut places = Where::default();
             let mut any = false;
             for t in tables.iter().filter(|t| t.table.eq_ignore_ascii_case("delivery")) {
@@ -589,19 +512,18 @@ mod tests {
 
     #[test]
     fn the_reads_search_their_indexes_in_order() {
-        let next = format!("SELECT {COLUMNS} FROM delivery INDEXED BY delivery_waiting WHERE owner = ?1 AND agent_id = ?2 AND state = 'waiting' AND (order_no, arrival_no) > (?3, ?4) ORDER BY order_no, arrival_no LIMIT ?5");
+        let next = format!("SELECT {COLUMNS} FROM delivery INDEXED BY delivery_waiting WHERE owner = ?1 AND agent_id = ?2 AND state = 'waiting' AND (order_no, no) > (?3, ?4) ORDER BY order_no, no LIMIT ?5");
         let p = plan(&next);
         assert!(p.contains("SEARCH delivery USING INDEX delivery_waiting"), "{p}");
         assert!(!p.contains("TEMP B-TREE"), "{p}");
         let o = format!(
-            "SELECT {COLUMNS} FROM delivery INDEXED BY delivery_object WHERE owner = ?1 AND agent_id = ?2 AND kind = ?3 AND generation IS ?4 AND turn IS ?5 AND request IS ?6 AND state IN ('handed', 'taken') AND arrival_no > ?7 ORDER BY arrival_no LIMIT ?8"
+            "SELECT {COLUMNS} FROM delivery INDEXED BY delivery_object WHERE owner = ?1 AND agent_id = ?2 AND kind = ?3 AND generation IS ?4 AND turn IS ?5 AND request IS ?6 AND state IN ('waiting', 'handed') AND no > ?7 ORDER BY no LIMIT ?8"
         );
         let p = plan(&o);
         assert!(p.contains("SEARCH delivery USING INDEX delivery_object (owner=? AND agent_id=? AND kind=? AND generation=? AND turn=? AND request=? AND state=?"), "{p}");
-        let h = format!("SELECT {COLUMNS} FROM delivery INDEXED BY delivery_handed WHERE owner = ?1 AND agent_id = ?2 AND handed_to = ?3 AND state IN ('handed', 'taken') AND arrival_no > ?4 ORDER BY arrival_no LIMIT ?5");
+        let h = format!("SELECT {COLUMNS} FROM delivery INDEXED BY delivery_handed WHERE owner = ?1 AND agent_id = ?2 AND state = 'handed' AND no > ?3 ORDER BY no LIMIT ?4");
         let p = plan(&h);
-        assert!(p.contains("SEARCH delivery USING INDEX delivery_handed (owner=? AND agent_id=? AND handed_to=? AND state=?"), "{p}");
-        let p = plan("SELECT 1 FROM delivery_attempt WHERE thing_id = ?1 AND owner = ?2 AND agent_id = ?3 AND generation >= ?4 LIMIT 1");
-        assert!(p.contains("SEARCH delivery_attempt USING COVERING INDEX sqlite_autoindex_delivery_attempt_1 (thing_id=? AND owner=? AND agent_id=? AND generation>?)"), "{p}");
+        assert!(p.contains("SEARCH delivery USING INDEX delivery_handed (owner=? AND agent_id=? AND no>?)"), "{p}");
+        assert!(!p.contains("TEMP B-TREE"), "{p}");
     }
 }

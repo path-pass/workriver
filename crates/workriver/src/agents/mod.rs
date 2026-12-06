@@ -115,8 +115,6 @@ pub trait Others<B: Backend>: Send + Sync {
     /// `work` and `inputs`: the agent waits on the user: a gate of its task is waiting, or
     /// an approval of it is pending (runtime.md 6).
     fn waits_on_user(&self, view: &B::View<'_>, agent: &AgentId) -> Result<bool, Fault>;
-    /// `inputs`: the take-back of a thing with a row of its own was asked (its `void_at`).
-    fn void(&self, view: &B::View<'_>, d: &Delivery) -> Result<bool, Fault>;
     /// `inputs`: the answer an answer's delivery carries, as its row holds it; none when that
     /// row is not in this copy yet.
     fn answer(&self, view: &B::View<'_>, d: &Delivery) -> Result<Option<delivery::Answer>, Fault>;

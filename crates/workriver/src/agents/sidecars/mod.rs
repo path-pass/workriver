@@ -35,7 +35,6 @@ use workriver_sidecar::process::set::{Kept, Set, Tie};
 
 use axum::extract::ws::WebSocket;
 use workriver_sidecar::dir::{self, Policy};
-use workriver_sidecar::file::{Evidence, Notices, Reader};
 use workriver_sidecar::host::lock;
 use workriver_sidecar::launch::{self as wl, HarnessFile};
 use workriver_sidecar::protocol::{Decoded, FromDaemon, ToDaemon};
@@ -807,14 +806,6 @@ impl Runtime for Sidecars {
         self.grace(agent, generation, &id, &*table);
         self.look_again(agent, generation, Look::Running);
         Observed::NotKnown
-    }
-
-    fn evidence(&self, agent: &AgentId, generation: u32, action: &str) -> Evidence {
-        Reader::evidence_at(&self.dir(agent).join(wl::OUTPUT_FILE), generation, action)
-    }
-
-    fn notices(&self, agent: &AgentId, generation: u32, after: u64, limit: usize) -> Result<Notices, String> {
-        Reader::open(&self.dir(agent).join(wl::OUTPUT_FILE)).and_then(|r| r.notices(generation, after, limit)).map_err(|e| e.to_string())
     }
 
     fn second_marker(&self, harness: &str, version: Option<&str>, session: &str) -> Option<(String, String)> {

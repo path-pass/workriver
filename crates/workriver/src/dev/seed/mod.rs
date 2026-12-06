@@ -564,12 +564,9 @@ impl Gen {
             request: None,
             at: None,
             order_no: 0,
-            arrival_no: 0,
+            no: 0,
             state: DState::Effect,
             reason: None,
-            handed_to: Some(a.generation),
-            not_made: 0,
-            taken_in: None,
             closed_try,
         };
         // A manager's deliveries are kept on the page machine's side, of the page machine.
@@ -635,7 +632,7 @@ impl Gen {
             .filter_map(|(i, d)| {
                 let left = n - i;
                 let state = if left > keep { DState::Effect } else if left == keep && keep > 0 { DState::Handed } else { return None };
-                Some(delivery::Delivery { state, handed_to: Some(a.generation), taken_in: (state == DState::Effect).then_some(1), ..d })
+                Some(delivery::Delivery { state, turn: (state == DState::Effect && d.kind == delivery::Kind::Message).then_some(1).or(d.turn), ..d })
             })
             .collect();
         // In units of a few hundred, as the consumer settles them a batch at a time.

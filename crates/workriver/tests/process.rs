@@ -33,7 +33,6 @@ use workriver::ids::{AgentId, IntentId, MessageId, ThingId};
 use workriver::node::{self as daemon_node, Opened, Settings, Unbuilt};
 use workriver::projects::PageMachine;
 use workriver_chat::{Channel, Place, Places, Recipient, Routing, Scope, Who};
-use workriver_sidecar::file::{Evidence, Notices};
 use workriver_sidecar::launch::HarnessFile;
 use workriver_sidecar::protocol::FromDaemon;
 use workriver_sidecar::testing::program;
@@ -1102,14 +1101,6 @@ impl Runtime for Spied {
         o
     }
 
-    fn evidence(&self, agent: &AgentId, generation: u32, action: &str) -> Evidence {
-        self.inner.evidence(agent, generation, action)
-    }
-
-    fn notices(&self, agent: &AgentId, generation: u32, after: u64, limit: usize) -> Result<Notices, String> {
-        self.inner.notices(agent, generation, after, limit)
-    }
-
     fn second_marker(&self, harness: &str, version: Option<&str>, session: &str) -> Option<(String, String)> {
         self.inner.second_marker(harness, version, session)
     }
@@ -1478,7 +1469,7 @@ fn e1() {
     let action = c.delivery(&m).action();
     assert_eq!(c.prompts_of(&x, &action), 1, "{:?}", c.received(&x));
     let moves = c.moves(&m);
-    for s in ["handed", "taken", "effect"] {
+    for s in ["handed", "effect"] {
         assert!(moves.iter().any(|m| m == s), "{moves:?}");
     }
     c.until("the worker idle again", || c.state(&x) == AgentState::Idle);
@@ -1528,7 +1519,7 @@ fn e3() {
     let c = Case::new();
     let x = c.x();
     let m = thing(&c.post(&x, "hold"));
-    c.until("the message is taken", || c.dstate(&m).0 == State::Taken);
+    c.until("the message in effect at its echo", || c.dstate(&m).0 == State::Effect);
     let a = c.agent(&x);
     let (stopping, more) = c.parts().agents.stop_turn(&c.tl(), &x, a.generation, a.turn).unwrap();
     assert!(matches!(stopping, agents::Stopping::Waits(_)), "{stopping:?}");
@@ -1536,9 +1527,8 @@ fn e3() {
     let s = c.thing_of("stop", &x);
     c.until("the stop's effect", || c.dstate(&s).0 == State::Effect);
     assert_eq!(c.read_of(&x, "stop"), 1, "{:?}", c.received(&x));
-    c.until("the message's end", || c.dstate(&m).0 == State::NoEffect);
-    assert_eq!(c.dstate(&m).1, Some(Reason::Stopped));
     c.until("the worker idle again", || c.state(&x) == AgentState::Idle);
+    assert_eq!(c.dstate(&m), (State::Effect, None), "a stop moves no message: it took effect at its echo");
 }
 
 /// E3a: a stop given before the harness has named its turn (decision 137).
@@ -1563,9 +1553,7 @@ fn e3a() {
     std::fs::write(c.dir(&x).join("release"), "").unwrap();
     c.until("the stop's effect", || c.dstate(&s).0 == State::Effect);
     assert_eq!(c.read_of(&x, "stop"), 1, "{:?}", c.received(&x));
-    c.until("the message's end", || c.dstate(&m).0 == State::NoEffect);
-    assert_eq!(c.dstate(&m).1, Some(Reason::Stopped));
-    assert!(c.moves(&m).iter().any(|s| s == "taken"), "{:?}", c.moves(&m));
+    assert_eq!(c.dstate(&m), (State::Effect, None), "a stop moves no message: it took effect at its echo");
 }
 
 /// E3b: the harness never answers (`silent`), a stop given, then a close.
@@ -1594,7 +1582,7 @@ fn e4() {
     let c = Case::new();
     let x = c.x();
     let first = thing(&c.post(&x, "hold"));
-    c.until("the first is taken", || c.dstate(&first).0 == State::Taken);
+    c.until("the first in effect at its echo", || c.dstate(&first).0 == State::Effect);
     let second = thing(&c.post(&x, "reply"));
     c.settle();
     assert_eq!(c.dstate(&second).0, State::Waiting, "one message at a time");
@@ -1656,7 +1644,7 @@ fn r1() {
     let xdir = data.join("agents").join(x.as_str());
     let raw = || workriver_store::rusqlite::Connection::open_with_flags(data.join("workriver.sqlite"), workriver_store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
     let state_of = |t: &ThingId| raw().query_row("SELECT state FROM delivery WHERE thing_id = ?1", [t.as_str()], |r| r.get::<_, String>(0)).ok();
-    until("the message taken", || (state_of(&m).as_deref() == Some("taken")).then_some(()));
+    until("the message in effect at its echo", || (state_of(&m).as_deref() == Some("effect")).then_some(()));
     let (sidecar, harness) = (sidecar_of(&xdir).unwrap(), harness_of(&xdir).unwrap());
     let g: u32 = raw().query_row("SELECT generation FROM agent WHERE id = ?1", [x.as_str()], |r| r.get(0)).unwrap();
     d.kill();
@@ -1674,7 +1662,7 @@ fn r1() {
     assert_eq!(sidecar_of(&xdir), Some(sidecar));
     let action = c.delivery(&m).action();
     assert_eq!(c.prompts_of(&x, &action), 1);
-    assert_eq!(c.dstate(&m).0, State::Taken);
+    assert_eq!(c.dstate(&m).0, State::Effect);
 }
 
 /// R3: a second daemon on the directory of a running one.
@@ -1757,7 +1745,7 @@ fn k1() {
     let g = c.agent(&lead).generation;
     let from_x = || Who::Agent { id: x.clone(), role: Role::Worker };
     let first = thing(&c.post_as(from_x(), Recipient::Agent(lead.clone()), "hold"));
-    c.until("the first is taken", || c.dstate(&first).0 == State::Taken);
+    c.until("the first in effect at its echo", || c.dstate(&first).0 == State::Effect);
     let second = thing(&c.post_as(from_x(), Recipient::Agent(lead.clone()), "reply"));
     c.settle();
     assert_eq!(c.dstate(&second).0, State::Waiting, "one message at a time");
@@ -1769,7 +1757,7 @@ fn k1() {
     c.until("the next generation up", || c.agent(&lead).generation == g + 1 && c.state(&lead) == AgentState::Idle);
     assert_eq!(c.spy.spawns_of(&lead), 2, "generation 2 spawned once");
     assert_eq!(launch_of(&dir)["resume"], session.as_str(), "it resumes the session");
-    assert_eq!(c.dstate(&first).0, State::Unknown, "what was taken by the dead generation");
+    assert_eq!(c.dstate(&first).0, State::Effect, "in effect at its echo: nothing is read of the dead start");
     let action = c.delivery(&first).action();
     assert_eq!(c.prompts_of(&lead, &action), 1, "not given again");
     c.until("the one that waited is given to the next", || c.dstate(&second).0 == State::Effect);
@@ -1828,16 +1816,15 @@ fn r2() {
     let m = ThingId::parse(&ready(&data)[0]).unwrap();
     let x = Names::read(&data).x.unwrap();
     let xdir = data.join("agents").join(x.as_str());
-    until("the message taken", || (ro_state(&data, &m).as_deref() == Some("taken")).then_some(()));
+    until("the message in effect at its echo", || (ro_state(&data, &m).as_deref() == Some("effect")).then_some(()));
     d.kill();
     std::fs::write(xdir.join("release"), "").unwrap();
     until("the turn's end in the file", || file_rows(&xdir).iter().any(|r| r.kind == "turn" && r.body["phase"] == "ended").then_some(()));
     let head = head_of(&xdir);
     let messages = |data: &Path| ro(data).query_row("SELECT COUNT(*) FROM message", [], |r| r.get::<_, i64>(0)).unwrap();
     let before = messages(&data);
-    // The first start after it applies the end from the file.
+    // The first start after it reads the live sidecar's end of the turn from its position.
     let mut d2 = DaemonProcess::spawn(&data, port, &[]);
-    until("the message's effect", || (ro_state(&data, &m).as_deref() == Some("effect")).then_some(()));
     until("the position at the file's head", || (ro_position(&data, &x) == Some((1, head))).then_some(()));
     until("the worker idle", || (ro_agent(&data, &x).is_some_and(|a| a.1 == "idle")).then_some(()));
     let after = messages(&data);
@@ -1880,7 +1867,7 @@ fn k2() {
     let x = c.x();
     let g = c.agent(&x).generation;
     let first = thing(&c.post(&x, "hold"));
-    c.until("the first is taken", || c.dstate(&first).0 == State::Taken);
+    c.until("the first in effect at its echo", || c.dstate(&first).0 == State::Effect);
     let second = thing(&c.post(&x, "reply"));
     c.settle();
     assert_eq!(c.dstate(&second).0, State::Waiting, "one message at a time");
@@ -1891,7 +1878,7 @@ fn k2() {
     c.until("the harness gone with its sidecar", || !alive(harness.0, harness.1) && !alive(sidecar.0, sidecar.1));
     c.until("the row stopped", || c.state(&x) == AgentState::Stopped);
     c.holds("no generation claimed before the resume", || c.agent(&x).generation == g && c.state(&x) == AgentState::Stopped && c.spy.spawns_of(&x) == 1);
-    assert_eq!(c.dstate(&first).0, State::Unknown, "what was taken by the dead generation");
+    assert_eq!(c.dstate(&first).0, State::Effect, "in effect at its echo: nothing is read of the dead start");
     assert_eq!(c.position(&x), Some((g, head_of(&dir))), "the dead generation's file read to its end");
     let g2 = c.resume(&x);
     assert_eq!(g2, g + 1);
@@ -1946,7 +1933,7 @@ fn starting_left(data: &Path, port: u16, launch: Duration) -> (AgentId, PathBuf,
 }
 
 /// K4: real files: with no daemon running, a harness that exits before it is up; the
-/// sidecar writes `stopped` and exits; a daemon starts.
+/// sidecar writes `stopped` and exits; a daemon starts and reads nothing of that file.
 fn k4() {
     let owner = Owner::new();
     let data = owner.data.clone();
@@ -1954,12 +1941,14 @@ fn k4() {
     let (x, xdir, sidecar, harness) = starting_left(&data, port, Opts::default().launch);
     std::fs::write(xdir.join("down"), "").unwrap();
     until("the harness and its sidecar gone", || (!alive(harness.0, harness.1) && !alive(sidecar.0, sidecar.1)).then_some(()));
-    let reason = file_rows(&xdir).iter().find(|r| r.kind == "stopped").and_then(|r| r.body["reason"].as_str().map(str::to_owned)).expect("the file's `stopped`");
+    assert!(file_rows(&xdir).iter().any(|r| r.kind == "stopped"), "the file's `stopped`");
     let c = Case::again(&data, port, Some(owner), &Opts::default(), false);
-    c.until("the launch failed", || c.state(&x) == AgentState::Stopped);
-    assert_eq!(c.agent(&x).start_error.as_deref(), Some(reason.as_str()), "the file's reason");
-    assert_eq!(c.position(&x), Some((1, head_of(&xdir))), "its file read to its end");
-    c.holds("no second launch", || c.agent(&x).generation == 1 && c.state(&x) == AgentState::Stopped && c.spy.spawns_of(&x) == 0);
+    // Nothing is read of the dead start's file (delivery.md row 17): its `stopped` is not
+    // read, so the launch is one observed dead and is claimed again (runtime.md 12.4). The
+    // next start's harness goes down too, and its live `stopped` fails its launch.
+    c.until("the second launch failed", || c.agent(&x).generation == 2 && c.state(&x) == AgentState::Stopped);
+    assert!(c.agent(&x).start_error.is_some(), "the launch failed with a reason");
+    c.holds("no third launch", || c.agent(&x).generation == 2 && c.state(&x) == AgentState::Stopped && c.spy.spawns_of(&x) == 1);
 }
 
 /// B1 (`daemon_first`) and B2: the daemon and the recovered agent's sidecar both killed, in
@@ -1974,7 +1963,7 @@ fn both(daemon_first: bool) {
     let (first, second) = (ThingId::parse(&r[0]).unwrap(), ThingId::parse(&r[1]).unwrap());
     let lead = Names::read(&data).lead;
     let ldir = data.join("agents").join(lead.as_str());
-    until("the first taken", || (ro_state(&data, &first).as_deref() == Some("taken")).then_some(()));
+    until("the first in effect at its echo", || (ro_state(&data, &first).as_deref() == Some("effect")).then_some(()));
     let g = ro_agent(&data, &lead).unwrap().0;
     let (sidecar, harness) = (sidecar_of(&ldir).unwrap(), harness_of(&ldir).unwrap());
     if daemon_first {
@@ -1991,7 +1980,7 @@ fn both(daemon_first: bool) {
     c.until("the next generation up", || c.agent(&lead).generation == g + 1 && c.state(&lead) == AgentState::Idle);
     assert!(c.spy.observed_of(&lead, Observed::Dead) > 0, "dead by the free lock and the harness that is gone");
     assert_eq!(c.spy.spawns_of(&lead), 1, "generation 2 spawned once");
-    assert_eq!(c.dstate(&first).0, State::Unknown);
+    assert_eq!(c.dstate(&first).0, State::Effect, "in effect at its echo: nothing is read of the dead start");
     let action = c.delivery(&first).action();
     assert_eq!(c.prompts_of(&lead, &action), 1, "not given again");
     c.until("the one that waited is given to the next", || c.dstate(&second).0 == State::Effect);
@@ -2914,21 +2903,20 @@ impl Case {
     }
 
     /// `a`'s sidecar of generation `g` crashes; its harness goes with it, the row is
-    /// `stopped` and the dead generation's file is read to its end (as K2 waits for it).
+    /// `stopped`.
     fn stop_dead(&self, a: &AgentId, g: u32) {
         let dir = self.dir(a);
         let (sidecar, harness) = (sidecar_of(&dir).unwrap(), harness_of(&dir).unwrap());
         crash(&dir, g);
         self.until("the harness gone with its sidecar", || !alive(harness.0, harness.1) && !alive(sidecar.0, sidecar.1));
         self.until("the row stopped", || self.state(a) == AgentState::Stopped);
-        self.until("the dead generation's file read to its end", || self.position(a) == Some((g, head_of(&dir))));
         self.given_settled(a);
     }
 
-    /// What `a` was given is settled (no delivery `handed` or `taken`): a new generation may
-    /// be claimed beside the one that ended.
+    /// What `a` was given is settled (no delivery `handed`): a new generation may be claimed
+    /// beside the one that ended.
     fn given_settled(&self, a: &AgentId) {
-        let in_progress = format!("SELECT COUNT(*) FROM delivery WHERE agent_id = '{}' AND state IN ('handed', 'taken')", a.as_str());
+        let in_progress = format!("SELECT COUNT(*) FROM delivery WHERE agent_id = '{}' AND state = 'handed'", a.as_str());
         self.until("what it was given is settled", || self.count(&in_progress) == 0);
     }
 
@@ -4065,10 +4053,10 @@ fn u1() {
 
 /// U2: a sidecar that cannot connect (the daemon started again on another port); a close
 /// accepted; the user's sweep of its entries. The daemon's sends: one TERM, to the sidecar.
-/// The sidecar's: its harness (and what is its). The sidecar's `closed` row is the close's
-/// outcome, and the daemon's step 4 finds every entry gone. **A process the harness starts
-/// after the list was read** (the `spawner`'s, at the sidecar's TERM) is ended by the sidecar
-/// and is in the close's outcome, not in the receipt.
+/// The sidecar's: its harness (and what is its); the daemon's step 4 finds every entry gone.
+/// The `closed` row the dead sidecar wrote is not read (delivery.md row 17). **A process the
+/// harness starts after the list was read** (the `spawner`'s, at the sidecar's TERM) is ended
+/// by the sidecar and is not in the receipt.
 fn u2() {
     {
         let owner = Owner::new();
@@ -4091,12 +4079,9 @@ fn u2() {
         let outcome = rec.outcome.unwrap();
         assert!(pids(&outcome, "unverifiable").is_empty() && pids(&outcome, "alive").is_empty(), "every entry gone: {outcome}");
         c.until("the row closed", || c.state(&x) == AgentState::Closed);
-        let close = c.agent(&x).close_outcome.unwrap();
-        assert!(close.contains(&format!("\"pid\":{}", s.pid("far"))), "the sidecar's outcome: {close}");
         let late = until("what the spawner started at its TERM", || late_of(&xdir, 1));
         let marked = late["late-marked"];
         assert!(!alive(marked.0, marked.1), "ended by the sidecar");
-        assert!(close.contains(&format!("\"pid\":{}", marked.0)), "in the close's outcome: {close}");
         assert!(!outcome.to_string().contains(&format!("\"pid\":{}", marked.0)), "not in the receipt: {outcome}");
         drop(s);
     }

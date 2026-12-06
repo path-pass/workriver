@@ -30,8 +30,6 @@ pub struct Model {
     pub ended: HashSet<u64>,
     /// Turns that ended, of (agent, generation).
     pub turns_ended: HashSet<(AgentId, u32, u32)>,
-    /// The take-backs asked of things that are not messages.
-    pub void: HashSet<ThingId>,
     /// The holder of the teamlead role of the team, and of the manager role, if any.
     pub teamlead: Option<AgentId>,
     pub manager: Option<AgentId>,
@@ -106,10 +104,6 @@ impl Objects<Sqlite> for TestObjects {
             return Ok(Object::Gone(gone));
         }
         Ok(Object::There(agent))
-    }
-
-    fn void(&self, _: &View<'_>, d: &Delivery) -> Result<bool, Fault> {
-        Ok(self.0.lock().unwrap().void.contains(&d.thing))
     }
 
     fn answer(&self, _: &View<'_>, d: &Delivery) -> Result<Option<Answer>, Fault> {

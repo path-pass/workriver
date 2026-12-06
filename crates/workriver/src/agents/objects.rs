@@ -129,13 +129,6 @@ impl<B: AgentsStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore> Obj
         Ok(Object::There(a.id))
     }
 
-    fn void(&self, view: &B::View<'_>, d: &Delivery) -> Result<bool, Fault> {
-        match d.origin {
-            crate::delivery::Origin::Local => Ok(false),
-            crate::delivery::Origin::Row => self.others.void(view, d),
-        }
-    }
-
     fn answer(&self, view: &B::View<'_>, d: &Delivery) -> Result<Option<Answer>, Fault> {
         self.others.answer(view, d)
     }
