@@ -164,7 +164,7 @@ names, and it is the only message delivered in that turn). Where it does not, th
 which the prompt gave it. The caller asks `delivery` for that message and chat for its
 place before it authorizes and routes the post, so `post` always takes a place.
 
-**What chat says about a turn's end.** When the turn a message's delivery was taken in
+**What chat says about a turn's end.** When the turn a message's delivery took effect in
 ends, the side asks chat whether it was answered (section 4, `replied`) and stores the
 answer in `delivery.reply`:
 
@@ -178,7 +178,7 @@ answer in `delivery.reply`:
 Further:
 
 - `ended` may later become `answered`, when a post that certainly belongs to that turn
-  arrives: the unit that posts tells `delivery`, and every delivery taken in that turn whose
+  arrives: the unit that posts tells `delivery`, and every message delivered in that turn whose
   message is in the post's place is answered; the others of the turn stay as they are. The
   place is the post's own, named or chosen as above. It never becomes `not_answered`.
 - **`reply` is a fact about the turn, not a state.** The state says whether the message
@@ -354,7 +354,7 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
   its side, the `ord`, and the author's turn or none. `access` builds `Scope` and the
   recipient and side of `Routing` in the same transaction; whoever opens the unit adds the
   `ord`. For an agent's post that names no place the caller first asks `delivery` for the message
-  its turn was taken in and `place_of` for its place (the case of 3.2), then authorizes and
+  delivered in its turn and `place_of` for its place (the case of 3.2), then authorizes and
   routes with the place it got; none refuses the post.
 - **A record's post carries its author's turn by the same rule as any post.** When an
   agent's command writes the record (`task deliver`, `line close`, `merge request`), the

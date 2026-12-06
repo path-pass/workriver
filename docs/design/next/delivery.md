@@ -69,7 +69,7 @@ a sweep only ([inputs.md](inputs.md) section 1.2).
 | The condition in which an attempt means something, as whoever can touch the object states it (B5) | `free`, as the sidecar states it (below). Today that is "between turns": **a condition, not a principle** (decision 116, section 8) | The request is open | That turn is running **and something of it can be interrupted now**: `turn`, as the sidecar states it (below; decision 137) | Always |
 | "No other attempt of that kind on that object is in progress" (B5), from the keeper's own rows | No other message of that agent is `handed` | No other answer to that request is `handed` or `taken` | No other stop of that turn is `handed` or `taken` | No other close of that generation is `handed` or `taken` |
 | Order number (B6) | 1000, 2000, 3000, 4000 | 300 | 200 | 100 |
-| The evidence comes in two steps | Yes: the harness took it, then the model produced output | No | Yes: the interrupt was written, then the turn ended interrupted by it | No |
+| The evidence comes in two steps | No: either of two, each enough (section 5) | No | Yes: the interrupt was written, then the turn ended interrupted by it (not decided otherwise) | No |
 
 **B2, the nine states.** They are the page's nine, each one thing known:
 
@@ -188,7 +188,7 @@ C close.
 | 18a | `handed` | The generation is known dead (handed by row 18, or to a sidecar that died), and what it left is ended: the sweep's `Swept`, under the action id of this close, while this close is still handed to that generation (an end that names no such close changes nothing) | C | S | `effect`; what is left alive in `agent.close_outcome`, written in the same unit on the agent's own side (for a manager: the agent's row first, then P's rows). The agent is closed (row 9) | `effect` | B3 |
 | 19 | `handed`, `taken` | The daemon dies | all | — | Nothing. The sidecar goes on noting; it reports when the daemon is back | unchanged | B3 |
 | 20 | `handed`, `taken` | The sender asks to take it back | all | — | Nothing. The answer gives the real state: already handed | unchanged | B4: a recorded attempt cannot be unmade |
-| 21 | `handed` (a message); `taken` (a stop) | A message: **either evidence, whichever comes first**: the harness's echo of it (`outcome`, done, prompted), or the model's first output or update that follows it (`used`). A stop: the turn ended interrupted by this stop | M St | S | `effect`. A message's turn is the one the evidence names, and is kept; the other evidence, when it comes after, moves nothing. A stop: the same unit settles what it affects (section 7) | `effect` | B3 |
+| 21 | `handed` (a message); `taken` (a stop) | A message: **either evidence, whichever comes first**: the harness's echo of it (`outcome`, done, prompted), or the model's first output that is its own (`used`; section 5). A stop: the turn ended interrupted by this stop | M St | S | `effect`. A message's turn is the one the evidence names, and is kept; the other evidence, when it comes after, moves nothing. A stop: the same unit settles what it affects (section 7) | `effect` | B3 |
 | 22 | `taken` | The sidecar reports that the stop's turn ended another way, known (decision 120) | St | S | `no_effect`, `ended_otherwise` | `no_effect` | B2: known not true |
 | 23 | `taken` | The sidecar reports that how the stop's turn ended is not known (the harness died or was closed while it ran) | St | S | `unknown` | `unknown` | B2: not knowable |
 | 24 | rows 6a, 9, 14, 15, 16, 17, 17a, 22, 23 | A delivery **the user or an agent sent** ends `no_effect`, `unknown` or `moot` | all | S | **In the unit that writes the end**: one system message to whoever sent it (section 10) | unchanged | B7 |
@@ -252,7 +252,7 @@ that only crashed is still the holder.
 Why a delivery is `no_effect` (section 5): `refused`, `ended_otherwise`
 (a stop that was written, and its turn ended another way: "did not take effect: the turn
 ended another way"). A message has `refused` alone: `no_output` and `stopped` went
-with the two steps in sequence.
+when its two evidences stopped being steps in sequence.
 
 ### 4.2 Take back
 
@@ -280,8 +280,8 @@ is never evidence.
 
 | Kind | About to act | Taken | Done | Refused outright | Its object went first |
 |---|---|---|---|---|---|
-| Message | The sidecar's mark before the first byte | — | **Either of two, whichever comes first** (the user's decision of 2026-12-06, «现在的两步保留 条件改成or», which replaces decision 107's two steps in sequence): **the echo**, the harness's own item that carries the action id; or **the model's first output or update that follows the message**. A harness that echoes is done at the echo; one that has no echo is done at the first output. Not the turn's end | An error reply to the write that the adapter knows as a refusal | A close was read first |
-| Answer | The mark | — | The harness's word that the request is over, with this answer written (sidecar.md 5.5): the request settled answered. It says nothing of what the harness did with the answer; that is the agent's output | The harness refused the answer | The request was withdrawn or ended before the write |
+| Message | The sidecar's mark before the first byte | — | **Either of two, whichever comes first** (the user's decision of 2026-12-06, «现在的两步保留 条件改成or», which replaces decision 107's two steps in sequence). **The echo**: the harness's own frame that names this message. **The model's first output that is this message's**: live output of the model that the harness's protocol ties to it (below). Output that cannot be tied to one message is evidence of none, and **order in time ties nothing**. Not the turn's end | An error reply to the write that the adapter knows as a refusal | A close was read first |
+| Answer | The mark | — | The sidecar's `outcome`, done, answered, whichever way it came to it (sidecar.md 5.5: the answer's exchange with the harness complete, which for a reply is its write done; or the harness's word that the request is over). The keeper takes that outcome as it is and asks for nothing more. It says nothing of what the harness did with the answer; that is the agent's output | The harness refused the answer | The request was withdrawn or ended before the write |
 | Stop | The mark | — | That turn ended interrupted, and this stop is the one named, or the only one made on it | An error reply to the interrupt | The turn was not running |
 | Close | The mark | — | The harness's processes are gone | — | — |
 
@@ -290,15 +290,30 @@ Per harness:
 | | Codex ([sidecar.md](sidecar.md) section 5.2) | Claude |
 |---|---|---|
 | The echo | `item/started` or `item/completed` of a `userMessage` whose `clientId` is the action id. The success reply to `turn/start` is not the echo: it can come before the item and carries no action id | N3 states it |
-| Output | The first item of the model that starts after the message in its turn (after the echo, where there is one): a message, reasoning, a tool call. Which item kinds count is the Codex adapter's list (sidecar.md 5.2) | N3 states it |
+| Output | The first item of the model that starts after the echo, in the echo's turn: a message, reasoning, a tool call. Which item kinds count is the Codex adapter's list (sidecar.md 5.2) | N3 states it |
 | A refused prompt | An error reply to `turn/start` | N3 |
 
-**Nothing in a message's evidence needs what one harness alone gives.** A harness
-that echoes (Codex; Claude Code, N3 states its item) is done at the echo. One that has
-no echo is done at the first output or update that follows the message: an ACP agent,
-whose reply to `session/prompt` comes only at the turn's end (by its schema; none was
-run), is done at the first `session/update` after the prompt. The adapter says which
-it has; the keeper's row 21 is the same for both.
+**What ties a frame to a message is the harness's protocol, said by its adapter;
+nothing else does** (B3: only evidence that names the delivery counts).
+
+| | A harness that echoes during the turn (Codex; Claude Code, N3 states its item) | A harness that does not (an ACP agent, by its schema; none was run) |
+|---|---|---|
+| The echo | The item that carries the action id | **The reply to the call that wrote the prompt** (`session/prompt`), which the protocol ties to it by the call's own id. It comes when the harness has finished with the prompt, at the turn's end |
+| The model's first output that is this message's | The first item of the model that starts after the echo, in the echo's turn | Live output of the model (a message, a thought, a tool call's start) while this prompt's call is outstanding **and is the only one outstanding with that harness**: by the protocol that is this prompt's turn. Not a replay of history, not a session's housekeeping (its mode, its commands, its usage), not a child's output |
+| A prompt that ends with no output | Was `effect` at its echo | `effect` at its reply: the echo comes late, and the next message is then handed |
+| A refused prompt | An error reply to the write | The same |
+
+**So a harness that does not echo during the turn has one prompt outstanding at a
+time. Proposed by the manager; not yet decided by the user.** Its adapter writes no
+prompt while one of its own is outstanding: a message read then (the narrow window of
+decision 116, where a turn began between the `take` and the hand-over) is "not
+written", `in_progress`, and waits again (row 14a), and is handed when the agent is
+free. On such a harness a message therefore never joins a running turn (ACP's base
+protocol does not say that a second prompt joins the first). Without this, two
+prompts would be outstanding with nothing to say whose an output is, and no output
+could be evidence. **A stated limit**: an agent that sends output of work of its own
+while a prompt's call is outstanding cannot be told from that prompt's output; the
+reply, which names the prompt, is not affected.
 
 **What still has a state between `handed` and its end is a stop**: `taken`, when its
 interrupt was written and its turn's end is still to say what became of it. A
@@ -496,9 +511,9 @@ clean. It is not a principle. The condition is the one stated in the `take`; not
 checks it again at the write (section 7).
 
 **The evidence of a message that joined a running turn** is the ordinary evidence
-(section 5): its echo, the harness's item with the action id, in the turn that was
-already running; or, with a harness that has no echo, the first output or update that
-follows it. Either makes it `effect`, which says that the harness has the message.
+(section 5), and only a harness that echoes during the turn takes a joined message:
+its echo, the harness's item with the action id, in the turn that was
+already running, makes it `effect`, which says that the harness has the message.
 **It does not say that the model's output came from reading it**: the model's step
 under way when the message joined may not have seen it, and the sidecar cannot tell
 that from the frames it reads. The sidecar's file holds the turn's first row, the

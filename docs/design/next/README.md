@@ -187,7 +187,7 @@ tables or meanings. All are decided now. "3.1" marks what this correction added 
 | 16 | **The sidecar takes, the daemon commits `handed` and then gives one, the sidecar acts and reports, the daemon writes the state. The sidecar marks `possibly_issued` before it writes and acts once per action id; a delivery has at most one attempt that may have reached its object (one provably not written waits again). One message in progress per agent, one answer per request. Only evidence that names the delivery moves it; `unknown` can only become `effect`** | [delivery.md](delivery.md) §2, §4, §5; [inputs.md](inputs.md) §1.3; [runtime.md](runtime.md) §2 | 3.5 (replaces 3.1's) |
 | 17 | **One predicate, "project state is current", holds back the arrival of an input and starting a team from a delegation, and nothing else.** Inputs then arrive in `ord`, and arrival asks nothing about any agent; settled means the team's row is `stopped`; history triggers nothing | [inputs.md](inputs.md) §1.6 | 3.1 |
 | 18 | **A close is a fence from its arrival; a launch writes its row before spawning, and a close asked while an agent is starting waits as a delivery (decision 86); what the user closed only the user starts again**. An unbound agent is observed again on child exit or lock release, with the two file and process checks in §2.6 | [inputs.md](inputs.md) §2.4, [sidecar.md](sidecar.md) §2.6 | 3.1 |
-| 19 | The shape of chat: two kinds of channel; **a thread is a message's optional root, flat; at most one recipient per message, with its side fixed when written; a role recipient resolved by its side at arrival or when the role gets a holder; a delivery bound to the turn its echo is in; a post's turn recorded only when certain** | [chat.md](chat.md) §1–3 | 3.1 |
+| 19 | The shape of chat: two kinds of channel; **a thread is a message's optional root, flat; at most one recipient per message, with its side fixed when written; a role recipient resolved by its side at arrival or when the role gets a holder; a delivery bound to the turn its evidence names; a post's turn recorded only when certain** | [chat.md](chat.md) §1–3 | 3.1 |
 | 20 | Chat's interface and that only it reaches its tables; **the caller passes the recipient and its side; the recipient's scope is checked at acceptance** | [chat.md](chat.md) §4, §5 | 3.1 |
 | 21 | **Every notice is one message with an @; nothing has a route of its own** | [chat.md](chat.md) §7 | 3.1 |
 | 22 | Permissions: token → principal at the entry; **the target resolved and authorized inside the operation's transaction; default deny for everyone, the user and the services included; an id carries no right; a credential serves one purpose**; no inheritance; a blind worker's scope is one thread, for its whole life | [permissions.md](permissions.md) §1 | 3.1 |
@@ -1100,8 +1100,8 @@ crate exports the SQLite backend; each port method that leans on the backend has
     between the two: given in the next `owed`, one write); a turn running → the message
     stays `waiting` and nothing is given to the sidecar; the echo → `effect`; with no echo, the first
     output → `effect`; a turn's end moves no message; a refusal →
-    `no_effect`; the harness dying after the write → `unknown`, and a later `used` →
-    `effect`, while a late echo alone moves nothing; **no arrow that is not in the table** (a model of the table is checked after
+    `no_effect`; the harness dying after the write → `unknown`, and a later echo or a later `used` →
+    `effect`; **no arrow that is not in the table** (a model of the table is checked after
     every step of the invariants test). The reply: a post with a certain turn makes it
     `answered`; with no post visible and no statement that the turn's posts were seen
     completely it is `ended`, never `not_answered`; `ended` becomes `answered` when a post
