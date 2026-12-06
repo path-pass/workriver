@@ -1060,7 +1060,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     /// A system message about `a` in `place` to `to`, in the caller's unit.
     fn post(&self, unit: &mut B::Unit<'_>, place: &Place, to: Recipient, text: &str, a: &Agent) -> Result<(), Error> {
         let view = B::view(unit);
-        let by: Scope = access_chat::scope(self.b, view, &Principal::workriver())?;
+        let by: Scope = access_chat::scope(&Principal::workriver())?;
         let team = match &place.channel {
             Channel::Intent(i) => work::team_of(self.b, view, i)?.here_or(|what| Error::Missing(format!("not here yet: {what}").into()))?,
             Channel::Project(_) => None,

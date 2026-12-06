@@ -222,7 +222,7 @@ impl Node {
         let listener = std::net::TcpListener::bind(("127.0.0.1", s.port)).with_context(|| format!("127.0.0.1:{} cannot be listened on", s.port))?;
         listener.set_nonblocking(true).context("the listener cannot be made non-blocking")?;
         let port = listener.local_addr().context("the listener's address cannot be read")?.port();
-        let chat: &'static Chat<Sqlite> = leak(Chat::new(shared, |b: &Sqlite, v: &workriver_store::View<'_>, i: &IntentId| work::team_of(b, v, i)));
+        let chat: &'static Chat<Sqlite> = leak(Chat::new(shared, |b: &Sqlite, v: &workriver_store::View<'_>, i: &IntentId| work::team_of(b, v, i).map(|r| r.map(|t| t.map(|(project, _)| project)))));
         let handle = Handle::new();
         let rt: &'static Arc<dyn Attach> = leak(runtime(&handle, port));
         let un = unbuilt(b, chat);

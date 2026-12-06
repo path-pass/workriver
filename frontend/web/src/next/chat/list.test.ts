@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type { ChatPage, Message } from '../api/types'
 import { after, before, forward, start } from './list'
 
-/** A message `id`, placed at `pos` or not placed (null). */
-function m(id: string, pos: number | null): Message {
+/** A message `id` at `pos`. */
+function m(id: string, pos: number): Message {
   return {
     id,
     project: 'p',
@@ -23,8 +23,8 @@ const ids = (ms: Message[]) => ms.map(x => x.id)
 
 describe('the list of a conversation', () => {
   it('a page from the newest is the list, oldest first, at the end', () => {
-    const h = start(page([m('a', 1), m('b', 2), m('t', null)], { older: 'o1', upto: 'u1' }))
-    expect(ids(h.items)).toEqual(['a', 'b', 't'])
+    const h = start(page([m('a', 1), m('b', 2), m('c', 3)], { older: 'o1', upto: 'u1' }))
+    expect(ids(h.items)).toEqual(['a', 'b', 'c'])
     expect(h).toMatchObject({ older: 'o1', upto: 'u1', end: true })
   })
 
@@ -67,20 +67,11 @@ describe('the list of a conversation', () => {
     expect(forward(before(h, page([m('z', 0)])))).toBe('n1')
   })
 
-  it('a placed message goes before the unplaced tail', () => {
-    const h = start(page([m('a', 1), m('t', null)]))
-    expect(ids(after(h, page([m('b', 2)])).items)).toEqual(['a', 'b', 't'])
-  })
-
-  it('a message given unplaced comes again at its place, once', () => {
-    const h = start(page([m('a', 1), m('u', null)]))
-    const g = after(h, page([m('m', 2), m('u', 3)]))
-    expect(ids(g.items)).toEqual(['a', 'm', 'u'])
-    expect(g.items[2]!.pos).toBe(3)
-  })
-
-  it('the tail keeps the order it was given in', () => {
-    const h = start(page([m('a', 1), m('t2', null), m('t1', null)]))
-    expect(ids(after(h, page([m('t3', null)])).items)).toEqual(['a', 't2', 't1', 't3'])
+  it('a message given again is held once, as it was given last', () => {
+    const h = start(page([m('a', 1), m('b', 2)]))
+    const again = { ...m('b', 2), text: 'edited' }
+    const g = after(h, page([again, m('c', 3)]))
+    expect(ids(g.items)).toEqual(['a', 'b', 'c'])
+    expect(g.items[1]!.text).toBe('edited')
   })
 })

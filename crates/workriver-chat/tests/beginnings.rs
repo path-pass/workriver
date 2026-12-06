@@ -23,15 +23,13 @@ fn each_message_is_given_as_a_page_gives_it_in_the_order_asked() {
     let b = say(&x, intent_main(), "short");
     let root = x.make_task(&on(X), "review", false).unwrap();
     let c = say(&x, in_thread(&root), "in a thread");
-    // One from the page machine's side, to the teamlead, not placed yet on X.
-    let h = node(H);
-    let d = h.post(&Side::Project, &user(), intent_main(), "an input", to_lead(), AuthorTurn(None)).unwrap();
-    h.carry(&x, &workriver_store::Stream::PROJECT);
+    // One from the page machine's side, to the teamlead.
+    let d = x.post(&Side::Project, &user(), intent_main(), "an input", to_lead(), AuthorTurn(None)).unwrap();
 
     let got = beginnings(&x, &user(), &[c.clone(), d.clone(), a.clone(), b.clone()]).unwrap();
     assert_eq!(got.iter().map(|m| m.id.clone()).collect::<Vec<_>>(), [c.clone(), d.clone(), a.clone(), b.clone()]);
     // Each is what a page of its place gives: the beginning of a long text marked long, its
-    // place in the orderer's order or none while unplaced, its receipt.
+    // `pos`.
     let mut paged = x.page(&user(), intent_main()).messages;
     paged.extend(x.page(&user(), in_thread(&root)).messages);
     // But a root's reply count, which a page gives and `beginnings` does not (chat.md 4).
@@ -42,7 +40,7 @@ fn each_message_is_given_as_a_page_gives_it_in_the_order_asked() {
         assert_eq!(Some(m), paged.iter().find(|p| p.id == m.id), "{}", m.id);
     }
     assert!(got[2].long && got[2].text.lines().count() == 12);
-    assert_eq!((got[0].pos.is_some(), got[1].pos), (true, None));
+    assert_eq!(got.iter().map(|m| m.pos).collect::<Vec<_>>(), [4, 5, 1, 2], "each with the pos it was written at");
     // Asked again, a message comes again.
     assert_eq!(beginnings(&x, &user(), &[b.clone(), b.clone()]).unwrap().len(), 2);
     assert!(beginnings(&x, &user(), &[]).unwrap().is_empty());

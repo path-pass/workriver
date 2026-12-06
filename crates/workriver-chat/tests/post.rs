@@ -20,13 +20,11 @@ fn a_post_of_the_user_has_a_recipient_which_access_resolved() {
 }
 
 #[test]
-fn the_teamlead_is_an_intent_channels_on_its_teams_machine() {
+fn the_teamlead_is_an_intent_channels_on_a_machines_side() {
     // Code review P3-1: an explicit teamlead with the page machine's side was taken.
     let n = node(X);
     let project_side = Routing { recipient: Some(Recipient::Teamlead), side: Some(Side::Project), ord: None };
     assert!(matches!(refused(n.post(&Side::Project, &user(), intent_main(), "x", project_side, AuthorTurn(None))), Refusal::Routing(_)));
-    let other_machine = Routing { recipient: Some(Recipient::Teamlead), side: Some(on(H)), ord: None };
-    assert!(matches!(refused(n.post(&Side::Project, &user(), intent_main(), "x", other_machine, AuthorTurn(None))), Refusal::Routing(_)));
     assert!(matches!(refused(n.post(&Side::Project, &user(), project_main(), "x", to_lead(), AuthorTurn(None))), Refusal::Routing(_)));
 }
 
@@ -105,18 +103,32 @@ fn a_tasks_thread_is_under_its_announcing_message_written_in_the_same_unit() {
     let m = n.full(&root);
     assert_eq!((m.kind, m.author, m.recipient), (Kind::System, Author::System, None));
     assert_eq!(m.record, Some(RecordRef { kind: "task".into(), id: "t1".into() }));
-    assert!(m.pos.is_some(), "the team's machine orders its channel in the same unit");
+    assert_eq!(m.pos, 1, "its pos given in the same unit");
     let q = n.post(&on(X), &worker(), in_thread(&root), "a question", to_lead(), AuthorTurn(None)).unwrap();
     assert_eq!(n.full(&q).place, in_thread(&root));
 }
 
 #[test]
-fn the_message_its_order_and_the_callers_row_commit_or_roll_back_together() {
+fn the_message_its_pos_and_the_callers_row_commit_or_roll_back_together() {
     let n = node(X);
     assert!(n.make_task(&on(X), "t1", true).is_err());
     assert_eq!(n.tasks(), vec![]);
     assert!(n.page(&user(), intent_main()).messages.is_empty());
-    assert_eq!(n.packets(&workriver_store::Stream::machine(&mid(X))), 0);
+    let root = n.make_task(&on(X), "t2", false).unwrap();
+    assert_eq!(n.full(&root).pos, 1, "a rolled-back post gave no pos away");
+}
+
+/// Each post is one above its channel's highest `pos`, threads included, written on whichever
+/// side; another channel counts on its own.
+#[test]
+fn a_post_takes_the_next_pos_of_its_channel() {
+    let n = node(X);
+    let a = n.post(&on(X), &lead(), intent_main(), "a", Routing::default(), AuthorTurn(None)).unwrap();
+    let r = n.post(&on(X), &lead(), in_thread(&a), "reply", Routing::default(), AuthorTurn(None)).unwrap();
+    let i = n.post(&Side::Project, &user(), intent_main(), "input", to_lead(), AuthorTurn(None)).unwrap();
+    let p = n.post(&Side::Project, &user(), project_main(), "elsewhere", to_manager(), AuthorTurn(None)).unwrap();
+    let o = n.post(&on(X), &other_lead(), main_of(OTHER_INTENT), "other", Routing::default(), AuthorTurn(None)).unwrap();
+    assert_eq!([a, r, i, p, o].map(|m| n.full(&m).pos), [1, 2, 3, 1, 1]);
 }
 
 #[test]

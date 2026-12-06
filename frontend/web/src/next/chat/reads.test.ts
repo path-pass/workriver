@@ -6,7 +6,7 @@ import type { ChatPage, Message } from '../api/types'
 import type { Held } from './list'
 import { Reads } from './reads'
 
-function m(id: string, pos: number | null = null): Message {
+function m(id: string, pos: number): Message {
   return {
     id,
     project: 'p',

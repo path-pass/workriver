@@ -1994,7 +1994,7 @@ fn to_the_user(n: usize) -> Fx {
         w.n.b
             .write(&side, |u| -> Result<(), workriver::access::Error> {
                 let v = <workriver_store::Sqlite as Backend>::view(u);
-                let scope = workriver::access::chat::scope(w.n.b, v, &team.tl.principal(v)?)?;
+                let scope = workriver::access::chat::scope(&team.tl.principal(v)?)?;
                 let place = workriver_chat::Place::main(workriver_chat::Channel::Intent(team.intent.clone()));
                 for k in 1..=n {
                     let routing = workriver_chat::Routing { recipient: Some(workriver_chat::Recipient::Human), side: None, ord: None };
@@ -2196,44 +2196,6 @@ fn four_callers_read_around_a_task_card_and_hold_positions_of_their_own_list() {
     let changed = base.replace(&h, &stale);
     assert_eq!(get(s.port, &format!("{changed}&before={older}"), &user).code(), "position.invalid");
     assert_eq!(get(s.port, &changed, &user).code(), "chat.other_page_machine");
-}
-
-/// A thread's position read before its content changed is the invalid-position refusal even
-/// when the change removed the thread's root: the content epoch is checked before the root is
-/// looked up.
-#[test]
-fn a_threads_position_after_its_root_went_with_the_content_is_invalid() {
-    let (fx, s, user) = serve_fx(to_the_user(4));
-    let h = hub(&s, &user);
-    let root = card_of(&fx, &fx.blind_task);
-    let url = format!("/api/chat?place=intent:{}&root={root}&hub={h}&limit=1", fx.team.intent.as_str());
-    let page = ok(get(s.port, &url, &user));
-    let resume = format!("{url}&after={}", page["upto"].as_str().unwrap());
-    assert_eq!(get(s.port, &resume, &user).status, 200);
-    // What a whole content does in one unit: the epoch advances and the root is gone.
-    let c = store(&fx);
-    c.execute_batch("BEGIN IMMEDIATE; INSERT INTO meta(key, value) VALUES ('content_epoch', '1') ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1;").unwrap();
-    assert_eq!(c.execute("DELETE FROM message WHERE id = ?1", [&root]).unwrap(), 1);
-    c.execute_batch("COMMIT").unwrap();
-    let stale = get(s.port, &resume, &user);
-    assert_eq!((stale.status, stale.code().as_str()), (422, "position.invalid"), "{}", stale.body);
-    assert_eq!(get(s.port, &url, &user).code(), "chat.root_elsewhere");
-}
-
-/// An unread position whose message is gone is the invalid-position refusal.
-#[test]
-fn an_unread_position_whose_message_is_gone_is_refused() {
-    let (fx, s, user) = serve_fx(to_the_user(4));
-    let h = hub(&s, &user);
-    let url = format!("/api/unread?place=intent:{}&hub={h}&limit=1", fx.team.intent.as_str());
-    let page = ok(get(s.port, &url, &user));
-    let resume = format!("{url}&after={}", page["next"].as_str().unwrap());
-    assert_eq!(get(s.port, &resume, &user).status, 200);
-    let id = page["items"][0]["id"].as_str().unwrap();
-    let conn = store(&fx);
-    assert_eq!(conn.execute("DELETE FROM message WHERE id=?1", [id]).unwrap(), 1);
-    let got = get(s.port, &resume, &user);
-    assert_eq!((got.status, got.json()["refused"]["code"].clone()), (422, json!("position.invalid")));
 }
 
 /// The page machine changes between two pages: the old one's request is refused as another

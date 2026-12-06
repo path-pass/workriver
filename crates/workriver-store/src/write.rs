@@ -76,10 +76,6 @@ impl Store {
         session.changeset_strm(&mut changeset).map_err(Error::from)?;
         drop(session);
         let commit = if changeset.is_empty() { None } else { Some(self.seal(stream, last.map(|p| p.mark), changeset)?) };
-        if commit.is_some() {
-            // What the parts derive from the rows it changed, in the same unit.
-            crate::store::derive(conn, &self.derive)?;
-        }
         tx.commit().map_err(Error::from)?;
         Ok((out, commit))
     }

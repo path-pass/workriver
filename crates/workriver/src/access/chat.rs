@@ -5,7 +5,7 @@
 //! channel. Chat filters with the scope and looks up nothing but `team_of`.
 
 use workriver_chat::{self as wc, Chat, ChatStore, Refusal};
-pub use workriver_chat::{AuthorTurn, Channel, Hub, Place, Places, Recipient, Routing, Scope, Turn};
+pub use workriver_chat::{AuthorTurn, Channel, Place, Places, Recipient, Routing, Scope, Turn};
 use workriver_unit::Side;
 
 use super::inventory::AgentRef;
@@ -25,13 +25,12 @@ fn why(r: &Refusal) -> Why {
         Refusal::Routing(_) => "chat.routing",
         Refusal::TurnOfAnother => "chat.turn_of_another",
         Refusal::NotTheUser => "chat.not_the_user",
-        Refusal::OtherPageMachine => "chat.other_page_machine",
         Refusal::NotVoidable => "chat.not_voidable",
         Refusal::NotResendable(_) => "chat.not_resendable",
         Refusal::TooMany => "chat.too_many",
-        // A cursor read the other way is a position this read was not given, and one whose
-        // message is gone is one whose anchor is gone (page.md 21.2 rule 4): the same refusal.
-        Refusal::WrongWay | Refusal::Gone => "position.invalid",
+        // A cursor read the other way is a position this read was not given (page.md 21.2
+        // rule 4).
+        Refusal::WrongWay => "position.invalid",
     };
     Why::new(code, format!("chat: {r}"))
 }
@@ -78,20 +77,36 @@ fn rule(agent: &AgentRef, blind: Option<&BlindTask>) -> Result<(wc::Who, Places)
     Ok((who, places))
 }
 
-/// The page machine now, as the project stream here says (chat.md 3.3): `Scope.hub`.
+/// The page machine: its number and its machine (chat.md 3.3). A number alone is not enough.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hub {
+    pub n: i64,
+    pub machine: MachineId,
+}
+
+/// The page machine now, as the project stream here says (chat.md 3.3).
 pub fn hub<B: ProjectsStore>(b: &B, view: &B::View<'_>) -> Result<Hub, Error> {
     let h = projects::newest_hub(b, view)?.ok_or_else(|| Error::Invalid(Why::new("chat.no_page_machine", "no page machine is on record here: chat is not usable yet")))?;
     Ok(Hub { n: h.n, machine: h.machine })
 }
 
-/// The caller's scope, built in its operation's view. A sidecar and a peer have none: their
-/// credential is not for chat. An agent's is [`scope_of`] its row, the same function.
-pub fn scope<B: ProjectsStore>(b: &B, view: &B::View<'_>, p: &Principal<'_>) -> Result<Scope, Error> {
+/// Refuses a read or a mark-read that carries another page machine than the present one: the
+/// page reloads.
+pub fn under<B: ProjectsStore>(b: &B, view: &B::View<'_>, asked: &Hub) -> Result<(), Error> {
+    if &hub(b, view)? != asked {
+        return Err(Error::Invalid(Why::new("chat.other_page_machine", "chat: read under another page machine: reload")));
+    }
+    Ok(())
+}
+
+/// The caller's scope. A sidecar and a peer have none: their credential is not for chat. An
+/// agent's is [`scope_of`] its row, the same function.
+pub fn scope(p: &Principal<'_>) -> Result<Scope, Error> {
     match p.agent() {
-        Some(agent) => scope_of(b, view, agent, p.blind()),
+        Some(agent) => scope_of(agent, p.blind()),
         None => {
             let (who, places) = places(p)?;
-            Ok(Scope { who, read: places.clone(), post: places, hub: hub(b, view)? })
+            Ok(Scope { who, read: places.clone(), post: places })
         }
     }
 }
@@ -100,9 +115,9 @@ pub fn scope<B: ProjectsStore>(b: &B, view: &B::View<'_>, p: &Principal<'_>) -> 
 /// undelivered blind review it holds, read by the caller from `agents` and `work` in the
 /// same view or unit. No principal is made for it: a principal comes only from a
 /// credential.
-pub fn scope_of<B: ProjectsStore>(b: &B, view: &B::View<'_>, agent: &AgentRef, blind: Option<&BlindTask>) -> Result<Scope, Error> {
+pub fn scope_of(agent: &AgentRef, blind: Option<&BlindTask>) -> Result<Scope, Error> {
     let (who, places) = rule(agent, blind)?;
-    Ok(Scope { who, read: places.clone(), post: places, hub: hub(b, view)? })
+    Ok(Scope { who, read: places.clone(), post: places })
 }
 
 /// Whether `places` holds `place` (or, with `message`, that stored message of it), for

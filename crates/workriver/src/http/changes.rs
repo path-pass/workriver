@@ -165,7 +165,7 @@ async fn changes(State(e): State<Arc<Entry>>, called: Called) -> Result<Response
     // sign-out between the two cannot leave it open ([`Changes::open`]). A caller refused
     // here held its place in the registry for that one read only. Registered before the
     // first event, so a change committed after that event is noticed.
-    let (held, hub): (Held, Option<workriver_chat::Hub>) = blocking(move || {
+    let (held, hub): (Held, Option<chat::Hub>) = blocking(move || {
         let b = entry.parts.b;
         entry.changes.open(&token, || {
             b.read(|v| {

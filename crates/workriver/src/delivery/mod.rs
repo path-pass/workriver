@@ -503,7 +503,7 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
             Object::There(a) if d.kind == Kind::Message => {
                 let row = self.facts.agent(view, &a)?.here_or(Error::NotYet)?;
                 let blind = self.facts.blind(view, &a)?.here_or(Error::NotYet)?;
-                let scope = crate::access::chat::scope_of(self.b, view, &row.agent, blind.as_ref()).map_err(access_fault)?;
+                let scope = crate::access::chat::scope_of(&row.agent, blind.as_ref()).map_err(access_fault)?;
                 match self.chat.place_of(view, &scope, &d.message()?).map_err(chat_fault)?.here_or(Error::NotYet)? {
                     Some(_) => Object::There(a),
                     None => Object::Gone(vec![Reason::NotVisible]),

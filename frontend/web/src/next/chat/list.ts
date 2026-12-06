@@ -1,8 +1,6 @@
 // The messages a conversation's list holds, and where it stands both ways (page.md 21.2
 // rule 4; chat.md 4). One rule puts every page in: the messages held and the page's are one
-// list by id, in the conversation's order: the placed by `pos`, then the unplaced tail in the
-// order it was given. A message given unplaced that comes again at its place is that message,
-// moved there, once.
+// list by id, in the conversation's order, by `pos`. A message given again is held once.
 import type { ChatPage, Message } from '../api/types'
 
 /** The list's first index when it is made: the virtual list's indexes go down from it as older pages come above. */
@@ -60,6 +58,5 @@ function order(a: Message[], b: Message[]): Message[] {
   const all = [...a, ...b]
   all.forEach((x, k) => last.set(x.id, k))
   const one = all.filter((x, k) => last.get(x.id) === k)
-  // Stable: the tail keeps the order it was given in.
-  return one.sort((x, y) => (x.pos === null ? (y.pos === null ? 0 : 1) : y.pos === null ? -1 : x.pos - y.pos))
+  return one.sort((x, y) => x.pos - y.pos)
 }
