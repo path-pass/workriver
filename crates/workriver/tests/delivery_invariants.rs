@@ -443,7 +443,7 @@ impl Sim {
         if r.kind == Kind::Message {
             let n = &self.k.w.n;
             let user = n.user_of();
-            let scope = n.b.read(|v| workriver::access::chat::scope(n.b, v, &user.principal(v)?)).unwrap();
+            let scope = n.b.read(|v| workriver::access::chat::scope(&user.principal(v)?)).unwrap();
             let id = workriver::ids::MessageId::parse(&t).unwrap();
             if n.b.write(&Side::Project, |u| n.chat.request_void(u, &scope, id.clone()).map_err(workriver::access::Error::from)).is_err() {
                 return;

@@ -799,11 +799,11 @@ fn w17_intent_done_needs_the_finished_team_its_handoff_here_every_agent_closed_a
     not_allowed(w.work().done(&t.tl, &t.intent, None));
     invalid(w.work().done(&w.mc, &t.intent, None), "has not finished");
     let handoff = w.work().finish_team(&t.tl, &t.intent, "done").unwrap();
-    // The handoff without its order row here.
-    w.n.set_ordered(&handoff, false);
+    // The handoff not here.
+    w.n.set_here(&handoff, false);
     w.n.set_life(&t.lead.id, "closed", false, None);
-    invalid(w.work().done(&w.mc, &t.intent, None), "order row");
-    w.n.set_ordered(&handoff, true);
+    invalid(w.work().done(&w.mc, &t.intent, None), "is not here");
+    w.n.set_here(&handoff, true);
     // An agent not closed.
     w.n.set_life(&t.lead.id, "running", false, None);
     invalid(w.work().done(&w.mc, &t.intent, None), "not closed");

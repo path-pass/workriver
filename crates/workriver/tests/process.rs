@@ -825,8 +825,7 @@ impl Case {
 
     fn post_as(&self, who: Who, to: Recipient, text: &str) -> MessageId {
         let n = &self.n;
-        let hub = n.b.read(|v| access::chat::hub(n.b, v)).unwrap();
-        let scope = Scope { who, read: Places::All, post: Places::All, hub };
+        let scope = Scope { who, read: Places::All, post: Places::All };
         let place = Place { channel: Channel::Intent(self.names.intent.clone()), root: None };
         let side = self.side();
         let routing = Routing { side: (to != Recipient::Human).then(|| side.clone()), recipient: Some(to), ord: None };

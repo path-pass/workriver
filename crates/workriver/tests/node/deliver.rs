@@ -220,7 +220,6 @@ impl Keeper {
         use workriver_chat::{AuthorTurn, Channel, Place, Places, Routing, Scope, Who};
         use workriver_unit::Side;
         let n = &self.w.n;
-        let hub = n.b.read(|v| workriver::access::chat::hub(n.b, v)).unwrap();
         let side = match &who {
             Who::Human | Who::Agent { role: workriver::access::Role::Manager, .. } => Side::Project,
             _ => self.me(),
@@ -231,7 +230,7 @@ impl Keeper {
             Recipient::Human => side.clone(),
             _ => self.me(),
         };
-        let scope = Scope { who, read: Places::All, post: Places::All, hub };
+        let scope = Scope { who, read: Places::All, post: Places::All };
         let place = Place { channel: Channel::Intent(intent.clone()), root: root.cloned() };
         n.b.write(&side, |u| {
             let ord = if side == Side::Project { Some(workriver::inputs::Counter::next_ord(n.stand, u)?) } else { None };

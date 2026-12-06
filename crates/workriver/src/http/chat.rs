@@ -9,7 +9,7 @@
 //! that page machine (rule 4), `older` of the list `chat` and the two forward ones of
 //! `chat.after`: given for another conversation, another thread, under another page machine,
 //! or the other way, it is the invalid-position refusal. A root carries `replies`, its
-//! thread's placed replies.
+//! thread's replies.
 
 use std::sync::Arc;
 
@@ -19,14 +19,15 @@ use axum::extract::{Path, Query, State};
 use axum::routing::{get, post};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use workriver_chat::{self as wc, Author, Channel, Cursor, Hub, Message, Place};
+use workriver_chat::{self as wc, Author, Channel, Cursor, Message, Place};
 use workriver_unit::Backend;
 
 use super::Entry;
 use super::answer::{Answer, Called, Refusal, blocking};
 use super::projects::{Params, body, limit};
 use super::wire::{self, id};
-use crate::access::{self, Action, Target, chat};
+use crate::access::chat::{self, Hub};
+use crate::access::{self, Action, Target};
 use crate::views;
 use crate::ids::{IntentId, MachineId, MessageId, ProjectId};
 
@@ -91,11 +92,8 @@ pub fn message(m: &Message) -> Value {
 /// The caller's scope, under the page machine `asked` or refused.
 fn scope_under(e: &Entry, v: &<workriver_store::Sqlite as Backend>::View<'_>, called: &Called, asked: &Hub) -> Result<wc::Scope, Refusal> {
     let p = called.caller.principal(v)?;
-    let scope = chat::scope(e.parts.b, v, &p)?;
-    if &scope.hub != asked {
-        return Err(Refusal::from(access::Error::from(wc::Error::Refused(wc::Refusal::OtherPageMachine))));
-    }
-    Ok(scope)
+    chat::under(e.parts.b, v, asked)?;
+    Ok(chat::scope(&p)?)
 }
 
 /// The place a conversation's position is of: its channel, its thread and the page machine
@@ -147,17 +145,17 @@ async fn read(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) -> 
         let b = e.parts.b;
         let (page, parts) = b.read(|v| {
             let scope = scope_under(&e, v, &called, &asked)?;
-            let (c, place, h) = (&e.parts.chat, at.clone(), asked.clone());
+            let (c, place) = (&e.parts.chat, at.clone());
             let page = match &way {
-                Way::Back(before) => c.read(v, &scope, place, before.clone(), limit, h)?,
-                Way::Around(m) => c.read_around(v, &scope, place, m.clone(), limit, h)?,
-                Way::After(from) => c.read_after(v, &scope, place, from.clone(), limit, h)?,
+                Way::Back(before) => c.read(v, &scope, place, before.clone(), limit)?,
+                Way::Around(m) => c.read_around(v, &scope, place, m.clone(), limit)?,
+                Way::After(from) => c.read_after(v, &scope, place, from.clone(), limit)?,
             };
             let parts = views::messages(b, v, e.parts.work.others, &called.caller, page.messages.clone())?;
             Ok::<_, Refusal>((page, parts))
         })?;
         let mut out = json!({
-            "messages": parts.iter().map(wire::message).collect::<Vec<_>>(), "hub": hub_json(&page.hub),
+            "messages": parts.iter().map(wire::message).collect::<Vec<_>>(), "hub": hub_json(&asked),
             "upto": wire::position(FORWARD, &of, json!(page.upto.to_text())),
         });
         if let Some(older) = page.older {
@@ -200,12 +198,12 @@ async fn unread(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) -
             let p = called.caller.principal(v)?;
             access::authorize(&p, Action::ReadUnread, &Target::none())?;
             let scope = scope_under(&e, v, &called, &asked)?;
-            let got = e.parts.chat.unread_messages(v, &scope, within.clone(), after.clone(), limit, asked.clone())?;
+            let got = e.parts.chat.unread_messages(v, &scope, within.clone(), after.clone(), limit)?;
             let parts = views::messages(b, v, e.parts.work.others, &called.caller, got.messages.clone())?;
             Ok::<_, Refusal>((got, parts))
         })?;
         let mut out = wire::page(parts.iter().map(wire::message).collect(), got.next.map(|n| wire::position("unread", &of, json!(n.to_text()))));
-        out["hub"] = hub_json(&got.hub);
+        out["hub"] = hub_json(&asked);
         Ok(axum::Json(out))
     })
     .await
@@ -269,8 +267,9 @@ async fn mark_read(State(e): State<Arc<Entry>>, called: Called, b: Bytes) -> Ans
             let p = called.caller.principal(B::view(unit))?;
             let row = access::authorize(&p, access::Action::ChatMarkRead, &access::Target::none())?;
             crate::projects::require_serving(b, B::view(unit), e.parts.here, row)?;
-            let scope = chat::scope(b, B::view(unit), &p)?;
-            Ok::<_, Refusal>(e.parts.chat.mark_read(unit, &scope, at.clone(), m.upto, asked.clone())?)
+            chat::under(b, B::view(unit), &asked)?;
+            let scope = chat::scope(&p)?;
+            Ok::<_, Refusal>(e.parts.chat.mark_read(unit, &scope, at.clone(), m.upto)?)
         })?;
         Ok(axum::Json(json!({"read": true})))
     })

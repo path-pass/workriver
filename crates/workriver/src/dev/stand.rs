@@ -139,12 +139,12 @@ impl work::Others<Sqlite> for Stand {
 
     fn ordered_in(&self, view: &View<'_>, message: &MessageId, channel: &Place) -> Result<bool, Fault> {
         // A storage fault keeps its kind; only a refusal of `access` becomes a refused read.
-        let scope = chat::scope(self.b, view, &Principal::workriver()).map_err(|e| match e {
+        let scope = chat::scope(&Principal::workriver()).map_err(|e| match e {
             Error::Fault(f) => f,
             other => fault_of(other),
         })?;
         match self.chat.full(view, &scope, message.clone()) {
-            Ok(m) => Ok(&m.place == channel && m.pos.is_some()),
+            Ok(m) => Ok(&m.place == channel),
             Err(wc::Error::Refused(wc::Refusal::NoSuchMessage | wc::Refusal::OutOfScope)) => Ok(false),
             Err(wc::Error::Refused(r)) => Err(fault_of(r)),
             Err(wc::Error::Fault(f)) => Err(f),

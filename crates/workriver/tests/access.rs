@@ -159,12 +159,12 @@ fn a_blind_review_is_a_worker_s_and_makes_it_a_blind_worker() {
 
 /// Chat's routing of a post by the caller, from its scope built in a view of its own.
 fn route(n: &Node, c: &Calling, place: &Place, asked: Option<&Recipient>, facts: &PlaceFacts, agent: Option<&access::AgentRef>) -> Result<Routing, Error> {
-    n.b.read(|v| chat::routing(&chat::scope(n.b, v, &c.principal(v)?)?, place, asked, facts, agent))
+    n.b.read(|v| chat::routing(&chat::scope(&c.principal(v)?)?, place, asked, facts, agent))
 }
 
 /// The caller's chat scope, built in a view of its own.
 fn scope(n: &Node, c: &Calling) -> Result<Scope, Error> {
-    n.b.read(|v| chat::scope(n.b, v, &c.principal(v)?))
+    n.b.read(|v| chat::scope(&c.principal(v)?))
 }
 
 /// What the caller, bound in a view of its own, sees of `thing`.
@@ -219,11 +219,12 @@ impl Chat {
 }
 
 #[test]
-fn chat_scope_follows_chat_md_section_5_with_the_page_machine_now() {
+fn chat_scope_follows_chat_md_section_5() {
     let w = chat_world();
     let n = &w.n;
     let s = scope(n, &n.user_caller()).unwrap();
-    assert_eq!((s.who, s.read, s.post, s.hub), (workriver_chat::Who::Human, Places::All, Places::All, w.hub.clone()));
+    assert_eq!((s.who, s.read, s.post), (workriver_chat::Who::Human, Places::All, Places::All));
+    assert_eq!(n.b.read(|v| chat::hub(n.b, v)).unwrap(), w.hub, "the page machine now");
     let s = scope(n, &n.agent_caller(&w.manager, None)).unwrap();
     let manager = workriver_chat::Who::Agent { id: w.manager.id.clone(), role: Role::Manager };
     assert_eq!((s.who, s.read, s.post), (manager, Places::Project(w.project.clone()), Places::Project(w.project.clone())));
@@ -233,7 +234,7 @@ fn chat_scope_follows_chat_md_section_5_with_the_page_machine_now() {
     }
     let blind = scope(n, &n.agent_caller(&w.worker, Some(w.blind.clone()))).unwrap();
     assert_eq!(blind.read, Places::Thread { intent: w.intent.clone(), root: w.blind.thread_root.clone() });
-    let workriver = n.b.read(|v| chat::scope(n.b, v, &Principal::workriver())).unwrap();
+    let workriver = chat::scope(&Principal::workriver()).unwrap();
     assert_eq!((workriver.who, workriver.read), (workriver_chat::Who::System, Places::All));
     assert!(matches!(scope(n, &n.peer_caller(B)), Err(Error::NotAllowed(_))));
     // A sidecar's credential is not for chat either.
@@ -241,11 +242,11 @@ fn chat_scope_follows_chat_md_section_5_with_the_page_machine_now() {
 }
 
 #[test]
-fn a_scope_needs_a_page_machine_on_record() {
-    // No machine took the page machine's role here: chat cannot be used yet, and nothing is
-    // made up for the page machine.
+fn the_page_machine_needs_one_on_record() {
+    // No machine took the page machine's role here: chat's reads cannot name one yet, and
+    // nothing is made up for the page machine.
     let n = Node::new(A);
-    let r = scope(&n, &n.user_caller());
+    let r = n.b.read(|v| chat::hub(n.b, v));
     assert!(matches!(&r, Err(Error::Invalid(why)) if why.contains("no page machine")), "{r:?}");
 }
 
@@ -254,14 +255,14 @@ fn the_scope_of_an_agent_that_is_not_the_caller_is_built_from_its_row_by_the_sam
     let w = chat_world();
     let n = &w.n;
     for (a, blind) in [(&w.manager, None), (&w.teamlead, None), (&w.worker, None), (&w.worker, Some(w.blind.clone()))] {
-        let of_row = n.b.read(|v| chat::scope_of(n.b, v, a, blind.as_ref())).unwrap();
+        let of_row = chat::scope_of(a, blind.as_ref()).unwrap();
         assert_eq!(of_row, scope(n, &n.agent_caller(a, blind.clone())).unwrap(), "{:?} {:?}", a.role, blind);
     }
     // A row that is not a record the owners write is damage, as at binding.
-    let lead_blind = n.b.read(|v| chat::scope_of(n.b, v, &w.teamlead, Some(&w.blind)));
+    let lead_blind = chat::scope_of(&w.teamlead, Some(&w.blind));
     assert!(matches!(&lead_blind, Err(Error::Fault(f)) if f.kind == workriver_unit::FaultKind::Broken), "{lead_blind:?}");
     let no_intent = access::AgentRef { intent: None, ..w.worker.clone() };
-    assert!(matches!(n.b.read(|v| chat::scope_of(n.b, v, &no_intent, None)), Err(Error::Fault(_))));
+    assert!(matches!(chat::scope_of(&no_intent, None), Err(Error::Fault(_))));
 }
 
 #[test]

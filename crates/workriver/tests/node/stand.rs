@@ -236,14 +236,14 @@ impl Node {
         }
     }
 
-    /// Takes a message's order rows away behind the store's back (damage, as a test makes
-    /// it), or puts them back.
-    pub fn set_ordered(&self, id: &MessageId, ordered: bool) {
+    /// Takes a message's row away behind the store's back (damage, as a test makes it), or
+    /// puts it back.
+    pub fn set_here(&self, id: &MessageId, here: bool) {
         let raw = self.raw();
-        raw.execute("CREATE TABLE IF NOT EXISTS stand_unordered AS SELECT * FROM chat_order WHERE 0", []).unwrap();
-        let (from, to) = if ordered { ("stand_unordered", "chat_order") } else { ("chat_order", "stand_unordered") };
-        raw.execute(&format!("INSERT INTO {to} SELECT * FROM {from} WHERE message_id = ?1"), [id.as_str()]).unwrap();
-        raw.execute(&format!("DELETE FROM {from} WHERE message_id = ?1"), [id.as_str()]).unwrap();
+        raw.execute("CREATE TABLE IF NOT EXISTS stand_gone AS SELECT * FROM message WHERE 0", []).unwrap();
+        let (from, to) = if here { ("stand_gone", "message") } else { ("message", "stand_gone") };
+        raw.execute(&format!("INSERT INTO {to} SELECT * FROM {from} WHERE id = ?1"), [id.as_str()]).unwrap();
+        raw.execute(&format!("DELETE FROM {from} WHERE id = ?1"), [id.as_str()]).unwrap();
     }
 
     /// Every message chat holds, in the order written.

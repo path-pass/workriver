@@ -167,9 +167,9 @@ export interface Message {
   record: { kind: string; id: string } | null
   recipient: string | null
   created_at: string
-  /** Its place in the conversation's order; null while it is not placed (the unplaced tail). */
-  pos: number | null
-  /** A root's count of placed replies. */
+  /** Its place in the conversation's order, given when it was written. */
+  pos: number
+  /** A root's count of replies. */
   replies?: number | null
 }
 

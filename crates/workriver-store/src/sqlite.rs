@@ -104,13 +104,6 @@ impl<'a> View<'a> {
         self.conn
     }
 
-    /// This copy's content epoch in this view (data.md 5.4): it changes with every
-    /// whole-content apply, in that apply's transaction, and with nothing else (an increment
-    /// and a local write never). A position that names rows by the order they came to this
-    /// copy (a local rowid) holds only within the epoch it was read in.
-    pub fn content_epoch(&self) -> Result<i64, Fault> {
-        crate::local::epoch(self.conn).map_err(Fault::from)
-    }
 }
 
 /// The closure's error, carried through the store's `From<Error>` bound.

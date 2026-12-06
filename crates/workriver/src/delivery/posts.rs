@@ -65,7 +65,7 @@ impl<B: ChatStore + WorkStore + ProjectsStore> Notices<B> for ChatNotices<'_, B>
             Sender::User => (Recipient::Human, None),
             Sender::Agent(a) => (Recipient::Agent(a.clone()), Some(self.facts.agent(view, a)?.here_or(Error::NotYet)?.agent)),
         };
-        let scope = chat::scope(self.b, view, &Principal::workriver()).map_err(fault)?;
+        let scope = chat::scope(&Principal::workriver()).map_err(fault)?;
         // The system reads every place: a message here that it may not read is wrong.
         let found = |m: &crate::ids::MessageId| -> Result<Place, Error> {
             let read = self.chat.place_of(view, &scope, m).map_err(|e| fault(e.into()))?.here_or(Error::NotYet)?;

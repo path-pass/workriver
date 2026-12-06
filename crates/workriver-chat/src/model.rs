@@ -6,10 +6,8 @@ use std::fmt;
 pub use workriver_unit::{AgentId, IntentId, MachineId, MessageId, ProjectId, Read};
 use workriver_unit::{Backend, Fault, Side};
 
-pub(crate) use crate::store::{Arrival, TailKey};
-
-/// A position in a channel's publication order (chat.md 3.1); counts from 1 within a
-/// channel, its threads included.
+/// A message's place in its channel (chat.md 3.1), given when it is written: one above the
+/// channel's highest. Counts from 1 within a channel, its threads included.
 pub type Pos = i64;
 
 /// An input's place in the order the user wrote inputs in (inputs.md 1.1).
@@ -114,21 +112,13 @@ impl Places {
     }
 }
 
-/// The page machine: its number and its machine (chat.md 3.3). A number alone is not enough.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Hub {
-    pub n: i64,
-    pub machine: MachineId,
-}
-
-/// Who acts, what it may read and where it may post, as the database says now; and the page
-/// machine now. `access` builds it, anew at every call.
+/// Who acts, what it may read and where it may post, as the database says now. `access`
+/// builds it, anew at every call.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Scope {
     pub who: Who,
     pub read: Places,
     pub post: Places,
-    pub hub: Hub,
 }
 
 impl Scope {
@@ -140,16 +130,14 @@ impl Scope {
     }
 }
 
-/// The one fact of others chat needs: an intent channel's project and its team's machine
-/// (the channel's ordering machine), read from the intent's row, which another stream writes:
-/// not here while this copy does not hold that row; here and none only before the first
-/// delegation; after the intent ends or is abandoned it still answers. `node` supplies it;
-/// `work` answers it.
+/// The one fact of others chat needs: an intent channel's project, read from the intent's
+/// row, which another stream writes: not here while this copy does not hold that row; here
+/// and none only before the first delegation; after the intent ends or is abandoned it still
+/// answers. `node` supplies it; `work` answers it.
 ///
 /// A function and not a closure, as chat.md 4 says: it holds no state, so its answer is the
-/// one the records give in the view of the call. A generic `work` function is passed with its
-/// backend named (`team_of::<Sqlite>`).
-pub type TeamOf<B> = fn(&B, &<B as Backend>::View<'_>, &IntentId) -> Result<Read<Option<(ProjectId, MachineId)>>, Fault>;
+/// one the records give in the view of the call.
+pub type TeamOf<B> = fn(&B, &<B as Backend>::View<'_>, &IntentId) -> Result<Read<Option<ProjectId>>, Fault>;
 
 /// A message's one recipient (chat.md section 2).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -254,120 +242,50 @@ pub struct Message {
     pub void_requested: bool,
     pub resend_of: Option<MessageId>,
     pub created_at: String,
-    /// Its place in the channel's order; none while it is unplaced.
-    pub pos: Option<Pos>,
-    /// For a root in a page: how many replies its thread has that the channel's ordering side
-    /// placed (chat.md 4). None for a reply, and outside a page (`full`, `beginnings`).
+    /// Its place in its channel, given when it was written.
+    pub pos: Pos,
+    /// For a root in a page: how many replies its thread has (chat.md 4). None for a reply,
+    /// and outside a page (`full`, `beginnings`).
     pub replies: Option<u32>,
 }
 
 /// Where a reading goes on from, back (`older`) or forward (`newer`, `upto`); opaque, from a
-/// page before. It holds the content epoch it was read in (data.md 5.4): read in another, it
-/// is refused as gone (chat.md 4).
+/// page before. A position is a place and a `pos` (services.md 4.3): the place is the one the
+/// read names, so the cursor holds the `pos` and the way only.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Cursor(pub(crate) Mark, pub(crate) i64);
-
-/// Text as cursors write it: hex of its bytes. None for text that is not.
-fn unhex(text: &str) -> Option<String> {
-    if !text.len().is_multiple_of(2) || text.len() > 1024 || !text.is_ascii() {
-        return None;
-    }
-    let bytes: Option<Vec<u8>> = (0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok()).collect();
-    String::from_utf8(bytes?).ok()
-}
-
-fn hex(plain: &str) -> String {
-    plain.bytes().map(|b| format!("{b:02x}")).collect()
-}
-
-fn at_least(s: &str, low: i64) -> Option<i64> {
-    s.parse::<i64>().ok().filter(|n| *n >= low)
-}
+pub struct Cursor(pub(crate) Mark);
 
 impl Cursor {
-    /// The cursor as text, for a reader that hands it back as it is (an API's position): what
-    /// it holds, in hex. [`Cursor::from_text`] reads it back.
+    /// The cursor as text, for a reader that hands it back as it is (an API's position);
+    /// [`Cursor::from_text`] reads it back.
     pub fn to_text(&self) -> String {
-        let tail = |t: &Option<TailKey>| match t {
-            Some(TailKey::Ord { ord, created_at, id }) => format!("o|{ord}|{id}|{created_at}"),
-            Some(TailKey::Rest { created_at, id }) => format!("r|{id}|{created_at}"),
-            None => "-".to_string(),
-        };
-        let seen = |s: &Option<Arrival>| match s {
-            Some(a) => format!("{}.{}", a.at, a.id),
-            None => "-".to_string(),
-        };
-        hex(&format!("{}|{}", self.1, match &self.0 {
-            Mark::TailOrd { ord, created_at, id, top } => format!("o|{ord}|{top}|{id}|{created_at}"),
-            Mark::TailRest { created_at, id, top } => format!("r|{top}|{id}|{created_at}"),
-            Mark::Placed(pos) => format!("p|{pos}"),
-            Mark::After { pos, tail: t, seen: s } => format!("a|{pos}|{}|{}", seen(s), tail(t)),
-            Mark::Arrived { pos, seen: s } => format!("n|{pos}|{}", seen(s)),
+        match self.0 {
+            Mark::Back(pos) => format!("b{pos}"),
+            Mark::Forward(pos) => format!("f{pos}"),
+        }
+    }
+
+    /// A cursor [`Cursor::to_text`] wrote; none for any other text, and for a `pos` out of
+    /// what a reading makes (back from 1, forward from 0).
+    pub fn from_text(text: &str) -> Option<Cursor> {
+        let number = |s: &str, low: Pos| s.parse::<Pos>().ok().filter(|n| *n >= low && s.bytes().all(|b| b.is_ascii_digit()));
+        Some(Cursor(match text.split_at_checked(1)? {
+            ("b", pos) => Mark::Back(number(pos, 1)?),
+            ("f", pos) => Mark::Forward(number(pos, 0)?),
+            _ => return None,
         }))
     }
-
-    /// A cursor [`Cursor::to_text`] wrote; none for any other text, and for one whose numbers
-    /// are out of what a reading makes (a placed message's `pos` is 1 or more, a reading's
-    /// `top`, a forward cursor's `pos`, an `ord` and an epoch 0 or more, an arrival 1 or
-    /// more): checked here, before any read of the store.
-    pub fn from_text(text: &str) -> Option<Cursor> {
-        let plain = unhex(text)?;
-        let (epoch, plain) = plain.split_once('|')?;
-        let epoch = at_least(epoch, 0)?;
-        let parts: Vec<&str> = plain.split('|').collect();
-        let id = |s: &str| MessageId::parse(s).ok();
-        let seen = |s: &str| -> Option<Option<Arrival>> {
-            if s == "-" {
-                return Some(None);
-            }
-            let (at, m) = s.split_once('.')?;
-            Some(Some(Arrival { at: at_least(at, 1)?, id: id(m)? }))
-        };
-        let mark = match parts.as_slice() {
-            ["o", ord, top, m, created_at] => Mark::TailOrd { ord: at_least(ord, 0)?, created_at: created_at.to_string(), id: id(m)?, top: at_least(top, 0)? },
-            ["r", top, m, created_at] => Mark::TailRest { created_at: created_at.to_string(), id: id(m)?, top: at_least(top, 0)? },
-            ["p", pos] => Mark::Placed(at_least(pos, 1)?),
-            ["a", pos, s, "-"] => Mark::After { pos: at_least(pos, 0)?, tail: None, seen: seen(s)? },
-            ["a", pos, s, "o", ord, m, created_at] => Mark::After { pos: at_least(pos, 0)?, tail: Some(TailKey::Ord { ord: at_least(ord, 0)?, created_at: created_at.to_string(), id: id(m)? }), seen: seen(s)? },
-            ["a", pos, s, "r", m, created_at] => Mark::After { pos: at_least(pos, 0)?, tail: Some(TailKey::Rest { created_at: created_at.to_string(), id: id(m)? }), seen: seen(s)? },
-            ["n", pos, s] => Mark::Arrived { pos: at_least(pos, 0)?, seen: seen(s)? },
-            _ => return None,
-        };
-        Some(Cursor(mark, epoch))
-    }
 }
 
-/// Reading back from the newest goes through the unplaced tail first, newest first (its
-/// messages with an `ord`, then those without), then the placed messages by `pos`. A cursor in
-/// the tail keeps `top`, the highest `pos` placed when the reading began, and the placed
-/// messages after the tail start at it. The tail is what is not placed now: a message placed
-/// later is placed past `top` (a place is given above every `pos` there is), so it leaves the
-/// tail and the reading's forward position gives it at its place.
-///
-/// Reading forward has two cursors (chat.md 4), both with `seen`, the last arrival here up to
-/// which every message the reader passed was given (or lies older, behind its `older`), and
-/// past which none was given:
-/// - `After`, through the order, from a page read back or around a message while more
-///   remains: the `pos` reached among the placed and the place reached in the tail (none:
-///   nothing of it yet).
-/// - `Arrived`, at the end: the `pos` reached, the whole tail passed.
-///
-/// Going on gives first what came after `seen` that the reader passed: a body behind its place
-/// at or below `pos`, an unplaced message at or before the tail's place (any, at the end); `seen`
-/// moves past what it looked at. When that is all, `seen` moves to the newest arrival and the
-/// page goes on through the order: the placed past `pos`, then (for `After`) the tail past its
-/// place. So everything it gives came at or before `seen`, nothing is given twice at one
-/// position, and nothing that arrives is missed, whatever order its parts came in.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Which way a reading goes on: back, before a `pos` (`older`); forward, past one (`newer`,
+/// `upto`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mark {
-    TailOrd { ord: Ord, created_at: String, id: MessageId, top: Pos },
-    TailRest { created_at: String, id: MessageId, top: Pos },
-    Placed(Pos),
-    After { pos: Pos, tail: Option<TailKey>, seen: Option<Arrival> },
-    Arrived { pos: Pos, seen: Option<Arrival> },
+    Back(Pos),
+    Forward(Pos),
 }
 
-/// One page of a place, oldest first. An unplaced message has no `pos`.
+/// One page of a place, oldest first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Page {
     pub messages: Vec<Message>,
@@ -378,8 +296,6 @@ pub struct Page {
     /// Where the page was read up to, forward: catching up goes on from it (page.md 21.2
     /// rule 4). The same as `newer` when that is there.
     pub upto: Cursor,
-    /// The page machine this page was read under; a mark-read sends it back.
-    pub hub: Hub,
 }
 
 /// Where the user's unread messages are asked for (chat.md 4, `unread_messages`).
@@ -399,48 +315,34 @@ pub struct UnreadAt {
     pub(crate) project: ProjectId,
     pub(crate) intent: Option<IntentId>,
     pub(crate) root: Option<MessageId>,
-    pub(crate) orderer: Side,
     pub(crate) pos: Pos,
-    /// The message at `pos`, which the position names: one whose message is gone is refused.
-    pub(crate) id: MessageId,
-    /// The content epoch it was read in: in another, it is refused as gone.
-    pub(crate) epoch: i64,
 }
 
 impl UnreadAt {
     /// As text, for a reader that hands it back as it is; [`UnreadAt::from_text`] reads it.
     pub fn to_text(&self) -> String {
-        let side = match &self.orderer {
-            Side::Project => "hub".to_string(),
-            Side::Machine(m) => m.to_string(),
-        };
         let opt = |o: Option<&str>| o.unwrap_or("").to_string();
-        hex(&format!("{}|{}|{}|{side}|{}|{}|{}", self.project, opt(self.intent.as_ref().map(|i| i.as_str())), opt(self.root.as_ref().map(|r| r.as_str())), self.pos, self.id, self.epoch))
+        format!("{}|{}|{}|{}", self.project, opt(self.intent.as_ref().map(|i| i.as_str())), opt(self.root.as_ref().map(|r| r.as_str())), self.pos)
     }
 
     /// One [`UnreadAt::to_text`] wrote; none for any other text.
     pub fn from_text(text: &str) -> Option<UnreadAt> {
-        let plain = unhex(text)?;
-        let [project, intent, root, side, pos, id, epoch] = plain.split('|').collect::<Vec<_>>().try_into().ok()?;
+        let [project, intent, root, pos] = text.split('|').collect::<Vec<_>>().try_into().ok()?;
         Some(UnreadAt {
             project: ProjectId::parse(project).ok()?,
             intent: if intent.is_empty() { None } else { Some(IntentId::parse(intent).ok()?) },
             root: if root.is_empty() { None } else { Some(MessageId::parse(root).ok()?) },
-            orderer: if side == "hub" { Side::Project } else { Side::Machine(MachineId::parse(side).ok()?) },
-            pos: at_least(pos, 1)?,
-            id: MessageId::parse(id).ok()?,
-            epoch: at_least(epoch, 0)?,
+            pos: pos.parse::<Pos>().ok().filter(|p| *p >= 1 && pos.bytes().all(|b| b.is_ascii_digit()))?,
         })
     }
 }
 
-/// One page of the user's unread messages, in the mention index's order.
+/// One page of the user's unread messages, in the unread index's order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unreads {
     pub messages: Vec<Message>,
     /// Where the next page starts; none at the end.
     pub next: Option<UnreadAt>,
-    pub hub: Hub,
 }
 
 /// Unread messages for the user in one place (chat.md 3.3).
@@ -512,8 +414,6 @@ pub enum Refusal {
     /// Only the user has this (a read position, a void, a resend, the unread counts, a
     /// subscription).
     NotTheUser,
-    /// The read or mark-read carries another page machine than the present one: reload.
-    OtherPageMachine,
     /// The message is not an input of the user that can still be voided.
     NotVoidable,
     /// The message may not be resent (chat.md 4, `resend`).
@@ -523,9 +423,6 @@ pub enum Refusal {
     /// A cursor of the other way: `read` goes back from an `older`, `read_after` forward from
     /// a `newer` or an `upto`.
     WrongWay,
-    /// The message a position names is no longer where it named it (page.md 21.2 rule 4, "its
-    /// anchor is gone"): removed, as a whole content replaced by a sync can remove one.
-    Gone,
 }
 
 impl fmt::Display for Refusal {
@@ -540,11 +437,9 @@ impl fmt::Display for Refusal {
             Refusal::Routing(why) | Refusal::NotResendable(why) => f.write_str(why),
             Refusal::TurnOfAnother => f.write_str("the turn is not the author's"),
             Refusal::NotTheUser => f.write_str("only the user has this"),
-            Refusal::OtherPageMachine => f.write_str("read under another page machine: reload"),
             Refusal::NotVoidable => f.write_str("not an input of the user that can still be voided"),
             Refusal::TooMany => f.write_str("more ids than one read takes"),
             Refusal::WrongWay => f.write_str("a cursor of the other way"),
-            Refusal::Gone => f.write_str("the message the position names is gone: read again from the start"),
         }
     }
 }

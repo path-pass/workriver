@@ -207,7 +207,7 @@ fn a_take_back_ends_what_waits_and_not_what_was_handed() {
     k.arrive(&k.me());
     take(&k, &c.x.id, 1, &free()).unwrap();
     let user = k.w.n.user_of();
-    let scope = k.w.n.b.read(|v| workriver::access::chat::scope(k.w.n.b, v, &user.principal(v)?)).unwrap();
+    let scope = k.w.n.b.read(|v| workriver::access::chat::scope(&user.principal(v)?)).unwrap();
     for m in [&handed, &waiting, &unseen] {
         k.w.n.b.write(&Side::Project, |u| k.w.n.chat.request_void(u, &scope, m.clone()).map_err(workriver::access::Error::from)).unwrap();
     }
@@ -229,7 +229,7 @@ fn the_reaction_to_take_backs_ends_what_waits() {
     let m = k.post(&c, Who::Human, Recipient::Agent(c.x.id.clone()), "never mind");
     k.arrive(&k.me());
     let user = k.w.n.user_of();
-    let scope = k.w.n.b.read(|v| workriver::access::chat::scope(k.w.n.b, v, &user.principal(v)?)).unwrap();
+    let scope = k.w.n.b.read(|v| workriver::access::chat::scope(&user.principal(v)?)).unwrap();
     k.w.n.b.write(&Side::Project, |u| k.w.n.chat.request_void(u, &scope, m.clone()).map_err(workriver::access::Error::from)).unwrap();
     k.on(&k.me(), |d, u| d.take_backs(u, 50));
     assert_eq!(k.row(&k.me(), &thing(&m)).state, State::TakenBack);
@@ -289,7 +289,7 @@ fn a_post_without_a_place_goes_where_the_message_of_its_turn_is() {
     let turn = Turn { agent: c.x.id.clone(), generation: 1, n: 5 };
     let bound = k.w.n.b.read(|v| k.d().bound(v, &k.me(), &turn)).unwrap();
     assert_eq!(bound, Some(m.clone()));
-    let scope = k.w.n.b.read(|v| workriver::access::chat::scope_of(k.w.n.b, v, &c.x, None)).unwrap();
+    let scope = workriver::access::chat::scope_of(&c.x, None).unwrap();
     let place = k.w.n.b.read(|v| workriver::access::chat::post_place(k.w.n.chat, v, &scope, None, bound.as_ref())).unwrap();
     assert_eq!(place.root, None);
     let other = Turn { n: 6, ..turn };
@@ -540,7 +540,7 @@ fn every_bounded_pass_of_the_take_back_reaction_makes_progress() {
     k.arrive(&k.me());
     let n = &k.w.n;
     let user = n.user_of();
-    let scope = n.b.read(|v| workriver::access::chat::scope(n.b, v, &user.principal(v)?)).unwrap();
+    let scope = n.b.read(|v| workriver::access::chat::scope(&user.principal(v)?)).unwrap();
     for m in &ms {
         n.b.write(&Side::Project, |u| n.chat.request_void(u, &scope, m.clone()).map_err(workriver::access::Error::from)).unwrap();
     }

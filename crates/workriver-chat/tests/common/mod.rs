@@ -1,4 +1,4 @@
-//! Machines as data directories with chat's tables over the real SQLite backend, the scopes
+//! A machine as a data directory with chat's tables over the real SQLite backend, the scopes
 //! `access` would build, `work`'s answer to `team_of`, and a stand-in record of another owner
 //! (`task`) to post with. Tests go through `Chat`'s functions; the port is not reachable.
 #![allow(dead_code)]
@@ -9,21 +9,17 @@ use std::sync::atomic::{AtomicI64, Ordering};
 
 use tempfile::TempDir;
 use workriver_chat::*;
-use workriver_store::rusqlite::{self, Connection, OptionalExtension, params};
-use workriver_store::{Schema, Sqlite, Stream, Streams, Table, Version, fault};
+use workriver_store::rusqlite::{self, Connection, params};
+use workriver_store::{Schema, Sqlite, Streams, Table, Version, fault};
 use workriver_unit::{Backend, Fault, FaultKind, Side};
 
-pub const H: &str = "0193a000-0000-7000-8000-0000000000aa";
 pub const X: &str = "0193a000-0000-7000-8000-0000000000bb";
-pub const G: &str = "0193a000-0000-7000-8000-0000000000cc";
 
 pub const PROJECT: &str = "0193a000-0000-7000-8000-0000000000d1";
 /// An intent delegated to X.
 pub const INTENT: &str = "0193a000-0000-7000-8000-0000000000e1";
 /// Another intent delegated to X.
 pub const OTHER_INTENT: &str = "0193a000-0000-7000-8000-0000000000e2";
-/// An intent delegated to the page machine H itself.
-pub const HOME_INTENT: &str = "0193a000-0000-7000-8000-0000000000e3";
 /// An intent not delegated yet.
 pub const DRAFT: &str = "0193a000-0000-7000-8000-0000000000e9";
 
@@ -55,41 +51,25 @@ pub fn intent(id: &str) -> IntentId {
 
 /// `work`'s answer, as `node` would hand it to chat.
 /// An intent it does not know is a draft, here.
-pub fn team_of(_: &Sqlite, _: &<Sqlite as Backend>::View<'_>, i: &IntentId) -> Result<Read<Option<(ProjectId, MachineId)>>, Fault> {
+pub fn team_of(_: &Sqlite, _: &<Sqlite as Backend>::View<'_>, i: &IntentId) -> Result<Read<Option<ProjectId>>, Fault> {
     Ok(Read::Here(match i.as_str() {
-        INTENT | OTHER_INTENT => Some((project(), mid(X))),
-        HOME_INTENT => Some((project(), mid(H))),
+        INTENT | OTHER_INTENT => Some(project()),
         _ => None,
     }))
-}
-
-/// `work`'s answer as it reads the delegation in the current view: an intent's project and
-/// team machine, from a stand-in row of P (none: a draft).
-pub fn delegated(_: &Sqlite, v: &<Sqlite as Backend>::View<'_>, i: &IntentId) -> Result<Read<Option<(ProjectId, MachineId)>>, Fault> {
-    let found: Option<(String, String)> = v
-        .conn()
-        .query_row("SELECT project_id, team FROM delegation WHERE id = ?1", [i.as_str()], |r| Ok((r.get(0)?, r.get(1)?)))
-        .optional()
-        .map_err(fault)?;
-    Ok(Read::Here(found.map(|(p, t)| (ProjectId::parse(&p).unwrap(), mid(&t)))))
 }
 
 /// Another owner's record, written in the same unit as a post (chat.md 4).
 const TASK: Table = Table { name: "task", columns: &["id", "owner", "thread_root"], key: &["id"], streams: Streams::Machine, places: workriver_store::Places::Anywhere };
 
-/// `work`'s delegation of an intent to its team machine, a row of P.
-const DELEGATION: Table = Table { name: "delegation", columns: &["id", "owner", "project_id", "team"], key: &["id"], streams: Streams::Project, places: workriver_store::Places::Anywhere };
-
 fn step(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch(
-        "CREATE TABLE task(id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, thread_root TEXT);
-         CREATE TABLE delegation(id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, project_id TEXT NOT NULL, team TEXT NOT NULL);",
+        "CREATE TABLE task(id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, thread_root TEXT);",
     )
 }
 
 /// The other owners' tables, with chat's whole share, as `node` assembles them.
 pub fn schema() -> Schema {
-    Schema::new(vec![Version { tables: vec![TASK, DELEGATION], step }]).unwrap().with_part(workriver_chat::sqlite::part()).unwrap()
+    Schema::new(vec![Version { tables: vec![TASK], step }]).unwrap().with_part(workriver_chat::sqlite::part()).unwrap()
 }
 
 /// One machine: its data directory, its backend, chat over it, and the inputs' counter the
@@ -108,13 +88,6 @@ pub fn node(id: &'static str) -> Node {
     let dir = TempDir::new().unwrap();
     let b = Arc::new(Sqlite::open(&dir.path().join("main.sqlite"), &mid(id), &schema()).unwrap());
     Node { chat: Chat::<Sqlite>::new(Arc::clone(&b), team_of), b, dir, me: id, ord: AtomicI64::new(0) }
-}
-
-/// A machine whose `team_of` reads the delegation rows of its copy of P ([`delegated`]).
-pub fn node_delegating(id: &'static str) -> Node {
-    let dir = TempDir::new().unwrap();
-    let b = Arc::new(Sqlite::open(&dir.path().join("main.sqlite"), &mid(id), &schema()).unwrap());
-    Node { chat: Chat::<Sqlite>::new(Arc::clone(&b), delegated), b, dir, me: id, ord: AtomicI64::new(0) }
 }
 
 impl Node {
@@ -163,7 +136,7 @@ impl Node {
     }
 
     pub fn page(&self, scope: &Scope, place: Place) -> Page {
-        self.read(|v| self.chat.read(v, scope, place.clone(), None, 50, hub())).unwrap()
+        self.read(|v| self.chat.read(v, scope, place.clone(), None, 50)).unwrap()
     }
 
     pub fn texts(&self, scope: &Scope, place: Place) -> Vec<String> {
@@ -172,10 +145,6 @@ impl Node {
 
     pub fn full(&self, id: &MessageId) -> Message {
         self.read(|v| self.chat.full(v, &user(), id.clone())).unwrap()
-    }
-
-    pub fn order_arrived(&self, side: &Side, limit: u32) -> u32 {
-        self.write(side, |u| self.chat.order_arrived(u, side, limit)).unwrap()
     }
 
     /// Writes the stand-in task and its announcing message in one unit, and fails after
@@ -191,44 +160,12 @@ impl Node {
         })
     }
 
-    /// Delegates `intent` to `team` in P, as `work` would.
-    pub fn delegate(&self, intent: &str, team: &str) {
-        self.write(&Side::Project, |u| {
-            u.conn().execute("INSERT INTO delegation(id, owner, project_id, team) VALUES (?1, ?2, ?3, ?4)", params![intent, u.owner(), PROJECT, team]).map_err(fault)?;
-            Ok(())
-        })
-        .unwrap()
-    }
-
     pub fn tasks(&self) -> Vec<(String, String)> {
         let r = self.b.read_handle().reader().unwrap();
         let mut st = r.prepare("SELECT id, thread_root FROM task ORDER BY id").unwrap();
         st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|r| r.unwrap()).collect()
     }
 
-    /// The packets of `stream` this machine holds.
-    pub fn packets(&self, stream: &Stream) -> usize {
-        self.b.read_handle().packets_after(stream, 0).unwrap().unwrap().len()
-    }
-
-    /// Carries every packet of `stream` from `self` to `to` that `to` lacks.
-    pub fn carry(&self, to: &Node, stream: &Stream) {
-        let have = to.b.read_handle().progress(stream).unwrap().map_or(0, |p| p.mark.seq);
-        for p in self.b.read_handle().packets_after(stream, have).unwrap().unwrap() {
-            to.b.apply(&p).unwrap();
-        }
-    }
-
-    /// Replaces this machine's copy of P by `from`'s, as a page machine with a higher number
-    /// would (sync.md 5).
-    pub fn take_p_whole(&self, from: &Node) {
-        let whole = from.b.read_handle().build_whole(&Stream::PROJECT).unwrap();
-        self.b.apply_whole(&whole, workriver_store::Replace::Regardless).unwrap();
-    }
-}
-
-pub fn hub() -> Hub {
-    Hub { n: 1, machine: mid(H) }
 }
 
 pub fn project_main() -> Place {
@@ -248,7 +185,7 @@ pub fn in_thread(root: &MessageId) -> Place {
 }
 
 fn scope(who: Who, places: Places) -> Scope {
-    Scope { who, read: places.clone(), post: places, hub: hub() }
+    Scope { who, read: places.clone(), post: places }
 }
 
 pub fn user() -> Scope {

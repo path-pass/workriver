@@ -153,7 +153,7 @@ fn main() {
                 Ok(r) => {
                     let rows: serde_json::Map<String, serde_json::Value> = r.rows.iter().map(|(k, v)| (k.clone(), (*v).into())).collect();
                     let out = serde_json::json!({"profile": r.profile, "seed": r.seed, "seconds": r.seconds, "bytes": r.bytes, "output_files": r.output_files, "output_rows": r.output_rows, "rows": rows,
-                        "spent": {"forward_and_apply": r.spent.forward.as_secs_f64(), "order_arrived": r.spent.order.as_secs_f64(), "arrive_messages": r.spent.arrive.as_secs_f64(), "output_files": r.spent.output.as_secs_f64()}});
+                        "spent": {"forward_and_apply": r.spent.forward.as_secs_f64(), "arrive_messages": r.spent.arrive.as_secs_f64(), "output_files": r.spent.output.as_secs_f64()}});
                     println!("{out}");
                     0
                 }

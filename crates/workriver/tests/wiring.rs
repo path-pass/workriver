@@ -23,7 +23,7 @@ use workriver_unit::{Backend, FaultKind, Side};
 
 /// The user's chat scope, as `access` builds it in a view.
 fn user_scope(w: &World) -> Scope {
-    w.n.b.read(|v| chat::scope(w.n.b, v, &w.user.principal(v)?)).unwrap()
+    w.n.b.read(|v| chat::scope(&w.user.principal(v)?)).unwrap()
 }
 
 /// The scope and generation of an agent that is not the caller, as the runtime has them in
@@ -32,7 +32,7 @@ fn user_scope(w: &World) -> Scope {
 fn target_in(w: &World, v: &View<'_>, agent: &AgentId) -> Result<(Scope, u32), Error> {
     let row = Others::agent(w.n.stand, v, agent)?.expect("the agent's row");
     let blind = Facts::blind(w.n.stand, v, agent)?.here_or(|w| Error::Missing(w.into()))?;
-    Ok((chat::scope_of(w.n.b, v, &row.agent, blind.as_ref())?, row.agent.generation))
+    Ok((chat::scope_of(&row.agent, blind.as_ref())?, row.agent.generation))
 }
 
 fn scope_of(w: &World, agent: &AgentId) -> Scope {
@@ -43,7 +43,7 @@ fn scope_of(w: &World, agent: &AgentId) -> Scope {
 /// its replies).
 fn all(w: &World, place: &Place) -> Vec<Message> {
     let scope = user_scope(w);
-    let page = w.n.b.read(|v| w.n.chat.read(v, &scope, place.clone(), None, 200, scope.hub.clone())).unwrap();
+    let page = w.n.b.read(|v| w.n.chat.read(v, &scope, place.clone(), None, 200)).unwrap();
     assert!(page.older.is_none(), "one page holds the place");
     page.messages
 }
@@ -205,10 +205,9 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
     let lead_author = Author::Agent(lead.clone());
     let manager_side = Some(Side::Project);
 
-    // The intent's main line: the tasks' roots, the handoff, the request and the result, in
-    // the order the team's machine placed them, each showing its own record; the manager's
-    // turn, showing the `merge` row that holds it, was written on the page machine's side and
-    // waits at the end, unplaced, until the team's machine places it.
+    // The intent's main line, in the order written (`pos`): the tasks' roots, the handoff, the
+    // request, the manager's turn (showing the `merge` row that holds it, written on the page
+    // machine's side) and the result, each showing its own record.
     let main = all(w, &intent_channel(&intent));
     let shown: Vec<_> = main.iter().map(card).collect();
     assert_eq!(shown, vec![
@@ -217,18 +216,15 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
         ("task", gate.as_str(), system.clone(), None, None),
         ("line", line.as_str(), lead_author.clone(), Some(Recipient::Manager), manager_side.clone()),
         ("merge_request", request.as_str(), lead_author.clone(), Some(Recipient::Manager), manager_side.clone()),
-        ("merge_result", request.as_str(), lead_author.clone(), Some(Recipient::Manager), manager_side.clone()),
         ("merge", merge.as_str(), Author::Agent(w.manager.id.clone()), Some(Recipient::Teamlead), Some(on_me.clone())),
+        ("merge_result", request.as_str(), lead_author.clone(), Some(Recipient::Manager), manager_side.clone()),
     ]);
-    assert!(main[..6].iter().all(|m| m.pos.is_some() && m.ord.is_none() && stream_of(w, &m.id) == machine_stream(&me)));
-    let turn = &main[6];
-    assert_eq!((turn.pos, turn.ord.is_some(), stream_of(w, &turn.id)), (None, true, project_stream()));
+    assert!([0, 1, 2, 3, 4, 6].iter().all(|&k| main[k].ord.is_none() && stream_of(w, &main[k].id) == machine_stream(&me)));
+    assert!(main.windows(2).all(|p| p[0].pos < p[1].pos), "in pos order");
+    let turn = &main[5];
+    assert_eq!((turn.ord.is_some(), stream_of(w, &turn.id)), (true, project_stream()));
     // The tasks' threads are under their roots.
     assert_eq!([&t_impl.thread_root, &t_review.thread_root, &t_gate.thread_root], [&main[0].id, &main[1].id, &main[2].id]);
-    // The team's machine places what arrived from the page machine's side.
-    assert_eq!(w.n.b.write(&on_me, |u| w.n.chat.order_arrived(u, &on_me, 10)).unwrap(), 1);
-    let placed = all(w, &intent_channel(&intent));
-    assert!(placed[6].id == turn.id && placed[6].pos > placed[5].pos);
 
     // The implementation's thread: "assigned to you" to the worker, the delivery note to the
     // teamlead, which the task keeps as its delivery and reads back from chat.
@@ -274,7 +270,7 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
     assert!(to_worker[0].1.starts_with(&format!("From agent {lead} (teamlead)")));
     // The manager, on the page machine's side: the handoff, the request, the result.
     let to_manager = handed(&k, &w.manager.id, &Side::Project);
-    assert_eq!(to_manager.iter().map(|(m, _)| m.clone()).collect::<Vec<_>>(), vec![main[3].id.clone(), main[4].id.clone(), main[5].id.clone()]);
+    assert_eq!(to_manager.iter().map(|(m, _)| m.clone()).collect::<Vec<_>>(), vec![main[3].id.clone(), main[4].id.clone(), main[6].id.clone()]);
     // Nothing more waits for anyone; the user's is not a delivery.
     for (a, side) in [(&lead, &on_me), (&worker.id, &on_me), (&reviewer.id, &on_me), (&w.manager.id, &Side::Project)] {
         assert!(hand_over(&k, a, side).is_none());
@@ -370,7 +366,7 @@ fn the_page_machine_s_notices_carry_an_ord_and_reach_a_live_teamlead_in_that_ord
     ]);
     assert_eq!((p_side[0].text.as_str(), p_side[1].text.as_str()), ("Your turn to merge branch feat/x.", "take main in first"));
     assert!(p_side[0].ord < p_side[1].ord);
-    assert!(p_side.iter().all(|m| stream_of(w, &m.id) == project_stream() && m.pos.is_none()));
+    assert!(p_side.iter().all(|m| stream_of(w, &m.id) == project_stream()));
     // Every other message of the channel is the team machine's own, with no `ord`.
     assert!(main.iter().filter(|m| m.ord.is_none()).all(|m| stream_of(w, &m.id) == machine_stream(&w.n.me)));
     // The teamlead is handed both, in `ord` order: they arrive in it.
@@ -427,7 +423,7 @@ fn a_post_that_names_no_place_answers_where_its_turn_s_delivery_was() {
         .write(&on_me, |u| {
             let view = Sqlite::view(u);
             let pr = wc.principal(view)?;
-            let by = chat::scope(w.n.b, view, &pr)?;
+            let by = chat::scope(&pr)?;
             let bound = k.d().bound(view, &on_me, &turn)?;
             let at = chat::post_place(chat, view, &by, None, bound.as_ref())?;
             let team = work::team_of(w.n.b, view, &t.intent)?.here_or(|w| Error::Missing(w.into()))?;
@@ -466,8 +462,8 @@ fn a_manager_reaches_every_intent_channel_of_its_project_and_no_other() {
     let refused = w.n.b.read(|v| authorize(&w.mc.principal(v)?, Action::ReadChat, &Target::place(&elsewhere, place.clone())).map(|_| ()));
     assert!(matches!(refused, Err(Error::NotAllowed(_))), "{refused:?}");
     // Chat applies the same rule with `team_of`: the manager's scope reads the channel.
-    let scope = w.n.b.read(|v| chat::scope(w.n.b, v, &w.mc.principal(v)?)).unwrap();
-    assert!(w.n.b.read(|v| w.n.chat.read(v, &scope, place.clone(), None, 10, scope.hub.clone())).is_ok());
+    let scope = w.n.b.read(|v| chat::scope(&w.mc.principal(v)?)).unwrap();
+    assert!(w.n.b.read(|v| w.n.chat.read(v, &scope, place.clone(), None, 10)).is_ok());
 }
 
 #[test]
@@ -502,8 +498,9 @@ fn a_team_s_handoff_is_a_notice_to_the_manager_showing_its_team_and_work_reads_b
 }
 
 #[test]
-fn a_command_needs_the_page_machine_s_row_only_when_it_posts() {
-    // Review P3-2: with no hub row, adding a line passed and editing it was refused.
+fn a_command_needs_no_page_machine_row() {
+    // Chat's scope reads no page machine: a command that posts, like one that does not, goes
+    // through with no hub row.
     let w = World::new();
     let t = w.team("no hub");
     let line = w.line(&t, Some(&w.remote));
@@ -511,19 +508,16 @@ fn a_command_needs_the_page_machine_s_row_only_when_it_posts() {
     let other = w.work().add_line(&t.tl, &t.intent, &NewLine { title: "another".into(), ..NewLine::default() }).unwrap();
     w.work().edit_line(&t.tl, &line, &work::LineEdit { title: Some("renamed".into()), ..work::LineEdit::default() }).unwrap();
     w.work().drop_line(&t.tl, &other).unwrap();
-    // A command that posts is refused, and writes nothing.
-    let closed = w.work().close_line(&t.tl, &line, "the handoff");
-    assert!(matches!(&closed, Err(Error::Invalid(why)) if why.contains("no page machine")), "{closed:?}");
-    w.work().edit_line(&t.tl, &line, &work::LineEdit { title: Some("still open".into()), ..work::LineEdit::default() }).unwrap();
+    w.work().close_line(&t.tl, &line, "the handoff").unwrap();
 }
 
 #[test]
 fn a_storage_fault_under_the_handoff_s_reading_keeps_its_kind() {
-    // Review P3-1: a broken read of the page machine came back as a refusal.
+    // Review P3-1: a broken read under the handoff's check came back as a refusal.
     let w = World::new();
     let t = w.team("broken");
     let handoff = w.work().finish_team(&t.tl, &t.intent, "what the team did").unwrap();
-    w.n.raw().execute_batch("ALTER TABLE hub RENAME TO hub_gone").unwrap();
+    w.n.raw().execute_batch("ALTER TABLE message RENAME TO message_gone").unwrap();
     let got = w.n.b.read(|v| Others::ordered_in(w.n.stand, v, &handoff, &intent_channel(&t.intent)));
     assert!(matches!(&got, Err(f) if f.kind == FaultKind::Broken), "{got:?}");
 }
