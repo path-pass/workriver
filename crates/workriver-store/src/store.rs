@@ -99,16 +99,6 @@ impl Store {
     pub fn rebase_own_project(&self) -> Result<()> {
         local::rebase(&self.conn, &Stream::PROJECT, self.version)
     }
-
-    /// Deletes the packets of `stream` that every registered peer has (`peers`: the seq each
-    /// has applied, offline ones included), and those beyond the `keep` newest for a peer
-    /// that stays away: past the limit that peer is sent the whole content. Returns how many
-    /// were deleted.
-    pub fn trim(&self, stream: &Stream, peers: &[i64], keep: u32) -> Result<usize> {
-        let Some(here) = local::progress(&self.conn, "main", stream)? else { return Ok(0) };
-        let all_have = peers.iter().copied().min().unwrap_or(here.mark.seq);
-        local::delete_packets(&self.conn, stream, all_have.max(here.mark.seq.saturating_sub(i64::from(keep))))
-    }
 }
 
 /// Version `n`'s step, local and not captured, in one transaction with the version's change

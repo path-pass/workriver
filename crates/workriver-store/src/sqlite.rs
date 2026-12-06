@@ -204,11 +204,6 @@ impl Sqlite {
         self.store().rebase_own_project()
     }
 
-    /// [`Store::trim`].
-    pub fn trim(&self, stream: &Stream, peers: &[i64], keep: u32) -> Result<usize> {
-        self.store().trim(stream, peers, keep)
-    }
-
     /// [`Store::apply`]; what it changed reaches the hook.
     pub fn apply(&self, p: &Packet) -> Result<Applied> {
         let applied = self.store().apply(p)?;

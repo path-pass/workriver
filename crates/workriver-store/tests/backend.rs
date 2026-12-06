@@ -560,8 +560,7 @@ fn the_stream_api_is_reached_through_the_backend() {
     notes::write(&a.b, &mine(A), &note("n1", "one")).unwrap();
     assert_eq!(a.b.machine(), &m(A));
     assert_eq!(a.b.schema_version(), 1);
-    assert_eq!(a.b.trim(&m(A), &[1], 0).unwrap(), 1);
-    assert!(a.b.read_handle().packets_after(&m(A), 0).unwrap().is_none(), "trimmed");
+    assert_eq!(a.b.read_handle().packets_after(&m(A), 0).unwrap().map(|p| p.len()), Some(1));
 }
 
 #[test]
