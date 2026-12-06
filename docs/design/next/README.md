@@ -31,7 +31,7 @@ round 3 > revision 3.
 |---|---|---|
 | This file | Overview, glossary, what is fixed, architecture, state machines, flows, segments and N1's acceptance, objections, open questions | Fixed, except sections 8 and 9.2 |
 | [data.md](data.md) | Ownership and streams, the writer of every record, ids, transactions, packets, tables | **Fixed** |
-| [delivery.md](delivery.md) | **Everything sent to an agent**: the four kinds, the nine states, the one table of transitions, the evidence, the order as numbers, taking and handing: seven base rules, and everything else derived from them | **Fixed** (new in 3.5) |
+| [delivery.md](delivery.md) | **Everything sent to an agent**: the four kinds, the eight states, the one table of transitions, the evidence, the order as numbers, taking and handing: seven base rules, and everything else derived from them | **Fixed** (new in 3.5) |
 | [inputs.md](inputs.md) | The four kinds of input, the five words of the page, the gate answer and the sweep, the fence, the gate, the case table (52 cells) | **Fixed** |
 | [chat.md](chat.md) | Channels and threads, the one recipient, a message's order number and form, the interface, who reads and posts | **Fixed** (its section 9: direction) |
 | [permissions.md](permissions.md) | The permission inventory: every way in, one row each | **Fixed** (new in 3.1) |
@@ -183,7 +183,7 @@ tables or meanings. All are decided now. "3.1" marks what this correction added 
 | 12 | The whole content of a stream: same format and apply, replaces everything of that owner at a watermark | [data.md](data.md) §5.4 | |
 | 13 | Schema changes are free: equal versions to sync, the same migration everywhere, **every stream sent whole once after it, each row converted from itself alone** | [data.md](data.md) §5.5 | 3.1 |
 | 14 | An input is a row in P with `ord` (a counter row of P) and the side that must answer; what became of it (a delivery, or a receipt) is keyed by the input's id and `owner`, and read only from that side | [inputs.md](inputs.md) §1.1 | 3.1, 3.5 |
-| 15 | **One state per delivery, nine values, changed only by a row of the one transition table and only by the side that keeps it; five words on the page.** A receipt (a gate answer, a sweep) keeps progress and result as two columns | [delivery.md](delivery.md) §3, §4; [inputs.md](inputs.md) §1.2 | 3.5 (replaces 3.1's) |
+| 15 | **One state per delivery, eight values, changed only by a row of the one transition table and only by the side that keeps it; five words on the page.** A receipt (a gate answer, a sweep) keeps progress and result as two columns | [delivery.md](delivery.md) §3, §4; [inputs.md](inputs.md) §1.2 | 3.5 (replaces 3.1's) |
 | 16 | **The sidecar takes, the daemon commits `handed` and then gives one, the sidecar acts and reports, the daemon writes the state. The sidecar marks `possibly_issued` before it writes and acts once per action id; a delivery has at most one attempt that may have reached its object (one provably not written waits again). One message in progress per agent, one answer per request. Only evidence that names the delivery moves it; `unknown` can only become `effect`** | [delivery.md](delivery.md) §2, §4, §5; [inputs.md](inputs.md) §1.3; [runtime.md](runtime.md) §2 | 3.5 (replaces 3.1's) |
 | 17 | **One predicate, "project state is current", holds back the arrival of an input and starting a team from a delegation, and nothing else.** Inputs then arrive in `ord`, and arrival asks nothing about any agent; settled means the team's row is `stopped`; history triggers nothing | [inputs.md](inputs.md) §1.6 | 3.1 |
 | 18 | **A close is a fence from its arrival; a launch writes its row before spawning, and a close asked while an agent is starting waits as a delivery (decision 86); what the user closed only the user starts again**. An unbound agent is observed again on child exit or lock release, with the two file and process checks in §2.6 | [inputs.md](inputs.md) §2.4, [sidecar.md](sidecar.md) §2.6 | 3.1 |
@@ -275,7 +275,7 @@ In the user's words. The numbers are the ones the decisions were recorded under.
 | 93 (2026-12-01) | «不正常退出按进程树我能理解»; «进程树可以» | At a close the harness is first asked to exit the normal way; what is still there and is tied to the agent by the process tree read while the harness lived, or by its session, is ended, marker readable or not, each after its pid and start time are checked again. A crash goes by the marker | [sidecar.md](sidecar.md) §6.1, §6.4; [runtime.md](runtime.md) §5 |
 | 94 (2026-12-01) | Recorded on the intent | When a dead agent is recovered, what its previous start left is ended before the new start, and the restart message says so | [sidecar.md](sidecar.md) §6.4, §9; [runtime.md](runtime.md) §7 |
 | 95 (2026-12-01) | «死掉的时候显示个重启按钮不就行了» | After the user force-ends an agent that does not answer, it stays ended and its line shows a start button; it is not started again by itself. A manager or a teamlead that really crashed is still recovered | [sidecar.md](sidecar.md) §6.4; [runtime.md](runtime.md) §7 |
-| 96 (2026-12-01) | «CODEX_THREAD_ID 这个环境变量呢»; «加上» | For Codex, `CODEX_THREAD_ID` equal to the agent's session is a second marker: an extra clue, within its stated limits | [sidecar.md](sidecar.md) §6.1 to §6.3, §10; [runtime.md](runtime.md) §5 |
+| 96 (2026-12-01) | «CODEX_THREAD_ID 这个环境变量呢»; «加上» | For Codex, `CODEX_THREAD_ID` equal to the agent's session is a second marker: an extra clue, within its stated limits. **Removed on 2026-12-06** | [sidecar.md](sidecar.md) §6.1 to §6.3, §10; [runtime.md](runtime.md) §5 |
 | 97 (2026-12-01) | «codex的事件不是记录在sqllite里吗？»; «那就做办法1 办法二那个不要» | The recorded `tool` event keeps the command's process; a crash sweep also takes the session of each recorded command process. Nothing is listed by working directory; the page says what is left can be ended by hand or by restarting the machine | [sidecar.md](sidecar.md) §4.3, §6.3, §6.4 |
 | 98 (2026-12-01) | «sqllite不要删字段 返回的全部都保存下来» | The sidecar's file keeps what the harness returns whole: each frame as received, beside the mapped fields | [sidecar.md](sidecar.md) §4.1, §4.3, §7 |
 | 99 (2026-12-01) | «我要的就是完整的输出 结果上是完整的原始帧就可以» | What is kept whole is the complete output: the completed item's frame. A streamed delta keeps its mapped text and no raw frame | [sidecar.md](sidecar.md) §4.1, §7 |
@@ -299,7 +299,7 @@ In the user's words. The numbers are the ones the decisions were recorded under.
 | 117 | «谁发的告诉谁啊» | One rule for what did not get through: whoever sent it is told, nobody else. A message the system wrote has no sender. A sender that can no longer be told: nothing further. Replaces 115 | [delivery.md](delivery.md) §10 |
 | 118 | «人发的needs you ， anget发的告诉他不行了» | Completes 117: what the user sent and did not get through appears under "needs you", besides its state; what an agent sent: that agent is told by the one system message of 114 | [delivery.md](delivery.md) §10; section 5.2 |
 | 119 | Confirmed 2026-12-02 | The base rule changes: an attempt is recorded before it is made, and a delivery has **at most one attempt that may have reached the object**. A delivery whose attempt provably was not made (the sidecar reports it wrote nothing, or a dead generation's readable file has no mark) goes back to `waiting` with its numbers and is taken again. Written with an outcome not known stays `unknown` and is never given again by itself. The resend button stays not done (113) | [delivery.md](delivery.md) §2 (B4), rows 14a and 17, §5.2 |
-| 120 | Confirmed 2026-12-02 | A stop that was written while its turn ended another way ends `no_effect` (tried, and known not true), not `moot`. The page says "did not take effect: the turn ended another way" | [delivery.md](delivery.md) row 14, §5.1 |
+| 120 | Confirmed 2026-12-02 | **Replaced on 2026-12-06**: a stop is done when its interrupt has been written or the turn has ended, whichever comes first; nothing is concluded about why the turn ended. Before: a stop that was written while its turn ended another way ends `no_effect` (tried, and known not true), not `moot`. The page says "did not take effect: the turn ended another way" | [delivery.md](delivery.md) row 14, §5.1 |
 | 121 | Confirmed 2026-12-02 | A stop may end `unknown`: it was written, and then the harness died or the outcome is in doubt. `unknown` is no longer for a message and an answer only | [delivery.md](delivery.md) rows 15, 17, 17a and 25, §5.1, §5.2 |
 | 122 | Confirmed 2026-12-02 | The sidecar states in `hello`, from version 1 on, which kinds of request and which shapes of answer it can carry out. The daemon hands a sidecar only what it stated; anything else keeps waiting and the page says why ("this agent's running sidecar is older"; a message or a close is delivered after the agent's restart, an answer or a stop ends "not delivered" with that generation). The outcome "not written: not supported" is removed | [delivery.md](delivery.md) §2, row 7, §7; [sidecar.md](sidecar.md) §3.2, §3.3 |
 | 123 | «不处理» | After a loss of power that loses the sidecar's "about to write" mark, one message that was written goes back to waiting and is written twice. Known and accepted: one duplicated message, nothing damaged, nothing lost. Not handled: no `fullfsync`, no measurement for it | [sidecar.md](sidecar.md) §4.1 |
@@ -331,9 +331,26 @@ In the user's words. The numbers are the ones the decisions were recorded under.
 | 152 (2026-12-04) | The user, on signing the client | The first client is not signed with an Apple Developer ID: it comes from workriver's own brew tap, and the system's quarantine is handled at install. The user has a developer account, so the packaging leaves the place for signing and notarization. An agent never asks the user for credentials | [client.md](client.md) 5 |
 | 153 (2026-12-04) | The user, on which systems | The first client is for macOS only: the user's decision, not a consequence of decision 143. On Linux the core alone is installed and the page is opened in a browser | [client.md](client.md) 2 |
 | 137 (2026-12-03) | «sidecar接受停止 不应该是先扣下来 agent回复收到，sidercar执行停止吗»; «主服务扣住也一样，就是sidecar没收到回复的时候说我现在不接受吧？»; of a harness that never answers: «卡死了是别的问题？ 能检测到卡死吧，长时间没动静之类的» | **A stop is handed only when it can be carried out.** The sidecar's `take` states a turn that can be stopped only once the harness has named its turn (for Codex: the turn id is known, so the interrupt can be written). Given earlier, while a prompt is written and not yet answered, the stop waits in the daemon's database ("not delivered", waiting); the harness's answer changes the situation, the sidecar takes again and the stop is carried out. This replaces the merged behaviour (the stop read at once, nothing written, the turn ended, the stop "not delivered: that turn has ended") and the designer's reading of the same day (the stop "took effect"): in that window the harness most likely runs the prompt, so neither was true. Consequences: a stop settles no unconfirmed prompt, so decision 87's list loses "the user's stop"; if the harness never answers, the stop keeps waiting and the prompt stays in progress, and the way out is the close. A stuck harness is another matter: the time a prompt has been unconfirmed is known and shown, and nothing is settled by it (decision 87 stands). **Not confirmed, the manager's proposal for the page's build**: past a threshold (30 s unconfirmed, say) the agent's line says it may be stuck, with close beside it; display only | [delivery.md](delivery.md) §2, §7; [sidecar.md](sidecar.md) §3.3, §4.4, §4.5, §5.2, §12.2, §14.1.1, §15; [runtime.md](runtime.md) §12.1; [inputs.md](inputs.md) §4; [page.md](page.md) |
-| — | The manager's decision from the base rules, 2026-12-03 (not the user's) | **No fence.** "A close of (agent, generation) arrived and was not withdrawn" is the keeper's own delivery rows: a close of it `waiting`, `handed` or `effect`. The agent row's `closed_by` and `closed_try` go: who closed is that row's sender (the user's first), its start counter the row's `closed_try`; `closed_generation` and `close_outcome` stay, written when the close is accounted for. A close taken back no longer counts. What the daemon owes deliveries (every delivery that has not ended, `waiting` included, whose object the agent's row shows gone; a close of a dead or closed generation; a role's unclaimed messages, each in its own unit) is read in the pass from the same rows, and a new generation is claimed only when they show nothing of the old one unsettled. Nothing is remembered at a close's arrival: `project.manager_closed_try` and X24 go, and X12 reads the user's close of a manager from P's rows. A sidecar's position is one per stream it writes | [data.md](data.md) §6.2, §6.3; [permissions.md](permissions.md) X12; [inputs.md](inputs.md) §2.4; [runtime.md](runtime.md) §12.1, §12.4, §12.6; [delivery.md](delivery.md) rows 6, 8, 18, §9 |
+| — | The manager's decision from the base rules, 2026-12-03 (not the user's) | **No fence.** "A close of (agent, generation) arrived and was not withdrawn" is the keeper's own delivery rows: a close of it `waiting`, `handed` or `effect`. The agent row's `closed_by` and `closed_try` go: who closed is that row's sender (the user's first); `closed_generation` and `close_outcome` stay, written when the close is accounted for. A close is not taken back. What the daemon owes deliveries (every delivery that has not ended, `waiting` included, whose object the agent's row shows gone; a close of a dead or closed generation; a role's unclaimed messages, each in its own unit) is read in the pass from the same rows, and a new generation is claimed only when they show nothing of the old one unsettled. Nothing is remembered at a close's arrival: `project.manager_closed_try` and X24 go, and X12 reads the user's close of a manager from P's rows. A sidecar's position is one per stream it writes | [data.md](data.md) §6.2, §6.3; [permissions.md](permissions.md) X12; [inputs.md](inputs.md) §2.4; [runtime.md](runtime.md) §12.1, §12.4, §12.6; [delivery.md](delivery.md) rows 6, 8, 18, §9 |
 | — | The manager's decisions in the fix rounds of the agents' daemon, 2026-12-03 (not the user's) | **A dead generation's file holds the next start.** The death is recorded with "its file is owed a read to its end" (`agent_unread`), on every path that learns of it, and no new generation of the agent is claimed until that read is done (or the file is found unreadable). **The report three bindings in a row ended on is passed over**, as read past with its fault logged (the binding's normal end breaks the count). **A position is in a file identity**: (generation, the file's identity, sequence number) per stream, so a copy put back or a file made again is read from its own start. **The wait of an unread dead file stays** (the manager's decision of 2026-12-03, told to the user): when an entry of the file waits for a stream (the sender's row is not in this copy yet), the read waits. It is short in practice: a team is on one machine, and the sender's row comes from the same machine as its message. A stream known lost for good is the emergency takeover's (N6), which will say how such a file is settled | [delivery.md](delivery.md) §5.2; [sidecar.md](sidecar.md) §3.5, §8.2; [runtime.md](runtime.md) §12.4; [data.md](data.md) §6.3 |
 | — | The designer's readings from the base rules for slice N2.2, 2026-12-03 (not the user's) | ~~A stop carried out on a running turn with nothing to interrupt took effect~~: **withdrawn, wrong, replaced by decision 137.** The reading made the attempt and then called its having written nothing an effect; in that window the harness most likely runs the prompt. **Whatever answers "not known" for an agent owes the next look**: the runtime sends it, and the consumer keeps no timer for an agent the machine does not show dead. **A sweep that was started always reports its end, a failure included**; the consumer keeps no deadline for one. Left to the user: what the daemon's process does when its consumer's thread has ended | [sidecar.md](sidecar.md) 4.5, 2.6, 12.1, 12.2 |
+
+**Decided by the user on 2026-12-06**, on what is sent to an agent and on the seam to a
+harness. Where a row above says otherwise, these hold.
+
+| The user | What it decides | Where |
+|---|---|---|
+| «为什么要去证实不证实？ 结束 把状态传过 画面上的agent页面能看到 teamlead也能看到交付物 不是吗？»; «去掉» | workriver does not verify what the harness did with an answer. An answer written is shown as answered; what follows is in the agent's output. The exact Codex version gate goes | [sidecar.md](sidecar.md) §5.5, §14.1.3 |
+| «现在的两步保留 条件改成or»; «按照之前的or原则» | A message is delivered at the harness's echo or at the model's first output after it, whichever comes first: one state, for every harness, with no separate rule for one that has no echo. Replaces decision 107's two steps in sequence | [delivery.md](delivery.md) §5 |
+| «可以» | A stop is done when the interrupt has been written to the harness or the turn has ended, whichever comes first. Nothing is concluded about why the turn ended. Replaces decisions 120 and 121 | [delivery.md](delivery.md) §5 |
+| «可以» | An answer or a stop that its sidecar reports as not attempted ends `moot` at once with its reason; only a message goes back to waiting | [delivery.md](delivery.md) row 14a |
+| «可以» | Only a waiting message can be taken back; an answer, a stop and a close cannot once sent. Decision 111's "by the mechanism" goes | [delivery.md](delivery.md) §4.2 |
+| «这一版做成只支持auto» | This version supports the `auto` approval mode only: every agent is started and resumed under it, the mode is no choice of the user's and is never changed at a resume | [sidecar.md](sidecar.md) §5.1 |
+| «我的意思是workriver启动的时候查一下本机的设置 然后通知user»; «workriver可以只读。 禁止sidecar发送给harness» | Whether Codex's question feature is on is read once, read-only, from Codex's configuration on the machine when workriver starts there, and the user is told when it is off. Nothing read from that file is sent by a sidecar to a harness | [sidecar.md](sidecar.md) §14.1.3 |
+| «去掉» | `CODEX_THREAD_ID` as a second marker goes: leftover processes are found by workriver's own marker only. Replaces decision 96 | [sidecar.md](sidecar.md) §6.2 |
+| «去掉，8b 8c可以» | "Read, not answered" is not tracked: an agent's post always names where it goes. The try counters reduce to "closed by the user" and as few counters as hold | [chat.md](chat.md) §3.2; [data.md](data.md) |
+| «这个做»; «不需要» | Evidence records the commit at the time of delivery and shows it; no judgement of "stale", and no label "self-reported" | [page.md](page.md) |
+| «本来acp就是正式的路径， codex和claude code不官方支持才做的单独适配啊»; «现在workriver用到的接口 都必须acp能实现»; «我说的是必须能通过acp实现 包括 使用acp的扩展» | ACP is the general path to a harness; Codex and Claude Code have adapters of their own because they do not support it officially. Everything workriver uses of a harness must be reachable through ACP, its extension points included | [sidecar.md](sidecar.md) §10.2 |
 
 ## 4. Architecture
 
@@ -525,7 +542,8 @@ run a second time.
   teamlead the user closed it is the user's alone, whatever the team's state (a `failed`
   team included). The user's request is its own fact, `intent.human_try`, which a later
   request by the manager does not replace: X1 starts such a teamlead only when `human_try`
-  is above the try it was closed at (`closed_try`), whoever raised `start_try` last. A
+  is above `team.tried`, which the close's arrival took up to the requests made before
+  it, whoever raised `start_try` last. A
   request that may not start the team is taken up all the same: `tried` reaches it and
   nothing is claimed, so the team leaves the start list until a newer request.
 - **"Closed by the user" is the fence**: a close that arrived for the teamlead's present
@@ -807,7 +825,7 @@ sequenceDiagram
   M->>H: intent done, tells the user in the project channel
 ```
 
-A push that is held back (the project's approval mode asks, or a hook of the project) is an
+A push that is held back (a hook of the project) is an
 ordinary approval.
 
 ### 7.2 Other flows
@@ -866,7 +884,7 @@ ordinary approval.
   asked) and "close" (asked once). Close is not disabled while the agent is starting: the
   close waits ([inputs.md](inputs.md) §2.4).
 - **Machine page**: machines and their versions (one that differs from the page machine's is
-  marked and not synced); connection and sync state; each project's approval mode there; per harness
+  marked and not synced); connection and sync state; per harness
   the executable, its version, the last version that passed the behaviour test, "not tested"
   or the failure; quota as last seen; load; "detect again"; leftover processes, and for each one ended its outcome in three kinds (ended, still alive, could not be checked); output files' sizes with a warning
   above about 10 GB; the page machine number and which machine holds it.
@@ -992,8 +1010,7 @@ crate exports the SQLite backend; each port method that leans on the backend has
    removed while a line in it is open is refused. The teamlead's brief names each
    repository's base (`<data>/repos/<project>/<repository>/`, or the local path), **its
    worktrees place (`<data>/repos/<project>/<repository>.worktrees/`)**, which repositories
-   cannot be used here, and `.local/` at the project's level. The approval mode an agent is started with is
-   the project's, or that machine's for the project when set.
+   cannot be used here, and `.local/` at the project's level.
 9. Mechanism refusals: a delivery without a note; a line's close and a team's finish without
    a handoff; a merge request on an open line; `team finish` with a waiting gate, an open
    task, a pending approval (the card of a denial under `auto` is one for at most its 1
@@ -1094,19 +1111,15 @@ crate exports the SQLite backend; each port method that leans on the backend has
     is under its announcing message; an agent's post with no place goes to the place of the
     message that started its turn.
 17. **Delivery, the state machine** ([delivery.md](delivery.md) section 4): one test per
-    row of the transition table, 1 to 25 with 6a, 6b, 6c, 14a, 17a and 18a (31 rows), each from every state the row
+    row of the transition table, 1 to 25 without 11, 22 and 23, with 6a, 6b, 6c, 14a, 17a and 18a (28 rows), each from every state the row
     names, and for every other state that the row does not apply. Among them: a `take`
     that says free → one message `handed`, committed before the `ask` (the daemon killed
     between the two: given in the next `owed`, one write); a turn running → the message
-    stays `waiting` and nothing is given to the sidecar; the echo → `effect`; with no echo, the first
-    output → `effect`; a turn's end moves no message; a refusal →
+    stays `waiting` and nothing is given to the sidecar; the echo, or the model's first
+    output after it → `effect`; a turn's end moves no message; a refusal →
     `no_effect`; the harness dying after the write → `unknown`, and a later echo or a later `used` →
     `effect`; **no arrow that is not in the table** (a model of the table is checked after
-    every step of the invariants test). The reply: a post with a certain turn makes it
-    `answered`; with no post visible and no statement that the turn's posts were seen
-    completely it is `ended`, never `not_answered`; `ended` becomes `answered` when a post
-    of that turn arrives late; a post with no place is refused unless the daemon knows the
-    delivery for certain; a turn the harness started settles nothing; the recipient's scope
+    every step of the invariants test). A post with no place is refused; a turn the harness started settles nothing; the recipient's scope
     checked at arrival (a blind worker @-ed outside its thread: `moot`, `not_visible`).
 18. **The order** ([delivery.md](delivery.md) section 6): inputs of the four kinds written
     interleaved arrive in `ord`, whatever any agent's state. For one agent with a close, a
@@ -1192,8 +1205,8 @@ crate exports the SQLite backend; each port method that leans on the backend has
     was named and still matches.
 26. Take back: the button is on the user's own message while it is unclaimed, waiting or
     not arrived, and nowhere else; "take-back requested" until the row says which it was;
-    both sides of the race for each kind (`taken_back`; or "came too late: it was already
-    handed", with the real state); a close cannot be taken back.
+    both sides of the race (`taken_back`; or "came too late: it was already
+    handed", with the real state); nothing but a message can be taken back.
 27. Resending is not there: no route, no command, no button, no "resent from" mark, no
     word in a guide; the built functions are not reachable from any entry.
 
@@ -1305,9 +1318,8 @@ These follow from the decisions and cannot be designed away.
 13. After a remote machine reboots its team is gone until its daemon is started.
 14. A Claude handshake that passes does not show that approvals, stop or resume work.
 15. There is no history of a row.
-16. "Read, not answered" is claimed only when the sidecar can say it saw a turn's posts
-    completely. Until a harness allows that, the page shows nothing where that mark would
-    be. (Accepted by the user.)
+16. Whether a message was answered is not tracked: an agent's post always names where
+    it goes, and the conversation shows what was written.
 17. An approval answer that was possibly given to a harness whose agent then restarted is
     shown as "did not take effect", because that is what became of the old request. Whether
     the harness had taken it is not known and is not claimed.
@@ -1398,9 +1410,9 @@ arise any more.
 
 N2's choices for the user are answered by decisions 87 to 100 (the time limits; who ends a
 process that stands in the way; leaving `waiting_quota`; the message to a restarted agent;
-a model's question and an MCP server's form; what `ask` and `auto` mean for Codex and the
+a model's question and an MCP server's form; what `auto` means for Codex and the
 one retry after a denial; processes at a close, at a recovery and after the user's sweep;
-Codex's own variable as a second marker; a command's recorded process at a crash sweep;
+a command's recorded process at a crash sweep;
 the harness's frames kept whole, a streamed delta's excepted; the 1 minute after which an
 unanswered card of a denial is settled as declined). [sidecar.md](sidecar.md) section 14.4 lists each
 with where it is written. One is left there: what an upgrade that changes the sidecar

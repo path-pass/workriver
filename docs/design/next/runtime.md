@@ -51,7 +51,7 @@ The only boundary between the daemon and a harness. JSON-RPC on the WebSocket.
 | Sidecar → daemon, at each connect | `hello {agent, generation, protocol, session?, state, turn, pending, head, harness, version?, runs_model?}` |
 | Daemon → sidecar, the subscription (fixed now, section 12.1) | `owed {requests}` after each `hello`: every delivery handed to this generation that has not ended, close first · `more`: something waits for this agent; no content · `ask {request}`: **one** delivery, in answer to a `take`, sent after its `handed` is committed. A request is `{action, generation}` with `prompt {text}`, `stop {turn}`, `answer {request, option \| answer}` or `close` |
 | Daemon → sidecar, reads (N2) | `read {…}` · `request {request}` · `events {after}` |
-| Sidecar → daemon | `take {free, turn?, open}`: the sidecar asks for one delivery and states its situation · `state` · `pending {added, settled}` · `turn_ended {turn, how, stopped_by?}` (it names no prompt: evidence for a stop taken in that turn) · `outcome {action, how}` (for a prompt, its echo) · `used {action, turn}` (the model's first output after a prompt; either of the two makes the message `effect`) · `head` · `notice` · `quota {until?}` · `compacted` · `closed {outcome}` |
+| Sidecar → daemon | `take {free, turn?, open}`: the sidecar asks for one delivery and states its situation · `state` · `pending {added, settled}` · `turn_ended {turn, how}` (it names no delivery and moves none) · `outcome {action, how}` (for a prompt, its echo) · `used {action, turn}` (the model's first output after a prompt; either of the two makes the message `effect`) · `head` · `notice` · `quota {until?}` · `compacted` · `closed {outcome}` |
 
 **The daemon sends and does not wait.** Nothing it sends has a reply it waits for, except
 the reads, which answer the page's reader and write no row. A request's outcome comes back
@@ -93,8 +93,6 @@ Decided now, because the inputs' meaning rests on it **[one-way]**:
 - Evidence is matched to a delivery by the action id it names, or by being the only action
   issued for that exact target ([delivery.md](delivery.md) section 5). A turn's end that says
   "interrupted" and names no action does not say which stop caused it.
-- For a turn's end to give a delivery the reply `not_answered`, the sidecar must be able to state that
-  it saw that turn's posts completely ([chat.md](chat.md) section 3.2).
 
 What N2 and N3 must show for each real harness, since the rules have a branch for each
 answer: whether a prompt is echoed with its action id; what its first output of the model is;
@@ -224,12 +222,9 @@ Measured:
   - **At a crash** the tree is gone. Only a marker ties a process then, and one whose
     marker cannot be read is not signalled.
   "Unverifiable" is what could not be checked again before a signal, and is not signalled.
-- **A second marker where the harness gives one** (the user's decision 96): a variable of
-  the harness's own that names the session (Codex: `CODEX_THREAD_ID`). A process that
-  nothing structural ties counts as the agent's when a complete read of its environment
-  shows workriver's marker for this start, or that variable equal to `agent.session` and
-  no other value of our marker. An extra clue only, with its limits in
-  [sidecar.md](sidecar.md) section 6.2.
+- **workriver's own marker is the only one.** A process that nothing structural ties
+  counts as the agent's when a complete read of its environment shows workriver's marker
+  for this start ([sidecar.md](sidecar.md) section 6.2).
 - **At a crash, also the session of each command process the dead generation recorded**
   (the user's decision 97): the output keeps a command's process id, start time and
   session, and the sweep takes what is in those sessions, checked again before a signal
@@ -315,8 +310,8 @@ N3's: ahead of N3, in three resumes the answers did not follow a guide given wit
 resume (sidecar.md 10.1, row 8).
 
 Before the new generation starts, what the dead one left running is ended: by its
-marker, by the second marker where the harness gives one, and by the sessions of its
-recorded command processes (the user's decisions 94, 96, 97). When it is up, the agent
+marker and by the sessions of its
+recorded command processes (the user's decisions 94, 97). When it is up, the agent
 is told by one system message in its place that it was restarted and that what it had
 left running was ended where workriver could find it (decisions 90, 94). [sidecar.md](sidecar.md) section 9 has both. **Before that, what was
 handed to the dead generation is settled from its file**
@@ -440,8 +435,8 @@ machine page has "detect again". A start that fails because the harness is missi
 the row. No polling. A list of models is recorded when the harness offers one, for reference
 only, never to refuse.
 
-- **The approval mode** is the project's (`project.approvals`), with an optional setting per
-  machine (`project_machine.approvals`). It is given to the harness when an agent starts.
+- **The approval mode is `auto` for every agent**, at a start and at a resume
+  ([sidecar.md](sidecar.md) 5.1). Nobody chooses it.
 - **A delegation names a machine.** No directory is registered and none is checked. A line
   in a repository with a local path can be made only on that repository's machine, so an
   intent that needs one is delegated there ([data.md](data.md) section 6.1).
@@ -585,7 +580,7 @@ spans two units of work with a wait between them.
    - On a `take` the consumer, in one unit: reads the agent's waiting deliveries in order
      (order number, then arrival number) and takes the first that fits: a close always; a
      stop whose turn is `take.turn`; an answer whose request is in `take.open`; a message
-     when `take.free` and no other message of that agent is `handed` or `taken`. It writes
+     when `take.free` and no other message of that agent is `handed`. It writes
      `handed` and `handed_to`. After the commit it sends `ask`. When nothing fits it
      writes and sends nothing.
    - **The daemon reads the situation from the `take` and from nowhere else.** It does not
@@ -653,7 +648,7 @@ spans two units of work with a wait between them.
    |---|---|---|---|
    | **Arrival** | "Rows changed", and the daemon's start | **One unit per thing**: a thing that cannot arrive yet (a stream it needs is not here) holds itself only; the bound of its source stops at it, the things after it and the other side arrive. Each pass reads, per side and source, at most a page of records from the bound (every record read counts, those that arrived before included) and, while the bound waits at a hole, at most a page more from where the walk's fair progress stands (a mark in memory, never the record), so a later thing is tried however many before it wait. Gives a row to each thing that names this side and has none: `waiting`, `unclaimed`, `moot` or `taken_back`, with its arrival number; ends by row 9 what a newly arrived close, a settled request or an ended turn makes moot; applies a take-back to what still waits: "rows changed" of a table of things makes it read the things with `void_at` set whose delivery here is `unclaimed` or `waiting` ([delivery.md](delivery.md) section 4.2; rows 3, 4, 6, 6a, 6b, 6c, 8, 9). One unit per thing, a bounded number per pass; if more remain that a pass can reach it gives the queue a turn and goes on: a full page from the bound that stops at a hole is not such (what follows the hole is the progress read's), and a full progress read is | Sends `more` to the bound sidecar of each agent that got a waiting delivery |
    | **A take** | `take` on the bound connection | Hands at most one (item 3; row 7). The unit reads the thing's `void_at` first: a thing taken back is `taken_back` and is not handed | Sends `ask` |
-   | **A report** | A notice on the bound connection (12.3) | **One unit** on the agent's own side: what it says of the agent (12.3), its delivery entry ([delivery.md](delivery.md) section 5.1; rows 11, 13 to 16 with 14a, 21 to 25, with what follows: a request settled, the failure notice of row 24) and the position of that stream (sidecar.md 3.5). The unit checks, inside, that the connection's generation is the row's present one, for every live frame (a `take` and a frame it does not know included); else it is refused and the binding ends. A live frame whose generation's close is accounted for changes no delivery: it only moves the position. For a manager, whose deliveries are P's, the agent's part and the M position in a unit of its machine, then the entry and the P position in one of P; each is applied only above its own stream's position, so either is done once whichever failed | — |
+   | **A report** | A notice on the bound connection (12.3) | **One unit** on the agent's own side: what it says of the agent (12.3), its delivery entry ([delivery.md](delivery.md) section 5.1; rows 13 to 16 with 14a, 21, 24 and 25, with what follows: a request settled, the failure notice of row 24) and the position of that stream (sidecar.md 3.5). The unit checks, inside, that the connection's generation is the row's present one, for every live frame (a `take` and a frame it does not know included); else it is refused and the binding ends. A live frame whose generation's close is accounted for changes no delivery: it only moves the position. For a manager, whose deliveries are P's, the agent's part and the M position in a unit of its machine, then the entry and the P position in one of P; each is applied only above its own stream's position, so either is done once whichever failed | — |
    | **A death** | An observation that says a generation is known dead (12.2), from any state of its row (`starting` included: a launch whose close arrived is recorded `stopped`) | Settles from its file what was handed to it (row 17; a file that cannot be read: `unknown`, and nothing waits for it) | Its close is carried out by the pass (next table) |
 
    **What the daemon owes deliveries is read in the pass, from the keeper's own rows**,
@@ -919,7 +914,7 @@ answers from them when the request is given again. The daemon reads the file its
 only for a generation known dead; while it is not known dead nothing is read from the file,
 since a sidecar that is still there may yet write. A readable file can yield the record or
 show that this id was never received. An unreadable file or missing directory is no
-evidence about the action: its delivery ends `unknown` (a stop too, decision 121), by row 17, and
+evidence about the action: its delivery ends `unknown`, by row 17, and
 the agent may be started again. It never holds the agent. The user's sweep names its list of
 processes. For it and for the sweep of a dead generation's marker, the machine's daemon
 keeps the record in a file beside the agents' directories (N2 names it), in the same
@@ -948,10 +943,10 @@ sidecar reports the outcomes again. Then, per kind:
 | S2 | `quota` | `state` to `waiting_quota`, `quota_until`; the `machine_harness` quota columns; one message (X9), when the row enters `waiting_quota` | The row is `idle`, `working` or `blocked`. On a row already `waiting_quota`: `quota_until` and the harness columns are taken from the later notice and nothing is posted | |
 | S2, S8 | `compacted`, `notice`, `head` | Nothing of `agent` | | |
 | S3, S4 | `pending` | Nothing of `agent`: `approval`, by X19 ([inputs.md](inputs.md) section 2.3) | | |
-| S5 | `take` | Nothing of `agent`. At most one delivery of this agent: `waiting` to `handed` (12.1 item 3; X8) | The delivery fits what the `take` says | Hands a second message while one is `handed` or `taken`; hands anything from `agent.state` |
+| S5 | `take` | Nothing of `agent`. At most one delivery of this agent: `waiting` to `handed` (12.1 item 3; X8) | The delivery fits what the `take` says | Hands a second message while one is `handed`; hands anything from `agent.state` |
 | S5 | `outcome` of an action (for a prompt its echo) | The delivery of that action (X7), by [delivery.md](delivery.md) section 5.1. The row: `turn` and `working`, only when a prompt's outcome names a turn above the row's | The delivery is `handed` to this agent and generation. For a delivery that is `unknown`: an answer's `outcome`, done, reported later makes it `effect` (row 25); a prompt's echo makes it `effect` too | Moves a row whose turn is already that one or later; moves a delivery that has ended otherwise; **moves anything from `unknown` to `taken`** |
 | S5 | `used` | The message's delivery: `handed` to `effect` (row 21; nothing when its echo came first); `unknown` to `effect` (row 25) | The delivery is `handed`, or `unknown`, for this agent and generation | Anything of `agent` |
-| S6 | `turn_ended` | `turn`, upward only. `state` to `idle`, only when that turn is not below the row's and the row is `working` or `blocked`. A message's `reply`, and nothing of its delivery; a stop taken for that turn to `effect`, `no_effect` or `unknown` (rows 21 to 23) | For a delivery (X7): the action it names, with the agent and generation | Changes the row for a turn below the row's. Its evidence is still passed on, and settles only what names it |
+| S6 | `turn_ended` | `turn`, upward only. `state` to `idle`, only when that turn is not below the row's and the row is `working` or `blocked`. Nothing of any delivery | — | Changes the row for a turn below the row's. Its evidence is still passed on, and settles only what names it |
 | S7 | `closed` | `state` to `closed`, `closed_generation` with `close_outcome`, the tokens' end; every close delivery of that generation to `effect`, and what waits for the agent by row 9 (the agent is closed); all in one unit on the agent's own side. With no close row for that generation, who closed is workriver | Recorded once per generation: it is skipped only when `closed_generation` is this generation and `close_outcome` is set | Is taken as recorded because an earlier generation's outcome is in the row |
 
 - When its harness dies, the sidecar reports an outcome for everything it was given and
@@ -965,9 +960,7 @@ sidecar reports the outcomes again. Then, per kind:
   second interrupt is written.
 - After reporting a turn's end the sidecar reports later activity under a higher turn,
   including an approval arriving after Claude's result. N2 specifies this for real
-  harnesses and allows `turn_ended.how` to be unknown. N1 uses the stand-in. A message
-  whose turn's end was missed over a daemon restart stays `effect` without
-  its `reply`, until the missed notice is replayed by `events {after}`; nothing is
+  harnesses and allows `turn_ended.how` to be unknown. N1 uses the stand-in. Nothing is
   inferred from a `hello`.
 - N2 must confirm S7's treatment of a close by hand when no close had arrived.
 - A turn only goes up within a generation; a new generation starts at 0.
@@ -1011,11 +1004,11 @@ sidecar reports the outcomes again. Then, per kind:
   is the keeper's close rows of it in `waiting`, `handed` or `effect`. **"Closed by", and "may
   be started again", go by those rows, not by `state`.** Wherever a rule asks who closed an
   agent (W13, X1, X10, X12, X25), the answer is the close that arrived for its present
-  generation (the user's first, else the first; one read over all of them), its sender and its `closed_try`, whatever
+  generation (the user's first, else the first; one read over all of them), its sender, whatever
   `state` says meanwhile: a row still running, or `stopped`, with such a close is closed by
   that closer. The sidecar's own `closed` with no close row is workriver's. `agents` gives
   `work` three facts of a teamlead: its state; whether a close has arrived for its present
-  generation, by whom and at which try; whether that close is accounted for.
+  generation and by whom; whether that close is accounted for.
 - **While a close is not accounted for, or the row is `lost`, nothing starts that agent and no start
   request is used up.** X1 leaves `team.tried` where it is and runs again when the close is
   accounted for or the agent is known dead; the page shows the close "in progress", or the
@@ -1023,13 +1016,14 @@ sidecar reports the outcomes again. Then, per kind:
   [README.md](README.md) section 5.2.)
 - **The user's close counts over another.** When a close by workriver or by an agent has
   arrived for a generation and is not yet accounted for, and the user's close of that
-  generation arrives, it gets its own row, with the counter as it stands then; who closed is
+  generation arrives, it gets its own row; who closed is
   read as the user's from then. The close is carried out once. A close by workriver or an
   agent after the user's changes nothing of who closed.
-- **What follows from a close is read from the rows.** X12 asks, each time, whether a close
-  of the user's of the project's manager stands in P (`waiting`, `handed` or `effect`) with
-  `closed_try` not below `project.start_try`; nothing is remembered at a close's arrival, so a
-  close taken back leaves nothing behind.
+- **A close's arrival uses up the start requests made before it**: in the unit that
+  gives a close of a teamlead its row, `team.tried` is taken up to `intent.start_try` as
+  it stands; for a manager, its row's `launch_try` to `project.start_try`. So what was
+  closed is started again only by a request newer than the close, and no close keeps a
+  counter ([inputs.md](inputs.md) section 2.4).
 - Every close delivery of a generation takes effect from the row's outcome for that
   generation, whichever action carried the close out.
 - **A process of a generation the row has left** cannot come from these rules; a crash can
@@ -1046,7 +1040,7 @@ is idle. Two things decide, each in one place:
    place. Otherwise the delivery is `moot` ([delivery.md](delivery.md) section 4.1).
    A message for an agent that is busy, starting, crashed or lost is simply `waiting`.
 2. **At a `take`**: the sidecar says `free`, and the daemon hands the waiting message
-   with the smallest numbers if no other message of that agent is `handed` or `taken`.
+   with the smallest numbers if no other message of that agent is `handed`.
    `free` is the sidecar's own judgement: the harness is up, no turn runs, no request is
    open, no prompt it wrote is without its end, the quota is not known to be used up, and
    it has read no close ([sidecar.md](sidecar.md) section 4.4).
@@ -1059,7 +1053,7 @@ is idle. Two things decide, each in one place:
   close read first. "Between turns" is the condition under which the sidecar asks, not a
   principle (decision 116, [delivery.md](delivery.md) section 8).
 - **One attempt of a kind on an object at a time** ([delivery.md](delivery.md) B5). While a
-  message is `handed` or `taken`, no other message of that agent is handed; while an
+  message is `handed`, no other message of that agent is handed; while an
   answer to a request, a stop of a turn or a close of a generation is `handed`, no other
   of the same is. The daemon knows this from its own rows, and sends `more` when such an
   attempt ends while another waits. A stop, an answer and a close are handed past a
@@ -1083,7 +1077,7 @@ for anything asked earlier of that agent.
 | Operation | The row, written in the command's or reaction's own unit | The command answers | Then |
 |---|---|---|---|
 | A teamlead's `agent stop` (T15) | A `delivery` of kind `stop` with `origin = local`, the target as named (agent, generation, turn), order number 200, its arrival number; its id is made there and is the action id. `waiting` when that turn runs; `moot` in the same unit for a generation the row has left, one known dead, one whose close has arrived, or a turn that is over | The delivery's id and the row as written | `more`. The sidecar takes it while that turn runs: `effect` on a turn's end that names it, else `moot` |
-| A teamlead's `agent close` (T16) | A `delivery` of kind `close`, order number 100, with its intent's `start_try` (`closed_try`), and row 9 for what waits for that agent, in one unit. The row is all that says the close arrived: there is no fence. For a row `starting` too, where it waits for the binding or the launch's failure (decision 86). `moot` in that unit for a generation the row has left | The delivery's id and the row as written | `more`; a connected sidecar closes at once. The `closed` notice records the outcome and every close of that generation takes effect |
+| A teamlead's `agent close` (T16) | A `delivery` of kind `close`, order number 100, and row 9 for what waits for that agent, in one unit. The row is all that says the close arrived: there is no fence. For a row `starting` too, where it waits for the binding or the launch's failure (decision 86). `moot` in that unit for a generation the row has left | The delivery's id and the row as written | `more`; a connected sidecar closes at once. The `closed` notice records the outcome and every close of that generation takes effect |
 | workriver's own close (X2, X3, X12) | The same row, with `by` `workriver`. The outcome is `agent.close_outcome`, written with `closed_generation` when the close is accounted for. A manager's close by the page service's stop (X3) and a project's close are carried out the same way: on P's rows | — | The same |
 | The user's stop or close | Its `agent_order` in P ([inputs.md](inputs.md) section 2.4): the page answers from it. On the agent's side it arrives (X5): the delivery row | The page shows "not delivered" until it is handed, then "in progress" | The same |
 | "The agent is closed", however it came about (a close's arrival, its sidecar's own `closed`, the sweep's end) | One event: what waits for the agent ends by row 9, `moot` `agent_closed`, its sender told; a role's message goes back to its role | — | — |
@@ -1152,9 +1146,6 @@ pub trait Runtime: Send + Sync {
     /// The notices of a generation known dead above `after`, from its file, a page at a
     /// time. `Err`: the file cannot be read.
     fn notices(&self, agent: &AgentId, generation: u32, after: u64, limit: usize) -> Result<Notices, String>;
-    /// The second marker the adapter of `harness` names for `session` (sidecar.md 6.2): the
-    /// adapters' table the runtime is made with. (N2.3)
-    fn second_marker(&self, harness: &str, session: &str) -> Option<(String, String)>;
     /// One read of this machine's processes for the list (sidecar.md 6.3), with each
     /// instance directory's fence, the sidecar its lock's file names and the harness a dead
     /// sidecar left, read as one fact; `Agents::processes()` groups it by the rows read
@@ -1265,7 +1256,7 @@ say `hello`); a stand-in's death. The invariants test checks after every step:
   quiet; **a delivery's state changes only by a row of [delivery.md](delivery.md) section
   4, checked against a model of that table after every step**;
 - nothing is handed that does not fit the last `take`; no second message while one is
-  `handed` or `taken`, and no second answer to a request, stop of a turn or close of a
+  `handed`, and no second answer to a request, stop of a turn or close of a
   generation while one is `handed`; nothing that may have been written is handed again,
   to any generation: a delivery leaves `handed` for `waiting` only by row 14a, keeps
   `handed_to` and counts in `not_made`, and no sidecar is given one action id twice by
@@ -1287,7 +1278,7 @@ say `hello`); a stand-in's death. The invariants test checks after every step:
 - the inputs' rows commit in `ord` across agents, whatever any agent's state;
 - no claim is made and no pending start is consumed while a close is not accounted for or
   the row is `lost`;
-- across restarts a user's close of a manager holds until a newer `project.start_try`.
+- across restarts a close of a manager holds until a newer `project.start_try`.
   That newer try is kept while the close is not accounted for and starts the manager once the close is
   accounted for, if the project is open and the page is serving. A failed launch stays
   stopped with its reason until a try above its `launch_try` is requested.

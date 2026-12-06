@@ -206,8 +206,7 @@ name or number as a chip, a node, a row of a list, one line of a notice). **A re
 has no details, and may carry the one direct action on that thing**, no other: a row of
 "needs you" carries a gate's answer, an approval's answer or a message's "mark read"; a
 manager's or a teamlead's line where it is referred to carries "start again" when its
-state calls for it (W6, W13); a machine's card carries a project's approval mode there
-(W4). A reference says the thing's state in words when the thing is an agent or an intent
+state calls for it (W6, W13). A reference says the thing's state in words when the thing is an agent or an intent
 (its line's state, section 5.3's table, or README 5.2's), since that is what the line is
 for. A list whose rows refer to things is a place of its own when it shows something no
 one of those things holds: the agent's waiting list (5.3) is **the place of the order of
@@ -363,8 +362,8 @@ the intents are the list under it.
   elsewhere still shows and the number says whose it is (the user, 2026-12-02: yes for
   now). Esc on the left column also goes back.
   - The project's name as the column's title (larger than a row's title, 17 px against
-    13 px) and its menu "⋯" (settings, W2 to W5: title, the manager's and the teamlead's
-    default harness and model, ask or auto, repositories, per-machine approval mode,
+    13 px) and its menu "⋯" (settings, W2, W3, W5: title, the manager's and the teamlead's
+    default harness and model, repositories,
     archive). Starting the manager again is not in it: it is the manager's action, on the
     line below.
   - Its manager's line (the crown, its line state as on level one; "start again" where
@@ -662,9 +661,8 @@ the message's own place are how it shows.
 - **Stop turn** asks nothing. It names the turn the line showed (generation and turn). It
   is a delivery (order number 200): it is handed before any waiting message, while that
   turn runs and the harness has named it (decision 137: until then it shows "not
-  delivered", waiting, and the agent's line says what it is held at). A stop whose turn had already ended: "not delivered: that turn has ended";
-  one written while the turn ended another way: "did not take effect: the turn ended
-  another way" (decision 120). After the stop the agent takes the next waiting thing by
+  delivered", waiting, and the agent's line says what it is held at). A stop whose turn had already ended: "not delivered: that turn has ended".
+  A stop is "stopped" when its interrupt was written or its turn has ended. After the stop the agent takes the next waiting thing by
   the ordinary rule (decision 110): if the user wrote meanwhile, that message comes next;
   if not, what waited goes on. The stop asks nothing. **Its hint** (the user, 2026-12-02,
   «按你的»): "只停这一轮；等着的消息会接着给它" is not a fixed text beside the button; it is the
@@ -700,7 +698,7 @@ the message's own place are how it shows.
 
 - At its top, above the record and drawn by the page: the agent's task (its chip) or "no task"; the waiting list, folded to its
   count (above); and, read when the view opens and by "read again" (never polled), its
-  processes: pid, started, command, how found (marker, second marker) — this machine only.
+  processes: pid, started, command, how found — this machine only.
 - Windowed, read from the end in pages (at most 500 rows or 4 MiB, sidecar.md 7), older on
   scrolling up, new rows live while the view is open (the `head` notice; perf.md item 14):
 
@@ -802,7 +800,6 @@ Reached from "machines" at the bottom of the left column. The whole middle's wid
   - **its harnesses**, a table: executable and version; the last version that passed the
     behaviour test, "not tested", or the failure; quota as last seen; "run the behaviour
     test" (W34, asked once: it uses real quota);
-  - each project's approval mode there when it differs (W4);
   - **its streams' sync state** with the last error; "send it whole again" (W35) **only
     on a stream stopped by a failed check**, never on one stopped because versions differ
     (an exchange needs equal versions);
@@ -844,7 +841,9 @@ conversation stays the one that was open.
 - **A task's thread** is the same mechanism: its root is the system message posted when
   the task was made (chat.md section 1), and only a task's thread has a head. It starts with the task's facts: its name `i14#5`, kind, title, state,
   its line (its branch), its agent (a chip), its dependencies, what it was started with and what the harness
-  reported it ran ("not reported"), its evidence. Then the root (the task made), and the
+  reported it ran ("not reported"), its evidence, **each piece with the commit it was
+  delivered at** (a short id, a link to that commit's diff; no word says who reported it, and
+  none says it is stale when the line has moved on). Then the root (the task made), and the
   replies: the worker's questions, the delivery card (its note **expanded whole** by
   default here: perf.md 3.4's "a task's detail shows delivery notes whole" is met in the
   thread), the findings' cards, the gate's card, the approvals' cards. A blind review's
@@ -1092,22 +1091,22 @@ still answerable.
 Everything the user sends shows one of the five words of [inputs.md](inputs.md) section
 1.2, or "taken back", computed by the service (R24, P3) and drawn the same everywhere:
 under the message, on the card, on the agent's line, in a machine's sweeps. A message, an
-answer, a stop and a close are deliveries, whose nine states ([delivery.md](delivery.md)
+answer, a stop and a close are deliveries, whose eight states ([delivery.md](delivery.md)
 B2) map onto the words; a gate answer and a sweep have a receipt.
 
 | Words | Look | A delivery | A receipt | Beside the words |
 |---|---|---|---|---|
 | **not delivered** | Neutral, a hollow dot | No row yet; `unclaimed`; `waiting` | None yet | Why, when known, the first that holds: "desk-mini offline"; "nobody holds the role"; the hold reason ("this agent's running sidecar is older: delivered after its restart", for a message or a close; "…: this run cannot carry it", for an answer or a stop); else its place and its wait: "2nd in line · 3 min". "Came back 2 times" when `not_made` is above zero. "Take back" on the user's own message (7.1) |
 | **not delivered**, ended | Neutral, a crossed dot | `moot` | — | The reason (below). Nothing to do: it is over |
-| **in progress** | Amber, a moving dot (still under "reduce motion"), and how long | `handed`; `taken` | `accepted` (a sweep) | "in progress · 2 min"; on hover, when it was handed |
+| **in progress** | Amber, a moving dot (still under "reduce motion"), and how long | `handed` | `accepted` (a sweep) | "in progress · 2 min"; on hover, when it was handed |
 | **took effect** | Water | `effect` | `confirmed` | By kind (below) |
 | **did not take effect** | Neutral | `no_effect` | `not_accepted` | The reason (below) |
 | **cannot be confirmed** | Orange | `unknown` | — | "cannot be confirmed", the agent's present state, and a link to its output since |
-| **taken back** | Struck through | `taken_back` | `not_accepted`, `voided` | — |
+| **taken back** | Struck through | `taken_back` | — | — |
 
 | Kind | Took effect |
 |---|---|
-| Message | "took effect"; after its turn ended, nothing more, or "read, not answered" (`reply` `not_answered`, chat.md 3.2) |
+| Message | "took effect" |
 | Approval answer | "answered: <option>"; a `question`: "answered" and its answers. Nothing of what came of it (sidecar.md 5.5) |
 | Stop (the user's) | "stopped" |
 | Close (the user's) | "closed"; "closed; N processes are still running" when its outcome left some (5.3 row 5) |
@@ -1129,10 +1128,9 @@ section 4.1, its words):
 | `not_visible` | "not delivered: it sees only its review's thread" |
 | `input_lost` | Not shown: there is nothing to show it on |
 | `refused` | "did not take effect: the harness refused it" |
-| `ended_otherwise` | "did not take effect: the turn ended another way" (a stop) |
 
 A receipt's (inputs.md 1.2): `no_target` "it is not there"; `intent_abandoned` "the
-intent is abandoned"; `voided` "taken back"; `already_answered` "answered by another
+intent is abandoned"; `already_answered` "answered by another
 answer"; `not_waiting` "the gate is not waiting".
 
 - **No resend, anywhere** ([delivery.md](delivery.md) section 11; decision 113): no
@@ -1156,7 +1154,6 @@ answer comes back at once and a refusal shows in place.
 | W1 | Add a project | Left, level one, "＋" on the project list's head | — | In place |
 | W2 | Edit a project | Left, level two's head, "⋯" → settings | — | In place |
 | W3 | Repositories: add, edit the source, remove | Project settings | remove: once | In place |
-| W4 | A project's approval mode on a machine | Project settings; a machine's card (middle) | — | In place |
 | W5 | Archive | Project settings | once | In place |
 | W6 | Start the manager again | The manager's line (project middle, manager); its reference lines on the left, level one's project row and level two's head (3.2: the one action a reference may carry) | — | In place, then the line |
 | W7 | Register, remove a machine | Machines (middle) | remove: once | In place |
@@ -1175,7 +1172,7 @@ answer comes back at once and a refusal shows in place.
 | W19–W21 | Queue, turn, return | **Not on the page** (decision 74) | | |
 | W22 | Post | The conversation's input box; never held by an earlier message (7.1) | — | **Five states**, with its place while it waits |
 | W24 | Mark read | As the page reads (7.1), and "mark read" in needs you | — | — |
-| W25 | Take back | On the user's own message while it waits (decision 111); the mechanism takes back any input, the page offers no other button | — | "take-back requested", then "taken back" or "came too late" |
+| W25 | Take back | On the user's own message while it waits (decision 111); nothing else can be taken back | — | "take-back requested", then "taken back" or "came too late" |
 | W26 | Answer a gate | Its card; its row in needs you | fail: a reason | **Five states** |
 | W27 | Answer an approval, a question, a denied card | Its card; its row in needs you | — | **Five states** |
 | W28 | Stop a turn | The agent's line (middle, agents) | — | **Five states** (a delivery) |

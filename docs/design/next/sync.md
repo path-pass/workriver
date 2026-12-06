@@ -112,7 +112,7 @@ When `workriver serve` starts on machine X, the first row that applies:
 
 - **A clean stop of the page service** lets each manager finish its turn, closes the
   managers, and settles what was handed to them; then nothing is in progress. **A killed
-  service** can leave deliveries `handed` or `taken`. The switch is the same in both
+  service** can leave deliveries `handed`. The switch is the same in both
   cases: every delivery row that exists is kept. What waits for the role `manager` goes
   back to `unclaimed` and the new manager gets it; what waits for the old manager by name
   ends `moot`; what a killed service left in progress ends `unknown`, because the new page machine

@@ -45,7 +45,7 @@ Every input carries: **[one-way]**
 | `ord` INTEGER | The order the user wrote inputs in. Taken from the `counter` row of P in the input's own transaction (`inputs`' own table and port method, `next_ord`); one counter for the four kinds; it goes with the role. Ids and clocks are not used |
 | The side it names | For a gate answer, an approval answer, an operation: `machine_id`, the owner of the target row as the page machine sees it. For a message: `recipient_side`, `hub` when the recipient is the manager, else the team's machine ([chat.md](chat.md) section 2) |
 | `order_no` INTEGER | On what is sent to an agent: the order number, computed once in the writing transaction ([delivery.md](delivery.md) section 6). A close 100, a stop 200, an answer 300, the user's message 1000. A gate answer and a sweep have none |
-| `void_at?` | The user's request to take it back (1.5) |
+| `void_at?` | A message only: the user's request to take it back (1.5) |
 
 - **Only a row whose `owner` is the side the input names is read.**
 - Every such row carries the input's id and the exact target it acted on.
@@ -55,7 +55,7 @@ Every input carries: **[one-way]**
 | The page | A delivery ([delivery.md](delivery.md) section 1) | A receipt (a gate answer, a sweep) |
 |---|---|---|
 | **not delivered** (with why, when known: the machine is offline; its place in the line and how long it has waited; the reason of a `moot`) | no row; `unclaimed`; `waiting`; `moot` | no receipt |
-| **in progress** | `handed`; `taken` | `accepted` (a sweep only) |
+| **in progress** | `handed` | `accepted` (a sweep only) |
 | **took effect** (an approval's answer reads "answered: <option>": the answer's exchange with the harness is complete (for a reply: its write is done), or the harness said the request is over; nothing of what came of it, sidecar.md 5.5) | `effect` | `confirmed`, with the result |
 | **did not take effect**, with the reason | `no_effect` | `not_accepted` |
 | **cannot be confirmed** (rare) | `unknown` | — |
@@ -86,7 +86,6 @@ After `accepted` a receipt never becomes `not_accepted`.
 |---|---|---|---|
 | `no_target` | No such gate on this side | "it is not there" | Nothing |
 | `intent_abandoned` | The intent is abandoned, or gone from P; the team is stopped | "the intent is abandoned" | Nothing |
-| `voided` | `void_at` is set | "taken back" | Nothing |
 | `already_answered` | The gate has its answer | "answered by another answer" | Nothing |
 | `not_waiting` | The gate is dropped or not waiting yet | "the gate is not waiting" | Nothing |
 
@@ -143,7 +142,7 @@ delivery's state:
   what the machine shows then ([sidecar.md](sidecar.md) 6.4), and only one that still matches is
   signalled; per process `ended` / `alive` / `unverifiable`, the last with its reason
   (`superseded`: the agent was started again since the entry was listed, for an entry
-  whose right depends on that: one found by the second marker, or a harness its sidecar
+  whose right depends on that: a harness its sidecar
   left. One found by the exact marker of a generation that is not the present one is
   ended whenever it still shows that marker).
 - **A gate answer**: one transaction, whole or not at all.
@@ -161,16 +160,16 @@ other. An effect that already happened stands (4.11).
 
 ### 1.5 Taking back
 
-- The user may ask to take an input back. The page machine sets `void_at` on its own row.
+- **Only a message can be taken back, and only while it waits** (the user's decisions
+  111 and of 2026-12-06). A gate answer, an approval answer, a stop, a close and a
+  sweep are carried out as written; none has a `void_at`.
+- The user asks to take a message back: the page machine sets `void_at` on its own row.
   This is a request. A message has one recipient, so it is all or nothing.
-- **The side that keeps it decides**, in its own database. A delivery: `taken_back` when it
+- **The side that keeps it decides**, in its own database: `taken_back` when it
   is unclaimed, waiting or not arrived; unchanged when it was handed
-  ([delivery.md](delivery.md) section 4.2). A gate answer or a sweep: `not_accepted`,
-  `voided`, when `void_at` is seen before it is taken up; else it runs to its end.
+  ([delivery.md](delivery.md) section 4.2).
 - The page shows "take-back requested" until the row says which it was, and "came too
   late: it was already handed" when it was.
-- **The page has the button for a waiting message only** (the user's decision 111). For
-  the other inputs the rule stands and nothing offers it now.
 
 ### 1.6 The gate that releases effects, and the order **[one-way]**
 
@@ -230,17 +229,17 @@ message whose recipient is the user has no delivery.
 ### 2.2 Gate answer
 
 **`gate_answer`** (P): `task_id`, `machine_id`, `ord`, `result`: `pass` / `fail`, `text?`
-(required for `fail`), `void_at?`.
+(required for `fail`).
 
 **`gate_receipt`** (M) — key: `answer_id`, `owner`. `task_id`, `progress`, `reason?`,
 `result?`.
 
-Accepted when: the gate is `waiting`, the team is `working`, `void_at` is empty. Then in the
+Accepted when: the gate is `waiting`, the team is `working`. Then in the
 same transaction: `task.state = answered`, `task.result`, `task.answer_id`; a message in the
 task's thread to the teamlead (a system message: order number 1000); the receipt
 `confirmed`. All or nothing.
 
-Not accepted: `already_answered`, `not_waiting`, `intent_abandoned`, `voided`, `no_target`.
+Not accepted: `already_answered`, `not_waiting`, `intent_abandoned`, `no_target`.
 
 ### 2.3 Approval answer
 
@@ -250,7 +249,7 @@ are unique with `owner`. `turn?`, `source?`, `kind`, `summary`, `why?`, `why_kin
 `settled_how?`: `answered` / `withdrawn` / `gone`.
 
 **`approval_answer`** (P): `approval_id`, `machine_id`, `ord`, `order_no` (300), `option?`
-or `answer?`, `void_at?`.
+or `answer?`.
 
 An answer is a delivery of kind `answer` ([delivery.md](delivery.md)); there is no
 `approval_receipt`. Its object is the request: `(agent, generation, request)`.
@@ -347,8 +346,7 @@ answers from it at once. **That row is what says a close of that generation arri
 while a close of (agent, generation) is `waiting`, `handed` or `effect` on the keeper's side,
 the other deliveries of the agent have no object ([delivery.md](delivery.md) B1). There is no
 fence beside it (the manager's decision from the base rules, 2026-12-03; [README](README.md)
-3.4): a close that waits can be taken back (`taken_back`), and with the last such close the
-agent is no longer closed.
+3.4). A close is a fact written once: it is not taken back.
 
 **A sweep is not a delivery.** It names processes, not an agent's sidecar; the machine's
 daemon carries it out and writes `order_receipt`.
@@ -358,7 +356,7 @@ daemon carries it out and writes `order_receipt`.
 | Column | |
 |---|---|
 | `kind` | `stop` / `close` / `sweep` |
-| `machine_id`, `ord`, `void_at?` | |
+| `machine_id`, `ord` | |
 | `order_no?` | 200 for a stop, 100 for a close; none for a sweep |
 | `agent_id?`, `generation?` | **Required for `stop` and `close`**: the generation the user saw |
 | `turn?` | **Required for `stop`** |
@@ -372,7 +370,7 @@ What arrival does with each ([delivery.md](delivery.md) section 4.1):
 | Kind | At arrival | Otherwise |
 |---|---|---|
 | `stop` | The agent is that generation and the row records no end of that turn: `waiting` (also while the row is `lost`, `starting` or `waiting_quota`: those say nothing of the turn, and the stop is handed when a binding takes it) | `moot`: `no_target` (no such agent here, or a turn above the row's), `agent_restarted`, `agent_closed` (a close arrived for it, or it is closed), `turn_ended` **only from an end the row records**: a later turn, that turn's end (`agent.ended_turn`, which a lost connection does not erase), or the generation known dead. The first that applies, in the order of [delivery.md](delivery.md) section 4.1 |
-| `close` | The agent exists on this machine and **is that generation** (**including while it is `starting`**): `waiting`; its row records its intent's `start_try` (`closed_try`). Already closed: `effect`, from the recorded outcome | `moot`: `no_target`; `agent_restarted` when it has moved to a newer generation: the user never saw that one, and a stale close never changes it |
+| `close` | The agent exists on this machine and **is that generation** (**including while it is `starting`**): `waiting`. Already closed: `effect`, from the recorded outcome | `moot`: `no_target`; `agent_restarted` when it has moved to a newer generation: the user never saw that one, and a stale close never changes it |
 | `sweep` | Taken up always; it acts only on the processes it names | Each is checked again at the signal |
 
 **A close of an agent that is starting waits as a row** (the user's
@@ -388,8 +386,10 @@ count, by the rule below.
 **A close counts from the moment it arrives, and its delivery row is all that says so.** In
 the unit that gives it its row:
 
-- the row records `closed_try`: the start counter of its intent, or of its project for a
-  manager, as it stands then; who closed is the row's sender;
+- who closed is the row's sender;
+- **the start requests made before it are used up**: for a teamlead `team.tried` is taken
+  up to `intent.start_try` as it stands then, for a manager its row's `launch_try` to
+  `project.start_try`;
 - a manager's close row is in P (the project side keeps a manager's deliveries), so it moves
   with the role; nothing else is written of it.
 
@@ -402,16 +402,14 @@ the close is accounted for):
 - Every other waiting delivery of that agent ends in the same unit, and a role's message
   goes back to its role ([delivery.md](delivery.md), row 9).
 - **What the user closed, only the user starts again**, and only by a start request of the
-  user newer than the close: `intent.human_try` above `closed_try` (for a manager,
-  `project.start_try` above the `closed_try` of the user's close row that stands, read from
-  the rows each time: a close taken back leaves nothing behind). A start request saved before the close
-  does not count. The manager's `intent start-again` is refused for a teamlead the user
+  user newer than the close: `intent.human_try` above `team.tried` (for a manager, whom only the user starts,
+  `project.start_try` above its `launch_try`). A start request saved before the close
+  does not count: the close's arrival used it up. The manager's `intent start-again` is refused for a teamlead the user
   closed.
 - **The user's close counts over one that is not the user's.** When workriver's or an
   agent's close of that generation waits or was handed and is not yet accounted for, the
-  user's close gets its row too, with the counter as it stands then; who closed is read as
-  the user's (the user's close row first, one read over all of them), its `closed_try` that
-  row's. The close is carried
+  user's close gets its row too; who closed is read as
+  the user's (the user's close row first, one read over all of them). The close is carried
   out once, and every close of that generation takes effect from its one outcome.
 - **Nothing starts the agent while its close is not accounted for**: a new generation is claimed only
   after the close is accounted for, and a start request that arrives meanwhile is kept, not
@@ -456,7 +454,7 @@ its section 4. The page's column uses the five words of 1.2.
 
 | Kind | State | The page shows | The system | The user |
 |---|---|---|---|---|
-| Message | `waiting` → `handed` → `effect`, at the harness's echo or at the model's first output after it, whichever comes first. At that turn's end `reply`: `answered`, `not_answered` (only with a complete window) or `ended` | "not delivered", "in progress", "took effect"; at the turn's end nothing, or "read, not answered" | Gives the row at arrival and says `more`. The sidecar takes with `free`; the side commits `handed` and gives it; the sidecar writes one prompt under the action id and reports. The user's message with no @ goes to the channel's owner | Nothing |
+| Message | `waiting` → `handed` → `effect`, at the harness's echo or at the model's first output after it, whichever comes first. | "not delivered", "in progress", "took effect" | Gives the row at arrival and says `more`. The sidecar takes with `free`; the side commits `handed` and gives it; the sidecar writes one prompt under the action id and reports. The user's message with no @ goes to the channel's owner | Nothing |
 | Gate answer | Receipt `confirmed`, `pass` or `fail`, in one transaction | The gate card with the answer; this "needs you" clears | Completes the gate, posts to the teamlead, writes the receipt, all or nothing | Nothing |
 | Approval answer | `waiting` → `handed` → `effect` | "not delivered", "in progress", then "answered: <option>" and the card closed. The card stays open until its request is settled | The request is in the sidecar's `open`, so the answer fits. The sidecar writes it once; when the harness says the request is over the answer is `effect` and the request settled `answered`, in one step | Nothing |
 | Operation | **Stop**: no turn runs: `moot`, `turn_ended`, at arrival; no message. **Close**: `waiting` → `handed` → `effect`, with a message that says what is left when something is. **Sweep**: receipt `confirmed`, each process's outcome; no message | Stop: "not delivered: that turn has ended". Close: "in progress", then "took effect" and what is left | Stop: nothing is handed. Close: its row at arrival is what says it arrived; the sidecar closes that generation. Sweep: checks each named process at the signal | After a close that left processes: sweeps what is listed |
@@ -468,7 +466,7 @@ its section 4. The page's column uses the five words of 1.2.
 | Message | `waiting`. Nothing was given to the sidecar | "not delivered", its place in the line and how long it has waited | The sidecar takes with `free: false`: no message fits. When the turn ends it takes again, and the waiting delivery with the smallest order number is handed | Takes it back; or "stop turn" |
 | Gate answer | Receipt `confirmed`, `pass` or `fail` | The gate answered. Its notice to the teamlead: "not delivered", waiting | The gate does not wait for anyone; the notice is a message of level 1 and waits its turn | Nothing |
 | Approval answer | `waiting` → `handed` → `effect` | "in progress", then closed | An answer fits whenever its request is open, also in the middle of a turn | Nothing |
-| Operation | **Stop**: `waiting` → `handed` → `effect` when the turn's end names this stop or it was the only one issued for that turn; written, and the turn ended another way: `no_effect`, `ended_otherwise` (decision 120); not written because the turn had ended: `moot`, `turn_ended`. **Close**: `waiting` → `handed` → `effect`; handed before a stop that waits with it. **Sweep**: `confirmed`, per process, whatever the turn does | "in progress", then the outcome | Stop: `more`, `take`, `handed`, then the sidecar interrupts that exact turn. It is handed only once the harness has named that turn; given earlier (the message written and not yet answered) it stays `waiting` until then, and settles no message (decision 137, [delivery.md](delivery.md) section 7). The message in progress: output seen stays `effect`; `taken` with none: `no_effect`, `stopped`. Close: ends the turn, closes; what was in progress ends by [delivery.md](delivery.md) section 8 | After the stop the agent takes what waits; a message the user writes then is level 1 and comes next |
+| Operation | **Stop**: `waiting` → `handed` → `effect` when the interrupt's write is done or the turn has ended, whichever comes first; not written because the turn had ended: `moot`, `turn_ended`. **Close**: `waiting` → `handed` → `effect`; handed before a stop that waits with it. **Sweep**: `confirmed`, per process, whatever the turn does | "in progress", then the outcome | Stop: `more`, `take`, `handed`, then the sidecar interrupts that exact turn. It is handed only once the harness has named that turn; given earlier (the message written and not yet answered) it stays `waiting` until then, and settles no message (decision 137, [delivery.md](delivery.md) section 7). The message of that turn is `effect` already and stays so. Close: ends the turn, closes; what was in progress ends by [delivery.md](delivery.md) section 8 | After the stop the agent takes what waits; a message the user writes then is level 1 and comes next |
 
 ### 4.3 The agent's machine offline
 
@@ -504,22 +502,19 @@ is handed first is decided afterwards, by the order numbers.
 ### 4.6 A take-back racing the hand
 
 The page shows "take-back requested" until the row says which it was. The button exists
-for a waiting message only (1.5); the other rows are the rule.
+for a waiting message only, and nothing else can be taken back (1.5).
 
 **The take-back is seen while it waits, or at arrival**
 
 | Kind | State | The page shows | The system | The user |
 |---|---|---|---|---|
 | Message | `taken_back` (rows 4, 6b, 8) | "taken back", the message struck through | No prompt; nothing more. No notice to anybody | Nothing |
-| Gate answer | `not_accepted`, `voided`; the gate still `waiting`, nothing of it changed | "taken back"; the gate still needs the user | No effect | Answers again when ready |
-| Approval answer | `taken_back`; the request still `pending` | "taken back"; the card still open | Nothing written | Answers again |
-| Operation | **Stop**: `taken_back`. **Close**: a close cannot be taken back; it is carried out. **Sweep**: `not_accepted`, `voided` | "taken back"; for a close "it cannot be taken back" | Nothing signalled for the stop and the sweep | Starts the agent again if the close was unwanted |
 
 **It was already handed**
 
 | Kind | State | The page shows | The system | The user |
 |---|---|---|---|---|
-| Message | Unchanged (row 20): `handed` or `taken`, then whatever its end is | "came too late: it was already handed", then that message's own state | Carries the delivery on by the ordinary rows | Writes a new message if the effect is unwanted; or stops the turn |
+| Message | Unchanged (row 20): `handed`, then whatever its end is | "came too late: it was already handed", then that message's own state | Carries the delivery on by the ordinary rows | Writes a new message if the effect is unwanted; or stops the turn |
 | Gate answer | `confirmed`, the result stands (the gate was completed in the same transaction) | "came too late: the gate was answered" | Nothing more | Tells the teamlead |
 | Approval answer | Runs on: `effect`, or its other end | "came too late", then that outcome | Carries the answer on | Nothing |
 | Operation | Stop: on to `effect` or `moot`. Sweep: on to its per-process outcome | "came too late", then the outcome | Carries the operation on | Nothing |
@@ -532,7 +527,7 @@ current again; what has arrived is handed as soon as the sidecar connects and ta
 
 | Kind | State | The page shows | The system | The user |
 |---|---|---|---|---|
-| Message | Not arrived: no row, then as 4.1. `waiting`: unchanged, with its numbers (row 10). `handed` or `taken`: unchanged (row 19); at the reconnect `owed` names it and the sidecar reports from its file: the echo or the first output → `effect`. One prompt in all. **Committed `handed` and never given** (the daemon died between the commit and the frame): `owed` gives it now, and the sidecar writes it, also when a turn runs by then (decision 116); on a harness whose adapter writes no prompt while one is outstanding it is "not written", `in_progress`, and waits again (delivery.md section 5) | "not delivered", or "in progress" then the outcome | Settles from the sidecar's reports, by position | Nothing |
+| Message | Not arrived: no row, then as 4.1. `waiting`: unchanged, with its numbers (row 10). `handed`: unchanged (row 19); at the reconnect `owed` names it and the sidecar reports from its file: the echo or the first output → `effect`. One prompt in all. **Committed `handed` and never given** (the daemon died between the commit and the frame): `owed` gives it now, and the sidecar writes it, also when a turn runs by then (decision 116); on a harness whose adapter writes no prompt while one is outstanding it is "not written", `in_progress`, and waits again (delivery.md section 5) | "not delivered", or "in progress" then the outcome | Settles from the sidecar's reports, by position | Nothing |
 | Gate answer | None, or `confirmed`; never in between | As before the restart | One transaction: whole or not at all; an untaken answer is taken up when project state is current | Nothing |
 | Approval answer | `waiting`: unchanged. `handed`: `owed` names it; the sidecar answers from its record, by sidecar.md 5.5's table of the answer (an outcome it recorded → that outcome: answered → `effect`, refused → `no_effect`, in doubt → `unknown`; not written and the request ended → `moot`, `request_ended`; written, no outcome yet → stays `handed`). The request is read apart, from its own `settled` row | "in progress", then the outcome; **the card is open while its request has no `settled` row, and no longer**; how the request was settled (`answered`, `withdrawn`, `gone`) is its own row and is read from it, not from the answer's outcome (sidecar.md 5.5, the request's table) | Settles from the record and the open requests | Nothing; a new card appears if needed |
 | Operation | **Stop**: `waiting` waits for the reconnect, then as 4.2; `handed`: the sidecar interrupted or not, and reports. **Close**: `waiting` or `handed`: handed again in `owed`, first; a recorded outcome is kept. **Sweep**: a recorded outcome is kept; one cut short is done with the outcome written beside its mark, "interrupted", nothing sent; one never begun runs on the list it was first asked with, and a process whose identity changed is not signalled and is `unverifiable` | "in progress", then the outcome | Nothing is carried out by the daemon for a living sidecar | Nothing |
@@ -548,7 +543,7 @@ in progress before `state stopped`, then releases its lock and exits
 | Message | `handed`, never written → back to `waiting` (row 14a). Written, neither echo nor output → `unknown`. The echo or the output was seen → `effect` already. `waiting`: unchanged; it is handed to the next generation | "not delivered" (it waits); or "cannot be confirmed" with the agent's present state and its output since | Hands nothing again that may have been written. Its sender learns of it ([delivery.md](delivery.md) section 10) | Looks at the output; writes again or not |
 | Gate answer | Unchanged | No change | No sidecar is involved in a gate | Nothing |
 | Approval answer | **What the sidecar recorded is applied first** (sidecar.md 5.5's table of the answer, read from the file): an outcome it recorded stands. With no recorded outcome: `handed`, not written → `moot`, `request_ended`; written → `unknown`; **the file unreadable or gone → `unknown`, never "not written"**. `waiting` → `moot`, `request_ended` (row 9). **The request, apart**: its own `settled` row as it says (`answered`, `withdrawn`, `gone`); with none, `settled`, `gone` | The recorded outcome's words (for `effect`: "answered: <option>"); "not delivered: the agent restarted and the request ended with it"; or "cannot be confirmed" | Never decides from "the request is not there" alone whether the answer was written | Nothing; a new card appears if needed |
-| Operation | **Stop**: `waiting`, or `handed` and never written → `moot`, `turn_ended`; written, and the turn's end not known → `unknown` (decision 121). **Close**: `waiting` → the daemon's own hand, `handed` (row 18), then the sweep, then `effect` (row 18a); `handed` → the sidecar's own `closed`, or row 18a when it is gone. **Sweep**: unchanged | The outcome | The close's row stays, so recovery does not bring a closed agent back | Sweeps what is left |
+| Operation | **Stop**: `waiting`, or `handed` and never written → `moot`, `turn_ended`; marked, with no outcome → `unknown`. **Close**: `waiting` → the daemon's own hand, `handed` (row 18), then the sweep, then `effect` (row 18a); `handed` → the sidecar's own `closed`, or row 18a when it is gone. **Sweep**: unchanged | The outcome | The close's row stays, so recovery does not bring a closed agent back | Sweeps what is left |
 
 ### 4.9 The sidecar and the harness are both gone
 
@@ -558,10 +553,10 @@ generation is claimed**, what was handed to the dead one is settled from its fil
 
 | Kind | State | The page shows | The system | The user |
 |---|---|---|---|---|
-| Message | `waiting`: unchanged, with its numbers; it is handed to the agent's next generation. A role's message stays with the holder that crashed. `unclaimed`: unchanged. **`handed` or `taken`: it never moves to another agent, and to another generation only when the file shows it was never written.** From the file: the reports not yet applied are applied first; then no mark → back to `waiting` (row 14a); the mark, and neither the echo nor the first output → `unknown`; either of them → `effect`. **A file that cannot be read, or is gone: `unknown`; the agent is started all the same** | "not delivered"; or "cannot be confirmed", with the agent's present state and its output since it recovered | Recovers a manager or teamlead that died by itself (a worker: its teamlead decides; one the user closed: nobody). Hands nothing again. Its sender learns of it ([delivery.md](delivery.md) section 10) | Looks at the output; writes again or not |
+| Message | `waiting`: unchanged, with its numbers; it is handed to the agent's next generation. A role's message stays with the holder that crashed. `unclaimed`: unchanged. **`handed`: it never moves to another agent, and to another generation only when the file shows it was never written.** From the file: the reports not yet applied are applied first; then no mark → back to `waiting` (row 14a); the mark, and neither the echo nor the first output → `unknown`; either of them → `effect`. **A file that cannot be read, or is gone: `unknown`; the agent is started all the same** | "not delivered"; or "cannot be confirmed", with the agent's present state and its output since it recovered | Recovers a manager or teamlead that died by itself (a worker: its teamlead decides; one the user closed: nobody). Hands nothing again. Its sender learns of it ([delivery.md](delivery.md) section 10) | Looks at the output; writes again or not |
 | Gate answer | Unchanged | No change | Nothing | Nothing |
 | Approval answer | `waiting` → `moot`, `request_ended`. `handed`, by sidecar.md 5.5's table of the answer read from the file, **what is recorded first**: an outcome the sidecar recorded stands (answered → `effect`; refused → `no_effect`; in doubt → `unknown`); no outcome and the mark → `unknown`; neither, in a readable file → `moot`, `request_ended`; **the file unreadable or gone → `unknown`**. **The request is read apart, from its own `settled` row, whatever the answer's outcome**: `answered`, `withdrawn` or `gone` as recorded ; with no such row, `gone` | For `effect`: "answered: <option>"; "did not take effect: the harness refused it"; "not delivered: the agent restarted and the request ended with it"; or "cannot be confirmed" | Marks gone only a request that has no `settled` row; a recorded settlement stands (sidecar.md 5.5, the request's table) | Nothing; a new card appears if the recovered agent asks again |
-| Operation | **Stop**: `waiting`, or the file shows it was never written → `moot`, `turn_ended`; written with the turn's end not in the file, or a file that cannot be read → `unknown` (decision 121). **Close**: `waiting` → `handed` by the daemon's own hand (row 18); `handed` → **the daemon carries it out**: ends what the generation left, then `effect` (row 18a), with any leftover processes in `agent.close_outcome`. A recorded outcome is kept. **Sweep**: the captured list only; `confirmed`, per process | The outcome; leftovers listed | Close: the close's row stays, so recovery does not bring that agent back | Sweeps what is left |
+| Operation | **Stop**: `waiting`, or the file shows it was never written → `moot`, `turn_ended`; marked with no outcome, or a file that cannot be read → `unknown`. **Close**: `waiting` → `handed` by the daemon's own hand (row 18); `handed` → **the daemon carries it out**: ends what the generation left, then `effect` (row 18a), with any leftover processes in `agent.close_outcome`. A recorded outcome is kept. **Sweep**: the captured list only; `confirmed`, per process | The outcome; leftovers listed | Close: the close's row stays, so recovery does not bring that agent back | Sweeps what is left |
 
 ### 4.10 The page machine is switched (the previous service stopped)
 
@@ -569,11 +564,11 @@ The user stopped the page service on A and ran `workriver serve` on B. B took A'
 project stream and A's own stream before serving ([sync.md](sync.md) section 5.1). **Every
 row that exists is kept as it is.** The deliveries to a manager are in P, which B now
 writes: B is their keeper. A clean stop closed A's managers after their turns; a killed
-service can leave deliveries `handed` or `taken`.
+service can leave deliveries `handed`.
 
 | Kind | State | The page shows | The system | The user |
 |---|---|---|---|---|
-| Message | To a team: unchanged. To A's manager, already at an end in P: unchanged. **To `manager` (the role)**: `unclaimed`, or `waiting` for A's manager → back to `unclaimed` with its arrival number (row 9: the holder was replaced), then claimed for B's manager (row 3). **To A's manager by name: never B's manager**; `moot`, `agent_closed`. **Left `handed` or `taken` by a killed service: B ends it `unknown` (row 17a).** B cannot read A's file, so it claims neither "not written" nor "took effect" | On B, each message's own state | A's facts come from A's own stream; nothing is guessed. What B ended `unknown`: its sender learns of it ([delivery.md](delivery.md) section 10) | Writes again or not. To reach the manager by name: @ the new one |
+| Message | To a team: unchanged. To A's manager, already at an end in P: unchanged. **To `manager` (the role)**: `unclaimed`, or `waiting` for A's manager → back to `unclaimed` with its arrival number (row 9: the holder was replaced), then claimed for B's manager (row 3). **To A's manager by name: never B's manager**; `moot`, `agent_closed`. **Left `handed` by a killed service: B ends it `unknown` (row 17a).** B cannot read A's file, so it claims neither "not written" nor "took effect" | On B, each message's own state | A's facts come from A's own stream; nothing is guessed. What B ended `unknown`: its sender learns of it ([delivery.md](delivery.md) section 10) | Writes again or not. To reach the manager by name: @ the new one |
 | Gate answer | Unchanged: existing receipts stand; an outstanding answer is taken up by the team's machine whichever machine wrote P | On B, the same state as on A | Receipts flow to B | Nothing |
 | Approval answer | For a team's agent: unchanged. For a request of A's manager: an end stands; a waiting one is `moot`, `request_ended`; one left `handed`: `unknown` | The outcome | A marks its closed managers' requests gone | Nothing |
 | Operation | For a team's agent: unchanged. For A's manager: an end stands; a waiting stop is `moot`; a waiting close takes effect from A's recorded close. For a teamlead or worker on A: A keeps it and answers as any machine does | The outcome | A manager the user had closed stays closed on B (the user's close row is in P) | Nothing |

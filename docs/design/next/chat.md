@@ -42,7 +42,6 @@ it is handed in, and says whether a turn answered it.
 |---|---|
 | `project_id`, `intent_id?`, `thread_root?` | The place |
 | `author` | `human`, an agent's id, or `system` |
-| `author_generation?`, `author_turn?` | For an agent: the turn it posted in, **only when the caller could say so with certainty**; else empty (section 3.2) |
 | `kind` | `text` / `system` |
 | `text` | Markdown |
 | `record_kind?`, `record_id?` | A system message's record (section 7) |
@@ -157,37 +156,13 @@ role is the one thing in it chat cannot read, so the caller passes it, from the 
   user's) are not built: the head says who workriver knows the sender to be, and a model
   that cannot tell the two apart is to be replaced, not fenced.
 
-**An agent that answers without naming a place answers in the place
-of the message that started its turn, but only when the daemon knows that delivery for
-certain** (the post carries its turn, and that turn is the one the delivery's evidence
-names, and it is the only message delivered in that turn). Where it does not, the post without a place is refused: the agent names the place,
-which the prompt gave it. The caller asks `delivery` for that message and chat for its
-place before it authorizes and routes the post, so `post` always takes a place.
+**An agent's post always names where it goes** (the user's decision of 2026-12-06).
+The prompt gives the agent the place of the message it is handed, and
+`workriver chat post` takes a place; a post without one is refused. Nothing is taken
+from the turn a post was written in, and whether a message was answered is not
+tracked: the state says whether the message took effect, and what the agent wrote is
+in the conversation.
 
-**What chat says about a turn's end.** When the turn a message's delivery took effect in
-ends, the side asks chat whether it was answered (section 4, `replied`) and stores the
-answer in `delivery.reply`:
-
-- `answered`, when a message of that agent in the same place carries that `author_turn`;
-- `not_answered`, **only when the sidecar states that it saw that turn's posts completely**
-  (every post of the turn carried its turn, and none can still arrive) and none is in that
-  place. No visible post is not evidence by itself;
-- `ended` in every other case: the turn ended, and nothing is claimed about an answer.
-  Also when the message is gone: there is no place left in which to check.
-
-Further:
-
-- `ended` may later become `answered`, when a post that certainly belongs to that turn
-  arrives: the unit that posts tells `delivery`, and every message delivered in that turn whose
-  message is in the post's place is answered; the others of the turn stay as they are. The
-  place is the post's own, named or chosen as above. It never becomes `not_answered`.
-- **`reply` is a fact about the turn, not a state.** The state says whether the message
-  took effect, which is the harness's echo of it or the model's first output after it; an agent can use a message and answer
-  nowhere.
-- **A post's turn is recorded only when it is certain.** In N1 the stand-in says it. How a
-  real harness makes it certain is N2's; where it cannot, the column is empty, and the page
-  claims neither "answered" nor "not answered".
-- "Read, not answered" is shown and nothing more. Nobody is chased.
 - An agent speaks only by `workriver chat post`. Nothing is taken from its output.
 
 What the page shows for a message ([inputs.md](inputs.md) section 1.2 has the five words):
@@ -199,8 +174,8 @@ What the page shows for a message ([inputs.md](inputs.md) section 1.2 has the fi
 | not delivered, with its place in the line and how long it has waited | `waiting`. The place is counted among the agent's waiting deliveries by the two numbers. **This is how starvation shows** (the user's decision 109) |
 | not delivered: reason | `moot` |
 | taken back | `taken_back` |
-| in progress | `handed`, `taken` |
-| took effect | `effect`; after the turn ended nothing more, or "read, not answered" for `not_answered` |
+| in progress | `handed` |
+| took effect | `effect` |
 | did not take effect: reason | `no_effect` |
 | cannot be confirmed | `unknown`, with the agent's present state and its output since |
 
@@ -256,22 +231,19 @@ pub type TeamOf<B> = fn(&B, &<B as Backend>::View<'_>, &IntentId)
 /// Facts the caller has authorized and resolved; chat does not look them up.
 pub struct Routing { recipient: Option<Recipient>, side: Option<Side>,   // workriver-unit's Side
                      ord: Option<Ord> }      // from `inputs`' counter, in the same unit
-pub struct AuthorTurn(pub Option<Turn>);     // None when it is not certain
 
 /// A message that has an agent or a role as its recipient, as `delivery` needs it at
 /// arrival. `mark` is opaque: where to go on from.
 pub struct Addressed { message: MessageId, recipient: Recipient, place: Place,
                        order_no: u32, void: bool, mark: Mark }
 pub enum Source { Project, Machine }                    // written in P; in a machine stream
-pub enum Reply { Answered, NotAnswered, Ended }
-pub enum Posts { Complete, Unknown }                    // the sidecar's statement (3.2)
 
 impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
     pub fn new(backend: Arc<B>, team_of: TeamOf<B>) -> Chat<B>;
 
     // Writes take the caller's open unit of work.
     pub fn post(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Place, text: &str,
-                routing: Routing, turn: AuthorTurn, record: Option<RecordRef>) -> Result<MessageId>;
+                routing: Routing, record: Option<RecordRef>) -> Result<MessageId>;
     pub fn request_void(&self, tx: &mut B::Unit<'_>, scope: &Scope, message: MessageId) -> Result<()>;
     pub fn mark_read(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Place, upto: Pos, hub: Hub) -> Result<()>;
 
@@ -283,9 +255,6 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
                      from: Option<Mark>, limit: u32) -> Result<Vec<Addressed>>;
     /// The one form a message is handed in (3.2). `role`: the sender's, from the records.
     pub fn form(&self, read: &B::View<'_>, message: MessageId, role: Option<Role>) -> Result<Option<String>>;
-    /// Whether that turn of that agent answered the message (3.2).
-    pub fn replied(&self, read: &B::View<'_>, message: MessageId, agent: &AgentId,
-                   turn: &Turn, posts: Posts) -> Result<Reply>;
 
     // Reads. A long message comes with its beginning only; `full` fetches it.
     pub fn read(&self, read: &B::View<'_>, scope: &Scope, place: Place, before: Option<Cursor>,
@@ -303,10 +272,6 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
     /// Several messages by id, each as a page gives it: a long one as its beginning.
     pub fn beginnings(&self, read: &B::View<'_>, scope: &Scope, messages: &[MessageId]) -> Result<Vec<Message>>;
     pub fn unread(&self, read: &B::View<'_>, scope: &Scope) -> Result<Vec<Unread>>;
-    /// A message's place, when the scope may read it (for a post that names no place, 3.2):
-    /// here, and Some or None as the scope may read it; not here, when the message or its
-    /// intent's row is not in this copy yet (never None: not here is not "may not read").
-    pub fn place_of(&self, read: &B::View<'_>, scope: &Scope, message: MessageId) -> Result<Read<Option<Place>>>;
 
     // The user's page only.
     pub fn subscribe(&self, scope: &Scope) -> Result<Subscription>;
@@ -351,17 +316,9 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
   3), so nothing here has an effect outside the unit: subscribers hear of a post from the
   backend's change notice after the commit, not from `post`.
 - `post` looks nothing up but `team_of`: the caller passes the place, the one recipient,
-  its side, the `ord`, and the author's turn or none. `access` builds `Scope` and the
+  its side and the `ord`. `access` builds `Scope` and the
   recipient and side of `Routing` in the same transaction; whoever opens the unit adds the
-  `ord`. For an agent's post that names no place the caller first asks `delivery` for the message
-  delivered in its turn and `place_of` for its place (the case of 3.2), then authorizes and
-  routes with the place it got; none refuses the post.
-- **A record's post carries its author's turn by the same rule as any post.** When an
-  agent's command writes the record (`task deliver`, `line close`, `merge request`), the
-  message's author is that agent and its turn is given when the entry knows it for certain,
-  else none; so a delivery note in the thread a worker was prompted in counts as its answer
-  there (3.2). A post written by workriver itself (a task made, a gate waiting) has the
-  author `system` and no turn.
+  `ord`.
 - **`Routing.ord` and the unit's side go together**: a post in a unit of the page machine's
   side carries an `ord`, which the caller took from `inputs`' counter in that unit; a post in
   a unit of a machine's side carries none. Chat's logic cannot ask a unit its side, so the
@@ -379,8 +336,7 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
   after a whole-content replacement: `delivery` then starts from none
   ([data.md](data.md) section 6.3). It returns messages with no present holder of their
   role too: who holds a role is not chat's to know.
-- `form` and `replied` work on a message by id and are `delivery`'s alone. `replied`
-  answers `Ended` when the message is not here.
+- `form` works on a message by id and is `delivery`'s alone.
 - `read` returns at most `limit` messages, the unplaced tail's counted (a limit is clamped
   to 1..=200). `Cursor` is opaque and comes from the `Page` before: reading back from the
   newest goes through the unplaced tail first, newest first, then the placed messages by
@@ -512,14 +468,13 @@ the SQLite backend (`impl ChatStore for Sqlite`) and is the only one that names
 | Work rules, merges | `post` with a record, inside their own transaction | Every notice (section 7); they store the returned id in their own row |
 | Work rules, for a list of tasks | `beginnings`, with the reader's scope | The texts of the messages their rows name |
 | Input handlers | `post` with a record, inside their own transaction | A gate answered, an approval settled, an agent stopped or closed |
-| Command line, for a post that names no place | `place_of`, after `delivery` named the message | 3.2 |
-| `delivery` | `addressed`, `form`, `replied`; `Places::holds` for the recipient's scope | Give an arrived message its row; the prompt's text when it is handed; the reply at a turn's end |
+| `delivery` | `addressed`, `form`; `Places::holds` for the recipient's scope | Give an arrived message its row; the prompt's text when it is handed |
 | `node` | `new` with `work`'s `team_of`; its reaction calls `order_arrived` | Assemble; place what another stream wrote |
 | `access` | builds `Scope` (the caller's, or an agent's from its row) and `Routing` | Section 5 |
 
 ## 5. Who reads, who posts **[one-way]**
 
-`access` builds the `Scope`; the module filters `read`, `full`, `beginnings`, `place_of`
+`access` builds the `Scope`; the module filters `read`, `full`, `beginnings`
 and `unread` with the same function, and `delivery` asks it at a message's arrival. That
 function is chat's, `Places::holds`, and `access` authorizes a read or a post of a place
 with it too: the rule is written once. `subscribe` is the user's alone and its notices carry
