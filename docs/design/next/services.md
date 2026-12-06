@@ -571,8 +571,8 @@ Every step leaves the whole suite green. Steps 1 to 7 need one computer.
 |---|---|
 | 1 | Facts out of `owner`: the machine columns are added and read |
 | 2 | One writer in chat: `pos` at the post |
-| 3 | One keeper: a thing and its delivery in one unit; nothing judged from the rows a dead start wrote in the agent's file, neither what became of a thing handed nor which processes it left; the generation's rules reduced |
-| 4 | The store without streams, capture or places; `Side` gone, with every caller, in one merge; all SQL into the store package, `store/` |
+| 3 | One keeper, as far as two sides allow (done): delivery's states and rows as [delivery.md](delivery.md) section 4 has them, held by a test of every combination; nothing judged from the rows a dead start wrote in the agent's file, neither what became of a thing handed nor which processes it left (workriver's marker alone names them); a start's end written in one entry. **A thing and its delivery in one unit is not in it: the store refuses a unit that writes two sides, so it is step 4's** |
+| 4 | One store, one side. In this order, each part a merge that leaves the suite green: **(a)** the inventory's rows no code performs go, and the reactions' calls of `authorize` as workriver; **(b)** notices say the kind only (U21): places go from the store, the entry and the page; **(c)** the page machine goes: `hub`, serving, the three ways to serve, the chat routes' `hub`; **(d)** the store without streams or capture, `Side` and `owner` gone with every caller, and with them what is defined by two sides (the arrival of a message between sides and `message.ord`; the consumer's pass, position and units per side; the seed's second store; the tests that copy a stream), in one merge; **(e)** what one unit now allows: a take-back decided in its unit, a role's claim in the unit that names its holder, a channel's one message at a `pos` held by a unique key, "not here yet" gone from the reads and the refusals; **(f)** a death and the `unknown` of what was handed in one unit and one function ([runtime.md](runtime.md) 12.4), the walk that repaired the difference gone; **(g)** all SQL into the store package, `store/`, and `workriver-store` folded into it (U6) |
 | 5 | The machine service as its own process, reached through `/api/v1`: orders and reports, the heartbeat |
 | 6 | The output at the data service |
 | 7 | An agent's commands through the machine service |
@@ -580,6 +580,25 @@ Every step leaves the whole suite green. Steps 1 to 7 need one computer.
 | 9 | The systemd units, the configuration file and its directories |
 | Apart, in any order before 4 | The merge queue and resending deleted (U10); lists returned whole, after step 2 (U8) |
 | Apart, before 8 | Sign-in by password; the client as a window |
+
+**Step 4's parts (designer).** (a), (b) and (c) are taken off (d) and may be merged
+in any order before it; (d) cannot be divided: a write names its side, every synced row
+holds its `owner`, and the store checks each against the other, so the argument, the column
+and the check go together, and the code written for two sides cannot be compiled without
+them. Nothing temporary is kept between the parts: (d) writes a message's delivery row in
+the unit of its post, so no arrival for one side is ever written. **From (d) to step 5
+there is one process, which is the data service and the machine service of its own
+machine together**: an intent delegated to another machine is recorded, and nothing of it
+runs before step 5, as nothing of it runs today (the exchange was never built). An
+agent's row keeps taking its machine from that process until step 5, where the row is
+written by the data service and takes the intent's machine ([data.md](data.md) section 2):
+the checks "on this machine" turn into orders to a machine there, not here.
+
+**Not in any step yet (designer).** [permissions.md](permissions.md) and
+[data.md](data.md) no longer have a project's approval mode (W2's part, W4,
+`project_machine`), a machine's route (L1, `route`), L5, L6, P0, P7 and P9 to P12; section
+11.1 names none of them. The code has the first two as commands of the user. Whose they
+are is open (the manager's; the approval mode is on the page, so the user's).
 
 Segment N5 (the connection and the exchange) is replaced by steps 5 to 8. Of N6, offline
 is section 9; supersede and split stay as they are; changing the page machine and the
