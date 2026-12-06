@@ -86,8 +86,7 @@ round 3 > revision 3.
   repositories, each with a name and its own code source: a remote URL (then any machine can
   work in it, and on each machine it has a fixed place under workriver's data directory) or
   a local path (then it lives on that machine only). A line says which repository it is in;
-  an intent may have lines in several. The merge queue is the project's, across its
-  repositories. A delegation names a machine. workriver runs no git; it tells the agent the
+  an intent may have lines in several. A delegation names a machine. workriver runs no git; it tells the agent the
   places.
 - **The switch to the new system is complete and direct.** Nothing reads the old data.
 
@@ -119,15 +118,15 @@ One term per concept, used in every file.
 | task | One thing for one agent (implement, review, research), or a gate | `task` |
 | gate | A task only the user can do | `task` |
 | finding | A problem a review found; the teamlead accepts, rejects or defers it | `finding` |
-| merge request | A teamlead's request to merge one exact pushed commit of a line. The manager gives it its place in the order and its **turn**; the team then merges and records the **result** | `merge_request`, `merge`, `merge_result` |
+| merge request | A teamlead's request to merge one exact pushed commit of a line. The manager answers in the intent's channel; the team then merges and records the **result** | `merge_request`, `merge_result` |
 | delivery note | The sentence a task is delivered with; a message in its thread | `message` |
 | handoff | What a line's close and a team's finish must write; a message | `message` |
 | channel | The project channel; an intent channel | `message`, `chat_order` |
 | thread | The flat replies under one message of a channel (its root). A task's thread is the one under the message posted when the task was made | `message.thread_root` |
 | recipient | The one a message is to be handed to: at most one | `message.recipient` |
 | input | What the user does on the page that takes effect on another machine's row: a channel message, a gate answer, an approval answer, an operation on an agent | each its table |
-| delivery | One thing sent to one agent (a message, an answer, a stop, a close) and its one state; kept by the agent's side | `delivery` |
-| order number, arrival number | The two integers that order what is handed to one agent: the first from what the thing is and who wrote it, the second from when it arrived on the agent's side | `order_no`, `delivery.arrival_no` |
+| delivery | One thing sent to one agent (a message, an answer, a stop, a close) and its one state; written and kept by the data service | `delivery` |
+| order number, written number | The two integers that order what is handed to one agent: the first from what the thing is and who wrote it, the second from when its delivery was written | `order_no`, `delivery.no` |
 | take, hand | The sidecar asks for one delivery and says its situation; the daemon records `handed` and gives one | the frames `take`, `ask` |
 | receipt | The answering side's one row about a gate answer or a sweep: its progress and its result | `gate_receipt`, `order_receipt` |
 | approval | A harness's request that the user allow an operation | `approval` |
@@ -175,7 +174,7 @@ tables or meanings. All are decided now. "3.1" marks what this correction added 
 | 4 | **Every key and unique index of a synced table is the writer-made `id` or contains `owner`**: two valid writers never stop each other | [data.md](data.md) §1, §4 | 3.1 |
 | 5 | UUIDv7 keys | [data.md](data.md) §3 | |
 | 6 | An agent's id is stable; an input names its exact target: `(agent, generation, turn)`, `(agent, generation, request)`, `(machine, pid, start, marker)`. **A close names a generation; a sweep carries its list; there is no "all"** | [data.md](data.md) §3; [inputs.md](inputs.md) §2.4 | 3.1 |
-| 7 | Order across machines is a stored integer from one machine (`ord`, `pos`), never ids or clocks. **Three orders: arrival (`ord`), handing per agent (the order number, then the arrival number), publication (`pos`)** | [data.md](data.md) §3; [chat.md](chat.md) §3; [delivery.md](delivery.md) §6 | 3.1, 3.5 |
+| 7 | Order across machines is a stored integer from one machine (`ord`, `pos`), never ids or clocks. **Three orders: arrival (`ord`), handing per agent (the order number, then the written number), publication (`pos`)** | [data.md](data.md) §3; [chat.md](chat.md) §3; [delivery.md](delivery.md) §6 | 3.1, 3.5 |
 | 8 | One write connection; a session per transaction; one transaction, one stream, one packet | [data.md](data.md) §4 | |
 | 9 | Chat joins the caller's transaction, passed as an opaque unit of work | [data.md](data.md) §4; [chat.md](chat.md) §4 | |
 | 10 | The packet and progress tables; consecutive `seq` and the `prev` chain; packets kept only to be sent | [data.md](data.md) §5.1 | |
@@ -201,12 +200,12 @@ tables or meanings. All are decided now. "3.1" marks what this correction added 
 | 30 | Code travels by git only | [sync.md](sync.md) §7 | |
 | 31 | Nothing for the old system's data | [data.md](data.md) §6.4 | |
 | 32 | **No sites: a delegation names a machine; no directory is registered or checked; the code's place on a machine follows from the project and the repository** | [data.md](data.md) §6.1 | 3.2 |
-| 33 | **What is known, what was refused and what is not known are different states: `no_effect` (refused, or taken and unused; one provably not written waits again, decision 119), `moot` (nothing was done and its object is gone), `unknown` (handed, and watching ended). `unknown` can only be promoted, on evidence matched to it. A lost input ends `input_lost` with no lookup** | [delivery.md](delivery.md) §3, §5 | 3.2, 3.5 |
-| 39 | **The order of what is handed to an agent is one stored number per thing, computed once when it is written (close 100, stop 200, answer 300, messages 1000 to 4000 by the writer), and the arrival number. No code maps a kind to an order and nobody sets a priority** (decisions 105, 108) | [delivery.md](delivery.md) §6; [data.md](data.md) §6.2 | 3.5 |
+| 33 | **What is known, what was refused and what is not known are different states: `no_effect` (refused; a message its sidecar reports as not written waits again, decision 119), `moot` (nothing was done and its object is gone), `unknown` (handed, and watching ended). `unknown` can only be promoted, on evidence matched to it.** | [delivery.md](delivery.md) §3, §5 | 3.2, 3.5 |
+| 39 | **The order of what is handed to an agent is one stored number per thing, computed once when it is written (close 100, stop 200, answer 300, messages 1000 to 4000 by the writer), and the written number. No code maps a kind to an order and nobody sets a priority** (decisions 105, 108) | [delivery.md](delivery.md) §6; [data.md](data.md) §6.2 | 3.5 |
 | 40 | **What waits for an agent is in the database and nowhere else. To hand a delivery the daemon never reads whether an agent is idle, and it never pushes one; the sidecar asks** (decisions 102 to 104, 106) | [delivery.md](delivery.md) §2; [runtime.md](runtime.md) §12.1; [sidecar.md](sidecar.md) §15 | 3.5 |
 | 34 | **`owner` is compared as exact text in every key; a divergence is never overwritten by an ordinary whole content** | [data.md](data.md) §1, §5.4 | 3.2 |
 | 35 | **Who writes what of a merge: the request and the result are the team's machine's rows (the team merges); the order and the turn are the page machine's (the manager coordinates). The request names an exact candidate commit; the result records the resulting one. The page machine needs no checkout** | [data.md](data.md) §2, §6; this file §5.6 | 3.3 |
-| 36 | **A project has a list of repositories, each with its own code source (a list of one has no special case); the rows are the project stream's. A line names its repository and keeps it; a merge request and its result carry it. A line in a local-path repository is made only on that repository's machine. The merge queue is the project's, across repositories** | [data.md](data.md) §2, §6.1, §6.2; this file §5.6 | 3.4 |
+| 36 | **A project has a list of repositories, each with its own code source (a list of one has no special case); the rows are the project stream's. A line names its repository and keeps it; a merge request and its result carry it. A line in a local-path repository is made only on that repository's machine** | [data.md](data.md) §2, §6.1, §6.2; this file §5.6 | 3.4 |
 | 37 | **Storage is behind ports (decisions 67, 70). An owner's logic depends on its own port, in its own terms, and may not see: `rusqlite`, SQL, a table, the store; a stream, a packet, a watermark, `owner`; the exchange between machines (`sync`); the name of a backend. Two backends can stand in one codebase: a second is added without editing an owner's rules or a port's signature. A port says who is responsible for a record, as a side or a named field; no generic database layer. Inside it, costly to change once built on: a unit's closure may be run again and has no effect outside the unit; ports are synchronous; the SQLite backend's types live in the store crate** | [code.md](code.md) §4.1, §4.5 | 3.4 |
 | 38 | **What an agent is made for is a fixed attribute of its row, written when the row is made and never changed. A blind review's worker carries its task (`agent.blind_task_id`); the row identifies the principal, and the named task supplies the thread. No principal and no scope is worked out from a task's state, so neither changes during an agent's life** (decision 78) | [data.md](data.md) §6.2 `agent`; [permissions.md](permissions.md) §2, T6a; [chat.md](chat.md) §5 | 3.4 |
 
@@ -253,9 +252,9 @@ In the user's words. The numbers are the ones the decisions were recorded under.
 
 | # | The user | What it decides | Where |
 |---|---|---|---|
-| 71 | «按推荐吧» | **Set aside by decision 113.** (It was: a message that "cannot be confirmed" may be resent once per message.) Resending is not done; what was built for it stays in the code and is not offered | [delivery.md](delivery.md) §11 |
+| 71 | «按推荐吧» | **Set aside by decision 113.** (It was: a message that "cannot be confirmed" may be resent once per message.) Resending is not done, and what was built for it is deleted ([services.md](services.md) U10) | — |
 | 72, 73 | «基准偏了可能、依赖有必要的话就加，依赖许可证和维护没问题就行，不加的情况是指显著影响体积或内存使用等»; «在满足基准的情况下 有依赖就不要尽量手写» | A dependency is preferred to hand-written code when it is needed, its licence and maintenance are fine, and it does not notably add size or memory. The manager judges each one and reports it. The `uuid` crate makes the ids | [code.md](code.md) §4.1, §5 row 17; [data.md](data.md) §3 |
-| 74 | «我想象的场景是teamlead最后准备merge了at我或者manager说准备好了，manager看到跨intent的整体状态 告诉他等一下或者现在合并»; «都做完了先保留吧，加个小patch，这些command现commentout不开放»; «根本不告诉agent有这3个；既然不存在 鉴权不需要改吧» | The user never asked for a merge queue. What is built stays; `merge queue`, `merge turn` and `merge return` are not in the command line, its help or the built-in guides in this version; authorization is unchanged; `merge request`, `withdraw`, `done`, `failed` stay; the page shows neither the queue's order nor whether a merge had a turn | section 5.6; [permissions.md](permissions.md) W19–W21, R9; [runtime.md](runtime.md) §7, §11; [code.md](code.md) §4.3 |
+| 74 | «我想象的场景是teamlead最后准备merge了at我或者manager说准备好了，manager看到跨intent的整体状态 告诉他等一下或者现在合并»; «都做完了先保留吧，加个小patch，这些command现commentout不开放»; «根本不告诉agent有这3个；既然不存在 鉴权不需要改吧» | The user never asked for a merge queue. `merge queue`, `merge turn` and `merge return` do not exist: what was built for them is deleted, code and tables ([services.md](services.md) U10, «删掉»). `merge request`, `withdraw`, `done`, `failed` stay | section 5.6; [permissions.md](permissions.md) R9 |
 | 75 | «去掉，自己数一下就知道的东西» | Review rounds are not counted. The review tasks and the commit each reviewed remain as records | section 5.4 |
 | 76 | «a吧» | A manager whose launch failed stays stopped with the reason until the user starts the project again; the page service's start does not try again | [permissions.md](permissions.md) X10, X12; [runtime.md](runtime.md) §7 |
 | 77, 78 | «task assign的时候假如是盲审强制创建新的worker呢»; «可以»; «不对；盲审以后改成"指派时强制新建 worker"现在做；sandbox现在不做» | Assigning a blind review makes a new worker for it, in one step. That worker is the task's for its whole life: its thread only, no other task; after delivering it stays for questions until the teamlead closes it. Done now | section 5.4; [permissions.md](permissions.md) §2, T6, T6a; [chat.md](chat.md) §5; [data.md](data.md) §6.2 `agent` |
@@ -287,21 +286,21 @@ In the user's words. The numbers are the ones the decisions were recorded under.
 | 105 | «1最高»; «不由谁定，写死了 人高于manager高于teamlead高于worker 就是sidecar要消息 主进程按优先度，时间排序投递»; «那就4级» | Four levels, fixed by who wrote the message and set by nobody: 1 the user, 2 a manager, 3 a teamlead, 4 a worker | [delivery.md](delivery.md) §6; [chat.md](chat.md) §2 |
 | 106 | «我希望统一成一个机制» | Everything sent to an agent goes through one mechanism with one set of states: a message, a stop of the running turn, a close, the answer to an approval or a question | [delivery.md](delivery.md), whole |
 | 107 | The page "a message's life", second draft, question 1 = a | A message "took effect" when the model gives its first output in the turn the message started, not at the turn's end. **Replaced on 2026-12-06** («现在的两步保留 条件改成or»): both kinds of evidence are kept and either is enough, the harness's echo of the message or the model's first output after it; one state, not two in sequence | [delivery.md](delivery.md) §5; [sidecar.md](sidecar.md) §5.2 |
-| 108 | «a ；优先级的存储全部设计成数字» | A message written by the system has level 1, like the user's. The whole order is stored as one number (a close, a stop, an answer, then the message levels), not a kind that code maps to an order: smaller first, then the arrival number. The numbers are the design's: 100, 200, 300, 1000, 2000, 3000, 4000, with gaps | [delivery.md](delivery.md) §6; [data.md](data.md) §6.2 |
+| 108 | «a ；优先级的存储全部设计成数字» | A message written by the system has level 1, like the user's. The whole order is stored as one number (a close, a stop, an answer, then the message levels), not a kind that code maps to an order: smaller first, then the written number. The numbers are the design's: 100, 200, 300, 1000, 2000, 3000, 4000, with gaps | [delivery.md](delivery.md) §6; [data.md](data.md) §6.2 |
 | 109 | Question 3 = a | Starvation of a lower level is not handled. The page shows each waiting message's place and how long it has waited | [delivery.md](delivery.md) §6; [chat.md](chat.md) §3.2 |
 | 110 | «先按a做 简单» | After the user stops a running turn the agent takes the next waiting delivery by the ordinary rule; no "held by the user" mark and no "continue". Known: stopping and writing nothing makes the agent go on with what waits. For now | [delivery.md](delivery.md) §7 |
 | 111 | Question 5 = a | The page offers "take back" for a waiting message only. A waiting stop or answer can be taken back by the mechanism and has no button now | [delivery.md](delivery.md) §4.2; [inputs.md](inputs.md) §1.5 |
 | 112 | Question 6 = a | A message written to a role that still waits when the role's holder is closed or changes goes back to `unclaimed`, and the next holder gets it. One written to a named agent that is closed ends "not delivered: the agent is closed" | [delivery.md](delivery.md) rows 3, 9 |
-| 113 | «先不做重发了»; «先不做» | Resending is not done for now: no transition, no button, no command, no word in a guide. What is built for it stays and is not offered, as with the merge queue. Sets decision 71 aside | [delivery.md](delivery.md) §11; [chat.md](chat.md) §4; [permissions.md](permissions.md) W31 |
+| 113 | «先不做重发了»; «先不做» | Resending is not done: no transition, no button, no command, no word in a guide. What was built for it is deleted ([services.md](services.md) U10). Sets decision 71 aside | [chat.md](chat.md) §4 |
 | 114 | Question 8 = b | When a message an agent sent ends "did not take effect", "cannot be confirmed" or "not delivered" for good, the system tells that agent: one system message. Such a notice that itself fails causes no further notice. (As first recorded it also covered messages the system wrote; decision 117 says those have no sender) | [delivery.md](delivery.md) §10, row 24 |
 | 115 | The last question of the page = a | **Replaced by decisions 117 and 118.** (It was: when the writer of a failed message cannot be told, the failed message appears under "needs you") | [delivery.md](delivery.md) §10 |
 | 116 | «那就打断啊 当时为什么有这个rule？»; «以后设计整个这个规则都不要。 现在按照(一) 只针对刚才那个窄缝。做» | **A correction of the record**: "an @ never interrupts a running turn" (decision 33, recorded "as decided") was never the user's; it came from the manager's proposal of 2026-11-30 and the design rounds. Now: a message is given between turns in the ordinary case, because the sidecar asks when its agent is free; when the agent started a turn between the asking and the giving, the sidecar writes the message all the same (under Codex it joins the running turn): no refusal, no "not written", no notice. Later, not now: the condition goes and messages may be written into a running turn | [delivery.md](delivery.md) §8; [sidecar.md](sidecar.md) §4.4, §5.3 |
 | 117 | «谁发的告诉谁啊» | One rule for what did not get through: whoever sent it is told, nobody else. A message the system wrote has no sender. A sender that can no longer be told: nothing further. Replaces 115 | [delivery.md](delivery.md) §10 |
 | 118 | «人发的needs you ， anget发的告诉他不行了» | Completes 117: what the user sent and did not get through appears under "needs you", besides its state; what an agent sent: that agent is told by the one system message of 114 | [delivery.md](delivery.md) §10; section 5.2 |
-| 119 | Confirmed 2026-12-02 | The base rule changes: an attempt is recorded before it is made, and a delivery has **at most one attempt that may have reached the object**. A delivery whose attempt provably was not made (the sidecar reports it wrote nothing, or a dead generation's readable file has no mark) goes back to `waiting` with its numbers and is taken again. Written with an outcome not known stays `unknown` and is never given again by itself. The resend button stays not done (113) | [delivery.md](delivery.md) §2 (B4), rows 14a and 17, §5.2 |
+| 119 | Confirmed 2026-12-02 | The base rule changes: an attempt is recorded before it is made, and a delivery has **at most one attempt that may have reached the object**. A delivery whose attempt provably was not made (its sidecar reports it wrote nothing) goes back to `waiting` with its numbers and is taken again: a message only; an answer or a stop ends `moot` with the reason. What was handed to a sidecar that is gone is `unknown`: no file of it is read ([services.md](services.md) U16). Written with an outcome not known stays `unknown` and is never given again by itself. | [delivery.md](delivery.md) §2 (B4), rows 14a and 17, §5.2 |
 | 120 | Confirmed 2026-12-02 | **Replaced on 2026-12-06**: a stop is done when its interrupt has been written or the turn has ended, whichever comes first; nothing is concluded about why the turn ended. Before: a stop that was written while its turn ended another way ends `no_effect` (tried, and known not true), not `moot`. The page says "did not take effect: the turn ended another way" | [delivery.md](delivery.md) row 14, §5.1 |
-| 121 | Confirmed 2026-12-02 | A stop may end `unknown`: it was written, and then the harness died or the outcome is in doubt. `unknown` is no longer for a message and an answer only | [delivery.md](delivery.md) rows 15, 17, 17a and 25, §5.1, §5.2 |
-| 122 | Confirmed 2026-12-02 | The sidecar states in `hello`, from version 1 on, which kinds of request and which shapes of answer it can carry out. The daemon hands a sidecar only what it stated; anything else keeps waiting and the page says why ("this agent's running sidecar is older"; a message or a close is delivered after the agent's restart, an answer or a stop ends "not delivered" with that generation). The outcome "not written: not supported" is removed | [delivery.md](delivery.md) §2, row 7, §7; [sidecar.md](sidecar.md) §3.2, §3.3 |
+| 121 | Confirmed 2026-12-02 | A stop may end `unknown`: it was written, and then the harness died or the outcome is in doubt. `unknown` is no longer for a message and an answer only | [delivery.md](delivery.md) rows 15, 17 and 25, §5.1, §5.2 |
+| 122 | Confirmed 2026-12-02 | **Removed** ([services.md](services.md) U15: a sidecar is never older than its machine service). It was: the sidecar states in `hello` which kinds of request and which shapes of answer it can carry out, and the daemon hands it only those | — |
 | 123 | «不处理» | After a loss of power that loses the sidecar's "about to write" mark, one message that was written goes back to waiting and is written twice. Known and accepted: one duplicated message, nothing damaged, nothing lost. Not handled: no `fullfsync`, no measurement for it | [sidecar.md](sidecar.md) §4.1 |
 | 124 | Confirmed 2026-12-02 | What the user sent and did not get through is under "needs you" with no condition by kind (a stop or an answer that ended `moot` too), and leaves when the user has read it, by the read record of a message that @s the user; nothing is deleted. That record (`chat_read`) could not carry the thing itself; settled by decision 125 | [delivery.md](delivery.md) §10; section 5.2 |
 | 125 | Confirmed 2026-12-02 | A system message means "know it"; "needs you" means "do something". What the user sent and did not get through is told by one system message that @s the user, posted by the side that writes the end, in the same unit: the same act as for an agent sender. It is under "needs you" only as any unread message that @s the user, and leaves when read (`chat_read`, unchanged). "Needs you" has three kinds. Where the message is posted for an answer, a stop or a close is settled by decision 127 | [delivery.md](delivery.md) §2 (B7), row 24, §10; section 5.2 |
@@ -331,8 +330,8 @@ In the user's words. The numbers are the ones the decisions were recorded under.
 | 152 (2026-12-04) | The user, on signing the client | The first client is not signed with an Apple Developer ID: it comes from workriver's own brew tap, and the system's quarantine is handled at install. The user has a developer account, so the packaging leaves the place for signing and notarization. An agent never asks the user for credentials | [client.md](client.md) 5 |
 | 153 (2026-12-04) | The user, on which systems | The first client is for macOS only: the user's decision, not a consequence of decision 143. On Linux the core alone is installed and the page is opened in a browser | [client.md](client.md) 2 |
 | 137 (2026-12-03) | «sidecar接受停止 不应该是先扣下来 agent回复收到，sidercar执行停止吗»; «主服务扣住也一样，就是sidecar没收到回复的时候说我现在不接受吧？»; of a harness that never answers: «卡死了是别的问题？ 能检测到卡死吧，长时间没动静之类的» | **A stop is handed only when it can be carried out.** The sidecar's `take` states a turn that can be stopped only once the harness has named its turn (for Codex: the turn id is known, so the interrupt can be written). Given earlier, while a prompt is written and not yet answered, the stop waits in the daemon's database ("not delivered", waiting); the harness's answer changes the situation, the sidecar takes again and the stop is carried out. This replaces the merged behaviour (the stop read at once, nothing written, the turn ended, the stop "not delivered: that turn has ended") and the designer's reading of the same day (the stop "took effect"): in that window the harness most likely runs the prompt, so neither was true. Consequences: a stop settles no unconfirmed prompt, so decision 87's list loses "the user's stop"; if the harness never answers, the stop keeps waiting and the prompt stays in progress, and the way out is the close. A stuck harness is another matter: the time a prompt has been unconfirmed is known and shown, and nothing is settled by it (decision 87 stands). **Not confirmed, the manager's proposal for the page's build**: past a threshold (30 s unconfirmed, say) the agent's line says it may be stuck, with close beside it; display only | [delivery.md](delivery.md) §2, §7; [sidecar.md](sidecar.md) §3.3, §4.4, §4.5, §5.2, §12.2, §14.1.1, §15; [runtime.md](runtime.md) §12.1; [inputs.md](inputs.md) §4; [page.md](page.md) |
-| — | The manager's decision from the base rules, 2026-12-03 (not the user's) | **No fence.** "A close of (agent, generation) arrived and was not withdrawn" is the keeper's own delivery rows: a close of it `waiting`, `handed` or `effect`. The agent row's `closed_by` and `closed_try` go: who closed is that row's sender (the user's first); `closed_generation` and `close_outcome` stay, written when the close is accounted for. A close is not taken back. What the daemon owes deliveries (every delivery that has not ended, `waiting` included, whose object the agent's row shows gone; a close of a dead or closed generation; a role's unclaimed messages, each in its own unit) is read in the pass from the same rows, and a new generation is claimed only when they show nothing of the old one unsettled. Nothing is remembered at a close's arrival: `project.manager_closed_try` and X24 go, and X12 reads the user's close of a manager from P's rows. A sidecar's position is one per stream it writes | [data.md](data.md) §6.2, §6.3; [permissions.md](permissions.md) X12; [inputs.md](inputs.md) §2.4; [runtime.md](runtime.md) §12.1, §12.4, §12.6; [delivery.md](delivery.md) rows 6, 8, 18, §9 |
-| — | The manager's decisions in the fix rounds of the agents' daemon, 2026-12-03 (not the user's) | **A dead generation's file holds the next start.** The death is recorded with "its file is owed a read to its end" (`agent_unread`), on every path that learns of it, and no new generation of the agent is claimed until that read is done (or the file is found unreadable). **The report three bindings in a row ended on is passed over**, as read past with its fault logged (the binding's normal end breaks the count). **A position is in a file identity**: (generation, the file's identity, sequence number) per stream, so a copy put back or a file made again is read from its own start. **The wait of an unread dead file stays** (the manager's decision of 2026-12-03, told to the user): when an entry of the file waits for a stream (the sender's row is not in this copy yet), the read waits. It is short in practice: a team is on one machine, and the sender's row comes from the same machine as its message. A stream known lost for good is the emergency takeover's (N6), which will say how such a file is settled | [delivery.md](delivery.md) §5.2; [sidecar.md](sidecar.md) §3.5, §8.2; [runtime.md](runtime.md) §12.4; [data.md](data.md) §6.3 |
+| — | The manager's decision from the base rules, 2026-12-03 (not the user's) | **No fence.** "A close of (agent, generation) was asked and not withdrawn" is the delivery rows: a close of it `waiting`, `handed` or `effect`. The agent row's `closed_by` and `closed_try` go: who closed is that row's sender (the user's first); `closed_generation` and `close_outcome` stay, written when the close is accounted for. A close is not taken back. Nothing is remembered when a close is written: `project.manager_closed_try` and X24 go, and X12 reads the user's close of a manager from its row | [data.md](data.md) §6.2, §6.3; [permissions.md](permissions.md) X12; [inputs.md](inputs.md) §2.4; [runtime.md](runtime.md) §12.4, §12.6; [delivery.md](delivery.md) rows 1, 8, 18, §9 |
+| — | The manager's decisions in the fix rounds of the agents' daemon, 2026-12-03 (not the user's) | **The report three bindings in a row ended on is passed over**, as read past with its fault logged (the binding's normal end breaks the count). **A position is in a file identity**: (generation, the file's identity, sequence number) per stream, so a copy put back or a file made again is read from its own start. (A dead sidecar's file is no longer read, and holds no start: [services.md](services.md) U16) | [sidecar.md](sidecar.md) §3.5, §8.2 |
 | — | The designer's readings from the base rules for slice N2.2, 2026-12-03 (not the user's) | ~~A stop carried out on a running turn with nothing to interrupt took effect~~: **withdrawn, wrong, replaced by decision 137.** The reading made the attempt and then called its having written nothing an effect; in that window the harness most likely runs the prompt. **Whatever answers "not known" for an agent owes the next look**: the runtime sends it, and the consumer keeps no timer for an agent the machine does not show dead. **A sweep that was started always reports its end, a failure included**; the consumer keeps no deadline for one. Left to the user: what the daemon's process does when its consumer's thread has ended | [sidecar.md](sidecar.md) 4.5, 2.6, 12.1, 12.2 |
 
 **Decided by the user on 2026-12-06**, on what is sent to an agent and on the seam to a
@@ -341,16 +340,18 @@ harness. Where a row above says otherwise, these hold.
 | The user | What it decides | Where |
 |---|---|---|
 | «为什么要去证实不证实？ 结束 把状态传过 画面上的agent页面能看到 teamlead也能看到交付物 不是吗？»; «去掉» | workriver does not verify what the harness did with an answer. An answer written is shown as answered; what follows is in the agent's output. The exact Codex version gate goes | [sidecar.md](sidecar.md) §5.5, §14.1.3 |
-| «现在的两步保留 条件改成or»; «按照之前的or原则» | A message is delivered at the harness's echo or at the model's first output after it, whichever comes first: one state, for every harness, with no separate rule for one that has no echo. Replaces decision 107's two steps in sequence | [delivery.md](delivery.md) §5 |
+| «现在的两步保留 条件改成or»; «按照之前的or原则» | A message is delivered at the first of three: the harness's echo, the model's first output after it, the end of the call that wrote it. One state, for every harness, with no separate rule for one that has no echo. Replaces decision 107's two steps in sequence | [delivery.md](delivery.md) §5 |
 | «可以» | A stop is done when the interrupt has been written to the harness or the turn has ended, whichever comes first. Nothing is concluded about why the turn ended. Replaces decisions 120 and 121 | [delivery.md](delivery.md) §5 |
 | «可以» | An answer or a stop that its sidecar reports as not attempted ends `moot` at once with its reason; only a message goes back to waiting | [delivery.md](delivery.md) row 14a |
 | «可以» | Only a waiting message can be taken back; an answer, a stop and a close cannot once sent. Decision 111's "by the mechanism" goes | [delivery.md](delivery.md) §4.2 |
 | «这一版做成只支持auto» | This version supports the `auto` approval mode only: every agent is started and resumed under it, the mode is no choice of the user's and is never changed at a resume | [sidecar.md](sidecar.md) §5.1 |
 | «我的意思是workriver启动的时候查一下本机的设置 然后通知user»; «workriver可以只读。 禁止sidecar发送给harness» | Whether Codex's question feature is on is read once, read-only, from Codex's configuration on the machine when workriver starts there, and the user is told when it is off. Nothing read from that file is sent by a sidecar to a harness | [sidecar.md](sidecar.md) §14.1.3 |
 | «去掉» | `CODEX_THREAD_ID` as a second marker goes: leftover processes are found by workriver's own marker only. Replaces decision 96 | [sidecar.md](sidecar.md) §6.2 |
-| «去掉，8b 8c可以» | "Read, not answered" is not tracked: an agent's post always names where it goes. The try counters reduce to "closed by the user" and as few counters as hold | [chat.md](chat.md) §3.2; [data.md](data.md) |
+| «去掉，8b 8c可以» | "Read, not answered" is not tracked: an agent's post always names where it goes. The try counters reduce to "closed by the user" and as few counters as hold: only the user's close uses up the start requests made before it | [chat.md](chat.md) §3.2; [data.md](data.md) |
 | «这个做»; «不需要» | Evidence records the commit at the time of delivery and shows it; no judgement of "stale", and no label "self-reported" | [page.md](page.md) |
 | «本来acp就是正式的路径， codex和claude code不官方支持才做的单独适配啊»; «现在workriver用到的接口 都必须acp能实现»; «我说的是必须能通过acp实现 包括 使用acp的扩展» | ACP is the general path to a harness; Codex and Claude Code have adapters of their own because they do not support it officially. Everything workriver uses of a harness must be reachable through ACP, its extension points included | [sidecar.md](sidecar.md) §10.2 |
+| The user, 2026-12-06, on the mode of an ACP agent | On an ACP agent workriver neither forces nor chooses a session mode; the mode the agent itself reports is recorded and shown on the agent's row; the agent is started whatever it is. "`auto` only" is what workriver sets on the harnesses it can set | [sidecar.md](sidecar.md) §10.2; [data.md](data.md) `agent.runs_mode` |
+| The user, 2026-12-06, with the one data service | A machine service that has restarted ends the sidecars of before itself (decision 88 changes for that case). A sidecar's notices go up the machine service's one WebSocket. The sidecar's own file keeps its SQL in the sidecar's package | [sidecar.md](sidecar.md) §1, §2.6, §4.1; [services.md](services.md) |
 
 ## 4. Architecture
 
@@ -542,7 +543,7 @@ run a second time.
   teamlead the user closed it is the user's alone, whatever the team's state (a `failed`
   team included). The user's request is its own fact, `intent.human_try`, which a later
   request by the manager does not replace: X1 starts such a teamlead only when `human_try`
-  is above `team.tried`, which the close's arrival took up to the requests made before
+  is above `team.tried`, which the user's close took up to the requests made before
   it, whoever raised `start_try` last. A
   request that may not start the team is taken up all the same: `tried` reaches it and
   nothing is claimed, so the team leaves the start list until a newer request.
@@ -584,7 +585,7 @@ still to close. The count is shown while it is above zero.
 
 ### 5.3 Line
 
-`open` → `closed` or `dropped`; `closed` → `open` by `line reopen` (a returned merge).
+`open` → `closed` or `dropped`; `closed` → `open` by `line reopen` (a line that must take the trunk in).
 **`line close --handoff-file F`** writes the handoff into the intent channel to the manager
 and stores its id. A merge is not a state of the line.
 
@@ -665,99 +666,48 @@ it must block, it makes a gate.
 stateDiagram-v2
   [*] --> requested: the teamlead, for one exact pushed commit of a closed line
   requested --> withdrawn: the teamlead
-  requested --> queued: the manager gives it a place in the order
-  queued --> turn: the manager says it is its turn
-  queued --> returned: the manager sends it back, with what to take in first
-  turn --> returned: the same
-  turn --> merged: the team merged that commit, pushed, and recorded the result
-  turn --> failed: the team could not, and recorded why
-  returned --> turn: the manager gives the turn again
+  requested --> merged: the team merged that commit, pushed, and recorded the result
+  requested --> failed: the team could not, and recorded why
   merged --> [*]
   failed --> [*]
-  returned --> [*]: or the team withdraws and makes a new request
   withdrawn --> [*]
 ```
 
-**In this version the order and the turn are built and not offered** (decision 74). The
-user never asked for a queue; the user's picture is a teamlead that says in the channel it
-is ready, and a manager that sees the whole across intents and answers "wait" or "merge
-now". So `merge queue`, `merge turn` and `merge return` are not in the command line, its
-help or the built-in guides: no agent is told they exist. Their rows, rules and
-authorization stay as written below and in [permissions.md](permissions.md) (W19–W21), and
-are reached through the local API only. `merge request`, `merge withdraw`, `merge done` and
-`merge failed` are the commands of this version: the request tells the manager, the manager
-answers in the intent's channel, the team merges and records the result. **The page shows
-the requests and their results; it shows neither the queue's order nor whether a merge had
-a turn.** What follows describes what is built.
+**There is no queue, no turn and no sending back** (decision 74; [services.md](services.md)
+U10: what was built for them is deleted). A teamlead that is ready says so with `merge
+request`, which writes a message to the manager; the manager sees the whole across
+intents and repositories and answers in the intent's channel: wait, or merge now. The
+manager never fetches, merges or pushes, and it reads no code. The teamlead (or a worker
+it gives the job) merges its line into the trunk on its own machine, pushes to the
+remote, and the teamlead records what happened.
 
-**The manager coordinates; the team merges.** The manager sees the merge requests of all its
-project's intents **and all its repositories** as one queue and decides the order: intents
-1 and 2 are both ready and may conflict, so intent 1 goes first and intent 2 waits and takes
-the result into its line; or three repositories' CI/CD share one development environment,
-so the manager orders the merges across all three and waits for the one before to finish
-its CI/CD before giving the next turn. The order can matter across repositories, which is
-why the queue is the project's and not a repository's. It never
-fetches, merges or pushes, and it reads no code. The teamlead (or a worker it gives the
-job) merges its line into the trunk on its own machine, pushes to the remote, and the
-teamlead records what happened.
-
-| What | Row | Stream | Written by |
-|---|---|---|---|
-| The request, for one candidate commit; its withdrawal | `merge_request` | The team's machine | The teamlead |
-| Its place in the order, "your turn", "sent back" | `merge` | P | The manager (or the user) |
-| The result: the resulting commit and how, or that it failed and why | `merge_result` | The team's machine | The teamlead |
-
-The page reads the state above from the three rows. None copies another's state.
-`with_turn` records what the team saw when it wrote the result.
-**A result may also come without a turn**, from `requested`, `queued` or `returned`: it is
-recorded all the same. **A result always shows over the `merge` row's state**: a turn or a
-sending back that crossed a result changes nothing.
-
-- **Whether a result had the turn is the team's observation, written with the result**:
-  `merge_result.with_turn` says whether the `merge` row, as it was on the team's machine in
-  the transaction that wrote the result, said `turn`. It is written once, in the team's
-  stream, and nothing changes it. "Merged without a turn" is read from that column and never
-  worked out from the `merge` row, which may change afterwards: a turn the manager gave
-  before the result reached it, and that the team never saw, does not turn the record into
-  "merged with the turn".
-- **The order of the queue is the manager's, and it is stored**: `merge queue` gives the
-  request the next number of the project stream (`merge.queue_no`, one above the highest
-  there, taken in that transaction on the page machine). The project's queue is read in that
-  order across intents and repositories, with ties broken by request id. A request sent
-  back keeps its number. Requests the manager has not queued
-  have no place: they are shown after the queue, as "not in the order yet", by their
-  intent's rank and then as their team made them, which is by request id (a fixed
-  tie-break, not an order that matters). Every list here is read in pages under one rule
-  ([code.md](code.md) section 4.6).
+| What | Row | Written by |
+|---|---|---|
+| The request, for one candidate commit; its withdrawal | `merge_request` | The teamlead |
+| The result: the resulting commit and how, or that it failed and why | `merge_result` | The teamlead |
 
 - **`merge request`** is refused unless the line is `closed` (so it has a handoff), **names a
   repository** (a line that produces no code has nothing to merge), **is not a spike**
   (section 5.3; refused with "a spike is never merged: close the line with what was
   learned; work that is to be merged goes on a line whose branch is `feat/`, `fix/` or
   `chore/`"), and the team is working. Nothing else is required.
-- **A merge request names an exact candidate commit** (`head_sha`). `merge.request_sha` is
-  the candidate the manager saw; `merge_result.request_sha` is the one the team merged or
-  tried; `merged_sha` and `how` are what resulted. A line that moved (after taking the new
-  trunk in) is a new request.
+- **A merge request names an exact candidate commit** (`head_sha`).
+  `merge_result.request_sha` is the one the team merged or tried; `merged_sha` and `how`
+  are what resulted. A line that moved (after taking the new trunk in) is a new request.
 - **Every step is one message with its one recipient**, written in the same transaction as
-  its row: a request, and a result, to the manager; a turn, and a sending back, to the
-  teamlead. All in the intent's channel.
-- **On a conflict between intents** the manager sends the later request back, saying what
-  to take in first; that team rebases or merges the new trunk into its line and makes a new
-  request.
+  its row: a request, and a result, to the manager. In the intent's channel.
+- **On a conflict between intents** the manager says in the channel what the later team
+  is to take in first; that team rebases or merges the new trunk into its line and makes
+  a new request.
 - **Two teams pushing to the trunk at once**: git refuses the later push. workriver has no
-  mechanism for it; that team records `failed`, or takes the trunk in and tries again while
-  it still has the turn.
+  mechanism for it; that team records `failed`, or takes the trunk in and makes a new request.
 - A withdrawal and a result are both the team's, so they cannot cross: a request with a
-  result cannot be withdrawn. A turn given to a request that was withdrawn meanwhile is
-  shown as that and changes nothing.
+  result cannot be withdrawn.
 - `merge done` and `merge failed` are keyed by the request: run again after a crash, they
   record once. workriver does not look into git; it records what the teamlead reports.
-- **Not enforced, as before; these are the project's rules**: whether only one request has
-  the turn at a time; whether the user is asked before a turn is given; whether the team
-  waits for CI before or after; whether a team merges without a turn (**a `merge done` without a turn is recorded
-  as such**). The product records the queue, who has the turn,
-  and each result; in this version it shows the requests and the results only.
+- **Not enforced; these are the project's rules**: whether one team merges at a time;
+  whether the user is asked first; whether the team waits for CI before or after. The
+  product records each request and each result.
 - **The product refuses no merge request for lack of review.** The request shows, as they
   are: the review tasks **of this line** whose `reviewed_sha` is this commit; findings of
   this line by state (`open`, and `accepted` with no delivered task whose `cause` is that
@@ -765,14 +715,12 @@ sending back that crossed a result changes nothing.
   replacement); what the implementation and each review were started with and what the
   harness reported it ran ("not reported" where it said nothing). **When the request's line
   is not in this copy, that entry shows "reviews not available"**, never "no review" and no
-  zero counts: what is not here is not known to be absent. The rest of the entry and of the
-  queue is shown.
+  zero counts: what is not here is not known to be absent. The rest of the entry is shown.
 - **Every request and result carries its repository**, taken from its line. The page shows
-  the project's requests with the repository of each entry (in this version without an
-  order of the queue), and an intent's merge requests together.
+  the project's requests with the repository of each entry, and an intent's merge requests together.
 - **A change that spans repositories is not merged atomically.** The product does not solve
   that: it is several requests, each for one commit in one repository, each with its own
-  turn and result; one can be merged while another fails. The manager coordinates.
+  result; one can be merged while another fails. The manager coordinates.
 - `intent done` does not look at merges: by then the team has finished, and a team cannot
   finish with a request still open (5.2).
 
@@ -1034,34 +982,15 @@ crate exports the SQLite backend; each port method that leans on the backend has
 11. `intent done`: refused before the team is finished; before the handoff's message and
     order row are here; while an agent is not closed; while an approval is pending (the
     card of a denial: for at most its 1 minute, decision 100).
-12. Merging. Who writes what: the request and the result are in the team's machine's
-    stream, the order and the turn in P (asserted on the packets). **`merge queue`, `merge
-    turn` and `merge return` are entered through the local API in every case here: the
-    command line does not have them. Asserted: the binary's command tree, its help and every
-    built-in guide contain none of the three names; the routes answer and authorize as
-    W19–W21 say; a brief names no order and no turn.** The path of this version: request
-    (the manager is prompted) → the manager's post in the intent channel to the teamlead →
-    `merge done` (the manager is prompted) → the page's read shows merged with both commits.
-    The built path: request →
-    queue → turn (the teamlead is prompted) → `merge done` by the teamlead (the manager is
-    prompted) → the page shows merged with both commits. Refused: `merge done`, `merge
-    failed`, `merge request` by a manager; `merge queue`, `merge turn`, `merge return` by a
-    teamlead; a manager reading a code diff; a withdrawal after a result; a second result.
-    **Recorded, not refused**: two requests with the turn at once; a turn given without
-    asking the user; a result recorded without a turn, shown as that; a turn given to a
-    request withdrawn meanwhile, shown as that. **Across repositories**: the manager's queue lists
-    requests of three repositories of one project, each with its repository; it gives the
-    turn in an order of its own across them; an intent with requests in two repositories
-    shows them together, and one merged while the other failed is shown as exactly that.
-    Two intents: the manager gives intent 1 the
-    turn, sends intent 2 back with "take the result in first", and intent 2 makes a new
-    request for a new commit. `merge done` run twice records once. An intent that
-    needs a repository with a local path is delegated to that repository's machine while
-    another machine is the page machine, and its team merges there.
-    Give a request the turn on the page machine and record `merge done` before that turn
-    reaches the team. After both streams arrive, `with_turn` is still false and the read
-    shows "merged without a turn". Make requests A then B in different intents of the same
-    project. Queue B before A and read the project's queue: B then A.
+12. Merging. **Asserted: the binary's command tree, its help, every built-in guide and
+    the local API contain no `merge queue`, `merge turn` or `merge return`, and no table
+    holds an order or a turn.** The path: request (the manager is prompted) → the
+    manager's post in the intent channel to the teamlead → `merge done` (the manager is
+    prompted) → the page's read shows merged with both commits. Refused: `merge done`,
+    `merge failed`, `merge request` by a manager; a manager reading a code diff; a
+    withdrawal after a result; a second result. **Across repositories**: an intent with
+    requests in two repositories shows them together, and one merged while the other
+    failed is shown as exactly that. `merge done` run twice records once.
     Also recorded, not refused: a merge request with no review shows "no review of this commit";
     a review on the implementer's model is accepted and shown; a review of another line with
     the same commit is not counted; the task shows what was asked for and what was reported,
@@ -1108,10 +1037,9 @@ crate exports the SQLite backend; each port method that leans on the backend has
     `@manager` in an intent channel is delivered on the page machine's side with its
     delivery row in P; a named agent is never replaced; the user as recipient counts as unread.
 16. Threads: a reply's root is in the same channel and is not itself a reply; a task's thread
-    is under its announcing message; an agent's post with no place goes to the place of the
-    message that started its turn.
+    is under its announcing message; an agent's post that names no place is refused.
 17. **Delivery, the state machine** ([delivery.md](delivery.md) section 4): one test per
-    row of the transition table, 1 to 25 without 11, 22 and 23, with 6a, 6b, 6c, 14a, 17a and 18a (28 rows), each from every state the row
+    row of the transition table, 1 to 25 without 6, 11, 22 and 23, with 6a, 6c, 14a and 18a (25 rows), each from every state the row
     names, and for every other state that the row does not apply. Among them: a `take`
     that says free → one message `handed`, committed before the `ask` (the daemon killed
     between the two: given in the next `owed`, one write); a turn running → the message
@@ -1131,7 +1059,7 @@ crate exports the SQLite backend; each port method that leans on the backend has
     and does not follow a later change; a request that names an order number is ignored.
     The query plan of "the next for this agent that fits" is asserted on the partial
     index. A role's message with no holder is `unclaimed`, claimed when a holder is
-    there, and back to `unclaimed` with its arrival number when that holder is closed
+    there, and back to `unclaimed` with its written number when that holder is closed
     while it waits. Publication is unchanged: a recipient elsewhere is served before the
     orderer placed the message; an order row whose message is gone is neither shown nor
     counted.
@@ -1140,8 +1068,8 @@ crate exports the SQLite backend; each port method that leans on the backend has
     scope and takes none from the caller; `addressed` returns what names a side after a
     mark, in the order it came, and from the start after a whole-content replacement; a
     long message comes as a summary; a read or mark-read that names another page machine,
-    by number or by machine, is refused. **Nothing calls `resend`**: no route, no
-    command, no page.
+    by number or by machine, is refused. **There is no `resend`**: no route, no
+    command, no page, no function.
 20. Counts come from the indexes of [perf.md](perf.md) section 3 (query plans asserted),
     and are right at thread boundaries and for zero.
 
@@ -1160,10 +1088,10 @@ crate exports the SQLite backend; each port method that leans on the backend has
     (before arrival, after it, after `handed` and before `ask`, after `ask`, with a report
     in the queue), for each kind: one delivery row, the right state, **one effect**; a
     kill of the sidecar at each step of [sidecar.md](sidecar.md) section 4.2, for each
-    kind: never a second effect, the delivery settled from the file by
-    [delivery.md](delivery.md) section 5.2 **before the next generation is claimed**; a
-    file that cannot be read or is gone: a message and an answer end `unknown`, and the
-    agent is started all the same; a dead generation's waiting close is `handed` before
+    kind: never a second effect; what was handed to the dead sidecar ends `unknown`
+    with no file read ([delivery.md](delivery.md) section 5.2), what waited is handed to
+    the next start, and
+    the agent is started all the same; a dead sidecar's waiting close is `handed` before
     the sweep starts; the
     control: writing a marked prompt again is a second effect; an unreachable sidecar
     leaves what waits "not delivered" and what was handed "in progress". No hold has a
@@ -1178,9 +1106,10 @@ crate exports the SQLite backend; each port method that leans on the backend has
     `moot`, `request_ended`; written, its exchange with the harness complete (for a reply: the write done) →
     `effect`, **whatever the turn did between** (workriver does not verify what the
     harness did with an answer: decision 169); marked, no outcome, the generation dead →
-    `unknown`; refused by the harness → `no_effect`. A stop is `effect` only when the turn's end names it or it was
-    the only stop issued for that turn (two stops for one turn, an end that names
-    neither: both `moot`). A `denied` card: a click is an answer delivery; at its 1 minute
+    `unknown`; refused by the harness → `no_effect`. A stop is `effect` when its interrupt's write is done or its turn has
+    ended, whichever comes first; one whose turn had ended before the write is `moot`.
+    A message on a harness with no echo whose turn ends with no output of the model is
+    `effect` at the end of the call that wrote it. A `denied` card: a click is an answer delivery; at its 1 minute
     the request ends and a waiting answer is `moot`.
 24a. Who learns that it did not get through (decisions 114, 117, 125): a delivery the user
     or an agent sent that ends `no_effect`, `unknown` or `moot` posts one system message
@@ -1208,7 +1137,7 @@ crate exports the SQLite backend; each port method that leans on the backend has
     both sides of the race (`taken_back`; or "came too late: it was already
     handed", with the real state); nothing but a message can be taken back.
 27. Resending is not there: no route, no command, no button, no "resent from" mark, no
-    word in a guide; the built functions are not reachable from any entry.
+    word in a guide, no column and no function.
 
 **The page machine number** [helper]
 
@@ -1231,8 +1160,7 @@ crate exports the SQLite backend; each port method that leans on the backend has
 30. After an emergency (no lookup, no list): the voided tail is not on the new page machine; a team machine that
     had it takes P whole; a message whose delivery row for the manager was in the tail is handed to the
     new manager again (asserted as the accepted cost: two effects); what a team machine had
-    executed stays; a delivery that waited there for a thing that is gone ends `moot`,
-    `input_lost`.
+    executed stays.
 
 **Permissions** [api]
 

@@ -49,7 +49,6 @@ it is handed in, and says whether a turn answered it.
 | `recipient_side?` | The side that answers for that recipient: `hub`, or the team's machine. Fixed when the message is written. Empty for `human` and for none |
 | `order_no?` INTEGER | The order number of a message that has an agent or a role as its recipient: 1000 when the author is the user or the system, 2000 a manager, 3000 a teamlead, 4000 a worker ([delivery.md](delivery.md) section 6). **`post` computes it from the scope's `who`, once; nobody passes it and nothing changes it** |
 | `ord?`, `void_at?` | When it is an input: [inputs.md](inputs.md) section 1.1. Every message written in P has an `ord`, and no other message has one; the write refuses either mismatch (section 4) |
-| `resend_of?` | Built for resending, which is not done (the user's decision 113). Nothing sets it |
 
 - Insert only. No edit, no delete. `void_at` is the one column that changes: the request
   to take the message back ([inputs.md](inputs.md) section 1.5). Because it is an
@@ -75,7 +74,7 @@ it is handed in, and says whether a turn answered it.
   message's arrival when the role has a holder, else when it gets one; until then the
   delivery is `unclaimed` ([delivery.md](delivery.md) rows 2 and 3). The delivery row
   records which agent. When that holder is closed or replaced while the message still
-  waits, it goes back to the role with its arrival number kept.
+  waits, it goes back to the role with its written number kept.
 - **@manager in an intent channel is allowed.** The manager is prompted on the page
   machine's side, wherever the intent runs.
 - `human`: no delivery. The message counts as unread for the user until read (3.3).
@@ -93,8 +92,7 @@ Three orders, each its own. **[one-way]**
 
 | Order | What it decides | Given by |
 |---|---|---|
-| Arrival | In which order the user's inputs get their rows on the side they name | `ord` ([inputs.md](inputs.md) section 1.6) |
-| Handing, per agent | Which waiting delivery an agent's sidecar is given next | Two stored integers: the smaller order number first, then the smaller arrival number ([delivery.md](delivery.md) section 6). Nothing else: no stream comes first, no channel head, no `created_at`, no `id` |
+| Handing, per agent | Which waiting delivery an agent's sidecar is given next | Two stored integers: the smaller order number first, then the smaller written number ([delivery.md](delivery.md) section 6). Nothing else: no stream comes first, no channel head, no `created_at`, no `id` |
 | Publication | Where a message stands in its channel | `pos` |
 
 ### 3.1 Publication
@@ -326,9 +324,7 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
 - **`post` writes the order number.** From `scope.who`: the user and the system 1000, a
   manager 2000, a teamlead 3000, a worker 4000; none when the recipient is the user or
   nobody. It is the writer's role at that moment and is never computed again.
-- **Resending is not offered** (the user's decision 113). The built `resend`, its check
-  `resendable` and the port's `resent` stay in the crate; no route, command, page or guide
-  calls them, and they are not part of this interface.
+- **There is no resending** (the user's decision 113; what was built for it is deleted).
 - `addressed` is how `delivery` finds what has arrived and has no row yet, without reading
   history again: it passes the `Mark` of the last message it gave a row to. For
   `Source::Project` the mark is the `ord`; for `Source::Machine` it is the backend's own
@@ -548,7 +544,6 @@ request). A review's delivery is one notice and as many cards as it has findings
 | A line's handoff | The intent channel | The manager |
 | **An intent's handoff** | **The intent channel** | The manager |
 | A merge request | The intent channel | The manager |
-| A merge request given its turn; one sent back (written by `merge turn` and `merge return`, which are not in the command line in this version) | The intent channel | The teamlead |
 | A merge's result (merged, or failed and why) | The intent channel | The manager |
 | A gate waiting | The task's thread | The user |
 | An approval waiting | A blind worker: always its review's thread, including after delivery. Otherwise the agent's current task's thread; with no task, its intent channel; a manager's, the project channel | The user |
