@@ -107,7 +107,6 @@ Agents here are managers.
 | W32 | attach a file to a post | attachment.add · the message being posted | user; manager | as W22, W23 | in the post's transaction |
 | W33 | `harness detect` ("detect again") | harness.detect · a machine | user | — | the machine registered; carried out by O5 |
 | W34 | `harness check` (the behaviour test) | harness.check · a machine and a harness | user | — | that harness is installed there; carried out by O5 |
-| W36 | Go on after signing in again | agent.account_back · a machine and a harness | user | — | an agent of that machine and harness is `waiting_account` with `sign_in_expired`. It ends that wait for every such agent of that machine and harness at once ([runtime.md](runtime.md) section 6) |
 
 ## 4. The one local command
 
@@ -208,12 +207,12 @@ transaction.
 | # | Notice | Target | Written by |
 |---|---|---|---|
 | S1 | `hello` | Its agent | X18 binds the connection. Every running row takes the state and turn as S2 allows. A row `starting` stays so. X19 for the pending set. X8 hands a waiting close of that start in the same unit. Publish `owed`: what was handed to this start and has not ended, close first |
-| S2 | `state`, `quota`, `compacted` | Its agent | X11 for a starting harness's first up report or launch failure; otherwise X18 for `agent.state`, `turn`, `wait_reason`, `quota_until`, `runs_model`; `machine_harness` quota; X9 for the message |
+| S2 | `state`, `quota`, `compacted` | Its agent | X11 for a starting harness's first up report or launch failure; otherwise X18 for `agent.state`, `turn`, `quota_until`, `runs_model`; `machine_harness` quota; X9 for the message |
 | S3 | `pending` added | A request of its agent | X19: opens an `approval` row. A request of a turn that was running when the team ended is opened too. X9 for the message to the user |
 | S4 | `pending` settled | A request of its agent | X19: `approval.settled`; X7 for the answer it is evidence for |
 | S5 | `take` | Its agent's waiting deliveries | X8: at most one, `waiting` to `handed`; then `ask` |
 | S5a | `outcome` of an action (for a prompt its echo); `used` | An action of its agent | X7: the delivery of that action id |
-| S6 | `turn_ended` | A turn of its agent | X18: `agent.turn`; nothing of a delivery |
+| S6 | `turn_ended` | A turn of its agent | X18: `agent.turn`; `sign_in_expired_at`, set by an end with `why` and emptied by a normal end ([runtime.md](runtime.md) section 6); nothing of a delivery |
 | S7 | `closed` | Its agent | X7: every close delivery of that start takes effect. X18: `agent.closed`, `close_outcome`, once per start (an earlier start's outcome in the row does not count); **its tokens end**; X16 |
 | S8 | `notice`, `head` | Its agent | X9: a message for a classifier's refusal; the page is told the output grew |
 
@@ -235,13 +234,13 @@ What a machine sends:
 | M0 | The heartbeat: the WebSocket's own ping and pong | either end | — | None |
 | M1 | Open the WebSocket: the machine's id; the identity of this start of its machine service; the starts of before whose sidecar it could not end | the machine | `active` | It is the machine's bound connection; one bound before is ended in the same unit, with everything an end does. **Another identity than the one last handled for that machine**: one unit records the new identity and the death of each start of that machine that had a sidecar (its row bound, `lost` or `starting`), but those the request names, by the one function that records every death ([runtime.md](runtime.md) 12.4); **in that unit, the new start of each worker among those deaths that X10's conditions allow is claimed**. Then O3 for each agent of the machine not shown closed, and every order owed ([services.md](services.md) 5.3) |
 | M2 | A sidecar's frame, passed on | the machine | — | Section 7.1, as the sidecar's token says |
-| M3 | That a sidecar's connection to the machine service ended | the machine, for one of its agents | — | X18, by [runtime.md](runtime.md) 12.3: the binding is gone |
-| M4 | A start looked at: running, ended or not known; while it launches, the time left | the machine, for one of its agents | — | X18 and X11, by runtime.md 12.3. One for a start the row has left changes nothing |
+| M3 | That a sidecar's connection to the machine service ended | the machine | — | X18, by [runtime.md](runtime.md) 12.3: the binding is gone. The row is found by agent and start; one for a start the row has left changes nothing |
+| M4 | A start looked at: running, ended or not known; while it launches, the time left | the machine | — | X18 and X11, by runtime.md 12.3. The row is found by agent and start; one for a start the row has left changes nothing |
 | M5 | The harnesses found | the machine | — | X13 |
 | M6 | An agent's command | the machine | — | The row of sections 3 to 6 that it is, as that agent. Kept (with the command table's identity and its `seq`): applied once, in `seq` order, in a unit that also moves the position and writes the outcome beside it; asked again for the command at the position, that outcome. A kept command refused: its agent is told by one notice ([services.md](services.md) section 7) |
-| M7 | A page of output | the machine, for one of its agents | — | Appended in one transaction that moves the output's position ([services.md](services.md) 8.1) |
-| M8 | What came of an order | the machine | the order was given to it | By the order's row below |
-| M9 | The answer to a read | the machine | the read was asked of it | The reader's answer (O6) |
+| M7 | A page of output | the machine | — | Kept by agent and file, appended in one transaction that moves the output's position ([services.md](services.md) 8.1) |
+| M8 | What came of an order | the machine | — | By the order's row below, found by the order's id |
+| M9 | The answer to a read | the machine | — | The reader's answer (O6), found by the read's id |
 
 What a machine is given (S4). An order is owed from the commit of the unit that makes it,
 is given on that machine's bound connection only, again at every connection while it is
@@ -269,7 +268,7 @@ Each runs as `workriver`, reads the present state, and is safe to run again
 | X3 | Close a finished team's teamlead | A `finished` team's teamlead | Idle, **none of its requests pending, and no delivery waiting or in progress for it** (a close would make what waits for it `moot`: [delivery.md](delivery.md) section 7) (the card of a denial under `auto` is pending for at most its 1 minute, [sidecar.md](sidecar.md) section 5.5) | The agent closed |
 | X5 | Write what is sent to an agent | A message, an answer, a stop or a close, in the unit that writes it | **Nothing about any agent's state is read** | Its `delivery` row with its written number: `waiting`, `unclaimed`, `moot` or `taken_back` ([delivery.md](delivery.md) rows 1 to 4, 6a, 6c). A close: its row is the record that it was asked; row 9 for what waits for that agent. A gate answer and a sweep have a receipt instead (`gate_receipt`, `order_receipt`), a gate also its task and its message |
 | X6 | Tell a sidecar | An agent whose sidecar is connected | After the unit: `owed` at each `hello` (what was handed to this sidecar and has not ended, close first); `more` after a delivery became `waiting` for it; `ask` after X8 committed `handed`. By the dispatch, a step of the data service's one consumer; sent to that agent's connection and to no other ([runtime.md](runtime.md) section 12.1). A sweep is the machine service's own | Nothing; sends to the sidecar and does not wait |
-| X7 | Write what a report gives | A delivery `handed` to a sidecar: on that sidecar's `outcome`, `used` or `closed` notice; or, when that sidecar is gone (known dead, or replaced by a new start), `unknown`, with no file read. For a dead sidecar's close, the data service commits `handed` itself, the machine service ends what was left, and its report supplies the outcome (runtime.md §12.2; rows 18, 18a). **Also an `unknown`, to `effect` only, on evidence of done that names it, reported later by the sidecar it was handed to (row 25)** | — | That delivery, by [delivery.md](delivery.md) rows 12 to 25; for an answer, its request's settlement; for a close, the agent's row; **for a delivery the user or an agent sent that did not get through, one system message to its sender in the same unit (row 24)** |
+| X7 | Write what a report gives | A delivery `handed` to a sidecar: on that sidecar's `outcome`, `used` or `closed` notice; or, when that sidecar is gone (known dead, or replaced by a new start), `unknown`. Nothing is judged from the rows a dead start wrote in the agent's file: not what became of a thing handed to it, not which processes it left. The file is the agent's: rows not yet sent are sent, and the next start goes on writing it. `harness.json` and `launch.json` are records of processes and are read as before. For a dead sidecar's close, the data service commits `handed` itself, the machine service ends what was left, and its report supplies the outcome (runtime.md §12.2; rows 18, 18a). **Also an `unknown`, to `effect` only, on evidence of done that names it, reported later by the sidecar it was handed to (row 25)** | — | That delivery, by [delivery.md](delivery.md) rows 12 to 25; for an answer, its request's settlement; for a close, the agent's row; **for a delivery the user or an agent sent that did not get through, one system message to its sender in the same unit (row 24)** |
 | X8 | Hand one delivery | The waiting delivery of an agent with the smallest order number, then written number, that fits | **Only on that agent's sidecar's `take`, on the bound connection of its present start** (and, for a waiting close, at the binding). Three things, as [delivery.md](delivery.md) B5 has them. No other attempt of its kind on its object is in progress, from the data service's own rows: no other message of that agent `handed`, no other answer to that request, stop of that turn or close of that start `handed`. It fits what the `take` says: a close always; a stop whose turn is the `take`'s; an answer whose request is in its `open`; a message when it says `free`.  **The unit reads the thing's `void_at` first: taken back, it is `taken_back` and not handed.** **The data service reads no agent state to hand a delivery and waits for none.** Scope, a close of the agent and the team were checked when it was written (X5) | `handed`, committed before X6 sends `ask` |
 | X9 | Post a message for a record | The record just written | In that record's transaction, by the reaction or command that writes the record | `message` |
 | X10 | Recover an agent | A manager or teamlead whose process died: its row is `stopped`, never `lost`. **A worker ended by its machine service's restart is not this row's**: its new start is claimed in the unit that records the deaths (M1), for each such worker this row's conditions allow ([services.md](services.md) 5.3) | The team working (a manager: its project open); **no close of it was written**. What was handed to the dead sidecar is `unknown` already (X7) and holds nothing up. Leave a teamlead whose last start failed (`team.fail_reason` set) to `intent start-again`. A manager whose launch failed waits for `project start-again` | The agent's row, a new start |
@@ -289,8 +288,7 @@ Each runs as `workriver`, reads the present state, and is safe to run again
 
 - **Substitution**: a worker reads R7 with a task id of another intent; R16 with a hash it
   knows from another message; R9 with a merge request of another intent; W25 for an input on
-  a different target; T15 with a worker of another intent; a machine's call (M3, M4, M7,
-  M8, M9) naming an agent, an order or a read of another machine.
+  a different target; T15 with a worker of another intent.
 - **Old start and old connection**: a token of start G after G+1 began; a command kept
   under G and applied after G+1 began (applied, as its agent is then); a command kept by an
   agent closed since (refused); a sidecar notice of G; a notice on a connection that did not

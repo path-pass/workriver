@@ -103,6 +103,9 @@ A "small" set (today's two weeks) is the control: it tells "slow because of volu
    - A pending approval: `approval(agent_id) WHERE state = 'pending'`.
    - The sidebar reads intents under way only:
      `intent(project_id, rank) WHERE state IN ('draft', 'delegated')`.
+   - The two machine kinds of "needs you" (a machine cut off, a sign-in expired) come from
+     bounded tables, `machine`, `machine_harness` and `agent`, read whole
+     ([services.md](services.md) U8), with no index.
 4. **A long message shows as a summary in a list**: its first 12 lines or 1,200 characters,
    with "expand". `read` returns only the beginning of a text over 4 KB and says it is long;
    `full` fetches the rest. A task's detail shows delivery notes and handoffs whole.
@@ -168,7 +171,7 @@ logging and summary stay; the interaction marks are added. No outside monitoring
 |---|---|
 | N1 | The generator; the write half of item 20; section 3's indexes and curves on the read calls |
 | N4 (page, one machine) | 1–7, 9, 11–13, 15, 16; item 14 on one machine; the page half of item 20; "many things changing at once" |
-| Across machines ([services.md](services.md) 11.4, steps 5 to 8) | 8, 10, 18, 19, 21, 22; items 14 and 15 across machines; the page's items with the application on another computer |
+| Across machines ([services.md](services.md) 11.3, steps 5 to 8) | 8, 10, 18, 19, 21, 22; items 14 and 15 across machines; the page's items with the application on another computer |
 | N6 | Everything once more, as the whole system's acceptance |
 
 A segment re-runs the items of the paths it changed. A blocking tier missed fails the

@@ -390,7 +390,7 @@ only from a credential.
 | Delivery | `task deliver` | System message: the delivery note | The teamlead |
 | Findings | The review's delivery, one each | Record cards: system messages with no recipient | Nobody (the delivery's message prompts the teamlead once) |
 | A gate waiting / answered | The system | System message | Waiting: the user. Answered: the teamlead |
-| A reminder, a wait for the account, a stop or a close | The system | System message | [runtime.md](runtime.md) section 6 |
+| A reminder, a quota notice, a stop or a close | The system | System message | [runtime.md](runtime.md) section 6 |
 
 ## 7. Every notice is a message with an @
 
@@ -420,7 +420,8 @@ request). A review's delivery is one notice and as many cards as it has findings
 | A gate waiting | The task's thread | The user |
 | An approval waiting | A blind worker: always its review's thread, including after delivery. Otherwise the agent's current task's thread; with no task, its intent channel; a manager's, the project channel | The user |
 | An approval settled; a classifier's refusal | The same place | None |
-| An agent stopped, closed, recovered, waiting for the account (quota or sign-in expired) | Its task's thread, or its intent channel; a manager's, the project channel. For a blind worker's wait for the account, always its review's thread | The teamlead; for a teamlead, the manager; for a manager, the user |
+| An agent stopped, closed, recovered, waiting for quota | Its task's thread, or its intent channel; a manager's, the project channel. For a blind worker's quota notice, always its review's thread | The teamlead; for a teamlead, the manager; for a manager, the user |
+| An expired sign-in | No message: it is a failed turn, and a fact on the agent's row and in "needs you" ([runtime.md](runtime.md) section 6) | — |
 | An idle reminder | [runtime.md](runtime.md) section 6 | As said there |
 | An intent abandoned or superseded | The intent channel | The teamlead |
 | A to-do started, by the user or the manager (decision 134) | The project channel | None |

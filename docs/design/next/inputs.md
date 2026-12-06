@@ -100,9 +100,12 @@ delivery's state:
   reconnect) is answered from the record: the recorded outcome, or nothing while its own
   write still awaits confirmation.
 - A sidecar is one process for one start of an agent ([sidecar.md](sidecar.md) section 1).
-  When it is gone, what was handed to it is `unknown` and its sender is told; no dead
-  sidecar's file is read for anything; a message that waits is handed to the agent's next start
-  ([delivery.md](delivery.md) section 5.2).
+  When it is gone, what was handed to it is `unknown` and its sender is told, and a
+  message that waits is handed to the agent's next start ([delivery.md](delivery.md)
+  section 5.2). Nothing is judged from the rows a dead start wrote in the agent's file:
+  not what became of a thing handed to it, not which processes it left. The file is the
+  agent's: rows not yet sent are sent, and the next start goes on writing it.
+  `harness.json` and `launch.json` are records of processes and are read as before.
 - What the machine's service itself carries out is one attempt as well: one worker ever
   passes an action's `possibly_issued` ([sidecar.md](sidecar.md) 6.0, B4). A sweep cut
   short sends nothing more under its id; it is done with the outcome written beside its
@@ -299,7 +302,7 @@ service carries it out and its report is `order_receipt`.
 | `order_no?` | 200 for a stop, 100 for a close; none for a sweep |
 | `agent_id?`, `generation?` | **Required for `stop` and `close`**: the start the user saw |
 | `turn?` | **Required for `stop`** |
-| `processes?` | **Required for `sweep`, not empty**: the list the page showed, each entry whole as the machine gave it ([sidecar.md](sidecar.md) 6.3): pid, start time, boot, how it was found (one field with two forms: the marker read, as `name=value`, or the record its maker wrote, `harness.json`; the second has no marker and needs none), as what it was listed, its agent, whether the list marked it as the sidecar, and the fence (the number the machine's `launch.json` gave when it was listed; attribution and fence are read as one fact). There is no "all". The entry is what gives the right to end the process, so the order carries it unchanged into the receipt and the machine's action record; one without these is `unverifiable` |
+| `processes?` | **Required for `sweep`, not empty**: the list the page showed, each entry whole as the machine gave it ([sidecar.md](sidecar.md) 6.3): pid, start time, boot, how it was found (one field with two forms: the marker read, as `name=value`, or the `harness.json` record its maker wrote; the second has no marker and needs none), as what it was listed, its agent, whether the list marked it as the sidecar, and the fence (the number the machine's `launch.json` gave when it was listed; attribution and fence are read as one fact). There is no "all". The entry is what gives the right to end the process, so the order carries it unchanged into the receipt and the machine's action record; one without these is `unverifiable` |
 
 **`order_receipt`** — **a sweep's only.** Key: `order_id`. The list as named,
 `progress`, `reason?`, `result?`, `detail?`.
@@ -308,7 +311,7 @@ What the writing unit does with each ([delivery.md](delivery.md) rows 1, 6a, 6c)
 
 | Kind | When written | Otherwise |
 |---|---|---|
-| `stop` | The agent is at that start and the row records no end of that turn: `waiting` (also while the row is `lost`, `starting` or `waiting_account`: those say nothing of the turn, and the stop is handed when a binding takes it) | `moot`: `no_target` (no such agent, or a turn above the row's), `agent_restarted`, `agent_closed` (a close was written for it, or it is closed), `turn_ended` **only from an end the row records**: a later turn, that turn's end (`agent.ended_turn`, which a lost connection does not erase), or the start known dead. The first that applies, in the order of [delivery.md](delivery.md) section 4.1 |
+| `stop` | The agent is at that start and the row records no end of that turn: `waiting` (also while the row is `lost`, `starting` or `waiting_quota`: those say nothing of the turn, and the stop is handed when a binding takes it) | `moot`: `no_target` (no such agent, or a turn above the row's), `agent_restarted`, `agent_closed` (a close was written for it, or it is closed), `turn_ended` **only from an end the row records**: a later turn, that turn's end (`agent.ended_turn`, which a lost connection does not erase), or the start known dead. The first that applies, in the order of [delivery.md](delivery.md) section 4.1 |
 | `close` | The agent **is at that start** (**including while it is `starting`**): `waiting`. Already closed: `effect`, from the recorded outcome | `moot`: `no_target`; `agent_restarted` when it has moved to a newer start: the user never saw that one, and a stale close never changes it |
 | `sweep` | Taken up always; it acts only on the processes it names | Each is checked again at the signal |
 
@@ -468,8 +471,11 @@ in progress before `state stopped`, then releases its lock and exits
 
 ### 4.8 The sidecar is gone: it died, or its machine service restarted
 
-No dead sidecar's file is read for anything, and nothing of it is waited for
-([delivery.md](delivery.md) section 5.2). Whether the agent is started is decided by the
+Nothing is judged from the rows a dead start wrote in the agent's file: not what became
+of a thing handed to it, not which processes it left. The file is the agent's: rows not
+yet sent are sent, and the next start goes on writing it. `harness.json` and
+`launch.json` are records of processes and are read as before. Nothing of the dead
+sidecar is waited for ([delivery.md](delivery.md) section 5.2). Whether the agent is started is decided by the
 rules that start agents ([permissions.md](permissions.md) X1, X10, X12), and a worker ended
 by its machine service's restart by the unit that records the deaths
 ([services.md](services.md) 5.3).

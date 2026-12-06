@@ -99,7 +99,7 @@ states the condition, and the data service answers:
    service writes the state (B3).
 
 The sidecar takes when it has bound, when the situation changes (its harness comes up, a
-turn begins or ends, a request opens or settles, the account may be used again), when it receives
+turn begins or ends, a request opens or settles, the quota comes back), when it receives
 `more`, and after each `ask`. **What waits is in the database and nowhere else**
 (B3): the sidecar holds nothing that waits, and its file holds evidence, not state.
 
@@ -107,7 +107,7 @@ The situation, as `take` states it ([sidecar.md](sidecar.md) section 3.3):
 
 | Field | Means |
 |---|---|
-| `free` | A message can be written now. The sidecar's own judgement, whole: the harness is up, nothing is under way (no harness turn, no open request that holds, no prompt written and without its end), the account is not known to be unusable (its quota used up, or its sign-in expired), no close was read ([sidecar.md](sidecar.md) section 4.4) |
+| `free` | A message can be written now. The sidecar's own judgement, whole: the harness is up, nothing is under way (no harness turn, no open request that holds, no prompt written and without its end), the quota is not known to be used up, no close was read ([sidecar.md](sidecar.md) section 4.4) |
 | `turn?` | **The turn a stop can be carried out on now**, as the sidecar counts turns: the running turn, once the harness has named its own turn of it, so that the sidecar has something to interrupt. Absent between turns, and while the running turn holds nothing a stop can end: a message written that the harness has not answered yet, or requests alone. Like `free`, the sidecar's own judgement, whole ([sidecar.md](sidecar.md) section 4.5; decision 137). A turn that runs and cannot be stopped yet is still a turn: `free` is false |
 | `open` | The ids of the requests that are open |
 
@@ -153,10 +153,10 @@ Kinds: M message, A answer, St stop, C close.
 | 12 | `handed` | The same sidecar connects again | all | Nothing. `owed` gives it the same deliveries; it answers from its file and never acts twice | unchanged | B4 |
 | 13 | `handed` | The sidecar reports the kind's evidence of done: the processes are gone (C: the start's `closed`); the request ended with the answer written (A) | A C | `effect`. The same unit settles what it affects (section 7); the start's `closed` settles nothing of its own, since it ends every close of the start itself | `effect` | B3 |
 | 14 | `handed` | The sidecar reports that the harness refused it outright | M A St | `no_effect`, `refused` | `no_effect` | B2: tried, known not true |
-| 14a | `handed` | The sidecar reports that it made no attempt, and the object is not gone: its harness was gone (a message); another attempt of its kind on its object was in progress there (`in_progress`, any kind); the answer does not fit its request (`cannot_read`); or the turn held nothing to interrupt when the stop was read (`nothing_to_stop`) | all | **A message**: `waiting`, with its numbers, so it is in its old place. It is handed again when a `take`'s situation fits: after `in_progress`, to the same sidecar when it is free; after a harness that is gone, to the agent's next start, since that sidecar never says `free` again. **An answer or a stop**: `moot` at once, with the sidecar's reason: it is owed to one request or one turn of that sidecar, and nothing would hand it again | `waiting`; `moot` | B4: no attempt that may have reached the object was made. A message is owed to the agent; an answer and a stop to what one sidecar holds |
+| 14a | `handed` | The sidecar reports that it made no attempt, and the object is not gone: its harness was gone (a message); another attempt of its kind on its object was in progress there (`in_progress`, any kind); the answer does not fit its request, or the request is of a kind the sidecar does not know (`cannot_read`); or the turn held nothing to interrupt when the stop was read (`nothing_to_stop`) | all | **A request of a kind its sidecar does not know**: `moot` at once, `cannot_read`: that sidecar would not read it again. **A message**: `waiting`, with its numbers, so it is in its old place. It is handed again when a `take`'s situation fits: after `in_progress`, to the same sidecar when it is free; after a harness that is gone, to the agent's next start, since that sidecar never says `free` again. **An answer or a stop**: `moot` at once, with the sidecar's reason: it is owed to one request or one turn of that sidecar, and nothing would hand it again | `waiting`; `moot` | B4: no attempt that may have reached the object was made. A message is owed to the agent; an answer and a stop to what one sidecar holds |
 | 15 | `handed` | The sidecar reports that, after it acted, the harness died or was closed and the evidence never came | M A St | `unknown` | `unknown` | B2: not knowable |
 | 16 | `handed` | The sidecar reports that the object went before it acted (for a message: it read a close first; for a stop: the turn had ended before the interrupt was written) | M A St | `moot` and the reason (a message: `agent_closed`) | `moot` | B2: no longer possible, nothing reached it |
-| 17 | `handed` | The sidecar it was handed to is gone: known dead, or replaced by a new start (its machine service restarted, [services.md](services.md) 5.3) | M A St | `unknown`. No file of a dead sidecar is read: whether the attempt was made is not known, and nothing is concluded | `unknown` | B2: not knowable. B3: no more evidence can come |
+| 17 | `handed` | The sidecar it was handed to is gone: known dead, or replaced by a new start (its machine service restarted, [services.md](services.md) 5.3) | M A St | `unknown`. Nothing is judged from the rows a dead start wrote in the agent's file: not what became of a thing handed to it, not which processes it left. The file is the agent's: rows not yet sent are sent, and the next start goes on writing it. `harness.json` and `launch.json` are records of processes and are read as before. Whether the attempt was made is not known, and nothing is concluded | `unknown` | B2: not knowable. B3: no more evidence can come |
 | 18 | `waiting`, `handed` | The sidecar of this close's start is dead: no sidecar can touch what it left | C | **The data service makes the attempt through that machine's service**: `handed`, committed first; then the order to end what the start left (section 9), under the close's own action id. A close already handed to that sidecar stays `handed`: **a close `handed` for a start whose sidecar is dead is the sweep in progress** | `handed` | B5: the machine service is what can touch it. B4 |
 | 18a | `handed` | The sidecar is dead (handed by row 18, or to a sidecar that died), and what it left is ended: the machine service's report of the sweep, under the action id of this close | C | `effect`; what is left alive in `agent.close_outcome`, in the same unit. The agent is closed (row 9) | `effect` | B3 |
 | 19 | `handed` | The data service dies, or the machine is cut off | all | Nothing. The sidecar goes on noting; it reports when the connection is back | unchanged | B3 |
@@ -189,7 +189,7 @@ this order is stored.
 | `turn_ended` | A stop: the turn is not running any more | "not delivered: that turn has ended" |
 | `request_ended` | An answer: the request has ended | "not delivered: the request has ended" |
 | `already_answered` | An answer: the request ended with another answer written to it | "not delivered: answered by another answer" |
-| `cannot_read`, `in_progress`, `nothing_to_stop` | An answer or a stop its sidecar reported as not attempted (row 14a): the sidecar's own reason, kept | "not delivered: the answer does not fit the request"; "not delivered: another is in progress"; "not delivered: nothing to stop" |
+| `cannot_read`, `in_progress`, `nothing_to_stop` | An answer or a stop its sidecar reported as not attempted, or a request of a kind its sidecar does not know (row 14a): the sidecar's own reason, kept | "not delivered: the answer does not fit the request" (a request of a kind the sidecar does not know: "not delivered: the agent's machine cannot read this request"); "not delivered: another is in progress"; "not delivered: nothing to stop" |
 | `intent_abandoned` | A message: the intent is abandoned or done, or the team is stopped, so its agents are closed or being closed and its roles are gone. Also for a message still `unclaimed` | "not delivered: the intent is abandoned" |
 | `not_visible` | A message: the recipient may not read that place (a blind worker @-ed outside its review's thread), so the fact can never be true. An agent's scope never changes | "not delivered: it sees only its review's thread" |
 
@@ -266,7 +266,7 @@ outstanding: the narrow window of decision 116, and a delivery given again in `o
 | `stopped`, `closed`, or the sidecar known dead or replaced: one entry | What is `handed` there and not a close is `unknown` (row 17). What waits of its answers and stops is `moot` (`request_ended`, `turn_ended`); the agent's messages wait for its next start; its closes are decided by `closed` or by section 9 | 17, 9, 10 |
 | **Any kind** | | |
 | `outcome`, refused | `no_effect`, `refused` | 14 |
-| `outcome`, not written: in progress (another of its kind on its object); the answer does not fit its request (`cannot_read`); nothing to stop (a stop) | A message (`in_progress` only): back to `waiting`. An answer or a stop: `moot`, with that reason | 14a |
+| `outcome`, not written: in progress (another of its kind on its object); the answer does not fit its request, or a request of a kind the sidecar does not know (`cannot_read`); nothing to stop (a stop) | A message (`in_progress` only): back to `waiting`. An answer or a stop, and a request of a kind the sidecar does not know: `moot`, with that reason | 14a |
 | `outcome`, in doubt (not a close) | `unknown` | 15 |
 | A report a kind cannot have (a close "harness gone") | Nothing: a row is its from, kind, evidence and to, and no row takes that evidence from that state | — |
 | A later `outcome`, done, prompted, or a later `used`, for a message that is `unknown`; a later `outcome`, done, answered, for an answer that is `unknown`; a later `outcome`, done, interrupted, for a stop that is `unknown` | `effect` | 25 |
@@ -277,8 +277,11 @@ whichever comes first.
 
 ### 5.2 A sidecar that is gone (row 17)
 
-**No dead sidecar's file is read for anything** ([services.md](services.md) U16). When a sidecar
-is known dead, or is replaced by a new start, in the unit that records it:
+**Nothing is judged from the rows a dead start wrote in the agent's file: not what became
+of a thing handed to it, not which processes it left. The file is the agent's: rows not
+yet sent are sent, and the next start goes on writing it. `harness.json` and
+`launch.json` are records of processes and are read as before** ([services.md](services.md)
+U16). When a sidecar is known dead, or is replaced by a new start, in the unit that records it:
 
 | What was tied to it | Ends |
 |---|---|
@@ -349,9 +352,10 @@ Nothing here is a rule. Each line is what the base rules give for a case.
 | A message was handed, and its sidecar reports that it was never written | It waits again, in its old place (row 14a). Nobody is told: nothing failed. It can be taken back again (row 8) | B4, B2 |
 | A message was written, and whether the harness took it is not known | `unknown`. It is never given again by itself; its sender learns of it and may write again | B4, B7 |
 | An answer or a stop was handed, and its sidecar reports that it was never written | `moot`, with the reason: there is nothing to wait for | B1, B2 |
-| The sidecar died, or its machine service restarted, with a delivery `handed` | `unknown`, and its sender is told. Nothing of the dead sidecar is read or waited for. Whether the agent is started is X1, X10, X12's ([permissions.md](permissions.md)), and a worker's after its machine service's restart is claimed in the unit that records the deaths ([services.md](services.md) 5.3); what waits is handed to its next start | B2 |
+| The sidecar died, or its machine service restarted, with a delivery `handed` | `unknown`, and its sender is told. Nothing is judged from the rows a dead start wrote in the agent's file: not what became of a thing handed to it, not which processes it left. The file is the agent's: rows not yet sent are sent, and the next start goes on writing it. `harness.json` and `launch.json` are records of processes and are read as before. Nothing of the dead sidecar is waited for. Whether the agent is started is X1, X10, X12's ([permissions.md](permissions.md)), and a worker's after its machine service's restart is claimed in the unit that records the deaths ([services.md](services.md) 5.3); what waits is handed to its next start | B2 |
 | An `unknown`, and the agent came back | It stays `unknown`: only the sidecar it was handed to can report evidence that names it | B3 |
-| The account cannot be used: its quota is used up (decision 89), or its sign-in expired ([services.md](services.md) U26) | The situation says not free; messages wait. When the harness says the quota is back, or the user's control ends a sign-in's wait ([permissions.md](permissions.md) W36), the sidecar takes. For quota, the message whose turn hit the limit was echoed, so it is `effect` | B5, B2 |
+| The quota is used up (decision 89) | The situation says not free; messages wait. When the harness says the account may be used again the sidecar takes. The message whose turn hit the limit was echoed, so it is `effect` | B5, B2 |
+| A turn failed for an expired sign-in ([services.md](services.md) U26) | Nothing of the situation changes: the agent is idle as usual and its sidecar says free. A waiting message is handed and tried as usual; while the sign-in stays expired its turn fails, it is shown delivered and stays in the session's history, and the agent sees it at a later successful turn. The fact is the agent's `sign_in_expired_at` ([runtime.md](runtime.md) section 6) | B5, B3 |
 | An agent is restarted and told so (decisions 90, 94) | The restart message is a system message of level 1 with the written number of the moment it is written. Level-1 messages that waited earlier are handed before it: the agent can act on one before it is told it was restarted | B6 |
 | A question, a denied card and its 1 minute (decisions 91, 92, 100) | The click is an answer. At the limit the request ends and a waiting answer is `moot`, `request_ended`; one already written is not cut off | B1, B2 |
 | A request the agent itself makes (an approval, a question) | Not a delivery: it goes from the agent to the user and keeps its own row (`approval`). The user's answer to it is a delivery | B1 |
@@ -476,7 +480,7 @@ None is reopened, except the one whose record decision 116 corrects.
 | 87: events first | B3: time passing is not evidence. The launch deadline and the forced end of a close stay |
 | 89: quota; 90, 94: the restart message; 91, 92, 100: a question and a denied card | Section 7 |
 | 93: what a close ends | Unchanged. It is how the close's evidence "the processes are gone" is reached. What is left alive is in `agent.close_outcome` and on the page |
-| 96, 97: the second marker; the sessions a dead start recorded | Set aside by [services.md](services.md) U16: no dead sidecar's file is read for anything; leftovers are found by workriver's marker only |
+| 96, 97: the second marker; the sessions a dead start recorded | Set aside by [services.md](services.md) U16: nothing is judged from the rows a dead start wrote in the agent's file: not what became of a thing handed to it, not which processes it left. The file is the agent's: rows not yet sent are sent, and the next start goes on writing it. `harness.json` and `launch.json` are records of processes and are read as before. Leftovers are found by workriver's marker, or by the `harness.json` record |
 | 88, 95: a sidecar that does not answer; the user's sweep | Unchanged. A sweep is not a delivery: it names processes and the machine's service carries it out |
 | 98, 99: raw frames | Unchanged; the file is also the evidence |
 | 101: the page's three columns | Unchanged. The page shows the five words, a waiting message's place and wait, and an agent's hold |
