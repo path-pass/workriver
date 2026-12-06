@@ -37,8 +37,8 @@ decide (page.md 21.9).
 |---|---|
 | The Rust side (`src-tauri/`) | The window, the views, the settings, the pty (section 4). **Its own Cargo workspace, not a member of the repository's**: `cargo test --workspace` and the core's build do not compile Tauri **[two-way]** |
 | The view `page` | Loads the URL of the settings. **No capability names this label, and none names a remote address**: nothing in it has a call into the client |
-| The view `settings` | The bundled settings document, from the application's own files: the page service's URL, and the text when it cannot be reached |
-| The view `terminal` | The bundled terminal view (section 4), from the application's own files |
+| The view `settings` | The bundled settings document, from the application's own files: the page service's URL, and the text when the page did not load |
+| The view `terminal` | The bundled terminal view (section 4), from the application's own files; its bar also carries the text when the page service cannot be reached while the page is loaded |
 
 - **The bundled documents are the client's own text**, in the three languages, in
   dictionaries of their own beside them (the page's dictionaries are the page service's
@@ -47,13 +47,17 @@ decide (page.md 21.9).
   client and loaded as it is. With none set, the window shows the settings. While the page
   is open they are reached by the client's menu item "Settings…" (⌘,), in the menu that
   already holds the terminal's item.
-- **When the page service cannot be reached** ([services.md](services.md) U25): at the
-  start, or while the page is open, the window shows the settings with the client's own
-  text, in its three dictionaries: "cannot reach the page service since 14:02; if the
-  authentication expired, authenticate again" (the time it last answered). The client
-  finds it by asking the URL itself, from its own process, every 5 s while the window is
-  open; it goes on asking by itself and, when the URL answers, loads the page again. The
-  input boxes' drafts survive the reload (page.md 2) and the session is still good.
+- **When the page service cannot be reached** ([services.md](services.md) U25), the client
+  says so in its own text, in its three dictionaries: "cannot reach the page service since
+  14:02; if the authentication expired, authenticate again" (the time it last answered).
+  The client finds it by asking the URL itself, from its own process, every 5 s while the
+  window is open.
+  - **When the page is loaded**, the sentence is shown only in the client's own bar, the
+    one along the window's bottom edge (the terminal's bar, below). The page is not
+    replaced and not loaded again: it recovers by itself (page.md section 11).
+  - **When the page did not load** (at the start, or a load that failed), the window shows
+    the settings with the sentence; the client goes on asking by itself and loads the page
+    when the URL answers.
 - **One window, the terminal docked at its bottom** (decision 146: as the AWS console's
   CloudShell). The page is above it. Collapsed, the pane is a thin bar along the window's
   bottom edge with the button that opens it; open, it is full width, with a handle on its
@@ -183,6 +187,6 @@ brew formula, the client a cask that depends on it; names chosen at packaging.
 | 152 | The user, on signing the client | The first client is not signed |
 | 153 | The user, on which systems | The first client is for macOS only |
 | U20 | «客户端只是窗口。 设定里面可以设置页面服务的URL» | The client is a window: its settings hold the page service's URL, and it runs no workriver command |
-| U25 | «现在的构成是 页面在远程，应用程序在mac，mac到远程的那台机器的ssh的认证本身也会20小时过期»; «a» | The ssh forward is the user's; the client says in its own text when it cannot reach the page service, tries again and loads again by itself |
+| U25 | «现在的构成是 页面在远程，应用程序在mac，mac到远程的那台机器的ssh的认证本身也会20小时过期»; «a» | The ssh forward is the user's; the client says in its own text when it cannot reach the page service and tries again by itself; it loads the page when the URL answers only if the page did not load |
 | — | «a 就是纯粹的一个本地的终端。目的就是执行命令的时候不需要切换到另一个终端程序» | The terminal stays: a local terminal with the user's own shell (section 4) |
 | — | «可以» (the client's own checks and single-instance code) | One instance by the framework's single-instance plugin |

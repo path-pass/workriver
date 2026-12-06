@@ -104,8 +104,7 @@ The rule of decision 101, made checkable: **a thing's whole content is in one pl
 anywhere else it appears only as a reference: one line that links to that place** (its
 name or number as a chip, a node, a row of a list, one line of a notice). **A reference
 has no details, and may carry the one direct action on that thing**, no other: a row of
-"needs you" carries a gate's answer, an approval's answer, a message's "mark read" or an
-expired sign-in's "go on" (W36); a
+"needs you" carries a gate's answer, an approval's answer or a message's "mark read"; a
 manager's or a teamlead's line where it is referred to carries "start again" when its
 state calls for it (W6, W13). A reference says the thing's state in words when the thing is an agent or an intent
 (its line's state, section 5.3's table, or README 5.2's), since that is what the line is
@@ -124,7 +123,7 @@ what waits for that agent**, and its rows show that order's facts (place, wait) 
 | An agent: its line (state, actions), its processes, its output | The agents view of its intent, or the project's manager view (middle) | Its name as a chip wherever it appears; a manager's line on its project's row and level two's head (section 4) and a teamlead's on its intent's row, each with "start again" as its one action |
 | A message, and the state of its delivery | Its place in a channel or a thread (right) | A row of "needs you" (first line, "mark read"); a row of the agent's waiting list (first line, "take back" on the user's own waiting message) |
 | The order of what waits for an agent | The agent's waiting list, at the top of its output (section 5.3) | "3 waiting" on the agent's line, which opens it |
-| A machine, and its harnesses | Its card in the machines (middle) | Its name on an intent's row; a row of "needs you" while it is cut off, or while a harness's sign-in there has expired ("go on") |
+| A machine, and its harnesses | Its card in the machines (middle) | Its name on an intent's row; a row of "needs you" while it is cut off, or while a harness's sign-in there has expired |
 
 ### 3.3 Addresses **[one-way]**
 
@@ -529,8 +528,8 @@ when. "copy id". A click shows its output beside the list.
 | 9 | `lost`, the sidecar gone and its harness still running | "its sidecar is gone; its harness process is still running" | orange | close |
 | 10 | `lost` | "not heard from since 14:02" | orange | close |
 | 11 | `stopped` | "stopped: <why>" (`start_error`, or the harness's end) | neutral | a manager: "start again" (W6). A teamlead: "start again" (W13) **only while its team is neither `finished` nor `stopped`** (as row 6). A worker: no button; "its teamlead can resume or replace it". close |
-| 12 | `waiting_account`, `wait_reason` `quota` | "waiting for quota until 18:00" / "…, last seen 17:12" | neutral | close |
-| 12a | `waiting_account`, `wait_reason` `sign_in_expired` | "waiting: the harness's sign-in on desk-mini has expired, since 14:02" ("go on" is on its row in "needs you" and on the machine's card, 7.2, 6.2) | violet | close |
+| 12 | `waiting_quota` | "waiting for quota until 18:00" / "…, last seen 17:12" | neutral | close |
+| 12a | `idle`, with `sign_in_expired_at` (not a state of its own: the state word is `idle`, and the fact is shown beside it) | "idle since 14:05; its sign-in expired, since 14:02" | violet | close |
 | 13 | `blocked` | "waiting for you" (an approval or question is open) | violet | stop turn; close |
 | 14 | `working` | "working, turn 7" | amber | stop turn; close |
 | 15 | `idle` | "idle since 14:02" | neutral | close |
@@ -622,8 +621,8 @@ the message's own place are how it shows.
   | `reasoning` | "thinking", folded |
   | `tool` | One block per item: its kind (command, file, MCP, web, other), its title, `started` → `completed` with the exit code; the command and cwd; the output folded to 12 lines with "show all"; a file change's diff by diff2html, or as raw text when it cannot be drawn (the user's decision of 2026-11-29); a running command: "running for 1 min 20 s" |
   | `request`, `settled` | One line: the request's kind and summary, its state, a link to its card in the conversation |
-  | `turn` | A divider: "turn 7 started" / "turn 7 ended: finished / interrupted (stopped by you)", the usage when given, and "the turn's diff" when given |
-  | `quota` | "quota used up until 18:00"; with `reason` `sign_in_expired`: "the harness's sign-in has expired" |
+  | `turn` | A divider: "turn 7 started" / "turn 7 ended: finished / interrupted (stopped by you)"; with `why` `sign_in_expired`, "turn 7 ended: the harness's sign-in has expired"; the usage when given, and "the turn's diff" when given |
+  | `quota` | "quota used up until 18:00" |
   | `notice` | A quiet line; amber where `level` says so |
   | `compacted` | "the harness compacted its context" |
   | `stopped`, `closed`, `launch`, `state` | One quiet line each |
@@ -710,9 +709,9 @@ Reached from "machines" at the bottom of the left column. The whole middle's wid
   folded. **Remove** asks once, saying that every agent there not closed is closed and
   that work not pushed stays on that machine ([services.md](services.md) 6.5). Opened:
   - **its harnesses**, a table: executable and version; the last version that passed the
-    behaviour test, "not tested", or the failure; quota as last seen; while its agents
-    wait because its sign-in expired, "sign-in expired since 14:02, N agents wait" and
-    "go on" (W36); "run the behaviour test" (W34, asked once: it uses real quota);
+    behaviour test, "not tested", or the failure; quota as last seen; while an agent there,
+    not closed, carries an expired sign-in, "sign-in expired since 14:02, N agents" (no
+    control: the user authenticates on that machine, 7.2); "run the behaviour test" (W34, asked once: it uses real quota);
   - **load** (R20): read when the card opens and every 15 s while it is open and visible
     ([two-way]);
   - **processes** (R19), read when the card opens and by "read again", never polled, in
@@ -883,12 +882,21 @@ numbers are on the left's rows (section 4). Each group's head counts its rows in
 | An approval | An approval `pending` of any kind (command, file, permissions, question, denied): the agent, the task's name, since when; a denied card's time left, after which it leaves by itself ("not approved in time") | `approval` (the pending index) | Its thread at the card |
 | A message to you | A message that @s the user, unread: first line, author, place; "mark read". **This includes the notice that something you sent did not get through** (7.1): it is a message to you like any other | Chat's unread list (section 14.1) | Its place at the message |
 | A machine cut off | A machine cut off for more than 2 minutes with agents not closed: its name, "cut off since 14:02" (the time it was last heard), how many of its agents are not closed. workriver cannot know why and says nothing of it | The machines' connection and when each was last heard (section 14.1) | The machine's card (6.2) |
-| A sign-in expired | One row per machine and harness whose agents wait for the account with `sign_in_expired`: the machine, the harness, since when, how many agents wait; **"go on" (W36) on the row**, which the user presses after authenticating on that machine. It lets every such agent of that machine and harness go on at once | Agents `waiting_account` with `sign_in_expired`, by machine and harness (section 14.1) | The machine's card at that harness (6.2) |
+| A sign-in expired | One row per machine and harness while some agent there, not closed, carries `sign_in_expired_at` (a turn of it failed for an expired sign-in): the machine, the harness, since when (the earliest), how many agents carry it. **No control**: the user authenticates on that machine. The row leaves when no agent there carries the fact: a turn of an agent that ends normally clears that agent's (proposed, manager, not confirmed: and every other agent's of that machine and harness, [runtime.md](runtime.md) section 6) | Agents not closed with `sign_in_expired_at`, by machine and harness (section 14.1) | The machine's card (6.2) |
 
 - Rows sort by kind, then oldest first; messages by conversation, oldest first inside
   one (21.2 rule 4; 21.9, OPEN 10). A row leaves when its source settles: the gate
   answered, the approval settled, the message read, the machine back, no agent of that
-  machine and harness waiting with `sign_in_expired`.
+  machine and harness, not closed, carrying `sign_in_expired_at`.
+- **What the user sees of an expired sign-in** ([runtime.md](runtime.md) section 6). An
+  agent stopped in the middle of a task does not go on by itself: the turn failed, and the
+  message that started it counts as delivered and is not sent again; the agent waits for
+  the next thing handed to it, a new message or the idle reminder. A message handed while
+  the sign-in is expired is a failed turn: it is shown delivered, stays in the session's
+  history, and the agent sees it at a later successful turn; with several waiting, each
+  fails in turn. After the user authenticates again, the row stays until a turn there
+  succeeds. Whether a harness picks up the new authentication without a restart has not
+  been measured.
 - **Nothing else is a row.** What only the user can resolve and is none of the five is
   shown where its object is, by section 3.2: a manager stopped after a failed launch, on
   its project's line on the left and on its own line; an agent whose close cannot complete
@@ -911,7 +919,7 @@ A card is a system message drawn by its record, in its place in the conversation
 | A finding | Its level, text, state, the teamlead's decision |
 | A line's handoff, the team's handoff | The handoff text, its beginning, "show all" |
 | A merge request, its result | One line with a link to the project's merges (section 6.1) |
-| An agent stopped, closed, restarted, waiting for the account (quota, or sign-in expired) | One line; a link to the agent |
+| An agent stopped, closed, restarted, waiting for quota | One line; a link to the agent |
 | A reminder | One line, to whom |
 | An intent abandoned or superseded | One line, a link to the successor |
 | A to-do started (decision 134), in the project channel | One line: who started it, the to-do's title, and the new intent's chip ("mgr 开始了待办《…》→ i16 …"), which opens the draft; no recipient, so no state line and not under "needs you" |
@@ -1034,7 +1042,7 @@ section 4.1, its words):
 | `already_answered` | "not delivered: answered by another answer" |
 | `intent_abandoned` | "not delivered: the intent is abandoned" |
 | `not_visible` | "not delivered: it sees only its review's thread" |
-| `in_progress`, `nothing_to_stop`, `cannot_read` | delivery.md 4.1's words: "not delivered: another was already in progress"; "not delivered: there was nothing to stop"; "not delivered: the answer does not fit the request" |
+| `in_progress`, `nothing_to_stop`, `cannot_read` | delivery.md 4.1's words: "not delivered: another was already in progress"; "not delivered: there was nothing to stop"; "not delivered: the answer does not fit the request"; for a request of a kind the sidecar does not know (delivery.md row 14a), "not delivered: the agent's machine cannot read this request" |
 | `refused` | "did not take effect: the harness refused it" |
 
 A receipt's (inputs.md 1.2): `no_target` "it is not there"; `intent_abandoned` "the
@@ -1086,7 +1094,6 @@ answer comes back at once and a refusal shows in place.
 | — | Add to message (page only, no write) | Code view: floating beside picked lines, with "copy"; a file row's menu. **Not on a task's node or a thread's head** (the user, 2026-12-02); a task is named by "#" or by typing `i14#9` | — | Into the input box as text |
 | W33 | Detect again | A machine's card | — | In place |
 | W34 | Behaviour test | A harness on a machine's card | once | In place, then its result |
-| W36 | Go on after signing in again | Its row in needs you (7.2); the harness on the machine's card | — | In place |
 
 **Start again on a removed machine** ([services.md](services.md) 6.5). A project whose
 manager's machine is removed, or an intent delegated to a removed machine, still names it,
@@ -1112,7 +1119,7 @@ on the page. The user asks the teamlead in its channel.
 | An intent with no lines yet | Flow: "the teamlead has made no line yet" |
 | Loading a view | The view's frame at once (title line, switch, input box), a quiet placeholder where the list will be; never a spinner over the page. A list keeps what it shows while it reads again |
 | Loading a page of history | A thin line at the top of the list; the anchor holds |
-| The page service cannot be reached | A bar across the top: "workriver is not reachable; trying again", the time of the last change seen. What is shown stays; input boxes keep their drafts; sending is held "not sent yet" until back; then every open view reads again. The session is still good ([services.md](services.md) 4). In the client the window also says so in its own text and loads the page again when it is back ([client.md](client.md) 2) |
+| The page service cannot be reached | A bar across the top: "workriver is not reachable; trying again", the time of the last change seen. What is shown stays; input boxes keep their drafts; sending is held "not sent yet" until back; then every open view reads again. The session is still good ([services.md](services.md) 4). In the client, the client's own bar at the window's bottom also says so; the client neither replaces the page nor loads it again ([client.md](client.md) 2) |
 | Not signed in, or the session ended | The sign-in form: the account's name and password ([services.md](services.md) 4.2) |
 | A machine cut off | On the machine's card, its intents' rows and beside each of its agents: "cut off since 14:02"; after 2 minutes with agents not closed, a row of "needs you" (7.2); its inputs "not delivered: <machine> cut off"; its reads (6.2, a diff, a raw frame) "the machine is cut off" ([services.md](services.md) 6.3, 6.4) |
 | A refusal of a write | In place, in the service's words from the dictionaries; the code kept for "copy details" |
@@ -1191,7 +1198,7 @@ not designs of this file.
 | `GET /api/messages/{id}` | R14 | One message whole (`full`) | — | Exists |
 | `GET /api/messages?ids=` | R14 | Beginnings (`beginnings`) | 200 ids | Exists |
 | `GET /api/unread?place=&after=` | R15 (which), R14 (each row) | The user's unread messages in a place (rows, not counts), for "needs you" and for 7.1's read rule, in 21.2 rule 4's order | 50 | **Requirement** (19, item 1); chat has `unread` as counts only |
-| `GET /api/needs` | R1, R3, R10, R12, R15 | Section 7.2's five kinds | Gates, approvals and the two of a machine whole; messages as the line above | Gates, approvals: their indexes; messages: the line above; a machine cut off: each machine's connection and when it was last heard, and the 2 minutes' timer ([services.md](services.md) 5.1, 6.3), with its agents not closed; a sign-in expired: agents `waiting_account` with `sign_in_expired`, grouped by machine and harness (`agents`) |
+| `GET /api/needs` | R1, R3, R10, R12, R15 | Section 7.2's five kinds | Gates, approvals and the two of a machine whole; messages as the line above | Gates, approvals: their indexes; messages: the line above; a machine cut off: each machine's connection and when it was last heard, and the 2 minutes' timer ([services.md](services.md) 5.1, 6.3), with its agents not closed; a sign-in expired: agents not closed with `sign_in_expired_at`, grouped by machine and harness (`agents`) |
 | `GET /api/inputs/{id}` | R24 | One input with its state: its delivery's, or its receipt's | — | `inputs`, `delivery` |
 | `GET /api/approvals/{id}` | R10 | The approval, its answers with their deliveries' states, options or form, `expires` | — | `inputs`, `delivery` |
 | `GET /api/approvals/{id}/request` | R11 | The whole request as text, or "not arrived yet" while the output row that holds it has not reached the data service ([services.md](services.md) 8.1) | One | The data service's output file ([services.md](services.md) 6.4) |
@@ -1202,7 +1209,7 @@ not designs of this file.
 | `GET /api/agents/{id}/processes` | R19 | Its live processes, when its output view opens | One agent | The agent's machine, while it can be reached ([services.md](services.md) 6.4) |
 | `GET /api/lines/{id}/diff?commit=` | R17 | The line's change against its base, or one commit's, in its repository: changed files and their diffs; the line's commits. **As built (A5a)**: `from` (where the branch meets its base: `base...head`, where **the base is the line's base or its upstream, whichever the branch forked from**, so the commits a stale local base lacks of its upstream are the base's, not the line's; a line with no base is against its repository's `HEAD`), `to` (the branch's tip), `commit` when asked (a full id), `commits` (`from..to`, first parent, newest first, the newest 200; `more_commits` says older ones are not listed; any of the line's commits can be asked for, however old: its range decides, read as a stream), `files` as `{ items, next }`, each file with its texts, or `omitted` (no texts, no counts) when a side is over the size limit of a text (512 KiB) or is neither UTF-8 nor binary (a text is shown as it is or not at all); a commit's own change is against its first parent, a root commit's as git reads a root. A commit that is not of the line's range is not here (`diff.not_in_line`); a `commit=` that is not a full id is `http.bad_commit`; a line with no repository and branch has none (`diff.no_code`); while the machine that holds the checkout is cut off it is not read ("the machine is cut off"); a branch that never meets its base, `diff.no_base`; what git cannot read there, an object a change names that the repository lacks included, is `diff.unreadable`, in the service's words (git's go to the log). Git reads in the repository's place and nowhere above it (bound to the place: its own `.git`, or the place itself when bare; anything else is no repository), objects as they are (replacement refs off), and a stored branch or base reaches git only as the commit id it resolves to, the name used for nothing after | Paged by file in one snapshot: at most 50 files and 4 MiB of text a page (one file at least), each blob's size asked before it is read and only a page's own texts read; the files are listed first without texts. What is counted is what is returned. A position carries `from`, `to` and how many files were given, so going on reads the same list however the branch moved | The machine that holds the checkout, while it can be reached ([services.md](services.md) 6.4). **Requirement**: the commits' list of a line |
 | `GET /api/attachments/{id}` | R16 | Row and bytes | — | The data service ([services.md](services.md) 6.4, U22) |
-| `GET /api/machines` | R3 | Machines, versions, connection (cut off since when), harness rows, quota, and per harness the agents waiting because its sign-in expired, since when | Whole | `projects`, `agents` |
+| `GET /api/machines` | R3 | Machines, versions, connection (cut off since when), harness rows, quota, and per harness the agents whose sign-in expired (`sign_in_expired_at`), since when | Whole | `projects`, `agents` |
 | `GET /api/machines/{id}/processes` | R19 | The machine's agents' processes and leftovers, its output files' sizes, and its sweeps that are not final with their five states | One machine | The machine, while it can be reached ([services.md](services.md) 6.4); sweeps: **requirement**, `agent_order` by machine |
 | `GET /api/machines/{id}/load` | R20 | Samples | The last hour | The machine, while it can be reached |
 
@@ -1261,7 +1268,7 @@ service's (perf.md 5).
 ## 16. What is not in N4
 
 - A machine joined through ssh, and the cases of [services.md](services.md) section 9 for
-  real: steps 5 to 8 of its section 11.4. The page draws what the data service records of
+  real: steps 5 to 8 of its section 11.3. The page draws what the data service records of
   a machine ("cut off since", "not arrived yet") and the reads its machine answers (6.4)
   the same way on one computer and on several.
 - Search of messages, reactions, editing, deleting, direct messages, presence, push to a
@@ -1322,7 +1329,7 @@ Not the user's to decide.
 5. **The reads a machine answers** ([services.md](services.md) 6.4): a line's diff, a
    row's `raw`, a machine's processes, leftovers, load and output files. Each is an order
    of [services.md](services.md) 6.2 and fails with "the machine is cut off" while it is;
-   their permissions.md rows are [services.md](services.md) 11.3's.
+   their permissions.md rows are O6 (and R13, R17, R19, R20).
 6. **A waiting delivery's place** (7.1, 9): a named read of `delivery`, the count of
    waiting rows of that agent before it on the waiting index (data.md 6.1). Its cost grows
    with the place; a page asks it only for the waiting messages it shows.
@@ -1437,7 +1444,7 @@ it is not closed by a card drawn from a generated row. The new command line (`cl
 `brief` are **not** N4's: they need the routes A1 and A8 build and nothing of the page;
 they are the cutover's.
 
-**N4 is one computer.** What a second machine adds is [services.md](services.md) 11.4's
+**N4 is one computer.** What a second machine adds is [services.md](services.md) 11.3's
 steps 5 to 8 (21.5).
 
 **Rules every slice keeps:**
@@ -1526,11 +1533,10 @@ way.** The user has no token.
 - **Not signed in**: every route but the public ones answers "not authenticated", and the
   page shows its sign-in form. The client's window is one more browser
   ([client.md](client.md)): the page knows nothing of it.
-- **How the session travels** between a browser and the page service is the library's,
-  chosen with it under one condition ([services.md](services.md) 12): **either the browser
-  does not send the credential on its own** (a request header the page's script sets),
-  **or, with a cookie, every write checks `Origin` and the cookie is `SameSite`**. The
-  adversary is another site open in the user's browser, or a program on another local
+- **How the session travels** between a browser and the page service: **the credential
+  is carried in a request header the page's script sets, and the browser does not send it
+  on its own**. The sign-in library is chosen for that ([services.md](services.md) 12).
+  The adversary is another site open in the user's browser, or a program on another local
   port. No address ever carries it.
 
 **Where the page is reached from**:
@@ -1540,9 +1546,8 @@ way.** The user has no token.
   local port, which the user makes himself until decided otherwise
   ([services.md](services.md) 12; OPEN 9).
 - **What the guard is.** **No cross-origin header is ever sent**, so a script of another
-  origin cannot read an answer. Nor can it make a request act as the user: with a header,
-  its request carries no credential; with a cookie, a request from another site carries
-  none (`SameSite`) and a write whose `Origin` is not the page's own is refused. **A request's
+  origin cannot read an answer. Nor can it make a request act as the user: its request
+  carries no credential, since the browser does not send it on its own. **A request's
   `Host` is `127.0.0.1`, `localhost` or `[::1]`, with any port**, or it is refused: the
   page is then never served under a name someone else controls, where a user could be
   asked to sign in.
@@ -1619,7 +1624,7 @@ module function is on `next`.
 | A2 | `inputs/{id}`; `approvals/{id}`; the additions R24 gives to `tasks/{id}` and `agents` | W22, W23, T18 and T19 by one post function (none exists: only the modules' own notices post today); W25; W26; W27; W28; W29; W30 |
 | A5b | `attachments/{id}`; the attachments' rows in a page | W32, T20 in the post |
 | A3b | Each message's delivery in section 9's words; the names map; `names`; `needs`; the counts in `projects` and `sidebar` | — |
-| A4 | An agent's situation and what waits; `agents/{id}/waiting`; `…/output`; `…/processes`; `machines/{id}/processes`; `machines/{id}/load`; `approvals/{id}/request`; the output's notice on `changes` | W33, W34: the order is written and shown; what carries it out is N2.6's and N3's (21.5). W36 |
+| A4 | An agent's situation and what waits; `agents/{id}/waiting`; `…/output`; `…/processes`; `machines/{id}/processes`; `machines/{id}/load`; `approvals/{id}/request`; the output's notice on `changes` | W33, W34: the order is written and shown; what carries it out is N2.6's and N3's (21.5) |
 
 **The requirements that change fixed files.** Each is written into its file by the slice
 that builds it, as that slice's first commit, and reviewed with it.
@@ -1724,7 +1729,7 @@ graph, tested there, and deleting the old folders breaks no build.
 | As is | `ui/`, `lib/`, `theme.ts`, `index.css`'s tokens, `attachments/`, `content/diagram/`, `code/{files,load,select}.ts` and `FileDiff`, `agents/Mark.tsx`, `attention/{sound,notice}.ts`, `machines/format.tsx`, `api/http.ts` and the load log |
 | Adapted | `session/` and `content/Chips` (above); `content/{Markdown,Prose}` (the chips of 3.4; the bare URL, below), `conversations/Turns.tsx` → `chat/`, `work/{Nodes,layout,Findings,GateForm}` → `intents/` and `chat/cards/`, `code/{CodeLayer,Commits,useCode}`, `agents/Agents.tsx`, `machines/{Machines,Settings}`, `attention/NeedsBar` |
 | Dropped at the cutover | Section 2's list, and `mock/`, `api/{actions,terminal,session}.ts`'s old calls, `app/App.tsx`, every `select.ts` over the old whole-state snapshot. `@xterm/xterm` leaves this package: it is the client's ([client.md](client.md)) |
-| New dependencies | `react-virtuoso` 4.18.24 (MIT; chat.md 9; patched for rows put above: `frontend/web/patches/README.md`); `linkify-it` 6.1.0 (MIT, +4.4 KB gzip; decision 147); `eventsource-parser` (MIT; the stream read by `fetch`, **only if the session travels in a request header** (21.2 rule 2): the browser's `EventSource` sets no header; with a cookie, `EventSource` carries the session and this dependency is not added); `@playwright/test` (Apache-2.0, development only). **`package.json` and the lock file have one writer at a time**: P1's first commit adds them; P0's result, if it is another layout library, is added by P3 |
+| New dependencies | `react-virtuoso` 4.18.24 (MIT; chat.md 9; patched for rows put above: `frontend/web/patches/README.md`); `linkify-it` 6.1.0 (MIT, +4.4 KB gzip; decision 147); `eventsource-parser` (MIT; the stream is read by `fetch` with the session's request header (21.2 rule 2), since the browser's `EventSource` sets no header); `@playwright/test` (Apache-2.0, development only). **`package.json` and the lock file have one writer at a time**: P1's first commit adds them; P0's result, if it is another layout library, is added by P3 |
 
 - **The dictionaries are split by domain** in P1's first commit (one i18next namespace per
   folder of `src/next/`, three files each), with `app/`'s table of views, one line a
@@ -1761,7 +1766,7 @@ graph, tested there, and deleting the old folders breaks no build.
 | **P3** The flow | The goal and note, the line key, the DAG by P0's library in a worker with its placeholder, nodes; a pick sets the address of 3.3 (what the right column then shows is P2b's). A state's change redraws its node and lays nothing out again; a new task or dependency lays out in the worker while the old picture stays | P0 · P1, A8 (a scripted agent changes a task for real) | M to L (about 3,000) |
 | **P2b** The conversation | A message with its state line and its place in the line, threads in place of the channel, a task's thread head, the input box (the recipient's chip, names typed, drafts, files), take back, what counts as read, the chips and the hover hint of 3.4, a bare URL, "copy" on every code block (decision 150), the flow's counts | P2a · P2a, **P3** (a picked node's thread, and items 2, 5 and 13, need the flow), A2, A3b, A5b | L (about 3,500) |
 | **P4** Code | The line picker, the commit picker, the tree and the diff as today, "newer commits", picked lines with the floating "add to message" and "copy" | A5a · A5a, P2b (the input box) | S to M (about 1,200) |
-| **P6** Needs you and the cards | Every card of section 8 in `chat/cards/`; "needs you" with its five kinds and their actions on the row (W36's "go on" included); the left column's numbers for real; the sound and the notification | P2b · P2b, A4 (an approval's whole request is A4's read) | M to L (about 3,000) |
+| **P6** Needs you and the cards | Every card of section 8 in `chat/cards/`; "needs you" with its five kinds and their actions on the row; the left column's numbers for real; the sound and the notification | P2b · P2b, A4 (an approval's whole request is A4's read) | M to L (about 3,000) |
 | **P5** Agents and output | The list, the line by 5.3's table, what waits and the waiting list, stop, close, end processes, the output's rows with windowing, pages by `through` and the output's notice, a row's raw frame, processes | A4 · A4, P1 | L (about 3,500) |
 | **P7** The project and the machines | Merges, to-dos (add, edit, order, archive, restore, start), the manager's view (P5's parts); the machines' cards, with W33 and W34 as far as 21.5 says | A6 · A6, P5 | M (about 2,500) |
 | **Z** N4's acceptance | Section 10 whole in one run; "many things changing at once"; every item of section 15 on the whole `year`, with perf.md 5's report; the three languages and the narrow widths on every view; the data and page service's memory (below); what the page's build weighs; **a list, row by row, of what was exercised for real, what from generated rows, and what waits for which slice** (21.5). Then README 9.2's N4 row is checked off. **Z waits for neither N2.5 nor C3** | · every A and P slice, C1, C2 | M |
@@ -1781,8 +1786,8 @@ a write, a delivery or an effect**, and no acceptance here counts it as that.
 |---|---|---|
 | **Exercised for real, end to end** | Every state of a delivery for a message, a stop and a close (the five words, the place in the line, taken back, the notice of what did not get through); a hold at an unconfirmed message (the script `silent`) and a stop that waits for the harness (`late`, decision 137); the agent's line in `starting`, `working`, `idle`, `stopped`, `lost`, `closed` and a close that waits; the output's `prompt`, `message`, `delta`, `turn`, `tool` (with its process), `notice`, `state` rows and the output's notice; a request the script raises with options, its answer, one answer in progress, a request gone with its start; gates; to-dos; merges as records; everything of chat | — |
 | **Shown from generated rows; the round trip is N2.5's** | The option sets a real harness offers; a `question`'s form; a `denied` card and its minute (the time limit on a request that holds nothing is N2.4's core change), and that its end releases `team finish` and `intent done`; usage and the turn's diff; a file change's diff in a `tool` row; a real harness's `compacted` and raw frames (the fake states both, in its own shapes); `runs_model` and `runs_version` | The generator writes them in the shapes sidecar.md fixes; the cards and rows are drawn and tested from them. N2.5 (21.3) owns the proof |
-| **Shown; carried out by a later slice** | W33 "detect again": the order and its state are real, the detection is N2.6's. W34 the behaviour test: the same, N3's. `waiting_account` with both reasons and W36's effect (the consumer handles part of the quota wait today), the restart message, the reminders: N2.6; recognizing an expired sign-in is the Codex adapter's (N2.4). Processes, leftovers and "end processes": real once N2.3 is merged, and A4 and P5 merge after it | Each of those slices has the page's check in its own acceptance |
-| **Not on one computer** | A second machine: "cut off since", a machine cut off under "needs you", "not delivered: desk-mini cut off", "not arrived yet", kept commands, a machine's card for another machine | The generator writes a second machine's rows; drawn from them. Behaviour is [services.md](services.md) 11.4's steps 5 to 8 |
+| **Shown; carried out by a later slice** | W33 "detect again": the order and its state are real, the detection is N2.6's. W34 the behaviour test: the same, N3's. `waiting_quota` (the consumer handles part of it today), an expired sign-in's fact and its row in "needs you", the restart message, the reminders: N2.6; recognizing an expired sign-in is the Codex adapter's (N2.4). Processes, leftovers and "end processes": real once N2.3 is merged, and A4 and P5 merge after it | Each of those slices has the page's check in its own acceptance |
+| **Not on one computer** | A second machine: "cut off since", a machine cut off under "needs you", "not delivered: desk-mini cut off", "not arrived yet", kept commands, a machine's card for another machine | The generator writes a second machine's rows; drawn from them. Behaviour is [services.md](services.md) 11.3's steps 5 to 8 |
 
 ### 21.6 The client's slices
 
@@ -1792,7 +1797,7 @@ after it: the two are never built beside each other.
 
 | # | Builds | Written from · merges after | Size |
 |---|---|---|---|
-| **C1** The window | The Tauri 2 application: the `page` view on the page service's URL from the client's settings, which shows the page's sign-in form as a browser does; the settings, where the URL is set, reached by the client's menu while the page is open; its own text when the page service cannot be reached, trying and loading again by itself (client.md 2); a second start brings the window forward (the framework's single-instance plugin); closing stops nothing. It runs no workriver command (client.md 1, 3). **Its first commit tries the terminal's pane as a second view in the window** (decision 146: a separate window only if that fails) | A1 · A1 | M |
+| **C1** The window | The Tauri 2 application: the `page` view on the page service's URL from the client's settings, which shows the page's sign-in form as a browser does; the settings, where the URL is set, reached by the client's menu while the page is open; its own text when the page service cannot be reached: in its own bottom bar while the page is loaded, which it neither replaces nor loads again, and in the settings when the page did not load, loading it when the URL answers (client.md 2); a second start brings the window forward (the framework's single-instance plugin); closing stops nothing. It runs no workriver command (client.md 1, 3). **Its first commit tries the terminal's pane as a second view in the window** (decision 146: a separate window only if that fails) | A1 · A1 | M |
 | **C2** The terminal | The bundled terminal view (xterm.js) in the `terminal` view, the pty in the client's process, the docked pane of decision 146 (its bar and button, open, collapse, height); client.md section 4's checks, **on the packaged macOS application** | C1 · C1 | S to M (about 900) |
 | **C3** Packaging | The two packages of decision 143; how they are cut is OPEN 11. Unsigned, with the place for signing and notarization left (decision 152); macOS (decision 153) | · the cutover's executable. Not a part of Z | S |
 
