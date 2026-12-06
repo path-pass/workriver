@@ -51,12 +51,12 @@ Each says what a part is or what can be known. Sections 3 to 9 follow from them.
 |---|---|---|
 | **S1** | **One data service holds every record and runs every rule.** It alone opens the two files, and all SQL is in its store package. Authorization, what a command may do, who gets a message, every state of a delivery, every reaction: there and nowhere else | U1, U2, U5, U6 |
 | **S2** | **A machine service is what can touch things on its machine, and holds no record of the product.** It is a process of its own. It starts and ends processes, holds its sidecars' connections, reads the agents' files and the checkouts. It decides nothing: it authorizes nobody and keeps no state of a task, a message or a delivery. **Its sidecars live and end with it** | U2, U14, U15. [delivery.md](delivery.md) B5: an attempt is made "by whatever can touch the object" (delivery.md:57) |
-| **S3** | **What a machine tells is one of three things.** **An event** cannot be read again: it is a row of a file on that machine before it is sent, it is sent in the file's order, and the data service keeps how far it has applied that file, in the unit that applies it. **A snapshot** says how things are now: it belongs to the connection it came on and is never replayed. **An observation** can be made again: it is written nowhere and asked for again | U3. All three are the sidecar's already: a notice "is an event row of the sidecar's file first" (sidecar.md:579-580); "`hello` is a snapshot and replay is history" (sidecar.md 3.5); a look at a process is made again (runtime.md 12.2) |
+| **S3** | **What a machine tells is one of three things.** **An event** cannot be read again: it is a row of a file on that machine before it is sent, it is sent in the file's order, and the data service keeps how far it has applied that file, in the unit that applies it. **A snapshot** says how things are now: it belongs to the connection it came on and is never replayed. **An observation** can be made again: it is written nowhere and asked for again. What came of an order is none of the three: it is S4's report, by the order's id | U3. All three are the sidecar's already: a notice "is an event row of the sidecar's file first" (sidecar.md:579-580); "`hello` is a snapshot and replay is history" (sidecar.md 3.5); a look at a process is made again (runtime.md 12.2) |
 | **S4** | **What the data service wants done on a machine waits as rows of the database.** It is given on that machine's connection only, after its commit, and again at every connection while it is owed; the machine acts once per id and reports what came of it | delivery.md B4 and B5 (delivery.md:56-57); what waits is "in the keeper's database and nowhere else" (delivery.md:106-107) |
 | **S5** | **A machine that is cut off is one about which nothing new is known, and to which nothing can be given.** Nothing takes effect locally. A lost connection records one thing only: the bindings it carried are gone. No other row changes | U3. A lost connection is never "dead" (sidecar.md:512) |
 | **S6** | **A read is answered by whoever holds what is read.** Records and output: the data service. What exists only on a machine (a checkout's diff, a harness's frame as received, its processes, its load): that machine, and not at all while it is cut off | U4, U22 |
 | **S7** | **The page service holds no record.** It turns a request of the application into calls of the data service and tells the application the kind of what changed. Any number of applications may be open | U2, U21 |
-| **S8** | **Whatever can be made again has an identity made with it, and what refers to it names that identity.** A number counts only beside the identity it counts in. An agent's file, a connection and a start of an agent can each be made again | The rule for a file ("a position is a position in one file", sidecar.md 3.5) and for a connection ("never reused in the life of the daemon", runtime.md 12.1), carried to the output's rows and to a machine's connection |
+| **S8** | **Whatever can be made again has an identity made with it, and what refers to it names that identity.** A number counts only beside the identity it counts in. An agent's file, a connection, a start of an agent and a start of a machine service can each be made again. **A row written on a machine says who wrote it by such an identity, not by a credential**: a credential ends, what was written stays written | The rule for a file ("a position is a position in one file", sidecar.md 3.5) and for a connection ("never reused in the life of the daemon", runtime.md 12.1), carried to the output's rows and to a machine's connection |
 | **S9** | **A machine service and the data service meet through one API and no other way.** What must agree is the API | U12, U13, U14 |
 
 **What S1 removes.** Every row has one writer, so "who may write this row" is no longer
@@ -127,7 +127,7 @@ flowchart TB
 |---|---|---|---|---|
 | Application → page service | The application | Requests; change notices | A session, got with the account's password (section 4.2). The client is given the URL in its settings (U20) | The page shows "not reachable" and tries again. It holds nothing, so nothing is lost; its session is still good |
 | Page service → data service | — | Function calls in one process | The page service passes the caller's session or token; the data service's entry turns it into a principal | — |
-| Machine service → data service | The machine service (U17) | Section 4.1 | The machine's own token, given when the user joins the machine **(designer)**. Under U9 it tells machines apart; it guards nothing | Section 5.3 |
+| Machine service → data service | The machine service (U17) | Section 4.1 | The machine's id, which the user gives it at the join (S8). It is not a secret: under U9 nothing here guards against a machine, and the listener is on `127.0.0.1` | Section 5.3 |
 | Sidecar → machine service | The sidecar | The frames of sidecar.md section 3, as built (U15) | Its token, as built. The machine service passes it to the data service, which decides | The sidecar tries again, as built |
 | Agent's command line → machine service | The command | A request | The agent's token, passed on to the data service | Section 7 |
 
@@ -145,11 +145,23 @@ process of the same account" (runtime.md:173-174).
   `127.0.0.1` there. On the always-on machine itself the machine service connects to that
   listener directly. Either way it speaks the same HTTP.
 - **What the machine asks is ordinary HTTP under `/api/v1/`**: an agent's command, a
-  page of output, a sidecar's frame, the result of an order, an answer to a read. One
-  request, one answer.
+  page of output, the result of an order, an answer to a read. One request, one answer;
+  each names what it is by an identity and a number, so it belongs to no connection.
 - **What the data service sends down is one WebSocket under the same prefix**, which the
   machine service opens: orders, frames for a sidecar, requests for a read. Its heartbeat
-  is the protocol's own ping and pong.
+  is the protocol's own ping and pong. The opening request carries the machine's id and
+  the identity of this start of the machine service (section 5.3).
+- **A sidecar's frames to the data service go up that same WebSocket. This is a proposal
+  to the user (manager, designer), not the user's words**, which were: what the machine
+  asks is HTTP; what is sent down, and the heartbeat, is the WebSocket. A sidecar's
+  `hello`, `take` and notices are not asked and answered: they are notifications on one
+  ordered connection (sidecar.md 3.1), and they are snapshots or position-held events of
+  that connection. On the WebSocket their order and their belonging to the connection
+  come for nothing. As separate HTTP requests they would need three things that then do
+  not exist: an identity of the connection carried on every such request, a rule that one
+  sidecar's frames are sent one request at a time, and a rule that drops a snapshot whose
+  connection is no longer the bound one. If the user keeps them on HTTP, those three come
+  back and nothing else changes.
 - **Compatibility is the API's, the ordinary way**: one version prefix; additions only;
   a field that is not known is ignored; a deprecated API is kept for a time; backward
   compatible from the cutover to main. A machine and the data service of different
@@ -160,9 +172,8 @@ process of the same account" (runtime.md:173-174).
   connection is lost after 30 s of silence, on either side; the machine service tries
   again from 1 s, doubling to 30 s, and never gives up.
 
-Nothing above is a second mechanism for "not twice": every request names what it is by
-an identity and a number (section 5), so a request sent again is answered as the first
-was.
+Nothing above is a second mechanism for "not twice": a request sent again is answered as
+the first was (section 5).
 
 ### 4.2 Sign-in (U7)
 
@@ -172,11 +183,11 @@ password and no other way.** The user has no token.
 | | Is |
 |---|---|
 | Where sign-in lives | The page service: the form, the check of the password, the session, through a ready-made library. Which library is open (section 12) |
-| The account | One row of the main file: its name and the password's hash, made by the library |
+| The account | One row of the main file: its name and the password's hash, made by the library. It is made, and its password set, by `workriver account password` **(manager)**, run by the user logged in to the always-on machine. The command asks the data service to do it, through its listener on `127.0.0.1`; it opens no file itself (S1) |
 | A session | A row of the main file. It ends after 30 days without use, at a sign-out, and when the password changes. A restart ends none |
 | The client | A window that loads the URL in its settings and shows the page's sign-in form, like a browser |
 | The command line | Carries nothing of the user's, on any machine. Everything only the user may do is done on the page |
-| A password reset | For now: the user logs in to the always-on machine and runs `workriver account password`, which asks for the new password on that terminal. It ends every session. A reset as a feature is considered after the cutover to main |
+| A password reset | For now the same command, which asks for the new password on that terminal. It ends every session. A reset as a feature is considered after the cutover to main |
 
 What goes: the user's standing token and its file, `workriver open` and its one-time
 code, the instance secret and its challenge, sessions that end with the process,
@@ -205,8 +216,9 @@ executable or signed in by itself.
 
 | What | Rule |
 |---|---|
-| The machine: id, name, `active` or `removed`, its token, when it was last heard | Made by the user's act. Only an `active` machine is served |
-| How far its kept commands are applied: the command table's identity and a `seq`; and the outcome of each command the machine has not yet said it holds | S3, S8; section 7 |
+| The machine: id, name, `active` or `removed`, when it was last heard | Made by the user's act. Only an `active` machine is served |
+| The start of its machine service that was last handled | S8; section 5.3 |
+| How far its kept commands are applied: the command table's identity and a `seq`; and beside it the outcome of that last command | S3, S8; section 7 |
 | Per agent, how far its sidecar's notices are applied: the file's identity and a `seq` | S3; sidecar.md 3.5, with one position per agent |
 | Per agent and file, how far its output is stored | S3, S8. Kept in the output file, beside the rows it guards |
 | What is owed to the machine | No table: read from the rows each time (S4) |
@@ -220,17 +232,18 @@ Which connection of a machine is the bound one is the process's own knowledge.
 | A sidecar's notices | Event | The agent's file, written by the sidecar | The notices' position, and the sidecar's own cursor |
 | The output: the rows of an agent's file, without `raw` | Event | The same file | The output's position |
 | An agent's command | Event | The machine's command table | The commands' position |
-| What came of an order | Event | The machine's record of its own acts: the mark before the act, the outcome beside it | By the order's id: asked again, it is answered from the record |
-| A sidecar's `hello` and `take`; that the machine service has started | Snapshot | Nowhere. It is of the connection it came on | Never replayed. One that arrives for a connection that is not the bound one is dropped |
+| A sidecar's `hello` and `take` | Snapshot | Nowhere. It is of the WebSocket it came on, and ends with it | Never replayed |
 | A process looked at; the harnesses found; a launch's time left | Observation | Nowhere | Reporting it twice changes nothing |
 
-What cannot be read again is a row first; what can, is not.
+What cannot be read again is a row first; what can, is not. What came of an order is
+not in this table: the machine's record of its own acts holds the mark before the act and
+the outcome beside it, and asked again by the order's id it answers from that record
+(S4).
 
 ### 5.3 One connection, by its identity (S8)
 
 - **At most one WebSocket of a machine is bound.** A new one ends the bound one, in the
-  same unit and with everything an end does. What comes later from a connection that is
-  not the bound one is dropped.
+  same unit and with everything an end does.
 - **What an end does**: the sidecar bindings that connection carried are gone
   (section 6.3). On its side the machine service closes its sidecars' connections and
   answers a sidecar's connect with 503 until it is connected again, which a sidecar
@@ -240,11 +253,18 @@ What cannot be read again is a row first; what can, is not.
   not show closed, then sends what is owed (S4). Sidecars connect again and are given
   `owed` and `events {after}`, as built. Kept commands are sent in their order, output
   from its position.
-- **When the machine service itself has started again** (U15): it says so with its first
-  request. It has ended every sidecar it found from before, and the data service starts
-  each agent of that machine that is not closed anew: a new start number, a new sidecar,
-  the session resumed. The turns that were running there are interrupted; that is the
-  cost of this rule, and of every upgrade of a machine.
+- **When the machine service itself has started again** (U15): every start of a machine
+  service has an identity, made with it and carried on each WebSocket's opening request.
+  The data service compares it with the one it last handled for that machine. The same:
+  nothing. Another: in one unit it records the new one and starts anew **each agent whose
+  start had a sidecar running then** (its row bound, `lost` or `starting`): a new start
+  number, a new sidecar, the session resumed. Every other agent is left as it was: one
+  stopped before the restart stays stopped, and waits for whoever its rules say. So a
+  connection that only drops and returns restarts nothing, and a restart is handled
+  once however many times the connection is opened.
+  It has ended every sidecar it found from before. The turns that were running there are
+  interrupted, and a delivery `handed` at that moment ends `unknown`; that is the cost of
+  this rule, and of every upgrade of a machine.
 
 ## 6. What the data service sends down
 
@@ -328,8 +348,11 @@ What the removal writes, so that roles are free and senders are told:
 | What was `handed` there | `unknown`, and its sender is told |
 | A start intended there and not made: an intent delegated there with no team; a project whose manager runs there | Ended as a failed start. Each waits for the user's `intent start-again` or `project start-again`, so joining a machine starts nothing by itself |
 
-A machine joined again is a new machine: a new id, a new token, an empty directory. What
-the old one left on that computer is the user's to end and clear.
+A machine joined again is a new machine: a new id and an empty directory. What the old
+one left on that computer is the user's to end and clear. A project or an intent that
+names a removed machine still names it: **`project start-again` and `intent start-again`
+are refused for it, with that reason**, until the user gives the project another machine
+(U23's field) or delegates the intent again.
 
 ## 7. An agent's commands
 
@@ -338,24 +361,26 @@ is today's rule (runtime.md:40), and the command needs a place on its own machin
 written before it is sent (S3).
 
 **A command that writes is an event: a row of the machine's command table first, whether
-the data service can be reached or not.** A row holds its `seq`, the request, the token
-it came with, and its outcome when it has one.
+the data service can be reached or not.** A row holds its `seq`, the request, **the agent
+that gave it and the number of the start it was given under**, and its outcome when it
+has one. The machine service knows both from the token the command came with, since it
+was given each start's tokens with the order to start it; the token itself is not kept.
 
 1. The machine service sends commands one at a time, in `seq` order, each with the
    table's identity and its `seq`.
 2. The data service applies each once, in its own unit, which also moves the position
-   and keeps the outcome: `recorded` with the result, or `refused` with the reason. The
-   answer is the outcome. **Asked again for the same command, it gives the same
-   outcome.**
-3. The machine service writes the outcome into the row, answers the caller if it still
-   waits, and with its next request says how far it holds outcomes; the data service
-   then drops those it kept.
+   and writes the outcome beside it: `recorded` with the result, or `refused` with the
+   reason. The answer is the outcome. **Asked again for the command at the position, it
+   gives that outcome.** One outcome is kept per machine: the next command's unit
+   replaces it, and that the machine sends the next command says it holds this one's.
+3. The machine service writes the outcome into the row and answers the caller if it
+   still waits.
 
 | What happens | The caller is told | Then |
 |---|---|---|
 | The data service answers | The answer | — |
 | It cannot be reached, or the answer does not come | **"kept on this machine as number N; not recorded yet"**, with an exit status of its own | Sent when the connection is back, marked as kept. Recorded: nothing more; the result is read with `workriver kept N`. **Refused: its agent is told by one notice** (U3) |
-| The unit fails, a fault of the store | Nothing yet | Tried again with the connection's back-off. After three failures in a row **(designer: a policy)** it ends `refused`, "could not be applied", and the commands after it go on. If the store commits nothing at all, nothing is promised and every command waits |
+| The command's unit fails | The outcome below | At once another unit moves the position and writes the outcome `refused`, "could not be applied", with the error; the commands after it go on. If that unit cannot commit either, the store commits nothing: nothing is promised, every command waits, and each is tried again when the machine sends it again |
 | The machine was removed | "This machine was removed" | Rows already kept are left as they are; one without an outcome shows "no answer; it may or may not have been recorded" |
 | A read while cut off | It fails at once: "this machine is cut off" | Nothing is kept |
 
@@ -364,8 +389,14 @@ it came with, and its outcome when it has one.
 - **What a machine can promise about an agent that is cut off**: a write is kept and its
   caller told so; a read fails and says why; nothing new is delivered. What the harness
   does with that is its own.
-- **Authorization is at the apply**, as for every command.
-- `workriver kept` shows a caller its own commands only: the rows that came with the
+- **A kept command is authorized at the apply, as the agent that gave it** (S8). A token
+  says who is asking now; the row says who wrote it and under which start, and the
+  machine's word for that is taken (U9). So a later start of that agent, which ends the
+  earlier start's tokens, ends them for new requests only: what the agent wrote while
+  cut off is applied after an upgrade or a restart of its machine like anything else.
+  Whether the agent may do it is judged as it is then: a command of an agent closed since
+  is refused as any command of a closed agent is.
+- `workriver kept` shows a caller its own commands only: the rows of the agent whose
   token it is asked with.
 
 ## 8. The output
@@ -410,8 +441,8 @@ output of every agent of every machine.
 |---|---|---|
 | A laptop closes that only shows the page | Nothing. Agents work on; what needs the user gathers | Nothing |
 | A machine with agents is cut off (a laptop closed, a network gone) | Section 6.3 for the data service, section 5.3 for its sidecars, section 7 for its agents. When it is back: kept commands in order, notices from their position, output behind everything else | Nothing recorded. Agents on that machine do not reach each other meanwhile |
-| A machine restarts while cut off | Its sidecars and harnesses end with it. Its files stay. When its machine service is back it is section 5.3's last point | The turns that were running there; a delivery `handed` at that moment ends `unknown` |
-| A machine service restarts (an upgrade, a crash) | Its sidecars restart with it and resume their sessions (U15) | The turns that were running there |
+| A machine restarts while cut off | Its sidecars and harnesses end with it. Its files stay, the kept commands among them, and they are applied when it is back. When its machine service is back it is section 5.3's last point | The turns that were running there; a delivery `handed` at that moment ends `unknown` |
+| A machine service restarts (an upgrade, a crash) | Its sidecars restart with it and resume their sessions (U15). Commands kept before it are applied as before | The turns that were running there; a delivery `handed` at that moment ends `unknown` |
 | The data service restarts (an upgrade, a crash) | Every machine service is cut off for that long, the one beside it included, and keeps commands. The page shows "not reachable". Sessions stay | Nothing that was committed |
 | The always-on machine restarts | The same, and its own agents are a machine that restarted. systemd starts both services (section 10) | The turns that were running on it |
 | **The always-on machine's disk is lost** | **Everything workriver recorded is lost: there is no backup in this version (U19).** Code committed on the machines is not affected | Everything recorded |
@@ -429,8 +460,8 @@ output of every agent of every machine.
 - **A project's manager** runs on the machine the project names, the always-on machine
   by default (U23). That decides where the manager's process and its working copy are,
   and nothing about a repository.
-- **A machine is joined** by the user: the page makes the machine and its token; on the
-  machine the user gives workriver the always-on machine's ssh address and that token
+- **A machine is joined** by the user: the page makes the machine and shows its id; on
+  the machine the user gives workriver the always-on machine's ssh address and that id
   **(designer)**.
 
 ## 11. What goes, what is new, and the order of work
@@ -460,7 +491,7 @@ lines that name a thing is not a count of lines that will be deleted.
 | The API under `/api/v1/` and its WebSocket; the ssh forward; heartbeat and reconnect | Nothing built. One hop of a kept-open ssh connection was measured at p95 13.7 ms (sync.md:33-34) |
 | The machine service as a process of its own | `agents/sidecars/` is the machine's half already: 3,002 lines and 1,011 of tests |
 | The runtime's seam as orders and reports | 23 call sites; `sweep` and `Swept` |
-| The command table, "kept", the kept outcome, the notice of a refusal, `workriver kept` | The position rule of sidecar.md 3.5 |
+| The command table, "kept", the one outcome beside the position, the notice of a refusal, `workriver kept` | The position rule of sidecar.md 3.5 |
 | The output's table, its sending, the files of an agent in order | The reader of `workriver-sidecar` |
 | Sign-in by password and stored sessions | A library, not yet chosen |
 | The store package holding all SQL | The modules' `sqlite.rs` files |
@@ -474,8 +505,9 @@ lines that name a thing is not a count of lines that will be deleted.
 | [sync.md](sync.md) | Removed |
 | [inputs.md](inputs.md), [delivery.md](delivery.md) | One task: section 6.1 here. An input and what became of it are written in one unit; the predicate "project state is current" goes |
 | [chat.md](chat.md) | A message's `pos` is given when it is written; the ordering machine, the tail and the epoch go; resending goes |
-| [permissions.md](permissions.md) | By 11.1. `user` is the page's session. The rows of the API, of a kept command, of the orders of 6.2 and of removing a machine |
-| [runtime.md](runtime.md), [sidecar.md](sidecar.md) | The three processes; section 2's two sentences in place of the generation's rules; no file of a dead sidecar read; sidecars restart with their machine service; nothing between versions; the 256-frame window stays; output's second home |
+| [permissions.md](permissions.md) | By 11.1. `user` is the page's session. The rows of the API, of the orders of 6.2 and of removing a machine. **A kept command's apply**: authorized as the agent its row names, whatever became of the token. **W6 and W13** (`project start-again`, `intent start-again`): refused, with the reason, when the project's or the intent's machine is `removed`. **Two user rows**: change a project's machine; delegate an intent again. **X10 and X12**: a worker, like a manager and a teamlead, whose sidecar ended because its machine service restarted is started again by that restart (section 5.3 here); nothing else of them changes |
+| [runtime.md](runtime.md) | The three processes. **4.1**: "claiming a new generation ends both tokens of the previous one" becomes: a new start ends the earlier start's tokens for new requests; a command already a row of its machine's table is applied as its agent's. A machine has an id and no token; an id is not a secret and the rule "never printed or logged" is a token's only. **Section 7** (which agents are recovered): one sentence, that a worker ended by its machine service's restart is started again with it, while a worker that died by itself stays stopped as now. Section 2's two sentences in place of the generation's rules; output's second home |
+| [sidecar.md](sidecar.md) | No file of a dead sidecar read; sidecars restart with their machine service; nothing between versions; the 256-frame window stays. **3.1**: the frames are as built; between the machine service and the data service they travel the WebSocket in both directions, if the user accepts section 4.1's proposal |
 | [page.md](page.md), [client.md](client.md) | Sign-in by 4.2; lists and notices by 4.3; "cut off"; the client as a window with a URL |
 | [perf.md](perf.md) | The items across machines are measured across the API; the page's items once more with the application on another computer |
 | [code.md](code.md) | The store package and its rule (U6); `Side` goes; the machine service; paged reads are chat's and output's only |
@@ -521,7 +553,8 @@ is an administrator of the data (U9); no command line is the user (U7).
 | Heartbeat and reconnect numbers; one read per 0.2 s | The manager's first values | Tuned by measurement |
 | The sign-in library | The manager's | Licence, maintenance, whether its session store sits behind the store package |
 | How the two processes are started on a machine used alone that is not Linux | The manager's | U17 settles the always-on machine only |
-| A machine's token given at the join; three failures as the limit for a command | The designer's | Proposed here, not confirmed |
+| A sidecar's frames going up the WebSocket (section 4.1) | The manager's and the designer's proposal, **for the user** | It differs from the user's words on what HTTP carries. It saves one kind of request, one identity carried on requests and two rules |
+| A machine's id given at the join | The designer's | Proposed here, not confirmed |
 | Where the machine service's own record keeps its SQL | The designer's reading of U6 | In the store package, as a second schema, used by both processes. U6 names the sidecar's file as the only other place |
 | How a restarted machine service ends the sidecars of before | For sidecar.md's revision | U15 has them restart with it; the user's earlier decision that only the user's sweep ends a sidecar that holds its lock is narrowed by it |
 
