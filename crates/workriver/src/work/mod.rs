@@ -91,21 +91,16 @@ pub const EACH_IN_A_LIST: u32 = 50;
 ///    the whole reading is returned exactly once.
 /// 4. **At most once.** A row that moves (its key changes), appears or disappears between
 ///    pages is returned at most once: at its old place, at its new place, or not at all.
-///    Never twice. The keys that can change: an intent's rank (R4; the queue's tail), which
-///    the reading's `epoch` covers: an intent ranked or made after the reading began is
-///    left out of the rest of it, with its requests in the tail; and a request's place in
-///    the queue (R9: being queued moves it out of the tail to the end of the queue). A
-///    request queued during a reading is seen at its new place while the reading is still
-///    in the queue, and may be missed once the reading is in the tail. A request sent back
-///    keeps its number and its place; a turn, a withdrawal or a result moves nothing.
+///    Never twice. The key that can change is an intent's rank (R4; a project's merge
+///    requests, R9), which the reading's `epoch` covers: an intent ranked or made after the
+///    reading began is left out of the rest of it, with its requests. A withdrawal or a
+///    result moves nothing.
 /// 5. **Visibility first.** What the reader may not see is left out before the limit: a
 ///    page holds at most `limit` rows, all visible to the reader, and a row the reader may
 ///    not see never makes `next` set (a blind worker's notes: none, and no `next`).
 /// 6. **Each page seeks.** A page starts at its position by an index: what it costs does
 ///    not grow with the rows read before it or with how deep the page is in the reading.
-///    The queue's tail (R9) also pays for the ranked intents it reads in batches and the
-///    requests it walks in rank order, including queued requests it skips. Once it finds
-///    one row beyond the page, it reads no requests from later intents in the batch.
+///    A project's merge requests (R9) also pay for the ranked intents they read in batches.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Page<T, K> {
     pub items: Vec<T>,

@@ -25,7 +25,6 @@ fn why(r: &Refusal) -> Why {
         Refusal::Routing(_) => "chat.routing",
         Refusal::NotTheUser => "chat.not_the_user",
         Refusal::NotVoidable => "chat.not_voidable",
-        Refusal::NotResendable(_) => "chat.not_resendable",
         Refusal::TooMany => "chat.too_many",
         // A cursor read the other way is a position this read was not given (page.md 21.2
         // rule 4).

@@ -22,10 +22,10 @@
 //! | Fault seeded | Red in (first failing reading of each test) |
 //! |---|---|
 //! | Off by one at the continuation: a task page goes on with `(no, id) >= (?, ?)` | R7 tasks seed 2: page 2 is not the page the promise gives |
-//! | The continuation from the wrong row: `Page::cut` keeps the first row's key | R4 seed 0, R6 seed 1, R7 tasks seed 2, R7 evidence seed 0, R9 queue seed 2, R9 implementations seed 2: the continuation |
-//! | The epoch ignored: the intents' page drops `ranked_no <= ?` | R4 seed 2, R9 queue seed 7: a page with an intent the epoch leaves out |
+//! | The continuation from the wrong row: `Page::cut` keeps the first row's key | R4 seed 0, R6 seed 1, R7 tasks seed 2, R7 evidence seed 0, R9 implementations seed 2: the continuation |
+//! | The epoch ignored: the intents' page drops `ranked_no <= ?` | R4 seed 2: a page with an intent the epoch leaves out |
 //! | A new intent made with `ranked` 0, so the epoch never leaves it out | R4 seed 2: a page with an intent made during the reading |
-//! | More on an empty remainder: `Page::cut` sets the continuation when exactly `limit` rows were read | all seven randomized tests, e.g. R4 seed 3, R6 seed 5: a continuation where none was due |
+//! | More on an empty remainder: `Page::cut` sets the continuation when exactly `limit` rows were read | all six randomized tests, e.g. R4 seed 3, R6 seed 5: a continuation where none was due |
 //! | The visibility filter after the limit: a blind reader's evidence read for anyone, then filtered | R7 evidence seed 9, blind reader: a page short of rows it sees |
 //! | The implementations' continuation one above the task's number | R9 implementations seed 2: the continuation |
 //! | An intent's requests newest first | R9 of an intent seed 1: page 1 is not the page the promise gives |
@@ -40,7 +40,7 @@ use std::fmt::Debug;
 
 use node::world::*;
 use workriver::ids::{Fresh, IntentId, LineId, MergeRequestId, TaskId};
-use workriver::merges::{self, QueueAt};
+use workriver::merges;
 use workriver::work::{self, Delivery, Kind, Level, NewFinding, NewTask, Page, EACH_IN_A_LIST};
 use workriver_store::rusqlite::{self, params, types::ValueRef};
 use workriver_unit::Backend;
@@ -465,8 +465,6 @@ fn r7_a_tasks_evidence_notes_and_findings() {
 struct Merging {
     teams: Vec<(Team, LineId)>,
     requests: Vec<(usize, MergeRequestId)>,
-    /// Those the manager has queued.
-    queued: Vec<MergeRequestId>,
 }
 
 impl Merging {
@@ -480,36 +478,21 @@ impl Merging {
                 (t, line)
             })
             .collect();
-        Merging { teams, requests: Vec::new(), queued: Vec::new() }
+        Merging { teams, requests: Vec::new() }
     }
 
-    /// One write of the team or of the manager: a new request, queuing one not queued yet,
-    /// sending one back, a turn, a withdrawal, a new rank for an intent.
+    /// One write of the team or of the manager: a new request, a withdrawal, a new rank for
+    /// an intent.
     fn write(&mut self, w: &World, rng: &mut Rng) {
         let pick = rng.pick(&self.requests);
-        let unqueued: Vec<MergeRequestId> = self.requests.iter().map(|(_, r)| r.clone()).filter(|r| !self.queued.contains(r)).collect();
-        match (rng.below(7), pick) {
+        match (rng.below(4), pick) {
             (0..=1, _) | (_, None) => {
                 let k = rng.below(self.teams.len());
                 let (t, line) = &self.teams[k];
                 self.requests.push((k, w.merges().request(&t.tl, line, "b", "c").unwrap()));
             }
-            (2..=3, Some(_)) => {
-                if let Some(r) = rng.pick(&unqueued)
-                    && w.merges().queue(&w.mc, &r).is_ok()
-                {
-                    self.queued.push(r);
-                }
-            }
-            (4, Some((_, r))) => {
-                let _ = w.merges().send_back(&w.mc, &r, "take the trunk in");
-            }
-            (5, Some((k, r))) => {
-                if rng.chance(50) {
-                    let _ = w.merges().turn(&w.mc, &r);
-                } else {
-                    let _ = w.merges().withdraw(&self.teams[k].0.tl, &r);
-                }
+            (2, Some((k, r))) => {
+                let _ = w.merges().withdraw(&self.teams[k].0.tl, &r);
             }
             (_, Some(_)) => {
                 let (t, _) = &self.teams[rng.below(self.teams.len())];
@@ -520,42 +503,7 @@ impl Merging {
 }
 
 #[test]
-fn r9_the_projects_queue_and_its_tail() {
-    for seed in 0..SEEDS * 2 {
-        let mut rng = Rng(seed);
-        let w = World::new();
-        let m = std::cell::RefCell::new(Merging::new(&w, &mut rng));
-        for _ in 0..rng.below(30) {
-            m.borrow_mut().write(&w, &mut rng);
-        }
-        let p = w.project.clone();
-        // The queue by number, then request; then the tail by its intent's rank, number and
-        // id, then request. Being queued moves a request out of the tail.
-        let reference = || {
-            let mut all = keyed(&w, "SELECT r.id, 0, m.queue_no, r.id FROM merge m JOIN merge_request r ON r.id = m.request_id WHERE m.project_id = ?1", &[&p.as_str()]);
-            for r in rows(
-                &w,
-                "SELECT r.id, i.rank, i.no, i.id FROM merge_request r JOIN intent i ON i.id = r.intent_id
-                 WHERE i.project_id = ?1 AND NOT EXISTS (SELECT 1 FROM merge m WHERE m.request_id = r.id)",
-                &[&p.as_str()],
-            ) {
-                let (T(id), rank, no, T(intent)) = (r[0].clone(), r[1].clone(), r[2].clone(), r[3].clone()) else { panic!("{r:?}") };
-                all.push(Row { key: vec![N(1), rank, no, T(intent.clone()), T(id.clone())], id, ranked_by: Some(intent) });
-            }
-            all
-        };
-        let read = |at: Option<&QueueAt>, limit| w.n.b.read(|v| merges::queue(w.n.b, v, &w.mc, &w.project, at, limit)).unwrap();
-        let cursor = |a: &QueueAt| match a {
-            QueueAt::Queued { queue_no, request, epoch } => At { key: vec![N(0), N(*queue_no), T(request.to_string())], epoch: Some(*epoch) },
-            QueueAt::Tail { rank, intent_no, intent, request, epoch } => At { key: vec![N(1), N(*rank), N(*intent_no), T(intent.to_string()), T(request.to_string())], epoch: Some(*epoch) },
-        };
-        let mut write = |rng: &mut Rng| m.borrow_mut().write(&w, rng);
-        reading(&mut rng, &format!("R9 queue seed {seed}"), None, Some(Ranked(&w)), &reference, &read, &|v: &merges::MergeView| v.request.id.to_string(), &cursor, &mut write);
-    }
-}
-
-#[test]
-fn r9_the_queue_finds_the_only_request_after_200_empty_intents() {
+fn r9_a_projects_requests_find_the_only_one_after_200_empty_intents() {
     let w = World::new();
     for _ in 0..200 {
         w.intent("empty");
@@ -565,7 +513,7 @@ fn r9_the_queue_finds_the_only_request_after_200_empty_intents() {
     w.work().close_line(&t.tl, &line, "h").unwrap();
     let request = w.merges().request(&t.tl, &line, "b", "c").unwrap();
 
-    let page = w.n.b.read(|v| merges::queue(w.n.b, v, &w.mc, &w.project, None, 1)).unwrap();
+    let page = w.n.b.read(|v| merges::of_project(w.n.b, v, &w.mc, &w.project, None, 1)).unwrap();
     assert_eq!(page.map(|v| v.request.id), Page { items: vec![request], next: None });
 }
 
@@ -646,136 +594,6 @@ fn steps<T>(w: &World, f: impl Fn(&workriver_store::View<'_>) -> T) -> (T, u64) 
             Ok::<_, workriver_unit::Fault>((out, count.load(Ordering::Relaxed)))
         })
         .unwrap()
-}
-
-/// `n` merge requests for successive commits of one closed line, none queued, written
-/// straight into the store; the commands would write the same rows a unit each.
-fn bulk_requests(w: &World, t: &Team, line: &LineId, n: usize) {
-    let conn = w.n.raw();
-    conn.execute_batch("BEGIN").unwrap();
-    for k in 0..n {
-        conn.execute(
-            "INSERT INTO merge_request(id, owner, created_at, updated_at, line_id, intent_id, repository_id, branch, head_sha, state)
-             VALUES (?1, ?2, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', ?3, ?4, ?5, 'b', ?6, 'requested')",
-            params![MergeRequestId::new().as_str(), w.n.me.as_str(), line.as_str(), t.intent.as_str(), w.remote.as_str(), format!("c{k}")],
-        )
-        .unwrap();
-    }
-    conn.execute_batch("COMMIT").unwrap();
-}
-
-/// The steps of the queue's page of one after the second to last request of a tail of `n`
-/// in one intent (review P2-3: 319 steps at 20 and 28,039 at 2,000 before).
-fn deep_tail_page(n: usize) -> u64 {
-    let w = World::new();
-    let t = w.team("t");
-    let line = w.line(&t, Some(&w.remote));
-    w.work().close_line(&t.tl, &line, "h").unwrap();
-    bulk_requests(&w, &t, &line, n);
-    last_of(&w, n, |v, at, l| merges::queue(w.n.b, v, &w.mc, &w.project, at, l).unwrap())
-}
-
-#[test]
-fn a_tail_page_filled_from_one_intent_costs_the_same_as_later_intents_grow() {
-    let w = World::new();
-    let a = w.team("A");
-    let b = w.team("B");
-    let a_line = w.line(&a, Some(&w.remote));
-    let b_line = w.line(&b, Some(&w.remote));
-    w.work().close_line(&a.tl, &a_line, "ready").unwrap();
-    w.work().close_line(&b.tl, &b_line, "ready").unwrap();
-    let first = w.merges().request(&a.tl, &a_line, "a", "a1").unwrap();
-    let more = w.merges().request(&a.tl, &a_line, "a", "a2").unwrap();
-    let first = first.min(more);
-
-    let mut queued = 0;
-    let mut at = None;
-    let costs = [20, 200, 2_000].map(|n| {
-        for k in queued..n {
-            let request = w.merges().request(&b.tl, &b_line, "b", &format!("b{k}")).unwrap();
-            w.merges().queue(&w.mc, &request).unwrap();
-        }
-        // Read B's newly queued rows up to the boundary with A's two tail rows.
-        while queued < n {
-            let limit = (n - queued).min(merges::MOST_PER_PAGE);
-            let page = w.n.b.read(|v| merges::queue(w.n.b, v, &w.mc, &w.project, at.as_ref(), limit)).unwrap();
-            assert_eq!(page.items.len(), limit as usize);
-            at = Some(page.next.expect("A follows the numbered queue"));
-            queued += limit;
-        }
-        let (page, cost) = steps(&w, |v| merges::queue(w.n.b, v, &w.mc, &w.project, at.as_ref(), 1).unwrap());
-        assert_eq!(page.items.len(), 1);
-        assert_eq!(page.items[0].request.id, first);
-        assert_eq!(page.next, Some(QueueAt::Tail { rank: 1, intent_no: 1, intent: a.intent.clone(), request: first.clone(), epoch: 2 }));
-        cost
-    });
-    eprintln!("tail page with 20, 200 and 2,000 later queued requests: {costs:?}");
-    assert_eq!(costs, [costs[0]; 3]);
-}
-
-#[test]
-fn a_deep_page_of_the_queues_tail_costs_what_a_shallow_one_does() {
-    let (twenty, two_thousand) = (deep_tail_page(20), deep_tail_page(2_000));
-    eprintln!("the last page of a tail of 20: {twenty} steps; of 2,000: {two_thousand} steps");
-    assert!(two_thousand <= twenty + twenty / 2, "20: {twenty} steps, 2,000: {two_thousand} steps");
-}
-
-/// The steps of the page of one that ends the queue's sparse tail: `n` requests on one
-/// closed line, all queued but the latest and, when `late`, the earliest too (the review's
-/// fixture). Late: the page after the earliest, deep in the reading, passes over the `n - 2`
-/// queued requests between them. Not late: the first page of the tail, after the queue,
-/// passes over the `n - 1` queued requests before the latest.
-fn sparse_tail_page(n: usize, late: bool) -> u64 {
-    let w = World::new();
-    let t = w.team("t");
-    let line = w.line(&t, Some(&w.remote));
-    w.work().close_line(&t.tl, &line, "h").unwrap();
-    bulk_requests(&w, &t, &line, n);
-    let ids: Vec<MergeRequestId> = keyed(&w, "SELECT id FROM merge_request", &[]).into_iter().map(|r| MergeRequestId::parse(&r.id).unwrap()).collect();
-    let mut ids = ids;
-    ids.sort();
-    let queued = if late { &ids[1..n - 1] } else { &ids[..n - 1] };
-    for id in queued {
-        w.merges().queue(&w.mc, id).unwrap();
-    }
-    // The position just after the row the measured page follows: the earliest request in
-    // the tail, or the last request of the queue.
-    let before = if late { ids[0].clone() } else { ids[n - 2].clone() };
-    let mut at: Option<QueueAt> = None;
-    for page_no in 1.. {
-        assert!(page_no <= n.div_ceil(200), "the pager did not reach the predecessor {before} in {n} requests");
-        let page = w.n.b.read(|v| merges::queue(w.n.b, v, &w.mc, &w.project, at.as_ref(), 200)).unwrap();
-        if let Some(k) = page.items.iter().position(|v| v.request.id == before) {
-            let prefix = w.n.b.read(|v| merges::queue(w.n.b, v, &w.mc, &w.project, at.as_ref(), k as u32 + 1)).unwrap();
-            at = Some(prefix.next.expect("the last request follows the predecessor"));
-            break;
-        }
-        at = Some(page.next.expect("the queue ended before the predecessor"));
-    }
-    let (page, steps) = steps(&w, |v| merges::queue(w.n.b, v, &w.mc, &w.project, at.as_ref(), 1).unwrap());
-    assert_eq!((page.items.len(), page.next.is_none(), &page.items[0].request.id), (1, true, &ids[n - 1]));
-    steps
-}
-
-/// `work::Page` 6 for the queue's tail: a page's cost grows with the requests it passes
-/// over, linearly, and not with how deep it is in the reading.
-#[test]
-fn a_sparse_tail_page_costs_what_it_passes_over_and_not_its_depth() {
-    let late: Vec<(usize, u64)> = [20, 200, 2_000].into_iter().map(|n| (n, sparse_tail_page(n, true))).collect();
-    let first: Vec<(usize, u64)> = [20, 2_000].into_iter().map(|n| (n, sparse_tail_page(n, false))).collect();
-    eprintln!("late pages: {late:?}; first pages: {first:?}");
-    // Linear in the requests passed over: the same steps per request from 20 to 200 and from
-    // 200 to 2,000.
-    let per = |(a, sa): (usize, u64), (b, sb): (usize, u64)| (sb - sa) as f64 / (b - a) as f64;
-    let (low, high) = (per(late[0], late[1]), per(late[1], late[2]));
-    assert!((low - high).abs() <= 0.05 * high, "steps per request passed over: {low} from 20 to 200, {high} from 200 to 2,000");
-    // The first page of the tail and a late one, over the same intent's requests (one more
-    // for the first), cost the same within the first page's fixed part (the batch of
-    // intents it reads, the end of the queue) and a tenth: the late one pays nothing for
-    // the rows before it.
-    for ((n, f), (_, l)) in first.iter().zip([late[0], late[2]].iter()) {
-        assert!(f.abs_diff(*l) <= 200 + l / 10, "{n}: the first page of the tail {f} steps, a late page {l}");
-    }
 }
 
 /// Reads to the second to last of `total` rows in pages, then counts the steps of the page

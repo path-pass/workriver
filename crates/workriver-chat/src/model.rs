@@ -209,7 +209,6 @@ pub struct Message {
     /// Set exactly for a message written in P.
     pub ord: Option<Ord>,
     pub void_requested: bool,
-    pub resend_of: Option<MessageId>,
     pub created_at: String,
     /// Its place in its channel, given when it was written.
     pub pos: Pos,
@@ -368,13 +367,11 @@ pub enum Refusal {
     EmptyText,
     /// The recipient and its side do not fit the author, the place or each other.
     Routing(&'static str),
-    /// Only the user has this (a read position, a void, a resend, the unread counts, a
+    /// Only the user has this (a read position, a void, the unread counts, a
     /// subscription).
     NotTheUser,
     /// The message is not an input of the user that can still be voided.
     NotVoidable,
-    /// The message may not be resent (chat.md 4, `resend`).
-    NotResendable(&'static str),
     /// More ids than one read takes.
     TooMany,
     /// A cursor of the other way: `read` goes back from an `older`, `read_after` forward from
@@ -391,7 +388,7 @@ impl fmt::Display for Refusal {
             Refusal::RootElsewhere => f.write_str("the thread's root is not a message of this channel"),
             Refusal::RootIsReply => f.write_str("a reply cannot have replies"),
             Refusal::EmptyText => f.write_str("the text is empty"),
-            Refusal::Routing(why) | Refusal::NotResendable(why) => f.write_str(why),
+            Refusal::Routing(why) => f.write_str(why),
             Refusal::NotTheUser => f.write_str("only the user has this"),
             Refusal::NotVoidable => f.write_str("not an input of the user that can still be voided"),
             Refusal::TooMany => f.write_str("more ids than one read takes"),

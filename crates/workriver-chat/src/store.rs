@@ -35,7 +35,6 @@ pub struct NewMessage<'a> {
     pub ord: Option<Ord>,
     /// The order number, for a message to an agent or a role (chat.md 2).
     pub order_no: Option<u32>,
-    pub resend_of: Option<&'a MessageId>,
 }
 
 /// How a list reads a long text: whole up to `whole_up_to` bytes; past that its first
@@ -133,10 +132,6 @@ pub trait Port: Backend {
     /// Up to `limit` messages that name `side`, with an agent or a role as recipient, whose
     /// take-back was asked, by id after `after`.
     fn voided(&self, own: Own, view: &Self::View<'_>, side: &Side, after: Option<&MessageId>, limit: u32) -> Result<Vec<Addressed>, Fault>;
-
-    /// Whether a message re-sends `id`.
-    /// Needs: serial with every other resend of the same message.
-    fn resent(&self, own: Own, view: &Self::View<'_>, id: &MessageId) -> Result<bool, Fault>;
 
     /// Sets the user's request to void the message. The side that keeps its delivery decides
     /// what became of it (delivery.md 4.2).

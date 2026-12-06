@@ -316,7 +316,6 @@ impl Fx {
         let other_line = w.line(&other, Some(&w.remote));
         w.work().close_line(&other.tl, &other_line, "handoff").unwrap();
         let q = w.merges().request(&other.tl, &other_line, "feat/q", "q1").unwrap();
-        w.merges().queue(&w.mc, &q).unwrap();
         let (other_row, _) = w.worker(&other, &model("codex", None));
         let gate = w.task(&team, Kind::Gate, None);
         assert!(w.work().make_gate_wait(&workriver::access::Caller::workriver(), &gate).unwrap(), "the gate waits");
@@ -1051,10 +1050,10 @@ fn a_chat_read_under_another_page_machine_is_refused() {
 }
 
 #[test]
-fn merges_are_by_rank_then_request_queued_or_not() {
+fn merges_are_by_rank_then_request() {
     let (fx, s, user) = served();
-    // The second intent's request is queued, the first's (ranked before it) is not: the page
-    // reads the first's first, across two pages.
+    // The first intent is ranked before the second: the page reads its request first, across
+    // two pages.
     let p = fx.w.project.as_str();
     let got = ids(&walk(&s, &format!("/api/projects/{p}/merges"), &user, 1));
     let want: Vec<String> = fx.requests.iter().map(|r| r.as_str().to_string()).collect();

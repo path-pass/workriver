@@ -219,45 +219,6 @@ impl<B: ChatStore> Chat<B> {
             side: routing.side.as_ref(),
             ord: routing.ord,
             order_no,
-            resend_of: None,
-        })?)
-    }
-
-    /// The user re-sends their own message whose delivery ended and did not get through
-    /// (`ended_unseen`, as `delivery` says): a new message in the same place, with the same
-    /// text and recipient, `resend_of` the original. Built and not offered: resending is not
-    /// done (the user's decision 113, chat.md 4).
-    pub fn resend(&self, tx: &mut B::Unit<'_>, scope: &Scope, message: MessageId, routing: Routing, ended_unseen: bool) -> Result<MessageId> {
-        if scope.who != Who::Human {
-            return refuse(Refusal::NotTheUser);
-        }
-        let view = B::view(tx);
-        let Some(m) = self.b.message(OWN, view, &message)? else { return refuse(Refusal::NoSuchMessage) };
-        let key = match self.info_of(view, &m)? {
-            Read::NotHere(_) => return refuse(Refusal::NotHere),
-            Read::Here(Some(key)) if Self::holds(&scope.post, &key, Holds::Message(&m.id, &m.place)) => key,
-            Read::Here(_) => return refuse(Refusal::OutOfScope),
-        };
-        resendable(&m, ended_unseen, self.b.resent(OWN, view, &m.id)?)?;
-        if routing.recipient != m.recipient {
-            return refuse(Refusal::Routing("a resend goes to the original's recipient"));
-        }
-        if routing.ord.is_none() {
-            return refuse(Refusal::Routing("a resend is an input of the user: written for the page machine's side, with its ord"));
-        }
-        fits(&key, routing.recipient.as_ref(), routing.side.as_ref())?;
-        Ok(self.b.put_message(OWN, tx, &NewMessage {
-            channel: &key,
-            root: m.place.root.as_ref(),
-            author: &Author::Human,
-            kind: Kind::Text,
-            text: &m.text,
-            record: None,
-            recipient: routing.recipient.as_ref(),
-            side: routing.side.as_ref(),
-            ord: routing.ord,
-            order_no: m.order_no,
-            resend_of: Some(&m.id),
         })?)
     }
 
@@ -649,19 +610,3 @@ fn fits(key: &ChannelKey, recipient: Option<&Recipient>, side: Option<&Side>) ->
     }
 }
 
-/// Whether the user may re-send `m` (chat.md 4, `resend`), as decision 71 read it before
-/// decision 113 set resending aside: only the user's own message, whose delivery did not get
-/// through (`ended_unseen`, `delivery`'s word), once per message (a resend is itself
-/// eligible).
-fn resendable(m: &Message, ended_unseen: bool, resent_already: bool) -> Result<()> {
-    if m.author != Author::Human {
-        return refuse(Refusal::NotResendable("only the user's own message is resent"));
-    }
-    if !ended_unseen {
-        return refuse(Refusal::NotResendable("its delivery got through or has not ended"));
-    }
-    if resent_already {
-        return refuse(Refusal::NotResendable("it was resent already"));
-    }
-    Ok(())
-}

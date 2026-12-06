@@ -149,7 +149,7 @@ async fn intents(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Str
 }
 
 /// `GET /api/projects/{id}/merges` (R9): every request of the project by its intent's rank,
-/// then by request id, queued or not (`merges::of_project`), 50 a page.
+/// then by request id (`merges::of_project`), 50 a page.
 async fn merges_of(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, Query(q): Params) -> Answer {
     let id = project_id(&id)?;
     blocking(move || {

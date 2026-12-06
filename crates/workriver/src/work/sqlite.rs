@@ -1138,7 +1138,7 @@ mod tests {
         st.query_map(args, |r| r.get::<_, String>(3)).unwrap().collect::<SqlResult<Vec<_>>>().unwrap()
     }
 
-    /// The reads a page of the merge queue makes, and every page of `work`, seek by an
+    /// The reads a page of a project's merge requests makes, and every page of `work`, seek by an
     /// index and scan no table, and a page sorts nothing (README 9.1 item 34: query plans
     /// asserted).
     #[test]

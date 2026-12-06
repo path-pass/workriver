@@ -338,7 +338,6 @@ pub fn task(d: &TaskDetail) -> Value {
 }
 
 fn result(r: &MergeResult) -> Value {
-    // Never `with_turn` (page.md 6.1, decision 74).
     let outcome = match &r.outcome {
         Outcome::Merged { sha, how } => json!({"merged": {"sha": sha, "how": match how { Way::FastForward => "fast_forward", Way::MergeCommit => "merge_commit", Way::Other => "other" }}}),
         Outcome::Failed { note } => json!({"failed": {"note": note}}),
@@ -354,8 +353,7 @@ fn shows(s: &Shows) -> Value {
     })
 }
 
-/// A merge request as the page reads it: never `queue_no`, the `merge` row's state or
-/// `with_turn` (page.md 6.1, decision 74).
+/// A merge request as the page reads it.
 pub fn merge_request(v: &MergeView) -> Value {
     let r = &v.request;
     json!({
