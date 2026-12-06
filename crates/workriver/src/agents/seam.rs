@@ -25,7 +25,7 @@ pub enum Entry {
     TurnEnded { turn: u32 },
     /// `pending_settled` (row 9): the request ended, so what waits to answer it is gone.
     RequestGone { request: u64, reason: Reason },
-    /// `stopped` (rows 9, 10): the harness of this generation is gone.
+    /// `stopped` (rows 17, 9, 10): the start is gone, one entry with `closed` and a death.
     HarnessGone,
     /// `closed` (rows 13, 6c, then 9 and 10): the generation's processes are gone.
     Closed(CloseOutcome),

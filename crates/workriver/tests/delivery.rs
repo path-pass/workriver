@@ -343,6 +343,30 @@ fn a_waiting_answer_or_stop_goes_with_the_harness_and_a_message_stays() {
 }
 
 #[test]
+fn the_start_s_end_makes_what_is_handed_to_it_unknown_and_a_start_left_does_not() {
+    // 5.1, the start: one entry for `stopped`, `closed` and a death; what is handed there and
+    // not a close is `unknown` (row 17), its sender told once. A start the row has left has
+    // nothing handed to it: its end does not touch the present start's.
+    let k = Keeper::new();
+    let c = k.crew();
+    k.objects.with(|m| m.present.insert(c.x.id.clone(), 2));
+    let m = thing(&k.post(&c, Who::Human, Recipient::Agent(c.x.id.clone()), "handed"));
+    k.arrive(&k.me());
+    take(&k, &c.x.id, 2, &free()).unwrap();
+    let close = order(&k, &c, Kind::Close, 2, None, None);
+    take(&k, &c.x.id, 2, &free()).unwrap();
+    assert_eq!((k.row(&k.me(), &m).state, k.row(&k.me(), &close).state), (State::Handed, State::Handed));
+    k.on(&k.me(), |d, u| d.left_start(u, &c.x.id, 1));
+    assert_eq!(k.row(&k.me(), &m).state, State::Handed, "the present start's is not touched");
+    k.on(&k.me(), |d, u| d.harness_gone(u, &c.x.id, 2));
+    assert_eq!(k.row(&k.me(), &m).state, State::Unknown, "row 17");
+    assert_eq!(k.row(&k.me(), &close).state, State::Handed, "a close: its own evidence or the data service");
+    assert_eq!(failed_notices(&k).len(), 1, "its sender is told");
+    k.on(&k.me(), |d, u| d.harness_gone(u, &c.x.id, 2));
+    assert_eq!(failed_notices(&k).len(), 1, "an end does not move: nobody is told again");
+}
+
+#[test]
 fn a_stopped_harness_leaves_its_close_to_its_own_evidence() {
     // The harness stopped; the close is about its processes, which may outlive it: the
     // sidecar's `closed`, or the daemon's sweep of a dead generation, decides.
@@ -707,29 +731,6 @@ fn a_stop_given_while_another_is_in_progress_is_moot() {
     let row = k.row(&k.me(), &stop);
     assert_eq!((row.state, row.reason), (State::Moot, Some(Reason::InProgress)), "row 14a: nothing would hand it again");
     assert_eq!(failed_notices(&k).len(), 1);
-}
-
-#[test]
-fn a_close_reported_in_progress_is_handed_again_at_the_next_take_and_never_without_one() {
-    // Row 14a, a close (B4): nothing was tried, so it waits with its numbers, and only a new
-    // `take` hands it again.
-    let k = Keeper::new();
-    let c = k.crew();
-    let close = order(&k, &c, Kind::Close, 1, None, None);
-    let a = take(&k, &c.x.id, 1, &free()).unwrap();
-    let no = k.row(&k.me(), &close).no;
-    let done = k.on(&k.me(), |d, u| d.report(u, &c.x.id, &a.action, Report::NotWritten(NotWritten::InProgress)));
-    assert!(done.more.contains(&c.x.id), "its sidecar is told that something waits");
-    let row = k.row(&k.me(), &close);
-    assert_eq!((row.state, row.no), (State::Waiting, no));
-    assert!(failed_notices(&k).is_empty(), "nothing ended: nobody is told");
-    // Nothing hands it on its own: no other entry moves it.
-    k.on(&k.me(), |d, u| d.report(u, &c.x.id, &a.action, Report::NotWritten(NotWritten::InProgress)));
-    k.w.n.b.read(|v| k.d().owed(v, &k.me(), &c.x.id, 1)).unwrap();
-    assert_eq!(k.row(&k.me(), &close).state, State::Waiting, "no second hand without a new take");
-    let again = take(&k, &c.x.id, 1, &free()).expect("the next take hands it");
-    assert_eq!(again.action, a.action);
-    assert_eq!(k.row(&k.me(), &close).state, State::Handed);
 }
 
 #[test]

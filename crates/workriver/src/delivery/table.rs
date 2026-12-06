@@ -5,10 +5,11 @@
 //!
 //! What a kind is (section 2's table B1) is data here too: its order number, what a dead
 //! generation leaves of it ([`Kind::left`]), and which report is what evidence of it
-//! ([`shows`]). A row is (from, kinds, evidence, to): `step` names the evidence an event is,
-//! maps (state, evidence) to a row, and admits the change only when that row lists the state,
-//! the kind, the evidence and the state it goes to. So no row has a branch of its own for one
-//! kind, and a report that is not a row's evidence from that state changes nothing.
+//! ([`shows`]). A row is its arrows, each one combination (from, kinds, evidence, to): `step`
+//! names the evidence an event is, maps (state, evidence) to a row, and admits the change
+//! only when one arrow of that row is that state, that kind, that evidence and the state it
+//! goes to. So no row has a branch of its own for one kind, and a report that is not a row's
+//! evidence from that state changes nothing.
 
 use crate::ids::AgentId;
 
@@ -265,9 +266,11 @@ pub enum Event {
     /// Rows 6c, 13: the close's start is known closed (another close of it took effect, or
     /// the sidecar's `closed`).
     CloseDone,
-    /// Rows 9, 10: the sidecar of the delivery's start is gone, for what waits (B1: an
-    /// answer's request and a stop's turn went with it; a message waits for its agent; a
-    /// close is about the processes, which its own evidence or the data service decides).
+    /// Rows 9, 10, 17: the agent's start is gone, one entry however it is known (5.1, the
+    /// start: the sidecar's `stopped` or `closed`, the start known dead or replaced). What is
+    /// handed there and not a close is `unknown`; of what waits (B1), an answer's request and a
+    /// stop's turn went with it, a message waits for its agent, and a close is about the
+    /// processes, which its own evidence or the data service decides.
     HarnessGone,
     /// Rows 5, 10, 19: a harness, sidecar, service or machine died: no evidence of its own.
     Death,
@@ -278,7 +281,8 @@ pub enum Event {
     Hand { generation: u32, daemon: bool },
     /// Rows 13 to 16, 21, 25.
     Report(Report),
-    /// Rows 17, 18: the sidecar it was handed to is gone. Nothing is read of what it left.
+    /// Row 18: the sidecar of a close's start is dead, so the data service is what can touch
+    /// what the start left. Nothing is read of what it left.
     Dead,
     /// Row 18a: the sweep's `Swept`.
     Swept,
@@ -310,22 +314,56 @@ pub struct Change {
     pub more: bool,
 }
 
-/// One row of section 4's table: its number, the states it is from (none: not written), the
-/// kinds, the evidence it is ([`Evidence::name`]), and the states it goes to (none:
-/// unchanged).
+/// One row of section 4's table: its number and its arrows.
 #[derive(Debug)]
 pub struct Row {
     pub id: &'static str,
-    pub from: &'static [Option<State>],
+    pub arrows: &'static [Arrow],
+}
+
+/// One combination of a row: from a state (none: not written), for each of these kinds, on
+/// this evidence ([`Evidence::name`]), to a state (none: unchanged). Row 24 follows another
+/// row: its from is the end that row wrote, and it has no evidence of its own.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Arrow {
+    pub from: Option<State>,
     pub kinds: &'static [Kind],
-    pub evidence: &'static [&'static str],
-    pub to: &'static [Option<State>],
+    pub evidence: &'static str,
+    pub to: Option<State>,
+}
+
+impl Row {
+    /// The states it is from, the kinds and the states it goes to, each once: the document's
+    /// columns.
+    pub fn froms(&self) -> Vec<Option<State>> {
+        once(self.arrows.iter().map(|a| a.from))
+    }
+
+    pub fn kinds(&self) -> Vec<Kind> {
+        once(self.arrows.iter().flat_map(|a| a.kinds.iter().copied()))
+    }
+
+    pub fn tos(&self) -> Vec<Option<State>> {
+        once(self.arrows.iter().map(|a| a.to))
+    }
+
+    /// Whether one arrow is this combination.
+    pub fn has(&self, from: Option<State>, kind: Kind, evidence: &str, to: Option<State>) -> bool {
+        self.arrows.iter().any(|a| a.from == from && a.kinds.contains(&kind) && a.evidence == evidence && a.to == to)
+    }
+}
+
+fn once<T: Ord>(i: impl Iterator<Item = T>) -> Vec<T> {
+    i.collect::<std::collections::BTreeSet<_>>().into_iter().collect()
 }
 
 const ALL: &[Kind] = &[Kind::Message, Kind::Answer, Kind::Stop, Kind::Close];
 const MAS: &[Kind] = &[Kind::Message, Kind::Answer, Kind::Stop];
-const M: &[Kind] = &[Kind::Message];
+const AS: &[Kind] = &[Kind::Answer, Kind::Stop];
+const MC: &[Kind] = &[Kind::Message, Kind::Close];
 const MS: &[Kind] = &[Kind::Message, Kind::Stop];
+const M: &[Kind] = &[Kind::Message];
+const A: &[Kind] = &[Kind::Answer];
 const C: &[Kind] = &[Kind::Close];
 const NONE: Option<State> = None;
 const UNCLAIMED: Option<State> = Some(State::Unclaimed);
@@ -337,33 +375,40 @@ const UNKNOWN: Option<State> = Some(State::Unknown);
 const TAKEN_BACK: Option<State> = Some(State::TakenBack);
 const MOOT: Option<State> = Some(State::Moot);
 
+const fn arrow(from: Option<State>, kinds: &'static [Kind], evidence: &'static str, to: Option<State>) -> Arrow {
+    Arrow { from, kinds, evidence, to }
+}
+
 /// Section 4's table.
 pub const ROWS: &[Row] = &[
-    Row { id: "1", from: &[NONE], kinds: ALL, evidence: &["written"], to: &[WAITING] },
-    Row { id: "2", from: &[NONE], kinds: M, evidence: &["written"], to: &[UNCLAIMED] },
-    Row { id: "3", from: &[UNCLAIMED], kinds: M, evidence: &["claim"], to: &[WAITING] },
-    Row { id: "4", from: &[UNCLAIMED], kinds: M, evidence: &["take_back"], to: &[TAKEN_BACK] },
-    Row { id: "5", from: &[UNCLAIMED], kinds: M, evidence: &["death"], to: &[NONE] },
-    Row { id: "6a", from: &[NONE], kinds: ALL, evidence: &["written"], to: &[MOOT] },
-    Row { id: "6c", from: &[NONE, WAITING], kinds: C, evidence: &["written", "close_done"], to: &[EFFECT] },
-    Row { id: "7", from: &[WAITING], kinds: ALL, evidence: &["hand"], to: &[HANDED] },
-    Row { id: "8", from: &[WAITING], kinds: M, evidence: &["take_back"], to: &[TAKEN_BACK] },
-    Row { id: "9", from: &[WAITING, UNCLAIMED], kinds: MAS, evidence: &["gone", "holder_gone", "harness_gone"], to: &[MOOT, UNCLAIMED] },
-    Row { id: "10", from: &[WAITING], kinds: &[Kind::Message, Kind::Close], evidence: &["death", "harness_gone"], to: &[NONE] },
-    Row { id: "12", from: &[HANDED], kinds: ALL, evidence: &["reconnect"], to: &[NONE] },
-    Row { id: "13", from: &[HANDED], kinds: &[Kind::Answer, Kind::Close], evidence: &["done", "close_done"], to: &[EFFECT] },
-    Row { id: "14", from: &[HANDED], kinds: MAS, evidence: &["refused"], to: &[NO_EFFECT] },
-    Row { id: "14a", from: &[HANDED], kinds: ALL, evidence: &["not_made"], to: &[WAITING, MOOT] },
-    Row { id: "15", from: &[HANDED], kinds: MAS, evidence: &["in_doubt"], to: &[UNKNOWN] },
-    Row { id: "16", from: &[HANDED], kinds: MAS, evidence: &["went_first"], to: &[MOOT] },
-    Row { id: "17", from: &[HANDED], kinds: MAS, evidence: &["dead"], to: &[UNKNOWN] },
-    Row { id: "18", from: &[WAITING, HANDED], kinds: C, evidence: &["daemon_hand", "dead"], to: &[HANDED] },
-    Row { id: "18a", from: &[HANDED], kinds: C, evidence: &["swept"], to: &[EFFECT] },
-    Row { id: "19", from: &[HANDED], kinds: ALL, evidence: &["death"], to: &[NONE] },
-    Row { id: "20", from: &[HANDED], kinds: M, evidence: &["take_back"], to: &[NONE] },
-    Row { id: "21", from: &[HANDED], kinds: MS, evidence: &["done"], to: &[EFFECT] },
-    Row { id: "24", from: &[NO_EFFECT, UNKNOWN, MOOT], kinds: ALL, evidence: &[], to: &[NONE] },
-    Row { id: "25", from: &[UNKNOWN], kinds: MAS, evidence: &["done"], to: &[EFFECT] },
+    Row { id: "1", arrows: &[arrow(NONE, ALL, "written", WAITING)] },
+    Row { id: "2", arrows: &[arrow(NONE, M, "written", UNCLAIMED)] },
+    Row { id: "3", arrows: &[arrow(UNCLAIMED, M, "claim", WAITING)] },
+    Row { id: "4", arrows: &[arrow(UNCLAIMED, M, "take_back", TAKEN_BACK)] },
+    Row { id: "5", arrows: &[arrow(UNCLAIMED, M, "death", NONE)] },
+    Row { id: "6a", arrows: &[arrow(NONE, ALL, "written", MOOT)] },
+    Row { id: "6c", arrows: &[arrow(NONE, C, "written", EFFECT), arrow(WAITING, C, "close_done", EFFECT)] },
+    Row { id: "7", arrows: &[arrow(WAITING, ALL, "hand", HANDED)] },
+    Row { id: "8", arrows: &[arrow(WAITING, M, "take_back", TAKEN_BACK)] },
+    Row {
+        id: "9",
+        arrows: &[arrow(WAITING, MAS, "gone", MOOT), arrow(UNCLAIMED, M, "gone", MOOT), arrow(WAITING, M, "holder_gone", UNCLAIMED), arrow(WAITING, AS, "harness_gone", MOOT)],
+    },
+    Row { id: "10", arrows: &[arrow(WAITING, MC, "death", NONE), arrow(WAITING, MC, "harness_gone", NONE)] },
+    Row { id: "12", arrows: &[arrow(HANDED, ALL, "reconnect", NONE)] },
+    Row { id: "13", arrows: &[arrow(HANDED, A, "done", EFFECT), arrow(HANDED, C, "close_done", EFFECT)] },
+    Row { id: "14", arrows: &[arrow(HANDED, MAS, "refused", NO_EFFECT)] },
+    Row { id: "14a", arrows: &[arrow(HANDED, M, "not_made", WAITING), arrow(HANDED, ALL, "not_made", MOOT)] },
+    Row { id: "15", arrows: &[arrow(HANDED, MAS, "in_doubt", UNKNOWN)] },
+    Row { id: "16", arrows: &[arrow(HANDED, MAS, "went_first", MOOT)] },
+    Row { id: "17", arrows: &[arrow(HANDED, MAS, "harness_gone", UNKNOWN)] },
+    Row { id: "18", arrows: &[arrow(WAITING, C, "daemon_hand", HANDED), arrow(HANDED, C, "dead", HANDED)] },
+    Row { id: "18a", arrows: &[arrow(HANDED, C, "swept", EFFECT)] },
+    Row { id: "19", arrows: &[arrow(HANDED, ALL, "death", NONE)] },
+    Row { id: "20", arrows: &[arrow(HANDED, M, "take_back", NONE)] },
+    Row { id: "21", arrows: &[arrow(HANDED, MS, "done", EFFECT)] },
+    Row { id: "24", arrows: &[arrow(NO_EFFECT, ALL, "", NONE), arrow(UNKNOWN, ALL, "", NONE), arrow(MOOT, ALL, "", NONE)] },
+    Row { id: "25", arrows: &[arrow(UNKNOWN, MAS, "done", EFFECT)] },
 ];
 
 /// What an event is evidence of, for a delivery of a kind: the events as they are, and a
@@ -433,7 +478,7 @@ fn shows(kind: Kind, r: &Report) -> Option<Evidence> {
         (Answer, Report::NotWritten(N::RequestEnded | N::HarnessGone)) => Evidence::WentFirst(Reason::RequestEnded),
         (Stop, Report::AlreadyEnded | Report::NotWritten(N::HarnessGone)) => Evidence::WentFirst(Reason::TurnEnded),
         (_, Report::NotWritten(N::CannotRead)) => Evidence::NotMade(Some(Reason::CannotRead)),
-        (Message, Report::NotWritten(N::HarnessGone)) | (Message | Close, Report::NotWritten(N::InProgress)) => Evidence::NotMade(None),
+        (Message, Report::NotWritten(N::HarnessGone | N::InProgress)) => Evidence::NotMade(None),
         (Answer | Stop, Report::NotWritten(N::InProgress)) => Evidence::NotMade(Some(Reason::InProgress)),
         (Stop, Report::NotWritten(N::NothingToStop)) => Evidence::NotMade(Some(Reason::NothingToStop)),
         _ => return None,
@@ -472,7 +517,7 @@ fn unchanged(row: &'static str) -> Change {
     Change { rows: vec![row], ..Change::default() }
 }
 
-/// What a sidecar that is gone leaves of a waiting delivery (rows 9 and 10).
+/// What a start that is gone leaves of a waiting delivery (rows 9 and 10).
 fn left_waiting(kind: Kind) -> Change {
     match kind.left() {
         Left::Goes(r) => moot("9", r),
@@ -509,12 +554,10 @@ pub fn step(from: Option<State>, kind: Kind, event: &Event, by: &Sender) -> Opti
         (Some(Handed), E::Death) => unchanged("19"),
         (Some(Handed), E::TakeBack) => unchanged("20"),
         (Some(Handed), E::Swept) => to("18a", Effect),
-        // Row 17, section 5.2: what was handed to a sidecar that is gone is not knowable;
-        // a close handed to it is the data service's to carry out (row 18).
-        (Some(Handed), E::Dead) => match kind.left() {
-            Left::Daemon => Change { sweep: true, ..to("18", Handed) },
-            _ => to("17", Unknown),
-        },
+        // Row 17, section 5.2: what was handed to a start that is gone is not knowable.
+        (Some(Handed), E::HarnessGone) => to("17", Unknown),
+        // Row 18: a close handed to a sidecar that is dead is the data service's to carry out.
+        (Some(Handed), E::Dead) => Change { sweep: true, ..to("18", Handed) },
         (Some(Handed), E::Done(turn)) => Change { turn: *turn, ..to(if kind == Kind::Answer { "13" } else { "21" }, Effect) },
         (Some(Handed), E::Refused) => Change { reason: Some(Reason::Refused), ..to("14", NoEffect) },
         (Some(Handed), E::NotMade(None)) => to("14a", Waiting),
@@ -524,8 +567,7 @@ pub fn step(from: Option<State>, kind: Kind, event: &Event, by: &Sender) -> Opti
         (Some(Unknown), E::Done(turn)) => Change { turn: *turn, ..to("25", Effect) },
         _ => return None,
     };
-    let row = ROWS.iter().find(|r| r.id == c.rows[0])?;
-    if !(row.from.contains(&from) && row.kinds.contains(&kind) && row.evidence.contains(&ev.name()) && row.to.contains(&c.to)) {
+    if !ROWS.iter().find(|r| r.id == c.rows[0])?.has(from, kind, ev.name(), c.to) {
         return None;
     }
     c.notify = matches!(c.to, Some(NoEffect | Unknown | Moot)) && *by != Sender::System;

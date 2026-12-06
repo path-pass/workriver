@@ -46,6 +46,31 @@ fn kinds(cell: &str) -> Vec<Kind> {
         .collect()
 }
 
+/// Section 2's table B2: each state and the kinds a delivery in it can be of.
+pub fn kinds_of_states() -> Vec<(State, Vec<Kind>)> {
+    let doc = include_str!("../../../../docs/design/next/delivery.md");
+    let start = doc.find("| What is known | The page | `delivery.state` | Kinds |").expect("section 2's table B2");
+    table_rows(&doc[start..])
+        .map(|c| {
+            let state = states(c[2])[0].expect("a state");
+            let kinds = if c[3] == "all" {
+                vec![Kind::Message, Kind::Answer, Kind::Stop, Kind::Close]
+            } else {
+                c[3].split(", ")
+                    .map(|k| match k {
+                        "message" => Kind::Message,
+                        "answer" => Kind::Answer,
+                        "stop" => Kind::Stop,
+                        "close" => Kind::Close,
+                        other => panic!("kind {other}"),
+                    })
+                    .collect()
+            };
+            (state, kinds)
+        })
+        .collect()
+}
+
 /// Read the body of a Markdown table starting at its header.
 pub fn table_rows(table: &str) -> impl Iterator<Item = Vec<&str>> {
     assert!(table.starts_with('|'), "expected a table header");

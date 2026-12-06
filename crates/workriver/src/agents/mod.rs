@@ -1077,9 +1077,9 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     // --- the list (sidecar.md 6.3) ---
 
     /// The machine page's list of processes (sidecar.md 6.3), made when asked: the runtime's
-    /// one read of the table ([`Runtime::processes`]), asked with the second markers of this
-    /// machine's agents that have a session and whose present generation reported a version
-    /// (the row's `runs_version`, 14.1.3), grouped by their rows. **An entry is one fact**:
+    /// one read of the table ([`Runtime::processes`]): the processes that carry workriver's
+    /// own marker for this data directory, grouped by this machine's agents' rows. **An entry
+    /// is one fact**:
     /// the rows are read before and after the runtime's read (which reads the fences before and
     /// after its own), and the whole is read again while what the grouping uses of them
     /// changed, so no entry pairs what one start showed with the fence of the next.

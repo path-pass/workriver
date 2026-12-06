@@ -37,8 +37,9 @@
 //! `ask` it returns after the commit; [`Deliveries::owed`] after a `hello`;
 //! [`Deliveries::report`] and [`Deliveries::turn_ended`] for the sidecar's notices,
 //! [`Deliveries::closed`] for its `closed` and [`Deliveries::harness_gone`] for its
-//! `stopped`;
-//! [`Deliveries::dead`] and [`Deliveries::swept`] for a generation known dead and its sweep;
+//! `stopped` (the start's end, which both of them and [`Deliveries::dead`] reach);
+//! [`Deliveries::dead`] and [`Deliveries::swept`] for a generation known dead and its sweep,
+//! [`Deliveries::left_start`] for a start the agent's row has left;
 //! [`Deliveries::claim_one`], [`Deliveries::gone`], [`Deliveries::take_back`] and
 //! [`Deliveries::take_backs`] when objects and things change. After each it tells the agents
 //! of [`Done::more`] `more` and starts the sweeps of [`Done::sweep`].
@@ -54,7 +55,7 @@ use std::collections::BTreeSet;
 
 pub use posts::ChatNotices;
 pub use store::{Delivery, DeliveryChanged, Obj, Origin};
-pub use table::{Change, Event, Evidence, Kind, Left, NotWritten, Object, ROWS, Reason, Report, Row, Sender, State, evidence, step};
+pub use table::{Arrow, Change, Event, Evidence, Kind, Left, NotWritten, Object, ROWS, Reason, Report, Row, Sender, State, evidence, step};
 
 use workriver_chat::{Chat, ChatStore, Recipient, Source};
 use workriver_unit::{Backend, Fault, FaultKind, Side};
@@ -820,11 +821,34 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
         }
     }
 
-    /// Rows 9 and 10, the one entry for "the harness of this generation is gone", which the
-    /// sidecar's `stopped` and `closed` and a generation known dead all reach: what waits of
-    /// its answers and stops went with it (B1); its messages wait for the agent, and its
-    /// closes are decided by their own evidence (`closed`) or by the daemon (`dead`).
+    /// Rows 17, 9 and 10, the one entry for "the agent's present start `generation` is gone"
+    /// (5.1, the start), which the sidecar's `stopped` and `closed` and a start known dead all
+    /// reach, in the unit that records it: what is handed to it and is not a close is
+    /// `unknown`, its sender told (every handed row is the present start's); what waits of its
+    /// answers and stops went with it (B1); its messages wait for the agent, and its closes are
+    /// decided by their own evidence (`closed`) or by the daemon (`dead`).
     pub fn harness_gone(&self, unit: &mut B::Unit<'_>, agent: &AgentId, generation: u32) -> Result<Done, Error> {
+        let side = self.b.unit_side(O, unit);
+        let mut done = Done::default();
+        let mut after = None;
+        loop {
+            let page = self.b.handed(O, B::view(unit), &side, agent, after, PAGE)?;
+            for d in &page {
+                self.apply(unit, &mut d.clone(), &Event::HarnessGone, &mut done)?;
+            }
+            if page.len() < PAGE as usize {
+                break;
+            }
+            after = page.last().map(|d| d.no);
+        }
+        self.waiting_of(unit, agent, generation, &|_| Event::HarnessGone, &mut done)?;
+        Ok(done)
+    }
+
+    /// Rows 9 and 10 for `generation`, a start the agent's row has left: nothing is handed to
+    /// it (every handed row is the present start's), and what waits of its answers and stops
+    /// went with it.
+    pub fn left_start(&self, unit: &mut B::Unit<'_>, agent: &AgentId, generation: u32) -> Result<Done, Error> {
         let mut done = Done::default();
         self.waiting_of(unit, agent, generation, &|_| Event::HarnessGone, &mut done)?;
         Ok(done)
@@ -1051,28 +1075,15 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
         Ok(done)
     }
 
-    /// Rows 9, 10, 17, 18: `agent`'s `generation`, its present start, is known dead, one event
-    /// for everything of it, in the caller's unit: nothing is read of what it left. What is
-    /// handed to it is `unknown` (row 17), its sender told; a close handed to it is its sweep's
-    /// (row 18, [`Done::sweep`]); its harness is gone with it ([`Deliveries::harness_gone`]).
-    /// The daemon's attempt at a close that waits is its own entry
+    /// Rows 9, 10, 17, 18: `agent`'s `generation`, its present start, is known dead, in the
+    /// caller's unit: nothing is read of what it left. The start is gone
+    /// ([`Deliveries::harness_gone`]), and a close handed to it is its sweep's (row 18,
+    /// [`Done::sweep`]). The daemon's attempt at a close that waits is its own entry
     /// ([`Deliveries::daemon_take`]).
     pub fn dead(&self, unit: &mut B::Unit<'_>, agent: &AgentId, generation: u32) -> Result<Done, Error> {
-        let side = self.b.unit_side(O, unit);
-        let mut done = Done::default();
-        let mut after = None;
-        loop {
-            let page = self.b.handed(O, B::view(unit), &side, agent, after, PAGE)?;
-            for d in &page {
-                self.apply(unit, &mut d.clone(), &Event::Dead, &mut done)?;
-            }
-            if page.len() < PAGE as usize {
-                break;
-            }
-            after = page.last().map(|d| d.no);
-        }
-        let gone = self.harness_gone(unit, agent, generation)?;
-        done.more.extend(gone.more);
+        let mut done = self.harness_gone(unit, agent, generation)?;
+        let o = Obj { kind: Kind::Close, agent: agent.clone(), generation: Some(generation), turn: None, request: None };
+        self.each_of(unit, &o, &[State::Handed], &Event::Dead, &mut done)?;
         Ok(done)
     }
 

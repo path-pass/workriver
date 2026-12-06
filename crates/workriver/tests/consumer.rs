@@ -317,6 +317,31 @@ fn the_sidecar_dies_with_a_message_handed_and_it_is_unknown() {
 }
 
 #[test]
+fn a_stopped_harness_ends_what_was_handed_to_its_start_unknown_and_its_sender_is_told_once() {
+    // delivery.md 5.1, the start: the sidecar's own `stopped` is the start's end, one entry
+    // with a death. The keeper handed a message, the sidecar has not read the ask, and the
+    // harness exits: in the unit that applies `stopped` the message is `unknown` (row 17) and
+    // its sender told (row 24), once; then a new start may be claimed.
+    let t = up();
+    let x = t.x();
+    let told = || t.k.w.n.raw().query_row("SELECT count(*) FROM message WHERE record_kind = 'delivery_failed'", [], |r| r.get::<_, i64>(0)).unwrap();
+    t.hold.set(true);
+    let m = t.post(t.lead(), &x, "one");
+    assert_eq!(t.state(&m).0, State::Handed);
+    assert_eq!(t.rig(&x, |r| r.prompt_writes(&t.row(&m).action())), 0, "the ask is not read");
+    t.harness_ends(&x);
+    assert_eq!(t.agent(&x).state, AgentState::Stopped);
+    assert!(t.consumer.borrow().bound(&x).is_some(), "its sidecar is still bound: no death is observed");
+    assert_eq!(t.state(&m).0, State::Unknown, "row 17, at `stopped`");
+    assert_eq!(told(), 1, "row 24");
+    t.tell(Event::Changed);
+    t.run();
+    assert_eq!(told(), 1, "told once");
+    assert_eq!(t.ag().resume(&t.crew.team.tl, &x).unwrap(), 2, "nothing handed holds the start");
+    t.no_failures();
+}
+
+#[test]
 fn the_sidecar_dies_with_frames_it_never_sent_and_nothing_is_judged_from_them() {
     let t = up();
     let m = message(&t, "one");

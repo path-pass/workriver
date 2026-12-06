@@ -1170,8 +1170,9 @@ impl Consumer {
     /// its closes that have not ended take effect and what waits for it ends by row 9
     /// ([`Deliveries::closed`]), whether or not its sidecar is still bound. Then, with no
     /// sidecar of `g` bound and `g` known dead (the row has left it, or is `stopped` or
-    /// `closed`): what is handed to it is `unknown` (row 17), nothing read of its file,
-    /// what waits of its answers and stops went with its harness, a close handed to it is its
+    /// `closed`): while it is the present start and something is handed to it, it is dead
+    /// ([`Consumer::dead`]: `unknown`, row 17, nothing read of its file); else what waits of
+    /// its answers and stops went with it, nothing being handed to it; a close handed to it is its
     /// sweep in progress (started again only by a consumer that has not started it), and the
     /// daemon makes its attempt at a close that waits (row 18).
     fn owed<B>(&mut self, ag: &Agents<'_, B>, side: &Side, id: &AgentId, g: Option<u32>, more: &mut More) -> Result<(), Step>
@@ -1197,7 +1198,7 @@ impl Consumer {
         if g == a.generation && ag.b.read(|view| ag.delivery.in_progress(view, side, id))? {
             self.dead(ag, id, g, more)?;
         } else if ag.b.read(|view| ag.delivery.waits_of(view, side, id, g))? {
-            let done = ag.b.write(side, |unit| Ok::<_, Step>(ag.delivery.harness_gone(unit, id, g)?))?;
+            let done = ag.b.write(side, |unit| Ok::<_, Step>(ag.delivery.left_start(unit, id, g)?))?;
             self.effects(ag, done, more);
         }
         for s in ag.b.read(|view| ag.delivery.sweeps(view, side, id, g))? {

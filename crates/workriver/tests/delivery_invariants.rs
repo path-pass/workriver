@@ -194,7 +194,7 @@ fn said(kind: Kind, from: State, r: &Report) -> Vec<State> {
         // Row 14a.
         (_, Handed, Report::NotWritten(N::CannotRead)) => vec![Moot],
         (Kind::Message, Handed, Report::NotWritten(N::HarnessGone)) => back,
-        (Kind::Message | Kind::Close, Handed, Report::NotWritten(N::InProgress)) => back,
+        (Kind::Message, Handed, Report::NotWritten(N::InProgress)) => back,
         (Kind::Answer | Kind::Stop, Handed, Report::NotWritten(N::InProgress)) => vec![Moot],
         (Kind::Stop, Handed, Report::NotWritten(N::NothingToStop)) => vec![Moot],
         _ => vec![from],
@@ -615,6 +615,6 @@ fn the_model_maps_reports_by_kind_and_state() {
     assert_eq!(said(Kind::Stop, State::Handed, &Report::Interrupted), [State::Effect]);
     assert_eq!(said(Kind::Close, State::Handed, &Report::NotWritten(NotWritten::HarnessGone)), [State::Handed], "a close has no 'harness gone'");
     assert_eq!(said(Kind::Answer, State::Handed, &Report::NotWritten(NotWritten::InProgress)), [State::Moot]);
-    assert!(said(Kind::Close, State::Handed, &Report::NotWritten(NotWritten::InProgress)).contains(&State::Waiting));
+    assert_eq!(said(Kind::Close, State::Handed, &Report::NotWritten(NotWritten::InProgress)), [State::Handed], "no sidecar reports a close in progress");
     assert_eq!(said(Kind::Message, State::Effect, &Report::Used { turn: 3 }), [State::Effect], "an end moves only from unknown");
 }

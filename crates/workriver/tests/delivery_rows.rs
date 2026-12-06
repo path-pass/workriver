@@ -3,11 +3,11 @@
 //! gives. A case names its row; the function says which rows it applied, so a case that
 //! reaches another row fails. The kinds a row does not list reach no row on its evidence.
 //! The last tests hold the table of `delivery::ROWS` against the document's, and every
-//! change the function gives against `ROWS`.
+//! arrow the function gives against `ROWS`, combination by combination.
 
 mod node;
 
-use workriver::delivery::{Change, Event, Kind, NotWritten, Object, ROWS, Reason, Report, Sender, State, step};
+use workriver::delivery::{Change, Event, Kind, NotWritten, Object, ROWS, Reason, Report, Sender, State, evidence, step};
 use workriver::ids::AgentId;
 
 use Kind::{Answer as A, Close as C, Message as M, Stop as St};
@@ -37,7 +37,7 @@ fn to(row: &str, from: Option<State>, kind: Kind, event: &Event) -> Change {
 /// The kinds of `row` in `ROWS`, and that every other kind reaches no row on `event` from
 /// `from`.
 fn kinds(row: &str, from: Option<State>, event: &Event) -> Vec<Kind> {
-    let listed = ROWS.iter().find(|r| r.id == row).unwrap().kinds.to_vec();
+    let listed = ROWS.iter().find(|r| r.id == row).unwrap().kinds();
     for k in ALL.into_iter().filter(|k| !listed.contains(k)) {
         assert!(step(from, k, event, &user()).is_none_or(|c| c.rows[0] != row), "row {row} does not list {k:?}");
     }
@@ -190,9 +190,9 @@ fn row_14_refused_is_no_effect() {
 
 #[test]
 fn row_14a_no_attempt_made() {
-    // A message whose harness was gone, a message or a close with another in progress: back
-    // to waiting, its numbers kept, and `more` for the next take.
-    for (k, n) in [(M, NotWritten::HarnessGone), (M, NotWritten::InProgress), (C, NotWritten::InProgress)] {
+    // A message whose harness was gone or with another in progress: back to waiting, its
+    // numbers kept, and `more` for the next take.
+    for (k, n) in [(M, NotWritten::HarnessGone), (M, NotWritten::InProgress)] {
         let c = to("14a", Some(Handed), k, &Event::Report(Report::NotWritten(n)));
         assert_eq!((c.to, c.notify, c.more), (Some(Waiting), false, true), "{k:?} {n:?}");
     }
@@ -209,6 +209,8 @@ fn row_14a_no_attempt_made() {
         let c = to("14a", Some(Handed), k, &Event::Report(Report::NotWritten(n)));
         assert_eq!((c.to, c.reason, c.rows.clone()), (Some(Moot), Some(r), vec!["14a", "24"]), "{k:?} {n:?}");
     }
+    // No sidecar reports a close in progress: it is in no row.
+    assert!(step(Some(Handed), C, &Event::Report(Report::NotWritten(NotWritten::InProgress)), &user()).is_none());
 }
 
 #[test]
@@ -235,11 +237,13 @@ fn row_16_the_object_went_first() {
 }
 
 #[test]
-fn row_17_what_was_handed_to_a_sidecar_that_is_gone_is_unknown() {
-    for k in kinds("17", Some(Handed), &Event::Dead) {
-        let c = to("17", Some(Handed), k, &Event::Dead);
+fn row_17_what_was_handed_to_a_start_that_is_gone_is_unknown() {
+    // The start's end, one entry however it is known: `stopped`, `closed`, a death.
+    for k in kinds("17", Some(Handed), &Event::HarnessGone) {
+        let c = to("17", Some(Handed), k, &Event::HarnessGone);
         assert_eq!((c.to, c.reason, c.rows.clone(), c.sweep), (Some(Unknown), None, vec!["17", "24"], false), "{k:?}: nothing is read of what it left");
     }
+    assert!(step(Some(Handed), C, &Event::HarnessGone, &user()).is_none(), "a close: its own evidence or the data service decides");
 }
 
 #[test]
@@ -250,6 +254,7 @@ fn row_18_the_data_service_attempts_a_dead_start_s_close() {
     assert_eq!((c.to, c.sweep, c.notify), (Some(Handed), true, false), "a close handed to a sidecar that died is the sweep's");
     for k in [M, A, St] {
         assert!(step(Some(Waiting), k, &Event::Hand { generation: 1, daemon: true }, &user()).is_none(), "{k:?}: only a close is the data service's");
+        assert!(step(Some(Handed), k, &Event::Dead, &user()).is_none(), "{k:?}: its start's end is row 17");
     }
 }
 
@@ -344,30 +349,49 @@ fn events() -> Vec<Event> {
     all
 }
 
-/// Every change the function gives, from every state and kind on every event, is one of
-/// the rows of `ROWS` (from, kind and to as the row has them), and so is row 24 with it.
+/// Every arrow the function gives, from every state, of every kind, on every event, is one
+/// combination (from, kind, evidence, to) of a row of `ROWS`, and every combination of
+/// `ROWS` is given: the function's arrows and the table's are the same set. Each is from and
+/// to states the document's B2 table says a delivery of its kind can be in. Row 24 goes with
+/// another row, from the end that row writes.
 #[test]
-fn no_transition_is_outside_the_table() {
+fn the_function_s_arrows_are_the_table_s_combinations() {
+    use std::collections::BTreeSet;
+    let b2 = node::doc::kinds_of_states();
+    let can_be = |s: Option<State>, k: Kind| s.is_none_or(|s| b2.iter().any(|(state, kinds)| *state == s && kinds.contains(&k)));
     let froms = [None, Some(Unclaimed), Some(Waiting), Some(Handed), Some(Effect), Some(NoEffect), Some(Unknown), Some(TakenBack), Some(Moot)];
-    let mut used = std::collections::BTreeSet::new();
+    let mut given = BTreeSet::new();
     for from in froms {
         for k in ALL {
             for e in events() {
                 for s in [user(), Sender::System] {
                     let Some(c) = step(from, k, &e, &s) else { continue };
+                    let ev = evidence(k, &e).unwrap().name();
                     let row = ROWS.iter().find(|r| r.id == c.rows[0]).unwrap_or_else(|| panic!("row {} is not in ROWS", c.rows[0]));
-                    assert!(row.from.contains(&from) && row.kinds.contains(&k) && row.to.contains(&c.to), "{from:?} {k:?} {e:?} gives {c:?}, outside row {}", row.id);
-                    used.insert(c.rows[0]);
+                    assert!(row.has(from, k, ev, c.to), "{from:?} {k:?} {e:?} ({ev}) gives {c:?}: no combination of row {}", row.id);
+                    assert!(can_be(from, k) && can_be(c.to, k), "{from:?} {k:?} {e:?} gives {c:?}: a state B2 does not give {k:?}");
+                    given.insert((row.id, from, k, ev, c.to));
                     if c.notify {
                         assert_eq!(c.rows.get(1), Some(&"24"));
-                        assert!(matches!(c.to, Some(NoEffect | Unknown | Moot)), "{c:?}");
+                        let row24 = ROWS.iter().find(|r| r.id == "24").unwrap();
+                        assert!(row24.has(c.to, k, "", None), "{c:?}: row 24 from that end");
                     }
                 }
             }
         }
     }
-    let all: std::collections::BTreeSet<&str> = ROWS.iter().map(|r| r.id).filter(|r| *r != "24").collect();
-    assert_eq!(used, all, "every row but 24 (which goes with another) is reached");
+    let mut table = BTreeSet::new();
+    for row in ROWS.iter().filter(|r| r.id != "24") {
+        for a in row.arrows {
+            for k in a.kinds {
+                table.insert((row.id, a.from, *k, a.evidence, a.to));
+            }
+        }
+    }
+    let missing: Vec<_> = table.difference(&given).collect();
+    assert!(missing.is_empty(), "combinations of ROWS no event gives: {missing:?}");
+    assert_eq!(given, table);
+    eprintln!("{} arrows, {} rows", given.len(), ROWS.len());
 }
 
 /// No end moves but `unknown`, and only by row 25.
@@ -395,10 +419,10 @@ fn the_rows_are_the_documents() {
     let doc = node::doc::rows();
     assert_eq!(doc.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ROWS.iter().map(|r| r.id).collect::<Vec<_>>());
     for (d, row) in doc.iter().zip(ROWS) {
-        assert_eq!(sorted(d.kinds.clone()), sorted(row.kinds.to_vec()), "row {}: kinds", row.id);
-        assert_eq!(sorted(d.to.clone()), sorted(row.to.to_vec()), "row {}: to", row.id);
+        assert_eq!(sorted(d.kinds.clone()), row.kinds(), "row {}: kinds", row.id);
+        assert_eq!(sorted(d.to.clone()), row.tos(), "row {}: to", row.id);
         if row.id != "24" {
-            assert_eq!(sorted(d.from.clone()), sorted(row.from.to_vec()), "row {}: from", row.id);
+            assert_eq!(sorted(d.from.clone()), row.froms(), "row {}: from", row.id);
         }
     }
 }
