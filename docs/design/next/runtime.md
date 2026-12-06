@@ -288,7 +288,13 @@ on a running task is waiting for something. Thresholds: **10 minutes**, then **3
 - All of it is checked again in the unit that writes the reminder and its message
   (section 12.1 item 1): an agent that went to work, was closed or got a task meanwhile is
   not reminded.
-- The timer is a deadline set when the agent becomes idle, not a poll.
+- The timer is a deadline set when the agent becomes idle, not a poll. **An agent whose
+  `sign_in_expired_at` another agent's turn clears while it is `idle`** (the manager's
+  rule): it did not just become idle, so the consumer, applying the unit that clears the
+  fact, sets its deadline, and both thresholds of that idle period count from the
+  clearing, not from `state_since`. The period and the `reminder` row's `idle_since` stay as they are; the
+  clearing is kept only in the timer, like every deadline. One cleared while not `idle`
+  gets its deadline when it next becomes idle, as any agent.
 - **The present "merge" reminder is dropped.** It tells the manager that a unit has been
   ready to merge for 24 hours with no merge seen, or looks squash-merged, and asks it to
   record that. That is the merge workflow and its bookkeeping, not a resource. In the new
@@ -314,29 +320,31 @@ a turn fail with an error it recognizes as an expired sign-in, the sidecar repor
 turn's end as `turn_ended` with `why: sign_in_expired`; any other error is a failed turn,
 `why: failed`. The sidecar holds no mark for it: the agent is `idle` as the sidecar
 reports it, and `take.free` is as for any idle agent. The data service, applying that
-notice, sets `agent.sign_in_expired_at` (kept, not moved, when already set); a turn of
-that agent that next ends normally (`turn_ended` with `how: finished` and no `why`)
-clears it, in the unit that applies it (12.3, S6). Proposed (manager, not confirmed): that
-same unit also clears it for the other agents of that machine and harness, since one
-success shows the sign-in works. **No message is posted for it**: the message above is
-for quota alone. "Needs you" has one line per machine and harness while some agent there,
-not closed, carries `sign_in_expired_at`, with since when (the earliest); it has no
-control, and it leaves when no such agent does. workriver sends no prompt for it either.
+notice, sets `agent.sign_in_expired_at` (kept, not moved, when already set). A turn of
+any agent of that machine and harness that ends normally (`turn_ended` with `how:
+finished` and no `why`) clears it, in the unit that applies it (12.3, S6), on every agent
+not closed there, not only its own (the user's «a» of 2026-12-06): one success shows the
+sign-in works. **No message is posted for it**: the message above is for quota alone.
+"Needs you" has one line per machine and harness while some agent there, not closed,
+carries `sign_in_expired_at`, with since when (the earliest); it has no control, and it
+leaves when no such agent does. workriver sends no prompt for it either.
 
 What the user will see:
 
 - An agent stopped in the middle of a task does not go on by itself. The turn failed; the
   message that started it counts as delivered and is not sent again. It gets no idle
   reminder while its `sign_in_expired_at` is set, so after signing in again it goes on
-  only when a message reaches it. When that turn ends normally the fact is cleared, and
-  the agent is idle as after any turn: its reminders are as before.
+  when a message reaches it. Once a turn of an agent of that machine and harness ends
+  normally the fact is cleared on all of them, and their reminders are as before (an
+  idle one's counted from the clearing, above).
 - A message handed while the sign-in is expired is a failed turn. It is shown delivered,
   stays in the session's history, and the agent sees it at a later successful turn. With
   several waiting, each fails in turn.
 - After the user authenticates again, the "needs you" line stays until a turn there
   succeeds.
 - Whether a harness picks up the new authentication without a restart has not been
-  measured.
+  measured; nor has it been measured that the agents of one machine and one harness share
+  one sign-in, which clearing all of them on one success assumes.
 
 ## 7. Recovery (direction, N2)
 
@@ -981,7 +989,7 @@ sidecar reports the outcomes again. Then, per kind:
 | S5 | `take` | Nothing of `agent`. At most one delivery of this agent: `waiting` to `handed` (12.1 item 3; X8) | The delivery fits what the `take` says | Hands a second message while one is `handed`; hands anything from `agent.state` |
 | S5 | `outcome` of an action (for a prompt: its echo, or the end of the call that wrote it) | The delivery of that action (X7), by [delivery.md](delivery.md) section 5.1. The row: `turn` and `working`, only when a prompt's outcome names a turn above the row's | The delivery is `handed` to this agent and start. For a delivery that is `unknown`: evidence of done reported later makes it `effect` (row 25) | Moves a row whose turn is already that one or later; moves a delivery that has ended otherwise |
 | S5 | `used` | The message's delivery: `handed` to `effect` (row 21; nothing when other evidence came first); `unknown` to `effect` (row 25) | The delivery is `handed`, or `unknown`, for this agent and start | Anything of `agent` |
-| S6 | `turn_ended` | `turn`, upward only. `state` to `idle`, only when that turn is not below the row's and the row is `working` or `blocked`. With `why: sign_in_expired`, `sign_in_expired_at`, set when empty and kept when set; with `how: finished` and no `why`, `sign_in_expired_at` emptied (section 6), and, proposed (manager, not confirmed), on the other agents of that machine and harness in the same unit. Nothing of any delivery | — | Changes the row for a turn below the row's. Its evidence is still passed on, and settles only what names it |
+| S6 | `turn_ended` | `turn`, upward only. `state` to `idle`, only when that turn is not below the row's and the row is `working` or `blocked`. With `why: sign_in_expired`, `sign_in_expired_at`, set when empty and kept when set; with `how: finished` and no `why`, `sign_in_expired_at` emptied on every agent not closed of that machine and harness, its own included, and the reminder deadline of each other one that is `idle` set from then (section 6). Nothing of any delivery | — | Changes the row for a turn below the row's. Its evidence is still passed on, and settles only what names it |
 | S7 | `closed` | `state` to `closed`, `closed_generation` with `close_outcome`, the tokens' end; every close delivery of that start to `effect`, and what waits for the agent by row 9 (the agent is closed); all in one unit. With no close row for that start, who closed is workriver | Recorded once per start: it is skipped only when `closed_generation` is this start and `close_outcome` is set | Is taken as recorded because an earlier start's outcome is in the row |
 
 - When its harness dies, the sidecar reports an outcome for everything it was given and

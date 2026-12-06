@@ -882,7 +882,7 @@ numbers are on the left's rows (section 4). Each group's head counts its rows in
 | An approval | An approval `pending` of any kind (command, file, permissions, question, denied): the agent, the task's name, since when; a denied card's time left, after which it leaves by itself ("not approved in time") | `approval` (the pending index) | Its thread at the card |
 | A message to you | A message that @s the user, unread: first line, author, place; "mark read". **This includes the notice that something you sent did not get through** (7.1): it is a message to you like any other | Chat's unread list (section 14.1) | Its place at the message |
 | A machine cut off | A machine cut off for more than 2 minutes with agents not closed: its name, "cut off since 14:02" (the time it was last heard), how many of its agents are not closed. workriver cannot know why and says nothing of it | The machines' connection and when each was last heard (section 14.1) | The machine's card (6.2) |
-| A sign-in expired | One row per machine and harness while some agent there, not closed, carries `sign_in_expired_at` (a turn of it failed for an expired sign-in): the machine, the harness, since when (the earliest), how many agents carry it. **No control**: the user authenticates on that machine. The row leaves when no agent there carries the fact: a turn of an agent that ends normally clears that agent's (proposed, manager, not confirmed: and every other agent's of that machine and harness, [runtime.md](runtime.md) section 6) | Agents not closed with `sign_in_expired_at`, by machine and harness (section 14.1) | The machine's card (6.2) |
+| A sign-in expired | One row per machine and harness while some agent there, not closed, carries `sign_in_expired_at` (a turn of it failed for an expired sign-in): the machine, the harness, since when (the earliest), how many agents carry it. **No control**: the user authenticates on that machine. The row leaves when no agent there carries the fact: a turn of any agent there that ends normally clears it on all of them ([runtime.md](runtime.md) section 6) | Agents not closed with `sign_in_expired_at`, by machine and harness (section 14.1) | The machine's card (6.2) |
 
 - Rows sort by kind, then oldest first; messages by conversation, oldest first inside
   one (21.2 rule 4; 21.9, OPEN 10). A row leaves when its source settles: the gate
@@ -891,8 +891,9 @@ numbers are on the left's rows (section 4). Each group's head counts its rows in
 - **What the user sees of an expired sign-in** ([runtime.md](runtime.md) section 6). An
   agent stopped in the middle of a task does not go on by itself: the turn failed, and the
   message that started it counts as delivered and is not sent again; it gets no idle
-  reminder while its sign-in is expired, so after the user signs in again it goes on only
-  when a message reaches it. A message handed while
+  reminder while its sign-in is expired, so after the user signs in again it goes on
+  when a message reaches it, and once a turn there succeeds its reminders are as before.
+  A message handed while
   the sign-in is expired is a failed turn: it is shown delivered, stays in the session's
   history, and the agent sees it at a later successful turn; with several waiting, each
   fails in turn. After the user authenticates again, the row stays until a turn there

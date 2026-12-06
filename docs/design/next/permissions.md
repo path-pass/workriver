@@ -211,7 +211,7 @@ transaction.
 | S4 | `pending` settled | A request of its agent | X19: `approval.settled`; X7 for the answer it is evidence for |
 | S5 | `take` | Its agent's waiting deliveries | X8: at most one, `waiting` to `handed`; then `ask` |
 | S5a | `outcome` of an action (for a prompt its echo); `used` | An action of its agent | X7: the delivery of that action id |
-| S6 | `turn_ended` | A turn of its agent | X18: `agent.turn`; `sign_in_expired_at`, set by an end with `why: sign_in_expired` and emptied by an end with `how: finished` and no `why`; an end with `why: failed` does neither ([runtime.md](runtime.md) section 6); nothing of a delivery |
+| S6 | `turn_ended` | A turn of its agent | X18: `agent.turn`; `sign_in_expired_at`, set by an end with `why: sign_in_expired` and emptied by an end with `how: finished` and no `why`, on every agent not closed of that machine and harness; an end with `why: failed` does neither ([runtime.md](runtime.md) section 6); nothing of a delivery |
 | S7 | `closed` | Its agent | X7: every close delivery of that start takes effect. X18: `agent.closed`, `close_outcome`, once per start (an earlier start's outcome in the row does not count); **its tokens end**; X16 |
 | S8 | `notice`, `head` | Its agent | X9: a message for a classifier's refusal; the page is told the output grew |
 
