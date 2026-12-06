@@ -8,7 +8,7 @@ use workriver_store::{Changed, Places, Sqlite, Streams, Table, Unit, View, fault
 use workriver_unit::{Fault, FaultKind, Where};
 
 use super::store::{MergeRequest, MergeResult, MergesChanged, Outcome, Own, Port, RequestState, Way};
-use crate::ids::{IntentId, LineId, MachineId, MergeRequestId, RepositoryId};
+use crate::ids::{IntentId, LineId, MachineId, MergeRequestId, ProjectId, RepositoryId};
 
 const MERGE_REQUEST: Table = Table {
     name: "merge_request",
@@ -155,6 +155,10 @@ fn json<T: std::fmt::Display>(items: &[T]) -> String {
 const REQUESTS: &str = "SELECT id, owner, line_id, intent_id, repository_id, branch, head_sha, state FROM merge_request
      WHERE intent_id = ?1 ORDER BY id";
 
+const PROJECT_REQUESTS: &str = "SELECT r.id, r.owner, r.line_id, r.intent_id, r.repository_id, r.branch, r.head_sha, r.state
+     FROM intent i JOIN merge_request r ON r.intent_id = i.id
+     WHERE i.project_id = ?1 ORDER BY i.rank, r.id";
+
 /// The results of requests, each its own machine's.
 const RESULTS_OF: &str = "SELECT x.request_id, x.owner, x.repository_id, x.request_sha, x.outcome, x.merged_sha, x.how, x.note
      FROM json_each(?1) j JOIN merge_request r ON r.id = j.value JOIN merge_result x ON x.request_id = r.id AND x.owner = r.owner";
@@ -186,6 +190,10 @@ impl Port for Sqlite {
 
     fn requests(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Vec<MergeRequest>, Fault> {
         requests(view, REQUESTS, [intent.as_str()])
+    }
+
+    fn project_requests(&self, _: Own, view: &View<'_>, project: &ProjectId) -> Result<Vec<MergeRequest>, Fault> {
+        requests(view, PROJECT_REQUESTS, [project.as_str()])
     }
 
     fn unsettled(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<bool, Fault> {
@@ -280,15 +288,22 @@ mod tests {
     fn the_reads_of_requests_seek_and_never_scan_a_table() {
         let conn = Connection::open_in_memory().unwrap();
         v1(&conn).unwrap();
+        crate::work::sqlite::v1(&conn).unwrap();
         let one = json(&["a"]);
         type Args<'a> = Vec<&'a dyn workriver_store::rusqlite::ToSql>;
         let cases: Vec<(&str, &str, Args<'_>)> = vec![
             ("requests", REQUESTS, vec![&"i"]),
+            ("project_requests", PROJECT_REQUESTS, vec![&"p"]),
             ("results_of", RESULTS_OF, vec![&one]),
         ];
         for (name, sql, args) in cases {
             let mut st = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
             let plan = st.query_map(&args[..], |r| r.get::<_, String>(3)).unwrap().collect::<SqlResult<Vec<_>>>().unwrap();
+            if name == "project_requests" {
+                for key in ["project_id=?", "intent_id=?"] {
+                    assert!(plan.iter().any(|step| step.starts_with("SEARCH") && step.contains(key)), "{name}: {plan:?}");
+                }
+            }
             let bad: Vec<&String> = plan.iter().filter(|l| (l.starts_with("SCAN") && !l.contains("VIRTUAL TABLE") && !l.contains("CONSTANT")) || (name == "requests" && l.contains("TEMP B-TREE"))).collect();
             assert!(bad.is_empty(), "{name}: {plan:?}");
         }

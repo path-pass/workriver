@@ -343,12 +343,7 @@ pub fn of_intent<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Call
 pub fn of_project<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, project: &ProjectId) -> Result<Vec<MergeView>, Error> {
     let p = c.principal(view)?;
     authorize(&p, Action::ReadMerges, &Target::project(project))?;
-    let mut rows: Vec<(i64, MergeRequest)> = Vec::new();
-    for i in work::ranked_intents(b, view, project)? {
-        rows.extend(b.requests(O, view, &i.id)?.into_iter().map(|r| (i.rank, r)));
-    }
-    rows.sort_by(|(x, a), (y, b)| (x, &a.id).cmp(&(y, &b.id)));
-    Ok(views(b, view, rows.into_iter().map(|(_, r)| r).collect())?)
+    Ok(views(b, view, b.project_requests(O, view, project)?)?)
 }
 
 /// Whether an intent has a merge request with no result and not withdrawn, as synced here

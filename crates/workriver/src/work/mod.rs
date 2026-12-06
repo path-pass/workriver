@@ -32,7 +32,9 @@ mod store;
 pub use posts::ChatPosts;
 pub use store::{Evidence, Finding, FindingState, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Phase, StartBy, Task, TaskState, Team, TeamState, WorkChanged};
 
-use store::{IntentList, Own, Port};
+use std::collections::HashMap;
+
+use store::{Own, Port};
 use workriver_unit::{Backend, Fault, FaultKind, Read, Side};
 
 use crate::access::chat::{self, Channel, Place, Poster, Scope};
@@ -1449,11 +1451,7 @@ pub fn intents<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, proje
 pub fn intents_of<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, project: &ProjectId, phase: Option<Phase>) -> Result<Vec<Intent>, Error> {
     let p = c.principal(view)?;
     authorize(&p, Action::ReadIntent, &Target::project(project))?;
-    let list = match phase {
-        Some(phase) => IntentList::CurrentIn(project, phase),
-        None => IntentList::Current(project),
-    };
-    Ok(b.intents(O, view, list)?)
+    Ok(b.intents(O, view, project, phase)?)
 }
 
 /// R5 an intent's team: the one written by the machine it is delegated to; none before.
@@ -1535,6 +1533,16 @@ fn findings_seen(p: &Principal<'_>, task: &Task) -> bool {
     task.agent.as_ref().is_some_and(|by| sight(p, Thing::Written { by, task: &task.id }) == Sight::Whole)
 }
 
+fn by_task<T>(rows: Vec<T>, task: impl Fn(&T) -> Option<&TaskId>) -> HashMap<TaskId, Vec<T>> {
+    let mut groups = HashMap::<TaskId, Vec<T>>::new();
+    for row in rows {
+        if let Some(id) = task(&row) {
+            groups.entry(id.clone()).or_default().push(row);
+        }
+    }
+    groups
+}
+
 /// The details of tasks: one read per kind of child for them all, of the children the
 /// reader may see alone: a blind worker's evidence is its own,
 /// its notes none, and its findings those of a task whose findings it may read.
@@ -1548,15 +1556,20 @@ fn details<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others: &dyn
     let notes = if blind { Vec::new() } else { b.notes_of(O, view, &ids)? };
     let messages: Vec<MessageId> = tasks.iter().filter_map(|t| t.delivery.clone()).collect();
     let texts = if messages.is_empty() || blind { Vec::new() } else { others.texts(view, &chat::scope(p)?, &messages)? };
+    let mut deps = by_task(deps, |(task, _, _)| Some(task));
+    let mut evidence = by_task(evidence, |e| Some(&e.task));
+    let mut findings = by_task(findings, |f| Some(&f.task));
+    let mut notes = by_task(notes, |n| n.task.as_ref());
+    let texts: HashMap<_, _> = texts.into_iter().collect();
     let mut out = Vec::new();
     for mut task in tasks {
-        let mine: Vec<&(TaskId, TaskId, Option<TaskState>)> = deps.iter().filter(|(t, _, _)| t == &task.id).collect();
-        let after: Vec<TaskId> = mine.iter().map(|(_, a, _)| a.clone()).collect();
+        let mine = deps.remove(&task.id).unwrap_or_default();
         let predecessor_dropped = task.kind == Kind::Gate && mine.iter().any(|(_, _, s)| *s == Some(TaskState::Dropped));
-        let evidence = evidence.iter().filter(|e| e.task == task.id).cloned().collect();
-        let findings = findings.iter().filter(|f| f.task == task.id).cloned().collect();
-        let notes = notes.iter().filter(|n| n.task.as_ref() == Some(&task.id)).cloned().collect();
-        let delivery_note = task.delivery.as_ref().and_then(|m| texts.iter().find(|(id, _)| id == m).map(|(_, t)| t.clone()));
+        let after = mine.into_iter().map(|(_, id, _)| id).collect();
+        let evidence = evidence.remove(&task.id).unwrap_or_default();
+        let findings = findings.remove(&task.id).unwrap_or_default();
+        let notes = notes.remove(&task.id).unwrap_or_default();
+        let delivery_note = task.delivery.as_ref().and_then(|m| texts.get(m).cloned());
         if blind {
             task.asked = None;
             task.ran_model = None;
@@ -1669,12 +1682,6 @@ pub fn held_by<B: WorkStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Resu
 /// An intent, for a module that authorizes its own row.
 pub fn intent<B: WorkStore>(b: &B, view: &B::View<'_>, id: &IntentId) -> Result<Option<Intent>, Fault> {
     b.intent(O, view, id)
-}
-
-/// A project's intents of every attempt in rank order (rank, number, id), for a module that
-/// authorizes its own row.
-pub fn ranked_intents<B: WorkStore>(b: &B, view: &B::View<'_>, project: &ProjectId) -> Result<Vec<Intent>, Fault> {
-    b.intents(O, view, IntentList::All(project))
 }
 
 /// A line, for a module that authorizes its own row.

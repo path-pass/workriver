@@ -1109,13 +1109,15 @@ fn r7_an_intents_tasks_come_whole_with_all_their_children() {
     let w = World::new();
     let t = w.team("one");
     let made: Vec<TaskId> = (0..5).map(|_| w.task(&t, Kind::Research, None)).collect();
-    let seen: Vec<TaskId> = w.n.b.read(|v| work::tasks(w.n.b, v, w.n.stand, &w.user, &t.intent)).unwrap().into_iter().map(|d| d.task.id).collect();
-    assert_eq!(seen, made);
     for n in 0..60 {
         w.work().add_evidence(&t.tl, &made[0], &format!("check {n}"), "ok").unwrap();
     }
-    let d = task_of(&w, &w.user, &made[0]).unwrap();
-    assert_eq!(d.evidence.iter().map(|e| e.command.clone()).collect::<Vec<_>>(), (0..60).map(|n| format!("check {n}")).collect::<Vec<_>>());
+    w.work().add_evidence(&t.tl, &made[2], "another check", "ok").unwrap();
+    let details = w.n.b.read(|v| work::tasks(w.n.b, v, w.n.stand, &w.user, &t.intent)).unwrap();
+    assert_eq!(details.iter().map(|d| d.task.id.clone()).collect::<Vec<_>>(), made);
+    assert_eq!(details[0].evidence.iter().map(|e| e.command.clone()).collect::<Vec<_>>(), (0..60).map(|n| format!("check {n}")).collect::<Vec<_>>());
+    assert!(details[1].evidence.is_empty());
+    assert_eq!(details[2].evidence.iter().map(|e| e.command.as_str()).collect::<Vec<_>>(), ["another check"]);
 }
 
 // --- fix round 2 ---

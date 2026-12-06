@@ -9,7 +9,7 @@ use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResu
 use workriver_store::{Changed, Inserts, Places, Shown, Sqlite, Streams, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind, Place};
 
-use super::store::{Evidence, Finding, FindingState, GateResult, Intent, IntentList, IntentState, Phase, Kind, Level, Line, LineState, Note, Own, Port, StartBy, Task, TaskState, Team, TeamState, WorkChanged};
+use super::store::{Evidence, Finding, FindingState, GateResult, Intent, IntentState, Phase, Kind, Level, Line, LineState, Note, Own, Port, StartBy, Task, TaskState, Team, TeamState, WorkChanged};
 use crate::ids::{AgentId, EvidenceId, FindingId, InputId, IntentId, LineId, MachineId, MessageId, NoteId, ProjectId, RepositoryId, TaskId, TeamId};
 use crate::projects::{Model, Size};
 
@@ -514,12 +514,12 @@ fn json<T: std::fmt::Display>(items: &[T]) -> String {
     serde_json::Value::from(items.iter().map(|i| i.to_string()).collect::<Vec<_>>()).to_string()
 }
 
-/// A project's intents by rank, then number, then id: every attempt (`?2`), or the current
-/// ones in a phase (`?3`: 0 any, 1 under way, 2 ended).
+/// A project's intents by rank, then number, then id: current attempts in a phase
+/// (`?2`: 0 any, 1 under way, 2 ended).
 const INTENTS: &str = "SELECT id, project_id, no, title, goal, state, rank, machine_id, brief, lead_harness, lead_model, supersedes, split_from, start_try, start_by, close_note, human_try, size
      FROM intent WHERE project_id = ?1
-       AND (?2 OR NOT EXISTS (SELECT 1 FROM intent successor WHERE successor.supersedes = intent.id))
-       AND (?3 = 0 OR (?3 = 1) = (state IN ('draft', 'delegated')))
+       AND NOT EXISTS (SELECT 1 FROM intent successor WHERE successor.supersedes = intent.id)
+       AND (?2 = 0 OR (?2 = 1) = (state IN ('draft', 'delegated')))
      ORDER BY rank, no, id";
 
 /// An intent's lines.
@@ -903,14 +903,13 @@ impl Port for Sqlite {
         all(view, "SELECT id, intent_id, task_id, agent_id, text FROM note WHERE task_id IN (SELECT value FROM json_each(?1)) ORDER BY task_id, id", [json(tasks)], five, note)
     }
 
-    fn intents(&self, _: Own, view: &View<'_>, list: IntentList<'_>) -> Result<Vec<Intent>, Fault> {
-        let (project, all_attempts, phase) = match list {
-            IntentList::Current(project) => (project, false, 0),
-            IntentList::All(project) => (project, true, 0),
-            IntentList::CurrentIn(project, Phase::UnderWay) => (project, false, 1),
-            IntentList::CurrentIn(project, Phase::Ended) => (project, false, 2),
+    fn intents(&self, _: Own, view: &View<'_>, project: &ProjectId, phase: Option<Phase>) -> Result<Vec<Intent>, Fault> {
+        let phase = match phase {
+            None => 0,
+            Some(Phase::UnderWay) => 1,
+            Some(Phase::Ended) => 2,
         };
-        all(view, INTENTS, params![project.as_str(), all_attempts, phase], intent_row, intent)
+        all(view, INTENTS, params![project.as_str(), phase], intent_row, intent)
     }
 
     fn lines(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Vec<Line>, Fault> {
@@ -1071,7 +1070,7 @@ mod tests {
             ("reviews_of", REVIEWS_OF, vec![&r#"[["a","b"]]"#], false),
             ("finding_counts", FINDING_COUNTS, vec![&one], false),
             ("implementations", IMPLEMENTATIONS, vec![&"a"], true),
-            ("intents", INTENTS, vec![&"p", &false, &1], true),
+            ("intents", INTENTS, vec![&"p", &1], true),
             ("lines", LINES, vec![&"i"], true),
             ("tasks", TASKS, vec![&"i"], true),
         ];

@@ -22,15 +22,6 @@ pub enum IntentState {
     Abandoned,
 }
 
-/// R4 lists one attempt per display number. Merge requests can belong to any attempt.
-pub enum IntentList<'a> {
-    Current(&'a ProjectId),
-    All(&'a ProjectId),
-    /// The current attempts in these states only (the page's sidebar and its ended list,
-    /// page.md 14.1).
-    CurrentIn(&'a ProjectId, Phase),
-}
-
 /// Which intents a list holds by their state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
@@ -260,8 +251,8 @@ pub trait Port: Backend {
     fn update_intent(&self, own: Own, unit: &mut Self::Unit<'_>, intent: &Intent) -> Result<(), Fault>;
     /// Needs: read in a unit, it cannot change before that unit commits.
     fn intent(&self, own: Own, view: &Self::View<'_>, id: &IntentId) -> Result<Option<Intent>, Fault>;
-    /// A project's intents of `list`, by rank, then number, then id.
-    fn intents(&self, own: Own, view: &Self::View<'_>, list: IntentList<'_>) -> Result<Vec<Intent>, Fault>;
+    /// A project's current intents in the requested phase, by rank, then number, then id.
+    fn intents(&self, own: Own, view: &Self::View<'_>, project: &ProjectId, phase: Option<Phase>) -> Result<Vec<Intent>, Fault>;
     /// The highest display number of a project's intents.
     /// Needs: serial with every other taker of a number in that project.
     fn last_intent_no(&self, own: Own, view: &Self::View<'_>, project: &ProjectId) -> Result<Option<i64>, Fault>;

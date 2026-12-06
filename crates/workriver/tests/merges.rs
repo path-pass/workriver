@@ -314,6 +314,10 @@ fn a_requests_summary_is_read_for_its_commit_alone() {
 #[test]
 fn a_projects_requests_are_by_rank_then_request() {
     let w = World::new();
+    for n in 0..200 {
+        w.intent(&format!("empty {n}"));
+    }
+    assert!(w.n.b.read(|v| merges::of_project(w.n.b, v, &w.mc, &w.project)).unwrap().is_empty());
     let high = w.team("high");
     let low = w.team("low");
     // The low-ranked intent's request is made first.
