@@ -890,8 +890,9 @@ numbers are on the left's rows (section 4). Each group's head counts its rows in
   machine and harness, not closed, carrying `sign_in_expired_at`.
 - **What the user sees of an expired sign-in** ([runtime.md](runtime.md) section 6). An
   agent stopped in the middle of a task does not go on by itself: the turn failed, and the
-  message that started it counts as delivered and is not sent again; the agent waits for
-  the next thing handed to it, a new message or the idle reminder. A message handed while
+  message that started it counts as delivered and is not sent again; it gets no idle
+  reminder while its sign-in is expired, so after the user signs in again it goes on only
+  when a message reaches it. A message handed while
   the sign-in is expired is a failed turn: it is shown delivered, stays in the session's
   history, and the agent sees it at a later successful turn; with several waiting, each
   fails in turn. After the user authenticates again, the row stays until a turn there

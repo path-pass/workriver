@@ -267,9 +267,9 @@ on a running task is waiting for something. Thresholds: **10 minutes**, then **3
 - Every reminder is an ordinary message with its one recipient; there is no other route.
   It is a system message, so its order number is 1000
   ([delivery.md](delivery.md) section 6).
-- **What a reminder looks at**: the agent's row is `idle`, and has been since `state_since`;
-  the tasks that name the agent, by state; its team's state. **For a worker there are two
-  cases and no third** (the user's decision of 2026-12-02, «b 我觉得b逻辑上更简单»): it has a
+- **What a reminder looks at**: the agent's row is `idle`, and has been since `state_since`,
+  and carries no `sign_in_expired_at`; the tasks that name the agent, by state; its team's
+  state. **For a worker there are two cases and no third** (the user's decision of 2026-12-02, «b 我觉得b逻辑上更简单»): it has a
   task, assigned or being done, and is reminded in that task's thread; or it has none, and
   the teamlead is told. A task assigned and not started is reminded exactly as one being
   done.
@@ -279,8 +279,9 @@ on a running task is waiting for something. Thresholds: **10 minutes**, then **3
   close it when none remain. Dropped: its review was dropped; close the worker.
 - Not sent when the agent is waiting on the user (a gate of its task is waiting, an approval
   is pending; the card of a denial by Codex's automatic review counts for at most its 1
-  minute, [sidecar.md](sidecar.md) section 5.5) or `waiting_quota`; **nor when a close of it was written, or its team is
-  `stopped`**.
+  minute, [sidecar.md](sidecar.md) section 5.5) or `waiting_quota`, nor while its
+  `sign_in_expired_at` is set (the user's decision of 2026-12-06: as for `waiting_quota`);
+  **nor when a close of it was written, or its team is `stopped`**.
 - One row in `reminder` per reminder sent (`subject_id`, `kind`, `stage`, `idle_since`), so
   none is sent twice for one idle period. The subject is the task for the first row of the
   table and the agent for the other two.
@@ -325,8 +326,10 @@ control, and it leaves when no such agent does. workriver sends no prompt for it
 What the user will see:
 
 - An agent stopped in the middle of a task does not go on by itself. The turn failed; the
-  message that started it counts as delivered and is not sent again. The agent waits for
-  the next thing handed to it: a new message, or the idle reminder.
+  message that started it counts as delivered and is not sent again. It gets no idle
+  reminder while its `sign_in_expired_at` is set, so after signing in again it goes on
+  only when a message reaches it. When that turn ends normally the fact is cleared, and
+  the agent is idle as after any turn: its reminders are as before.
 - A message handed while the sign-in is expired is a failed turn. It is shown delivered,
   stays in the session's history, and the agent sees it at a later successful turn. With
   several waiting, each fails in turn.
