@@ -252,12 +252,11 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
   `Chat<B>` holds the backend and no port object, and a caller that writes an input and
   posts in one unit is generic over `B: InputsStore + ChatStore`. A unit carries no
   principal: who acts is in `Scope`.
-- **Outside the crate `ChatStore` is a bound and nothing more**: its methods cannot be
-  called there, even by generic code with that bound ([code.md](code.md) section 4.5 item
-  2). Its SQLite implementation, with its SQL, is in the store package
+- **Outside the crate `ChatStore`'s methods cannot be called**: each takes chat's
+  witness, which only chat makes ([code.md](code.md) section 4.5 item 2). Its SQLite implementation, with its SQL, is in the store package
   ([services.md](services.md) U6). The functions above are the whole interface.
-- A caller's closure may be run again by the backend ([code.md](code.md) section 4.5 item
-  3), so nothing here has an effect outside the unit: subscribers hear of a post from the
+- A caller's unit may be rolled back whole ([code.md](code.md) section 4.5 item 3), so
+  nothing here has an effect outside the unit: subscribers hear of a post from the
   backend's change notice after the commit, not from `post`.
 - `post` looks nothing up but `team_of` and the channel's highest `pos`: the caller passes
   the place and the one recipient. `access` builds `Scope` and the recipient of `Routing`
@@ -391,7 +390,7 @@ only from a credential.
 | Delivery | `task deliver` | System message: the delivery note | The teamlead |
 | Findings | The review's delivery, one each | Record cards: system messages with no recipient | Nobody (the delivery's message prompts the teamlead once) |
 | A gate waiting / answered | The system | System message | Waiting: the user. Answered: the teamlead |
-| A reminder, a quota notice, a stop or a close | The system | System message | [runtime.md](runtime.md) section 6 |
+| A reminder, a wait for the account, a stop or a close | The system | System message | [runtime.md](runtime.md) section 6 |
 
 ## 7. Every notice is a message with an @
 
@@ -421,7 +420,7 @@ request). A review's delivery is one notice and as many cards as it has findings
 | A gate waiting | The task's thread | The user |
 | An approval waiting | A blind worker: always its review's thread, including after delivery. Otherwise the agent's current task's thread; with no task, its intent channel; a manager's, the project channel | The user |
 | An approval settled; a classifier's refusal | The same place | None |
-| An agent stopped, closed, recovered, waiting for quota | Its task's thread, or its intent channel; a manager's, the project channel. For a blind worker's quota notice, always its review's thread | The teamlead; for a teamlead, the manager; for a manager, the user |
+| An agent stopped, closed, recovered, waiting for the account (quota or sign-in expired) | Its task's thread, or its intent channel; a manager's, the project channel. For a blind worker's wait for the account, always its review's thread | The teamlead; for a teamlead, the manager; for a manager, the user |
 | An idle reminder | [runtime.md](runtime.md) section 6 | As said there |
 | An intent abandoned or superseded | The intent channel | The teamlead |
 | A to-do started, by the user or the manager (decision 134) | The project channel | None |

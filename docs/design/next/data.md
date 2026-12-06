@@ -21,7 +21,9 @@ Each decision is marked **[one-way]** (hard to reverse once built on) or **[two-
 - **Every row has one writer** ([services.md](services.md) S1). **[one-way]** Only the data
   service opens the two files, and all their SQL is in its store package (U6). A
   sidecar's own SQL is in the sidecar's package (U6).
-- **A row ends by a state; none is deleted** in this version. **[one-way]**
+- **A row ends by a state; none is deleted** in this version. **[one-way]** A `session`
+  is not such a record: it is the sign-in library's credential, and the library ends it
+  (section 6.1).
 - An attachment's bytes are in a directory beside the two files (services.md U22).
 
 ## 2. What a row says of its machine
@@ -33,7 +35,7 @@ names it. **[one-way]**
 |---|---|---|
 | `project` | `machine_id`: where its manager runs, the always-on machine by default (U23) | By the user; changed by `project edit` while its manager is closed or stopped ([permissions.md](permissions.md) W2) |
 | `intent` | `machine_id`: where its team runs | At its delegation, and not changed after. An intent whose machine is removed is superseded and its successor delegated (permissions.md W15, W12; [services.md](services.md) 6.5) |
-| `agent` | `machine_id`: where it runs | Its project's for a manager, its intent's for a teamlead and a worker |
+| `agent` | `machine_id`: where it runs | Its project's for a manager, taken at each claim of a start (below); its intent's for a teamlead and a worker |
 | `machine_harness` | `machine_id`, in its key | By what that machine reports |
 | An input that acts on a target | `machine_id`, the machine of the target ([inputs.md](inputs.md) section 1.1) | When written |
 | `repository` with a local path | `source_machine` | When the repository is made |
@@ -42,6 +44,10 @@ names it. **[one-way]**
   intent's machine.
 - No machine column decides where a repository lives: a repository is exchanged through
   its remote, and one repository's work can be on several machines (U23).
+- **When a project's machine changes** (W2), its manager stays the same agent row. The
+  unit that changes the machine empties the manager's `session`; the manager's
+  `machine_id` follows the project's at its next claim of a start, which then opens a new
+  session, as any start without a session does.
 
 ## 3. Ids and display numbers
 
@@ -119,11 +125,14 @@ Chat's tables ([chat.md](chat.md)) and the inputs' ([inputs.md](inputs.md)) are 
 `workriver account password` on the always-on machine, through the data service.
 
 **`session`** — a sign-in to the page (services.md 4.2): `account_id`, `used_at` (when it
-was last used). It ends after 30 days without use, at a sign-out and when the password
-changes; a restart ends none. What else the sign-in library keeps of a session is the
-library's, which is not chosen yet (services.md section 12).
+was last used). It is the sign-in library's credential, not a record, and the library ends
+it: after 30 days without use, at a sign-out and when the password changes; a restart ends
+none. What else the library keeps of a session is the library's, which is not chosen yet
+(services.md section 12).
 
-**`machine`** `+u` — made by the user's act (services.md 5.1).
+**`machine`** `+u` — made by the user's act (services.md 5.1); the always-on machine's
+row is made by the data service at its first start, with the id it reads from its
+configuration, and cannot be removed (services.md section 10).
 
 | Column | |
 |---|---|
@@ -144,7 +153,7 @@ deliveries, moved in the unit that writes a delivery's row ([delivery.md](delive
 | `title`; `state`: `open` / `archived` | |
 | `manager_harness`, `manager_model?` | What the project's manager runs |
 | `lead_harness`, `lead_model?` | Default for an intent's teamlead |
-| `machine_id` | The machine the project's manager runs on: the always-on machine by default ([services.md](services.md) U23). The user changes it by `project edit` while the manager is closed or stopped ([permissions.md](permissions.md) W2). It does not decide where a repository lives |
+| `machine_id` | The machine the project's manager runs on: by default the always-on machine, the id the data service reads from its configuration ([services.md](services.md) U23, section 10). The user changes it by `project edit` while the manager is closed or stopped ([permissions.md](permissions.md) W2); the manager follows it (section 2). It does not decide where a repository lives |
 | `start_try` INTEGER | Raised by the user's `project start-again`. The manager's `agent.launch_try` is the request last taken up |
 
 **`repository`** `+u` — one of a project's repositories. **A project has a list of them**; a
@@ -342,17 +351,17 @@ section 1.2); an answer, a stop and a close have no receipt: their row is `deliv
 |---|---|
 | `project_id`, `intent_id?` | A manager has no intent |
 | `role` | `manager` / `teamlead` / `worker` |
-| `machine_id` | The machine it runs on: its project's for a manager, its intent's for a teamlead and a worker (section 2) |
+| `machine_id` | The machine it runs on: its project's for a manager, taken at each claim of a start; its intent's for a teamlead and a worker (section 2) |
 | `blind_task_id?` | **The blind review this worker was made for.** Written with the row by `task assign --new` ([permissions.md](permissions.md) T6a) and never changed or emptied, by a new start, a resume, the task's delivery or its drop. Empty for every other agent. It is what makes the agent a blind worker: the column identifies its principal and names the task whose thread it can read, and no other task can be assigned to it |
 | `name`, `harness`, `model?`, `dir` | What it was started with |
 | `runs_model?`, `runs_version?` | What the harness of the present start reports it really runs; emptied when a new start is claimed |
 | `runs_mode?` | The session mode the harness of the present start reports, where it reports one (an ACP agent); shown on the agent's row, never set or checked by workriver ([sidecar.md](sidecar.md) 10.2); emptied with the two above |
-| `session?` | The harness's own session id; kept across starts, since a launch resumes it |
+| `session?` | The harness's own session id; kept across starts, since a launch resumes it. A manager's is emptied when its project's machine changes (section 2) |
 | `generation` INTEGER, `turn` INTEGER | The number of the present start, and its turn. The turn only goes up within a start; a new start begins at 0 |
 | `launch_try?` INTEGER | A manager only: the project's `start_try` last taken up, at a claim of a start and when the user's close of it is written. Only a higher try starts the manager again after a failed launch or the user's close; a close of workriver's own does not move it |
 | `start_error?` | Why the last launch failed; emptied when a new start is claimed |
-| `state` | `starting` / `idle` / `working` / `blocked` / `waiting_quota` / `lost` / `stopped` / `closed` |
-| `state_since`, `quota_until?` | |
+| `state` | `starting` / `idle` / `working` / `blocked` / `waiting_account` / `lost` / `stopped` / `closed` |
+| `state_since`, `wait_reason?`, `quota_until?` | With `waiting_account`, why it waits for the account: `quota` (then `quota_until`, the limit met) or `sign_in_expired`, which the user's control ends for every agent of that machine and harness at once ([permissions.md](permissions.md) W36; [services.md](services.md) U26) |
 | `started_by` | An agent id, `human`, or `workriver` |
 | `closed_generation?`, `close_outcome?` | The start whose close is accounted for, and its outcome, JSON, of that close and of no other: three lists, `ended`, `alive`, `unverifiable` ([runtime.md](runtime.md) section 5), each process as pid, start time and marker, so that a sweep can name it. Written together in the unit that records the close's outcome (the sidecar's `closed`, the sweep's end, the data service's own attempt); they stay until the next close is accounted for. **Who closed it is the close's delivery row's**: the row has no fence of its own |
 | `ended_turn?` INTEGER | The latest turn of the present start whose end the row recorded (S6's `turn_ended`, S2's `idle`). It stays when the row becomes `lost`, so a lost connection does not erase that the turn ended, and a stop of that turn is `moot` `turn_ended` from it ([inputs.md](inputs.md) section 2.4). Emptied when a new start is claimed |
@@ -426,10 +435,12 @@ stored from it. `seq` INTEGER: how far its output is stored, moved in the unit t
 page. A reader's position is a file's `no` and a `seq`, so every row is reached once, in
 order, across files.
 
-**`output`** — key: `agent_id`, `file`, `seq`. One row of the agent's file, as its
-machine service sent it: the `event` row without `raw` ([sidecar.md](sidecar.md) section
-4.1: the start's `generation`, `turn`, `kind`, `at`, `body`). `delta` rows are kept
-(U22). A row the main file names (an approval's whole request) shows "not arrived yet"
+**`output`** — key: `agent_id`, `file`, `seq`, `part` INTEGER. One row of the agent's
+file, as its machine service sent it: the `event` row without `raw` ([sidecar.md](sidecar.md)
+section 4.1: the start's `generation`, `turn`, `kind`, `at`, `body`). A row sent in pieces
+is stored as its pieces, `part` their number; a whole row is part 0. A row that could not
+be read is stored as one row with `unreadable` INTEGER set and no body
+([services.md](services.md) 8.1). `delta` rows are kept (U22). A row the main file names (an approval's whole request) shows "not arrived yet"
 until it comes.
 
 ### 6.3 On a machine
