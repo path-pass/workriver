@@ -294,8 +294,8 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
 - A page read forward has as `older` where its first message stands, read back; going back
   from it may give an empty page, which says no `older`.
 - **`read_after`** takes a forward cursor only, and `read` a backward one only: the other
-  is refused (`Refusal::WrongWay`), as is a cursor of another place (the caller's position
-  names its place, page.md 21.2 rule 4).
+  is refused by chat (`Refusal::WrongWay`). The route refuses a position from another place
+  because its tag binds it to its list, channel and thread (`http/wire.rs`, page.md 21.2 rule 4).
 - **`unread_messages`**: the user's alone (`NotTheUser` otherwise; permissions.md R15:
   which messages those are). `within` is one place (`Within::Place`), one project
   (`Within::Project`: its channel and its intents' channels, with their threads) or
@@ -303,8 +303,8 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
   after the user's read position. **Each is read as any message (R14)**: one the scope may
   not read is left out. The order is the unread index's own key: project, intent, thread
   root, `pos`; so by conversation (a channel, then its threads), oldest first inside one,
-  and no order across conversations by time. `UnreadAt` is opaque: the place, `pos` and
-  message of the last row given; `next` is there only when more remains. Each row as a
+  and no order across conversations by time. `UnreadAt` is opaque: the place and `pos`
+  of the last row given; `next` is there only when more remains. Each row as a
   page gives it (a long text as its beginning). Limit clamped to 1..=200.
 - **A root carries `replies` in every page** (`read`, `read_around`, `read_after`,
   `unread_messages`): the count of its thread's replies. A reply has none, and `full` and

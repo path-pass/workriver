@@ -1168,16 +1168,7 @@ fn each_write_of_w1_to_w17_answers_the_row_written() {
     let a = post(s.port, &format!("/api/intents/{}/done", fx.team.intent.as_str()), mc, &json!({}));
     assert_eq!(a.code(), "work.team_not_finished");
     let fin = fx.finished.intent.as_str();
-    let until = Instant::now() + Duration::from_secs(20);
-    let done = loop {
-        let a = post(s.port, &format!("/api/intents/{fin}/done"), mc, &json!({"note": "shipped"}));
-        // The handoff is ordered by the page machine's own loop: until then, not here.
-        if a.status == 422 && a.code() == "work.handoff_not_here" && Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(100));
-            continue;
-        }
-        break ok(a);
-    };
+    let done = ok(post(s.port, &format!("/api/intents/{fin}/done"), mc, &json!({"note": "shipped"})));
     assert_eq!((done["intent"]["id"].clone(), done["intent"]["state"].clone(), done["intent"]["close_note"].clone()), (json!(fin), json!("done"), json!("shipped")));
     // W6: the ended project's manager is closed by the user and stayed closed through the
     // daemon's start (its own precondition, whatever runs on this machine); started again,

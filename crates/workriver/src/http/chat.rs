@@ -9,7 +9,7 @@
 //! that page machine (rule 4), `older` of the list `chat` and the two forward ones of
 //! `chat.after`: given for another conversation, another thread, under another page machine,
 //! or the other way, it is the invalid-position refusal. A root carries `replies`, its
-//! thread's placed replies.
+//! thread's replies.
 
 use std::sync::Arc;
 

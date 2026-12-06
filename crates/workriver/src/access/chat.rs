@@ -1,5 +1,5 @@
 //! What `access` builds for chat (chat.md sections 2, 4 and 5): a scope, who acts, what it
-//! may read and where it may post, as a rule and with the page machine now; and the routing
+//! may read and where it may post, under the current page machine; and the routing
 //! of a post, its one recipient and the side that answers for it. The types are the chat
 //! crate's; `access` keeps the rules: section 5's table, who may reach whom, the owner of a
 //! channel. Chat filters with the scope and looks up nothing but `team_of`.
@@ -77,14 +77,14 @@ fn rule(agent: &AgentRef, blind: Option<&BlindTask>) -> Result<(wc::Who, Places)
     Ok((who, places))
 }
 
-/// The page machine: its number and its machine (chat.md 3.3). A number alone is not enough.
+/// The page machine: its number and its machine. A number alone is not enough.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hub {
     pub n: i64,
     pub machine: MachineId,
 }
 
-/// The page machine now, as the project stream here says (chat.md 3.3).
+/// The page machine now, as the project stream here says.
 pub fn hub<B: ProjectsStore>(b: &B, view: &B::View<'_>) -> Result<Hub, Error> {
     let h = projects::newest_hub(b, view)?.ok_or_else(|| Error::Invalid(Why::new("chat.no_page_machine", "no page machine is on record here: chat is not usable yet")))?;
     Ok(Hub { n: h.n, machine: h.machine })

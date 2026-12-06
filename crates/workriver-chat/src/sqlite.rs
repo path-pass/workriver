@@ -363,7 +363,6 @@ impl Port for Sqlite {
         Ok(id)
     }
 
-
     fn message(&self, _: Own, view: &View<'_>, id: &MessageId) -> Result<Option<Message>, Fault> {
         let [prefix, whole] = cut_args(WHOLE);
         Ok(messages(view.conn(), &format!("SELECT {COLUMNS} FROM message m WHERE m.id = ?3"), &[prefix, whole, text(id.as_str())])?.pop())
@@ -466,7 +465,6 @@ impl Port for Sqlite {
         .map_err(fault)?;
         Ok(())
     }
-
 
     fn mention_place_after(&self, _: Own, view: &View<'_>, from: MentionFrom<'_>) -> Result<Option<MentionPlace>, Fault> {
         let (sql, args): (String, Vec<Value>) = match from {
@@ -609,7 +607,7 @@ const UNREAD_IN: &str = "SELECT count(*) FROM message m INDEXED BY message_unrea
 
 /// Chat's notice for the tables a commit changed.
 /// The one mapping from changed tables, and where their rows are, to chat's notice: a
-/// message, its place in the order and a read position are in their channel's project and
+/// message and a read position are in their channel's project and
 /// intent (none for the project's channel), and in their thread when they are in one.
 fn changed(tables: &[Changed<'_>]) -> ChatChanged {
     let mut n = ChatChanged::default();
@@ -624,8 +622,8 @@ fn changed(tables: &[Changed<'_>]) -> ChatChanged {
     n
 }
 
-/// The place of a row of chat's: `(project_id, intent_id, thread_root)`, where the order and
-/// the read positions write an empty text for none.
+/// A chat row's place is `(project_id, intent_id, thread_root)`. Read positions use empty
+/// text for an absent intent or thread root.
 fn conversation(v: &[Option<String>]) -> Option<workriver_unit::Place> {
     let some = |i: usize| v[i].as_deref().filter(|s| !s.is_empty());
     let intent = match some(1) {

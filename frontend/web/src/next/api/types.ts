@@ -169,7 +169,7 @@ export interface Message {
   created_at: string
   /** Its place in the conversation's order, given when it was written. */
   pos: number
-  /** A root's count of placed replies. */
+  /** A root's count of replies. */
   replies?: number | null
 }
 
