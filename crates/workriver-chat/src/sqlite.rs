@@ -502,7 +502,7 @@ fn page_sql(thread: bool, forward: bool) -> String {
              UNION ALL
              SELECT {COLUMNS} FROM message m
               WHERE m.id = ?7 AND m.thread_root IS NULL AND m.project_id = ?3 AND m.intent_id IS ?4 AND m.pos {bound}
-             ORDER BY 16 {order} LIMIT ?6"
+             ORDER BY pos {order} LIMIT ?6"
         )
     } else {
         format!(
@@ -664,7 +664,7 @@ mod tests {
             channel(&c, n, true);
             let ids: Vec<MessageId> = [3, 30, 50].iter().map(|k| MessageId::parse(&format!("0193a000-0000-7000-8000-{k:012x}")).unwrap()).collect();
             let args = [int(0), int(i64::MAX), text(&id_list(&ids))];
-            let got: Vec<i64> = c.prepare(&messages_in_sql()).unwrap().query_map(params_from_iter(args.clone()), |r| r.get(15)).unwrap().map(Result::unwrap).collect();
+            let got: Vec<i64> = c.prepare(&messages_in_sql()).unwrap().query_map(params_from_iter(args.clone()), |r| r.get("pos")).unwrap().map(Result::unwrap).collect();
             assert_eq!(got.len(), 3, "each id asked, by its key, with its pos");
             seen.push(steps(&c, &messages_in_sql(), &args));
         }
@@ -779,7 +779,7 @@ mod tests {
             channel(&c, n, true);
             let at = |forward: bool, bound: i64| {
                 let args = page_args(&ChannelKey { project: ProjectId::parse(P).unwrap(), intent: Some(IntentId::parse(I).unwrap()) }, None, bound, 50, WHOLE);
-                let got: Vec<i64> = c.prepare(&page_sql(false, forward)).unwrap().query_map(params_from_iter(args.clone()), |r| r.get(15)).unwrap().map(Result::unwrap).collect();
+                let got: Vec<i64> = c.prepare(&page_sql(false, forward)).unwrap().query_map(params_from_iter(args.clone()), |r| r.get("pos")).unwrap().map(Result::unwrap).collect();
                 assert_eq!(got.len(), 50);
                 steps(&c, &page_sql(false, forward), &args)
             };
@@ -804,7 +804,7 @@ mod tests {
             let key = ChannelKey { project: ProjectId::parse(P).unwrap(), intent: Some(IntentId::parse(I).unwrap()) };
             let root_id = MessageId::parse(root).unwrap();
             let args = page_args(&key, Some(&root_id), 1, 2, WHOLE);
-            let got: Vec<i64> = c.prepare(&page_sql(true, true)).unwrap().query_map(params_from_iter(args.clone()), |r| r.get(15)).unwrap().map(Result::unwrap).collect();
+            let got: Vec<i64> = c.prepare(&page_sql(true, true)).unwrap().query_map(params_from_iter(args.clone()), |r| r.get("pos")).unwrap().map(Result::unwrap).collect();
             assert_eq!(got, [2, 3]);
             let back = page_args(&key, Some(&root_id), n, 2, WHOLE);
             seen.push([steps(&c, &page_sql(true, true), &args), steps(&c, &page_sql(true, false), &back)]);
@@ -828,7 +828,7 @@ mod tests {
             c.execute("INSERT INTO chat_read VALUES (?1, ?2, '', 'hub', 'then', 'now', ?3)", params![P, I, n - 5]).unwrap();
             let [prefix, whole] = cut_args(WHOLE);
             let args = [prefix, whole, text(P), text(I), Value::Null, int(0), text("hub"), int(50)];
-            let rows: Vec<i64> = c.prepare(&unread_rows_sql()).unwrap().query_map(params_from_iter(args.clone()), |r| r.get(15)).unwrap().map(Result::unwrap).collect();
+            let rows: Vec<i64> = c.prepare(&unread_rows_sql()).unwrap().query_map(params_from_iter(args.clone()), |r| r.get("pos")).unwrap().map(Result::unwrap).collect();
             assert_eq!(rows, ((n - 4)..=n).collect::<Vec<_>>());
             seen.push(steps(&c, &unread_rows_sql(), &args));
         }

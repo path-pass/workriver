@@ -70,7 +70,6 @@ pub struct Merges<'a, B: Backend> {
 
 /// Who a command's posts are by, in the unit opened for its side: built with the rest, but
 /// answered for only when the command posts, so one that posts nothing needs no chat scope.
-/// A turn that is not the caller's is refused at once.
 type Author = Result<Poster, Error>;
 
 fn author(p: &crate::access::Principal<'_>, side: &Side) -> Result<Author, Error> {

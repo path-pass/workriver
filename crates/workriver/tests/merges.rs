@@ -374,13 +374,10 @@ fn at_equal_ranks_requests_are_by_their_id() {
     }
 }
 
-/// README 9.1 item 12 (services.md U10): no command, its help or a built-in guide names
-/// `merge queue`, `merge turn` or `merge return`, and no table holds an order or a turn of a
-/// merge. The commands as pinned in `cli-tree.txt` and the guides the binary embeds
-/// (`skills/`) are read whole; the schema is a new store's. The API's routes are not walked:
-/// nothing lists them.
+/// README 9.1 item 12 covers the built-in guides and a new store's schema here.
+/// The pinned command tree check covers next's merge commands once they enter that tree.
 #[test]
-fn no_command_guide_or_table_holds_a_merge_queue_turn_or_return() {
+fn built_in_guides_and_schema_hold_no_merge_queue_turn_or_return() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = vec![root.join("src/cli/cli-tree.txt")];
     let mut dirs = vec![root.join("../../skills")];

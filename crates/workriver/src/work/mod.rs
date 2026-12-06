@@ -76,7 +76,7 @@ pub const EACH_IN_A_LIST: u32 = 50;
 ///
 /// **What every paged read of `work` and `merges` promises** (R4 a project's intents, R6
 /// an intent's lines, R7 an intent's tasks and each task's findings, evidence and notes, R9
-/// an intent's merge requests, the project's queue with its tail, and a request's
+/// an intent's merge requests, a project's merge requests, and a request's
 /// implementations). A reading is a first page, read with no position, and the pages read
 /// after it, each from the `next` of the one before.
 ///
