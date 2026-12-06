@@ -1,7 +1,7 @@
 // The graph's blocking tiers (perf.md 2); the other frame statistics describe the run.
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { p95 } from './measure'
+import { stats } from './measure'
 
 export function flowPanFrames(positions: string[], ends: number[]) {
   if (positions.length !== 6) throw new Error('incomplete positions for the five two-second segments')
@@ -33,9 +33,8 @@ export function checkFlowReads(intent: string, paths: string[]) {
   }
 }
 
-export function checkFlowTiming(samples: number[]) {
-  const ms = p95(samples)
-  if (ms > 1000) throw new Error(`partial refresh p95 was ${ms} ms (limit 1000 ms)`)
+export function flowUpdateTiming(samples: number[]) {
+  return { update_to_frame_ms: stats(samples), commit_to_frame_ms: 'not measured' }
 }
 
 /** Watch the complete request URL: chat and agent lists name their intent in the query. */
@@ -60,8 +59,8 @@ export function watchDeliveredNode(id: string) {
   watch.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-look'] })
 }
 
-/** Elapsed time from the committed task's UTC timestamp to the page's frame, on the same machine. */
-export function deliveryToFrame(data: string, id: string, drawn: number) {
+/** Elapsed time from the delivered row's pre-commit updated_at to the page's frame, on the same machine. */
+export function updateToFrame(data: string, id: string, drawn: number) {
   const db = new DatabaseSync(join(data, 'workriver.sqlite'), { readOnly: true })
   try {
     const row = db.prepare("SELECT updated_at FROM task WHERE id = ? AND state = 'delivered'").get(id)

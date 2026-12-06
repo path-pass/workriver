@@ -191,6 +191,7 @@ test('item 11: paging up 50 (the top reached → the older page drawn, the ancho
   const off: number[] = []
   // 50 samples and 3 warm-ups, as many as the channel has pages above its first (all on `year`).
   const n = Math.min(50, Math.floor(long.messages / 50) - 4)
+  if (fullYear) expect(n, 'the blocking tier requires 50 paging samples').toBe(50)
   test.skip(n < 1, 'Not measured: no pages left after warm-up')
   const xs = await samples(n, async () => {
     const r = await page.evaluate(async sel => {

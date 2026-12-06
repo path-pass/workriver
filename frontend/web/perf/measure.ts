@@ -46,13 +46,30 @@ export async function target(data = process.env.PERF_DATA, port?: number): Promi
   }
 }
 
-/** The generator's full year has 30,000 tasks and 500,000 messages before the run.
- * Use the measured database's contents: PERF_DATA can also name demo, small, or year/N. */
+/** The seeded marker records a directory, not a profile. Check the actual channel and graph workloads. */
 export function yearData(data = process.env.PERF_DATA): boolean {
   if (!data) return false
   const db = new DatabaseSync(join(data, 'workriver.sqlite'), { readOnly: true })
   try {
-    const row = db.prepare('SELECT (SELECT count(*) FROM task) >= 30000 AND (SELECT count(*) FROM message) >= 500000 AS full').get()
+    const row = db.prepare(`
+      WITH channels AS (
+        SELECT count(*) AS messages FROM message JOIN intent ON intent.id = message.intent_id
+        WHERE thread_root IS NULL GROUP BY intent_id
+      ), largest AS (
+        SELECT intent_id, count(*) AS tasks FROM task JOIN intent ON intent.id = task.intent_id
+        GROUP BY intent_id ORDER BY tasks DESC, intent_id LIMIT 1
+      )
+      SELECT (SELECT count(*) FROM task) >= 30000
+        AND (SELECT count(*) FROM message) >= 500000
+        AND (SELECT max(messages) FROM channels) >= 60000
+        AND (SELECT count(*) FROM channels WHERE messages > 10000) >= 6
+        AND EXISTS (
+          SELECT 1 FROM largest WHERE tasks >= 1500
+            AND (SELECT count(*) FROM line WHERE intent_id = largest.intent_id) >= 120
+            AND (SELECT count(*) FROM finding JOIN task ON task.id = finding.task_id
+                 WHERE task.intent_id = largest.intent_id) >= 4000
+        ) AS full
+    `).get()
     return row?.full === 1
   } finally {
     db.close()

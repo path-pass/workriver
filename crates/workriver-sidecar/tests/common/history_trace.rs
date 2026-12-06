@@ -20,6 +20,10 @@ pub enum Observation {
 #[derive(Default, Serialize, Deserialize)]
 pub struct Trace {
     pub seed: u64,
+    pub only: Option<String>,
+    // Histories saved before simultaneous timers were shuffled used the sorted order.
+    #[serde(default)]
+    pub shuffle_timers: bool,
     // Large prompts can be sent hundreds of times in one history.
     frames: HashMap<String, usize>,
     events: Vec<Observation>,
@@ -28,8 +32,8 @@ pub struct Trace {
 }
 
 impl Trace {
-    pub fn new(seed: u64) -> Self {
-        Self { seed, ..Self::default() }
+    pub fn new(seed: u64, only: Option<String>) -> Self {
+        Self { seed, only, shuffle_timers: true, ..Self::default() }
     }
 
     pub fn load(path: &Path) -> Self {

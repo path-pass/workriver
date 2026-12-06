@@ -1,6 +1,8 @@
 import { act, createElement } from 'react'
 import { createRoot } from 'react-dom/client'
+import { parseSync, Visitor, type ESTree } from 'vite'
 import { describe, expect, it, vi } from 'vitest'
+import { ActDialog } from '../projects/forms'
 import { ManagerLine } from '../projects/ManagerLine'
 import * as calls from './calls'
 import { Refused } from './client'
@@ -41,6 +43,86 @@ describe('every action is one at a time and shows its refusal in place', () => {
     expect(one.error).toBeNull()
     release()
     await next
+  })
+
+  it('each project and intent write is in a runner callback or an ActDialog submit callback', () => {
+    const sources = import.meta.glob<string>(['../**/*.{ts,tsx}', '!../**/*.test.{ts,tsx}'], { query: '?raw', import: 'default', eager: true })
+    const writes = new Set<string>()
+    // Read and write functions live together. Only POSTs and signing out need the runner.
+    for (const block of sources['./calls.ts'].split(/\n(?=export )/)) {
+      const name = /^export const (\w+) =/.exec(block)?.[1]
+      if (name && /http\(\)\.(post|signOut)\b/.test(block)) writes.add(name)
+    }
+    const seen = new Set<string>()
+    const outside: string[] = []
+    for (const [file, source] of Object.entries(sources)) {
+      const namespaces = new Set<string>()
+      const names = new Map<string, string>()
+      const runners = new Set<string>()
+      const guarded: ESTree.ArrowFunctionExpression[] = []
+      const { program, errors } = parseSync(file, source)
+      expect(errors, file).toEqual([])
+      for (const item of program.body) {
+        if (item.type !== 'ImportDeclaration' || !item.source.value.endsWith('/calls')) continue
+        for (const spec of item.specifiers) {
+          if (spec.type === 'ImportNamespaceSpecifier') namespaces.add(spec.local.name)
+          if (spec.type === 'ImportSpecifier' && spec.imported.type === 'Identifier') names.set(spec.local.name, spec.imported.name)
+        }
+      }
+      new Visitor({
+        VariableDeclarator({ id, init }) {
+          if (id.type === 'Identifier' && init?.type === 'CallExpression' && init.callee.type === 'Identifier' && init.callee.name === 'useAct') runners.add(id.name)
+        },
+        JSXOpeningElement({ name, attributes }) {
+          if (name.type !== 'JSXIdentifier' || name.name !== 'ActDialog') return
+          for (const attr of attributes) {
+            if (attr.type === 'JSXAttribute' && attr.name.type === 'JSXIdentifier' && attr.name.name === 'onSubmit'
+              && attr.value?.type === 'JSXExpressionContainer' && attr.value.expression.type === 'ArrowFunctionExpression') guarded.push(attr.value.expression)
+          }
+        },
+        CallExpression(node) {
+          const { callee } = node
+          let write: string | undefined
+          if (callee.type === 'Identifier') write = names.get(callee.name)
+          if (callee.type === 'MemberExpression' && callee.object.type === 'Identifier' && callee.property.type === 'Identifier') {
+            if (namespaces.has(callee.object.name)) write = callee.property.name
+            if (runners.has(callee.object.name) && callee.property.name === 'run' && node.arguments[0]?.type === 'ArrowFunctionExpression') guarded.push(node.arguments[0])
+          }
+          if (write && writes.has(write)) {
+            seen.add(write)
+            if (!guarded.some(fn => fn.start <= node.start && node.end <= fn.end)) {
+              outside.push(`${file}:${source.slice(0, node.start).split('\n').length} ${write}`)
+            }
+          }
+        },
+      }).visit(program)
+    }
+    expect(writes.size).toBeGreaterThan(0)
+    expect(seen).toEqual(writes)
+    expect(outside).toEqual([])
+  })
+
+  it('submitting an action dialog twice while pending invokes its write once', async () => {
+    const root = createRoot(document.createElement('div'))
+    let resolve!: () => void
+    const pending = new Promise<void>(ok => { resolve = ok })
+    const submit = vi.fn(() => pending)
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    try {
+      await act(() => root.render(createElement(ActDialog, {
+        open: true, title: 'Edit intent', submit: 'Save', onSubmit: submit, onOpenChange: () => {}, children: null,
+      })))
+      const form = document.querySelector('form')!
+      act(() => {
+        form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+        form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      })
+      expect(submit).toHaveBeenCalledTimes(1)
+    } finally {
+      await act(async () => resolve())
+      act(() => root.unmount())
+      vi.unstubAllGlobals()
+    }
   })
 
   it('pressing start again twice sends one manager start and shows its refusal on the row', async () => {

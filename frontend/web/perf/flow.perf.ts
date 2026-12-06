@@ -14,7 +14,7 @@
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { expect, test, type Browser, type Page, type Request } from '@playwright/test'
-import { checkFlowPan, checkFlowReads, checkFlowTiming, deliveryToFrame, flowPanFrames, watchDeliveredNode } from './flowChecks'
+import { checkFlowPan, checkFlowReads, flowUpdateTiming, updateToFrame, flowPanFrames, watchDeliveredNode } from './flowChecks'
 import { report, samples, settledPage, stats, target, yearData, yearRequired } from './measure'
 
 let t: Awaited<ReturnType<typeof target>>
@@ -30,7 +30,7 @@ test.afterAll(async () => t.stop())
 async function largest(): Promise<typeof large> {
   if (process.env.PERF_DATA) {
     const db = `file:${join(process.env.PERF_DATA, 'workriver.sqlite')}?immutable=1`
-    const row = execFileSync('sqlite3', [db, "SELECT i.project_id, t.intent_id, count(*) FROM task t JOIN intent i ON i.id = t.intent_id GROUP BY t.intent_id ORDER BY 3 DESC LIMIT 1"], { encoding: 'utf8' }).trim()
+    const row = execFileSync('sqlite3', [db, "SELECT i.project_id, t.intent_id, count(*) FROM task t JOIN intent i ON i.id = t.intent_id GROUP BY t.intent_id ORDER BY 3 DESC, t.intent_id LIMIT 1"], { encoding: 'utf8' }).trim()
     const [project, intent, n] = row.split('|')
     return { project: project!, intent: intent!, tasks: Number(n) }
   }
@@ -286,8 +286,8 @@ test('item 12 on the graph: 10 s of scrolling', async ({ page, browserName }) =>
 })
 
 // Needs both the user's post (W22) for the scripted delivery and scoped work notices (A7).
-// The fixture store gives the committed task's timestamp. The page marks its first frame with the new state.
-test.fixme('item 15: a task’s change to its node, and only that view’s requests', async ({ page, browserName }) => {
+// The fixture records the row update before commit. The page marks its first frame with the new state.
+test.fixme('item 15: row update to node drawn and scoped reads (commit to frame not measured)', async ({ page, browserName }) => {
 
   test.skip(!yearData(), yearRequired)
   const parts = await t.d.api.get(`/api/intents/${large.intent}`)
@@ -318,13 +318,12 @@ test.fixme('item 15: a task’s change to its node, and only that view’s reque
       const mark = performance.getEntriesByName('delivered-node')[0]
       return mark && performance.timeOrigin + mark.startTime
     }, undefined, { timeout: 60_000 })
-    const ms = deliveryToFrame(t.data, id, await drawn.jsonValue())
+    const ms = updateToFrame(t.data, id, await drawn.jsonValue())
     await settledPage(page)
     page.off('request', track)
     checkFlowReads(large.intent, paths)
     reads.push(paths.length)
     return ms
   })
-  report({ item: '15 a task’s change to its node (commit → node drawn), and the requests it made', browser: browserName, data: t.data, ms: stats(xs), reads_per_change: stats(reads.slice(3)) })
-  checkFlowTiming(xs)
+  report({ item: '15 a task’s change to its node (row update → node drawn), and the requests it made', browser: browserName, data: t.data, ...flowUpdateTiming(xs), reads_per_change: stats(reads.slice(3)) })
 })

@@ -343,7 +343,7 @@ impl History {
     /// A broken invariant, by its name. `SIDECAR_ONLY=<name>` checks that one alone, so
     /// each can be shown failing on its own.
     fn violate(&self, name: &str, what: &str) {
-        if std::env::var("SIDECAR_ONLY").is_ok_and(|o| o != name) {
+        if self.trace.only.as_deref().is_some_and(|only| only != name) {
             return;
         }
         self.fail(&format!("[{name}] {what}"));
@@ -586,6 +586,21 @@ impl History {
         self.timers.values().copied().chain(self.ending.as_ref().map(|e| e.e.next_due())).min()
     }
 
+    fn due_timers(&mut self) -> Vec<Timer> {
+        let mut due: Vec<Timer> = self.timers.iter().filter(|(_, at)| **at <= self.now).map(|(t, _)| *t).collect();
+        due.sort_by_key(|t| match t {
+            Timer::Flush => (0, 0),
+            Timer::Head => (1, 0),
+            Timer::Adapter(n) => (2, u64::from(*n)),
+            Timer::Exit => (3, 0),
+            Timer::Request(n) => (4, *n),
+        });
+        if self.trace.shuffle_timers {
+            self.rng.shuffle(&mut due);
+        }
+        due
+    }
+
     /// The next outside event comes `d` from now: what the loop does for itself before it.
     fn advance(&mut self, d: Duration) {
         let until = self.now + d;
@@ -595,15 +610,7 @@ impl History {
                 break;
             }
             self.now = self.now.max(w);
-            let mut due: Vec<Timer> = self.timers.iter().filter(|(_, at)| **at <= self.now).map(|(t, _)| *t).collect();
-            due.sort_by_key(|t| match t {
-                Timer::Flush => (0, 0),
-                Timer::Head => (1, 0),
-                Timer::Adapter(n) => (2, u64::from(*n)),
-                Timer::Exit => (3, 0),
-                Timer::Request(n) => (4, *n),
-            });
-            for t in due {
+            for t in self.due_timers() {
                 self.timers.remove(&t);
                 self.input(Input::Timer(t));
             }
@@ -1612,13 +1619,41 @@ fn exercise(h: &mut History) {
 }
 
 #[test]
+fn simultaneous_timers_vary_across_seeds_and_repeat_within_a_seed() {
+    let mut orders = HashSet::new();
+    let mut h = History::new(Trace::new(0, None));
+    for seed in 0..32 {
+        let mut sample = |timers: [Timer; 2]| {
+            h.rng = fastrand::Rng::with_seed(seed);
+            h.timers = timers.into_iter().map(|t| (t, h.now)).collect();
+            h.due_timers()
+        };
+        let order = sample([Timer::Flush, Timer::Head]);
+        assert_eq!(order, sample([Timer::Head, Timer::Flush]));
+        orders.insert(order);
+    }
+    assert_eq!(orders.len(), 2, "both simultaneous timer orders must be exercised");
+}
+
+#[test]
 fn a_recorded_pipe_history_replays_every_core_input() {
-    let mut original = History::new(Trace::new(1));
+    let mut original = History::new(Trace::new(1, Some("batch".into())));
     exercise(&mut original);
     assert!(original.started_harness && original.fence.is_some());
     let file = tempfile::NamedTempFile::new().unwrap();
     original.trace.save(file.reopen().unwrap());
-    exercise(&mut History::new(Trace::load(file.path())));
+    let saved: Value = serde_json::from_reader(file.reopen().unwrap()).unwrap();
+    assert_eq!(saved["only"], "batch", "the trace must record the invariant selection");
+    let loaded = History::new(Trace::load(file.path()));
+    loaded.violate("different", "this violation was suppressed while recording");
+    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| loaded.violate("batch", "selected"))).is_err());
+    let replay = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "the_sidecar_keeps_its_invariants_under_random_histories"])
+        .env_remove("SIDECAR_ONLY")
+        .env("SIDECAR_REPLAY", file.path())
+        .output().unwrap();
+    let report = String::from_utf8_lossy(&replay.stdout);
+    assert!(replay.status.success() && report.contains("1 passed"), "{report}");
 }
 
 #[test]
@@ -1635,7 +1670,7 @@ fn the_sidecar_keeps_its_invariants_under_random_histories() {
     let keep_going = std::env::var("SIDECAR_KEEP_GOING").is_ok();
     let mut failed = Vec::new();
     for seed in seeds {
-        let mut h = History::new(recorded.take().unwrap_or_else(|| Trace::new(seed)));
+        let mut h = History::new(recorded.take().unwrap_or_else(|| Trace::new(seed, std::env::var("SIDECAR_ONLY").ok())));
         let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             exercise(&mut h);
         }));
