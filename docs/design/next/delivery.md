@@ -1,4 +1,4 @@
-# next, revision 3.5: delivery — everything sent to an agent
+# next: delivery — everything sent to an agent
 
 **Status: FIXED NOW.** The main document is [README.md](README.md). This file is the one
 place that defines how something sent to an agent goes from written to dealt with. Every
@@ -26,7 +26,7 @@ The page used plain names. These are the fixed terms, used in every file.
 
 | The page said | Term | Stored as |
 |---|---|---|
-| A thing | **delivery**: one thing sent to one agent | One row of `delivery` ([data.md](data.md) section 6.2) |
+| A thing | **delivery**: one thing sent to one agent | One row of `delivery` ([data.md](data.md) section 6.1) |
 | Its four kinds | **message**, **answer**, **stop**, **close** | `delivery.kind` |
 | The agent program | **harness** | — |
 | The supervisor | **sidecar** | — |
@@ -149,7 +149,7 @@ Kinds: M message, A answer, St stop, C close.
 | 7 | `waiting` | A `take` from the bound sidecar of the agent's present start, and this is the first by B6 among those that have no other attempt of their kind on their object in progress and whose condition the situation meets | all | 1. `handed`. 2. Only after the commit, `ask` with the content. 3. The sidecar makes the attempt | `handed` | B4, B5, B6 |
 | 8 | `waiting` | The sender takes it back | M | `taken_back`. The answer says what really happened | `taken_back` | B2 |
 | 9 | `waiting`, `unclaimed` | Its object is gone (B1): its agent is closed, **one event however it came about** (a close of its present start was written, row 1; its sidecar's own `closed`; the sweep's end, row 18a): reason `agent_closed`; a stop's turn ended; an answer's request ended or was answered; the sidecar of its start is gone (an answer, a stop); a role's intent is abandoned, done or gone. Or a role's holder was closed or replaced before an attempt was recorded | M A St | **In the unit that records the object's end**: `moot` and the reason. A role's message whose holder went goes back instead, with its numbers kept: its object is not fixed again, and a new holder takes it at once | `moot` / `unclaimed` | B2; B1 for the role |
-| 10 | `waiting` | The sidecar of the agent's start is gone, or the data service, the machine service or the machine dies; the agent starts again; and the object is not gone: a message, a close | M C | Nothing. It keeps its numbers: **a waiting message belongs to the agent** and is handed to its next start. (An answer or a stop: its object went with the sidecar, row 9. A close is about the processes, which may outlive the sidecar: the start's `closed` (row 13, 6c) or, with its sidecar dead, row 18) | unchanged | B3: no evidence; B1: the object is not gone |
+| 10 | `waiting` | The sidecar of the agent's start is gone, or the data service, the machine service or the machine dies; and the object is not gone: a message, a close | M C | Nothing. It keeps its numbers: **a waiting message belongs to the agent** and is handed to its next start. (An answer or a stop: its object went with the sidecar, row 9. A close is about the processes, which may outlive the sidecar: the start's `closed` (row 13, 6c) or, with its sidecar dead, row 18) | unchanged | B3: no evidence; B1: the object is not gone |
 | 12 | `handed` | The same sidecar connects again | all | Nothing. `owed` gives it the same deliveries; it answers from its file and never acts twice | unchanged | B4 |
 | 13 | `handed` | The sidecar reports the kind's evidence of done: the processes are gone (C: the start's `closed`); the request ended with the answer written (A) | A C | `effect`. The same unit settles what it affects (section 7); the start's `closed` settles nothing of its own, since it ends every close of the start itself | `effect` | B3 |
 | 14 | `handed` | The sidecar reports that the harness refused it outright | M A St | `no_effect`, `refused` | `no_effect` | B2: tried, known not true |
@@ -287,7 +287,9 @@ is known dead, or is replaced by a new start, in the unit that records it:
 | A message that waits | Nothing: it belongs to the agent, and its next start is handed it (row 10) |
 | A close of that start | Rows 18 and 18a |
 
-The agent is started again without waiting for anything of the old sidecar.
+Nothing of the old sidecar is waited for. Whether the agent is started is decided by the
+rules that start agents ([permissions.md](permissions.md) X1, X10, X12;
+[services.md](services.md) 5.3).
 
 ## 6. The order
 
@@ -346,7 +348,7 @@ Nothing here is a rule. Each line is what the base rules give for a case.
 | A message was handed, and its sidecar reports that it was never written | It waits again, in its old place (row 14a). Nobody is told: nothing failed. It can be taken back again (row 8) | B4, B2 |
 | A message was written, and whether the harness took it is not known | `unknown`. It is never given again by itself; its sender learns of it and may write again | B4, B7 |
 | An answer or a stop was handed, and its sidecar reports that it was never written | `moot`, with the reason: there is nothing to wait for | B1, B2 |
-| The sidecar died, or its machine service restarted, with a delivery `handed` | `unknown`, and its sender is told. Nothing of the dead sidecar is read. The agent is started all the same, and what waits is handed to the new start | B2 |
+| The sidecar died, or its machine service restarted, with a delivery `handed` | `unknown`, and its sender is told. Nothing of the dead sidecar is read or waited for. Whether the agent is started is X1, X10, X12's ([permissions.md](permissions.md)); what waits is handed to its next start | B2 |
 | An `unknown`, and the agent came back | It stays `unknown`: only the sidecar it was handed to can report evidence that names it | B3 |
 | The quota is used up (decision 89) | The situation says not free; messages wait. When the harness says the account may be used again the sidecar takes. The message whose turn hit the limit was echoed, so it is `effect` | B5, B2 |
 | An agent is restarted and told so (decisions 90, 94) | The restart message is a system message of level 1 with the written number of the moment it is written. Level-1 messages that waited earlier are handed before it: the agent can act on one before it is told it was restarted | B6 |
@@ -476,5 +478,5 @@ None is reopened, except the one whose record decision 116 corrects.
 | 88, 95: a sidecar that does not answer; the user's sweep | Unchanged. A sweep is not a delivery: it names processes and the machine's service carries it out |
 | 98, 99: raw frames | Unchanged; the file is also the evidence |
 | 101: the page's three columns | Unchanged. The page shows the five words, a waiting message's place and wait, and an agent's hold |
-| 71, 113: resending | Removed: whoever wants a thing sent again writes again, an ordinary new message |
+| 71, 113: resending | None ([services.md](services.md) U10): whoever wants a thing sent again writes again, an ordinary new message |
 | 115: a failed message whose sender cannot be told | Replaced by 117 and 118 (section 10) |

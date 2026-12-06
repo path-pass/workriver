@@ -1,4 +1,4 @@
-# next, revision 3.5: the user's inputs
+# next: the user's inputs
 
 **Status: FIXED NOW.** The main document is [README.md](README.md).
 
@@ -220,7 +220,7 @@ An answer is a delivery of kind `answer` ([delivery.md](delivery.md)); there is 
   pending, each of them is still held back until that one is settled.
 - **A request opened by a turn that was already running when its team finished is still a
   request**: it is opened, shown and answered as any other, and blocks `intent done` until
-  it settles. A notice of a new request for a generation that is closed is dropped.
+  it settles. A notice of a new request for a start that is closed is dropped.
 - No timeout, with the one exception below (a `denied` request). workriver never answers
   for the user. An agent never answers for another.
 - **Two kinds that are not an approval of an operation use this same request and answer** ([sidecar.md](sidecar.md) section 5.5; the user's decisions 91, 92 and 100).
@@ -307,7 +307,7 @@ What the writing unit does with each ([delivery.md](delivery.md) rows 1, 6a, 6c)
 
 | Kind | When written | Otherwise |
 |---|---|---|
-| `stop` | The agent is at that start and the row records no end of that turn: `waiting` (also while the row is `lost`, `starting` or `waiting_quota`: those say nothing of the turn, and the stop is handed when a binding takes it) | `moot`: `no_target` (no such agent, or a turn above the row's), `agent_restarted`, `agent_closed` (a close arrived for it, or it is closed), `turn_ended` **only from an end the row records**: a later turn, that turn's end (`agent.ended_turn`, which a lost connection does not erase), or the generation known dead. The first that applies, in the order of [delivery.md](delivery.md) section 4.1 |
+| `stop` | The agent is at that start and the row records no end of that turn: `waiting` (also while the row is `lost`, `starting` or `waiting_quota`: those say nothing of the turn, and the stop is handed when a binding takes it) | `moot`: `no_target` (no such agent, or a turn above the row's), `agent_restarted`, `agent_closed` (a close was written for it, or it is closed), `turn_ended` **only from an end the row records**: a later turn, that turn's end (`agent.ended_turn`, which a lost connection does not erase), or the start known dead. The first that applies, in the order of [delivery.md](delivery.md) section 4.1 |
 | `close` | The agent **is at that start** (**including while it is `starting`**): `waiting`. Already closed: `effect`, from the recorded outcome | `moot`: `no_target`; `agent_restarted` when it has moved to a newer start: the user never saw that one, and a stale close never changes it |
 | `sweep` | Taken up always; it acts only on the processes it names | Each is checked again at the signal |
 
@@ -339,8 +339,8 @@ the close is accounted for):
 - Every other waiting delivery of that agent ends in the same unit, and a role's message
   goes back to its role ([delivery.md](delivery.md), row 9).
 - **What the user closed, only the user starts again**, and only by a start request of the
-  user newer than the close: `intent.human_try` above `team.tried` (for a manager, whom only the user starts,
-  `project.start_try` above its `launch_try`). A start request saved before the close
+  user newer than the close: `intent.start_try` above `team.tried` (for a manager, whom only the user starts,
+  `project.start_try` above its `launch_try`); after that close only the user may raise it (W13). A start request saved before the close
   does not count: the close used it up. The manager's `intent start-again` is refused for a teamlead the user
   closed.
 - **The user's close counts over one that is not the user's.** When workriver's or an
@@ -351,9 +351,11 @@ the close is accounted for):
 - **Nothing starts the agent while its close is not accounted for**: a new start is claimed only
   after the close is accounted for, and a start request made meanwhile is kept, not
   used up ([runtime.md](runtime.md) section 12.4).
-- An agent that died by itself is recovered as before, and one whose machine service
-  restarted starts again with it ([services.md](services.md) 5.3). A close of workriver's own
-  never keeps an agent closed against a start that its rules call for.
+- An agent is started again only by the rules that start agents
+  ([permissions.md](permissions.md) X1, X10, X12): a manager or a teamlead whose process
+  died, and a worker too when its sidecar ended because its machine service restarted
+  ([services.md](services.md) 5.3). A close of workriver's own never keeps an agent closed
+  against a start that its rules call for.
 - While a teamlead is closed its intent shows it; the workers may finish and deliver what
   they hold.
 
@@ -369,11 +371,11 @@ before a stop.
 
 - Abandoning, superseding, splitting, delegating an intent, starting again: these change the
   `intent` or `project` row itself.
-- A merge: the manager writes the order and the turn (`merge`); the team writes the result
-  (`merge_result`).
+- A merge request and its result: the teamlead writes them (`merge_request`,
+  `merge_result`; [README.md](README.md) section 5.6).
 - The user's view of a finding, a request to the teamlead: said in a channel.
-- "Detect again" and the behaviour test on the machine page: a call to that machine
-  ([permissions.md](permissions.md) section 7).
+- "Detect again" and the behaviour test on the machine page: an order to that machine
+  ([permissions.md](permissions.md) W33, W34, O5).
 
 ## 4. The case table
 
@@ -464,9 +466,9 @@ in progress before `state stopped`, then releases its lock and exits
 
 ### 4.8 The sidecar is gone: it died, or its machine service restarted
 
-No file of it is read ([delivery.md](delivery.md) section 5.2). The agent is started
-again unless a close of it stands: after a machine service's restart at once
-([services.md](services.md) 5.3), else by the rules of [runtime.md](runtime.md) section 7.
+No file of it is read, and nothing of it is waited for ([delivery.md](delivery.md)
+section 5.2). Whether the agent is started is decided by the rules that start agents
+([permissions.md](permissions.md) X1, X10, X12; [services.md](services.md) 5.3).
 
 | Kind | State | The page shows | The system | The user |
 |---|---|---|---|---|
