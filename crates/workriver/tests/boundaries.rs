@@ -196,34 +196,3 @@ fn key_names_and_own_words_do_not_count() {
     assert_eq!(without_keys(FACADE.0, "mod herdr;\nuse herdr as adapter;\n/// Herdr\n    mod herdr;", &keys), "/// Herdr\n    mod herdr;");
     assert!(names("in its pane.", "pane") && names("Panes", "pane") && !names("panel", "pane") && !names("a_pane", "pane"));
 }
-
-/// code.md section 5 item 8: a reaction is not authorized at run time. No module that
-/// performs reactions authorizes as workriver, or names a reaction's action of the
-/// inventory (section 7.3) to authorize it under another name.
-#[test]
-fn no_reaction_is_authorized_at_run_time() {
-    let root = root();
-    let reactions: Vec<String> = workriver::access::rows()
-        .iter()
-        .filter(|r| r.section == workriver::access::Section::Reaction)
-        .flat_map(|r| r.actions.iter().map(|a| format!("Action::{a:?}")))
-        .collect();
-    assert!(reactions.iter().any(|a| a == "Action::SpawnLaunch"), "{reactions:?}");
-    let mut found = Vec::new();
-    for dir in ["agents", "delivery", "work", "merges", "projects"] {
-        for f in sources(&root.join("crates/workriver/src").join(dir), &["rs"]) {
-            let text = std::fs::read_to_string(&f).unwrap();
-            let rel = f.strip_prefix(&root).unwrap().display().to_string();
-            if text.contains("authorize(&Principal::workriver()") {
-                found.push(format!("{rel}: authorize(&Principal::workriver()"));
-            }
-            found.extend(reactions.iter().filter(|a| names_action(&text, a)).map(|a| format!("{rel}: {a}")));
-        }
-    }
-    assert!(found.is_empty(), "a reaction authorized at run time: {found:?}");
-}
-
-/// `text` names `action` (`Action::StopTeam`) as a whole path, not as the start of a longer one.
-fn names_action(text: &str, action: &str) -> bool {
-    text.match_indices(action).any(|(i, _)| !text[i + action.len()..].starts_with(|c: char| c.is_alphanumeric() || c == '_'))
-}

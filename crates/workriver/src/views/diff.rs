@@ -1,6 +1,6 @@
 //! `lines/{id}/diff` (R17; page.md 5.2 and 21.3's A5a): a line's change against its base, or
 //! one commit of it, and the line's commits, read by `workriver-scan` at its repository's
-//! place on this machine (`projects::places`: P11, on one machine the same function locally).
+//! place on this machine (`projects::places`, under R17's ReadDiff).
 //!
 //! **One reading is one snapshot** (rule 4): it is read between two commits, where the line's
 //! branch meets its base and the branch's tip, resolved by the first page; a position carries
@@ -110,8 +110,8 @@ struct Code {
     branch: String,
 }
 
-/// R17 for the line, and where its code is: on the line's team's machine (P11), which is
-/// this one, at its repository's place here. A line that names no repository and branch
+/// R17 for the line, and where its code is: on the line's team's machine, which is this
+/// one, at its repository's place here. A line that names no repository and branch
 /// produces no code.
 fn code(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, me: &MachineId, data: &Path, id: &LineId) -> Result<Code, Error> {
     let p = c.principal(view)?;

@@ -9,11 +9,12 @@ mod permissions;
 
 use node::*;
 use workriver::access::chat::{Channel, Place};
-use workriver::access::{self, Action, AgentRef, BlindTask, Caller, Error, Principal, Role, TaskRef, Target, Who};
+use workriver::access::{self, Action, AgentRef, BlindTask, Caller, Error, Principal, Reaction, Role, TaskRef, Target, Who};
 use workriver::ids::{AgentId, Fresh, IntentId, MessageId, ProjectId, TaskId};
 use workriver_unit::Backend;
 
 use Action as A;
+use Reaction as R;
 
 /// Actions and targets exercised by the authorization tests. A bare caller needs no
 /// scope; "second" is the scope for a row that relates two objects.
@@ -108,26 +109,31 @@ const CASES: &[(&str, &[Action], &str)] = &[
     ("S6", &[A::SidecarTurnEnded], "sidecar:its-agent"),
     ("S7", &[A::SidecarClosed], "sidecar:its-agent"),
     ("S8", &[A::SidecarNotice], "sidecar:its-agent"),
-    ("X1", &[A::StartTeam], "workriver"),
-    ("X2", &[A::StopTeam], "workriver"),
-    ("X3", &[A::CloseFinishedTeamlead], "workriver"),
-    ("X5", &[A::AcceptInput], "workriver"),
-    ("X6", &[A::Dispatch], "workriver"),
-    ("X7", &[A::Reconcile], "workriver"),
-    ("X8", &[A::HandMessage], "workriver"),
-    ("X9", &[A::PostForRecord], "workriver"),
-    ("X10", &[A::RecoverAgent], "workriver"),
-    ("X11", &[A::CompleteLaunch], "workriver"),
-    ("X12", &[A::StartStopManagers], "workriver"),
-    ("X13", &[A::DetectHarnesses], "workriver"),
-    ("X14", &[A::SendReminder], "workriver"),
-    ("X16", &[A::MarkRequestsGone], "workriver"),
-    ("X17", &[A::MakeGateWait], "workriver"),
-    ("X18", &[A::RecordSidecarNotice], "workriver"),
-    ("X19", &[A::OpenSettleApproval], "workriver"),
-    ("X22", &[A::RecordCheck], "workriver"),
-    ("X23", &[A::CarryOutTeamleadOrder], "workriver"),
-    ("X25", &[A::SpawnLaunch], "workriver"),
+];
+
+/// The rows of section 7.3, after the others: each names its reaction, which no
+/// `authorize` takes (code.md section 5 item 8), so they have no behavioural case.
+const REACTIONS: &[(&str, Reaction)] = &[
+    ("X1", R::StartTeam),
+    ("X2", R::StopTeam),
+    ("X3", R::CloseFinishedTeamlead),
+    ("X5", R::AcceptInput),
+    ("X6", R::Dispatch),
+    ("X7", R::Reconcile),
+    ("X8", R::HandMessage),
+    ("X9", R::PostForRecord),
+    ("X10", R::RecoverAgent),
+    ("X11", R::CompleteLaunch),
+    ("X12", R::StartStopManagers),
+    ("X13", R::DetectHarnesses),
+    ("X14", R::SendReminder),
+    ("X16", R::MarkRequestsGone),
+    ("X17", R::MakeGateWait),
+    ("X18", R::RecordSidecarNotice),
+    ("X19", R::OpenSettleApproval),
+    ("X22", R::RecordCheck),
+    ("X23", R::CarryOutTeamleadOrder),
+    ("X25", R::SpawnLaunch),
 ];
 
 fn who(word: &str) -> Who {
@@ -293,12 +299,17 @@ fn row_id(r: Result<&'static access::Row, Error>) -> Result<&'static str, Error>
 #[test]
 fn the_behavioural_cases_cover_every_inventory_action() {
     let code: Vec<&str> = access::rows().iter().map(|r| r.id).collect();
-    let text: Vec<&str> = CASES.iter().map(|t| t.0).collect();
+    let text: Vec<&str> = CASES.iter().map(|t| t.0).chain(REACTIONS.iter().map(|t| t.0)).collect();
     assert_eq!(code, text);
     for (id, actions, _) in CASES {
         let row = access::rows().iter().find(|r| r.id == *id).unwrap();
-        assert_eq!(row.actions, *actions, "{id}");
+        assert_eq!((row.actions, row.reaction), (*actions, None), "{id}");
         assert_eq!(row.needs_page_machine(), id.starts_with('W'), "{id}: only section 3 needs the page machine serving");
+    }
+    for (id, reaction) in REACTIONS {
+        let row = access::rows().iter().find(|r| r.id == *id).unwrap();
+        assert_eq!((row.section, row.actions, row.reaction), (access::Section::Reaction, &[][..], Some(*reaction)), "{id}");
+        assert!(row.allowed.iter().all(|(who, _)| *who == Who::Workriver), "{id}");
     }
 }
 
@@ -406,9 +417,9 @@ fn section_8_a_credential_serves_one_purpose() {
                 }
             }
         }
-        // Workriver itself does only section 7.3.
+        // Workriver itself does only section 7.3, whose reactions are no action: no row allows it.
         let workriver = &principals[7];
-        for row in access::rows().iter().filter(|r| r.section != access::Section::Reaction) {
+        for row in access::rows() {
             for action in row.actions {
                 assert!(access::authorize(workriver, *action, &Target::project(&w.p1)).is_err(), "workriver {action}");
             }

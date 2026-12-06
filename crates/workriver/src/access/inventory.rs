@@ -109,31 +109,10 @@ pub enum Action {
     SidecarTurnEnded,
     SidecarClosed,
     SidecarNotice,
-    // Section 7.3: reactions.
-    StartTeam,
-    StopTeam,
-    CloseFinishedTeamlead,
-    AcceptInput,
-    Dispatch,
-    Reconcile,
-    HandMessage,
-    PostForRecord,
-    RecoverAgent,
-    CompleteLaunch,
-    StartStopManagers,
-    DetectHarnesses,
-    SendReminder,
-    MarkRequestsGone,
-    MakeGateWait,
-    RecordSidecarNotice,
-    OpenSettleApproval,
-    RecordCheck,
-    CarryOutTeamleadOrder,
-    SpawnLaunch,
 }
 
 impl Action {
-    /// The action's name as permissions.md writes it, or the reaction's.
+    /// The action's name as permissions.md writes it.
     pub fn name(self) -> &'static str {
         use Action::*;
         match self {
@@ -222,6 +201,48 @@ impl Action {
             SidecarTurnEnded => "sidecar turn_ended",
             SidecarClosed => "sidecar closed",
             SidecarNotice => "sidecar notice",
+        }
+    }
+}
+
+impl fmt::Display for Action {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// One reaction of section 7.3, which workriver performs as itself. It is not an
+/// [`Action`]: [`authorize`] takes no reaction, so none is authorized at run time
+/// (code.md section 5 item 8). Its row is listed all the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Reaction {
+    StartTeam,
+    StopTeam,
+    CloseFinishedTeamlead,
+    AcceptInput,
+    Dispatch,
+    Reconcile,
+    HandMessage,
+    PostForRecord,
+    RecoverAgent,
+    CompleteLaunch,
+    StartStopManagers,
+    DetectHarnesses,
+    SendReminder,
+    MarkRequestsGone,
+    MakeGateWait,
+    RecordSidecarNotice,
+    OpenSettleApproval,
+    RecordCheck,
+    CarryOutTeamleadOrder,
+    SpawnLaunch,
+}
+
+impl Reaction {
+    /// The reaction as permissions.md names it.
+    pub fn name(self) -> &'static str {
+        use Reaction::*;
+        match self {
             StartTeam => "start a team",
             StopTeam => "stop a team",
             CloseFinishedTeamlead => "close a finished team's teamlead",
@@ -243,12 +264,6 @@ impl Action {
             CarryOutTeamleadOrder => "carry out a teamlead's stop or close",
             SpawnLaunch => "spawn a claimed launch",
         }
-    }
-}
-
-impl fmt::Display for Action {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.name())
     }
 }
 
@@ -322,6 +337,8 @@ pub struct Row {
     /// intents): the scope the second object, [`Target::second`], must be in too. It must
     /// be named, also for a principal whose scope is "—".
     pub second: Option<Scope>,
+    /// A row of section 7.3 names its reaction here and no action.
+    pub reaction: Option<Reaction>,
 }
 
 impl Row {
@@ -468,8 +485,9 @@ fn within(p: &Principal<'_>, scope: Scope, t: &Target) -> bool {
 }
 
 use Action as A;
+use Reaction as R;
 use Scope as S;
-use Section::*;
+use Section::{Local, PageMachine, Read, TeamMachine};
 use Who::*;
 
 const ANY: &[Scope] = &[S::Any];
@@ -489,12 +507,17 @@ const INTENT_READ: &[(Who, &[Scope])] = &[(User, ANY), (Manager, PROJECT), (Team
 const CHAT_READ: &[(Who, &[Scope])] = &[(User, ANY), (Manager, READS), (Teamlead, READS), (Worker, READS), (BlindWorker, READS)];
 
 const fn row(id: &'static str, section: Section, actions: &'static [Action], allowed: &'static [(Who, &'static [Scope])]) -> Row {
-    Row { id, section, actions, allowed, second: None }
+    Row { id, section, actions, allowed, second: None, reaction: None }
 }
 
 /// A row that relates two objects: the second's scope is `second`.
 const fn pair(id: &'static str, section: Section, actions: &'static [Action], allowed: &'static [(Who, &'static [Scope])], second: Scope) -> Row {
-    Row { id, section, actions, allowed, second: Some(second) }
+    Row { id, section, actions, allowed, second: Some(second), reaction: None }
+}
+
+/// A row of section 7.3: workriver itself performs `reaction`.
+const fn reaction(id: &'static str, reaction: Reaction) -> Row {
+    Row { id, section: Section::Reaction, actions: &[], allowed: WORKRIVER, second: None, reaction: Some(reaction) }
 }
 
 static INVENTORY: &[Row] = &[
@@ -600,24 +623,24 @@ static INVENTORY: &[Row] = &[
     row("S7", Section::Sidecar, &[A::SidecarClosed], SIDECAR),
     row("S8", Section::Sidecar, &[A::SidecarNotice], SIDECAR),
     // Section 7.3: reactions, as workriver itself.
-    row("X1", Reaction, &[A::StartTeam], WORKRIVER),
-    row("X2", Reaction, &[A::StopTeam], WORKRIVER),
-    row("X3", Reaction, &[A::CloseFinishedTeamlead], WORKRIVER),
-    row("X5", Reaction, &[A::AcceptInput], WORKRIVER),
-    row("X6", Reaction, &[A::Dispatch], WORKRIVER),
-    row("X7", Reaction, &[A::Reconcile], WORKRIVER),
-    row("X8", Reaction, &[A::HandMessage], WORKRIVER),
-    row("X9", Reaction, &[A::PostForRecord], WORKRIVER),
-    row("X10", Reaction, &[A::RecoverAgent], WORKRIVER),
-    row("X11", Reaction, &[A::CompleteLaunch], WORKRIVER),
-    row("X12", Reaction, &[A::StartStopManagers], WORKRIVER),
-    row("X13", Reaction, &[A::DetectHarnesses], WORKRIVER),
-    row("X14", Reaction, &[A::SendReminder], WORKRIVER),
-    row("X16", Reaction, &[A::MarkRequestsGone], WORKRIVER),
-    row("X17", Reaction, &[A::MakeGateWait], WORKRIVER),
-    row("X18", Reaction, &[A::RecordSidecarNotice], WORKRIVER),
-    row("X19", Reaction, &[A::OpenSettleApproval], WORKRIVER),
-    row("X22", Reaction, &[A::RecordCheck], WORKRIVER),
-    row("X23", Reaction, &[A::CarryOutTeamleadOrder], WORKRIVER),
-    row("X25", Reaction, &[A::SpawnLaunch], WORKRIVER),
+    reaction("X1", R::StartTeam),
+    reaction("X2", R::StopTeam),
+    reaction("X3", R::CloseFinishedTeamlead),
+    reaction("X5", R::AcceptInput),
+    reaction("X6", R::Dispatch),
+    reaction("X7", R::Reconcile),
+    reaction("X8", R::HandMessage),
+    reaction("X9", R::PostForRecord),
+    reaction("X10", R::RecoverAgent),
+    reaction("X11", R::CompleteLaunch),
+    reaction("X12", R::StartStopManagers),
+    reaction("X13", R::DetectHarnesses),
+    reaction("X14", R::SendReminder),
+    reaction("X16", R::MarkRequestsGone),
+    reaction("X17", R::MakeGateWait),
+    reaction("X18", R::RecordSidecarNotice),
+    reaction("X19", R::OpenSettleApproval),
+    reaction("X22", R::RecordCheck),
+    reaction("X23", R::CarryOutTeamleadOrder),
+    reaction("X25", R::SpawnLaunch),
 ];
