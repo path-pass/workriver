@@ -49,7 +49,8 @@ export async function target(data = process.env.PERF_DATA, port?: number): Promi
 /** The seeded marker records a directory, not a profile. Check the actual channel and graph workloads. */
 export function yearData(data = process.env.PERF_DATA): boolean {
   if (!data) return false
-  const db = new DatabaseSync(join(data, 'workriver.sqlite'), { readOnly: true })
+  // The same view of the file as the one the measured target is chosen from (channel.perf.ts, flow.perf.ts).
+  const db = new DatabaseSync(`file:${join(data, 'workriver.sqlite')}?immutable=1`, { readOnly: true })
   try {
     const row = db.prepare(`
       WITH channels AS (
