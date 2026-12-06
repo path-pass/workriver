@@ -899,7 +899,6 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
             self.b.write(&self.mine(), |unit| {
                 let view = B::view(unit);
                 let a = self.row(view, id)?;
-                authorize(&Principal::workriver(), Action::RecoverAgent, &Target::agent(reference(&a)))?;
                 if a.state != AgentState::Stopped || !may_claim(self.b, view, &a)? || closes(self.b, view, &a)?.closed() || a.start_error.is_some() {
                     return Ok(false);
                 }
@@ -909,7 +908,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
                         _ => return Ok(false),
                     },
                     (Role::Manager, None) => match projects::project(self.b, view, &a.project)? {
-                        Some(pr) if projects::serving(self.b, view, self.here)? && manager_wanted(self.b, view, &pr)? => Some(pr.start_try),
+                        Some(pr) if &pr.machine == self.me() && projects::serving(self.b, view, self.here)? && manager_wanted(self.b, view, &pr)? => Some(pr.start_try),
                         _ => return Ok(false),
                     },
                     _ => return Ok(false),
@@ -926,7 +925,8 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
         Ok(dead.into_iter().filter(|a| a.role != Role::Worker).map(|a| each("recover", a.id.clone(), one(&a.id))).collect())
     }
 
-    /// X12, the start: on the page machine while it serves, each open project's manager is
+    /// X12, the start: on the page machine while it serves, each open project of this machine
+    /// (its `machine_id`, data.md 2) has its manager
     /// claimed unless the user closed it and has not started it again (a close of the user's
     /// on P that stands, its `closed_try` not below `start_try`: [`manager_wanted`]): a new manager row, or
     /// a new generation of a closed one once its close is accounted for, or of one whose
@@ -934,15 +934,14 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     /// runs, starts, is lost, owes a close or died, or whose last generation has deliveries
     /// not settled, is left to itself and to X10.
     pub fn start_managers(&self) -> Result<Each<ProjectId, Option<AgentId>>, Error> {
-        let p = Principal::workriver();
         let me = self.me();
         let open = self.b.read(|view| Ok::<_, Error>(projects::open_projects_here(self.b, view)?))?;
         let one = |project: &ProjectId| {
             self.b.write(&self.mine(), |unit| -> Result<Option<AgentId>, Error> {
                 let view = B::view(unit);
-                authorize(&p, Action::StartStopManagers, &Target::project(project))?;
                 let Some(pr) = projects::project(self.b, view, project)? else { return Ok(None) };
-                if !projects::serving(self.b, view, self.here)? || !manager_wanted(self.b, view, &pr)? {
+                // Only on the machine the project names (data.md 2; X12).
+                if &pr.machine != me || !projects::serving(self.b, view, self.here)? || !manager_wanted(self.b, view, &pr)? {
                     return Ok(None);
                 }
                 let again = |m: Agent, unit: &mut B::Unit<'_>| -> Result<Option<AgentId>, Error> {
@@ -952,10 +951,11 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
                     self.b.update_agent(O, unit, &claimed)?;
                     Ok(Some(claimed.id))
                 };
-                match self.b.manager(O, view, &pr.id, me)? {
+                // "Taken at each claim" and finding the manager by project alone are built with project edit (W2), with the test "the same row after the project moves".
+                match self.b.manager(O, view, &pr.id, &pr.machine)? {
                     None => {
                         let dir = projects::manager_dir(self.data, &pr.id).display().to_string();
-                        let a = Agent { launch_try: Some(pr.start_try), ..new_agent(AgentId::new(), me, &pr.id, None, Role::Manager, "manager", &pr.manager, dir, By::Workriver) };
+                        let a = Agent { launch_try: Some(pr.start_try), ..new_agent(AgentId::new(), &pr.machine, &pr.id, None, Role::Manager, "manager", &pr.manager, dir, By::Workriver) };
                         self.b.insert_agent(O, unit, &a)?;
                         Ok(Some(a.id))
                     }

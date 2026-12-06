@@ -27,6 +27,7 @@ const PROJECT: Table = Table {
         "lead_model",
         "approvals",
         "start_try",
+        "machine_id",
     ],
     key: &["id"],
     streams: Streams::Project,
@@ -71,7 +72,7 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
             id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             title TEXT NOT NULL, state TEXT NOT NULL,
             manager_harness TEXT NOT NULL, manager_model TEXT, lead_harness TEXT NOT NULL, lead_model TEXT,
-            approvals TEXT NOT NULL, start_try INTEGER NOT NULL);
+            approvals TEXT NOT NULL, start_try INTEGER NOT NULL, machine_id TEXT NOT NULL);
          CREATE TABLE project_machine(
             project_id TEXT NOT NULL, machine_id TEXT NOT NULL, owner TEXT NOT NULL,
             created_at TEXT NOT NULL, updated_at TEXT NOT NULL, approvals TEXT,
@@ -132,16 +133,16 @@ fn approvals(table: &str, s: &str) -> Result<Approvals, Fault> {
 
 // --- project ---
 
-const PROJECT_COLUMNS: &str = "id, title, state, manager_harness, manager_model, lead_harness, lead_model, approvals, start_try";
+const PROJECT_COLUMNS: &str = "id, title, state, manager_harness, manager_model, lead_harness, lead_model, approvals, start_try, machine_id";
 
-type ProjectRow = (String, String, String, String, Option<String>, String, Option<String>, String, i64);
+type ProjectRow = (String, String, String, String, Option<String>, String, Option<String>, String, i64, String);
 
 fn project_row(r: &Row<'_>) -> SqlResult<ProjectRow> {
-    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?))
+    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?))
 }
 
 fn project(row: ProjectRow) -> Result<Project, Fault> {
-    let (id_, title, state, manager_harness, manager_model, lead_harness, lead_model, approvals_, start_try) = row;
+    let (id_, title, state, manager_harness, manager_model, lead_harness, lead_model, approvals_, start_try, machine) = row;
     let state = match state.as_str() {
         "open" => ProjectState::Open,
         "archived" => ProjectState::Archived,
@@ -155,6 +156,7 @@ fn project(row: ProjectRow) -> Result<Project, Fault> {
         lead: Model { harness: lead_harness, model: lead_model },
         approvals: approvals("project", &approvals_)?,
         start_try,
+        machine: machine_id("project", machine)?,
     })
 }
 
@@ -334,8 +336,8 @@ impl ProjectsStore for Sqlite {
             .execute(
                 &format!(
                     "INSERT INTO project(id, owner, created_at, updated_at, title, state, manager_harness, manager_model,
-                                         lead_harness, lead_model, approvals, start_try)
-                     VALUES (?1, ?2, {NOW}, {NOW}, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"
+                                         lead_harness, lead_model, approvals, start_try, machine_id)
+                     VALUES (?1, ?2, {NOW}, {NOW}, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"
                 ),
                 params![
                     p.id.as_str(),
@@ -347,7 +349,8 @@ impl ProjectsStore for Sqlite {
                     p.lead.harness,
                     p.lead.model,
                     approvals_text(p.approvals),
-                    p.start_try
+                    p.start_try,
+                    p.machine.as_str()
                 ],
             )
             .map_err(fault)?;
@@ -639,6 +642,29 @@ mod tests {
             created_at: String::new(),
             updated_at: String::new(),
         }
+    }
+
+    /// services.md 11.3 step 1: a project's machine is its `machine_id`, written as given; a
+    /// store of machine A keeps a project of machine B as B's.
+    #[test]
+    fn a_projects_machine_is_its_column() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let b = store(dir.path());
+        let other = MachineId::parse("0193a000-0000-7000-8000-00000000000b").unwrap();
+        let p = Project {
+            id: ProjectId::new(),
+            title: "p".into(),
+            state: ProjectState::Open,
+            manager: Model { harness: "claude".into(), model: None },
+            lead: Model { harness: "claude".into(), model: None },
+            approvals: Approvals::Auto,
+            start_try: 0,
+            machine: other.clone(),
+        };
+        b.write(&Side::Project, |u| b.insert_project(u, &p)).unwrap();
+        b.write(&Side::Project, |u| b.update_project(u, &Project { title: "q".into(), ..p.clone() })).unwrap();
+        let read = b.read(|v| b.project(v, &p.id)).unwrap().unwrap();
+        assert_eq!((read.machine, read.title.as_str()), (other, "q"));
     }
 
     /// code review P3-3: a page deep in a long list costs about what one near its start does,

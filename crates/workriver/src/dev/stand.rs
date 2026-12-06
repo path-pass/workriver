@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use workriver_chat::{self as wc, Chat, Ord};
 use workriver_store::rusqlite::{self, OptionalExtension, Result as SqlResult};
 use workriver_store::{Sqlite, Unit, View, fault};
-use workriver_unit::{Fault, FaultKind, Read, Side};
+use workriver_unit::{Backend, Fault, FaultKind, Read};
 
 use crate::access::chat::{self, Place, Scope};
 use crate::access::{AgentRow, BlindTask, Error, Facts, Principal, Row};
@@ -168,13 +168,24 @@ impl work::Others<Sqlite> for Stand {
     }
 
     fn claim_teamlead(&self, unit: &mut Unit<'_>, project: &ProjectId, intent: &IntentId, lead: &Model, agent: Option<&AgentId>) -> Result<AgentId, Fault> {
-        let Side::Machine(machine) = unit.side().clone() else { panic!("a teamlead is claimed in its machine's unit") };
+        let machine = self.delegated_to(unit, intent)?;
         agents::claim_teamlead(self.b, unit, &machine, &self.data, project, intent, lead, agent)
     }
 
     fn claim_worker(&self, unit: &mut Unit<'_>, row: &Row, project: &ProjectId, intent: &IntentId, new: &work::NewWorker, by: &AgentId, blind: &TaskId) -> Result<AgentId, Error> {
-        let Side::Machine(machine) = unit.side().clone() else { panic!("a worker is claimed in its machine's unit") };
+        let machine = self.delegated_to(unit, intent)?;
         agents::claim_worker(self.b, unit, &machine, &self.data, row, project, intent, new, by, Some(blind))
+    }
+}
+
+impl Stand {
+    /// The machine an intent's agents run on: the one it is delegated to (data.md 2), not
+    /// the side of the unit they are claimed in. Both callers establish the delegation
+    /// invariant in the same unit before claiming an agent.
+    fn delegated_to(&self, unit: &Unit<'_>, intent: &IntentId) -> Result<MachineId, Fault> {
+        Ok(work::intent(self.b, Sqlite::view(unit), intent)?
+            .and_then(|row| row.machine)
+            .expect("a claimed agent's intent must be delegated to a machine"))
     }
 }
 

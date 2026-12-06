@@ -39,6 +39,10 @@ pub struct Project {
     pub approvals: Approvals,
     /// Raised when the user starts the manager again.
     pub start_try: i64,
+    /// The machine its manager runs on (data.md 2), written when the project is made: the
+    /// machine that makes it (the always-on machine's id does not exist before services.md
+    /// 11.3 step 5). `project edit` of it (W2) is not built yet.
+    pub machine: MachineId,
 }
 
 /// A repository's own code source.

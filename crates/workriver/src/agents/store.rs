@@ -63,7 +63,8 @@ pub struct AgentAt {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Agent {
     pub id: AgentId,
-    /// The machine it runs on: whose record this is.
+    /// The machine it runs on, its `machine_id` (data.md 2): its project's for a manager;
+    /// its intent's for a teamlead and a worker. Written with the row, not changed after.
     pub machine: MachineId,
     pub project: ProjectId,
     /// A manager has none.
@@ -172,7 +173,7 @@ pub struct AgentsChanged {
 
 /// `agents`' port: its reads and writes, in its own terms. Only `agents` names it.
 pub trait Port: Backend {
-    /// Writes a new agent as `agent.machine`'s record: the unit must be opened for that side.
+    /// Writes a new agent, its machine as `agent.machine` says.
     fn insert_agent(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &Agent) -> Result<(), Fault>;
     /// Writes an agent's row as it now is; its id, machine, project, intent and role stay.
     fn update_agent(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &Agent) -> Result<(), Fault>;

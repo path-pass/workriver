@@ -107,6 +107,7 @@ pub fn add_project<B: ProjectsStore>(b: &B, here: &Here<B>, caller: &Caller<'_, 
             lead: new.lead.clone(),
             approvals: new.approvals,
             start_try: 0,
+            machine: here.me.clone(),
         };
         b.insert_project(unit, &project)?;
         Ok(project.id)
