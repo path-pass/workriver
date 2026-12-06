@@ -1041,8 +1041,11 @@ still answerable.
   listed**, oldest first, each with its state line. While an answer of the user's waits or
   is in progress the buttons are hidden, so a second is not sent by a double click; one
   sent anyway waits, and is "not delivered: answered by another answer" when the first
-  takes effect (delivery.md section 7). Took effect: "answered: accept", and the card folds
-  to one line. An answer that ended without effect while the request is still pending:
+  takes effect (delivery.md section 7). At `effect`: "answered: <the option>" and the words
+  of what was observed, by sidecar.md 5.5's table ("answered: run and always allow · the
+  command ran"; "answered: cancel · the turn stopped"), and the card folds to one line. The
+  option is what the user chose; the sentence is all that the record claims, and it is
+  never "took effect" (sidecar.md 14.1.3, OPEN 24). An answer that ended without effect while the request is still pending:
   the buttons come back.
 - **Settled without the user** ("the harness withdrew the request", "the agent restarted
   and the request ended with it"): one line, folded. An answer that could not be confirmed
@@ -1054,13 +1057,14 @@ still answerable.
 - A flat form (sidecar.md 5.5): each question its header, its text, its choices as radio
   buttons and, when `other` is allowed, a field "another answer". "Send" once all are
   answered.
-- **After sending**: the answers, and the state line. An answer to a question ends `effect`
-  when Codex closed the request and the agent's turn went on (sidecar.md 5.5's table), and
-  **its sentence is chosen by the request's kind**, as for a `denied` card: "answered; the
-  agent went on". **No "took effect" on this card**: no frame tells workriver what the model
-  was given (sidecar.md 14.1.3, OPEN 24, the user's to confirm). An answer whose turn was
-  interrupted instead ends "cannot be confirmed", with the notice of 7.1 (B7), as any such
-  end.
+- **After sending**: the answers, and the state line, by the one mapping of sidecar.md 5.5.
+  An answer to a question ends `effect` when Codex closed the request and the agent's turn
+  then went on, and its sentence is that observation's: "the request closed and the agent
+  went on". **No "took effect" on this card**: no frame tells workriver what the model was
+  given (sidecar.md 14.1.3, OPEN 24, the user's to confirm). **Once that was read it stands**:
+  a turn interrupted afterwards changes nothing of the card. An answer whose turn was
+  interrupted or failed before anything went on ends "cannot be confirmed", with the notice
+  of 7.1 (B7), as any such end.
 - **Every question card says that the answer is stored.** A question the model marked secret
   reaches workriver unmarked on codex-cli 0.174.0 (sidecar.md 5.5; OPEN 23).
 - **A question whose frame marks it secret** is refused by the adapter and has no card: a notice in the
@@ -1109,7 +1113,7 @@ B2) map onto the words; a gate answer and a sweep have a receipt.
 | Kind | Took effect |
 |---|---|
 | Message | "took effect"; after its turn ended, nothing more, or "read, not answered" (`reply` `not_answered`, chat.md 3.2) |
-| Approval answer | "answered: <option>". A `denied` card: its own sentence (8.5); a `question`: its answers |
+| Approval answer | Never "took effect": "answered: <option>" and the words of the observation its option names (sidecar.md 5.5: "the command ran", "the change was applied", "the change was declined", "the turn stopped", "the request closed and the agent went on"). A `denied` card: its own sentence (8.5); a `question`: its answers and that sentence |
 | Stop (the user's) | "stopped" |
 | Close (the user's) | "closed"; "closed; N processes are still running" when its outcome left some (5.3 row 5) |
 | Gate answer | "answered: pass" / "answered: fail" |

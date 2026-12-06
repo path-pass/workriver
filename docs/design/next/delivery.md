@@ -501,8 +501,8 @@ What is recorded: the sidecar's file holds the turn's first row, the echo and ev
 output row in order, so that a message joined can always be read from it. The state says
 `effect`, which for a joined message means "output followed it". No use case measured
 where the model first reads a joined input (sidecar.md 14.1.3, M2, shows only that a
-`turn/start` into a running turn joins it), so `used` stays the first item that starts
-after the echo.
+`turn/start` into a running turn joins it), so `used` stays what section 5 says: the first
+item of the model's output (a message, reasoning, a tool call) that starts after the echo.
 
 **Later, not built now: the condition goes** (decision 116). Messages may then be written
 into a running turn, anyone's.

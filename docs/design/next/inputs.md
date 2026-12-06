@@ -56,7 +56,7 @@ Every input carries: **[one-way]**
 |---|---|---|
 | **not delivered** (with why, when known: the machine is offline; its place in the line and how long it has waited; the reason of a `moot`) | no row; `unclaimed`; `waiting`; `moot` | no receipt |
 | **in progress** | `handed`; `taken` | `accepted` (a sweep only) |
-| **took effect** | `effect` | `confirmed`, with the result |
+| **took effect** (an approval's answer: the words of what was observed, sidecar.md 5.5, never "took effect") | `effect` | `confirmed`, with the result |
 | **did not take effect**, with the reason | `no_effect` | `not_accepted` |
 | **cannot be confirmed** (rare) | `unknown` | — |
 
@@ -309,6 +309,12 @@ An answer is a delivery of kind `answer` ([delivery.md](delivery.md)); there is 
     error reply to the approval is. The states are unchanged: `effect` is
     "took effect" and `moot` with `request_ended` is "not delivered"; only
     the words beside them differ. sidecar.md 5.5 has the table.
+  - **The same holds for every answer to an approval or a question**: its `effect`
+    means that the observation its option names was read, and the words are that
+    observation's ("the command ran", "the turn stopped", "the request closed and the
+    agent went on"), never the option's wider promise. Which state an answer ends in,
+    by its write mark and what was read, at the time or from the file after a crash, is
+    one mapping, in sidecar.md 5.5; the rows of section 4 below are that mapping.
 
   Every cell of section 4 holds for both kinds as written; the limit is one more way a
   request ends `withdrawn`.
