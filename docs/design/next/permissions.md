@@ -13,7 +13,7 @@ but R25, which the caller's own machine service answers from its command table.
 ## 1. The rules **[one-way]**
 
 1. **Default deny, for everyone.** What is not a row here is refused: for agents, for the
-   user, for sidecars, machines and workriver itself.
+   user, for sidecars and machines.
 2. **Authenticate at the entry**: the page's session, a token or a machine's id gives a
    principal (section 2; [runtime.md](runtime.md) section 4.1; [services.md](services.md)
    section 4). Nothing later asks who the caller is.
@@ -27,8 +27,8 @@ but R25, which the caller's own machine service answers from its command table.
 7. **A credential serves one purpose.** A sidecar's token is good for the frames of section
    7.1, for its agent and start, on its present connection. A machine's id is good for the
    calls of section 7.2. Neither can call a route of sections 3 to 6.
-8. **Reactions run as "workriver itself"** and may do only what section 7 lists, on the
-   target named there.
+8. **A reaction calls its own module's write**; it is not authorized at run time. Section
+   7.3 describes what each does, on what target, each row with its test.
 9. **A command is an alias of its row.** `chat read` and reading a channel on the page are
    R14; `task show` and `task list` are R7 (R8 for a blind worker); `agent status` and
    `agent list` are R12; `agent read` is R13. The same target, the same state, the same
@@ -258,7 +258,7 @@ owed, and is acted on there once per id ([services.md](services.md) 6.2):
 
 ### 7.3 Reactions
 
-Each runs as `workriver`, reads the present state, and is safe to run again
+Each calls its own module's write, reads the present state, and is safe to run again
 ([code.md](code.md) section 2).
 
 | # | Reaction | Target | State required | May write |

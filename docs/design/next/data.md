@@ -327,7 +327,7 @@ request.
 | `recipient?`, `project_id`, `intent_id?` | A message: its recipient as written, and its channel, so that a role's unclaimed messages are found | When written |
 | `agent_id?` | The agent. Empty while `unclaimed`, and in a `moot` for which no agent was found | When written, or at the claim (row 3); emptied when a role's message goes back (row 9) |
 | `generation?`, `turn?`, `request?` | The object as named. An answer: the start and the request. A stop: the start and the turn. A close: the start. A message names none; its `turn` is the turn its evidence names (the echo, the first output, or the end of the call that wrote it), set with `effect` | When written; a message's `turn` at row 21 |
-| `order_no` INTEGER | The order number, **copied from the thing's own row** (for `local`: computed in the writing unit). It is here so that one index orders by it; the port's write refuses a value that differs from the thing's | When written. Never changes |
+| `order_no` INTEGER | The order number, **copied from the thing's own row** (for `local`: computed in the writing unit). It is here so that one index orders by it; the port's write does not take it: it copies it from the thing's own row in the same statement | When written. Never changes |
 | `no` INTEGER | The written number, from the `delivery` counter | In the unit that writes the row. Never changes, also when a role's message goes back to `unclaimed` |
 | `state` | `unclaimed` / `waiting` / `handed` / `effect` / `no_effect` / `unknown` / `taken_back` / `moot` | The data service, by the rows of [delivery.md](delivery.md) section 4 and no other way |
 | `reason?` | Why, for `no_effect` and `moot` ([delivery.md](delivery.md) sections 4.1, 5.1) | With the state |

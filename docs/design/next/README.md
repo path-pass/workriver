@@ -53,7 +53,10 @@ the user's decisions hold over both.
 - **A boundary inside the codebase is held by static constraints and by failing fast**
   (the user: «内部边界靠静态约束和 Fail-Fast，绝不写运行时代码防自己»): types, visibility
   and the compiler hold it, and a broken invariant is an assertion that stops. No run-time
-  code defends against ourselves.
+  code defends against ourselves. Two kept exceptions, because they are built (the user:
+  «做完了那保留吧»): passing over a report that cannot be applied (`agent_stuck`,
+  [runtime.md](runtime.md) 12.1) and the consumer's restart inside the process
+  ([runtime.md](runtime.md) 12.7).
 - **The product does not enforce workflow.** How many reviews, who reviews, whether a person
   confirms a merge: recorded and shown. What it enforces is mechanism: a delivery has a
   note; a line's close and a team's finish have a handoff.

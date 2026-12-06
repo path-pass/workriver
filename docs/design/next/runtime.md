@@ -65,7 +65,7 @@ its machine service, which passes the frames to and from the data service as the
 | Sidecar → data service, at each connect | `hello {agent, generation, protocol, session?, state, turn, pending, head, harness, version?, runs_model?}` |
 | Data service → sidecar, the subscription (fixed now, section 12.1) | `owed {requests}` after each `hello`: every delivery handed to this start that has not ended, close first · `more`: something waits for this agent; no content · `ask {request}`: **one** delivery, in answer to a `take`, sent after its `handed` is committed. A request is `{action, generation, what}`, `what` one of `prompt {text}`, `stop {turn}`, `answer {request, option \| answer}` or `close`. The outer part is fixed, so the sidecar always reads the action: a `what` of a kind it does not know it reports `not_written: cannot_read` for that action ([delivery.md](delivery.md) row 14a); only an outer part it cannot read ends with its sidecar |
 | Data service → sidecar, reads (N2) | `read {…}` · `request {request}` · `events {after}` |
-| Sidecar → data service | `take {free, turn?, open}`: the sidecar asks for one delivery and states its situation · `state` · `pending {added, settled}` · `turn_ended {turn, how, why?}` (it names no delivery and moves none; `why`'s one value is `sign_in_expired`, section 6) · `outcome {action, how}` (for a prompt, its echo) · `used {action, turn}` (the model's first output after a prompt; either of the two makes the message `effect`) · `head` · `notice` · `quota {until?}` · `compacted` · `closed {outcome}` |
+| Sidecar → data service | `take {free, turn?, open}`: the sidecar asks for one delivery and states its situation · `state` · `pending {added, settled}` · `turn_ended {turn, how, why?}` (it names no delivery and moves none; a turn that failed is `how: finished` with `why`: `sign_in_expired` or `failed`, section 6) · `outcome {action, how}` (for a prompt, its echo) · `used {action, turn}` (the model's first output after a prompt; either of the two makes the message `effect`) · `head` · `notice` · `quota {until?}` · `compacted` · `closed {outcome}` |
 
 **The data service sends and does not wait.** Nothing it sends has a reply it waits for, except
 the reads, which answer the page's reader and write no row. A request's outcome comes back
@@ -172,7 +172,6 @@ operation's own transaction, not at the entry.
 | Agent | A token, issued when workriver starts it | Agent id, role, project, intent, start number | In its environment (`WORKRIVER_TOKEN`); its machine service passes it on |
 | Sidecar | A token, issued when it is started | Agent id, start number; the sidecar's frames only | In its environment |
 | Machine | Its id, a value of its configuration file ([services.md](services.md) section 10); no token | A joined machine; `/api/v1/` only | On the WebSocket's opening request ([services.md](services.md) 4.1) |
-| workriver itself | None; never through the entry | The reactions' principal | — |
 
 - A token is 32 random bytes in the `token` table, never printed or logged. A machine's id
   is not a secret, and that rule is a token's only.
@@ -311,8 +310,8 @@ message whose turn hit the limit is not sent again ([sidecar.md](sidecar.md) sec
 **An expired sign-in** ([services.md](services.md) U26) **is a fact beside the ordinary
 state `idle`**, not a state and not a wait that something releases. When the adapter sees
 a turn fail with an error it recognizes as an expired sign-in, the sidecar reports that
-turn's end as `turn_ended` with `why: sign_in_expired`; any other error is a failed turn
-as any other. The sidecar holds no mark for it: the agent is `idle` as the sidecar
+turn's end as `turn_ended` with `why: sign_in_expired`; any other error is a failed turn,
+`why: failed`. The sidecar holds no mark for it: the agent is `idle` as the sidecar
 reports it, and `take.free` is as for any idle agent. The data service, applying that
 notice, sets `agent.sign_in_expired_at` (kept, not moved, when already set); a turn of
 that agent that next ends normally (`turn_ended` with `how: finished` and no `why`)

@@ -52,9 +52,10 @@ store uses read-only connections for them.
    acts on what a first one read. The thing is a delivery; the agent's sidecar
    takes it when it fits and carries it out; the outcome comes back as a notice
    ([delivery.md](delivery.md); [runtime.md](runtime.md) section 12.1).
-5. **The principal of a reaction is "workriver itself"**, with its own rows in the
-   permission inventory ([permissions.md](permissions.md) section 7.3). It borrows nobody's
-   rights.
+5. **A reaction calls its own module's write and is not authorized at run time**: it is
+   no principal and borrows nobody's rights. The rows of
+   [permissions.md](permissions.md) section 7.3 describe what each reaction does, on what
+   target, each with its test (checklist item 14, section 5).
 6. What waits is a row, not memory: a thing sent to an agent that waits is a `delivery` row `waiting`, **in the
    database and nowhere else** (no queue in the data service's memory, none in the sidecar). **The same holds for an
    effect outside the database**: a process to spawn is "an agent row `starting` with no
@@ -465,7 +466,7 @@ Every implementation task's review goes through this. It looks at ownership and 
 | 5 | A lock where single ownership with a channel will not do, with the state it guards named; never held across an await. **No step is decided in one unit and carried out after a wait.** What a sidecar says is so is written by the data service's one consumer, from its one queue; a command or a reaction writes a request and its receipt, never that. No handling of the consumer waits for another process, and there is no task per agent |
 | 6 | Every write is in a unit of work and goes through its owner's port. In the store: only on the file's one write connection |
 | 7 | No write transaction across an external wait: accept, act, record |
-| 8 | Who the caller is, is decided once at the entry; every route and command goes through `authorize`; reactions run as "workriver itself" |
+| 8 | Who the caller is, is decided once at the entry; every route and command goes through `authorize`; a reaction calls its own module's write, with no run-time authorization |
 | 9 | Code that knows a harness only in the sidecar's `adapter/`; code that knows ssh only in the machine service's connection and scan's runner. **Code that knows SQLite (`rusqlite`, SQL, a table or column name, the store's API) only in the store (`store/`) and `node`.** An agent's own file is `workriver-sidecar`'s, written and read by that crate alone |
 | 10 | A reaction reads present state and is safe to run again; nothing is triggered by a row arriving as history |
 | 11 | No limit, cut or budget against a runaway agent. No workflow rule made a product rule (recorded and shown only). Idle reminders are not workflow |

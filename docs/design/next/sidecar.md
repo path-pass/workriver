@@ -598,7 +598,7 @@ input settled (a limit passed while the connection was down, 4.5). Fields beyond
 | `take` (+) | `free`, `turn?`, `open` | **The sidecar asks for one delivery and states its situation** ([delivery.md](delivery.md) section 2). `free`: a message can be written now (4.4). `turn`: **the turn a stop can be carried out on now** (4.5; decision 137): the running span, while a harness turn that the harness has named runs in it; absent between spans, and while the running span holds nothing the sidecar can interrupt. `open`: the ids of the open requests. Not an event, no `seq`, never replayed: a `take` that was lost is made good by the next one |
 | `outcome` | `seq`, `action`, `how`, `again?` (+) | `how` is N1's `How`, with `refused`. `again`: given once more from the record in answer to `owed` (3.5). For a prompt, done means its echo was read |
 | `used` (+) | `seq`, `action`, `turn` | The model's first output that is that prompt's, as its adapter says ([delivery.md](delivery.md) 5; for Codex the first item of the model after the echo, in the echo's turn, 5.2). The event row `used`. At most one per prompt. **One of a message's two evidences**: the echo's `outcome` or this, whichever comes first, makes it "took effect" ([delivery.md](delivery.md) 5; the user's decision of 2026-12-06, which replaces decision 107's two steps in sequence). Which output is a prompt's own is its adapter's to say, by the harness's protocol and never by order in time |
-| `turn_ended` | `seq`, `turn`, `how`, `why?` (+) | It names no delivery and moves none ([delivery.md](delivery.md) 5.1). `how`: `finished` / `interrupted` / `unknown` (4.5), as the harness said it; nothing is concluded from it. `why`: its one value is `sign_in_expired`, for a turn the adapter saw fail with an error it recognizes as an expired sign-in (5.8); absent for any other end |
+| `turn_ended` | `seq`, `turn`, `how`, `why?` (+) | It names no delivery and moves none ([delivery.md](delivery.md) 5.1). `how`: `finished` / `interrupted` / `unknown` (4.5), as the harness said it; nothing is concluded from it. `why`: a turn that failed is `how: finished` with a `why`: `sign_in_expired` when the adapter recognizes its error as an expired sign-in (5.8), `failed` for any other error; absent for a turn that ended normally |
 | `pending_added` (+) | `seq`, `request`, `turn`, `kind`, `summary`, `why?`, `why_kind?`, `source?`, `options` (each `id`, and `label?`) or `form` | X19. The whole request is the event row `request` names (4.3), read from the output at the data service (section 7). **An option of a kind workriver knows carries its `id` alone and the page writes its text** (the i18n dictionaries; the ids are in 5.5). `label` is only for an option the adapter has no id for: the harness's own words, shown as they came |
 | `pending_settled` (+) | `seq`, `request`, `how`: `answered` / `withdrawn` / `gone` | X19 |
 | `notice` (+) | `seq`, `text`, `level` | S8: N3's classifier refusal; nothing of N2 posts for it |
@@ -954,7 +954,7 @@ change. The frame itself is beside the body, in `raw` (4.1).
 | `settled` | `request`, `how`. Which option was answered is not here: it is the `target` of the answer's row in `action` | `pending_settled` |
 | `outcome` | `action`, `how` | `outcome` |
 | `used` | `action`, `turn`: the model's first output that is that prompt's (5.2). Written once per prompt, in the transaction of the output row that is the evidence | `used` |
-| `turn` | `phase` (`started` / `ended`), `how?`, `why?` (`sign_in_expired`, 5.8), `usage?`, `diff?` | `turn_ended`, for `ended` |
+| `turn` | `phase` (`started` / `ended`), `how?`, `why?` (`failed` / `sign_in_expired`, 3.3), `usage?`, `diff?` | `turn_ended`, for `ended` |
 | `quota` | `until?`, `text?` | `quota` (and `hello.quota` while it holds, 8.2) |
 | `notice` | `text`, `level`, `show`: whether the user must see it | `notice`, only where `show` is true |
 | `compacted` | | `compacted` |
@@ -1141,7 +1141,7 @@ not change later. It is the sidecar's count, not the harness's:
   after it is no prompt's `used`.
 - `how`: `interrupted` when a stop is what ended the span, that is, its last harness
   turn ended so; else `finished` (a
-  failed harness turn too: its error is a `notice` event). **`unknown` when the span was
+  failed harness turn too, with `why` (3.3): its error is a `notice` event). **`unknown` when the span was
   open as the harness died or a close ended it**: nothing shows how it would have ended,
   and a stop marked for it has its outcome by that end (above).
 - So "an approval or its resolution after the turn's end" is inside a turn: a request
@@ -1697,7 +1697,7 @@ The evidence check saw the same on 0.172.0 (the turn's empty); no use case reads
 - Quota: section 8.2.
 - **An expired sign-in**: a turn that fails with an error the adapter recognizes as an
   expired sign-in ends with `turn_ended` carrying `why: sign_in_expired` (3.3). Any other
-  error is a failed turn, as now ([services.md](services.md) U26). The sidecar holds no
+  error is a failed turn, `why: failed` ([services.md](services.md) U26). The sidecar holds no
   mark for it: `take.free` is as for any idle agent (4.4). Which of Codex's errors is
   that one is the adapter's list; none has been seen yet.
 
@@ -2677,7 +2677,7 @@ pub enum Fact {
     Up { session, model, version, guide }, Failed { reason },
                                     // guide: the hash of the guide a new session was given
     TurnStarted { turn }, TurnEnded { turn, how, why, usage, diff },
-                                    // why: sign_in_expired, or none (5.8)
+                                    // why: failed, sign_in_expired, or none (3.3, 5.8)
     Echo { action, turn },          // the harness confirms a prompt, in any of its ways
     Refused { action, error },
     ModelOutput { turn },           // the model began an item of output in that turn
@@ -4160,7 +4160,7 @@ before the commit is delivered, and the case seen red.
 | T3 | Lines | A request given twice | One `turn/start` (already held by the core's test; here that the adapter is asked once) | — |
 | T4 | Lines (shapes: M2's join) | The join: a prompt read while a turn the harness started runs | Written; its echo names the running turn; `used` at the first item of the model that starts after the echo, not one begun before it | An item begun before the echo counts |
 | T5 | Lines | A stop: the reply `{}`; the reply "no active turn to interrupt"; the reply after the turn's end; the `turn/start` reply after its turn has ended | No fact of the stop for the first two (a stop's outcome is given at its write, 4.5); nothing runs again in the last two (the turn named once per id). On the real binary a stop is X2 | The late reply names the turn again |
-| T6 | Lines | A turn with three usage notifications and two diffs; an interrupted and a failed end | The last of each in `TurnEnded`; its `how` `interrupted`, or `failed` with the error as a notice | Usage read from `turn/completed` |
+| T6 | Lines | A turn with three usage notifications and two diffs; an interrupted and a failed end | The last of each in `TurnEnded`; its `how` `interrupted`, or `finished` with `why: failed` and the error as a notice | Usage read from `turn/completed` |
 | T7 | Real (M12's given); Lines for the reads | The usage error; then the read, refused for want of an account. Lines: a read with `ordinaryUsageAllowed` `true`, `false`, null | `Quota` before the turn's end; no `QuotaBack` at a refused read; `QuotaBack` on `true` alone | `QuotaBack` from a window below 100, or from a refused read |
 | T8 | Real (M10's given) | The guide put before a prompt, after a start and after a resume | One `turn/start`; at the stream's receiving end the model's user message is the guide and then the delivery's text unchanged, once | The guide given as `developerInstructions` at a resume |
 | T9 | Real (M3's given); Lines for what the binary does not send | A turn with an item of each kind that streams, and a command. Lines: a line that is not JSON; a notification the adapter has no kind for; an `agentMessage` with `delivery: "async"` | The rows of 4.3; **no `pid` in any `tool` row**; every line in one `raw` or, a delta, in none; for the command's output the `delta` rows lack the first chunk and the completed row has the whole. The unknown line: an `other` row and no failure. The asynchronous question: a `message` row, and no request | A delta that keeps its frame; a `pid` taken from `processId`; a request opened for an asynchronous question |
