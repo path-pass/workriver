@@ -621,7 +621,7 @@ the message's own place are how it shows.
   | `reasoning` | "thinking", folded |
   | `tool` | One block per item: its kind (command, file, MCP, web, other), its title, `started` → `completed` with the exit code; the command and cwd; the output folded to 12 lines with "show all"; a file change's diff by diff2html, or as raw text when it cannot be drawn (the user's decision of 2026-11-29); a running command: "running for 1 min 20 s" |
   | `request`, `settled` | One line: the request's kind and summary, its state, a link to its card in the conversation |
-  | `turn` | A divider: "turn 7 started" / "turn 7 ended: finished / interrupted (stopped by you)"; with `why` `sign_in_expired`, "turn 7 ended: the harness's sign-in has expired"; the usage when given, and "the turn's diff" when given |
+  | `turn` | A divider: "turn 7 started" / "turn 7 ended: finished / interrupted (stopped by you)"; with `why` `failed`, "turn 7 ended: failed" (the error stays in its notice row); with `why` `sign_in_expired`, "turn 7 ended: the harness's sign-in has expired"; the usage when given, and "the turn's diff" when given |
   | `quota` | "quota used up until 18:00" |
   | `notice` | A quiet line; amber where `level` says so |
   | `compacted` | "the harness compacted its context" |

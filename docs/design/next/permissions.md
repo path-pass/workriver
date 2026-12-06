@@ -53,7 +53,6 @@ but R25, which the caller's own machine service answers from its command table.
 | `blind worker` | An `agent` row with `role = worker` **and `blind_task_id` set**, not closed, its start the token's. The column is written when the row is made (T6a) and never changes, so the row is a blind worker for its whole life, before its review is delivered and after; nothing about a task's state is read to bind it. **Replaces `worker` for every row**: a blind worker is allowed only where a row names it | "its blind task": the task `blind_task_id` names; "its thread": that task's thread |
 | `sidecar` | The agent id and start of its token, **on the connection that sent `hello` for them, until that start's close is accounted for** | "its agent" |
 | `machine` | A joined machine, `active`, by the id its WebSocket's opening request names ([services.md](services.md) 4.1, 5.1). The id is not a secret | "its agents": agents whose row names that machine |
-| `workriver` | Reactions, in the data service | — |
 
 **An agent's token binds a request made now.** A start's tokens are ended by a later start
 of that agent, and by the close of that start when it is accounted for.
@@ -212,7 +211,7 @@ transaction.
 | S4 | `pending` settled | A request of its agent | X19: `approval.settled`; X7 for the answer it is evidence for |
 | S5 | `take` | Its agent's waiting deliveries | X8: at most one, `waiting` to `handed`; then `ask` |
 | S5a | `outcome` of an action (for a prompt its echo); `used` | An action of its agent | X7: the delivery of that action id |
-| S6 | `turn_ended` | A turn of its agent | X18: `agent.turn`; `sign_in_expired_at`, set by an end with `why` and emptied by a normal end ([runtime.md](runtime.md) section 6); nothing of a delivery |
+| S6 | `turn_ended` | A turn of its agent | X18: `agent.turn`; `sign_in_expired_at`, set by an end with `why: sign_in_expired` and emptied by an end with `how: finished` and no `why`; an end with `why: failed` does neither ([runtime.md](runtime.md) section 6); nothing of a delivery |
 | S7 | `closed` | Its agent | X7: every close delivery of that start takes effect. X18: `agent.closed`, `close_outcome`, once per start (an earlier start's outcome in the row does not count); **its tokens end**; X16 |
 | S8 | `notice`, `head` | Its agent | X9: a message for a classifier's refusal; the page is told the output grew |
 
