@@ -412,7 +412,10 @@ Kept from revision 2, with the review's narrowing (P2-7):
   questions left for N3. Not tested: a quota's reset, two approvals held at once, a
   subscription login, a signal in a close.
 - Codex: `codex app-server --listen stdio://`. The full option mapping for its three request
-  kinds is a contract test of N2.
+  kinds is sidecar.md 5.5. Use cases run against the real binary answered nine of its
+  options once each (sidecar.md 14.1.3); an option no case answered ends "cannot be
+  confirmed", and an option the adapter does not know is offered under an id of the
+  adapter's own.
 - Code that knows a harness lives only in the sidecar's `adapter/`.
 
 ## 9. Models and harnesses — FIXED NOW
