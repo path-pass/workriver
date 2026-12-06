@@ -1,7 +1,6 @@
 //! The runtime's one read of this machine's processes for the list (sidecar.md 6.3): every
-//! process whose marker has this data directory's tag, and every one with a readable
-//! environment, no marker of ours and one of the second markers asked for; with what each
-//! instance directory shows: its fence, the sidecar its lock's file names, the harness a dead
+//! process whose marker has this data directory's tag; with what each instance directory
+//! shows: its fence, the sidecar its lock's file names, the harness a dead
 //! sidecar left. **These are one fact** (6.3): the fences are read before and after the rest,
 //! and the read is made again while they differ. The rows' half of that fact is
 //! `Agents::processes`'s, around this read. Nothing is signalled here; the lock is tried
@@ -120,7 +119,7 @@ impl Sidecars {
     }
 
     /// [`crate::agents::Runtime::processes`]: the read, made again while its fences moved.
-    pub(super) fn read_processes(&self, second: &[(String, String)]) -> Result<Seen, String> {
+    pub(super) fn read_processes(&self) -> Result<Seen, String> {
         let table = self.exec.table();
         for _ in 0..TRIES {
             let agents = self.instance_dirs()?;
@@ -138,9 +137,9 @@ impl Sidecars {
             }
             let stops: Vec<u32> = dirs.iter().filter_map(|d| d.sidecar.as_ref().map(|id| id.pid)).collect();
             let rows = table.list(None).map_err(|e| format!("the processes cannot be listed: {e}"))?;
-            let daemon = sweep::look(&self.s, Vec::new(), None, Vec::new()).daemon.now();
+            let daemon = sweep::look(&self.s, Vec::new()).daemon.now();
             let ancestry = Ancestry::new(&rows, daemon, &boot, stops);
-            let procs = self.table(&*table, &rows, &ancestry, &boot, second, &mut incomplete);
+            let procs = self.table(&*table, &rows, &ancestry, &boot, &mut incomplete);
             let mut dirs = dirs;
             for d in &mut dirs {
                 // The harness a record names enters the list by the check every entry passes.
@@ -162,16 +161,11 @@ impl Sidecars {
         Err(format!("the agents' starts changed under {TRIES} reads of the processes in a row"))
     }
 
-    /// The processes of one listing (`rows`) that the list takes, by marker or by second
-    /// marker, each with its command's name; what could not be looked at, by name. **A
-    /// candidate is admitted as a scan admits one** ([`admit`]).
-    fn table(&self, table: &dyn Table, rows: &[Row], ancestry: &Ancestry, boot: &str, second: &[(String, String)], incomplete: &mut Vec<String>) -> Vec<(Identity, SeenBy, String)> {
-        let mut names: Vec<&str> = vec![wl::MARKER];
-        for (n, _) in second {
-            if !names.contains(&n.as_str()) {
-                names.push(n);
-            }
-        }
+    /// The processes of one listing (`rows`) that the list takes, by our marker, each with
+    /// its command's name; what could not be looked at, by name. **A candidate is admitted as
+    /// a scan admits one** ([`admit`]).
+    fn table(&self, table: &dyn Table, rows: &[Row], ancestry: &Ancestry, boot: &str, incomplete: &mut Vec<String>) -> Vec<(Identity, SeenBy, String)> {
+        let names = [wl::MARKER];
         let me = std::process::id();
         let mut procs = Vec::new();
         for r in rows.iter().filter(|r| r.mine && !r.exited && r.pid != me) {
@@ -184,15 +178,8 @@ impl Sidecars {
                 // Withheld by the system, or gone: it shows nothing (6.0, A4), as at a scan.
                 Env::Unreadable | Env::Gone => continue,
             };
-            let by = match values.first().cloned().flatten() {
-                // Ours by its tag; a marker of another directory's tag is another start's,
-                // which the second marker does not overrule (6.2).
-                Some(v) => marker(&v).filter(|(_, _, tag)| *tag == self.s.tag).map(|(agent, generation, _)| SeenBy::Marker { agent, generation, value: v.clone() }),
-                None => {
-                    let shown = |n: &str| names.iter().position(|x| *x == n).and_then(|i| values.get(i).cloned().flatten());
-                    second.iter().position(|(n, v)| shown(n).as_ref() == Some(v)).map(SeenBy::Second)
-                }
-            };
+            // Ours by its tag; a marker of another directory's tag is another start's (6.2).
+            let by = values.first().cloned().flatten().and_then(|v| marker(&v).filter(|(_, _, tag)| *tag == self.s.tag).map(|(agent, generation, _)| SeenBy { agent, generation, value: v.clone() }));
             if let Some(by) = by.filter(|_| admit(ancestry, r, incomplete)) {
                 procs.push((Identity { pid: r.pid, start: r.start, boot: boot.to_string() }, by, r.name.clone()));
             }

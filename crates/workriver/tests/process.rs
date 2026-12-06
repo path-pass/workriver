@@ -146,7 +146,7 @@ fn auto_reap(args: &[String]) -> i32 {
         libc::sigaction(libc::SIGCHLD, &a, std::ptr::null_mut());
     }
     let data = PathBuf::from(&args[0]);
-    let s = sidecars::Settings { data, port: 0, path: String::new(), tag: "test".into(), command: vec!["/usr/bin/true".into()], bounds: Bounds::default(), second: sidecars::Second::none() };
+    let s = sidecars::Settings { data, port: 0, path: String::new(), tag: "test".into(), command: vec!["/usr/bin/true".into()], bounds: Bounds::default() };
     let rt = Sidecars::new(s, Handle::new());
     let l = Launch {
         agent: AgentId::parse("01a23b33-16aa-7179-b98a-4ee841991f68").unwrap(),
@@ -291,24 +291,6 @@ fn daemon(args: &[String]) -> i32 {
                         std::mem::forget(c.spawn_shapes(&lead, g + 1, &["second", "far"]));
                         std::mem::forget((held, taps));
                         vec![lead.as_str().to_owned(), g.to_string()]
-                    }
-                    // U3 (b): a worker with `second`, stopped; the list's entry of `second`;
-                    // resumed, stopped again.
-                    "u3b" => {
-                        c.start_x();
-                        let x = c.x();
-                        let s = c.spawn_shapes(&x, 1, &["second"]);
-                        c.stop_dead(&x, 1);
-                        let e = entries_of(&c.list(), s.of("second")).remove(0).entry;
-                        // It outlives the resume's own sweep (the table refuses it there).
-                        let (held, taps) = (Arc::new(Held::default()), Arc::new(Taps::default()));
-                        c.sweeps(&held, &taps, |_, _| {});
-                        guard(&held.refuse).insert(s.pid("second"));
-                        std::mem::forget((s, held, taps));
-                        assert_eq!(c.resume(&x), 2);
-                        c.until("generation 2 up", || c.agent(&x).generation == 2 && c.state(&x) == AgentState::Idle);
-                        c.stop_dead(&x, 2);
-                        vec![x.as_str().to_owned(), entry_line(&e)]
                     }
                     // U4: the worker's harness made a program whose environment the system does
                     // not show, its sidecar killed.
@@ -476,7 +458,7 @@ fn open(data: &Path, port: u16, o: &Opts) -> anyhow::Result<Up> {
         command.push("--hold".into());
         command.push(h.clone().into_os_string());
     }
-    let settings = sidecars::Settings { data: data.to_path_buf(), port, path: std::env::var("PATH").unwrap_or_default(), tag: "test".into(), command, bounds: Bounds { launch: o.launch, ..o.bounds }, second: fake_second() };
+    let settings = sidecars::Settings { data: data.to_path_buf(), port, path: std::env::var("PATH").unwrap_or_default(), tag: "test".into(), command, bounds: Bounds { launch: o.launch, ..o.bounds } };
     let opened = daemon_node::Node::open(
         Settings { data: data.to_path_buf(), port, me: me.clone(), timings: Timings { observe_again: o.again, ..Timings::default() }, before_listening: None },
         node::schema(),
@@ -493,12 +475,6 @@ fn open(data: &Path, port: u16, o: &Opts) -> anyhow::Result<Up> {
         },
     )?;
     Ok(Up { opened, rt: rt.unwrap(), spy, stand: stand.unwrap(), remembered })
-}
-
-/// The fake adapter's second marker (sidecar.md 6.2): what the fake harness starts carries
-/// its session in `FAKE_SESSION`.
-fn fake_second() -> sidecars::Second {
-    sidecars::Second(Arc::new(|_, _, session| Some(("FAKE_SESSION".into(), session.into()))))
 }
 
 /// The ids a case needs, kept in the data directory for a daemon started on it again.
@@ -697,15 +673,15 @@ impl Case {
     }
 
     /// The lead's resume of `a`, once the claim's own predicate holds (`agents::may_claim`, read
-    /// as the claim reads it: its close, its file read to its end, nothing of it unsettled),
+    /// as the claim reads it: its close, nothing of it unsettled),
     /// never guessed from signs of it. A wait that runs out says which part was false.
     fn resume(&self, a: &AgentId) -> u32 {
         let b = self.b();
         let end = Instant::now() + BOUND;
         while !b.read(|v| agents::may_claim(b, v, &agents::agent(b, v, a)?.expect("the agent's row"))).unwrap() {
             if Instant::now() > end {
-                let (close, read, settled) = self.claim_parts(a);
-                panic!("waited {BOUND:?} for a claim of {a}: its close settled {close}, its file read to its end {read}, nothing unsettled {settled}\n{}", self.dump());
+                let (close, settled) = self.claim_parts(a);
+                panic!("waited {BOUND:?} for a claim of {a}: its close settled {close}, nothing unsettled {settled}\n{}", self.dump());
             }
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -713,20 +689,17 @@ impl Case {
     }
 
     /// Which part of `agents::may_claim` is false for `a`, read only to say so when a wait runs
-    /// out: [`agents::claimable`], no `agent_unread` row owed, nothing unsettled on its keeper's
-    /// side.
-    fn claim_parts(&self, a: &AgentId) -> (bool, bool, bool) {
+    /// out: [`agents::claimable`], nothing unsettled on its keeper's side.
+    fn claim_parts(&self, a: &AgentId) -> (bool, bool) {
         let b = self.b();
-        let (close, settled) = b
+        b
             .read(|v| {
                 let row = agents::agent(b, v, a)?.expect("the agent's row");
                 let close = agents::claimable(&row, &agents::closes(b, v, &row)?);
                 let unsettled = workriver::delivery::unsettled(b, v, &agents::keeper(&row), a, row.generation, row.accounted())?;
                 Ok::<_, workriver_unit::Fault>((close, !unsettled))
             })
-            .unwrap();
-        let read = self.count(&format!("SELECT COUNT(*) FROM agent_unread WHERE agent_id = '{}' AND read = 0", a.as_str())) == 0;
-        (close, read, settled)
+            .unwrap()
     }
 
     /// The lead's caller, for its present generation.
@@ -1101,12 +1074,8 @@ impl Runtime for Spied {
         o
     }
 
-    fn second_marker(&self, harness: &str, version: Option<&str>, session: &str) -> Option<(String, String)> {
-        self.inner.second_marker(harness, version, session)
-    }
-
-    fn processes(&self, second: &[(String, String)]) -> Result<agents::Seen, String> {
-        self.inner.processes(second)
+    fn processes(&self) -> Result<agents::Seen, String> {
+        self.inner.processes()
     }
 
     fn deadline(&self, agent: &AgentId, generation: u32) -> Result<Option<Duration>, String> {
@@ -2987,8 +2956,8 @@ fn none_left() {
     }
 }
 
-/// G1: the list of a running worker's `far` and `second`, and of `both` in its two forms; again
-/// once the worker is `stopped`.
+/// G1: the list of a running worker's `far` and of `both` in its two forms; `second`, which
+/// carries no marker of ours, is never listed; again once the worker is `stopped`.
 fn g1() {
     let mut c = Case::lead(Opts::default());
     let lead = c.names.lead.clone();
@@ -2998,15 +2967,13 @@ fn g1() {
     let boot = workriver_sidecar::process::boot().unwrap();
     {
         let s = c.spawn_shapes(&x, 1, &["far", "second", "both:agent", "both:tag"]);
-        let session = c.agent(&x).session.expect("its session");
         let l = c.list();
         let marker = format!("WORKRIVER_AGENT={}/1/test", x.as_str());
         let far = entries_of(&l, s.of("far"));
         assert_eq!(far.len(), 1, "{l:?}");
         assert_eq!((&far[0].entry.agent, &far[0].entry.found, far[0].listed, far[0].entry.fence, &far[0].entry.boot, far[0].entry.sidecar), (&x, &Found::Marker(marker.clone()), ListedAs::Generation, Some(1), &boot, false));
-        let second = entries_of(&l, s.of("second"));
-        assert_eq!(second.len(), 1, "{l:?}");
-        assert_eq!((&second[0].entry.agent, &second[0].entry.found, second[0].listed, second[0].entry.fence, &second[0].entry.boot), (&x, &Found::Marker(format!("FAKE_SESSION={session}")), ListedAs::Generation, Some(1), &boot));
+        // Nothing but our marker lists a process (sidecar.md 6.2).
+        assert!(entries_of(&l, s.of("second")).is_empty(), "no marker of ours: not listed: {l:?}");
         // Under that agent, once, by its marker's generation (the worker's): the lead's
         // present one or a generation its row has left.
         let other = entries_of(&l, s.of("both:agent"));
@@ -3024,8 +2991,7 @@ fn g1() {
         let l = c.list();
         let far = entries_of(&l, s.of("far"));
         assert_eq!((far.len(), far[0].listed, far[0].entry.fence), (1, ListedAs::Leftover, Some(1)), "{l:?}");
-        let second = entries_of(&l, s.of("second"));
-        assert_eq!((second.len(), second[0].listed, second[0].entry.fence), (1, ListedAs::LeftoverBySecond, Some(1)), "{l:?}");
+        assert!(entries_of(&l, s.of("second")).is_empty(), "{l:?}");
         assert!(entries_of(&l, s.of("both:tag")).is_empty(), "{l:?}");
         assert!(!l.entries.iter().any(|e| e.entry.agent == x && e.entry.sidecar), "no sidecar runs: none marked");
     }
@@ -3052,16 +3018,14 @@ fn harness_left() {
     assert_eq!((&e[0].entry.agent, &e[0].entry.found, e[0].listed, e[0].entry.fence, e[0].entry.sidecar), (&x, &Found::Record, ListedAs::HarnessLeft, Some(1), false));
 }
 
-/// G2: an entry is one fact. A stopped worker with a `second`; the list's read held between its
+/// G2: an entry is one fact. A stopped worker with a `far`; the list's read held between its
 /// first fences and the table while the worker is resumed; released: the read is made again
-/// and gives the entry as the live generation's, with the new fence. G2's replay (the entry a
-/// list gave before the resume, swept after the new generation stopped and the daemon
-/// restarted: `superseded`, nothing sent) is U3 (b), the same world.
+/// and gives the entry as a leftover, with the new fence.
 fn g2() {
     let c = Case::new();
     let x = c.x();
     {
-        let s = c.spawn_shapes(&x, 1, &["second"]);
+        let s = c.spawn_shapes(&x, 1, &["far"]);
         c.stop_dead(&x, 1);
         let (reached, go) = (c.data.join("list-reached"), c.data.join("list-go"));
         let calls = Arc::new(AtomicU64::new(0));
@@ -3075,9 +3039,9 @@ fn g2() {
                 }
             }
         });
-        // `second` outlives the resume's own sweep (the table refuses it there).
+        // `far` outlives the resume's own sweep (the table refuses it there).
         let table = Arc::new(Held::default());
-        guard(&table.refuse).insert(s.pid("second"));
+        guard(&table.refuse).insert(s.pid("far"));
         let table: Arc<dyn workriver_sidecar::process::Table + Send + Sync> = table;
         c.rt.gate(sidecars::Gates { written: None, forked: None, listing: Some(held), table: Some(table), ..sidecars::Gates::default() });
         let agents = c.parts().agents;
@@ -3090,9 +3054,9 @@ fn g2() {
             h.join().unwrap()
         });
         assert!(calls.load(Ordering::SeqCst) >= 2, "the read was made again");
-        let e = entries_of(&listed, s.of("second"));
+        let e = entries_of(&listed, s.of("far"));
         assert_eq!(e.len(), 1, "{listed:?}");
-        assert_eq!((&e[0].entry.agent, e[0].listed, e[0].entry.fence), (&x, ListedAs::Generation, Some(2)), "never the old attribution with the new fence: {listed:?}");
+        assert_eq!((&e[0].entry.agent, e[0].listed, e[0].entry.fence), (&x, ListedAs::Leftover, Some(2)), "never the old fence with the new rows: {listed:?}");
     }
     none_left();
 }
@@ -3255,9 +3219,10 @@ impl Case {
 }
 
 /// W2: a stopped worker's `far`, `second`, `command` and `both` in its two forms; its
-/// teamlead's close. Each of the worker's is ended by its own tie, the command's member that
-/// ignores TERM by KILL after the leader went at the TERM; neither `both` got a send; the
-/// action is `done` in `machine.sqlite`. Returns the case, the shapes and the action, for W4.
+/// teamlead's close. `far` is ended by our marker; nothing else is looked for (sidecar.md
+/// 6.2; nothing is read of the dead generation's rows, delivery.md row 17): `second` (no
+/// marker of ours), the command's processes (found before by the sessions its rows
+/// recorded) and both `both` live and got no send; the action is `done` in `machine.sqlite`. Returns the case, the shapes and the action, for W4.
 fn w2_world() -> (Case, Shapes, Arc<Held>, Arc<Taps>) {
     let mut c = Case::lead(Opts::default());
     std::fs::write(c.data.join("other-agent"), c.names.lead.as_str()).unwrap();
@@ -3275,12 +3240,8 @@ fn w2_world() -> (Case, Shapes, Arc<Held>, Arc<Taps>) {
 fn w2() {
     {
         let (c, s, held, _taps) = w2_world();
-        for role in ["far", "second", "command", "command-quiet", "command-agent", "command-tag"] {
-            assert!(!s.alive(role), "{role} ended");
-        }
-        assert_eq!(held.sends_to(s.pid("command-quiet")), vec![libc::SIGTERM, libc::SIGKILL], "KILL to the one that ignores TERM");
-        assert_eq!(held.sends_to(s.pid("command")), vec![libc::SIGTERM], "the leader went at the TERM");
-        for role in ["both:agent", "both:tag"] {
+        assert!(!s.alive("far"), "far ended");
+        for role in ["second", "command", "command-quiet", "command-agent", "command-tag", "both:agent", "both:tag"] {
             assert!(s.alive(role), "{role} lives");
             assert!(held.sends_to(s.pid(role)).is_empty(), "{role} got no send");
         }
@@ -3288,9 +3249,7 @@ fn w2() {
         assert_eq!(marker.len(), 1, "{marker:?}");
         assert_eq!(marker[0].state, "done");
         let ended = pids(marker[0].outcome.as_ref().unwrap(), "ended");
-        for role in ["far", "second", "command", "command-quiet", "command-agent", "command-tag"] {
-            assert!(ended.contains(&s.pid(role)), "{role} in the outcome: {marker:?}");
-        }
+        assert_eq!(ended, vec![s.pid("far")], "far alone in the outcome: {marker:?}");
     }
     none_left();
 }
@@ -3410,8 +3369,9 @@ fn w5() {
 }
 
 /// V1: the lead with `far`, `second`, `command` and `both` in its two forms; its sidecar
-/// killed. The sweep is asked before generation 2's spawn; the first three are gone when the
-/// spawn is made, both `both` live and got no send; generation 2 reports generation 1's
+/// killed. The sweep is asked before generation 2's spawn; `far` is gone when the spawn is
+/// made; `second` and `command` (no marker of ours to find them by) and both `both` live and
+/// got no send; generation 2 reports generation 1's
 /// session.
 fn v1() {
     {
@@ -3435,8 +3395,8 @@ fn v1() {
         c.until("the next generation up", || c.agent(&lead).generation == g + 1 && c.state(&lead) == AgentState::Idle);
         assert!(c.asked_of(&format!("launch:{}/{}", lead.as_str(), g + 1)) >= 1, "the sweep before the next generation");
         assert_eq!(machine(&c.data).iter().filter(|a| a.id == format!("launch:{}/{}", lead.as_str(), g + 1)).count(), 1);
-        assert_eq!(*guard(&gone), Some([("far", false), ("second", false), ("command", false)]), "gone at the spawn");
-        for role in ["both:agent", "both:tag"] {
+        assert_eq!(*guard(&gone), Some([("far", false), ("second", true), ("command", true)]), "far alone gone at the spawn");
+        for role in ["second", "command", "both:agent", "both:tag"] {
             assert!(s.alive(role) && held.sends_to(s.pid(role)).is_empty(), "{role}");
         }
         assert_eq!(c.agent(&lead).session.as_deref(), Some(session.as_str()), "generation 2 reports generation 1's session");
@@ -3445,11 +3405,11 @@ fn v1() {
     none_left();
 }
 
-/// V2: as V1, the table refusing every send to `far`; and, in a run of its own, to `second`:
-/// the next generation is spawned all the same. `far` a leftover by the dead generation's
-/// exact marker; `second` among the live agent's processes, by the second marker (6.3).
+/// V2: as V1, the table refusing every send to `far`: the next generation is spawned all the
+/// same. `far` a leftover by the dead generation's exact marker (6.3).
 fn v2() {
-    for refused in ["far", "second"] {
+    let refused = "far";
+    {
         {
             let c = Case::lead(Opts::default());
             let lead = c.names.lead.clone();
@@ -3466,12 +3426,7 @@ fn v2() {
             assert!(pids(&outcome, "alive").contains(&s.pid(refused)) || pids(&outcome, "unverifiable").contains(&s.pid(refused)), "{refused}: in the sweep's set, not ended: {outcome}");
             let l = c.list();
             let e = entries_of(&l, s.of(refused));
-            if refused == "far" {
-                assert_eq!((e.len(), e[0].listed, &e[0].entry.found), (1, ListedAs::Leftover, &Found::Marker(format!("WORKRIVER_AGENT={}/{g}/test", lead.as_str()))), "{l:?}");
-            } else {
-                assert_eq!((e.len(), e[0].listed, e[0].entry.fence), (1, ListedAs::Generation, Some(g + 1)), "{l:?}");
-                assert!(matches!(&e[0].entry.found, Found::Marker(m) if m.starts_with("FAKE_SESSION=")), "{l:?}");
-            }
+            assert_eq!((e.len(), e[0].listed, &e[0].entry.found), (1, ListedAs::Leftover, &Found::Marker(format!("WORKRIVER_AGENT={}/{g}/test", lead.as_str()))), "{l:?}");
         }
         none_left();
     }
@@ -3666,99 +3621,6 @@ fn incomplete_of(outcome: &serde_json::Value) -> Vec<String> {
     outcome.get("incomplete").and_then(|i| i.as_array()).map(|a| a.iter().map(|i| i.as_str().unwrap().to_string()).collect()).unwrap_or_default()
 }
 
-/// W9: what an earlier generation left to look by. Dead generations swept, each alone, before
-/// a spawn. Incomplete, by name, in `Swept` and in `agent.close_outcome`, the spawn made: its
-/// file made unreadable after it ran with a `second` alive; its file removed; its file
-/// replaced by an empty readable one; marked and nothing of it in the file (the sidecar killed
-/// before its first row); no launch record. Complete, nothing found: its harness exited before
-/// it came up; it ran and recorded no command. (Not marked, the daemon stopped before the
-/// mark: V4's second point.) The test reads the launch record's mark in each.
-fn w9() {
-    for case in ["unreadable", "removed", "empty", "no_record", "no_command", "before_up", "no_row"] {
-        {
-            let o = Opts { launch: Duration::from_secs(3), ..Opts::default() };
-            let c = if case == "no_row" {
-                let hold_dir = tempfile::tempdir().unwrap();
-                let hold = hold_dir.path().join("hold");
-                let mut c = Case::lead(Opts { hold: Some(hold.clone()), ..o });
-                std::fs::write(&hold, "").unwrap();
-                let x = c.start_x_held();
-                // Its sidecar killed before its first row: the launch's deadline kills it.
-                c.until("the launch failed", || c.state(&x) == AgentState::Stopped);
-                std::fs::remove_file(&hold).unwrap();
-                std::mem::forget(hold_dir);
-                c
-            } else if case == "before_up" {
-                // Its harness exits before it is up (`down`): the sidecar's `stopped` row.
-                let hold_dir = tempfile::tempdir().unwrap();
-                let hold = hold_dir.path().join("hold");
-                let mut c = Case::lead(Opts { hold: Some(hold.clone()), ..o });
-                std::fs::write(&hold, "").unwrap();
-                let x = c.start_x_held();
-                std::fs::write(c.dir(&x).join("down"), "").unwrap();
-                std::fs::remove_file(&hold).unwrap();
-                std::mem::forget(hold_dir);
-                c
-            } else {
-                Case::with(o)
-            };
-            let x = c.x();
-            let dir = c.dir(&x);
-            let s = if case == "unreadable" { Some(c.spawn_shapes(&x, 1, &["second"])) } else { None };
-            match case {
-                "no_row" => {}
-                "before_up" => {
-                    c.until("generation 1 ended before it came up", || c.state(&x) == AgentState::Stopped);
-                    std::fs::remove_file(dir.join("down")).unwrap();
-                }
-                _ => c.stop_dead(&x, 1),
-            }
-            let marked = machine(&c.data).into_iter().find(|a| a.id == format!("launch:{}/1", x.as_str())).map(|a| a.marked);
-            let output = dir.join("output.sqlite");
-            match case {
-                "unreadable" => std::fs::set_permissions(&output, std::fs::Permissions::from_mode(0o000)).unwrap(),
-                "removed" => std::fs::remove_file(&output).unwrap(),
-                "empty" => std::fs::write(&output, "").unwrap(),
-                "no_record" => {
-                    let m = workriver_store::rusqlite::Connection::open(c.data.join("agents").join("machine.sqlite")).unwrap();
-                    m.execute("DELETE FROM beside WHERE agent = ?1", [x.as_str()]).unwrap();
-                    m.execute("DELETE FROM action WHERE id LIKE ?1", [format!("launch:{}/%", x.as_str())]).unwrap();
-                }
-                _ => {}
-            }
-            assert_eq!(c.resume(&x), 2, "{case}");
-            c.until("generation 2 spawned", || c.spy.spawns_of(&x) == 2);
-            if case == "unreadable" {
-                std::fs::set_permissions(&output, std::fs::Permissions::from_mode(0o600)).unwrap();
-            }
-            let before = machine(&c.data).into_iter().find(|a| a.id == format!("launch:{}/2", x.as_str())).expect("the sweep before generation 2");
-            let outcome = before.outcome.clone().unwrap();
-            let incomplete = incomplete_of(&outcome);
-            let row = c.agent(&x).close_outcome;
-            match case {
-                "no_command" | "before_up" => {
-                    assert!(incomplete.is_empty() && pids(&outcome, "ended").is_empty(), "{case}: complete, nothing found: {outcome}");
-                    assert_eq!(marked, Some(true), "{case}");
-                }
-                _ => {
-                    assert!(incomplete.iter().any(|i| i.contains("generation 1")), "{case}: incomplete by name: {outcome}");
-                    let row = row.unwrap_or_else(|| panic!("{case}: the row's last outcome"));
-                    assert!(row.contains("generation 1"), "{case}: {row}");
-                    assert_eq!(marked, Some(true), "{case}: marked before the record was taken away");
-                }
-            }
-            if let Some(s) = &s {
-                assert!(s.alive("second"), "not looked for, alive");
-            }
-            // Generation 2's launch settled before the case ends (up, or failed): a sidecar
-            // ended between its harness's start and the record of it leaves a harness no
-            // cleanup can identify.
-            c.until("generation 2's launch settled", || c.agent(&x).generation == 2 && c.state(&x) != AgentState::Starting);
-        }
-        none_left();
-    }
-}
-
 /// V4: the fence, and the mark, at each point a daemon can stop. The daemon's process killed:
 /// while the sweep before generation 2 is held; after generation 2's `launch.json` is renamed
 /// and before its record is marked; after the mark and before the fork; and, for a first
@@ -3794,12 +3656,8 @@ fn v4() {
             assert_eq!(marked, point == "marked", "{point}: the stopped start's mark: {rec:?}");
             let before = machine(&data).into_iter().find(|a| a.id == format!("launch:{}/{next}", x.as_str())).expect("the next sweep");
             let outcome = before.outcome.clone().unwrap();
-            let incomplete = incomplete_of(&outcome);
-            if point == "marked" {
-                assert!(incomplete.iter().any(|i| i.contains(&format!("generation {stopped}"))), "{point}: {outcome}");
-            } else {
-                assert!(!incomplete.iter().any(|i| i.contains(&format!("generation {stopped}"))), "{point}: never ran, complete: {outcome}");
-            }
+            // Nothing of what it wrote is read, and nothing is said of it (delivery.md row 17).
+            assert!(!incomplete_of(&outcome).iter().any(|i| i.contains(&format!("generation {stopped}"))), "{point}: {outcome}");
             if let Some(s) = &far {
                 assert!(!s.alive("far"), "{point}: what generation 1 left is gone");
                 assert!(pids(&outcome, "ended").contains(&s.pid("far")) || point != "lock", "{point}: {outcome}");
@@ -3809,8 +3667,10 @@ fn v4() {
         none_left();
     }
     // Controls: `launch.json` removed while a marked record of the generation is there: the
-    // fence cannot be read, the sweep `failed`, nothing sent, and the list gives no entry of
-    // that generation as an old one's; removed where no record is marked: 0.
+    // fence cannot be read, the list gives no entry of that generation as an old one's, and the
+    // user's sweep of it, which needs the fence, sends nothing; the marker sweep of that
+    // generation needs no fence (its exact marker names it) and ends it. Removed where no
+    // record is marked: 0.
     for marked in [true, false] {
         {
             let c = Case::new();
@@ -3827,11 +3687,7 @@ fn v4() {
             let l = c.list();
             let far = entries_of(&l, s.of("far"));
             let action = ActionId(format!("marker:control-{marked}"));
-            c.rt.sweep(&action, &SweepTarget::Marker { agent: x.clone(), generation: 1 });
-            c.until("its Swept", || !taps.swept_of(&action.0).is_empty());
             if marked {
-                assert_eq!(taps.swept_of(&action.0), vec![true], "the fence cannot be read: failed");
-                assert!(guard(&held.sends).is_empty(), "nothing sent");
                 assert!(far.len() == 1 && far[0].entry.fence.is_none(), "listed with no fence: {l:?}");
                 // No entry of that generation treated as an old one's: the user's sweep of it
                 // needs the fence, and sends nothing.
@@ -3843,7 +3699,12 @@ fn v4() {
                 assert!(pids(&outcome, "unverifiable").contains(&s.pid("far")) && outcome.to_string().contains("fence cannot be read"), "{outcome}");
                 assert!(guard(&held.sends).is_empty(), "nothing sent");
                 assert!(s.alive("far"));
-            } else {
+            }
+            c.rt.sweep(&action, &SweepTarget::Marker { agent: x.clone(), generation: 1 });
+            c.until("its Swept", || !taps.swept_of(&action.0).is_empty());
+            assert_eq!(taps.swept_of(&action.0), vec![false], "the marker sweep needs no fence");
+            assert!(!s.alive("far"), "ended by its exact marker");
+            if !marked {
                 assert!(far.iter().all(|e| e.entry.fence == Some(0)), "{l:?}");
                 let rec = machine(&c.data).into_iter().find(|a| a.id == action.0).unwrap();
                 assert_eq!(rec.state.as_str(), "done", "{rec:?}");
@@ -4246,28 +4107,19 @@ fn v3() {
 }
 
 /// U3: an entry's path at the act: by how it was found and what the machine shows when the
-/// sweep runs, never by how it was listed. A `second` listed as a leftover of a stopped worker
-/// (by the second marker, under fence 1); (a) the worker resumed on that session, then that
-/// sweep: the fence differs, so at once, without the lock and while generation 2 holds it:
-/// nothing sent, superseded, the process alive. (b) the worker resumed and stopped again, the
-/// daemon restarted, then that sweep: the same. (c) the same process listed as the live
-/// generation's, beside a close accepted: the order of the agent's entries ends it. (d) an
-/// entry found by generation 1's exact marker, listed while `launch.json` named 2, swept after
-/// generation 3 started: ended, the receipt `ended`. (e) an entry found by generation 1's exact
-/// marker, listed while generation 1 ran, swept while generation 2 is up and holds the lock:
-/// the marker read again, ended without the lock. (f) the same, swept once generation 2 has
-/// stopped: ended. (g) a `second` listed as the live generation's, swept alone (the order
-/// names no sidecar) while that generation runs: the lock is tried once, never waited for:
-/// at once, nothing sent, "its sidecar holds the agent", the process alive.
+/// sweep runs, never by how it was listed. (c) a `far` listed as the live generation's, beside
+/// a close accepted: the order of the agent's entries ends it. (d) an entry found by
+/// generation 1's exact marker, listed while `launch.json` named 2, swept after generation 3
+/// started: ended, the receipt `ended`. (e) an entry found by generation 1's exact marker,
+/// listed while generation 1 ran, swept while generation 2 is up and holds the lock: the
+/// marker read again, ended without the lock. (f) the same, swept once generation 2 has
+/// stopped: ended. (g) a `far` listed as the live generation's, swept alone (the order names
+/// no sidecar) while that generation runs: the lock is tried once, never waited for: at once,
+/// nothing sent, "its sidecar holds the agent", the process alive. An entry superseded (found
+/// by no exact marker, listed under another fence) is the unit test
+/// `an_entry_found_by_its_record_under_another_fence_is_superseded`.
 fn u3() {
-    let superseded = |c: &Case, order: &ActionId, s: &Shapes| {
-        let rec = machine(&c.data).into_iter().find(|a| a.id == order.0).unwrap();
-        let outcome = rec.outcome.unwrap();
-        let p = outcome["unverifiable"].as_array().unwrap().iter().find(|p| p["pid"] == s.pid("second")).cloned();
-        assert!(p.is_some_and(|p| p.to_string().contains("superseded")), "{outcome}");
-        assert!(s.alive("second"), "alive");
-    };
-    for case in ["a", "c", "d", "e", "f", "g"] {
+    for case in ["c", "d", "e", "f", "g"] {
         {
             let c = Case::new();
             let x = c.x();
@@ -4275,43 +4127,25 @@ fn u3() {
             c.sweeps(&held, &taps, |_, _| {});
             let order = ActionId(format!("order:u3{case}"));
             match case {
-                "a" => {
-                    let s = c.spawn_shapes(&x, 1, &["second"]);
-                    c.stop_dead(&x, 1);
-                    let l = c.list();
-                    let e = entries_of(&l, s.of("second"));
-                    assert_eq!((e.len(), e[0].listed, e[0].entry.fence), (1, ListedAs::LeftoverBySecond, Some(1)), "{l:?}");
-                    // It outlives the resume's own sweep (the table refuses it there).
-                    guard(&held.refuse).insert(s.pid("second"));
-                    assert_eq!(c.resume(&x), 2);
-                    c.until("generation 2 up", || c.agent(&x).generation == 2 && c.state(&x) == AgentState::Idle);
-                    guard(&held.refuse).clear();
-                    let sends = guard(&held.sends).len();
-                    c.rt.sweep(&order, &SweepTarget::Processes(plain(&e)));
-                    c.until("its Swept, at once, generation 2 up", || !taps.swept_of(&order.0).is_empty());
-                    assert_eq!((c.agent(&x).generation, c.state(&x)), (2, AgentState::Idle));
-                    assert_eq!(guard(&held.sends).len(), sends, "nothing sent: {:?}", guard(&held.sends));
-                    superseded(&c, &order, &s);
-                }
                 "c" => {
-                    let s = c.spawn_shapes(&x, 1, &["second"]);
+                    let s = c.spawn_shapes(&x, 1, &["far"]);
                     let l = c.list();
                     let mine: Vec<Entry> = l.entries.iter().filter(|e| e.entry.agent == x).map(|e| e.entry.clone()).collect();
-                    let e = entries_of(&l, s.of("second"));
+                    let e = entries_of(&l, s.of("far"));
                     assert_eq!((e.len(), e[0].listed, e[0].entry.fence), (1, ListedAs::Generation, Some(1)), "{l:?}");
                     c.close(&x, 1);
                     c.rt.sweep(&order, &SweepTarget::Processes(mine));
                     c.until_for("its Swept", Duration::from_secs(20), || !taps.swept_of(&order.0).is_empty());
-                    c.until("ended", || !s.alive("second"));
+                    c.until("ended", || !s.alive("far"));
                     let rec = machine(&c.data).into_iter().find(|a| a.id == order.0).unwrap();
                     let outcome = rec.outcome.unwrap();
                     assert!(outcome["superseded"] == false && !outcome["unverifiable"].to_string().contains("superseded"), "{outcome}");
                     c.until("the row closed", || c.state(&x) == AgentState::Closed);
                 }
                 "g" => {
-                    let s = c.spawn_shapes(&x, 1, &["second"]);
+                    let s = c.spawn_shapes(&x, 1, &["far"]);
                     let l = c.list();
-                    let e = entries_of(&l, s.of("second"));
+                    let e = entries_of(&l, s.of("far"));
                     assert_eq!((e.len(), e[0].listed, e[0].entry.fence, e[0].entry.sidecar), (1, ListedAs::Generation, Some(1), false), "{l:?}");
                     let sends = guard(&held.sends).len();
                     c.rt.sweep(&order, &SweepTarget::Processes(plain(&e)));
@@ -4320,7 +4154,7 @@ fn u3() {
                     let rec = machine(&c.data).into_iter().find(|a| a.id == order.0).unwrap();
                     let outcome = rec.outcome.unwrap();
                     assert!(outcome["unverifiable"].to_string().contains("its sidecar holds the agent"), "{outcome}");
-                    assert!(s.alive("second"), "alive");
+                    assert!(s.alive("far"), "alive");
                     assert_eq!(c.agent(&x).generation, 1, "generation 1 runs on");
                 }
                 "e" | "f" => {
@@ -4365,31 +4199,6 @@ fn u3() {
         }
         none_left();
     }
-    // (b): across a restart.
-    {
-        let owner = Owner::new();
-        let data = owner.data.clone();
-        let port = free_port();
-        let mut d = DaemonProcess::spawn(&data, port, &["--world", "", "--script", "u3b"]);
-        let r = ready(&data);
-        let x = AgentId::parse(&r[0]).unwrap();
-        let e = entry_from(&r[1]);
-        let xdir = data.join("agents").join(x.as_str());
-        let mut s = Shapes::new(&xdir.join("spawned-1"));
-        s.read();
-        d.kill();
-        let c = Case::again(&data, port, Some(owner), &Opts::default(), false);
-        let (held, taps) = (Arc::new(Held::default()), Arc::new(Taps::default()));
-        c.sweeps(&held, &taps, |_, _| {});
-        let order = ActionId("order:u3b".into());
-        c.rt.sweep(&order, &SweepTarget::Processes(vec![e]));
-        c.until("its Swept", || !taps.swept_of(&order.0).is_empty());
-        assert!(guard(&held.sends).is_empty(), "nothing sent");
-        superseded(&c, &order, &s);
-        // Its stop channel is in the data directory, which the case's owner removes.
-        drop(s);
-    }
-    none_left();
 }
 
 /// A hold of the launch `launch` at its sweep's `lock` point until the file `go` exists.
@@ -4807,8 +4616,10 @@ fn v8() {
                 c.until("generation 2 up", || c.state(&x) == AgentState::Idle && c.agent(&x).generation == 2);
                 let launch2 = format!("launch:{}/2", x.as_str());
                 let rec = machine(&data).into_iter().find(|a| a.id == launch2).unwrap();
-                let incomplete = rec.outcome.as_ref().map(|o| o["incomplete"].to_string()).unwrap_or_default();
-                assert!(incomplete.contains("generation 1 has no launch record"), "lost: the sweep before generation 2 is incomplete for 1: {rec:?}");
+                // Generation 1 is looked for by its exact marker; nothing is judged of its record
+                // (the W9 judgement is gone): the sweep is complete.
+                assert_eq!(rec.state, "done", "lost: {rec:?}");
+                assert!(incomplete_of(rec.outcome.as_ref().unwrap()).is_empty(), "lost: nothing said of generation 1: {rec:?}");
             } else {
                 let first = guard(&c.spy.deadlines).iter().find(|d| d.0 == x).unwrap().2.clone().unwrap().expect("a time kept");
                 assert!(first + restarted.duration_since(readied) <= launch, "the recorded deadline, not a new one: {first:?} left");
@@ -5025,7 +4836,7 @@ fn h3() {
     none_left();
 }
 
-const CASES: &[(&str, fn())] = &[("e1", e1), ("e2", e2), ("e3", e3), ("e3a", e3a), ("e3b", e3b), ("e4", e4), ("e5", e5), ("r1", r1), ("r3", r3), ("a1", a1), ("c1", c1), ("c2", c2), ("k1", k1), ("l1", l1), ("r2", r2), ("k1x", k1x), ("k2", k2), ("k3", k3), ("k4", k4), ("b1", b1), ("b2", b2), ("s1", s1), ("s2", s2), ("l2", l2), ("l3", l3), ("w1", l4), ("a2", a2), ("a3", a3), ("a4", a4), ("private_data", private_data), ("auto_reaping", auto_reaping), ("sentinel_fd", sentinel_fd), ("refused_then_closed", refused_then_closed), ("ends_under_backpressure", ends_under_backpressure), ("store_fault_is_not_refused", store_fault_is_not_refused), ("taken_port", taken_port), ("frame_panic_ends_the_connection", frame_panic_ends_the_connection), ("hang_up_writes_out_within_its_bound", hang_up_writes_out_within_its_bound), ("deadline_kill_not_now", deadline_kill_not_now), ("harness_keeps_the_callers_mask", harness_keeps_the_callers_mask), ("hang_up_bound_while_a_frame_is_read", hang_up_bound_while_a_frame_is_read), ("sentinel_above_the_limit", sentinel_above_the_limit), ("cleanup_without_identities", cleanup_without_identities), ("w8", daemon_hands_no_marker_on), ("n1", n1), ("t7", t7), ("lock_link", lock_link), ("lock_hardlink", lock_hardlink), ("g1", g1), ("g2", g2), ("harness_left", harness_left), ("w2", w2), ("w4", w4), ("w5", w5), ("v1", v1), ("v2", v2), ("v4", v4), ("v6", v6), ("v7", v7), ("v10", v10), ("w9", w9), ("w6", w6), ("w7", w7), ("v3", v3), ("u1", u1), ("u2", u2), ("u3", u3), ("v5", v5), ("v9", v9), ("u4", u4), ("v8", v8), ("v5b", v5b), ("h1", h1), ("h2", h2), ("h3", h3)];
+const CASES: &[(&str, fn())] = &[("e1", e1), ("e2", e2), ("e3", e3), ("e3a", e3a), ("e3b", e3b), ("e4", e4), ("e5", e5), ("r1", r1), ("r3", r3), ("a1", a1), ("c1", c1), ("c2", c2), ("k1", k1), ("l1", l1), ("r2", r2), ("k1x", k1x), ("k2", k2), ("k3", k3), ("k4", k4), ("b1", b1), ("b2", b2), ("s1", s1), ("s2", s2), ("l2", l2), ("l3", l3), ("w1", l4), ("a2", a2), ("a3", a3), ("a4", a4), ("private_data", private_data), ("auto_reaping", auto_reaping), ("sentinel_fd", sentinel_fd), ("refused_then_closed", refused_then_closed), ("ends_under_backpressure", ends_under_backpressure), ("store_fault_is_not_refused", store_fault_is_not_refused), ("taken_port", taken_port), ("frame_panic_ends_the_connection", frame_panic_ends_the_connection), ("hang_up_writes_out_within_its_bound", hang_up_writes_out_within_its_bound), ("deadline_kill_not_now", deadline_kill_not_now), ("harness_keeps_the_callers_mask", harness_keeps_the_callers_mask), ("hang_up_bound_while_a_frame_is_read", hang_up_bound_while_a_frame_is_read), ("sentinel_above_the_limit", sentinel_above_the_limit), ("cleanup_without_identities", cleanup_without_identities), ("w8", daemon_hands_no_marker_on), ("n1", n1), ("t7", t7), ("lock_link", lock_link), ("lock_hardlink", lock_hardlink), ("g1", g1), ("g2", g2), ("harness_left", harness_left), ("w2", w2), ("w4", w4), ("w5", w5), ("v1", v1), ("v2", v2), ("v4", v4), ("v6", v6), ("v7", v7), ("v10", v10), ("w6", w6), ("w7", w7), ("v3", v3), ("u1", u1), ("u2", u2), ("u3", u3), ("v5", v5), ("v9", v9), ("u4", u4), ("v8", v8), ("v5b", v5b), ("h1", h1), ("h2", h2), ("h3", h3)];
 
 fn cases(args: &[String]) -> i32 {
     let filters: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();

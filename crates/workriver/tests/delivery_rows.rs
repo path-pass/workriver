@@ -144,10 +144,8 @@ fn row_09_the_object_is_gone() {
         let c = to("9", Some(Waiting), k, &e);
         assert_eq!((c.to, c.reason, c.rows.clone()), (Some(Moot), Some(Reason::AgentClosed), vec!["9", "24"]), "{k:?}");
     }
-    for k in [M] {
-        let c = to("9", Some(Unclaimed), k, &Event::Gone(Reason::IntentAbandoned));
-        assert_eq!((c.to, c.reason), (Some(Moot), Some(Reason::IntentAbandoned)), "a role's channel ended");
-    }
+    let c = to("9", Some(Unclaimed), M, &Event::Gone(Reason::IntentAbandoned));
+    assert_eq!((c.to, c.reason), (Some(Moot), Some(Reason::IntentAbandoned)), "a role's channel ended");
     let c = to("9", Some(Waiting), M, &Event::HolderGone);
     assert_eq!((c.to, c.agent.clone(), c.notify), (Some(Unclaimed), Some(None), false), "a role's message goes back unclaimed, its numbers kept");
     // The sidecar of the start is gone: an answer's request and a stop's turn went with it.

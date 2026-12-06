@@ -197,7 +197,7 @@ impl CloseOutcome {
 /// How an entry of the list was found (sidecar.md 6.3): one field, two forms.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Found {
-    /// A marker read from its environment, ours or the second, as `name=value`.
+    /// Our marker read from its environment, as `name=value`.
     Marker(String),
     /// The record its maker wrote: `harness.json`, for the harness a dead sidecar left. It
     /// needs no marker, and none is made up for it.
@@ -207,14 +207,11 @@ pub enum Found {
 /// As what an entry is listed (sidecar.md 6.3): the page's grouping, never what a sweep does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ListedAs {
-    /// A process of the agent's present generation, or found by its second marker while a
-    /// generation of it is starting or alive.
+    /// A process of the agent's present generation.
     Generation,
     /// A leftover by our exact marker: of an agent that is not there, a generation its row
     /// has left, or one that is `stopped` or whose close is accounted for.
     Leftover,
-    /// A leftover by the second marker: no generation of its agent is starting or alive.
-    LeftoverBySecond,
     /// The harness its sidecar left: the lock free, `harness.json` naming a live process of
     /// the generation `launch.json` names.
     HarnessLeft,
@@ -268,13 +265,13 @@ pub struct DirSeen {
     pub left: Option<(workriver_sidecar::process::Identity, String)>,
 }
 
-/// How a process of [`Seen`] was found.
+/// How a process of [`Seen`] was found: our marker with this data directory's tag, its
+/// agent, its generation and its value. Nothing else finds a process (sidecar.md 6.2).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SeenBy {
-    /// Our marker with this data directory's tag: its agent, its generation, its value.
-    Marker { agent: AgentId, generation: u32, value: String },
-    /// No marker of ours, and the second marker `second[i]` asked for.
-    Second(usize),
+pub struct SeenBy {
+    pub agent: AgentId,
+    pub generation: u32,
+    pub value: String,
 }
 
 /// One read of this machine's processes, before the rows group it ([`Runtime::processes`]).
@@ -391,17 +388,12 @@ pub trait Runtime: Send + Sync {
     /// wait. With `NotKnown` it has arranged the event that brings the next look (sidecar.md
     /// 2.6): the child's exit, the lock's thread, or its own timer, as [`Event::Look`].
     fn observe(&self, agent: &AgentId, generation: u32) -> Observed;
-    /// The second marker the adapter of `harness` names for `session` of a generation that
-    /// reported `version` (sidecar.md 6.2, 14.1.3): the adapters' table, which the runtime is
-    /// made with; none for a harness that has none, or for a version it was not shown on.
-    fn second_marker(&self, harness: &str, version: Option<&str>, session: &str) -> Option<(String, String)>;
     /// One read of this machine's processes, made when asked, never polled (sidecar.md 6.3):
-    /// every process whose marker has this data directory's tag, and every one with a
-    /// readable environment, no marker of ours and one of the `second` pairs; with each
-    /// instance directory's fence, the sidecar its lock's file names, and the harness a dead
+    /// every process whose marker has this data directory's tag; with each instance
+    /// directory's fence, the sidecar its lock's file names, and the harness a dead
     /// sidecar left, read with the processes as one fact. `Err`: the boot or the table as a
     /// whole cannot be read (nothing is listed then).
-    fn processes(&self, second: &[(String, String)]) -> Result<Seen, String>;
+    fn processes(&self) -> Result<Seen, String>;
     /// What is left of the launch deadline of `agent`'s `generation`, by the time kept with
     /// the launch (sidecar.md 2.7, 6.0 B8): zero once it has passed; none when no time is kept
     /// (only the launch's ask makes its record: read it after the ask). Only reads. `Err`: it

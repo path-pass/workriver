@@ -489,11 +489,9 @@ impl Sim {
                 assert_eq!((b.kind, b.order_no, b.no, &b.by), (r.kind, r.order_no, r.no, &r.by), "{t}: the kind and the two numbers never change");
             }
             let from = before.map(|b| b.state);
-            if from != Some(r.state) {
-                if let Some(old) = from {
-                    // 1: what is known only grows.
-                    assert!(!is_end(old) || (old == State::Unknown && r.state == State::Effect), "1: {t} left the end {old:?} for {:?}", r.state);
-                }
+            if let Some(old) = from.filter(|&old| old != r.state) {
+                // 1: what is known only grows.
+                assert!(!is_end(old) || (old == State::Unknown && r.state == State::Effect), "1: {t} left the end {old:?} for {:?}", r.state);
             }
         }
         // 4: one attempt of a kind on an object.

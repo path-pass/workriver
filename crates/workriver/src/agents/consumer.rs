@@ -23,9 +23,7 @@
 //! ends once, under its cause: normally (its connection's end, or a new `hello` that replaced
 //! it), or on a report, by a failure or a panic; one that ends on the same report of the same
 //! file three times in a row has that report passed over (`agent_stuck`, a row the daemon's
-//! start keeps). A generation known dead is owed a read of its file to its end
-//! (`agent_unread`, written with the death): the pass reads it, and no new generation of that
-//! agent is claimed before.
+//! start keeps). Nothing is read of the file of a generation known dead (delivery.md row 17).
 //!
 //! [`Consumer::handle`] is a plain function of one event; the daemon's thread
 //! ([`super::Daemon`]) is a loop around it, and the tests are the queue. Its memory is no
@@ -44,7 +42,6 @@ use std::time::{Duration, SystemTime};
 use workriver_sidecar::protocol::{FromDaemon, Hello, Live};
 
 use super::*;
-use crate::delivery::Paged;
 
 /// How many pages of what is owed, and of the roles' channels, one pass reads on each side:
 /// the rest is the next pass's, which runs at once.
@@ -221,7 +218,6 @@ impl Walk {
                 left.push((side.clone(), reader, At::Start));
             }
         }
-        left.push((ag.mine(), Reader::DeadFiles, At::Start));
         Ok(Walk { left, changed: false })
     }
 }
@@ -237,8 +233,6 @@ enum Reader {
     Owing,
     /// The roles' channels with a message unclaimed.
     Roles,
-    /// The dead generations' files not read to their end (this machine's, once).
-    DeadFiles,
 }
 
 /// Where a read of a walk stands.
@@ -249,7 +243,6 @@ enum At {
     Mark(i64),
     Owing(AgentId, Option<u32>),
     Role(Box<(workriver_chat::Recipient, ProjectId, Option<IntentId>)>),
-    Agent(AgentId),
 }
 
 impl Default for Consumer {
@@ -973,7 +966,6 @@ impl Consumer {
                 Reader::TakeBacks => self.take_backs(ag, &side, at, out, more),
                 Reader::Owing => self.owing(ag, &side, at, out, more),
                 Reader::Roles => self.roles(ag, &side, at, out, more),
-                Reader::DeadFiles => self.dead_files(ag, at, out, more),
             };
             if let Some(at) = at {
                 left.push((side, reader, at));
@@ -1141,36 +1133,6 @@ impl Consumer {
         Some(at)
     }
 
-    /// The generations known dead whose file is not read to its end (`agent_unread`): each read
-    /// on from its position ([`Consumer::dead`]), whether or not its sidecar is still bound (the
-    /// positions keep what is applied once). What waits for a stream stays owed, and holds
-    /// every claim of that agent ([`super::may_claim`]): the next walk reads it again. At most
-    /// [`DUE_PAGES`] pages a pass, from where this walk stands.
-    fn dead_files<B>(&mut self, ag: &Agents<'_, B>, mut at: At, out: &mut Handled, more: &mut More) -> Option<At>
-    where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
-    {
-        for _ in 0..DUE_PAGES {
-            let after = match &at {
-                At::Agent(a) => Some(a),
-                _ => None,
-            };
-            let page = match ag.unread_files(after, self.page) {
-                Ok(p) => p,
-                Err(e) => {
-                    out.failures.push(format!("the dead generations' files not read to their end: {e}"));
-                    return None;
-                }
-            };
-            for (id, g) in &page.items {
-                let r = self.dead(ag, id, *g, more);
-                self.failed(ag, id, r, out);
-            }
-            at = At::Agent(page.next?);
-        }
-        Some(at)
-    }
-
     /// A role's `unclaimed` messages in one channel, each claimed by a holder that is there now
     /// or ended by row 9 in its own unit with its own notice ([`Deliveries::claim_one`]): one
     /// that cannot be yet holds only itself.
@@ -1328,8 +1290,8 @@ impl Consumer {
                 ag.dead(id, g)?;
                 if let Err(e) = self.dead(ag, id, g, more) {
                     if matches!(e, Step::NotYet(_)) {
-                        // The file waits for a stream: observed again until it is read to its
-                        // end, so a launch it holds is then claimed again (12.4).
+                        // The keeper's rows wait for a stream: observed again until what was
+                        // handed to it ends, so a launch it holds is then claimed again (12.4).
                         out.deadlines.push(id.clone());
                     }
                     return Err(e);
@@ -1359,9 +1321,9 @@ impl Consumer {
 
     /// Delivery.md 5.2 for `id`'s `g`, known dead: nothing is read of what it left. While `g`
     /// is the row's generation, the delivery module's `dead` ends what is handed to it (row 17,
-    /// a close row 18) and its harness; then the generation's file is read to its end
-    /// (`agent_unread` goes). The daemon's attempt at a close that waits is the pass's
-    /// ([`Consumer::owed`]).
+    /// a close row 18) and its harness. The daemon's attempt at a close that waits is the
+    /// pass's ([`Consumer::owed`]), and so is this again when it fails: the pass's walk of
+    /// what the rows owe finds what is still handed to a dead generation.
     fn dead<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, g: u32, more: &mut More) -> Result<(), Step>
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
@@ -1371,7 +1333,6 @@ impl Consumer {
             let done = ag.b.write(&keeper(&a), |unit| Ok::<_, Step>(ag.delivery.dead(unit, id, g)?))?;
             self.effects(ag, done, more);
         }
-        ag.b.write(&ag.mine(), |unit| Ok::<_, Error>(ag.b.read_to_end(O, unit, id, g)?))?;
         Ok(())
     }
 
@@ -1668,6 +1629,14 @@ fn lowest<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore +
     Ok(low)
 }
 
+/// The one record of a generation's death (runtime.md 12.2, 12.4) on its row: `stopped`.
+fn stopped(a: &mut Agent) {
+    if a.state != AgentState::Stopped {
+        a.state = AgentState::Stopped;
+        a.state_since = crate::ids::now();
+    }
+}
+
 fn running(a: &Agent) -> bool {
     a.state.running() || a.state == AgentState::Lost
 }
@@ -1685,7 +1654,6 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
         }
         {
             let mut a = self.row(B::view(unit), agent)?;
-            authorize(&Principal::workriver(), Action::RecordSidecarNotice, &Target::agent(reference(&a)))?;
             // permissions.md 7.1, in the writing unit: its generation the present one, its
             // close not accounted for.
             if a.generation != generation || a.accounted() {
@@ -1719,7 +1687,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
                         let why = reason.clone().unwrap_or_else(|| "the harness did not come up".to_string());
                         self.settle_launch(unit, a, Err(why))?;
                     } else if running(&a) || a.state == S::Starting {
-                        self.died(unit, &mut a, true)?;
+                        stopped(&mut a);
                         self.b.update_agent(O, unit, &a)?;
                         if !owed {
                             self.tell(unit, &a, &format!("Agent {} ({}) stopped: its harness exited.", a.name, a.id))?;
@@ -1803,7 +1771,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
                 self.b.update_agent(O, unit, &a)?;
             }
             Err(why) => {
-                self.died(unit, &mut a, true)?;
+                stopped(&mut a);
                 a.start_error = Some(why.clone());
                 self.b.update_agent(O, unit, &a)?;
                 self.tell(unit, &a, &format!("Agent {} ({}) could not start: {why}", a.name, a.id))?;
@@ -1838,7 +1806,6 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     fn reclaim(&self, id: &AgentId, generation: u32) -> Result<bool, Error> {
         self.b.write(&self.mine(), |unit| {
             let mut now = self.row(B::view(unit), id)?;
-            authorize(&Principal::workriver(), Action::SpawnLaunch, &Target::agent(reference(&now)))?;
             if now.state != AgentState::Starting || now.generation != generation || closes(self.b, B::view(unit), &now)?.closed() {
                 return Ok(false);
             }
@@ -1848,24 +1815,23 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
         })
     }
 
-    /// Observed dead (12.2), recorded from any state ([`Agents::died`]): a running or lost row
+    /// Observed dead (12.2), recorded from any state: a running or lost row
     /// of that generation becomes `stopped`, and so does one `starting` whose close arrived
     /// (nothing of it will run); a launch with no close keeps `starting`, X11's to fail or
-    /// 12.4's to claim again once its file is read. It is told of unless a close is owed (the
+    /// 12.4's to claim again. It is told of unless a close is owed (the
     /// close says what it found).
     fn dead(&self, id: &AgentId, generation: u32) -> Result<(), Error> {
         self.b.write(&self.mine(), |unit| {
             let mut a = self.row(B::view(unit), id)?;
-            authorize(&Principal::workriver(), Action::RecordSidecarNotice, &Target::agent(reference(&a)))?;
             if a.generation != generation {
                 return Ok(());
             }
             let closed = closes(self.b, B::view(unit), &a)?;
             let stop = !a.accounted() && (running(&a) || (a.state == AgentState::Starting && closed.closed()));
-            self.died(unit, &mut a, stop)?;
             if !stop {
                 return Ok(());
             }
+            stopped(&mut a);
             self.b.update_agent(O, unit, &a)?;
             if !closed.owed() {
                 self.tell(unit, &a, &format!("Agent {} ({}) stopped: its process is gone.", a.name, a.id))?;
@@ -1879,36 +1845,13 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     fn never_ran(&self, id: &AgentId, generation: u32) -> Result<(), Error> {
         self.b.write(&self.mine(), |unit| {
             let mut a = self.row(B::view(unit), id)?;
-            authorize(&Principal::workriver(), Action::RecordSidecarNotice, &Target::agent(reference(&a)))?;
             if a.generation != generation || a.state != AgentState::Starting || !closes(self.b, B::view(unit), &a)?.closed() {
                 return Ok(());
             }
-            self.died(unit, &mut a, true)?;
+            stopped(&mut a);
             self.b.update_agent(O, unit, &a)?;
             Ok::<_, Error>(())
         })
-    }
-
-    /// The one record of a generation's death (runtime.md 12.2, 12.4), in the caller's unit,
-    /// which writes the row: its file is owed a read to its end (once per generation: a death
-    /// recorded again owes nothing more), and the row becomes `stopped` when `stop`. Every path
-    /// that learns that a generation is dead goes through it (an observation from any state, a
-    /// launch that failed, the sidecar's own `stopped`, a claim that never ran), so none
-    /// records a death without the read it owes.
-    fn died(&self, unit: &mut B::Unit<'_>, a: &mut Agent, stop: bool) -> Result<(), Error> {
-        self.b.put_unread(O, unit, &a.id, a.generation)?;
-        if stop && a.state != AgentState::Stopped {
-            a.state = AgentState::Stopped;
-            a.state_since = crate::ids::now();
-        }
-        Ok(())
-    }
-
-    /// The generations known dead whose file is not read to its end, by agent after `after`.
-    pub fn unread_files(&self, after: Option<&AgentId>, limit: u32) -> Result<Paged<(AgentId, u32), AgentId>, Error> {
-        let limit = limit.clamp(1, MOST_PER_PAGE);
-        let items = self.b.read(|view| Ok::<_, Error>(self.b.unread_page(O, view, after, limit + 1)?))?;
-        Ok(Paged::of(items, limit, |(a, _)| a.clone()))
     }
 
     /// Observed "not known" (12.2): a running row of that generation becomes `lost`.

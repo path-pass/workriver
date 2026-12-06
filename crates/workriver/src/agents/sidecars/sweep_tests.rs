@@ -13,7 +13,7 @@ use workriver_sidecar::launch as wl;
 use workriver_sidecar::process::scripted::Scripted;
 
 use super::record::{Record, Stage};
-use super::{Bounds, Second, Settings, Sidecars, lock};
+use super::{Bounds, Settings, Sidecars, lock};
 use crate::agents::daemon::Handle;
 use crate::agents::runtime::{ActionId, Entry, Found, Runtime, SweepTarget};
 use crate::ids::{AgentId, Fresh};
@@ -24,13 +24,8 @@ const DAEMON: u32 = 100;
 /// A runtime on `data` whose sweeps read and signal `table`; the daemon `<data>/lock` names is
 /// the table's process `DAEMON`.
 fn rig(data: &Path, table: &Scripted) -> (Sidecars, Handle) {
-    rig_second(data, table, Second::none())
-}
-
-/// The same, made with this function of second markers.
-fn rig_second(data: &Path, table: &Scripted, second: Second) -> (Sidecars, Handle) {
     let h = Handle::new();
-    let s = Settings { data: data.to_owned(), port: 0, path: String::new(), tag: "test".into(), command: Vec::new(), bounds: Bounds::default(), second };
+    let s = Settings { data: data.to_owned(), port: 0, path: String::new(), tag: "test".into(), command: Vec::new(), bounds: Bounds::default() };
     let rt = Sidecars::new(s, h.clone());
     lock(&rt.exec.gates).table = Some(Arc::new(table.clone()));
     table.add(DAEMON, 1, DAEMON, DAEMON, 10, None);
@@ -223,7 +218,7 @@ fn the_list_says_what_it_cannot_read_and_admits_as_a_scan_does() {
     table.add(32, 29, 32, 32, 42, Some(&[(wl::MARKER, marker(1).as_str())]));
     // A leftover of an older generation, outside the daemon.
     table.add(31, 1, 31, 31, 41, Some(&[(wl::MARKER, marker(0).as_str())]));
-    let seen = rt.processes(&[]).unwrap();
+    let seen = rt.processes().unwrap();
     drop(turn);
     let pids: Vec<u32> = seen.procs.iter().map(|p| p.0.pid).collect();
     assert_eq!(pids, vec![31], "{seen:?}");
@@ -255,7 +250,7 @@ fn the_list_never_reads_a_look_of_its_own_as_a_stranger() {
     let seen = std::thread::scope(|s| {
         s.spawn(|| rt.observe(&agent, 1));
         std::thread::sleep(Duration::from_millis(100));
-        rt.processes(&[]).unwrap()
+        rt.processes().unwrap()
     });
     // A reader's turn is waited for by another reader: the list reads the agent after the look.
     assert!(said_of(&seen, &agent).is_empty(), "{:?}", seen.incomplete);
@@ -623,12 +618,12 @@ fn the_list_never_reads_the_waiter_as_a_stranger() {
         if at == "instant" {
             drop(held);
             until("the waiter's wait returned", || reached.load(std::sync::atomic::Ordering::SeqCst));
-            let seen = rt.processes(&[]).unwrap();
+            let seen = rt.processes().unwrap();
             let said = said_of(&seen, &agent);
             assert!(!said.iter().any(|i| i.contains("by nothing identified")) && said.iter().any(|i| i.contains("an execution of the daemon acts on it")), "{at}: {said:?}");
             release.store(true, std::sync::atomic::Ordering::SeqCst);
         } else {
-            let seen = rt.processes(&[]).unwrap();
+            let seen = rt.processes().unwrap();
             let said = said_of(&seen, &agent);
             assert!(!said.iter().any(|i| i.contains("by nothing identified")) && said.iter().any(|i| i.contains("an execution of the daemon acts on it")), "{at}: {said:?}");
             release.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -669,9 +664,9 @@ fn two_list_reads_at_once_each_read_the_agent() {
         }));
     }
     let (a, b) = std::thread::scope(|s| {
-        let a = s.spawn(|| rt.processes(&[]).unwrap());
+        let a = s.spawn(|| rt.processes().unwrap());
         until("the first reader inside its turn", || inside.load(SeqCst));
-        let b = s.spawn(|| rt.processes(&[]).unwrap());
+        let b = s.spawn(|| rt.processes().unwrap());
         until("the second reader queued behind it", || queued.load(SeqCst));
         release.store(true, SeqCst);
         (a.join().unwrap(), b.join().unwrap())
@@ -710,7 +705,7 @@ fn a_queued_reader_loses_the_turn_to_an_execution() {
     }
     let first = rt.exec.hands.read(&agent, false).expect("the first reader's turn");
     let seen = std::thread::scope(|s| {
-        let reader = s.spawn(|| rt.processes(&[]).unwrap());
+        let reader = s.spawn(|| rt.processes().unwrap());
         until("the reader queued", || read_queued.load(SeqCst));
         s.spawn(|| {
             let t = rt.exec.hands.turn(&agent);
@@ -924,31 +919,39 @@ fn an_entry_listed_without_its_fence_is_refused_for_that() {
     assert!(why.contains("not read when it was listed") && !why.contains("superseded"), "{o}");
 }
 
-// ---- S2 (sidecar.md 14.1.3, commit 3): the version, from the real read of a dead generation ----
-
-/// The version the tests' function names a second marker for, and the variable.
-const MEASURED: &str = "1.0";
-const SECOND: &str = "FAKE_SESSION";
-
-/// A function of the tests that names a second marker for [`MEASURED`] alone.
-fn one_version() -> Second {
-    Second(Arc::new(|_, version, session| (version == Some(MEASURED)).then(|| (SECOND.to_string(), session.to_string()))))
+/// An entry found by its maker's record (no marker to read again), listed under a fence that
+/// has moved on: superseded at once, nothing sent, the process alive.
+#[test]
+fn an_entry_found_by_its_record_under_another_fence_is_superseded() {
+    let data = tempfile::tempdir().unwrap();
+    let table = Scripted::new(BOOT);
+    let (rt, _h) = rig(data.path(), &table);
+    let agent = AgentId::new();
+    launched(&rt, &agent, 2);
+    table.add(21, 1, 21, 21, 41, None);
+    let action = ActionId("order:record".into());
+    let e = Entry { found: Found::Record, ..leftover(&agent, 21, 41, 1, 1) };
+    run(&rt, &action, &SweepTarget::Processes(vec![e]));
+    let o = outcome(data.path(), &action);
+    assert!(table.sends().is_empty(), "nothing sent");
+    assert!(o["unverifiable"].to_string().contains("superseded"), "{o}");
 }
 
+// ---- A dead generation is looked for by our marker alone (sidecar.md 6.2; delivery.md row 17) ----
+
 /// `agent`'s generations, each with its launch record marked and a `launch` row in the
-/// agent's file on `session` with that version (none: `version` null); `launch.json` names
-/// `fence`.
-fn history(rt: &Sidecars, data: &Path, agent: &AgentId, generations: &[(u32, Option<&str>)], fence: u32) {
+/// agent's file on the session `s-kept`; `launch.json` names `fence`.
+fn history(rt: &Sidecars, data: &Path, agent: &AgentId, generations: &[u32], fence: u32) {
     launched(rt, agent, fence);
     let record = Record::open(data).unwrap();
     let path = rt.dir(agent).join(wl::OUTPUT_FILE);
-    for (g, version) in generations {
+    for g in generations {
         let id = ActionId::launch(agent, *g);
         let target = serde_json::json!({"before": {"agent": agent.as_str(), "generation": g}}).to_string();
         record.accept(&id.0, "launch", *g, &target, Some(agent), None).unwrap();
         record.mark(agent, *g).unwrap();
         let (mut writer, loaded) = workriver_sidecar::file::Writer::open(&path, *g).unwrap();
-        let body = serde_json::json!({"harness": "codex", "version": version, "session": "s-kept", "resumed": *g > 1, "boot": BOOT});
+        let body = serde_json::json!({"harness": "codex", "version": "1.0", "session": "s-kept", "resumed": *g > 1, "boot": BOOT});
         let row = workriver_sidecar::file::Row { seq: loaded.head + 1, generation: *g, turn: 0, kind: "launch".into(), at: "2026-12-01T00:00:00.000Z".into(), body, raw: None };
         writer.commit(&workriver_sidecar::file::Tx { rows: vec![row], actions: Vec::new() }).unwrap();
     }
@@ -961,51 +964,28 @@ fn took(rt: &Sidecars, data: &Path, action: &ActionId, target: &SweepTarget, pid
     ["ended", "alive", "unverifiable"].iter().any(|l| pids(&o, l).contains(&(pid as u64)))
 }
 
-/// One history of S2: a data directory, its runtime with [`one_version`], and the one process
-/// standing by that carries only the second marker.
-fn s2_history(generations: &[(u32, Option<&str>)], fence: u32, check: impl FnOnce(&Sidecars, &Path, &AgentId)) {
-    let data = tempfile::tempdir().unwrap();
-    let table = Scripted::new(BOOT);
-    let (rt, _h) = rig_second(data.path(), &table, one_version());
-    let agent = AgentId::new();
-    history(&rt, data.path(), &agent, generations, fence);
-    table.add(30, 1, 30, 30, 40, Some(&[(SECOND, "s-kept")]));
-    check(&rt, data.path(), &agent);
-}
-
+/// The marker sweep of a close and the sweep before a spawn take a process of generation 1's
+/// exact marker, and never one that carries only the session its rows recorded: nothing of
+/// what the dead generation wrote is read.
 #[test]
-fn s2_the_sweep_looks_by_the_version_of_the_fences_launch_row() {
-    // The fence is the swept generation: its `launch` row has that version; another; none.
-    for (version, takes) in [(Some(MEASURED), true), (Some("2.0"), false), (None, false)] {
-        s2_history(&[(1, version)], 1, |rt, data, agent| {
-            let close = SweepTarget::Marker { agent: agent.clone(), generation: 1 };
-            assert_eq!(took(rt, data, &ActionId("close:c1".into()), &close, 30), takes, "the close, {version:?}");
-        });
-        // The same first history after the agent was claimed for generation 2, before that
-        // spawn's sweep: the fence is still 1; the runtime has no agent row to read.
-        s2_history(&[(1, version)], 1, |rt, data, agent| {
-            let before = SweepTarget::Before { agent: agent.clone(), generation: 2 };
-            assert_eq!(took(rt, data, &ActionId::launch(agent, 2), &before, 30), takes, "the sweep before generation 2, {version:?}");
-        });
+fn a_dead_generation_is_looked_for_by_our_marker_alone() {
+    for action in ["close", "before"] {
+        let data = tempfile::tempdir().unwrap();
+        let table = Scripted::new(BOOT);
+        let (rt, _h) = rig(data.path(), &table);
+        let agent = AgentId::new();
+        history(&rt, data.path(), &agent, &[1], 1);
+        let marker = format!("{}/1/test", agent.as_str());
+        table.add(30, 1, 30, 30, 40, Some(&[("FAKE_SESSION", "s-kept")]));
+        table.add(31, 1, 31, 31, 41, Some(&[(wl::MARKER, marker.as_str())]));
+        let (id, target) = if action == "close" {
+            (ActionId("close:c1".into()), SweepTarget::Marker { agent: agent.clone(), generation: 1 })
+        } else {
+            (ActionId::launch(&agent, 2), SweepTarget::Before { agent: agent.clone(), generation: 2 })
+        };
+        assert!(took(&rt, data.path(), &id, &target, 31), "{action}: our marker");
+        let o = outcome(data.path(), &id);
+        assert!(!["ended", "alive", "unverifiable"].iter().any(|l| pids(&o, l).contains(&30)), "{action}: no marker of ours: {o}");
+        assert!(o["incomplete"].as_array().is_none_or(Vec::is_empty), "{action}: nothing said of what it could not read: {o}");
     }
-    // The fence has moved on: generation 1 has that version, generation 2 another. Neither
-    // entry takes it.
-    s2_history(&[(1, Some(MEASURED)), (2, Some("2.0"))], 2, |rt, data, agent| {
-        let before = SweepTarget::Before { agent: agent.clone(), generation: 3 };
-        assert!(!took(rt, data, &ActionId::launch(agent, 3), &before, 30), "generation 1 is not the fence, generation 2's version is another");
-    });
-    s2_history(&[(1, Some(MEASURED)), (2, Some("2.0"))], 2, |rt, data, agent| {
-        let close = SweepTarget::Marker { agent: agent.clone(), generation: 1 };
-        assert!(!took(rt, data, &ActionId("close:c1".into()), &close, 30), "the close of generation 1, which is not the fence");
-    });
-    // The mirror: generation 2, the fence, has that version. The sweep before generation 3
-    // takes it; the close of generation 1 does not.
-    s2_history(&[(1, Some("2.0")), (2, Some(MEASURED))], 2, |rt, data, agent| {
-        let before = SweepTarget::Before { agent: agent.clone(), generation: 3 };
-        assert!(took(rt, data, &ActionId::launch(agent, 3), &before, 30), "generation 2 is the fence and has the version");
-    });
-    s2_history(&[(1, Some("2.0")), (2, Some(MEASURED))], 2, |rt, data, agent| {
-        let close = SweepTarget::Marker { agent: agent.clone(), generation: 1 };
-        assert!(!took(rt, data, &ActionId("close:c1".into()), &close, 30), "the close looks for generation 1 alone");
-    });
 }

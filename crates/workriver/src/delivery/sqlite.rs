@@ -29,9 +29,10 @@ const DELIVERY: Table = Table {
     streams: Streams::Either,
     // A delivery is in its project and its intent. An agent's line spans the intents of its
     // project (its project's manager is addressed in each): a new delivery, or a change of
-    // its state, agent or order, moves the place in the line, shown in another intent's
-    // conversation and in the agent's own view, of the others; such a change names the project.
-    places: Places::Shown(&Places::Columns(&["project_id", "intent_id"]), Shown { columns: &["state", "agent_id", "order_no", "no"], inserts: Inserts::All, keep: 1 }),
+    // its state or agent, moves the place in the line, shown in another intent's
+    // conversation and in the agent's own view, of the others; such a change names the
+    // project. Its two numbers are written with the row and never change.
+    places: Places::Shown(&Places::Columns(&["project_id", "intent_id"]), Shown { columns: &["state", "agent_id"], inserts: Inserts::All, keep: 1 }),
 };
 
 const COUNTER: Table = Table { name: "counter", columns: &["name", "owner", "next"], key: &["name", "owner"], streams: Streams::Either, places: Places::Anywhere };

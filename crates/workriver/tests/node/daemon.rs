@@ -50,18 +50,7 @@ pub struct Machine {
     /// The sweeps running, by action id: one asked again while it runs starts nothing
     /// (sidecar.md 6.0, B4), as the real runtime's.
     pub running: Mutex<HashSet<String>>,
-    /// S3 (sidecar.md 14.1.3): the second marker `FAKE_SESSION=<session>` named for the
-    /// version [`MEASURED`] alone; off, none for any.
-    pub one_version: AtomicBool,
-    /// The processes standing by, each carrying only a second marker: (variable, value, pid).
-    pub standing: Mutex<Vec<(String, String, u32)>>,
-    /// Run once inside the next read of the processes, between the list's two reads of the
-    /// rows.
-    pub during: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
-
-/// The version the tests' function of second markers names one for.
-pub const MEASURED: &str = "1.0";
 
 impl Runtime for Machine {
     fn spawn(&self, launch: &Launch) -> Result<ChildId, Fail> {
@@ -90,24 +79,8 @@ impl Runtime for Machine {
         if self.dead.lock().unwrap().contains(&(agent.clone(), generation)) { Observed::Dead } else { Observed::NotKnown }
     }
 
-    fn second_marker(&self, _: &str, version: Option<&str>, session: &str) -> Option<(String, String)> {
-        (self.one_version.load(Ordering::SeqCst) && version == Some(MEASURED)).then(|| ("FAKE_SESSION".to_string(), session.to_string()))
-    }
-
-    fn processes(&self, second: &[(String, String)]) -> Result<workriver::agents::Seen, String> {
-        if !self.one_version.load(Ordering::SeqCst) {
-            return Err("the test's machine lists no processes".into());
-        }
-        if let Some(f) = self.during.lock().unwrap().take() {
-            f();
-        }
-        let standing = self.standing.lock().unwrap();
-        let procs = second
-            .iter()
-            .enumerate()
-            .flat_map(|(i, pair)| standing.iter().filter(move |(n, v, _)| (n, v) == (&pair.0, &pair.1)).map(move |(_, _, pid)| (workriver_sidecar::process::Identity { pid: *pid, start: 1, boot: "b".into() }, workriver::agents::SeenBy::Second(i), "standing".to_string())))
-            .collect();
-        Ok(workriver::agents::Seen { boot: "b".into(), procs, dirs: Vec::new(), incomplete: Vec::new() })
+    fn processes(&self) -> Result<workriver::agents::Seen, String> {
+        Err("the test's machine lists no processes".into())
     }
 
     fn deadline(&self, _: &AgentId, _: u32) -> Result<Option<Duration>, String> {
