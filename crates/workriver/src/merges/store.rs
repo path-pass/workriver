@@ -6,7 +6,7 @@
 
 use workriver_unit::{Backend, Fault, Where};
 
-use crate::ids::{IntentId, LineId, MachineId, MergeRequestId, RepositoryId};
+use crate::ids::{IntentId, LineId, MachineId, MergeRequestId, ProjectId, RepositoryId};
 
 /// The witness of a call from inside `merges`.
 #[derive(Clone, Copy)]
@@ -79,9 +79,10 @@ pub trait Port: Backend {
     fn update_request(&self, own: Own, unit: &mut Self::Unit<'_>, request: &MergeRequest) -> Result<(), Fault>;
     /// Needs: read in a unit, it cannot change before that unit commits.
     fn request(&self, own: Own, view: &Self::View<'_>, id: &MergeRequestId) -> Result<Option<MergeRequest>, Fault>;
-    /// A page of an intent's requests in the order they were made, by id: after the id
-    /// `after`, at most `limit`.
-    fn requests_page(&self, own: Own, view: &Self::View<'_>, intent: &IntentId, after: Option<&MergeRequestId>, limit: u32) -> Result<Vec<MergeRequest>, Fault>;
+    /// An intent's requests in the order they were made, by id.
+    fn requests(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<MergeRequest>, Fault>;
+    /// A project's requests by intent rank, then request id, across every attempt.
+    fn project_requests(&self, own: Own, view: &Self::View<'_>, project: &ProjectId) -> Result<Vec<MergeRequest>, Fault>;
     /// Whether an intent has a request `requested` with no result of its own machine here.
     /// Needs: read in a unit, no other unit adds one before it commits (`team finish`).
     fn unsettled(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<bool, Fault>;

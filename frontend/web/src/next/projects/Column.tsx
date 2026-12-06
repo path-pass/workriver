@@ -1,15 +1,13 @@
 // The left column (page.md 4): one level at a time. Level one, the projects; level two, one
 // project as the column's head and its intents under it. The brand and "go to" over both; the
 // footer under both. It is the one place the projects and the intents are listed.
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useState, type KeyboardEvent } from 'react'
 import { ChevronLeft, ChevronRight, Ellipsis, PanelLeftClose, Plus, Search, Waves } from 'lucide-react'
 import { Virtuoso } from 'react-virtuoso'
 import { cn } from '@/lib/utils'
 import { contentLang } from '@/i18n'
 import { useAct } from '../api/act'
 import * as calls from '../api/calls'
-import { going, Stopped } from '../api/live'
-import type { Page } from '../api/pages'
 import type { Intent, Machine } from '../api/types'
 import { useLive } from '../api/useLive'
 import type { Address } from '../app/address'
@@ -163,7 +161,7 @@ function LevelOne({ setLevel }: { setLevel: (p: string) => void }) {
 /** Level two: one project as the column's head, its intents under way under it. */
 function LevelTwo({ project, address, back }: { project: string; address: Address; back: () => void }) {
   const { t, num } = useProjectsText()
-  const live = useLive(`level-two:${project}`, ['projects', 'work', 'agents'], { project }, life => projectLevel(project, life))
+  const live = useLive(`level-two:${project}`, ['projects', 'work', 'agents'], { project }, () => projectLevel(project))
   const [menu, setMenu] = useState(false)
   const [adding, setAdding] = useState(false)
   const pickedProject = address.kind === 'project' && address.project === project
@@ -341,63 +339,23 @@ function EndedFold({ context: c }: { context?: FoldContext }) {
   )
 }
 
-/**
- * The ended intents (done, abandoned), read in pages when unfolded. The pages shown are one
- * view (rule 4): "more" asks for one page more, one request at a time; a notice reads every
- * page shown again, from the first, so no row is shown twice or stale; a refused page shows
- * in place with "try again".
- */
+/** The ended intents (done, abandoned), read whole when unfolded (page.md 4; services.md 4.3). */
 function Ended({ project, machines, picked }: { project: string; machines: Machine[]; picked: string | null }) {
   const { t } = useProjectsText()
-  // How many pages the reader shows; "more" asks for one more than it has.
-  const want = useRef(1)
-  const live = useLive(`ended:${project}`, ['work'], { project }, async life => {
-    const pages: Page<Intent>[] = []
-    let after: string | undefined
-    try {
-      for (let k = 0; k < want.current; k++) {
-        if (k > 0) going(life)
-        const p = await calls.endedIntents(project, after)
-        pages.push(p)
-        if (!p.next) break
-        after = p.next
-      }
-    } catch (e) {
-      // A later page refused: the pages before it are shown, and the refusal in place of "more".
-      if (pages.length === 0 || e instanceof Stopped) throw e
-      return { pages, refused: e }
-    }
-    return { pages, refused: null as unknown }
-  })
-  const [, asked] = useState(0)
-  if (live.error !== undefined && live.data === undefined) return <FailedRead error={live.error} retry={live.retry} dark />
-  if (live.data === undefined) return <Placeholder rows={2} dark />
-  const { pages, refused } = live.data
-  const seen = new Set<string>()
-  const all = pages.flatMap(p => p.items).filter(i => !seen.has(i.id) && seen.add(i.id))
-  const next = pages[pages.length - 1]?.next
-  // One page more is on its way until the answer has it (or ended, or was refused).
-  const asking = want.current > pages.length && !!next && refused === null
-  const more = () => {
-    if (asking) return
-    want.current = pages.length + 1
-    asked(n => n + 1)
-    live.retry()
-  }
+  const live = useLive(`ended:${project}`, ['work'], { project }, () => calls.endedIntents(project))
   return (
     <div data-ended="">
-      {all.length === 0 && <p className="px-4 py-1 text-xs text-rail-ink-2">{t('noEnded')}</p>}
-      {all.map(i => (
-        <IntentRow key={i.id} intent={i} machine={machines.find(m => m.id === i.machine)} machines={machines} picked={i.id === picked} />
-      ))}
-      {refused !== null ? (
-        <FailedRead error={refused} retry={live.retry} dark />
+      {live.error !== undefined && live.data === undefined ? (
+        <FailedRead error={live.error} retry={live.retry} dark />
+      ) : live.data === undefined ? (
+        <Placeholder rows={2} dark />
       ) : (
-        next && (
-          <button type="button" disabled={asking} className="mx-4 my-1 text-xs text-rail-ink-2 hover:text-rail-ink disabled:opacity-60" onClick={more}>
-            {t('more')}
-          </button>
-        )
+        <>
+          {live.data.length === 0 && <p className="px-4 py-1 text-xs text-rail-ink-2">{t('noEnded')}</p>}
+          {live.data.map(i => (
+            <IntentRow key={i.id} intent={i} machine={machines.find(m => m.id === i.machine)} machines={machines} picked={i.id === picked} />
+          ))}
+        </>
       )}
     </div>
   )

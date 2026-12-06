@@ -20,7 +20,6 @@ const zhCN: OneForm<typeof en> = {
   ended: '已结束',
   endedCount_other: '已结束（{{count}}）',
   noEnded: '没有已结束的。',
-  more: '更多…',
   noMachine: '还没有机器',
   teamlead: 'teamlead',
   intentMenu: '{{name}} 的操作',

@@ -3,7 +3,7 @@
 //! `machine`, `project`, `project_machine`, `repository` and `todo` (data.md 6.1), and the
 //! local table `route` (data.md 6.3).
 
-use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, StatementStatus, params};
+use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
 use workriver_store::{Changed, Places, Sqlite, Streams, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind, Place};
 
@@ -49,7 +49,7 @@ const REPOSITORY: Table = Table {
 };
 const TODO: Table = Table {
     name: "todo",
-    columns: &["id", "owner", "created_at", "updated_at", "project_id", "title", "text", "size", "rank", "ranked_no", "added_by", "state", "intent_id"],
+    columns: &["id", "owner", "created_at", "updated_at", "project_id", "title", "text", "size", "rank", "added_by", "state", "intent_id"],
     key: &["id"],
     streams: Streams::Project,
     places: Places::Columns(&["project_id"]),
@@ -85,10 +85,9 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
          CREATE TABLE todo(
             id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             project_id TEXT NOT NULL, title TEXT NOT NULL, text TEXT NOT NULL, size TEXT,
-            rank INTEGER NOT NULL, ranked_no INTEGER NOT NULL, added_by TEXT NOT NULL, state TEXT NOT NULL, intent_id TEXT);
+            rank INTEGER NOT NULL, added_by TEXT NOT NULL, state TEXT NOT NULL, intent_id TEXT);
          CREATE INDEX todo_open ON todo(project_id, rank, id) WHERE state = 'open';
          CREATE INDEX todo_state ON todo(project_id, state, updated_at, id);
-         CREATE INDEX todo_ranked ON todo(ranked_no);
          CREATE TABLE route(machine_id TEXT NOT NULL PRIMARY KEY, ssh TEXT NOT NULL, updated_at TEXT NOT NULL);",
     )
 }
@@ -234,17 +233,17 @@ fn machine_state(s: MachineState) -> &'static str {
 
 // --- todo ---
 
-const TODO_COLUMNS: &str = "id, project_id, title, text, size, rank, ranked_no, added_by, state, intent_id, created_at, updated_at";
+const TODO_COLUMNS: &str = "id, project_id, title, text, size, rank, added_by, state, intent_id, created_at, updated_at";
 
-type TodoRow = (String, String, String, String, Option<String>, i64, i64, String, String, Option<String>, String, String);
+type TodoRow = (String, String, String, String, Option<String>, i64, String, String, Option<String>, String, String);
 
 fn todo_row(r: &Row<'_>) -> SqlResult<TodoRow> {
-    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?))
+    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?))
 }
 
 fn todo(row: TodoRow) -> Result<Todo, Fault> {
     const T: &str = "todo";
-    let (id_, project, title, text, size, rank, ranked, added_by, state, intent, created_at, updated_at) = row;
+    let (id_, project, title, text, size, rank, added_by, state, intent, created_at, updated_at) = row;
     let state = match state.as_str() {
         "open" => TodoState::Open,
         "started" => TodoState::Started,
@@ -261,7 +260,7 @@ fn todo(row: TodoRow) -> Result<Todo, Fault> {
     if (state == TodoState::Started) != intent.is_some() {
         return Err(broken(T, "a state that does not fit its intent"));
     }
-    Ok(Todo { id: id(T, id_, TodoId::parse)?, project: id(T, project, ProjectId::parse)?, title, text, size, rank, ranked, added_by, state, intent, created_at, updated_at })
+    Ok(Todo { id: id(T, id_, TodoId::parse)?, project: id(T, project, ProjectId::parse)?, title, text, size, rank, added_by, state, intent, created_at, updated_at })
 }
 
 fn todo_state(s: TodoState) -> &'static str {
@@ -279,32 +278,12 @@ fn added_by(a: &AddedBy) -> &str {
     }
 }
 
-/// A page of a project's open to-dos ranked by the reading's epoch, by rank, then id, after
-/// a place: a seek on `todo_open`. `i64::MIN` and no id is below the empty text.
-const OPEN_TODOS_PAGE: &str = "SELECT id, project_id, title, text, size, rank, ranked_no, added_by, state, intent_id, created_at, updated_at
-     FROM todo WHERE project_id = ?1 AND state = 'open' AND (rank, id) > (?2, ?3) AND ranked_no <= ?4
-     ORDER BY rank, id LIMIT ?5";
-
-/// A page of a project's archived to-dos, newest first, before a place: a seek on
-/// `todo_state`, backwards. No time and no id is above `~`.
-const ARCHIVED_TODOS_PAGE: &str = "SELECT id, project_id, title, text, size, rank, ranked_no, added_by, state, intent_id, created_at, updated_at
-     FROM todo WHERE project_id = ?1 AND state = 'archived' AND (updated_at, id) < (?2, ?3)
-     ORDER BY updated_at DESC, id DESC LIMIT ?4";
-
-/// One page of open to-dos: the rows, and the VM steps the query took.
-fn open_page(conn: &Connection, project: &str, after: (i64, &str), epoch: i64, limit: u32) -> SqlResult<(Vec<TodoRow>, i32)> {
-    let mut st = conn.prepare_cached(OPEN_TODOS_PAGE)?;
-    st.reset_status(StatementStatus::VmStep);
-    let rows = st.query_map(params![project, after.0, after.1, epoch, limit], todo_row)?.collect::<SqlResult<Vec<_>>>()?;
-    Ok((rows, st.get_status(StatementStatus::VmStep)))
-}
-
-/// One page of archived to-dos: the rows, and the VM steps the query took.
-fn archived_page(conn: &Connection, project: &str, before: (&str, &str), limit: u32) -> SqlResult<(Vec<TodoRow>, i32)> {
-    let mut st = conn.prepare_cached(ARCHIVED_TODOS_PAGE)?;
-    st.reset_status(StatementStatus::VmStep);
-    let rows = st.query_map(params![project, before.0, before.1, limit], todo_row)?.collect::<SqlResult<Vec<_>>>()?;
-    Ok((rows, st.get_status(StatementStatus::VmStep)))
+/// A project's to-dos of one state: by rank, then id (`todo_open`), or newest first (by when
+/// each was last written, then id, both descending: `todo_state`, backwards).
+fn todos_in(view: &View<'_>, sql: &str, project: &ProjectId) -> Result<Vec<Todo>, Fault> {
+    let mut st = view.conn().prepare_cached(sql).map_err(fault)?;
+    let rows = st.query_map([project.as_str()], todo_row).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
+    rows.into_iter().map(todo).collect()
 }
 
 // --- hub ---
@@ -486,8 +465,8 @@ impl ProjectsStore for Sqlite {
         unit.conn()
             .execute(
                 &format!(
-                    "INSERT INTO todo(id, owner, created_at, updated_at, project_id, title, text, size, rank, ranked_no, added_by, state, intent_id)
-                     VALUES (?1, ?2, {NOW}, {NOW}, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"
+                    "INSERT INTO todo(id, owner, created_at, updated_at, project_id, title, text, size, rank, added_by, state, intent_id)
+                     VALUES (?1, ?2, {NOW}, {NOW}, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"
                 ),
                 params![
                     t.id.as_str(),
@@ -497,7 +476,6 @@ impl ProjectsStore for Sqlite {
                     t.text,
                     t.size.map(Size::letter),
                     t.rank,
-                    t.ranked,
                     added_by(&t.added_by),
                     todo_state(t.state),
                     t.intent.as_ref().map(|i| i.as_str())
@@ -511,8 +489,8 @@ impl ProjectsStore for Sqlite {
         let n = unit
             .conn()
             .execute(
-                &format!("UPDATE todo SET updated_at = {NOW}, title = ?2, text = ?3, size = ?4, rank = ?5, ranked_no = ?6, state = ?7, intent_id = ?8 WHERE id = ?1"),
-                params![t.id.as_str(), t.title, t.text, t.size.map(Size::letter), t.rank, t.ranked, todo_state(t.state), t.intent.as_ref().map(|i| i.as_str())],
+                &format!("UPDATE todo SET updated_at = {NOW}, title = ?2, text = ?3, size = ?4, rank = ?5, state = ?6, intent_id = ?7 WHERE id = ?1"),
+                params![t.id.as_str(), t.title, t.text, t.size.map(Size::letter), t.rank, todo_state(t.state), t.intent.as_ref().map(|i| i.as_str())],
             )
             .map_err(fault)?;
         one(n, "todo")
@@ -523,24 +501,16 @@ impl ProjectsStore for Sqlite {
         row.map(todo).transpose()
     }
 
-    fn last_todo_ranked(&self, view: &View<'_>) -> Result<Option<i64>, Fault> {
-        view.conn().query_row("SELECT max(ranked_no) FROM todo", [], |r| r.get(0)).map_err(fault)
-    }
-
     fn last_open_rank(&self, view: &View<'_>, project: &ProjectId) -> Result<Option<i64>, Fault> {
         view.conn().query_row("SELECT max(rank) FROM todo WHERE project_id = ?1 AND state = 'open'", [project.as_str()], |r| r.get(0)).map_err(fault)
     }
 
-    fn open_todos_page(&self, view: &View<'_>, project: &ProjectId, after: Option<(i64, &TodoId)>, epoch: i64, limit: u32) -> Result<Vec<Todo>, Fault> {
-        let after = after.map_or((i64::MIN, ""), |(r, i)| (r, i.as_str()));
-        let (rows, _) = open_page(view.conn(), project.as_str(), after, epoch, limit).map_err(fault)?;
-        rows.into_iter().map(todo).collect()
+    fn open_todos(&self, view: &View<'_>, project: &ProjectId) -> Result<Vec<Todo>, Fault> {
+        todos_in(view, &format!("SELECT {TODO_COLUMNS} FROM todo WHERE project_id = ?1 AND state = 'open' ORDER BY rank, id"), project)
     }
 
-    fn archived_todos_page(&self, view: &View<'_>, project: &ProjectId, before: Option<(&str, &TodoId)>, limit: u32) -> Result<Vec<Todo>, Fault> {
-        let before = before.map_or(("~", "~"), |(at, i)| (at, i.as_str()));
-        let (rows, _) = archived_page(view.conn(), project.as_str(), before, limit).map_err(fault)?;
-        rows.into_iter().map(todo).collect()
+    fn archived_todos(&self, view: &View<'_>, project: &ProjectId) -> Result<Vec<Todo>, Fault> {
+        todos_in(view, &format!("SELECT {TODO_COLUMNS} FROM todo WHERE project_id = ?1 AND state = 'archived' ORDER BY updated_at DESC, id DESC"), project)
     }
 
     fn archived_count(&self, view: &View<'_>, project: &ProjectId) -> Result<i64, Fault> {
@@ -627,23 +597,6 @@ mod tests {
         Sqlite::open(&dir.join("db.sqlite"), &me, &schema).unwrap()
     }
 
-    fn made(project: &ProjectId, i: i64, state: TodoState) -> Todo {
-        Todo {
-            id: TodoId::new(),
-            project: project.clone(),
-            title: format!("t{i}"),
-            text: String::new(),
-            size: None,
-            rank: i,
-            ranked: i,
-            added_by: AddedBy::Human,
-            state,
-            intent: None,
-            created_at: String::new(),
-            updated_at: String::new(),
-        }
-    }
-
     /// services.md 11.3 step 1: a project's machine is its `machine_id`, written as given; a
     /// store of machine A keeps a project of machine B as B's.
     #[test]
@@ -665,42 +618,5 @@ mod tests {
         b.write(&Side::Project, |u| b.update_project(u, &Project { title: "q".into(), ..p.clone() })).unwrap();
         let read = b.read(|v| b.project(v, &p.id)).unwrap().unwrap();
         assert_eq!((read.machine, read.title.as_str()), (other, "q"));
-    }
-
-    /// code review P3-3: a page deep in a long list costs about what one near its start does,
-    /// for the open to-dos in rank order and the archived ones newest first.
-    #[test]
-    fn a_page_of_to_dos_costs_the_same_at_any_depth() {
-        let dir = tempfile::TempDir::new().unwrap();
-        let b = store(dir.path());
-        let project = ProjectId::new();
-        let (open, archived): (Vec<Todo>, Vec<Todo>) = b
-            .write(&Side::Project, |u| {
-                let open = (0..50_000).map(|i| made(&project, i, TodoState::Open)).collect::<Vec<_>>();
-                let archived = (0..50_000).map(|i| made(&project, i, TodoState::Archived)).collect::<Vec<_>>();
-                open.iter().chain(&archived).try_for_each(|t| b.insert_todo(u, t))?;
-                Ok::<_, Fault>((open, archived))
-            })
-            .unwrap();
-        let conn = b.read_handle().reader().unwrap();
-        let open_steps = |at: usize| {
-            let (rows, steps) = open_page(&conn, project.as_str(), (open[at].rank, open[at].id.as_str()), i64::MAX, 10).unwrap();
-            assert_eq!(rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), open[at + 1..at + 11].iter().map(|t| t.id.as_str()).collect::<Vec<_>>());
-            steps
-        };
-        let (near, deep) = (open_steps(10), open_steps(49_000));
-        assert!(deep <= near * 2 + 100, "open: VM steps after row 10: {near}; after row 49,000: {deep}");
-        // Newest first: by when each was written, then id, both descending, sorted here.
-        let at_of = |id: &TodoId| conn.query_row("SELECT updated_at FROM todo WHERE id = ?1", [id.as_str()], |r| r.get::<_, String>(0)).unwrap();
-        let mut newest: Vec<(String, &Todo)> = archived.iter().map(|t| (at_of(&t.id), t)).collect();
-        newest.sort_by(|x, y| (&y.0, y.1.id.as_str()).cmp(&(&x.0, x.1.id.as_str())));
-        let archived_steps = |at: usize| {
-            let (rows, steps) = archived_page(&conn, project.as_str(), (&newest[at].0, newest[at].1.id.as_str()), 10).unwrap();
-            assert_eq!(rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), newest[at + 1..at + 11].iter().map(|t| t.1.id.as_str()).collect::<Vec<_>>());
-            steps
-        };
-        let (near, deep) = (archived_steps(10), archived_steps(49_000));
-        eprintln!("VM steps of a page of 10 archived: after row 10: {near}; after row 49,000: {deep}");
-        assert!(deep <= near * 2 + 100, "archived: VM steps after row 10: {near}; after row 49,000: {deep}");
     }
 }

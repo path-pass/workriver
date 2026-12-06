@@ -155,7 +155,7 @@ fn two_intents_one_merges_first_the_other_takes_it_in_and_requests_again() {
     w.merges().withdraw(&two.tl, &r2).unwrap();
     let r3 = w.merges().request(&two.tl, &line_two, "feat/two", "t2").unwrap();
     w.merges().done(&two.tl, &r3, "t3", Way::MergeCommit).unwrap();
-    let all = w.n.b.read(|v| merges::of_intent(w.n.b, v, &two.tl, &two.intent, None, 200)).unwrap().items;
+    let all = w.n.b.read(|v| merges::of_intent(w.n.b, v, &two.tl, &two.intent)).unwrap();
     assert_eq!(all.iter().map(|v| (v.request.state, v.result.as_ref().map(|r| r.outcome.clone()))).collect::<Vec<_>>(), vec![
         (RequestState::Withdrawn, None),
         (RequestState::Requested, Some(Outcome::Merged { sha: "t3".into(), how: Way::MergeCommit })),
@@ -171,7 +171,7 @@ fn an_intents_requests_in_two_repositories_show_together() {
     let b = w.merges().request(&one.tl, &closed_line(&w, &one, &w.local_here), "feat/b", "b1").unwrap();
     w.merges().done(&one.tl, &a, "a2", Way::FastForward).unwrap();
     w.merges().failed(&one.tl, &b, "the tests fail on the trunk").unwrap();
-    let together = w.n.b.read(|v| merges::of_intent(w.n.b, v, &w.user, &one.intent, None, 200)).unwrap().items;
+    let together = w.n.b.read(|v| merges::of_intent(w.n.b, v, &w.user, &one.intent)).unwrap();
     assert_eq!(together.iter().map(|v| (v.request.id.clone(), v.request.repository.clone())).collect::<Vec<_>>(), vec![(a, w.remote.clone()), (b, w.local_here.clone())]);
     assert_eq!(together.iter().map(|v| v.result.as_ref().unwrap().outcome.clone()).collect::<Vec<_>>(), vec![
         Outcome::Merged { sha: "a2".into(), how: Way::FastForward },
@@ -193,7 +193,7 @@ fn a_request_shows_its_reviews_findings_and_models_and_is_never_refused_for_them
     let id = w.merges().request(&t.tl, &line, "feat/x", "c1").unwrap();
     let v = shows(shown(&w, &w.mc, &id));
     assert!(v.reviews.is_empty());
-    let ran = w.n.b.read(|v| merges::implementations(w.n.b, v, &w.mc, &id, None, 200)).unwrap().items;
+    let ran = w.n.b.read(|v| merges::implementations(w.n.b, v, &w.mc, &id)).unwrap();
     assert_eq!(ran.len(), 1);
     assert_eq!((ran[0].asked.clone(), ran[0].ran_model.clone()), (Some(model("codex", Some("gpt-5"))), None));
     // A review on the implementer's model, of this commit, with a finding; a review of
@@ -296,19 +296,16 @@ fn a_requests_summary_is_read_for_its_commit_alone() {
     w.delivered(&t, Kind::Review, Some(&line), &worker.id, &wc, Some("c3"));
     w.work().close_line(&t.tl, &line, "h").unwrap();
     bulk_requests(&w, &t, &line, 20);
-    let requests = w.n.b.read(|v| merges::of_intent(w.n.b, v, &w.mc, &t.intent, None, 200)).unwrap().items;
+    let requests = w.n.b.read(|v| merges::of_intent(w.n.b, v, &w.mc, &t.intent)).unwrap();
     assert_eq!(requests.len(), 20);
     for v in &requests {
         let s = shows(v.clone());
         let want = usize::from(v.request.head_sha == "c7" || v.request.head_sha == "c3");
         assert_eq!(s.reviews.len(), want, "{}", v.request.head_sha);
     }
-    // What the line's implementations ran is read a page at a time.
+    // What the line's implementations ran is read whole.
     let id = &requests[0].request.id;
-    let first = w.n.b.read(|v| merges::implementations(w.n.b, v, &w.mc, id, None, 2)).unwrap();
-    assert_eq!(first.items.len(), 2);
-    let rest = w.n.b.read(|v| merges::implementations(w.n.b, v, &w.mc, id, first.next.as_ref(), 2)).unwrap();
-    assert_eq!((rest.items.len(), rest.next), (1, None));
+    assert_eq!(w.n.b.read(|v| merges::implementations(w.n.b, v, &w.mc, id)).unwrap().len(), 3);
 }
 
 /// page.md 21.2, the table's merges row (and 21.7's `merges_are_by_rank_then_request` through
@@ -317,36 +314,24 @@ fn a_requests_summary_is_read_for_its_commit_alone() {
 #[test]
 fn a_projects_requests_are_by_rank_then_request() {
     let w = World::new();
+    for n in 0..200 {
+        w.intent(&format!("empty {n}"));
+    }
+    assert!(w.n.b.read(|v| merges::of_project(w.n.b, v, &w.mc, &w.project)).unwrap().is_empty());
     let high = w.team("high");
     let low = w.team("low");
     // The low-ranked intent's request is made first.
     let q = w.merges().request(&low.tl, &closed_line(&w, &low, &w.remote), "q", "q1").unwrap();
     let a = w.merges().request(&high.tl, &closed_line(&w, &high, &w.remote), "a", "a1").unwrap();
     let b = w.merges().request(&high.tl, &closed_line(&w, &high, &w.remote), "b", "b1").unwrap();
-    let read = |limit: u32| {
-        let mut seen = Vec::new();
-        let mut at = None;
-        loop {
-            let page = w.n.b.read(|v| merges::of_project(w.n.b, v, &w.mc, &w.project, at.as_ref(), limit)).unwrap();
-            assert!(page.items.len() <= limit as usize);
-            seen.extend(page.items.into_iter().map(|v| v.request.id));
-            match page.next {
-                Some(next) => at = Some(next),
-                None => break,
-            }
-        }
-        seen
-    };
-    assert_eq!(read(1), vec![a.clone(), b.clone(), q.clone()]);
-    assert_eq!(read(2), vec![a.clone(), b.clone(), q.clone()]);
-    assert_eq!(read(50), vec![a, b, q]);
+    let read = w.n.b.read(|v| merges::of_project(w.n.b, v, &w.mc, &w.project)).unwrap();
+    assert_eq!(read.into_iter().map(|v| v.request.id).collect::<Vec<_>>(), vec![a, b, q]);
     // R9: the project's manager and the user; a teamlead is refused.
-    not_allowed(w.n.b.read(|v| merges::of_project(w.n.b, v, &high.tl, &w.project, None, 50)));
-    assert!(w.n.b.read(|v| merges::of_project(w.n.b, v, &w.user, &w.project, None, 50)).is_ok());
+    not_allowed(w.n.b.read(|v| merges::of_project(w.n.b, v, &high.tl, &w.project)));
+    assert!(w.n.b.read(|v| merges::of_project(w.n.b, v, &w.user, &w.project)).is_ok());
 }
 
-/// The table's merges row at equal ranks: by the request's id, whichever intent it is of, and
-/// so across pages of any size.
+/// The table's merges row at equal ranks: by the request's id, whichever intent it is of.
 #[test]
 fn at_equal_ranks_requests_are_by_their_id() {
     let w = World::new();
@@ -359,19 +344,8 @@ fn at_equal_ranks_requests_are_by_their_id() {
     let x2 = w.merges().request(&x.tl, &closed_line(&w, &x, &w.remote), "x2", "x2").unwrap();
     let mut want = vec![x1, y1, x2];
     want.sort();
-    for limit in [1, 2, 50] {
-        let mut seen = Vec::new();
-        let mut at = None;
-        loop {
-            let page = w.n.b.read(|v| merges::of_project(w.n.b, v, &w.mc, &w.project, at.as_ref(), limit)).unwrap();
-            seen.extend(page.items.into_iter().map(|v| v.request.id));
-            match page.next {
-                Some(next) => at = Some(next),
-                None => break,
-            }
-        }
-        assert_eq!(seen, want, "{limit} a page");
-    }
+    let seen = w.n.b.read(|v| merges::of_project(w.n.b, v, &w.mc, &w.project)).unwrap();
+    assert_eq!(seen.into_iter().map(|v| v.request.id).collect::<Vec<_>>(), want);
 }
 
 /// README 9.1 item 12 covers the built-in guides and a new store's schema here.

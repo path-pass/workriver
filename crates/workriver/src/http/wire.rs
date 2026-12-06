@@ -1,17 +1,17 @@
 //! The records as the API answers them, and paging on the wire (page.md 21.2 rule 4, code.md
-//! 4.6): a list is `{ items, next }`, `next` a position the next request gives back as it is
-//! and absent at the end; a limit is clamped to the read's bound.
+//! 4.6): a list is `{ items }`, whole; a paged read (a conversation, a line's diff) is
+//! `{ items, next }`, `next` a position the next request gives back as it is and absent at
+//! the end; a limit is clamped to the read's bound.
 //!
 //! **A position names its list, its place and what it was read under** (rule 4): the list
-//! (`tasks`, `sidebar`, …), the place the list is of (an intent, a project, a conversation
-//! and the page machine it was read under), and the key of the last row, whole (never an id
-//! the service looks up again, which a removed row would turn into a restart). **It is only
-//! one this service gave**: it carries a tag ([`tag`]) the service made with a key of this
-//! process, so a position a client wrote, however well formed and whatever row it names, is
-//! refused without any state kept per position. Given to another list or place, not one this
-//! service gave, or with its anchor gone (the module that reads the list checks that, in the
-//! read's view: `work::anchor_gone`), it is the invalid-position refusal (`position.invalid`,
-//! 422): never a restart and never a panic.
+//! (`diff`, `unread`, …), the place the list is of (a line, a conversation and the page
+//! machine it was read under), and the key of the last row, whole (never an id the service
+//! looks up again, which a removed row would turn into a restart). **It is only one this
+//! service gave**: it carries a tag ([`tag`]) the service made with a key of this process, so
+//! a position a client wrote, however well formed and whatever row it names, is refused
+//! without any state kept per position. Given to another list or place, not one this service
+//! gave, or past its list's end, it is the invalid-position refusal (`position.invalid`, 422):
+//! never a restart and never a panic.
 
 use std::sync::OnceLock;
 
@@ -21,12 +21,12 @@ use sha2::Sha256;
 
 use super::answer::Refusal;
 use crate::agents::{Agent, By};
-use crate::ids::{self, EvidenceId, FindingId, IntentId, MergeRequestId, NoteId, ProjectId, TaskId, TodoId};
-use crate::merges::{MergeResult, MergeView, Outcome, ProjectAt, RequestState, Shows, Showing, Way};
+use crate::ids;
+use crate::merges::{MergeResult, MergeView, Outcome, RequestState, Shows, Showing, Way};
 use crate::agents::Harness;
-use crate::projects::{AddedBy, ArchivedAt, Model, ProjectView, Repository, Size, Source, Todo, TodoAt, TodoState};
+use crate::projects::{AddedBy, Model, ProjectView, Repository, Size, Source, Todo, TodoState};
 use crate::views::{AgentParts, MachineParts, MessageParts};
-use crate::work::{Evidence, Finding, FindingAt, Intent, IntentAt, Line, Note, Page, TaskDetail, Team};
+use crate::work::{Evidence, Finding, Intent, Line, Note, TaskDetail, Team};
 
 /// A unit-like enum's name as the wire spells it: its variant in snake case.
 pub fn word<T: std::fmt::Debug>(t: &T) -> String {
@@ -125,12 +125,7 @@ pub fn text(v: &Value) -> Result<&str, Refusal> {
     v.as_str().ok_or_else(bad_position)
 }
 
-/// An id that is a part of a key: one of the kind, or the invalid-position refusal.
-pub fn key_id<T, E>(v: &Value, parse: impl Fn(&str) -> Result<T, E>) -> Result<T, Refusal> {
-    parse(text(v)?).map_err(|_| bad_position())
-}
-
-/// An id parsed from a path, a query or a position.
+/// An id parsed from a path or a query.
 pub fn id<T, E>(s: &str, parse: impl Fn(&str) -> Result<T, E>, what: &str) -> Result<T, Refusal> {
     parse(s).map_err(|_| Refusal::invalid("http.bad_id", format!("{s:?} is not a {what}")))
 }
@@ -141,76 +136,6 @@ pub fn page(items: Vec<Value>, next: Option<String>) -> Value {
         Some(n) => json!({"items": items, "next": n}),
         None => json!({"items": items}),
     }
-}
-
-/// A position in a project's intents: `list` is `sidebar` (under way) or `ended`.
-pub fn intent_at(list: &str, project: &ProjectId, a: &IntentAt) -> String {
-    position(list, project.as_str(), json!([a.rank, a.no, a.id.as_str(), a.epoch]))
-}
-
-pub fn intent_at_of(text: &str, list: &str, project: &ProjectId) -> Result<IntentAt, Refusal> {
-    let [rank, no, id_, epoch] = parts(text, list, project.as_str())?;
-    Ok(IntentAt { rank: int(&rank)?, no: int(&no)?, id: key_id(&id_, IntentId::parse)?, epoch: int(&epoch)? })
-}
-
-/// A position in an intent's tasks.
-pub fn task_at(intent: &IntentId, a: &(i64, TaskId)) -> String {
-    position("tasks", intent.as_str(), json!([a.0, a.1.as_str()]))
-}
-
-pub fn task_at_of(text: &str, intent: &IntentId) -> Result<(i64, TaskId), Refusal> {
-    let [no, id_] = parts(text, "tasks", intent.as_str())?;
-    Ok((int(&no)?, key_id(&id_, TaskId::parse)?))
-}
-
-/// A position in a task's findings.
-pub fn finding_at(task: &TaskId, a: &FindingAt) -> String {
-    position("findings", task.as_str(), json!([a.0, a.1.as_str()]))
-}
-
-pub fn finding_at_of(text: &str, task: &TaskId) -> Result<FindingAt, Refusal> {
-    let [no, id_] = parts(text, "findings", task.as_str())?;
-    Ok((int(&no)?, key_id(&id_, FindingId::parse)?))
-}
-
-/// A position in a task's evidence.
-pub fn evidence_at(task: &TaskId, a: &EvidenceId) -> String {
-    position("evidence", task.as_str(), json!([a.as_str()]))
-}
-
-pub fn evidence_at_of(text: &str, task: &TaskId) -> Result<EvidenceId, Refusal> {
-    let [id_] = parts(text, "evidence", task.as_str())?;
-    key_id(&id_, EvidenceId::parse)
-}
-
-/// A position in a task's notes.
-pub fn note_at(task: &TaskId, a: &NoteId) -> String {
-    position("notes", task.as_str(), json!([a.as_str()]))
-}
-
-pub fn note_at_of(text: &str, task: &TaskId) -> Result<NoteId, Refusal> {
-    let [id_] = parts(text, "notes", task.as_str())?;
-    key_id(&id_, NoteId::parse)
-}
-
-/// A position in a project's open to-dos: rank, id and the reading's epoch.
-pub fn todo_at(project: &ProjectId, a: &TodoAt) -> String {
-    position("todos", project.as_str(), json!([a.rank, a.id.as_str(), a.epoch]))
-}
-
-pub fn todo_at_of(text: &str, project: &ProjectId) -> Result<TodoAt, Refusal> {
-    let [rank, id_, epoch] = parts(text, "todos", project.as_str())?;
-    Ok(TodoAt { rank: int(&rank)?, id: key_id(&id_, TodoId::parse)?, epoch: int(&epoch)? })
-}
-
-/// A position in a project's archived to-dos: when the last was written, and its id.
-pub fn archived_at(project: &ProjectId, a: &ArchivedAt) -> String {
-    position("archived_todos", project.as_str(), json!([a.at, a.id.as_str()]))
-}
-
-pub fn archived_at_of(given: &str, project: &ProjectId) -> Result<ArchivedAt, Refusal> {
-    let [at, id_] = parts(given, "archived_todos", project.as_str())?;
-    Ok(ArchivedAt { at: text(&at)?.to_string(), id: key_id(&id_, TodoId::parse)? })
 }
 
 /// A to-do as R21 returns it: who added it (the user, or an agent: the manager), when it was
@@ -300,29 +225,6 @@ fn note(n: &Note) -> Value {
     json!({"id": n.id.as_str(), "intent": n.intent.as_str(), "task": opt(&n.task), "by": n.by.as_str(), "text": n.text})
 }
 
-/// A list inside a record: its first page, that it goes on, and where (rule 4: every list
-/// that says "more" has its continuation on the wire, the position its own route takes).
-fn first<T, K>(p: &Page<T, K>, f: impl Fn(&T) -> Value, at: impl Fn(&K) -> String) -> Value {
-    let mut out = json!({"items": p.items.iter().map(f).collect::<Vec<_>>(), "more": p.next.is_some()});
-    if let Some(next) = &p.next {
-        out["next"] = json!(at(next));
-    }
-    out
-}
-
-/// A page of a task's evidence, findings or notes, by its own route.
-pub fn evidence_page(task: &TaskId, p: &Page<Evidence, EvidenceId>) -> Value {
-    page(p.items.iter().map(evidence).collect(), p.next.as_ref().map(|a| evidence_at(task, a)))
-}
-
-pub fn findings_page(task: &TaskId, p: &Page<Finding, FindingAt>) -> Value {
-    page(p.items.iter().map(finding).collect(), p.next.as_ref().map(|a| finding_at(task, a)))
-}
-
-pub fn notes_page(task: &TaskId, p: &Page<Note, NoteId>) -> Value {
-    page(p.items.iter().map(note).collect(), p.next.as_ref().map(|a| note_at(task, a)))
-}
-
 /// A task as R7 returns it (R8 for a blind worker: what `work` left of it is what is here).
 pub fn task(d: &TaskDetail) -> Value {
     let t = &d.task;
@@ -332,7 +234,7 @@ pub fn task(d: &TaskDetail) -> Value {
         "thread_root": t.thread_root.as_str(), "reviews": opt(&t.reviews), "reviewed_sha": t.reviewed_sha, "cause": opt(&t.cause),
         "asked": t.asked.as_ref().map(model), "ran_model": t.ran_model, "delivery": opt(&t.delivery), "result": t.result.as_ref().map(word),
         "after": d.after.iter().map(|a| a.as_str()).collect::<Vec<_>>(), "delivery_note": d.delivery_note,
-        "evidence": first(&d.evidence, evidence, |a| evidence_at(&t.id, a)), "findings": first(&d.findings, finding, |a| finding_at(&t.id, a)), "notes": first(&d.notes, note, |a| note_at(&t.id, a)),
+        "evidence": d.evidence.iter().map(evidence).collect::<Vec<_>>(), "findings": d.findings.iter().map(finding).collect::<Vec<_>>(), "notes": d.notes.iter().map(note).collect::<Vec<_>>(),
         "predecessor_dropped": d.predecessor_dropped,
     })
 }
@@ -363,17 +265,6 @@ pub fn merge_request(v: &MergeView) -> Value {
         "result": v.result.as_ref().map(result),
         "shows": match &v.shows { Showing::Available(s) => shows(s), Showing::NotAvailable => Value::Null },
     })
-}
-
-/// A position in a project's merge requests: its intent's rank, the request, and the reading's
-/// epoch.
-pub fn merge_at(project: &ProjectId, a: &ProjectAt) -> String {
-    position("merges", project.as_str(), json!([a.rank, a.request.as_str(), a.epoch]))
-}
-
-pub fn merge_at_of(text: &str, project: &ProjectId) -> Result<ProjectAt, Refusal> {
-    let [rank, request, epoch] = parts(text, "merges", project.as_str())?;
-    Ok(ProjectAt { rank: int(&rank)?, request: key_id(&request, MergeRequestId::parse)?, epoch: int(&epoch)? })
 }
 
 /// R12's base of an agent: its row, and section 5.3's situation as far as the row gives it.

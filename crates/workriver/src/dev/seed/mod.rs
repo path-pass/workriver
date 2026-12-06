@@ -892,8 +892,8 @@ impl Gen {
         self.sync()?;
         let thread_root = if plan.thread > 0 {
             let mx = &self.machines[x];
-            let first = mx.b.read(|v| work::tasks(mx.b, v, mx.stand, &tl.c, intent, None, 1)).map_err(|e| anyhow!("{e}"))?;
-            first.items.first().map(|t| t.task.thread_root.clone())
+            let tasks = mx.b.read(|v| work::tasks(mx.b, v, mx.stand, &tl.c, intent)).map_err(|e| anyhow!("{e}"))?;
+            tasks.first().map(|t| t.task.thread_root.clone())
         } else {
             None
         };

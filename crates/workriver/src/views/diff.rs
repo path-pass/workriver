@@ -24,7 +24,7 @@ use super::View;
 use crate::access::{Action, Caller, Error, Target, Why, authorize};
 use crate::ids::{LineId, MachineId};
 use crate::projects;
-use crate::work::{self, Page, anchor_gone};
+use crate::work;
 
 /// How many files a page holds at most (page.md 14.1: a large diff is paged by file).
 pub const FILES_PER_PAGE: u32 = 50;
@@ -55,7 +55,9 @@ pub struct Diff {
     pub commits: Vec<Named>,
     pub more_commits: bool,
     /// The changed files with their texts: from `from` to `to`, or the commit's own change.
-    pub files: Page<FileChange, DiffAt>,
+    pub files: Vec<FileChange>,
+    /// Where the next page goes on from; none at the end.
+    pub next: Option<DiffAt>,
 }
 
 /// The line's diff as the caller may read it (R17), from `at` on: the whole line's, or the
@@ -94,11 +96,12 @@ pub fn line(b: &Sqlite, c: &Caller<'_, Sqlite>, me: &MachineId, data: &Path, id:
     }
     .map_err(unreadable)?;
     let given = at.map_or(0, |p| p.given) as usize;
-    let rest = entries.get(given..).ok_or_else(anchor_gone)?;
+    // A position past the end of the list it names is not one of its places (rule 4).
+    let rest = entries.get(given..).ok_or_else(|| Error::Invalid(Why::new("position.invalid", "the row this position was read up to is no longer in this list: read the list again from its start")))?;
     let items = scan::window(&git, repo, rest, limit as usize, PAGE_BYTES).map_err(unreadable)?;
     let reached = given + items.len();
     let next = (reached < entries.len()).then(|| DiffAt { from: from.clone(), to: to.clone(), given: reached as u64 });
-    Ok(Diff { from, to, commit: commit.map(str::to_string), commits, more_commits, files: Page { items, next } })
+    Ok(Diff { from, to, commit: commit.map(str::to_string), commits, more_commits, files: items, next })
 }
 
 /// Where a line's code is read here, and against what.

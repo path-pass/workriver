@@ -8,7 +8,7 @@ use workriver_store::{Changed, Places, Sqlite, Streams, Table, Unit, View, fault
 use workriver_unit::{Fault, FaultKind, Where};
 
 use super::store::{MergeRequest, MergeResult, MergesChanged, Outcome, Own, Port, RequestState, Way};
-use crate::ids::{IntentId, LineId, MachineId, MergeRequestId, RepositoryId};
+use crate::ids::{IntentId, LineId, MachineId, MergeRequestId, ProjectId, RepositoryId};
 
 const MERGE_REQUEST: Table = Table {
     name: "merge_request",
@@ -151,17 +151,13 @@ fn json<T: std::fmt::Display>(items: &[T]) -> String {
     serde_json::Value::from(items.iter().map(|i| i.to_string()).collect::<Vec<_>>()).to_string()
 }
 
-// A page starts at its place by an index: a range on the key, from values the caller gives
-// (`work::Page` 1, 6). The first page passes the lowest place there is: no number is below
-// `i64::MIN` and no id is below the empty text. Never a nullable cursor in an `OR`, which
-// the planner cannot seek with.
+/// An intent's requests.
+const REQUESTS: &str = "SELECT id, owner, line_id, intent_id, repository_id, branch, head_sha, state FROM merge_request
+     WHERE intent_id = ?1 ORDER BY id";
 
-/// The lowest place: before every row.
-const LOW: (i64, &str) = (i64::MIN, "");
-
-/// A page of an intent's requests, after a request.
-const REQUESTS_PAGE: &str = "SELECT id, owner, line_id, intent_id, repository_id, branch, head_sha, state FROM merge_request
-     WHERE intent_id = ?1 AND id > ?2 ORDER BY id LIMIT ?3";
+const PROJECT_REQUESTS: &str = "SELECT r.id, r.owner, r.line_id, r.intent_id, r.repository_id, r.branch, r.head_sha, r.state
+     FROM intent i JOIN merge_request r ON r.intent_id = i.id
+     WHERE i.project_id = ?1 ORDER BY i.rank, r.id";
 
 /// The results of requests, each its own machine's.
 const RESULTS_OF: &str = "SELECT x.request_id, x.owner, x.repository_id, x.request_sha, x.outcome, x.merged_sha, x.how, x.note
@@ -192,8 +188,12 @@ impl Port for Sqlite {
         view.conn().query_row(&format!("SELECT {REQUEST_COLUMNS} FROM merge_request WHERE id = ?1"), [id.as_str()], request_row).optional().map_err(fault)?.map(request).transpose()
     }
 
-    fn requests_page(&self, _: Own, view: &View<'_>, intent: &IntentId, after: Option<&MergeRequestId>, limit: u32) -> Result<Vec<MergeRequest>, Fault> {
-        requests(view, REQUESTS_PAGE, params![intent.as_str(), after.map_or(LOW.1, |a| a.as_str()), limit])
+    fn requests(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Vec<MergeRequest>, Fault> {
+        requests(view, REQUESTS, [intent.as_str()])
+    }
+
+    fn project_requests(&self, _: Own, view: &View<'_>, project: &ProjectId) -> Result<Vec<MergeRequest>, Fault> {
+        requests(view, PROJECT_REQUESTS, [project.as_str()])
     }
 
     fn unsettled(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<bool, Fault> {
@@ -282,22 +282,29 @@ fn notice(tables: &[Changed<'_>]) -> Option<MergesChanged> {
 mod tests {
     use super::*;
 
-    /// The page of an intent's requests and the batched read of results seek by an index and scan no table, and a page sorts nothing (README 9.1 item
-    /// 34: query plans asserted).
+    /// An intent's requests and the batched read of results seek by an index and scan no
+    /// table, and the list of requests sorts nothing (README 9.1 item 34: query plans asserted).
     #[test]
-    fn the_reads_of_a_requests_page_seek_and_never_scan_a_table() {
+    fn the_reads_of_requests_seek_and_never_scan_a_table() {
         let conn = Connection::open_in_memory().unwrap();
         v1(&conn).unwrap();
+        crate::work::sqlite::v1(&conn).unwrap();
         let one = json(&["a"]);
         type Args<'a> = Vec<&'a dyn workriver_store::rusqlite::ToSql>;
         let cases: Vec<(&str, &str, Args<'_>)> = vec![
-            ("requests_page", REQUESTS_PAGE, vec![&"i", &"a", &10]),
+            ("requests", REQUESTS, vec![&"i"]),
+            ("project_requests", PROJECT_REQUESTS, vec![&"p"]),
             ("results_of", RESULTS_OF, vec![&one]),
         ];
         for (name, sql, args) in cases {
             let mut st = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
             let plan = st.query_map(&args[..], |r| r.get::<_, String>(3)).unwrap().collect::<SqlResult<Vec<_>>>().unwrap();
-            let bad: Vec<&String> = plan.iter().filter(|l| (l.starts_with("SCAN") && !l.contains("VIRTUAL TABLE") && !l.contains("CONSTANT")) || (name.contains("_page") && l.contains("TEMP B-TREE"))).collect();
+            if name == "project_requests" {
+                for key in ["project_id=?", "intent_id=?"] {
+                    assert!(plan.iter().any(|step| step.starts_with("SEARCH") && step.contains(key)), "{name}: {plan:?}");
+                }
+            }
+            let bad: Vec<&String> = plan.iter().filter(|l| (l.starts_with("SCAN") && !l.contains("VIRTUAL TABLE") && !l.contains("CONSTANT")) || (name == "requests" && l.contains("TEMP B-TREE"))).collect();
             assert!(bad.is_empty(), "{name}: {plan:?}");
         }
     }

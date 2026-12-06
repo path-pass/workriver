@@ -17,7 +17,7 @@ use workriver_unit::{Backend, Fault};
 use super::Entry;
 use super::answer::{Answer, Called, Refusal, blocking, receipt};
 use super::wire::{self, id};
-use crate::agents::{self, AgentAt, AgentState};
+use crate::agents::{self, AgentState};
 use crate::ids::{MachineId, ProjectId, RepositoryId};
 use crate::access::Role;
 use crate::merges;
@@ -109,23 +109,17 @@ async fn repositories(State(e): State<Arc<Entry>>, called: Called, Path(id): Pat
     .await
 }
 
-/// R4's two lists of a project's intents: under way (the sidebar, R1 and R4: the user's
-/// alone, 200 a page) and ended (50 a page), each with positions of its own.
-fn intents_in(e: &Entry, called: &Called, project: &ProjectId, phase: Phase, q: &HashMap<String, String>, most: u32) -> Answer {
+/// R4's two lists of a project's intents, whole: under way (the sidebar, R1 and R4: the
+/// user's alone) and ended.
+fn intents_in(e: &Entry, called: &Called, project: &ProjectId, phase: Phase) -> Answer {
     let b = e.parts.b;
-    let list = match phase {
-        Phase::UnderWay => "sidebar",
-        Phase::Ended => "ended",
-    };
-    let at = q.get("after").map(|a| wire::intent_at_of(a, list, project)).transpose()?;
-    let limit = limit(q, most)?;
-    let page = b.read(|v| work::intents_of(b, v, &called.caller, project, Some(phase), at.as_ref(), limit))?;
-    Ok(axum::Json(wire::page(page.items.iter().map(wire::intent).collect(), page.next.as_ref().map(|a| wire::intent_at(list, project, a)))))
+    let all = b.read(|v| work::intents_of(b, v, &called.caller, project, Some(phase)))?;
+    Ok(axum::Json(json!({"items": all.iter().map(wire::intent).collect::<Vec<_>>()})))
 }
 
 /// `GET /api/projects/{id}/sidebar` (R1, R4): the intents under way, in rank order. The
 /// needs-you counts and the ended count are later slices' (14.1).
-async fn sidebar(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, Query(q): Params) -> Answer {
+async fn sidebar(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer {
     let id = project_id(&id)?;
     blocking(move || {
         let b = e.parts.b;
@@ -134,31 +128,28 @@ async fn sidebar(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Str
             crate::access::authorize(&p, crate::access::Action::ReadSidebar, &crate::access::Target::none())?;
             Ok::<_, Refusal>(())
         })?;
-        intents_in(&e, &called, &id, Phase::UnderWay, &q, 200)
+        intents_in(&e, &called, &id, Phase::UnderWay)
     })
     .await
 }
 
-/// `GET /api/projects/{id}/intents?state=ended` (R4), 50 a page.
+/// `GET /api/projects/{id}/intents?state=ended` (R4).
 async fn intents(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, Query(q): Params) -> Answer {
     let id = project_id(&id)?;
     if q.get("state").map(String::as_str) != Some("ended") {
         return Err(Refusal::invalid("http.bad_state", "this list is of `state=ended`; those under way are the sidebar"));
     }
-    blocking(move || intents_in(&e, &called, &id, Phase::Ended, &q, 50)).await
+    blocking(move || intents_in(&e, &called, &id, Phase::Ended)).await
 }
 
 /// `GET /api/projects/{id}/merges` (R9): every request of the project by its intent's rank,
-/// then by request id (`merges::of_project`), 50 a page.
-async fn merges_of(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, Query(q): Params) -> Answer {
+/// then by request id (`merges::of_project`), whole.
+async fn merges_of(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer {
     let id = project_id(&id)?;
     blocking(move || {
         let b = e.parts.b;
-        let at = q.get("after").map(|a| wire::merge_at_of(a, &id)).transpose()?;
-        let limit = limit(&q, 50)?;
-        let page = b.read(|v| merges::of_project(b, v, &called.caller, &id, at.as_ref(), limit))?;
-        let next = page.next.map(|a| wire::merge_at(&id, &a));
-        Ok(axum::Json(wire::page(page.items.iter().map(wire::merge_request).collect(), next)))
+        let all = b.read(|v| merges::of_project(b, v, &called.caller, &id))?;
+        Ok(axum::Json(json!({"items": all.iter().map(wire::merge_request).collect::<Vec<_>>()})))
     })
     .await
 }
@@ -269,20 +260,11 @@ async fn start_again(State(e): State<Arc<Entry>>, called: Called, Path(id): Path
         let (b, me) = (e.parts.b, e.parts.me);
         let caller = &called.caller;
         let ended = |v: &<workriver_store::Sqlite as Backend>::View<'_>| -> Result<bool, Fault> {
-            let mut after: Option<AgentAt> = None;
-            loop {
-                let page = agents::list_agents(b, v, caller, &id, None, false, after.as_ref(), agents::MOST_PER_PAGE).map_err(|e| match e {
-                    crate::access::Error::Fault(f) => f,
-                    other => Fault::new(workriver_unit::FaultKind::Refused, other.to_string()),
-                })?;
-                if page.iter().any(|(_, a)| a.role == Role::Manager && &a.machine == me && !matches!(a.state, AgentState::Closed | AgentState::Stopped)) {
-                    return Ok(false);
-                }
-                match page.last() {
-                    Some((key, _)) if page.len() == agents::MOST_PER_PAGE as usize => after = Some(key.clone()),
-                    _ => return Ok(true),
-                }
-            }
+            let live = agents::list_agents(b, v, caller, &id, None, false).map_err(|e| match e {
+                crate::access::Error::Fault(f) => f,
+                other => Fault::new(workriver_unit::FaultKind::Refused, other.to_string()),
+            })?;
+            Ok(!live.iter().any(|a| a.role == Role::Manager && &a.machine == me && !matches!(a.state, AgentState::Closed | AgentState::Stopped)))
         };
         let tried = projects::start_manager_again(b, e.parts.here, caller, &id, ended)?;
         let read = project_now(&e, &called, &id).map(|mut out| {
