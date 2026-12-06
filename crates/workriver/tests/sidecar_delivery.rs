@@ -21,7 +21,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use node::daemon::*;
-use node::doc::{DocRow, rows};
+use node::doc::{DocRow, arrow, rows};
 use serde_json::{Value, json};
 use workriver::access::Role;
 use workriver::agents::{self, AgentState, Event};
@@ -56,14 +56,9 @@ thread_local! {
 
 impl Drop for World {
     fn drop(&mut self) {
-        let moves: Vec<_> = self.t.moves().into_iter().map(|(_, k, f, to)| (k, f, to)).collect();
+        let moves: Vec<_> = self.t.k.moves_after(0).into_iter().map(|(_, k, f, to)| (k, f, to)).collect();
         MOVES.with(|all| all.borrow_mut().extend(moves));
     }
-}
-
-/// Whether one row of section 4 has the arrow `from` → `to` for `kind`.
-fn arrow(row: &DocRow, kind: Kind, from: Option<State>, to: State) -> bool {
-    row.kinds.contains(&kind) && row.from.contains(&from) && row.to.contains(&Some(to))
 }
 
 impl World {
@@ -252,7 +247,7 @@ impl World {
     fn expect(&self, row: &str, name: &str, from: Option<State>, to: State) {
         let thing = self.thing(name);
         let kind = self.get(name).kind;
-        let moves = self.t.moves();
+        let moves = self.t.k.moves_after(0);
         let mine: Vec<_> = moves.iter().filter(|m| m.0 == thing.as_str()).map(|m| (m.2, m.3)).collect();
         assert!(mine.contains(&(from, to)), "row {row}: {name} should go {from:?} → {to:?}; its moves: {mine:?}");
         let doc = self.doc.iter().find(|r| r.id == row).unwrap_or_else(|| panic!("no row {row} in delivery.md"));
@@ -267,7 +262,7 @@ impl World {
 
     fn moves_of(&self, name: &str) -> usize {
         let thing = self.thing(name);
-        self.t.moves().iter().filter(|m| m.0 == thing.as_str()).count()
+        self.t.k.moves_after(0).iter().filter(|m| m.0 == thing.as_str()).count()
     }
 
     /// What must always hold of the deliveries and the sidecar's file.
@@ -275,8 +270,9 @@ impl World {
         // Every frame and every dead generation went through the table: a report with no
         // transition is a handling that failed.
         self.t.no_failures();
-        let moves = self.t.moves();
-        for (thing, kind, from, to) in &moves[self.checked.replace(moves.len())..] {
+        let moves = self.t.k.moves_after(self.checked.get());
+        self.checked.set(self.checked.get() + moves.len());
+        for (thing, kind, from, to) in &moves {
             // Every move is an arrow of section 4.
             assert!(self.doc.iter().any(|r| arrow(r, *kind, *from, *to)), "[grows] {thing} {kind:?}: {from:?} → {to:?} is no arrow of delivery.md");
             // Back to waiting only when no attempt that may have reached the object was made.
@@ -1004,13 +1000,11 @@ impl History {
             }
             10 if !self.h.requests.is_empty() => {
                 let i = self.rng.below(self.h.requests.len() as u64) as usize;
-                let (id, turn, answered) = self.h.requests[i].clone();
+                let (id, _, answered) = self.h.requests.remove(i);
                 if let Some(n) = answered {
-                    self.h.requests.remove(i);
                     let t = ["proved", "answer_refused"][self.rng.below(2) as usize];
                     self.line(json!({"t": t, "instance": n}));
-                } else if turn.is_none() || turn != self.h.running {
-                    self.h.requests.remove(i);
+                } else {
                     self.line(json!({"t": "resolved", "req": id}));
                 }
             }

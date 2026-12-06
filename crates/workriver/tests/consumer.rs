@@ -510,26 +510,6 @@ fn in_progress(s: State) -> bool {
     matches!(s, State::Handed | State::Taken)
 }
 
-/// Whether section 4's rows lead from `from` to `to` for `kind`, in at most three rows (one
-/// handling may apply several entries).
-fn reachable(doc: &[node::doc::DocRow], kind: delivery::Kind, from: Option<State>, to: State) -> bool {
-    let mut here = vec![from];
-    for _ in 0..4 {
-        let next: Vec<Option<State>> = doc
-            .iter()
-            .filter(|row| row.kinds.contains(&kind) && here.iter().any(|h| row.from.contains(h)))
-            .flat_map(|row| row.to.iter().copied().flatten().map(Some))
-            .collect();
-        if next.contains(&Some(to)) {
-            return true;
-        }
-        here.extend(next);
-        here.sort_by_key(|s| format!("{s:?}"));
-        here.dedup();
-    }
-    false
-}
-
 /// What the test plays of one agent's harness.
 #[derive(Default)]
 struct Play {
@@ -544,6 +524,7 @@ struct Play {
 struct History {
     t: T,
     rng: Rng,
+    checked: usize,
     doc: Vec<node::doc::DocRow>,
     play: HashMap<(AgentId, u32), Play>,
     before: std::collections::BTreeMap<(String, String), Snap>,
@@ -699,14 +680,17 @@ impl History {
             }
             panic!("{what}");
         };
+        let moves = self.t.k.moves_after(self.checked);
+        for (thing, kind, from, to) in &moves {
+            if !self.doc.iter().any(|row| node::doc::arrow(row, *kind, *from, *to)) {
+                fail(format!("[table] {thing} {kind:?}: {from:?} → {to:?}"));
+            }
+        }
+        self.checked += moves.len();
         for (key, row) in &now {
             let was = self.before.get(key);
             let from = was.map(|w| w.state);
             if from != Some(row.state) {
-                // 6: no transition outside section 4's table.
-                if !reachable(&self.doc, row.kind, from, row.state) {
-                    fail(format!("[table] {key:?} {:?}: {from:?} → {:?}", row.kind, row.state));
-                }
                 // 1: what is known only grows.
                 if let Some(f) = from.filter(|f| is_end(*f))
                     && !(f == State::Unknown && row.state == State::Effect)
@@ -763,7 +747,7 @@ fn history(seed: u64, steps: usize) {
     let t = up();
     t.sidecar(&t.crew.y.id, 1);
     t.run();
-    let mut h = History { t, rng: Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1), doc: node::doc::rows(), play: HashMap::new(), before: Default::default(), log: Vec::new() };
+    let mut h = History { t, rng: Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1), checked: 0, doc: node::doc::rows(), play: HashMap::new(), before: Default::default(), log: Vec::new() };
     h.log.push(format!("seed {seed}"));
     h.check();
     for _ in 0..steps {
@@ -785,6 +769,24 @@ fn history(seed: u64, steps: usize) {
 
 fn env(name: &str, default: usize) -> usize {
     std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+}
+
+#[test]
+fn the_history_reconnects_and_collects_agents_in_a_stable_order() {
+    let t = up();
+    let x = t.x();
+    let y = t.crew.y.id.clone();
+    t.sidecar(&y, 1);
+    t.run();
+    t.restart_quiet();
+    t.carry_out();
+    t.collect();
+    let connections: Vec<_> = t.queue.borrow().iter().filter_map(|e| match e {
+        Event::Connected { conn, agent, .. } => Some((agent.clone(), conn.0)),
+        _ => None,
+    }).collect();
+    assert_eq!(connections.iter().map(|(agent, _)| agent).collect::<Vec<_>>(), [&x, &y]);
+    assert!(connections[0].1 < connections[1].1);
 }
 
 /// `CONSUMER_SEED=<n>` replays one history; `CONSUMER_SEEDS`, `CONSUMER_STEPS` set how many
@@ -1338,7 +1340,7 @@ fn on_p(t: &T, thing: &ThingId) -> (State, Option<Reason>) {
 
 /// Every state a thing's delivery entered, in order.
 fn entered(t: &T, thing: &ThingId) -> Vec<State> {
-    t.moves().into_iter().filter(|(th, ..)| th == thing.as_str()).map(|(.., to)| to).collect()
+    t.k.moves_after(0).into_iter().filter(|(th, ..)| th == thing.as_str()).map(|(.., to)| to).collect()
 }
 
 #[test]

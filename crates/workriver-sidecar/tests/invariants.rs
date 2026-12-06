@@ -4,10 +4,11 @@
 //! in order (a commit is durable when it is performed), runs the real writer of the harness's
 //! input over a real OS pipe that the model harness reads, and the real machine that ends the
 //! harness's group, on a clock of its own whose looks at the group may come late.
-//! `SIDECAR_SEED=<n>` replays one history, `SIDECAR_HISTORIES=<n>` sets how many run,
-//! `SIDECAR_ONLY=<name>` checks one invariant alone, `SIDECAR_KEEP_GOING=1` collects every
-//! failing seed. (The pipe's writer is a thread: what the harness reads, and when its input
-//! reaches its end, can vary between two runs of a seed.)
+//! `SIDECAR_SEED=<n>` selects the generator seed. The pipe's writer runs concurrently;
+//! on failure the test prints the path to its trace. Set `SIDECAR_REPLAY` to that path
+//! to repeat the observed pipe schedule and verify every input and time seen by the core.
+//! `SIDECAR_HISTORIES` sets the number of seeds, `SIDECAR_ONLY` selects an invariant,
+//! and `SIDECAR_KEEP_GOING` collects every failing seed.
 //!
 //! The model harness is a process of its own: between any two effects the loop performs it
 //! may read its input. After every step the invariants below are checked against what the
@@ -21,6 +22,9 @@
 //! asked again, a set of `owed`.
 
 mod common;
+#[path = "common/history_trace.rs"]
+mod history_trace;
+use history_trace::{Observation, Trace};
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::File;
@@ -149,6 +153,7 @@ struct History {
     generation: u32,
     before: u64,
     seed: u64,
+    trace: Trace,
     step_no: usize,
     // The loop.
     now: Instant,
@@ -243,7 +248,8 @@ fn says_close(tx: &Tx) -> bool {
 }
 
 impl History {
-    fn new(seed: u64) -> History {
+    fn new(trace: Trace) -> History {
+        let seed = trace.seed;
         let mut rng = fastrand::Rng::with_seed(seed);
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("output.sqlite");
@@ -280,6 +286,7 @@ impl History {
             generation,
             before,
             seed,
+            trace,
             step_no: 0,
             now: start,
             start,
@@ -365,6 +372,7 @@ impl History {
         }
         // The core's time is the loop's (a request's limit is an instant of it, 4.5).
         self.r.not_before(self.now.duration_since(self.start));
+        self.trace.input(self.now.duration_since(self.start), &i);
         let effects = self.r.feed(i);
         // Output alone is committed by the flush timer (or at the end), not line by line.
         let exiting = effects.iter().any(|e| matches!(e, Effect::Exit(_)));
@@ -524,7 +532,8 @@ impl History {
     }
 
     fn fence_now(&mut self) {
-        self.fence = Some(self.pipe.as_ref().map(Pipe::written).unwrap_or(0));
+        let Observation::Written(n) = self.trace.observe(|| Observation::Written(self.pipe.as_ref().map(Pipe::written).unwrap_or(0))) else { panic!("expected pipe fence") };
+        self.fence = Some(n);
         self.budget.get_or_insert(self.now + CLOSE_ALL);
     }
 
@@ -586,7 +595,14 @@ impl History {
                 break;
             }
             self.now = self.now.max(w);
-            let due: Vec<Timer> = self.timers.iter().filter(|(_, at)| **at <= self.now).map(|(t, _)| *t).collect();
+            let mut due: Vec<Timer> = self.timers.iter().filter(|(_, at)| **at <= self.now).map(|(t, _)| *t).collect();
+            due.sort_by_key(|t| match t {
+                Timer::Flush => (0, 0),
+                Timer::Head => (1, 0),
+                Timer::Adapter(n) => (2, u64::from(*n)),
+                Timer::Exit => (3, 0),
+                Timer::Request(n) => (4, *n),
+            });
             for t in due {
                 self.timers.remove(&t);
                 self.input(Input::Timer(t));
@@ -603,7 +619,8 @@ impl History {
         }
         self.now = self.now.max(until);
         // A write the harness's input could not take is told to the core, as the loop does.
-        if self.pipe_failed.load(Ordering::SeqCst) && !self.told_broken && self.r.exited.is_none() {
+        let Observation::Broken(broken) = self.trace.observe(|| Observation::Broken(self.pipe_failed.load(Ordering::SeqCst))) else { panic!("expected pipe status") };
+        if broken && !self.told_broken && self.r.exited.is_none() {
             self.told_broken = true;
             self.input(Input::InputBroken { reason: "a write failed".into() });
         }
@@ -924,8 +941,11 @@ impl History {
         let Some(mut rd) = self.h.rd.take() else { return };
         if self.fence.is_some() || self.pipe_closed {
             if !self.h.eof {
-                let (bytes, eof) = read_some(&mut rd, 1 << 22, Duration::from_millis(3));
-                self.h.read_bytes += bytes.len() as u64;
+                let Observation::Read { bytes, eof, .. } = self.trace.observe(|| {
+                    let (bytes, eof) = read_some(&mut rd, 1 << 22, Duration::from_millis(3));
+                    Observation::Read { bytes: bytes.len(), eof, matched: false }
+                }) else { panic!("expected pipe read") };
+                self.h.read_bytes += bytes as u64;
                 if eof {
                     self.h.eof = true;
                     if self.h.exits_on_eof && self.h.leader {
@@ -942,13 +962,16 @@ impl History {
         }
         for _ in 0..n {
             let Some(next) = self.h.issued.pop_front() else { break };
-            let (bytes, _) = read_some(&mut rd, next.len(), Duration::from_secs(2));
-            self.h.read_bytes += bytes.len() as u64;
-            if bytes != next {
-                self.violate("pipe", &format!("the harness read {} bytes where {} were written and no close was read", bytes.len(), next.len()));
+            let Observation::Read { bytes, matched, .. } = self.trace.observe(|| {
+                let (bytes, eof) = read_some(&mut rd, next.len(), Duration::from_secs(2));
+                Observation::Read { bytes: bytes.len(), matched: bytes == next, eof }
+            }) else { panic!("expected pipe read") };
+            self.h.read_bytes += bytes as u64;
+            if !matched {
+                self.violate("pipe", &format!("the harness read {} bytes where {} were written and no close was read", bytes, next.len()));
                 break;
             }
-            let v: Value = serde_json::from_slice(&bytes).unwrap();
+            let v: Value = serde_json::from_slice(&next).unwrap();
             match v["t"].as_str() {
                 Some("prompt") => self.h.unconfirmed.push(v["id"].as_str().unwrap().to_owned()),
                 Some("stop") => self.h.interrupts.push(v["turn"].as_str().unwrap().to_owned()),
@@ -1040,16 +1063,8 @@ impl History {
                 self.harness_request();
             }
             9 => {
-                // A request ends by its answer, or after its turn ended (5.5's premise: nothing
-                // else ends one while its turn goes on).
-                let can: Vec<usize> = (0..self.h.requests.len())
-                    .filter(|i| {
-                        let (id, turn, _) = &self.h.requests[*i];
-                        self.h.answered.contains_key(id) || turn.is_none() || *turn != self.h.running
-                    })
-                    .collect();
-                if !can.is_empty() {
-                    let i = can[self.rng.usize(..can.len())];
+                if !self.h.requests.is_empty() {
+                    let i = self.rng.usize(..self.h.requests.len());
                     let (id, ..) = self.h.requests.remove(i);
                     if let Some((n, _)) = self.h.answered.get(&id) {
                         self.h.awaiting_word.push(*n);
@@ -1414,11 +1429,14 @@ impl History {
         self.check();
         // A write the harness could not take is not lost without a word.
         if self.h.written_after_closing {
-            let until = Instant::now() + Duration::from_secs(1);
-            while !self.pipe_failed.load(Ordering::SeqCst) && Instant::now() < until {
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            if !self.pipe_failed.load(Ordering::SeqCst) {
+            let Observation::Broken(broken) = self.trace.observe(|| {
+                let until = Instant::now() + Duration::from_secs(1);
+                while !self.pipe_failed.load(Ordering::SeqCst) && Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Observation::Broken(self.pipe_failed.load(Ordering::SeqCst))
+            }) else { panic!("expected final pipe status") };
+            if !broken {
                 self.violate("pipe", "writes to a harness that closed its input failed and nothing was told");
             }
         }
@@ -1575,33 +1593,58 @@ fn rows_of(r: &Rig, raw: bool) -> Vec<Row> {
     out
 }
 
+fn exercise(h: &mut History) {
+    for _ in 0..160 {
+        if h.r.exited.is_some() {
+            break;
+        }
+        h.step();
+    }
+    // A group being ended is given its time, with the harness as it is.
+    for _ in 0..600 {
+        if h.ending.is_none() || h.r.exited.is_some() {
+            break;
+        }
+        h.step();
+    }
+    h.finish();
+    h.trace.end();
+}
+
+#[test]
+fn a_recorded_pipe_history_replays_every_core_input() {
+    let mut original = History::new(Trace::new(1));
+    exercise(&mut original);
+    assert!(original.started_harness && original.fence.is_some());
+    let file = tempfile::NamedTempFile::new().unwrap();
+    original.trace.save(file.reopen().unwrap());
+    exercise(&mut History::new(Trace::load(file.path())));
+}
+
 #[test]
 fn the_sidecar_keeps_its_invariants_under_random_histories() {
-    let seeds: Vec<u64> = match std::env::var("SIDECAR_SEED") {
+    let replay = std::env::var_os("SIDECAR_REPLAY").map(std::path::PathBuf::from);
+    let mut seeds: Vec<u64> = match std::env::var("SIDECAR_SEED") {
         Ok(s) => vec![s.parse().unwrap()],
         Err(_) => (0..std::env::var("SIDECAR_HISTORIES").ok().and_then(|n| n.parse().ok()).unwrap_or(150)).collect(),
     };
+    let mut recorded = replay.as_deref().map(Trace::load);
+    if let Some(trace) = &recorded {
+        seeds = vec![trace.seed];
+    }
     let keep_going = std::env::var("SIDECAR_KEEP_GOING").is_ok();
     let mut failed = Vec::new();
     for seed in seeds {
-        let run = std::panic::catch_unwind(|| {
-            let mut h = History::new(seed);
-            for _ in 0..160 {
-                if h.r.exited.is_some() {
-                    break;
-                }
-                h.step();
-            }
-            // A group being ended is given its time, with the harness as it is.
-            for _ in 0..600 {
-                if h.ending.is_none() || h.r.exited.is_some() {
-                    break;
-                }
-                h.step();
-            }
-            h.finish();
-        });
+        let mut h = History::new(recorded.take().unwrap_or_else(|| Trace::new(seed)));
+        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            exercise(&mut h);
+        }));
         if run.is_err() {
+            if replay.is_none() {
+                let (file, path) = tempfile::Builder::new().prefix("sidecar-history-").suffix(".json").tempfile().unwrap().keep().unwrap();
+                h.trace.save(file);
+                eprintln!("replay with SIDECAR_REPLAY={}", path.display());
+            }
             failed.push(seed);
             if !keep_going {
                 break;

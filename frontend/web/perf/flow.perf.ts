@@ -14,8 +14,8 @@
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { expect, test, type Browser, type Page, type Request } from '@playwright/test'
-import { checkFlowPan, checkFlowReads, checkFlowTiming } from './flowChecks'
-import { report, samples, settledPage, stats, target } from './measure'
+import { checkFlowPan, checkFlowReads, checkFlowTiming, deliveryToFrame, flowPanFrames, watchDeliveredNode } from './flowChecks'
+import { report, samples, settledPage, stats, target, yearData, yearRequired } from './measure'
 
 let t: Awaited<ReturnType<typeof target>>
 let large: { project: string; intent: string; tasks: number }
@@ -252,6 +252,7 @@ test('memory, the control: 53 times to the intent’s code view (no flow) and ba
 })
 
 test('item 12 on the graph: 10 s of scrolling', async ({ page, browserName }) => {
+
   await open(page, `/p/${large.project}/i/${large.intent}?view=flow`)
   await expect(page.locator('.flow-graph .fnode').first()).toBeVisible({ timeout: 60_000 })
   await settledPage(page)
@@ -278,14 +279,17 @@ test('item 12 on the graph: 10 s of scrolling', async ({ page, browserName }) =>
     })
     return { positions, ends }
   })
-  const frames = checkFlowPan(r.positions, r.ends)
+  const frames = flowPanFrames(r.positions, r.ends)
   report({ item: '12 on the graph (10 s of scrolling)', browser: browserName, data: t.data, tasks: large.tasks, ...frames })
+  test.skip(!yearData(), yearRequired)
+  checkFlowPan(frames)
 })
 
 // Needs both the user's post (W22) for the scripted delivery and scoped work notices (A7).
-// Timed from the delivery's commit as the agent's call returns it (its `updated_at`) would be
-// better; until a read gives it, from the post that prompts the agent, which includes its turn.
+// The fixture store gives the committed task's timestamp. The page marks its first frame with the new state.
 test.fixme('item 15: a task’s change to its node, and only that view’s requests', async ({ page, browserName }) => {
+
+  test.skip(!yearData(), yearRequired)
   const parts = await t.d.api.get(`/api/intents/${large.intent}`)
   const lead = parts.team.lead as string
   const post = (text: string) => t.d.api.post('/api/chat', { place: `intent:${large.intent}`, recipient: lead, text, draft: `perf-${Date.now()}-${Math.random()}` })
@@ -308,16 +312,19 @@ test.fixme('item 15: a task’s change to its node, and only that view’s reque
       if (pathname.startsWith('/api/') && pathname !== '/api/changes') paths.push(pathname)
     }
     page.on('request', track)
-    const t0 = Date.now()
+    await page.evaluate(watchDeliveredNode, id)
     expect((await post(`call POST /api/tasks/${id}/deliver {"note": "done"}`)).status).toBe(200)
-    await expect(page.locator(`.fnode[data-task="${id}"]`)).toHaveAttribute('data-look', 'done', { timeout: 60_000 })
-    const ms = Date.now() - t0
+    const drawn = await page.waitForFunction(() => {
+      const mark = performance.getEntriesByName('delivered-node')[0]
+      return mark && performance.timeOrigin + mark.startTime
+    }, undefined, { timeout: 60_000 })
+    const ms = deliveryToFrame(t.data, id, await drawn.jsonValue())
     await settledPage(page)
     page.off('request', track)
     checkFlowReads(large.intent, paths)
     reads.push(paths.length)
     return ms
   })
-  report({ item: '15 a task’s change to its node (post → node drawn), and the requests it made', browser: browserName, data: t.data, ms: stats(xs), reads_per_change: stats(reads.slice(3)) })
+  report({ item: '15 a task’s change to its node (commit → node drawn), and the requests it made', browser: browserName, data: t.data, ms: stats(xs), reads_per_change: stats(reads.slice(3)) })
   checkFlowTiming(xs)
 })

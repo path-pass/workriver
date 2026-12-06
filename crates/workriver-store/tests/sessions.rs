@@ -345,12 +345,12 @@ fn progress_is_readable_inside_a_write_and_reads_run_beside_it() {
 }
 
 #[test]
-fn every_connection_waits_when_the_database_is_busy() {
-    // rusqlite sets this already; the store sets it itself (it could not be shown missing).
+fn the_read_handle_and_write_transaction_have_a_positive_busy_timeout() {
     let a = Machine::new(A);
     let t: i64 = a.store.read_handle().reader().unwrap().query_row("PRAGMA busy_timeout", [], |r| r.get(0)).unwrap();
     let (w, _) = a.store.write(&P, |tx| Ok::<i64, Error>(tx.conn().query_row("PRAGMA busy_timeout", [], |r| r.get(0))?)).unwrap();
-    assert!(t > 0 && w > 0);
+    assert!(t > 0, "reader busy timeout: {t} ms");
+    assert!(w > 0, "writer busy timeout: {w} ms");
 }
 
 #[test]

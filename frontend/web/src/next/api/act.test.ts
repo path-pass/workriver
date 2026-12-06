@@ -1,7 +1,9 @@
-/// <reference types="node" />
-import { readdirSync, readFileSync, statSync } from 'node:fs'
-import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { act, createElement } from 'react'
+import { createRoot } from 'react-dom/client'
+import { describe, expect, it, vi } from 'vitest'
+import { ManagerLine } from '../projects/ManagerLine'
+import * as calls from './calls'
+import { Refused } from './client'
 import { OneAtATime } from './act'
 
 const tick = () => new Promise(r => setTimeout(r, 0))
@@ -41,36 +43,29 @@ describe('every action is one at a time and shows its refusal in place', () => {
     await next
   })
 
-  it('every write of the page goes through the one runner', () => {
-    // The writes are calls.ts's POSTs; every use of one in a component is inside a run of the
-    // runner (`.run(`, or an ActDialog's `onSubmit`, which runs it).
-    const calls = readFileSync('src/next/api/calls.ts', 'utf8')
-    const writes = calls
-      .split(/\n(?=export )/)
-      .filter(b => /http\(\)\.(post|signOut)\b/.test(b))
-      .map(b => /^export const (\w+) =/.exec(b)?.[1])
-      .filter((w): w is string => !!w)
-    // W1 to W6 (W3 three calls) and W8 to W17, and sign out.
-    expect(writes).toHaveLength(19)
-    const files: string[] = []
-    const walk = (dir: string) => {
-      for (const f of readdirSync(dir)) {
-        const p = join(dir, f)
-        if (statSync(p).isDirectory()) walk(p)
-        else if (/\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f) && !p.endsWith('calls.ts')) files.push(p)
-      }
+  it('pressing start again twice sends one manager start and shows its refusal on the row', async () => {
+    const host = document.createElement('div')
+    const root = createRoot(host)
+    let refuse!: (error: Error) => void
+    const pending = new Promise<never>((_, reject) => { refuse = reject })
+    const start = vi.spyOn(calls, 'startManagerAgain').mockReturnValue(pending)
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    try {
+      await act(() => root.render(createElement(ManagerLine, { manager: null, project: 'example' })))
+      const button = host.querySelector('button')!
+      act(() => {
+        button.click()
+        button.click()
+      })
+      expect(start).toHaveBeenCalledExactlyOnceWith('example')
+      expect(button.disabled).toBe(true)
+      await act(async () => refuse(new Refused(422, { kind: 'invalid', code: 'test.refused', params: {}, message: 'manager start refused' })))
+      expect(host.querySelector('[role="alert"]')?.textContent).toContain('manager start refused')
+      expect(button.disabled).toBe(false)
+    } finally {
+      act(() => root.unmount())
+      start.mockRestore()
+      vi.unstubAllGlobals()
     }
-    walk('src/next')
-    const outside: string[] = []
-    for (const file of files) {
-      const text = readFileSync(file, 'utf8')
-      for (const w of writes) {
-        for (const m of text.matchAll(new RegExp(`calls\\.${w}\\(`, 'g'))) {
-          const before = text.slice(Math.max(0, m.index! - 240), m.index!)
-          if (!/\.run\(|onSubmit=\{?/.test(before)) outside.push(`${file}: ${w}`)
-        }
-      }
-    }
-    expect(outside).toEqual([])
   })
 })

@@ -5,7 +5,7 @@
 //! it.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -15,7 +15,7 @@ use super::deliver::{Crew, Keeper, thing};
 use serde_json::{Value, json};
 use workriver::access::Role;
 use workriver::agents::{self, ActionId, AgentObjects, AgentState, Agents, ChildId, Consumer, Conn, Event, Fail, Handled, Killed, Launch, Observed, Runtime, SweepTarget, Swept};
-use workriver::delivery::{self, Deliveries, Delivery, NewThing, Order, Origin, Reason, Sender, State};
+use workriver::delivery::{Deliveries, Delivery, NewThing, Order, Origin, Reason, Sender, State};
 use workriver::ids::{AgentId, MessageId, ThingId};
 use workriver_chat::{Recipient, Who};
 use workriver_sidecar::core::{Effect, Input};
@@ -158,7 +158,8 @@ pub struct T {
     pub d: &'static Deliveries<'static, Sqlite>,
     pub consumer: RefCell<Consumer>,
     pub queue: RefCell<VecDeque<Event>>,
-    pub cars: RefCell<HashMap<AgentId, Car>>,
+    // Reconnects and queued frames follow the same agent order on every seed replay.
+    pub cars: RefCell<BTreeMap<AgentId, Car>>,
     pub conns: AtomicU64,
     /// The store said "rows changed" since the last look.
     pub changed: Arc<AtomicBool>,
@@ -234,15 +235,7 @@ impl T {
             sessions: RefCell::default(),
             defer_up: Cell::new(false),
         };
-        // Every change of a delivery's state, logged behind the module's back.
-        t.k.w.n.raw().execute_batch(
-            "CREATE TABLE IF NOT EXISTS stand_moves(seq INTEGER PRIMARY KEY, thing TEXT NOT NULL, kind TEXT NOT NULL, from_state TEXT, to_state TEXT NOT NULL);
-             CREATE TRIGGER IF NOT EXISTS stand_moved_in AFTER INSERT ON delivery BEGIN
-               INSERT INTO stand_moves(thing, kind, from_state, to_state) VALUES (new.thing_id, new.kind, NULL, new.state); END;
-             CREATE TRIGGER IF NOT EXISTS stand_moved AFTER UPDATE OF state ON delivery WHEN old.state IS NOT new.state BEGIN
-               INSERT INTO stand_moves(thing, kind, from_state, to_state) VALUES (new.thing_id, new.kind, old.state, new.state); END;",
-        )
-        .unwrap();
+        k.watch_moves();
         t.begin();
         t
     }
@@ -581,19 +574,6 @@ impl T {
             car.r.step(Input::Ended { reason: Some("exited".into()), group: p::CloseOutcome::default(), unlisted: false, left: Duration::ZERO });
         }
         self.run();
-    }
-
-    /// Every change of a delivery's state so far: (thing, kind, from, to), in order.
-    pub fn moves(&self) -> Vec<(String, delivery::Kind, Option<State>, State)> {
-        let raw = self.k.w.n.raw();
-        let mut st = raw.prepare("SELECT thing, kind, from_state, to_state FROM stand_moves ORDER BY seq").unwrap();
-        st.query_map([], |r| {
-            let from: Option<String> = r.get(2)?;
-            Ok((r.get::<_, String>(0)?, delivery::Kind::from_code(&r.get::<_, String>(1)?).unwrap(), from.map(|f| State::from_code(&f).unwrap()), State::from_code(&r.get::<_, String>(3)?).unwrap()))
-        })
-        .unwrap()
-        .map(Result::unwrap)
-        .collect()
     }
 
     /// The daemon dies and starts again: its queue and memory are gone, and every connection

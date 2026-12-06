@@ -4,7 +4,7 @@
 // with `ps`, over the wall time between. Two controls beside it, in the same way: a blank page
 // (the floor of the method) and a page that runs an animation (that the method sees work).
 import { expect, test } from '@playwright/test'
-import { idleShare, report, settledPage, target } from './measure'
+import { idleShare, report, settledPage, target, yearData, yearRequired } from './measure'
 
 test.skip(({ browserName }) => browserName !== 'webkit', 'decision 148 is WebKit’s')
 
@@ -33,6 +33,7 @@ test('the page left idle (level two, an intent picked)', async ({ page }) => {
     page.on('request', () => requests++)
     const r = await idleShare(page)
     report({ item: 'idle CPU (decision 148): the page', browser: 'webkit', data: t.data, percent_of_one_core: r.share, requests_while_idle: requests, ...r })
+    test.skip(!yearData(), yearRequired)
     expect(r.share).toBeLessThanOrEqual(1)
   } finally {
     await t.stop()

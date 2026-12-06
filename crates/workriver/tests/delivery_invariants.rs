@@ -1,7 +1,7 @@
 //! Random histories against `delivery` over the real backend and chat, checked after every
-//! step. The expectations are the document's, never the code's: the transitions are section
-//! 4's table read as text (`node::doc`), and what a report or a turn's end gives is written
-//! below from section 5.1's sentences (`said`, `turn_said`). Invariants that name no scenario:
+//! step. The transition checks read section 4's table as text (`node::doc`). The expectations
+//! for reports and turn ends are a hand-written model of section 5.1 (`said`, `turn_said`).
+//! Invariants that name no scenario:
 //!
 //! 1. What is known only grows: an end changes only from `unknown` to `effect`; a delivery
 //!    goes back to `waiting` from an attempt only with the count of attempts not made one up.
@@ -237,23 +237,6 @@ fn turn_said(r: &Snap, how: TurnEnd, by_this: bool) -> Vec<State> {
     }
 }
 
-/// Whether section 4's rows lead from `from` to `to` for `kind`, in at most three rows.
-fn reachable(doc: &[DocRow], kind: Kind, from: Option<State>, to: State) -> bool {
-    let mut here = vec![from];
-    for _ in 0..3 {
-        let next: Vec<Option<State>> = doc
-            .iter()
-            .filter(|row| row.id != "24" && row.kinds.contains(&kind) && here.iter().any(|h| row.from.contains(h)))
-            .flat_map(|row| row.to.iter().copied().flatten().map(Some))
-            .collect();
-        if next.contains(&Some(to)) {
-            return true;
-        }
-        here = next;
-    }
-    false
-}
-
 /// An expectation to hold after the step: these rows in one of these states.
 type Expect = Vec<((String, String), Vec<State>)>;
 
@@ -261,6 +244,7 @@ struct Sim {
     k: Keeper,
     c: Crew,
     rng: Rng,
+    checked: usize,
     doc: Vec<DocRow>,
     rows: Rows,
     /// Per thing, the (agent, generation) of each attempt by a sidecar, and of every attempt.
@@ -547,6 +531,11 @@ impl Sim {
             self.arrive();
         }
         let now = snapshot(&self.k);
+        let moves = self.k.moves_after(self.checked);
+        for (thing, kind, from, to) in &moves {
+            assert!(self.doc.iter().any(|row| node::doc::arrow(row, *kind, *from, *to)), "[table] {thing} {kind:?}: {from:?} → {to:?}");
+        }
+        self.checked += moves.len();
         for (key, r) in &now {
             let t = &key.0;
             let before = self.rows.get(key);
@@ -555,14 +544,6 @@ impl Sim {
             }
             let from = before.map(|b| b.state);
             if from != Some(r.state) {
-                // 6: rows of section 4's table, as the document has it (one step may apply a
-                // few in a row: back to waiting, then the one way into waiting).
-                assert!(
-                    reachable(&self.doc, r.kind, from, r.state),
-                    "6: {t} {:?} from {from:?} to {:?} is no row of the document",
-                    r.kind,
-                    r.state
-                );
                 if let Some(old) = from {
                     // 1: what is known only grows.
                     assert!(!is_end(old) || (old == State::Unknown && r.state == State::Effect), "1: {t} left the end {old:?} for {:?}", r.state);
@@ -639,11 +620,13 @@ impl Sim {
 
 fn run(seed: u64, steps: usize) {
     let k = Keeper::new();
+    k.watch_moves();
     let c = k.crew();
     let mut sim = Sim {
         k,
         c,
         rng: Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1),
+        checked: 0,
         doc: node::doc::rows(),
         rows: BTreeMap::new(),
         hands: HashMap::new(),
@@ -703,8 +686,7 @@ fn the_model_hands_by_the_two_numbers_only() {
 }
 
 #[test]
-fn the_sentences_of_5_1_are_the_model_s() {
-    // A few lines of 5.1, read back from the model, so a change to either shows.
+fn the_model_maps_reports_by_kind_state_and_known_turn() {
     assert_eq!(said(Kind::Stop, State::Handed, None, &Report::Interrupted), [State::Taken]);
     assert_eq!(said(Kind::Close, State::Handed, None, &Report::NotWritten(NotWritten::HarnessGone)), [State::Handed], "a close has no 'harness gone'");
     assert!(said(Kind::Answer, State::Handed, None, &Report::NotWritten(NotWritten::InProgress)).contains(&State::Waiting));

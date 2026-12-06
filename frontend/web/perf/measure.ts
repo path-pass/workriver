@@ -1,6 +1,7 @@
 // What the measurements share: the daemon, the statistics of perf.md 5, the report.
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, mkdirSync, openSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
 import { join, resolve } from 'node:path'
 import { BINARY, daemon, freePort, served, type Daemon } from '../e2e/daemon'
 
@@ -45,6 +46,21 @@ export async function target(data = process.env.PERF_DATA, port?: number): Promi
   }
 }
 
+/** The generator's full year has 30,000 tasks and 500,000 messages before the run.
+ * Use the measured database's contents: PERF_DATA can also name demo, small, or year/N. */
+export function yearData(data = process.env.PERF_DATA): boolean {
+  if (!data) return false
+  const db = new DatabaseSync(join(data, 'workriver.sqlite'), { readOnly: true })
+  try {
+    const row = db.prepare('SELECT (SELECT count(*) FROM task) >= 30000 AND (SELECT count(*) FROM message) >= 500000 AS full').get()
+    return row?.full === 1
+  } finally {
+    db.close()
+  }
+}
+
+export const yearRequired = 'Not measured: the blocking tier requires the full year data set'
+
 /** The sample at quantile `q` (p95: the 48th of 50), as measured. */
 function quantile(xs: number[], q: number) {
   const s = [...xs].sort((a, b) => a - b)
@@ -53,13 +69,14 @@ function quantile(xs: number[], q: number) {
 
 /** The p95 of samples as measured: a tier is judged on this, never on the rounded report. */
 export function p95(xs: number[]) {
+  if (xs.length < 50) throw new Error(`p95 requires 50 samples, got ${xs.length}`)
   return quantile(xs, 0.95)
 }
 
-/** p50 and p95 (the 48th of 50) of samples, in ms, rounded for the report. */
+/** Descriptive samples in ms. Report p95 only with at least 50 observations. */
 export function stats(xs: number[]) {
   const r = (x: number) => Math.round(x * 10) / 10
-  return { n: xs.length, p50: r(quantile(xs, 0.5)), p95: r(p95(xs)), max: r(Math.max(...xs)) }
+  return { n: xs.length, p50: r(quantile(xs, 0.5)), ...(xs.length >= 50 ? { p95: r(p95(xs)) } : {}), max: r(Math.max(...xs)) }
 }
 
 /** Which tier a p95 as measured met (perf.md 2): the aim, only the blocking one, or none. */
