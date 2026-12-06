@@ -18,16 +18,16 @@ decide (page.md 21.9).
 - **It runs no workriver command**: not `open`, not `status`, not starting a service. It
   does not look for, check or run the `workriver` executable, signs in by nothing of its
   own, sends no challenge and holds no token. The services are started by the user
-  ([services.md](services.md) 10); a page service that cannot be reached is the page's own
-  bar (page.md 11) or, when nothing loads, the window's (section 2).
+  ([services.md](services.md) 10); a page service that cannot be reached is said in the
+  client's own text (section 2).
 - **Its shell is Tauri 2** (decision 138): on macOS the system's WKWebView. No Electron, no
   second user interface.
 - **The page does not know the client exists.** Nothing in `frontend/web` asks whether it
   runs in the client, and the page service has no route, header or setting for it: to the
   page service the client's window is one more signed-in browser (page.md 17, P7 and P8).
 - **On another computer than the always-on machine** the URL is the local end of an ssh
-  forward the user makes ([services.md](services.md) 12; page.md 21.9, OPEN 9). The client
-  makes no forward.
+  forward the user makes and renews when its authentication expires
+  ([services.md](services.md) 12, U25; page.md 21.9, OPEN 9). The client makes no forward.
 
 ## 2. The window
 
@@ -37,15 +37,23 @@ decide (page.md 21.9).
 |---|---|
 | The Rust side (`src-tauri/`) | The window, the views, the settings, the pty (section 4). **Its own Cargo workspace, not a member of the repository's**: `cargo test --workspace` and the core's build do not compile Tauri **[two-way]** |
 | The view `page` | Loads the URL of the settings. **No capability names this label, and none names a remote address**: nothing in it has a call into the client |
-| The view `settings` | The bundled settings document, from the application's own files: the page service's URL |
+| The view `settings` | The bundled settings document, from the application's own files: the page service's URL, and the text when it cannot be reached |
 | The view `terminal` | The bundled terminal view (section 4), from the application's own files |
 
 - **The bundled documents are the client's own text**, in the three languages, in
   dictionaries of their own beside them (the page's dictionaries are the page service's
   files, which the client does not have).
 - **The settings.** The URL is the user's: an `http` or `https` address, kept by the
-  client and loaded as it is. With none set, or when the URL does not load, the window
-  shows the settings with what happened, and loads it again when the user asks.
+  client and loaded as it is. With none set, the window shows the settings. While the page
+  is open they are reached by the client's menu item "Settings…" (⌘,), in the menu that
+  already holds the terminal's item.
+- **When the page service cannot be reached** ([services.md](services.md) U25): at the
+  start, or while the page is open, the window shows the settings with the client's own
+  text, in its three dictionaries: "cannot reach the page service since 14:02; if the
+  authentication expired, authenticate again" (the time it last answered). The client
+  finds it by asking the URL itself, from its own process, every 5 s while the window is
+  open; it goes on asking by itself and, when the URL answers, loads the page again. The
+  input boxes' drafts survive the reload (page.md 2) and the session is still good.
 - **One window, the terminal docked at its bottom** (decision 146: as the AWS console's
   CloudShell). The page is above it. Collapsed, the pane is a thin bar along the window's
   bottom edge with the button that opens it; open, it is full width, with a handle on its
@@ -86,10 +94,12 @@ ends the page shows its sign-in form; the client does nothing of its own.
 
 ## 4. The terminal: its rule (decisions 139, 142) **[one-way]**
 
-The embedded terminal is **xterm.js with a pty owned by the client's process** (decision
-139): a plain login shell, as a terminal application would give. The user pastes commands
-there himself; a remote machine is reached by typing `ssh` in it. workriver starts no agent
-in it, reads nothing of it, and no service knows it exists.
+The embedded terminal is **a local terminal with the user's own shell**, so that running
+a command needs no switch to another terminal program. It has nothing to do with
+workriver: workriver starts no agent in it, reads nothing of it, and no service knows it
+exists. It is xterm.js with a pty owned by the client's process (decision 139), a plain
+login shell, as a terminal application would give; a remote machine is reached by typing
+`ssh` in it.
 
 **The rule: a command of the client is reached by one bundled document, in one view, and
 by nothing else.** A page is content agents write into (messages, Markdown, diagrams); a
@@ -173,4 +183,6 @@ brew formula, the client a cask that depends on it; names chosen at packaging.
 | 152 | The user, on signing the client | The first client is not signed |
 | 153 | The user, on which systems | The first client is for macOS only |
 | U20 | «客户端只是窗口。 设定里面可以设置页面服务的URL» | The client is a window: its settings hold the page service's URL, and it runs no workriver command |
+| U25 | «现在的构成是 页面在远程，应用程序在mac，mac到远程的那台机器的ssh的认证本身也会20小时过期»; «a» | The ssh forward is the user's; the client says in its own text when it cannot reach the page service, tries again and loads again by itself |
+| — | «a 就是纯粹的一个本地的终端。目的就是执行命令的时候不需要切换到另一个终端程序» | The terminal stays: a local terminal with the user's own shell (section 4) |
 | — | «可以» (the client's own checks and single-instance code) | One instance by the framework's single-instance plugin |
