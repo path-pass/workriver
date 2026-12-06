@@ -63,8 +63,8 @@ pub struct AgentAt {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Agent {
     pub id: AgentId,
-    /// The machine it runs on, its `machine_id` (data.md 2): its project's for a manager,
-    /// taken at each claim of a start; its intent's for a teamlead and a worker.
+    /// The machine it runs on, its `machine_id` (data.md 2): its project's for a manager;
+    /// its intent's for a teamlead and a worker. Written with the row, not changed after.
     pub machine: MachineId,
     pub project: ProjectId,
     /// A manager has none.

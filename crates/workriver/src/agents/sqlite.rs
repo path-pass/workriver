@@ -333,7 +333,7 @@ impl Port for Sqlite {
                 &format!(
                     "UPDATE agent SET updated_at = {NOW}, name = ?2, harness = ?3, model = ?4, dir = ?5, runs_model = ?6, runs_version = ?7, session = ?8,
                         generation = ?9, turn = ?10, state = ?11, state_since = ?12, quota_until = ?13, started_by = ?14,
-                        closed_generation = ?15, close_outcome = ?16, start_error = ?17, launch_try = ?19, ended_turn = ?20, machine_id = ?21
+                        closed_generation = ?15, close_outcome = ?16, start_error = ?17, launch_try = ?19, ended_turn = ?20
                      WHERE id = ?1 AND owner = ?18"
                 ),
                 params![
@@ -357,7 +357,6 @@ impl Port for Sqlite {
                     unit.owner(),
                     a.launch_try,
                     a.ended_turn,
-                    a.machine.as_str(),
                 ],
             )
             .map_err(fault)?;

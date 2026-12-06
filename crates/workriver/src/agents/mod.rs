@@ -908,16 +908,14 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
                         _ => return Ok(false),
                     },
                     (Role::Manager, None) => match projects::project(self.b, view, &a.project)? {
-                        Some(pr) if &pr.machine == self.me() && projects::serving(self.b, view, self.here)? && manager_wanted(self.b, view, &pr)? => Some(pr),
+                        Some(pr) if &pr.machine == self.me() && projects::serving(self.b, view, self.here)? && manager_wanted(self.b, view, &pr)? => Some(pr.start_try),
                         _ => return Ok(false),
                     },
                     _ => return Ok(false),
                 };
-                // A manager's machine is its project's, taken at each claim (data.md 2).
                 let mut claimed = new_generation(self.b, unit, a)?;
-                if let Some(pr) = launch_try {
-                    claimed.launch_try = Some(pr.start_try);
-                    claimed.machine = pr.machine;
+                if launch_try.is_some() {
+                    claimed.launch_try = launch_try;
                     self.b.update_agent(O, unit, &claimed)?;
                 }
                 self.tell(unit, &claimed, &format!("Agent {} ({}) stopped and is being started again (generation {}).", claimed.name, claimed.id, claimed.generation))?;
@@ -946,14 +944,14 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
                 if &pr.machine != me || !projects::serving(self.b, view, self.here)? || !manager_wanted(self.b, view, &pr)? {
                     return Ok(None);
                 }
-                // Each claim takes the manager's machine from its project (data.md 2).
                 let again = |m: Agent, unit: &mut B::Unit<'_>| -> Result<Option<AgentId>, Error> {
-                    let m = Agent { harness: pr.manager.harness.clone(), model: pr.manager.model.clone(), machine: pr.machine.clone(), ..m };
+                    let m = Agent { harness: pr.manager.harness.clone(), model: pr.manager.model.clone(), ..m };
                     let mut claimed = new_generation(self.b, unit, m)?;
                     claimed.launch_try = Some(pr.start_try);
                     self.b.update_agent(O, unit, &claimed)?;
                     Ok(Some(claimed.id))
                 };
+                // "Taken at each claim" and finding the manager by project alone are built with project edit (W2), with the test "the same row after the project moves".
                 match self.b.manager(O, view, &pr.id, &pr.machine)? {
                     None => {
                         let dir = projects::manager_dir(self.data, &pr.id).display().to_string();

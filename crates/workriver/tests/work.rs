@@ -614,6 +614,35 @@ fn t6a_makes_a_blind_reviews_worker_and_gives_it_the_review_in_one_unit() {
     invalid(w.work().assign_new(&t.tl, &blind, &NewWorker { name: "again".into(), ..new.clone() }), "not a blind review waiting for its worker");
 }
 
+/// data.md 2 (services.md 11.3 step 1): the stand's claims of a teamlead (X1) and of a blind
+/// review's worker (T6a) take the agent's machine from the intent's delegation, not from the
+/// side of the unit they are made in.
+#[test]
+fn the_stands_claims_take_the_agents_machine_from_the_intent() {
+    let w = World::new();
+    let t = w.team("one");
+    let (worker, wc) = w.worker(&t, &model("codex", None));
+    let implement = w.delivered(&t, Kind::Implement, None, &worker.id, &wc, None);
+    let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, reviews: Some(implement), ..new_task(Kind::Review, "blind review") }).unwrap();
+    let there = mid(B);
+    w.n.raw().execute("UPDATE intent SET machine_id = ?1 WHERE id = ?2", [there.as_str(), t.intent.as_str()]).unwrap();
+    // Claude installed on B alone, as B would have synced it.
+    w.installed(&["claude"]);
+    w.n.raw()
+        .execute(
+            "UPDATE machine_harness SET machine_id = ?1, owner = ?1 WHERE machine_id = ?2 AND harness = 'claude'",
+            [there.as_str(), w.n.me.as_str()],
+        )
+        .unwrap();
+    let here = Side::Machine(w.n.me.clone());
+    let lead = w.n.b.write(&here, |u| w.n.stand.claim_teamlead(u, &w.project, &t.intent, &model("codex", None), None)).unwrap();
+    assert_eq!(w.n.row_of(&lead).machine, there, "the teamlead runs where its intent is delegated");
+    let row = workriver::access::rows().iter().find(|r| r.id == "T6a").unwrap();
+    let new = NewWorker { name: "reviewer".into(), harness: "claude".into(), model: None, dir: None };
+    let made = w.n.b.write(&here, |u| w.n.stand.claim_worker(u, row, &w.project, &t.intent, &new, &t.lead.id, &blind)).unwrap();
+    assert_eq!(w.n.row_of(&made).machine, there, "the blind worker runs where its intent is delegated");
+}
+
 // --- gates (X17, X5's part) ---
 
 #[test]
