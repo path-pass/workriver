@@ -825,6 +825,41 @@ fn the_page_service_stop_closes_its_manager() {
     assert_eq!(closes(&t, &manager).len(), 1);
 }
 
+/// X12 with data.md 2 (services.md 11.3 step 1): a project's manager is claimed only on the
+/// machine the project's `machine_id` names, and the claim takes the agent's machine from the
+/// project.
+#[test]
+fn a_manager_is_claimed_only_on_its_projects_machine() {
+    let t = up();
+    let w = &t.k.w;
+    let new = workriver::projects::NewProject { title: "two".into(), manager: node::world::model("claude", None), lead: node::world::model("codex", None), approvals: workriver::projects::Approvals::Ask };
+    let p = workriver::projects::add_project(w.n.b, &w.here, &w.user, &new).unwrap();
+    let elsewhere = "0193a000-0000-7000-8000-0000000000ee";
+    w.n.raw().execute("UPDATE project SET machine_id = ?1 WHERE id = ?2", [elsewhere, p.as_str()]).unwrap();
+    let claimed = |r: agents::Each<workriver::ids::ProjectId, Option<AgentId>>| r.into_iter().find(|(id, _)| id == &p).and_then(|(_, r)| r.unwrap());
+    assert_eq!(claimed(t.ag().start_managers().unwrap()), None, "another machine's project: no manager here");
+    w.n.raw().execute("UPDATE project SET machine_id = ?1 WHERE id = ?2", [w.n.me.as_str(), p.as_str()]).unwrap();
+    let m = claimed(t.ag().start_managers().unwrap()).expect("this machine's project: its manager is claimed");
+    assert_eq!(t.agent(&m).machine, w.n.me);
+}
+
+/// X10 with data.md 2: a manager whose process died is started again only on its project's
+/// machine, and the new start takes its machine from the project.
+#[test]
+fn a_dead_manager_is_recovered_only_on_its_projects_machine() {
+    let t = up();
+    let w = &t.k.w;
+    let m = w.manager.id.clone();
+    let raw = w.n.raw();
+    raw.execute("UPDATE agent SET state = 'stopped' WHERE id = ?1", [m.as_str()]).unwrap();
+    raw.execute("UPDATE project SET machine_id = '0193a000-0000-7000-8000-0000000000ee' WHERE id = ?1", [w.project.as_str()]).unwrap();
+    let recovered = |r: agents::Each<AgentId, bool>| r.into_iter().find(|(id, _)| id == &m).map(|(_, r)| r.unwrap());
+    assert_eq!(recovered(t.ag().recover().unwrap()), Some(false), "another machine's project: not here");
+    raw.execute("UPDATE project SET machine_id = ?1 WHERE id = ?2", [w.n.me.as_str(), w.project.as_str()]).unwrap();
+    assert_eq!(recovered(t.ag().recover().unwrap()), Some(true), "its project's machine: started again");
+    assert_eq!((t.agent(&m).generation, t.agent(&m).machine), (2, w.n.me.clone()));
+}
+
 #[test]
 fn a_pass_closes_the_manager_of_an_archived_project() {
     let t = up();
@@ -2527,8 +2562,8 @@ fn the_dead_files_owed_are_read_past_a_full_page_at_the_consumer_s_page() {
         // The walk reads each to its end (stopped agents whose files are gone).
         let rows = raw
             .execute(
-                "INSERT INTO agent(id, owner, created_at, updated_at, project_id, intent_id, role, name, harness, model, dir, generation, turn, state, state_since, started_by)
-                 SELECT u.agent_id, a.owner, a.created_at, a.updated_at, a.project_id, a.intent_id, 'worker', u.agent_id, a.harness, a.model, a.dir, 1, 1, 'stopped', a.state_since, a.started_by
+                "INSERT INTO agent(id, owner, created_at, updated_at, project_id, intent_id, role, name, harness, model, dir, generation, turn, state, state_since, started_by, machine_id)
+                 SELECT u.agent_id, a.owner, a.created_at, a.updated_at, a.project_id, a.intent_id, 'worker', u.agent_id, a.harness, a.model, a.dir, 1, 1, 'stopped', a.state_since, a.started_by, a.machine_id
                  FROM agent_unread u JOIN agent a ON a.id = ?1",
                 [t.x().as_str()],
             )
@@ -2553,8 +2588,8 @@ fn a_user_s_close_behind_64_duties_is_served_at_the_default_page() {
     let raw = t.k.w.n.raw();
     let workers = raw
         .execute(
-            "INSERT INTO agent(id, owner, created_at, updated_at, project_id, intent_id, role, name, harness, model, dir, generation, turn, state, state_since, started_by)
-             SELECT d.agent_id, a.owner, a.created_at, a.updated_at, a.project_id, a.intent_id, 'worker', d.agent_id, a.harness, a.model, a.dir, 1, 1, 'working', a.state_since, a.started_by
+            "INSERT INTO agent(id, owner, created_at, updated_at, project_id, intent_id, role, name, harness, model, dir, generation, turn, state, state_since, started_by, machine_id)
+             SELECT d.agent_id, a.owner, a.created_at, a.updated_at, a.project_id, a.intent_id, 'worker', d.agent_id, a.harness, a.model, a.dir, 1, 1, 'working', a.state_since, a.started_by, a.machine_id
              FROM delivery d JOIN agent a ON a.id = ?1 WHERE d.state = 'waiting' AND d.agent_id LIKE '00000000-%'",
             [x.as_str()],
         )

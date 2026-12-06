@@ -98,7 +98,7 @@ pub enum TeamState {
 pub struct Team {
     pub id: TeamId,
     pub intent: IntentId,
-    /// The machine whose record this is: the one that wrote it.
+    /// Its intent's machine (data.md 2): read from the intent, never written with the team.
     pub machine: MachineId,
     pub state: TeamState,
     pub lead: Option<AgentId>,
@@ -280,7 +280,7 @@ pub trait Port: Backend {
     /// The intents delegated to `machine` and not ended, in the order they were made.
     fn delegated_to(&self, own: Own, view: &Self::View<'_>, machine: &MachineId) -> Result<Vec<Intent>, Fault>;
 
-    /// Writes a team as `team.machine`'s record: the unit must be opened for that side.
+    /// Writes a team. Its machine is its intent's and is not written.
     fn insert_team(&self, own: Own, unit: &mut Self::Unit<'_>, team: &Team) -> Result<(), Fault>;
     fn update_team(&self, own: Own, unit: &mut Self::Unit<'_>, team: &Team) -> Result<(), Fault>;
     /// The team of `intent` that `machine` wrote, if one is here.

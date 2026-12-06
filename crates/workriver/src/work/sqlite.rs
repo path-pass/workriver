@@ -1,8 +1,9 @@
 //! The SQLite adapter of `work`: the only code of `work` that names the store, SQL, a table
 //! or a column. It creates and registers `intent` (the project stream's) and `team`,
 //! `line`, `task`, `task_dep`, `evidence`, `finding` and `note` (machine
-//! streams'; data.md 6). A record's machine (a team's) is the row's `owner`. `commit_link`
-//! is not in N1.
+//! streams'; data.md 6). A team's machine is its intent's `machine_id` (data.md 2; services.md
+//! 11.3 step 1); `owner` is the stream that wrote a row and says nothing of a machine.
+//! `commit_link` is not in N1.
 
 use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
 use workriver_store::{Changed, Inserts, Places, Shown, Sqlite, Streams, Table, Unit, View, fault};
@@ -204,15 +205,7 @@ fn opt<T, E>(table: &str, s: Option<String>, parse: impl Fn(&str) -> Result<T, E
 }
 
 fn machine(table: &str, s: &str) -> Result<MachineId, Fault> {
-    MachineId::parse(s).map_err(|_| broken(table, "an owner that is not a machine"))
-}
-
-/// The record's machine must be the one the unit writes for.
-fn own(unit: &Unit<'_>, table: &str, machine: &MachineId) -> Result<(), Fault> {
-    if unit.owner() != machine.as_str() {
-        return Err(Fault::new(FaultKind::Refused, format!("a {table} of machine {machine} written in a unit of another side")));
-    }
-    Ok(())
+    MachineId::parse(s).map_err(|_| broken(table, "a machine that is not one"))
 }
 
 fn text<T: Copy + PartialEq>(pairs: &[(T, &'static str)], v: T) -> &'static str {
@@ -339,7 +332,9 @@ fn start_by(s: &Option<StartBy>) -> Option<String> {
 
 // --- team ---
 
-const TEAM_COLUMNS: &str = "id, owner, intent_id, state, lead_agent_id, tried, fail_reason, handoff_message_id";
+/// A team's columns, its machine its intent's (data.md 2): read from `team t JOIN intent i`.
+const TEAM_COLUMNS: &str = "t.id, i.machine_id, t.intent_id, t.state, t.lead_agent_id, t.tried, t.fail_reason, t.handoff_message_id";
+const TEAMS: &str = "team t JOIN intent i ON i.id = t.intent_id";
 
 type TeamRow = (String, String, String, String, Option<String>, i64, Option<String>, Option<String>);
 
@@ -349,11 +344,11 @@ fn team_row(r: &Row<'_>) -> SqlResult<TeamRow> {
 
 fn team(r: TeamRow) -> Result<Team, Fault> {
     const T: &str = "team";
-    let (id_, owner, intent, state, lead, tried, fail_reason, handoff) = r;
+    let (id_, machine_id, intent, state, lead, tried, fail_reason, handoff) = r;
     Ok(Team {
         id: id(T, &id_, TeamId::parse)?,
         intent: id(T, &intent, IntentId::parse)?,
-        machine: machine(T, &owner)?,
+        machine: machine(T, &machine_id)?,
         state: from_text(T, "a state", TEAM_STATES, &state)?,
         lead: opt(T, lead, AgentId::parse)?,
         tried,
@@ -675,7 +670,6 @@ impl Port for Sqlite {
     }
 
     fn insert_team(&self, _: Own, unit: &mut Unit<'_>, t: &Team) -> Result<(), Fault> {
-        own(unit, "team", &t.machine)?;
         unit.conn()
             .execute(
                 &format!(
@@ -698,7 +692,6 @@ impl Port for Sqlite {
     }
 
     fn update_team(&self, _: Own, unit: &mut Unit<'_>, t: &Team) -> Result<(), Fault> {
-        own(unit, "team", &t.machine)?;
         let n = unit
             .conn()
             .execute(
@@ -710,7 +703,7 @@ impl Port for Sqlite {
     }
 
     fn team(&self, _: Own, view: &View<'_>, intent: &IntentId, machine: &MachineId) -> Result<Option<Team>, Fault> {
-        first(view, &format!("SELECT {TEAM_COLUMNS} FROM team WHERE intent_id = ?1 AND owner = ?2"), params![intent.as_str(), machine.as_str()], team_row, team)
+        first(view, &format!("SELECT {TEAM_COLUMNS} FROM {TEAMS} WHERE t.intent_id = ?1 AND i.machine_id = ?2"), params![intent.as_str(), machine.as_str()], team_row, team)
     }
 
     fn insert_line(&self, _: Own, unit: &mut Unit<'_>, l: &Line) -> Result<(), Fault> {
@@ -913,7 +906,7 @@ impl Port for Sqlite {
 
     fn teams_in(&self, _: Own, view: &View<'_>, machine: &MachineId, states: &[TeamState]) -> Result<Vec<Team>, Fault> {
         let states: Vec<&str> = states.iter().map(|s| text(TEAM_STATES, *s)).collect();
-        all(view, &format!("SELECT {TEAM_COLUMNS} FROM team WHERE owner = ?1 AND state IN (SELECT value FROM json_each(?2)) ORDER BY created_at, id"), params![machine.as_str(), json(&states)], team_row, team)
+        all(view, &format!("SELECT {TEAM_COLUMNS} FROM {TEAMS} WHERE i.machine_id = ?1 AND t.state IN (SELECT value FROM json_each(?2)) ORDER BY t.created_at, t.id"), params![machine.as_str(), json(&states)], team_row, team)
     }
 
     fn open_line(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Option<Line>, Fault> {
@@ -1088,6 +1081,54 @@ fn notice(tables: &[Changed<'_>]) -> Option<WorkChanged> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// services.md 11.3 step 1: a team's machine is its intent's `machine_id` (data.md 2),
+    /// not the `owner` of the unit that wrote the team. A team written in a unit of machine A
+    /// for an intent delegated to machine B is B's for every read that names a machine.
+    #[test]
+    fn a_teams_machine_is_its_intents_column_not_its_owner() {
+        use crate::ids::Fresh;
+        use workriver_store::{Schema, Version};
+        use workriver_unit::{Backend, Side};
+        const O: Own = Own(());
+        let (a, b_) = (MachineId::parse("0193a000-0000-7000-8000-00000000000a").unwrap(), MachineId::parse("0193a000-0000-7000-8000-00000000000b").unwrap());
+        let dir = tempfile::TempDir::new().unwrap();
+        let schema = Schema::new(vec![Version { tables: V1.to_vec(), step: v1 }]).unwrap();
+        let b = Sqlite::open(&dir.path().join("db.sqlite"), &a, &schema).unwrap();
+        let intent = Intent {
+            id: IntentId::new(),
+            project: ProjectId::new(),
+            no: 1,
+            title: "t".into(),
+            goal: "g".into(),
+            state: IntentState::Delegated,
+            rank: 1,
+            size: None,
+            machine: Some(b_.clone()),
+            brief: None,
+            lead: Model { harness: "claude".into(), model: None },
+            supersedes: None,
+            split_from: None,
+            start_try: 0,
+            start_by: None,
+            human_try: 0,
+            ranked: 1,
+            close_note: None,
+        };
+        b.write(&Side::Project, |u| b.insert_intent(O, u, &intent)).unwrap();
+        let t = Team { id: TeamId::new(), intent: intent.id.clone(), machine: b_.clone(), state: TeamState::Starting, lead: None, tried: 0, fail_reason: None, handoff: None };
+        b.write(&Side::Machine(a.clone()), |u| b.insert_team(O, u, &t)).unwrap();
+        let working = Team { state: TeamState::Working, ..t.clone() };
+        b.write(&Side::Machine(a.clone()), |u| b.update_team(O, u, &working)).unwrap();
+        b.read(|v| {
+            assert_eq!(b.team(O, v, &intent.id, &b_)?, Some(working.clone()));
+            assert_eq!(b.team(O, v, &intent.id, &a)?, None);
+            assert_eq!(b.teams_in(O, v, &b_, &[TeamState::Working])?, vec![working.clone()]);
+            assert!(b.teams_in(O, v, &a, &[TeamState::Working])?.is_empty());
+            Ok::<_, Fault>(())
+        })
+        .unwrap();
+    }
 
     /// The query plan of `sql`: its detail lines.
     fn plan(sql: &str, args: &[&dyn workriver_store::rusqlite::ToSql]) -> Vec<String> {

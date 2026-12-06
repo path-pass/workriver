@@ -633,7 +633,12 @@ fn the_comparison_of_two_runs_sees_one_changed_value_of_any_synced_table() {
 /// its rows here (a whole table, or a filter on a table that existed) and its new columns;
 /// the pinned digests never change.
 const LATER_TABLES: &[&str] = &["todo"];
-const LATER_COLUMNS: &[(&str, &str)] = &[("intent", "size")];
+const LATER_COLUMNS: &[(&str, &str)] = &[
+    ("intent", "size"),
+    // An agent's and a project's machine as columns (data.md 2; services.md 11.3 step 1).
+    ("agent", "machine_id"),
+    ("project", "machine_id"),
+];
 const LATER_ROWS: &[(&str, &str)] = &[
     // A started to-do's draft, its record card and the card's place in the order.
     ("intent", "id NOT IN (SELECT intent_id FROM todo WHERE intent_id IS NOT NULL)"),
