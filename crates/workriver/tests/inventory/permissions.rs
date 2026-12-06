@@ -42,7 +42,7 @@ fn table_header(heading: &str) -> &'static str {
 
 #[test]
 fn row_ids_and_allowed_principals_match_the_permission_tables() {
-    let doc = include_str!("../../../../docs/design/next/permissions.md");
+    let doc = include_str!("__fixtures__/permissions.md");
     let mut documented = HashMap::new();
     let mut aliases = Vec::new();
     let mut differences = Vec::new();
