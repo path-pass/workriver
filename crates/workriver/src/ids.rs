@@ -64,7 +64,6 @@ id!(FindingId: "finding id");
 id!(EvidenceId: "evidence id");
 id!(NoteId: "note id");
 id!(MergeRequestId: "merge request id");
-id!(MergeId: "merge id");
 id!(
     /// An input's id (inputs.md 1.1): a gate's answer names it.
     InputId: "input id"

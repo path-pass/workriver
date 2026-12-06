@@ -122,7 +122,7 @@ impl Mach {
         let p = std::sync::Arc::clone(page);
         let here: &'static Here<Sqlite> = leak(Here { me: me.clone(), service_runs: serving, remembered: Box::new(move |_| Ok(p.lock().unwrap().clone())) });
         let posts = leak(work::ChatPosts { b, chat, counter: stand });
-        let merge_posts = leak(merges::ChatPosts { b, chat, counter: stand });
+        let merge_posts = leak(merges::ChatPosts { b, chat });
         let me_s: &'static MachineId = leak(me.clone());
         let objects = leak(AgentObjects { b, me: me_s, others: stand });
         let notices = leak(ChatNotices { b, chat, counter: stand, facts: stand });
@@ -1006,13 +1006,8 @@ impl Gen {
         }
         if !requests.is_empty() {
             self.sync()?;
-            let project = self.machines[0].b.read(|v| work::intent_project(self.machines[0].b, v, intent))?.ok_or_else(|| anyhow!("no project"))?;
-            let mc = self.projects.iter().find(|p| p.0 == project).map(|p| p.2.c.clone()).expect("its manager");
             for id in &requests {
                 self.minutes(15);
-                m("merge queue", self.machines[0].merges().queue(&mc, id))?;
-                m("merge turn", self.machines[0].merges().turn(&mc, id))?;
-                self.sync()?;
                 let sha = words::sha(&mut self.r);
                 m("merge done", self.machines[x].merges().done(&tl.c, id, &sha, if self.r.bool() { Way::FastForward } else { Way::MergeCommit }))?;
                 self.sync()?;

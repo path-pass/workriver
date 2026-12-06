@@ -1,4 +1,4 @@
-Built permissions tables from 58f3f91. The step that changes a permission row of services.md §11.3 switches the tests back to docs/design/next/permissions.md and deletes this copy.
+Built permissions tables from 58f3f91, still the copy of the built tables: services.md §11.3's U10 took out W19, W20, W21 and W31 and the paragraph on W19-W21, and T13a and R9 are as docs/design/next/permissions.md has them. The step that builds the rows that design names and these do not switches the tests back to docs/design/next/permissions.md and deletes this copy.
 
 ## 3. Writes on the page machine (project stream)
 
@@ -25,9 +25,6 @@ All require the state "page machine, serving". Agents here are managers.
 | W17 | `intent done` | intent.done · the intent and its team as synced | user; manager | its project | delegated; README section 5.1's conditions |
 | W18 | `todo add` (title, text, size), `todo edit`, `todo rank`, `todo archive`, `todo restore` | todo.write · the to-do | user; manager | its project | project open; edit, rank, archive: the to-do `open`; restore: the to-do `archived` (decision 135), back to `open` at the end of the order |
 | W18a | `todo start` | todo.start · the to-do, and the new intent in its project | user; manager | its project | the to-do `open`; W8's state. **One transaction**: the intent as W8 makes it, with the to-do's title, text (as the goal) and size; the to-do `started`, naming it; the record card in the project channel (decision 134) |
-| W19 | `merge queue` (**not in the command line in this version**) | merge.queue · the merge request as synced | user; manager | the request's intent is in its project | the request `requested`, not withdrawn here, no result here, no `merge` row yet. Writes the `merge` row with the next `queue_no` of the project stream, in the same transaction: the order of the queue is the order of these calls |
-| W20 | `merge turn` (**not in the command line in this version**) | merge.turn · that request's `merge` row | user; manager | the same | `queued` or `returned`; the request not withdrawn here and with no result here. Writes a message in the intent's channel to the teamlead, in the same transaction. **Whether another request has the turn already, whether the user was asked: not checked** |
-| W21 | `merge return` (**not in the command line in this version**) | merge.return · that request's `merge` row | user; manager | the same | `queued` or `turn`; no result here. With a note; a message to the teamlead |
 | W22 | `chat post` (the user, from the page) | chat.post · the place; the one recipient | user | — | the place exists; an intent channel only when delegated; the recipient is in that channel |
 | W23 | `chat post` (a manager) | chat.post · the place; the one recipient | manager | the project channel of its project, or an intent channel of its project | as W22. With no place given: only when the daemon knows the delivery that started this turn; else an explicit place is required |
 | W24 | mark read | chat.mark_read · the place (channel and root) | user | — | the page machine given, number and machine, is the present one |
@@ -37,17 +34,10 @@ All require the state "page machine, serving". Agents here are managers.
 | W28 | stop a turn | agent.order_stop · the agent, generation, turn | user | — | the agent row is here |
 | W29 | close an agent | agent.order_close · the agent, generation | user | — | the agent row is here. Also while the agent is `starting`: the close waits as a delivery, is handed when the generation binds, first in what is owed, and the sidecar closes at once; if the launch fails the daemon carries it out (the user's decision 86; no refusal, and the page does not disable Close) |
 | W30 | end leftover processes | process.order_sweep · the machine and the named processes | user | — | the list is not empty |
-| W31 | *(resend: not offered. The user's decision 113 set resending aside; the number is kept so that no later row takes it. No route, no command, no button)* | — | nobody | — | — |
 | W32 | attach a file to a post | attachment.add · the message being posted | user; manager | as W22, W23 | in the post's transaction |
 | W33 | `harness detect` ("detect again") | harness.detect · a machine | user | — | the machine registered; carried out there by P9 |
 | W34 | `harness check` (the behaviour test) | harness.check · a machine and a harness | user | — | that harness is installed there; carried out there by P10 |
 | W35 | repair | sync.repair · a machine and a stream | user | — | the stream is not that machine's own; carried out by X21 |
-
-**W19, W20 and W21 are rows and are authorized as written, but nothing in this version's
-command line reaches them** (the user's decision of 2026-12-02): the command tree, its help
-and the built-in guides do not contain `merge queue`, `merge turn` or `merge return`, so no
-agent is told they exist. The routes, their rules and their tests stay. The page shows
-neither the queue's order nor whether a merge had a turn (R9).
 
 ## 4. Local entries of the user, on any machine
 
@@ -84,7 +74,7 @@ agents or turns is fenced by it.**
 | T11 | `finding decide` | finding.decide · the finding | teamlead | the finding's task is in its intent | `open` |
 | T12 | `merge request` | merge.request · the line | teamlead | its intent | team working; the line closed; **the line names a repository**; **its branch is not `spike/…`** (a spike is never merged) |
 | T13 | `merge withdraw` | merge.withdraw · the merge request | teamlead | its intent | `requested`; no result |
-| T13a | `merge done --sha --how`, `merge failed --note` | merge.result · the merge request | teamlead | its intent | team working; the request `requested`, with no result yet. Writes `merge_result` and a message in the intent's channel to the manager, in one transaction. **Whether it has the turn is not checked**: a result without a turn is recorded as such. **Whether it had the turn is recorded**: `merge_result.with_turn`, from the `merge` row as it is on this machine in that transaction; nothing changes it afterwards. The teamlead may have a worker do the merge; the teamlead records it |
+| T13a | `merge done --sha --how`, `merge failed --note` | merge.result · the merge request | teamlead | its intent | team working; the request `requested`, with no result yet. Writes `merge_result` and a message in the intent's channel to the manager, in one transaction. The teamlead may have a worker do the merge; the teamlead records it |
 | T14 | `agent start` | agent.start_worker · the new agent in its intent | teamlead | its intent | team working; **the harness is installed on this machine** (else refused with the list of what is); the name free. It assigns no task: that is T6. It makes no blind worker and has no option for one: that is T6a |
 | T15 | `agent stop --generation --turn` | agent.stop · the agent, generation, turn | teamlead | a worker of its intent | — |
 | T16 | `agent close --generation` | agent.close · the agent, generation | teamlead | a worker of its intent, including a blind worker | that generation; accepted while `starting`, as W29. A blind worker lives past delivery until closed by the teamlead, the user (W29) or a stopping team (X2) |
@@ -108,7 +98,7 @@ A read resolves its target in one read snapshot and returns only the columns nam
 | R6 | Lines of an intent; one line | The `line` rows; the handoff message's id | user; manager; teamlead; worker | its project / its intent |
 | R7 | Tasks of an intent; one task | Text, state, agent, models, the delivery note's text, evidence, findings, dependencies, thread root | user; manager; teamlead; worker | its project / its intent |
 | R8 | Its blind task | That task's text, state and thread root; the findings and evidence it wrote itself. **Tasks it depends on, the task it reviews, the finding that caused it, and anything a card refers to: the id only** (the id is returned, never left out). A list returns that one task | blind worker | its blind task |
-| R9 | A merge request, its place in the order, its result | `merge_request`, `merge`, `merge_result`, each with its repository, and what the request shows. A manager also: the queue of its whole project, across its repositories, by `queue_no`, then by request id if numbers are equal, the requests not queued after it. "Without a turn" is `merge_result.with_turn`. A request whose line is not here: "reviews not available" for that entry. **In this version the read returns these as recorded, and the page, the briefs and the command line show neither the order nor whether a result had a turn** (W19–W21 are not in the command line) | user; manager; teamlead; worker | its project / its intent |
+| R9 | A merge request and its result | `merge_request`, `merge_result`, each with its repository, and what the request shows | user; manager; teamlead; worker | its project / its intent |
 | R10 | An approval's summary | The `approval` row and its answers' deliveries | user; manager; teamlead; worker; blind worker | manager: an agent of its project; teamlead: an agent of its intent; any agent: an approval it raised |
 | R11 | An approval's full request | The request's text, fetched by P8 | user | — |
 | R12 | An agent's state | The `agent` row | user; manager; teamlead; worker | its project / its intent |

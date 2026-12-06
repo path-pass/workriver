@@ -1,34 +1,26 @@
-//! `merges` (code.md 4.3): merge requests, the project's order of them, and their results
-//! (README 5.6).
+//! `merges` (code.md 4.3): merge requests and their results (README 5.6).
 //!
-//! It owns `merge_request` and `merge_result` (the team's machine's: the team merges, so the
-//! team records) and `merge` (the project stream's: the manager coordinates). Its commands
-//! are permissions.md T12, T13 and T13a on the team's machine and W19-W21 on the page
-//! machine; its read is R9, with what a request shows.
-//!
-//! Nothing of the workflow is enforced, only recorded and shown: whether one request has
-//! the turn at a time, whether the user was asked, whether a team merges without a turn (a
-//! result records whether the team saw the turn), and whether a commit was reviewed. The
-//! page reads the state of a request from its three rows; none copies another's state.
-//! `merge_result.with_turn` is what the team saw when it wrote the result. The queue's order
-//! is the manager's own calls, stored as `merge.queue_no`.
+//! It owns `merge_request` and `merge_result`, the team's machine's: the team merges, so the
+//! team records. Its commands are permissions.md T12, T13 and T13a; its read is R9, with what
+//! a request shows. There is no queue, no turn and no sending back: the manager answers a
+//! request in the intent's channel. Whether a commit was reviewed is shown, never enforced.
 
 mod posts;
 pub mod sqlite;
 mod store;
 
 pub use posts::ChatPosts;
-pub use store::{Merge, MergeRequest, MergeResult, MergeState, MergesChanged, Outcome, RequestState, Way};
+pub use store::{MergeRequest, MergeResult, MergesChanged, Outcome, RequestState, Way};
 
 use store::{Own, Port};
 use std::collections::{HashMap, HashSet};
 
-use workriver_unit::{Backend, Fault, FaultKind, Side};
+use workriver_unit::{Backend, Fault, Side};
 
 use crate::access::chat::{self, Place, Poster};
 use crate::access::{Action, Caller, Error, Row, Target, Why, authorize};
-use crate::ids::{IntentId, LineId, MergeId, MergeRequestId, MessageId, ProjectId, TaskId};
-use crate::projects::{Here, Model, ProjectsStore, require_serving};
+use crate::ids::{IntentId, LineId, MergeRequestId, MessageId, ProjectId, TaskId};
+use crate::projects::{Here, Model, ProjectsStore};
 use crate::work::{self, FindingState, Intent, LineState, Page, TaskAt, WorkStore};
 
 /// `merges`' storage port, as a bound: every backend that implements the port, inside
@@ -60,18 +52,11 @@ pub const MOST_PER_PAGE: u32 = 200;
 
 /// The messages `merges` posts, each in the unit that writes its record, all in the intent's
 /// channel (chat.md 7), each showing that record; each takes who posts ([`Poster`]: the
-/// author's chat scope as `access` builds it, its turn when the entry knows it for certain,
-/// the side the unit was opened for). [`ChatPosts`] writes them through the chat crate. A
+/// author's chat scope as `access` builds it, the side the unit was opened for). [`ChatPosts`] writes them through the chat crate. A
 /// post chat refuses refuses the command.
 pub trait Posts<B: Backend>: Send + Sync {
     /// A request, to the manager; it shows the request.
     fn requested(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, request: &MergeRequest) -> Result<MessageId, Error>;
-    /// "Your turn", to the teamlead; it shows the `merge` row that holds the turn. Written in
-    /// the project's side.
-    fn turn(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, request: &MergeRequest, merge: &Merge) -> Result<MessageId, Error>;
-    /// A sending back with what to take in first (the `merge` row's note), to the teamlead;
-    /// it shows that row. Written in the project's side.
-    fn returned(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, merge: &Merge) -> Result<MessageId, Error>;
     /// A result, to the manager; it shows the result, which the request's id keys.
     fn result(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, request: &MergeRequest, result: &MergeResult) -> Result<MessageId, Error>;
 }
@@ -85,7 +70,6 @@ pub struct Merges<'a, B: Backend> {
 
 /// Who a command's posts are by, in the unit opened for its side: built with the rest, but
 /// answered for only when the command posts, so one that posts nothing needs no chat scope.
-/// A turn that is not the caller's is refused at once.
 type Author = Result<Poster, Error>;
 
 fn author(p: &crate::access::Principal<'_>, side: &Side) -> Result<Author, Error> {
@@ -184,9 +168,7 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
     }
 
     /// T13a `merge done --sha --how`: the teamlead records that the team merged the
-    /// request's commit, with the commit that resulted. Whether it had the turn is not
-    /// checked; whether this machine's copy of the order said `turn` is recorded with it.
-    /// Keyed by the request: the same result again records nothing more.
+    /// request's commit, with the commit that resulted. Keyed by the request: the same result again records nothing more.
     pub fn done(&self, c: &Caller<'_, B>, id: &MergeRequestId, sha: &str, how: Way) -> Result<(), Error> {
         nonempty("the resulting commit", sha)?;
         self.record(c, id, Outcome::Merged { sha: sha.to_string(), how })
@@ -209,112 +191,20 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
             if request.state != RequestState::Requested {
                 return Err(Error::Invalid(format!("{row}: merge request {id} is withdrawn").into()));
             }
-            let with_turn = self.b.merge_of(O, view, id)?.is_some_and(|m| m.state == MergeState::Turn);
-            let result = MergeResult { request: id.clone(), machine: request.machine.clone(), repository: request.repository.clone(), request_sha: request.head_sha.clone(), outcome: outcome.clone(), with_turn };
+            let result = MergeResult { request: id.clone(), machine: request.machine.clone(), repository: request.repository.clone(), request_sha: request.head_sha.clone(), outcome: outcome.clone() };
             self.b.insert_result(O, unit, &result)?;
             self.posts.result(unit, &by?, &work::channel(&intent), &request, &result)?;
             Ok(())
         })
     }
 
-    /// A page-machine write of one request's `merge` row: binds, resolves the request as
-    /// synced here, authorizes, checks serving; the request with no result here.
-    fn page<T>(&self, c: &Caller<'_, B>, id: &MergeRequestId, action: Action, f: impl Fn(&mut B::Unit<'_>, Author, &Row, Intent, MergeRequest, Option<Merge>) -> Result<T, Error>) -> Result<T, Error> {
-        let side = Side::Project;
-        self.b.write(&side, |unit| {
-            let view = B::view(unit);
-            let p = c.principal(view)?;
-            let request = found("merge request", id, self.b.request(O, view, id)?)?;
-            let intent = intent_of(self.b, view, &request.intent)?;
-            let row = authorize(&p, action, &Target::intent(&intent.project, &intent.id))?;
-            require_serving(self.b, view, self.here, row)?;
-            if self.b.result(O, view, id, &request.machine)?.is_some() {
-                return Err(Error::Invalid(format!("{row}: merge request {id} has a result here").into()));
-            }
-            let merge = self.b.merge_of(O, view, id)?;
-            let by = author(&p, &side)?;
-            f(unit, by, row, intent, request, merge)
-        })
-    }
-
-    /// W19 `merge queue`: the user or the project's manager gives the request its place in
-    /// the order, the next `queue_no` of the project stream; `requested`, with no `merge`
-    /// row yet. Records the commit it saw.
-    pub fn queue(&self, c: &Caller<'_, B>, id: &MergeRequestId) -> Result<MergeId, Error> {
-        self.page(c, id, Action::MergeQueue, |unit, _, row, intent, request, merge| {
-            if request.state != RequestState::Requested {
-                return Err(Error::Invalid(format!("{row}: merge request {id} is withdrawn here").into()));
-            }
-            if merge.is_some() {
-                return Err(Error::Invalid(format!("{row}: merge request {id} is in the order already").into()));
-            }
-            let last = self.b.last_queue_no(O, B::view(unit))?;
-            let queue_no = last.unwrap_or(0).checked_add(1).ok_or_else(|| Error::Fault(Fault::new(FaultKind::Broken, "the queue's number is at its end")))?;
-            let merge = Merge { id: MergeId::new(), request: id.clone(), request_sha: request.head_sha.clone(), state: MergeState::Queued, note: None, queue_no, project: intent.project.clone() };
-            self.b.insert_merge(O, unit, &merge)?;
-            Ok(merge.id)
-        })
-    }
-
-    /// W20 `merge turn`: `queued` or `returned`; the request not withdrawn here. Posts "your
-    /// turn" to the teamlead. Whether another request has the turn, and whether the user
-    /// was asked, are not checked.
-    pub fn turn(&self, c: &Caller<'_, B>, id: &MergeRequestId) -> Result<(), Error> {
-        self.page(c, id, Action::MergeTurn, |unit, by, row, intent, request, merge| {
-            if request.state != RequestState::Requested {
-                return Err(Error::Invalid(format!("{row}: merge request {id} is withdrawn here").into()));
-            }
-            let mut merge = match merge {
-                Some(m) if matches!(m.state, MergeState::Queued | MergeState::Returned) => m,
-                Some(m) => return Err(Error::Invalid(format!("{row}: merge request {id} is {:?}", m.state).into())),
-                None => return Err(Error::Invalid(format!("{row}: merge request {id} is not in the order").into())),
-            };
-            merge.state = MergeState::Turn;
-            self.b.update_merge(O, unit, &merge)?;
-            self.posts.turn(unit, &by?, &work::channel(&intent), &request, &merge)?;
-            Ok(())
-        })
-    }
-
-    /// W21 `merge return`: `queued` or `turn`; with a note, what to take in first. Posts it to
-    /// the teamlead. The request keeps its number.
-    pub fn send_back(&self, c: &Caller<'_, B>, id: &MergeRequestId, note: &str) -> Result<(), Error> {
-        self.page(c, id, Action::MergeReturn, |unit, by, row, intent, _, merge| {
-            nonempty("the note", note)?;
-            let mut merge = match merge {
-                Some(m) if matches!(m.state, MergeState::Queued | MergeState::Turn) => m,
-                Some(m) => return Err(Error::Invalid(format!("{row}: merge request {id} is {:?}", m.state).into())),
-                None => return Err(Error::Invalid(format!("{row}: merge request {id} is not in the order").into())),
-            };
-            merge.state = MergeState::Returned;
-            merge.note = Some(note.to_string());
-            self.b.update_merge(O, unit, &merge)?;
-            self.posts.returned(unit, &by?, &work::channel(&intent), &merge)?;
-            Ok(())
-        })
-    }
 }
 
 // --- reads (R9) ---
 //
 // A page reads only what it shows: each kind of record once for the whole page (results,
-// `merge` rows, which lines are here, the reviews of the page's commits, the line's
+// which lines are here, the reviews of the page's commits, the line's
 // finding counts), never per request, and never a line's whole history.
-
-/// The state a request shows, read from its three rows. A result shows over the `merge`
-/// row's state, with what the team saw of the turn.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Shown {
-    Requested,
-    Queued,
-    Turn,
-    Returned,
-    /// Withdrawn; and whether this copy of the order had given it the turn (a crossing).
-    Withdrawn { turn_given: bool },
-    /// Merged; and whether the team's copy of the order said `turn` when it recorded it.
-    Merged { with_turn: bool },
-    Failed { with_turn: bool },
-}
 
 /// What one task of the line was started with and what its harness reported it ran: none
 /// for "not reported".
@@ -359,48 +249,27 @@ pub enum Showing {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MergeView {
     pub request: MergeRequest,
-    pub merge: Option<Merge>,
     /// The result the request's own machine recorded.
     pub result: Option<MergeResult>,
-    pub shown: Shown,
     pub shows: Showing,
-}
-
-fn shown(request: &MergeRequest, merge: Option<&Merge>, result: Option<&MergeResult>) -> Shown {
-    if let Some(r) = result {
-        return match r.outcome {
-            Outcome::Merged { .. } => Shown::Merged { with_turn: r.with_turn },
-            Outcome::Failed { .. } => Shown::Failed { with_turn: r.with_turn },
-        };
-    }
-    if request.state == RequestState::Withdrawn {
-        return Shown::Withdrawn { turn_given: merge.is_some_and(|m| m.state == MergeState::Turn) };
-    }
-    match merge.map(|m| m.state) {
-        None => Shown::Requested,
-        Some(MergeState::Queued) => Shown::Queued,
-        Some(MergeState::Turn) => Shown::Turn,
-        Some(MergeState::Returned) => Shown::Returned,
-    }
 }
 
 fn ran(t: &work::Task) -> Ran {
     Ran { task: t.id.clone(), asked: t.asked.clone(), ran_model: t.ran_model.clone() }
 }
 
-/// The views of a page of requests, each with its `merge` row if one is here: every other
-/// record read once for the page.
-fn views<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, page: Vec<(MergeRequest, Option<Merge>)>) -> Result<Vec<MergeView>, Fault> {
+/// The views of a page of requests: every other record read once for the page.
+fn views<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, page: Vec<MergeRequest>) -> Result<Vec<MergeView>, Fault> {
     if page.is_empty() {
         return Ok(Vec::new());
     }
-    let ids: Vec<MergeRequestId> = page.iter().map(|(r, _)| r.id.clone()).collect();
+    let ids: Vec<MergeRequestId> = page.iter().map(|r| r.id.clone()).collect();
     let results: HashMap<MergeRequestId, MergeResult> = b.results_of(O, view, &ids)?.into_iter().map(|r| (r.request.clone(), r)).collect();
-    let mut lines: Vec<LineId> = page.iter().map(|(r, _)| r.line.clone()).collect();
+    let mut lines: Vec<LineId> = page.iter().map(|r| r.line.clone()).collect();
     lines.sort();
     lines.dedup();
     let here: HashSet<LineId> = work::lines_here(b, view, &lines)?.into_iter().collect();
-    let mut commits: Vec<(LineId, String)> = page.iter().filter(|(r, _)| here.contains(&r.line)).map(|(r, _)| (r.line.clone(), r.head_sha.clone())).collect();
+    let mut commits: Vec<(LineId, String)> = page.iter().filter(|r| here.contains(&r.line)).map(|r| (r.line.clone(), r.head_sha.clone())).collect();
     commits.sort();
     commits.dedup();
     let reviews = if commits.is_empty() { Vec::new() } else { work::reviews_of(b, view, &commits)? };
@@ -428,7 +297,7 @@ fn views<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, page: Vec<(Merge
     }
     Ok(page
         .into_iter()
-        .map(|(request, merge)| {
+        .map(|request| {
             let result = results.get(&request.id).cloned();
             let shows = if here.contains(&request.line) {
                 Showing::Available(Shows {
@@ -438,37 +307,23 @@ fn views<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, page: Vec<(Merge
             } else {
                 Showing::NotAvailable
             };
-            MergeView { shown: shown(&request, merge.as_ref(), result.as_ref()), shows, request, merge, result }
+            MergeView { shows, request, result }
         })
         .collect())
-}
-
-/// The `merge` rows of a page of requests, paired with them.
-fn with_merges<B: MergesStore>(b: &B, view: &B::View<'_>, requests: Vec<MergeRequest>) -> Result<Vec<(MergeRequest, Option<Merge>)>, Fault> {
-    let ids: Vec<MergeRequestId> = requests.iter().map(|r| r.id.clone()).collect();
-    let mut merges: HashMap<MergeRequestId, Merge> = HashMap::new();
-    for m in b.merges_of(O, view, &ids)? {
-        merges.entry(m.request.clone()).or_insert(m);
-    }
-    Ok(requests.into_iter().map(|r| {
-        let m = merges.remove(&r.id);
-        (r, m)
-    }).collect())
 }
 
 fn clamp(limit: u32) -> u32 {
     limit.clamp(1, MOST_PER_PAGE)
 }
 
-/// R9 one merge request, with its place in the order, its result and what it shows: the
+/// R9 one merge request, with its result and what it shows: the
 /// user; the project's manager; the intent's teamlead and workers.
 pub fn show<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, id: &MergeRequestId) -> Result<MergeView, Error> {
     let p = c.principal(view)?;
     let request = found("merge request", id, b.request(O, view, id)?)?;
     let intent = intent_of(b, view, &request.intent)?;
     authorize(&p, Action::ReadMerges, &Target::intent(&intent.project, &intent.id))?;
-    let merge = b.merge_of(O, view, id)?;
-    Ok(views(b, view, vec![(request, merge)])?.remove(0))
+    Ok(views(b, view, vec![request])?.remove(0))
 }
 
 /// R9, what a request's line's implementation tasks were started with and what their
@@ -489,91 +344,11 @@ pub fn of_intent<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Call
     authorize(&p, Action::ReadMerges, &Target::intent(&i.project, intent))?;
     let limit = clamp(limit);
     let page = Page::cut(b.requests_page(O, view, intent, at, limit + 1)?, limit, |r| r.id.clone());
-    Ok(Page { items: views(b, view, with_merges(b, view, page.items)?)?, next: page.next })
+    Ok(Page { items: views(b, view, page.items)?, next: page.next })
 }
 
-/// Where a reading of a project's queue stands (R9): in the queue, after a place in it; or
-/// in the tail, after a request of an intent at its place in rank order. `epoch` is the
-/// rank epoch the reading began with (`work::Page` 4).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum QueueAt {
-    Queued { queue_no: i64, request: MergeRequestId, epoch: i64 },
-    Tail { rank: i64, intent_no: i64, intent: IntentId, request: MergeRequestId, epoch: i64 },
-}
-
-impl QueueAt {
-    fn epoch(&self) -> i64 {
-        match self {
-            QueueAt::Queued { epoch, .. } | QueueAt::Tail { epoch, .. } => *epoch,
-        }
-    }
-}
-
-/// How many intents the queue's tail looks at in one read.
+/// How many intents a project's requests look at in one read.
 const INTENTS_AT_ONCE: u32 = 200;
-
-/// R9 a page of the queue of a whole project, across its intents and repositories (each
-/// entry carries its repository): the user; the project's manager. The queued requests by
-/// `queue_no`, then request id; after them the tail, the requests not queued yet, by their
-/// intent's rank (then its number and id) and then as their team made them (by id). Those
-/// after `at`. Being queued moves a request out of the tail to the end of the queue: one
-/// queued during a reading is seen there while the reading is still in the queue, and may
-/// be missed once it is in the tail; never twice (`work::Page` 4). An intent ranked or made
-/// after the reading began is left out of the rest of the tail.
-pub fn queue<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, project: &ProjectId, at: Option<&QueueAt>, limit: u32) -> Result<Page<MergeView, QueueAt>, Error> {
-    let p = c.principal(view)?;
-    authorize(&p, Action::ReadMerges, &Target::project(project))?;
-    let limit = clamp(limit);
-    let want = limit as usize + 1;
-    let epoch = match at {
-        Some(a) => a.epoch(),
-        None => work::rank_epoch(b, view)?,
-    };
-    let mut rows: Vec<(MergeRequest, Option<Merge>, QueueAt)> = Vec::new();
-    // Where the tail goes on from: the start, or a request of an intent at its place.
-    let mut tail: Option<(i64, i64, IntentId, Option<MergeRequestId>)> = None;
-    match at {
-        None | Some(QueueAt::Queued { .. }) => {
-            let after = match at {
-                Some(QueueAt::Queued { queue_no, request, .. }) => Some((*queue_no, request)),
-                _ => None,
-            };
-            for (r, m) in b.queued(O, view, project, after, want as u32)? {
-                let place = QueueAt::Queued { queue_no: m.queue_no, request: r.id.clone(), epoch };
-                rows.push((r, Some(m), place));
-            }
-        }
-        Some(QueueAt::Tail { rank, intent_no, intent, request, .. }) => {
-            // The rest of that intent's tail, unless its place moved since the reading began.
-            let unmoved = work::intent(b, view, intent)?.is_some_and(|i| i.ranked <= epoch && &i.project == project);
-            tail = Some((*rank, *intent_no, intent.clone(), unmoved.then(|| request.clone())));
-        }
-    }
-    if let Some((rank, no, intent, Some(request))) = &tail {
-        for r in b.unqueued_page(O, view, intent, Some(request), (want - rows.len()) as u32)? {
-            let place = QueueAt::Tail { rank: *rank, intent_no: *no, intent: intent.clone(), request: r.id.clone(), epoch };
-            rows.push((r, None, place));
-        }
-    }
-    // The tail's next intents in rank order, a batch at a time, from where it stands.
-    let mut after = tail.map(|(rank, no, intent, _)| (rank, no, intent));
-    while rows.len() < want {
-        let intents = work::ranked_intents(b, view, project, after.as_ref().map(|(r, n, i)| (*r, *n, i)), epoch, INTENTS_AT_ONCE)?;
-        let Some(last) = intents.last() else { break };
-        after = Some((last.rank, last.no, last.id.clone()));
-        for i in intents {
-            for r in b.unqueued_page(O, view, &i.id, None, (want - rows.len()) as u32)? {
-                let place = QueueAt::Tail { rank: i.rank, intent_no: i.no, intent: i.id.clone(), request: r.id.clone(), epoch };
-                rows.push((r, None, place));
-            }
-            if rows.len() == want {
-                break;
-            }
-        }
-    }
-    let page = Page::cut(rows, limit, |(_, _, place)| place.clone());
-    Ok(Page { items: views(b, view, page.items.into_iter().map(|(r, m, _)| (r, m)).collect())?, next: page.next })
-}
 
 /// Where a reading of [`of_project`] stands: after a request, by its intent's rank and its own
 /// id, among the intents ranked by `epoch` when the reading began. The key is whole: it does
@@ -587,8 +362,7 @@ pub struct ProjectAt {
 }
 
 /// R9 every merge request of a project in one order (page.md 14.1 and 21.2, the page's
-/// merges): by its intent's rank, then by request id, queued or not; never the order of the
-/// queue. Requests of intents of equal rank are one run by request id (the page groups them by
+/// merges): by its intent's rank, then by request id. Requests of intents of equal rank are one run by request id (the page groups them by
 /// intent itself, section 6.1). Those after `at`. An intent ranked or made after the reading
 /// began is left out of the rest of it (`work::Page` 4).
 pub fn of_project<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, project: &ProjectId, at: Option<&ProjectAt>, limit: u32) -> Result<Page<MergeView, ProjectAt>, Error> {
@@ -645,7 +419,7 @@ pub fn of_project<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Cal
     }
     let page = Page::cut(rows, limit, |(_, place)| place.clone());
     let items = page.items.into_iter().map(|(r, _)| r).collect();
-    Ok(Page { items: views(b, view, with_merges(b, view, items)?)?, next: page.next })
+    Ok(Page { items: views(b, view, items)?, next: page.next })
 }
 
 /// Whether an intent has a merge request with no result and not withdrawn, as synced here

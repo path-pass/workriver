@@ -131,7 +131,7 @@ impl Node {
         let chat: &'static Chat<Sqlite> = Box::leak(Box::new(Chat::new(shared, |b: &Sqlite, v: &View<'_>, i: &IntentId| workriver::work::team_of(b, v, i).map(|r| r.map(|t| t.map(|(project, _)| project))))));
         let stand: &'static Stand = Box::leak(Box::new(Stand::new(b, chat, dir.path().to_path_buf())));
         let posts = Box::leak(Box::new(workriver::work::ChatPosts { b, chat, counter: stand }));
-        let merge_posts = Box::leak(Box::new(workriver::merges::ChatPosts { b, chat, counter: stand }));
+        let merge_posts = Box::leak(Box::new(workriver::merges::ChatPosts { b, chat }));
         Node { dir, b, me, facts: Box::leak(Box::default()), stand, remembered: Arc::default(), chat, posts, merge_posts }
     }
 
@@ -139,7 +139,7 @@ impl Node {
     /// tests): its data directory, its store and chat, and the stand-in it was given.
     pub fn over(dir: TempDir, me: MachineId, b: &'static Sqlite, chat: &'static Chat<Sqlite>, stand: &'static Stand, remembered: Arc<Mutex<Option<PageMachine>>>) -> Node {
         let posts = Box::leak(Box::new(workriver::work::ChatPosts { b, chat, counter: stand }));
-        let merge_posts = Box::leak(Box::new(workriver::merges::ChatPosts { b, chat, counter: stand }));
+        let merge_posts = Box::leak(Box::new(workriver::merges::ChatPosts { b, chat }));
         Node { dir, b, me, facts: Box::leak(Box::default()), stand, remembered, chat, posts, merge_posts }
     }
 

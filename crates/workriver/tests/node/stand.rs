@@ -24,9 +24,8 @@ pub struct Msg {
     pub id: MessageId,
     /// Which of the posts of `work` and `merges` wrote it: `task_made`, `assigned`,
     /// `delivered`, `gate_waits`, `finding`, `line_closed`, `team_finished`,
-    /// `intent_ended`, `merge_requested`, `merge_turn`, `merge_returned`, `merge_result`;
-    /// read from its record's kind and its recipient (a turn's text says it is one); `text`
-    /// for a message with no record.
+    /// `intent_ended`, `merge_requested`, `merge_result`; read from its record's kind and its
+    /// recipient; `text` for a message with no record.
     pub kind: String,
     pub intent: Option<IntentId>,
     pub root: Option<MessageId>,
@@ -40,7 +39,7 @@ pub struct Msg {
 }
 
 /// Which post wrote a message, from its record's kind and its recipient as stored.
-fn post_kind(record: Option<&str>, recipient: Option<&str>, text: &str) -> &'static str {
+fn post_kind(record: Option<&str>, recipient: Option<&str>) -> &'static str {
     match (record, recipient) {
         (Some("task"), None) => "task_made",
         (Some("task"), Some("teamlead")) => "delivered",
@@ -51,8 +50,6 @@ fn post_kind(record: Option<&str>, recipient: Option<&str>, text: &str) -> &'sta
         (Some("team"), _) => "team_finished",
         (Some("intent"), _) => "intent_ended",
         (Some("merge_request"), _) => "merge_requested",
-        (Some("merge"), _) if text.starts_with("Your turn") => "merge_turn",
-        (Some("merge"), _) => "merge_returned",
         (Some("merge_result"), _) => "merge_result",
         (Some("delivery_failed"), _) => "delivery_failed",
         (Some(other), _) => panic!("a record kind no post writes: {other}"),
@@ -252,7 +249,7 @@ impl Node {
                 let text: String = r.get(6)?;
                 Ok(Msg {
                     id: MessageId::parse(&r.get::<_, String>(0)?).unwrap(),
-                    kind: post_kind(record_kind.as_deref(), recipient.as_deref(), &text).to_string(),
+                    kind: post_kind(record_kind.as_deref(), recipient.as_deref()).to_string(),
                     intent: r.get::<_, Option<String>>(2)?.map(|i: String| IntentId::parse(&i).unwrap()),
                     root: r.get::<_, Option<String>>(3)?.map(|i: String| MessageId::parse(&i).unwrap()),
                     author: r.get(4)?,

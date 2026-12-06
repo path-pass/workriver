@@ -114,20 +114,13 @@ fn evidence_and_a_merge_result_name_their_intent_or_everywhere() {
     let got = take(&work);
     assert!(got.iter().all(|n| n.tasks) && !got.is_empty(), "{got:?}");
     assert_eq!(joined(&got, |n| &n.places), at(&[in_intent(&w.project, &t.intent)]));
-    // A merge result names its request, whose intent's project only `work` holds: everywhere.
-    // The queue's row is in its project.
+    // A merge request and its result name an intent whose project only `work` holds: everywhere.
     let line = w.line(&t, Some(&w.remote));
     w.work().close_line(&t.tl, &line, "the line's handoff").unwrap();
     let merges = heard(|f| workriver::merges::watch(w.n.b, f));
     let id = w.merges().request(&t.tl, &line, "feat/x", "aaa111").unwrap();
     let requested = take(&merges);
     assert!(requested.iter().all(|n| n.requests && n.places == Where::Everywhere) && !requested.is_empty(), "{requested:?}");
-    w.merges().queue(&w.mc, &id).unwrap();
-    let queued = take(&merges);
-    assert!(queued.iter().all(|n| n.merges && !n.requests) && !queued.is_empty(), "{queued:?}");
-    assert_eq!(joined(&queued, |n| &n.places), at(&[Place::project(w.project.clone())]));
-    w.merges().turn(&w.mc, &id).unwrap();
-    take(&merges);
     w.merges().done(&t.tl, &id, "bbb222", Way::MergeCommit).unwrap();
     let done = take(&merges);
     assert!(done.iter().any(|n| n.results), "{done:?}");

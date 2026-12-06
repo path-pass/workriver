@@ -25,7 +25,7 @@ use crate::store::{ChannelKey, ChatChanged, Cut, MentionFrom, MentionPlace, NewM
 const MESSAGE: Table = Table {
     name: "message",
     columns: &[
-        "id", "owner", "created_at", "project_id", "intent_id", "thread_root", "author", "kind", "text", "record_kind", "record_id", "recipient", "recipient_side", "ord", "void_at", "resend_of",
+        "id", "owner", "created_at", "project_id", "intent_id", "thread_root", "author", "kind", "text", "record_kind", "record_id", "recipient", "recipient_side", "ord", "void_at",
         "order_no", "pos",
     ],
     key: &["id"],
@@ -61,14 +61,13 @@ fn create(c: &Connection) -> rusqlite::Result<()> {
              project_id TEXT NOT NULL, intent_id TEXT, thread_root TEXT,
              author TEXT NOT NULL,
              kind TEXT NOT NULL, text TEXT NOT NULL, record_kind TEXT, record_id TEXT,
-             recipient TEXT, recipient_side TEXT, ord INTEGER, void_at TEXT, resend_of TEXT,
+             recipient TEXT, recipient_side TEXT, ord INTEGER, void_at TEXT,
              order_no INTEGER, pos INTEGER NOT NULL);
          CREATE INDEX message_place ON message(project_id, intent_id, thread_root, pos);
          CREATE INDEX message_unread ON message(project_id, intent_id, thread_root, pos) WHERE recipient = 'human';
          CREATE INDEX message_channel ON message(project_id, intent_id, pos);
          CREATE INDEX message_side ON message(recipient_side, ord);
          CREATE INDEX message_voided ON message(recipient_side, id) WHERE void_at IS NOT NULL;
-         CREATE INDEX message_resend ON message(resend_of) WHERE resend_of IS NOT NULL;
          CREATE TABLE chat_read(
              project_id TEXT NOT NULL, intent_id TEXT NOT NULL, thread_root TEXT NOT NULL,
              owner TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
@@ -149,7 +148,7 @@ fn recipient_of(code: &str) -> Result<Recipient, Fault> {
 const COLUMNS: &str = "m.id, m.project_id, m.intent_id, m.thread_root, m.author, m.kind,
      CASE WHEN length(CAST(m.text AS BLOB)) > ?2 THEN substr(CAST(m.text AS BLOB), 1, ?1) ELSE CAST(m.text AS BLOB) END,
      length(CAST(m.text AS BLOB)) > ?2, m.record_kind, m.record_id, m.recipient, m.recipient_side, m.ord, m.void_at,
-     m.resend_of, m.created_at, m.pos, m.order_no";
+     m.created_at, m.pos, m.order_no";
 
 /// The values of a message row before its codes are checked.
 struct Raw {
@@ -166,7 +165,6 @@ struct Raw {
     side: Option<String>,
     ord: Option<Ord>,
     void: bool,
-    resend_of: Option<String>,
     created_at: String,
     pos: Pos,
     order_no: Option<u32>,
@@ -191,10 +189,9 @@ fn message_row(r: &Row<'_>) -> rusqlite::Result<Raw> {
         side: r.get(11)?,
         ord: r.get(12)?,
         void: r.get::<_, Option<String>>(13)?.is_some(),
-        resend_of: r.get(14)?,
-        created_at: r.get(15)?,
-        pos: r.get(16)?,
-        order_no: r.get(17)?,
+        created_at: r.get(14)?,
+        pos: r.get(15)?,
+        order_no: r.get(16)?,
     })
 }
 
@@ -229,7 +226,6 @@ fn complete(raw: Raw) -> Result<Message, Fault> {
         order_no: raw.order_no,
         ord: raw.ord,
         void_requested: raw.void,
-        resend_of: raw.resend_of.as_deref().map(|r| id(MessageId::parse, r)).transpose()?,
         created_at: raw.created_at,
         pos: raw.pos,
         replies: None,
@@ -327,8 +323,8 @@ impl Port for Sqlite {
         let at = now(conn)?;
         conn.prepare_cached(
             "INSERT INTO message(id, owner, created_at, project_id, intent_id, thread_root, author,
-                                 kind, text, record_kind, record_id, recipient, recipient_side, ord, void_at, resend_of, order_no, pos)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, NULL, ?15, ?16,
+                                 kind, text, record_kind, record_id, recipient, recipient_side, ord, void_at, order_no, pos)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, NULL, ?15,
                      (SELECT coalesce(max(pos), 0) + 1 FROM message INDEXED BY message_channel WHERE project_id = ?4 AND intent_id IS ?5))",
         )
         .and_then(|mut st| {
@@ -347,7 +343,6 @@ impl Port for Sqlite {
                 m.recipient.map(Recipient::code),
                 m.side.map(owner),
                 m.ord,
-                m.resend_of.map(|r| r.as_str()),
                 m.order_no,
             ])
         })
@@ -418,10 +413,6 @@ impl Port for Sqlite {
               WHERE m.recipient_side = ?1 AND m.void_at IS NOT NULL AND m.id > ?2 AND {TO_AGENT} ORDER BY m.id LIMIT ?3"
         );
         addressed(view.conn(), &sql, params![owner(side), after.map_or("", |a| a.as_str()), limit])
-    }
-
-    fn resent(&self, _: Own, view: &View<'_>, id: &MessageId) -> Result<bool, Fault> {
-        view.conn().prepare_cached("SELECT EXISTS (SELECT 1 FROM message WHERE resend_of = ?1)").and_then(|mut st| st.query_row([id.as_str()], |r| r.get(0))).map_err(fault)
     }
 
     fn void(&self, _: Own, unit: &mut Unit<'_>, id: &MessageId) -> Result<(), Fault> {
@@ -511,7 +502,7 @@ fn page_sql(thread: bool, forward: bool) -> String {
              UNION ALL
              SELECT {COLUMNS} FROM message m
               WHERE m.id = ?7 AND m.thread_root IS NULL AND m.project_id = ?3 AND m.intent_id IS ?4 AND m.pos {bound}
-             ORDER BY 17 {order} LIMIT ?6"
+             ORDER BY pos {order} LIMIT ?6"
         )
     } else {
         format!(
@@ -673,7 +664,7 @@ mod tests {
             channel(&c, n, true);
             let ids: Vec<MessageId> = [3, 30, 50].iter().map(|k| MessageId::parse(&format!("0193a000-0000-7000-8000-{k:012x}")).unwrap()).collect();
             let args = [int(0), int(i64::MAX), text(&id_list(&ids))];
-            let got: Vec<i64> = c.prepare(&messages_in_sql()).unwrap().query_map(params_from_iter(args.clone()), |r| r.get(16)).unwrap().map(Result::unwrap).collect();
+            let got: Vec<i64> = c.prepare(&messages_in_sql()).unwrap().query_map(params_from_iter(args.clone()), |r| r.get("pos")).unwrap().map(Result::unwrap).collect();
             assert_eq!(got.len(), 3, "each id asked, by its key, with its pos");
             seen.push(steps(&c, &messages_in_sql(), &args));
         }
@@ -788,7 +779,7 @@ mod tests {
             channel(&c, n, true);
             let at = |forward: bool, bound: i64| {
                 let args = page_args(&ChannelKey { project: ProjectId::parse(P).unwrap(), intent: Some(IntentId::parse(I).unwrap()) }, None, bound, 50, WHOLE);
-                let got: Vec<i64> = c.prepare(&page_sql(false, forward)).unwrap().query_map(params_from_iter(args.clone()), |r| r.get(16)).unwrap().map(Result::unwrap).collect();
+                let got: Vec<i64> = c.prepare(&page_sql(false, forward)).unwrap().query_map(params_from_iter(args.clone()), |r| r.get("pos")).unwrap().map(Result::unwrap).collect();
                 assert_eq!(got.len(), 50);
                 steps(&c, &page_sql(false, forward), &args)
             };
@@ -813,7 +804,7 @@ mod tests {
             let key = ChannelKey { project: ProjectId::parse(P).unwrap(), intent: Some(IntentId::parse(I).unwrap()) };
             let root_id = MessageId::parse(root).unwrap();
             let args = page_args(&key, Some(&root_id), 1, 2, WHOLE);
-            let got: Vec<i64> = c.prepare(&page_sql(true, true)).unwrap().query_map(params_from_iter(args.clone()), |r| r.get(16)).unwrap().map(Result::unwrap).collect();
+            let got: Vec<i64> = c.prepare(&page_sql(true, true)).unwrap().query_map(params_from_iter(args.clone()), |r| r.get("pos")).unwrap().map(Result::unwrap).collect();
             assert_eq!(got, [2, 3]);
             let back = page_args(&key, Some(&root_id), n, 2, WHOLE);
             seen.push([steps(&c, &page_sql(true, true), &args), steps(&c, &page_sql(true, false), &back)]);
@@ -837,7 +828,7 @@ mod tests {
             c.execute("INSERT INTO chat_read VALUES (?1, ?2, '', 'hub', 'then', 'now', ?3)", params![P, I, n - 5]).unwrap();
             let [prefix, whole] = cut_args(WHOLE);
             let args = [prefix, whole, text(P), text(I), Value::Null, int(0), text("hub"), int(50)];
-            let rows: Vec<i64> = c.prepare(&unread_rows_sql()).unwrap().query_map(params_from_iter(args.clone()), |r| r.get(16)).unwrap().map(Result::unwrap).collect();
+            let rows: Vec<i64> = c.prepare(&unread_rows_sql()).unwrap().query_map(params_from_iter(args.clone()), |r| r.get("pos")).unwrap().map(Result::unwrap).collect();
             assert_eq!(rows, ((n - 4)..=n).collect::<Vec<_>>());
             seen.push(steps(&c, &unread_rows_sql(), &args));
         }

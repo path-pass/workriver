@@ -22,6 +22,11 @@ use workriver_chat::{Author, Message, Recipient};
 use workriver_store::{Stream, View};
 use workriver_unit::{Backend, FaultKind, Side};
 
+/// The world's manager, as chat names an author.
+fn manager(w: &World) -> workriver_chat::Who {
+    workriver_chat::Who::Agent { id: w.manager.id.clone(), role: workriver::access::Role::Manager }
+}
+
 /// The user's chat scope, as `access` builds it in a view.
 fn user_scope(w: &World) -> Scope {
     w.n.b.read(|v| chat::scope(&w.user.principal(v)?)).unwrap()
@@ -193,12 +198,11 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
     let gate = w.work().add_task(&tl, &intent, &NewTask { after: vec![review.clone()], ..new_task(Kind::Gate, "try it") }).unwrap();
     assert!(w.work().make_gate_wait(&Caller::workriver(), &gate).unwrap());
 
-    // The line closes with its handoff; its merge is requested, queued, given its turn by the
-    // manager, and its result recorded.
+    // The line closes with its handoff; its merge is requested, the manager answers in the
+    // channel (README 5.6), and its result is recorded.
     w.work().close_line(&tl, &line, "the line's handoff").unwrap();
     let request = w.merges().request(&tl, &line, "feat/x", "aaa111").unwrap();
-    let merge = w.merges().queue(&w.mc, &request).unwrap();
-    w.merges().turn(&w.mc, &request).unwrap();
+    k.post_at(&intent, None, manager(w), Recipient::Teamlead, "Merge now.");
     w.merges().done(&tl, &request, "bbb222", Way::MergeCommit).unwrap();
 
     let (t_impl, t_review, t_gate) = (task(w, &implement), task(w, &review), task(w, &gate));
@@ -207,22 +211,22 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
     let manager_side = Some(Side::Project);
 
     // The intent's main line, in the order written (`pos`): the tasks' roots, the handoff, the
-    // request, the manager's turn (showing the `merge` row that holds it, written on the page
-    // machine's side) and the result, each showing its own record.
+    // request, the manager's answer (written on the page machine's side, showing no record)
+    // and the result, each other showing its own record.
     let main = all(w, &intent_channel(&intent));
-    let shown: Vec<_> = main.iter().map(card).collect();
+    let shown: Vec<_> = main.iter().filter(|m| m.record.is_some()).map(card).collect();
     assert_eq!(shown, vec![
         ("task", implement.as_str(), system.clone(), None, None),
         ("task", review.as_str(), system.clone(), None, None),
         ("task", gate.as_str(), system.clone(), None, None),
         ("line", line.as_str(), lead_author.clone(), Some(Recipient::Manager), manager_side.clone()),
         ("merge_request", request.as_str(), lead_author.clone(), Some(Recipient::Manager), manager_side.clone()),
-        ("merge", merge.as_str(), Author::Agent(w.manager.id.clone()), Some(Recipient::Teamlead), Some(on_me.clone())),
         ("merge_result", request.as_str(), lead_author.clone(), Some(Recipient::Manager), manager_side.clone()),
     ]);
     assert!([0, 1, 2, 3, 4, 6].iter().all(|&k| main[k].ord.is_none() && stream_of(w, &main[k].id) == machine_stream(&me)));
     assert!(main.windows(2).all(|p| p[0].pos < p[1].pos), "in pos order");
     let turn = &main[5];
+    assert_eq!((turn.record.as_ref(), &turn.author, turn.recipient.as_ref(), turn.recipient_side.as_ref()), (None, &Author::Agent(w.manager.id.clone()), Some(&Recipient::Teamlead), Some(&on_me)));
     assert_eq!((turn.ord.is_some(), stream_of(w, &turn.id)), (true, project_stream()));
     // The tasks' threads are under their roots.
     assert_eq!([&t_impl.thread_root, &t_review.thread_root, &t_gate.thread_root], [&main[0].id, &main[1].id, &main[2].id]);
@@ -256,7 +260,7 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
     // Nothing in the project's channel.
     assert!(all(w, &Place::main(Channel::Project(w.project.clone()))).is_empty());
 
-    // Hand-over, by (order number, arrival number) alone. The teamlead: the manager's turn
+    // Hand-over, by (order number, arrival number) alone. The teamlead: the manager's answer
     // (a manager's message) first, then its workers' notices in the order they arrived.
     let to_lead = handed(&k, &lead, &on_me);
     let got: Vec<_> = to_lead.iter().map(|(m, _)| m.clone()).collect();
@@ -290,23 +294,21 @@ fn the_page_machine_s_notices_carry_an_ord_and_reach_a_live_teamlead_in_that_ord
     let on_me = Side::Machine(w.n.me.clone());
     let t = w.team("live");
     seat(&k, &t.lead.id);
-    // The manager gives a merge its turn and then sends it back: both written on the page
-    // machine's side, to the teamlead, each with the next `ord`, each showing the `merge` row.
+    // The manager answers a merge request in the channel, twice: both written on the page
+    // machine's side, to the teamlead, each with the next `ord`.
     let line = w.line(&t, Some(&w.remote));
     w.work().close_line(&t.tl, &line, "the handoff").unwrap();
-    let request = w.merges().request(&t.tl, &line, "feat/x", "aaa111").unwrap();
-    let merge = w.merges().queue(&w.mc, &request).unwrap();
-    w.merges().turn(&w.mc, &request).unwrap();
-    w.merges().send_back(&w.mc, &request, "take main in first").unwrap();
+    w.merges().request(&t.tl, &line, "feat/x", "aaa111").unwrap();
+    k.post_at(&t.intent, None, manager(w), Recipient::Teamlead, "Merge now.");
+    k.post_at(&t.intent, None, manager(w), Recipient::Teamlead, "Wait: take main in first.");
 
     let main = all(w, &intent_channel(&t.intent));
     let p_side: Vec<_> = main.iter().filter(|m| m.ord.is_some()).collect();
     let manager = Author::Agent(w.manager.id.clone());
-    assert_eq!(p_side.iter().map(|m| card(m)).collect::<Vec<_>>(), vec![
-        ("merge", merge.as_str(), manager.clone(), Some(Recipient::Teamlead), Some(on_me.clone())),
-        ("merge", merge.as_str(), manager.clone(), Some(Recipient::Teamlead), Some(on_me.clone())),
+    assert_eq!(p_side.iter().map(|m| (m.author.clone(), m.recipient.clone(), m.recipient_side.clone(), m.text.as_str())).collect::<Vec<_>>(), vec![
+        (manager.clone(), Some(Recipient::Teamlead), Some(on_me.clone()), "Merge now."),
+        (manager.clone(), Some(Recipient::Teamlead), Some(on_me.clone()), "Wait: take main in first."),
     ]);
-    assert_eq!((p_side[0].text.as_str(), p_side[1].text.as_str()), ("Your turn to merge branch feat/x.", "take main in first"));
     assert!(p_side[0].ord < p_side[1].ord);
     assert!(p_side.iter().all(|m| stream_of(w, &m.id) == project_stream()));
     // Every other message of the channel is the team machine's own, with no `ord`.
@@ -318,20 +320,20 @@ fn the_page_machine_s_notices_carry_an_ord_and_reach_a_live_teamlead_in_that_ord
 
 #[test]
 fn a_superseded_intent_s_teamlead_is_handed_nothing_once_its_team_is_settled() {
-    // Robustness P2-2: the old teamlead was handed a merge's return and the supersession.
-    let w = World::new();
+    // Robustness P2-2: the old teamlead was handed the manager's answer and the supersession.
+    let k = keeper();
+    let w = &k.w;
     let t = w.team("first");
     let line = w.line(&t, Some(&w.remote));
     w.work().close_line(&t.tl, &line, "the handoff").unwrap();
-    let request = w.merges().request(&t.tl, &line, "feat/x", "aaa111").unwrap();
-    w.merges().queue(&w.mc, &request).unwrap();
-    w.merges().send_back(&w.mc, &request, "take main in first").unwrap();
+    w.merges().request(&t.tl, &line, "feat/x", "aaa111").unwrap();
+    k.post_at(&t.intent, None, manager(w), Recipient::Teamlead, "Wait: take main in first.");
     let next = w.work().supersede(&w.user, &t.intent, &new_intent("second"), None).unwrap();
-    let main = all(&w, &intent_channel(&t.intent));
+    let main = all(w, &intent_channel(&t.intent));
     let p_side: Vec<_> = main.iter().filter(|m| m.ord.is_some()).collect();
-    assert_eq!(p_side.iter().map(|m| (card(m).0, card(m).2, card(m).3)).collect::<Vec<_>>(), vec![
-        ("merge", Author::Agent(w.manager.id.clone()), Some(Recipient::Teamlead)),
-        ("intent", Author::Human, Some(Recipient::Teamlead)),
+    assert_eq!(p_side.iter().map(|m| (m.record.as_ref().map(|r| r.kind.as_str()), m.author.clone(), m.recipient.clone())).collect::<Vec<_>>(), vec![
+        (None, Author::Agent(w.manager.id.clone()), Some(Recipient::Teamlead)),
+        (Some("intent"), Author::Human, Some(Recipient::Teamlead)),
     ]);
     assert_eq!((card(p_side[1]).1, p_side[1].text.clone()), (t.intent.as_str(), format!("The intent is superseded by intent {next}.")));
 
