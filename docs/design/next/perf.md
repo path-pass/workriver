@@ -1,8 +1,13 @@
-# next, revision 3.5: performance on a large data set
+# next: performance on a large data set
 
-**Status: the numbers are the user's and are fixed.** The way of measuring is direction for
-N4 (one machine) and N5 (across machines); what it needs of the tables is fixed now
-(section 3). The main document is [README.md](README.md).
+The numbers are the user's and are fixed. The way of measuring is direction; what it needs
+of the tables is fixed now (section 3). The main document is [README.md](README.md); the
+architecture is [services.md](services.md).
+
+**One machine and across machines.** "One machine" is an agent whose machine service runs
+on the always-on machine, beside the data and page service. "Across machines" is an agent
+on another machine, whose machine service reaches the data service through the API
+(`/api/v1` through ssh, [services.md](services.md) 4.1).
 
 Two tiers, measured on the large data set, at p95:
 
@@ -64,17 +69,18 @@ A "small" set (today's two weeks) is the control: it tells "slow because of volu
 
 - "Usable" means the expected elements are in the DOM with their content and take a click.
 - **The mark in 7 and 8 changes when the delivery is `handed`** ([delivery.md](delivery.md)),
-  not when the message is placed in the channel. The path measured is: arrival, `more`,
-  the sidecar's `take`, the unit that writes `handed`. The scenario uses a scripted agent
-  whose sidecar is bound and says free. The moments before it are reported too: drawn
-  optimistically, placed in the channel, arrived (`waiting`). An agent in a turn is a
-  separate scenario with no target: its message waits, and the page shows its place and
-  how long.
+  not when the message is written. The path measured is: the unit that writes the message
+  and its delivery, `more`, the sidecar's `take`, the unit that writes `handed`; across
+  machines, `more` and `take` travel the machine service's WebSocket. The scenario uses a
+  scripted agent whose sidecar is bound and says free. The moments before it are reported
+  too: drawn optimistically, written (`waiting`). An agent in a turn is a separate scenario
+  with no target: its message waits, and the page shows its place and how long.
 - **"The next for this agent that fits" is one seek** on the partial index of `delivery`
-  ([data.md](data.md) section 6.2), whatever the number waiting: asserted by query plan
+  ([data.md](data.md) section 6.1), whatever the number waiting: asserted by query plan
   with 10,000 waiting for one agent.
-- Item 15 also requires that only requests belonging to that view are made; the script
-  counts them.
+- Item 15's script counts the requests each change makes and reports them: a notice
+  carries only the kind of what changed, and every open view of that kind reads again
+  ([services.md](services.md) 4.3).
 - **"Many things changing at once" has no number of its own.** It is a test condition: 60
   intents making 20 changes a second in all, for 60 seconds. Under it items 1, 2, 3 and 12
   are measured again against their own tiers.
@@ -83,45 +89,47 @@ A "small" set (today's two weeks) is the control: it tells "slow because of volu
 
 ## 3. What this requires — FIXED NOW where it touches tables
 
-1. **Channels and threads are read in pages**, 50 at a time, by `pos`, on the key
-   `(project_id, intent_id, thread_root, orderer, pos)` of the placed messages that are here
-   (chat's derived `chat_placed`, data.md 6.3): an order row whose message has not come is
-   not a row a page passes. A read and a mark-read carry the
-   page machine number the page was loaded under; one with another number is refused. No call reads a whole channel.
+1. **Channels and threads are read in pages**, 50 at a time, by `pos`, on an index of
+   `(project_id, intent_id, thread_root, pos)`; `pos` is given when a message is written
+   ([services.md](services.md) 4.3). No call reads a whole channel. Every other list is
+   returned whole.
 2. **Only what is visible is rendered**: message lists, the sidebar, task lists are windowed
    ([chat.md](chat.md) section 9).
 3. **"Needs you" and unread counts come from indexes, never from a scan.**
-   - Unread is "messages whose recipient is the user, after the read position": the partial
-     index `chat_placed(project_id, intent_id, thread_root, orderer, pos, message_id) WHERE
-     at_human = 1` of the placed messages that are here (an order row whose message is not
-     here is not in it, so not counted).
+   - Unread is "messages whose recipient is the user, after the read position": a partial
+     index of the messages by `(project_id, intent_id, thread_root, pos, message_id) WHERE
+     at_human = 1`.
    - A waiting gate: `task(intent_id) WHERE kind = 'gate' AND state = 'waiting'`.
    - A pending approval: `approval(agent_id) WHERE state = 'pending'`.
    - The sidebar reads intents under way only:
      `intent(project_id, rank) WHERE state IN ('draft', 'delegated')`.
+   - The two machine kinds of "needs you" (a machine cut off, a sign-in expired) come from
+     bounded tables, `machine`, `machine_harness` and `agent`, read whole
+     ([services.md](services.md) U8), with no index.
 4. **A long message shows as a summary in a list**: its first 12 lines or 1,200 characters,
    with "expand". `read` returns only the beginning of a text over 4 KB and says it is long;
    `full` fetches the rest. A task's detail shows delivery notes and handoffs whole.
 5. For the frequent queries the acceptance checks the index used, the rows returned, and
    the curve from the small set to the year set. The hard gates are the tiers of section 2.
 
-## 4. The sync side (direction, N5)
+## 4. The data service and across machines (direction)
+
+Items 19, 21 and 22 are measured across the API: a machine service on another machine,
+through ssh ([services.md](services.md) 4.1).
 
 | # | Item | How | Target |
 |---|---|---|---|
-| 17 | A new machine receives everything (whole contents of every stream of the year set) | An empty machine joins → in step. Loopback and a real remote | Measured and reported, no target yet. Meanwhile items 6 to 10 must hold their blocking tier on the page machine |
-| 18 | Database and packet growth | After generating the year set and after packets are trimmed: file size, rows and bytes per table and index, the `packet` table before and after trimming | Measured and reported |
-| 19 | A machine a day behind catches up | Reconnect → in step | Measured and reported |
+| 18 | Database growth | After generating the year set: each of the two files' size (the main data, the agents' output), rows and bytes per table and index | Measured and reported |
+| 19 | A machine cut off for a day comes back | Reconnect → its kept commands applied, its notices and its output stored up to its machine's last row | Measured and reported |
 | 20 | Write throughput | 200 messages a second on one machine for 60 s | Meanwhile items 6, 7 and 9 hold their blocking tier (the page half is measured in N4) |
-| 21 | One connection for notices and data | A backlog and a whole content being sent while short messages are written | Items 8 and 10 hold their blocking tier |
-| 22 | Publishing a close while sidecar notices arrive, including during whole-content replacement | The close's commit → the dispatch writes that close to the bound connection | Measured and reported |
+| 21 | Output behind everything else | A day's output held back on a machine, then connected while short messages, a command and a close are given | Items 8 and 10 hold their blocking tier; how far the output falls behind is reported |
+| 22 | A close across the API | The close's commit → the machine service writes it to the sidecar's connection | Measured and reported |
 
 ## 5. How it is measured (direction; scripted and repeatable)
 
 **Generating**: `workriver dev seed --profile small|year --seed N`, in development builds
-only. It writes through the store's write function, so every row has its packet. The same
-seed gives the same content. In N1 it makes one database with a valid project stream and
-valid machine streams; bringing four machines in step with it is N5's.
+only. It writes through the owners' functions into the data service's two files. The same
+seed gives the same content.
 
 **The page**: Playwright scripts under `frontend/web/perf/`, headless Chromium, a fixed
 window, a fixed 60 Hz frame clock.
@@ -132,16 +140,19 @@ window, a fixed 60 Hz frame clock.
 - The page marks (`performance.mark`, only with `?perf=1`) after the expected DOM is there;
   the script then asserts that DOM's content.
 - Frames come from `requestAnimationFrame` intervals and long tasks.
-- Across machines the two clocks' offset is estimated before and after each condition, as the
-  sync probe did; the report gives the error bound and the link's round trip, taken as a
-  light ping on the sync connection itself. A sample whose error bound exceeds its tier's
-  margin is void.
+- Across machines the two clocks' offset is estimated before and after each condition; the
+  report gives the error bound and the round trip, taken as a ping on the machine
+  service's WebSocket itself. A sample whose error bound exceeds its tier's margin is
+  void.
 - 50 valid samples an item, 3 warm-ups not counted, p95 the 48th.
-- A cold first open is reset the same way each time (a new browser context, the daemon
-  restarted, the OS file cache as left by a fixed warm-up read).
-- Two cross-machine environments: two data directories on one machine through
-  `ssh localhost` (repeatable; if no sshd answers, the batch is void, not passed), and a real
-  remote (run by hand).
+- A cold first open is reset the same way each time (a new browser context, the data and
+  page service restarted, the OS file cache as left by a fixed warm-up read).
+- Two cross-machine environments: a second machine service on the same computer, with its
+  own data directory, reaching the data service through `ssh localhost` (repeatable; if no
+  sshd answers, the batch is void, not passed), and a real remote (run by hand).
+- **The page's items once more with the application on another computer**: the page's
+  scripts through an ssh forward of the page service's port, against a real remote and on
+  one computer with a fixed added delay; per item, with the count of requests.
 
 **The server**: each read call's time goes to the page performance log.
 
@@ -160,18 +171,10 @@ logging and summary stay; the interaction marks are added. No outside monitoring
 |---|---|
 | N1 | The generator; the write half of item 20; section 3's indexes and curves on the read calls |
 | N4 (page, one machine) | 1–7, 9, 11–13, 15, 16; item 14 on one machine; the page half of item 20; "many things changing at once" |
-| N5 (two machines) | 8, 10, 17–19, 21, 22; item 14 across machines; item 15 across machines |
+| Across machines ([services.md](services.md) 11.3, steps 5 to 8) | 8, 10, 18, 19, 21, 22; items 14 and 15 across machines; the page's items with the application on another computer |
 | N6 | Everything once more, as the whole system's acceptance |
 
 A segment re-runs the items of the paths it changed. A blocking tier missed fails the
 segment. An aim missed is recorded as "to improve" with how far and in which layer (the
 call, the transport, the drawing). A tier is not met by removing a feature or shrinking the
 data set.
-
-**Known ceilings for the N4/N5 performance pass.** Recheck both on real data.
-
-- **N4, the unqueued tail of the merge queue.** Reading one page walks the requests of the
-  intents it passes over (about 27,000 SQLite VM steps at 2,000 requests). An index on
-  either synced table alone cannot say which requests have no merge row. If this becomes
-  too costly, the store can run an owner's derive step inside an apply, and merges can then
-  keep a local table of unqueued requests that the page can seek.
