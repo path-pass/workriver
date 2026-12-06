@@ -56,7 +56,7 @@ pub fn table_rows(table: &str) -> impl Iterator<Item = Vec<&str>> {
 
 /// The rows of section 4's table, in the document's order.
 pub fn rows() -> Vec<DocRow> {
-    let doc = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/design/next/delivery.md")).unwrap();
+    let doc = include_str!("__fixtures__/delivery.md");
     let start = doc.find("| # | From | Event | Kinds | Actor | Written, in this order | To | By |").expect("section 4's table");
     table_rows(&doc[start..])
         .map(|c| DocRow { id: c[0].to_string(), from: states(c[1]), kinds: kinds(c[3]), to: states(c[6]) })
