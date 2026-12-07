@@ -520,7 +520,7 @@ when. "copy id". A click shows its output beside the list.
 | 1 | A close accepted that cannot complete: the sidecar does not answer (no binding for 45 s while its lock is held) | "closing: it cannot complete: its sidecar does not answer" | orange | "end its processes" (below) |
 | 2 | A close accepted that cannot complete: the sidecar is gone and its harness still runs | "closing: it cannot complete: its harness process is still running" | orange | "end its processes" (below) |
 | 3 | A close accepted that cannot complete: `starting` past the launch deadline, and its machine cannot end the sidecar ([services.md](services.md) 6.2) | "closing: it cannot complete: it did not come up" | orange | "end its processes" (below) |
-| 4 | A close written (the fence) that has not taken effect: its delivery `waiting` or `handed`, also while the row already says `closed` | "closing…", with the close's state (section 9); while `starting`: "closing…: it closes as soon as it has started" | amber | none |
+| 4 | A close written (the fence) that has not taken effect: its delivery `waiting` or `begun`, also while the row already says `closed` | "closing…", with the close's state (section 9); while `starting`: "closing…: it closes as soon as it has started" | amber | none |
 | 5 | `closed`, its close `failed` with processes still running | "closed; N processes are still running", with the list (the rule for those with no marker, below) | orange | "end these processes" (below) |
 | 6 | `closed` | "closed by you / by its teamlead / by workriver" | neutral | a manager: "start again" (W6, the project open). A teamlead: "start again" (W13) **only while its team is neither `finished` nor `stopped`** (permissions.md W13; the same condition as row 11). A worker: none, and nobody else can either: "it stays closed" |
 | 7 | `starting` | "starting" | amber | close |
@@ -528,8 +528,8 @@ when. "copy id". A click shows its output beside the list.
 | 9 | `lost`, the sidecar gone and its harness still running | "its sidecar is gone; its harness process is still running" | orange | close |
 | 10 | `lost` | "not heard from since 14:02" | orange | close |
 | 11 | `stopped` | "stopped: <why>" (`start_error`, or the harness's end) | neutral | a manager: "start again" (W6). A teamlead: "start again" (W13) **only while its team is neither `finished` nor `stopped`** (as row 6). A worker: no button; "its teamlead can resume or replace it". close |
-| 12 | `waiting_quota` | "waiting for quota until 18:00" / "…, last seen 17:12" | neutral | close |
-| 12a | `idle`, with `sign_in_expired_at` (not a state of its own: the state word is `idle`, and the fact is shown beside it) | "idle since 14:05; its sign-in expired, since 14:02" | violet | close |
+| 12 | Its harness cannot be used, the quota used up: `unusable_reason` `quota` (a fact on the row beside its state, not a state: [runtime.md](runtime.md) section 6) | "waiting for quota" / "…, last seen 17:12" | neutral | close |
+| 12a | Its harness cannot be used, the sign-in expired: `idle`, with `unusable_reason` `sign_in` (the state word is `idle`, and the fact is shown beside it) | "idle since 14:05; its sign-in expired, since 14:02" | violet | close |
 | 13 | `blocked` | "waiting for you" (an approval or question is open) | violet | stop turn; close |
 | 14 | `working` | "working, turn 7" | amber | stop turn; close |
 | 15 | `idle` | "idle since 14:02" | neutral | close |
@@ -551,12 +551,13 @@ agent, section 14.1). Quiet lines under the state, each shown only when it holds
 
 | Holds | The line says |
 |---|---|
-| A message of this agent is `handed` and none of its evidence has come (delivery.md section 7: no time ends it) | "held at an unconfirmed message for 6 min; 3 wait behind it", the message a link: a fact, shown from the first second in ordinary ink (decision 137). **Past 30 s unconfirmed, an orange "may be stuck" beside it, pointing to stop and close** (decision 149): a hint, nothing is done by itself. 30 s is the manager's estimate, measured again when N2.4 has the real Codex. The user's close ends it; a stop of that turn waits ("not delivered", waiting) until the harness answers, and is then carried out (decision 137) |
+| A message of this agent is `begun` and its evidence has not come: the model's first output after it, or the end of its turn ([delivery.md](delivery.md) section 5; no time ends it). The time is counted from when `begun` was recorded | "held at an unconfirmed message for 6 min; 3 wait behind it", the message a link: a fact, shown from the first second in ordinary ink (decision 137). **Past 30 s unconfirmed, an orange "may be stuck" beside it, pointing to stop and close** (decision 149): a hint, nothing is done by itself. 30 s is the manager's estimate, measured again when N2.4 has the real Codex, with how long the model's first output takes ([delivery.md](delivery.md) section 10). The user's close ends it; a stop of that turn waits ("not delivered", waiting) until the harness names the turn, and is then carried out (decision 137) |
 | Deliveries wait for it | "3 waiting", which opens the waiting list (below) |
 
 **The waiting list** (the user, 2026-12-02: «行»), at the top of the agent's output view, folded to its
-count: everything that waits for this agent, in the order it will be handed (B6: the order
-number, then the written number), so the place shown is the real one. **The list is not a
+count: everything that waits for this agent, in the order its sidecar will take it in
+([delivery.md](delivery.md) R4: the order number, then the written number), so the place
+shown is the real one. **The list is not a
 reference: it is the one place of the order of what waits for this agent** (section 3.2).
 Each row refers to its thing in one line (its kind: message, answer, stop, close; who sent
 it; the first line; a click goes to it in the conversation) and shows that order's facts
@@ -567,7 +568,7 @@ the message's own place are how it shows.
 - **Close while starting** (decision 86): Close is not disabled. A launch that then fails
   settles the close: "closed".
 - **Stop turn** asks nothing. It names the turn the line showed (start number and turn). It
-  is a delivery (order number 200): it is handed before any waiting message, while that
+  is a delivery (order number 200): it goes before any waiting message, while that
   turn runs and the harness has named it (decision 137: until then it shows "not
   delivered", waiting, and the agent's line says what it is held at). A stop whose turn had already ended: "not delivered: that turn has ended".
   A stop reads "stop sent" when its interrupt was written or its turn has ended: the words say what the record holds; whether the turn ended is the agent's own state, on its line. After the stop the agent takes the next waiting thing by
@@ -621,8 +622,8 @@ the message's own place are how it shows.
   | `reasoning` | "thinking", folded |
   | `tool` | One block per item: its kind (command, file, MCP, web, other), its title, `started` → `completed` with the exit code; the command and cwd; the output folded to 12 lines with "show all"; a file change's diff by diff2html, or as raw text when it cannot be drawn (the user's decision of 2026-11-29); a running command: "running for 1 min 20 s" |
   | `request`, `settled` | One line: the request's kind and summary, its state, a link to its card in the conversation |
-  | `turn` | A divider: "turn 7 started" / "turn 7 ended: finished / interrupted (stopped by you)"; with `why` `failed`, "turn 7 ended: failed" (the error stays in its notice row); with `why` `sign_in_expired`, "turn 7 ended: the harness's sign-in has expired"; the usage when given, and "the turn's diff" when given |
-  | `quota` | "quota used up until 18:00" |
+  | `turn` | A divider: "turn 7 started" / "turn 7 ended: finished / interrupted (stopped by you)"; with `why` `failed`, "turn 7 ended: failed" (the error stays in its notice row); the usage when given, and "the turn's diff" when given |
+  | `unusable`, `usable` | "quota used up" / "the harness's sign-in has expired", by the reason; "the harness can be used again" |
   | `notice` | A quiet line; amber where `level` says so |
   | `compacted` | "the harness compacted its context" |
   | `stopped`, `closed`, `launch`, `state` | One quiet line each |
@@ -793,10 +794,10 @@ conversation stays the one that was open.
   (section 9), with "take back" while it waits. **On a message an agent or the system sent
   to an agent**: only while its delivery has not ended (not delivered, in progress) or
   when it ended in a failure (did not take effect, cannot be confirmed, not delivered with
-  a reason, that is `moot`); **once it took effect it shows nothing**. In the quiet form
+  a reason, that is `not_done`); **once it took effect it shows nothing**. In the quiet form
   (smaller, the second ink), never with "take back": only the sender may take back
   (W25). So an agent's or the system's message that waits or did not get through can be
-  seen as such (B7: a message the system wrote only shows its state), and the channel is
+  seen as such ([delivery.md](delivery.md) section 9: a message the system wrote only shows its state), and the channel is
   not filled with "took effect".
 - **A long message** (over 4 KB): its beginning, at most 12 lines or 1,200 characters, and
   "show all" (perf.md 3.4).
@@ -822,16 +823,16 @@ conversation stays the one that was open.
   an earlier message: the box is free again at once, and the user can send the next. Each
   message shows at once at the bottom with its own state line. They are handled **one per
   turn, in the order written**, like a chat: all the user's messages are level 1 (order
-  number 1000) and are written in the order sent, so B6 keeps that order. While they wait
+  number 1000) and are written in the order sent, so the agent's sidecar keeps that order ([delivery.md](delivery.md) R4). While they wait
   each says its place and how long it has waited ("not delivered · 2nd in line · 1 min");
   the one being handled says "in progress"; then each takes its end. A message to another
   recipient has its own line and does not wait behind these.
-- **Take back** (W25), on the user's own message while it is "not delivered" and not
-  ended (unclaimed or waiting), and nowhere else (decision 111). After the
-  click: "take-back requested" until the row says which: "taken back", struck through;
-  or "came too late: it was already handed", and then its own state.
+- **Take back** (W25), on the user's own message while it is `waiting`, and nowhere else
+  (decision 111). After the click: "take-back asked" until the row ends (decision 173;
+  while the agent's machine is cut off or the agent is not running, that is until it is
+  back): "taken back", struck through; or "came too late", and then its own state.
 - **What did not get through is told in the conversation** ([delivery.md](delivery.md)
-  section 10): a thing the user sent that ends "did not take effect", "cannot be
+  section 9): a thing the user sent that ends "did not take effect", "cannot be
   confirmed" or "not delivered" with a reason brings one system message that @s the user,
   posted by the data service, **where the user did it** (decision 127, one rule
   for every kind): a message, in its own place (its channel or thread); an answer, in the
@@ -882,23 +883,21 @@ numbers are on the left's rows (section 4). Each group's head counts its rows in
 | An approval | An approval `pending` of any kind (command, file, permissions, question, denied): the agent, the task's name, since when; a denied card's time left, after which it leaves by itself ("not approved in time") | `approval` (the pending index) | Its thread at the card |
 | A message to you | A message that @s the user, unread: first line, author, place; "mark read". **This includes the notice that something you sent did not get through** (7.1): it is a message to you like any other | Chat's unread list (section 14.1) | Its place at the message |
 | A machine cut off | A machine cut off for more than 2 minutes with agents not closed: its name, "cut off since 14:02" (the time it was last heard), how many of its agents are not closed. workriver cannot know why and says nothing of it | The machines' connection and when each was last heard (section 14.1) | The machine's card (6.2) |
-| A sign-in expired | One row per machine and harness while some agent there, not closed, carries `sign_in_expired_at` (a turn of it failed for an expired sign-in): the machine, the harness, since when (the earliest), how many agents carry it. **No control**: the user authenticates on that machine. The row leaves when no agent there carries the fact: a turn of any agent there that ends normally clears it on every agent of that machine and harness, closed ones too ([runtime.md](runtime.md) section 6) | Agents not closed with `sign_in_expired_at`, by machine and harness (section 14.1) | The machine's card (6.2) |
+| A sign-in expired | One row per machine and harness while some agent there, not closed, carries `unusable_reason` `sign_in` (a turn of it failed for an expired sign-in): the machine, the harness, since when (the earliest), how many agents carry it. **No control**: the user authenticates on that machine. The row leaves when no agent there carries the fact: a turn of any agent there that ends normally clears it on every agent of that machine and harness, closed ones too ([runtime.md](runtime.md) section 6) | Agents not closed with `unusable_reason` `sign_in`, by machine and harness (section 14.1) | The machine's card (6.2) |
 
 - Rows sort by kind, then oldest first; messages by conversation, oldest first inside
   one (21.2 rule 4; 21.9, OPEN 10). A row leaves when its source settles: the gate
   answered, the approval settled, the message read, the machine back, no agent of that
-  machine and harness, not closed, carrying `sign_in_expired_at`.
-- **What the user sees of an expired sign-in** ([runtime.md](runtime.md) section 6). An
-  agent stopped in the middle of a task does not go on by itself: the turn failed, and the
-  message that started it counts as delivered and is not sent again; it gets no idle
-  reminder while its sign-in is expired, so after the user signs in again it goes on
-  when a message reaches it, and once a turn there succeeds its reminders are as before.
-  A message handed while
-  the sign-in is expired is a failed turn: it is shown delivered, stays in the session's
-  history, and the agent sees it at a later successful turn; with several waiting, each
-  fails in turn. After the user authenticates again, the row stays until a turn there
-  succeeds. Whether a harness picks up the new authentication without a restart has not
-  been measured.
+  machine and harness, not closed, carrying that fact.
+- **What the user sees of an expired sign-in** ([runtime.md](runtime.md) section 6;
+  [delivery.md](delivery.md) section 8). An agent stopped in the middle of a task: the
+  turn failed, and the message that started it is "not delivered" again unless the model
+  had answered it. While a message waits for the agent its sidecar tries once a minute,
+  so after the user signs in again the agent goes on with that message by itself. With
+  nothing waiting it goes on when a message reaches it; it gets no idle reminder while
+  the fact is on its row. The row stays until the agent's own turn gets through or a turn
+  of another agent there succeeds. Whether a harness picks up the new authentication
+  without a restart has not been measured.
 - **Nothing else is a row.** What only the user can resolve and is none of the five is
   shown where its object is, by section 3.2: a manager stopped after a failed launch, on
   its project's line on the left and on its own line; an agent whose close cannot complete
@@ -957,8 +956,8 @@ still answerable.
 - **An answer is a delivery** (order number 300; inputs.md 2.3). **Every answer written is
   listed**, oldest first, each with its state line. While an answer of the user's waits or
   is in progress the buttons are hidden, so a second is not sent by a double click; one
-  sent anyway waits, and is "not delivered: answered by another answer" when the request
-  ends with the first (delivery.md section 7). At `effect`: "answered: <the option>", and
+  sent anyway is "not delivered: the request has ended" when the request
+  ended with the first (delivery.md section 8). At `effect`: "answered: <the option>", and
   the card folds to one line. **The card says what the user chose and that the harness
   then closed the request, and nothing of what came of it** (the user's decision 169;
   sidecar.md 5.5): what the harness did is in the agent's output, next to the card. An
@@ -1009,16 +1008,16 @@ still answerable.
 Everything the user sends shows one of the five words of [inputs.md](inputs.md) section
 1.2, or "taken back", computed by the service (R24, P3) and drawn the same everywhere:
 under the message, on the card, on the agent's line, in a machine's sweeps. A message, an
-answer, a stop and a close are deliveries, whose eight states ([delivery.md](delivery.md)
-B2) map onto the words; a gate answer and a sweep have a receipt.
+answer, a stop and a close are deliveries, whose six states ([delivery.md](delivery.md)
+section 4) map onto the words; a gate answer and a sweep have a receipt.
 
 | Words | Look | A delivery | A receipt | Beside the words |
 |---|---|---|---|---|
-| **not delivered** | Neutral, a hollow dot | `unclaimed`; `waiting` | A sweep its machine has not taken up | Why, when known, the first that holds: "desk-mini cut off"; "nobody holds the role"; else its place and its wait: "2nd in line · 3 min". "Take back" on the user's own message (7.1) |
-| **not delivered**, ended | Neutral, a crossed dot | `moot` | — | The reason (below). Nothing to do: it is over |
-| **in progress** | Amber, a moving dot (still under "reduce motion"), and how long | `handed` | `accepted` (a sweep) | "in progress · 2 min"; on hover, when it was handed |
+| **not delivered** | Neutral, a hollow dot | `waiting` | A sweep its machine has not taken up | What stands beside a row that is not ended ([delivery.md](delivery.md) section 9), the first that holds: the agent's state when it is not running ("the agent is closed", "stopped", "starting", "its sidecar does not answer"); "desk-mini cut off"; that its harness cannot be used (5.3 rows 12, 12a); else its place and its wait: "2nd in line · 3 min". "Take back" on the user's own message, then "take-back asked" (7.1) |
+| **not delivered**, ended | Neutral, a crossed dot | `not_done`, but `refused` | — | The reason (below). Nothing to do: it is over |
+| **in progress** | Amber, a moving dot (still under "reduce motion"), and how long | `begun` | `accepted` (a sweep) | "in progress · 2 min", from the time `begun` was recorded; the agent's state or "desk-mini cut off" when it is not running or cut off; on hover, when it was begun |
 | **took effect** | Water | `effect` | `confirmed` | By kind (below) |
-| **did not take effect** | Neutral | `no_effect` | `not_accepted` | The reason (below) |
+| **did not take effect** | Neutral | `not_done`, `refused` | `not_accepted` | The reason (below) |
 | **cannot be confirmed** | Orange | `unknown` | — | "cannot be confirmed", the agent's present state, and a link to its output since |
 | **taken back** | Struck through | `taken_back` | — | — |
 
@@ -1032,19 +1031,14 @@ B2) map onto the words; a gate answer and a sweep have a receipt.
 | Sweep | Per process: "ended" / "still running" / "could not be checked: not signalled" |
 
 **The reasons**, in the dictionaries, by code. A delivery's ([delivery.md](delivery.md)
-section 4.1, its words):
+section 4):
 
 | Code | Words |
 |---|---|
-| `agent_closed` | "not delivered: the agent is closed" |
-| `no_target` | "not delivered: it is not there" |
-| `agent_restarted` | "not delivered: the agent restarted since; look at it as it is now" |
 | `turn_ended` | "not delivered: that turn has ended" |
 | `request_ended` | "not delivered: the request has ended"; a `denied` card: "this offer had ended; nothing was sent" |
-| `already_answered` | "not delivered: answered by another answer" |
-| `intent_abandoned` | "not delivered: the intent is abandoned" |
 | `not_visible` | "not delivered: it sees only its review's thread" |
-| `in_progress`, `nothing_to_stop`, `cannot_read` | delivery.md 4.1's words: "not delivered: another was already in progress"; "not delivered: there was nothing to stop"; "not delivered: the answer does not fit the request"; for a request of a kind the sidecar does not know (delivery.md row 14a), "not delivered: the agent's machine cannot read this request" |
+| `cannot_read` | "not delivered: the answer does not fit the request"; for a request of a kind the sidecar does not know, "not delivered: the agent's machine cannot read this request" |
 | `refused` | "did not take effect: the harness refused it" |
 
 A receipt's (inputs.md 1.2): `no_target` "it is not there"; `intent_abandoned` "the
@@ -1086,7 +1080,7 @@ answer comes back at once and a refusal shows in place.
 | W18a | Start a to-do | Project middle, to-dos, "start" on its row | — | The user's start: the new draft picked on the left (the user, 2026-12-02); a manager's start does not move the page; a record card in the project channel either way (decision 134) |
 | W22 | Post | The conversation's input box; never held by an earlier message (7.1) | — | **Five states**, with its place while it waits |
 | W24 | Mark read | As the page reads (7.1), and "mark read" in needs you | — | — |
-| W25 | Take back | On the user's own message while it waits (decision 111); nothing else can be taken back | — | "take-back requested", then "taken back" or "came too late" |
+| W25 | Take back | On the user's own message while it is `waiting` (decision 111); nothing else can be taken back | — | "take-back asked", then "taken back" or "came too late" |
 | W26 | Answer a gate | Its card; its row in needs you | fail: a reason | **Five states** |
 | W27 | Answer an approval, a question, a denied card | Its card; its row in needs you | — | **Five states** |
 | W28 | Stop a turn | The agent's line (middle, agents) | — | **Five states** (a delivery) |
@@ -1200,18 +1194,18 @@ not designs of this file.
 | `GET /api/messages/{id}` | R14 | One message whole (`full`) | — | Exists |
 | `GET /api/messages?ids=` | R14 | Beginnings (`beginnings`) | 200 ids | Exists |
 | `GET /api/unread?place=&after=` | R15 (which), R14 (each row) | The user's unread messages in a place (rows, not counts), for "needs you" and for 7.1's read rule, in 21.2 rule 4's order | 50 | **Requirement** (19, item 1); chat has `unread` as counts only |
-| `GET /api/needs` | R1, R3, R10, R12, R15 | Section 7.2's five kinds | Gates, approvals and the two of a machine whole; messages as the line above | Gates, approvals: their indexes; messages: the line above; a machine cut off: each machine's connection and when it was last heard, and the 2 minutes' timer ([services.md](services.md) 5.1, 6.3), with its agents not closed; a sign-in expired: agents not closed with `sign_in_expired_at`, grouped by machine and harness (`agents`) |
+| `GET /api/needs` | R1, R3, R10, R12, R15 | Section 7.2's five kinds | Gates, approvals and the two of a machine whole; messages as the line above | Gates, approvals: their indexes; messages: the line above; a machine cut off: each machine's connection and when it was last heard, and the 2 minutes' timer ([services.md](services.md) 5.1, 6.3), with its agents not closed; a sign-in expired: agents not closed with `unusable_reason` `sign_in`, grouped by machine and harness (`agents`) |
 | `GET /api/inputs/{id}` | R24 | One input with its state: its delivery's, or its receipt's | — | `inputs`, `delivery` |
 | `GET /api/approvals/{id}` | R10 | The approval, its answers with their deliveries' states, options or form, `expires` | — | `inputs`, `delivery` |
 | `GET /api/approvals/{id}/request` | R11 | The whole request as text, or "not arrived yet" while the output row that holds it has not reached the data service ([services.md](services.md) 8.1) | One | The data service's output file ([services.md](services.md) 6.4) |
 | `GET /api/agents?project=&intent=` | R12, R24 widened (19, item 14) | Agent lines with section 5.3's situation and, while its machine is cut off, since when; **the user's stops and closes that have not ended, and the last that ended, each with its state**; what waits for it (5.3: the message it is held at and since when, the count waiting, the hold reasons); the previous run's leftovers count from the recorded sweep outcome | Whole, live and closed apart | `agents`; orders: **requirement**, `agent_order` by agent (a named read of `inputs`); what waits: `delivery`'s two indexes (data.md 6.1) |
-| `GET /api/agents/{id}/waiting` | R12, R24 widened (19, item 14) | The waiting list of 5.3, in B6's order: kind, sender, first line, place, wait, a link to the thing | Whole | `delivery`'s waiting index (agent, order number, written number); the first lines by `beginnings` |
+| `GET /api/agents/{id}/waiting` | R12, R24 widened (19, item 14) | The waiting list of 5.3, in the order of [delivery.md](delivery.md) R4: kind, sender, first line, place, wait, a link to the thing | Whole | `delivery`'s waiting index (agent, order number, written number); the first lines by `beginnings` |
 | `GET /api/agents/{id}` | R12 | One line, as above | — | As above |
 | `GET /api/agents/{id}/output?after=&before=&end&raw=` | R13 | A page of output rows and the position read up to (the file and its `seq`, [services.md](services.md) 8.1); `raw` on request | 500 rows or 4 MiB | The rows: the data service's output file. `raw`: the agent's machine, while it can be reached, else "the machine is cut off" ([services.md](services.md) 6.4) |
 | `GET /api/agents/{id}/processes` | R19 | Its live processes, when its output view opens | One agent | The agent's machine, while it can be reached ([services.md](services.md) 6.4) |
 | `GET /api/lines/{id}/diff?commit=` | R17 | The line's change against its base, or one commit's, in its repository: changed files and their diffs; the line's commits. **As built (A5a)**: `from` (where the branch meets its base: `base...head`, where **the base is the line's base or its upstream, whichever the branch forked from**, so the commits a stale local base lacks of its upstream are the base's, not the line's; a line with no base is against its repository's `HEAD`), `to` (the branch's tip), `commit` when asked (a full id), `commits` (`from..to`, first parent, newest first, the newest 200; `more_commits` says older ones are not listed; any of the line's commits can be asked for, however old: its range decides, read as a stream), `files` as `{ items, next }`, each file with its texts, or `omitted` (no texts, no counts) when a side is over the size limit of a text (512 KiB) or is neither UTF-8 nor binary (a text is shown as it is or not at all); a commit's own change is against its first parent, a root commit's as git reads a root. A commit that is not of the line's range is not here (`diff.not_in_line`); a `commit=` that is not a full id is `http.bad_commit`; a line with no repository and branch has none (`diff.no_code`); while the machine that holds the checkout is cut off it is not read ("the machine is cut off"); a branch that never meets its base, `diff.no_base`; what git cannot read there, an object a change names that the repository lacks included, is `diff.unreadable`, in the service's words (git's go to the log). Git reads in the repository's place and nowhere above it (bound to the place: its own `.git`, or the place itself when bare; anything else is no repository), objects as they are (replacement refs off), and a stored branch or base reaches git only as the commit id it resolves to, the name used for nothing after | Paged by file in one snapshot: at most 50 files and 4 MiB of text a page (one file at least), each blob's size asked before it is read and only a page's own texts read; the files are listed first without texts. What is counted is what is returned. A position carries `from`, `to` and how many files were given, so going on reads the same list however the branch moved | The machine that holds the checkout, while it can be reached ([services.md](services.md) 6.4). **Requirement**: the commits' list of a line |
 | `GET /api/attachments/{id}` | R16 | Row and bytes | — | The data service ([services.md](services.md) 6.4, U22) |
-| `GET /api/machines` | R3 | Machines, versions, connection (cut off since when), harness rows, quota, and per harness the agents whose sign-in expired (`sign_in_expired_at`), since when | Whole | `projects`, `agents` |
+| `GET /api/machines` | R3 | Machines, versions, connection (cut off since when), harness rows, quota, and per harness the agents whose sign-in expired (`unusable_reason` `sign_in`), since when | Whole | `projects`, `agents` |
 | `GET /api/machines/{id}/processes` | R19 | The machine's agents' processes and leftovers, its output files' sizes, and its sweeps that are not final with their five states | One machine | The machine, while it can be reached ([services.md](services.md) 6.4); sweeps: **requirement**, `agent_order` by machine |
 | `GET /api/machines/{id}/load` | R20 | Samples | The last hour | The machine, while it can be reached |
 
@@ -1347,7 +1341,7 @@ Not the user's to decide.
    names. Only for the conversation: an agent's output page has no map (PROPOSED 20
    answered: the output is the record).
 9. **Where the notice for a failed answer, stop or close is posted**: settled by decision
-   127 (7.1). delivery.md section 10 and README 3.4's row 127 are written on the delivery
+   127 (7.1). delivery.md section 9 and README 3.4's row 127 are written on the delivery
    branch, not here.
 10. A force-ended worker is started by nobody (sidecar.md 6.4, T17); README 8 has the
     sentence on leftover processes.
@@ -1788,7 +1782,7 @@ a write, a delivery or an effect**, and no acceptance here counts it as that.
 |---|---|---|
 | **Exercised for real, end to end** | Every state of a delivery for a message, a stop and a close (the five words, the place in the line, taken back, the notice of what did not get through); a hold at an unconfirmed message (the script `silent`) and a stop that waits for the harness (`late`, decision 137); the agent's line in `starting`, `working`, `idle`, `stopped`, `lost`, `closed` and a close that waits; the output's `prompt`, `message`, `delta`, `turn`, `tool` (with its process), `notice`, `state` rows and the output's notice; a request the script raises with options, its answer, one answer in progress, a request gone with its start; gates; to-dos; merges as records; everything of chat | — |
 | **Shown from generated rows; the round trip is N2.5's** | The option sets a real harness offers; a `question`'s form; a `denied` card and its minute (the time limit on a request that holds nothing is N2.4's core change), and that its end releases `team finish` and `intent done`; usage and the turn's diff; a file change's diff in a `tool` row; a real harness's `compacted` and raw frames (the fake states both, in its own shapes); `runs_model` and `runs_version` | The generator writes them in the shapes sidecar.md fixes; the cards and rows are drawn and tested from them. N2.5 (21.3) owns the proof |
-| **Shown; carried out by a later slice** | W33 "detect again": the order and its state are real, the detection is N2.6's. W34 the behaviour test: the same, N3's. `waiting_quota` (the consumer handles part of it today), an expired sign-in's fact and its row in "needs you", the restart message, the reminders: N2.6; recognizing an expired sign-in is the Codex adapter's (N2.4). Processes, leftovers and "end processes": real once N2.3 is merged, and A4 and P5 merge after it | Each of those slices has the page's check in its own acceptance |
+| **Shown; carried out by a later slice** | W33 "detect again": the order and its state are real, the detection is N2.6's. W34 the behaviour test: the same, N3's. that an agent's harness cannot be used (the quota's line, an expired sign-in's fact and its row in "needs you"), the restart message, the reminders: N2.6; recognizing an expired sign-in is the Codex adapter's (N2.4). Processes, leftovers and "end processes": real once N2.3 is merged, and A4 and P5 merge after it | Each of those slices has the page's check in its own acceptance |
 | **Not on one computer** | A second machine: "cut off since", a machine cut off under "needs you", "not delivered: desk-mini cut off", "not arrived yet", kept commands, a machine's card for another machine | The generator writes a second machine's rows; drawn from them. Behaviour is [services.md](services.md) 11.3's steps 5 to 8 |
 
 ### 21.6 The client's slices
@@ -1908,7 +1902,7 @@ what is not built yet is a guess, and the list is taken again before each slice.
 7. The page has no call into the client, and the terminal's shell gets nothing of
    workriver's in its environment: decisions 142 and 139 ("a plain login shell").
 8. Closing the client stops neither a service nor an agent: it is a window.
-9. **That a message is handed and unconfirmed is a fact and is always shown**, from the
+9. **That a message is begun and unconfirmed is a fact and is always shown**, from the
    first second, on the message ("in progress · N") and on the agent's line ("held at
    an unconfirmed message for N; n wait behind it"), in ordinary ink: decision 137.
    The orange hint past 30 s is decision 149, and apart from it.

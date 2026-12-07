@@ -5,21 +5,20 @@ The main document is [README.md](README.md); the processes and what each owns ar
 
 - **FIXED NOW** (N1 needs it): section 4.1 (tokens and principals), the brief's contents in
   section 7, section 9 (models and capability), section 11 (commands), section 12 (what the
-  data service does for an agent: taking and handing, notices and restarts; with it the
+  data service does for an agent: giving, notices and restarts; with it the
   messages of section 2 that N1's interface needs), and the decisions marked **[one-way]**
   anywhere.
 - **DIRECTION** (N2 for the sidecar and recovery, N3 for Claude): everything else. It is
   detailed and reviewed on its own before that segment starts. It says what revision 2 said
   where that is still right, and is not expanded here.
 - **N2's detail is [sidecar.md](sidecar.md)**: the process, the frames and their bounds,
-  the event position, the sidecar's file and action record, the Codex adapter, close and
+  the event position, the sidecar's file and its entries, the Codex adapter, close and
   sweep, N2's slices and its one-way doors. Wherever this file says "N2 sets it", "N2
   says" or "to settle in N2", the answer is there; where a direction section here and
   that file differ, that file holds (its section 13 lists each difference).
 - **How anything sent to an agent goes from written to dealt with is
-  [delivery.md](delivery.md)**: the states, the one table of transitions, the order. This
-  file says how the data service, the machine service and the sidecar carry it and repeats
-  none of it.
+  [delivery.md](delivery.md)**: the two lists, the rules, the order. This file says how
+  the data service, the machine service and the sidecar carry it and repeats none of it.
 
 Claude is hosted by **a Rust sidecar that speaks the local `claude`'s two-way JSON stream**.
 "Measured" below means the N0 probe (real subscription, `claude` 2.1.329 / 330 / 332) and
@@ -44,9 +43,10 @@ and is named where it changes a sentence here.
 - **The sidecar never touches the main database.** **[one-way]**
 - An agent's commands reach its own machine's service only, which passes them on. A
   command that writes is kept on the machine when the data service cannot be reached and
-  is applied when it is back; a read fails; nothing takes effect locally, so a worker and
-  a teamlead of one machine do not reach each other while it is cut off
-  ([services.md](services.md) section 7).
+  is applied when it is back; a read fails; no command takes effect locally, so a worker
+  and a teamlead of one machine do not reach each other while it is cut off
+  ([services.md](services.md) section 7). What its sidecars were given before the cut goes
+  on ([delivery.md](delivery.md) section 8).
 - A restart of the data service, for an upgrade or any reason, stops no sidecar or agent:
   the machine services keep commands and connect again. A restart of a machine service
   restarts its sidecars, which resume their sessions ([services.md](services.md) 5.3).
@@ -63,51 +63,40 @@ its machine service, which passes the frames to and from the data service as the
 | Direction | Messages |
 |---|---|
 | Sidecar → data service, at each connect | `hello {agent, generation, protocol, session?, state, turn, pending, head, harness, version?, runs_model?}` |
-| Data service → sidecar, the subscription (fixed now, section 12.1) | `owed {requests}` after each `hello`: every delivery handed to this start that has not ended, close first · `more`: something waits for this agent; no content · `ask {request}`: **one** delivery, in answer to a `take`, sent after its `handed` is committed. A request is `{action, generation, what}`, `what` one of `prompt {text}`, `stop {turn}`, `answer {request, option \| answer}` or `close`. The outer part is fixed, so the sidecar always reads the action: a `what` of a kind it does not know it reports `not_written: cannot_read` for that action ([delivery.md](delivery.md) row 14a); only an outer part it cannot read ends with its sidecar |
+| Data service → sidecar (fixed now, section 12.1) | `give {deliveries}`: after each `hello`, every delivery of this agent that is not ended; and one when it is written ([delivery.md](delivery.md) section 6). A delivery's outer part is fixed, so the sidecar always reads its id: a `what` of a kind it does not know ends `not_done`, `cannot_read`; only an outer part it cannot read ends with its sidecar |
 | Data service → sidecar, reads (N2) | `read {…}` · `request {request}` · `events {after}` |
-| Sidecar → data service | `take {free, turn?, open}`: the sidecar asks for one delivery and states its situation · `state` · `pending {added, settled}` · `turn_ended {turn, how, why?}` (it names no delivery and moves none; a turn that failed is `how: finished` with `why`: `sign_in_expired` or `failed`, section 6) · `outcome {action, how}` (for a prompt, its echo) · `used {action, turn}` (the model's first output after a prompt; either of the two makes the message `effect`) · `head` · `notice` · `quota {until?}` · `compacted` · `closed {outcome}` |
+| Sidecar → data service | `entry {id, state, result?, reason?, turn?}`: what the file's entry is now · `state` · `pending {added, settled}` · `turn_ended {turn, how, why?}` (it names no delivery and moves none; a turn that failed is `how: finished` with `why: failed`) · `unusable {reason, text?}` and `usable` (section 6) · `head` · `notice` · `compacted` · `closed {outcome}` |
 
 **The data service sends and does not wait.** Nothing it sends has a reply it waits for, except
-the reads, which answer the page's reader and write no row. A request's outcome comes back
-as a notice (section 12.1).
+the reads, which answer the page's reader and write no row. What became of a delivery
+comes back as its `entry` (section 12.1).
 
 Decided now, because the inputs' meaning rests on it **[one-way]**:
 
-- Every command that has an effect carries an **action id** and its **exact target**: a
-  prompt its agent and start; a stop its turn; an answer its request; a close its start.
-- **The sidecar keeps three durable states per action id**: `accepted` when the command
-  arrives; `possibly_issued` **before** it writes to the harness; `done` with the outcome
-  when the harness's own confirmation is in. An action id alone does not prove an effect.
-- **A sidecar acts once per action id.** A request it is given again (`owed`, after a
-  reconnect) is answered from the record, or not at all while its own write still awaits
-  confirmation. Nothing is written a second time
-  ([inputs.md](inputs.md) section 1.3).
-- There is no message that asks which state an id is in: a request given again is
-  answered from the record, and what was handed to a sidecar that is gone is `unknown`
-  ([delivery.md](delivery.md) row 17).
-- **The sidecar asks; the data service never pushes a delivery.** The sidecar sends
-  `take` when it connects, when its situation changes (its harness coming up is one such
-  change), when it reads `more`, and after each `ask`. The data service answers with one delivery that fits what the `take` says, or with nothing.
-  **The sidecar holds nothing that waits**: a message waits in the database until the
-  sidecar says it is free ([delivery.md](delivery.md) section 2).
-- **A stop and a close are acted on when they are read**, whatever is under way; after a
-  close nothing more is written to the harness (section 12.1). They come first because
-  their order numbers are the smallest, not because anything pushes them.
+- Every delivery carries its **id** and its **exact target**: a message its agent; a stop
+  a start and a turn of it; an answer a start and a request of it; a close a start.
+- **The sidecar keeps one entry per id in the agent's file**: to do when it arrives;
+  begun, durable **before** it writes to the harness; ended, with the result, when the
+  evidence is in. **It acts once per id**: a delivery given again is answered with the
+  entry as it is ([delivery.md](delivery.md) R3, R5).
+- **The data service gives; the sidecar decides.** Every delivery that is not ended is
+  given when it is written and at every `hello`. When each is done, and which first, is
+  the sidecar's alone: a message when the agent is free, by the two numbers it carries; a
+  stop, an answer and a close whatever is under way
+  ([delivery.md](delivery.md) section 5). After a close nothing more is written to the
+  harness.
 - A turn's end names the turn, how it ended (finished, interrupted, or unknown after a
-  sidecar restart), and the action that
-  started it; a turn the harness began by itself names none.
+  sidecar restart), and the delivery that started it; a turn the harness began by itself
+  names none.
 - A notice is dropped unless it came on the connection bound to that agent and start, that
   start is the present one, and its close has yet to be accounted for
-  ([permissions.md](permissions.md) section 7.1).
-- Evidence is matched to a delivery by the action id it names, or by being the only action
-  issued for that exact target ([delivery.md](delivery.md) section 5). A turn's end that says
-  "interrupted" and names no action does not say which stop caused it.
+  ([permissions.md](permissions.md) section 7.1). An `entry` is taken from the connection
+  bound to its agent (section 12.3).
 
 What N2 and N3 must show for each real harness, since the rules have a branch for each
-answer: whether a prompt is echoed with its action id; what its first output of the model is;
+answer: what its first output of the model is; which errors mean "cannot be used now" and which of them it has a read for;
 whether a sidecar can learn how a request or a turn ended; whether a post can
-carry its turn with certainty. A sidecar that stays unreachable is a visible state
-("in progress: the sidecar does not answer"), not a promise of a confirmation.
+carry its turn with certainty.
 
 The event position applied, so a repeated event after a restart is not applied twice, is
 kept per agent by the file's identity and a `seq` ([services.md](services.md) 5.1). N2
@@ -130,31 +119,30 @@ position and sends its rows there, never `raw` ([services.md](services.md) secti
 ```
 event(seq INTEGER PRIMARY KEY, generation INTEGER, turn INTEGER, kind TEXT, at TEXT, body TEXT)
   index (turn, seq), index (kind, seq)
-action(id TEXT PRIMARY KEY, kind TEXT, state TEXT, outcome TEXT, at TEXT)
 ```
+
+and the entries of what was given to the agent ([sidecar.md](sidecar.md) 4.1).
 
 - Reads are paged and bounded, by `seq`, by turn or by kind; opening a long log at its end
   does not read from the start. The page reads the output at the data service, after the
   last position it has ([services.md](services.md) 8.1).
-- The machine service opens the file read-only to send its output. **Nothing is judged
-  from the rows a dead start wrote in the agent's file: not what became of a thing handed
-  to it, not which processes it left. The file is the agent's: rows not yet sent are sent,
-  and the next start goes on writing it. `harness.json` and `launch.json` are records of
-  processes and are read as before.** Leftovers are found by workriver's marker, or by the
-  `harness.json` record (section 5).
+- The machine service opens the file read-only to send its output, and reads nothing of
+  it for a delivery. **The file is the agent's**: every start of the agent opens the same
+  file, rows not yet sent are sent, and the next start reads the entries a dead start left
+  ([delivery.md](delivery.md) R7). Which processes a dead start left is not read from it:
+  leftovers are found by workriver's marker, or by the `harness.json` record (section 5).
 - No retention in the first version. The machine page shows each file's size and the total,
   and warns above about 10 GB. Nothing is deleted, here or at the data service.
 - Claude's and Codex's own session files are not workriver's to manage.
-- **The sidecar holds no queue.** It holds what it was given and is acting on: at most one
-  message, and the stops, answers and close of its start. What waits is in the main
-  database ([delivery.md](delivery.md) section 3). Its file holds evidence of what it did
-  and saw, not the state of a delivery.
+- **The sidecar keeps what was given to its agent**, in the file, and it alone writes
+  them ([delivery.md](delivery.md) section 4).
 - No limits, cuts or budgets against a runaway agent. That is the harness's.
 
 Agent states (the sidecar reports, the data service writes `agent.state`): `starting`,
-`idle`, `working`, `blocked` (an approval waits), `waiting_quota` (section 6), `lost` (the connection
+`idle`, `working`, `blocked` (an approval waits), `lost` (the connection
 to the sidecar, or to its machine, is gone; not known dead), `stopped` (known dead; can be
-recovered), `closed`. A lost connection is not a dead process: a new start is made only
+recovered), `closed`. That its harness cannot be used now is a fact beside the state
+(section 6). A lost connection is not a dead process: a new start is made only
 after the old one is known dead or its close is accounted for (section 12.4).
 
 ## 4. Identity
@@ -231,11 +219,8 @@ Measured:
 - **workriver's own marker is the only one.** A process that nothing structural ties
   counts as the agent's when a complete read of its environment shows workriver's marker
   for this start ([sidecar.md](sidecar.md) section 6.2).
-- **At a crash, nothing is judged from the rows a dead start wrote in the agent's file:
-  not what became of a thing handed to it, not which processes it left. The file is the
-  agent's: rows not yet sent are sent, and the next start goes on writing it.
-  `harness.json` and `launch.json` are records of processes and are read as before.
-  Leftovers are found by workriver's marker, or by the `harness.json` record**
+- **At a crash, which processes a dead start left is not read from the agent's file**:
+  leftovers are found by workriver's marker, or by the `harness.json` record
   ([services.md](services.md) U16). Nothing is listed by working
   directory; for what is still out of reach the page says it can be ended by hand or by
   restarting the machine.
@@ -251,7 +236,7 @@ independent observation that ties a process to its launch: it is the tree and th
 session). For the rest the page reports what the scan cannot see. The platform calls
 really used (`KERN_PROCARGS2`, `/proc/<pid>/environ`) are verified one by one.
 
-## 6. Idle reminders, quota and an expired sign-in (direction, N2; the table is fixed)
+## 6. Idle reminders, and a harness that cannot be used now (direction, N2; the table is fixed)
 
 **Idle reminders stay.** They are scheduling of the system's resources, not workflow. The
 reasoning of the present `server/delivery/reminders.rs` holds: an agent that ends its turn
@@ -266,9 +251,9 @@ on a running task is waiting for something. Thresholds: **10 minutes**, then **3
 
 - Every reminder is an ordinary message with its one recipient; there is no other route.
   It is a system message, so its order number is 1000
-  ([delivery.md](delivery.md) section 6).
+  ([delivery.md](delivery.md) section 5).
 - **What a reminder looks at**: the agent's row is `idle`, and has been since `state_since`,
-  and carries no `sign_in_expired_at`; the tasks that name the agent, by state; its team's
+  and carries no `unusable_reason`; the tasks that name the agent, by state; its team's
   state. **For a worker there are two cases and no third** (the user's decision of 2026-12-02, «b 我觉得b逻辑上更简单»): it has a
   task, assigned or being done, and is reminded in that task's thread; or it has none, and
   the teamlead is told. A task assigned and not started is reminded exactly as one being
@@ -279,8 +264,7 @@ on a running task is waiting for something. Thresholds: **10 minutes**, then **3
   close it when none remain. Dropped: its review was dropped; close the worker.
 - Not sent when the agent is waiting on the user (a gate of its task is waiting, an approval
   is pending; the card of a denial by Codex's automatic review counts for at most its 1
-  minute, [sidecar.md](sidecar.md) section 5.5) or `waiting_quota`, nor while its
-  `sign_in_expired_at` is set (the user's decision of 2026-12-06: as for `waiting_quota`);
+  minute, [sidecar.md](sidecar.md) section 5.5), nor while its `unusable_reason` is set;
   **nor when a close of it was written, or its team is `stopped`**.
 - One row in `reminder` per reminder sent (`subject_id`, `kind`, `stage`, `idle_since`), so
   none is sent twice for one idle period. The subject is the task for the first row of the
@@ -289,7 +273,7 @@ on a running task is waiting for something. Thresholds: **10 minutes**, then **3
   (section 12.1 item 1): an agent that went to work, was closed or got a task meanwhile is
   not reminded.
 - The timer is a deadline set when the agent becomes idle, not a poll. **An agent whose
-  `sign_in_expired_at` another agent's turn clears while it is `idle`** (the manager's
+  `unusable_reason` is cleared while it is `idle`** (the manager's
   rule): it did not just become idle, so the consumer, applying the unit that clears the
   fact, sets its deadline, and both thresholds of that idle period count from the
   clearing, not from `state_since`. The period and the `reminder` row's `idle_since` stay as they are; the
@@ -301,53 +285,42 @@ on a running task is waiting for something. Thresholds: **10 minutes**, then **3
   model the team records a merge when it has merged, and a request with no result is
   plain on the page.
 
-**Quota exhausted**: the product records and shows, nothing else. The agent's state becomes
-`waiting_quota` with `quota_until`; the machine's `machine_harness` row gets the quota state;
-a message goes into the task's thread to the teamlead (an agent with no task: the intent
-channel; a blind worker: always its review's thread; the teamlead itself: to the manager,
-in the same place; a manager: the project channel, to the user). A later notice that gives
-the time fills `quota_until` and posts nothing more (section 12.3). No automatic switch of
-model, no automatic new worker, no "wake at reset": **workriver sends no prompt of its
-own** (the user's decision 89). While the quota is used up the sidecar's `take` says it is
-not free, so no message is handed and messages wait in the database. The agent leaves
-`waiting_quota` by itself when its harness says the account may be used again: it is
-`idle` again, the sidecar takes, and waiting messages are handed by the ordinary rule. The
-message whose turn hit the limit is not sent again ([sidecar.md](sidecar.md) section 8.2).
+**A harness that cannot be used now** (decision 177: one rule for the quota used up, an
+expired sign-in and the like). What the sidecar does is [delivery.md](delivery.md) section
+5: it is not free, the message whose turn failed so stays to do, and once a minute, while
+a message is to do, it asks the harness or tries with that message. **workriver sends no
+prompt of its own** (decision 89); no automatic switch of model, no automatic new worker.
+The product records and shows:
 
-**An expired sign-in** ([services.md](services.md) U26) **is a fact beside the ordinary
-state `idle`**, not a state and not a wait that something releases. When the adapter sees
-a turn fail with an error it recognizes as an expired sign-in, the sidecar reports that
-turn's end as `turn_ended` with `why: sign_in_expired`; any other error is a failed turn,
-`why: failed`. The sidecar holds no mark for it: the agent is `idle` as the sidecar
-reports it, and `take.free` is as for any idle agent. The data service, applying that
-notice, sets `agent.sign_in_expired_at` (kept, not moved, when already set). A turn of
-any agent of that machine and harness that ends normally (`turn_ended` with `how:
-finished` and no `why`) clears it, in the unit that applies it (12.3, S6), on every agent
-there, closed ones too, not only its own (the user's «a» of 2026-12-06): one success shows
-the sign-in works. **No message is posted for it**: the message above is for quota alone.
-"Needs you" has one line per machine and harness while some agent there, not closed,
-carries `sign_in_expired_at`, with since when (the earliest); it has no control, and it
-leaves when no such agent does. workriver sends no prompt for it either.
-
-What the user will see:
-
-- An agent stopped in the middle of a task does not go on by itself. The turn failed; the
-  message that started it counts as delivered and is not sent again. It gets no idle
-  reminder while its `sign_in_expired_at` is set, so after signing in again it goes on
-  when a message reaches it. Once a turn of an agent of that machine and harness ends
-  normally the fact is cleared on all of them, and their reminders are as before (an
-  idle one's counted from the clearing, above).
-- A message handed while the sign-in is expired is a failed turn. It is shown delivered,
-  stays in the session's history, and the agent sees it at a later successful turn. With
-  several waiting, each fails in turn.
-- After the user authenticates again, the "needs you" line stays until a turn there
-  succeeds.
-- Whether a harness picks up the new authentication without a restart has not been
-  measured; nor has it been measured that the agents of one machine and one harness share
-  one sign-in, which clearing all of them on one success assumes. A known consequence, with
-  no check against it: a turn that began before the sign-in expired and ends normally
-  after it clears the fact though the sign-in is still expired; the next failed turn sets
-  it again, so the "needs you" line leaves and comes back with a later "since".
+- **One fact beside the ordinary state**: `agent.unusable_reason` (`quota`, `sign_in`:
+  the adapter's list) and `agent.unusable_since`. The sidecar's `unusable` sets it (kept,
+  not moved, when already set with that reason); the turn that failed ends after it as
+  any failed turn, and the agent is `idle`.
+- **Cleared** by the agent's own `usable` (its read said so, or a turn of it got through),
+  or by a turn of any agent of that machine and harness that ends normally (`turn_ended`
+  with `how: finished` and no `why`), in the unit that applies it (12.3, S6), on every
+  agent there, closed ones too: one success shows the harness can be used.
+- **Who is told, by reason.** `quota`: one message when the fact is set, in the task's
+  thread to the teamlead (an agent with no task: the intent channel; a blind worker:
+  always its review's thread; the teamlead itself: to the manager, in the same place; a
+  manager: the project channel, to the user), and the machine's `machine_harness` row
+  says `exhausted` while an agent there carries it. `sign_in`
+  ([services.md](services.md) U26): no message; "needs you" has one line per machine and
+  harness while some agent there, not closed, carries it, with since when (the earliest);
+  it has no control.
+- **An agent stopped in the middle of a task goes on by itself only if a message is to
+  do**: the one whose turn failed before the model said anything, or one that came after.
+  With none (the turn failed after the model had answered) nothing is asked and the fact
+  stays, also after its cause is gone, until a message reaches the agent, which is asked
+  or tried at once, or another agent there gets a turn through; it gets no idle reminder
+  meanwhile. When the fact is cleared its reminders are as before (an idle one's counted
+  from the clearing, above).
+- Not measured: whether a harness picks up a new authentication without a restart; that
+  the agents of one machine and one harness share one account, which clearing all of them
+  on one success assumes. A known consequence, with no check against it: a turn that
+  began before the cause and ends normally after it clears the fact though the harness
+  still cannot be used; the next failed turn sets it again. What is to be measured before
+  this is built is [delivery.md](delivery.md) section 10.
 
 ## 7. Recovery (direction, N2)
 
@@ -362,16 +335,11 @@ N3's: ahead of N3, in three resumes the answers did not follow a guide given wit
 resume (sidecar.md 10.1, row 8).
 
 Before the new start, what the dead one left running is ended (the user's decision 94).
-**Nothing is judged from the rows a dead start wrote in the agent's file: not what became
-of a thing handed to it, not which processes it left. The file is the agent's: rows not
-yet sent are sent, and the next start goes on writing it. `harness.json` and
-`launch.json` are records of processes and are read as before. Leftovers are found by
-workriver's marker, or by the `harness.json` record** (section 5). When it is up, the agent is told by one system message in its place
+Leftovers are found by workriver's marker, or by the `harness.json` record (section 5). When it is up, the agent is told by one system message in its place
 that it was restarted and that what it had left running was ended where workriver could
-find it (decisions 90, 94). [sidecar.md](sidecar.md) section 9 has both. **What was handed
-to the dead sidecar is `unknown` and its sender is told** ([delivery.md](delivery.md)
-section 5.2), so the new start has nothing in progress; what waited for the agent waits
-on, with its numbers, and is handed to it.
+find it (decisions 90, 94). [sidecar.md](sidecar.md) section 9 has both. **The new start opens the agent's
+file**: what the dead one had begun without evidence it states `unknown`, and the sender
+is told then; the messages still to do go on ([delivery.md](delivery.md) R7).
 
 - A manager and a teamlead are recovered by workriver (X10). **A worker whose sidecar
   was ended by its machine service's restart gets its new start in the unit that records
@@ -380,7 +348,7 @@ on, with its numbers, and is handed to it.
   its teamlead sees it `stopped` and decides whether to resume it or replace it. For a different blind reviewer, the teamlead drops the task and
   makes a new blind review (§11).
 - **Closed is not recovered.** A close that was written (its delivery row: there is no
-  fence; [inputs.md](inputs.md) section 2.4) closes that agent: recovery leaves it alone. A close asked while the agent is starting waits as a delivery (the user's decision 86): it is handed when the start binds, first in what is owed, and the sidecar closes at once; a start is not called back. **A manager or teamlead the user closed stays closed until the user starts it
+  fence; [inputs.md](inputs.md) section 2.4) closes that agent: recovery leaves it alone. A close asked while the agent is starting waits as a delivery (the user's decision 86): it is given when the start binds, and the sidecar closes at once; a start is not called back. **A manager or teamlead the user closed stays closed until the user starts it
   again**, and so does one whose processes the user ended because it did not answer (the
   user's decision 95: its line shows a start button); the manager may not restart a teamlead the user closed. One that died by itself
   is recovered as before. While a teamlead is closed its intent shows it, and its workers
@@ -406,7 +374,7 @@ on, with its numbers, and is handed to it.
   ([services.md](services.md) 6.2). X2 marks a live team `stopped` if its intent is
   abandoned, and closes each agent of a `stopped` team still not `closed`. A machine's
   connection begins with a look at its agents (services.md 5.3), and the consumer settles
-  what is owed under section 12.2. A bound sidecar reports its running state; without a
+  what it owes under section 12.2. A bound sidecar reports its running state; without a
   binding, a running row becomes `stopped` if observed dead and `lost` otherwise. Nothing
   is recovered from `lost`.
 - `workriver brief` reads the database only and prints, for the caller's role, all a new
@@ -503,7 +471,7 @@ only, never to refuse.
   intent that needs one is delegated there ([data.md](data.md) section 6.1).
 - Nothing about capability blocks a delegation or a start. A failure is reported as it is
   (`team.fail_reason`).
-- A quota time that has passed, or was never given, is shown as "last seen".
+- A harness's limit is shown with when it was last met ("last seen").
 
 ## 10. Install, upgrade, autostart (direction; the rule is the user's)
 
@@ -592,88 +560,48 @@ workriver account password     # on the always-on machine: makes the account or 
 A machine is joined by two values of its configuration file, the always-on machine's ssh
 address and the machine's id: no command.
 
-## 12. `agents`: taking and handing, notices and restarts — FIXED NOW
+## 12. `agents`: giving, notices and restarts — FIXED NOW
 
 N1's `agents` module is built to these rules, and N2 puts the sidecar under them. They add
-to sections 2 to 7 and change none of the fixed parts: the tokens, the action record and its
-three states, the tuple (agent, start, turn). This section moves into "now" the part of
-section 2's protocol that N1's interface needs (12.8); the rest of it stays N2's.
+to sections 2 to 7 and change none of the fixed parts: the tokens, the tuple (agent,
+start, turn). This section moves into "now" the part of section 2's protocol that N1's
+interface needs (12.8); the rest of it stays N2's.
 
-### 12.1 Who decides what: the sidecar takes; in the data service one dispatch, one queue, one consumer
+### 12.1 Who decides what: the sidecar decides; in the data service one dispatch, one queue, one consumer
 
-The user's decision 83 made the connection a subscription: the sidecar subscribes to the
-data service, through its machine service. Decisions 102 to 106 say what it carries:
-**what waits for an agent waits in the database, the sidecar asks for one delivery at a
-time and says its situation, and the data service records `handed` and then gives one**
-([delivery.md](delivery.md) section 2). **Nothing in the data service is decided at one
+**The data service gives every delivery that is not ended to its agent's sidecar and
+records what the sidecar states; when a thing is done, and which first, is the sidecar's**
+([delivery.md](delivery.md) R1 to R6). **Nothing in the data service is decided at one
 moment and carried out at a later one**: no step of it spans two units of work with a wait
 between them.
 
 1. **What is sent to an agent is a delivery row, and the data service never calls a
    sidecar and waits for it.** The row is written with the thing, in one unit
-   ([delivery.md](delivery.md) row 1; [services.md](services.md) 6.1), which checks, once,
-   what is recorded about it (the exact target, the start, whether a close of it was
-   written, the team, the recipient's scope).
+   ([delivery.md](delivery.md) R1), which checks, once, what is recorded about it (the
+   exact target, the team, the recipient's scope).
 
    | Sent to an agent | Its row | The data service's part |
    |---|---|---|
-   | A message, an answer, a stop, a close | `delivery`, by the rows of [delivery.md](delivery.md) section 4 | `more`; the answer to a `take`; applying the sidecar's reports; settling a dead start's |
+   | A message, an answer, a stop, a close | `delivery` | `give`; applying the sidecar's `entry`; for a close of a start known dead, the order to its machine service (item 4) |
    | A launch | The agent's row `starting` at a start number: the claim (12.4) | An order to its machine service (item 5; [services.md](services.md) 6.2) |
 
    A user-ordered sweep of the named processes is an order to that machine's service too
    (12.2).
-2. **The sidecar's connection is its subscription.** Three frames go down it:
-   - **`owed`**, once after `hello` binds a connection (12.3, S1): every delivery handed
-     to that agent's present start that has not ended, close first. It is how a sidecar
-     that reconnects, or a data service that restarted, come to the same view. **A
-     waiting close of that start is handed in the binding's own unit and is in it**
-     ([delivery.md](delivery.md) section 9): a close always fits, so the binding is its
-     take.
-   - **`more`**: "something waits for your agent". It carries nothing. It is sent to a
-     bound sidecar after a unit that made a delivery `waiting` for its agent.
-   - **`ask`**: one delivery with its content, sent **only in answer to a `take`** and
-     only after the unit that made it `handed` has committed.
-
-   Sending does not wait: the data service writes to the connection and goes on, and a
-   connection that cannot take the write is dropped (it is then a lost connection, 12.2).
-   A frame that was lost is made good: a lost `more` by the sidecar's next `take` (it
-   takes at every change of its situation), a lost `ask` by the next `owed`. A request
-   given twice has one effect, by its action id.
-3. **The sidecar decides when it can take, and the data service decides which.**
-   - The sidecar sends **`take {free, turn?, open}`**: whether a message can be written
-     now, the turn a stop can be carried out on now, the open requests. It sends one when
-     it has bound and read `owed`, when its situation changes (**the harness comes up**, a
-     turn starts or ends, **the harness names its turn**, a request opens or settles, the
-     account may be used again), when it reads `more`, and after each `ask`.
-   - On a `take` the consumer, in one unit: reads the agent's waiting deliveries in order
-     (order number, then written number) and takes the first that fits: a close always; a
-     stop whose turn is `take.turn`; an answer whose request is in `take.open`; a message
-     when `take.free` and no other message of that agent is `handed`. It writes
-     `handed`. After the commit it sends `ask`. When nothing fits it
-     writes and sends nothing.
-   - **The data service reads the situation from the `take` and from nowhere else.** It does not
-     read `agent.state` to hand, does not wait for an agent to be idle, and does not look
-     for agents that are free.
-   - **A stop and a close need no rule of their own.** They take effect when they are
-     read, also in the middle of a turn. **A stop is handed only when it can be carried
-     out** (decision 137): `take.turn` is stated once the harness has named its turn, so a
-     stop given while a prompt is written and not yet answered waits in the database, and
-     the sidecar's next `take` brings it ([sidecar.md](sidecar.md) section 4.5). Read, it
-     interrupts the turn it names; "already ended" is only for a turn that is not the
-     running one. A close ends the turn, the harness and
-     the group (section 5).
-   - **After it has read a close of its start the sidecar writes nothing more to the
-     harness.** For what it was given before, it reports the recorded outcome or, when
-     confirmation can no longer come, settles it before reporting `closed`. A sidecar that
-     finds a close in `owed` before it started its harness starts none. No delivery is
-     handed after the close was written: the others ended in the close's own unit.
-   - An answer is written if its request is open, and is "not written" if it has ended.
-   - **Every delivery it was given gets exactly one outcome, as a notice** (12.3). A
-     close's outcome is the `closed` notice, after the others'.
-
-   So "a close" and "a prompt written" are ordered in one place each: the database orders
-   what is handed, and the one process that writes to the harness orders its writes. The
-   same holds for a team's stop: X2 writes a close delivery for each of its agents.
+2. **One frame goes down a sidecar's connection for deliveries: `give`.** After the
+   commit of a unit that wrote a delivery, or set `void_at` on one, it is sent to the
+   agent's bound sidecar; after `hello` binds a connection (12.3, S1), one `give` carries
+   every delivery of that agent that is not ended, read then from the rows. The data
+   service tracks nothing it sent. Sending does not wait: the data service writes to the
+   connection and goes on, and a connection that cannot take the write is dropped (it is
+   then a lost connection, 12.2). A frame that was lost is made good by the next `hello`.
+3. **The sidecar decides, and states.** It keeps what it was given as entries of the
+   agent's file, does each when its condition holds ([delivery.md](delivery.md) section
+   5) and sends `entry` when an entry changes and for each delivery of a `give`. The data
+   service does not read `agent.state` to give, does not wait for an agent to be idle and
+   does not look for agents that are free. **After it has begun a close of its start the
+   sidecar writes nothing more to the harness**; a sidecar that finds a close in its first
+   `give` starts no harness. The same holds for a team's stop: X2 writes a close delivery
+   for each of its agents.
 4. **In the data service: one dispatch out, and one queue with one consumer in.** The
    user's decision 85 (the words and the sketch are in [README.md](README.md) section 3.4).
 
@@ -711,50 +639,24 @@ between them.
      notice waits behind more than that number of its. The data service's own events are
      few by construction: one "rows changed" and one deadline per agent.
 
-   **What moves a delivery's state: the unit that writes its thing, and three steps of
-   the consumer. Nothing else.**
+   **What changes a delivery's row: the unit that writes its thing, and one step of the
+   consumer.**
 
    | Step | On | In one unit | Then |
    |---|---|---|---|
-   | **The write** | The command, the page's request or the reaction that writes the thing | The thing and its delivery row: `waiting`, `unclaimed`, `moot` or `taken_back`, with its written number; ends by row 9 what a close written there makes moot ([delivery.md](delivery.md) rows 1 to 4, 6a, 6c, 9). A take-back is decided in the unit that asks it (rows 4, 8, 20). Nothing is picked up later by a pass | Sends `more` to the bound sidecar of each agent that got a waiting delivery |
-   | **A take** | `take` on the bound connection | Hands at most one (item 3; row 7). The unit reads the thing's `void_at` first: a thing taken back is `taken_back` and is not handed | Sends `ask` |
-   | **A report** | A notice on the bound connection (12.3) | **One unit**: what it says of the agent (12.3), its delivery entry ([delivery.md](delivery.md) section 5.1; rows 13 to 16 with 14a, 21, 24 and 25, with what follows: a request settled, the failure notice of row 24) and the notices' position ([services.md](services.md) 5.1). The unit checks, inside, that the connection's start is the row's present one, for every live frame (a `take` and a frame it does not know included); else it is refused and the binding ends. A live frame whose start's close is accounted for changes no delivery: it only moves the position. | — |
-   | **A death** | An observation that says a start is known dead (12.2), from any state of its row (`starting` included: a launch with a close of it written is recorded `stopped`) | What was handed to it is `unknown` (row 17). Nothing is judged from the rows a dead start wrote in the agent's file: not what became of a thing handed to it, not which processes it left. The file is the agent's: rows not yet sent are sent, and the next start goes on writing it. `harness.json` and `launch.json` are records of processes and are read as before. | Its close is carried out by the pass (next table) |
+   | **The write** | The command, the page's request or the reaction that writes the thing | The thing and its delivery row, `waiting` with its two numbers (or `not_done`, `not_visible`, [delivery.md](delivery.md) section 4). A take-back sets `void_at` and decides nothing | Sends `give` to the agent's bound sidecar |
+   | **A statement** | `entry` on a connection bound to that agent | A row of that agent that is not ended takes what is stated; an ended row does not change. With `not_done` or `unknown`, the one message to its sender ([delivery.md](delivery.md) section 9); with what follows of an answer, the request settled | — |
 
-   **What the data service owes deliveries is read in the pass, from the delivery rows**,
-   never from the agents' rows plus the consumer's memory. On "rows changed", and at the
-   data service's start, the pass pages every delivery that has not ended, by agent and
-   start (in progress, a close waiting or handed, an answer or a stop waiting) and by agent
-   alone (a message waiting), also after the agent moved on, and reads the agent's row to
-   know whether its object is gone. It is settled before the next holder takes or the next
-   start is claimed: a claim reads, in its unit, that nothing of the present start is
-   unsettled (12.4). The read seeks, in each kind's own index, the next (agent, start)
-   after the last one read, so a page costs its keys and not
-   the deliveries behind them. The same holds for the roles' channels. **Every paged read
-   gives its page and where the next one starts** (none only at its end): no reader infers
-   the end from how many came, and no provider gives fewer than it was asked without saying
-   so. **The pass's reads are one walk**: a pass reads a few pages of each, and the walk goes
-   on at once (its own continuation, no change of rows) from where each read stands, until
-   every read reached its end. A change of rows that comes while the walk is under way may
-   be behind a read's cursor: once every read reached its end, one more whole walk follows.
-   A walk that ended on rows that did not change is not continued. For
-   each:
+   **A death writes nothing of a delivery.** The rows stay as they are, and the agent's
+   next start states what its file holds ([delivery.md](delivery.md) R7).
 
-   | The rows show | The pass, each in its own unit |
-   |---|---|
-   | (b) Anything not ended of a start the agent row shows closed (`closed_generation` with `close_outcome`), whether or not its sidecar is still bound | The agent is closed, one event: every close of it takes effect from the recorded outcome (row 6c's `effect`, as for `closed`) and what waits for the agent ends by row 9 |
-   | (a) Deliveries in progress handed to a start that is dead (below the row's, or the row `stopped`/`closed`), none of it bound | Settled as for a death: `unknown` (row 17). Nothing is judged from the rows a dead start wrote in the agent's file: not what became of a thing handed to it, not which processes it left. The file is the agent's: rows not yet sent are sent, and the next start goes on writing it. `harness.json` and `launch.json` are records of processes and are read as before. An answer or a stop of it that waits ends as `harness_gone` |
-   | (c) A close of a start known dead | **The data service takes**: its own entry (row 18, a hand by the data service). A close `handed` to that dead start **is** the sweep in progress: the pass owes that machine the sweep of the start's marker, **under the close's own action id**, given at every connection while owed and acted on once ([services.md](services.md) 6.2); on `Swept`, only while the close its action id names is still handed to that start, row 18a, and the close's outcome is recorded in the same unit; an end that names no such close changes nothing |
-   | (d) A role's message `unclaimed` | Each in its own unit: claimed when the role has a holder (row 3), or ended by row 9 (`intent_abandoned` when the intent's team is stopped); one that cannot be yet holds only itself. The channels are paged on an index of their own columns |
-
-   Neither a mark in memory ("settled") nor `more` triggers any of these: `more` is for a
-   bound sidecar only.
-
-   **There is no walk of waiting messages and no look at who is idle.** The write asks
-   nothing about any agent's state, so it is never held up by one; which delivery an agent
-   gets is decided at its own `take`, from one index
-   ([data.md](data.md) section 6.1). An agent with no bound sidecar gets no `more` and
-   takes nothing: its deliveries wait.
+   **A close of a start known dead** (12.2) is the one delivery the data service acts
+   on: the pass owes that machine the sweep of the start's marker, **under the close's own
+   id**, given at every connection while the close is not ended and acted on once
+   ([services.md](services.md) 6.2); on `Swept` the close is `effect` and the close's
+   outcome is recorded on the agent's row, in one unit ([delivery.md](delivery.md) R8). The
+   pass reads these from the delivery rows (the closes that are not ended, by agent and
+   start) and the agent's row, never from the consumer's memory.
 
    **The rest of the pass.** On "rows changed", and once at the data service's start, the
    consumer also reads the agents whose close is not accounted for and, for each, **in
@@ -762,51 +664,30 @@ between them.
    the start of a claim (item 5), the recovery, and the other rows of `agents` in code.md
    section 2's table.
 
-   **The way out has no queue in the data service.** The dispatch is the consumer's own step and
-   holds no state: after a unit returns it writes to **that agent's bound connection and
-   to no other**: `owed` when S1 binds, `more` after a write, `ask` after a take.
-   **Nothing is sent to every sidecar for each to discard**: a blind worker's sidecar, and
-   later a sandbox agent's, must not receive another agent's content, so what an agent's
-   sidecar receives is selected from the rows by the agent, in the data service.
-
-   **The dispatch keeps no list of which agent a delivery goes to** (the user asked, and
-   agreed with this answer). Two things answer "where does it go":
-   - *Which agent a delivery is for* is on its own row. The dispatch reads "what is handed
-     to agent X" and "what waits for agent X" from rows.
-   - *Which connection agent X's sidecar is on* is a map in the consumer's memory. Only the
-     consumer writes it, when it handles a `hello` or a connection's end, both events of
-     the one queue. It holds no worker and causes no action by itself. If it is wrong or
-     empty (a dead connection, a restart) a send fails and nothing else happens: the
-     sidecar's next `hello` binds again, `owed` gives what was handed, and its `take`
-     gets what waits.
-     Two connections for one agent at once: the later `hello` takes the binding, the
-     earlier connection is ended and nothing more is sent on it. Tokens are per start, so
-     a connection of another start never binds.
-
-   The sketch draws the dispatch as its own box, and it is its own function; it is not a
-   second task. As the consumer's step, the order is:
-   - On a binding, `owed` is the first thing written; no `ask` goes before it.
-   - **`handed` is committed before `ask` is written**, always. A data service that dies
-     between the two leaves a delivery `handed` that the sidecar never saw; `owed` gives
-     it at the next binding.
-   - **A delivery is not given after its outcome was applied**: it has ended and is in no
-     `owed`.
-   - A `take` is answered after the events that were in the queue before it. Item 22 of
-     [perf.md](perf.md) measures the user's press to the sidecar's act for a stop and a
-     close while notices arrive. Should it matter, `more` can carry the stop or the close
-     ([delivery.md](delivery.md) section 9); nothing stored changes.
+   **The way out has no queue in the data service.** The dispatch is the consumer's own
+   step and holds no state: after a unit returns it writes `give` to **that agent's bound
+   connection and to no other**. **Nothing is sent to every sidecar for each to discard**:
+   a blind worker's sidecar, and later a sandbox agent's, must not receive another agent's
+   content, so what an agent's sidecar receives is selected from the rows by the agent, in
+   the data service. Which agent a delivery is for is on its own row. Which connection an
+   agent's sidecar is on is a map in the consumer's memory, written only by the consumer
+   when it handles a `hello` or a connection's end; if it is wrong or empty a send fails
+   and nothing else happens: the sidecar's next `hello` binds again and its `give` brings
+   everything. Two connections for one agent at once: the later `hello` takes the
+   binding, the earlier connection is ended and nothing more is sent on it. Tokens are per
+   start, so a connection of another start never binds. On a binding, that `give` is the
+   first thing written. Item 22 of [perf.md](perf.md) measures the user's press to the
+   sidecar's act for a stop and a close while notices arrive.
 
    **What orders events across agents is the queue**: the order in which their sources
    put them in. A connection's notices keep their order; two connections' notices have no
-   order but the queue's, and no rule reads one. For one agent, what is handed
-   first is the two numbers' and nothing else's.
+   order but the queue's, and no rule reads one.
 
    **The consumer's memory** is its own and no record (12.7): per agent, its binding (the
    connection, the start, the binding's file) and the frames held for it; a launch
    failure not yet written (a child's exit, item 5). The connections' map. The agents
    whose row it could not read when it began. The report it is applying (a panic counts
-   it, sidecar.md 3.5). The walk under way: where each of its reads stands, and whether a
-   change came meanwhile. Of the orders it gave, only those whose outcome has not come on
+   it, sidecar.md 3.5). Of the orders it gave, only those whose outcome has not come on
    their machine's present connection: an order is given again at every connection while
    it is owed, and the machine service acts once per id ([services.md](services.md) 6.2).
    Only the consumer reads or writes this memory, so no lock guards it.
@@ -818,7 +699,7 @@ between them.
      the write connection without a long wait. While it holds the connection the consumer
      may stall for every agent.
    - `publish` writes into the connection's buffer and returns; a connection that cannot
-     take the write is dropped. N2's buffer must admit the largest single `owed`, so a
+     take the write is dropped. N2's buffer must admit the largest single `give`, so a
      new binding can take its first write.
    - An order (a start, an end, a sweep) is given after the commit and the consumer goes
      on; what came of it comes back as an event, by its id.
@@ -832,12 +713,11 @@ between them.
 
    **A handling that fails** (a store fault) is logged; the consumer ends that agent's
    binding, sets its deadline and goes on with the next event, so the others are still
-   handled. A binding that ended on a report is counted by that report's `seq` (an outcome
-   given again included) in a row (`agent_stuck`, [data.md](data.md) 6.1); a panic while it
+   handled. A binding that ended on a report is counted by that report's `seq` in a row (`agent_stuck`, [data.md](data.md) 6.1); a panic while it
    is applied counts too, and a binding that ends normally breaks the streak. From the third
    in a row on the same `seq`, that one report is passed over (not applied, the notices'
    position moved past it), live or replayed, and the agent shows it; everything else of
-   that sidecar is applied, `take` works and a close's outcome is recorded. The data
+   that sidecar is applied, its entries included, and a close's outcome is recorded. The data
    service's start keeps the row (sidecar.md 3.5). **A consumer that panics** is 12.7's
    row: the same path as a restart of the data service, after the panic is counted.
 
@@ -846,11 +726,11 @@ between them.
    | Columns | Written by | How |
    |---|---|---|
    | **What is asked.** The claim: `generation` (the start number), `state = starting`, the manager's `launch_try`, and what claiming resets (12.4). A close asks by its delivery row alone (12.6): the agent row has no fence | The command or reaction that asks (X1, X10, X12, T6a, T14, T17). The consumer also claims when it observes a `starting` start dead with nothing of it unsettled (12.2, 12.4) | One unit, under 12.4's conditions read in that unit |
-   | **What is so.** Every other value of `state`; `state_since`, `turn`, `ended_turn`, `session`, `runs_model`, `runs_version`, `start_error`, `quota_until`, `sign_in_expired_at`, `closed_generation` with `close_outcome` when a close is accounted for, and the tokens' end at a close | The consumer alone | One unit per notice or observation, by 12.3 and 12.2 |
+   | **What is so.** Every other value of `state`; `state_since`, `turn`, `ended_turn`, `session`, `runs_model`, `runs_version`, `start_error`, `unusable_reason`, `unusable_since`, `closed_generation` with `close_outcome` when a close is accounted for, and the tokens' end at a close | The consumer alone | One unit per notice or observation, by 12.3 and 12.2 |
 
    **No command and no reaction writes what is so**, and none reads it to carry something
    out later. A reaction that goes over many agents (X2, X14) writes each agent's
-   row in that agent's own unit; `more` follows from the commit. `work`, `inputs`
+   row in that agent's own unit; `give` follows from the commit. `work`, `inputs`
    and chat ask for something about an agent by writing their own row (the thing, with
    its delivery) or, for a claim, through `agents`' function in their
    unit; they never write what is
@@ -864,11 +744,10 @@ between them.
    ([services.md](services.md) 6.2): its id is the agent and the start number, and the
    machine service starts it at most once, so a start is spawned once whatever the order
    of events. The machine service reports that it spawned the child or could not, then the
-   launch's time left, and observes the child. The first `hello` binds and gets `owed`; the
+   launch's time left, and observes the child. The first `hello` binds and gets its `give`; the
    row stays `starting`, including when a close of it was written. Before the harness starts, `hello` reports
-   `starting` and omits the session, model and version. Only after reading `owed` does the
-   sidecar start its harness. A close in it (a waiting close is handed at the binding,
-   X2's for a stopped team included) goes first: it starts no harness and S7 accounts for
+   `starting` and omits the session, model and version. Only after reading that `give` does the
+   sidecar start its harness. A close in it (X2's for a stopped team included) goes first: it starts no harness and S7 accounts for
    the close. Otherwise X11 completes
    on the first report that the harness is up, with its session, model and version. A
    spawn that could not be made, `state stopped` or the present child's exit before that
@@ -886,17 +765,15 @@ anyone's (authorization, the page, a refusal at the entry); a read decides at mo
 own unit writes.
 
 **One agent never waits for another's sidecar.** The data service makes no call that
-waits, so there is nothing to bound in a row of reactions; each sidecar takes for its own
-agent. An agent's event waits only behind the short handlings before it in the one queue
-(item 4). What N2 still bounds: the connection's write buffer, a connection's share of the
-queue, and how long a silent connection counts as bound.
+waits; each sidecar decides for its own agent. An agent's event waits only behind the
+short handlings before it in the one queue (item 4). What N2 still bounds: the
+connection's write buffer, a connection's share of the queue, and how long a silent
+connection counts as bound.
 
-**Nothing is in doubt in the data service.** A delivery handed and without an outcome is
-in `owed` at the next `hello`; the sidecar answers from its action record. The data
-service keeps no deadline for a delivery and asks nothing again by a timer
-([delivery.md](delivery.md) section 7). With no sidecar connected what waits stays
-`waiting` and the page shows "not delivered"; what was handed shows "in progress". A close
-is then not immediate: 12.2 decides what is known.
+**Nothing is in doubt in the data service.** It keeps no deadline for a delivery and asks
+nothing again by a timer. With no sidecar connected a row stays as it is, and the page
+shows the agent's state beside it ([delivery.md](delivery.md) section 9). A close is then
+not immediate: 12.2 decides what is known.
 
 There is one data service, so one queue and one consumer for every agent of every
 machine. It takes a lock of its own in the place where the database is at its start and
@@ -915,20 +792,18 @@ For an agent and a start there are three answers:
 
 | Who asks | `alive` | `dead` | `not known` |
 |---|---|---|---|
-| The consumer, on the observation of a row `idle`, `working`, `blocked`, `waiting_quota` or `lost` (at its machine's connection, and when the agent's connection ends) | Nothing. Whether it is idle or working is the sidecar's to say (`hello`, 12.3): **the check never writes `idle` or `working`** | `stopped` | `lost`; a row already `lost` stays |
-| A row `starting` whose sidecar has not bound (X25, X11) | Its `hello` binds and gets `owed`. If its harness is already up, it reports that after `owed` for X11 | A new start is claimed only with no close of it waiting or handed (12.4) | Stays `starting` until the next observation or the launch's deadline |
-| A message, an answer or a stop handed to that start (X6, X7) | In `owed`; the sidecar's report settles it | `unknown` ([delivery.md](delivery.md) row 17), in the unit that records the death. Nothing is judged from the rows a dead start wrote in the agent's file: not what became of a thing handed to it, not which processes it left. The file is the agent's: rows not yet sent are sent, and the next start goes on writing it. `harness.json` and `launch.json` are records of processes and are read as before. | Stays in progress |
-| A message, an answer or a stop that waits | Handed at a `take` when it fits | A message keeps waiting for the agent, and its next start is handed it; an answer or a stop is `moot` (row 9) | Stays `waiting` |
-| A close that waits or was handed | In `owed`; the sidecar closes at once | **The data service carries it out**, in two steps: a waiting close is committed `handed` first (row 18: its own hand, so the page says "in progress"); then it orders the sweep of the start's marker under the close's action id (below) and writes `effect` on `Swept` (row 18a) | Stays as it is. Nothing is ended on a guess |
+| The consumer, on the observation of a row `idle`, `working`, `blocked` or `lost` (at its machine's connection, and when the agent's connection ends) | Nothing. Whether it is idle or working is the sidecar's to say (`hello`, 12.3): **the check never writes `idle` or `working`** | `stopped` | `lost`; a row already `lost` stays |
+| A row `starting` whose sidecar has not bound (X25, X11) | Its `hello` binds and gets its `give`. If its harness is already up, it reports that after it for X11 | A new start is claimed only with no close of it that is not ended (12.4) | Stays `starting` until the next observation or the launch's deadline |
+| A delivery of the agent that is not ended, but a close | Given at `hello`; the sidecar's `entry` says what it is | Stays as it is. The agent's next start states it ([delivery.md](delivery.md) R7) | Stays as it is |
+| A close that is not ended | Given; the sidecar closes at once | **The data service has it carried out**: it orders the sweep of the start's marker under the close's id (below) and writes `effect` on `Swept` ([delivery.md](delivery.md) R8) | Stays as it is. Nothing is ended on a guess |
 | Recovery (X10), `agent resume` (T17), a start again (X1, X12) | — | They act on a row `stopped`, or on a close accounted for; only `dead`, or the close's own outcome, writes those | Nothing: a `lost` agent is not recovered, resumed or started again |
 
-The sweep is owed while the rows say so: **the machine service runs one execution per
-action id** and answers a second order with the one that runs or with the recorded
+The sweep is owed while the rows say so: **the machine service runs one execution per id** and answers a second order with the one that runs or with the recorded
 outcome ([services.md](services.md) 6.2; sidecar.md 6.0, rule B). Passes leave the close
 as it is, and the consumer goes on with the queue. On `Swept` it reads the agent's row
 again in the writing unit. Only if that start's close is still not accounted for does it
 write `closed` with the reported outcome, and `effect` on every close delivery of that
-start. After a restart the same order is given again under the same action id; the
+start. After a restart the same order is given again under the same id; the
 machine service's record of its acts keeps this one effect.
 
 For the callers in this table, `not known` leaves the start, tokens and deliveries as
@@ -939,8 +814,7 @@ N2 must say how the user can reach
 first `hello`. In N1 a silent child leaves the row `starting`. **A user's or teamlead's
 close of a row `starting` waits as a delivery** (the user's decision 86, which
 replaces decision 80: there is no refusal `agent_starting`, and the page does not disable
-Close). Its row says it was asked; at the sidecar's `hello` it is handed and is first in
-`owed`, and the sidecar closes at once and writes no prompt; nothing calls a start back. Silence alone neither
+Close). Its row says it was asked; it is in the sidecar's first `give`, and the sidecar closes at once and writes no prompt; nothing calls a start back. Silence alone neither
 fails the launch nor permits a second claim. N2 lets this launch end so the row cannot
 stay `starting` forever: the launch deadline, at which the data service orders that
 sidecar ended ([services.md](services.md) 6.2), and the user's sweep where that cannot be
@@ -957,16 +831,9 @@ by itself: whatever answered `not known` owes the next look ([sidecar.md](sideca
 2.6). The data service asks for a look only at a machine's connection opening and keeps
 no timer for it ([services.md](services.md) 5.2).
 
-The three states of an action are in that agent's file (section 3). A connected sidecar
-answers from them when the request is given again. **Nothing is judged from the rows a dead
-start wrote in the agent's file: not what became of a thing handed to it, not which
-processes it left. The file is the agent's: rows not yet sent are sent, and the next start
-goes on writing it. `harness.json` and `launch.json` are records of processes and are read
-as before. Leftovers are found by workriver's marker, or by the `harness.json` record.**
-What was handed to a dead start ends `unknown` (row 17) and the agent may be started again
-([services.md](services.md) 6.1). The user's sweep names its list of processes. For it
-and for the sweep of a dead start's marker, the machine service keeps the record of its
-acts beside the agents' directories (`machine.sqlite`), in the same three states.
+The user's sweep names its list of processes. For it and for the sweep of a dead start's
+marker, the machine service keeps the record of its acts beside the agents' directories
+(`machine.sqlite`).
 
 ### 12.3 What a notice may change, and what it must match
 
@@ -977,33 +844,25 @@ agent and start takes the binding, and a notice that came on the connection befo
 dropped. **Notices are applied by the data service's one consumer alone, in the order they
 arrived on the bound connection, each in one unit** (12.1 item 4), and applying a notice
 twice changes nothing. If any required unit fails, the consumer ends this binding before applying another
-notice from it. On reconnect `hello` and `owed` recover what was handed and the
-sidecar reports the outcomes again. Then, per kind:
+notice from it. On reconnect `hello` and its `give` bring every delivery that is not ended, and the
+sidecar states each entry again. Then, per kind:
 
 | # | Notice | May change | Must match, besides 7.1 | Never |
 |---|---|---|---|---|
-| S1 | `hello` | The binding. `session`, `runs_model`, `runs_version`, each only when it states one. X19 reconciles the reported `pending` set. **A waiting close of this start becomes `handed` in this unit.** A row `starting` stays so and gets `owed`, close first. Every running row (`idle`, `working`, `blocked`, `waiting_quota`, `lost`) takes the reported state and turn as S2 allows; from N2, a `hello` that says the quota is used up, for a `quota` notice already applied, leaves or makes the row `waiting_quota` and posts nothing ([sidecar.md](sidecar.md) section 8.2) | — | Moves a row `stopped`: a start known dead is left only by a new one. Such a `hello` is refused and logged |
-| S2 | First `state` reporting the harness up after `owed`, with session, model and version | X11 settles the launch and records what the harness reports | Still `starting` in that start, no close of it waiting or handed | Completes a launch with a close of it written |
-| S2 | `state` `idle` / `working` / `blocked`, with its turn | `state`, `state_since`, `turn` | The row is `idle`, `working`, `blocked`, `waiting_quota` or `lost`. The notice's turn is not below the row's. With the row's own turn: `working` or `blocked` only while the row does not say that turn has ended (it is not `idle`) | Completes a launch (a row `starting` is X11's alone); revives a row `stopped` |
-| S2 | `state` `stopped`: the harness died and the sidecar knows | `state` to `stopped` | The row is `idle`, `working`, `blocked`, `waiting_quota` or `lost`, with no close written for the start. With one, the close follows 12.2's sweep and records its outcome on `Swept`. A row `starting`: X11 fails the launch | |
-| S2 | `quota` | `state` to `waiting_quota`, `quota_until`; the `machine_harness` quota columns; one message (X9), when the row enters `waiting_quota` | The row is `idle`, `working` or `blocked`. On a row already `waiting_quota`: `quota_until` and the harness columns are taken from the later notice and nothing is posted | |
+| S1 | `hello` | The binding. `session`, `runs_model`, `runs_version`, each only when it states one. X19 reconciles the reported `pending` set. A row `starting` stays so. Every bound sidecar gets its `give`. Every running row (`idle`, `working`, `blocked`, `lost`) takes the reported state and turn as S2 allows; from N2, a `hello` that says `unusable`, for an `unusable` notice already applied, leaves the fact as it is and posts nothing ([sidecar.md](sidecar.md) section 8.2) | — | Moves a row `stopped`: a start known dead is left only by a new one. Such a `hello` is refused and logged |
+| S2 | First `state` reporting the harness up after the first `give`, with session, model and version | X11 settles the launch and records what the harness reports | Still `starting` in that start, no close of it that is not ended | Completes a launch with a close of it written |
+| S2 | `state` `idle` / `working` / `blocked`, with its turn | `state`, `state_since`, `turn` | The row is `idle`, `working`, `blocked` or `lost`. The notice's turn is not below the row's. With the row's own turn: `working` or `blocked` only while the row does not say that turn has ended (it is not `idle`) | Completes a launch (a row `starting` is X11's alone); revives a row `stopped` |
+| S2 | `state` `stopped`: the harness died and the sidecar knows | `state` to `stopped` | The row is `idle`, `working`, `blocked` or `lost`, with no close written for the start. With one, the close follows 12.2's sweep and records its outcome on `Swept`. A row `starting`: X11 fails the launch | |
+| S2 | `unusable`, `usable` | `unusable`: `unusable_reason` and `unusable_since`, kept when already set with that reason; for `quota`, the `machine_harness` quota columns and one message (X9), when the fact is set. `usable`: both emptied on this agent, and its reminder deadline set from then if it is `idle` (section 6) | The row is `idle`, `working` or `blocked` | Changes `state` |
 | S2, S8 | `compacted`, `notice`, `head` | Nothing of `agent` | | |
 | S3, S4 | `pending` | Nothing of `agent`: `approval`, by X19 ([inputs.md](inputs.md) section 2.3) | | |
-| S5 | `take` | Nothing of `agent`. At most one delivery of this agent: `waiting` to `handed` (12.1 item 3; X8) | The delivery fits what the `take` says | Hands a second message while one is `handed`; hands anything from `agent.state` |
-| S5 | `outcome` of an action (for a prompt: its echo, or the end of the call that wrote it) | The delivery of that action (X7), by [delivery.md](delivery.md) section 5.1. The row: `turn` and `working`, only when a prompt's outcome names a turn above the row's | The delivery is `handed` to this agent and start. For a delivery that is `unknown`: evidence of done reported later makes it `effect` (row 25) | Moves a row whose turn is already that one or later; moves a delivery that has ended otherwise |
-| S5 | `used` | The message's delivery: `handed` to `effect` (row 21; nothing when other evidence came first); `unknown` to `effect` (row 25) | The delivery is `handed`, or `unknown`, for this agent and start | Anything of `agent` |
-| S6 | `turn_ended` | `turn`, upward only. `state` to `idle`, only when that turn is not below the row's and the row is `working` or `blocked`. With `why: sign_in_expired`, `sign_in_expired_at`, set when empty and kept when set; with `how: finished` and no `why`, `sign_in_expired_at` emptied on every agent of that machine and harness, closed ones and its own included, and the reminder deadline of each other one that is `idle` set from then (section 6). Nothing of any delivery | — | Changes the row for a turn below the row's. Its evidence is still passed on, and settles only what names it |
-| S7 | `closed` | `state` to `closed`, `closed_generation` with `close_outcome`, the tokens' end; every close delivery of that start to `effect`, and what waits for the agent by row 9 (the agent is closed); all in one unit. With no close row for that start, who closed is workriver | Recorded once per start: it is skipped only when `closed_generation` is this start and `close_outcome` is set | Is taken as recorded because an earlier start's outcome is in the row |
+| S5 | `entry` | Nothing of `agent` but, when an entry says a prompt began a turn above the row's, `turn` and `working`. The delivery it names (X7): a row that is not ended takes what is stated ([delivery.md](delivery.md) R6) | The delivery is of this agent | Changes an ended row; changes a delivery of another agent |
+| S6 | `turn_ended` | `turn`, upward only. `state` to `idle`, only when that turn is not below the row's and the row is `working` or `blocked`. With `how: finished` and no `why`, `unusable_reason` and `unusable_since` emptied on every agent of that machine and harness, closed ones and its own included, and the reminder deadline of each other one that is `idle` set from then (section 6). Nothing of any delivery | — | Changes the row for a turn below the row's |
+| S7 | `closed` | `state` to `closed`, `closed_generation` with `close_outcome`, the tokens' end, in one unit. The close's delivery is ended by its own `entry`. With no close row for that start, who closed is workriver | Recorded once per start: it is skipped only when `closed_generation` is this start and `close_outcome` is set | Is taken as recorded because an earlier start's outcome is in the row |
 
-- When its harness dies, the sidecar reports an outcome for everything it was given and
-  has not finished, before `state stopped`: a message or an answer it had not written is
-  "not written (harness gone)"; one written and not confirmed is in doubt; a stop follows
-  the evidence for its turn. With a close given it reports the close's outcome. It
-  releases its lock and exits; N2 sets the bound. What these give is
-  [delivery.md](delivery.md) section 5.1.
-- On S5 a stop not written because the sidecar read a close is `moot`. A `done` interrupt
-  is reported from the record; its delivery stays `handed` until the turn's end, and no
-  second interrupt is written.
+- When its harness dies, the sidecar settles what was tied to that process
+  ([delivery.md](delivery.md) section 5) and states those entries before `state stopped`.
+  It releases its lock and exits; N2 sets the bound.
 - After reporting a turn's end the sidecar reports later activity under a higher turn,
   including an approval arriving after Claude's result. N2 specifies this for real
   harnesses and allows `turn_ended.how` to be unknown. N1 uses the stand-in. Nothing is
@@ -1011,27 +870,25 @@ sidecar reports the outcomes again. Then, per kind:
 - N2 must confirm S7's treatment of a close by hand when no close was written.
 - A turn only goes up within a start; a new start begins at 0.
 - The rows above make a repeated or late notice harmless across turns and starts. A
-  repeat **within** one turn (`blocked` after the request was settled, `quota` after the
+  repeat **within** one turn (`blocked` after the request was settled, `unusable` after the
   agent went on) is told only by its position in the agent's file ([sidecar.md](sidecar.md)
   3.5), applied once by the position kept per agent ([services.md](services.md) 5.1).
 
 ### 12.4 One start at a time, and the closes
 
 **A sidecar that died is replaced by a new start that resumes the session, and an old one
-that appears is refused; a waiting message belongs to the agent, and everything else tied
-to one sidecar ends with it** ([services.md](services.md) section 2). A start is a number
+that appears is refused; what was given to an agent belongs to the agent, not to one
+start of it** ([services.md](services.md) section 2; [delivery.md](delivery.md) R7). A start is a number
 and has no rules of its own: its tokens, the marker on its processes and the once of its
 order to start name it.
 
-- **A new start is claimed only when the present one is known dead with no close of it
-  owed, or closed with its close accounted for.** Known dead: the row is `stopped`, or it
+- **A new start is claimed only when the present one is known dead with no close of it that is not ended, or closed with its close accounted for.** Known dead: the row is `stopped`, or it
   is `starting` and the observation answers `dead` for its spawn. Accounted for:
   `closed_generation` is the present start and `close_outcome` is set. One function
   records a death, on every path (an observation from any state; a launch that failed; the
   sidecar's own `stopped`; a claim that never ran; a restart of the machine service, for
   each start of that machine that had a sidecar but those its opening request names as not
-  ended, [services.md](services.md) 5.3), and in that unit what was handed to the dead
-  sidecar ends `unknown` ([delivery.md](delivery.md) row 17). **On the restart's path the
+  ended, [services.md](services.md) 5.3), and it writes nothing of a delivery. **On the restart's path the
   same unit claims the new start of each worker among those deaths that X10's conditions
   allow**; a manager and a teamlead are started by their rules from the row as it then
   is. No column says why an agent died. Every claim checks the two
@@ -1044,7 +901,7 @@ order to start name it.
   the next close is accounted for; it is that start's and says nothing of the new one.
 - **There is no fence** (the manager's decision from the base rules, 2026-12-03;
   [README.md](README.md) 3.4). "A close of (agent, start) was written and not withdrawn"
-  is the close rows of it in `waiting`, `handed` or `effect`. **"Closed by", and "may
+  is the close rows of it, whatever their state. **"Closed by", and "may
   be started again", go by those rows, not by `state`.** Wherever a rule asks who closed an
   agent (W13, X1, X10, X12, X25), the answer is the close written for its present
   start (the user's first, else the first; one read over all of them), its sender, whatever
@@ -1069,51 +926,22 @@ order to start name it.
   than that close, and no close keeps a counter. workriver's own close, and an agent's,
   leave the counters alone: neither says "stay closed" ([inputs.md](inputs.md) section
   2.4).
-- Every close delivery of a start takes effect from the row's outcome for that
-  start, whichever action carried the close out.
 - **A process of a start the row has left** cannot come from these rules; a crash can
   still leave one. It is a leftover of section 5: its token is ended, its `hello` is
   refused, the marker scan lists it, and the user ends it. No reaction signals it; a
   sidecar of before its machine service's restart is ended by that service at its start
   ([services.md](services.md) 5.3).
+- **A role's holder is replaced** by a close of the present start and a start that does
+  not resume, with the harness and the model it is given: the same agent and the same
+  file ([delivery.md](delivery.md) section 8).
 
 ### 12.5 When a prompt may be written
 
-**The data service does not decide it.** There is no accepting step that reads whether an agent
-is idle. Two things decide, each in one place:
-
-1. **When it is written, once, from the rows**: the message's recipient exists,
-   no close of it was written, its team (if it has one) is not `stopped`, it may read the
-   place. Otherwise the delivery is `moot` ([delivery.md](delivery.md) row 6a).
-   A message for an agent that is busy, starting, crashed or lost is simply `waiting`.
-2. **At a `take`**: the sidecar says `free`, and the data service hands the waiting message
-   with the smallest numbers if no other message of that agent is `handed`.
-   `free` is the sidecar's own judgement: the harness is up, no turn runs, no request is
-   open, no prompt it wrote is without its end, the quota is not known to be used up, and
-   it has read no close ([sidecar.md](sidecar.md) section 4.4).
-
-- **The sidecar holds no prompt.** It asks only when it can write, so what it is given it
-  writes at once. If its situation changed between the `take` and the `ask` (the harness
-  started a turn by itself), or the delivery reaches it only in a later `owed`, it writes
-  the prompt all the same; under Codex it joins the running turn, is echoed there and is
-  `effect` there. "Not written" is only for a harness that is not up or gone, and for a
-  close read first. "Between turns" is the condition under which the sidecar asks, not a
-  principle (decision 116, [delivery.md](delivery.md) section 8).
-- **One attempt of a kind on an object at a time** ([delivery.md](delivery.md) B5). While a
-  message is `handed`, no other message of that agent is handed; while an
-  answer to a request, a stop of a turn or a close of a start is `handed`, no other
-  of the same is. The data service knows this from its own rows, and sends `more` when such an
-  attempt ends while another waits. A stop, an answer and a close are handed past a
-  message in progress.
-- **A close and a message**: a close that is written ends every waiting message of the agent
-  in the same unit, so none is handed after it. One handed before it is the sidecar's:
-  written before the close was read, the close ends its turn; not yet written, the
-  sidecar reports "not written (closed)" and the delivery is `moot`, `agent_closed`
-  ([delivery.md](delivery.md) row 16).
-- **A sidecar never writes a prompt twice.** Given again in `owed`, a prompt it marked
-  and has no confirmation for is not written again: while the confirmation can still come
-  it waits; when it cannot it reports in doubt and the delivery is `unknown`. Whether a
-  harness would deduplicate a repeat is not used.
+**The data service does not decide it.** A message is written `waiting` whatever its
+agent does (busy, starting, crashed, lost, closed), or `not_done`, `not_visible` for a
+recipient that may not read its place. When its prompt is written is the sidecar's "free"
+([delivery.md](delivery.md) section 5; [sidecar.md](sidecar.md) section 4.4), which also
+holds "one message at a time" and "never a prompt twice".
 
 ### 12.6 What an operation leaves, and what its command answers
 
@@ -1125,40 +953,37 @@ section 7).
 
 | Operation | The row, written in the command's or reaction's own unit | The command answers | Then |
 |---|---|---|---|
-| A teamlead's `agent stop` (T15) | A `delivery` of kind `stop` with `origin = local`, the target as named (agent, start, turn), order number 200, its written number; its id is made there and is the action id. `waiting` when that turn runs; `moot` in the same unit for a start the row has left, one known dead, one with a close of it written, or a turn that is over | The delivery's id and the row as written | `more`. The sidecar takes it while that turn runs: `effect` when the interrupt's write is done or the turn has ended, whichever comes first; `moot` when the turn had ended before the write |
-| A teamlead's `agent close` (T16) | A `delivery` of kind `close`, order number 100, and row 9 for what waits for that agent, in one unit. The row is all that says the close was asked: there is no fence. For a row `starting` too, where it waits for the binding or the launch's failure (decision 86). `moot` in that unit for a start the row has left | The delivery's id and the row as written | `more`; a connected sidecar closes at once. The `closed` notice records the outcome and every close of that start takes effect |
+| A teamlead's `agent stop` (T15) | A `delivery` of kind `stop` with `origin = local`, the target as named (agent, start, turn), order number 200, its written number; `waiting` | The delivery's id and the row as written | `give`. The stop's life is [delivery.md](delivery.md) section 7 |
+| A teamlead's `agent close` (T16) | A `delivery` of kind `close`, order number 100. The row is all that says the close was asked: there is no fence. For a row `starting` too, where it waits for the binding or the launch's failure (decision 86) | The delivery's id and the row as written | `give`; a connected sidecar closes at once and states the close `effect`; the `closed` notice records the outcome on the agent's row |
 | workriver's own close (X2, X3, X12) | The same row, with `by` `workriver`. The outcome is `agent.close_outcome`, written with `closed_generation` when the close is accounted for. A project's close is carried out the same way | — | The same |
-| The user's stop or close | Its `agent_order` and its delivery row, in one unit ([inputs.md](inputs.md) section 2.4): the page answers from it | The page shows "not delivered" until it is handed, then "in progress" | The same |
-| "The agent is closed", however it came about (a close written, its sidecar's own `closed`, the sweep's end) | One event: what waits for the agent ends by row 9, `moot` `agent_closed`, its sender told; a role's message goes back to its role | — | — |
+| The user's stop or close | Its `agent_order` and its delivery row, in one unit ([inputs.md](inputs.md) section 2.4): the page answers from it | The page shows "not delivered" until its sidecar states it begun | The same |
 | The user's sweep | Its `agent_order` and `order_receipt`. It names processes, not an agent, and is the machine service's own | As above | 12.2 |
 
 T15 and T16 write a delivery as any other writer does
-([delivery.md](delivery.md) row 1). What the page shows is one of the five words
+([delivery.md](delivery.md) R1). What the page shows is one of the five words
 and nothing new ([inputs.md](inputs.md) section 1.2).
 
 ### 12.7 A restart, on either side
 
 The data service's memory (the queue, and the consumer's: which connection is bound, which
 orders wait for their outcome) is no record; nor is the machine service's (its sidecars'
-connections, the children it holds). The sidecar has no queue to rebuild: what it was
-given is in its action record and in `owed`, and what waits is in the database.
+connections, the children it holds). The sidecar has nothing to rebuild: what it was given is in the agent's file, and
+every `hello` brings a `give` with all that is not ended.
 
 | What stops, and when | What is left | How it goes on |
 |---|---|---|
 | The data service, before a thing's unit commits | Nothing | The command was not answered; nothing was asked. A command of an agent's is kept by its machine service and sent again ([services.md](services.md) section 7) |
-| The data service, after a delivery is `waiting`, before `more` | The row | The sidecar connects again and takes |
-| The data service, after `handed` commits, before `ask` is written | The row, `handed` | `owed` carries it at the next binding; the sidecar acts then, once |
-| The data service, after `ask` | The row; the sidecar's action record | `owed` carries it again; the sidecar answers from its record: one effect |
-| The data service, with notices in its queue, or sent while it was down | The agent's file | `hello` carries the state, the turn and the pending set; each handed delivery's outcome comes again with `owed`; a turn's end missed is replayed (`events {after}`, from the position the data service keeps of what it applied, [services.md](services.md) 5.1). A notice applied twice changes nothing (12.3) |
+| The data service, after a delivery's unit commits, before or after `give` is written | The row | The sidecar connects again and its `give` carries it; an entry the file has is not made twice |
+| The data service, with notices in its queue, or sent while it was down | The agent's file | `hello` carries the state, the turn and the pending set; each entry is stated again for its `give`; a turn's end missed is replayed (`events {after}`, from the position the data service keeps of what it applied, [services.md](services.md) 5.1). A notice applied twice changes nothing (12.3) |
 | The data service, after the unit that owes a start, before the first harness-up report is recorded | The row `starting` | The order to start is given again at the next connection and acted on once ([services.md](services.md) 6.2); 12.2's row for a launch |
-| The data service, the sidecars living on | Rows `idle`, `working`, `blocked`, `waiting_quota` | Every machine is cut off for that long and keeps its agents' commands. At each machine's connection its agents are looked at and each sidecar's `hello` says what is so. A row with no connection yet is `lost`, never `idle` or `working` by guess |
-| The machine service (an upgrade, a crash), its sidecars and harnesses with it | The agents' files; its record of its acts and the commands it keeps | At its start it ends the sidecars of before by KILL. At its connection the data service sees another start of it and records, in one unit, the death of each start of that machine that had a sidecar, but those the opening request names as not ended: what was handed to them is `unknown`, and each worker among them that X10's conditions allow gets its new start in that unit. A manager and a teamlead are started by X10 and X12, a team by X1, from the row as it then is; kept commands are applied ([services.md](services.md) 5.3, section 7) |
-| The sidecar, the harness with it | The connection ends | By the machine service's observation: `dead` → `stopped`, and what was handed is `unknown` ([delivery.md](delivery.md) row 17); `not known` → `lost`, deliveries stay as they are |
-| The harness, while its sidecar lives | The action records, the connection and the lock | The sidecar reports all outstanding outcomes, then `state stopped` (12.3), releases its lock and exits |
-| The sidecar alone | Its action record and event log | It does not come back: a dead sidecar is a dead start ([sidecar.md](sidecar.md) section 1). As the row above |
-| The sidecar, between reading a close and reporting `closed` | The close `handed`; the instance lock free | On `dead` the pass reads the close `handed` to a dead start and orders the marker sweep under the close's action id, again at every connection while owed. Its `Swept` accounts for the close by 12.2 (row 18a), in one unit with the close's outcome |
-| The consumer, by a panic while it handles an event | The rows; the machine services, their sidecars and connections | **A restart of the data service without the process ending.** The panic is caught at the loop. The queue and the consumer's memory are dropped whole, every machine's connection is ended, which ends every binding ([services.md](services.md) 5.3), and a new consumer begins as at the data service's start: it reads the rows, each machine's connection begins with a look, and each sidecar's `hello` binds anew and gets `owed`. The events that were in the queue are in the agents' files. `Needs:` the store lock remains usable after the panic. Otherwise the data service ends. A panic that comes again is a fault to show: the consumer begins again after a growing pause (N2 sets it). A panic while a report is applied counts, before the consumer is dropped, as a binding that ended on that report (`agent_stuck`, 12.1): the third in a row on it is passed over |
-| The connection only | Both sides live | A later `hello` takes the binding (12.3); `owed`; the sidecar takes |
+| The data service, the sidecars living on | Rows `idle`, `working`, `blocked` | Every machine is cut off for that long and keeps its agents' commands. At each machine's connection its agents are looked at and each sidecar's `hello` says what is so. A row with no connection yet is `lost`, never `idle` or `working` by guess |
+| The machine service (an upgrade, a crash), its sidecars and harnesses with it | The agents' files; its record of its acts and the commands it keeps | At its start it ends the sidecars of before by KILL. At its connection the data service sees another start of it and records, in one unit, the death of each start of that machine that had a sidecar, but those the opening request names as not ended; each worker among them that X10's conditions allow gets its new start in that unit. A manager and a teamlead are started by X10 and X12, a team by X1, from the row as it then is; kept commands are applied ([services.md](services.md) 5.3, section 7) |
+| The sidecar, the harness with it | The connection ends | By the machine service's observation: `dead` → `stopped`; `not known` → `lost`. Deliveries stay as they are either way; the next start states what the file holds |
+| The harness, while its sidecar lives | The file, the connection and the lock | The sidecar settles what was tied to that process and states it, then `state stopped` (12.3), releases its lock and exits |
+| The sidecar alone | The agent's file | It does not come back: a dead sidecar is a dead start ([sidecar.md](sidecar.md) section 1). As the row above |
+| The sidecar, between beginning a close and reporting `closed` | The close not ended; the instance lock free | On `dead` the pass reads a close that is not ended of a dead start and orders the marker sweep under the close's id, again at every connection while owed. Its `Swept` ends the close and accounts for it by 12.2, in one unit |
+| The consumer, by a panic while it handles an event | The rows; the machine services, their sidecars and connections | **A restart of the data service without the process ending.** The panic is caught at the loop. The queue and the consumer's memory are dropped whole, every machine's connection is ended, which ends every binding ([services.md](services.md) 5.3), and a new consumer begins as at the data service's start: it reads the rows, each machine's connection begins with a look, and each sidecar's `hello` binds anew and gets its `give`. The events that were in the queue are in the agents' files. `Needs:` the store lock remains usable after the panic. Otherwise the data service ends. A panic that comes again is a fault to show: the consumer begins again after a growing pause (N2 sets it). A panic while a report is applied counts, before the consumer is dropped, as a binding that ended on that report (`agent_stuck`, 12.1): the third in a row on it is passed over |
+| The connection only | Both sides live | A later `hello` takes the binding (12.3) and gets its `give`; meanwhile the sidecar goes on with what its file has |
 | A machine's connection only | The machine service, its sidecars and harnesses | The bindings it carried are gone; nothing else changes ([services.md](services.md) 6.3). When it is back: a look, what is owed, kept commands in order, output from its position (5.3) |
 
 ### 12.8 The runtime as `agents` sees it, and the tests
@@ -1177,7 +1002,7 @@ a value is an order and a report** ([services.md](services.md) 6.2); `sweep` and
 | `observe` | A look: an observation up the WebSocket, `Dead`, `NotKnown` or `NotStarted` (sidecar.md 2.2, 2.6). Asked at a connection's opening; otherwise sent by the machine service by itself. It may signal the recorded harness after its sidecar is gone (sidecar.md 6.5) |
 | `processes` | A read the machine answers ([services.md](services.md) 6.4; sidecar.md 6.3) |
 | `deadline` | The launch's time left, reported with the start: a duration, never a time (sidecar.md 2.7) |
-| `sweep` | The order of a sweep under its action id, acted on once (`machine.sqlite`): the user's (O4), or what a dead start left under its close's action id (O2a, 12.2); `Swept`, its outcome by HTTP, always exactly one, its failure included (sidecar.md 6.0) |
+| `sweep` | The order of a sweep under its id, acted on once (`machine.sqlite`): the user's (O4), or what a dead start left under its close's id (O2a, 12.2); `Swept`, its outcome by HTTP, always exactly one, its failure included (sidecar.md 6.0) |
 | `publish`, `hang_up`, `hang_up_all` | Frames down the machine's WebSocket to a sidecar; the end of a binding |
 
 | An event of the one queue (12.1 item 4) | From |
@@ -1186,7 +1011,7 @@ a value is an order and a report** ([services.md](services.md) 6.2); `sweep` and
 | `Disconnected` | The machine service: that a sidecar's connection to it ended (a snapshot) |
 | `ChildExited`, and a look's answer | The machine service's observation of a start |
 | `Swept`, and every other order's outcome | The machine service's report, by the order's id |
-| `Changed`, `WalkOn`, `More` | The data service's own: the rows changed; the walk goes on; things written outside the consumer whose bound sidecars are told `more` |
+| `Changed`, `Give` | The data service's own: the rows changed; deliveries written outside the consumer, which are given to their agents' bound sidecars |
 | `Look`, `LaunchDue` | The data service's timers: a step of its own that did not complete; a launch's time ran out, which brings it to ask the machine |
 
 **The consumer's orders** (N2.3). An order whose outcome has not come is not given again
@@ -1196,14 +1021,11 @@ names the entries it ends; an order that names a start's own entry, or the entry
 lock's file names as the sidecar, goes through the sequence for a start that does not
 answer (sidecar.md 6.4), never through a wait for the lock.
 
-What a sidecar says is section 2's list, with `take`, `outcome {action, how}` and `used`: `how` is
-done (for a prompt its echo, with the turn it is in; for an answer that its exchange with the harness is complete, or the harness said its request is over; for a
-stop that the interrupt was issued or that the turn had already ended), refused (the
-harness refused it outright), not written (closed, the harness is gone, or the request
-ended), or in doubt (written, and the evidence never came). **Fixed now**: these messages and what they mean.
-**N2's**: the frames; the event position on each notice and
-`events {after}`; `read` and `request`, which are reads for the page that answer the
-reader and write no row; the bounds named in 12.1; what each real harness can say.
+What a sidecar says is section 2's list; what an `entry` states is
+[delivery.md](delivery.md) sections 4 and 6. **Fixed now**: these messages and what they
+mean. **N2's**: the frames; the event position on each notice and `events {after}`; `read`
+and `request`, which are reads for the page that answer the reader and write no row; the
+bounds named in 12.1; what each real harness can say.
 
 **The tests' runtime puts the real sidecar core in each sidecar's place**, behind this
 seam: the sidecar crate's rig over a real file, with the fake harness (its feature
@@ -1213,28 +1035,25 @@ that rig. A real sidecar process over the real WebSocket is N2.2's
 
 **The tests drive both sides one step at a time.** Handling one event is a plain function
 of the consumer, and the data service's loop is a thread that takes from the queue and calls it;
-the stand-in reads one frame, and gives back one notice or one `take`, when the test
+the stand-in reads one frame, and gives back one notice or one `entry`, when the test
 says. **The test is the queue**: it holds what each source has pending (each connection's
 frames in their order, the one `Changed` after a commit, a deadline, an observation, an
 order's outcome),
 chooses which goes in next, and has the consumer handle it. So it reaches every order the
 real queue can produce, deterministically, and there is no second variant of the test that
 drives tasks: there are none. It can interleave: a command's or reaction's unit; one event
-handled; one frame read by the stand-in; one `take`; one write to its harness; a restart of the data service or a
+handled; one frame read by the stand-in; one write to its harness; a restart of the data service or a
 consumer's panic (the queue and the consumer dropped, a new consumer begun, the stand-ins
 say `hello`); a stand-in's death. The invariants test checks after every step:
 
-- nothing is written to a harness after its sidecar read a close of that start, and no
+- nothing is written to a harness after its sidecar began a close of that start, and no
   prompt while a turn runs or a request is open (on the stand-in's own log);
-- every delivery handed has at most one effect, and exactly one outcome once both sides are
-  quiet; **a delivery's state changes only by a row of [delivery.md](delivery.md) section
-  4, checked against a model of that table after every step**;
-- nothing is handed that does not fit the last `take`; no second message while one is
-  `handed`, and no second answer to a request, stop of a turn or close of a
-  start while one is `handed`; nothing that may have been written is handed again:
-  a delivery leaves `handed` for `waiting` only by row 14a, on its sidecar's own report;
-- for one agent, what is handed follows the order number, then the written number, among
-  what fitted at each `take`;
+- every delivery has at most one effect; **an ended row never changes, and a row that is
+  not ended is what its sidecar last stated**; once both sides are quiet the rows and the
+  file's entries agree;
+- no second message is begun while one is begun and without its result; for one agent,
+  messages are begun by the order number, then the written number, among the to-do
+  entries at that moment;
 - the agent's row is what applying that sidecar's notices in their order by 12.3 gives, and
   is never `idle` or `working` except by a notice;
 - a turn never goes down within a start; at most one start lives (12.4);
@@ -1242,9 +1061,8 @@ say `hello`); a stand-in's death. The invariants test checks after every step:
   agent; an agent made after the data service's start is spawned by the next pass, named by
   nobody;
 - a frame goes to its own agent's connection and to no other;
-- with both sides quiet and the sidecar free nothing waits for that agent; nothing is in
-  progress, or its sidecar is not connected;
-- no start is claimed while anything handed to the one before is unsettled;
+- with both sides quiet and the sidecar free, no message of that agent is to do and
+  nothing is begun;
 - a store fault for one agent leaves the others handled ([code.md](code.md) section 2,
   rule 7);
 - no claim is made and no pending start is consumed while a close is not accounted for or
@@ -1262,15 +1080,14 @@ second pass. Fill one connection's share and check that another can still enqueu
 a timer fire and check that its deadline reaches the consumer. Inject a panic in a unit
 and, separately, in `publish`: each time the loop begins again and the store still writes.
 
-Directed tests cover each row of 12.7 and each row of [delivery.md](delivery.md) section
-4. A close in the first `owed` starts no harness. A close written while a message
-waits leaves no prompt write. With no close, `hello`
-leaves the row `starting`; `spawn` failing, or the child exiting or reporting `stopped`
-before the harness is up, leaves the launch failed. A fault applying an outcome drops the
-binding; after reconnect the delivery settles with one write in all. A reconnect before
-confirmation leaves it in progress. A data service stopped between `handed` and `ask`
-gives the delivery in the next `owed`. A sidecar that dies with a delivery `handed`: it
-ends `unknown` and the agent is started all the same; nothing is judged from the rows a dead start wrote in the agent's file: not what became of a thing handed to it, not which processes it left. The file is the agent's: rows not yet sent are sent, and the next start goes on writing it. `harness.json` and `launch.json` are records of processes and are read as before. A dead start's
-waiting close: `handed` is committed before the sweep is ordered, and the data service
-killed between the two orders it again. A take-back while its message waits: no `ask`
-carries it. A late echo for an `unknown` message gives `effect`, and so does a late `used`.
+Directed tests cover each row of 12.7 and each life and each line of
+[delivery.md](delivery.md) sections 7 and 8. A close in the first `give` starts no
+harness. With no close, `hello` leaves the row `starting`; `spawn` failing, or the child
+exiting or reporting `stopped` before the harness is up, leaves the launch failed. A fault
+applying an `entry` drops the binding; after reconnect the delivery ends with one write to
+the harness in all. A sidecar that dies with an entry begun: the row stays `begun`, the
+agent is started all the same, and the new start states `unknown`. A message to do when
+its agent is closed is still to do at the agent's next start. A dead start's close: the
+data service killed after the sweep is ordered orders it again, and the machine service
+acts once. A take-back while its message is to do: no prompt is written and the row is
+`taken_back`; one that comes after the entry was begun changes nothing.

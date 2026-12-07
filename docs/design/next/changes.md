@@ -1,8 +1,34 @@
 # next: changes
 
-The main document is [README.md](README.md), "R" below. First revision 3.5 (one mechanism
-for everything sent to an agent); then revision 3.4 (several repositories); then revisions
-3.3, 3.2 and 3.1; then revision 3's ledger.
+The main document is [README.md](README.md), "R" below. First revision 3.6 (delivery
+designed again from the needs); then revision 3.5 (one mechanism for everything sent to
+an agent); then revision 3.4 (several repositories); then revisions 3.3, 3.2 and 3.1; then
+revision 3's ledger.
+
+# Revision 3.6
+
+One thing: the user's decisions 170 to 179. **[delivery.md](delivery.md) is written anew
+from five needs and seven facts, and a mechanism is in it only where a need is named for
+it.** Revision 3.5 gave delivery explicit states; its mechanism kept every waiting thing
+in the database and had the sidecar ask for the next, and each race between the two
+processes on "who has it now" had become a row of a table. The user asked for the design
+from first principles, and sketched a queue that is the sidecar's own.
+
+| What | Before | Now | Where |
+|---|---|---|---|
+| Where a waiting thing is | In the database only | In the database's row and in an entry of the agent's file, one file per agent for all its starts. One rule between them: the data service gives every delivery that is not ended, when it is written and at every `hello` | delivery.md R1, R2 |
+| Who decides when and which first | The data service chose one that fitted what the sidecar's `take` said of its situation | The sidecar alone, by the two numbers each thing carries | delivery.md R4, §5 |
+| The frames of delivery | `owed`, `more`, `ask` down; `take`, `outcome`, `used` up | `give` down, `entry` up | delivery.md §6 |
+| The states of a row | Eight, changed only by one of 25 rows of a transition table; a table of 20 rows from a report to a state | Six. A row that is not ended takes what the sidecar states; an ended row never changes. No table | delivery.md R6, §4 |
+| Never twice | `handed` committed before the thing was given; the action record's three states | "Begun" is durable in the file before the first byte; a begun entry whose harness is gone without its evidence ends `unknown` | delivery.md R3, R5 |
+| What a dead start left | The data service ended what was handed to it `unknown` | Nothing is written at a death. The agent's next start reads the entries and states them; with no next start the row stays as it is beside the agent's state (decision 172) | delivery.md R7, §8 |
+| A role as an addressee | A role's message was `unclaimed` until the role had a holder, and went back when the holder left | A role is one agent for its life, made with its project or intent; a new holder is a start that does not resume (decisions 170, 176) | delivery.md §4 |
+| A close and the messages not begun | Ended "not delivered: the agent is closed" | They stay to do (decision 171) | delivery.md §8 |
+| A take-back | Decided in its unit | The message is marked and given again; the entry's statement says which it was (decision 173) | delivery.md §7 |
+| A machine cut off | Nothing takes effect | What its files hold goes on, and is stated when it is back (decision 174) | delivery.md §8 |
+| The quota used up, a sign-in expired | A state `waiting_quota` with a reset time and a schedule of reads; an expired sign-in a fact of its own | One rule for every error that means the harness cannot be used now: the message whose turn failed so is to do again; once a minute, while a message is to do, the sidecar asks the harness by its own read or tries with that message (decision 177) | delivery.md §5, §10 |
+| An ended entry | The action record kept everything | It keeps its id and its result and loses its content (decision 178) | delivery.md §4 |
+| The reasons of "not done" | 12 codes over `no_effect` and `moot` | 5, under `not_done` | delivery.md §4 |
 
 # Revision 3.5
 

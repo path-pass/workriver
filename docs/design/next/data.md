@@ -16,7 +16,7 @@ Each decision is marked **[one-way]** (hard to reverse once built on) or **[two-
 | **The main file** | The data service, on the always-on machine | The data service | Every record but the output (section 6.1) |
 | **The output file** | Beside the main file | The data service | The agents' output (section 6.2) |
 | **The machine's record**, `machine.sqlite` | Each machine | Its machine service | Its own acts and the commands it keeps (section 6.3) |
-| **An agent's file** | The agent's machine | Its sidecar | Its events, with `raw`, and its action record ([sidecar.md](sidecar.md) section 4) |
+| **An agent's file** | The agent's machine | Its sidecar | Its events, with `raw`, and its entries, one per delivery it was given ([sidecar.md](sidecar.md) section 4) |
 
 - **Every row has one writer** ([services.md](services.md) S1). **[one-way]** Only the data
   service opens the two files, and all their SQL is in its store package (U6). A
@@ -144,7 +144,7 @@ configuration, and cannot be removed (services.md section 10).
 | `command_outcome?` | The outcome of that last command: `recorded` with the result, or `refused` with the reason. Asked again for the command at the position, the data service gives it; the next command's unit replaces it |
 
 **`counter`** — key: `name`. `next` INTEGER. One row, `delivery`: the written numbers of
-deliveries, moved in the unit that writes a delivery's row ([delivery.md](delivery.md) row 1).
+deliveries, moved in the unit that writes a delivery's row ([delivery.md](delivery.md) section 7).
 
 **`project`** `+u`
 
@@ -324,28 +324,30 @@ request.
 | `thing_id` | The id of the `message`, the `approval_answer` or the `agent_order`. For a thing with no input row (a teamlead's stop or close, workriver's own close): an id made for it | When written. Never changes |
 | `origin` | `row`: the thing has a row of its own. `local`: this row is the whole thing | When written |
 | `by?` | For `local`: who asked (an agent's id, `workriver`) | When written |
-| `recipient?`, `project_id`, `intent_id?` | A message: its recipient as written, and its channel, so that a role's unclaimed messages are found | When written |
-| `agent_id?` | The agent. Empty while `unclaimed`, and in a `moot` for which no agent was found | When written, or at the claim (row 3); emptied when a role's message goes back (row 9) |
-| `generation?`, `turn?`, `request?` | The object as named. An answer: the start and the request. A stop: the start and the turn. A close: the start. A message names none; its `turn` is the turn its evidence names (the echo, the first output, or the end of the call that wrote it), set with `effect` | When written; a message's `turn` at row 21 |
+| `agent_id` | The agent. Never empty: a role is one agent for its life ([delivery.md](delivery.md) section 4) | When written. Never changes |
+| `generation?`, `turn?`, `request?` | The object as named. An answer: the start and the request. A stop: the start and the turn. A close: the start. A message names none; its `turn` is the turn its entry states | When written; a message's `turn` with the entry's statement |
 | `order_no` INTEGER | The order number, **copied from the thing's own row** (for `local`: computed in the writing unit). It is here so that one index orders by it; the port's write does not take it: it copies it from the thing's own row in the same statement | When written. Never changes |
-| `no` INTEGER | The written number, from the `delivery` counter | In the unit that writes the row. Never changes, also when a role's message goes back to `unclaimed` |
-| `state` | `unclaimed` / `waiting` / `handed` / `effect` / `no_effect` / `unknown` / `taken_back` / `moot` | The data service, by the rows of [delivery.md](delivery.md) section 4 and no other way |
-| `reason?` | Why, for `no_effect` and `moot` ([delivery.md](delivery.md) sections 4.1, 5.1) | With the state |
-| `created_at`, `updated_at` | The table's own two times (section 6): `created_at` is the writing, `updated_at` the last change of `state`. **"How long it has waited" is read from `created_at`; "held at an unconfirmed message for how long" from `updated_at` of the `handed` row.** For display only, on the data service's clock; they order nothing | The store |
+| `no` INTEGER | The written number, from the `delivery` counter | In the unit that writes the row. Never changes |
+| `state` | `waiting` / `begun` / `effect` / `not_done` / `unknown` / `taken_back` | The data service, from the sidecar's statements: a row that is not ended takes what is stated, an ended row never changes ([delivery.md](delivery.md) R6). Written ended only by chat, for a recipient that may not read the message's place |
+| `reason?` | Why, for `not_done`: `refused` / `turn_ended` / `request_ended` / `cannot_read` / `not_visible` | With the state |
+| `void_at?` | A message only: when its sender took it back. The row is given again with it; the entry's statement says whether it was taken back or had begun | The unit of the take-back, which decides nothing else |
+| `begun_at?` | When `begun` was recorded | With that statement |
+| `created_at`, `updated_at` | The table's own two times (section 6). **"How long it has waited" is read from `created_at`; "in progress for how long" from `begun_at`.** For display only, on the data service's clock; they order nothing | The store |
 
 Indexes (the SQLite backend's; **[two-way]**):
 
 | Index | Finds |
 |---|---|
-| (`agent_id`, `order_no`, `no`) where `state = 'waiting'` | **The next for this agent that fits.** Read in order; the first row whose kind fits the situation is the one. A waiting stop or answer whose object ended was made `moot` in that object's own unit (row 9), so what is passed over is short, and every message has the same condition: the read stops at the first message when the sidecar is not free |
-| (`agent_id`) where `state = 'handed'` | What is in progress for an agent: the one message in progress (so no second is handed), what `owed` carries, and what ends `unknown` when its sidecar is gone ([runtime.md](runtime.md) section 12.4) |
-| (`agent_id`, `generation`) where `kind = 'close'` and `state in ('waiting', 'handed')` | **The closes not ended**: whether a close of a start was asked and is owed, and what the pass carries out for a start the row shows closed or dead ([runtime.md](runtime.md) sections 12.4, 12.6) |
-| (`recipient`, `project_id`, `intent_id`, `no`) where `state = 'unclaimed'` | A role's messages when it gets a holder |
+| (`agent_id`) where `state in ('waiting', 'begun')` | **What is not ended for an agent**: what a `give` carries, and the closes not ended, among them the one the machine service carries out for a start whose sidecar is dead ([runtime.md](runtime.md) sections 12.4, 12.6) |
+| (`agent_id`, `order_no`, `no`) where `kind = 'message'` and `state = 'waiting'` | An agent's waiting messages in their order, for the page |
 
 `gate_receipt` and `order_receipt` (a sweep's only) are the inputs' ([inputs.md](inputs.md)
 section 1.2); an answer, a stop and a close have no receipt: their row is `delivery`.
 
-**`agent`** `+u`
+**`agent`** `+u`. A manager's row is made with its project and a teamlead's with its
+intent (decision 176), before any start: a role is one row for its life, and replacing
+who holds it is a new start that does not resume, with `harness`, `model` and `session`
+set at that start. A worker's row is made by what starts it.
 
 | Column | |
 |---|---|
@@ -353,25 +355,25 @@ section 1.2); an answer, a stop and a close have no receipt: their row is `deliv
 | `role` | `manager` / `teamlead` / `worker` |
 | `machine_id` | The machine it runs on: its project's for a manager, taken at each claim of a start; its intent's for a teamlead and a worker (section 2) |
 | `blind_task_id?` | **The blind review this worker was made for.** Written with the row by `task assign --new` ([permissions.md](permissions.md) T6a) and never changed or emptied, by a new start, a resume, the task's delivery or its drop. Empty for every other agent. It is what makes the agent a blind worker: the column identifies its principal and names the task whose thread it can read, and no other task can be assigned to it |
-| `name`, `harness`, `model?`, `dir` | What it was started with |
+| `name`, `harness?`, `model?`, `dir?` | What it was started with; a role's row has none before its first start |
 | `runs_model?`, `runs_version?` | What the harness of the present start reports it really runs; emptied when a new start is claimed |
 | `runs_mode?` | The session mode the harness of the present start reports, where it reports one (an ACP agent); shown on the agent's row, never set or checked by workriver ([sidecar.md](sidecar.md) 10.2); emptied with the two above |
 | `session?` | The harness's own session id; kept across starts, since a launch resumes it. A manager's is emptied when its project's machine changes (section 2) |
 | `generation` INTEGER, `turn` INTEGER | The number of the present start, and its turn. The turn only goes up within a start; a new start begins at 0 |
 | `launch_try?` INTEGER | A manager only: the project's `start_try` last taken up, at a claim of a start and when the user's close of it is written. Only a higher try starts the manager again after a failed launch or the user's close; a close of workriver's own does not move it |
 | `start_error?` | Why the last launch failed; emptied when a new start is claimed |
-| `state` | `starting` / `idle` / `working` / `blocked` / `waiting_quota` / `lost` / `stopped` / `closed` |
-| `state_since`, `quota_until?` | |
-| `sign_in_expired_at?` | When a turn of the agent last failed for an expired sign-in (S6's `turn_ended` with `why: sign_in_expired`); absent otherwise. A fact beside the state, not a state: the row is `idle` as the sidecar reports it. Set in the unit that applies that notice, and kept, not moved, when already set. Emptied in the unit that applies a turn that ends normally (`how: finished`, no `why`) of any agent of that machine and harness, on every agent there, closed ones too; a new start does not empty it. "Needs you" has one line per machine and harness while an agent there, not closed, carries it ([runtime.md](runtime.md) section 6; [services.md](services.md) U26) |
+| `state` | `starting` / `idle` / `working` / `blocked` / `lost` / `stopped` / `closed` |
+| `state_since` | |
+| `unusable_reason?`, `unusable_since?` | That its harness cannot be used now, why (`quota`, `sign_in`) and since when; absent otherwise. A fact beside the state, not a state. Set in the unit that applies the sidecar's `unusable`, and kept, not moved, when already set with that reason. Emptied by the agent's own `usable`, and in the unit that applies a turn that ends normally (`how: finished`, no `why`) of any agent of that machine and harness, on every agent there, closed ones too; a new start does not empty it. For `sign_in`, "needs you" has one line per machine and harness while an agent there, not closed, carries it ([delivery.md](delivery.md) section 5; [runtime.md](runtime.md) section 6; [services.md](services.md) U26) |
 | `started_by` | An agent id, `human`, or `workriver` |
 | `closed_generation?`, `close_outcome?` | The start whose close is accounted for, and its outcome, JSON, of that close and of no other: three lists, `ended`, `alive`, `unverifiable` ([runtime.md](runtime.md) section 5), each process as pid, start time and marker, so that a sweep can name it. Written together in the unit that records the close's outcome (the sidecar's `closed`, the sweep's end, the data service's own attempt); they stay until the next close is accounted for. **Who closed it is the close's delivery row's**: the row has no fence of its own |
-| `ended_turn?` INTEGER | The latest turn of the present start whose end the row recorded (S6's `turn_ended`, S2's `idle`). It stays when the row becomes `lost`, so a lost connection does not erase that the turn ended, and a stop of that turn is `moot` `turn_ended` from it ([inputs.md](inputs.md) section 2.4). Emptied when a new start is claimed |
+| `ended_turn?` INTEGER | The latest turn of the present start whose end the row recorded (S6's `turn_ended`, S2's `idle`). It stays when the row becomes `lost`, so a lost connection does not erase that the turn ended. Emptied when a new start is claimed |
 
 A start writes the row as `starting` with its new start number **before** anything is
 spawned: that row is the launch's claim. A user's or teamlead's close while it is
-`starting` is a waiting close: it is handed when that start binds, before anything else.
-If the launch fails at its deadline, the data service carries the close out
-([delivery.md](delivery.md) section 9). A new start is claimed only when the present one
+`starting` is a waiting close: it is given when that start binds.
+If the launch fails at its deadline, the close is carried out without a sidecar
+([delivery.md](delivery.md) R8). A new start is claimed only when the present one
 is known dead or its close is accounted for, so the row never owes anything for a start it
 has left ([runtime.md](runtime.md) section 12.4).
 
@@ -406,7 +408,7 @@ the data service keeps it.
 | `models?` | JSON: the models the harness offers, when it says. For reference only; never used to refuse |
 | `seen_at` | When it was last detected |
 | `passed_version?`, `check_result?`, `check_summary?`, `checked_at?` | The behaviour test: the last version that passed; the latest run's outcome and, for a failure, its summary |
-| `quota`, `quota_until?`, `quota_seen_at?` | `ok` / `exhausted`; the last limit met |
+| `quota`, `quota_seen_at?` | `ok` / `exhausted`: `exhausted` while an agent of that machine and harness carries `unusable_reason` `quota`; the last limit met |
 | `questions?` | Codex only: `on` / `off`, whether its question feature is set in the user's Codex configuration, read there read-only at the machine service's start and on "detect again"; empty when it cannot tell. The one value of that file that is kept ([sidecar.md](sidecar.md) 14.1.3) |
 
 Written from what the machine service reports at its start, on "detect again", and when a
@@ -462,8 +464,9 @@ caller its own agent's rows.
 after. Asked again by the id, the machine answers from this row. Its shape is the sidecar's
 `action` table, with one row per id ([sidecar.md](sidecar.md) section 4.1).
 
-An agent's file, its events and its action record are the sidecar's
-([sidecar.md](sidecar.md) section 4).
+An agent's file, its events and its entries are the sidecar's
+([sidecar.md](sidecar.md) section 4). An ended entry keeps its id and its result and
+loses its content (decision 178).
 
 ### 6.4 What does not exist
 

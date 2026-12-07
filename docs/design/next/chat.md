@@ -11,7 +11,7 @@ interface.
 **Chat does not deliver.** How a message addressed to an agent reaches it, and the state
 the page shows for it, is [delivery.md](delivery.md), the same for a message as for an
 answer, a stop and a close. Chat writes the message with its place in its channel and its
-order number, and gives the form it is handed in.
+order number, and gives the form it is given to the agent in.
 
 ## 1. Shape **[one-way]**
 
@@ -46,12 +46,12 @@ order number, and gives the form it is handed in.
 | `record_kind?`, `record_id?` | A system message's record (section 7) |
 | `recipient?` | **At most one**: `human`, `agent:<id>`, `manager`, `teamlead`; or none |
 | `pos` INTEGER | Its place in its channel, given when it is written (section 3.1) |
-| `order_no?` INTEGER | The order number of a message that has an agent or a role as its recipient: 1000 when the author is the user or the system, 2000 a manager, 3000 a teamlead, 4000 a worker ([delivery.md](delivery.md) section 6). **`post` computes it from the scope's `who`, once; nobody passes it and nothing changes it** |
+| `order_no?` INTEGER | The order number of a message that has an agent or a role as its recipient: 1000 when the author is the user or the system, 2000 a manager, 3000 a teamlead, 4000 a worker ([delivery.md](delivery.md) section 5). **`post` computes it from the scope's `who`, once; nobody passes it and nothing changes it** |
 | `void_at?` | The user's request to take it back ([inputs.md](inputs.md) section 1.5) |
 
-- Insert only. No edit, no delete. `void_at` is the one column that changes, and the
-  unit that sets it decides the message's delivery ([delivery.md](delivery.md) section
-  4.2).
+- Insert only. No edit, no delete. `void_at` is the one column that changes; the
+  unit that sets it decides nothing of the message's delivery
+  ([delivery.md](delivery.md) section 7).
 - **A message has at most one @ recipient.** A name in the text is not an @. The page's
   input box lets the user pick one; `workriver chat post --to` takes one.
 - A reference in the text is written `<@agent:ID>`, `<@human>`, `<#task:ID>`; what is stored
@@ -66,11 +66,11 @@ order number, and gives the form it is handed in.
 | A system message | As section 7 says for its record | |
 
 - `agent:<id>` is that agent and no other, for ever.
-- `manager` and `teamlead` are the role. **`delivery` resolves the role to an agent**: when
-  the message is written if the role has a holder, else when it gets one; until then the
-  delivery is `unclaimed` ([delivery.md](delivery.md) rows 2 and 3). The delivery row
-  records which agent. When that holder is closed or replaced while the message still
-  waits, it goes back to the role with its written number kept.
+- `manager` and `teamlead` are the role. **A role is one agent for its whole life**
+  ([delivery.md](delivery.md) section 4), so `delivery` resolves the role to that agent
+  when the message is written, always, and the delivery row records it. A message to a
+  role that was never started, or whose holder is being replaced, waits for that agent's
+  next start.
 - **@manager in an intent channel is allowed.** The manager is prompted wherever the
   intent runs.
 - `human`: no delivery. The message counts as unread for the user until read (3.3).
@@ -79,7 +79,7 @@ order number, and gives the form it is handed in.
   when it builds the routing: both rules are there and nowhere else. Chat checks only that
   what it is given fits: the recipient and the place (`teamlead` only in an intent channel
   or a thread of it), and that a post of the user has a recipient.
-- **Chat does not know who holds a role.** `delivery` resolves it.
+- **Chat does not know which agent a role is.** `delivery` resolves it.
 
 ## 3. Order, delivery, read
 
@@ -87,7 +87,7 @@ Two orders, each its own. **[one-way]**
 
 | Order | What it decides | Given by |
 |---|---|---|
-| Handing, per agent | Which waiting delivery an agent's sidecar is given next | Two stored integers: the smaller order number first, then the smaller written number ([delivery.md](delivery.md) section 6). Nothing else: no channel head, no `created_at`, no `id` |
+| Per agent | Which of its messages an agent's sidecar writes to the harness next | Two stored integers, compared in the sidecar and nowhere else: the smaller order number first, then the smaller written number ([delivery.md](delivery.md) R4). Nothing else: no channel head, no `created_at`, no `id` |
 | Publication | Where a message stands in its channel | `pos` |
 
 ### 3.1 Publication
@@ -103,10 +103,9 @@ are). A message is in its channel from the moment it is written; there is no oth
 ### 3.2 Delivery
 
 **A message with an agent or a role as its recipient is a delivery of kind `message`**
-([delivery.md](delivery.md)). It is handed to the agent's sidecar when the sidecar asks
-and says it is free; the sidecar writes it to the harness as a prompt. "Between turns" is the
-condition under which the sidecar asks, for every sender's messages alike. It is not a
-principle (the user's decision 116, [delivery.md](delivery.md) section 8).
+([delivery.md](delivery.md)). It is given to the agent's sidecar when it is written; the
+sidecar writes it to the harness as a prompt when the agent is free
+([delivery.md](delivery.md) section 5), for every sender's messages alike.
 
 **A message is given to an agent in one form.** First a head written by workriver: who said
 it; that sender's role, **taken from workriver's records, never from what the sender
@@ -118,7 +117,7 @@ role is the one thing in it chat cannot read, so the caller passes it, from the 
   table of whose word counts as what. Whose word an agent follows is said in the agents'
   guides: the user's by everyone; a manager's by a teamlead in what is the manager's to
   coordinate; a teamlead's by its workers. **The order number is not that**: it only says
-  whose message is handed first.
+  whose message goes first.
 - Others' text gets no quote marks and none of the cleaning that went with them: it is not
   folded into one line and no quote character in it is replaced.
 - **One thing is still removed: characters that hide text or reverse its display order**, so
@@ -131,7 +130,7 @@ role is the one thing in it chat cannot read, so the caller passes it, from the 
   that cannot tell the two apart is to be replaced, not fenced.
 
 **An agent's post always names where it goes** (the user's decision of 2026-12-06).
-The prompt gives the agent the place of the message it is handed, and
+The prompt gives the agent the place of the message it is given, and
 `workriver chat post` takes a place; a post without one is refused. Nothing is taken
 from the turn a post was written in, and whether a message was answered is not
 tracked: the state says whether the message took effect, and what the agent wrote is
@@ -141,20 +140,14 @@ in the conversation.
 
 What the page shows for a message ([inputs.md](inputs.md) section 1.2 has the five words):
 
-| Shown | When |
-|---|---|
-| not delivered: B cut off | `waiting`, while the recipient's machine is cut off ([services.md](services.md) 6.3) |
-| not delivered: nobody holds the role | `unclaimed` |
-| not delivered, with its place in the line and how long it has waited | `waiting`. The place is counted among the agent's waiting deliveries by the two numbers. **This is how starvation shows** (the user's decision 109) |
-| not delivered: reason | `moot` |
-| taken back | `taken_back` |
-| in progress | `handed` |
-| took effect | `effect` |
-| did not take effect: reason | `no_effect` |
-| cannot be confirmed | `unknown`, with the agent's present state and its output since |
+The words for each state, and what stands beside a message that is not ended (the agent's
+state when it is not running, the message's place among the agent's waiting messages,
+which is how starvation shows (the user's decision 109), how long it has been in progress),
+are [delivery.md](delivery.md) sections 4 and 9.
 
 **The page has one button on a message: "take back", on the user's own message while it
-is unclaimed or waiting** (the user's decision 111).
+is `waiting`** (the user's decision 111); then "take-back asked" until the row ends
+(decision 173).
 
 ### 3.3 The user's read position
 
@@ -206,7 +199,7 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
     pub fn request_void(&self, tx: &mut B::Unit<'_>, scope: &Scope, message: MessageId) -> Result<()>;
     pub fn mark_read(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Place, upto: Pos) -> Result<()>;
 
-    /// For `delivery`, which acts as workriver: the one form a message is handed in (3.2).
+    /// For `delivery`, which acts as workriver: the one form a message is given in (3.2).
     /// `role`: the sender's, from the records.
     pub fn form(&self, read: &B::View<'_>, message: MessageId, role: Option<Role>) -> Result<Option<String>>;
 
@@ -266,9 +259,9 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
   3000, a worker 4000; none when the recipient is the user or nobody. It is the writer's
   role at that moment and is never computed again.
 - **`post` returns `Addressed`** for a message with an agent or a role as its recipient,
-  also for a role with no present holder (who holds a role is not chat's to know). The
-  caller hands it to `delivery`, which writes the message's delivery row in the same unit
-  ([delivery.md](delivery.md) row 1).
+  also for a role (which agent a role is, is not chat's to know). The
+  caller passes it to `delivery`, which writes the message's delivery row in the same unit
+  ([delivery.md](delivery.md) R1).
 - `form` works on a message by id and is `delivery`'s alone.
 - **A position is a place and a `pos`** ([services.md](services.md) 4.3). `Cursor` is
   opaque and comes from the `Page` before. With one writer `pos` only grows and is never
@@ -336,7 +329,7 @@ backend when it supplies `team_of` (`Chat::<Sqlite>::new(b, work::team_of::<Sqli
 | Work rules, merges | `post` with a record, inside their own transaction | Every notice (section 7); they store the returned id in their own row |
 | Work rules, for a list of tasks | `beginnings`, with the reader's scope | The texts of the messages their rows name |
 | Input handlers | `post` with a record, inside their own transaction | A gate answered, an approval settled, an agent stopped or closed |
-| `delivery` | `Addressed` from `post`; `form`; `Places::holds` for the recipient's scope | A message's delivery row, in its unit; the prompt's text when it is handed |
+| `delivery` | `Addressed` from `post`; `form`; `Places::holds` for the recipient's scope | A message's delivery row, in its unit; the prompt's text when it is given |
 | `node` | `new` with `work`'s `team_of` | Assemble |
 | `access` | builds `Scope` (the caller's, or an agent's from its row) and `Routing` | Section 5 |
 
@@ -372,7 +365,7 @@ only from a credential.
   it, and after it delivered: read and post there, to the teamlead or to nobody. After the
   delivery it stays to answer questions about its review in that thread, until the teamlead
   closes it.
-- A message elsewhere that @s it is `moot`, `not_visible`, when written, and its author sees
+- A message elsewhere that @s it is `not_done`, `not_visible`, when written, and its author sees
   that. Nothing from elsewhere can be waiting for it: it did not exist before
   its task was given to it.
 - In its thread a system message shows the record's own text; a card that refers to an
@@ -420,12 +413,12 @@ request). A review's delivery is one notice and as many cards as it has findings
 | A gate waiting | The task's thread | The user |
 | An approval waiting | A blind worker: always its review's thread, including after delivery. Otherwise the agent's current task's thread; with no task, its intent channel; a manager's, the project channel | The user |
 | An approval settled; a classifier's refusal | The same place | None |
-| An agent stopped, closed, recovered, waiting for quota | Its task's thread, or its intent channel; a manager's, the project channel. For a blind worker's quota notice, always its review's thread | The teamlead; for a teamlead, the manager; for a manager, the user |
-| An expired sign-in | No message: it is a failed turn, and a fact on the agent's row and in "needs you" ([runtime.md](runtime.md) section 6) | — |
+| An agent stopped, closed, recovered, waiting for quota (its harness cannot be used, reason `quota`) | Its task's thread, or its intent channel; a manager's, the project channel. For a blind worker's quota notice, always its review's thread | The teamlead; for a teamlead, the manager; for a manager, the user |
+| An expired sign-in (its harness cannot be used, reason `sign_in`) | No message: a fact on the agent's row and in "needs you" ([runtime.md](runtime.md) section 6) | — |
 | An idle reminder | [runtime.md](runtime.md) section 6 | As said there |
 | An intent abandoned or superseded | The intent channel | The teamlead |
 | A to-do started, by the user or the manager (decision 134) | The project channel | None |
-| Something the user or an agent sent that did not get through (`delivery_failed`, [delivery.md](delivery.md) section 10) | Where the sender did it (decision 127): a failed message, its own place (channel or thread); an answer, the thread of the approval or question card it answers; a stop, a close, the channel where its agent is (its intent's; the project's for a manager), in no thread | Whoever sent it. (A message the system wrote tells nobody) |
+| Something the user or an agent sent that did not get through (`delivery_failed`: a delivery that ended `not_done` or `unknown`, [delivery.md](delivery.md) section 9) | Where the sender did it (decision 127): a failed message, its own place (channel or thread); an answer, the thread of the approval or question card it answers; a stop, a close, the channel where its agent is (its intent's; the project's for a manager), in no thread | Whoever sent it. (A message the system wrote tells nobody) |
 | An agent restarted (the user's decision 90) | [sidecar.md](sidecar.md) section 9 | The restarted agent |
 
 **A handoff is a message.** A task's, a line's and a team's rows hold only the id of the
@@ -439,7 +432,7 @@ record; it prompts the manager.
 ## 8. What the backend does, and what it does not
 
 **Does**: messages; threads; reading by channel and thread, in pages; the order number of a
-message and the form it is handed in; the user's read position; system messages; the user's
+message and the form it is given in; the user's read position; system messages; the user's
 subscription.
 
 **Does not, in this version, and keeps no place for:**

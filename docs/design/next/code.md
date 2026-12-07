@@ -69,12 +69,11 @@ store uses read-only connections for them.
    read in the unit that acts on it, never from the list. A fault or a refusal for one is
    logged and leaves that one for the next run; the others are still done. Two runs of a
    reaction cannot act twice on an agent: each only writes a row in a unit that
-   reads what it needs; a delivery is handed once (its `handed` is committed before it is
-   given) and its sidecar acts once per action id ([runtime.md](runtime.md) section 12.1). **`agents`' own reactions never run twice
+   reads what it needs; a delivery may be given any number of times and its sidecar keeps it once, by its id ([delivery.md](delivery.md) R3). **`agents`' own reactions never run twice
    at once**: they are the pass of the data service's one consumer, which takes "rows
-   changed" from its one queue (12.1 item 4). **No reaction looks for an idle agent to hand a delivery, or walks
-   waiting messages**: which delivery an agent gets is decided when its sidecar takes
-   ([delivery.md](delivery.md) section 2).
+   changed" from its one queue (12.1 item 4). **No reaction looks for an idle agent or walks
+   waiting messages**: when a delivery is done, and which first, is its sidecar's alone
+   ([delivery.md](delivery.md) R4).
 
 | Module | Looks at | Does |
 |---|---|---|
@@ -84,16 +83,14 @@ store uses read-only connections for them.
 | | A finished team whose teamlead is idle, has no request pending and has no delivery waiting or in progress | Closes the teamlead |
 | | A gate whose predecessors are all delivered, its intent delegated and its team `working` | Makes it wait and posts to the user |
 | `inputs` | The approvals of an agent that closed or started again | Marks them gone |
-| `delivery` | A role that got a holder with `unclaimed` messages; a holder closed or replaced with role messages still `waiting`; a waiting answer or stop whose request or turn ended | Rows 3 and 9 of delivery.md, each in the unit that records the fact it follows from |
-| `agents` | A delivery that became `waiting` for an agent whose sidecar is bound (the consumer, after the unit) | Sends `more`. Nothing is written |
-| | A `take` from a bound sidecar (the consumer) | Asks `delivery` to hand at most one that fits, in one unit; sends `ask` after the commit (12.1 item 3) |
-| | A `hello` that binds (the consumer) | In S1's unit a waiting close of that start is handed; after it, `owed`: what was handed to that start and has not ended, close first, to that agent's connection alone |
+| `agents` | A delivery written for an agent whose sidecar is bound (the consumer, after the unit) | Sends `give`. Nothing is written |
+| | A `hello` that binds (the consumer) | After S1's unit, `give`: every delivery of that agent that is not ended, to that agent's connection alone |
 | | An agent row `starting` whose start has no sidecar yet. Its team, if any, is not `stopped`; no close of that start was written | Issues the tokens in that unit. The order to start a sidecar is owed to the agent's machine from that row, given at every connection and acted on once per agent and start number ([services.md](services.md) 6.2) |
-| | For a row `starting`, the first report after `owed` that the harness is up; a spawn error, `state stopped` or the child's exit before that report | Completes or fails the launch (X11). A teamlead's success moves only a `starting` team to `working`. A teamlead's failure makes a `starting` team `failed`; a `working` team stays `working` and keeps the reason |
-| | A start observed known dead (the consumer) | Has `delivery` end what was handed to it `unknown` and tell its sender ([delivery.md](delivery.md) section 5.2). A close of it that waits: `handed` is committed first, the data service's own hand (row 18). Then, for a close of it that is `handed`: orders its machine service's marker sweep once under the close's action id; on `Swept`, only while the close the sweep's action id names is still handed to that start, reads the row again and writes `closed` with its outcome, and the close takes effect (row 18a); an end that names no such close changes nothing. While death is unknown the close stays as it is |
+| | For a row `starting`, the first report after the binding that the harness is up; a spawn error, `state stopped` or the child's exit before that report | Completes or fails the launch (X11). A teamlead's success moves only a `starting` team to `working`. A teamlead's failure makes a `starting` team `failed`; a `working` team stays `working` and keeps the reason |
+| | A start observed known dead (the consumer) | Nothing is written of its deliveries ([delivery.md](delivery.md) R6, R7). For a close of it that is not ended: orders its machine service's marker sweep once under the close's id; on `Swept`, writes `closed` with its outcome, and the close is `effect` ([delivery.md](delivery.md) R8); an end that names no such close changes nothing. While death is unknown the close stays as it is |
 | | A manager or teamlead whose row is `stopped` (known dead; never `lost`), and a worker whose sidecar its machine service's restart ended, for which no close was written | Starts it again unless its last launch failed; X10 leaves that to start-again |
 | | An agent not closed whose start has no binding, at a connection's opening | Asks its machine service to look; the observation that comes up writes `stopped` when known dead, `lost` when not known, nothing when alive ([runtime.md](runtime.md) section 12.2; services.md 5.2) |
-| | What a machine service sends up the WebSocket (the data service's one consumer, from its one queue, in the order the machine service sent it: services.md 4.1) | Writes `agent`, `machine_harness`, each notice as far as [runtime.md](runtime.md) section 12.3 lets it; gives approvals to `inputs`; gives every report about an action to `delivery`, which writes the state |
+| | What a machine service sends up the WebSocket (the data service's one consumer, from its one queue, in the order the machine service sent it: services.md 4.1) | Writes `agent`, `machine_harness`, each notice as far as [runtime.md](runtime.md) section 12.3 lets it; gives approvals to `inputs`; gives every `entry` to `delivery`, which records what it states |
 | page service | Any change | Tells subscribed pages the kind |
 
 Every reaction, its target, the state it needs and what it may write is a row of
@@ -167,9 +164,8 @@ the other layers; a module otherwise. Each says what state it owns and who may c
 5. **One module settles approvals**: `inputs` owns `approval`. The agent
    runtime hands it the harness's events and does not write those rows.
 5a. **One module writes a delivery's state**: `delivery` owns the `delivery` table. Nobody
-   else writes it, and `delivery` writes it only by a row of
-   [delivery.md](delivery.md) section 4: its one function that changes a state takes the
-   row's number, and a test holds the table against the document.
+   else writes it, and after the unit that writes the row `delivery` changes it only by
+   what an `entry` states ([delivery.md](delivery.md) R6), in one function.
 6. **Storage is behind ports** (section 4.5). An owner's logic depends on its own port
    only, and names no backend. `rusqlite`, SQL, the table names of the data service's two
    files and of `machine.sqlite`, and the store's API are seen only by the store, and by
@@ -217,9 +213,9 @@ the page service, and the machine service on every machine. Every module below b
 | `work` | `intent`, `team`, `line`, `task`, `task_dep`, `evidence`, `finding`, `note` (`commit_link` is not in N1) | One function per command; the reads of the workflow and a task's detail | The entry; its own reactions |
 | `merges` | `merge_request`, `merge_result` | Request, withdraw, result (the team's); what a merge request shows | The entry; `work` (a team's finish) |
 | `inputs` | `gate_answer`, `gate_receipt`, `approval`, `approval_answer`, `agent_order`, `order_receipt` (a sweep's) | Write an input (and its order number for an answer, a stop and a close); request a take-back; the gate predicate; settle an approval from the runtime's events | The entry; its own reactions; `agents`; `delivery` |
-| `delivery` | `delivery`; `counter` (the written number) | **Everything sent to an agent** ([delivery.md](delivery.md)): the row written in the thing's unit; the claim of a role's message; hand one to a `take`; write the state a report gives; end what was handed to a start that died `unknown`; the failure notice (through chat's `post`); the reads the page needs (a thing's state, a waiting message's place and wait, an agent's hold); a teamlead's stop and close. It names no harness and no connection | `agents` (the consumer); the entry (T15, T16; the page's reads); its own reactions |
+| `delivery` | `delivery`; `counter` (the written number) | **Everything sent to an agent** ([delivery.md](delivery.md)): the row written in the thing's unit; what to give an agent (its rows that are not ended); recording what an `entry` states; the failure notice (through chat's `post`); the reads the page needs (a thing's state, a waiting message's place and wait, an agent's hold); a teamlead's stop and close. It names no harness and no connection | `agents` (the consumer); the entry (T15, T16; the page's reads) |
 | `brief` | None | Assembles a role's brief from the read functions of `work`, `merges`, `inputs`, `projects` and chat | The entry |
-| `agents` | `agent`, `agent_position`, `agent_stuck`, `machine_harness`, `reminder`; the output file's tables; the data service's one queue of what machine services send up and its one consumer, the only writer of what a sidecar says is so, with the dispatch as its step ([runtime.md](runtime.md) section 12.1) | Start, resume (the orders to the machine, [services.md](services.md) 6.2); the closes written (the delivery rows); `owed`, `more` and `ask` to the agent's sidecar and applying its notices; an agent's facts for `work` (state, the close that was written, whether its close is accounted for); store and read output (services.md section 8); leftovers; the reminders | `work`, `inputs`, `delivery`, the entry (the machines' WebSocket; output reads), `metrics` |
+| `agents` | `agent`, `agent_position`, `agent_stuck`, `machine_harness`, `reminder`; the output file's tables; the data service's one queue of what machine services send up and its one consumer, the only writer of what a sidecar says is so, with the dispatch as its step ([runtime.md](runtime.md) section 12.1) | Start, resume (the orders to the machine, [services.md](services.md) 6.2); the closes written (the delivery rows); `give` to the agent's sidecar and applying its notices; an agent's facts for `work` (state, the close that was written, whether its close is accounted for); store and read output (services.md section 8); leftovers; the reminders | `work`, `inputs`, `delivery`, the entry (the machines' WebSocket; output reads), `metrics` |
 | `machine` | The machine service's process ([services.md](services.md) S2): its own record, `machine.sqlite` ([data.md](data.md) section 6.3); its sidecars, their children and connections; the listener on `127.0.0.1` that agents' commands and sidecars reach | The connection to the data service under `/api/v1/` (services.md 4.1); an agent's commands kept and sent in order (services.md section 7); the orders acted on once per id and their reports (6.2); looks and observations (5.2); output read and sent (8.1); the reads of 6.4. It decides nothing | Its process's entry |
 | `metrics` | Its own sample files | Sampling, alerts, history | The entry |
 | `views` (N4; [page.md](page.md) 21.2) | None | What one view of the page reads from several owners, assembled in one read view from their read functions: the left column with its counts, a page of a conversation with its states and names, "needs you", an agent's line with what waits, a line's diff. The five words of [inputs.md](inputs.md) 1.2 are one function here | The entry |
