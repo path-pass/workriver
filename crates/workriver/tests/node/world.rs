@@ -149,9 +149,9 @@ impl World {
     /// A task assigned to `agent`, started and delivered by it.
     pub fn delivered(&self, t: &Team, kind: Kind, line: Option<&LineId>, agent: &AgentId, by: &Calling, sha: Option<&str>) -> TaskId {
         let task = self.task(t, kind, line);
-        self.work().assign(&t.tl, &task, agent).unwrap();
-        self.work().start_task(by, &task).unwrap();
-        self.work().deliver(by, &task, &Delivery { note: "done".into(), findings: Vec::new(), reviewed_sha: sha.map(str::to_string) }).unwrap();
+        let _ = self.work().assign(&t.tl, &task, agent).unwrap();
+        let _ = self.work().start_task(by, &task).unwrap();
+        let _ = self.work().deliver(by, &task, &Delivery { note: "done".into(), findings: Vec::new(), reviewed_sha: sha.map(str::to_string) }).unwrap();
         task
     }
 }

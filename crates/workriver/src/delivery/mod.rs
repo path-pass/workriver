@@ -316,8 +316,66 @@ fn message_thing(m: &MessageId) -> Result<ThingId, Fault> {
     ThingId::parse(m.as_str()).map_err(|_| broken(format!("message {m} is no thing id")))
 }
 
-/// The agents whose sidecars are told `more` (delivery.md 1) after a unit commits.
-pub type More = BTreeSet<AgentId>;
+/// The agents whose sidecars are told `more` (delivery.md 1) after a unit commits. Every
+/// path that posts to an agent or a role, or ends what one waits for, returns one, up to the
+/// queue's `Event::More` or the consumer's effects: dropping it would leave a row whose
+/// sidecar is never told, so it is `must_use` and the crates deny `unused_must_use`.
+#[must_use = "the sidecars it names are told `more` after the unit commits; dropped, a row's sidecar is never told"]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct More(BTreeSet<AgentId>);
+
+impl More {
+    pub fn new() -> More {
+        More::default()
+    }
+}
+
+impl std::ops::Deref for More {
+    type Target = BTreeSet<AgentId>;
+    fn deref(&self) -> &BTreeSet<AgentId> {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for More {
+    fn deref_mut(&mut self) -> &mut BTreeSet<AgentId> {
+        &mut self.0
+    }
+}
+
+impl IntoIterator for More {
+    type Item = AgentId;
+    type IntoIter = std::collections::btree_set::IntoIter<AgentId>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a More {
+    type Item = &'a AgentId;
+    type IntoIter = std::collections::btree_set::Iter<'a, AgentId>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl Extend<AgentId> for More {
+    fn extend<I: IntoIterator<Item = AgentId>>(&mut self, items: I) {
+        self.0.extend(items);
+    }
+}
+
+impl<const N: usize> From<[AgentId; N]> for More {
+    fn from(agents: [AgentId; N]) -> More {
+        More(agents.into())
+    }
+}
+
+impl FromIterator<AgentId> for More {
+    fn from_iter<I: IntoIterator<Item = AgentId>>(items: I) -> More {
+        More(items.into_iter().collect())
+    }
+}
 
 /// What the caller does after the unit commits: tell these agents' sidecars `more`, and
 /// start these sweeps (section 9). A path that drops it does not compile: it goes to the

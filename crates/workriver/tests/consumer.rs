@@ -987,7 +987,7 @@ fn a_close_for_a_dead_generation_is_carried_out_by_the_pass_under_its_own_action
     t.kill(&x);
     assert_eq!(t.agent(&x).state, AgentState::Stopped);
     // The close arrives; no `more` is told: rows changed is all there is.
-    t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
+    let _ = t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
     for _ in 0..2 {
         let h = t.consumer.borrow_mut().handle(&t.ag(), Event::Changed);
         t.after(h);
@@ -1011,7 +1011,7 @@ fn a_daemon_s_attempt_that_failed_is_made_again_by_a_later_pass() {
     t.cars.borrow_mut().get_mut(&x).unwrap().reconnects = false;
     t.kill(&x);
     fault(&t, "close_hand", Some("NEW.kind = 'close' AND NEW.state = 'handed'"));
-    t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
+    let _ = t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
     t.run_for(50);
     assert!(!t.failures.borrow().is_empty(), "the attempt failed");
     let c = close_of(&t, &x);
@@ -1029,7 +1029,7 @@ fn a_close_handed_to_a_dead_generation_has_its_sweep_started_again_after_a_resta
     let x = t.x();
     t.cars.borrow_mut().get_mut(&x).unwrap().reconnects = false;
     t.kill(&x);
-    t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
+    let _ = t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
     let h = t.consumer.borrow_mut().handle(&t.ag(), Event::Changed);
     t.after(h);
     let c = close_of(&t, &x);
@@ -1067,7 +1067,7 @@ fn a_role_s_unclaimed_message_ends_when_its_intent_is_abandoned() {
     let m = thing(&t.send(Who::Human, Recipient::Teamlead, "for the role"));
     t.run();
     assert_eq!(t.state(&m).0, State::Unclaimed);
-    w.work().abandon(&w.mc, &t.crew.team.intent, None).unwrap();
+    let _ = w.work().abandon(&w.mc, &t.crew.team.intent, None).unwrap();
     w.work().stop_team(&t.crew.team.intent).unwrap();
     t.tell(Event::Changed);
     t.run();
@@ -1121,7 +1121,7 @@ fn a_sweep_s_end_and_the_close_s_outcome_are_one_unit() {
     t.cars.borrow_mut().get_mut(&x).unwrap().reconnects = false;
     t.kill(&x);
     fault_on(&t, "agent", "outcome", Some("NEW.close_outcome IS NOT NULL"));
-    t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
+    let _ = t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
     t.run_for(200);
     let c = close_of(&t, &x);
     assert_eq!(t.state(&c).0, State::Handed, "the sweep's end went with the outcome that failed");
@@ -1300,7 +1300,7 @@ fn a_stop_read_after_a_close_arrived_is_moot_agent_closed() {
     let x = t.x();
     started(&t, "h1");
     t.hold.set(true);
-    t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
+    let _ = t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
     let (stopping, _) = t.ag().stop_turn(&t.crew.team.tl, &x, 1, 1).unwrap();
     assert_eq!(stopping, agents::Stopping::Moot(Reason::AgentClosed), "the first reason of 4.1");
 }
@@ -1400,7 +1400,7 @@ fn a_starting_generation_the_machine_shows_dead_is_recorded_dead_and_its_close_c
     // Generation 2 is claimed; a daemon that did not spawn it finds it `starting`, and the
     // machine shows it dead.
     t.k.w.n.raw().execute("UPDATE agent SET generation = 2, state = 'starting' WHERE id = ?1", [x.as_str()]).unwrap();
-    t.ag().close(&t.crew.team.tl, &x, 2).unwrap();
+    let _ = t.ag().close(&t.crew.team.tl, &x, 2).unwrap();
     t.m.dead.lock().unwrap().insert((x.clone(), 2));
     t.restart();
     for _ in 0..2 {
@@ -1419,7 +1419,7 @@ fn a_sweep_s_end_that_matches_no_close_handed_changes_nothing() {
     let x = t.x();
     t.cars.borrow_mut().get_mut(&x).unwrap().reconnects = false;
     t.kill(&x);
-    t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
+    let _ = t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
     t.tell(Event::Changed);
     t.run();
     assert!(t.agent(&x).accounted());
@@ -1474,7 +1474,7 @@ fn a_role_s_message_ends_in_its_own_unit_whatever_another_s_sender_lacks() {
     assert_eq!(t.state(&from_y).0, State::Unclaimed);
     assert_eq!(t.state(&from_user).0, State::Unclaimed);
     away(&t, &y, true);
-    w.work().abandon(&w.mc, &t.crew.team.intent, None).unwrap();
+    let _ = w.work().abandon(&w.mc, &t.crew.team.intent, None).unwrap();
     w.work().stop_team(&t.crew.team.intent).unwrap();
     t.tell(Event::Changed);
     t.run();
@@ -1939,7 +1939,7 @@ fn a_slow_start_needs_positive_evidence_of_death() {
     t.cars.borrow_mut().get_mut(&x).unwrap().reconnects = false;
     t.kill(&x);
     t.k.w.n.raw().execute("UPDATE agent SET generation = 2, state = 'starting' WHERE id = ?1", [x.as_str()]).unwrap();
-    t.ag().close(&t.crew.team.tl, &x, 2).unwrap();
+    let _ = t.ag().close(&t.crew.team.tl, &x, 2).unwrap();
     t.restart();
     for _ in 0..3 {
         t.deadline(&x);
@@ -2002,7 +2002,7 @@ fn a_hello_that_fails_after_it_was_taken_has_ended_the_binding_it_replaced_norma
     // No sidecar of the test comes back on its own: only the `hello` below ends a binding.
     t.cars.borrow_mut().get_mut(&x).unwrap().reconnects = false;
     t.k.w.n.raw().execute("INSERT INTO agent_stuck(agent_id, file, generation, seq, bindings, error) VALUES (?1, ?2, ?3, 7, 2, 'two before')", workriver_store::rusqlite::params![x.as_str(), file_of(&t, &x), g]).unwrap();
-    t.ag().close(&t.crew.team.tl, &x, g).unwrap();
+    let _ = t.ag().close(&t.crew.team.tl, &x, g).unwrap();
     t.k.w.n.raw().execute_batch("CREATE TRIGGER fail_take BEFORE UPDATE ON delivery BEGIN SELECT RAISE(ABORT, 'a take that fails'); END").unwrap();
     let streak = || t.k.w.n.raw().query_row("SELECT count(*) FROM agent_stuck WHERE agent_id = ?1", [x.as_str()], |r| r.get::<_, i64>(0)).unwrap();
     assert_eq!(streak(), 1);
@@ -2361,7 +2361,7 @@ fn every_unclaimed_message_of_a_channel_is_claimed_past_a_page() {
     assert!(from_y.iter().all(|m| t.state(m).0 == State::Unclaimed));
     assert_eq!(t.state(&from_user).0, State::Unclaimed);
     away(&t, &y, true);
-    w.work().abandon(&w.mc, &t.crew.team.intent, None).unwrap();
+    let _ = w.work().abandon(&w.mc, &t.crew.team.intent, None).unwrap();
     w.work().stop_team(&t.crew.team.intent).unwrap();
     t.tell(Event::Changed);
     t.run();
@@ -2424,7 +2424,7 @@ fn a_route_s_more_handled_tells_the_agent_s_sidecar_more() {
     // The route's unit: the assignment is posted to x with its row; the command returns what
     // the route puts as `Event::More`.
     let more = w.work().assign(&t.crew.team.tl, &id, &x).unwrap();
-    assert_eq!(more, [x.clone()].into());
+    assert_eq!(more, [x.clone()].into_iter().collect());
     let conn = t.consumer.borrow().bound(&x).unwrap().0;
     let h = t.consumer.borrow_mut().handle(&t.ag(), Event::More { agents: more.into_iter().collect() });
     assert!(h.failures.is_empty(), "{:?}", h.failures);

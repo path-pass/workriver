@@ -76,8 +76,8 @@ fn work_is_told_of_its_tables_and_not_of_others() {
         &commits,
         workriver::work::sqlite::V1,
         || {
-            w.work().assign(&t.tl, &task, &x.id).unwrap();
-            w.work().start_task(&xc, &task).unwrap();
+            let _ = w.work().assign(&t.tl, &task, &x.id).unwrap();
+            let _ = w.work().start_task(&xc, &task).unwrap();
             w.work().add_evidence(&xc, &task, "cargo test", "12 passed").unwrap();
         },
         || {
@@ -122,7 +122,7 @@ fn merges_are_told_of_a_request_and_a_result_and_not_of_others() {
     let w = World::new();
     let t = w.team("one");
     let line = w.line(&t, Some(&w.remote));
-    w.work().close_line(&t.tl, &line, "the line's handoff").unwrap();
+    let _ = w.work().close_line(&t.tl, &line, "the line's handoff").unwrap();
     let commits = Commits::new(w.n.b);
     let notices = heard(|f| workriver::merges::watch(w.n.b, f));
     holds(
@@ -131,7 +131,7 @@ fn merges_are_told_of_a_request_and_a_result_and_not_of_others() {
         workriver::merges::sqlite::V1,
         || {
             let id = w.merges().request(&t.tl, &line, "feat/x", "aaa111").unwrap().0;
-            w.merges().done(&t.tl, &id, "bbb222", Way::MergeCommit).unwrap();
+            let _ = w.merges().done(&t.tl, &id, "bbb222", Way::MergeCommit).unwrap();
         },
         || {
             projects::add_repository(w.n.b, &w.user, &w.project, "docs", &Source::Remote { url: "https://example.org/docs.git".into() }).unwrap();
@@ -175,7 +175,7 @@ fn projects_are_told_of_a_repository_and_a_machine_and_not_of_others() {
             projects::add_machine(w.n.b, &w.user, &node::mid("0193a000-0000-7000-8000-00000000000c"), "c").unwrap();
         },
         || {
-            w.work().assign(&t.tl, &task, &x.id).unwrap();
+            let _ = w.work().assign(&t.tl, &task, &x.id).unwrap();
         },
     );
 }

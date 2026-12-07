@@ -870,9 +870,9 @@ impl Consumer {
             ("stop the managers", targets(ag.stop_managers(false), out, more)),
         ];
         match ag.remind(crate::ids::now()) {
-            Ok(r) => {
+            Ok((r, told)) => {
                 out.remind_at = r.next;
-                more.extend(r.more);
+                more.extend(told);
             }
             Err(e) => reactions.push(("remind", Err(e))),
         }

@@ -652,13 +652,12 @@ pub struct Sent {
 }
 
 /// What a run of X14 did, and when it is to run again: the deadline of the earliest reminder
-/// not due yet (a timer that something owns, not a poll); and the agents whose sidecars are
-/// told `more` of the reminders' delivery rows.
+/// not due yet (a timer that something owns, not a poll). The agents to tell `more` of the
+/// reminders' delivery rows come beside it, not in it, so that the compiler sees them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Reminding {
     pub sent: Vec<Sent>,
     pub next: Option<SystemTime>,
-    pub more: More,
 }
 
 /// A reminder runtime.md 6's table gives for an idle agent now.
@@ -1061,9 +1060,10 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     /// that were not sent for this idle period, each one ordinary message with its one
     /// recipient and a `reminder` row, in one unit that checks everything again. Returns what
     /// it sent, the deadline of the next one, and the agents to tell `more`.
-    pub fn remind(&self, now: SystemTime) -> Result<Reminding, Error> {
+    pub fn remind(&self, now: SystemTime) -> Result<(Reminding, More), Error> {
         let idle = self.b.read(|view| Ok::<_, Error>(self.b.in_states(O, view, self.me(), &[AgentState::Idle])?))?;
         let mut out = Reminding::default();
+        let mut more = More::new();
         for a in idle {
             let plan = match self.b.read(|view| self.plan(view, &a)) {
                 Ok(p) => p,
@@ -1095,7 +1095,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
                 });
                 match sent {
                     Ok(Some(told)) => {
-                        out.more.extend(told);
+                        more.extend(told);
                         out.sent.push(Sent { subject: d.subject, agent: a.id.clone(), kind: d.kind, stage: d.stage });
                     }
                     Ok(None) => {}
@@ -1105,7 +1105,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
                 }
             }
         }
-        Ok(out)
+        Ok((out, more))
     }
 
     /// The reminders runtime.md 6's table gives for `a` now. None while it waits on the user,

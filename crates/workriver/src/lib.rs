@@ -12,8 +12,9 @@
 //! until the last slice.
 //!
 //! A value marked `#[must_use]` is never dropped unseen here: a post's delivery row to write,
-//! a unit's `more` to tell (delivery.md 1).
-#![deny(unused_must_use)]
+//! a unit's `more` to tell (delivery.md 1). Nor bound to a name and left there: that is how a
+//! returned `(T, More)` would lose its `more` without the first lint seeing it.
+#![deny(unused_must_use, unused_variables)]
 
 pub mod access;
 pub mod agents;

@@ -164,9 +164,9 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
     let line = w.work().add_line(&tl, &intent, &NewLine { title: "a line".into(), repository: Some(w.remote.clone()), branch: Some("feat/x".into()), ..NewLine::default() }).unwrap();
     let implement = w.work().add_task(&tl, &intent, &NewTask { line: Some(line.clone()), ..new_task(Kind::Implement, "build it") }).unwrap();
     let (worker, wc) = w.worker(&team, &model("claude", None));
-    w.work().assign(&tl, &implement, &worker.id).unwrap();
-    w.work().start_task(&wc, &implement).unwrap();
-    w.work().deliver(&wc, &implement, &note("built")).unwrap();
+    let _ = w.work().assign(&tl, &implement, &worker.id).unwrap();
+    let _ = w.work().start_task(&wc, &implement).unwrap();
+    let _ = w.work().deliver(&wc, &implement, &note("built")).unwrap();
 
     // A blind review of it, by a worker made for it, with one finding.
     let review = w.work().add_task(&tl, &intent, &NewTask { line: Some(line.clone()), blind: true, reviews: Some(implement.clone()), ..new_task(Kind::Review, "review it") }).unwrap();
@@ -180,7 +180,7 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
     let root = task(w, &review).thread_root;
     let m = replies(w, &intent, &root).into_iter().find(|m| m.id == to_reviewer[0].0).expect("handed from the review's thread");
     assert_eq!((card(w, &m).0, card(w, &m).1), ("task", review.as_str()));
-    w.work().start_task(&rc, &review).unwrap();
+    let _ = w.work().start_task(&rc, &review).unwrap();
     let findings = vec![NewFinding { level: Level::P2, text: "a finding".into() }];
     let finding = w.work().deliver(&rc, &review, &Delivery { note: "reviewed".into(), findings, reviewed_sha: Some("aaa111".into()) }).unwrap().0.remove(0);
     // After it delivers it is still a blind worker: its scope is its thread.
@@ -192,10 +192,10 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
 
     // The line closes with its handoff; its merge is requested, the manager answers in the
     // channel (README 5.6), and its result is recorded.
-    w.work().close_line(&tl, &line, "the line's handoff").unwrap();
+    let _ = w.work().close_line(&tl, &line, "the line's handoff").unwrap();
     let request = w.merges().request(&tl, &line, "feat/x", "aaa111").unwrap().0;
     k.post_at(&intent, None, manager(w), Recipient::Teamlead, "Merge now.");
-    w.merges().done(&tl, &request, "bbb222", Way::MergeCommit).unwrap();
+    let _ = w.merges().done(&tl, &request, "bbb222", Way::MergeCommit).unwrap();
 
     let (t_impl, t_review, t_gate) = (task(w, &implement), task(w, &review), task(w, &gate));
     let system = Author::System;
@@ -285,8 +285,8 @@ fn the_manager_s_answers_reach_a_live_teamlead_in_the_order_they_were_posted() {
     // The manager answers a merge request in the channel, twice, to the teamlead, each with
     // its delivery row.
     let line = w.line(&t, Some(&w.remote));
-    w.work().close_line(&t.tl, &line, "the handoff").unwrap();
-    w.merges().request(&t.tl, &line, "feat/x", "aaa111").unwrap();
+    let _ = w.work().close_line(&t.tl, &line, "the handoff").unwrap();
+    let _ = w.merges().request(&t.tl, &line, "feat/x", "aaa111").unwrap();
     k.post_at(&t.intent, None, manager(w), Recipient::Teamlead, "Merge now.");
     k.post_at(&t.intent, None, manager(w), Recipient::Teamlead, "Wait: take main in first.");
 
@@ -309,8 +309,8 @@ fn a_superseded_intent_s_teamlead_is_handed_nothing_once_its_team_is_settled() {
     let w = &k.w;
     let t = w.team("first");
     let line = w.line(&t, Some(&w.remote));
-    w.work().close_line(&t.tl, &line, "the handoff").unwrap();
-    w.merges().request(&t.tl, &line, "feat/x", "aaa111").unwrap();
+    let _ = w.work().close_line(&t.tl, &line, "the handoff").unwrap();
+    let _ = w.merges().request(&t.tl, &line, "feat/x", "aaa111").unwrap();
     k.post_at(&t.intent, None, manager(w), Recipient::Teamlead, "Wait: take main in first.");
     let next = w.work().supersede(&w.user, &t.intent, &new_intent("second"), None).unwrap().0;
     let main = all(w, &intent_channel(&t.intent));
@@ -353,9 +353,9 @@ fn a_team_s_handoff_is_a_notice_to_the_manager_showing_its_team_and_work_reads_b
     let (worker, wc) = w.worker(&t, &model("claude", None));
     let long: String = (1..=400).map(|i| format!("line {i} of a long delivery note\n")).collect();
     let id = w.task(&t, Kind::Implement, None);
-    w.work().assign(&t.tl, &id, &worker.id).unwrap();
-    w.work().start_task(&wc, &id).unwrap();
-    w.work().deliver(&wc, &id, &note(&long)).unwrap();
+    let _ = w.work().assign(&t.tl, &id, &worker.id).unwrap();
+    let _ = w.work().start_task(&wc, &id).unwrap();
+    let _ = w.work().deliver(&wc, &id, &note(&long)).unwrap();
     let beginning = (1..=12).map(|i| format!("line {i} of a long delivery note")).collect::<Vec<_>>().join("\n");
     let listed = w.n.b.read(|v| work::tasks(w.n.b, v, w.n.stand, &t.tl, &t.intent)).unwrap();
     assert_eq!(listed.iter().map(|d| d.delivery_note.clone()).collect::<Vec<_>>(), vec![Some(beginning.clone())]);
@@ -381,7 +381,7 @@ fn a_teamlead_taking_an_unassigned_task_gets_the_assignment_reply_through_chat()
     let w = &k.w;
     let t = w.team("taken");
     let id = w.work().add_task(&t.tl, &t.intent, &new_task(Kind::Implement, "mine")).unwrap();
-    w.work().start_task(&t.tl, &id).unwrap();
+    let _ = w.work().start_task(&t.tl, &id).unwrap();
     let in_thread = replies(w, &t.intent, &task(w, &id).thread_root);
     let lead = Author::Agent(t.lead.id.clone());
     assert_eq!(in_thread.iter().map(|m| card(w, m)).collect::<Vec<_>>(), vec![("task", id.as_str(), lead, Some(Recipient::Agent(t.lead.id.clone())), true)]);
