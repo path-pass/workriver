@@ -24,28 +24,8 @@ export function checkFlowPan({ max, worstFps }: ReturnType<typeof flowPanFrames>
   if (worstFps < 30) throw new Error(`fewest frames in one second: ${worstFps} (minimum 30 frames)`)
 }
 
-export function checkFlowReads(intent: string, paths: string[]) {
-  const detail = `/api/intents/${encodeURIComponent(intent)}`
-  const tasks = `${detail}/tasks`
-  if (!paths.includes(tasks)) throw new Error('no task read for the open flow')
-  for (const path of paths) {
-    if (path !== tasks && path !== detail) throw new Error(`unexpected read for a task change: ${path}`)
-  }
-}
-
 export function flowUpdateTiming(samples: number[]) {
   return { update_to_frame_ms: stats(samples), commit_to_frame_ms: 'not measured' }
-}
-
-/** Watch the complete request URL: chat and agent lists name their intent in the query. */
-export function readsOfIntent(id: string, seen: string[]) {
-  return (request: { url(): string; method(): string }) => {
-    const url = new URL(request.url())
-    if (request.method() !== 'GET' || !url.pathname.startsWith('/api/')) return
-    if (url.pathname.split('/').includes(id) || url.searchParams.get('intent') === id || url.searchParams.get('place') === `intent:${id}`) {
-      seen.push(url.pathname + url.search)
-    }
-  }
 }
 
 /** Installed in the page before the triggering write. Record the first frame with the delivered node. */

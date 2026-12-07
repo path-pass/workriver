@@ -43,7 +43,7 @@ export function GoTo({ open, onOpenChange }: { open: boolean; onOpenChange: (o: 
     setQ('')
     setAt(0)
   }, [open])
-  const live = useLive(key, ['projects', 'work'], 'everything', items)
+  const live = useLive(key, ['projects', 'work'], items)
   const all = live.data ?? null
   const error = live.error ?? null
   const s = q.trim().toLowerCase()

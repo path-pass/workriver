@@ -3,13 +3,13 @@
 //! `project`, `project_machine`, `repository` and `todo` (data.md 6.1).
 
 use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
-use workriver_store::{Changed, Places, Sqlite, Streams, Table, Unit, View, fault};
-use workriver_unit::{Fault, FaultKind, Place};
+use workriver_store::{Sqlite, Streams, Table, Unit, View, fault};
+use workriver_unit::{Fault, FaultKind};
 
 use super::store::{AddedBy, Approvals, Machine, MachineState, Model, Project, ProjectState, ProjectsChanged, ProjectsStore, Repository, RepositoryState, Size, Source, Todo, TodoState};
 use crate::ids::{AgentId, IntentId, MachineId, ProjectId, RepositoryId, TodoId};
 
-const MACHINE: Table = Table { name: "machine", columns: &["id", "owner", "created_at", "updated_at", "name", "state"], key: &["id"], streams: Streams::Project, places: Places::Anywhere };
+const MACHINE: Table = Table { name: "machine", columns: &["id", "owner", "created_at", "updated_at", "name", "state"], key: &["id"], streams: Streams::Project };
 const PROJECT: Table = Table {
     name: "project",
     columns: &[
@@ -29,28 +29,24 @@ const PROJECT: Table = Table {
     ],
     key: &["id"],
     streams: Streams::Project,
-    places: Places::Columns(&["id"]),
 };
 const PROJECT_MACHINE: Table = Table {
     name: "project_machine",
     columns: &["project_id", "machine_id", "owner", "created_at", "updated_at", "approvals"],
     key: &["project_id", "machine_id", "owner"],
     streams: Streams::Project,
-    places: Places::Columns(&["project_id"]),
 };
 const REPOSITORY: Table = Table {
     name: "repository",
     columns: &["id", "owner", "created_at", "updated_at", "project_id", "name", "source_kind", "source", "source_machine", "state"],
     key: &["id"],
     streams: Streams::Project,
-    places: Places::Columns(&["project_id"]),
 };
 const TODO: Table = Table {
     name: "todo",
     columns: &["id", "owner", "created_at", "updated_at", "project_id", "title", "text", "size", "rank", "added_by", "state", "intent_id"],
     key: &["id"],
     streams: Streams::Project,
-    places: Places::Columns(&["project_id"]),
 };
 
 /// The synced tables `projects` registers at schema version 1.
@@ -496,12 +492,12 @@ impl ProjectsStore for Sqlite {
     }
 }
 
-/// The one mapping from changed tables, and where their rows are, to `projects`' notice.
-fn notice(tables: &[Changed<'_>]) -> Option<ProjectsChanged> {
+/// The one mapping from changed tables to `projects`' notice.
+fn notice(tables: &[&str]) -> Option<ProjectsChanged> {
     let mut n = ProjectsChanged::default();
     let mut any = false;
     for t in tables {
-        match t.table.to_ascii_lowercase().as_str() {
+        match t.to_ascii_lowercase().as_str() {
             "project" | "project_machine" => n.projects = true,
             "repository" => n.repositories = true,
             "machine" => n.machines = true,
@@ -509,9 +505,6 @@ fn notice(tables: &[Changed<'_>]) -> Option<ProjectsChanged> {
             _ => continue,
         }
         any = true;
-        // A project, its settings, its repositories and its to-dos are in the project. A
-        // machine says everywhere.
-        n.places.join(t.rows.places(|v| Some(Place::project(ProjectId::parse(v[0].as_deref()?).ok()?))));
     }
     any.then_some(n)
 }

@@ -10,7 +10,6 @@ use crate::check::{Checked, Mode, check_changeset};
 use crate::error::{ConflictKind, Error, Result, label};
 use crate::guard::Mode as Guarded;
 use crate::local::{self, Commit, Packet};
-use crate::places::resolve;
 use crate::store::Store;
 use crate::stream::Stream;
 
@@ -84,11 +83,9 @@ impl Store {
         }
         let checked = check_changeset(conn, &self.tables, &p.stream, &p.changeset, Mode::Increment)?;
         apply_changeset(conn, &checked, &p.stream, &p.changeset)?;
-        // After the change, as a local write's lookup runs: the same rows give the same places.
-        let rows = resolve(conn, &self.tables, &checked.tables, checked.rows);
         local::insert_packet(conn, p)?;
         local::advance(conn, &p.stream, &p.mark(), self.version)?;
-        Ok(Applied::Applied(Commit { stream: p.stream.clone(), mark: Some(p.mark()), tables: checked.tables, rows }))
+        Ok(Applied::Applied(Commit { stream: p.stream.clone(), mark: Some(p.mark()), tables: checked.tables }))
     }
 }
 
@@ -142,7 +139,7 @@ mod tests {
         sender.execute_batch("INSERT INTO note VALUES ('x', 'hub', 'ours')").unwrap();
         let mut cs = Vec::new();
         s.changeset_strm(&mut cs).unwrap();
-        let r = apply_changeset(&here, &Checked { tables: vec!["note"], count: 1, rows: Vec::new() }, &Stream::PROJECT, &cs);
+        let r = apply_changeset(&here, &Checked { tables: vec!["note"], count: 1 }, &Stream::PROJECT, &cs);
         assert!(matches!(r, Err(Error::NotApplied { .. })), "{r:?}");
     }
 
@@ -166,7 +163,7 @@ mod tests {
             AuthAction::Function { function_name: "count" } => Authorization::Deny,
             _ => Authorization::Allow,
         })).unwrap();
-        apply_changeset(&here, &Checked { tables: vec!["note"], count: 2, rows: Vec::new() }, &Stream::PROJECT, &cs).unwrap();
+        apply_changeset(&here, &Checked { tables: vec!["note"], count: 2 }, &Stream::PROJECT, &cs).unwrap();
         assert_eq!(here.total_changes(), 2);
     }
 }

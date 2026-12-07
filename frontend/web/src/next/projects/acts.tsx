@@ -26,7 +26,7 @@ function intentOf(r: Receipt<{ intent: Intent }>): string | null {
  */
 export function AddProject({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const { t } = useProjectsText()
-  const machines = useLive(open ? 'add-project:machines' : null, ['projects'], 'everything', calls.machines)
+  const machines = useLive(open ? 'add-project:machines' : null, ['projects', 'agents'], calls.machines)
   const hs = harnessNames(machines.data?.items ?? [])
   const [title, setTitle] = useState('')
   const [manager, setManager] = useState<Model>({ harness: '', model: null })

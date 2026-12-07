@@ -12,8 +12,8 @@
 
 use workriver_chat::{Recipient, Source};
 use workriver_store::rusqlite::{self, Connection, OptionalExtension, Row, params};
-use workriver_store::{Inserts, Part, Places, Shown, Sqlite, Stream, Streams, Table, Unit, Version, View, fault};
-use workriver_unit::{Fault, FaultKind, MachineId, Place, Side, Where};
+use workriver_store::{Part, Sqlite, Stream, Streams, Table, Unit, Version, View, fault};
+use workriver_unit::{Fault, FaultKind, MachineId, Side};
 
 use super::store::{Delivery, DeliveryChanged, Obj, Origin, Own, Port};
 use super::table::{Kind, Reason, Sender, State};
@@ -27,15 +27,9 @@ const DELIVERY: Table = Table {
     ],
     key: &["thing_id", "owner"],
     streams: Streams::Either,
-    // A delivery is in its project and its intent. An agent's line spans the intents of its
-    // project (its project's manager is addressed in each): a new delivery, or a change of
-    // its state or agent, moves the place in the line, shown in another intent's
-    // conversation and in the agent's own view, of the others; such a change names the
-    // project. Its two numbers are written with the row and never change.
-    places: Places::Shown(&Places::Columns(&["project_id", "intent_id"]), Shown { columns: &["state", "agent_id"], inserts: Inserts::All, keep: 1 }),
 };
 
-const COUNTER: Table = Table { name: "counter", columns: &["name", "owner", "next"], key: &["name", "owner"], streams: Streams::Either, places: Places::Anywhere };
+const COUNTER: Table = Table { name: "counter", columns: &["name", "owner", "next"], key: &["name", "owner"], streams: Streams::Either };
 
 /// `delivery`'s whole share of the store's schema: its synced tables at version 1 with the
 /// step that makes them, and its derived table.
@@ -476,23 +470,9 @@ impl Port for Sqlite {
 
     fn watch(&self, _: Own, f: Box<dyn Fn(DeliveryChanged) + Send + Sync>) {
         self.on_commit(move |tables| {
-            // A delivery is in its project and its intent (none for one in the project's
-            // channel, or for a change shown in the whole project's line); the counters are no
-            // part of the notice.
-            let mut places = Where::default();
-            let mut any = false;
-            for t in tables.iter().filter(|t| t.table.eq_ignore_ascii_case("delivery")) {
-                any = true;
-                places.join(t.rows.places(|v| {
-                    let intent = match v.get(1) {
-                        Some(i) => Some(IntentId::parse(i.as_deref()?).ok()?),
-                        None => None,
-                    };
-                    Some(Place::intent(ProjectId::parse(v[0].as_deref()?).ok()?, intent))
-                }));
-            }
-            if any {
-                f(DeliveryChanged { deliveries: true, places });
+            // The counters are no part of the notice.
+            if tables.iter().any(|t| t.eq_ignore_ascii_case("delivery")) {
+                f(DeliveryChanged { deliveries: true });
             }
         });
     }

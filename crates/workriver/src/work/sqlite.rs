@@ -6,8 +6,8 @@
 //! `commit_link` is not in N1.
 
 use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
-use workriver_store::{Changed, Inserts, Places, Shown, Sqlite, Streams, Table, Unit, View, fault};
-use workriver_unit::{Fault, FaultKind, Place};
+use workriver_store::{Sqlite, Streams, Table, Unit, View, fault};
+use workriver_unit::{Fault, FaultKind};
 
 use super::store::{Evidence, Finding, FindingState, GateResult, Intent, IntentState, Phase, Kind, Level, Line, LineState, Note, Own, Port, StartBy, Task, TaskState, Team, TeamState, WorkChanged};
 use crate::ids::{AgentId, EvidenceId, FindingId, InputId, IntentId, LineId, MachineId, MessageId, NoteId, ProjectId, RepositoryId, TaskId, TeamId};
@@ -40,24 +40,18 @@ const INTENT: Table = Table {
     ],
     key: &["id"],
     streams: Streams::Project,
-    // An intent's id is drawn as its name, title and attempt in any conversation of any
-    // project (page.md 3.4): a change of its title or state (its end, which a supersede is
-    // part of), and an intent that arrives (it was "not here"), say everywhere.
-    places: Places::Shown(&Places::Columns(&["project_id"]), Shown { columns: &["title", "state"], inserts: Inserts::Arrived, keep: 0 }),
 };
 const TEAM: Table = Table {
     name: "team",
     columns: &["id", "owner", "created_at", "updated_at", "intent_id", "state", "lead_agent_id", "tried", "fail_reason", "handoff_message_id"],
     key: &["id"],
     streams: Streams::Machine,
-    places: Places::Lookup(&["intent_id"], intent_place),
 };
 const LINE: Table = Table {
     name: "line",
     columns: &["id", "owner", "created_at", "updated_at", "intent_id", "no", "title", "repository_id", "branch", "base", "worktree", "state", "handoff_message_id"],
     key: &["id"],
     streams: Streams::Machine,
-    places: Places::Lookup(&["intent_id"], intent_place),
 };
 const TASK: Table = Table {
     name: "task",
@@ -88,36 +82,16 @@ const TASK: Table = Table {
     ],
     key: &["id"],
     streams: Streams::Machine,
-    // A task's id is drawn as its name and title anywhere, as an intent's: a change of its
-    // title, and a task that arrives, say everywhere; its state is shown in its intent only.
-    places: Places::Shown(&Places::Lookup(&["intent_id"], intent_place), Shown { columns: &["title"], inserts: Inserts::Arrived, keep: 0 }),
 };
-const TASK_DEP: Table = Table { name: "task_dep", columns: &["task_id", "after_id", "owner", "created_at"], key: &["task_id", "after_id", "owner"], streams: Streams::Machine, places: Places::Lookup(&["task_id"], task_place) };
-const EVIDENCE: Table = Table { name: "evidence", columns: &["id", "owner", "created_at", "task_id", "agent_id", "command", "result"], key: &["id"], streams: Streams::Machine, places: Places::Lookup(&["task_id"], task_place) };
+const TASK_DEP: Table = Table { name: "task_dep", columns: &["task_id", "after_id", "owner", "created_at"], key: &["task_id", "after_id", "owner"], streams: Streams::Machine };
+const EVIDENCE: Table = Table { name: "evidence", columns: &["id", "owner", "created_at", "task_id", "agent_id", "command", "result"], key: &["id"], streams: Streams::Machine };
 const FINDING: Table = Table {
     name: "finding",
     columns: &["id", "owner", "created_at", "updated_at", "task_id", "no", "level", "text", "state", "decided_note", "fix_task_id"],
     key: &["id"],
     streams: Streams::Machine,
-    places: Places::Lookup(&["task_id"], task_place),
 };
-const NOTE: Table = Table { name: "note", columns: &["id", "owner", "created_at", "intent_id", "task_id", "agent_id", "text"], key: &["id"], streams: Streams::Machine, places: Places::Lookup(&["intent_id"], intent_place) };
-
-/// Where a row that names its intent is: the intent's project, and the intent (code.md 4.5,
-/// a lookup in the same unit, after the change).
-fn intent_place(c: &Connection, values: &[Option<String>]) -> SqlResult<Option<Vec<Option<String>>>> {
-    let Some(intent) = &values[0] else { return Ok(None) };
-    let project: Option<String> = c.prepare_cached("SELECT project_id FROM intent WHERE id = ?1")?.query_row([intent], |r| r.get(0)).optional()?;
-    Ok(project.map(|p| vec![Some(p), Some(intent.clone())]))
-}
-
-/// Where a row that names its task is: the task's intent's project, and that intent.
-fn task_place(c: &Connection, values: &[Option<String>]) -> SqlResult<Option<Vec<Option<String>>>> {
-    let Some(task) = &values[0] else { return Ok(None) };
-    c.prepare_cached("SELECT i.project_id, t.intent_id FROM task t JOIN intent i ON i.id = t.intent_id WHERE t.id = ?1")?
-        .query_row([task], |r| Ok(vec![Some(r.get(0)?), Some(r.get(1)?)]))
-        .optional()
-}
+const NOTE: Table = Table { name: "note", columns: &["id", "owner", "created_at", "intent_id", "task_id", "agent_id", "text"], key: &["id"], streams: Streams::Machine };
 
 /// The synced tables `work` registers at schema version 1.
 pub const V1: &[Table] = &[INTENT, TEAM, LINE, TASK, TASK_DEP, EVIDENCE, FINDING, NOTE];
@@ -973,12 +947,12 @@ impl Port for Sqlite {
     }
 }
 
-/// The one mapping from changed tables, and where their rows are, to `work`'s notice.
-fn notice(tables: &[Changed<'_>]) -> Option<WorkChanged> {
+/// The one mapping from changed tables to `work`'s notice.
+fn notice(tables: &[&str]) -> Option<WorkChanged> {
     let mut n = WorkChanged::default();
     let mut any = false;
     for t in tables {
-        match t.table.to_ascii_lowercase().as_str() {
+        match t.to_ascii_lowercase().as_str() {
             "intent" => n.intents = true,
             "team" => n.teams = true,
             "line" => n.lines = true,
@@ -987,16 +961,6 @@ fn notice(tables: &[Changed<'_>]) -> Option<WorkChanged> {
             _ => continue,
         }
         any = true;
-        // An intent's row is in its project; every other row (completed by its lookup) is in
-        // its project and its intent.
-        n.places.join(t.rows.places(|v| {
-            let project = ProjectId::parse(v.first()?.as_deref()?).ok()?;
-            let intent = match v.get(1) {
-                Some(i) => Some(IntentId::parse(i.as_deref()?).ok()?),
-                None => None,
-            };
-            Some(Place::intent(project, intent))
-        }));
     }
     any.then_some(n)
 }

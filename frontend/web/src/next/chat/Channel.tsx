@@ -47,7 +47,7 @@ export function Channel({ of, at }: { of: ChannelOf; at?: string }) {
       (held, error, made) => live && setShown({ held, error, made }),
     )
     reads.current = r
-    reader.current = hub.open({ kinds: ['chat'], place: of.intent ? { project: of.project, intent: of.intent } : { project: of.project }, read: life => r.read(life) })
+    reader.current = hub.open({ kinds: ['chat'], read: life => r.read(life) })
     return () => {
       live = false
       r.close()

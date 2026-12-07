@@ -23,7 +23,7 @@ export interface ProjectRow {
 /**
  * Level one's rows. The manager's line is read per project from its live agents (R12) until
  * GET /api/projects carries it: allowed because projects are few and it is one read per
- * project on screen, re-read by its place's notice, never on a timer (the manager's answer in
+ * project on screen, re-read on a notice of its kinds, never on a timer (the manager's answer in
  * P1).
  */
 export async function projectRows(life: Life): Promise<{ rows: ProjectRow[]; archived?: number }> {

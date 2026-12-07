@@ -132,7 +132,7 @@ function NeedNumber({ count }: { count?: number }) {
  */
 function PickedLines({ intent, machines }: { intent: Intent; machines: Machine[] }) {
   const { t } = useProjectsText()
-  const live = useLive(`picked:${intent.id}`, ['work', 'agents'], { project: intent.project, intent: intent.id }, life => pickedIntent(intent.id, life))
+  const live = useLive(`picked:${intent.id}`, ['work', 'agents'], life => pickedIntent(intent.id, life))
   const [act, setAct] = useState<Act | null>(null)
   const [menu, setMenu] = useState(false)
   const again = useAct()

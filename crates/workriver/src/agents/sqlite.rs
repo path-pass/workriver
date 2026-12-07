@@ -7,8 +7,8 @@
 use std::time::SystemTime;
 
 use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params, params_from_iter, types::Value};
-use workriver_store::{Changed, Places, Sqlite, Streams, Table, Unit, View, fault};
-use workriver_unit::{Fault, FaultKind, Place, Side, Within};
+use workriver_store::{Sqlite, Streams, Table, Unit, View, fault};
+use workriver_unit::{Fault, FaultKind, Side};
 
 use super::store::{Agent, AgentState, AgentsChanged, By, Harness, Own, Port, Position, Quota, Reminder, Stuck};
 use crate::access::Role;
@@ -23,7 +23,6 @@ const AGENT: Table = Table {
     ],
     key: &["id"],
     streams: Streams::Machine,
-    places: Places::Columns(&["project_id", "intent_id", "id"]),
 };
 const MACHINE_HARNESS: Table = Table {
     name: "machine_harness",
@@ -33,9 +32,8 @@ const MACHINE_HARNESS: Table = Table {
     ],
     key: &["machine_id", "harness", "owner"],
     streams: Streams::Machine,
-    places: Places::Anywhere,
 };
-const REMINDER: Table = Table { name: "reminder", columns: &["subject_id", "kind", "stage", "idle_since", "owner", "created_at"], key: &["subject_id", "kind", "stage", "idle_since", "owner"], streams: Streams::Machine, places: Places::Anywhere };
+const REMINDER: Table = Table { name: "reminder", columns: &["subject_id", "kind", "stage", "idle_since", "owner", "created_at"], key: &["subject_id", "kind", "stage", "idle_since", "owner"], streams: Streams::Machine };
 
 /// The synced tables `agents` registers at schema version 1.
 pub const V1: &[Table] = &[AGENT, MACHINE_HARNESS, REMINDER];
@@ -557,27 +555,18 @@ impl Port for Sqlite {
     }
 }
 
-/// The one mapping from changed tables, and where their rows are, to `agents`' notice.
-fn notice(tables: &[Changed<'_>]) -> Option<AgentsChanged> {
+/// The one mapping from changed tables to `agents`' notice.
+fn notice(tables: &[&str]) -> Option<AgentsChanged> {
     let mut n = AgentsChanged::default();
     let mut any = false;
     for t in tables {
-        match t.table.to_ascii_lowercase().as_str() {
+        match t.to_ascii_lowercase().as_str() {
             "agent" => n.agents = true,
             "machine_harness" => n.harnesses = true,
             "reminder" => n.reminders = true,
             _ => continue,
         }
         any = true;
-        // An agent is in its project and its intent (none for a manager), as itself. A harness
-        // of a machine and a reminder say everywhere.
-        n.places.join(t.rows.places(|v| {
-            let intent = match &v[1] {
-                Some(i) => Some(IntentId::parse(i).ok()?),
-                None => None,
-            };
-            Some(Place::intent(ProjectId::parse(v[0].as_deref()?).ok()?, intent).with(Within::Agent(AgentId::parse(v[2].as_deref()?).ok()?)))
-        }));
     }
     any.then_some(n)
 }

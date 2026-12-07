@@ -4,8 +4,8 @@
 //! result's machine is the row's `owner`; a result is keyed by its request and `owner`.
 
 use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
-use workriver_store::{Changed, Places, Sqlite, Streams, Table, Unit, View, fault};
-use workriver_unit::{Fault, FaultKind, Where};
+use workriver_store::{Sqlite, Streams, Table, Unit, View, fault};
+use workriver_unit::{Fault, FaultKind};
 
 use super::store::{MergeRequest, MergeResult, MergesChanged, Outcome, Own, Port, RequestState, Way};
 use crate::ids::{IntentId, LineId, MachineId, MergeRequestId, ProjectId, RepositoryId};
@@ -15,14 +15,12 @@ const MERGE_REQUEST: Table = Table {
     columns: &["id", "owner", "created_at", "updated_at", "line_id", "intent_id", "repository_id", "branch", "head_sha", "state"],
     key: &["id"],
     streams: Streams::Machine,
-    places: Places::Anywhere,
 };
 const MERGE_RESULT: Table = Table {
     name: "merge_result",
     columns: &["request_id", "owner", "created_at", "repository_id", "request_sha", "outcome", "merged_sha", "how", "note"],
     key: &["request_id", "owner"],
     streams: Streams::Machine,
-    places: Places::Anywhere,
 };
 
 /// The synced tables `merges` registers at schema version 1.
@@ -260,21 +258,18 @@ impl Port for Sqlite {
     }
 }
 
-/// The one mapping from changed tables, and where their rows are, to `merges`' notice.
-fn notice(tables: &[Changed<'_>]) -> Option<MergesChanged> {
+/// The one mapping from changed tables to `merges`' notice.
+fn notice(tables: &[&str]) -> Option<MergesChanged> {
     let mut n = MergesChanged::default();
     let mut any = false;
     for t in tables {
-        match t.table.to_ascii_lowercase().as_str() {
+        match t.to_ascii_lowercase().as_str() {
             "merge_request" => n.requests = true,
             "merge_result" => n.results = true,
             _ => continue,
         }
         any = true;
     }
-    // A request and a result name an intent whose project only `work` holds, so they say
-    // everywhere (code.md 4.5: the fallback).
-    n.places = Where::Everywhere;
     any.then_some(n)
 }
 

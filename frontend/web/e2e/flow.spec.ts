@@ -1,7 +1,7 @@
 // An intent's flow (page.md 5.1, 21.7's P3): a node sets the task's address and an address
-// (a chip's) picks its node; a change redraws only what it changed; a change in another intent
-// reads nothing of the open one; the line key folds and is remembered.
-import { readsOfIntent, watchDeliveredNode } from '../perf/flowChecks'
+// (a chip's) picks its node; a change redraws only what it changed; the line key folds and is
+// remembered.
+import { watchDeliveredNode } from '../perf/flowChecks'
 import type { Page } from '@playwright/test'
 import { project, signIn, type Daemon } from './daemon'
 import { expect, settled, test } from './fixtures'
@@ -171,31 +171,6 @@ test('a_change_of_the_open_intent_redraws_no_node', async ({ page, d }) => {
   expect(await w.places()).toEqual(w.before)
 })
 
-// Needs the user's post, W22 (A2/P2b): the only change the user can make in another intent
-// today is the intent's own row, which every view of its project reads (A7: it names the project).
-test.fixme('a_change_in_another_intent_reads_nothing_of_the_open_one', async ({ page, d }) => {
-  const i = await busiest(d)
-  const p = await project(d, 'harbor')
-  const other = p.intents.find(x => x.id !== i.id && x.state === 'delegated')!
-  const lead = (await d.api.get<{ team?: { lead: string | null } }>(`/api/intents/${other.id}`)).team!.lead!
-  await openFlow(page, d, i.project, i.id)
-  await settled(page)
-  // The other intent's teamlead, scripted, adds a task there (a task that arrives is news
-  // everywhere: before the count), then starts it, a change that names that intent alone.
-  const post = (text: string) => d.api.post('/api/chat', { place: `intent:${other.id}`, recipient: lead, text, draft: `e2e-${Date.now()}` })
-  const tasksOf = async () => (await d.api.get<{ items: (Task & { title: string })[] }>(`/api/intents/${other.id}/tasks`)).items
-  expect((await post(`call POST /api/intents/${other.id}/tasks {"kind": "implement", "title": "elsewhere", "text": "x"}`)).status).toBe(200)
-  await expect.poll(async () => (await tasksOf()).some(t => t.title === 'elsewhere'), { timeout: 30_000 }).toBe(true)
-  const made = (await tasksOf()).find(t => t.title === 'elsewhere')!
-  await settled(page)
-  const reads: string[] = []
-  page.on('request', readsOfIntent(i.id, reads))
-  expect((await post(`call POST /api/tasks/${made.id}/start {}`)).status).toBe(200)
-  await expect.poll(async () => (await tasksOf()).find(t => t.id === made.id)!.state, { timeout: 30_000 }).toBe('doing')
-  await settled(page)
-  expect(reads, 'nothing of the open intent').toEqual([])
-})
-
 test('the_key_folds_and_is_remembered', async ({ page, d }) => {
   const i = await busiest(d)
   await openFlow(page, d, i.project, i.id)
@@ -235,17 +210,7 @@ test('the_key_folds_and_is_remembered', async ({ page, d }) => {
   await expect(page.locator('[data-line-key]')).not.toHaveAttribute('data-folded', '')
 })
 
-test('the flow probes see a channel read in its query and timestamp the delivered node in the page', async ({ page }) => {
-  const reads: string[] = []
-  page.on('request', readsOfIntent('open', reads))
-  await page.route('http://fixture.test/**', route => route.fulfill({ body: '' }))
-  await page.goto('http://fixture.test/')
-  await page.evaluate(async () => {
-    await fetch('/api/chat?place=intent%3Aother')
-    await fetch('/api/chat?place=intent%3Aopen')
-  })
-  expect(reads).toEqual(['/api/chat?place=intent%3Aopen'])
-
+test('the flow probe timestamps the delivered node in the page', async ({ page }) => {
   await page.setContent('<div class="fnode" data-task="mine" data-look="doing"></div>')
   await page.evaluate(watchDeliveredNode, 'mine')
   expect(await page.evaluate(() => performance.getEntriesByName('delivered-node'))).toEqual([])

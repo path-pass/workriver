@@ -7,7 +7,6 @@ use rusqlite::Connection;
 
 use crate::error::{Error, Result};
 use crate::local::OWN_TABLES;
-use crate::places::Places;
 
 /// The writer-made id: a key or unique index of this column alone needs no owner.
 pub(crate) const ID: &str = "id";
@@ -34,8 +33,6 @@ pub struct Table {
     /// The primary key, in its order.
     pub key: &'static [&'static str],
     pub streams: Streams,
-    /// Where its rows are, for its owner's notices (code.md 4.5, "Notices that say where").
-    pub places: Places,
 }
 
 impl Table {
@@ -61,20 +58,6 @@ impl Table {
         }
         if self.key.is_empty() || self.key.iter().any(|k| !self.columns.contains(k)) {
             return bad("the key is empty or not made of its columns");
-        }
-        let places = self.places.columns();
-        if places.iter().any(|c| !self.columns.contains(c) || *c == OWNER) || places.iter().enumerate().any(|(i, c)| places[..i].contains(c)) {
-            return bad("a place column is not one of its columns, is the owner, or is named twice");
-        }
-        if self.places != Places::Anywhere && places.is_empty() {
-            return bad("places registered with no column");
-        }
-        if let Places::Shown(inner, shown) = self.places {
-            let wraps = matches!(inner, Places::Columns(_) | Places::Lookup(..));
-            let keeps = !matches!(inner, Places::Columns(c) if shown.keep >= c.len());
-            if !wraps || !keeps || shown.columns.iter().any(|c| !self.columns.contains(c)) {
-                return bad("a change shown elsewhere wraps no columns or lookup, keeps every value, or names a column it does not have");
-            }
         }
         Ok(())
     }

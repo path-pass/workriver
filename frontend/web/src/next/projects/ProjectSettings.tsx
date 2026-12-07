@@ -65,7 +65,7 @@ function General({ project, machines }: { project: Project; machines: Machine[] 
 
 /** W3: the project's repositories, when the project's read carries them. */
 function Repositories({ project, machines }: { project: Project; machines: Machine[] }) {
-  const live = useLive(`repositories:${project.id}`, ['projects'], { project: project.id }, () => calls.project(project.id).then(r => ({ repositories: r.repositories })))
+  const live = useLive(`repositories:${project.id}`, ['projects'], () => calls.project(project.id).then(r => ({ repositories: r.repositories })))
   if (live.error !== undefined && live.data === undefined) return <FailedRead error={live.error} retry={live.retry} />
   if (live.data === undefined) return <Placeholder rows={2} />
   // absent-part never made up: an answer without them (rule 1) draws no part at all.

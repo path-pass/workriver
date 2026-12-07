@@ -5,10 +5,10 @@ mod common;
 
 use common::*;
 use workriver_store::rusqlite::{self, Connection};
-use workriver_store::{Error, Places, Schema, Store, Streams, Table, Version, Whole};
+use workriver_store::{Error, Schema, Store, Streams, Table, Version, Whole};
 
 /// Version 2, permitted: each row converted from itself alone.
-const NOTE_SHOUT: Table = Table { name: "note", columns: &["id", "owner", "text", "shout"], key: &["id"], streams: Streams::Either, places: Places::Anywhere };
+const NOTE_SHOUT: Table = Table { name: "note", columns: &["id", "owner", "text", "shout"], key: &["id"], streams: Streams::Either };
 fn shout(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch("ALTER TABLE note ADD COLUMN shout TEXT; UPDATE note SET shout = upper(text);")
 }
@@ -55,7 +55,7 @@ fn a_replacement_transaction_cannot_finish_a_rolled_back_backfill() {
 
 /// Version 2, FORBIDDEN (the negative control): a machine stream's rows take a value from
 /// the project stream's rows.
-const NOTE_TOPIC: Table = Table { name: "note", columns: &["id", "owner", "text", "topic"], key: &["id"], streams: Streams::Either, places: Places::Anywhere };
+const NOTE_TOPIC: Table = Table { name: "note", columns: &["id", "owner", "text", "topic"], key: &["id"], streams: Streams::Either };
 fn backfill(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch(
         "ALTER TABLE note ADD COLUMN topic TEXT;
