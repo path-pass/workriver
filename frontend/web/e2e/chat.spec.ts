@@ -13,19 +13,12 @@ interface ChatPage {
   older?: string
 }
 
-/** The page machine a chat read names, as the session says it. */
-async function hub(d: Daemon): Promise<string> {
-  const s = await d.api.get<{ page_machine: { n: number; machine: string } }>('/api/session')
-  return `${s.page_machine.n}:${s.page_machine.machine}`
-}
-
 /** Every message of a channel's main line, oldest first, read back page by page. */
 async function whole(d: Daemon, place: string): Promise<Message[]> {
-  const h = await hub(d)
   const all: Message[] = []
   let before: string | undefined
   for (;;) {
-    const q = new URLSearchParams({ place, hub: h, limit: '200', ...(before ? { before } : {}) })
+    const q = new URLSearchParams({ place, limit: '200', ...(before ? { before } : {}) })
     const p = await d.api.get<ChatPage>(`/api/chat?${q}`)
     all.unshift(...p.messages)
     if (!p.older) return all

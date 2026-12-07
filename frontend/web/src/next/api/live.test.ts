@@ -37,7 +37,7 @@ async function steps<T>(ask: (k: number) => Promise<{ items: T[]; more: boolean 
 
 describe('the views and the stream (page.md 14.3, 21.2 rule 4)', () => {
   it('a_view_reads_once_however_many_notices_came', async () => {
-    const hub = new Hub({ hidden: () => false }, () => 0, () => {})
+    const hub = new Hub({ hidden: () => false }, () => 0)
     const c = controlled()
     hub.open({ kinds: ['work'], place: { project: 'p', intent: 'i' }, read: c.read })
     expect(c.count).toBe(1)
@@ -54,7 +54,7 @@ describe('the views and the stream (page.md 14.3, 21.2 rule 4)', () => {
 
   it('a_hidden_tab_reads_nothing_then_catches_up_to_the_end', async () => {
     let hidden = false
-    const hub = new Hub({ hidden: () => hidden }, () => 0, () => {})
+    const hub = new Hub({ hidden: () => hidden }, () => 0)
     // A read of three requests: shown again, the view reads it to its end.
     const pages = [{ items: [1, 2], more: true }, { items: [3, 4], more: true }, { items: [5], more: false }]
     const asked: number[] = []
@@ -74,7 +74,7 @@ describe('the views and the stream (page.md 14.3, 21.2 rule 4)', () => {
     hidden = true
     asked.length = 0
     for (let k = 0; k < 4; k++) hub.notice(task)
-    hub.first({ stream: 's', page_machine: null })
+    hub.first()
     await tick()
     expect(asked).toEqual([])
     hidden = false
@@ -88,7 +88,7 @@ describe('the views and the stream (page.md 14.3, 21.2 rule 4)', () => {
   })
 
   it('every first event reads every open view again, and a notice elsewhere reads nothing', async () => {
-    const hub = new Hub({ hidden: () => false }, () => 0, () => {})
+    const hub = new Hub({ hidden: () => false }, () => 0)
     let here = 0
     let there = 0
     hub.open({ kinds: ['work'], place: { project: 'p', intent: 'i' }, read: async () => void (here += 1) })
@@ -97,33 +97,20 @@ describe('the views and the stream (page.md 14.3, 21.2 rule 4)', () => {
     hub.notice(task)
     await tick()
     expect([here, there]).toEqual([2, 1])
-    hub.first({ stream: 's', page_machine: { n: 1, machine: 'm' } })
+    hub.first()
     await tick()
     expect([here, there]).toEqual([3, 2])
     hub.lost()
     expect(hub.connection.connected).toBe(false)
-    hub.first({ stream: 's2', page_machine: { n: 1, machine: 'm' } })
+    hub.first()
     await tick()
     expect([here, there]).toEqual([4, 3])
     expect(hub.connection.connected).toBe(true)
   })
 
-  it('a first event under another page machine reloads, and reads nothing', async () => {
-    let reloads = 0
-    const hub = new Hub({ hidden: () => false }, () => 0, () => void (reloads += 1))
-    let reads = 0
-    hub.open({ kinds: ['work'], place: 'everything', read: async () => void (reads += 1) })
-    hub.first({ stream: 's', page_machine: { n: 1, machine: 'm' } })
-    await tick()
-    expect([reloads, reads]).toEqual([0, 2])
-    hub.first({ stream: 's2', page_machine: { n: 2, machine: 'm' } })
-    await tick()
-    expect([reloads, reads]).toEqual([1, 2])
-  })
-
   it('a_read_of_several_requests_starts_no_request_after_its_view_closed_or_the_tab_hid', async () => {
     let hidden = false
-    const hub = new Hub({ hidden: () => hidden }, () => 0, () => {})
+    const hub = new Hub({ hidden: () => hidden }, () => 0)
     // Closed: page one's answer comes after the view closed; page two is never asked for.
     let finish!: () => void
     const asked: number[] = []

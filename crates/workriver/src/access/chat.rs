@@ -1,5 +1,5 @@
 //! What `access` builds for chat (chat.md sections 2, 4 and 5): a scope, who acts, what it
-//! may read and where it may post, under the current page machine; and the routing
+//! may read and where it may post; and the routing
 //! of a post, its one recipient and the side that answers for it. The types are the chat
 //! crate's; `access` keeps the rules: section 5's table, who may reach whom, the owner of a
 //! channel. Chat filters with the scope and looks up nothing but `team_of`.
@@ -11,7 +11,6 @@ use workriver_unit::Side;
 use super::inventory::AgentRef;
 use super::{BlindTask, Error, Principal, Role, Who, Why, consistent};
 use crate::ids::{MachineId, MessageId, ProjectId};
-use crate::projects::{self, ProjectsStore};
 
 /// A refusal of chat, with its stable code.
 fn why(r: &Refusal) -> Why {
@@ -75,28 +74,6 @@ fn rule(agent: &AgentRef, blind: Option<&BlindTask>) -> Result<(wc::Who, Places)
     Ok((who, places))
 }
 
-/// The page machine: its number and its machine. A number alone is not enough.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Hub {
-    pub n: i64,
-    pub machine: MachineId,
-}
-
-/// The page machine now, as the project stream here says.
-pub fn hub<B: ProjectsStore>(b: &B, view: &B::View<'_>) -> Result<Hub, Error> {
-    let h = projects::newest_hub(b, view)?.ok_or_else(|| Error::Invalid(Why::new("chat.no_page_machine", "no page machine is on record here: chat is not usable yet")))?;
-    Ok(Hub { n: h.n, machine: h.machine })
-}
-
-/// Refuses a read or a mark-read that carries another page machine than the present one: the
-/// page reloads.
-pub fn under<B: ProjectsStore>(b: &B, view: &B::View<'_>, asked: &Hub) -> Result<(), Error> {
-    if &hub(b, view)? != asked {
-        return Err(Error::Invalid(Why::new("chat.other_page_machine", "chat: read under another page machine: reload")));
-    }
-    Ok(())
-}
-
 /// The caller's scope. A sidecar and a peer have none: their credential is not for chat. An
 /// agent's is [`scope_of`] its row, the same function.
 pub fn scope(p: &Principal<'_>) -> Result<Scope, Error> {
@@ -134,7 +111,7 @@ pub fn holds(places: &Places, project: Option<&ProjectId>, place: &Place, messag
 
 /// Who posts a record's message, as the command that writes the record knows it in its
 /// unit: the author's scope, and the side the unit was opened for, said where it was
-/// opened. A post in a unit of the page machine's side takes an `ord`, one of a machine's
+/// opened. A post in a unit of the project's side takes an `ord`, one of a machine's
 /// none (chat.md 4).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Poster {

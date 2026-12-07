@@ -7,7 +7,7 @@ mod node;
 use std::sync::{Arc, Mutex};
 
 use node::*;
-use workriver::access::chat::{self, Channel, Hub, Place, PlaceFacts, Places, Recipient, Routing, Scope};
+use workriver::access::chat::{self, Channel, Place, PlaceFacts, Places, Recipient, Routing, Scope};
 use workriver::access::{self, AccessChanged, AccessStore, AgentRow, BlindTask, Bound, Caller, Connection, End, Error, Principal, Role, Sight, Standing, Thing, Who};
 use workriver::ids::{AgentId, Fresh, IntentId, ProjectId, TaskId};
 use workriver_unit::{Backend, Side};
@@ -172,7 +172,7 @@ fn sight(n: &Node, c: &Calling, thing: Thing<'_>) -> Sight {
     n.with(c, |p| access::sight(p, thing))
 }
 
-/// One project, an intent of it delegated to machine B, and its agents, on a page machine.
+/// One project, an intent of it delegated to machine B, and its agents.
 struct Chat {
     n: Node,
     project: ProjectId,
@@ -182,13 +182,10 @@ struct Chat {
     worker: access::AgentRef,
     stranger: access::AgentRef,
     blind: BlindTask,
-    /// The page machine this node took the role of.
-    hub: Hub,
 }
 
 fn chat_world() -> Chat {
     let n = Node::new(A);
-    n.serving();
     let project = ProjectId::new();
     let intent = IntentId::new();
     let manager = agent(Role::Manager, &project, None, &n.me);
@@ -196,8 +193,7 @@ fn chat_world() -> Chat {
     let worker = agent(Role::Worker, &project, Some(&intent), &mid(B));
     let stranger = agent(Role::Worker, &project, Some(&IntentId::new()), &mid(B));
     let blind = BlindTask { task: TaskId::new(), intent: intent.clone(), thread_root: message_id() };
-    let hub = Hub { n: 1, machine: n.me.clone() };
-    Chat { n, project, intent, manager, teamlead, worker, stranger, blind, hub }
+    Chat { n, project, intent, manager, teamlead, worker, stranger, blind }
 }
 
 impl Chat {
@@ -224,7 +220,6 @@ fn chat_scope_follows_chat_md_section_5() {
     let n = &w.n;
     let s = scope(n, &n.user_caller()).unwrap();
     assert_eq!((s.who, s.read, s.post), (workriver_chat::Who::Human, Places::All, Places::All));
-    assert_eq!(n.b.read(|v| chat::hub(n.b, v)).unwrap(), w.hub, "the page machine now");
     let s = scope(n, &n.agent_caller(&w.manager, None)).unwrap();
     let manager = workriver_chat::Who::Agent { id: w.manager.id.clone(), role: Role::Manager };
     assert_eq!((s.who, s.read, s.post), (manager, Places::Project(w.project.clone()), Places::Project(w.project.clone())));
@@ -239,15 +234,6 @@ fn chat_scope_follows_chat_md_section_5() {
     assert!(matches!(scope(n, &n.peer_caller(B)), Err(Error::NotAllowed(_))));
     // A sidecar's credential is not for chat either.
     assert!(matches!(scope(n, &n.sidecar_caller(&w.worker)), Err(Error::NotAllowed(_))));
-}
-
-#[test]
-fn the_page_machine_needs_one_on_record() {
-    // No machine took the page machine's role here: chat's reads cannot name one yet, and
-    // nothing is made up for the page machine.
-    let n = Node::new(A);
-    let r = n.b.read(|v| chat::hub(n.b, v));
-    assert!(matches!(&r, Err(Error::Invalid(why)) if why.contains("no page machine")), "{r:?}");
 }
 
 #[test]
@@ -338,7 +324,7 @@ fn a_named_agent_is_answered_for_by_the_side_it_lives_on() {
     let w = chat_world();
     let user = w.n.user_caller();
     let to = |a: &access::AgentRef| Recipient::Agent(a.id.clone());
-    // @manager in an intent channel is the page machine's side.
+    // @manager in an intent channel is the project's side.
     assert_eq!(route(&w.n, &w.n.agent_caller(&w.worker, None), &w.intent_channel(), Some(&Recipient::Manager), &w.delegated(), None).unwrap().side, Some(Side::Project));
     assert_eq!(route(&w.n, &user, &w.intent_channel(), Some(&to(&w.manager)), &w.delegated(), Some(&w.manager)).unwrap().side, Some(Side::Project));
     assert_eq!(route(&w.n, &user, &w.intent_channel(), Some(&to(&w.worker)), &w.delegated(), Some(&w.worker)).unwrap().side, Some(Side::Machine(mid(B))));

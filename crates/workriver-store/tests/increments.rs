@@ -160,7 +160,7 @@ fn the_verification_runs_inside_reads_only_and_its_refusal_or_panic_rolls_back()
     let r = b.store.apply_verified(&p, |c| {
         let n: i64 = c.query_row("SELECT count(*) FROM note", [], |r| r.get(0))?;
         assert_eq!(n, 1, "the verification sees the applied rows");
-        Err(Error::Registry("not the announced page machine".into()))
+        Err(Error::Registry("refused by the verification".into()))
     });
     assert!(r.is_err());
     assert!(b.notes().is_empty());

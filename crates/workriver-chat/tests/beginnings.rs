@@ -23,7 +23,7 @@ fn each_message_is_given_as_a_page_gives_it_in_the_order_asked() {
     let b = say(&x, intent_main(), "short");
     let root = x.make_task(&on(X), "review", false).unwrap();
     let c = say(&x, in_thread(&root), "in a thread");
-    // One from the page machine's side, to the teamlead.
+    // One from the project's side, to the teamlead.
     let d = x.post(&Side::Project, &user(), intent_main(), "an input", to_lead()).unwrap();
 
     let got = beginnings(&x, &user(), &[c.clone(), d.clone(), a.clone(), b.clone()]).unwrap();

@@ -172,7 +172,7 @@ pub struct Routing {
     /// the team's machine otherwise; none for the user and for no recipient.
     pub side: Option<Side>,
     /// From `inputs`' counter, in the same unit: set exactly when the unit writes for the
-    /// page machine's side.
+    /// project's side.
     pub ord: Option<Ord>,
 }
 

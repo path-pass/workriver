@@ -21,9 +21,7 @@
 // set. An answer is checked against the generation shown and used in one step, with nothing
 // awaited between; an answer of another generation is neither used nor clears anything, a
 // failure as much as a page. A failure ends its generation: a position no longer taken
-// (`position.invalid`) has the reader read from the newest again; another page machine asks
-// for the page's reload once, and nothing is read after it (page.md 21.2, "Chat"); any other
-// shows its frame, and the next read starts again. A closed view's reads end the same way.
+// (`position.invalid`) has the reader read from the newest again; any other shows its frame, and the next read starts again. A closed view's reads end the same way.
 // An ask made of a list drawn before the last page came (its first or last message no longer
 // the list's) reads nothing.
 import { Refused, SignedOut, Unreachable } from '../api/client'
@@ -34,8 +32,6 @@ import { after, before, forward, start, type Held } from './list'
 
 export interface Deps {
   read(way: Way): Promise<ChatPage>
-  /** The page machine changed under the page. */
-  reload(): void
   /** Asks for the reader's read (once more, after the one in flight). */
   again(): void
 }
@@ -55,7 +51,7 @@ class Gen {
 }
 
 export class Reads {
-  /** The list shown; none once the reads ended (the view closed, or the page reloads). */
+  /** The list shown; none once the reads ended (the view closed). */
   private gen: Gen | null = new Gen(0)
 
   constructor(
@@ -147,9 +143,9 @@ export class Reads {
   /**
    * A failure for the list shown; false when it is not this list's to handle. The service
    * unreachable: what is shown stays (with nothing shown, the failure is). The session ended:
-   * the page is leaving. Any refusal ends the list: another page machine reloads the page and
-   * ends the reads; a position no longer taken reads from the newest again (what is shown stays
-   * until then); any other replaces the list with its frame, and the next read starts again.
+   * the page is leaving. Any refusal ends the list: a position no longer taken reads from the
+   * newest again (what is shown stays until then); any other replaces the list with its frame,
+   * and the next read starts again.
    */
   private failed(g: Gen, e: unknown): boolean {
     if (e instanceof SignedOut) return true
@@ -158,11 +154,6 @@ export class Reads {
       return true
     }
     if (!(e instanceof Refused)) return false
-    if (code(e) === 'chat.other_page_machine') {
-      this.gen = null
-      this.deps.reload()
-      return true
-    }
     this.gen = new Gen(g.n + 1)
     if (code(e) === 'position.invalid') this.deps.again()
     else this.shown(undefined, e)

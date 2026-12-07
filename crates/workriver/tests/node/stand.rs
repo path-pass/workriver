@@ -60,11 +60,11 @@ fn post_kind(record: Option<&str>, recipient: Option<&str>) -> &'static str {
 impl Node {
     /// `work` as `node` will put it together: posting through chat, the modules not built
     /// yet stood in.
-    pub fn work<'a>(&'a self, here: &'a Here<Sqlite>) -> Work<'a, Sqlite> {
+    pub fn work<'a>(&'a self, here: &'a Here) -> Work<'a, Sqlite> {
         Work { b: self.b, here, others: self.stand, posts: self.posts }
     }
 
-    pub fn merges<'a>(&'a self, here: &'a Here<Sqlite>) -> Merges<'a, Sqlite> {
+    pub fn merges<'a>(&'a self, here: &'a Here) -> Merges<'a, Sqlite> {
         Merges { b: self.b, here, posts: self.merge_posts }
     }
 

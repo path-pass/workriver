@@ -1,4 +1,4 @@
-//! A page machine that is also its own team's machine, with one project of three
+//! A machine that is also its own team's machine, with one project of three
 //! repositories and its manager: the setting of `work`'s and `merges`' tests.
 
 use workriver::access::{AgentRef, Role};
@@ -29,7 +29,7 @@ pub fn note(text: &str) -> Delivery {
 
 pub struct World {
     pub n: Node,
-    pub here: Here<Sqlite>,
+    pub here: Here,
     pub user: Calling,
     pub project: ProjectId,
     /// A remote repository: any machine works in it.
@@ -56,15 +56,15 @@ impl World {
 
     /// The same setting over a node the caller made.
     pub fn on(n: Node) -> World {
-        let here = n.serving();
+        let here = n.here();
         let user = n.user_of();
         let new = NewProject { title: "one".into(), manager: model("claude", None), lead: model("codex", Some("gpt-lead")), approvals: Approvals::Ask };
         let project = projects::add_project(n.b, &here, &user, &new).unwrap();
-        projects::add_machine(n.b, &here, &user, &n.me, "here").unwrap();
-        projects::add_machine(n.b, &here, &user, &super::mid(B), "b").unwrap();
-        let remote = projects::add_repository(n.b, &here, &user, &project, "app", &Source::Remote { url: "https://example.org/app.git".into() }).unwrap();
-        let local_here = projects::add_repository(n.b, &here, &user, &project, "tools", &Source::Local { path: "/srv/tools".into(), machine: n.me.clone() }).unwrap();
-        let local_b = projects::add_repository(n.b, &here, &user, &project, "infra", &Source::Local { path: "/srv/infra".into(), machine: super::mid(B) }).unwrap();
+        projects::add_machine(n.b, &user, &n.me, "here").unwrap();
+        projects::add_machine(n.b, &user, &super::mid(B), "b").unwrap();
+        let remote = projects::add_repository(n.b, &user, &project, "app", &Source::Remote { url: "https://example.org/app.git".into() }).unwrap();
+        let local_here = projects::add_repository(n.b, &user, &project, "tools", &Source::Local { path: "/srv/tools".into(), machine: n.me.clone() }).unwrap();
+        let local_b = projects::add_repository(n.b, &user, &project, "infra", &Source::Local { path: "/srv/infra".into(), machine: super::mid(B) }).unwrap();
         let manager = n.put_agent(Role::Manager, &project, None, &n.me, &model("claude", None));
         let mc = n.caller_of(&manager);
         World { n, here, user, project, remote, local_here, local_b, manager, mc }

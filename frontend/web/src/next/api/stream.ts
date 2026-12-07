@@ -1,7 +1,6 @@
 // The one push channel (page.md 21.2): `GET /api/changes`, server-sent events read by `fetch`
 // with the session's header (the browser's EventSource cannot send one), parsed by
-// eventsource-parser. Its first event names the stream and the page machine; each later one is
-// a notice (places.ts). It carries no content.
+// eventsource-parser. Its first event names the stream; each later one is a notice (places.ts). It carries no content.
 //
 // It has no position, so every connection is a new subscription: the page reads every open
 // view again on each first event (live.ts). When it ends or fails it is tried again, after a
@@ -11,10 +10,9 @@ import { createParser } from 'eventsource-parser'
 import { parseNotice, type Notice } from './places'
 import { browser, TOKEN_KEY } from './session'
 
-/** The stream's first event: its name, and the page machine (none when there is none). */
+/** The stream's first event: its name. */
 export interface First {
   stream: string
-  page_machine: { n: number; machine: string } | null
 }
 
 export interface Handlers {

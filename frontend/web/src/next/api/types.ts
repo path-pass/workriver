@@ -149,7 +149,6 @@ export interface Task {
 /** `GET /api/session`. */
 export interface SessionInfo {
   user: boolean
-  page_machine: { n: number; machine: string; name: string | null } | null
   machine: { id: string; name: string | null }
   version: string
 }
@@ -180,7 +179,6 @@ export interface Message {
  */
 export interface ChatPage {
   messages: Message[]
-  hub: { n: number; machine: string }
   upto: string
   older?: string
   newer?: string

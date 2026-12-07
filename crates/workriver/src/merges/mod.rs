@@ -61,7 +61,7 @@ pub trait Posts<B: Backend>: Send + Sync {
 /// `merges` over one backend, with where it runs and what it posts through.
 pub struct Merges<'a, B: Backend> {
     pub b: &'a B,
-    pub here: &'a Here<B>,
+    pub here: &'a Here,
     pub posts: &'a dyn Posts<B>,
 }
 

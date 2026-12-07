@@ -3,15 +3,14 @@
 //! `{ items, next }`, `next` a position the next request gives back as it is and absent at
 //! the end; a limit is clamped to the read's bound.
 //!
-//! **A position names its list, its place and what it was read under** (rule 4): the list
-//! (`diff`, `unread`, …), the place the list is of (a line, a conversation and the page
-//! machine it was read under), and the key of the last row, whole (never an id the service
-//! looks up again, which a removed row would turn into a restart). **It is only one this
-//! service gave**: it carries a tag ([`tag`]) the service made with a key of this process, so
-//! a position a client wrote, however well formed and whatever row it names, is refused
-//! without any state kept per position. Given to another list or place, not one this service
-//! gave, or past its list's end, it is the invalid-position refusal (`position.invalid`, 422):
-//! never a restart and never a panic.
+//! **A position names its list and its place** (rule 4): the list
+//! (`diff`, `unread`, …), the place the list is of (a line, a conversation), and the key of
+//! the last row, whole (never an id the service looks up again, which a removed row would turn
+//! into a restart). **It is only one this service gave**: it carries a tag ([`tag`]) the
+//! service made with a key of this process, so a position a client wrote, however well formed
+//! and whatever row it names, is refused without any state kept per position. Given to another
+//! list or place, not one this service gave, or past its list's end, it is the
+//! invalid-position refusal (`position.invalid`, 422): never a restart and never a panic.
 
 use std::sync::OnceLock;
 

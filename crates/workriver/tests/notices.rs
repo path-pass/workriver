@@ -15,7 +15,6 @@ use node::*;
 use workriver::access::Role;
 use workriver::ids::{IntentId, ProjectId};
 use workriver::merges::Way;
-use workriver::projects;
 use workriver::work::{Kind, WorkChanged};
 use workriver_chat::{Recipient, Who};
 use workriver_store::Replace;
@@ -181,19 +180,6 @@ fn applied_packets_give_the_owners_the_notices_the_writes_did() {
     carry();
     assert_eq!(joined(&take(&theirs), |n| &n.places), written);
     assert_eq!(written, at(&[in_intent(&w.project, &t.intent)]));
-}
-
-#[test]
-fn a_local_table_says_everywhere() {
-    let w = World::new();
-    let notices = heard(|f| projects::ProjectsStore::watch(w.n.b, f));
-    projects::set_route(w.n.b, &w.here, &w.user, &mid(B), "me@b").unwrap();
-    let got = take(&notices);
-    assert!(got.iter().any(|n| n.routes), "{got:?}");
-    assert_eq!(joined(&got, |n| &n.places), Where::Everywhere);
-    // Beside it, a project's own record is in the project.
-    projects::add_repository(w.n.b, &w.here, &w.user, &w.project, "more", &projects::Source::Remote { url: "https://example.org/more.git".into() }).unwrap();
-    assert_eq!(joined(&take(&notices), |n| &n.places), at(&[Place::project(w.project.clone())]));
 }
 
 /// The page's rule (page.md 21.2 item 2): a view at `view` reads again when one of the

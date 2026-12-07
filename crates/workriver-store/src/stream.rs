@@ -30,7 +30,7 @@ pub struct Stream(Kind);
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Kind {
-    /// P: written by the current page machine.
+    /// P: the project stream.
     Project,
     /// M(machine): written by that machine, for ever.
     Machine(MachineId),

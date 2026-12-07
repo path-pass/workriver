@@ -577,8 +577,12 @@ them. Nothing temporary is kept between the parts: (d) writes a message's delive
 the unit of its post, so no arrival for one side is ever written. **From (d) to step 5
 there is one process, which is the data service and the machine service of its own
 machine together**: an intent delegated to another machine is recorded, and nothing of it
-runs before step 5, as nothing of it runs today (the exchange was never built). An
-agent's row keeps taking its machine from that process until step 5, where the row is
+runs before step 5, as nothing of it runs today (the exchange was never built). Between
+(c) and (d) stream P already has one writer, by one process per data directory (the
+directory's lock) and by no product code copying a stream into another store (`apply` and
+`packets_after` are used by the seed and the tests only, and the seed names the one store
+that writes P); (d) removes the question. An agent's row keeps taking its machine from
+that process until step 5, where the row is
 written by the data service and takes the intent's machine ([data.md](data.md) section 2):
 the checks "on this machine" turn into orders to a machine there, not here.
 

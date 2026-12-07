@@ -1,5 +1,5 @@
 //! `projects` through its outward functions over the real SQLite backend: permissions.md
-//! W1-W7, W18, L1, L2-L4's `hub` row, and the reads R1, R2, R2a, R3, R21, each
+//! W1-W7, W18, and the reads R1, R2, R2a, R3, R21, each
 //! allowed in its state, refused for other principals, outside its scope and outside its
 //! state; and data.md 2's writer of each record (README 9.1 items 7, 8, 25, 31).
 
@@ -42,10 +42,10 @@ fn no_line(_: &<workriver_store::Sqlite as workriver_unit::Backend>::View<'_>, _
     Ok(false)
 }
 
-/// A page machine serving, with one project, and the agents of permissions.md section 2.
+/// A machine with one project, and the agents of permissions.md section 2.
 struct World {
     n: Node,
-    here: Here<Sqlite>,
+    here: Here,
     user: Calling,
     project: ProjectId,
     other: ProjectId,
@@ -62,7 +62,7 @@ struct World {
 
 fn world() -> World {
     let n = Node::new(A);
-    let here = n.serving();
+    let here = n.here();
     let user = n.user_caller();
     let project = projects::add_project(n.b, &here, &user, &new_project("one")).unwrap();
     let other = projects::add_project(n.b, &here, &user, &new_project("two")).unwrap();
@@ -88,7 +88,7 @@ impl World {
 
 /// W18 `todo add` of a to-do titled `title`, with no text and no size.
 fn add_todo(w: &World, c: &Calling, title: &str) -> Result<TodoId, Error> {
-    projects::add_todo(w.n.b, &w.here, c, &w.project, &NewTodo { title: title.into(), ..NewTodo::default() })
+    projects::add_todo(w.n.b, c, &w.project, &NewTodo { title: title.into(), ..NewTodo::default() })
 }
 
 fn todo(w: &World, id: &TodoId) -> Todo {
@@ -96,9 +96,9 @@ fn todo(w: &World, id: &TodoId) -> Todo {
 }
 
 #[test]
-fn w1_the_user_makes_a_project_on_the_page_machine_in_the_project_stream() {
+fn w1_the_user_makes_a_project_in_the_project_stream() {
     let n = Node::new(A);
-    let here = n.serving();
+    let here = n.here();
     let notices = n.project_notices();
     let before = n.packets();
     let id = projects::add_project(n.b, &here, &n.user_caller(), &new_project("one")).unwrap();
@@ -124,30 +124,9 @@ fn w1_is_refused_for_every_other_principal() {
 }
 
 #[test]
-fn section_3_writes_need_the_page_machine_serving() {
-    let n = Node::new(A);
-    let user = n.user_caller();
-    // No page machine on record, no service.
-    invalid(projects::add_project(n.b, &n.not_serving(), &user, &new_project("x")), "page machine");
-    let here = n.serving();
-    // The service stopped.
-    invalid(projects::add_project(n.b, &n.not_serving(), &user, &new_project("x")), "page machine");
-    // A higher page machine remembered than the one applied here (sync.md 5.1, first row).
-    n.remember(2, &mid(B));
-    invalid(projects::add_project(n.b, &here, &user, &new_project("x")), "page machine");
-    // The same number held by another machine.
-    n.remember(1, &mid(B));
-    invalid(projects::add_project(n.b, &here, &user, &new_project("x")), "page machine");
-    n.remember(1, &n.me.clone());
-    assert!(projects::add_project(n.b, &here, &user, &new_project("x")).is_ok());
-    // Nothing refused was written.
-    assert_eq!(rd::open_projects(&n, &user).unwrap().len(), 1);
-}
-
-#[test]
 fn w1_validates_what_it_is_given() {
     let n = Node::new(A);
-    let here = n.serving();
+    let here = n.here();
     invalid(projects::add_project(n.b, &here, &n.user_caller(), &new_project(" ")), "title");
     invalid(projects::add_project(n.b, &here, &n.user_caller(), &NewProject { manager: model(""), ..new_project("x") }), "harness");
 }
@@ -156,25 +135,25 @@ fn w1_validates_what_it_is_given() {
 fn w2_edits_a_project_that_is_not_archived() {
     let w = world();
     let edit = ProjectEdit { title: Some("renamed".into()), lead: Some(Model { harness: "claude".into(), model: Some("opus".into()) }), approvals: Some(Approvals::Auto), ..ProjectEdit::default() };
-    projects::edit_project(w.n.b, &w.here, &w.user, &w.project, &edit).unwrap();
+    projects::edit_project(w.n.b, &w.user, &w.project, &edit).unwrap();
     let p = rd::show_project(&w.n, &w.user, &w.project).unwrap();
     assert_eq!((p.title.as_str(), p.lead.model.as_deref(), p.approvals, p.manager.harness.as_str()), ("renamed", Some("opus"), Approvals::Auto, "claude"));
     for p in w.others() {
-        not_allowed(projects::edit_project(w.n.b, &w.here, &p, &w.project, &edit));
+        not_allowed(projects::edit_project(w.n.b, &p, &w.project, &edit));
     }
-    projects::archive_project(w.n.b, &w.here, &w.user, &w.project).unwrap();
-    invalid(projects::edit_project(w.n.b, &w.here, &w.user, &w.project, &edit), "archived");
-    assert!(matches!(projects::edit_project(w.n.b, &w.here, &w.user, &ProjectId::new(), &edit), Err(Error::Missing(_))));
+    projects::archive_project(w.n.b, &w.user, &w.project).unwrap();
+    invalid(projects::edit_project(w.n.b, &w.user, &w.project, &edit), "archived");
+    assert!(matches!(projects::edit_project(w.n.b, &w.user, &ProjectId::new(), &edit), Err(Error::Missing(_))));
 }
 
 #[test]
 fn w5_archives_an_open_project_once() {
     let w = world();
     for p in w.others() {
-        not_allowed(projects::archive_project(w.n.b, &w.here, &p, &w.project));
+        not_allowed(projects::archive_project(w.n.b, &p, &w.project));
     }
-    projects::archive_project(w.n.b, &w.here, &w.user, &w.project).unwrap();
-    invalid(projects::archive_project(w.n.b, &w.here, &w.user, &w.project), "not open");
+    projects::archive_project(w.n.b, &w.user, &w.project).unwrap();
+    invalid(projects::archive_project(w.n.b, &w.user, &w.project), "not open");
     let open: Vec<ProjectId> = rd::open_projects(&w.n, &w.user).unwrap().into_iter().map(|p| p.id).collect();
     assert_eq!(open, vec![w.other.clone()]);
 }
@@ -183,25 +162,25 @@ fn w5_archives_an_open_project_once() {
 fn w6_starts_the_manager_again_only_when_it_is_closed_or_stopped() {
     let w = world();
     let ended = |yes: bool| move |_: &<workriver_store::Sqlite as workriver_unit::Backend>::View<'_>| Ok::<_, Fault>(yes);
-    invalid(projects::start_manager_again(w.n.b, &w.here, &w.user, &w.project, ended(false)), "neither closed nor stopped");
+    invalid(projects::start_manager_again(w.n.b, &w.user, &w.project, ended(false)), "neither closed nor stopped");
     // What the user closed the manager cannot start again (README 9.1 item 25).
     for p in w.others() {
-        not_allowed(projects::start_manager_again(w.n.b, &w.here, &p, &w.project, ended(true)));
+        not_allowed(projects::start_manager_again(w.n.b, &p, &w.project, ended(true)));
     }
-    assert_eq!(projects::start_manager_again(w.n.b, &w.here, &w.user, &w.project, ended(true)), Ok(1));
+    assert_eq!(projects::start_manager_again(w.n.b, &w.user, &w.project, ended(true)), Ok(1));
 }
 
 #[test]
 fn w3_a_project_has_a_list_of_repositories_and_one_is_a_list_of_one() {
     let w = world();
     let before = w.n.packets();
-    let one = projects::add_repository(w.n.b, &w.here, &w.user, &w.other, "app", &remote("git@example.org:a/app.git")).unwrap();
+    let one = projects::add_repository(w.n.b, &w.user, &w.other, "app", &remote("git@example.org:a/app.git")).unwrap();
     let only = rd::repositories(&w.n, &w.user, &w.other).unwrap();
     assert_eq!(only.iter().map(|r| &r.id).collect::<Vec<_>>(), vec![&one]);
-    projects::add_machine(w.n.b, &w.here, &w.user, &mid(B), "b").unwrap();
+    projects::add_machine(w.n.b, &w.user, &mid(B), "b").unwrap();
     let local = Source::Local { path: "/src/lib".into(), machine: mid(B) };
-    projects::add_repository(w.n.b, &w.here, &w.user, &w.project, "app", &remote("https://example.org/app.git")).unwrap();
-    projects::add_repository(w.n.b, &w.here, &w.user, &w.project, "lib", &local).unwrap();
+    projects::add_repository(w.n.b, &w.user, &w.project, "app", &remote("https://example.org/app.git")).unwrap();
+    projects::add_repository(w.n.b, &w.user, &w.project, "lib", &local).unwrap();
     let two = rd::repositories(&w.n, &w.user, &w.project).unwrap();
     assert_eq!(two.iter().map(|r| (r.name.as_str(), &r.source, r.state)).collect::<Vec<_>>(), vec![
         ("app", &remote("https://example.org/app.git"), RepositoryState::Active),
@@ -210,14 +189,14 @@ fn w3_a_project_has_a_list_of_repositories_and_one_is_a_list_of_one() {
     // Every repository row is the project stream's.
     assert_eq!(w.n.packets(), (before.0 + 4, before.1));
     for p in w.others() {
-        not_allowed(projects::add_repository(w.n.b, &w.here, &p, &w.project, "x", &remote("https://example.org/u.git")));
+        not_allowed(projects::add_repository(w.n.b, &p, &w.project, "x", &remote("https://example.org/u.git")));
     }
 }
 
 #[test]
 fn w3_a_repository_s_name_is_a_plain_directory_name_free_in_its_project() {
     let w = world();
-    let add = |name: &str| projects::add_repository(w.n.b, &w.here, &w.user, &w.project, name, &remote("https://example.org/u.git"));
+    let add = |name: &str| projects::add_repository(w.n.b, &w.user, &w.project, name, &remote("https://example.org/u.git"));
     invalid(add(".local"), ".local");
     invalid(add("app.worktrees"), ".worktrees");
     for bad in ["", ".", "..", "a/b"] {
@@ -226,47 +205,47 @@ fn w3_a_repository_s_name_is_a_plain_directory_name_free_in_its_project() {
     let app = add("app").unwrap();
     invalid(add("app"), "already has");
     // A removed repository keeps its name: the places follow from it.
-    projects::remove_repository(w.n.b, &w.here, &w.user, &app, no_line).unwrap();
+    projects::remove_repository(w.n.b, &w.user, &app, no_line).unwrap();
     invalid(add("app"), "already has");
     // The same name in another project is free.
-    assert!(projects::add_repository(w.n.b, &w.here, &w.user, &w.other, "app", &remote("https://example.org/u.git")).is_ok());
+    assert!(projects::add_repository(w.n.b, &w.user, &w.other, "app", &remote("https://example.org/u.git")).is_ok());
 }
 
 #[test]
 fn w3_a_local_path_is_absolute_and_on_a_registered_machine() {
     let w = world();
-    let add = |s: Source| projects::add_repository(w.n.b, &w.here, &w.user, &w.project, "lib", &s);
+    let add = |s: Source| projects::add_repository(w.n.b, &w.user, &w.project, "lib", &s);
     invalid(add(Source::Local { path: "/src/lib".into(), machine: mid(B) }), "not registered");
-    projects::add_machine(w.n.b, &w.here, &w.user, &mid(B), "b").unwrap();
+    projects::add_machine(w.n.b, &w.user, &mid(B), "b").unwrap();
     invalid(add(Source::Local { path: "src/lib".into(), machine: mid(B) }), "absolute");
     invalid(add(remote(" ")), "URL");
-    projects::remove_machine(w.n.b, &w.here, &w.user, &mid(B)).unwrap();
+    projects::remove_machine(w.n.b, &w.user, &mid(B)).unwrap();
     invalid(add(Source::Local { path: "/src/lib".into(), machine: mid(B) }), "not registered");
 }
 
 #[test]
 fn w3_a_source_is_edited_and_a_repository_removed_only_with_no_open_line_in_it() {
     let w = world();
-    let app = projects::add_repository(w.n.b, &w.here, &w.user, &w.project, "app", &remote("https://example.org/old.git")).unwrap();
+    let app = projects::add_repository(w.n.b, &w.user, &w.project, "app", &remote("https://example.org/old.git")).unwrap();
     let open = |_: &<workriver_store::Sqlite as workriver_unit::Backend>::View<'_>, r: &RepositoryId| Ok::<_, Fault>(r == &app);
-    invalid(projects::edit_repository(w.n.b, &w.here, &w.user, &app, &remote("https://example.org/new.git"), open), "open");
-    invalid(projects::remove_repository(w.n.b, &w.here, &w.user, &app, open), "open");
+    invalid(projects::edit_repository(w.n.b, &w.user, &app, &remote("https://example.org/new.git"), open), "open");
+    invalid(projects::remove_repository(w.n.b, &w.user, &app, open), "open");
     for p in w.others() {
-        not_allowed(projects::edit_repository(w.n.b, &w.here, &p, &app, &remote("https://example.org/new.git"), no_line));
-        not_allowed(projects::remove_repository(w.n.b, &w.here, &p, &app, no_line));
+        not_allowed(projects::edit_repository(w.n.b, &p, &app, &remote("https://example.org/new.git"), no_line));
+        not_allowed(projects::remove_repository(w.n.b, &p, &app, no_line));
     }
-    projects::edit_repository(w.n.b, &w.here, &w.user, &app, &remote("https://example.org/new.git"), no_line).unwrap();
+    projects::edit_repository(w.n.b, &w.user, &app, &remote("https://example.org/new.git"), no_line).unwrap();
     let r = &rd::repositories(&w.n, &w.user, &w.project).unwrap()[0];
     assert_eq!((r.name.as_str(), &r.source), ("app", &remote("https://example.org/new.git")));
-    projects::remove_repository(w.n.b, &w.here, &w.user, &app, no_line).unwrap();
-    invalid(projects::edit_repository(w.n.b, &w.here, &w.user, &app, &remote("https://example.org/newer.git"), no_line), "removed");
-    invalid(projects::remove_repository(w.n.b, &w.here, &w.user, &app, no_line), "removed");
+    projects::remove_repository(w.n.b, &w.user, &app, no_line).unwrap();
+    invalid(projects::edit_repository(w.n.b, &w.user, &app, &remote("https://example.org/newer.git"), no_line), "removed");
+    invalid(projects::remove_repository(w.n.b, &w.user, &app, no_line), "removed");
 }
 
 #[test]
 fn r2a_repositories_are_read_within_the_project() {
     let w = world();
-    projects::add_repository(w.n.b, &w.here, &w.user, &w.project, "app", &remote("https://example.org/u.git")).unwrap();
+    projects::add_repository(w.n.b, &w.user, &w.project, "app", &remote("https://example.org/u.git")).unwrap();
     for p in [&w.user, &w.manager, &w.teamlead, &w.worker] {
         assert_eq!(rd::repositories(&w.n, p, &w.project).unwrap().len(), 1, "{:?}", w.n.bind(p));
     }
@@ -296,17 +275,17 @@ fn a_repository_s_places_follow_from_its_project_and_name() {
 fn w7_machines_are_registered_removed_and_registered_again() {
     let w = world();
     for p in w.others() {
-        not_allowed(projects::add_machine(w.n.b, &w.here, &p, &mid(B), "b"));
+        not_allowed(projects::add_machine(w.n.b, &p, &mid(B), "b"));
     }
-    projects::add_machine(w.n.b, &w.here, &w.user, &mid(B), "b").unwrap();
-    invalid(projects::add_machine(w.n.b, &w.here, &w.user, &mid(B), "b"), "registered already");
-    invalid(projects::add_machine(w.n.b, &w.here, &w.user, &mid(C), ""), "name");
+    projects::add_machine(w.n.b, &w.user, &mid(B), "b").unwrap();
+    invalid(projects::add_machine(w.n.b, &w.user, &mid(B), "b"), "registered already");
+    invalid(projects::add_machine(w.n.b, &w.user, &mid(C), ""), "name");
     for p in w.others() {
-        not_allowed(projects::remove_machine(w.n.b, &w.here, &p, &mid(B)));
+        not_allowed(projects::remove_machine(w.n.b, &p, &mid(B)));
     }
-    projects::remove_machine(w.n.b, &w.here, &w.user, &mid(B)).unwrap();
-    invalid(projects::remove_machine(w.n.b, &w.here, &w.user, &mid(B)), "removed");
-    projects::add_machine(w.n.b, &w.here, &w.user, &mid(B), "b again").unwrap();
+    projects::remove_machine(w.n.b, &w.user, &mid(B)).unwrap();
+    invalid(projects::remove_machine(w.n.b, &w.user, &mid(B)), "removed");
+    projects::add_machine(w.n.b, &w.user, &mid(B), "b again").unwrap();
     let m = rd::machines(&w.n, &w.user).unwrap();
     assert_eq!(m.iter().map(|m| (m.name.as_str(), m.state)).collect::<Vec<_>>(), vec![("b again", MachineState::Active)]);
 }
@@ -314,7 +293,7 @@ fn w7_machines_are_registered_removed_and_registered_again() {
 #[test]
 fn r3_machines_are_read_by_the_user_and_agents_but_not_a_blind_worker() {
     let w = world();
-    projects::add_machine(w.n.b, &w.here, &w.user, &mid(B), "b").unwrap();
+    projects::add_machine(w.n.b, &w.user, &mid(B), "b").unwrap();
     for p in [&w.user, &w.manager, &w.teamlead, &w.worker, &w.other_worker] {
         assert_eq!(rd::machines(&w.n, p).unwrap().len(), 1);
     }
@@ -327,16 +306,16 @@ fn r3_machines_are_read_by_the_user_and_agents_but_not_a_blind_worker() {
 fn w4_the_approval_mode_is_the_project_s_or_that_machine_s() {
     let w = world();
     let mode = || w.n.b.read(|v| projects::approvals_for(w.n.b, v, &w.project, &mid(B))).unwrap();
-    invalid(projects::set_machine_approvals(w.n.b, &w.here, &w.user, &w.project, &mid(B), Some(Approvals::Auto)), "not registered");
-    projects::add_machine(w.n.b, &w.here, &w.user, &mid(B), "b").unwrap();
+    invalid(projects::set_machine_approvals(w.n.b, &w.user, &w.project, &mid(B), Some(Approvals::Auto)), "not registered");
+    projects::add_machine(w.n.b, &w.user, &mid(B), "b").unwrap();
     assert_eq!(mode(), Approvals::Ask);
     for p in w.others() {
-        not_allowed(projects::set_machine_approvals(w.n.b, &w.here, &p, &w.project, &mid(B), Some(Approvals::Auto)));
+        not_allowed(projects::set_machine_approvals(w.n.b, &p, &w.project, &mid(B), Some(Approvals::Auto)));
     }
-    projects::set_machine_approvals(w.n.b, &w.here, &w.user, &w.project, &mid(B), Some(Approvals::Auto)).unwrap();
+    projects::set_machine_approvals(w.n.b, &w.user, &w.project, &mid(B), Some(Approvals::Auto)).unwrap();
     assert_eq!(mode(), Approvals::Auto);
     assert_eq!(w.n.b.read(|v| projects::approvals_for(w.n.b, v, &w.project, &mid(A))).unwrap(), Approvals::Ask);
-    projects::set_machine_approvals(w.n.b, &w.here, &w.user, &w.project, &mid(B), None).unwrap();
+    projects::set_machine_approvals(w.n.b, &w.user, &w.project, &mid(B), None).unwrap();
     assert_eq!(mode(), Approvals::Ask);
 }
 
@@ -348,10 +327,10 @@ fn w18_to_dos_are_the_user_s_and_the_project_s_manager_s() {
     not_allowed(add_todo(&w, &w.other_manager, "x"));
     for p in [&w.teamlead, &w.worker, &w.blind, &w.other_worker] {
         not_allowed(add_todo(&w, p, "x"));
-        not_allowed(projects::edit_todo(w.n.b, &w.here, p, &mine, &TodoEdit { title: Some("y".into()), ..TodoEdit::default() }));
-        not_allowed(projects::rank_todo(w.n.b, &w.here, p, &mine, 9));
-        not_allowed(projects::archive_todo(w.n.b, &w.here, p, &mine));
-        not_allowed(projects::start_todo(w.n.b, &w.here, p, &mine, &w.n.work(&w.here)));
+        not_allowed(projects::edit_todo(w.n.b, p, &mine, &TodoEdit { title: Some("y".into()), ..TodoEdit::default() }));
+        not_allowed(projects::rank_todo(w.n.b, p, &mine, 9));
+        not_allowed(projects::archive_todo(w.n.b, p, &mine));
+        not_allowed(projects::start_todo(w.n.b, p, &mine, &w.n.work(&w.here)));
         not_allowed(rd::todos(&w.n, p, &w.project));
         not_allowed(rd::archived(&w.n, p, &w.project));
         not_allowed(w.n.b.read(|v| projects::show_todo(w.n.b, v, p, &mine)));
@@ -363,13 +342,13 @@ fn w18_to_dos_are_the_user_s_and_the_project_s_manager_s() {
         ("ask about it", &AddedBy::Human, TodoState::Open)
     ]);
     // The other project's manager writes, starts and reads none of this project's.
-    not_allowed(projects::archive_todo(w.n.b, &w.here, &w.other_manager, &theirs));
-    not_allowed(projects::start_todo(w.n.b, &w.here, &w.other_manager, &theirs, &w.n.work(&w.here)));
+    not_allowed(projects::archive_todo(w.n.b, &w.other_manager, &theirs));
+    not_allowed(projects::start_todo(w.n.b, &w.other_manager, &theirs, &w.n.work(&w.here)));
     not_allowed(rd::todos(&w.n, &w.other_manager, &w.project));
     // Restore is W18 too: the other principals are refused it.
-    projects::archive_todo(w.n.b, &w.here, &w.user, &theirs).unwrap();
+    projects::archive_todo(w.n.b, &w.user, &theirs).unwrap();
     for p in [&w.other_manager, &w.teamlead, &w.worker, &w.blind] {
-        not_allowed(projects::restore_todo(w.n.b, &w.here, p, &theirs));
+        not_allowed(projects::restore_todo(w.n.b, p, &theirs));
     }
 }
 
@@ -377,27 +356,27 @@ fn w18_to_dos_are_the_user_s_and_the_project_s_manager_s() {
 fn w18_needs_the_to_do_in_its_state_and_the_project_open() {
     let w = world();
     let t = add_todo(&w, &w.user, "a").unwrap();
-    invalid(projects::restore_todo(w.n.b, &w.here, &w.user, &t), "is open, not archived");
-    projects::archive_todo(w.n.b, &w.here, &w.user, &t).unwrap();
+    invalid(projects::restore_todo(w.n.b, &w.user, &t), "is open, not archived");
+    projects::archive_todo(w.n.b, &w.user, &t).unwrap();
     for r in [
-        projects::edit_todo(w.n.b, &w.here, &w.user, &t, &TodoEdit { text: Some("x".into()), ..TodoEdit::default() }),
-        projects::rank_todo(w.n.b, &w.here, &w.user, &t, 3),
-        projects::archive_todo(w.n.b, &w.here, &w.user, &t),
-        projects::start_todo(w.n.b, &w.here, &w.user, &t, &w.n.work(&w.here)).map(|_| ()),
+        projects::edit_todo(w.n.b, &w.user, &t, &TodoEdit { text: Some("x".into()), ..TodoEdit::default() }),
+        projects::rank_todo(w.n.b, &w.user, &t, 3),
+        projects::archive_todo(w.n.b, &w.user, &t),
+        projects::start_todo(w.n.b, &w.user, &t, &w.n.work(&w.here)).map(|_| ()),
     ] {
         invalid(r, "is archived, not open");
     }
-    projects::restore_todo(w.n.b, &w.here, &w.user, &t).unwrap();
-    projects::archive_project(w.n.b, &w.here, &w.user, &w.project).unwrap();
+    projects::restore_todo(w.n.b, &w.user, &t).unwrap();
+    projects::archive_project(w.n.b, &w.user, &w.project).unwrap();
     invalid(add_todo(&w, &w.user, "b"), "is not open");
-    invalid(projects::start_todo(w.n.b, &w.here, &w.user, &t, &w.n.work(&w.here)), "is not open");
-    invalid(projects::archive_todo(w.n.b, &w.here, &w.user, &t), "is not open");
+    invalid(projects::start_todo(w.n.b, &w.user, &t, &w.n.work(&w.here)), "is not open");
+    invalid(projects::archive_todo(w.n.b, &w.user, &t), "is not open");
 }
 
 #[test]
 fn a_todo_is_added_edited_ranked() {
     let w = world();
-    let a = projects::add_todo(w.n.b, &w.here, &w.user, &w.project, &NewTodo { title: "a".into(), text: "why a".into(), size: Some(Size::S) }).unwrap();
+    let a = projects::add_todo(w.n.b, &w.user, &w.project, &NewTodo { title: "a".into(), text: "why a".into(), size: Some(Size::S) }).unwrap();
     let b = add_todo(&w, &w.manager, "b").unwrap();
     let c = add_todo(&w, &w.manager, "c").unwrap();
     let ta = todo(&w, &a);
@@ -407,16 +386,16 @@ fn a_todo_is_added_edited_ranked() {
     assert_eq!(order(&w), ["a", "b", "c"]);
     assert!(todo(&w, &a).rank < todo(&w, &b).rank && todo(&w, &b).rank < todo(&w, &c).rank);
     // An edit writes what it names and keeps the rest; a null size takes the size away.
-    projects::edit_todo(w.n.b, &w.here, &w.manager, &a, &TodoEdit { title: Some("a2".into()), ..TodoEdit::default() }).unwrap();
+    projects::edit_todo(w.n.b, &w.manager, &a, &TodoEdit { title: Some("a2".into()), ..TodoEdit::default() }).unwrap();
     let t = todo(&w, &a);
     assert_eq!((t.title.as_str(), t.text.as_str(), t.size), ("a2", "why a", Some(Size::S)));
-    projects::edit_todo(w.n.b, &w.here, &w.user, &a, &TodoEdit { text: Some("now".into()), size: Some(Some(Size::L)), ..TodoEdit::default() }).unwrap();
+    projects::edit_todo(w.n.b, &w.user, &a, &TodoEdit { text: Some("now".into()), size: Some(Some(Size::L)), ..TodoEdit::default() }).unwrap();
     assert_eq!((todo(&w, &a).text.as_str(), todo(&w, &a).size), ("now", Some(Size::L)));
-    projects::edit_todo(w.n.b, &w.here, &w.user, &a, &TodoEdit { size: Some(None), ..TodoEdit::default() }).unwrap();
+    projects::edit_todo(w.n.b, &w.user, &a, &TodoEdit { size: Some(None), ..TodoEdit::default() }).unwrap();
     assert_eq!(todo(&w, &a).size, None);
-    invalid(projects::edit_todo(w.n.b, &w.here, &w.user, &a, &TodoEdit { title: Some("".into()), ..TodoEdit::default() }), "empty");
+    invalid(projects::edit_todo(w.n.b, &w.user, &a, &TodoEdit { title: Some("".into()), ..TodoEdit::default() }), "empty");
     // A rank moves it.
-    projects::rank_todo(w.n.b, &w.here, &w.manager, &c, todo(&w, &a).rank - 1).unwrap();
+    projects::rank_todo(w.n.b, &w.manager, &c, todo(&w, &a).rank - 1).unwrap();
     assert_eq!(order(&w), ["c", "a2", "b"]);
 }
 
@@ -424,7 +403,7 @@ fn a_todo_is_added_edited_ranked() {
 fn archive_and_restore_to_the_end() {
     let w = world();
     let ids: Vec<TodoId> = ["a", "b", "c"].iter().map(|t| add_todo(&w, &w.user, t).unwrap()).collect();
-    projects::archive_todo(w.n.b, &w.here, &w.manager, &ids[0]).unwrap();
+    projects::archive_todo(w.n.b, &w.manager, &ids[0]).unwrap();
     // Archived, it is kept, out of the open list and in the archived one.
     let t = todo(&w, &ids[0]);
     assert_eq!((t.state, t.title.as_str()), (TodoState::Archived, "a"));
@@ -434,14 +413,14 @@ fn archive_and_restore_to_the_end() {
     let count = w.n.b.read(|v| projects::open_todos(w.n.b, v, &w.user, &w.project)).unwrap().archived;
     assert_eq!(count, 1);
     // Restored, it is open again at the end of the order, where it was first no more.
-    projects::restore_todo(w.n.b, &w.here, &w.user, &ids[0]).unwrap();
+    projects::restore_todo(w.n.b, &w.user, &ids[0]).unwrap();
     assert_eq!(titles(rd::todos(&w.n, &w.user, &w.project).unwrap()), ["b", "c", "a"]);
     assert!(rd::archived(&w.n, &w.user, &w.project).unwrap().is_empty());
     assert_eq!(todo(&w, &ids[0]).state, TodoState::Open);
     // The end of the order: after the last open one, even when the last was archived.
-    projects::archive_todo(w.n.b, &w.here, &w.user, &ids[2]).unwrap();
-    projects::archive_todo(w.n.b, &w.here, &w.user, &ids[1]).unwrap();
-    projects::restore_todo(w.n.b, &w.here, &w.user, &ids[2]).unwrap();
+    projects::archive_todo(w.n.b, &w.user, &ids[2]).unwrap();
+    projects::archive_todo(w.n.b, &w.user, &ids[1]).unwrap();
+    projects::restore_todo(w.n.b, &w.user, &ids[2]).unwrap();
     assert_eq!(titles(rd::todos(&w.n, &w.user, &w.project).unwrap()), ["a", "c"]);
 }
 
@@ -453,17 +432,17 @@ fn a_rank_beyond_the_bound_is_refused_and_appending_after_the_bound_works() {
     let a = add_todo(&w, &w.user, "a").unwrap();
     let b = add_todo(&w, &w.user, "b").unwrap();
     for rank in [MOST_RANK + 1, -MOST_RANK - 1, i64::MAX, i64::MIN] {
-        match projects::rank_todo(w.n.b, &w.here, &w.user, &a, rank) {
+        match projects::rank_todo(w.n.b, &w.user, &a, rank) {
             Err(Error::Invalid(why)) => assert_eq!(why.code(), "rank.out_of_range", "{rank}: {why:?}"),
             other => panic!("{rank}: {other:?} is not refused as out of range"),
         }
     }
     assert_eq!(todo(&w, &a).rank, 1, "a refused rank writes nothing");
-    projects::rank_todo(w.n.b, &w.here, &w.user, &a, -MOST_RANK).unwrap();
-    projects::rank_todo(w.n.b, &w.here, &w.user, &a, MOST_RANK).unwrap();
-    projects::archive_todo(w.n.b, &w.here, &w.user, &b).unwrap();
+    projects::rank_todo(w.n.b, &w.user, &a, -MOST_RANK).unwrap();
+    projects::rank_todo(w.n.b, &w.user, &a, MOST_RANK).unwrap();
+    projects::archive_todo(w.n.b, &w.user, &b).unwrap();
     let c = add_todo(&w, &w.user, "c").unwrap();
-    projects::restore_todo(w.n.b, &w.here, &w.user, &b).unwrap();
+    projects::restore_todo(w.n.b, &w.user, &b).unwrap();
     let order = rd::todos(&w.n, &w.user, &w.project).unwrap().into_iter().map(|t| t.title).collect::<Vec<_>>();
     assert_eq!(order, ["a", "c", "b"]);
     assert_eq!((todo(&w, &c).rank, todo(&w, &b).rank), (MOST_RANK + 1, MOST_RANK + 2));
@@ -472,19 +451,19 @@ fn a_rank_beyond_the_bound_is_refused_and_appending_after_the_bound_works() {
 #[test]
 fn a_started_todo_is_never_written_again() {
     let w = world();
-    let t = projects::add_todo(w.n.b, &w.here, &w.manager, &w.project, &NewTodo { title: "share notes".into(), text: "a link to a note".into(), size: Some(Size::M) }).unwrap();
-    let started = projects::start_todo(w.n.b, &w.here, &w.manager, &t, &w.n.work(&w.here)).unwrap();
+    let t = projects::add_todo(w.n.b, &w.manager, &w.project, &NewTodo { title: "share notes".into(), text: "a link to a note".into(), size: Some(Size::M) }).unwrap();
+    let started = projects::start_todo(w.n.b, &w.manager, &t, &w.n.work(&w.here)).unwrap();
     let before = todo(&w, &t);
     assert_eq!((before.state, before.intent.as_ref()), (TodoState::Started, Some(&started.intent)));
     // permissions.md section 8: `todo start` twice on one to-do is one intent; the second is
     // refused, and so is every other write of it.
     let w2 = w.n.work(&w.here);
     for r in [
-        projects::start_todo(w.n.b, &w.here, &w.user, &t, &w2).map(|_| ()),
-        projects::edit_todo(w.n.b, &w.here, &w.user, &t, &TodoEdit { title: Some("x".into()), ..TodoEdit::default() }),
-        projects::rank_todo(w.n.b, &w.here, &w.user, &t, 1),
-        projects::archive_todo(w.n.b, &w.here, &w.user, &t),
-        projects::restore_todo(w.n.b, &w.here, &w.user, &t),
+        projects::start_todo(w.n.b, &w.user, &t, &w2).map(|_| ()),
+        projects::edit_todo(w.n.b, &w.user, &t, &TodoEdit { title: Some("x".into()), ..TodoEdit::default() }),
+        projects::rank_todo(w.n.b, &w.user, &t, 1),
+        projects::archive_todo(w.n.b, &w.user, &t),
+        projects::restore_todo(w.n.b, &w.user, &t),
     ] {
         invalid(r, "is started");
     }
@@ -499,9 +478,9 @@ fn a_started_todo_is_never_written_again() {
 #[test]
 fn start_is_one_packet() {
     let w = world();
-    let t = projects::add_todo(w.n.b, &w.here, &w.user, &w.project, &NewTodo { title: "share notes".into(), text: "a link to a note".into(), size: Some(Size::L) }).unwrap();
+    let t = projects::add_todo(w.n.b, &w.user, &w.project, &NewTodo { title: "share notes".into(), text: "a link to a note".into(), size: Some(Size::L) }).unwrap();
     let before = w.n.packets();
-    let started = projects::start_todo(w.n.b, &w.here, &w.user, &t, &w.n.work(&w.here)).unwrap();
+    let started = projects::start_todo(w.n.b, &w.user, &t, &w.n.work(&w.here)).unwrap();
     // data.md 6.1: one transaction in the project stream.
     assert_eq!(w.n.packets(), (before.0 + 1, before.1));
     // The draft with the to-do's title, its text as the goal and its size.
@@ -541,7 +520,7 @@ fn a_start_refused_in_any_part_writes_nothing() {
     let w = world();
     let t = add_todo(&w, &w.user, "share notes").unwrap();
     let before = (w.n.packets(), todo(&w, &t));
-    invalid(projects::start_todo(w.n.b, &w.here, &w.user, &t, &NoCard(w.n.work(&w.here))), "the card is refused");
+    invalid(projects::start_todo(w.n.b, &w.user, &t, &NoCard(w.n.work(&w.here))), "the card is refused");
     assert_eq!((w.n.packets(), todo(&w, &t)), before, "no to-do started");
     let (intents, cards): (i64, i64) = w.n.raw().query_row("SELECT (SELECT count(*) FROM intent), (SELECT count(*) FROM message WHERE record_kind = 'todo')", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
     assert_eq!((intents, cards), (0, 0), "no draft, no card");
@@ -560,56 +539,13 @@ fn r2_a_project_is_read_by_the_user_and_its_manager() {
 }
 
 #[test]
-fn l1_a_route_is_local_and_the_user_s_on_any_machine() {
-    let w = world();
-    let not_serving = w.n.not_serving();
-    assert!(matches!(projects::set_route(w.n.b, &not_serving, &w.user, &mid(B), "b.example"), Err(Error::Missing(_))));
-    projects::add_machine(w.n.b, &w.here, &w.user, &mid(B), "b").unwrap();
-    for p in w.others() {
-        not_allowed(projects::set_route(w.n.b, &not_serving, &p, &mid(B), "b.example"));
-    }
-    let notices = w.n.project_notices();
-    let before = w.n.packets();
-    projects::set_route(w.n.b, &not_serving, &w.user, &mid(B), "b.example").unwrap();
-    projects::set_route(w.n.b, &not_serving, &w.user, &mid(B), "user@b.example").unwrap();
-    // Local: no packet in any stream, yet a notice.
-    assert_eq!(w.n.packets(), before);
-    assert_eq!(notices.lock().unwrap().iter().filter(|c| c.routes).count(), 2);
-    assert_eq!(w.n.b.read(|v| projects::route(w.n.b, v, &mid(B))).unwrap().map(|r| r.ssh), Some("user@b.example".into()));
-}
-
-#[test]
-fn l2_to_l4_the_page_machine_number_goes_up_by_one_at_each_take() {
-    let n = Node::new(A);
-    let user = n.user_caller();
-    let here = n.not_serving();
-    let newest = || n.b.read(|v| projects::newest_hub(n.b, v)).unwrap();
-    assert_eq!(newest(), None);
-    invalid(projects::take_page_machine(n.b, &here, &user, How::Switch), "first");
-    let before = n.packets();
-    assert_eq!(projects::take_page_machine(n.b, &here, &user, How::First), Ok(1));
-    invalid(projects::take_page_machine(n.b, &here, &user, How::First), "not the first");
-    assert_eq!(projects::take_page_machine(n.b, &here, &user, How::Switch), Ok(2));
-    assert_eq!(projects::take_page_machine(n.b, &here, &user, How::Emergency), Ok(3));
-    assert_eq!(projects::take_page_machine(n.b, &here, &user, How::Keep), Ok(4));
-    let h = newest().unwrap();
-    assert_eq!((h.n, &h.machine, h.how), (4, &n.me, How::Keep));
-    // The hub rows are the project stream's.
-    assert_eq!(n.packets(), (before.0 + 4, before.1));
-    let manager = n.agent_caller(&agent(Role::Manager, &ProjectId::new(), None, &n.me), None);
-    for p in [manager, n.peer_caller(B), Caller::workriver()] {
-        not_allowed(projects::take_page_machine(n.b, &here, &p, How::Switch));
-    }
-}
-
-#[test]
 fn every_change_reaches_the_watchers_after_commit() {
     let w = world();
     let notices = w.n.project_notices();
-    projects::add_machine(w.n.b, &w.here, &w.user, &mid(B), "b").unwrap();
-    projects::add_repository(w.n.b, &w.here, &w.user, &w.project, "app", &remote("https://example.org/u.git")).unwrap();
+    projects::add_machine(w.n.b, &w.user, &mid(B), "b").unwrap();
+    projects::add_repository(w.n.b, &w.user, &w.project, "app", &remote("https://example.org/u.git")).unwrap();
     add_todo(&w, &w.user, "t").unwrap();
-    projects::set_machine_approvals(w.n.b, &w.here, &w.user, &w.project, &mid(B), None).unwrap();
+    projects::set_machine_approvals(w.n.b, &w.user, &w.project, &mid(B), None).unwrap();
     let _ = add_todo(&w, &w.teamlead, "refused");
     let got = notices.lock().unwrap().clone();
     let one = |f: fn(&ProjectsChanged) -> bool| got.iter().filter(|c| f(c)).count();
@@ -622,7 +558,7 @@ fn every_change_reaches_the_watchers_after_commit() {
 #[test]
 fn w3_names_are_unique_and_reserved_without_regard_to_case() {
     let w = world();
-    let add = |name: &str| projects::add_repository(w.n.b, &w.here, &w.user, &w.project, name, &remote("https://example.org/r.git"));
+    let add = |name: &str| projects::add_repository(w.n.b, &w.user, &w.project, name, &remote("https://example.org/r.git"));
     add("Client").unwrap();
     invalid(add("client"), "already has");
     invalid(add(".LOCAL"), ".local");
@@ -633,11 +569,11 @@ fn w3_names_are_unique_and_reserved_without_regard_to_case() {
 fn w3_a_machine_local_path_is_not_a_remote_source() {
     let w = world();
     for url in ["/src/client", "./client", "../client", "~/client", "file:///src/client", "src/client"] {
-        invalid(projects::add_repository(w.n.b, &w.here, &w.user, &w.project, "client", &remote(url)), "local path");
+        invalid(projects::add_repository(w.n.b, &w.user, &w.project, "client", &remote(url)), "local path");
     }
     for url in ["https://example.org/a.git", "ssh://git@example.org/a.git", "git@example.org:a/b.git"] {
         let name = format!("r{}", url.len());
-        assert!(projects::add_repository(w.n.b, &w.here, &w.user, &w.project, &name, &remote(url)).is_ok(), "{url}");
+        assert!(projects::add_repository(w.n.b, &w.user, &w.project, &name, &remote(url)).is_ok(), "{url}");
     }
 }
 
@@ -677,7 +613,7 @@ fn a_caller_is_bound_in_the_unit_so_a_close_or_a_blind_assignment_before_it_is_s
 #[test]
 fn reads_share_the_caller_s_view_for_one_snapshot() {
     let w = world();
-    projects::add_repository(w.n.b, &w.here, &w.user, &w.project, "app", &remote("https://example.org/app.git")).unwrap();
+    projects::add_repository(w.n.b, &w.user, &w.project, "app", &remote("https://example.org/app.git")).unwrap();
     add_todo(&w, &w.manager, "one").unwrap();
     let (project, repositories, todos) = w
         .n
@@ -691,8 +627,8 @@ fn reads_share_the_caller_s_view_for_one_snapshot() {
 fn r21_open_to_dos_come_in_rank_order_and_archived_ones_newest_first() {
     let w = world();
     let ids: Vec<TodoId> = (0..5).map(|i| add_todo(&w, &w.manager, &format!("t{i}")).unwrap()).collect();
-    projects::archive_todo(w.n.b, &w.here, &w.manager, &ids[0]).unwrap();
-    projects::archive_todo(w.n.b, &w.here, &w.manager, &ids[3]).unwrap();
+    projects::archive_todo(w.n.b, &w.manager, &ids[0]).unwrap();
+    projects::archive_todo(w.n.b, &w.manager, &ids[3]).unwrap();
     let titles = |t: Vec<Todo>| t.into_iter().map(|t| t.title).collect::<Vec<_>>();
     assert_eq!(titles(rd::todos(&w.n, &w.manager, &w.project).unwrap()), ["t1", "t2", "t4"]);
     assert_eq!(titles(rd::archived(&w.n, &w.manager, &w.project).unwrap()), ["t3", "t0"], "newest first");
@@ -717,7 +653,7 @@ fn r21_to_dos_keep_their_rank_whatever_the_clock_says() {
 #[test]
 fn w3_a_name_s_worktrees_directory_is_a_file_name_too() {
     let w = world();
-    let add = |name: &str| projects::add_repository(w.n.b, &w.here, &w.user, &w.project, name, &remote("https://example.org/a.git"));
+    let add = |name: &str| projects::add_repository(w.n.b, &w.user, &w.project, name, &remote("https://example.org/a.git"));
     // 245 bytes and `.worktrees` make 255, the longest file name.
     assert!(add(&"a".repeat(245)).is_ok());
     invalid(add(&"b".repeat(246)), "too long");
@@ -726,8 +662,8 @@ fn w3_a_name_s_worktrees_directory_is_a_file_name_too() {
 #[test]
 fn r3_machines_are_listed_by_name_not_by_when_they_were_registered() {
     let w = world();
-    projects::add_machine(w.n.b, &w.here, &w.user, &mid(C), "c").unwrap();
-    projects::add_machine(w.n.b, &w.here, &w.user, &mid(B), "b").unwrap();
+    projects::add_machine(w.n.b, &w.user, &mid(C), "c").unwrap();
+    projects::add_machine(w.n.b, &w.user, &mid(B), "b").unwrap();
     let names: Vec<String> = rd::machines(&w.n, &w.user).unwrap().into_iter().map(|m| m.name).collect();
     assert_eq!(names, ["b", "c"]);
 }

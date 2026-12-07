@@ -2,7 +2,7 @@
 //!
 //! It owns `intent` (the project stream's) and `team`, `line`, `task`, `task_dep`,
 //! `evidence`, `finding` and `note` (the team's machine's; data.md 2 and 6). Its commands
-//! are permissions.md W8-W17 on the page machine and T1-T11 on the team's machine; its
+//! are permissions.md W8-W17, and T1-T11 on the team's machine; its
 //! reactions X1 (start a team), X2 (stop a team, and name what of a stopped team is still to
 //! close) and X17 (make a gate wait), with the team's part of X11 and the gate's part of X5
 //! for the modules that run those; its reads R4-R8. README section 5 holds its state
@@ -41,7 +41,7 @@ use crate::access::chat::{self, Channel, Place, Poster, Scope};
 use crate::access::{Action, AgentRef, BlindTask, Caller, Error, Principal, Role, Row, Sight, Target, TaskRef, Thing, Who, Why, authorize, sight};
 use crate::ids::{AgentId, EvidenceId, FindingId, Fresh, InputId, IntentId, LineId, MachineId, MessageId, NoteId, ProjectId, RepositoryId, TaskId, TeamId, TodoId};
 use crate::merges::{self, MergesStore};
-use crate::projects::{self, Here, MachineState, Model, ProjectState, ProjectsStore, RepositoryState, Size, Source, TodoStarts, require_serving};
+use crate::projects::{self, Here, MachineState, Model, ProjectState, ProjectsStore, RepositoryState, Size, Source, TodoStarts};
 
 /// `work`'s storage port, as a bound: every backend that implements the port, inside `work`,
 /// has it. Its methods are not reachable through it (code.md 4.5 item 2): each takes a
@@ -201,7 +201,7 @@ pub trait Posts<B: Backend>: Send + Sync {
 /// answers.
 pub struct Work<'a, B: Backend> {
     pub b: &'a B,
-    pub here: &'a Here<B>,
+    pub here: &'a Here,
     pub others: &'a dyn Others<B>,
     pub posts: &'a dyn Posts<B>,
 }
@@ -384,15 +384,14 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         found("intent", id, self.b.intent(O, view, id)?)
     }
 
-    /// A page-machine write of one intent: binds, resolves, authorizes, checks serving.
-    fn page<T>(&self, c: &Caller<'_, B>, id: &IntentId, action: Action, f: impl Fn(&mut B::Unit<'_>, Acting, &Row, Intent) -> Result<T, Error>) -> Result<T, Error> {
+    /// A write of one intent by the user or a manager: binds, resolves, authorizes.
+    fn intent_write<T>(&self, c: &Caller<'_, B>, id: &IntentId, action: Action, f: impl Fn(&mut B::Unit<'_>, Acting, &Row, Intent) -> Result<T, Error>) -> Result<T, Error> {
         let side = Side::Project;
         self.b.write(&side, |unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let intent = self.intent(view, id)?;
             let row = authorize(&p, action, &Target::intent(&intent.project, id))?;
-            require_serving(self.b, view, self.here, row)?;
             let by = acting(&p, &side)?;
             f(unit, by, row, intent)
         })
@@ -441,7 +440,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         Ok(())
     }
 
-    // --- intents, on the page machine (W8-W17) ---
+    // --- intents (W8-W17) ---
 
     /// W8 `intent add`: the user or the project's manager; the project open. The teamlead's
     /// harness and model are the project's unless given.
@@ -451,7 +450,6 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let p = c.principal(view)?;
             let proj = found("project", project, projects::project(self.b, view, project)?)?;
             let row = authorize(&p, Action::IntentMake, &Target::project(project))?;
-            require_serving(self.b, view, self.here, row)?;
             if proj.state != ProjectState::Open {
                 return Err(Error::Invalid(Why::new("work.project_not_open", format!("{row}: project {project} is not open")).with("row", row.id).with("project", &project)));
             }
@@ -463,7 +461,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
 
     /// W9 `intent edit` (title, goal, brief, size): draft or delegated.
     pub fn edit_intent(&self, c: &Caller<'_, B>, id: &IntentId, edit: &IntentEdit) -> Result<(), Error> {
-        self.page(c, id, Action::IntentEdit, |unit, _, row, mut intent| {
+        self.intent_write(c, id, Action::IntentEdit, |unit, _, row, mut intent| {
             open(row, &intent)?;
             if let Some(title) = &edit.title {
                 nonempty("the title", title)?;
@@ -485,7 +483,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
 
     /// W10 `intent edit --lead-harness/--lead-model`: draft.
     pub fn set_lead(&self, c: &Caller<'_, B>, id: &IntentId, lead: &Model) -> Result<(), Error> {
-        self.page(c, id, Action::IntentLeadModel, |unit, _, row, mut intent| {
+        self.intent_write(c, id, Action::IntentLeadModel, |unit, _, row, mut intent| {
             draft(row, &intent)?;
             model(lead)?;
             intent.lead = lead.clone();
@@ -497,7 +495,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// W11 `intent rank`: draft or delegated; the rank within `projects::MOST_RANK`, as a
     /// to-do's (W18).
     pub fn rank_intent(&self, c: &Caller<'_, B>, id: &IntentId, rank: i64) -> Result<(), Error> {
-        self.page(c, id, Action::IntentRank, |unit, _, row, mut intent| {
+        self.intent_write(c, id, Action::IntentRank, |unit, _, row, mut intent| {
             open(row, &intent)?;
             intent.rank = projects::bounded_rank(row, rank)?;
             self.b.update_intent(O, unit, &intent)?;
@@ -509,7 +507,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// repositories the intent needs is not known yet and not checked (T2 is). The lead and
     /// the delegation note may be set with it.
     pub fn delegate(&self, c: &Caller<'_, B>, id: &IntentId, machine: &MachineId, lead: Option<&Model>, brief: Option<&str>) -> Result<(), Error> {
-        self.page(c, id, Action::IntentDelegate, |unit, _, row, mut intent| {
+        self.intent_write(c, id, Action::IntentDelegate, |unit, _, row, mut intent| {
             draft(row, &intent)?;
             match projects::machine(self.b, B::view(unit), machine)? {
                 Some(m) if m.state == MachineState::Active => {}
@@ -536,7 +534,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// acts on; the user's start also raises `human_try` to it, which a later start by the
     /// manager leaves as it is. Returns the new `start_try`.
     pub fn start_team_again(&self, c: &Caller<'_, B>, id: &IntentId) -> Result<i64, Error> {
-        self.page(c, id, Action::IntentStartTeam, |unit, by, row, mut intent| {
+        self.intent_write(c, id, Action::IntentStartTeam, |unit, by, row, mut intent| {
             let view = B::view(unit);
             if intent.state != IntentState::Delegated {
                 return Err(Error::Invalid(Why::new("work.intent_not_delegated", format!("{row}: intent {id} is {:?}, not delegated", intent.state)).with("row", row.id).with("intent", &id)));
@@ -574,7 +572,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// W14 `intent abandon`: draft or delegated. A delegated one's teamlead is told in the
     /// intent's channel, in the same unit; its team is stopped by X2 on its machine.
     pub fn abandon(&self, c: &Caller<'_, B>, id: &IntentId, note: Option<&str>) -> Result<(), Error> {
-        self.page(c, id, Action::IntentAbandon, |unit, by, row, intent| {
+        self.intent_write(c, id, Action::IntentAbandon, |unit, by, row, intent| {
             open(row, &intent)?;
             self.end(unit, &by, intent, note, None)
         })
@@ -591,7 +589,6 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let before = self.intent(view, old)?;
             let target = Target::intent(&before.project, old).and(Target::project(&before.project));
             let row = authorize(&p, Action::IntentSupersede, &target)?;
-            require_serving(self.b, view, self.here, row)?;
             open(row, &before)?;
             let by = acting(&p, &side)?;
             let after = self.make(view, &before.project, new, Some(&before))?;
@@ -610,7 +607,6 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let from = self.intent(view, source)?;
             let target = Target::project(&from.project).and(Target::intent(&from.project, source));
             let row = authorize(&p, Action::IntentSplit, &target)?;
-            require_serving(self.b, view, self.here, row)?;
             if from.state != IntentState::Delegated {
                 return Err(Error::Invalid(Why::new("work.intent_not_delegated", format!("{row}: intent {source} is {:?}, not delegated", from.state)).with("row", row.id).with("intent", &source)));
             }
@@ -626,7 +622,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// every agent of the intent is closed; no approval of them is
     /// pending; and this copy of that machine's records is based on the present schema.
     pub fn done(&self, c: &Caller<'_, B>, id: &IntentId, note: Option<&str>) -> Result<(), Error> {
-        self.page(c, id, Action::IntentDone, |unit, _, row, mut intent| {
+        self.intent_write(c, id, Action::IntentDone, |unit, _, row, mut intent| {
             let view = B::view(unit);
             if intent.state != IntentState::Delegated {
                 return Err(Error::Invalid(Why::new("work.intent_not_delegated", format!("{row}: intent {id} is {:?}, not delegated", intent.state)).with("row", row.id).with("intent", &id)));

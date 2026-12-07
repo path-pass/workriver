@@ -50,10 +50,6 @@ const CASES: &[(&str, &[Action], &str)] = &[
     ("W32", &[A::AttachmentAdd], "user; manager:channels"),
     ("W33", &[A::HarnessDetect], "user"),
     ("W34", &[A::HarnessCheck], "user"),
-    ("L1", &[A::RouteSet], "user"),
-    ("L2", &[A::HubServe], "user"),
-    ("L3", &[A::HubEmergency], "user"),
-    ("L4", &[A::HubKeep], "user"),
     ("T1", &[A::TeamFinish], "teamlead:intent"),
     ("T2", &[A::LineWrite], "teamlead:intent; second:project"),
     ("T3", &[A::LineEnd], "teamlead:intent"),
@@ -304,7 +300,7 @@ fn the_behavioural_cases_cover_every_inventory_action() {
     for (id, actions, _) in CASES {
         let row = access::rows().iter().find(|r| r.id == *id).unwrap();
         assert_eq!((row.actions, row.reaction), (*actions, None), "{id}");
-        assert_eq!(row.needs_page_machine(), id.starts_with('W'), "{id}: only section 3 needs the page machine serving");
+        assert_eq!(row.section == access::Section::UserAndManagers, id.starts_with('W'), "{id}: section 3 is the W rows");
     }
     for (id, reaction) in REACTIONS {
         let row = access::rows().iter().find(|r| r.id == *id).unwrap();

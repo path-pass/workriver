@@ -126,7 +126,7 @@ pub trait Others<B: Backend>: Send + Sync {
 /// `agents` over one backend, with what `node` gives it.
 pub struct Agents<'a, B: ChatStore> {
     pub b: &'a B,
-    pub here: &'a Here<B>,
+    pub here: &'a Here,
     /// workriver's data directory: where agents work (runtime.md 7).
     pub data: &'a Path,
     pub runtime: &'a dyn Runtime,
@@ -460,7 +460,7 @@ pub fn close_outcome<B: AgentsStore>(b: &B, view: &B::View<'_>, agent: &AgentId,
     Ok(b.agent(O, view, agent)?.filter(|a| a.closed_generation == Some(generation)).and_then(|a| a.close_outcome))
 }
 
-/// The side that keeps an agent's deliveries (delivery.md 1; data.md 2): the page machine's
+/// The side that keeps an agent's deliveries (delivery.md 1; data.md 2): the project's
 /// side (P) for a manager, the agent's own machine for a teamlead or a worker.
 pub fn keeper(a: &Agent) -> Side {
     if a.role == Role::Manager { Side::Project } else { Side::Machine(a.machine.clone()) }
@@ -700,14 +700,9 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
         Side::Machine(self.me().clone())
     }
 
-    /// The sides whose deliveries this machine keeps: its own, and P for its managers while
-    /// it serves the page.
-    fn sides(&self, view: &B::View<'_>) -> Result<Vec<Side>, Error> {
-        let mut sides = vec![self.mine()];
-        if projects::serving(self.b, view, self.here)? {
-            sides.push(Side::Project);
-        }
-        Ok(sides)
+    /// The sides whose deliveries this machine keeps: its own, and P for its managers.
+    fn sides(&self) -> Vec<Side> {
+        vec![self.mine(), Side::Project]
     }
 
     fn row(&self, view: &B::View<'_>, id: &AgentId) -> Result<Agent, Error> {
@@ -863,9 +858,10 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     /// X10: recovers each manager or teamlead of this machine whose process died (`stopped`,
     /// never `lost`) and for which no close is accepted: a new generation, to be spawned by
     /// X25. A teamlead only while its team is `working` and its last start did not fail (that
-    /// one is left to `intent start-again`); a manager only while its project is open, this
-    /// machine serves the page, and its last launch did not fail (that one waits for `project
-    /// start-again`: X12). A worker is not recovered: its teamlead decides.
+    /// one is left to `intent start-again`); a manager only while its project is open and runs
+    /// it on this machine, the user did not close it since the project's last start, and its
+    /// last launch did not fail (that one waits for `project start-again`: X12). A worker is
+    /// not recovered: its teamlead decides.
     pub fn recover(&self) -> Result<Each<AgentId, bool>, Error> {
         let dead = self.b.read(|view| Ok::<_, Error>(self.b.in_states(O, view, self.me(), &[AgentState::Stopped])?))?;
         let one = |id: &AgentId| {
@@ -881,7 +877,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
                         _ => return Ok(false),
                     },
                     (Role::Manager, None) => match projects::project(self.b, view, &a.project)? {
-                        Some(pr) if &pr.machine == self.me() && projects::serving(self.b, view, self.here)? && manager_wanted(self.b, view, &pr)? => Some(pr.start_try),
+                        Some(pr) if &pr.machine == self.me() && manager_wanted(self.b, view, &pr)? => Some(pr.start_try),
                         _ => return Ok(false),
                     },
                     _ => return Ok(false),
@@ -898,7 +894,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
         Ok(dead.into_iter().filter(|a| a.role != Role::Worker).map(|a| each("recover", a.id.clone(), one(&a.id))).collect())
     }
 
-    /// X12, the start: on the page machine while it serves, each open project of this machine
+    /// X12, the start: each open project of this machine
     /// (its `machine_id`, data.md 2) has its manager
     /// claimed unless the user closed it and has not started it again (a close of the user's
     /// on P that stands, its `closed_try` not below `start_try`: [`manager_wanted`]): a new manager row, or
@@ -914,7 +910,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
                 let view = B::view(unit);
                 let Some(pr) = projects::project(self.b, view, project)? else { return Ok(None) };
                 // Only on the machine the project names (data.md 2; X12).
-                if &pr.machine != me || !projects::serving(self.b, view, self.here)? || !manager_wanted(self.b, view, &pr)? {
+                if &pr.machine != me || !manager_wanted(self.b, view, &pr)? {
                     return Ok(None);
                 }
                 let again = |m: Agent, unit: &mut B::Unit<'_>| -> Result<Option<AgentId>, Error> {

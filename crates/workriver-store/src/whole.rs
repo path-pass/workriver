@@ -33,7 +33,7 @@ pub enum Replace {
     /// another id: a disagreement is never overwritten.
     Ordinary,
     /// Whatever the progress here: the user's explicit repair (sync.md 4), or the project
-    /// stream from a page machine with a higher number (sync.md 5.2). The caller has
+    /// stream from its newer writer (sync.md 5.2). The caller has
     /// established which.
     Regardless,
 }

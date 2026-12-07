@@ -2,8 +2,7 @@
 //! by `fetch` with its bearer token (R22: the user's alone).
 //!
 //! Every connection is a new subscription (rule 4): it is registered before its first event,
-//! which names the stream and the page machine, so a change committed after that event is
-//! noticed. A notice carries no content: which owners' records changed, and where (code.md
+//! which names the stream, so a change committed after that event is noticed. A notice carries no content: which owners' records changed, and where (code.md
 //! 4.5, "Notices that say where"): `{"kinds": [...], "places": "everywhere" | [{"project",
 //! "intent"?, "conversation"?, "agent"?}, ...]}`, a conversation by its thread's root. One
 //! pending notice a subscriber: while the page is slow, notices join (kinds by union, places
@@ -29,7 +28,7 @@ use workriver_unit::{Backend, Place, Where, Within};
 
 use super::Entry;
 use super::answer::{Called, Refusal, blocking};
-use crate::access::{self, Action, Target, chat};
+use crate::access::{self, Action, Target};
 use crate::node::Parts;
 use crate::{agents, ids, merges, projects, work};
 
@@ -155,9 +154,7 @@ pub(super) fn routes() -> Router<Arc<Entry>> {
     Router::new().route("/api/changes", get(changes))
 }
 
-/// `GET /api/changes` (R22). The page machine is read in the view that authorizes the
-/// stream: none only when there is none; a failed read fails the handshake (never a stream
-/// whose first event says "no page machine").
+/// `GET /api/changes` (R22).
 async fn changes(State(e): State<Arc<Entry>>, called: Called) -> Result<Response, Refusal> {
     let entry = Arc::clone(&e);
     let token = called.token.clone();
@@ -165,20 +162,20 @@ async fn changes(State(e): State<Arc<Entry>>, called: Called) -> Result<Response
     // sign-out between the two cannot leave it open ([`Changes::open`]). A caller refused
     // here held its place in the registry for that one read only. Registered before the
     // first event, so a change committed after that event is noticed.
-    let (held, hub): (Held, Option<chat::Hub>) = blocking(move || {
+    let (held, ()) = blocking(move || {
         let b = entry.parts.b;
         entry.changes.open(&token, || {
             b.read(|v| {
                 let p = called.caller.principal(v)?;
                 access::authorize(&p, Action::ReadChanges, &Target::none())?;
-                Ok::<_, Refusal>(chat::hub(b, v).map(Some).or_else(|e| if e.code() == "chat.no_page_machine" { Ok(None) } else { Err(e) })?)
+                Ok::<_, Refusal>(())
             })
         })
     })
     .await?;
     let mut name = [0u8; 16];
     ids::random(&mut name);
-    let first = json!({"stream": ids::hex(&name), "page_machine": hub.map(|h| json!({"n": h.n, "machine": h.machine.as_str()}))});
+    let first = json!({"stream": ids::hex(&name)});
     Ok(Sse::new(events(held, first.to_string())).keep_alive(KeepAlive::new().interval(Duration::from_secs(15))).into_response())
 }
 
@@ -387,7 +384,7 @@ mod tests {
             std::thread::sleep(Duration::from_micros(200));
             let opened = changes.open("s", || {
                 let live = alive.load(Ordering::SeqCst);
-                // The rest of the read that authorizes the stream (the page machine).
+                // The rest of the read that authorizes the stream.
                 std::thread::sleep(Duration::from_micros(300));
                 if live { Ok(()) } else { Err(Refusal::not_authenticated("access.ended", "signed out")) }
             });

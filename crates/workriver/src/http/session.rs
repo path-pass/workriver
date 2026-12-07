@@ -31,7 +31,7 @@ use workriver_unit::Backend;
 
 use super::Entry;
 use super::answer::{Answer, Called, Refusal, blocking};
-use crate::access::{self, Bound, Who, chat};
+use crate::access::{self, Bound, Who};
 use crate::ids;
 
 /// The proof of this start of the daemon (rule 2, who receives the credential): SHA-256 over
@@ -122,20 +122,17 @@ fn the_user(e: &Entry, called: &Called) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// `GET /api/session`: the user, the page machine (number, machine, name), this machine, the
-/// version. What the sign-in page shows is not here: it is the page's own.
+/// `GET /api/session`: the user, this machine, the version. What the sign-in page shows is
+/// not here: it is the page's own.
 async fn session(State(e): State<Arc<Entry>>, called: Called) -> Answer {
     blocking(move || {
         the_user(&e, &called)?;
         let (b, me) = (e.parts.b, e.parts.me);
-        let hub = b.read(|v| chat::hub(b, v).map(Some).or_else(|e| if e.code() == "chat.no_page_machine" { Ok(None) } else { Err(e) }))?;
         let names = b.read(|v| crate::projects::machines(b, v, &called.caller))?;
-        let name = |m: &crate::ids::MachineId| names.iter().find(|x| &x.id == m).map(|x| x.name.clone());
-        let page = hub.map(|h| json!({"n": h.n, "machine": h.machine.as_str(), "name": name(&h.machine)}));
+        let name = names.iter().find(|x| &x.id == me).map(|x| x.name.clone());
         Ok(axum::Json(json!({
             "user": true,
-            "page_machine": page,
-            "machine": {"id": me.as_str(), "name": name(me)},
+            "machine": {"id": me.as_str(), "name": name},
             "version": env!("CARGO_PKG_VERSION"),
         })))
     })

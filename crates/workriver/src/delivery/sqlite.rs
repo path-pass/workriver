@@ -1,6 +1,6 @@
 //! The SQLite adapter of `delivery`: the only code of `delivery` that names the store, SQL,
 //! a table or a column. Its share of the schema is [`part`]: `delivery` and `counter`
-//! (registered for either kind of stream: P's rows for the page machine's side, a machine's
+//! (registered for either kind of stream: P's rows for the project's side, a machine's
 //! for its own; data.md 6.2) and the local derived `delivery_seen` (data.md 6.3), all made by
 //! schema version 1.
 //!

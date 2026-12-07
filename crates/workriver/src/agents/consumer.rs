@@ -208,7 +208,8 @@ impl Walk {
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
-        let (sides, current) = ag.b.read(|view| Ok::<_, Error>((ag.sides(view)?, ag.others.current(view)?)))?;
+        let current = ag.b.read(|view| Ok::<_, Error>(ag.others.current(view)?))?;
+        let sides = ag.sides();
         let mut left = Vec::new();
         for side in sides {
             for &source in Deliveries::<B>::sources(current) {

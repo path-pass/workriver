@@ -108,7 +108,7 @@ async fn add(State(e): State<Arc<Entry>>, called: Called, Path(project): Path<St
     let t: TodoIn = body(&b)?;
     let new = NewTodo { title: t.title, text: t.text, size: t.size.as_deref().map(size).transpose()? };
     blocking(move || {
-        let made = projects::add_todo(e.parts.b, e.parts.here, &called.caller, &project, &new)?;
+        let made = projects::add_todo(e.parts.b, &called.caller, &project, &new)?;
         todo_now(&e, &called, &made)
     })
     .await
@@ -129,7 +129,7 @@ async fn edit(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String
     let x: EditIn = body(&b)?;
     let edit = TodoEdit { title: x.title, text: x.text, size: size_edit(x.size)? };
     blocking(move || {
-        projects::edit_todo(e.parts.b, e.parts.here, &called.caller, &id, &edit)?;
+        projects::edit_todo(e.parts.b, &called.caller, &id, &edit)?;
         todo_now(&e, &called, &id)
     })
     .await
@@ -146,7 +146,7 @@ async fn rank(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String
     let id = todo_id(&id)?;
     let r: RankIn = body(&b)?;
     blocking(move || {
-        projects::rank_todo(e.parts.b, e.parts.here, &called.caller, &id, r.rank)?;
+        projects::rank_todo(e.parts.b, &called.caller, &id, r.rank)?;
         todo_now(&e, &called, &id)
     })
     .await
@@ -156,7 +156,7 @@ async fn rank(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String
 async fn archive(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer {
     let id = todo_id(&id)?;
     blocking(move || {
-        projects::archive_todo(e.parts.b, e.parts.here, &called.caller, &id)?;
+        projects::archive_todo(e.parts.b, &called.caller, &id)?;
         todo_now(&e, &called, &id)
     })
     .await
@@ -166,7 +166,7 @@ async fn archive(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Str
 async fn restore(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer {
     let id = todo_id(&id)?;
     blocking(move || {
-        projects::restore_todo(e.parts.b, e.parts.here, &called.caller, &id)?;
+        projects::restore_todo(e.parts.b, &called.caller, &id)?;
         todo_now(&e, &called, &id)
     })
     .await
@@ -178,7 +178,7 @@ async fn start(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Strin
     let id = todo_id(&id)?;
     blocking(move || {
         let b = e.parts.b;
-        let made = projects::start_todo(b, e.parts.here, &called.caller, &id, e.parts.work)?;
+        let made = projects::start_todo(b, &called.caller, &id, e.parts.work)?;
         let written = json!({"todo": id.as_str(), "intent": made.intent.as_str(), "card": made.card.as_str()});
         let read = b
             .read(|v| {

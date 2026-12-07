@@ -11,7 +11,7 @@ use tempfile::TempDir;
 use workriver::access::{self, AgentRef, AgentRow, BlindTask, Bound, Caller, Connection, Error, Facts, Principal, Role, Standing, Who};
 use workriver::ids::{AgentId, Fresh, IntentId, MachineId, MessageId, ProjectId};
 use workriver_chat::Chat;
-use workriver::projects::{self, Here, How, Machine, PageMachine, ProjectView, Repository, Todo};
+use workriver::projects::{self, Here, Machine, ProjectView, Repository, Todo};
 use workriver_store::rusqlite;
 use workriver_store::{Schema, Sqlite, Stream, View};
 use workriver_unit::{Backend, Fault, Read, Side};
@@ -113,8 +113,6 @@ pub struct Node {
     pub facts: &'static TestFacts,
     /// The stand-ins for the modules not built yet, over this node's database.
     pub stand: &'static Stand,
-    /// What `sync` remembers as the highest page machine seen; read in each unit.
-    pub remembered: Arc<Mutex<Option<PageMachine>>>,
     /// Chat over this node's backend, with `work`'s `team_of`, as `node` puts it together.
     pub chat: &'static Chat<Sqlite>,
     /// `work`'s and `merges`' posts through `chat`, with the inputs' counter stood in.
@@ -132,15 +130,15 @@ impl Node {
         let stand: &'static Stand = Box::leak(Box::new(Stand::new(b, chat, dir.path().to_path_buf())));
         let posts = Box::leak(Box::new(workriver::work::ChatPosts { b, chat, counter: stand }));
         let merge_posts = Box::leak(Box::new(workriver::merges::ChatPosts { b, chat }));
-        Node { dir, b, me, facts: Box::leak(Box::default()), stand, remembered: Arc::default(), chat, posts, merge_posts }
+        Node { dir, b, me, facts: Box::leak(Box::default()), stand, chat, posts, merge_posts }
     }
 
     /// A node over a store another assembly opened (`workriver::node`'s, in the process
     /// tests): its data directory, its store and chat, and the stand-in it was given.
-    pub fn over(dir: TempDir, me: MachineId, b: &'static Sqlite, chat: &'static Chat<Sqlite>, stand: &'static Stand, remembered: Arc<Mutex<Option<PageMachine>>>) -> Node {
+    pub fn over(dir: TempDir, me: MachineId, b: &'static Sqlite, chat: &'static Chat<Sqlite>, stand: &'static Stand) -> Node {
         let posts = Box::leak(Box::new(workriver::work::ChatPosts { b, chat, counter: stand }));
         let merge_posts = Box::leak(Box::new(workriver::merges::ChatPosts { b, chat }));
-        Node { dir, b, me, facts: Box::leak(Box::default()), stand, remembered, chat, posts, merge_posts }
+        Node { dir, b, me, facts: Box::leak(Box::default()), stand, chat, posts, merge_posts }
     }
 
     /// The stand-in for the modules not built yet, over a store and chat.
@@ -148,37 +146,9 @@ impl Node {
         Box::leak(Box::new(Stand::new(b, chat, data.to_path_buf())))
     }
 
-    /// This machine as `here`, reading what `remembered` holds.
-    pub fn here_of(me: &MachineId, remembered: &Arc<Mutex<Option<PageMachine>>>, service_runs: bool) -> Here<Sqlite> {
-        let remembered = Arc::clone(remembered);
-        Here { me: me.clone(), service_runs, remembered: Box::new(move |_| Ok(remembered.lock().unwrap().clone())) }
-    }
-
-    fn here(&self, service_runs: bool) -> Here<Sqlite> {
-        let remembered = Arc::clone(&self.remembered);
-        Here { me: self.me.clone(), service_runs, remembered: Box::new(move |_| Ok(remembered.lock().unwrap().clone())) }
-    }
-
-    /// This machine as the page machine, serving: it took the role first and remembers that.
-    pub fn serving(&self) -> Here<Sqlite> {
-        let n = projects::take_page_machine(self.b, &self.not_serving(), &self.user_caller(), How::First).unwrap();
-        self.remember(n, &self.me.clone());
-        self.here(true)
-    }
-
-    /// This machine as it is, its page service running.
-    pub fn running(&self) -> Here<Sqlite> {
-        self.here(true)
-    }
-
-    /// This machine with no page service.
-    pub fn not_serving(&self) -> Here<Sqlite> {
-        self.here(false)
-    }
-
-    /// `sync` remembers page machine `n` on `machine`.
-    pub fn remember(&self, n: i64, machine: &MachineId) {
-        *self.remembered.lock().unwrap() = Some(PageMachine { n, machine: machine.clone() });
+    /// This machine as `here`.
+    pub fn here(&self) -> Here {
+        Here { me: self.me.clone() }
     }
 
     /// `f` of the caller bound in a view of its own, inside that view: a principal decides

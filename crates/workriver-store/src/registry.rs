@@ -17,7 +17,7 @@ pub(crate) const OWNER: &str = "owner";
 /// Which kind of stream a table's rows may be in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Streams {
-    /// The project stream only (`hub`, `project`, `intent`, the inputs ...).
+    /// The project stream only (`project`, `intent`, the inputs ...).
     Project,
     /// Machine streams only (`team`, `task`, `agent` ...).
     Machine,

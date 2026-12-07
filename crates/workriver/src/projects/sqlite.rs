@@ -1,16 +1,14 @@
 //! The SQLite adapter of `projects`: the only code of `projects` that names the store, SQL,
-//! a table or a column. It creates and registers the project stream's tables `hub`,
-//! `machine`, `project`, `project_machine`, `repository` and `todo` (data.md 6.1), and the
-//! local table `route` (data.md 6.3).
+//! a table or a column. It creates and registers the project stream's tables `machine`,
+//! `project`, `project_machine`, `repository` and `todo` (data.md 6.1).
 
 use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
 use workriver_store::{Changed, Places, Sqlite, Streams, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind, Place};
 
-use super::store::{AddedBy, Approvals, How, Hub, Machine, MachineState, Model, Project, ProjectState, ProjectsChanged, ProjectsStore, Repository, RepositoryState, Route, Size, Source, Todo, TodoState};
-use crate::ids::{AgentId, HubId, IntentId, MachineId, ProjectId, RepositoryId, TodoId};
+use super::store::{AddedBy, Approvals, Machine, MachineState, Model, Project, ProjectState, ProjectsChanged, ProjectsStore, Repository, RepositoryState, Size, Source, Todo, TodoState};
+use crate::ids::{AgentId, IntentId, MachineId, ProjectId, RepositoryId, TodoId};
 
-const HUB: Table = Table { name: "hub", columns: &["id", "owner", "created_at", "n", "machine_id", "how"], key: &["id"], streams: Streams::Project, places: Places::Anywhere };
 const MACHINE: Table = Table { name: "machine", columns: &["id", "owner", "created_at", "updated_at", "name", "state"], key: &["id"], streams: Streams::Project, places: Places::Anywhere };
 const PROJECT: Table = Table {
     name: "project",
@@ -56,16 +54,12 @@ const TODO: Table = Table {
 };
 
 /// The synced tables `projects` registers at schema version 1.
-pub const V1: &[Table] = &[HUB, MACHINE, PROJECT, PROJECT_MACHINE, REPOSITORY, TODO];
+pub const V1: &[Table] = &[MACHINE, PROJECT, PROJECT_MACHINE, REPOSITORY, TODO];
 
 /// Schema version 1 of `projects`' tables.
 pub fn v1(conn: &Connection) -> SqlResult<()> {
     conn.execute_batch(
-        "CREATE TABLE hub(
-            id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, created_at TEXT NOT NULL,
-            n INTEGER NOT NULL, machine_id TEXT NOT NULL, how TEXT NOT NULL);
-         CREATE INDEX hub_n ON hub(n);
-         CREATE TABLE machine(
+        "CREATE TABLE machine(
             id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             name TEXT NOT NULL, state TEXT NOT NULL);
          CREATE TABLE project(
@@ -87,8 +81,7 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
             project_id TEXT NOT NULL, title TEXT NOT NULL, text TEXT NOT NULL, size TEXT,
             rank INTEGER NOT NULL, added_by TEXT NOT NULL, state TEXT NOT NULL, intent_id TEXT);
          CREATE INDEX todo_open ON todo(project_id, rank, id) WHERE state = 'open';
-         CREATE INDEX todo_state ON todo(project_id, state, updated_at, id);
-         CREATE TABLE route(machine_id TEXT NOT NULL PRIMARY KEY, ssh TEXT NOT NULL, updated_at TEXT NOT NULL);",
+         CREATE INDEX todo_state ON todo(project_id, state, updated_at, id);",
     )
 }
 
@@ -284,29 +277,6 @@ fn todos_in(view: &View<'_>, sql: &str, project: &ProjectId) -> Result<Vec<Todo>
     let mut st = view.conn().prepare_cached(sql).map_err(fault)?;
     let rows = st.query_map([project.as_str()], todo_row).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
     rows.into_iter().map(todo).collect()
-}
-
-// --- hub ---
-
-fn how_text(h: How) -> &'static str {
-    match h {
-        How::First => "first",
-        How::Switch => "switch",
-        How::Emergency => "emergency",
-        How::Keep => "keep",
-    }
-}
-
-fn hub(row: (String, i64, String, String)) -> Result<Hub, Fault> {
-    let (id_, n, machine, how) = row;
-    let how = match how.as_str() {
-        "first" => How::First,
-        "switch" => How::Switch,
-        "emergency" => How::Emergency,
-        "keep" => How::Keep,
-        _ => return Err(broken("hub", "a way of taking the role")),
-    };
-    Ok(Hub { id: id("hub", id_, HubId::parse)?, n, machine: machine_id("hub", machine)?, how })
 }
 
 impl ProjectsStore for Sqlite {
@@ -517,41 +487,6 @@ impl ProjectsStore for Sqlite {
         view.conn().query_row("SELECT count(*) FROM todo WHERE project_id = ?1 AND state = 'archived'", [project.as_str()], |r| r.get(0)).map_err(fault)
     }
 
-    fn insert_hub(&self, unit: &mut Unit<'_>, h: &Hub) -> Result<(), Fault> {
-        unit.conn()
-            .execute(
-                &format!("INSERT INTO hub(id, owner, created_at, n, machine_id, how) VALUES (?1, ?2, {NOW}, ?3, ?4, ?5)"),
-                params![h.id.as_str(), unit.owner(), h.n, h.machine.as_str(), how_text(h.how)],
-            )
-            .map_err(fault)?;
-        Ok(())
-    }
-
-    fn newest_hub(&self, view: &View<'_>) -> Result<Option<Hub>, Fault> {
-        let row = view
-            .conn()
-            .query_row("SELECT id, n, machine_id, how FROM hub ORDER BY n DESC, id LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
-            .optional()
-            .map_err(fault)?;
-        row.map(hub).transpose()
-    }
-
-    fn put_route(&self, unit: &mut Unit<'_>, r: &Route) -> Result<(), Fault> {
-        unit.conn()
-            .execute(
-                &format!("INSERT INTO route(machine_id, ssh, updated_at) VALUES (?1, ?2, {NOW}) ON CONFLICT(machine_id) DO UPDATE SET ssh = excluded.ssh, updated_at = excluded.updated_at"),
-                params![r.machine.as_str(), r.ssh],
-            )
-            .map_err(fault)?;
-        Ok(())
-    }
-
-    fn route(&self, view: &View<'_>, machine: &MachineId) -> Result<Option<Route>, Fault> {
-        let row: Option<(String, String)> =
-            view.conn().query_row("SELECT machine_id, ssh FROM route WHERE machine_id = ?1", [machine.as_str()], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(fault)?;
-        row.map(|(m, ssh)| Ok(Route { machine: machine_id("route", m)?, ssh })).transpose()
-    }
-
     fn watch(&self, f: Box<dyn Fn(ProjectsChanged) + Send + Sync>) {
         self.on_commit(move |tables| {
             if let Some(notice) = notice(tables) {
@@ -571,13 +506,11 @@ fn notice(tables: &[Changed<'_>]) -> Option<ProjectsChanged> {
             "repository" => n.repositories = true,
             "machine" => n.machines = true,
             "todo" => n.todos = true,
-            "hub" => n.hub = true,
-            "route" => n.routes = true,
             _ => continue,
         }
         any = true;
-        // A project, its settings, its repositories and its to-dos are in the project. The page
-        // machine, a machine and a route (a local table) say everywhere.
+        // A project, its settings, its repositories and its to-dos are in the project. A
+        // machine says everywhere.
         n.places.join(t.rows.places(|v| Some(Place::project(ProjectId::parse(v[0].as_deref()?).ok()?))));
     }
     any.then_some(n)

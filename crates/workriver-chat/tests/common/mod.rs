@@ -122,7 +122,7 @@ impl Node {
         self.ord.fetch_add(1, Ordering::SeqCst) + 1
     }
 
-    /// Posts as the caller would: a post for the page machine's side takes the next `ord`.
+    /// Posts as the caller would: a post for the project's side takes the next `ord`.
     pub fn post(&self, side: &Side, scope: &Scope, place: Place, text: &str, mut routing: Routing) -> Result<MessageId> {
         if *side == Side::Project && routing.ord.is_none() {
             routing.ord = Some(self.next_ord());

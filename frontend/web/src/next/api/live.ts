@@ -8,10 +8,7 @@
 //   reads once, and its read goes on to the end (pages.ts).
 // - **On every first event of the stream** (the first connection and each one after a loss)
 //   every open view reads again: a change committed while no connection was open is read then.
-// - A first event that names another page machine than the one the page was loaded under
-//   means the page machine changed under the page: it reloads (page.md 11).
 import { concerns, type Kind, type Notice, type ViewPlace } from './places'
-import type { First } from './stream'
 
 /**
  * A read's lifetime: ended once its view closed or the tab is hidden. A read that makes more
@@ -130,14 +127,12 @@ export interface Connection {
 /** The open views and the stream that feeds them. */
 export class Hub {
   private readers = new Set<Reader>()
-  private machine: string | null | undefined = undefined
   private listeners = new Set<() => void>()
   connection: Connection = { connected: null, lastChange: null }
 
   constructor(
     private readonly vis: Visibility,
     private readonly now: () => number,
-    private readonly machineChanged: () => void,
   ) {}
 
   /** A view opens: it reads at once, and on every notice that concerns it. */
@@ -154,13 +149,7 @@ export class Hub {
   }
 
   /** The stream's first event: every open view reads again. */
-  first(f: First): void {
-    const m = f.page_machine ? `${f.page_machine.n}/${f.page_machine.machine}` : null
-    if (this.machine !== undefined && this.machine !== m) {
-      this.machineChanged()
-      return
-    }
-    this.machine = m
+  first(): void {
     this.set({ ...this.connection, connected: true })
     // The first connection too: a commit between a view's first read and the stream's
     // registration is read now.

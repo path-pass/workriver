@@ -1,7 +1,7 @@
 //! Chat's port for the SQLite backend: the one file of the crate that names
 //! `workriver-store`, `rusqlite`, SQL, a table or a column (code.md 4.5). It creates and
 //! registers chat's two tables (data.md 6; chat.md 2, 3.1, 3.3) and maps a side to the
-//! `owner` of the rows it writes: `hub` for the page machine's side, the machine's id for a
+//! `owner` of the rows it writes: `hub` for the project's side, the machine's id for a
 //! machine's.
 //!
 //! A message gets its `pos` in the unit that writes it: one above the highest of its
@@ -307,7 +307,7 @@ fn addressed(conn: &Connection, sql: &str, args: impl rusqlite::Params) -> Resul
 impl Port for Sqlite {
     fn put_message(&self, _: Own, unit: &mut Unit<'_>, m: &NewMessage<'_>) -> Result<MessageId, Fault> {
         if (*unit.side() == Side::Project) != m.ord.is_some() {
-            return Err(refused("a message written for the page machine's side has an ord, and no other message has one"));
+            return Err(refused("a message written for the project's side has an ord, and no other message has one"));
         }
         let conn = unit.conn();
         if let Some(root) = m.root {
@@ -525,7 +525,7 @@ const UNREAD: &str = "recipient = 'human'";
 const PLACE: &str = "project_id, intent_id, thread_root";
 
 /// The user's messages of a place (`?3` to `?5`) after their read position there (read by
-/// `?7`, the hub) and after `?6`, by `pos`, on the unread index: the larger of the two bounds
+/// `?7`, `hub`) and after `?6`, by `pos`, on the unread index: the larger of the two bounds
 /// the search.
 fn unread_rows_sql() -> String {
     format!(

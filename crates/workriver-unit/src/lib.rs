@@ -203,7 +203,7 @@ pub trait Backend: Send + Sync + 'static {
     fn view<'u>(unit: &'u Self::Unit<'_>) -> &'u Self::View<'u>;
 }
 
-/// What a unit is opened for: whose records it writes. `Project` is the page machine's side
+/// What a unit is opened for: whose records it writes. `Project` is the project's side
 /// (the user's and the managers' decisions); `Machine` a team's machine. A backend with one
 /// shared database accepts any side.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

@@ -269,7 +269,7 @@ fn reply_counts_are_right_at_zero_and_at_800() {
         Ok(())
     })
     .unwrap();
-    // One written on the page machine's side counts as well.
+    // One written on the project's side counts as well.
     input(&n, in_thread(&busy), "the user's reply");
     let count = |p: &Page, id: &MessageId| p.messages.iter().find(|m| &m.id == id).map(|m| m.replies);
     let main = back(&n, intent_main(), None, 50);

@@ -3,8 +3,8 @@
 //! `open` (a one-time code for the page) and `status` (what the sign-in page shows).
 //!
 //! The file is `<data>/user/token`: a directory only this account may enter, a file only it
-//! may read, written at each start after L2's case passed. The command line reads it only
-//! with `WORKRIVER_USER=1` and no `WORKRIVER_TOKEN`; there is no fallback either way.
+//! may read, written at each start before the port is listened on. The command line reads it
+//! only with `WORKRIVER_USER=1` and no `WORKRIVER_TOKEN`; there is no fallback either way.
 
 use std::ffi::OsString;
 use std::fs::OpenOptions;
@@ -17,14 +17,11 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, anyhow, bail};
 use subtle::ConstantTimeEq;
 use workriver_store::Sqlite;
-use workriver_unit::Backend;
 
-use crate::access::{self, Action, Caller, Connection, Standing, Target};
-use crate::agents::AccessFacts;
+use crate::access::{self, Standing};
 use crate::http::session::{CODE_LIFE, opener_name, proof_bytes};
 use crate::ids::MachineId;
 use crate::node::{BeforeListening, Instance};
-use crate::projects;
 
 /// The marker of the user's own shell.
 pub const MARKER: &str = "WORKRIVER_USER";
@@ -120,31 +117,16 @@ fn write_private(file: &Path, secret: &str) -> anyhow::Result<()> {
 }
 
 /// What `serve` does after the store is open and before it listens (rule 2 point 3): the
-/// standing token made if the table has none; then, in one unit, L2's case checked with that
-/// token's caller, the state too (a store whose page machine is another machine is refused),
-/// and only when it passes every session of an earlier start ended (a session lives no longer
-/// than the instance that issued it); then the token's file and this start's instance secret
-/// written. Refused at L2, no session ends, nothing is written and nothing listens.
+/// standing token made if the table has none; then every session of an earlier start ended
+/// (a session lives no longer than the instance that issued it); then the token's file and
+/// this start's instance secret written.
 pub fn before_listening(data: PathBuf, me: MachineId) -> BeforeListening {
     Box::new(move |b: &'static Sqlite, instance: &Instance| {
         // Under the lock: an earlier start's address left by a start that won the lock between
         // `serve`'s own removal and `node`'s lock is no more this one's than the first.
         forget_earlier_start(&data)?;
         let secret = access::standing(b, &me, Standing::User).map_err(|e| anyhow!("the user's standing token cannot be made: {e}"))?;
-        let facts = AccessFacts { b };
-        let caller = Caller::new(access::authenticate(b, secret.expose()).map_err(|e| anyhow!("{e}"))?, Connection::default(), &facts);
-        let l2 = |v: &<Sqlite as Backend>::View<'_>| {
-            let p = caller.principal(v)?;
-            access::authorize(&p, Action::HubServe, &Target::none())?;
-            match projects::newest_hub(b, v)? {
-                Some(h) if h.machine != me => Err(access::Error::NotAllowed(access::Why::new("dev.other_page_machine", format!("this store's page machine is machine {} (number {}), not this one", h.machine, h.n)))),
-                _ => Ok(()),
-            }
-        };
-        access::end_sessions(b, &me, l2).map_err(|e| match e {
-            access::Error::Fault(f) => anyhow!("the sessions of an earlier start cannot be ended: {f}"),
-            refused => anyhow!("L2 refuses this start: {refused}"),
-        })?;
+        access::end_sessions(b, &me).map_err(|e| anyhow!("the sessions of an earlier start cannot be ended: {e}"))?;
         write_private(&token_file(&data), secret.expose())?;
         write_private(&instance_file(&data), instance.expose())
     })

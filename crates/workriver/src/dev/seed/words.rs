@@ -16,7 +16,7 @@ const WORDS: &[&str] = &[
 
 /// Made-up project names.
 pub const PROJECTS: &[&str] = &["harbor", "lantern", "orchard", "quarry", "meadow", "beacon", "atlas", "tundra"];
-/// Made-up machine names; the first is the page machine.
+/// Made-up machine names; the first is the machine whose store is the directory given.
 pub const MACHINES: &[&str] = &["desk", "lab-1", "lab-2", "studio"];
 
 pub fn pick<'a>(r: &mut Rng, of: &[&'a str]) -> &'a str {
