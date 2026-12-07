@@ -34,7 +34,7 @@ the user's decisions hold over both.
   nothing; its sidecars live and end with it. A machine service and the data service meet
   through one API, `/api/v1/` through ssh. The base rules are services.md section 2 (S1 to
   S9).
-- **One manager per project**, on the machine the project names, the always-on machine by
+- **One manager per project**, on the machine its own row names, the always-on machine by
   default ([services.md](services.md) U23), for project-level things. **It coordinates
   and never touches code**: it answers a team's merge request with wait or merge now.
   **The team merges**: the teamlead merges its line into the trunk on its own machine,
@@ -306,7 +306,7 @@ harness. Where a row above says otherwise, these hold.
 | The user's decisions U1 to U26, with their words in [services.md](services.md) section 1 | One database on one always-on machine, behind one data service that holds every record and runs every rule; a page service; a machine service on every machine, a process of its own. The user signs in on the page with a password; the command line carries nothing of the user's. The client is a window given the page service's URL and runs no workriver command. The merge queue and resending are deleted. A machine service that restarts restarts its sidecars, ending those of before itself (decision 88 changes for that case). Which processes a dead start left is not judged from the rows it wrote in the agent's file (what it left of its deliveries is said by the agent's next start: decisions 170, 172). The file is the agent's: rows not yet sent are sent, and the next start goes on writing it. `harness.json` and `launch.json` are records of processes and are read as before. "Generation" is only the number of a start. A sidecar's notices go up the machine service's one WebSocket; the sidecar's own file keeps its SQL in the sidecar's package. An expired authentication (ssh's or a harness's, every 20 hours) is shown under "needs you" and the user renews it; the client says when it cannot reach the page service | [services.md](services.md); [sidecar.md](sidecar.md) §1, §2.6, §4.1 |
 
 **Decided by the user on 2026-12-07**, on how a thing sent to an agent reaches it. Where a
-row above says otherwise, these hold. 171 to 178 and 180 to 183 answer the designer's
+row above says otherwise, these hold. 171 to 178 and 180 to 185 answer the designer's
 questions on [delivery.md](delivery.md).
 
 | # | The user | What it decides | Where |
@@ -325,6 +325,8 @@ questions on [delivery.md](delivery.md).
 | 181 | Of an agent out of quota with nothing to do, which stays shown as waiting until a message comes: «可以» | No second rule: nothing is asked while no message is to do | [delivery.md](delivery.md) §8 |
 | 182 | Of clearing an agent's "cannot be used" mark when another agent of that machine and harness finishes a turn: «现在sidecar知道每个agent的状态了，完全能做到每个agent状态单独显示。 而且现在即使额度没了 认证没了 也能继续接受消息，回复之后sidecar会让harness继续。 理解有问题？» | The manager's reading, told to the user: the rule goes whole, for the quota and for an expired sign-in. An agent's mark is set and ended by its own sidecar alone; each agent's state is shown by itself; nothing of one agent is concluded from another. An agent with nothing to do stays shown as it was until a message comes. Changes the user's «a» of 2026-12-06 on one success clearing all ([services.md](services.md) U26) | [runtime.md](runtime.md) §6; [delivery.md](delivery.md) §8 |
 | 183 | Of the four places the designer listed where a state comes from elsewhere than the agent's own sidecar: «4条都可以» | The four stay. A machine that is cut off shows its agents lost ([services.md](services.md) §6.3). An expired sign-in is one "needs you" line per machine and harness, with how many agents carry it ([page.md](page.md) §7.2; services.md U26). A machine's harness is shown out of quota while an agent there is ([data.md](data.md) `machine_harness`). The idle reminders look at the team's state ([runtime.md](runtime.md) §6). The first is a state taken from the machine's connection; the other three are sums or conditions and conclude nothing of one agent from another, so decision 182 stands beside them | As named |
+| 184 | Of a manager whose machine is changed and changed back, which does again what its old file still held to do; asked «会丢消息？» (the manager's answer: nothing is lost, things are repeated): «换机器再会回来可以重复。 标注成已知问题» | A known issue, of decision 175's class. No mechanism | [delivery.md](delivery.md) §8 |
+| 185 | Of where a manager runs: «这个项目在哪台机器上 需要这个设置？ 或者说需要设置的是manager在哪台机器上 不是项目？»; to the manager's proposal that the field moves from the project to the manager and the page names it so: «改» | The machine a manager runs on is a field of the manager's own agent row, set by the user, the always-on machine by default, changed while the manager is closed or stopped. `project.machine_id` goes; a project is on no machine. Changes U23 in where the field is held. The designer's: the command `manager machine`, its row W2a, the page's words "where the manager runs" | [data.md](data.md) §2, §6.1; [permissions.md](permissions.md) W2a; [page.md](page.md) |
 
 ## 4. Architecture
 
@@ -665,7 +667,7 @@ service ([services.md](services.md) sections 6 and 7).
 sequenceDiagram
   actor U as User
   participant D as Data service
-  participant M as Manager (its project's machine)
+  participant M as Manager (its machine)
   participant T as Teamlead (machine B)
   participant W as Worker (machine B)
   U->>D: says what is wanted, in the project channel, on the page
@@ -705,7 +707,7 @@ ordinary approval.
 - **Stuck**: a worker stopped or idle → the idle reminders and the teamlead; a teamlead
   that died → recovered by workriver; one the user closed → stays closed until the user
   starts it again, its workers going on meanwhile; the harness cannot be used now (the quota used up, a sign-in expired) → shown (for a sign-in, a line under "needs you", and the user authenticates there); the sidecar asks or tries once a minute while a message is to do and the agent goes on with it by itself, with no idle reminder meanwhile ([delivery.md](delivery.md) section 5; [runtime.md](runtime.md) section 6); a machine
-  cut off → shown, the user decides to wait or supersede; a machine removed → the project
+  cut off → shown, the user decides to wait or supersede; a machine removed → the manager
   is given another machine, the intent superseded and its successor delegated
   ([services.md](services.md) section 6.5).
 - **Upgrade, restart**: a machine service and the data service of different versions work

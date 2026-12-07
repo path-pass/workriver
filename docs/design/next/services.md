@@ -41,7 +41,7 @@ All of 2026-12-06. The words are the user's; the right column is what they decid
 | U20 | «客户端只是窗口。 设定里面可以设置页面服务的URL» | The client is a window: its settings hold the page service's URL, and it runs no workriver command |
 | U21 | «先这样吧» | A change notice carries only the kind of what changed. Each view that cares reads again |
 | U22 | «问题9我的意思是这一版可以»; «可以»; «可以» | For this version a harness's frame as received (`raw`) stays on the agent's machine; streamed pieces (`delta`) are all kept at the data service; an attachment's bytes are kept at the data service |
-| U23 | «默认常开机器»; «不成立。本身repo默认通过远程交换，intent设计上也是同一个repo可以分散在不同的机器» | The machine of a project's manager is a field of the project, the always-on machine by default. It does not decide where a repository lives: repositories are exchanged through their remote, and one repository's work can be on several machines |
+| U23 | «默认常开机器»; «不成立。本身repo默认通过远程交换，intent设计上也是同一个repo可以分散在不同的机器» | **Changed by decision 185 (2026-12-07) in where it is held**: the machine is a field of the manager's own row, not of the project; a project is on no machine. The default and the rest stand. It was: The machine of a project's manager is a field of the project, the always-on machine by default. It does not decide where a repository lives: repositories are exchanged through their remote, and one repository's work can be on several machines |
 | U24 | «实际工作机器上，ssh和harness使用的认证有效期是20小时，每20小时需要人进行一次认证»; of a reminder before it expires, no: «可以 我只需要知道有问题，需要我自己去处理认证» | A fact of the working machines: the authentication ssh and the harness use lasts 20 hours and a person renews it. workriver reminds of nothing beforehand and does not authenticate; it shows that there is a problem, and the user deals with it |
 | U25 | «现在的构成是 页面在远程，应用程序在mac，mac到远程的那台机器的ssh的认证本身也会20小时过期»; «a» | The ssh forward from the user's computer to the page service is opened by the user. The client says in its own text when it cannot reach the page service. While the page is loaded it says so in its own bar and neither replaces nor reloads the page, which recovers by itself; when the page did not load, it tries again by itself and loads the page when the page service answers |
 | U26 | «可以»; «"已认证，继续" -》 下一条消息就能直接回复吧？»; of the idle reminder while it is expired «a»; of one success clearing it on all the agents there «a» | **Changed by decisions 177 and 182 (2026-12-07)**: the fact is ended by the agent's own sidecar alone, and no longer on every agent there by one agent's success; an expired sign-in falls under the one rule for a harness that cannot be used now ([delivery.md](delivery.md) section 5): the message whose turn failed so is to do again, and while a message is to do the sidecar tries once a minute. The "needs you" line, no message to the teamlead, and no idle reminder stand. It was: When a harness's sign-in has expired, a turn that fails for it leaves its agent `idle`, with the fact beside it that its sign-in expired, since when. There is no control: after authenticating, the next thing handed to the agent is tried as usual, and the fact is cleared on every agent of that machine and harness, closed ones too, when a turn of any of them next ends normally. While the fact is set the agent gets no idle reminder, as when its quota is used up. One line per machine and harness under "needs you" while an agent there, not closed, carries the fact. An error not recognized as that stays an ordinary failed turn |
@@ -387,10 +387,10 @@ What the removal writes:
 | A start intended there and not made: an intent delegated there with no team; a project whose manager runs there | Ended as a failed start. Each waits for the user's `intent start-again` or `project start-again`, so joining a machine starts nothing by itself |
 
 A machine joined again is a new machine: a new id and an empty directory. What the old
-one left on that computer is the user's to end and clear. A project or an intent that
+one left on that computer is the user's to end and clear. A manager or an intent that
 names a removed machine still names it: **`project start-again` and `intent start-again`
-are refused for it, with that reason and with the way out**: a project is given another
-machine by `project edit`, allowed while its manager is closed or stopped; an intent is
+are refused for it, with that reason and with the way out**: a manager is given another
+machine by `manager machine`, allowed while it is closed or stopped; an intent is
 superseded and its successor delegated, which is the existing `intent supersede`. The
 refusal also says that work not pushed stays on the removed machine.
 
@@ -513,10 +513,10 @@ output of every agent of every machine.
   it.
 - **The always-on machine's own row.** The data service reads its machine's id from the
   configuration file, the same value the machine service beside it reads, and at its
-  first start makes that row. So "the always-on machine", the default of a project's
+  first start makes that row. So "the always-on machine", the default of a manager's
   machine (U23), is that id. Its row cannot be removed.
-- **A project's manager** runs on the machine the project names, the always-on machine
-  by default (U23). That decides where the manager's process and its working copy are,
+- **A project's manager** runs on the machine its own row names, the always-on machine
+  by default (U23; decision 185). That decides where the manager's process and its working copy are,
   and nothing about a repository.
 
 ## 11. What goes, what is new, and the order of work

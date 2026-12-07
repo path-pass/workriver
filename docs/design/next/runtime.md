@@ -356,7 +356,7 @@ is told then; the messages still to do go on ([delivery.md](delivery.md) R7).
   with a local path the base is that path itself, on that machine only, and the worktrees go in the
   same `<repository name>.worktrees/` place.
   **A manager has no code**: it works in `<data>/projects/<project id>/`, an empty
-  directory, on the machine its project names, the always-on machine by default
+  directory, on the machine its row names, the always-on machine by default
   ([services.md](services.md) section 10).
   workriver runs no git; the brief says each repository's base and its worktrees place, and
   mentions `.local/` at the project's level (`<data>/repos/<project id>/.local/`, with
@@ -529,7 +529,7 @@ workriver kept N                                                             # t
   manager looks at the whole across intents and answers in the channel: wait, or merge now.
 - There is no command to prompt an agent: @ it in a thread or a channel.
 - A teamlead is started when its intent is delegated (X1). A manager is started for each
-  open project, on the machine the project names (X12), subject to the close and
+  open project, on the machine its row names (X12), subject to the close and
   failed-launch rules of section 7; a project gets its manager when it is made. Archiving
   a project closes its manager.
 - **Whose word an agent follows is said in the guides, not classified by the product**: the

@@ -196,7 +196,7 @@ An answer is a delivery of kind `answer` ([delivery.md](delivery.md)); there is 
   ([runtime.md](runtime.md) section 6), `team finish` and `intent done` are no longer
   refused for it, a finished team's teamlead may be closed, and the card folds, all
   while what was approved may still run. This is earlier than a design that waited
-  for a later frame of the harness, and it is meant (decision 169: what follows an
+  for a later frame of the harness, and it is meant (the decision of 2026-12-06 on answers: what follows an
   answer is the agent's output). Two cases hold it across the layers (sidecar.md
   14.1.3, "the last request, across the layers"): the last pending request of an
   intent releases these when its answer ends; with another request still
@@ -242,7 +242,7 @@ An answer is a delivery of kind `answer` ([delivery.md](delivery.md)); there is 
     exchange with the harness is complete (for a reply: its write is done), or that the
     harness said the request is over, and the page says
     "answered: <option>". **workriver does not verify what the harness did with an
-    answer** (the user's decision 169): that is seen in the agent's output and in what
+    answer** (the user's decision of 2026-12-06 on answers): that is seen in the agent's output and in what
     it delivers. **The request's state is read apart from its answer's delivery, from
     its own settlement** (sidecar.md 5.5).
 

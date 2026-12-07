@@ -33,9 +33,8 @@ names it. **[one-way]**
 
 | Record | The column | Set |
 |---|---|---|
-| `project` | `machine_id`: where its manager runs, the always-on machine by default (U23) | By the user; changed by `project edit` while its manager is closed or stopped ([permissions.md](permissions.md) W2) |
 | `intent` | `machine_id`: where its team runs | At its delegation, and not changed after. An intent whose machine is removed is superseded and its successor delegated (permissions.md W15, W12; [services.md](services.md) 6.5) |
-| `agent` | `machine_id`: where it runs | Its project's for a manager, taken at each claim of a start (below); its intent's for a teamlead and a worker |
+| `agent` | `machine_id`: where it runs | A manager's: its own field, the always-on machine when its row is made, changed by the user while it is closed or stopped (decision 185; [permissions.md](permissions.md) W2a). A teamlead's and a worker's: its intent's |
 | `machine_harness` | `machine_id`, in its key | By what that machine reports |
 | An input that acts on a target | `machine_id`, the machine of the target ([inputs.md](inputs.md) section 1.1) | When written |
 | `repository` with a local path | `source_machine` | When the repository is made |
@@ -44,10 +43,10 @@ names it. **[one-way]**
   intent's machine.
 - No machine column decides where a repository lives: a repository is exchanged through
   its remote, and one repository's work can be on several machines (U23).
-- **When a project's machine changes** (W2), its manager stays the same agent row. The
-  unit that changes the machine empties the manager's `session`; the manager's
-  `machine_id` follows the project's at its next claim of a start, which then opens a new
-  session, as any start without a session does.
+- **A project is on no machine** (decision 185): the machine is its manager's. **When a
+  manager's machine changes** (W2a), it stays the same agent row; the unit that changes
+  it empties its `session`, so its next start opens a new session, as any start without
+  one does.
 
 ## 3. Ids and display numbers
 
@@ -153,7 +152,6 @@ deliveries, moved in the unit that writes a delivery's row ([delivery.md](delive
 | `title`; `state`: `open` / `archived` | |
 | `manager_harness`, `manager_model?` | What the project's manager runs |
 | `lead_harness`, `lead_model?` | Default for an intent's teamlead |
-| `machine_id` | The machine the project's manager runs on: by default the always-on machine, the id the data service reads from its configuration ([services.md](services.md) U23, section 10). The user changes it by `project edit` while the manager is closed or stopped ([permissions.md](permissions.md) W2); the manager follows it (section 2). It does not decide where a repository lives |
 | `start_try` INTEGER | Raised by the user's `project start-again`. The manager's `agent.launch_try` is the request last taken up |
 
 **`repository`** `+u` — one of a project's repositories. **A project has a list of them**; a
@@ -197,7 +195,7 @@ project with one repository is a list of one, with no special case. **[one-way]*
   intent is then superseded onto the right machine.
 - workriver runs no git. It tells the teamlead the place, in the brief.
 - **A manager needs no checkout of any project.** It works in an empty directory of its
-  own, `<data>/projects/<project id>/`, on its project's machine.
+  own, `<data>/projects/<project id>/`, on its machine.
 - **Files that are not in git** (installed dependencies, local configuration, secrets,
   caches) are not solved in this version. One convention only: `<data>/repos/<project
   id>/.local/`, at the project's level beside its repositories, is where such machine-local
@@ -347,7 +345,9 @@ section 1.2); an answer, a stop and a close have no receipt: their row is `deliv
 intent (decision 176), before any start: a role is one row for its life, and replacing
 who holds it is a new start that does not resume, with `harness`, `model` and `session`
 set at that start. **A role's row is made `closed`, with `generation` 0**, and with no
-`machine_id`, `harness`, `dir`, `session` or `started_by`: its first start sets them as
+`harness`, `dir`, `session` or `started_by`, and for a teamlead no `machine_id` (a
+manager's is the always-on machine, the id the data service reads from its configuration,
+[services.md](services.md) section 10): its first start sets them as
 every start does, and it may be started as any closed agent with no close of it that is
 not ended ([runtime.md](runtime.md) section 12.4). A worker's row is made by what starts it.
 
@@ -355,12 +355,12 @@ not ended ([runtime.md](runtime.md) section 12.4). A worker's row is made by wha
 |---|---|
 | `project_id`, `intent_id?` | A manager has no intent |
 | `role` | `manager` / `teamlead` / `worker` |
-| `machine_id?` | The machine it runs on: its project's for a manager, taken at each claim of a start; its intent's for a teamlead and a worker (section 2) |
+| `machine_id?` | The machine it runs on. A manager's is the one place that holds it: set by the user, the always-on machine by default (section 2). A teamlead's and a worker's is its intent's |
 | `blind_task_id?` | **The blind review this worker was made for.** Written with the row by `task assign --new` ([permissions.md](permissions.md) T6a) and never changed or emptied, by a new start, a resume, the task's delivery or its drop. Empty for every other agent. It is what makes the agent a blind worker: the column identifies its principal and names the task whose thread it can read, and no other task can be assigned to it |
 | `name`, `harness?`, `model?`, `dir?` | What it was started with; a role's row has none before its first start |
 | `runs_model?`, `runs_version?` | What the harness of the present start reports it really runs; emptied when a new start is claimed |
 | `runs_mode?` | The session mode the harness of the present start reports, where it reports one (an ACP agent); shown on the agent's row, never set or checked by workriver ([sidecar.md](sidecar.md) 10.2); emptied with the two above |
-| `session?` | The harness's own session id; kept across starts, since a launch resumes it. A manager's is emptied when its project's machine changes (section 2) |
+| `session?` | The harness's own session id; kept across starts, since a launch resumes it. A manager's is emptied when its machine is changed (section 2) |
 | `generation` INTEGER, `turn` INTEGER | The number of the present start, and its turn. The turn only goes up within a start; a new start begins at 0. A row never started has `generation` 0; its first start is 1 |
 | `launch_try?` INTEGER | A manager only: the project's `start_try` last taken up, at a claim of a start and when the user's close of it is written. Only a higher try starts the manager again after a failed launch or the user's close; a close of workriver's own does not move it |
 | `start_error?` | Why the last launch failed; emptied when a new start is claimed |

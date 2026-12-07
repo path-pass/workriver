@@ -263,8 +263,8 @@ the intents are the list under it.
   elsewhere still shows and the number says whose it is (the user, 2026-12-02: yes for
   now). Esc on the left column also goes back.
   - The project's name as the column's title (larger than a row's title, 17 px against
-    13 px) and its menu "⋯" (settings, W2, W3, W5: title, the manager's and the teamlead's
-    default harness and model, **the manager's machine** (the always-on machine by default; an
+    13 px) and its menu "⋯" (settings, W2, W2a, W3, W5: title, the manager's and the teamlead's
+    default harness and model, **where the manager runs** (decision 185: the manager's machine, not the project's; the always-on machine by default; an
     `active` one; changed only while the manager is closed or stopped, [services.md](services.md) 6.5),
     repositories, archive). Starting the manager again is not in it: it is the manager's action, on the
     line below.
@@ -959,7 +959,7 @@ still answerable.
   sent anyway is "not delivered: the request has ended" when the request
   ended with the first (delivery.md section 8). At `effect`: "answered: <the option>", and
   the card folds to one line. **The card says what the user chose and that the harness
-  then closed the request, and nothing of what came of it** (the user's decision 169;
+  then closed the request, and nothing of what came of it** (the user's decision of 2026-12-06 on answers;
   sidecar.md 5.5): what the harness did is in the agent's output, next to the card. An
   error reply to the answer: "did not take effect: the harness refused it", the general sentence of that
   reason (section 9). An answer that ended without
@@ -1062,7 +1062,8 @@ answer comes back at once and a refusal shows in place.
 | Row | Action | Where | Asks | States |
 |---|---|---|---|---|
 | W1 | Add a project | Left, level one, "＋" on the project list's head | — | In place |
-| W2 | Edit a project; its manager's machine only while the manager is closed or stopped | Left, level two's head, "⋯" → settings | — | In place |
+| W2 | Edit a project | Left, level two's head, "⋯" → settings | — | In place |
+| W2a | Where the manager runs; only while the manager is closed or stopped | The same settings | — | In place |
 | W3 | Repositories: add, edit the source, remove | Project settings | remove: once | In place |
 | W5 | Archive | Project settings | once | In place |
 | W6 | Start the manager again | The manager's line (project middle, manager); its reference lines on the left, level one's project row and level two's head (3.2: the one action a reference may carry) | — | In place, then the line; refused for a removed machine (below) |
@@ -1095,8 +1096,8 @@ answer comes back at once and a refusal shows in place.
 **Start again on a removed machine** ([services.md](services.md) 6.5). A project whose
 manager's machine is removed, or an intent delegated to a removed machine, still names it,
 and W6 and W13 are refused for it. The refusal, in place, says why and gives the way out:
-for a project, give it another machine in its settings (W2, allowed while its manager is
-closed or stopped), then start the manager again; for an intent, supersede it (W15) and
+for a manager, give it another machine in the project's settings (W2a, allowed while it is
+closed or stopped), then start it again; for an intent, supersede it (W15) and
 delegate the successor (W12). It also says that work not pushed stays on the removed
 machine.
 

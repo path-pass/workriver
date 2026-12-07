@@ -4,14 +4,14 @@ How a thing sent to an agent (a message, an answer to an approval or a question,
 close, a take-back) gets to it, and how its sender learns what became of it. The main
 document is [README.md](README.md). This file starts from the needs and the facts; a
 mechanism is here only where a need is named for it. The user's decisions it rests on are
-170 to 183 in [README.md](README.md) section 3.4, with his words.
+170 to 185 in [README.md](README.md) section 3.4, with his words.
 
 ## 1. The needs
 
 | # | Need |
 |---|---|
 | **N1** | A thing sent to an agent arrives. It is not lost |
-| **N2** | It is never done twice |
+| **N2** | It is never done twice. The admitted exceptions, each the user's: a loss of power between a write and its record (decision 123); a lost file (175); a manager's machine changed and changed back (184); and R5's own, a message the harness said it did not run |
 | **N3** | A message is not pushed into a running turn. Today's condition, not a principle of the user's (decision 116): lifting it later is one condition of "free" |
 | **N4** | Its sender sees what became of it |
 | **N5** | A stop, a close and an answer act while the agent is busy |
@@ -204,6 +204,7 @@ Each line is what the rules give. None is a rule.
 | The machine is cut off, or the data service restarts | The sidecar goes on with what its file has and records the results. Nothing new reaches it: no message, stop, close or take-back. When it is connected again the `give` brings everything not ended and the sidecar states each entry (decision 174) | R2, R6 |
 | The connection between a sidecar and its machine service drops | The same, for one agent | R2 |
 | The file is lost, or the agent's next start is on another machine | The new file gets every delivery that is not ended. One the database has as `begun` ends `unknown`. **Known gap, accepted** (decision 175): one the lost file had begun or ended whose statement never arrived is `waiting` in the database and is done again | R2, R5 |
+| A manager's machine is changed and later changed back | **Known issue, accepted** (decision 184; no mechanism). On the first machine a message was to do in the file when the manager was closed; on the second it was given again, done and ended (or taken back). Back on the first, the old file still has it to do, the database no longer gives it, and the sidecar does it. Nothing is lost; that message is done twice. Only a manager's machine can be changed, and it takes two changes | R7 |
 | Power is lost and the last commit of the file with it (the user's decision 123) | One message that was written can be written a second time. Not handled | — |
 | The agent is closed, its sidecar living | Section 7. What was begun without evidence is `unknown`. **To-do messages stay to do** (decision 171): if the agent is started again they go on, and until then they wait with the agent's state beside them | R5, R7 |
 | The agent is closed, its sidecar dead | The machine service ends what was left and the close is `effect`. Every other row stays as it is | R8, R6 |
