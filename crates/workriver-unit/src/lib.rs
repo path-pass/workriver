@@ -178,8 +178,8 @@ pub trait Backend: Send + Sync + 'static {
     /// One consistent read.
     type View<'a>;
 
-    /// Runs `f` in one unit opened for `side` and commits it when `f` succeeds; on an error
-    /// nothing of it is written.
+    /// Runs `f` in one unit and commits it when `f` succeeds; on an error nothing of it is
+    /// written.
     ///
     /// `f` may be run more than once, each time on a fresh unit after the one before was
     /// rolled back whole: a backend reruns a run it lost (a serialization failure, a
@@ -187,22 +187,13 @@ pub trait Backend: Send + Sync + 'static {
     /// without retrying. So `f` has no effect outside its unit: it sends nothing, starts
     /// nothing, changes nothing it captured, and opens no other unit or view. A backend that
     /// gave up running it again answers [`FaultKind::Unavailable`].
-    fn write<T, E: From<Fault>>(&self, side: &Side, f: impl Fn(&mut Self::Unit<'_>) -> Result<T, E>) -> Result<T, E>;
+    fn write<T, E: From<Fault>>(&self, f: impl Fn(&mut Self::Unit<'_>) -> Result<T, E>) -> Result<T, E>;
 
     /// Runs `f` on one consistent view; the same rule as [`Backend::write`] holds for `f`.
     fn read<T, E: From<Fault>>(&self, f: impl Fn(&Self::View<'_>) -> Result<T, E>) -> Result<T, E>;
 
     /// A unit reads its own writes: the state check runs in the unit that writes.
     fn view<'u>(unit: &'u Self::Unit<'_>) -> &'u Self::View<'u>;
-}
-
-/// What a unit is opened for: whose records it writes. `Project` is the project's side
-/// (the user's and the managers' decisions); `Machine` a team's machine. A backend with one
-/// shared database accepts any side.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum Side {
-    Project,
-    Machine(MachineId),
 }
 
 /// A machine's id in its one canonical spelling, a lower-case UUID, so that two different

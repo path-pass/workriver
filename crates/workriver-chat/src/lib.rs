@@ -5,7 +5,7 @@
 //!
 //! The crate knows no task, agent, intent or page. What it cannot look up reaches it as
 //! arguments: [`Scope`] (who acts, what it may read and where it may post, as rules),
-//! [`Routing`] (the recipient and its side), the author's turn, and
+//! [`Routing`] (the recipient), the author's turn, and
 //! [`TeamOf`] (an intent channel's project), given once to [`Chat::new`]. A message gets its
 //! `pos` in the unit that posts it (chat.md 3.1); every read, cursor and unread count counts
 //! in `pos`. Its rules are generic over the backend and see only chat's port, which nothing
@@ -40,7 +40,7 @@ mod text;
 
 use std::sync::Arc;
 
-use workriver_unit::{Fault, FaultKind, Side};
+use workriver_unit::{Fault, FaultKind};
 
 pub use model::*;
 pub use store::ChatChanged;
@@ -154,7 +154,7 @@ impl<B: ChatStore> Chat<B> {
         if scope.who == Who::Human && routing.recipient.is_none() {
             return refuse(Refusal::Routing("a post of the user has a recipient"));
         }
-        fits(&key, routing.recipient.as_ref(), routing.side.as_ref())?;
+        fits(&key, routing.recipient.as_ref())?;
         let author = scope.who.author();
         let order_no = order_no(&scope.who, routing.recipient.as_ref());
         let id = self.b.put_message(OWN, tx, &NewMessage {
@@ -167,16 +167,16 @@ impl<B: ChatStore> Chat<B> {
             recipient: routing.recipient.as_ref(),
             order_no,
         })?;
-        // `fits` gives an agent or a role a side, the user and nobody none; `order_no` the same.
-        let addressed = match (routing.recipient, routing.side, order_no) {
-            (Some(recipient), Some(side), Some(order_no)) => Some(Addressed { message: id.clone(), recipient, side, project: key.project, place, author, order_no, void: false }),
+        // `order_no` is given to an agent or a role, never to the user or nobody.
+        let addressed = match (routing.recipient, order_no) {
+            (Some(recipient), Some(order_no)) => Some(Addressed { message: id.clone(), recipient, project: key.project, place, author, order_no, void: false }),
             _ => None,
         };
         Ok(Posted::new(id, addressed))
     }
 
     /// The user asks to take back a message of theirs to an agent or a role (inputs.md 1.5);
-    /// the side that keeps its delivery decides what became of it (delivery.md 4.2).
+    /// delivery decides what became of it (delivery.md 4.2).
     pub fn request_void(&self, tx: &mut B::Unit<'_>, scope: &Scope, message: MessageId) -> Result<()> {
         if scope.who != Who::Human {
             return refuse(Refusal::NotTheUser);
@@ -196,14 +196,7 @@ impl<B: ChatStore> Chat<B> {
         Ok(())
     }
 
-    /// The side [`Chat::mark_read`]'s unit is opened for: the read positions (`chat_read`)
-    /// are the project stream's (P). The caller asks chat, never works it out.
-    pub fn read_positions_side(&self) -> Side {
-        Side::Project
-    }
-
-    /// Moves the user's read position of a place (chat.md 3.3), in a unit opened for
-    /// [`Chat::read_positions_side`].
+    /// Moves the user's read position of a place (chat.md 3.3).
     pub fn mark_read(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Place, upto: Pos) -> Result<()> {
         if scope.who != Who::Human {
             return refuse(Refusal::NotTheUser);
@@ -213,10 +206,10 @@ impl<B: ChatStore> Chat<B> {
     }
 
     /// For `delivery`: one message to an agent or a role, by id, so that every unit that
-    /// moves its delivery towards an agent reads its take-back first (delivery.md 4.2). `side`
-    /// is the side of the delivery row it is read for. None when it is not here.
-    pub fn addressed_one(&self, read: &B::View<'_>, message: &MessageId, side: &Side) -> Result<Option<Addressed>> {
-        Ok(self.b.addressed_one(OWN, read, message, side)?)
+    /// moves its delivery towards an agent reads its take-back first (delivery.md 4.2). None
+    /// when it is not here.
+    pub fn addressed_one(&self, read: &B::View<'_>, message: &MessageId) -> Result<Option<Addressed>> {
+        Ok(self.b.addressed_one(OWN, read, message)?)
     }
 
     /// The one form a message is handed in (chat.md 3.2): a head workriver writes (who said
@@ -526,17 +519,11 @@ fn order_no(who: &Who, recipient: Option<&Recipient>) -> Option<u32> {
     }
 }
 
-/// Whether the recipient and its side fit each other and the channel (chat.md 2).
-fn fits(key: &ChannelKey, recipient: Option<&Recipient>, side: Option<&Side>) -> Result<()> {
-    match (recipient, side) {
-        (None | Some(Recipient::Human), None) => Ok(()),
-        (None | Some(Recipient::Human), Some(_)) => refuse(Refusal::Routing("no side answers for the user or for nobody")),
-        (Some(Recipient::Manager), Some(Side::Project)) => Ok(()),
-        (Some(Recipient::Manager), _) => refuse(Refusal::Routing("the manager answers on the project's side")),
-        (Some(Recipient::Teamlead), Some(Side::Machine(_))) if key.intent.is_some() => Ok(()),
-        (Some(Recipient::Teamlead), _) => refuse(Refusal::Routing("the teamlead is an intent channel's, on a machine's side")),
-        (Some(Recipient::Agent(_)), Some(_)) => Ok(()),
-        (Some(Recipient::Agent(_)), None) => refuse(Refusal::Routing("a recipient agent needs the side that answers for it")),
+/// Whether the recipient fits the channel (chat.md 2): the teamlead is an intent channel's.
+fn fits(key: &ChannelKey, recipient: Option<&Recipient>) -> Result<()> {
+    match recipient {
+        Some(Recipient::Teamlead) if key.intent.is_none() => refuse(Refusal::Routing("the teamlead is an intent channel's")),
+        _ => Ok(()),
     }
 }
 

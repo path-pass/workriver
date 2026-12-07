@@ -1714,7 +1714,7 @@ fn w24_marks_the_place_read() {
 fn a_written_row_is_answered_written_when_it_cannot_be_read_back() {
     let (fx, s, user) = served();
     // Another machine's row that cannot be read: the reply of W7 reads only the one written.
-    store(&fx).execute("INSERT INTO machine(id, owner, created_at, updated_at, name, state) SELECT ?1, owner, created_at, updated_at, 'broken', 'no such state' FROM machine LIMIT 1", [workriver_unit::new_id()]).unwrap();
+    node::store::broken_machine(&store(&fx), &workriver_unit::new_id());
     let other = workriver::ids::MachineId::parse(&workriver_unit::new_id()).unwrap();
     let m = ok(post(s.port, "/api/machines", &user, &json!({"id": other.as_str(), "name": "far"})));
     assert_eq!(m["machine"]["id"], json!(other.as_str()));
@@ -1778,14 +1778,13 @@ fn a_head_that_does_not_come_is_not_waited_for() {
 /// the records are copied.
 fn to_the_user(n: usize) -> Fx {
     Fx::with(move |w, team, _| {
-        let side = workriver_unit::Side::Machine(w.n.me.clone());
         w.n.b
-            .write(&side, |u| -> Result<(), workriver::access::Error> {
+            .write(|u| -> Result<(), workriver::access::Error> {
                 let v = <workriver_store::Sqlite as Backend>::view(u);
                 let scope = workriver::access::chat::scope(&team.tl.principal(v)?)?;
                 let place = workriver_chat::Place::main(workriver_chat::Channel::Intent(team.intent.clone()));
                 for k in 1..=n {
-                    let routing = workriver_chat::Routing { recipient: Some(workriver_chat::Recipient::Human), side: None };
+                    let routing = workriver_chat::Routing { recipient: Some(workriver_chat::Recipient::Human) };
                     let (_, to_nobody) = w.n.chat.post(u, &scope, place.clone(), &format!("for the user {k}"), routing, None)?.take();
                     assert!(to_nobody.is_none(), "a message to the user has no delivery row");
                 }

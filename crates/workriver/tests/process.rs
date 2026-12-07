@@ -37,7 +37,7 @@ use workriver_sidecar::launch::HarnessFile;
 use workriver_sidecar::protocol::FromDaemon;
 use workriver_sidecar::testing::program;
 use workriver_store::Sqlite;
-use workriver_unit::{Backend, Side};
+use workriver_unit::Backend;
 
 /// How long a case looks for what must not happen.
 const LOOK: Duration = Duration::from_secs(1);
@@ -599,10 +599,6 @@ impl Case {
         self.n.b
     }
 
-    fn side(&self) -> Side {
-        Side::Machine(self.n.me.clone())
-    }
-
     fn x(&self) -> AgentId {
         self.names.x.clone().expect("the worker is started")
     }
@@ -680,14 +676,14 @@ impl Case {
     }
 
     /// Which part of `agents::may_claim` is false for `a`, read only to say so when a wait runs
-    /// out: [`agents::claimable`], nothing unsettled on its keeper's side.
+    /// out: [`agents::claimable`], nothing unsettled.
     fn claim_parts(&self, a: &AgentId) -> (bool, bool) {
         let b = self.b();
         b
             .read(|v| {
                 let row = agents::agent(b, v, a)?.expect("the agent's row");
                 let close = agents::claimable(&row, &agents::closes(b, v, &row)?);
-                let unsettled = workriver::delivery::unsettled(b, v, &agents::keeper(&row), a, row.generation, row.accounted())?;
+                let unsettled = workriver::delivery::unsettled(b, v, a, row.generation, row.accounted())?;
                 Ok::<_, workriver_unit::Fault>((close, !unsettled))
             })
             .unwrap()
@@ -714,7 +710,7 @@ impl Case {
     /// The delivery of `t`, once it arrived (a message arrives at the consumer's pass).
     fn delivery(&self, t: &ThingId) -> Delivery {
         let d = self.parts().deliveries;
-        until(&format!("the delivery of {t}"), || self.b().read(|v| d.delivery(v, &self.side(), t)).unwrap())
+        until(&format!("the delivery of {t}"), || self.b().read(|v| d.delivery(v, t)).unwrap())
     }
 
     fn dstate(&self, t: &ThingId) -> (State, Option<Reason>) {
@@ -790,12 +786,11 @@ impl Case {
         let n = &self.n;
         let scope = Scope { who, read: Places::All, post: Places::All };
         let place = Place { channel: Channel::Intent(self.names.intent.clone()), root: None };
-        let side = self.side();
-        let routing = Routing { side: (to != Recipient::Human).then(|| side.clone()), recipient: Some(to) };
+        let routing = Routing { recipient: Some(to) };
         let d = self.parts().deliveries;
         let (id, done) = n
             .b
-            .write(&side, |u| {
+            .write(|u| {
                 let posted = n.chat.post(u, &scope, place.clone(), text, routing.clone(), None)?;
                 Ok::<_, access::Error>(d.arrive_posted(u, posted)?)
             })
@@ -826,7 +821,7 @@ impl Case {
             generation: self.agent(a).generation,
         };
         let d = self.parts().deliveries;
-        let done = self.b().write(&self.side(), |u| d.arrive(u, &new)).unwrap();
+        let done = self.b().write(|u| d.arrive(u, &new)).unwrap();
         self.more(done.more);
         new.thing
     }
@@ -881,7 +876,7 @@ impl Case {
     /// A sidecar token of `a`'s present generation (as a launch issues one).
     fn sidecar_token(&self, a: &AgentId) -> String {
         let bound = Bound::Sidecar { agent: a.clone(), generation: self.agent(a).generation };
-        self.b().write(&self.side(), |u| access::issue(self.b(), u, &bound)).unwrap().expose().to_string()
+        self.b().write(|u| access::issue(self.b(), u, &bound)).unwrap().expose().to_string()
     }
 
     fn agent_token(&self, a: &AgentId) -> String {

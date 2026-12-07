@@ -6,22 +6,15 @@ use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 use workriver_store::rusqlite::{self, Connection};
 use workriver_store::{Error, Schema, Sqlite, Table, Version, fault};
-use workriver_unit::{Backend, Fault, MachineId, Side};
-
-/// A machine id, for a side that is a machine's: only a label to the store.
-pub const A: &str = "0193a000-0000-7000-8000-00000000000a";
-
-pub fn machine(id: &str) -> Side {
-    Side::Machine(MachineId::parse(id).unwrap())
-}
+use workriver_unit::{Backend, Fault};
 
 /// A note: keyed by its id.
-pub const NOTE: Table = Table { name: "note", columns: &["id", "owner", "text"], key: &["id"] };
-/// A counter: keyed by its name and its owner.
-pub const COUNTER: Table = Table { name: "counter", columns: &["name", "owner", "next"], key: &["name", "owner"] };
+pub const NOTE: Table = Table { name: "note", columns: &["id", "text"], key: &["id"] };
+/// A counter: keyed by its name.
+pub const COUNTER: Table = Table { name: "counter", columns: &["name", "next"], key: &["name"] };
 
-pub const NOTE_DDL: &str = "CREATE TABLE note(id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, text TEXT);";
-pub const COUNTER_DDL: &str = "CREATE TABLE counter(name TEXT NOT NULL, owner TEXT NOT NULL, next INTEGER NOT NULL, PRIMARY KEY (name, owner));";
+pub const NOTE_DDL: &str = "CREATE TABLE note(id TEXT NOT NULL PRIMARY KEY, text TEXT);";
+pub const COUNTER_DDL: &str = "CREATE TABLE counter(name TEXT NOT NULL PRIMARY KEY, next INTEGER NOT NULL);";
 
 pub fn create_v1(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch(&format!("{NOTE_DDL} {COUNTER_DDL}"))
@@ -65,21 +58,21 @@ impl Db {
         (dir, r)
     }
 
-    /// Runs `sql` in one unit of the project's side.
+    /// Runs `sql` in one unit.
     pub fn sql(&self, sql: &str) -> Result<(), Fault> {
-        self.b.write(&Side::Project, |u| u.conn().execute_batch(sql).map_err(fault))
+        self.b.write(|u| u.conn().execute_batch(sql).map_err(fault))
     }
 
-    /// Every note as (id, owner, text), read beside the store.
-    pub fn notes(&self) -> Vec<(String, String, Option<String>)> {
+    /// Every note as (id, text), read beside the store.
+    pub fn notes(&self) -> Vec<(String, Option<String>)> {
         notes(&self.b)
     }
 }
 
-pub fn notes(b: &Sqlite) -> Vec<(String, String, Option<String>)> {
+pub fn notes(b: &Sqlite) -> Vec<(String, Option<String>)> {
     let r = b.read_handle().reader().unwrap();
-    let mut st = r.prepare("SELECT id, owner, text FROM note ORDER BY id").unwrap();
-    st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().map(Result::unwrap).collect()
+    let mut st = r.prepare("SELECT id, text FROM note ORDER BY id").unwrap();
+    st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(Result::unwrap).collect()
 }
 
 /// The one integer `sql` gives, read beside the store.

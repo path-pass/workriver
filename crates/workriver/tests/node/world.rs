@@ -7,7 +7,7 @@ use workriver::projects::{self, Approvals, Here, Model, NewProject, Source};
 use workriver::agents::Detected;
 use workriver::work::{self, Delivery, Kind, NewIntent, NewLine, NewTask, NewWorker};
 use workriver_store::Sqlite;
-use workriver_unit::{Backend, Side};
+use workriver_unit::Backend;
 
 use super::{B, Calling, Node};
 
@@ -86,7 +86,7 @@ impl World {
     /// X11's team part, as `agents` will call it.
     pub fn launched(&self, intent: &IntentId, outcome: Result<(), &str>) {
         let me = self.n.me.clone();
-        self.n.b.write(&Side::Machine(me.clone()), |u| work::launched(self.n.b, u, &me, intent, outcome)).unwrap();
+        self.n.b.write(|u| work::launched(self.n.b, u, &me, intent, outcome)).unwrap();
     }
 
     /// An intent delegated here, its team started by X1 and its teamlead's launch complete.

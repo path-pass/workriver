@@ -17,10 +17,10 @@ import { TooltipProvider } from '@/ui/primitives/tooltip'
 import '@/index.css'
 import './app/next.css'
 import { SIGN_IN } from './api/client'
-import { Hub } from './api/live'
+import { Live } from './api/live'
 import { browser, exchange, startSession, takeCode, type Exchange } from './api/session'
 import { browserStream, connect } from './api/stream'
-import { HubContext } from './api/useLive'
+import { LiveContext } from './api/useLive'
 import { App } from './app/App'
 import { SignInPage, type Failed } from './app/SignInPage'
 
@@ -48,23 +48,23 @@ function run() {
   running = true
   // Signed in at the sign-in path (a code exchanged there): the page's own home.
   if (window.location.pathname === SIGN_IN) window.history.replaceState(null, '', '/')
-  const hub = new Hub(
+  const live = new Live(
     { hidden: () => document.visibilityState === 'hidden' },
     () => Date.now(),
   )
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') hub.shown()
+    if (document.visibilityState === 'visible') live.shown()
   })
   connect(browserStream(), {
-    first: () => hub.first(),
-    notice: n => hub.notice(n),
-    lost: () => hub.lost(),
+    first: () => live.first(),
+    notice: n => live.notice(n),
+    lost: () => live.lost(),
     signedOut: () => window.location.assign(SIGN_IN),
   })
   show(
-    <HubContext.Provider value={hub}>
+    <LiveContext.Provider value={live}>
       <App />
-    </HubContext.Provider>,
+    </LiveContext.Provider>,
   )
 }
 

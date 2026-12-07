@@ -142,7 +142,7 @@ impl work::Others<Sqlite> for Stand {
 
 impl Stand {
     /// The machine an intent's agents run on: the one it is delegated to (data.md 2), not
-    /// the side of the unit they are claimed in. Both callers establish the delegation
+    /// the machine of the daemon that claims them. Both callers establish the delegation
     /// invariant in the same unit before claiming an agent.
     fn delegated_to(&self, unit: &Unit<'_>, intent: &IntentId) -> Result<MachineId, Fault> {
         Ok(work::intent(self.b, Sqlite::view(unit), intent)?

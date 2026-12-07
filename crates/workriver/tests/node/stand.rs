@@ -14,7 +14,7 @@ use workriver::projects::{Here, Model};
 use workriver::work::{AgentFacts, Life, Work};
 use workriver_store::rusqlite::{self, Result as SqlResult};
 use workriver_store::{Sqlite, fault};
-use workriver_unit::{Backend, Fault, Side};
+use workriver_unit::{Backend, Fault};
 
 use super::{Calling, Node};
 
@@ -70,7 +70,7 @@ impl Node {
 
     /// The user's caller, bound with the stand-ins' facts.
     pub fn user_of(&self) -> Calling {
-        let secret = workriver::access::standing(self.b, &self.me, workriver::access::Standing::User).unwrap();
+        let secret = workriver::access::standing(self.b, workriver::access::Standing::User).unwrap();
         Caller::new(workriver::access::authenticate(self.b, secret.expose()).unwrap(), Connection::default(), self.stand)
     }
 
@@ -112,16 +112,13 @@ impl Node {
             };
             self.put_row(&row);
         } else {
-            // Another machine's record, with its owner as that machine writes it; no place is
-            // made for it here.
-            let sql = "INSERT INTO agent(id, owner, created_at, updated_at, project_id, intent_id, role, name, harness, model, dir, generation, turn, state, state_since, started_by, machine_id)
-                       VALUES (?1, ?2, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?3, ?4, ?5, ?6, ?7, ?8, '/srv', 1, 0, 'idle', '2026-01-01T00:00:00.000000Z', 'workriver', ?2)";
-            let args: [&dyn rusqlite::ToSql; 8] = [&a.id.as_str(), &machine.as_str(), &project.as_str(), &intent.map(|i| i.as_str()), &match role {
+            // Another machine's record, as that machine writes it; no place is made for it here.
+            let role = match role {
                 Role::Manager => "manager",
                 Role::Teamlead => "teamlead",
                 Role::Worker => "worker",
-            }, &a.id.as_str(), &model.harness.as_str(), &model.model.as_deref()];
-            self.raw().execute(sql, args.as_slice()).unwrap();
+            };
+            super::store::agent_elsewhere(&self.raw(), a.id.as_str(), machine.as_str(), project.as_str(), intent.map(|i| i.as_str()), role, &model.harness, model.model.as_deref());
         }
         a
     }
@@ -133,7 +130,7 @@ impl Node {
 
     /// Writes an agent's row of this machine through `agents::dev`.
     pub fn put_row(&self, a: &Agent) {
-        self.b.write(&Side::Machine(a.machine.clone()), |u| agents::dev::put_agent(self.b, u, a)).unwrap();
+        self.b.write(|u| agents::dev::put_agent(self.b, u, a)).unwrap();
     }
 
     /// An agent's caller from a real token, bound with the stand-ins' facts (its row and
@@ -169,7 +166,7 @@ impl Node {
         // A close found nothing: the three lists empty, as a close records it (never `{}`,
         // which is no record a close makes, and which a reader takes for a broken store).
         (a.state, a.closed_generation, a.close_outcome) = (state, closed.then_some(a.generation), closed.then(|| agents::CloseOutcome::default().json()));
-        // The row and the close are two units, on two sides. A reader never sees a closed row
+        // The row and the close are two units. A reader never sees a closed row
         // without its close, or the close taken back under a closed row (X12 would take either
         // for a close of workriver's and start the manager again): a close is written before its
         // row, any other life after its row.
@@ -177,19 +174,16 @@ impl Node {
             self.put_row(&a);
         }
         // Who closed it and at which try are the close's own row, carried out (there is no
-        // other record of a close), on the side that keeps the agent's deliveries (a manager's
-        // on P); an earlier one counts no more (withdrawn: rows only grow).
-        let keeper = agents::keeper(&a);
+        // other record of a close); an earlier one counts no more (withdrawn: rows only grow).
         self.b
-            .write(&keeper, |u| {
-                for d in delivery::dev::closes(self.b, Sqlite::view(u), &keeper, id, a.generation)? {
+            .write(|u| {
+                for d in delivery::dev::closes(self.b, Sqlite::view(u), id, a.generation)? {
                     delivery::dev::put_delivery(self.b, u, &delivery::Delivery { state: delivery::State::TakenBack, ..d })?;
                 }
                 if closed {
                     let d = delivery::Delivery {
                         kind: delivery::Kind::Close,
                         thing: workriver::ids::ThingId::new(),
-                        side: keeper.clone(),
                         origin: delivery::Origin::Local,
                         by: if by_human { delivery::Sender::User } else { delivery::Sender::System },
                         recipient: None,
@@ -268,6 +262,6 @@ impl Node {
 
     /// A write to the stand-ins' local tables, in a unit of this machine.
     fn local(&self, sql: &str, args: &[&dyn rusqlite::ToSql]) {
-        self.b.write(&Side::Machine(self.me.clone()), |u| u.conn().execute(sql, args).map_err(fault)).unwrap();
+        self.b.write(|u| u.conn().execute(sql, args).map_err(fault)).unwrap();
     }
 }

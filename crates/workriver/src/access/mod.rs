@@ -24,14 +24,14 @@ mod store;
 use std::fmt;
 use std::marker::PhantomData;
 
-use workriver_unit::{Backend, Fault, FaultKind, Read, Side};
+use workriver_unit::{Backend, Fault, FaultKind, Read};
 
 pub use inventory::{Action, AgentRef, Reaction, Row, Scope, Section, TaskRef, Target, authorize, rows};
 /// An agent's role, as its row says: chat's, one type for both.
 pub use workriver_chat::Role;
 pub use store::{AccessChanged, AccessStore, Bound, Standing, Token};
 
-use crate::ids::{self, AgentId, IntentId, MachineId, MessageId, ProjectId, TaskId};
+use crate::ids::{self, AgentId, IntentId, MessageId, ProjectId, TaskId};
 
 /// Why an operation did not happen. A refusal says which kind it was (permissions.md
 /// section 1 rule 6) and why ([`Why`]); a storage fault is never replaced by a value.
@@ -518,8 +518,8 @@ pub fn authenticate<B: AccessStore>(b: &B, given: &str) -> Result<Credential, Er
     }
 }
 
-/// Issues a token for an agent's or a sidecar's generation, in the caller's unit (opened
-/// for this machine's side: tokens are local). The agent's start writes it with the row.
+/// Issues a token for an agent's or a sidecar's generation, in the caller's unit. The agent's
+/// start writes it with the row.
 pub fn issue<B: AccessStore>(b: &B, unit: &mut B::Unit<'_>, bound: &Bound) -> Result<Secret, Error> {
     if matches!(bound, Bound::User | Bound::Session) {
         return Err(Error::Invalid(Why::new("access.standing_token", "the user's tokens are standing tokens")));
@@ -532,8 +532,8 @@ pub fn issue<B: AccessStore>(b: &B, unit: &mut B::Unit<'_>, bound: &Bound) -> Re
 /// The standing token of `kind`, made at the daemon's first start and the same after: the
 /// user's command line reads it from the data directory. Writing it there is
 /// the daemon's.
-pub fn standing<B: AccessStore>(b: &B, me: &MachineId, kind: Standing) -> Result<Secret, Error> {
-    b.write(&Side::Machine(me.clone()), |unit| {
+pub fn standing<B: AccessStore>(b: &B, kind: Standing) -> Result<Secret, Error> {
+    b.write(|unit| {
         if let Some(secret) = b.standing(B::view(unit), kind)? {
             return Ok(Secret(secret));
         }
@@ -548,8 +548,8 @@ pub fn standing<B: AccessStore>(b: &B, me: &MachineId, kind: Standing) -> Result
 
 /// A new session of the page (page.md 21.2 rule 2 point 4): a token bound to the user, made
 /// at a sign-in (the one-time code is the entry's), local to this machine.
-pub fn sign_in<B: AccessStore>(b: &B, me: &MachineId) -> Result<Secret, Error> {
-    b.write(&Side::Machine(me.clone()), |unit| {
+pub fn sign_in<B: AccessStore>(b: &B) -> Result<Secret, Error> {
+    b.write(|unit| {
         let secret = Secret::new();
         b.put_token(unit, secret.expose(), &Bound::Session)?;
         Ok(secret)
@@ -558,8 +558,8 @@ pub fn sign_in<B: AccessStore>(b: &B, me: &MachineId) -> Result<Secret, Error> {
 
 /// Signs the session `secret` out: its token ends, and is nobody after. Whether a live session
 /// ended; a token that is not a session (the standing token) is refused.
-pub fn sign_out<B: AccessStore>(b: &B, me: &MachineId, secret: &str) -> Result<bool, Error> {
-    b.write(&Side::Machine(me.clone()), |unit| {
+pub fn sign_out<B: AccessStore>(b: &B, secret: &str) -> Result<bool, Error> {
+    b.write(|unit| {
         if let Some(t) = b.token(B::view(unit), secret)?
             && t.bound != Bound::Session
         {
@@ -573,8 +573,8 @@ pub fn sign_out<B: AccessStore>(b: &B, me: &MachineId, secret: &str) -> Result<b
 /// page ends, whoever held it. A session lives no longer than the instance that issued it, so
 /// a token a later listener at the same address read is worthless once the user's daemon is
 /// back. Returns how many ended.
-pub fn end_sessions<B: AccessStore>(b: &B, me: &MachineId) -> Result<usize, Error> {
-    b.write(&Side::Machine(me.clone()), |unit| {
+pub fn end_sessions<B: AccessStore>(b: &B) -> Result<usize, Error> {
+    b.write(|unit| {
         Ok(b.end_sessions(unit, "the daemon started again")?)
     })
 }

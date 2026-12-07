@@ -20,7 +20,7 @@ use super::world::World;
 /// What the objects' owners would answer, as the test sets it.
 #[derive(Default)]
 pub struct Model {
-    /// Each agent's present generation; an agent not here is not on this side, unless
+    /// Each agent's present generation; an agent not here is not on this machine, unless
     /// `everyone` is set.
     pub present: HashMap<AgentId, u32>,
     /// Every agent not in `present` is there at generation 1 (a world whose agents the test
@@ -208,12 +208,7 @@ impl Keeper {
         Crew { team, x, y }
     }
 
-    pub fn me(&self) -> workriver_unit::Side {
-        workriver_unit::Side::Machine(self.w.n.me.clone())
-    }
-
-    /// Posts `text` in the team's channel as `who`, to `to`, from the side a post of that
-    /// author is written on (the user's and the manager's in P, with an `ord`).
+    /// Posts `text` in the team's channel as `who`, to `to`, with its delivery row.
     pub fn post(&self, crew: &Crew, who: workriver_chat::Who, to: Recipient, text: &str) -> workriver::ids::MessageId {
         self.post_at(&crew.team.intent, None, who, to, text)
     }
@@ -253,42 +248,30 @@ impl Keeper {
         to: Recipient,
         text: &str,
     ) -> Result<(workriver::ids::MessageId, delivery::Done), workriver::access::Error> {
-        use workriver_chat::{Channel, Place, Places, Routing, Scope, Who};
-        use workriver_unit::Side;
+        use workriver_chat::{Channel, Place, Places, Routing, Scope};
         let n = &self.w.n;
-        let side = match &who {
-            Who::Human | Who::Agent { role: workriver::access::Role::Manager, .. } => Side::Project,
-            _ => self.me(),
-        };
-        let at = match &to {
-            Recipient::Manager => Side::Project,
-            Recipient::Agent(a) if *a == self.w.manager.id => Side::Project,
-            Recipient::Human => side.clone(),
-            _ => self.me(),
-        };
         let scope = Scope { who, read: Places::All, post: Places::All };
         let place = Place { channel: Channel::Intent(intent.clone()), root: root.cloned() };
-        n.b.write(&side, |u| {
-            let routing = Routing { side: (to != Recipient::Human).then(|| at.clone()), recipient: Some(to.clone()) };
+        n.b.write(|u| {
+            let routing = Routing { recipient: Some(to.clone()) };
             let posted = n.chat.post(u, &scope, place.clone(), text, routing, None)?;
             Ok(n.posts.deliveries.arrive_posted(u, posted)?)
         })
     }
 
-    /// Runs a delivery entry in one unit of `side`, as the consumer does after checking its
-    /// binding there.
-    pub fn on<T>(&self, side: &workriver_unit::Side, f: impl Fn(&Deliveries<'_, Sqlite>, &mut Unit<'_>) -> Result<T, delivery::Error>) -> T {
-        self.try_on(side, f).unwrap()
+    /// Runs a delivery entry in one unit, as the consumer does after checking its binding.
+    pub fn on<T>(&self, f: impl Fn(&Deliveries<'_, Sqlite>, &mut Unit<'_>) -> Result<T, delivery::Error>) -> T {
+        self.try_on(f).unwrap()
     }
 
     /// The same, giving what the entry answered: a [`delivery::Error::NotYet`] rolls the
     /// unit back.
-    pub fn try_on<T>(&self, side: &workriver_unit::Side, f: impl Fn(&Deliveries<'_, Sqlite>, &mut Unit<'_>) -> Result<T, delivery::Error>) -> Result<T, delivery::Error> {
-        self.w.n.b.write(side, |u| f(&self.d(), u))
+    pub fn try_on<T>(&self, f: impl Fn(&Deliveries<'_, Sqlite>, &mut Unit<'_>) -> Result<T, delivery::Error>) -> Result<T, delivery::Error> {
+        self.w.n.b.write(|u| f(&self.d(), u))
     }
 
-    pub fn row(&self, side: &workriver_unit::Side, thing: &ThingId) -> Delivery {
-        self.w.n.b.read(|v| self.d().delivery(v, side, thing)).unwrap().unwrap_or_else(|| panic!("no delivery of {thing}"))
+    pub fn row(&self, thing: &ThingId) -> Delivery {
+        self.w.n.b.read(|v| self.d().delivery(v, thing)).unwrap().unwrap_or_else(|| panic!("no delivery of {thing}"))
     }
 }
 

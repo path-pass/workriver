@@ -27,7 +27,7 @@ fn base() -> Schema {
 #[test]
 fn a_part_brings_its_tables_and_its_step_together() {
     let a = Db::with(&base().with_part(part()).unwrap());
-    a.sql("INSERT INTO note VALUES ('n1', 'hub', 'one'); INSERT INTO counter VALUES ('c', 'hub', 1);").unwrap();
+    a.sql("INSERT INTO note VALUES ('n1', 'one'); INSERT INTO counter VALUES ('c', 1);").unwrap();
     assert_eq!(number(&a.b, "SELECT count(*) FROM counter"), 1);
     // Its table is checked at open like the base's.
     let (_dir, r) = a.reopen("ALTER TABLE counter ADD COLUMN extra TEXT", &base().with_part(part()).unwrap());
@@ -38,7 +38,7 @@ fn a_part_brings_its_tables_and_its_step_together() {
 fn a_later_version_keeps_a_part_s_last_tables_and_runs_only_its_own_step() {
     let v1 = || Version { tables: vec![NOTE], step: note_only };
     let a = Db::with(&Schema::new(vec![v1()]).unwrap().with_part(part()).unwrap());
-    a.sql("INSERT INTO counter VALUES ('c', 'hub', 1)").unwrap();
+    a.sql("INSERT INTO counter VALUES ('c', 1)").unwrap();
     // Version 2 changes nothing of the part: its table is still checked there, and kept.
     let two = Schema::new(vec![v1(), Version { tables: vec![NOTE], step: |c| c.execute_batch("CREATE TABLE later(x INTEGER)") }]).unwrap().with_part(part()).unwrap();
     let (_dir, b) = a.reopen("", &two);
@@ -66,7 +66,7 @@ fn make_seen(c: &Connection) -> rusqlite::Result<()> {
 #[test]
 fn a_store_made_before_a_part_s_open_step_is_brought_up_to_it_at_open() {
     let a = Db::with(&base().with_part(part()).unwrap());
-    a.sql("INSERT INTO counter VALUES ('c', 'hub', 1)").unwrap();
+    a.sql("INSERT INTO counter VALUES ('c', 1)").unwrap();
     // With the open step the same store opens at the same version, and what it made is there.
     let made = Part { versions: vec![Version { tables: vec![COUNTER], step: counter_part }], at_open: Some(make_seen) };
     let (_dir, b) = a.reopen("", &base().with_part(made).unwrap());
@@ -84,13 +84,13 @@ fn a_failing_open_step_refuses_the_open_and_leaves_the_store_as_it_was() {
         c.execute_batch("CREATE TABLE attempt(n INTEGER); INSERT INTO missing_table VALUES (1);")
     }
     let a = Db::with(&base());
-    a.sql("INSERT INTO note VALUES ('a', 'hub', 'kept')").unwrap();
+    a.sql("INSERT INTO note VALUES ('a', 'kept')").unwrap();
     let part = Part { versions: vec![Version { tables: vec![], step: |_| Ok(()) }], at_open: Some(fail) };
     let (dir, r) = a.reopen("", &base().with_part(part).unwrap());
     assert!(r.is_err());
     let b = Sqlite::open(&db(dir.path()), &base()).unwrap();
     assert_eq!(number(&b, "SELECT count(*) FROM sqlite_master WHERE name = 'attempt'"), 0);
-    assert_eq!(notes(&b), vec![("a".into(), "hub".into(), Some("kept".into()))]);
+    assert_eq!(notes(&b), vec![("a".into(), Some("kept".into()))]);
 }
 
 /// The open that migrates runs the open steps in its last migration's transaction: one that
@@ -106,7 +106,7 @@ fn a_migration_runs_the_open_steps_in_its_last_transaction() {
         Schema::new(vec![v1(), Version { tables: vec![NOTE], step: |c| c.execute_batch("CREATE TABLE later(n INTEGER)") }]).unwrap().with_part(part).unwrap()
     };
     let a = Db::with(&Schema::new(vec![v1()]).unwrap());
-    a.sql("INSERT INTO note VALUES ('a', 'hub', 'kept')").unwrap();
+    a.sql("INSERT INTO note VALUES ('a', 'kept')").unwrap();
 
     let (dir, r) = a.reopen("", &two(fail));
     assert!(r.is_err());

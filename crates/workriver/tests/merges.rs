@@ -267,12 +267,7 @@ fn bulk_requests(w: &World, t: &Team, line: &LineId, n: usize) {
     let conn = w.n.raw();
     conn.execute_batch("BEGIN").unwrap();
     for k in 0..n {
-        conn.execute(
-            "INSERT INTO merge_request(id, owner, created_at, updated_at, line_id, intent_id, repository_id, branch, head_sha, state)
-             VALUES (?1, ?2, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?3, ?4, ?5, 'b', ?6, 'requested')",
-            workriver_store::rusqlite::params![MergeRequestId::new().as_str(), w.n.me.as_str(), line.as_str(), t.intent.as_str(), w.remote.as_str(), format!("c{k}")],
-        )
-        .unwrap();
+        node::store::merge_request(&conn, MergeRequestId::new().as_str(), line.as_str(), t.intent.as_str(), w.remote.as_str(), &format!("c{k}"));
     }
     conn.execute_batch("COMMIT").unwrap();
 }

@@ -17,12 +17,14 @@ use workriver_chat::Chat;
 use workriver::projects::{self, Here, Machine, ProjectView, Repository, Todo};
 use workriver_store::rusqlite;
 use workriver_store::{Schema, Sqlite, View};
-use workriver_unit::{Backend, Fault, Read, Side};
+use workriver_unit::{Backend, Fault, Read};
 
 pub const A: &str = "0193a000-0000-7000-8000-00000000000a";
 pub const B: &str = "0193a000-0000-7000-8000-00000000000b";
 pub const C: &str = "0193a000-0000-7000-8000-00000000000c";
 
+#[path = "../store/mod.rs"]
+pub mod store;
 pub mod stand;
 pub mod world;
 pub mod deliver;
@@ -184,14 +186,14 @@ impl Node {
     }
 
     pub fn user_caller(&self) -> Calling {
-        let secret = access::standing(self.b, &self.me, Standing::User).unwrap();
+        let secret = access::standing(self.b, Standing::User).unwrap();
         Caller::new(access::authenticate(self.b, secret.expose()).unwrap(), Connection::default(), self.facts)
     }
 
-    /// An agent's token for `row`'s generation, written on this machine's side.
+    /// An agent's token for `row`'s generation.
     pub fn agent_token(&self, row: &AgentRef) -> String {
         let bound = Bound::Agent { agent: row.id.clone(), generation: row.generation };
-        self.b.write(&Side::Machine(self.me.clone()), |u| access::issue(self.b, u, &bound)).unwrap().expose().to_string()
+        self.b.write(|u| access::issue(self.b, u, &bound)).unwrap().expose().to_string()
     }
 
     /// An agent's caller from a real token; its row and blind review are the facts now.
@@ -205,7 +207,7 @@ impl Node {
     pub fn sidecar_caller(&self, row: &AgentRef) -> Calling {
         self.facts.agents.lock().unwrap().entry(row.id.clone()).or_insert(AgentRow { agent: row.clone(), closed: false });
         let bound = Bound::Sidecar { agent: row.id.clone(), generation: row.generation };
-        let secret = self.b.write(&Side::Machine(self.me.clone()), |u| access::issue(self.b, u, &bound)).unwrap();
+        let secret = self.b.write(|u| access::issue(self.b, u, &bound)).unwrap();
         Caller::new(access::authenticate(self.b, secret.expose()).unwrap(), Connection { on_hello: true }, self.facts)
     }
 

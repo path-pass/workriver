@@ -15,7 +15,7 @@ import { contentLang } from '@/i18n'
 import * as calls from '../api/calls'
 import type { Reader } from '../api/live'
 import type { Message } from '../api/types'
-import { useHub } from '../api/useLive'
+import { useLiveContext } from '../api/useLive'
 import { FailedRead, isNotHere, NotHere, Placeholder } from '../app/frames'
 import { perfMark } from '../app/perf'
 import { PICKED } from '../app/roles'
@@ -34,27 +34,27 @@ export interface ChannelOf {
 
 /** The list of `of`'s channel, opened around `at` when the address names a message. */
 export function Channel({ of, at }: { of: ChannelOf; at?: string }) {
-  const hub = useHub()
+  const live = useLiveContext()
   const [shown, setShown] = useState<{ held?: Held; error?: unknown; made?: number }>({})
   const reads = useRef<Reads | null>(null)
   const reader = useRef<Reader | null>(null)
   useEffect(() => {
-    let live = true
+    let alive = true
     const conversation: calls.Conversation = of.intent ? { channel: 'intent', id: of.intent } : { channel: 'project', id: of.project }
     const r = new Reads(
       { read: way => calls.chat(conversation, way), again: () => reader.current?.poke() },
       at,
-      (held, error, made) => live && setShown({ held, error, made }),
+      (held, error, made) => alive && setShown({ held, error, made }),
     )
     reads.current = r
-    reader.current = hub.open({ kinds: ['chat'], read: life => r.read(life) })
+    reader.current = live.open({ kinds: ['chat'], read: life => r.read(life) })
     return () => {
-      live = false
+      alive = false
       r.close()
-      hub.closeView(reader.current!)
+      live.closeView(reader.current!)
       reader.current = null
     }
-  }, [hub, of.project, of.intent, at])
+  }, [live, of.project, of.intent, at])
   const { held, error, made } = shown
   if (held === undefined) {
     if (error === undefined) return <Placeholder />

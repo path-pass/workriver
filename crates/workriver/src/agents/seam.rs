@@ -1,6 +1,6 @@
 //! The one place where a sidecar's frames meet the delivery module (delivery.md section 5.1;
 //! sidecar.md 3.3, 3.4, 4.2): every frame of a bound sidecar is read into the delivery entry
-//! it is ([`entry`], one match), and every delivery the keeper hands is written as the
+//! it is ([`entry`], one match), and every delivery handed is written as the
 //! request a sidecar reads ([`request`]). Nothing here decides a delivery's state: the
 //! delivery module's table does, from the entry.
 

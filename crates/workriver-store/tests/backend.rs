@@ -15,7 +15,7 @@ use port::tally::{self, TallyStore};
 use tempfile::TempDir;
 use workriver_store::rusqlite::{Connection, Row, ToSql};
 use workriver_store::{Error, Schema, Sqlite, Version, fault};
-use workriver_unit::{Backend, Fault, FaultKind, Side};
+use workriver_unit::{Backend, Fault, FaultKind};
 
 /// Every call of the hook, as the table names it got, sorted.
 fn listen(b: &Sqlite) -> Arc<Mutex<Vec<Vec<String>>>> {
@@ -45,7 +45,7 @@ fn kind<T: std::fmt::Debug>(r: Result<T, Fault>) -> FaultKind {
 fn two_owners_write_in_one_unit() {
     let a = Db::new();
     let hook = listen(&a.b);
-    let wrote = a.b.write(&Side::Project, |u| {
+    let wrote = a.b.write(|u| {
         notes::add(&a.b, u, &note("n1", "one"))?;
         a.b.bump(u, "notes")
     });
@@ -56,7 +56,7 @@ fn two_owners_write_in_one_unit() {
     assert_eq!(calls(&hook), told(&[&["counter", "note"]]));
 
     // When the second owner fails, the first owner's write goes too.
-    let failed = a.b.write(&Side::Project, |u| {
+    let failed = a.b.write(|u| {
         notes::add(&a.b, u, &note("n2", "two"))?;
         a.b.bump(u, "notes")?;
         Err::<(), _>(Fault::new(FaultKind::Refused, "the second owner refuses"))
@@ -70,7 +70,7 @@ fn two_owners_write_in_one_unit() {
 #[test]
 fn a_unit_reads_its_own_writes_and_nobody_else_does_before_it_commits() {
     let a = Db::new();
-    let r = a.b.write(&machine(A), |u| {
+    let r = a.b.write(|u| {
         assert_eq!(a.b.note(Sqlite::view(u), "n1")?, None);
         notes::add(&a.b, u, &note("n1", "one"))?;
         let own = a.b.note(Sqlite::view(u), "n1")?;
@@ -82,19 +82,17 @@ fn a_unit_reads_its_own_writes_and_nobody_else_does_before_it_commits() {
     });
     assert_eq!(r, Ok((Some(note("n1", "one")), None, false)));
     assert_eq!(notes::read(&a.b, "n1"), Ok(Some(note("n1", "one"))));
-    // The side is a label: the row carries its text.
-    assert_eq!(a.notes(), vec![("n1".into(), A.into(), Some("one".into()))]);
 }
 
 #[test]
 fn a_row_that_is_not_its_record_is_broken() {
     let a = Db::new();
-    Connection::open(a.path()).unwrap().execute_batch("INSERT INTO note(id, owner, text) VALUES ('bad', 'hub', X'00')").unwrap();
+    Connection::open(a.path()).unwrap().execute_batch("INSERT INTO note(id, text) VALUES ('bad', X'00')").unwrap();
     let f = notes::read(&a.b, "bad").unwrap_err();
     assert_eq!(f.kind, FaultKind::Broken, "{f}");
     // The same read inside a unit fails the unit, and nothing is written.
     let hook = listen(&a.b);
-    let f = notes::write(&a.b, &Side::Project, &note("bad", "x")).unwrap_err();
+    let f = notes::write(&a.b, &note("bad", "x")).unwrap_err();
     assert_eq!(f.kind, FaultKind::Broken, "{f}");
     assert_eq!(number(&a.b, "SELECT count(*) FROM note"), 1);
     assert!(calls(&hook).is_empty());
@@ -113,18 +111,18 @@ fn a_notice_reaches_on_commit_after_the_commit_and_not_after_a_rollback() {
         });
     }
     let hook = listen(&a.b);
-    notes::write(&a.b, &Side::Project, &note("n1", "one")).unwrap();
+    notes::write(&a.b, &note("n1", "one")).unwrap();
     assert_eq!(calls(&hook), told(&[&["note"]]));
     assert_eq!(*committed.lock().unwrap(), vec![Some(note("n1", "one"))]);
 
     // A unit that fails, after writing, is rolled back and tells nobody.
-    let r = a.b.write(&Side::Project, |u| {
+    let r = a.b.write(|u| {
         notes::add(&a.b, u, &note("n2", "two"))?;
         Err::<(), _>(Fault::new(FaultKind::Refused, "no"))
     });
     assert!(r.is_err());
     // And a unit that only reads has nothing to tell.
-    a.b.write(&Side::Project, |u| a.b.note(Sqlite::view(u), "n1")).unwrap();
+    a.b.write(|u| a.b.note(Sqlite::view(u), "n1")).unwrap();
     assert_eq!(calls(&hook).len(), 1);
     assert_eq!(committed.lock().unwrap().len(), 1);
 }
@@ -132,12 +130,12 @@ fn a_notice_reaches_on_commit_after_the_commit_and_not_after_a_rollback() {
 #[test]
 fn a_unit_whose_statements_match_no_row_sends_no_notice() {
     let a = Db::new();
-    a.sql("INSERT INTO note VALUES ('n1', 'hub', 'one')").unwrap();
+    a.sql("INSERT INTO note VALUES ('n1', 'one')").unwrap();
     let hook = listen(&a.b);
     a.sql(
         "UPDATE note SET text = 'x' WHERE id = 'none';
          DELETE FROM note WHERE id = 'none';
-         INSERT INTO counter SELECT name, owner, next FROM counter WHERE next < 0;",
+         INSERT INTO counter SELECT name, next FROM counter WHERE next < 0;",
     )
     .unwrap();
     assert!(calls(&hook).is_empty(), "{:?}", calls(&hook));
@@ -147,7 +145,7 @@ fn a_unit_whose_statements_match_no_row_sends_no_notice() {
 fn a_rolled_back_unit_sends_no_notice_and_its_tables_are_not_told_with_the_next() {
     let a = Db::new();
     let hook = listen(&a.b);
-    let r = a.b.write(&Side::Project, |u| {
+    let r = a.b.write(|u| {
         notes::add(&a.b, u, &note("n1", "one"))?;
         a.b.bump(u, "notes")?;
         Err::<(), _>(Fault::new(FaultKind::Refused, "rolled back"))
@@ -155,7 +153,7 @@ fn a_rolled_back_unit_sends_no_notice_and_its_tables_are_not_told_with_the_next(
     assert_eq!(kind(r), FaultKind::Refused);
     assert!(calls(&hook).is_empty());
     // The next unit's notice names only what it changed itself.
-    a.b.write(&Side::Project, |u| a.b.bump(u, "notes")).unwrap();
+    a.b.write(|u| a.b.bump(u, "notes")).unwrap();
     assert_eq!(calls(&hook), told(&[&["counter"]]));
 }
 
@@ -164,8 +162,8 @@ fn a_cached_statement_run_again_in_a_later_unit_is_reported_again() {
     let a = Db::new();
     let hook = listen(&a.b);
     for id in ["n1", "n2"] {
-        a.b.write(&Side::Project, |u| {
-            u.conn().prepare_cached("INSERT INTO note(id, owner, text) VALUES (?1, 'hub', 'x')").map_err(fault)?.execute([id]).map_err(fault)
+        a.b.write(|u| {
+            u.conn().prepare_cached("INSERT INTO note(id, text) VALUES (?1, 'x')").map_err(fault)?.execute([id]).map_err(fault)
         })
         .unwrap();
     }
@@ -180,25 +178,25 @@ fn a_unit_whose_transaction_ended_inside_it_fails_and_commits_nothing() {
         "ROLLBACK",
         "ROLLBACK; BEGIN",
         // SQLite ends the transaction itself; a savepoint starts another.
-        "INSERT OR ROLLBACK INTO note VALUES ('n0', 'hub', 'duplicate')",
+        "INSERT OR ROLLBACK INTO note VALUES ('n0', 'duplicate')",
     ] {
         let a = Db::new();
-        a.sql("INSERT INTO note VALUES ('n0', 'hub', 'kept')").unwrap();
+        a.sql("INSERT INTO note VALUES ('n0', 'kept')").unwrap();
         let hook = listen(&a.b);
-        let r = a.b.write(&Side::Project, |u| {
-            u.conn().execute("INSERT INTO note VALUES ('n1', 'hub', 'lost')", []).map_err(fault)?;
+        let r = a.b.write(|u| {
+            u.conn().execute("INSERT INTO note VALUES ('n1', 'lost')", []).map_err(fault)?;
             let _ = u.conn().execute_batch(sql);
             if u.conn().is_autocommit() {
-                u.conn().execute_batch("SAVEPOINT fresh; INSERT INTO note VALUES ('n2', 'hub', 'lost')").map_err(fault)?;
+                u.conn().execute_batch("SAVEPOINT fresh; INSERT INTO note VALUES ('n2', 'lost')").map_err(fault)?;
             }
             Ok::<_, Fault>(())
         });
         let f = r.unwrap_err();
         assert_eq!(f.detail, Error::TransactionLost.to_string(), "{sql}: {f}");
-        assert_eq!(a.notes(), vec![("n0".into(), "hub".into(), Some("kept".into()))], "{sql}");
+        assert_eq!(a.notes(), vec![("n0".into(), Some("kept".into()))], "{sql}");
         assert!(calls(&hook).is_empty(), "{sql}");
         // The backend goes on.
-        assert_eq!(notes::write(&a.b, &Side::Project, &note("n3", "three")), Ok(true), "{sql}");
+        assert_eq!(notes::write(&a.b, &note("n3", "three")), Ok(true), "{sql}");
     }
 }
 
@@ -210,7 +208,7 @@ fn a_listener_panic_preserves_the_write_and_the_next_notice() {
     a.b.on_commit(move |_| tx.send(()).expect("forward the notice"));
     let hook = listen(&a.b);
 
-    assert_eq!(notes::write(&a.b, &Side::Project, &note("n", "one")), Ok(true));
+    assert_eq!(notes::write(&a.b, &note("n", "one")), Ok(true));
     assert_eq!(notes::read(&a.b, "n"), Ok(Some(note("n", "one"))));
     assert_eq!(calls(&hook), told(&[&["note"]]));
 }
@@ -226,7 +224,7 @@ fn a_panicking_listener_payload_does_not_interrupt_delivery() {
     let a = Db::new();
     a.b.on_commit(|_| std::panic::panic_any(Payload));
     let hook = listen(&a.b);
-    let write = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| notes::write(&a.b, &Side::Project, &note("n", "one"))));
+    let write = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| notes::write(&a.b, &note("n", "one"))));
     // If the original payload escapes, the test runner must not run its destructor.
     assert_eq!(write.map_err(std::mem::forget), Ok(Ok(true)));
     assert_eq!(calls(&hook), told(&[&["note"]]));
@@ -245,10 +243,10 @@ fn the_hook_runs_outside_the_lock() {
         // Another thread writes while the hook runs: it would wait for ever on a held lock.
         let a = weak.upgrade().unwrap();
         let (done, wait) = mpsc::channel();
-        std::thread::spawn(move || done.send(notes::write(&a.b, &Side::Project, &note("n2", "two"))).unwrap());
+        std::thread::spawn(move || done.send(notes::write(&a.b, &note("n2", "two"))).unwrap());
         tx.send(wait.recv_timeout(Duration::from_secs(10))).unwrap();
     });
-    notes::write(&a.b, &Side::Project, &note("n1", "one")).unwrap();
+    notes::write(&a.b, &note("n1", "one")).unwrap();
     assert_eq!(rx.recv_timeout(Duration::from_secs(10)).unwrap(), Ok(Ok(true)));
 }
 
@@ -268,10 +266,10 @@ fn with_token() -> Schema {
 fn a_write_of_a_table_that_is_not_registered_is_reported_by_name() {
     let a = Db::with(&with_token());
     let hook = listen(&a.b);
-    a.b.write(&machine(A), |u| u.conn().execute("INSERT INTO token(id, holder) VALUES ('t1', 'x')", []).map_err(fault)).unwrap();
+    a.b.write(|u| u.conn().execute("INSERT INTO token(id, holder) VALUES ('t1', 'x')", []).map_err(fault)).unwrap();
     assert_eq!(calls(&hook), told(&[&["token"]]));
     // With a registered table in the same unit, both are told in one notice.
-    a.b.write(&Side::Project, |u| {
+    a.b.write(|u| {
         u.conn().execute("UPDATE token SET holder = 'y' WHERE id = 't1'", []).map_err(fault)?;
         notes::add(&a.b, u, &note("n1", "one"))
     })
@@ -297,7 +295,7 @@ fn a_read_of_a_damaged_local_table_is_broken() {
     ];
     for (damage, sql, decode, diagnostic) in cases {
         let a = Db::with(&with_token());
-        a.b.write(&machine(A), |u| u.conn().execute("INSERT INTO token(id, holder) VALUES ('t1', 'owner')", []).map_err(fault)).unwrap();
+        a.b.write(|u| u.conn().execute("INSERT INTO token(id, holder) VALUES ('t1', 'owner')", []).map_err(fault)).unwrap();
         let read = |b: &Sqlite| b.read(|v| v.conn().query_row(sql, [], decode).map_err(fault));
         assert!(read(&a.b).is_ok(), "{sql}");
         let (_dir, b) = a.reopen(damage, &with_token());
@@ -316,7 +314,7 @@ fn a_write_of_a_damaged_local_table_is_broken() {
         ("ALTER TABLE token DROP COLUMN holder", "INSERT INTO token VALUES ('t2', 'writer')"),
     ] {
         let a = Db::with(&with_token());
-        let write = |b: &Sqlite| b.write(&machine(A), |u| u.conn().execute(sql, []).map_err(fault));
+        let write = |b: &Sqlite| b.write(|u| u.conn().execute(sql, []).map_err(fault));
         assert_eq!(write(&a.b), Ok(1), "{sql}");
         let (_dir, b) = a.reopen(damage, &with_token());
         let f = write(&b.unwrap()).unwrap_err();
@@ -348,7 +346,7 @@ fn faulty_adapter_sql_on_a_healthy_table_is_broken() {
 #[test]
 fn a_constraint_failure_is_refused() {
     let a = Db::with(&with_token());
-    let insert = |sql: &str| a.b.write(&machine(A), |u| u.conn().execute(sql, []).map_err(fault));
+    let insert = |sql: &str| a.b.write(|u| u.conn().execute(sql, []).map_err(fault));
     assert_eq!(insert("INSERT INTO token(id, holder) VALUES ('t1', 'owner')"), Ok(1));
     for (sql, diagnostic) in [
         ("INSERT INTO token(id, holder) VALUES ('t1', 'owner')", "UNIQUE constraint failed: token.id"),
@@ -363,10 +361,10 @@ fn a_constraint_failure_is_refused() {
 #[test]
 fn a_busy_writer_is_unavailable_until_the_lock_is_released() {
     let a = Db::with(&with_token());
-    a.b.write(&machine(A), |u| u.conn().busy_timeout(Duration::ZERO).map_err(fault)).unwrap();
+    a.b.write(|u| u.conn().busy_timeout(Duration::ZERO).map_err(fault)).unwrap();
     let lock = Connection::open(a.path()).unwrap();
     lock.execute_batch("BEGIN IMMEDIATE").unwrap();
-    let insert = || a.b.write(&machine(A), |u| u.conn().execute("INSERT INTO token VALUES ('a', 'writer')", []).map_err(fault));
+    let insert = || a.b.write(|u| u.conn().execute("INSERT INTO token VALUES ('a', 'writer')", []).map_err(fault));
     assert_eq!(kind(insert()), FaultKind::Unavailable);
     lock.execute_batch("ROLLBACK").unwrap();
     assert_eq!(insert(), Ok(1));
@@ -383,10 +381,10 @@ fn an_invalid_database_filename_is_refused() {
 #[test]
 fn a_read_is_one_snapshot_while_writes_commit_beside_it() {
     let a = Db::new();
-    notes::write(&a.b, &Side::Project, &note("n1", "one")).unwrap();
+    notes::write(&a.b, &note("n1", "one")).unwrap();
     let r = a.b.read(|view| {
         let before = a.b.note(view, "n1")?;
-        std::thread::scope(|s| s.spawn(|| notes::write(&a.b, &Side::Project, &note("n2", "two"))).join().unwrap())?;
+        std::thread::scope(|s| s.spawn(|| notes::write(&a.b, &note("n2", "two"))).join().unwrap())?;
         Ok::<_, Fault>((before, a.b.note(view, "n2")?))
     });
     assert_eq!(r, Ok((Some(note("n1", "one")), None)));
@@ -398,14 +396,14 @@ fn a_panic_inside_a_unit_writes_nothing_and_the_backend_goes_on() {
     let a = Db::new();
     let hook = listen(&a.b);
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        a.b.write(&Side::Project, |u| -> Result<(), Fault> {
+        a.b.write(|u| -> Result<(), Fault> {
             notes::add(&a.b, u, &note("n1", "one"))?;
             panic!("the caller's code panics")
         })
     }));
     assert!(r.is_err(), "it panicked");
     assert_eq!(notes::read(&a.b, "n1"), Ok(None));
-    assert_eq!(notes::write(&a.b, &Side::Project, &note("n1", "one")), Ok(true));
+    assert_eq!(notes::write(&a.b, &note("n1", "one")), Ok(true));
     assert_eq!(calls(&hook), told(&[&["note"]]));
 }
 
@@ -414,7 +412,7 @@ fn nested_write_is_refused_before_waiting_for_the_writer() {
     let (done, wait) = mpsc::channel();
     std::thread::spawn(move || {
         let a = Db::new();
-        done.send(a.b.write(&Side::Project, |_| notes::write(&a.b, &Side::Project, &note("n", "nested")))).unwrap();
+        done.send(a.b.write(|_| notes::write(&a.b, &note("n", "nested")))).unwrap();
     });
     assert_eq!(kind(wait.recv_timeout(Duration::from_secs(5)).expect("nested write blocked")), FaultKind::Refused);
 }
@@ -424,6 +422,6 @@ fn nested_reads_and_writes_are_refused_inside_a_view_or_unit() {
     let a = Db::new();
     let nested_read = || notes::read(&a.b, "n");
     assert_eq!(kind(a.b.read(|_| nested_read())), FaultKind::Refused);
-    assert_eq!(kind(a.b.read(|_| notes::write(&a.b, &Side::Project, &note("n", "nested")))), FaultKind::Refused);
-    assert_eq!(kind(a.b.write(&Side::Project, |_| nested_read())), FaultKind::Refused);
+    assert_eq!(kind(a.b.read(|_| notes::write(&a.b, &note("n", "nested")))), FaultKind::Refused);
+    assert_eq!(kind(a.b.write(|_| nested_read())), FaultKind::Refused);
 }

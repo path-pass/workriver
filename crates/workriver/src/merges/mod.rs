@@ -15,7 +15,7 @@ pub use store::{MergeRequest, MergeResult, Outcome, RequestState, Way};
 use store::{Own, Port};
 use std::collections::{HashMap, HashSet};
 
-use workriver_unit::{Backend, Fault, Side};
+use workriver_unit::{Backend, Fault};
 
 use crate::access::chat::{self, Place, Poster};
 use crate::access::{Action, Caller, Error, Row, Target, Why, authorize};
@@ -50,7 +50,8 @@ const O: Own = Own(());
 
 /// The messages `merges` posts, each in the unit that writes its record, all in the intent's
 /// channel (chat.md 7), each showing that record; each takes who posts ([`Poster`]: the
-/// author's chat scope as `access` builds it, the side the unit was opened for). [`ChatPosts`] writes them through the chat crate. Each
+/// author's chat scope as `access` builds it). [`ChatPosts`] writes them through the chat
+/// crate. Each
 /// returns the message's id and what its delivery row, written in the same unit, asks after
 /// the commit. A post chat refuses refuses the command.
 pub trait Posts<B: Backend>: Send + Sync {
@@ -67,12 +68,12 @@ pub struct Merges<'a, B: Backend> {
     pub posts: &'a dyn Posts<B>,
 }
 
-/// Who a command's posts are by, in the unit opened for its side: built with the rest, but
+/// Who a command's posts are by: built with the rest, but
 /// answered for only when the command posts, so one that posts nothing needs no chat scope.
 type Author = Result<Poster, Error>;
 
-fn author(p: &crate::access::Principal<'_>, side: &Side) -> Result<Author, Error> {
-    Ok(chat::scope(p).map(|scope| Poster { scope, side: side.clone() }))
+fn author(p: &crate::access::Principal<'_>) -> Result<Author, Error> {
+    Ok(chat::scope(p).map(|scope| Poster { scope }))
 }
 
 fn found<T>(what: &str, id: &impl std::fmt::Display, t: Option<T>) -> Result<T, Error> {
@@ -92,8 +93,7 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
     /// caller's agent row is on this machine. `f` gets the author's scope: the principal
     /// stays in its view.
     fn team_side<T>(&self, c: &Caller<'_, B>, id: &MergeRequestId, action: Action, f: impl Fn(&mut B::Unit<'_>, Author, &Row, Intent, MergeRequest) -> Result<T, Error>) -> Result<T, Error> {
-        let side = Side::Machine(self.here.me.clone());
-        self.b.write(&side, |unit| {
+        self.b.write(|unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let request = found("merge request", id, self.b.request(O, view, id)?)?;
@@ -103,7 +103,7 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
             if request.machine != self.here.me {
                 return Err(Error::Invalid(format!("{row}: merge request {id} is machine {}'s", request.machine).into()));
             }
-            let by = author(&p, &side)?;
+            let by = author(&p)?;
             f(unit, by, row, intent, request)
         })
     }
@@ -113,8 +113,7 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
     /// Names one exact candidate commit; a line that moved is a new request. Posts it to the
     /// manager in the intent's channel. Returns the request, and the agents to tell `more`.
     pub fn request(&self, c: &Caller<'_, B>, line: &LineId, branch: &str, head_sha: &str) -> Result<(MergeRequestId, More), Error> {
-        let side = Side::Machine(self.here.me.clone());
-        self.b.write(&side, |unit| {
+        self.b.write(|unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let l = found("line", line, work::line(self.b, view, line)?)?;
@@ -122,7 +121,7 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
             let row = authorize(&p, Action::MergeRequest, &Target::intent(&intent.project, &intent.id))?;
             work::require_on_machine(&p, &self.here.me, row)?;
             work::require_working(self.b, view, &self.here.me, row, &intent.id)?;
-            let by = author(&p, &side)?;
+            let by = author(&p)?;
             if l.state != LineState::Closed {
                 return Err(Error::Invalid(format!("{row}: line {} is {:?}, not closed", l.no, l.state).into()));
             }
@@ -157,7 +156,7 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
             if request.state != RequestState::Requested {
                 return Err(Error::Invalid(format!("{row}: merge request {id} is withdrawn").into()));
             }
-            if self.b.result(O, B::view(unit), id, &request.machine)?.is_some() {
+            if self.b.result(O, B::view(unit), id)?.is_some() {
                 return Err(Error::Invalid(format!("{row}: merge request {id} has a result").into()));
             }
             request.state = RequestState::Withdrawn;
@@ -184,7 +183,7 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
     fn record(&self, c: &Caller<'_, B>, id: &MergeRequestId, outcome: Outcome) -> Result<More, Error> {
         self.team_side(c, id, Action::MergeResult, |unit, by, row, intent, request| {
             let view = B::view(unit);
-            if let Some(r) = self.b.result(O, view, id, &request.machine)? {
+            if let Some(r) = self.b.result(O, view, id)? {
                 return if r.outcome == outcome { Ok(More::new()) } else { Err(Error::Invalid(format!("{row}: merge request {id} has a result already").into())) };
             }
             work::require_working(self.b, view, &self.here.me, row, &intent.id)?;

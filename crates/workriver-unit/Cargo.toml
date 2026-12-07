@@ -1,6 +1,6 @@
 [package]
 name = "workriver-unit"
-description = "The unit of work every storage port names: Backend, its unit and view, Side, Fault; and the ids: MachineId, AgentId, MessageId, ProjectId, IntentId. Canonical UUIDv7 generation."
+description = "The unit of work every storage port names: Backend, its unit and view, Fault; and the ids: MachineId, AgentId, MessageId, ProjectId, IntentId. Canonical UUIDv7 generation."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

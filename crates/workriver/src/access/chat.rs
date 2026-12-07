@@ -1,12 +1,10 @@
 //! What `access` builds for chat (chat.md sections 2, 4 and 5): a scope, who acts, what it
-//! may read and where it may post; and the routing
-//! of a post, its one recipient and the side that answers for it. The types are the chat
-//! crate's; `access` keeps the rules: section 5's table, who may reach whom, the owner of a
-//! channel. Chat filters with the scope and looks up nothing but `team_of`.
+//! may read and where it may post; and the routing of a post, its one recipient. The types
+//! are the chat crate's; `access` keeps the rules: section 5's table, who may reach whom, the
+//! owner of a channel. Chat filters with the scope and looks up nothing but `team_of`.
 
 use workriver_chat::{self as wc, Refusal};
 pub use workriver_chat::{Channel, Place, Places, Recipient, Routing, Scope};
-use workriver_unit::Side;
 
 use super::inventory::AgentRef;
 use super::{BlindTask, Error, Principal, Role, Who, Why, consistent};
@@ -110,12 +108,10 @@ pub fn holds(places: &Places, project: Option<&ProjectId>, place: &Place, messag
 }
 
 /// Who posts a record's message, as the command that writes the record knows it in its
-/// unit: the author's scope, and the side the unit was opened for, said where it was
-/// opened (chat.md 4).
+/// unit: the author's scope (chat.md 4).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Poster {
     pub scope: Scope,
-    pub side: Side,
 }
 
 /// What the caller resolved of a place, in the same transaction, for routing a post there.
@@ -126,8 +122,8 @@ pub struct PlaceFacts {
     pub team: Option<(ProjectId, MachineId)>,
 }
 
-/// The routing of a post by `by` to `place`, naming `asked` (or none): the recipient and
-/// its side. `agent` is the row of the agent `asked` names, when it names one. The user's
+/// The routing of a post by `by` to `place`, naming `asked` (or none): the recipient.
+/// `agent` is the row of the agent `asked` names, when it names one. The user's
 /// post without an @ goes to the channel's owner; a recipient the author may not reach
 /// refuses the post, with the reason. Authorizing the post itself is `authorize`'s (W22,
 /// W23, T18, T19); this assumes it passed.
@@ -154,13 +150,10 @@ pub fn routing(by: &Scope, place: &Place, asked: Option<&Recipient>, facts: &Pla
         _ => None,
     };
     reachable(by, place, project, &recipient, named)?;
-    let side = match &recipient {
-        Recipient::Human => None,
-        Recipient::Manager => Some(Side::Project),
-        Recipient::Teamlead => Some(Side::Machine(team.cloned().ok_or_else(|| Error::Invalid(Why::new("chat.no_teamlead_in_project_channel", "the project's channel has no teamlead")))?)),
-        Recipient::Agent(_) => named.map(|a| if a.role == Role::Manager { Side::Project } else { Side::Machine(a.machine.clone()) }),
-    };
-    Ok(Routing { recipient: Some(recipient), side })
+    if recipient == Recipient::Teamlead && team.is_none() {
+        return Err(Error::Invalid(Why::new("chat.no_teamlead_in_project_channel", "the project's channel has no teamlead")));
+    }
+    Ok(Routing { recipient: Some(recipient) })
 }
 
 /// Whether the author may reach the recipient in this place (chat.md sections 2 and 5;

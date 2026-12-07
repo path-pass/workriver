@@ -11,7 +11,7 @@ use workriver::access::{Caller, Error, Role};
 use workriver::ids::{Fresh, InputId, IntentId, TaskId};
 use workriver::projects::{self, Approvals, Here, NewProject};
 use workriver::work::{self, *};
-use workriver_unit::{Backend, Read, Side};
+use workriver_unit::{Backend, Read};
 
 fn not_allowed<T: std::fmt::Debug>(r: Result<T, Error>) {
     assert!(matches!(r, Err(Error::NotAllowed(_))), "{r:?}");
@@ -581,7 +581,7 @@ fn t6a_makes_a_blind_reviews_worker_and_gives_it_the_review_in_one_unit() {
 
 /// data.md 2 (services.md 11.3 step 1): the stand's claims of a teamlead (X1) and of a blind
 /// review's worker (T6a) take the agent's machine from the intent's delegation, not from the
-/// side of the unit they are made in.
+/// machine that makes them.
 #[test]
 fn the_stands_claims_take_the_agents_machine_from_the_intent() {
     let w = World::new();
@@ -593,18 +593,12 @@ fn the_stands_claims_take_the_agents_machine_from_the_intent() {
     w.n.raw().execute("UPDATE intent SET machine_id = ?1 WHERE id = ?2", [there.as_str(), t.intent.as_str()]).unwrap();
     // Claude installed on B alone, as B would have synced it.
     w.installed(&["claude"]);
-    w.n.raw()
-        .execute(
-            "UPDATE machine_harness SET machine_id = ?1, owner = ?1 WHERE machine_id = ?2 AND harness = 'claude'",
-            [there.as_str(), w.n.me.as_str()],
-        )
-        .unwrap();
-    let here = Side::Machine(w.n.me.clone());
-    let lead = w.n.b.write(&here, |u| w.n.stand.claim_teamlead(u, &w.project, &t.intent, &model("codex", None), None)).unwrap();
+    node::store::move_harness(&w.n.raw(), "claude", w.n.me.as_str(), there.as_str());
+    let lead = w.n.b.write(|u| w.n.stand.claim_teamlead(u, &w.project, &t.intent, &model("codex", None), None)).unwrap();
     assert_eq!(w.n.row_of(&lead).machine, there, "the teamlead runs where its intent is delegated");
     let row = workriver::access::rows().iter().find(|r| r.id == "T6a").unwrap();
     let new = NewWorker { name: "reviewer".into(), harness: "claude".into(), model: None, dir: None };
-    let made = w.n.b.write(&here, |u| w.n.stand.claim_worker(u, row, &w.project, &t.intent, &new, &t.lead.id, &blind)).unwrap();
+    let made = w.n.b.write(|u| w.n.stand.claim_worker(u, row, &w.project, &t.intent, &new, &t.lead.id, &blind)).unwrap();
     assert_eq!(w.n.row_of(&made).machine, there, "the blind worker runs where its intent is delegated");
 }
 
@@ -629,11 +623,10 @@ fn x17_a_gate_waits_when_its_predecessors_are_delivered_and_x5_answers_it() {
     assert_eq!(task_of(&w, &w.user, &gate).unwrap().task.state, TaskState::Waiting);
     // inputs' X5, in its unit: waiting → answered, with the answer.
     let answer = InputId::new();
-    let me = w.n.me.clone();
-    w.n.b.write(&Side::Machine(me), |u| work::answer_gate(w.n.b, u, &gate, GateResult::Pass, &answer)).unwrap();
+    w.n.b.write(|u| work::answer_gate(w.n.b, u, &gate, GateResult::Pass, &answer)).unwrap();
     let d = task_of(&w, &w.user, &gate).unwrap();
     assert_eq!((d.task.state, d.task.result, d.task.answer), (TaskState::Answered, Some(GateResult::Pass), Some(answer.clone())));
-    let again = w.n.b.write(&Side::Machine(w.n.me.clone()), |u| work::answer_gate(w.n.b, u, &gate, GateResult::Fail, &answer));
+    let again = w.n.b.write(|u| work::answer_gate(w.n.b, u, &gate, GateResult::Fail, &answer));
     invalid(again, "not a waiting gate");
 }
 
@@ -868,7 +861,7 @@ fn x1_a_second_start_request_after_the_claim_is_refused_and_makes_no_second_laun
     let here = Here { me: mid(B) };
     let work = w.n.work(&here);
     let lead = work.start_team(&id).unwrap().unwrap();
-    w.n.b.write(&Side::Machine(here.me.clone()), |u| work::launched(w.n.b, u, &here.me, &id, Err("no harness"))).unwrap();
+    w.n.b.write(|u| work::launched(w.n.b, u, &here.me, &id, Err("no harness"))).unwrap();
     w.n.set_life(&lead, "stopped", false, None);
     w.work().start_team_again(&w.user, &id).unwrap();
     assert_eq!(work.start_team(&id).unwrap(), Some(lead.clone()));
@@ -1074,7 +1067,7 @@ fn failed_on_b(w: &World) -> (Here, IntentId, workriver::ids::AgentId) {
     w.work().delegate(&w.mc, &id, &mid(B), None, None).unwrap();
     let here = Here { me: mid(B) };
     let lead = w.n.work(&here).start_team(&id).unwrap().unwrap();
-    w.n.b.write(&Side::Machine(here.me.clone()), |u| work::launched(w.n.b, u, &here.me, &id, Err("no harness"))).unwrap();
+    w.n.b.write(|u| work::launched(w.n.b, u, &here.me, &id, Err("no harness"))).unwrap();
     w.n.set_life(&lead, "stopped", false, None);
     (here, id, lead)
 }
@@ -1088,7 +1081,7 @@ fn x1_a_retry_after_the_launch_completed_is_refused() {
     let (here, id, lead) = failed_on_b(&w);
     w.work().start_team_again(&w.user, &id).unwrap();
     assert_eq!(w.n.work(&here).start_team(&id).unwrap(), Some(lead.clone()));
-    w.n.b.write(&Side::Machine(here.me.clone()), |u| work::launched(w.n.b, u, &here.me, &id, Ok(()))).unwrap();
+    w.n.b.write(|u| work::launched(w.n.b, u, &here.me, &id, Ok(()))).unwrap();
     w.n.set_life(&lead, "running", false, None);
     // A second retry, as from a page that still shows the failed team.
     invalid(w.work().start_team_again(&w.user, &id), "neither closed nor stopped");

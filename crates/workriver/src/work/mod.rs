@@ -37,7 +37,7 @@ pub use store::{Evidence, Finding, FindingState, GateResult, Intent, IntentState
 use std::collections::HashMap;
 
 use store::{Own, Port};
-use workriver_unit::{Backend, Fault, FaultKind, Read, Side};
+use workriver_unit::{Backend, Fault, FaultKind, Read};
 
 use crate::access::chat::{self, Channel, Place, Poster, Scope};
 use crate::access::{Action, AgentRef, BlindTask, Caller, Error, Principal, Role, Row, Sight, Target, TaskRef, Thing, Who, Why, authorize, sight};
@@ -167,8 +167,7 @@ pub struct NewWorker {
 
 /// The messages `work` posts, each in the unit that writes its record (X9, chat.md 6 and 7),
 /// one method per kind. Each takes who posts ([`Poster`]: the author's chat scope as
-/// `access` builds it, its turn when the entry knows it for certain, the side the unit was
-/// opened for), the place, and the records the message is about. Each returns the message's
+/// `access` builds it, its turn when the entry knows it for certain), the place, and the records the message is about. Each returns the message's
 /// id and what its delivery row, written in the same unit, asks after the commit (nothing
 /// for a post to the user or to nobody). A post chat refuses refuses the command.
 pub trait Posts<B: Backend>: Send + Sync {
@@ -188,10 +187,10 @@ pub trait Posts<B: Backend>: Send + Sync {
     /// A gate that waits, in its thread, to the user.
     fn gate_waits(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId) -> Result<(MessageId, Done), Error>;
     /// A delegated intent abandoned, or superseded by `superseded_by`, in its channel, to
-    /// the teamlead. Written in the project's side (W14, W15).
+    /// the teamlead (W14, W15).
     fn intent_ended(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, intent: &IntentId, superseded_by: Option<&IntentId>) -> Result<(MessageId, Done), Error>;
     /// The record card of a started to-do, in the project's channel (decision 134). No
-    /// recipient. Written in the project's side (W18a).
+    /// recipient (W18a).
     fn todo_started(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, todo: &TodoId, text: &str) -> Result<(MessageId, Done), Error>;
 }
 
@@ -244,9 +243,8 @@ pub fn thread(intent: &Intent, task: &Task) -> Place {
 struct Acting {
     who: Who,
     agent: Option<AgentId>,
-    /// The author of what it posts, in the unit opened for `side`: its chat scope, as
-    /// `access` builds it, and the turn the call was made in when the entry knows it for
-    /// certain (chat.md 4). Built with the rest, but a command answers for it only when it
+    /// The author of what it posts: its chat scope, as `access` builds it, and the turn the
+    /// call was made in when the entry knows it for certain (chat.md 4). Built with the rest, but a command answers for it only when it
     /// posts: one that posts nothing needs no chat scope ([`Acting::poster`]).
     poster: Result<Poster, Error>,
 }
@@ -258,14 +256,14 @@ impl Acting {
     }
 }
 
-fn acting(p: &Principal<'_>, side: &Side) -> Result<Acting, Error> {
-    let poster = chat::scope(p).map(|scope| Poster { scope, side: side.clone() });
+fn acting(p: &Principal<'_>) -> Result<Acting, Error> {
+    let poster = chat::scope(p).map(|scope| Poster { scope });
     Ok(Acting { who: p.who(), agent: p.agent_id().cloned(), poster })
 }
 
-/// workriver itself, the author of a system message in a unit opened for `side`: no turn.
-fn system(side: &Side) -> Result<Poster, Error> {
-    Ok(Poster { scope: chat::scope(&Principal::workriver())?, side: side.clone() })
+/// workriver itself, the author of a system message: no turn.
+fn system() -> Result<Poster, Error> {
+    Ok(Poster { scope: chat::scope(&Principal::workriver())? })
 }
 
 fn task_target(intent: &Intent, task: &Task) -> Target {
@@ -384,13 +382,12 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
 
     /// A write of one intent by the user or a manager: binds, resolves, authorizes.
     fn intent_write<T>(&self, c: &Caller<'_, B>, id: &IntentId, action: Action, f: impl Fn(&mut B::Unit<'_>, Acting, &Row, Intent) -> Result<T, Error>) -> Result<T, Error> {
-        let side = Side::Project;
-        self.b.write(&side, |unit| {
+        self.b.write(|unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let intent = self.intent(view, id)?;
             let row = authorize(&p, action, &Target::intent(&intent.project, id))?;
-            let by = acting(&p, &side)?;
+            let by = acting(&p)?;
             f(unit, by, row, intent)
         })
     }
@@ -444,7 +441,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// W8 `intent add`: the user or the project's manager; the project open. The teamlead's
     /// harness and model are the project's unless given.
     pub fn add_intent(&self, c: &Caller<'_, B>, project: &ProjectId, new: &NewIntent) -> Result<IntentId, Error> {
-        self.b.write(&Side::Project, |unit| {
+        self.b.write(|unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let proj = found("project", project, projects::project(self.b, view, project)?)?;
@@ -582,15 +579,14 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// with W14's message, and the new one made in its project, with `supersedes`. Returns
     /// the new one, and the agents to tell `more`.
     pub fn supersede(&self, c: &Caller<'_, B>, old: &IntentId, new: &NewIntent, note: Option<&str>) -> Result<(IntentId, More), Error> {
-        let side = Side::Project;
-        self.b.write(&side, |unit| {
+        self.b.write(|unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let before = self.intent(view, old)?;
             let target = Target::intent(&before.project, old).and(Target::project(&before.project));
             let row = authorize(&p, Action::IntentSupersede, &target)?;
             open(row, &before)?;
-            let by = acting(&p, &side)?;
+            let by = acting(&p)?;
             let after = self.make(view, &before.project, new, Some(&before))?;
             self.b.insert_intent(O, unit, &after)?;
             let more = self.end(unit, &by, before, note, Some(&after.id))?;
@@ -601,7 +597,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// W16 `intent split`: a new intent made in the source's project with `split_from`; the
     /// source delegated. Nothing more is recorded or checked (README 7.2).
     pub fn split(&self, c: &Caller<'_, B>, source: &IntentId, new: &NewIntent) -> Result<IntentId, Error> {
-        self.b.write(&Side::Project, |unit| {
+        self.b.write(|unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let from = self.intent(view, source)?;
@@ -678,7 +674,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// the teamlead newly claimed, a hint only. Safe to run again.
     pub fn start_team(&self, id: &IntentId) -> Result<Option<AgentId>, Error> {
         let me = &self.here.me;
-        self.b.write(&Side::Machine(me.clone()), |unit| {
+        self.b.write(|unit| {
             let view = B::view(unit);
             let Some(intent) = self.b.intent(O, view, id)? else { return Ok(None) };
             if intent.state != IntentState::Delegated || intent.machine.as_ref() != Some(me) {
@@ -751,7 +747,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// not `closed`, for `agents` to close; run again, it names only those still not closed.
     pub fn stop_team(&self, id: &IntentId) -> Result<Vec<AgentId>, Error> {
         let me = &self.here.me;
-        self.b.write(&Side::Machine(me.clone()), |unit| {
+        self.b.write(|unit| {
             let view = B::view(unit);
             let intent = self.b.intent(O, view, id)?;
             let Some(mut team) = self.b.team(O, view, id, me)? else { return Ok(Vec::new()) };
@@ -774,14 +770,13 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// intent's channel to the manager and finishes the team, in one unit. Returns the
     /// handoff, and the agents to tell `more`.
     pub fn finish_team(&self, c: &Caller<'_, B>, id: &IntentId, handoff: &str) -> Result<(MessageId, More), Error> {
-        let side = Side::Machine(self.here.me.clone());
-        self.b.write(&side, |unit| {
+        self.b.write(|unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let intent = self.intent(view, id)?;
             let row = authorize(&p, Action::TeamFinish, &Target::intent(&intent.project, id))?;
             require_on_machine(&p, &self.here.me, row)?;
-            let by = acting(&p, &side)?;
+            let by = acting(&p)?;
             let mut team = self.working(view, row, id)?;
             nonempty("the handoff", handoff)?;
             if let Some(t) = self.b.unsettled_task(O, view, id)? {
@@ -813,7 +808,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// must be of the intent's project and active, and for a local path on this machine; a
     /// line with no repository produces no code and names no branch, base or worktree.
     pub fn add_line(&self, c: &Caller<'_, B>, intent: &IntentId, new: &NewLine) -> Result<LineId, Error> {
-        self.b.write(&Side::Machine(self.here.me.clone()), |unit| {
+        self.b.write(|unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let i = self.intent(view, intent)?;
@@ -871,8 +866,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
 
     /// A line of this machine's team, its intent, and the row that allows `action` on it.
     fn line_unit<T>(&self, c: &Caller<'_, B>, id: &LineId, action: Action, f: impl Fn(&mut B::Unit<'_>, Acting, &Row, Intent, Line) -> Result<T, Error>) -> Result<T, Error> {
-        let side = Side::Machine(self.here.me.clone());
-        self.b.write(&side, |unit| {
+        self.b.write(|unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let line = found("line", id, self.b.line(O, view, id)?)?;
@@ -884,7 +878,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let row = authorize(&p, action, &target)?;
             require_on_machine(&p, &self.here.me, row)?;
             self.working(view, row, &intent.id)?;
-            let by = acting(&p, &side)?;
+            let by = acting(&p)?;
             f(unit, by, row, intent, line)
         })
     }
@@ -967,8 +961,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// reviews are of its intent; only a review is blind or reviews; a cause is an accepted
     /// finding of its intent, which names this task as its fix when it names none yet.
     pub fn add_task(&self, c: &Caller<'_, B>, intent: &IntentId, new: &NewTask) -> Result<TaskId, Error> {
-        let side = Side::Machine(self.here.me.clone());
-        self.b.write(&side, |unit| {
+        self.b.write(|unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let i = self.intent(view, intent)?;
@@ -1004,7 +997,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             };
             let id = TaskId::new();
             let no = next(self.b.last_task_no(O, view, intent)?, "the intent's task number")?;
-            let sys = system(&side)?;
+            let sys = system()?;
             let (thread_root, _) = self.posts.task_made(unit, &sys, &channel(&i), &id, &new.title)?;
             let task = Task {
                 id: id.clone(),
@@ -1052,15 +1045,14 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         target: impl Fn(&B::View<'_>, &Intent, &Task) -> Result<Target, Error>,
         f: impl Fn(&mut B::Unit<'_>, Acting, &Row, Intent, Task) -> Result<T, Error>,
     ) -> Result<T, Error> {
-        let side = Side::Machine(self.here.me.clone());
-        self.b.write(&side, |unit| {
+        self.b.write(|unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let task = found("task", id, self.b.task(O, view, id)?)?;
             let intent = self.intent(view, &task.intent)?;
             let row = authorize(&p, action, &target(view, &intent, &task)?)?;
             require_on_machine(&p, &self.here.me, row)?;
-            let by = acting(&p, &side)?;
+            let by = acting(&p)?;
             f(unit, by, row, intent, task)
         })
     }
@@ -1260,7 +1252,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// T11 `finding decide`: the teamlead; the finding `open`; accepted, rejected or deferred.
     /// A fix is a task added with the finding as its cause.
     pub fn decide(&self, c: &Caller<'_, B>, id: &FindingId, decision: FindingState, note: Option<&str>) -> Result<(), Error> {
-        self.b.write(&Side::Machine(self.here.me.clone()), |unit| {
+        self.b.write(|unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let mut finding = found("finding", id, self.b.finding(O, view, id)?)?;
@@ -1302,8 +1294,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// Safe to run again.
     pub fn make_gate_wait(&self, id: &TaskId) -> Result<bool, Error> {
         let me = &self.here.me;
-        let side = Side::Machine(me.clone());
-        self.b.write(&side, |unit| {
+        self.b.write(|unit| {
             let view = B::view(unit);
             let Some(mut task) = self.b.task(O, view, id)? else { return Ok(false) };
             let intent = self.intent(view, &task.intent)?;
@@ -1317,7 +1308,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             if self.b.deps_of(O, view, std::slice::from_ref(id))?.iter().any(|(_, _, state)| *state != Some(TaskState::Delivered)) {
                 return Ok(false);
             }
-            let sys = system(&side)?;
+            let sys = system()?;
             let (_, _) = self.posts.gate_waits(unit, &sys, &thread(&intent, &task), id)?;
             task.state = TaskState::Waiting;
             self.b.update_task(O, unit, &task)?;
@@ -1401,7 +1392,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> TodoStarts<B> for Work<'_, B> {
     }
 
     fn card(&self, unit: &mut B::Unit<'_>, project: &ProjectId, todo: &TodoId, text: &str) -> Result<MessageId, Error> {
-        let sys = system(&Side::Project)?;
+        let sys = system()?;
         let (card, _) = self.posts.todo_started(unit, &sys, &Place::main(Channel::Project(project.clone())), todo, text)?;
         Ok(card)
     }

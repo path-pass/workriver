@@ -2,8 +2,8 @@
 //! unit that writes its record, routed there by `access`, and carries the record it shows.
 //! A record card has no recipient; a notice has its one. Who posts is the [`Poster`] the
 //! command made where it opened the unit: its scope, its turn (certain, or none: chat.md 4;
-//! workriver's own posts none), and the unit's side. A message to an agent or a role has its
-//! delivery row written by `delivery` in the same unit.
+//! workriver's own posts none). A message to an agent or a role has its delivery row written
+//! by `delivery` in the same unit.
 
 use workriver_chat::{Channel, Chat, ChatStore, RecordRef};
 

@@ -33,7 +33,7 @@ use workriver::delivery::{Ask, Carries, Kind, NewThing, NotWritten, Of, Order, O
 use workriver::ids::{AgentId, ThingId};
 use workriver::delivery::Turn;
 use workriver_chat::{Recipient, Who};
-use workriver_unit::{Backend, Side};
+use workriver_unit::Backend;
 
 struct Rng(u64);
 
@@ -56,7 +56,6 @@ impl Rng {
 #[derive(Clone, Debug, PartialEq)]
 struct Snap {
     kind: Kind,
-    owner: String,
     state: State,
     by: String,
     recipient: Option<String>,
@@ -68,34 +67,26 @@ struct Snap {
     no: i64,
 }
 
-type Rows = BTreeMap<(String, String), Snap>;
+type Rows = BTreeMap<String, Snap>;
 
 fn snapshot(k: &Keeper) -> Rows {
-    let raw = k.w.n.raw();
-    let mut st = raw
-        .prepare("SELECT thing_id, owner, kind, state, by, recipient, agent_id, generation, turn, request, order_no, no FROM delivery")
-        .unwrap();
-    st.query_map([], |r| {
-        Ok((
-            (r.get::<_, String>(0)?, r.get::<_, String>(1)?),
-            Snap {
-                owner: r.get(1)?,
-                kind: Kind::from_code(&r.get::<_, String>(2)?).unwrap(),
-                state: State::from_code(&r.get::<_, String>(3)?).unwrap(),
-                by: r.get(4)?,
-                recipient: r.get(5)?,
-                agent: r.get(6)?,
-                generation: r.get(7)?,
-                turn: r.get(8)?,
-                request: r.get(9)?,
-                order_no: r.get(10)?,
-                no: r.get(11)?,
-            },
-        ))
-    })
-    .unwrap()
-    .map(Result::unwrap)
-    .collect()
+    node::store::deliveries(&k.w.n.raw())
+        .into_iter()
+        .map(|r| {
+            (r.thing, Snap {
+                kind: Kind::from_code(&r.kind).unwrap(),
+                state: State::from_code(&r.state).unwrap(),
+                by: r.by,
+                recipient: r.recipient,
+                agent: r.agent,
+                generation: r.generation,
+                turn: r.turn,
+                request: r.request,
+                order_no: r.order_no,
+                no: r.no,
+            })
+        })
+        .collect()
 }
 
 fn notices(k: &Keeper) -> HashMap<String, usize> {
@@ -114,7 +105,7 @@ fn is_end(s: State) -> bool {
 
 /// The object a delivery's exclusion is about (B1): a message's agent; an answer's request,
 /// a stop's turn, a close's generation, each of its agent.
-type Object = (String, Kind, Option<String>, Option<u32>, Option<u32>, Option<i64>);
+type Object = (Kind, Option<String>, Option<u32>, Option<u32>, Option<i64>);
 
 fn object(s: &Snap) -> Object {
     let (g, t, q) = match s.kind {
@@ -123,7 +114,7 @@ fn object(s: &Snap) -> Object {
         Kind::Stop => (s.generation, s.turn, None),
         Kind::Close => (s.generation, None, None),
     };
-    (s.owner.clone(), s.kind, s.agent.clone(), g, t, q)
+    (s.kind, s.agent.clone(), g, t, q)
 }
 
 /// sidecar.md 3.4's action ids: each names its delivery.
@@ -148,17 +139,16 @@ fn name(k: Kind) -> &'static str {
 /// exclusion, what the sidecar carries, a message's take-back (read at the take while arrival
 /// stays), B6's order.
 #[allow(clippy::too_many_arguments)]
-fn expected(rows: &Rows, owner: &str, void: &HashSet<String>, agent: &AgentId, generation: u32, s: &Situation, carries: &Carries) -> Option<String> {
+fn expected(rows: &Rows, void: &HashSet<String>, agent: &AgentId, generation: u32, s: &Situation, carries: &Carries) -> Option<String> {
     let me = Some(agent.to_string());
     let busy = |o: &Object| rows.values().any(|r| &object(r) == o && r.state == State::Handed);
     rows.iter()
-        .filter(|((t, o), r)| {
-            o == owner
-                && r.agent == me
+        .filter(|(t, r)| {
+            r.agent == me
                 && r.state == State::Waiting
                 && carries.what.iter().any(|w| w == name(r.kind))
                 && !busy(&object(r))
-                && !void.contains(t)
+                && !void.contains(*t)
                 && match r.kind {
                     Kind::Message => s.free,
                     Kind::Answer => r.generation == Some(generation) && s.open.iter().any(|o| Some(*o as i64) == r.request),
@@ -167,7 +157,7 @@ fn expected(rows: &Rows, owner: &str, void: &HashSet<String>, agent: &AgentId, g
                 }
         })
         .min_by_key(|(_, r)| (r.order_no, r.no))
-        .map(|((t, _), r)| action(t, r))
+        .map(|(t, r)| action(t, r))
 }
 
 /// What section 4's rows say a report gives to the delivery it names, from the state it was
@@ -210,7 +200,7 @@ fn turn_said(r: &Snap) -> Vec<State> {
 }
 
 /// An expectation to hold after the step: these rows in one of these states.
-type Expect = Vec<((String, String), Vec<State>)>;
+type Expect = Vec<(String, Vec<State>)>;
 
 struct Sim {
     k: Keeper,
@@ -238,14 +228,6 @@ impl Sim {
 
     fn generation(&self, a: &AgentId) -> u32 {
         self.k.objects.with(|m| m.present[a])
-    }
-
-    fn me(&self) -> Side {
-        self.k.me()
-    }
-
-    fn owner(&self) -> String {
-        self.k.w.n.me.to_string()
     }
 
     fn step(&mut self) {
@@ -301,7 +283,7 @@ impl Sim {
             agent: a.clone(),
             generation,
         };
-        let _ = self.k.on(&self.me(), |d, u| d.arrive(u, &new));
+        let _ = self.k.on(|d, u| d.arrive(u, &new));
     }
 
     fn take(&mut self, a: &AgentId, g: u32) {
@@ -315,13 +297,13 @@ impl Sim {
             what.push("prompt".into());
         }
         let carries = Carries { what, answers: vec!["option".into()] };
-        let want = expected(&self.rows, &self.owner(), &self.void, a, g, &s, &carries);
-        let got: Option<Ask> = self.k.on(&self.me(), |d, u| d.take(u, a, g, &s, &carries)).0;
+        let want = expected(&self.rows, &self.void, a, g, &s, &carries);
+        let got: Option<Ask> = self.k.on(|d, u| d.take(u, a, g, &s, &carries)).0;
         assert_eq!(got.as_ref().map(|a| a.action.clone()), want, "5: the first that can be attempted, by the two numbers");
         if let Some(ask) = got {
             assert_eq!(ask.generation, g);
             let now = snapshot(&self.k);
-            let recorded = now.iter().any(|((t, o), r)| *o == self.owner() && action(t, r) == ask.action && r.state == State::Handed && r.agent.as_deref() == Some(a.as_str()));
+            let recorded = now.iter().any(|(t, r)| action(t, r) == ask.action && r.state == State::Handed && r.agent.as_deref() == Some(a.as_str()));
             assert!(recorded, "3: {} is recorded handed to {a} before it is given", ask.action);
         }
     }
@@ -331,8 +313,8 @@ impl Sim {
         let mine: Vec<(String, Snap)> = self
             .rows
             .iter()
-            .filter(|((_, o), r)| *o == self.owner() && r.agent.as_deref() == Some(a.as_str()) && matches!(r.state, State::Handed | State::Unknown))
-            .map(|((t, _), r)| (t.clone(), r.clone()))
+            .filter(|(_, r)| r.agent.as_deref() == Some(a.as_str()) && matches!(r.state, State::Handed | State::Unknown))
+            .map(|(t, r)| (t.clone(), r.clone()))
             .collect();
         if mine.is_empty() {
             return;
@@ -355,31 +337,31 @@ impl Sim {
         ];
         let report = reports[self.rng.below(reports.len())].clone();
         let mut states = said(r.kind, r.state, &report);
-        let _ = self.k.on(&self.me(), |d, u| d.report(u, a, &action(t, r), report.clone()));
+        let _ = self.k.on(|d, u| d.report(u, a, &action(t, r), report.clone()));
         // The sidecar's `closed`, a fact of the start, sometimes after it: every close of that
         // start that has not ended, waiting or handed, is `effect` (rows 6c, 13).
         if r.kind == Kind::Close && self.rng.chance(30) {
-            let _ = self.k.on(&self.me(), |d, u| d.closed(u, a, g));
+            let _ = self.k.on(|d, u| d.closed(u, a, g));
             if r.generation == Some(g) {
                 states = states.into_iter().map(|s| if matches!(s, State::Handed | State::Waiting) { State::Effect } else { s }).collect();
             }
         }
-        self.expect.push(((t.clone(), self.owner()), states));
+        self.expect.push((t.clone(), states));
     }
 
     fn turn_ended(&mut self, a: &AgentId, g: u32) {
         let turn = 1 + self.rng.below(3) as u32;
-        for ((t, o), r) in &self.rows {
-            if *o == self.owner() && r.agent.as_deref() == Some(a.as_str()) && r.kind == Kind::Stop && r.generation == Some(g) && r.turn == Some(turn) {
-                self.expect.push(((t.clone(), o.clone()), turn_said(r)));
+        for (t, r) in &self.rows {
+            if r.agent.as_deref() == Some(a.as_str()) && r.kind == Kind::Stop && r.generation == Some(g) && r.turn == Some(turn) {
+                self.expect.push((t.clone(), turn_said(r)));
             }
         }
         self.k.objects.with(|m| m.turns_ended.insert((a.clone(), g, turn)));
-        let _ = self.k.on(&self.me(), |d, u| d.turn_ended(u, &Turn { agent: a.clone(), generation: g, n: turn }));
+        let _ = self.k.on(|d, u| d.turn_ended(u, &Turn { agent: a.clone(), generation: g, n: turn }));
     }
 
     fn take_back(&mut self) {
-        let mine: Vec<(String, Snap)> = self.rows.iter().filter(|((_, o), _)| *o == self.owner()).map(|((t, _), r)| (t.clone(), r.clone())).collect();
+        let mine: Vec<(String, Snap)> = self.rows.iter().map(|(t, r)| (t.clone(), r.clone())).collect();
         if mine.is_empty() {
             return;
         }
@@ -392,13 +374,13 @@ impl Sim {
         let user = n.user_of();
         let scope = n.b.read(|v| workriver::access::chat::scope(&user.principal(v)?)).unwrap();
         let id = workriver::ids::MessageId::parse(&t).unwrap();
-        if n.b.write(&Side::Project, |u| n.chat.request_void(u, &scope, id.clone()).map_err(workriver::access::Error::from)).is_err() {
+        if n.b.write(|u| n.chat.request_void(u, &scope, id.clone()).map_err(workriver::access::Error::from)).is_err() {
             return;
         }
         self.void.insert(t);
-        let state = self.k.on(&self.me(), |d, u| d.take_back(u, &thing)).0;
+        let state = self.k.on(|d, u| d.take_back(u, &thing)).0;
         if self.rng.chance(50) {
-            let _ = self.k.on(&self.me(), |d, u| d.take_backs(u, 50));
+            let _ = self.k.on(|d, u| d.take_backs(u, 50));
         }
         assert!(state.is_some());
     }
@@ -406,7 +388,7 @@ impl Sim {
     fn request_ended(&mut self, a: &AgentId, g: u32) {
         let request = self.rng.below(3) as u64;
         self.k.objects.with(|m| m.ended.insert(request));
-        let _ = self.k.on(&self.me(), |d, u| d.gone(u, &Of::Request { agent: a.clone(), generation: g, request }, Reason::RequestEnded));
+        let _ = self.k.on(|d, u| d.gone(u, &Of::Request { agent: a.clone(), generation: g, request }, Reason::RequestEnded));
     }
 
     /// Another agent holds the teamlead role: the one before is closed, by the system, and
@@ -429,19 +411,19 @@ impl Sim {
                 agent: old.clone(),
                 generation: g,
             };
-            let _ = self.k.on(&self.me(), |d, u| d.arrive(u, &close));
+            let _ = self.k.on(|d, u| d.arrive(u, &close));
         }
         self.k.objects.with(|m| m.teamlead = Some(next.clone()));
-        let _ = self.k.on(&self.me(), |d, u| d.claim(u, &Recipient::Teamlead, &self.k.w.project, Some(&self.c.team.intent)));
+        let _ = self.k.on(|d, u| d.claim(u, &Recipient::Teamlead, &self.k.w.project, Some(&self.c.team.intent)));
     }
 
     /// The start is known dead: what was handed to it is not knowable (row 17), its close is
     /// the daemon's (row 18) and is swept; the agent comes back at the next start.
     fn restart(&mut self, a: &AgentId, g: u32) {
-        let mut done = self.k.on(&self.me(), |d, u| d.dead(u, a, g));
-        done.sweep.extend(self.k.on(&self.me(), |d, u| d.daemon_take(u, a, g)).sweep);
+        let mut done = self.k.on(|d, u| d.dead(u, a, g));
+        done.sweep.extend(self.k.on(|d, u| d.daemon_take(u, a, g)).sweep);
         for s in &done.sweep {
-            let _ = self.k.on(&self.me(), |d, u| d.swept(u, &s.agent, s.generation, &s.action));
+            let _ = self.k.on(|d, u| d.swept(u, &s.agent, s.generation, &s.action));
         }
         self.swept = Some((a.clone(), g));
         self.k.objects.with(|m| {
@@ -449,7 +431,7 @@ impl Sim {
             m.closed.retain(|(x, _)| x != a);
         });
         if self.k.objects.with(|m| m.teamlead.as_ref() == Some(a)) {
-            let _ = self.k.on(&self.me(), |d, u| d.claim(u, &Recipient::Teamlead, &self.k.w.project, Some(&self.c.team.intent)));
+            let _ = self.k.on(|d, u| d.claim(u, &Recipient::Teamlead, &self.k.w.project, Some(&self.c.team.intent)));
         }
     }
 
@@ -469,9 +451,8 @@ impl Sim {
             }
         }
         self.checked += moves.len();
-        for (key, r) in &now {
-            let t = &key.0;
-            let before = self.rows.get(key);
+        for (t, r) in &now {
+            let before = self.rows.get(t);
             if let Some(b) = before {
                 assert_eq!((b.kind, b.order_no, b.no, &b.by), (r.kind, r.order_no, r.no, &r.by), "{t}: the kind and the two numbers never change");
             }
@@ -483,7 +464,7 @@ impl Sim {
         }
         // 4: one attempt of a kind on an object.
         let mut busy: HashMap<Object, Vec<&String>> = HashMap::new();
-        for ((t, _), r) in &now {
+        for (t, r) in &now {
             if r.state == State::Handed {
                 busy.entry(object(r)).or_default().push(t);
             }
@@ -493,7 +474,7 @@ impl Sim {
         }
         // 7: the sender of what did not get through is told once; nobody else.
         let told = notices(&self.k);
-        for ((t, _), r) in &now {
+        for (t, r) in &now {
             if matches!(r.state, State::NoEffect | State::Unknown | State::Moot) {
                 self.failed.insert(t.clone());
             }
@@ -520,15 +501,15 @@ impl Sim {
         // 9: what the table says.
         for (key, states) in self.expect.drain(..) {
             let got = now.get(&key).map(|r| r.state);
-            assert!(got.is_some_and(|s| states.contains(&s)), "9: {} is {got:?}, the table says one of {states:?}", key.0);
+            assert!(got.is_some_and(|s| states.contains(&s)), "9: {key} is {got:?}, the table says one of {states:?}");
         }
         // 10: nothing of the agent is handed, nothing of a dead start waits, but messages.
         if let Some((a, g)) = self.swept.take() {
             let left: Vec<_> = now
                 .iter()
-                .filter(|((_, o), r)| *o == self.owner() && r.agent.as_deref() == Some(a.as_str()))
+                .filter(|(_, r)| r.agent.as_deref() == Some(a.as_str()))
                 .filter(|(_, r)| r.state == State::Handed || (r.kind != Kind::Message && r.state == State::Waiting && r.generation == Some(g)))
-                .map(|((t, _), r)| (t.clone(), r.kind, r.state))
+                .map(|(t, r)| (t.clone(), r.kind, r.state))
                 .collect();
             assert!(left.is_empty(), "10: generation {g} of {a} left {left:?}");
         }
@@ -581,7 +562,6 @@ fn the_model_hands_by_the_two_numbers_only() {
     let a = AgentId::parse("0193a000-0000-7000-8000-0000000000a1").unwrap();
     let row = |order_no, no| Snap {
         kind: Kind::Message,
-        owner: "m".into(),
         state: State::Waiting,
         by: "human".into(),
         recipient: Some(format!("agent:{a}")),
@@ -592,10 +572,10 @@ fn the_model_hands_by_the_two_numbers_only() {
         order_no,
         no,
     };
-    let rows: Rows = [(("t1".to_string(), "m".to_string()), row(4000, 1)), (("t2".to_string(), "m".to_string()), row(1000, 3)), (("t3".to_string(), "m".to_string()), row(1000, 2))].into_iter().collect();
+    let rows: Rows = [("t1".to_string(), row(4000, 1)), ("t2".to_string(), row(1000, 3)), ("t3".to_string(), row(1000, 2))].into_iter().collect();
     let carries = Carries { what: vec!["prompt".into()], answers: Vec::new() };
     let free = Situation { free: true, turn: None, open: Vec::new() };
-    assert_eq!(expected(&rows, "m", &HashSet::new(), &a, 1, &free, &carries), Some(format!("prompt:t3/agent:{a}")));
+    assert_eq!(expected(&rows, &HashSet::new(), &a, 1, &free, &carries), Some(format!("prompt:t3/agent:{a}")));
 }
 
 #[test]

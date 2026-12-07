@@ -3,8 +3,8 @@
 //!
 //! The store's connection is not `Sync`, so the store is behind a lock; reads run beside it
 //! on read-only connections of their own. A unit is the write connection inside the store's
-//! transaction, with the side it was opened for; a view is a connection inside a transaction:
-//! a write's or a reader's. Writes are serial, so a closure runs once.
+//! transaction; a view is a connection inside a transaction: a write's or a reader's. Writes
+//! are serial, so a closure runs once.
 
 use std::cell::Cell;
 use std::io::Write;
@@ -13,7 +13,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 use rusqlite::{Connection, Transaction, TransactionBehavior};
-use workriver_unit::{Backend, Fault, FaultKind, Side};
+use workriver_unit::{Backend, Fault, FaultKind};
 
 use crate::error::{Error, Result};
 use crate::read::ReadHandle;
@@ -56,11 +56,9 @@ pub struct Sqlite {
     listeners: RwLock<Vec<Arc<Listener>>>,
 }
 
-/// One write of the SQLite backend: the write connection inside the store's transaction, the
-/// side it was opened for, and a view of the same connection, so the unit reads its own
-/// writes.
+/// One write of the SQLite backend: the write connection inside the store's transaction, and
+/// a view of the same connection, so the unit reads its own writes.
 pub struct Unit<'a> {
-    side: &'a Side,
     view: View<'a>,
 }
 
@@ -68,25 +66,6 @@ impl<'a> Unit<'a> {
     /// The write connection, inside the store's transaction.
     pub fn conn(&self) -> &'a Connection {
         self.view.conn
-    }
-
-    /// The text of the side this unit was opened for, which the `owner` column of the rows
-    /// it writes carries ([`owner_of`]).
-    pub fn owner(&self) -> String {
-        owner_of(self.side)
-    }
-
-    pub fn side(&self) -> &Side {
-        self.side
-    }
-}
-
-/// The text of a side in an `owner` column: `hub` for the project's side, the machine's id
-/// for a machine's.
-pub fn owner_of(side: &Side) -> String {
-    match side {
-        Side::Project => "hub".to_string(),
-        Side::Machine(id) => id.as_str().to_string(),
     }
 }
 
@@ -118,13 +97,13 @@ impl Backend for Sqlite {
     type View<'a> = View<'a>;
 
     /// Runs `f` once, in one write transaction.
-    fn write<T, E: From<Fault>>(&self, side: &Side, f: impl Fn(&mut Unit<'_>) -> Result<T, E>) -> Result<T, E> {
+    fn write<T, E: From<Fault>>(&self, f: impl Fn(&mut Unit<'_>) -> Result<T, E>) -> Result<T, E> {
         Callback::check()?;
         let (out, tables) = {
             let store = self.store();
             match store.write(|conn| {
                 let _callback = Callback::enter();
-                f(&mut Unit { side, view: View { conn } }).map_err(Carried::Caller)
+                f(&mut Unit { view: View { conn } }).map_err(Carried::Caller)
             }) {
                 Ok(done) => done,
                 Err(Carried::Store(e)) => return Err(Fault::from(e).into()),

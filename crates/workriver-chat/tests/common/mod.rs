@@ -10,7 +10,7 @@ use tempfile::TempDir;
 use workriver_chat::*;
 use workriver_store::rusqlite::{self, Connection, params};
 use workriver_store::{Schema, Sqlite, Table, Version, fault};
-use workriver_unit::{Backend, Fault, FaultKind, Side};
+use workriver_unit::{Backend, Fault, FaultKind};
 
 pub const X: &str = "0193a000-0000-7000-8000-0000000000bb";
 
@@ -30,10 +30,6 @@ pub const OTHER_LEAD: &str = "0193a000-0000-7000-8000-0000000000f4";
 
 pub fn mid(id: &str) -> MachineId {
     MachineId::parse(id).unwrap()
-}
-
-pub fn on(id: &str) -> Side {
-    Side::Machine(mid(id))
 }
 
 pub fn agent(id: &str) -> AgentId {
@@ -58,11 +54,11 @@ pub fn team_of(_: &Sqlite, _: &<Sqlite as Backend>::View<'_>, i: &IntentId) -> R
 }
 
 /// Another owner's record, written in the same unit as a post (chat.md 4).
-const TASK: Table = Table { name: "task", columns: &["id", "owner", "thread_root"], key: &["id"] };
+const TASK: Table = Table { name: "task", columns: &["id", "thread_root"], key: &["id"] };
 
 fn step(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch(
-        "CREATE TABLE task(id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, thread_root TEXT);",
+        "CREATE TABLE task(id TEXT NOT NULL PRIMARY KEY, thread_root TEXT);",
     )
 }
 
@@ -106,23 +102,23 @@ impl Node {
         Connection::open(self.path()).unwrap()
     }
 
-    pub fn write<T>(&self, side: &Side, f: impl Fn(&mut U<'_>) -> Result<T>) -> Result<T> {
-        self.b.write(side, f)
+    pub fn write<T>(&self, f: impl Fn(&mut U<'_>) -> Result<T>) -> Result<T> {
+        self.b.write(f)
     }
 
     pub fn read<T>(&self, f: impl Fn(&<Sqlite as Backend>::View<'_>) -> Result<T>) -> Result<T> {
         self.b.read(f)
     }
 
-    /// Posts in a unit of `side` and gives the message's id.
-    pub fn post(&self, side: &Side, scope: &Scope, place: Place, text: &str, routing: Routing) -> Result<MessageId> {
-        Ok(self.posted(side, scope, place, text, routing)?.0)
+    /// Posts in a unit of its own and gives the message's id.
+    pub fn post(&self, scope: &Scope, place: Place, text: &str, routing: Routing) -> Result<MessageId> {
+        Ok(self.posted(scope, place, text, routing)?.0)
     }
 
-    /// Posts in a unit of `side` and gives what the post returned: the id, and what a
+    /// Posts in a unit of its own and gives what the post returned: the id, and what a
     /// delivery row is written from.
-    pub fn posted(&self, side: &Side, scope: &Scope, place: Place, text: &str, routing: Routing) -> Result<(MessageId, Option<Addressed>)> {
-        self.write(side, |u| Ok(self.chat.post(u, scope, place.clone(), text, routing.clone(), None)?.take()))
+    pub fn posted(&self, scope: &Scope, place: Place, text: &str, routing: Routing) -> Result<(MessageId, Option<Addressed>)> {
+        self.write(|u| Ok(self.chat.post(u, scope, place.clone(), text, routing.clone(), None)?.take()))
     }
 
     pub fn page(&self, scope: &Scope, place: Place) -> Page {
@@ -139,10 +135,10 @@ impl Node {
 
     /// Writes the stand-in task and its announcing message in one unit, and fails after
     /// both when `fail`.
-    pub fn make_task(&self, side: &Side, id: &str, fail: bool) -> Result<MessageId> {
-        self.write(side, |u| {
+    pub fn make_task(&self, id: &str, fail: bool) -> Result<MessageId> {
+        self.write(|u| {
             let (root, _) = self.chat.post(u, &system(), intent_main(), &format!("task {id}"), Routing::default(), Some(RecordRef { kind: "task".into(), id: id.into() }))?.take();
-            u.conn().execute("INSERT INTO task(id, owner, thread_root) VALUES (?1, ?2, ?3)", params![id, u.owner(), root.as_str()]).map_err(fault)?;
+            u.conn().execute("INSERT INTO task(id, thread_root) VALUES (?1, ?2)", params![id, root.as_str()]).map_err(fault)?;
             if fail {
                 return Err(Error::Fault(Fault::new(FaultKind::Refused, "the rule refused after both")));
             }
@@ -211,20 +207,20 @@ pub fn blind(root: &MessageId) -> Scope {
     scope(Who::Agent { id: agent(REVIEWER), role: Role::Worker }, Places::Thread { intent: intent(INTENT), root: root.clone() })
 }
 
-pub fn to(a: &str, side: Side) -> Routing {
-    Routing { recipient: Some(Recipient::Agent(agent(a))), side: Some(side) }
+pub fn to(a: &str) -> Routing {
+    Routing { recipient: Some(Recipient::Agent(agent(a))) }
 }
 
 pub fn to_lead() -> Routing {
-    Routing { recipient: Some(Recipient::Teamlead), side: Some(on(X)) }
+    Routing { recipient: Some(Recipient::Teamlead) }
 }
 
 pub fn to_manager() -> Routing {
-    Routing { recipient: Some(Recipient::Manager), side: Some(Side::Project) }
+    Routing { recipient: Some(Recipient::Manager) }
 }
 
 pub fn to_user() -> Routing {
-    Routing { recipient: Some(Recipient::Human), side: None }
+    Routing { recipient: Some(Recipient::Human) }
 }
 
 pub fn refused<T: std::fmt::Debug>(r: Result<T>) -> Refusal {

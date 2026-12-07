@@ -19,7 +19,7 @@ use workriver::projects::{self, ProjectsStore, Source};
 use workriver::work::Kind;
 use workriver_chat::{Recipient, Who};
 use workriver_store::{Sqlite, Table};
-use workriver_unit::{Backend, Side};
+use workriver_unit::Backend;
 
 /// Counts the notices `watch` gives from now on.
 fn heard(watch: impl FnOnce(Box<dyn Fn() + Send + Sync>)) -> Notices {
@@ -194,7 +194,7 @@ fn deliveries_are_told_of_a_message_taken_back_and_not_of_others() {
         &commits,
         &workriver::delivery::sqlite::part().versions[0].tables,
         || {
-            let _ = k.on(&Side::Project, |d, u| d.take_back(u, &thing(&sent)));
+            let _ = k.on(|d, u| d.take_back(u, &thing(&sent)));
         },
         || {
             projects::add_repository(k.w.n.b, &k.w.user, &k.w.project, "docs", &Source::Remote { url: "https://example.org/docs.git".into() }).unwrap();
@@ -209,7 +209,7 @@ fn a_unit_that_matches_no_row_brings_no_notice() {
     let w = World::new();
     let notices = heard(|f| ProjectsStore::watch(w.n.b, f));
     w.n.b
-        .write(&Side::Project, |u| {
+        .write(|u| {
             u.conn().execute("UPDATE repository SET name = name WHERE id = 'none'", []).map_err(workriver_store::fault)?;
             u.conn().execute("DELETE FROM project_machine WHERE project_id = 'none'", []).map_err(workriver_store::fault)
         })
@@ -223,7 +223,7 @@ fn a_refused_command_brings_no_notice() {
     let w = World::new();
     let t = w.team("one");
     let notices = heard(|f| workriver::work::watch(w.n.b, f));
-    let refused: Result<(), workriver_unit::Fault> = w.n.b.write(&Side::Project, |u| {
+    let refused: Result<(), workriver_unit::Fault> = w.n.b.write(|u| {
         u.conn().execute("UPDATE intent SET title = 'changed' WHERE id = ?1", [t.intent.as_str()]).map_err(workriver_store::fault)?;
         Err(workriver_unit::Fault::new(workriver_unit::FaultKind::Refused, "refused after it wrote"))
     });

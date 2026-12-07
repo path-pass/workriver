@@ -570,13 +570,7 @@ fn w3_a_machine_local_path_is_not_a_remote_source() {
 fn a_stored_repository_name_or_path_that_breaks_the_rules_is_broken_storage() {
     for (name, kind, source, machine) in [("a/b", "remote", "https://example.org/a.git", None), ("app", "local", "src/manual", Some(B))] {
         let w = world();
-        w.n.raw()
-            .execute(
-                "INSERT INTO repository(id, owner, created_at, updated_at, project_id, name, source_kind, source, source_machine, state)
-                 VALUES (?1, 'hub', '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z', ?2, ?3, ?4, ?5, ?6, 'active')",
-                workriver_store::rusqlite::params![RepositoryId::new().as_str(), w.project.as_str(), name, kind, source, machine],
-            )
-            .unwrap();
+        node::store::repository(&w.n.raw(), RepositoryId::new().as_str(), w.project.as_str(), name, kind, source, machine);
         let r = rd::repositories(&w.n, &w.user, &w.project);
         assert!(matches!(&r, Err(Error::Fault(f)) if f.kind == workriver_unit::FaultKind::Broken), "{name} {source}: {r:?}");
     }

@@ -4,7 +4,7 @@
 use std::fmt;
 
 pub use workriver_unit::{AgentId, IntentId, MachineId, MessageId, ProjectId, Read};
-use workriver_unit::{Backend, Fault, Side};
+use workriver_unit::{Backend, Fault};
 
 /// A message's place in its channel (chat.md 3.1), given when it is written: one above the
 /// channel's highest. Counts from 1 within a channel, its threads included.
@@ -133,7 +133,7 @@ pub enum Recipient {
     Human,
     /// That agent and no other, for ever.
     Agent(AgentId),
-    /// The role: resolved to an agent by the side that answers for it (chat.md 2).
+    /// The role: resolved to the agent that holds it (chat.md 2).
     Manager,
     Teamlead,
 }
@@ -165,9 +165,6 @@ impl Recipient {
 pub struct Routing {
     /// The one @, or none.
     pub recipient: Option<Recipient>,
-    /// The side that answers for the recipient: `Project` for the manager, the agent's or
-    /// the team's machine otherwise; none for the user and for no recipient.
-    pub side: Option<Side>,
 }
 
 /// The structured record a system message shows (chat.md section 7).
@@ -317,9 +314,6 @@ pub struct Unread {
 pub struct Addressed {
     pub message: MessageId,
     pub recipient: Recipient,
-    /// The side that answers for the recipient: the routing's at the post; a row's own
-    /// side when read back ([`crate::Chat::addressed_one`]).
-    pub side: Side,
     pub project: ProjectId,
     pub place: Place,
     pub author: Author,
@@ -363,7 +357,7 @@ pub enum Refusal {
     /// A reply cannot be a root: no threads within threads.
     RootIsReply,
     EmptyText,
-    /// The recipient and its side do not fit the author, the place or each other.
+    /// The recipient does not fit the author or the place.
     Routing(&'static str),
     /// Only the user has this (a read position, a void, the unread counts, a
     /// subscription).

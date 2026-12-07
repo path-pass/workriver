@@ -1,9 +1,9 @@
 //! The port of `work` (code.md 4.5): its records and their reads and writes, in its own
 //! terms, and its change notice. The module is private: outside `work` the port is the bound
 //! [`super::WorkStore`] and nothing more, and every method takes [`Own`], which only `work`
-//! can make, so not even generic code holding that bound can call one (code.md 4.5 item 2). An intent is the project's record: a unit that writes it
-//! is opened for the project's side. Everything else here is the team's work, written by
-//! the team's machine: a unit that writes it is opened for that machine's side (data.md 2).
+//! can make, so not even generic code holding that bound can call one (code.md 4.5 item 2).
+//! An intent is the project's record. Everything else here is the team's work, written by
+//! the team's machine (data.md 2).
 
 use workriver_unit::{Backend, Fault};
 

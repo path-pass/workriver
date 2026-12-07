@@ -23,7 +23,7 @@ use workriver_sidecar::file::Step;
 use workriver_sidecar::protocol::{self as p, Decoded, FromDaemon, ToDaemon};
 use workriver_sidecar::testing::Rig;
 use workriver_store::Sqlite;
-use workriver_unit::{Backend, Side};
+use workriver_unit::Backend;
 
 // ---- the machine: what the runtime does, as the test holds it ----------------------------
 
@@ -233,10 +233,6 @@ impl T {
 
     pub fn x(&self) -> AgentId {
         self.crew.x.id.clone()
-    }
-
-    pub fn me(&self) -> Side {
-        self.k.me()
     }
 
     /// A consumer begun as at the daemon's start: its queue empty.
@@ -519,17 +515,7 @@ impl T {
             .query_row("SELECT state FROM delivery WHERE thing_id = ?1 AND agent_id IS NOT NULL", [thing], |r| r.get(0))
             .unwrap_or_else(|e| panic!("[record] {} given with no delivery row: {e}", request.action));
         assert_eq!(state, "handed", "[record] {} given before handed", request.action);
-        let earlier: Vec<String> = raw
-            .prepare(
-                "SELECT w.thing_id FROM delivery w JOIN delivery h ON h.owner = w.owner AND h.agent_id = w.agent_id
-                 WHERE h.thing_id = ?1 AND h.kind = 'message' AND w.kind = 'message' AND w.state = 'waiting'
-                   AND (w.order_no < h.order_no OR (w.order_no = h.order_no AND w.no < h.no))",
-            )
-            .unwrap()
-            .query_map([thing], |r| r.get(0))
-            .unwrap()
-            .map(Result::unwrap)
-            .collect();
+        let earlier = super::store::waiting_before(&raw, thing);
         assert!(earlier.is_empty(), "[order] {} handed before the earlier {earlier:?}", request.action);
     }
 
@@ -619,7 +605,7 @@ impl T {
     /// The same, for a thing the test named before.
     pub fn order_of(&self, a: &AgentId, g: u32, order: Order, thing: ThingId) -> ThingId {
         let new = NewThing { order, thing, origin: Origin::Row, by: Sender::User, project: self.k.w.project.clone(), intent: Some(self.crew.team.intent.clone()), agent: a.clone(), generation: g };
-        let done = self.k.w.n.b.write(&self.me(), |u| self.d.arrive(u, &new)).unwrap();
+        let done = self.k.w.n.b.write(|u| self.d.arrive(u, &new)).unwrap();
         self.tell(Event::More { agents: done.more.into_iter().collect() });
         self.run();
         new.thing
@@ -630,7 +616,7 @@ impl T {
     }
 
     pub fn row(&self, thing: &ThingId) -> Delivery {
-        self.k.w.n.b.read(|v| self.d.delivery(v, &self.me(), thing)).unwrap().unwrap_or_else(|| panic!("no delivery of {thing}"))
+        self.k.w.n.b.read(|v| self.d.delivery(v, thing)).unwrap().unwrap_or_else(|| panic!("no delivery of {thing}"))
     }
 
     pub fn state(&self, thing: &ThingId) -> (State, Option<Reason>) {

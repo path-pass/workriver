@@ -6,7 +6,7 @@
 //! nothing more. Each method takes [`Own`], which only this crate can make, so not even
 //! generic code holding that bound can call one (code.md 4.5 item 2).
 
-use workriver_unit::{Backend, Fault, Side};
+use workriver_unit::{Backend, Fault};
 
 use crate::model::{Addressed, Author, IntentId, Kind, Message, MessageId, Pos, ProjectId, Recipient, RecordRef};
 
@@ -100,12 +100,12 @@ pub trait Port: Backend {
     /// after `after`, by `pos`.
     fn unread_rows(&self, own: Own, view: &Self::View<'_>, place: &MentionPlace, after: Pos, n: u32, cut: Cut) -> Result<Vec<Message>, Fault>;
 
-    /// One message to an agent or a role, by id, with `side` as the side that answers for its
-    /// recipient; none when it is not here or has no agent or role as recipient.
-    fn addressed_one(&self, own: Own, view: &Self::View<'_>, id: &MessageId, side: &Side) -> Result<Option<Addressed>, Fault>;
+    /// One message to an agent or a role, by id; none when it is not here or has no agent or
+    /// role as recipient.
+    fn addressed_one(&self, own: Own, view: &Self::View<'_>, id: &MessageId) -> Result<Option<Addressed>, Fault>;
 
-    /// Sets the user's request to void the message. The side that keeps its delivery decides
-    /// what became of it (delivery.md 4.2).
+    /// Sets the user's request to void the message. Delivery decides what became of it
+    /// (delivery.md 4.2).
     fn void(&self, own: Own, unit: &mut Self::Unit<'_>, id: &MessageId) -> Result<(), Fault>;
 
     /// Moves the user's read position of a place up to `upto`; it never moves back.

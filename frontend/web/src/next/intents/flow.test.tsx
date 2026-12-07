@@ -12,8 +12,8 @@ import '@/i18n/next'
 import type { Task } from '../api/types'
 import { shapeKey, shapeOf, taskName, type Shape } from './graph'
 import { lay, type Placed } from './layout'
-import { Hub } from '../api/live'
-import { HubContext } from '../api/useLive'
+import { Live } from '../api/live'
+import { LiveContext } from '../api/useLive'
 import { LAYOUT_BOUND_MS, LayoutTimedOut, LayouterContext, useLaidOut, WorkerLayouter, type Layouter, type LayoutState } from './laid'
 import { flowAria, LayoutLine } from './Flow'
 import { useIntentText } from './text'
@@ -31,8 +31,8 @@ vi.mock('../api/calls', () => ({
     return ids.map(id => ({ id, text: `what ${id} taught\nmore` }))
   },
 }))
-const hub = new Hub({ hidden: () => false }, () => 0)
-const withHub = (n: React.ReactNode) => <HubContext.Provider value={hub}>{n}</HubContext.Provider>
+const live = new Live({ hidden: () => false }, () => 0)
+const withLive = (n: React.ReactNode) => <LiveContext.Provider value={live}>{n}</LiveContext.Provider>
 
 let root: Root, host: HTMLDivElement
 beforeEach(() => {
@@ -383,7 +383,7 @@ describe('the line key (page.md 5.1)', () => {
   it('lists the lines in the order they were made, and a click picks one', () => {
     const picks: string[] = []
     localStorage.removeItem('workriver.next.line-key-folded')
-    act(() => root.render(withHub(<LineKey project="p" lines={lines} requests={[]} picked={null} pick={l => picks.push(l)} />)))
+    act(() => root.render(withLive(<LineKey project="p" lines={lines} requests={[]} picked={null} pick={l => picks.push(l)} />)))
     expect([...host.querySelectorAll('[data-line]')].map(e => e.getAttribute('data-line'))).toEqual(['l1', 'l2'])
     act(() => host.querySelector<HTMLButtonElement>('[data-line="l2"] button')!.click())
     expect(picks).toEqual(['l2'])
@@ -391,7 +391,7 @@ describe('the line key (page.md 5.1)', () => {
 
   it('folds to a few words that say the picked line, and remembers it', () => {
     localStorage.removeItem('workriver.next.line-key-folded')
-    act(() => root.render(withHub(<LineKey project="p" lines={lines} requests={[]} picked="l2" pick={() => {}} />)))
+    act(() => root.render(withLive(<LineKey project="p" lines={lines} requests={[]} picked="l2" pick={() => {}} />)))
     act(() => host.querySelector<HTMLButtonElement>('[data-fold]')!.click())
     expect(host.querySelector('[data-line-key]')!.hasAttribute('data-folded')).toBe(true)
     expect(host.textContent).toContain('2 lines · only feat/pdf-fonts')
@@ -402,7 +402,7 @@ describe('the line key (page.md 5.1)', () => {
     const spikes = Array.from({ length: 120 }, (_, k) => ({ id: `s${k}`, intent: 'i', no: k + 1, title: `spike ${k}`, repository: null, branch: `spike/s${k}`, state: 'closed' as const, handoff: `m${k}` }))
     read.beginnings = []
     localStorage.removeItem('workriver.next.line-key-folded')
-    act(() => root.render(withHub(<LineKey project="p" lines={spikes} requests={[]} picked={null} pick={() => {}} />)))
+    act(() => root.render(withLive(<LineKey project="p" lines={spikes} requests={[]} picked={null} pick={() => {}} />)))
     await act(async () => {})
     expect(read.beginnings, 'one read of the key, of every handoff it shows').toHaveLength(1)
     expect(read.beginnings[0]).toHaveLength(120)

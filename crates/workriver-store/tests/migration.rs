@@ -9,7 +9,7 @@ use workriver_store::{Error, Schema, Sqlite, Version};
 #[test]
 fn a_cancelled_migration_keeps_the_previous_version() {
     let a = Db::new();
-    a.sql("INSERT INTO note VALUES ('n1', 'hub', 'one')").unwrap();
+    a.sql("INSERT INTO note VALUES ('n1', 'one')").unwrap();
     let notes = a.notes();
     let v2 = Schema::new(vec![
         Version { tables: vec![NOTE, COUNTER], step: create_v1 },
@@ -26,7 +26,7 @@ fn a_cancelled_migration_keeps_the_previous_version() {
 #[test]
 fn a_replacement_transaction_cannot_finish_a_rolled_back_backfill() {
     let a = Db::new();
-    a.sql("INSERT INTO note VALUES ('n1', 'hub', 'before')").unwrap();
+    a.sql("INSERT INTO note VALUES ('n1', 'before')").unwrap();
     let notes = a.notes();
     let v2 = Schema::new(vec![
         Version { tables: vec![NOTE, COUNTER], step: create_v1 },

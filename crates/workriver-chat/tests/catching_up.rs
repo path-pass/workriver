@@ -3,24 +3,23 @@
 //! unit that wrote it (chat.md 3.1), so a position is a `pos` and nothing else.
 //!
 //! One machine writes everything (one writer): the worker's posts, the user's inputs and the
-//! system's notices, each in a unit of the side its caller opens.
+//! system's notices, each in a unit its caller opens.
 
 mod common;
 
 use common::*;
 use workriver_chat::*;
-use workriver_unit::Side;
 
 fn worker_post(n: &Node, place: Place, text: &str) -> MessageId {
-    n.post(&on(X), &worker(), place, text, Routing::default()).unwrap()
+    n.post(&worker(), place, text, Routing::default()).unwrap()
 }
 
 fn input(n: &Node, text: &str) -> MessageId {
-    n.post(&Side::Project, &user(), intent_main(), text, to(WORKER, on(X))).unwrap()
+    n.post(&user(), intent_main(), text, to(WORKER)).unwrap()
 }
 
 fn notice(n: &Node, text: &str) -> MessageId {
-    n.post(&on(X), &system(), intent_main(), text, Routing::default()).unwrap()
+    n.post(&system(), intent_main(), text, Routing::default()).unwrap()
 }
 
 fn back(n: &Node, before: Option<Cursor>, limit: u32) -> Page {

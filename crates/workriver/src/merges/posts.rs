@@ -1,9 +1,8 @@
 //! `merges`' [`Posts`] over the chat crate (chat.md 7): every notice in the intent's channel,
 //! posted in the unit that writes its record, routed there by `access`, carrying the record
 //! it is about: a request its request, a result the result (keyed by its request). Who
-//! posts is the [`Poster`] the command made where it opened the unit: its scope and the
-//! unit's side, the team's machine's. Each message's delivery row is written by `delivery`
-//! in the same unit.
+//! posts is the [`Poster`] the command made where it opened the unit: its scope. Each
+//! message's delivery row is written by `delivery` in the same unit.
 
 use workriver_chat::{Channel, Chat, ChatStore, RecordRef};
 

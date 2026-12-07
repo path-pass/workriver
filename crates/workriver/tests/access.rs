@@ -10,7 +10,7 @@ use node::*;
 use workriver::access::chat::{self, Channel, Place, PlaceFacts, Places, Recipient, Routing, Scope};
 use workriver::access::{self, AccessChanged, AccessStore, AgentRow, BlindTask, Bound, Caller, Connection, End, Error, Principal, Role, Sight, Standing, Thing, Who};
 use workriver::ids::{AgentId, Fresh, IntentId, ProjectId, TaskId};
-use workriver_unit::{Backend, Side};
+use workriver_unit::Backend;
 
 fn not_authenticated<T: std::fmt::Debug>(r: Result<T, Error>, says: &str) {
     match r {
@@ -22,8 +22,8 @@ fn not_authenticated<T: std::fmt::Debug>(r: Result<T, Error>, says: &str) {
 #[test]
 fn the_user_s_standing_token_is_made_once_and_gives_the_user() {
     let n = Node::new(A);
-    let first = access::standing(n.b, &n.me, Standing::User).unwrap();
-    let again = access::standing(n.b, &n.me, Standing::User).unwrap();
+    let first = access::standing(n.b, Standing::User).unwrap();
+    let again = access::standing(n.b, Standing::User).unwrap();
     assert_eq!(first, again);
     assert_eq!(first.expose().len(), 64);
     // Never printed: its Debug shows nothing of it.
@@ -39,7 +39,7 @@ fn tokens_are_local_records_and_are_noticed() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let s = Arc::clone(&seen);
     n.b.watch(Box::new(move |c: AccessChanged| s.lock().unwrap().push(c)));
-    access::standing(n.b, &n.me, Standing::User).unwrap();
+    access::standing(n.b, Standing::User).unwrap();
     n.agent_token(&agent(Role::Worker, &ProjectId::new(), Some(&IntentId::new()), &n.me));
     assert_eq!(*seen.lock().unwrap(), vec![AccessChanged { tokens: true }; 2]);
 }
@@ -80,18 +80,18 @@ fn a_new_generation_or_a_close_ends_the_tokens_with_the_reason() {
     let n = Node::new(A);
     let row = agent(Role::Worker, &ProjectId::new(), Some(&IntentId::new()), &n.me);
     let g1 = n.agent_token(&row);
-    let sidecar = n.b.write(&Side::Machine(n.me.clone()), |u| access::issue(n.b, u, &Bound::Sidecar { agent: row.id.clone(), generation: 1 })).unwrap();
+    let sidecar = n.b.write(|u| access::issue(n.b, u, &Bound::Sidecar { agent: row.id.clone(), generation: 1 })).unwrap();
     let row2 = access::AgentRef { generation: 2, ..row.clone() };
     let g2 = n.agent_token(&row2);
     let other = n.agent_token(&agent(Role::Worker, &ProjectId::new(), Some(&IntentId::new()), &n.me));
 
-    let ended = n.b.write(&Side::Machine(n.me.clone()), |u| access::end(n.b, u, &row.id, End::NewGeneration(2))).unwrap();
+    let ended = n.b.write(|u| access::end(n.b, u, &row.id, End::NewGeneration(2))).unwrap();
     assert_eq!(ended, 2);
     not_authenticated(access::authenticate(n.b, &g1), "the agent started generation 2");
     not_authenticated(access::authenticate(n.b, sidecar.expose()), "the agent started generation 2");
     assert!(access::authenticate(n.b, &g2).is_ok());
 
-    n.b.write(&Side::Machine(n.me.clone()), |u| access::end(n.b, u, &row.id, End::Closed)).unwrap();
+    n.b.write(|u| access::end(n.b, u, &row.id, End::Closed)).unwrap();
     not_authenticated(access::authenticate(n.b, &g2), "the agent was closed");
     // An ended token keeps the reason it ended for first.
     not_authenticated(access::authenticate(n.b, &g1), "the agent started generation 2");
@@ -103,7 +103,7 @@ fn a_new_generation_or_a_close_ends_the_tokens_with_the_reason() {
 fn only_an_agent_s_or_a_sidecar_s_token_is_issued_per_generation() {
     let n = Node::new(A);
     for bound in [Bound::User, Bound::Session] {
-        let r = n.b.write(&Side::Machine(n.me.clone()), |u| access::issue(n.b, u, &bound));
+        let r = n.b.write(|u| access::issue(n.b, u, &bound));
         assert!(matches!(r, Err(Error::Invalid(_))), "{r:?}");
     }
 }
@@ -114,7 +114,7 @@ fn a_sidecar_is_its_agent_s_on_the_connection_that_sent_hello() {
     let row = agent(Role::Worker, &ProjectId::new(), Some(&IntentId::new()), &n.me);
     let caller = n.sidecar_caller(&row);
     assert_eq!(n.with(&caller, |p| (p.who(), p.sidecar().map(|(a, g)| (a.clone(), g)))), (Who::Sidecar, Some((row.id.clone(), 1))));
-    let secret = n.b.write(&Side::Machine(n.me.clone()), |u| access::issue(n.b, u, &Bound::Sidecar { agent: row.id.clone(), generation: 1 })).unwrap();
+    let secret = n.b.write(|u| access::issue(n.b, u, &Bound::Sidecar { agent: row.id.clone(), generation: 1 })).unwrap();
     let other_connection = Caller::new(access::authenticate(n.b, secret.expose()).unwrap(), Connection::default(), n.facts);
     not_authenticated(n.bind(&other_connection), "hello");
     n.facts.close(&row.id);
@@ -263,19 +263,16 @@ fn the_user_without_an_at_goes_to_the_channel_s_owner() {
     let user = w.n.user_caller();
     assert_eq!(route(&w.n, &user, &w.project_channel(), None, &PlaceFacts::default(), None).unwrap(), Routing {
         recipient: Some(Recipient::Manager),
-        side: Some(Side::Project),
     });
     assert_eq!(route(&w.n, &user, &w.intent_channel(), None, &w.delegated(), None).unwrap(), Routing {
         recipient: Some(Recipient::Teamlead),
-        side: Some(Side::Machine(mid(B))),
     });
     assert_eq!(route(&w.n, &user, &w.thread(), None, &w.delegated(), None).unwrap().recipient, Some(Recipient::Teamlead));
     // An intent's channel is usable once the intent is delegated.
     assert!(matches!(route(&w.n, &user, &w.intent_channel(), None, &PlaceFacts::default(), None), Err(Error::Invalid(_))));
-    // The user as recipient: no delivery, so no side.
+    // The user as recipient.
     assert_eq!(route(&w.n, &w.n.agent_caller(&w.worker, None), &w.intent_channel(), Some(&Recipient::Human), &w.delegated(), None).unwrap(), Routing {
         recipient: Some(Recipient::Human),
-        side: None,
     });
 }
 
@@ -298,14 +295,14 @@ fn an_agent_without_an_at_prompts_nobody() {
 }
 
 #[test]
-fn a_named_agent_is_answered_for_by_the_side_it_lives_on() {
+fn a_named_agent_in_its_channel_is_the_recipient() {
     let w = chat_world();
     let user = w.n.user_caller();
     let to = |a: &access::AgentRef| Recipient::Agent(a.id.clone());
-    // @manager in an intent channel is the project's side.
-    assert_eq!(route(&w.n, &w.n.agent_caller(&w.worker, None), &w.intent_channel(), Some(&Recipient::Manager), &w.delegated(), None).unwrap().side, Some(Side::Project));
-    assert_eq!(route(&w.n, &user, &w.intent_channel(), Some(&to(&w.manager)), &w.delegated(), Some(&w.manager)).unwrap().side, Some(Side::Project));
-    assert_eq!(route(&w.n, &user, &w.intent_channel(), Some(&to(&w.worker)), &w.delegated(), Some(&w.worker)).unwrap().side, Some(Side::Machine(mid(B))));
+    // @manager in an intent channel.
+    assert_eq!(route(&w.n, &w.n.agent_caller(&w.worker, None), &w.intent_channel(), Some(&Recipient::Manager), &w.delegated(), None).unwrap().recipient, Some(Recipient::Manager));
+    assert_eq!(route(&w.n, &user, &w.intent_channel(), Some(&to(&w.manager)), &w.delegated(), Some(&w.manager)).unwrap().recipient, Some(to(&w.manager)));
+    assert_eq!(route(&w.n, &user, &w.intent_channel(), Some(&to(&w.worker)), &w.delegated(), Some(&w.worker)).unwrap().recipient, Some(to(&w.worker)));
     // A recipient not in that channel refuses the post, with the reason.
     let r = route(&w.n, &user, &w.intent_channel(), Some(&to(&w.stranger)), &w.delegated(), Some(&w.stranger));
     assert!(matches!(&r, Err(Error::Invalid(why)) if why.contains("not in this channel")), "{r:?}");
@@ -323,7 +320,7 @@ fn a_named_agent_is_answered_for_by_the_side_it_lives_on() {
 fn a_blind_worker_names_its_teamlead_or_nobody() {
     let w = chat_world();
     let blind = w.n.agent_caller(&w.worker, Some(w.blind.clone()));
-    assert_eq!(route(&w.n, &blind, &w.thread(), Some(&Recipient::Teamlead), &w.delegated(), None).unwrap().side, Some(Side::Machine(mid(B))));
+    assert_eq!(route(&w.n, &blind, &w.thread(), Some(&Recipient::Teamlead), &w.delegated(), None).unwrap().recipient, Some(Recipient::Teamlead));
     assert!(route(&w.n, &blind, &w.thread(), Some(&Recipient::Agent(w.teamlead.id.clone())), &w.delegated(), Some(&w.teamlead)).is_ok());
     assert_eq!(route(&w.n, &blind, &w.thread(), None, &w.delegated(), None).unwrap().recipient, None);
     for r in [Recipient::Human, Recipient::Manager] {
@@ -392,22 +389,22 @@ fn ids_made_one_after_another_sort_in_that_order() {
 #[test]
 fn a_session_is_the_user_until_it_is_signed_out() {
     let n = Node::new(A);
-    let standing = access::standing(n.b, &n.me, Standing::User).unwrap();
-    let session = access::sign_in(n.b, &n.me).unwrap();
+    let standing = access::standing(n.b, Standing::User).unwrap();
+    let session = access::sign_in(n.b).unwrap();
     assert_ne!(session, standing);
-    assert_ne!(access::sign_in(n.b, &n.me).unwrap(), session, "each sign-in is its own session");
+    assert_ne!(access::sign_in(n.b).unwrap(), session, "each sign-in is its own session");
     let c = access::authenticate(n.b, session.expose()).unwrap();
     assert_eq!(c.bound(), &Bound::Session);
     assert_eq!(n.bind(&Caller::new(c, Connection::default(), n.facts)), Ok(Who::User));
     // The standing token stays the oldest standing one, whatever sessions there are.
-    assert_eq!(access::standing(n.b, &n.me, Standing::User).unwrap(), standing);
+    assert_eq!(access::standing(n.b, Standing::User).unwrap(), standing);
     // Signing out ends that session and no other token.
-    assert!(access::sign_out(n.b, &n.me, session.expose()).unwrap());
+    assert!(access::sign_out(n.b, session.expose()).unwrap());
     not_authenticated(access::authenticate(n.b, session.expose()), "signed out");
     assert!(access::authenticate(n.b, standing.expose()).is_ok());
     // The standing token is not a session: it is not signed out.
-    assert!(matches!(access::sign_out(n.b, &n.me, standing.expose()), Err(Error::Invalid(_))));
+    assert!(matches!(access::sign_out(n.b, standing.expose()), Err(Error::Invalid(_))));
     assert!(access::authenticate(n.b, standing.expose()).is_ok());
     // A session already ended, or none, ends nothing.
-    assert!(!access::sign_out(n.b, &n.me, session.expose()).unwrap());
+    assert!(!access::sign_out(n.b, session.expose()).unwrap());
 }

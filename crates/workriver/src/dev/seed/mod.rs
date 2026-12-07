@@ -42,7 +42,7 @@ use anyhow::{Context, anyhow, bail};
 use fastrand::Rng;
 use workriver_chat::{Channel, Chat, Place, Recipient, Routing};
 use workriver_store::Sqlite;
-use workriver_unit::{Backend, Side};
+use workriver_unit::Backend;
 
 use super::stand::Stand;
 use crate::access::{self, AgentRef, Bound, Caller, Connection, Role, Standing};
@@ -127,10 +127,6 @@ impl Mach {
         Ok(Mach { me, name, data: data.to_path_buf(), root, b, chat, stand, here, posts, merge_posts, deliveries })
     }
 
-    fn side(&self) -> Side {
-        Side::Machine(self.me.clone())
-    }
-
     /// A message posted in the caller's unit with its delivery row, as a route posts one. No
     /// daemon runs while the generator writes: no sidecar is there to be told `more`.
     fn post(&self, u: &mut workriver_store::Unit<'_>, scope: &workriver_chat::Scope, place: Place, text: &str, routing: Routing) -> anyhow::Result<()> {
@@ -150,7 +146,7 @@ impl Mach {
     /// An agent's caller, from a token of its generation issued on its machine.
     fn caller(&self, a: &AgentRef) -> anyhow::Result<Calling> {
         let bound = Bound::Agent { agent: a.id.clone(), generation: a.generation };
-        let secret = self.b.write(&self.side(), |u| access::issue(self.b, u, &bound)).map_err(|e| anyhow!("a token for {}: {e}", a.id))?;
+        let secret = self.b.write(|u| access::issue(self.b, u, &bound)).map_err(|e| anyhow!("a token for {}: {e}", a.id))?;
         let cred = access::authenticate(self.b, secret.expose()).map_err(|e| anyhow!("{e}"))?;
         Ok(Caller::new(cred, Connection::default(), self.stand))
     }
@@ -160,7 +156,7 @@ impl Mach {
     }
 
     fn put_agent(&self, a: &Agent) -> anyhow::Result<()> {
-        Ok(self.b.write(&Side::Machine(a.machine.clone()), |u| agents::dev::put_agent(self.b, u, a))?)
+        Ok(self.b.write(|u| agents::dev::put_agent(self.b, u, a))?)
     }
 }
 
@@ -292,14 +288,14 @@ fn count(b: &Sqlite) -> anyhow::Result<Vec<(String, i64)>> {
 fn generate(data: &Path, me: MachineId, p: Profile, seed: u64, at: SystemTime) -> anyhow::Result<(Profile, usize, usize, Vec<(String, i64)>, Spent)> {
     let shared = std::sync::Arc::new(Sqlite::open(&data.join("workriver.sqlite"), &super::schema()).context("the store cannot be opened")?);
     // The seeded clock on the store's one write connection.
-    shared.write(&Side::Machine(me.clone()), |u| super::clock::install(u.conn()).map_err(workriver_store::fault))?;
+    shared.write(|u| super::clock::install(u.conn()).map_err(workriver_store::fault))?;
     let mut machines = Vec::new();
     for i in 0..p.machines {
         let me = if i == 0 { me.clone() } else { MachineId::parse(&workriver_unit::new_id()).expect("a UUIDv7 is a machine id") };
         machines.push(Mach::open(&shared, data, me, words::MACHINES[i], i == 0)?);
     }
     let a = &machines[0];
-    let secret = m("the user's standing", access::standing(a.b, &a.me, Standing::User))?;
+    let secret = m("the user's standing", access::standing(a.b, Standing::User))?;
     let user = Caller::new(m("the user", access::authenticate(a.b, secret.expose()))?, Connection::default(), a.stand);
     let mut g = Gen { seed, r: Rng::with_seed(seed), machines, user, projects: Vec::new(), now: at, output_files: 0, output_rows: 0, blind_done: Vec::new(), spent: Spent::default(), p, pace: 60.0, live_workers: 0, held: false };
     g.setup()?;
@@ -359,14 +355,13 @@ impl Gen {
 
     /// The first machine claims the messages to a role that no holder took at their post (a
     /// team's posts to its manager from another machine find no manager there), as its
-    /// consumer's reading of the roles does in the daemon: every such channel on the
-    /// project's side, in one unit.
+    /// consumer's reading of the roles does in the daemon: every such channel, in one unit.
     fn claim_roles(&self) -> anyhow::Result<()> {
         let a = self.page();
-        a.b.write(&Side::Project, |u| {
+        a.b.write(|u| {
             let mut after = None;
             loop {
-                let page = a.deliveries.roles_unclaimed(<Sqlite as Backend>::view(u), &Side::Project, after.as_ref(), 100)?;
+                let page = a.deliveries.roles_unclaimed(<Sqlite as Backend>::view(u), after.as_ref(), 100)?;
                 for (role, project, intent) in &page.items {
                     // No sidecar runs here: what the claim would tell is nobody's to hear.
                     let _told = a.deliveries.claim(u, role, project, intent.as_ref()).map_err(|e| anyhow!("{e}"))?;
@@ -426,7 +421,7 @@ impl Gen {
                         quota_until: None,
                         quota_seen_at: None,
                     };
-                    mc.b.write(&mc.side(), |u| agents::dev::put_harness(mc.b, u, &row))?;
+                    mc.b.write(|u| agents::dev::put_harness(mc.b, u, &row))?;
                 }
                 Ok::<_, workriver_unit::Fault>(())
             })?;
@@ -507,8 +502,7 @@ impl Gen {
     }
 
     /// An agent's end: its row `closed` by workriver at its generation, accounted for, its
-    /// tokens ended with it (runtime.md 4.1), and the close's own row on the side that keeps
-    /// its deliveries (agents::keeper), carried out. With `turns`, its output file first: that
+    /// tokens ended with it (runtime.md 4.1), and the close's own row, carried out. With `turns`, its output file first: that
     /// many turns ended, then the close.
     fn close_agent(&mut self, id: &AgentId, by_user: bool, closed_try: Option<i64>, turns: Option<u32>) -> anyhow::Result<()> {
         // The agent's own machine: its row is that machine's record (others hold copies).
@@ -523,11 +517,9 @@ impl Gen {
         let mi = mi.ok_or_else(|| anyhow!("agent {id} is on none of the machines"))?;
         let mc = &self.machines[mi];
         let a = mc.agent(id)?;
-        let keeper = agents::keeper(&a);
         let d = delivery::Delivery {
             kind: DKind::Close,
             thing: ThingId::new(),
-            side: keeper.clone(),
             origin: Origin::Local,
             by: if by_user { Sender::User } else { Sender::System },
             recipient: None,
@@ -544,7 +536,7 @@ impl Gen {
             reason: None,
             closed_try,
         };
-        mc.b.write(&keeper, |u| delivery::dev::put_delivery(mc.b, u, &d))?;
+        mc.b.write(|u| delivery::dev::put_delivery(mc.b, u, &d))?;
         if let Some(turns) = turns {
             self.lived(mi, id, turns, output::Last::Closed, Some(d.action()))?;
         }
@@ -555,7 +547,7 @@ impl Gen {
         a.closed_generation = Some(a.generation);
         a.close_outcome = Some(serde_json::to_string(&workriver_sidecar::protocol::CloseOutcome::default())?);
         // The row closed and its tokens ended in one unit of its machine, as the consumer does.
-        mc.b.write(&mc.side(), |u| -> anyhow::Result<()> {
+        mc.b.write(|u| -> anyhow::Result<()> {
             agents::dev::put_agent(mc.b, u, &a)?;
             access::end(mc.b, u, &a.id, access::End::Closed).map_err(|e| anyhow!("{e}"))?;
             Ok(())
@@ -594,9 +586,7 @@ impl Gen {
     /// waiting): what its sidecar took and the harness confirmed.
     fn settle(&mut self, mi: usize, id: &AgentId, keep: usize) -> anyhow::Result<()> {
         let mc = &self.machines[mi];
-        let a = mc.agent(id)?;
-        let keeper = agents::keeper(&a);
-        let waiting = mc.b.read(|v| delivery::dev::waiting(mc.b, v, &keeper, id))?;
+        let waiting = mc.b.read(|v| delivery::dev::waiting(mc.b, v, id))?;
         let n = waiting.len();
         let done: Vec<delivery::Delivery> = waiting
             .into_iter()
@@ -609,7 +599,7 @@ impl Gen {
             .collect();
         // In units of a few hundred, as the consumer settles them a batch at a time.
         for batch in done.chunks(BATCH) {
-            mc.b.write(&keeper, |u| batch.iter().try_for_each(|d| delivery::dev::put_delivery(mc.b, u, d)))?;
+            mc.b.write(|u| batch.iter().try_for_each(|d| delivery::dev::put_delivery(mc.b, u, d)))?;
         }
         Ok(())
     }
@@ -720,7 +710,7 @@ impl Gen {
         let session = format!("session-{}", self.r.u32(..));
         let mx = &self.machines[x];
         let lead = m("team start", mx.work().start_team(&intent))?.ok_or_else(|| anyhow!("no teamlead claimed"))?;
-        m("launched", mx.b.write(&mx.side(), |u| work::launched(mx.b, u, &mx.me, &intent, Ok(()))))?;
+        m("launched", mx.b.write(|u| work::launched(mx.b, u, &mx.me, &intent, Ok(()))))?;
         let mut la = mx.agent(&lead)?;
         la.state = AgentState::Idle;
         la.state_since = self.now;
@@ -877,7 +867,7 @@ impl Gen {
                 self.post_user(place, n, workers, tl)?;
             } else {
                 let who = if pick < 4 { tl } else { &workers[self.r.usize(..workers.len())] };
-                self.post_agent(x, who, place, n, tl, workers)?;
+                self.post_agent(who, place, n, tl, workers)?;
             }
             if root.is_some() {
                 in_thread -= n;
@@ -888,7 +878,7 @@ impl Gen {
         Ok(())
     }
 
-    fn post_agent(&mut self, x: usize, who: &Member, place: Place, n: usize, tl: &Member, workers: &[Member]) -> anyhow::Result<()> {
+    fn post_agent(&mut self, who: &Member, place: Place, n: usize, tl: &Member, workers: &[Member]) -> anyhow::Result<()> {
         let texts: Vec<String> = (0..n).map(|_| words::message(&mut self.r, self.p.long_messages)).collect();
         let to: Vec<Option<Recipient>> = (0..n)
             .map(|i| match i % 4 {
@@ -898,13 +888,12 @@ impl Gen {
             })
             .collect();
         self.tick(Duration::from_secs(5));
-        // Written on the first machine, as all chat is (one writer); the team's machine answers
-        // for the agents it is to.
-        let (a, side) = (&self.machines[0], self.machines[x].side());
-        a.b.write(&Side::Project, |u| -> anyhow::Result<()> {
+        // Written on the first machine, as all chat is (one writer).
+        let a = &self.machines[0];
+        a.b.write(|u| -> anyhow::Result<()> {
             let scope = access::chat::scope(&who.c.principal(<Sqlite as Backend>::view(u))?)?;
             for (text, to) in texts.iter().zip(&to) {
-                let routing = Routing { side: to.as_ref().filter(|r| **r != Recipient::Human).map(|_| side.clone()), recipient: to.clone() };
+                let routing = Routing { recipient: to.clone() };
                 a.post(u, &scope, place.clone(), text, routing)?;
             }
             Ok(())
@@ -914,14 +903,14 @@ impl Gen {
 
     fn post_user(&mut self, place: Place, n: usize, workers: &[Member], tl: &Member) -> anyhow::Result<()> {
         let texts: Vec<String> = (0..n).map(|_| words::message(&mut self.r, 1)).collect();
-        let to: Vec<(AgentId, MachineId)> = (0..n).map(|i| if i % 2 == 0 { (tl.a.id.clone(), tl.a.machine.clone()) } else { let w = &workers[self.r.usize(..workers.len())]; (w.a.id.clone(), w.a.machine.clone()) }).collect();
+        let to: Vec<AgentId> = (0..n).map(|i| if i % 2 == 0 { tl.a.id.clone() } else { workers[self.r.usize(..workers.len())].a.id.clone() }).collect();
         self.tick(Duration::from_secs(5));
         let a = &self.machines[0];
         let user = &self.user;
-        a.b.write(&Side::Project, |u| -> anyhow::Result<()> {
+        a.b.write(|u| -> anyhow::Result<()> {
             let scope = access::chat::scope(&user.principal(<Sqlite as Backend>::view(u))?)?;
-            for (text, (agent, machine)) in texts.iter().zip(&to) {
-                let routing = Routing { side: Some(Side::Machine(machine.clone())), recipient: Some(Recipient::Agent(agent.clone())) };
+            for (text, agent) in texts.iter().zip(&to) {
+                let routing = Routing { recipient: Some(Recipient::Agent(agent.clone())) };
                 a.post(u, &scope, place.clone(), text, routing)?;
             }
             Ok(())
@@ -934,9 +923,9 @@ impl Gen {
         self.tick(Duration::from_secs(5));
         let a = &self.machines[0];
         let user = &self.user;
-        a.b.write(&Side::Project, |u| -> anyhow::Result<()> {
+        a.b.write(|u| -> anyhow::Result<()> {
             let scope = access::chat::scope(&user.principal(<Sqlite as Backend>::view(u))?)?;
-            let routing = Routing { side: Some(Side::Machine(to.a.machine.clone())), recipient: Some(Recipient::Agent(to.a.id.clone())) };
+            let routing = Routing { recipient: Some(Recipient::Agent(to.a.id.clone())) };
             a.post(u, &scope, place.clone(), text, routing)
         })
     }
@@ -1021,7 +1010,7 @@ impl Gen {
         let a = &self.machines[0];
         let user = &self.user;
         let place = Place { channel: Channel::Intent(intent.clone()), root: None };
-        a.b.write(&Side::Project, |u| -> anyhow::Result<()> {
+        a.b.write(|u| -> anyhow::Result<()> {
             let view = <Sqlite as Backend>::view(u);
             let scope = access::chat::scope(&user.principal(view)?)?;
             let page = a.chat.read(view, &scope, place.clone(), None, 1).map_err(|e| anyhow!("read: {e}"))?;
@@ -1101,7 +1090,7 @@ impl Gen {
             let a = &self.machines[0];
             self.now += Duration::from_secs(60);
             workriver_unit::seeded::set(self.now);
-            a.b.write(&Side::Project, |u| -> anyhow::Result<()> {
+            a.b.write(|u| -> anyhow::Result<()> {
                 let view = <Sqlite as Backend>::view(u);
                 let scope = access::chat::scope(&mgr.principal(view)?)?;
                 for text in &texts {

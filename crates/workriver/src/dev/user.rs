@@ -20,7 +20,6 @@ use workriver_store::Sqlite;
 
 use crate::access::{self, Standing};
 use crate::http::session::{CODE_LIFE, opener_name, proof_bytes};
-use crate::ids::MachineId;
 use crate::node::{BeforeListening, Instance};
 
 /// The marker of the user's own shell.
@@ -120,13 +119,13 @@ fn write_private(file: &Path, secret: &str) -> anyhow::Result<()> {
 /// standing token made if the table has none; then every session of an earlier start ended
 /// (a session lives no longer than the instance that issued it); then the token's file and
 /// this start's instance secret written.
-pub fn before_listening(data: PathBuf, me: MachineId) -> BeforeListening {
+pub fn before_listening(data: PathBuf) -> BeforeListening {
     Box::new(move |b: &'static Sqlite, instance: &Instance| {
         // Under the lock: an earlier start's address left by a start that won the lock between
         // `serve`'s own removal and `node`'s lock is no more this one's than the first.
         forget_earlier_start(&data)?;
-        let secret = access::standing(b, &me, Standing::User).map_err(|e| anyhow!("the user's standing token cannot be made: {e}"))?;
-        access::end_sessions(b, &me).map_err(|e| anyhow!("the sessions of an earlier start cannot be ended: {e}"))?;
+        let secret = access::standing(b, Standing::User).map_err(|e| anyhow!("the user's standing token cannot be made: {e}"))?;
+        access::end_sessions(b).map_err(|e| anyhow!("the sessions of an earlier start cannot be ended: {e}"))?;
         write_private(&token_file(&data), secret.expose())?;
         write_private(&instance_file(&data), instance.expose())
     })

@@ -1,7 +1,7 @@
 //! `agents`' answer to the delivery module's [`Objects`] (delivery.md section 2, "the object
 //! is gone when", and 4.1's reasons): an agent's present generation, whether it is closed
-//! (a close of it arrived, which is the keeper's own rows: [`super::Closes`]), its turn, a
-//! role's holder, and a close's start counter, as this side's rows show them. It only reads.
+//! (a close of it arrived, which is its delivery rows: [`super::Closes`]), its turn, a role's
+//! holder, and a close's start counter, as the rows show them. It only reads.
 //! What only `inputs` holds (an answer's request, a take-back of a thing with a row of its
 //! own) it asks of [`Others`].
 
@@ -9,7 +9,7 @@ use workriver_chat::{ChatStore, Recipient};
 use workriver_unit::{Fault, FaultKind};
 
 use super::store::Own;
-use super::{Agent, AgentState, AgentsStore, Others, Role, closes, keeper, start_try};
+use super::{Agent, AgentState, AgentsStore, Others, Role, closes, start_try};
 use crate::delivery::{Answer, Delivery, DeliveryStore, Kind, Object, Objects, Reason};
 use crate::ids::{AgentId, MachineId};
 use crate::projects::ProjectsStore;
@@ -17,7 +17,7 @@ use crate::work::{self, TeamState, WorkStore};
 
 const O: Own = Own(());
 
-/// The delivery module's seam over `agents`' rows, for the sides this machine keeps.
+/// The delivery module's seam over `agents`' rows.
 pub struct AgentObjects<'a, B: workriver_unit::Backend> {
     pub b: &'a B,
     /// This machine: a teamlead's role is held on its team's machine, a manager's here.
@@ -26,7 +26,7 @@ pub struct AgentObjects<'a, B: workriver_unit::Backend> {
 }
 
 impl<B: AgentsStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore> AgentObjects<'_, B> {
-    /// The holder of a role (delivery.md 4.1): the agent with that role on this side whose
+    /// The holder of a role (delivery.md 4.1): the agent with that role on this machine whose
     /// present generation has no close arrived; none otherwise.
     fn holder(&self, view: &B::View<'_>, d: &Delivery, role: &Recipient) -> Result<Option<Agent>, Fault> {
         let a = match role {
@@ -110,7 +110,7 @@ impl<B: AgentsStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore> Obj
             }
             Kind::Answer => {
                 if let Some(r) = d.request
-                    && crate::delivery::answered(self.b, view, &keeper(&a), &a.id, generation, r)?
+                    && crate::delivery::answered(self.b, view, &a.id, generation, r)?
                 {
                     gone.push(Reason::AlreadyAnswered);
                 }

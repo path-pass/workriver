@@ -17,7 +17,7 @@ pub use store::{AddedBy, Approvals, Machine, MachineState, Model, Project, Proje
 
 use std::path::{Path, PathBuf};
 
-use workriver_unit::{Backend, Fault, Side};
+use workriver_unit::{Backend, Fault};
 
 use crate::access::{Action, Caller, Error, Principal, Row, Target, Who, Why, authorize};
 use crate::ids::{Fresh, IntentId, MachineId, MessageId, ProjectId, RepositoryId, TodoId};
@@ -57,7 +57,7 @@ pub struct NewProject {
 /// W1 `project add`: the user, on this machine. The project has no repository yet;
 /// `project repo add` gives it its list.
 pub fn add_project<B: ProjectsStore>(b: &B, here: &Here, caller: &Caller<'_, B>, new: &NewProject) -> Result<ProjectId, Error> {
-    b.write(&Side::Project, |unit| {
+    b.write(|unit| {
         let p = &caller.principal(B::view(unit))?;
         authorize(p, Action::ProjectMake, &Target::none())?;
         nonempty("the title", &new.title)?;
@@ -89,7 +89,7 @@ pub struct ProjectEdit {
 
 /// W2 `project edit` (title, models, approvals): the user; the project not archived.
 pub fn edit_project<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &ProjectId, edit: &ProjectEdit) -> Result<(), Error> {
-    b.write(&Side::Project, |unit| {
+    b.write(|unit| {
         let p = &caller.principal(B::view(unit))?;
         let mut project = found("project", id, b.project(B::view(unit), id)?)?;
         authorize(p, Action::ProjectEdit, &Target::project(id))?;
@@ -118,7 +118,7 @@ pub fn edit_project<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &Projec
 
 /// W5 `project archive`: the user; the project open.
 pub fn archive_project<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &ProjectId) -> Result<(), Error> {
-    b.write(&Side::Project, |unit| {
+    b.write(|unit| {
         let p = &caller.principal(B::view(unit))?;
         let mut project = found("project", id, b.project(B::view(unit), id)?)?;
         authorize(p, Action::ProjectArchive, &Target::project(id))?;
@@ -140,7 +140,7 @@ pub fn start_manager_again<B: ProjectsStore>(
     id: &ProjectId,
     manager_ended: impl Fn(&B::View<'_>) -> Result<bool, Fault>,
 ) -> Result<i64, Error> {
-    b.write(&Side::Project, |unit| {
+    b.write(|unit| {
         let p = &caller.principal(B::view(unit))?;
         let mut project = found("project", id, b.project(B::view(unit), id)?)?;
         authorize(p, Action::ProjectStartManager, &Target::project(id))?;
@@ -215,7 +215,7 @@ fn registered<B: ProjectsStore>(b: &B, view: &B::View<'_>, machine: &MachineId) 
 /// before, in any case: two names that differ only in case are one directory on a
 /// case-insensitive file system), and as [`bad_name`] says.
 pub fn add_repository<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, project: &ProjectId, name: &str, source: &Source) -> Result<RepositoryId, Error> {
-    b.write(&Side::Project, |unit| {
+    b.write(|unit| {
         let p = &caller.principal(B::view(unit))?;
         let view = B::view(unit);
         found("project", project, b.project(view, project)?)?;
@@ -254,7 +254,7 @@ pub fn edit_repository<B: ProjectsStore>(
     source: &Source,
     open_line: impl Fn(&B::View<'_>, &RepositoryId) -> Result<bool, Fault>,
 ) -> Result<(), Error> {
-    b.write(&Side::Project, |unit| {
+    b.write(|unit| {
         let p = &caller.principal(B::view(unit))?;
         let view = B::view(unit);
         let mut r = found("repository", id, b.repository(view, id)?)?;
@@ -269,7 +269,7 @@ pub fn edit_repository<B: ProjectsStore>(
 
 /// W3 `project repo remove`: the user; no line in it is open. The row stays, `removed`.
 pub fn remove_repository<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &RepositoryId, open_line: impl Fn(&B::View<'_>, &RepositoryId) -> Result<bool, Fault>) -> Result<(), Error> {
-    b.write(&Side::Project, |unit| {
+    b.write(|unit| {
         let p = &caller.principal(B::view(unit))?;
         let view = B::view(unit);
         let mut r = found("repository", id, b.repository(view, id)?)?;
@@ -324,7 +324,7 @@ pub fn manager_dir(data: &Path, project: &ProjectId) -> PathBuf {
 /// W7 `machine add`: the user registers a machine by its id. A machine that was removed is
 /// registered again.
 pub fn add_machine<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &MachineId, name: &str) -> Result<(), Error> {
-    b.write(&Side::Project, |unit| {
+    b.write(|unit| {
         let p = &caller.principal(B::view(unit))?;
         authorize(p, Action::MachineRegister, &Target::none())?;
         nonempty("the machine's name", name)?;
@@ -340,7 +340,7 @@ pub fn add_machine<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &Machine
 
 /// W7 `machine remove`: the user; the row stays, `removed`.
 pub fn remove_machine<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &MachineId) -> Result<(), Error> {
-    b.write(&Side::Project, |unit| {
+    b.write(|unit| {
         let p = &caller.principal(B::view(unit))?;
         let mut m = found("machine", id, b.machine(B::view(unit), id)?)?;
         authorize(p, Action::MachineRegister, &Target::none())?;
@@ -356,7 +356,7 @@ pub fn remove_machine<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &Mach
 /// W4 `project machine --approvals`: the user sets the approval mode of a project on one
 /// machine, or clears it with none; the machine registered.
 pub fn set_machine_approvals<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, project: &ProjectId, machine: &MachineId, approvals: Option<Approvals>) -> Result<(), Error> {
-    b.write(&Side::Project, |unit| {
+    b.write(|unit| {
         let p = &caller.principal(B::view(unit))?;
         let view = B::view(unit);
         found("project", project, b.project(view, project)?)?;
@@ -466,7 +466,7 @@ fn in_state(row: &Row, todo: &Todo, state: TodoState) -> Result<(), Error> {
 /// W18 `todo add`: the user or the project's manager; the project open. The to-do goes at
 /// the end of the project's open to-dos.
 pub fn add_todo<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, project: &ProjectId, new: &NewTodo) -> Result<TodoId, Error> {
-    b.write(&Side::Project, |unit| {
+    b.write(|unit| {
         let view = B::view(unit);
         let p = &caller.principal(view)?;
         found("project", project, b.project(view, project)?)?;
@@ -495,7 +495,7 @@ pub fn add_todo<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, project: &Proje
 /// One W18 write of a to-do that is here: binds, resolves, authorizes, checks that
 /// its project is open, then `f` changes it (or says no) and it is written.
 fn todo_write<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &TodoId, f: impl Fn(&B::View<'_>, &Row, &mut Todo) -> Result<(), Error>) -> Result<(), Error> {
-    b.write(&Side::Project, |unit| {
+    b.write(|unit| {
         let view = B::view(unit);
         let p = &caller.principal(view)?;
         let mut todo = found("to-do", id, b.todo(view, id)?)?;
@@ -581,7 +581,7 @@ pub struct Started {
 /// project channel, saying who started it (`<@human>` or `<@agent:ID>`, chat.md 2's
 /// references). Whatever part is refused, nothing of it is written.
 pub fn start_todo<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &TodoId, starts: &dyn TodoStarts<B>) -> Result<Started, Error> {
-    b.write(&Side::Project, |unit| {
+    b.write(|unit| {
         let view = B::view(unit);
         let p = &caller.principal(view)?;
         let mut todo = found("to-do", id, b.todo(view, id)?)?;

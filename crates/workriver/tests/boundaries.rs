@@ -209,27 +209,73 @@ fn next_code(root: &Path) -> Vec<(String, String)> {
 }
 
 /// Step 4 (c): "page machine" stops being a term (services.md 3), and with it `hub`, its table.
-/// What the line allows: the word `hub` as the owner value of the project stream P, which (d)
-/// deletes with `owner` (this allowance goes in (d)): written `'hub'`, `"hub"` or `` `hub` ``
-/// anywhere, and chat's `hub()` in its `sqlite.rs` that gives it. Nothing else names a page machine or `hub`, in any case or spelling.
+/// Nothing names a page machine or `hub`, in any case or spelling, in the next code or the
+/// page's sources; `hub` is a word, so a name that only holds it (GitHub) is not one.
 #[test]
 fn no_page_machine_in_the_next_code() {
+    let root = root();
     let me = "crates/workriver/tests/boundaries.rs";
+    let mut files = next_code(&root);
+    files.extend(sources(&root.join("frontend/web/src"), &["ts", "tsx"]).into_iter().map(|f| (f.strip_prefix(&root).unwrap().to_string_lossy().into_owned(), std::fs::read_to_string(&f).unwrap())));
     let mut found = Vec::new();
-    for (rel, text) in next_code(&root()) {
+    for (rel, text) in files {
         if rel == me {
             continue;
         }
         for (n, line) in text.lines().enumerate() {
-            let mut rest = line.replace("'hub'", "").replace("\"hub\"", "").replace("`hub`", "");
-            if rel == "crates/workriver-chat/src/sqlite.rs" {
-                rest = rest.replace("hub()", "");
-            }
-            let lower = rest.to_lowercase();
-            if ["page machine", "page_machine", "page-machine", "pagemachine"].iter().any(|w| lower.contains(w)) || names(&rest, "hub") {
+            let lower = line.to_lowercase();
+            if ["page machine", "page_machine", "page-machine", "pagemachine"].iter().any(|w| lower.contains(w)) || names(line, "hub") {
                 found.push(format!("{rel}:{}: {line}", n + 1));
             }
         }
     }
-    assert!(found.is_empty(), "the page machine named in the next code:\n{}", found.join("\n"));
+    assert!(found.is_empty(), "the page machine named:\n{}", found.join("\n"));
+}
+
+/// The tables whose rows the next code deletes: what a process keeps of its own, not a record.
+const DELETED_FROM: &[&str] = &["agent_stuck", "stand_flag"];
+
+/// Each `DELETE FROM` in `text`: its table and whether its statement (to the end of its string
+/// literal) has a `WHERE`.
+fn deletes(text: &str) -> Vec<(String, bool)> {
+    let lower = text.to_lowercase();
+    let mut out = Vec::new();
+    for (at, _) in lower.match_indices("delete") {
+        let rest = lower[at + "delete".len()..].trim_start();
+        let Some(rest) = rest.strip_prefix("from") else { continue };
+        let rest = rest.trim_start();
+        let table: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+        let statement = &rest[..rest.find('"').unwrap_or(rest.len())];
+        out.push((table, names(statement, "where")));
+    }
+    out
+}
+
+/// data.md section 1: "A row ends by a state; none is deleted". The next code's SQL (its
+/// sources, not its tests, which make what they test with any statement) deletes from the
+/// tables of [`DELETED_FROM`] and no other, and every such statement has a `WHERE`: SQLite does
+/// not call the update hook for a `DELETE` without one (the truncate optimization), so its
+/// commit would send no notice.
+#[test]
+fn the_next_code_deletes_only_from_its_listed_tables_and_with_a_where() {
+    let mut found = Vec::new();
+    for (rel, text) in next_code(&root()) {
+        if rel.split('/').any(|d| d == "tests") {
+            continue;
+        }
+        for (table, with_where) in deletes(&text) {
+            if !DELETED_FROM.contains(&table.as_str()) || !with_where {
+                found.push(format!("{rel}: DELETE FROM {table}{}", if with_where { "" } else { " without a WHERE" }));
+            }
+        }
+    }
+    assert!(found.is_empty(), "rows deleted where none may be:\n{}", found.join("\n"));
+}
+
+#[test]
+fn a_delete_is_found_with_its_table_and_its_where() {
+    assert_eq!(deletes("\"DELETE FROM agent_stuck WHERE agent_id = ?1\""), vec![("agent_stuck".to_string(), true)]);
+    assert_eq!(deletes("\"delete\n   from  delivery\""), vec![("delivery".to_string(), false)]);
+    assert_eq!(deletes("\"DELETE FROM t\"; \"SELECT 1 WHERE x\""), vec![("t".to_string(), false)]);
+    assert!(deletes("the rows a deleted from list").is_empty());
 }

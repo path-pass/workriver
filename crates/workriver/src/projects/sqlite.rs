@@ -9,12 +9,11 @@ use workriver_unit::{Fault, FaultKind};
 use super::store::{AddedBy, Approvals, Machine, MachineState, Model, Project, ProjectState, ProjectsStore, Repository, RepositoryState, Size, Source, Todo, TodoState};
 use crate::ids::{AgentId, IntentId, MachineId, ProjectId, RepositoryId, TodoId};
 
-const MACHINE: Table = Table { name: "machine", columns: &["id", "owner", "created_at", "updated_at", "name", "state"], key: &["id"] };
+const MACHINE: Table = Table { name: "machine", columns: &["id", "created_at", "updated_at", "name", "state"], key: &["id"] };
 const PROJECT: Table = Table {
     name: "project",
     columns: &[
         "id",
-        "owner",
         "created_at",
         "updated_at",
         "title",
@@ -31,17 +30,17 @@ const PROJECT: Table = Table {
 };
 const PROJECT_MACHINE: Table = Table {
     name: "project_machine",
-    columns: &["project_id", "machine_id", "owner", "created_at", "updated_at", "approvals"],
-    key: &["project_id", "machine_id", "owner"],
+    columns: &["project_id", "machine_id", "created_at", "updated_at", "approvals"],
+    key: &["project_id", "machine_id"],
 };
 const REPOSITORY: Table = Table {
     name: "repository",
-    columns: &["id", "owner", "created_at", "updated_at", "project_id", "name", "source_kind", "source", "source_machine", "state"],
+    columns: &["id", "created_at", "updated_at", "project_id", "name", "source_kind", "source", "source_machine", "state"],
     key: &["id"],
 };
 const TODO: Table = Table {
     name: "todo",
-    columns: &["id", "owner", "created_at", "updated_at", "project_id", "title", "text", "size", "rank", "added_by", "state", "intent_id"],
+    columns: &["id", "created_at", "updated_at", "project_id", "title", "text", "size", "rank", "added_by", "state", "intent_id"],
     key: &["id"],
 };
 
@@ -52,24 +51,24 @@ pub const V1: &[Table] = &[MACHINE, PROJECT, PROJECT_MACHINE, REPOSITORY, TODO];
 pub fn v1(conn: &Connection) -> SqlResult<()> {
     conn.execute_batch(
         "CREATE TABLE machine(
-            id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             name TEXT NOT NULL, state TEXT NOT NULL);
          CREATE TABLE project(
-            id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             title TEXT NOT NULL, state TEXT NOT NULL,
             manager_harness TEXT NOT NULL, manager_model TEXT, lead_harness TEXT NOT NULL, lead_model TEXT,
             approvals TEXT NOT NULL, start_try INTEGER NOT NULL, machine_id TEXT NOT NULL);
          CREATE TABLE project_machine(
-            project_id TEXT NOT NULL, machine_id TEXT NOT NULL, owner TEXT NOT NULL,
+            project_id TEXT NOT NULL, machine_id TEXT NOT NULL,
             created_at TEXT NOT NULL, updated_at TEXT NOT NULL, approvals TEXT,
-            PRIMARY KEY (project_id, machine_id, owner));
+            PRIMARY KEY (project_id, machine_id));
          CREATE TABLE repository(
-            id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             project_id TEXT NOT NULL, name TEXT NOT NULL,
             source_kind TEXT NOT NULL, source TEXT NOT NULL, source_machine TEXT, state TEXT NOT NULL);
-         CREATE UNIQUE INDEX repository_name ON repository(project_id, name, owner);
+         CREATE UNIQUE INDEX repository_name ON repository(project_id, name);
          CREATE TABLE todo(
-            id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             project_id TEXT NOT NULL, title TEXT NOT NULL, text TEXT NOT NULL, size TEXT,
             rank INTEGER NOT NULL, added_by TEXT NOT NULL, state TEXT NOT NULL, intent_id TEXT);
          CREATE INDEX todo_open ON todo(project_id, rank, id) WHERE state = 'open';
@@ -276,13 +275,12 @@ impl ProjectsStore for Sqlite {
         unit.conn()
             .execute(
                 &format!(
-                    "INSERT INTO project(id, owner, created_at, updated_at, title, state, manager_harness, manager_model,
+                    "INSERT INTO project(id, created_at, updated_at, title, state, manager_harness, manager_model,
                                          lead_harness, lead_model, approvals, start_try, machine_id)
-                     VALUES (?1, ?2, {NOW}, {NOW}, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"
+                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"
                 ),
                 params![
                     p.id.as_str(),
-                    unit.owner(),
                     p.title,
                     project_state(p.state),
                     p.manager.harness,
@@ -339,10 +337,10 @@ impl ProjectsStore for Sqlite {
         unit.conn()
             .execute(
                 &format!(
-                    "INSERT INTO repository(id, owner, created_at, updated_at, project_id, name, source_kind, source, source_machine, state)
-                     VALUES (?1, ?2, {NOW}, {NOW}, ?3, ?4, ?5, ?6, ?7, ?8)"
+                    "INSERT INTO repository(id, created_at, updated_at, project_id, name, source_kind, source, source_machine, state)
+                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7)"
                 ),
-                params![r.id.as_str(), unit.owner(), r.project.as_str(), r.name, kind, source, source_machine, repository_state(r.state)],
+                params![r.id.as_str(), r.project.as_str(), r.name, kind, source, source_machine, repository_state(r.state)],
             )
             .map_err(fault)?;
         Ok(())
@@ -374,8 +372,8 @@ impl ProjectsStore for Sqlite {
     fn insert_machine(&self, unit: &mut Unit<'_>, m: &Machine) -> Result<(), Fault> {
         unit.conn()
             .execute(
-                &format!("INSERT INTO machine(id, owner, created_at, updated_at, name, state) VALUES (?1, ?2, {NOW}, {NOW}, ?3, ?4)"),
-                params![m.id.as_str(), unit.owner(), m.name, machine_state(m.state)],
+                &format!("INSERT INTO machine(id, created_at, updated_at, name, state) VALUES (?1, {NOW}, {NOW}, ?2, ?3)"),
+                params![m.id.as_str(), m.name, machine_state(m.state)],
             )
             .map_err(fault)?;
         Ok(())
@@ -404,11 +402,11 @@ impl ProjectsStore for Sqlite {
         unit.conn()
             .execute(
                 &format!(
-                    "INSERT INTO project_machine(project_id, machine_id, owner, created_at, updated_at, approvals)
-                     VALUES (?1, ?2, ?3, {NOW}, {NOW}, ?4)
-                     ON CONFLICT(project_id, machine_id, owner) DO UPDATE SET updated_at = excluded.updated_at, approvals = excluded.approvals"
+                    "INSERT INTO project_machine(project_id, machine_id, created_at, updated_at, approvals)
+                     VALUES (?1, ?2, {NOW}, {NOW}, ?3)
+                     ON CONFLICT(project_id, machine_id) DO UPDATE SET updated_at = excluded.updated_at, approvals = excluded.approvals"
                 ),
-                params![project.as_str(), machine.as_str(), unit.owner(), a.map(approvals_text)],
+                params![project.as_str(), machine.as_str(), a.map(approvals_text)],
             )
             .map_err(fault)?;
         Ok(())
@@ -427,12 +425,11 @@ impl ProjectsStore for Sqlite {
         unit.conn()
             .execute(
                 &format!(
-                    "INSERT INTO todo(id, owner, created_at, updated_at, project_id, title, text, size, rank, added_by, state, intent_id)
-                     VALUES (?1, ?2, {NOW}, {NOW}, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"
+                    "INSERT INTO todo(id, created_at, updated_at, project_id, title, text, size, rank, added_by, state, intent_id)
+                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"
                 ),
                 params![
                     t.id.as_str(),
-                    unit.owner(),
                     t.project.as_str(),
                     t.title,
                     t.text,
@@ -491,7 +488,7 @@ impl ProjectsStore for Sqlite {
 #[cfg(test)]
 mod tests {
     use workriver_store::{Schema, Sqlite, Version};
-    use workriver_unit::{Backend, MachineId, Side};
+    use workriver_unit::{Backend, MachineId};
 
     use super::*;
     use crate::ids::Fresh;
@@ -501,8 +498,7 @@ mod tests {
         Sqlite::open(&dir.join("db.sqlite"), &schema).unwrap()
     }
 
-    /// services.md 11.3 step 1: a project's machine is its `machine_id`, written as given; a
-    /// store of machine A keeps a project of machine B as B's.
+    /// services.md 11.3 step 1: a project's machine is its `machine_id`, written as given.
     #[test]
     fn a_projects_machine_is_its_column() {
         let dir = tempfile::TempDir::new().unwrap();
@@ -518,8 +514,8 @@ mod tests {
             start_try: 0,
             machine: other.clone(),
         };
-        b.write(&Side::Project, |u| b.insert_project(u, &p)).unwrap();
-        b.write(&Side::Project, |u| b.update_project(u, &Project { title: "q".into(), ..p.clone() })).unwrap();
+        b.write(|u| b.insert_project(u, &p)).unwrap();
+        b.write(|u| b.update_project(u, &Project { title: "q".into(), ..p.clone() })).unwrap();
         let read = b.read(|v| b.project(v, &p.id)).unwrap().unwrap();
         assert_eq!((read.machine, read.title.as_str()), (other, "q"));
     }

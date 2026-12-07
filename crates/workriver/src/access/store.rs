@@ -1,6 +1,5 @@
 //! The port of `access` (code.md 4.5): its reads and writes of tokens, in its own terms, and
-//! its change notice. Tokens are local records: a unit that writes them is opened for this
-//! machine's side.
+//! its change notice. Tokens are local records.
 
 use workriver_unit::{Backend, Fault};
 

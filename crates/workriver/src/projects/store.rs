@@ -1,6 +1,5 @@
 //! The port of `projects` (code.md 4.5): its records and their reads and writes, in its own
-//! terms, and its change notice. Every record here is the project's: a unit that writes
-//! them is opened for the project's side.
+//! terms, and its change notice.
 
 use workriver_unit::{Backend, Fault};
 

@@ -1,8 +1,7 @@
 //! The SQLite adapter of `work`: the only code of `work` that names the store, SQL, a table
-//! or a column. It creates and registers `intent` (the project stream's) and `team`,
-//! `line`, `task`, `task_dep`, `evidence`, `finding` and `note` (machine
-//! streams'; data.md 6). A team's machine is its intent's `machine_id` (data.md 2; services.md
-//! 11.3 step 1); `owner` is the stream that wrote a row and says nothing of a machine.
+//! or a column. It creates and registers `intent`, `team`, `line`, `task`, `task_dep`,
+//! `evidence`, `finding` and `note` (data.md 6). A team's machine is its intent's
+//! `machine_id` (data.md 2; services.md 11.3 step 1).
 //! `commit_link` is not in N1.
 
 use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
@@ -17,7 +16,6 @@ const INTENT: Table = Table {
     name: "intent",
     columns: &[
         "id",
-        "owner",
         "created_at",
         "updated_at",
         "project_id",
@@ -42,19 +40,18 @@ const INTENT: Table = Table {
 };
 const TEAM: Table = Table {
     name: "team",
-    columns: &["id", "owner", "created_at", "updated_at", "intent_id", "state", "lead_agent_id", "tried", "fail_reason", "handoff_message_id"],
+    columns: &["id", "created_at", "updated_at", "intent_id", "state", "lead_agent_id", "tried", "fail_reason", "handoff_message_id"],
     key: &["id"],
 };
 const LINE: Table = Table {
     name: "line",
-    columns: &["id", "owner", "created_at", "updated_at", "intent_id", "no", "title", "repository_id", "branch", "base", "worktree", "state", "handoff_message_id"],
+    columns: &["id", "created_at", "updated_at", "intent_id", "no", "title", "repository_id", "branch", "base", "worktree", "state", "handoff_message_id"],
     key: &["id"],
 };
 const TASK: Table = Table {
     name: "task",
     columns: &[
         "id",
-        "owner",
         "created_at",
         "updated_at",
         "intent_id",
@@ -79,14 +76,14 @@ const TASK: Table = Table {
     ],
     key: &["id"],
 };
-const TASK_DEP: Table = Table { name: "task_dep", columns: &["task_id", "after_id", "owner", "created_at"], key: &["task_id", "after_id", "owner"] };
-const EVIDENCE: Table = Table { name: "evidence", columns: &["id", "owner", "created_at", "task_id", "agent_id", "command", "result"], key: &["id"] };
+const TASK_DEP: Table = Table { name: "task_dep", columns: &["task_id", "after_id", "created_at"], key: &["task_id", "after_id"] };
+const EVIDENCE: Table = Table { name: "evidence", columns: &["id", "created_at", "task_id", "agent_id", "command", "result"], key: &["id"] };
 const FINDING: Table = Table {
     name: "finding",
-    columns: &["id", "owner", "created_at", "updated_at", "task_id", "no", "level", "text", "state", "decided_note", "fix_task_id"],
+    columns: &["id", "created_at", "updated_at", "task_id", "no", "level", "text", "state", "decided_note", "fix_task_id"],
     key: &["id"],
 };
-const NOTE: Table = Table { name: "note", columns: &["id", "owner", "created_at", "intent_id", "task_id", "agent_id", "text"], key: &["id"] };
+const NOTE: Table = Table { name: "note", columns: &["id", "created_at", "intent_id", "task_id", "agent_id", "text"], key: &["id"] };
 
 /// The synced tables `work` registers at schema version 1.
 pub const V1: &[Table] = &[INTENT, TEAM, LINE, TASK, TASK_DEP, EVIDENCE, FINDING, NOTE];
@@ -95,7 +92,7 @@ pub const V1: &[Table] = &[INTENT, TEAM, LINE, TASK, TASK_DEP, EVIDENCE, FINDING
 pub fn v1(conn: &Connection) -> SqlResult<()> {
     conn.execute_batch(
         "CREATE TABLE intent(
-            id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             project_id TEXT NOT NULL, no INTEGER NOT NULL, title TEXT NOT NULL, goal TEXT NOT NULL, state TEXT NOT NULL,
             rank INTEGER NOT NULL, machine_id TEXT, brief TEXT, lead_harness TEXT, lead_model TEXT,
             supersedes TEXT, split_from TEXT, start_try INTEGER NOT NULL, start_by TEXT, close_note TEXT,
@@ -106,19 +103,18 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
          CREATE INDEX intent_supersedes ON intent(supersedes);
          CREATE INDEX intent_split_from ON intent(split_from);
          CREATE TABLE team(
-            id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             intent_id TEXT NOT NULL, state TEXT NOT NULL, lead_agent_id TEXT, tried INTEGER NOT NULL,
             fail_reason TEXT, handoff_message_id TEXT);
-         CREATE UNIQUE INDEX team_intent ON team(intent_id, owner);
-         CREATE INDEX team_owner ON team(owner, state);
+         CREATE UNIQUE INDEX team_intent ON team(intent_id);
          CREATE TABLE line(
-            id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             intent_id TEXT NOT NULL, no INTEGER NOT NULL, title TEXT NOT NULL, repository_id TEXT,
             branch TEXT, base TEXT, worktree TEXT, state TEXT NOT NULL, handoff_message_id TEXT);
          CREATE INDEX line_intent ON line(intent_id, no, id);
          CREATE INDEX line_repository ON line(repository_id, state);
          CREATE TABLE task(
-            id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             intent_id TEXT NOT NULL, no INTEGER NOT NULL, line_id TEXT, kind TEXT NOT NULL, title TEXT NOT NULL,
             text TEXT NOT NULL, state TEXT NOT NULL, agent_id TEXT, blind INTEGER NOT NULL, thread_root TEXT NOT NULL,
             reviews TEXT, reviewed_sha TEXT, cause TEXT, asked_harness TEXT, asked_model TEXT, ran_model TEXT,
@@ -129,20 +125,20 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
          CREATE INDEX task_reviewed ON task(line_id, reviewed_sha, state);
          CREATE INDEX task_cause ON task(cause, state);
          CREATE TABLE task_dep(
-            task_id TEXT NOT NULL, after_id TEXT NOT NULL, owner TEXT NOT NULL, created_at TEXT NOT NULL,
-            PRIMARY KEY (task_id, after_id, owner));
+            task_id TEXT NOT NULL, after_id TEXT NOT NULL, created_at TEXT NOT NULL,
+            PRIMARY KEY (task_id, after_id));
          CREATE TABLE evidence(
-            id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, created_at TEXT NOT NULL,
+            id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL,
             task_id TEXT NOT NULL, agent_id TEXT NOT NULL, command TEXT NOT NULL, result TEXT NOT NULL);
          CREATE INDEX evidence_task ON evidence(task_id, id);
          CREATE INDEX evidence_writer ON evidence(task_id, agent_id, id);
          CREATE TABLE finding(
-            id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             task_id TEXT NOT NULL, no INTEGER NOT NULL, level TEXT NOT NULL, text TEXT NOT NULL, state TEXT NOT NULL,
             decided_note TEXT, fix_task_id TEXT);
          CREATE INDEX finding_task ON finding(task_id, no, id);
          CREATE TABLE note(
-            id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, created_at TEXT NOT NULL,
+            id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL,
             intent_id TEXT NOT NULL, task_id TEXT, agent_id TEXT NOT NULL, text TEXT NOT NULL);
          CREATE INDEX note_task ON note(task_id, id);",
     )
@@ -529,13 +525,12 @@ impl Port for Sqlite {
         unit.conn()
             .execute(
                 &format!(
-                    "INSERT INTO intent(id, owner, created_at, updated_at, project_id, no, title, goal, state, rank, machine_id, brief,
+                    "INSERT INTO intent(id, created_at, updated_at, project_id, no, title, goal, state, rank, machine_id, brief,
                                         lead_harness, lead_model, supersedes, split_from, start_try, start_by, close_note, human_try, size)
-                     VALUES (?1, ?2, {NOW}, {NOW}, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)"
+                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)"
                 ),
                 params![
                     i.id.as_str(),
-                    unit.owner(),
                     i.project.as_str(),
                     i.no,
                     i.title,
@@ -612,12 +607,11 @@ impl Port for Sqlite {
         unit.conn()
             .execute(
                 &format!(
-                    "INSERT INTO team(id, owner, created_at, updated_at, intent_id, state, lead_agent_id, tried, fail_reason, handoff_message_id)
-                     VALUES (?1, ?2, {NOW}, {NOW}, ?3, ?4, ?5, ?6, ?7, ?8)"
+                    "INSERT INTO team(id, created_at, updated_at, intent_id, state, lead_agent_id, tried, fail_reason, handoff_message_id)
+                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7)"
                 ),
                 params![
                     t.id.as_str(),
-                    unit.owner(),
                     t.intent.as_str(),
                     text(TEAM_STATES, t.state),
                     t.lead.as_ref().map(|a| a.as_str()),
@@ -649,12 +643,11 @@ impl Port for Sqlite {
         unit.conn()
             .execute(
                 &format!(
-                    "INSERT INTO line(id, owner, created_at, updated_at, intent_id, no, title, repository_id, branch, base, worktree, state, handoff_message_id)
-                     VALUES (?1, ?2, {NOW}, {NOW}, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"
+                    "INSERT INTO line(id, created_at, updated_at, intent_id, no, title, repository_id, branch, base, worktree, state, handoff_message_id)
+                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"
                 ),
                 params![
                     l.id.as_str(),
-                    unit.owner(),
                     l.intent.as_str(),
                     l.no,
                     l.title,
@@ -697,14 +690,13 @@ impl Port for Sqlite {
         unit.conn()
             .execute(
                 &format!(
-                    "INSERT INTO task(id, owner, created_at, updated_at, intent_id, no, line_id, kind, title, text, state, agent_id, blind,
+                    "INSERT INTO task(id, created_at, updated_at, intent_id, no, line_id, kind, title, text, state, agent_id, blind,
                                       thread_root, reviews, reviewed_sha, cause, asked_harness, asked_model, ran_model,
                                       delivery_message_id, result, answer_id)
-                     VALUES (?1, ?2, {NOW}, {NOW}, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)"
+                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)"
                 ),
                 params![
                     t.id.as_str(),
-                    unit.owner(),
                     t.intent.as_str(),
                     t.no,
                     t.line.as_ref().map(|x| x.as_str()),
@@ -780,7 +772,7 @@ impl Port for Sqlite {
 
     fn put_dep(&self, _: Own, unit: &mut Unit<'_>, task: &TaskId, after: &TaskId) -> Result<(), Fault> {
         unit.conn()
-            .execute(&format!("INSERT INTO task_dep(task_id, after_id, owner, created_at) VALUES (?1, ?2, ?3, {NOW})"), params![task.as_str(), after.as_str(), unit.owner()])
+            .execute(&format!("INSERT INTO task_dep(task_id, after_id, created_at) VALUES (?1, ?2, {NOW})"), params![task.as_str(), after.as_str()])
             .map_err(fault)?;
         Ok(())
     }
@@ -789,12 +781,11 @@ impl Port for Sqlite {
         unit.conn()
             .execute(
                 &format!(
-                    "INSERT INTO finding(id, owner, created_at, updated_at, task_id, no, level, text, state, decided_note, fix_task_id)
-                     VALUES (?1, ?2, {NOW}, {NOW}, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"
+                    "INSERT INTO finding(id, created_at, updated_at, task_id, no, level, text, state, decided_note, fix_task_id)
+                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"
                 ),
                 params![
                     f.id.as_str(),
-                    unit.owner(),
                     f.task.as_str(),
                     f.no,
                     text(LEVELS, f.level),
@@ -826,8 +817,8 @@ impl Port for Sqlite {
     fn insert_evidence(&self, _: Own, unit: &mut Unit<'_>, e: &Evidence) -> Result<(), Fault> {
         unit.conn()
             .execute(
-                &format!("INSERT INTO evidence(id, owner, created_at, task_id, agent_id, command, result) VALUES (?1, ?2, {NOW}, ?3, ?4, ?5, ?6)"),
-                params![e.id.as_str(), unit.owner(), e.task.as_str(), e.by.as_str(), e.command, e.result],
+                &format!("INSERT INTO evidence(id, created_at, task_id, agent_id, command, result) VALUES (?1, {NOW}, ?2, ?3, ?4, ?5)"),
+                params![e.id.as_str(), e.task.as_str(), e.by.as_str(), e.command, e.result],
             )
             .map_err(fault)?;
         Ok(())
@@ -836,8 +827,8 @@ impl Port for Sqlite {
     fn insert_note(&self, _: Own, unit: &mut Unit<'_>, n: &Note) -> Result<(), Fault> {
         unit.conn()
             .execute(
-                &format!("INSERT INTO note(id, owner, created_at, intent_id, task_id, agent_id, text) VALUES (?1, ?2, {NOW}, ?3, ?4, ?5, ?6)"),
-                params![n.id.as_str(), unit.owner(), n.intent.as_str(), n.task.as_ref().map(|t| t.as_str()), n.by.as_str(), n.text],
+                &format!("INSERT INTO note(id, created_at, intent_id, task_id, agent_id, text) VALUES (?1, {NOW}, ?2, ?3, ?4, ?5)"),
+                params![n.id.as_str(), n.intent.as_str(), n.task.as_ref().map(|t| t.as_str()), n.by.as_str(), n.text],
             )
             .map_err(fault)?;
         Ok(())
@@ -946,14 +937,13 @@ impl Port for Sqlite {
 mod tests {
     use super::*;
 
-    /// services.md 11.3 step 1: a team's machine is its intent's `machine_id` (data.md 2),
-    /// not the `owner` of the unit that wrote the team. A team written in a unit of machine A
-    /// for an intent delegated to machine B is B's for every read that names a machine.
+    /// services.md 11.3 step 1: a team's machine is its intent's `machine_id` (data.md 2). A
+    /// team of an intent delegated to machine B is B's for every read that names a machine.
     #[test]
-    fn a_teams_machine_is_its_intents_column_not_its_owner() {
+    fn a_teams_machine_is_its_intents_column() {
         use crate::ids::Fresh;
         use workriver_store::{Schema, Version};
-        use workriver_unit::{Backend, Side};
+        use workriver_unit::Backend;
         const O: Own = Own(());
         let (a, b_) = (MachineId::parse("0193a000-0000-7000-8000-00000000000a").unwrap(), MachineId::parse("0193a000-0000-7000-8000-00000000000b").unwrap());
         let dir = tempfile::TempDir::new().unwrap();
@@ -978,11 +968,11 @@ mod tests {
             human_try: 0,
             close_note: None,
         };
-        b.write(&Side::Project, |u| b.insert_intent(O, u, &intent)).unwrap();
+        b.write(|u| b.insert_intent(O, u, &intent)).unwrap();
         let t = Team { id: TeamId::new(), intent: intent.id.clone(), machine: b_.clone(), state: TeamState::Starting, lead: None, tried: 0, fail_reason: None, handoff: None };
-        b.write(&Side::Machine(a.clone()), |u| b.insert_team(O, u, &t)).unwrap();
+        b.write(|u| b.insert_team(O, u, &t)).unwrap();
         let working = Team { state: TeamState::Working, ..t.clone() };
-        b.write(&Side::Machine(a.clone()), |u| b.update_team(O, u, &working)).unwrap();
+        b.write(|u| b.update_team(O, u, &working)).unwrap();
         b.read(|v| {
             assert_eq!(b.team(O, v, &intent.id, &b_)?, Some(working.clone()));
             assert_eq!(b.team(O, v, &intent.id, &a)?, None);

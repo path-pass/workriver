@@ -188,15 +188,13 @@ fn one<T: rusqlite::types::FromSql>(c: &rusqlite::Connection, sql: &str) -> T {
     c.query_row(sql, [], |r| r.get(0)).unwrap()
 }
 
-/// The store of a stopped data directory, with the user's caller over `facts`.
-fn open(data: &Path) -> (workriver::ids::MachineId, Sqlite) {
-    let me = workriver::dev::machine_of(data).unwrap().expect("a data directory names its machine");
-    let b = Sqlite::open(&data.join("workriver.sqlite"), &workriver::dev::schema()).unwrap();
-    (me, b)
+/// The store of a stopped data directory.
+fn open(data: &Path) -> Sqlite {
+    Sqlite::open(&data.join("workriver.sqlite"), &workriver::dev::schema()).unwrap()
 }
 
-fn user<'a>(b: &Sqlite, me: &workriver::ids::MachineId, facts: &'a TestFacts) -> Caller<'a, Sqlite> {
-    let secret = access::standing(b, me, Standing::User).unwrap();
+fn user<'a>(b: &Sqlite, facts: &'a TestFacts) -> Caller<'a, Sqlite> {
+    let secret = access::standing(b, Standing::User).unwrap();
     Caller::new(access::authenticate(b, secret.expose()).unwrap(), Connection::default(), facts)
 }
 
@@ -328,10 +326,11 @@ fn status_in_a_tight_loop_never_makes_a_start_fail() {
 /// A project added by the user to a stopped data directory: its manager is what the daemon
 /// starts when it starts.
 fn add_project(data: &Path) {
-    let (me, b) = open(data);
+    let me = workriver::dev::machine_of(data).unwrap().expect("a data directory names its machine");
+    let b = open(data);
     let facts = TestFacts::default();
-    let user = user(&b, &me, &facts);
-    let here = Here { me: me.clone() };
+    let user = user(&b, &facts);
+    let here = Here { me };
     let new = NewProject { title: "harbor".into(), manager: Model { harness: "claude".into(), model: None }, lead: Model { harness: "codex".into(), model: None }, approvals: Approvals::Ask };
     projects::add_project(&b, &here, &user, &new).unwrap();
 }
@@ -514,7 +513,7 @@ enum Val {
     Blob(Vec<u8>),
 }
 
-/// Every synced row of a store (the tables with an owner), every row of every output file and
+/// Every row of a store's records ([`records`]), every row of every output file and
 /// the machine the directory names, ids and times included, each table's rows in the order of
 /// all their columns, under keys that cannot meet: `store/<table>`, `file/<agent>/<table>`,
 /// `machine-file`. The data directory's own path, which the records name (the agents' places
@@ -548,15 +547,9 @@ fn generated(data: &Path) -> BTreeMap<String, Vec<Vec<Val>>> {
     };
     let mut out = BTreeMap::new();
     let c = peek(data);
-    let synced: Vec<String> = c
-        .prepare("SELECT m.name FROM sqlite_master m WHERE m.type = 'table' AND EXISTS (SELECT 1 FROM pragma_table_info(m.name) p WHERE p.name = 'owner') ORDER BY m.name")
-        .unwrap()
-        .query_map([], |r| r.get(0))
-        .unwrap()
-        .map(Result::unwrap)
-        .collect();
-    assert!(synced.len() > 20 && synced.iter().any(|t| t == "machine"), "{synced:?}");
-    dump(&c, &synced, "store/", &mut out);
+    let tables = records(&c);
+    assert!(tables.len() > 20 && tables.iter().any(|t| t == "machine"), "{tables:?}");
+    dump(&c, &tables, "store/", &mut out);
     let mut files: Vec<PathBuf> = std::fs::read_dir(data.join("agents")).unwrap().map(|e| e.unwrap().path()).filter(|p| node::procs::instance(p)).map(|p| p.join("output.sqlite")).collect();
     files.sort();
     for f in files {
@@ -590,14 +583,14 @@ fn seed_twice_with_one_seed_generates_the_same_rows() {
 }
 
 #[test]
-fn the_comparison_of_two_runs_sees_one_changed_value_of_any_synced_table() {
+fn the_comparison_of_two_runs_sees_one_changed_value_of_any_table() {
     let tmp = TempDir::new().unwrap();
     let data = tmp.path().join("demo");
     seed(&data, "demo", 1);
     let before = generated(&data);
     assert_eq!(before, generated(&data));
     let writer = rusqlite::Connection::open(data.join("workriver.sqlite")).unwrap();
-    // A machine's name, the machine table being one of the synced ones like any other.
+    // A machine's name, the machine table being one like any other.
     assert_eq!(writer.execute("UPDATE machine SET name = 'renamed' WHERE name = 'desk'", []).unwrap(), 1);
     assert_ne!(before, generated(&data), "a machine's name changed");
     // A text that would join two columns into the same words.
@@ -605,6 +598,16 @@ fn the_comparison_of_two_runs_sees_one_changed_value_of_any_synced_table() {
     assert_eq!(writer.execute("UPDATE machine SET name = 'desk|x' WHERE name = 'renamed'", []).unwrap(), 1);
     assert_ne!(after, generated(&data));
 }
+
+/// The tables of a store whose rows are digested: all but [`NOT_RECORDS`].
+fn records(c: &rusqlite::Connection) -> Vec<String> {
+    node::store::tables(c).into_iter().filter(|t| !NOT_RECORDS.contains(&t.as_str())).collect()
+}
+
+/// The tables that are not the records the generator makes, and never were among those
+/// digested: the store's own (`meta`), a process's memory of its sidecars (positions and
+/// streaks), the tokens (secrets drawn at random) and the test stand's flags.
+const NOT_RECORDS: &[&str] = &["agent_position", "agent_stuck", "meta", "stand_flag", "token"];
 
 /// What [`earlier_rows`] leaves out: the kinds of records the generator came to write after
 /// the rows it pins were made, and the columns added since. A slice that adds a kind adds
@@ -627,7 +630,7 @@ const LATER_ROWS: &[(&str, &str)] = &[
     ("machine_harness", "0"),
 ];
 
-/// A digest of each synced table's rows (and of each output file's tables, by agent) of a
+/// A digest of each record table's rows (and of each output file's tables, by agent) of a
 /// data directory, leaving out what [`LATER_TABLES`], [`LATER_COLUMNS`] and [`LATER_ROWS`]
 /// name: the rows a profile had before those kinds were generated. The directory's path is
 /// written `<data>`.
@@ -678,14 +681,8 @@ fn earlier_rows(data: &Path) -> BTreeMap<String, String> {
     };
     let mut out = BTreeMap::new();
     let c = peek(data);
-    let synced: Vec<String> = c
-        .prepare("SELECT m.name FROM sqlite_master m WHERE m.type = 'table' AND EXISTS (SELECT 1 FROM pragma_table_info(m.name) p WHERE p.name = 'owner') ORDER BY m.name")
-        .unwrap()
-        .query_map([], |r| r.get(0))
-        .unwrap()
-        .map(Result::unwrap)
-        .collect();
-    for t in synced.iter().filter(|t| !LATER_TABLES.contains(&t.as_str())) {
+    let tables = records(&c);
+    for t in tables.iter().filter(|t| !LATER_TABLES.contains(&t.as_str())) {
         out.insert(format!("store/{t}"), digest(&c, t));
     }
     let mut files: Vec<PathBuf> = std::fs::read_dir(data.join("agents")).unwrap().map(|e| e.unwrap().path()).filter(|p| node::procs::instance(p)).map(|p| p.join("output.sqlite")).collect();
@@ -730,12 +727,12 @@ fn earlier_rows(data: &Path) -> BTreeMap<String, String> {
 /// Pinned again when lists came back whole (services.md U8): `intent` lost `ranked_no`, the
 /// number a reading's position skipped what was ranked after it by. Compared with the generator
 /// before it, on the columns both have: every value is the same.
-/// Pinned again when every process came to serve (services.md 11.3 step 4 (c)): the table
-/// `hub` and its one row are gone, and the generator no longer takes the role of the one
-/// machine that served the page, a unit that had drawn the row's id and a packet mark's from
-/// the run's stream, so every later id moved (and the branch names made of a line's id, with
-/// the messages that quote them). Compared with the generator before it, ids blanked: every
-/// table but `hub` holds the same rows, and `packet` one fewer.
+/// Pinned again when every process came to serve (services.md 11.3 step 4 (c)): the table that
+/// named the one machine serving the page is gone with its one row, and the generator no
+/// longer takes that role, a unit that had drawn the row's id and a packet mark's from the
+/// run's stream, so every later id moved (and the branch names made of a line's id, with the
+/// messages that quote them). Compared with the generator before it, ids blanked: every other
+/// table holds the same rows, and `packet` one fewer.
 /// Pinned again when the store stopped syncing (services.md 11.3 step 4 (d), commit 2): no
 /// unit draws an id for a packet mark any more, so every later id moved (and the output
 /// files' keys, made of agent ids); and every machine of the profile writes the one store.
@@ -743,8 +740,11 @@ fn earlier_rows(data: &Path) -> BTreeMap<String, String> {
 /// message's delivery row came to be written in the unit of its post: `message` lost `ord`
 /// and `recipient_side`, a delivery's `no` is given at the post, and the table of arrival
 /// marks is gone. The ids did not move; `delivery.state`, `reason` and the rows per agent are
-/// those of the generator before it. The proof of the whole step compares the generator
-/// before it with the one after, ids blanked.
+/// those of the generator before it. Pinned the last time in the same step (commit 4) when
+/// `owner` left every table: compared with the generator before it on the columns both have,
+/// every row is the same but `delivery.no`, now numbered by one counter (whose three rows, one
+/// a side, are one), with each agent's rows in the same order. The proof of the whole step
+/// compares the generator before it with the one after, ids blanked.
 const DEMO_17_BEFORE_TODOS: &[(&str, &str)] = &[
     ("file/019b76df-1027-7003-9e2d-990293127cf3/action", "5 08b4d5b5bb7d0d6e441dc8eef36b927b52f5c02532ac402f2a888bb67be98e46"),
     ("file/019b76df-1027-7003-9e2d-990293127cf3/event", "74 e461307c3f2226f23566fe23195d1aec952b7c287885b497084b0d3c73698d1b"),
@@ -767,27 +767,27 @@ const DEMO_17_BEFORE_TODOS: &[(&str, &str)] = &[
     ("file/019b9164-84d9-7002-9b41-dabc81b516d4/action", "5 95238511ec5cb54a4edebd09ebd7f533a567a1f63eac71a0c4e225cd2469ea9b"),
     ("file/019b9164-84d9-7002-9b41-dabc81b516d4/event", "78 0e042a27726bb057bb46a450b7531077da6470f49c5c0da4468159ead531ca04"),
     ("file/019b9164-84d9-7002-9b41-dabc81b516d4/sqlite_sequence", "1 39316f6b0799356f0362ed3b91a12162892cd099cd645ac75e4f337382721785"),
-    ("store/agent", "30 f3408c24f9fe9f41104ad2ad95d6a9eacefc795cf628c9e6da5699756b4ca75a"),
-    ("store/chat_read", "2 8534ac464b61f9bd3c0832b09b1ad69710ddb943036d139fac6c5a189ddc2e9f"),
-    ("store/counter", "3 5bc99c4b37112ea12146d0cfdba7b98738ef3ffc439800b7abc638c6da6dd7e6"),
-    ("store/delivery", "151 109584ee4849b4308cc3dfb20ff447de9c8fbb86b19fad2022b128caf1cc05a2"),
-    ("store/evidence", "16 d1b6cfbd6b06e89e660b00f1bea3f01dad3969992596e503cf844e06ab5c0c9c"),
-    ("store/finding", "50 d47acf2d6eaf153c8d56b71089aa0af8707fe4174071f65d0f348489d68e0513"),
-    ("store/intent", "8 b7d43bea80eb9c6a9be177f060561814d620aa16f562f7c2060ed138f36ac495"),
-    ("store/line", "14 051c84a7aa37f3400e7d7abfcb9a058c8bb6f3029b6c561f8db4c04d5d83240e"),
-    ("store/machine", "2 85865b680d1463f7f7ba935e34e9a4356456ad65172b2ea7287e1abdbd2cef07"),
-    ("store/machine_harness", "0 39b868d46a8d660cf7d9b92e5e10a73326f1dbfec1b994e634554bb45e786d3d"),
-    ("store/merge_request", "4 7caa0b0374298beb503e68f31585e0a7e51d0b21abcc490cd26a75daca12c83a"),
-    ("store/merge_result", "4 a268dedc945c356c53e13f686562172ae1fb648ac657e02b93160dd10af02d65"),
-    ("store/message", "400 922ce1066f25422f02671ed00de4516bb38047807ad765af15286225e81e5ccd"),
-    ("store/note", "0 df4d546d31418fc94545cdadce8fde450a536ebcd0027bd2b72171417fef7359"),
-    ("store/project", "2 b74efe088d3781f6101c0b4f2ba72692434d03ef3b2a00cd537a63668003f740"),
-    ("store/project_machine", "0 8ed4cff40eeddf5051e1a558568a1b17968d1fe993de0b3732ce6dc6f20065c7"),
-    ("store/reminder", "0 23ccd2ce88b0c112bc591c02a555790367016b7ee1b7e649401aaf643ace0fdf"),
-    ("store/repository", "5 922385bc33209f64029a4abe9b1dc7df5d915f75d26d1ec51cbe926810d94a9c"),
-    ("store/task", "60 58b50b79c96cb0c28bf0eeedb158820b13c96732e1107d99caaaf9aa55485568"),
-    ("store/task_dep", "28 ab1a58c7e1f5a6b7965bb7997613ee96dd32a44d929897d665a23032284e21b7"),
-    ("store/team", "6 0f0c92b2c97ff6eb9238e3a13938eec0d031b04a33c3e7d8cdc88f508bc0aae6"),
+    ("store/agent", "30 7d4e493dce1123ae17c92e1fd6c9a753681df32af5b40eb65eeb35ca486c9936"),
+    ("store/chat_read", "2 074a1c669a345a5881123336d9751451be4bdd4d8fb841570f31c7bbccccbf94"),
+    ("store/counter", "1 7b9cb0daf314bb1ac7a500a459b84eabee818d17d8d0c459f83e6ecdf78beb6d"),
+    ("store/delivery", "151 d5ed18a66fea8770b7cf1a309d3adc34c07081d3a6232458b51acd4234260201"),
+    ("store/evidence", "16 5812c11058f63df2ebeffac9c824facc5fd5fd2c3846d8d77b72ea14e3240cbb"),
+    ("store/finding", "50 6aa40f9563c6d1c1e00c64dc417f7686722dcf9fe9630f84d827e1883a65c114"),
+    ("store/intent", "8 77edb04abfd71aba8239b8e8df28d98205ed69e0eda0664633454d8e7be0ef17"),
+    ("store/line", "14 3d82adcc885746da04ea8c0cda6ef9c31ad788c08f0409fbff00b81436360687"),
+    ("store/machine", "2 243a101a4d539176c13178949f8af86aba1cf794e32bc75442c8b75b983c2fd4"),
+    ("store/machine_harness", "0 b569640860515c513db6ffba2ac983d1f584a3cccd790eeb902a5e40a4a49ee6"),
+    ("store/merge_request", "4 cf1581962af847922b310e611d07a5edfc75b3d289bdf512e9cf6841e3b06b35"),
+    ("store/merge_result", "4 eceab1afba2818e9d5254c6ea8f2c6e28e9b045d9af0e2dc2694b4d3bb21b647"),
+    ("store/message", "400 ecff4922b8159945c0e8e5142312f980c62a9410bef7df155b43a8adeffad20b"),
+    ("store/note", "0 0bb5e864c14bf4ffc6f9ffb1bb1a3c672732fb22ac12c0954709b72b698befd6"),
+    ("store/project", "2 998eedd7e1b257fa889322182503dc0fbb961bd5223883d0420e994e38bd361b"),
+    ("store/project_machine", "0 dc6a4955a26c3050392be6a22ab2a8d0baf8bbf5698cbac95f04c7d02f76437d"),
+    ("store/reminder", "0 dc290a8e49d711500b631084284873d9854e05e3083d0ae09cb34eec1c0ca6ff"),
+    ("store/repository", "5 955856dd8961c902b2bfa1cb2165f52e8c7583d2b47948ebfed2d6987b17f9fa"),
+    ("store/task", "60 4bb9a1ca8a1f1462cec56d2006e909ec729971365d27feaeb916fb53c08767e9"),
+    ("store/task_dep", "28 53523b5d8e4da72c2143f908af743ee326f9994563b3f5c7a1f8eb4f95976a4c"),
+    ("store/team", "6 57cbff7a335ea457397c45c183dd2128af367023b7f14fcb482723ed57673363"),
 ];
 
 /// A kind added to the generator moves no row of the kinds before it (the module's rule):
@@ -1017,9 +1017,9 @@ fn the_store_opens_what_seed_wrote() {
     seed(&data, "demo", 5);
     // The owners' reads read it.
     {
-        let (me, b) = open(&data);
+        let b = open(&data);
         let facts = TestFacts::default();
-        let user = user(&b, &me, &facts);
+        let user = user(&b, &facts);
         let projects = b.read(|v| Ok::<_, workriver_unit::Fault>(projects::open_projects(&b, v, &user))).unwrap().unwrap();
         assert_eq!(projects.len(), 2);
         let longest: String = one(&peek(&data), "SELECT intent_id FROM message WHERE intent_id IS NOT NULL AND thread_root IS NULL GROUP BY intent_id ORDER BY COUNT(*) DESC LIMIT 1");
@@ -1067,11 +1067,7 @@ fn masked(cmd: &mut Command, mask: libc::mode_t) {
 /// The agent rows not closed, grouped: (on this machine, role, state, generation, how many).
 fn agents_now(data: &Path) -> Vec<(bool, String, String, i64, i64)> {
     let me = workriver::dev::machine_of(data).unwrap().unwrap();
-    let c = peek(data);
-    let mut st = c
-        .prepare("SELECT owner = ?1, role, state, generation, COUNT(*) FROM agent WHERE state <> 'closed' GROUP BY 1, 2, 3, 4 ORDER BY 1 DESC, 2, 3, 4")
-        .unwrap();
-    st.query_map([me.as_str()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).unwrap().map(Result::unwrap).collect()
+    node::store::open_agents(&peek(data), me.as_str())
 }
 
 /// Every agent row whole, for telling whether any changed.
@@ -1358,9 +1354,9 @@ fn chats_reads_on_the_longest_channel() {
     let (thread_root, replies): (String, i64) = c.query_row("SELECT thread_root, count(*) FROM message WHERE thread_root IS NOT NULL GROUP BY thread_root ORDER BY 2 DESC LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
     let thread_intent: String = c.query_row("SELECT intent_id FROM message WHERE id = ?1", [&thread_root], |r| r.get(0)).unwrap();
     drop(c);
-    let (me, b) = open(&data);
+    let b = open(&data);
     let facts = TestFacts::default();
-    let user = user(&b, &me, &facts);
+    let user = user(&b, &facts);
     let b = Arc::new(b);
     let chat = Chat::new(Arc::clone(&b), |b: &Sqlite, v: &workriver_store::View<'_>, i: &IntentId| workriver::work::team_of(b, v, i).map(|r| r.map(|t| t.map(|(project, _)| project))));
     let scope: Scope = b.read(|v| Ok::<_, workriver_unit::Fault>(access::chat::scope(&user.principal(v).unwrap()).unwrap())).unwrap();
@@ -1451,7 +1447,7 @@ fn chats_reads_on_the_longest_channel() {
     drop(chat);
     drop(b);
     long_threads_beside(&data, &thread_root, 20, 320);
-    let (_, b) = open(&data);
+    let b = open(&data);
     let b = Arc::new(b);
     let chat = Chat::new(Arc::clone(&b), |b: &Sqlite, v: &workriver_store::View<'_>, i: &IntentId| workriver::work::team_of(b, v, i).map(|r| r.map(|t| t.map(|(project, _)| project))));
     let thread_place = Place { channel: Channel::Intent(IntentId::parse(&thread_intent).unwrap()), root: None };
@@ -1495,22 +1491,7 @@ fn long_threads_beside(data: &Path, root: &str, roots: u32, each: u32) {
     .unwrap();
     // The roots at `at` + 1 to `at` + `roots`; the replies after the channel's last row, in the
     // order they were written.
-    w.execute(
-        "WITH RECURSIVE k(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM k WHERE n < ?2)
-         INSERT INTO message(id, owner, created_at, project_id, intent_id, thread_root, author, kind, text, pos)
-         SELECT printf('0193ffff-0000-7000-8000-%012d', n), m.owner, m.created_at, m.project_id, m.intent_id, NULL, m.author, m.kind, 'a long thread', ?3 + n
-           FROM message m, k WHERE m.id = ?1",
-        rusqlite::params![root, roots, at],
-    )
-    .unwrap();
-    w.execute(
-        "WITH RECURSIVE k(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM k WHERE n < ?2), j(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM j WHERE n < ?3)
-         INSERT INTO message(id, owner, created_at, project_id, intent_id, thread_root, author, kind, text, pos)
-         SELECT printf('0193ffff-0000-7000-9000-%06x%06x', k.n, j.n), m.owner, m.created_at, m.project_id, m.intent_id,
-                printf('0193ffff-0000-7000-8000-%012d', k.n), m.author, m.kind, 'a reply', ?4 + ?2 + (k.n - 1) * ?3 + j.n
-           FROM message m, k, j WHERE m.id = ?1",
-        rusqlite::params![root, roots, each, top],
-    )
-    .unwrap();
+    node::store::thread_roots(&w, root, roots, at);
+    node::store::thread_replies(&w, root, roots, each, top);
     w.execute_batch("COMMIT").unwrap();
 }
