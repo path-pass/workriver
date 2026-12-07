@@ -65,7 +65,6 @@ function Picked({ conversation, message }: { conversation: Conversation; message
   const live = useLive(
     `title:${key}`,
     ['projects', 'work'],
-    conversation.intent ? { project: conversation.project, intent: conversation.intent } : { project: conversation.project },
     async () => (conversation.intent ? { kind: 'intent' as const, intent: (await calls.intent(conversation.intent)).intent } : { kind: 'project' as const, project: (await calls.project(conversation.project)).project }),
   )
   const d = live.data

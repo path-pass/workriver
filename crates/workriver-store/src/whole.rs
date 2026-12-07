@@ -9,7 +9,6 @@ use crate::check::{Mode, check_changeset};
 use crate::error::{EnvelopeFault, Error, Result};
 use crate::guard::Mode as Guarded;
 use crate::local::{self, Commit, Mark};
-use crate::places::Rows;
 use crate::read::ReadHandle;
 use crate::registry::OWNER;
 use crate::shape::check_table;
@@ -107,9 +106,7 @@ impl Store {
         tables.extend(deleted_tables);
         local::delete_packets(conn, &w.stream, i64::MAX)?;
         local::reset(conn, &w.stream, w.mark.as_ref(), self.version)?;
-        // A whole content may remove or move any row of the stream: "anywhere".
-        let rows = tables.iter().map(|_| Rows::Anywhere).collect();
-        Ok(Commit { stream: w.stream.clone(), mark: w.mark.clone(), tables, rows })
+        Ok(Commit { stream: w.stream.clone(), mark: w.mark.clone(), tables })
     }
 }
 
@@ -162,11 +159,10 @@ impl ReadHandle {
 mod tests {
     use rusqlite::{Connection, params};
 
-    use crate::places::Places;
     use crate::registry::{Schema, Streams, Table, Version};
     use crate::{Error, MachineId, Replace, Store, Stream};
 
-    const NOTE: Table = Table { name: "note", columns: &["id", "owner", "text"], key: &["id"], streams: Streams::Either, places: Places::Anywhere };
+    const NOTE: Table = Table { name: "note", columns: &["id", "owner", "text"], key: &["id"], streams: Streams::Either };
 
     fn create(c: &Connection) -> rusqlite::Result<()> {
         c.execute_batch("CREATE TABLE note(id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, text TEXT)")

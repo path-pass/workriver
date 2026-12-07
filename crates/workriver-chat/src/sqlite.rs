@@ -16,8 +16,8 @@
 
 use workriver_store::rusqlite::types::Value;
 use workriver_store::rusqlite::{self, Connection, OptionalExtension, Row, params, params_from_iter};
-use workriver_store::{Changed, Part, Places, Sqlite, Stream, Streams, Table, Unit, Version, View, fault};
-use workriver_unit::{Fault, FaultKind, Side, Within};
+use workriver_store::{Part, Sqlite, Stream, Streams, Table, Unit, Version, View, fault};
+use workriver_unit::{Fault, FaultKind, Side};
 
 use crate::model::{Addressed, AgentId, Author, Channel, IntentId, Kind, MachineId, Message, MessageId, Ord, Place, Pos, ProjectId, Recipient, RecordRef, Seen, Source};
 use crate::store::{ChannelKey, ChatChanged, Cut, MentionFrom, MentionPlace, NewMessage, Own, Port};
@@ -30,7 +30,6 @@ const MESSAGE: Table = Table {
     ],
     key: &["id"],
     streams: Streams::Either,
-    places: Places::Columns(&["project_id", "intent_id", "thread_root"]),
 };
 
 const READ: Table = Table {
@@ -38,7 +37,6 @@ const READ: Table = Table {
     columns: &["project_id", "intent_id", "thread_root", "owner", "created_at", "updated_at", "upto"],
     key: &["project_id", "intent_id", "thread_root", "owner"],
     streams: Streams::Project,
-    places: Places::Columns(&["project_id", "intent_id", "thread_root"]),
 };
 
 /// Chat's whole share of the store's schema, in one value so that none of it can be left out
@@ -575,36 +573,17 @@ const UNREAD_IN: &str = "SELECT count(*) FROM message m INDEXED BY message_unrea
         AND m.pos > coalesce((SELECT r.upto FROM chat_read r
                                WHERE r.project_id = ?1 AND r.intent_id = coalesce(?2, '') AND r.thread_root = coalesce(?3, '') AND r.owner = ?4), 0)";
 
-/// Chat's notice for the tables a commit changed.
-/// The one mapping from changed tables, and where their rows are, to chat's notice: a
-/// message and a read position are in their channel's project and
-/// intent (none for the project's channel), and in their thread when they are in one.
-fn changed(tables: &[Changed<'_>]) -> ChatChanged {
+/// The one mapping from the tables a commit changed to chat's notice.
+fn changed(tables: &[&str]) -> ChatChanged {
     let mut n = ChatChanged::default();
     for t in tables {
-        match t.table.to_ascii_lowercase().as_str() {
+        match t.to_ascii_lowercase().as_str() {
             "message" => n.messages = true,
             "chat_read" => n.read_positions = true,
-            _ => continue,
+            _ => {}
         }
-        n.places.join(t.rows.places(conversation));
     }
     n
-}
-
-/// A chat row's place is `(project_id, intent_id, thread_root)`. Read positions use empty
-/// text for an absent intent or thread root.
-fn conversation(v: &[Option<String>]) -> Option<workriver_unit::Place> {
-    let some = |i: usize| v[i].as_deref().filter(|s| !s.is_empty());
-    let intent = match some(1) {
-        Some(i) => Some(IntentId::parse(i).ok()?),
-        None => None,
-    };
-    let place = workriver_unit::Place::intent(ProjectId::parse(some(0)?).ok()?, intent);
-    Some(match some(2) {
-        Some(root) => place.with(Within::Conversation(MessageId::parse(root).ok()?)),
-        None => place,
-    })
 }
 
 #[cfg(test)]
@@ -876,23 +855,8 @@ mod tests {
 
     #[test]
     fn the_notice_names_what_changed() {
-        let anywhere = workriver_store::Rows::Anywhere;
-        let on = |names: &[&'static str]| names.iter().map(|table| Changed { table, rows: &anywhere }).collect::<Vec<_>>();
-        let everywhere = workriver_unit::Where::Everywhere;
-        assert_eq!(changed(&on(&["message"])), ChatChanged { messages: true, places: everywhere.clone(), ..Default::default() });
-        assert_eq!(changed(&on(&["chat_read", "task"])), ChatChanged { read_positions: true, places: everywhere, ..Default::default() });
-        assert_eq!(changed(&on(&["task"])), ChatChanged::default());
-    }
-
-    #[test]
-    fn a_row_with_no_intent_or_thread_is_in_its_channel() {
-        let (p, i, r) = ("0193a000-0000-7000-8000-000000000001", "0193a000-0000-7000-8000-000000000002", "0193a000-0000-7000-8000-000000000003");
-        let s = |x: &str| Some(x.to_string());
-        let project = workriver_unit::Place::project(ProjectId::parse(p).unwrap());
-        let intent = workriver_unit::Place::intent(ProjectId::parse(p).unwrap(), Some(IntentId::parse(i).unwrap()));
-        assert_eq!(conversation(&[s(p), None, None]), Some(project.clone()));
-        assert_eq!(conversation(&[s(p), s(""), s("")]), Some(project));
-        assert_eq!(conversation(&[s(p), s(i), s(r)]), Some(intent.with(Within::Conversation(MessageId::parse(r).unwrap()))));
-        assert_eq!(conversation(&[s(p), s("not an id"), None]), None, "a value that names no place: everywhere");
+        assert_eq!(changed(&["message"]), ChatChanged { messages: true, ..Default::default() });
+        assert_eq!(changed(&["chat_read", "task"]), ChatChanged { read_positions: true, ..Default::default() });
+        assert_eq!(changed(&["task"]), ChatChanged::default());
     }
 }

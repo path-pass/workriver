@@ -2,7 +2,7 @@
 //! terms, and its change notice. Every record here is the project's: a unit that writes
 //! them is opened for the project's side.
 
-use workriver_unit::{Backend, Fault, Where};
+use workriver_unit::{Backend, Fault};
 
 use crate::ids::{AgentId, IntentId, MachineId, ProjectId, RepositoryId, TodoId};
 
@@ -149,8 +149,8 @@ pub struct Todo {
     pub updated_at: String,
 }
 
-/// What changed of `projects`' records, and where (code.md 4.5, "Notices that say where"). A
-/// notice may say more than changed, never less.
+/// Which kinds of `projects`' records changed (code.md 4.5; services.md U21). A notice may say more
+/// than changed, never less.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ProjectsChanged {
     /// Projects, and their per-machine settings.
@@ -158,7 +158,6 @@ pub struct ProjectsChanged {
     pub repositories: bool,
     pub machines: bool,
     pub todos: bool,
-    pub places: Where,
 }
 
 pub trait ProjectsStore: Backend {

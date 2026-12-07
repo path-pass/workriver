@@ -180,7 +180,7 @@ function Entry({ project, repos, line, requests, learned, picked, pick }: { proj
 
 /** The project's repositories, read once per project (their names in the key). */
 function useRepositories(project: string): Repository[] | undefined {
-  const live = useLive(`flow-repositories:${project}`, ['projects'], { project }, () => calls.project(project))
+  const live = useLive(`flow-repositories:${project}`, ['projects'], () => calls.project(project))
   return live.data?.repositories
 }
 
@@ -191,7 +191,7 @@ function useRepositories(project: string): Repository[] | undefined {
  */
 function useLearned(project: string, lines: Line[]): Map<string, string> {
   const ids = useMemo(() => [...new Set(lines.filter(l => isSpike(l) && l.state === 'closed' && l.handoff).map(l => l.handoff!))].sort(), [lines])
-  const live = useLive(`flow-handoffs:${project}:${ids.join(',')}`, [], { project }, () => (ids.length ? calls.beginnings(ids) : Promise.resolve([])))
+  const live = useLive(`flow-handoffs:${project}:${ids.join(',')}`, [], () => (ids.length ? calls.beginnings(ids) : Promise.resolve([])))
   return useMemo(() => new Map((live.data ?? []).map(m => [m.id, m.text.split('\n').find(s => s.trim()) ?? ''])), [live.data])
 }
 

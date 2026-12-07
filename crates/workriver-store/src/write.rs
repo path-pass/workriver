@@ -9,7 +9,6 @@ use crate::check::{Mode, check_changeset};
 use crate::error::{EnvelopeFault, Error, Result};
 use crate::guard::Mode as Guarded;
 use crate::local::{self, Commit, Mark, Packet, Progress};
-use crate::places::resolve;
 use crate::store::Store;
 use crate::stream::Stream;
 
@@ -83,14 +82,12 @@ impl Store {
     /// Checks the captured changeset and stores it as the stream's next packet.
     fn seal(&self, stream: &Stream, last: Option<Mark>, changeset: Vec<u8>) -> Result<Commit> {
         let conn = &self.conn;
-        // Checked after the closure wrote: a lookup reads the rows as this transaction left them.
         let checked = check_changeset(conn, &self.tables, stream, &changeset, Mode::Local)?;
-        let rows = resolve(conn, &self.tables, &checked.tables, checked.rows);
         let seq = last.as_ref().map_or(Some(1), |m| m.seq.checked_add(1)).ok_or(Error::Envelope(EnvelopeFault::SeqOutOfRange))?;
         let mark = Mark { seq, id: workriver_unit::new_id(), at: local::now(conn)? };
         let packet = Packet { stream: stream.clone(), seq, id: mark.id.clone(), prev: last.map(|m| m.id), schema: self.version, at: mark.at.clone(), changeset };
         local::insert_packet(conn, &packet)?;
         local::advance(conn, stream, &mark, self.version)?;
-        Ok(Commit { stream: stream.clone(), mark: Some(mark), tables: checked.tables, rows })
+        Ok(Commit { stream: stream.clone(), mark: Some(mark), tables: checked.tables })
     }
 }

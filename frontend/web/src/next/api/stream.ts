@@ -1,14 +1,32 @@
 // The one push channel (page.md 21.2): `GET /api/changes`, server-sent events read by `fetch`
 // with the session's header (the browser's EventSource cannot send one), parsed by
-// eventsource-parser. Its first event names the stream; each later one is a notice (places.ts). It carries no content.
+// eventsource-parser. Its first event names the stream; each later one is a notice: the kinds of
+// records that changed, and nothing of where (services.md 4.3, U21). It carries no content.
 //
 // It has no position, so every connection is a new subscription: the page reads every open
 // view again on each first event (live.ts). When it ends or fails it is tried again, after a
 // pause that grows to a few seconds; that timer runs only while there is no connection, so a
 // page that is connected and idle runs none.
 import { createParser } from 'eventsource-parser'
-import { parseNotice, type Notice } from './places'
 import { browser, TOKEN_KEY } from './session'
+
+/** The owners whose notices the stream carries. */
+export type Kind = 'work' | 'merges' | 'agents' | 'chat' | 'deliveries' | 'projects'
+
+/** A notice: which kinds of records changed. */
+export interface Notice {
+  kinds: string[]
+}
+
+/** A notice as the stream sends it, or null for bytes that are none. */
+export function parseNotice(data: string): Notice | null {
+  try {
+    const n = JSON.parse(data) as Partial<Notice>
+    return Array.isArray(n.kinds) ? { kinds: n.kinds } : null
+  } catch {
+    return null
+  }
+}
 
 /** The stream's first event: its name. */
 export interface First {

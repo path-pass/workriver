@@ -1,5 +1,5 @@
-// A view's read, kept live by the hub (live.ts): read when the view opens, again when a notice
-// concerns it or the stream connects again, never two at once, never while hidden.
+// A view's read, kept live by the hub (live.ts): read when the view opens, again on a notice of a
+// kind it reads or when the stream connects again, never two at once, never while hidden.
 //
 // - **A view shows the answer to its latest read**, and nothing arrives after it closed: an
 //   answer for a key that is no longer the view's is dropped.
@@ -11,7 +11,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { SignedOut, Unreachable } from './client'
 import { Stopped, type Connection, type Hub, type Life, type Reader } from './live'
-import type { Kind, ViewPlace } from './places'
+import type { Kind } from './stream'
 
 export const HubContext = createContext<Hub | null>(null)
 
@@ -37,23 +37,21 @@ export interface Live<T> {
 }
 
 /**
- * The read `read` for the view named `key` (null: no view), of `kinds` at `place`. A new key is
- * a new view: what the old one showed is not shown for it.
+ * The read `read` for the view named `key` (null: no view), of `kinds`. A new key is a new view:
+ * what the old one showed is not shown for it.
  */
-export function useLive<T>(key: string | null, kinds: readonly Kind[], place: ViewPlace, read: (life: Life) => Promise<T>): Live<T> {
+export function useLive<T>(key: string | null, kinds: readonly Kind[], read: (life: Life) => Promise<T>): Live<T> {
   const hub = useHub()
   const [state, setState] = useState<{ key: string | null; data?: T; error?: unknown }>({ key: null })
   const reader = useRef<Reader | null>(null)
   const latest = useRef(read)
   latest.current = read
-  const placeKey = JSON.stringify(place)
   const kindsKey = kinds.join(',')
   useEffect(() => {
     if (key === null) return
     let live = true
     const r = hub.open({
       kinds: kindsKey.split(',') as Kind[],
-      place: JSON.parse(placeKey) as ViewPlace,
       read: async life => {
         try {
           const data = await latest.current(life)
@@ -73,7 +71,7 @@ export function useLive<T>(key: string | null, kinds: readonly Kind[], place: Vi
       hub.closeView(r)
       reader.current = null
     }
-  }, [hub, key, kindsKey, placeKey])
+  }, [hub, key, kindsKey])
   const retry = useCallback(() => reader.current?.poke(), [])
   const mine = state.key === key
   return { data: mine ? state.data : undefined, error: mine ? state.error : undefined, retry }

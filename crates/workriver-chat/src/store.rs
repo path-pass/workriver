@@ -6,7 +6,7 @@
 //! nothing more. Each method takes [`Own`], which only this crate can make, so not even
 //! generic code holding that bound can call one (code.md 4.5 item 2).
 
-use workriver_unit::{Backend, Fault, Side, Where};
+use workriver_unit::{Backend, Fault, Side};
 
 use crate::model::{Addressed, Author, IntentId, Kind, Message, MessageId, Ord, Pos, ProjectId, Recipient, RecordRef, Seen, Source};
 
@@ -61,14 +61,13 @@ pub enum MentionFrom<'a> {
     After(&'a MentionPlace),
 }
 
-/// What changed in chat's records, and where (code.md 4.5, "Notices that say where"); it may
-/// say more than changed, never less.
+/// Which kinds of chat's records changed (code.md 4.5; services.md U21): it may say more than
+/// changed, never less.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ChatChanged {
     /// Messages.
     pub messages: bool,
     pub read_positions: bool,
-    pub places: Where,
 }
 
 impl ChatChanged {
@@ -76,11 +75,10 @@ impl ChatChanged {
         self.messages || self.read_positions
     }
 
-    /// Both, joined: the kinds by "or", the places by union.
+    /// Both, joined: the kinds by "or".
     pub(crate) fn with(mut self, o: ChatChanged) -> ChatChanged {
         self.messages |= o.messages;
         self.read_positions |= o.read_positions;
-        self.places.join(o.places);
         self
     }
 }

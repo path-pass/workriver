@@ -59,7 +59,7 @@ pub fn team_of(_: &Sqlite, _: &<Sqlite as Backend>::View<'_>, i: &IntentId) -> R
 }
 
 /// Another owner's record, written in the same unit as a post (chat.md 4).
-const TASK: Table = Table { name: "task", columns: &["id", "owner", "thread_root"], key: &["id"], streams: Streams::Machine, places: workriver_store::Places::Anywhere };
+const TASK: Table = Table { name: "task", columns: &["id", "owner", "thread_root"], key: &["id"], streams: Streams::Machine };
 
 fn step(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch(

@@ -96,7 +96,7 @@ function FilterField({ q, setQ, label }: { q: string; setQ: (s: string) => void;
 /** Level one: the projects, with "＋" at the list's head. */
 function LevelOne({ setLevel }: { setLevel: (p: string) => void }) {
   const { t, num } = useProjectsText()
-  const live = useLive('level-one', ['projects', 'agents'], 'everything', projectRows)
+  const live = useLive('level-one', ['projects', 'agents'], projectRows)
   const [adding, setAdding] = useState(false)
   const f = useFilter()
   const rows = live.data?.rows.filter(r => f.match('', r.project.title))
@@ -161,7 +161,7 @@ function LevelOne({ setLevel }: { setLevel: (p: string) => void }) {
 /** Level two: one project as the column's head, its intents under way under it. */
 function LevelTwo({ project, address, back }: { project: string; address: Address; back: () => void }) {
   const { t, num } = useProjectsText()
-  const live = useLive(`level-two:${project}`, ['projects', 'work', 'agents'], { project }, () => projectLevel(project))
+  const live = useLive(`level-two:${project}`, ['projects', 'work', 'agents'], () => projectLevel(project))
   const [menu, setMenu] = useState(false)
   const [adding, setAdding] = useState(false)
   const pickedProject = address.kind === 'project' && address.project === project
@@ -342,7 +342,7 @@ function EndedFold({ context: c }: { context?: FoldContext }) {
 /** The ended intents (done, abandoned), read whole when unfolded (page.md 4; services.md 4.3). */
 function Ended({ project, machines, picked }: { project: string; machines: Machine[]; picked: string | null }) {
   const { t } = useProjectsText()
-  const live = useLive(`ended:${project}`, ['work'], { project }, () => calls.endedIntents(project))
+  const live = useLive(`ended:${project}`, ['work'], () => calls.endedIntents(project))
   return (
     <div data-ended="">
       {live.error !== undefined && live.data === undefined ? (

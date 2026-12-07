@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { p95, stats, yearData } from '../../perf/measure'
 import { expect, it, vi } from 'vitest'
 import requiredData from '../../perf/requiredData'
-import { checkFlowPan, checkFlowReads, flowUpdateTiming, updateToFrame, flowPanFrames } from '../../perf/flowChecks'
+import { checkFlowPan, flowUpdateTiming, updateToFrame, flowPanFrames } from '../../perf/flowChecks'
 
 const healthyFrames = Array.from({ length: 600 }, (_, k) => (k + 1) * 1000 / 60)
 const moving = ['start', 'right', 'down', 'left', 'start', 'right']
@@ -34,17 +34,6 @@ it('reports update-to-frame samples and leaves commit-to-frame unmeasured', () =
     update_to_frame_ms: stats(samples),
     commit_to_frame_ms: 'not measured',
   })
-})
-
-it('requires a task read of the open flow and catches another view refreshing too', () => {
-  const mine = '/api/intents/open/tasks'
-  expect(() => checkFlowReads('open', [])).toThrow(/no task read/)
-  expect(() => checkFlowReads('open', ['/api/intents/open', mine, mine])).not.toThrow()
-  expect(() => checkFlowReads('open', ['/api/intents/open'])).toThrow(/no task read/)
-  for (const other of ['/api/intents/other', '/api/intents/other/tasks', '/api/projects/p/sidebar', '/api/machines']) {
-    expect(() => checkFlowReads('open', [mine, other])).toThrow(other)
-  }
-  expect(() => checkFlowReads('open', [mine])).not.toThrow()
 })
 
 it('fails a required run on the default small data and allows a diagnostic run', () => {

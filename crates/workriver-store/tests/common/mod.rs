@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use workriver_store::rusqlite::{self, Connection, params};
 use tempfile::TempDir;
-use workriver_store::{Applied, Error, MachineId, Packet, Progress, Places, Replace, Schema, Store, Stream, Streams, Table, Version, Whole};
+use workriver_store::{Applied, Error, MachineId, Packet, Progress, Replace, Schema, Store, Stream, Streams, Table, Version, Whole};
 
 pub const A: &str = "0193a000-0000-7000-8000-00000000000a";
 pub const B: &str = "0193a000-0000-7000-8000-00000000000b";
@@ -23,9 +23,9 @@ pub fn m(id: &str) -> Stream {
 pub const P: Stream = Stream::PROJECT;
 
 /// A note: keyed by the writer-made id; in either kind of stream.
-pub const NOTE: Table = Table { name: "note", columns: &["id", "owner", "text"], key: &["id"], streams: Streams::Either, places: Places::Anywhere };
+pub const NOTE: Table = Table { name: "note", columns: &["id", "owner", "text"], key: &["id"], streams: Streams::Either };
 /// A counter: keyed by its name and its owner (data.md 6.1), the key place of `owner` 2.
-pub const COUNTER: Table = Table { name: "counter", columns: &["name", "owner", "next"], key: &["name", "owner"], streams: Streams::Either, places: Places::Anywhere };
+pub const COUNTER: Table = Table { name: "counter", columns: &["name", "owner", "next"], key: &["name", "owner"], streams: Streams::Either };
 
 pub const NOTE_DDL: &str = "CREATE TABLE note(id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, text TEXT);";
 pub const COUNTER_DDL: &str = "CREATE TABLE counter(name TEXT NOT NULL, owner TEXT NOT NULL, next INTEGER NOT NULL, PRIMARY KEY (name, owner));";

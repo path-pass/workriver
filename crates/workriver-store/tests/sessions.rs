@@ -299,7 +299,7 @@ fn the_callers_code_cannot_reach_the_store_from_inside_a_write() {
 
 #[test]
 fn a_write_on_a_copy_not_based_is_refused_before_the_callers_code_runs() {
-    const NOTE2: workriver_store::Table = workriver_store::Table { name: "note", columns: &["id", "owner", "text", "topic"], key: &["id"], streams: workriver_store::Streams::Either, places: workriver_store::Places::Anywhere };
+    const NOTE2: workriver_store::Table = workriver_store::Table { name: "note", columns: &["id", "owner", "text", "topic"], key: &["id"], streams: workriver_store::Streams::Either };
     fn add(c: &Connection) -> workriver_store::rusqlite::Result<()> {
         c.execute_batch("ALTER TABLE note ADD COLUMN topic TEXT")
     }

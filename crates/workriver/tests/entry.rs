@@ -882,9 +882,7 @@ fn the_subscription_is_registered_before_the_first_event() {
     let (name, notice) = stream.next();
     assert_eq!(name, "change");
     assert!(notice["kinds"].as_array().unwrap().contains(&json!("projects")), "{notice}");
-    // A7: the project's record names its project (code.md 4.5, "Notices that say where").
-    assert_eq!(notice["places"], json!([{"project": fx.w.project.as_str()}]));
-    assert_eq!(keys(&notice), BTreeSet::from(["kinds".to_string(), "places".to_string()]), "a notice carries no content");
+    assert_eq!(keys(&notice), BTreeSet::from(["kinds".to_string()]), "a notice carries the kinds alone");
 }
 
 /// Every event until none comes for `quiet`.

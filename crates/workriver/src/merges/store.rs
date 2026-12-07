@@ -4,7 +4,7 @@
 //! is the bound [`super::MergesStore`] and nothing more, and every method takes [`Own`],
 //! which only `merges` can make (code.md 4.5 item 2).
 
-use workriver_unit::{Backend, Fault, Where};
+use workriver_unit::{Backend, Fault};
 
 use crate::ids::{IntentId, LineId, MachineId, MergeRequestId, ProjectId, RepositoryId};
 
@@ -62,13 +62,12 @@ pub struct MergeResult {
     pub outcome: Outcome,
 }
 
-/// What changed of `merges`' records, and where (code.md 4.5, "Notices that say where"). A
-/// notice may say more than changed, never less.
+/// Which kinds of `merges`' records changed (code.md 4.5; services.md U21). A notice may say more
+/// than changed, never less.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MergesChanged {
     pub requests: bool,
     pub results: bool,
-    pub places: Where,
 }
 
 /// `merges`' port: its reads and writes, in its own terms. Only `merges` names it.

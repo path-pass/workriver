@@ -88,9 +88,8 @@ function Goal({ goal, note }: { goal: string; note: string | null }) {
 
 /** The tasks' read and the agents' (their marks), then the graph. */
 function Tasks({ address, intentNo, lines, pickedLine }: { address: IntentAddress; intentNo: number; lines: NonNullable<IntentParts['lines']>; pickedLine: string | null }) {
-  const place = { project: address.project, intent: address.intent }
-  const tasks = useLive(`flow:${address.intent}`, ['work'], place, () => calls.tasks(address.intent))
-  const agents = useLive(`flow-agents:${address.intent}`, ['agents'], place, () => calls.liveAgents(address.project, address.intent))
+  const tasks = useLive(`flow:${address.intent}`, ['work'], () => calls.tasks(address.intent))
+  const agents = useLive(`flow-agents:${address.intent}`, ['agents'], () => calls.liveAgents(address.project, address.intent))
   const first = useRef(true)
   useEffect(() => {
     if (tasks.data && first.current) {

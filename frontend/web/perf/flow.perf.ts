@@ -14,7 +14,7 @@
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { expect, test, type Browser, type Page, type Request } from '@playwright/test'
-import { checkFlowPan, checkFlowReads, flowUpdateTiming, updateToFrame, flowPanFrames, watchDeliveredNode } from './flowChecks'
+import { checkFlowPan, flowUpdateTiming, updateToFrame, flowPanFrames, watchDeliveredNode } from './flowChecks'
 import { report, samples, settledPage, stats, target, yearData, yearRequired } from './measure'
 
 let t: Awaited<ReturnType<typeof target>>
@@ -285,9 +285,10 @@ test('item 12 on the graph: 10 s of scrolling', async ({ page, browserName }) =>
   checkFlowPan(frames)
 })
 
-// Needs both the user's post (W22) for the scripted delivery and scoped work notices (A7).
+// Needs the user's post (W22) for the scripted delivery. A notice says the kind only
+// (services.md 4.3, U21): every open view of `work` reads again, and the reads are counted.
 // The fixture records the row update before commit. The page marks its first frame with the new state.
-test.fixme('item 15: row update to node drawn and scoped reads (commit to frame not measured)', async ({ page, browserName }) => {
+test.fixme('item 15: row update to node drawn and the reads it made (commit to frame not measured)', async ({ page, browserName }) => {
 
   test.skip(!yearData(), yearRequired)
   const parts = await t.d.api.get(`/api/intents/${large.intent}`)
@@ -321,7 +322,6 @@ test.fixme('item 15: row update to node drawn and scoped reads (commit to frame 
     const ms = updateToFrame(t.data, id, await drawn.jsonValue())
     await settledPage(page)
     page.off('request', track)
-    checkFlowReads(large.intent, paths)
     reads.push(paths.length)
     return ms
   })

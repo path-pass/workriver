@@ -4,7 +4,6 @@
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 use crate::error::{EnvelopeFault, Error, Result};
-use crate::places::{Changed, Rows};
 use crate::stream::Stream;
 
 pub(crate) const OWN_TABLES: [&str; 3] = ["meta", "packet", "stream_progress"];
@@ -171,14 +170,4 @@ pub struct Commit {
     pub mark: Option<Mark>,
     /// The synced tables whose rows changed, in the order first touched.
     pub tables: Vec<&'static str>,
-    /// Where each table's changed rows are, one for each of `tables`, in their order
-    /// (code.md 4.5, "Notices that say where").
-    pub rows: Vec<Rows>,
-}
-
-impl Commit {
-    /// Each changed table with where its rows are.
-    pub fn changed(&self) -> impl Iterator<Item = Changed<'_>> {
-        self.tables.iter().zip(&self.rows).map(|(table, rows)| Changed { table, rows })
-    }
 }

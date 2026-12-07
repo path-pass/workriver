@@ -77,7 +77,7 @@ function TitleLine({ children, choices, picked, pick }: { children: React.ReactN
 /** No project picked: the start, or "pick a project". */
 function Home() {
   const { t } = useAppText()
-  const live = useLive('home', ['projects'], 'everything', calls.projects)
+  const live = useLive('home', ['projects'], calls.projects)
   const [adding, setAdding] = useState(false)
   if (live.error !== undefined && live.data === undefined) return <FailedRead error={live.error} retry={live.retry} />
   if (live.data === undefined) return <Placeholder />
@@ -97,7 +97,7 @@ function Home() {
 
 function ProjectMiddle({ address }: { address: Extract<Address, { kind: 'project' }> }) {
   const { t } = useAppText()
-  const live = useLive(`project:${address.project}`, ['projects'], { project: address.project }, () => calls.project(address.project))
+  const live = useLive(`project:${address.project}`, ['projects'], () => calls.project(address.project))
   const view: ProjectView = address.view ?? 'todos'
   if (live.error !== undefined && live.data === undefined) return isNotHere(live.error) ? <NotHere /> : <FailedRead error={live.error} retry={live.retry} />
   return (
@@ -119,7 +119,7 @@ function ProjectMiddle({ address }: { address: Extract<Address, { kind: 'project
 
 function IntentMiddle({ address }: { address: Extract<Address, { kind: 'intent' }> }) {
   const { t } = useAppText()
-  const live = useLive(`intent:${address.intent}`, ['work', 'projects'], { project: address.project, intent: address.intent }, async life => {
+  const live = useLive(`intent:${address.intent}`, ['work', 'projects'], async life => {
     const [parts, m] = await Promise.all([calls.intent(address.intent), calls.machines()])
     // An earlier attempt names its present one: the end of the chain of attempts after it.
     const present = parts.intent.state === 'abandoned' && parts.intent.project === address.project ? await presentAttempt(parts.intent, life) : undefined

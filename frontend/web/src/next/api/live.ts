@@ -1,14 +1,15 @@
 // The page's reads and the change stream between them (page.md 14.3, 21.2 rule 4):
 //
-// - **Per view, at most one read in flight**; notices during a read make one more read after
-//   it, however many came.
-// - A view reads again only when a notice's kind concerns it and its place touches the view's
-//   (places.ts).
-// - **A hidden tab reads nothing**; shown again, a view that a notice concerned while hidden
+// - **Per view, at most one read every 0.2 s (`READ_EVERY_MS`), the first at once, and never two
+//   at once**: notices while a read is in flight or within the interval make one read after
+//   both, however many came.
+// - A view reads again when a notice names a kind it reads (stream.ts): a notice says nothing of
+//   where (services.md 4.3, U21).
+// - **A hidden tab reads nothing**; shown again, a view a notice was for while hidden
 //   reads once, and its read goes on to the end (pages.ts).
 // - **On every first event of the stream** (the first connection and each one after a loss)
 //   every open view reads again: a change committed while no connection was open is read then.
-import { concerns, type Kind, type Notice, type ViewPlace } from './places'
+import type { Kind, Notice } from './stream'
 
 /**
  * A read's lifetime: ended once its view closed or the tab is hidden. A read that makes more
@@ -30,10 +31,9 @@ export function going(life: Life): void {
 /** A life that never ends (a test's, or a read no view holds). */
 export const ALWAYS: Life = { ended: false }
 
-/** What a view reads, of which kinds, at which place. */
+/** What a view reads, and of which kinds. */
 export interface ViewSpec {
   kinds: readonly Kind[]
-  place: ViewPlace
   read(life: Life): Promise<void>
 }
 
@@ -41,9 +41,19 @@ export interface Visibility {
   hidden(): boolean
 }
 
-/** One view's reads: never two at once, never one while hidden. */
+/** The least time between the starts of two reads of one view (services.md 4.3, page.md 14.3). */
+export const READ_EVERY_MS = 200
+
+/**
+ * One view's reads: at most one every `READ_EVERY_MS`, the first at once; never two at once;
+ * never one while hidden. A read asked for while one is in flight or before the interval has
+ * passed is one pending read, made when both are over: however many notices came, nothing is
+ * dropped and nothing queues.
+ */
 export class Reader {
   private inFlight = false
+  /** The interval since the last read started has not passed yet. */
+  private waiting: ReturnType<typeof setTimeout> | null = null
   private again = false
   private owed = false
   private closed = false
@@ -61,23 +71,20 @@ export class Reader {
     }
   }
 
-  /** Read now, or once more after the read in flight, or once shown. */
+  /** Read now, or once when the read in flight and the interval are over, or once shown. */
   poke(): void {
     if (this.closed) return
     if (this.vis.hidden()) {
       this.owed = true
       return
     }
-    if (this.inFlight) {
-      this.again = true
-      return
-    }
-    void this.run()
+    this.again = true
+    this.next()
   }
 
-  /** A notice: a read if it concerns this view. */
+  /** A notice: a read if it names a kind this view reads. */
   notice(n: Notice): void {
-    if (concerns(n, this.spec.kinds, this.spec.place)) this.poke()
+    if (n.kinds.some(k => (this.spec.kinds as readonly string[]).includes(k))) this.poke()
   }
 
   /** The tab is shown again: the read it owes, if any. */
@@ -89,30 +96,37 @@ export class Reader {
 
   close(): void {
     this.closed = true
+    if (this.waiting !== null) clearTimeout(this.waiting)
+    this.waiting = null
+  }
+
+  /** The pending read, if nothing holds it back; a hidden tab owes it instead. */
+  private next() {
+    if (this.closed || !this.again || this.inFlight || this.waiting !== null) return
+    this.again = false
+    if (this.vis.hidden()) {
+      this.owed = true
+      return
+    }
+    void this.run()
   }
 
   private async run() {
     this.inFlight = true
+    this.waiting = setTimeout(() => {
+      this.waiting = null
+      this.next()
+    }, READ_EVERY_MS)
     try {
-      let stopped = false
-      do {
-        this.again = false
-        try {
-          await this.spec.read(this.life)
-          stopped = false
-        } catch (e) {
-          // A read stopped by the tab hiding is owed: shown again, it reads from the start.
-          stopped = e instanceof Stopped
-          /* otherwise the view shows its own failure */
-        }
-      } while (this.again && !this.closed && !this.vis.hidden())
-      if (!this.closed && this.vis.hidden() && (this.again || stopped)) {
-        this.again = false
-        this.owed = true
-      }
+      await this.spec.read(this.life)
+    } catch (e) {
+      // A read stopped by the tab hiding is owed: shown again, it reads from the start.
+      if (e instanceof Stopped && !this.closed) this.owed = true
+      /* otherwise the view shows its own failure */
     } finally {
       this.inFlight = false
     }
+    this.next()
   }
 }
 
@@ -135,7 +149,7 @@ export class Hub {
     private readonly now: () => number,
   ) {}
 
-  /** A view opens: it reads at once, and on every notice that concerns it. */
+  /** A view opens: it reads at once, and on every notice of a kind it reads. */
   open(spec: ViewSpec): Reader {
     const r = new Reader(spec, this.vis)
     this.readers.add(r)

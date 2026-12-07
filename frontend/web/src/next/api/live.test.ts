@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
-import { going, Hub, type Life } from './live'
-import type { Notice } from './places'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { going, Hub, READ_EVERY_MS, type Life } from './live'
+import { parseNotice, type Notice } from './stream'
 
 /** A read the test ends by hand. */
 function controlled() {
@@ -13,7 +13,7 @@ function controlled() {
     },
     finish: async () => {
       pending.shift()?.()
-      await new Promise(r => setTimeout(r, 0))
+      await tick()
     },
     get count() {
       return count
@@ -21,8 +21,11 @@ function controlled() {
   }
 }
 
-const task: Notice = { kinds: ['work'], places: [{ project: 'p', intent: 'i' }] }
-const tick = () => new Promise(r => setTimeout(r, 0))
+const task: Notice = { kinds: ['work'] }
+/** The reads' timers run on a clock the test moves. */
+const tick = () => vi.advanceTimersByTimeAsync(0)
+/** The interval between two reads of a view passes. */
+const pass = () => vi.advanceTimersByTimeAsync(READ_EVERY_MS)
 
 /** A read of several requests, as a conversation's catching up is: each after the first only while its view lives. */
 async function steps<T>(ask: (k: number) => Promise<{ items: T[]; more: boolean }>, life: Life): Promise<T[]> {
@@ -36,20 +39,54 @@ async function steps<T>(ask: (k: number) => Promise<{ items: T[]; more: boolean 
 }
 
 describe('the views and the stream (page.md 14.3, 21.2 rule 4)', () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
   it('a_view_reads_once_however_many_notices_came', async () => {
     const hub = new Hub({ hidden: () => false }, () => 0)
     const c = controlled()
-    hub.open({ kinds: ['work'], place: { project: 'p', intent: 'i' }, read: c.read })
+    hub.open({ kinds: ['work'], read: c.read })
     expect(c.count).toBe(1)
     for (let k = 0; k < 7; k++) hub.notice(task)
     expect(c.count).toBe(1)
     await c.finish()
+    expect(c.count, 'not before the interval passed').toBe(1)
+    await pass()
     expect(c.count).toBe(2)
     await c.finish()
+    await pass()
     expect(c.count).toBe(2)
-    // A notice when nothing is in flight: one read.
+    // A notice when nothing is in flight and the interval passed: one read, at once.
     hub.notice(task)
     expect(c.count).toBe(3)
+  })
+
+  it('a_view_reads_at_most_once_an_interval_the_first_at_once_and_drops_no_notice', async () => {
+    const hub = new Hub({ hidden: () => false }, () => 0)
+    const t0 = Date.now()
+    const started: number[] = []
+    let inFlight = 0
+    let most = 0
+    hub.open({
+      kinds: ['work'],
+      read: async () => {
+        started.push(Date.now() - t0)
+        inFlight += 1
+        most = Math.max(most, inFlight)
+        // A read slower than the interval, now and then.
+        await new Promise(r => setTimeout(r, started.length === 3 ? 300 : 20))
+        inFlight -= 1
+      },
+    })
+    // A notice every 10 ms for a second, the last at 990 ms.
+    for (let ms = 0; ms < 1000; ms += 10) {
+      hub.notice(task)
+      await vi.advanceTimersByTimeAsync(10)
+    }
+    await vi.advanceTimersByTimeAsync(1000)
+    // At once; then each interval, but never while the slow third read (from 400 ms to 700 ms) runs.
+    expect(started).toEqual([0, 200, 400, 700, 900, 1100])
+    expect(most, 'never two at once').toBe(1)
   })
 
   it('a_hidden_tab_reads_nothing_then_catches_up_to_the_end', async () => {
@@ -61,7 +98,6 @@ describe('the views and the stream (page.md 14.3, 21.2 rule 4)', () => {
     let shown: number[] = []
     hub.open({
       kinds: ['work'],
-      place: { project: 'p' },
       read: async life => {
         shown = await steps(async k => {
           asked.push(k)
@@ -79,29 +115,31 @@ describe('the views and the stream (page.md 14.3, 21.2 rule 4)', () => {
     expect(asked).toEqual([])
     hidden = false
     hub.shown()
-    await tick()
+    await pass()
     expect(asked).toEqual([0, 1, 2])
     // A second "shown" owes nothing.
     hub.shown()
-    await tick()
+    await pass()
     expect(asked).toHaveLength(3)
   })
 
-  it('every first event reads every open view again, and a notice elsewhere reads nothing', async () => {
+  it('every first event reads every open view again, and a notice of another kind reads nothing', async () => {
     const hub = new Hub({ hidden: () => false }, () => 0)
     let here = 0
     let there = 0
-    hub.open({ kinds: ['work'], place: { project: 'p', intent: 'i' }, read: async () => void (here += 1) })
-    hub.open({ kinds: ['work'], place: { project: 'p', intent: 'i2' }, read: async () => void (there += 1) })
-    await tick()
+    hub.open({ kinds: ['work'], read: async () => void (here += 1) })
+    hub.open({ kinds: ['chat', 'agents'], read: async () => void (there += 1) })
+    await pass()
     hub.notice(task)
     await tick()
     expect([here, there]).toEqual([2, 1])
+    await pass()
     hub.first()
     await tick()
     expect([here, there]).toEqual([3, 2])
     hub.lost()
     expect(hub.connection.connected).toBe(false)
+    await pass()
     hub.first()
     await tick()
     expect([here, there]).toEqual([4, 3])
@@ -116,7 +154,6 @@ describe('the views and the stream (page.md 14.3, 21.2 rule 4)', () => {
     const asked: number[] = []
     const r = hub.open({
       kinds: ['work'],
-      place: 'everything',
       read: async life => {
         await steps(async k => {
           asked.push(k)
@@ -140,7 +177,6 @@ describe('the views and the stream (page.md 14.3, 21.2 rule 4)', () => {
     let shown: number[] = []
     hub.open({
       kinds: ['work'],
-      place: 'everything',
       read: async life => {
         shown = await steps(async k => {
           seen.push(k)
@@ -159,8 +195,14 @@ describe('the views and the stream (page.md 14.3, 21.2 rule 4)', () => {
     expect(shown).toEqual([])
     hidden = false
     hub.shown()
-    await tick()
+    await pass()
     expect(seen).toEqual([0, 0, 1])
     expect(shown).toEqual([1, 2])
+  })
+
+  it('reads what the stream sends, and nothing that is not a notice', () => {
+    expect(parseNotice('{"kinds":["work","chat"]}')).toEqual({ kinds: ['work', 'chat'] })
+    expect(parseNotice('nope')).toBeNull()
+    expect(parseNotice('{"places":"everywhere"}')).toBeNull()
   })
 })

@@ -7,16 +7,9 @@
 //! read): opaque handles, so an owner's logic can do nothing with them but hand them to a
 //! port. Two owners write in one unit by passing the same `&mut Unit` along.
 //!
-//! The place a change notice names ([`Place`], [`Where`]) is here too: every owner's notice
-//! carries one, made of the ids above.
-//!
 //! This crate generates UUIDv7 ids with the `uuid` crate. It has no storage dependency.
 
 use std::fmt;
-
-mod place;
-
-pub use place::{MOST_PLACES, Place, Where, Within};
 
 /// A new canonical UUIDv7. The shared process context keeps sequential calls in order
 /// across a clock step-back. A restart starts a new context.

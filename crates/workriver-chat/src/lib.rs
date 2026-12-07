@@ -81,7 +81,7 @@ struct Slot {
     ready: Condvar,
 }
 
-/// The changes the user's page hears of, after commits; each says where to look. While it is
+/// The changes the user's page hears of, after commits; each says the kinds that changed. While it is
 /// not read it holds one pending notice, not one per commit.
 pub struct Subscription(Arc<Slot>);
 
