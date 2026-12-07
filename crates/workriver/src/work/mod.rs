@@ -385,7 +385,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     }
 
     /// A write of one intent by the user or a manager: binds, resolves, authorizes.
-    fn page<T>(&self, c: &Caller<'_, B>, id: &IntentId, action: Action, f: impl Fn(&mut B::Unit<'_>, Acting, &Row, Intent) -> Result<T, Error>) -> Result<T, Error> {
+    fn intent_write<T>(&self, c: &Caller<'_, B>, id: &IntentId, action: Action, f: impl Fn(&mut B::Unit<'_>, Acting, &Row, Intent) -> Result<T, Error>) -> Result<T, Error> {
         let side = Side::Project;
         self.b.write(&side, |unit| {
             let view = B::view(unit);
@@ -461,7 +461,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
 
     /// W9 `intent edit` (title, goal, brief, size): draft or delegated.
     pub fn edit_intent(&self, c: &Caller<'_, B>, id: &IntentId, edit: &IntentEdit) -> Result<(), Error> {
-        self.page(c, id, Action::IntentEdit, |unit, _, row, mut intent| {
+        self.intent_write(c, id, Action::IntentEdit, |unit, _, row, mut intent| {
             open(row, &intent)?;
             if let Some(title) = &edit.title {
                 nonempty("the title", title)?;
@@ -483,7 +483,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
 
     /// W10 `intent edit --lead-harness/--lead-model`: draft.
     pub fn set_lead(&self, c: &Caller<'_, B>, id: &IntentId, lead: &Model) -> Result<(), Error> {
-        self.page(c, id, Action::IntentLeadModel, |unit, _, row, mut intent| {
+        self.intent_write(c, id, Action::IntentLeadModel, |unit, _, row, mut intent| {
             draft(row, &intent)?;
             model(lead)?;
             intent.lead = lead.clone();
@@ -495,7 +495,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// W11 `intent rank`: draft or delegated; the rank within `projects::MOST_RANK`, as a
     /// to-do's (W18).
     pub fn rank_intent(&self, c: &Caller<'_, B>, id: &IntentId, rank: i64) -> Result<(), Error> {
-        self.page(c, id, Action::IntentRank, |unit, _, row, mut intent| {
+        self.intent_write(c, id, Action::IntentRank, |unit, _, row, mut intent| {
             open(row, &intent)?;
             intent.rank = projects::bounded_rank(row, rank)?;
             self.b.update_intent(O, unit, &intent)?;
@@ -507,7 +507,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// repositories the intent needs is not known yet and not checked (T2 is). The lead and
     /// the delegation note may be set with it.
     pub fn delegate(&self, c: &Caller<'_, B>, id: &IntentId, machine: &MachineId, lead: Option<&Model>, brief: Option<&str>) -> Result<(), Error> {
-        self.page(c, id, Action::IntentDelegate, |unit, _, row, mut intent| {
+        self.intent_write(c, id, Action::IntentDelegate, |unit, _, row, mut intent| {
             draft(row, &intent)?;
             match projects::machine(self.b, B::view(unit), machine)? {
                 Some(m) if m.state == MachineState::Active => {}
@@ -534,7 +534,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// acts on; the user's start also raises `human_try` to it, which a later start by the
     /// manager leaves as it is. Returns the new `start_try`.
     pub fn start_team_again(&self, c: &Caller<'_, B>, id: &IntentId) -> Result<i64, Error> {
-        self.page(c, id, Action::IntentStartTeam, |unit, by, row, mut intent| {
+        self.intent_write(c, id, Action::IntentStartTeam, |unit, by, row, mut intent| {
             let view = B::view(unit);
             if intent.state != IntentState::Delegated {
                 return Err(Error::Invalid(Why::new("work.intent_not_delegated", format!("{row}: intent {id} is {:?}, not delegated", intent.state)).with("row", row.id).with("intent", &id)));
@@ -572,7 +572,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// W14 `intent abandon`: draft or delegated. A delegated one's teamlead is told in the
     /// intent's channel, in the same unit; its team is stopped by X2 on its machine.
     pub fn abandon(&self, c: &Caller<'_, B>, id: &IntentId, note: Option<&str>) -> Result<(), Error> {
-        self.page(c, id, Action::IntentAbandon, |unit, by, row, intent| {
+        self.intent_write(c, id, Action::IntentAbandon, |unit, by, row, intent| {
             open(row, &intent)?;
             self.end(unit, &by, intent, note, None)
         })
@@ -622,7 +622,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// every agent of the intent is closed; no approval of them is
     /// pending; and this copy of that machine's records is based on the present schema.
     pub fn done(&self, c: &Caller<'_, B>, id: &IntentId, note: Option<&str>) -> Result<(), Error> {
-        self.page(c, id, Action::IntentDone, |unit, _, row, mut intent| {
+        self.intent_write(c, id, Action::IntentDone, |unit, _, row, mut intent| {
             let view = B::view(unit);
             if intent.state != IntentState::Delegated {
                 return Err(Error::Invalid(Why::new("work.intent_not_delegated", format!("{row}: intent {id} is {:?}, not delegated", intent.state)).with("row", row.id).with("intent", &id)));

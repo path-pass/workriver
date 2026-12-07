@@ -3,8 +3,8 @@
 //! `open` (a one-time code for the page) and `status` (what the sign-in page shows).
 //!
 //! The file is `<data>/user/token`: a directory only this account may enter, a file only it
-//! may read, written at each start after L2's case passed. The command line reads it only
-//! with `WORKRIVER_USER=1` and no `WORKRIVER_TOKEN`; there is no fallback either way.
+//! may read, written at each start before the port is listened on. The command line reads it
+//! only with `WORKRIVER_USER=1` and no `WORKRIVER_TOKEN`; there is no fallback either way.
 
 use std::ffi::OsString;
 use std::fs::OpenOptions;

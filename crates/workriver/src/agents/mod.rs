@@ -858,9 +858,10 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     /// X10: recovers each manager or teamlead of this machine whose process died (`stopped`,
     /// never `lost`) and for which no close is accepted: a new generation, to be spawned by
     /// X25. A teamlead only while its team is `working` and its last start did not fail (that
-    /// one is left to `intent start-again`); a manager only while its project is open, this
-    /// machine serves the page, and its last launch did not fail (that one waits for `project
-    /// start-again`: X12). A worker is not recovered: its teamlead decides.
+    /// one is left to `intent start-again`); a manager only while its project is open and runs
+    /// it on this machine, the user did not close it since the project's last start, and its
+    /// last launch did not fail (that one waits for `project start-again`: X12). A worker is
+    /// not recovered: its teamlead decides.
     pub fn recover(&self) -> Result<Each<AgentId, bool>, Error> {
         let dead = self.b.read(|view| Ok::<_, Error>(self.b.in_states(O, view, self.me(), &[AgentState::Stopped])?))?;
         let one = |id: &AgentId| {

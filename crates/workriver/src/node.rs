@@ -2,7 +2,8 @@
 //! (sidecar.md 14.1.1): `<data>/lock` (2.1: a second daemon on that directory says so and
 //! stops), and the daemon's identity written into it (2.1, 6.0 A2); the store; this start's
 //! instance secret; what its caller does before the port is listened on
-//! ([`Settings::before_listening`]: page.md 21.2 rule 2's check and the user's token file);
+//! ([`Settings::before_listening`]: the user's token file, the end of an earlier start's
+//! sessions);
 //! the listener, bound once (port 0 too: nothing listens before the credential exists, and a
 //! daemon that cannot have its port starts nothing that could act); the queue's handle; the
 //! runtime, made by its caller's function from that handle and the port bound (`node` has no
