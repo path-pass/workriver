@@ -365,7 +365,7 @@ fn the_sidecar_dies_with_frames_it_never_sent_and_nothing_is_judged_from_them() 
 fn a_message_not_yet_handed_waits_for_the_next_start_when_its_start_dies() {
     let t = up();
     t.cars.borrow_mut().get_mut(&t.x()).unwrap().reconnects = false;
-    let m = t.k.post(t.crew, t.lead(), Recipient::Agent(t.x()), "one");
+    let m = t.send(t.lead(), Recipient::Agent(t.x()), "one");
     let m = thing(&m);
     // Its sidecar is killed before the message arrives and is handed.
     t.kill(&t.x());
@@ -870,7 +870,7 @@ fn a_dead_manager_is_recovered_only_on_its_projects_machine() {
     let raw = w.n.raw();
     raw.execute("UPDATE agent SET state = 'stopped' WHERE id = ?1", [m.as_str()]).unwrap();
     raw.execute("UPDATE project SET machine_id = '0193a000-0000-7000-8000-0000000000ee' WHERE id = ?1", [w.project.as_str()]).unwrap();
-    let recovered = |r: agents::Each<AgentId, bool>| r.into_iter().find(|(id, _)| id == &m).map(|(_, r)| r.unwrap());
+    let recovered = |r: agents::Each<AgentId, Option<agents::More>>| r.into_iter().find(|(id, _)| id == &m).map(|(_, r)| r.unwrap().is_some());
     assert_eq!(recovered(t.ag().recover().unwrap()), Some(false), "another machine's project: not here");
     raw.execute("UPDATE project SET machine_id = ?1 WHERE id = ?2", [w.n.me.as_str(), w.project.as_str()]).unwrap();
     assert_eq!(recovered(t.ag().recover().unwrap()), Some(true), "its project's machine: started again");
@@ -1058,7 +1058,7 @@ fn a_role_s_unclaimed_message_is_claimed_when_the_role_has_a_holder_again() {
     let t = up();
     let lead = t.crew.team.lead.id.clone();
     t.k.w.n.set_life(&lead, "closed", true, Some(1));
-    let m = thing(&t.k.post(t.crew, Who::Human, Recipient::Teamlead, "for the role"));
+    let m = thing(&t.send(Who::Human, Recipient::Teamlead, "for the role"));
     t.run();
     assert_eq!(t.state(&m).0, State::Unclaimed);
     t.k.w.n.set_life(&lead, "running", false, None);
@@ -1075,7 +1075,7 @@ fn a_role_s_unclaimed_message_ends_when_its_intent_is_abandoned() {
     let w = &t.k.w;
     let lead = t.crew.team.lead.id.clone();
     w.n.set_life(&lead, "closed", true, Some(1));
-    let m = thing(&t.k.post(t.crew, Who::Human, Recipient::Teamlead, "for the role"));
+    let m = thing(&t.send(Who::Human, Recipient::Teamlead, "for the role"));
     t.run();
     assert_eq!(t.state(&m).0, State::Unclaimed);
     w.work().abandon(&w.mc, &t.crew.team.intent, None).unwrap();
@@ -1210,32 +1210,6 @@ fn what_waits_for_an_agent_that_closed_by_itself_ends_with_its_notice() {
     assert!(t.agent(&x).accounted());
     assert_eq!(t.state(&m), (State::Moot, Some(Reason::AgentClosed)), "row 9, as for a close that arrived");
     assert!(told(&t) > before, "its sender is told");
-}
-
-// ---- arrival is one unit per thing ---------------------------------------------------------
-
-#[test]
-fn a_thing_that_cannot_arrive_yet_holds_only_itself() {
-    let t = up();
-    let y = t.crew.y.id.clone();
-    let first = thing(&t.k.post(t.crew, Who::Human, Recipient::Agent(t.x()), "first"));
-    let held = thing(&t.k.post(t.crew, Who::Human, Recipient::Agent(y.clone()), "waits for y's blind task"));
-    let later = thing(&t.k.post(t.crew, Who::Human, Recipient::Agent(t.x()), "later"));
-    let project = thing(&t.k.post(t.crew, Who::Human, Recipient::Manager, "on the other side"));
-    // y's row names a blind task whose record is not here yet: y's message cannot arrive.
-    t.k.w.n.raw().execute("UPDATE agent SET blind_task_id = ?1 WHERE id = ?2", [workriver::ids::TaskId::new().as_str(), y.as_str()]).unwrap();
-    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::Changed);
-    assert!(h.failures.is_empty(), "{:?}", h.failures);
-    let has = |side: &workriver_unit::Side, id: &ThingId| t.k.w.n.b.read(|v| t.d.delivery(v, side, id)).unwrap().is_some();
-    assert!(has(&t.me(), &first), "what came before it arrived");
-    assert!(!has(&t.me(), &held), "it is held");
-    assert!(has(&t.me(), &later), "what came after it arrived");
-    assert!(has(&workriver_unit::Side::Project, &project), "the other side arrived");
-    t.k.w.n.raw().execute("UPDATE agent SET blind_task_id = NULL WHERE id = ?1", [y.as_str()]).unwrap();
-    t.tell(Event::Changed);
-    t.run();
-    assert!(has(&t.me(), &held), "it arrives once its stream is here");
-    assert_eq!(t.k.w.n.raw().query_row("SELECT count(*) FROM delivery WHERE thing_id = ?1", [later.as_str()], |r| r.get::<_, i64>(0)).unwrap(), 1, "nothing arrives twice");
 }
 
 // ---- hello: the protocol first; its quota taken --------------------------------------------
@@ -1427,7 +1401,7 @@ fn the_user_s_close_governs_however_many_closes_came_before_it() {
     let lead = t.crew.team.lead.id.clone();
     let arrive = |by: delivery::Sender| {
         let new = delivery::NewThing { order: Order::Close, thing: ThingId::new(), origin: delivery::Origin::Row, by, project: t.k.w.project.clone(), intent: Some(t.crew.team.intent.clone()), agent: x.clone(), generation: 1 };
-        t.k.w.n.b.write(&t.me(), |u| t.d.arrive(u, &new)).unwrap();
+        let _ = t.k.w.n.b.write(&t.me(), |u| t.d.arrive(u, &new)).unwrap();
     };
     for _ in 0..70 {
         arrive(delivery::Sender::Agent(lead.clone()));
@@ -1541,8 +1515,8 @@ fn a_role_s_message_ends_in_its_own_unit_whatever_another_s_sender_lacks() {
     let lead = t.crew.team.lead.id.clone();
     w.n.set_life(&lead, "closed", true, Some(1));
     let y = t.crew.y.id.clone();
-    let from_y = thing(&t.k.post(t.crew, Who::Agent { id: y.clone(), role: Role::Worker }, Recipient::Teamlead, "from y"));
-    let from_user = thing(&t.k.post(t.crew, Who::Human, Recipient::Teamlead, "from the user"));
+    let from_y = thing(&t.send(Who::Agent { id: y.clone(), role: Role::Worker }, Recipient::Teamlead, "from y"));
+    let from_user = thing(&t.send(Who::Human, Recipient::Teamlead, "from the user"));
     t.run();
     assert_eq!(t.state(&from_y).0, State::Unclaimed);
     assert_eq!(t.state(&from_user).0, State::Unclaimed);
@@ -1557,27 +1531,6 @@ fn a_role_s_message_ends_in_its_own_unit_whatever_another_s_sender_lacks() {
     t.tell(Event::Changed);
     t.run();
     assert_eq!(t.state(&from_y), (State::Moot, Some(Reason::IntentAbandoned)));
-}
-
-#[test]
-fn a_full_page_of_things_that_cannot_arrive_yet_does_not_hold_a_later_one() {
-    let t = up();
-    t.page.set(2);
-    t.restart();
-    let y = t.crew.y.id.clone();
-    let held: Vec<ThingId> = (0..2).map(|i| thing(&t.k.post(t.crew, Who::Human, Recipient::Agent(y.clone()), &format!("held {i}")))).collect();
-    let ready = thing(&t.k.post(t.crew, Who::Human, Recipient::Agent(t.x()), "ready"));
-    t.k.w.n.raw().execute("UPDATE agent SET blind_task_id = ?1 WHERE id = ?2", [workriver::ids::TaskId::new().as_str(), y.as_str()]).unwrap();
-    let has = |id: &ThingId| t.k.w.n.b.read(|v| t.d.delivery(v, &t.me(), id)).unwrap().is_some();
-    for _ in 0..4 {
-        t.handle(Event::Changed);
-    }
-    assert!(held.iter().all(|h| !has(h)), "the two are held");
-    assert!(has(&ready), "a later thing is tried while they wait");
-    t.k.w.n.raw().execute("UPDATE agent SET blind_task_id = NULL WHERE id = ?1", [y.as_str()]).unwrap();
-    t.tell(Event::Changed);
-    t.run();
-    assert!(held.iter().all(has), "the holes are retried");
 }
 
 // ---- round 2: the stuck report --------------------------------------------------------------
@@ -1669,15 +1622,15 @@ fn a_report_passed_over_does_not_close_the_way_of_a_close() {
 fn a_report_whose_unit_panics_is_counted() {
     let t = up();
     let manager = manager_up(&t);
-    let m = t.post(Who::Human, &manager, "one");
+    let m = t.post(t.lead(), &manager, "one");
     let d = t.k.w.n.b.read(|v| t.d.delivery(v, &workriver_unit::Side::Project, &m)).unwrap().unwrap();
     assert_eq!(d.state, State::Handed);
-    // The refusal tells its sender; that post (in P) panics, every time.
-    t.k.w.n.stand.panic_posts.store(10, std::sync::atomic::Ordering::SeqCst);
+    // The refusal tells its sender, the teamlead, with a row; that unit panics, every time.
+    t.k.objects.1.0.store(10, std::sync::atomic::Ordering::SeqCst);
     t.line(&manager, json!({"t": "refused", "id": d.action(), "error": "no"}));
     assert_eq!(t.panics.get(), 3, "three bindings ended on it by a panic; the fourth passes it over");
     assert!(t.ag().stuck(&manager).unwrap().is_some());
-    t.k.w.n.stand.panic_posts.store(0, std::sync::atomic::Ordering::SeqCst);
+    t.k.objects.1.0.store(0, std::sync::atomic::Ordering::SeqCst);
 }
 
 /// How many SQLite virtual machine steps `f` takes on the view's connection (a counter of this
@@ -1714,33 +1667,11 @@ fn steps<R>(t: &T, f: impl Fn(&workriver_store::View<'_>) -> R) -> (R, u64) {
 }
 
 #[test]
-fn a_read_of_arrival_examines_at_most_a_page_whatever_arrived_behind_a_message_that_waits() {
-    let t = up();
-    let y = t.crew.y.id.clone();
-    let held = thing(&t.k.post(t.crew, Who::Human, Recipient::Agent(y.clone()), "held"));
-    for i in 0..200 {
-        t.k.post(t.crew, Who::Human, Recipient::Agent(t.x()), &format!("behind it {i}"));
-    }
-    t.k.w.n.raw().execute("UPDATE agent SET blind_task_id = ?1 WHERE id = ?2", [workriver::ids::TaskId::new().as_str(), y.as_str()]).unwrap();
-    t.tell(Event::Changed);
-    t.run();
-    let side = t.me();
-    // What the user writes is written in P.
-    let source = workriver_chat::Source::Project;
-    let bound = t.k.w.n.b.read(|v| t.d.arrived_to(v, &side, source)).unwrap();
-    let list = t.k.w.n.b.read(|v| t.d.to_arrive(v, &side, source, bound, 2)).unwrap();
-    assert_eq!(list.items.len(), 2, "the hole and one after it, nothing more");
-    assert_eq!(list.items[0].addressed.message.as_str(), held.as_str(), "the bound waits at the hole");
-    assert!(list.items[1].here);
-    assert!(list.next.is_some(), "more follow");
-}
-
-#[test]
 fn a_page_of_the_roles_cursor_costs_the_same_however_deep_in_one_project() {
     let t = up();
     let lead = t.crew.team.lead.id.clone();
     t.k.w.n.set_life(&lead, "closed", true, Some(1));
-    let first = thing(&t.k.post(t.crew, Who::Human, Recipient::Teamlead, "for the role"));
+    let first = thing(&t.send(Who::Human, Recipient::Teamlead, "for the role"));
     t.run();
     assert_eq!(t.state(&first).0, State::Unclaimed);
     // One unclaimed teamlead message per intent of one project, written straight into the
@@ -1987,28 +1918,6 @@ fn a_clean_binding_a_new_hello_replaces_breaks_the_streak() {
 }
 
 // T4: a pass runs again only while something can advance; what is owed is read by seeks.
-
-#[test]
-fn a_hole_behind_a_full_window_ends_the_walk() {
-    let t = up();
-    t.page.set(2);
-    t.restart();
-    let y = t.crew.y.id.clone();
-    for _ in 0..2 {
-        t.k.post(t.crew, Who::Human, Recipient::Agent(y.clone()), "needs its recipient");
-    }
-    let ready = thing(&t.k.post(t.crew, Who::Human, Recipient::Agent(t.x()), "ready"));
-    t.k.w.n.raw().execute("UPDATE agent SET blind_task_id = ?1 WHERE id = ?2", [workriver::ids::TaskId::new().as_str(), y.as_str()]).unwrap();
-    let walks: Vec<_> = (0..12)
-        .map(|_| {
-            let h = t.consumer.borrow_mut().handle(&t.ag(), Event::Changed);
-            assert!(h.failures.is_empty(), "{:?}", h.failures);
-            h.walk_on
-        })
-        .collect();
-    assert!(t.k.w.n.b.read(|v| t.d.delivery(v, &t.me(), &ready)).unwrap().is_some());
-    assert!(walks.contains(&false), "every row that can arrive did, yet every pass asks for another: {walks:?}");
-}
 
 /// `n` messages waiting for 20 agents, written straight into the store.
 fn waiting_for_twenty(t: &T, n: usize) -> Vec<AgentId> {
@@ -2304,7 +2213,7 @@ fn the_roles_channels_are_read_to_the_65th_at_the_consumer_s_page() {
         let t = up();
         let lead = t.crew.team.lead.id.clone();
         t.k.w.n.set_life(&lead, "closed", true, Some(1));
-        let first = thing(&t.k.post(t.crew, Who::Human, Recipient::Teamlead, "for the role"));
+        let first = thing(&t.send(Who::Human, Recipient::Teamlead, "for the role"));
         t.run();
         assert_eq!(t.state(&first).0, State::Unclaimed);
         let raw = t.k.w.n.raw();
@@ -2325,7 +2234,7 @@ fn a_channel_s_unclaimed_messages_are_read_to_the_65th_at_the_consumer_s_page() 
         let t = up();
         let lead = t.crew.team.lead.id.clone();
         t.k.w.n.set_life(&lead, "closed", true, Some(1));
-        let first = thing(&t.k.post(t.crew, Who::Human, Recipient::Teamlead, "for the role"));
+        let first = thing(&t.send(Who::Human, Recipient::Teamlead, "for the role"));
         t.run();
         let raw = t.k.w.n.raw();
         let cols = "owner, created_at, updated_at, kind, origin, by, recipient, project_id, intent_id, agent_id, generation, turn, request, at_message, order_no, state, reason, closed_try";
@@ -2337,25 +2246,6 @@ fn a_channel_s_unclaimed_messages_are_read_to_the_65th_at_the_consumer_s_page() 
         let d = t.row(&first);
         let (sizes, _) = pages(|after| t.k.w.n.b.read(|v| t.d.unclaimed(v, &t.me(), &Recipient::Teamlead, &d.project, d.intent.as_ref(), after, t.page.get())).unwrap());
         assert_eq!(sizes, expected, "{n} messages");
-    }
-}
-
-#[test]
-fn arrival_is_read_to_the_65th_at_the_consumer_s_page() {
-    for (n, expected) in [(64, vec![64]), (65, vec![64, 1])] {
-        let t = up();
-        t.run();
-        for i in 0..n {
-            t.k.post(t.crew, Who::Human, Recipient::Agent(t.x()), &format!("one of many {i}"));
-        }
-        let side = t.me();
-        let source = workriver_chat::Source::Project;
-        let bound = t.k.w.n.b.read(|v| t.d.arrived_to(v, &side, source)).unwrap();
-        let (sizes, _) = pages(|after: Option<i64>| t.k.w.n.b.read(|v| t.d.to_arrive(v, &side, source, after.or(bound), t.page.get())).unwrap());
-        assert_eq!(sizes, expected, "{n} messages");
-        t.tell(Event::Changed);
-        t.run();
-        assert_eq!(t.k.w.n.b.read(|v| t.d.to_arrive(v, &side, source, t.d.arrived_to(v, &side, source)?, t.page.get())).unwrap().items.len(), 0, "every one arrived");
     }
 }
 
@@ -2449,7 +2339,7 @@ fn a_close_behind_the_walk_s_cursor_is_served_on_its_own_wake() {
     t.cars.borrow_mut().get_mut(&x).unwrap().reconnects = false;
     t.kill(&x);
     assert_eq!(t.agent(&x).state, AgentState::Stopped);
-    let seed = thing(&t.k.post(t.crew, Who::Human, Recipient::Agent(t.crew.y.id.clone()), "seed"));
+    let seed = thing(&t.send(Who::Human, Recipient::Agent(t.crew.y.id.clone()), "seed"));
     t.run();
     t.page.set(1);
     t.restart();
@@ -2624,10 +2514,10 @@ fn every_unclaimed_message_of_a_channel_is_claimed_past_a_page() {
     let lead = t.crew.team.lead.id.clone();
     w.n.set_life(&lead, "closed", true, Some(1));
     let y = t.crew.y.id.clone();
-    let from_y: Vec<ThingId> = (0..64).map(|i| thing(&t.k.post(t.crew, Who::Agent { id: y.clone(), role: Role::Worker }, Recipient::Teamlead, &format!("from y {i}")))).collect();
+    let from_y: Vec<ThingId> = (0..64).map(|i| thing(&t.send(Who::Agent { id: y.clone(), role: Role::Worker }, Recipient::Teamlead, &format!("from y {i}")))).collect();
     t.run();
     // Arrived after the 64: the channel's 65th.
-    let from_user = thing(&t.k.post(t.crew, Who::Human, Recipient::Teamlead, "from the user"));
+    let from_user = thing(&t.send(Who::Human, Recipient::Teamlead, "from the user"));
     t.run();
     let arrival = |m: &ThingId| t.row(m).no;
     assert!(from_y.iter().all(|m| arrival(m) < arrival(&from_user)));
@@ -2639,7 +2529,6 @@ fn every_unclaimed_message_of_a_channel_is_claimed_past_a_page() {
     t.tell(Event::Changed);
     t.run();
     assert_eq!(t.state(&from_user), (State::Moot, Some(Reason::IntentAbandoned)), "the 65th, behind a page that waits");
-    assert!(from_y.iter().all(|m| t.state(m).0 == State::Unclaimed), "y's wait for y's stream");
 }
 
 // ---- the launch deadline (sidecar.md 2.7) -----------------------------------------------
@@ -2661,3 +2550,46 @@ fn a_launch_deadline_whose_read_fails_is_kept_until_a_read_settles_it() {
     assert!(h.failures.is_empty() && h.launches_again.is_empty(), "a read that settles it asks for nothing more");
 }
 
+
+// ---- a post's `more` reaches the sidecar (services.md 11.3 step 4 (d)) ----------------------
+
+/// Whether the runtime was asked to publish `more` on `conn`.
+fn more_published(t: &T, conn: agents::Conn) -> bool {
+    t.m.out.lock().unwrap().iter().any(|o| matches!(o, Out::Publish(c, p::FromDaemon::More) if *c == conn))
+}
+
+#[test]
+fn a_system_post_to_a_bound_teamlead_tells_its_sidecar_more_in_the_same_handle() {
+    let t = up();
+    let x = t.x();
+    let lead = t.crew.team.lead.id.clone();
+    let g = t.agent(&lead).generation;
+    t.sidecar(&lead, g);
+    t.run();
+    let lead_conn = t.consumer.borrow().bound(&lead).expect("the teamlead's sidecar is bound").0;
+    // x's harness exits: in the frame's unit workriver posts to the teamlead and writes its
+    // row; the same handle tells the teamlead's sidecar.
+    let conn = t.consumer.borrow().bound(&x).unwrap().0;
+    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::Frame { conn, frame: Decoded::Known(ToDaemon::Stopped { seq: 100, reason: Some("the harness ended".into()) }) });
+    assert!(h.failures.is_empty(), "{:?}", h.failures);
+    assert_eq!(t.agent(&x).state, AgentState::Stopped);
+    let told: i64 = t.k.w.n.raw().query_row("SELECT count(*) FROM message WHERE recipient = 'teamlead' AND text LIKE '%stopped: its harness exited.'", [], |r| r.get(0)).unwrap();
+    assert_eq!(told, 1, "one system post to the teamlead");
+    assert!(more_published(&t, lead_conn), "the teamlead's sidecar is told more in the same handle");
+}
+
+#[test]
+fn a_route_s_more_handled_tells_the_agent_s_sidecar_more() {
+    let t = up();
+    let x = t.x();
+    let w = &t.k.w;
+    let id = w.task(&t.crew.team, workriver::work::Kind::Implement, None);
+    // The route's unit: the assignment is posted to x with its row; the command returns what
+    // the route puts as `Event::More`.
+    let more = w.work().assign(&t.crew.team.tl, &id, &x).unwrap();
+    assert_eq!(more, [x.clone()].into());
+    let conn = t.consumer.borrow().bound(&x).unwrap().0;
+    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::More { agents: more.into_iter().collect() });
+    assert!(h.failures.is_empty(), "{:?}", h.failures);
+    assert!(more_published(&t, conn), "x's sidecar is told more");
+}

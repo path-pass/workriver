@@ -8,7 +8,7 @@
 
 use workriver_unit::{Backend, Fault, Side};
 
-use crate::model::{Addressed, Author, IntentId, Kind, Message, MessageId, Ord, Pos, ProjectId, Recipient, RecordRef, Seen, Source};
+use crate::model::{Addressed, Author, IntentId, Kind, Message, MessageId, Pos, ProjectId, Recipient, RecordRef};
 
 /// The witness of a call from inside chat.
 #[derive(Clone, Copy)]
@@ -31,8 +31,6 @@ pub struct NewMessage<'a> {
     pub text: &'a str,
     pub record: Option<&'a RecordRef>,
     pub recipient: Option<&'a Recipient>,
-    pub side: Option<&'a Side>,
-    pub ord: Option<Ord>,
     /// The order number, for a message to an agent or a role (chat.md 2).
     pub order_no: Option<u32>,
 }
@@ -73,9 +71,7 @@ pub struct ChatChanged {
 pub trait Port: Backend {
     /// Writes a new message, with an id, a time and its `pos` made here, and returns the id.
     /// Its `pos` is one above the highest of its channel (chat.md 3.1). Refused (a program
-    /// error) when the `ord` does not go with the unit's side: a unit of the project's
-    /// side writes a message with an `ord`, a machine's unit one without; and when a root is
-    /// given that is not a main-line message of the same channel here.
+    /// error) when a root is given that is not a main-line message of the same channel here.
     /// Needs: serial with every other post in the channel.
     fn put_message(&self, own: Own, unit: &mut Self::Unit<'_>, m: &NewMessage<'_>) -> Result<MessageId, Fault>;
 
@@ -104,14 +100,9 @@ pub trait Port: Backend {
     /// after `after`, by `pos`.
     fn unread_rows(&self, own: Own, view: &Self::View<'_>, place: &MentionPlace, after: Pos, n: u32, cut: Cut) -> Result<Vec<Message>, Fault>;
 
-    /// Up to `limit` messages that name `side` (their `recipient_side`) and have an agent or a
-    /// role as recipient, of `source`, after `from`, in the order they came to this side: those
-    /// written in P by `ord`, those of a machine stream by the backend's order of arrival.
-    fn addressed(&self, own: Own, view: &Self::View<'_>, side: &Side, source: Source, from: Option<Seen>, limit: u32) -> Result<Vec<Addressed>, Fault>;
-
-    /// One message as [`Port::addressed`] gives it, by id; none when it is not here or has no
-    /// agent or role as recipient.
-    fn addressed_one(&self, own: Own, view: &Self::View<'_>, id: &MessageId) -> Result<Option<Addressed>, Fault>;
+    /// One message to an agent or a role, by id, with `side` as the side that answers for its
+    /// recipient; none when it is not here or has no agent or role as recipient.
+    fn addressed_one(&self, own: Own, view: &Self::View<'_>, id: &MessageId, side: &Side) -> Result<Option<Addressed>, Fault>;
 
     /// Sets the user's request to void the message. The side that keeps its delivery decides
     /// what became of it (delivery.md 4.2).

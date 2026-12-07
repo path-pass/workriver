@@ -136,7 +136,7 @@ fn w15_superseding_is_one_unit_and_the_new_teamlead_reads_the_old_intent() {
     let old = w.team("old");
     let first_task = w.task(&old, Kind::Research, None);
     assert_eq!(task_of(&w, &old.tl, &first_task).unwrap().task.no, 1);
-    let new = w.work().supersede(&w.mc, &old.intent, &new_intent("new"), Some("wrong machine")).unwrap();
+    let new = w.work().supersede(&w.mc, &old.intent, &new_intent("new"), Some("wrong machine")).unwrap().0;
     assert_eq!(intent_of(&w, &old.intent).state, IntentState::Abandoned);
     assert_eq!(intent_of(&w, &new).supersedes.as_ref(), Some(&old.intent));
     // R4: the new intent's teamlead reads the intent it supersedes; a worker does not.
@@ -153,7 +153,7 @@ fn w15_superseding_is_one_unit_and_the_new_teamlead_reads_the_old_intent() {
     assert_eq!(task_of(&w, &tl, &task).unwrap().task.no, 1);
     assert_ne!(task, first_task);
     let split = w.work().split(&w.mc, &new, &new_intent("part")).unwrap();
-    let current = w.work().supersede(&w.mc, &new, &new_intent("third attempt"), None).unwrap();
+    let current = w.work().supersede(&w.mc, &new, &new_intent("third attempt"), None).unwrap().0;
     w.work().abandon(&w.mc, &split, None).unwrap(); // An abandoned intent with no successor still appears.
     let current_row = intent_of(&w, &current);
     assert_eq!(current_row.supersedes.as_ref(), Some(&new));
@@ -178,17 +178,12 @@ fn w16_split_needs_a_delegated_source() {
 // --- the team (X1, X2, X11, W13) ---
 
 #[test]
-fn x1_starts_a_team_once_with_project_state_current() {
+fn x1_starts_a_team_once() {
     let w = World::new();
     let id = w.intent("one");
     // Not delegated, or delegated to another machine: nothing.
     assert_eq!(w.work().start_team(&id).unwrap(), None);
     w.work().delegate(&w.mc, &id, &w.n.me, None, None).unwrap();
-    // The gate: project state not current holds it back.
-    w.n.flag("gate_closed", true);
-    assert_eq!(w.work().start_team(&id).unwrap(), None);
-    assert_eq!(team_of(&w, &id), None);
-    w.n.flag("gate_closed", false);
     assert_eq!(w.work().teams_to_start().unwrap(), vec![id.clone()]);
     let lead = w.work().start_team(&id).unwrap().expect("a team to start");
     let team = team_of(&w, &id).unwrap();
@@ -258,10 +253,6 @@ fn x2_stops_the_team_of_an_abandoned_intent_and_names_its_agents_to_close() {
     assert_eq!(w.work().stop_team(&t.intent).unwrap(), Vec::new());
     w.work().abandon(&w.mc, &t.intent, None).unwrap();
     assert_eq!(w.work().teams_to_stop().unwrap(), vec![t.intent.clone()]);
-    w.n.flag("gate_closed", true);
-    assert!(w.work().stop_team(&t.intent).unwrap().is_empty());
-    assert_eq!(team_of(&w, &t.intent).unwrap().state, TeamState::Working);
-    w.n.flag("gate_closed", false);
     let mut close = w.work().stop_team(&t.intent).unwrap();
     close.sort();
     let mut want = vec![t.lead.id.clone(), worker.id.clone()];
@@ -356,7 +347,7 @@ fn t3_a_line_closes_with_a_handoff_to_the_manager_and_t4_reopens_it() {
     w.work().edit_line(&t.tl, &line, &LineEdit { title: Some("renamed".into()), base: Some("main".into()), ..LineEdit::default() }).unwrap();
     invalid(w.work().close_line(&t.tl, &line, "  "), "handoff is empty");
     invalid(w.work().reopen_line(&t.tl, &line), "not closed");
-    let msg = w.work().close_line(&t.tl, &line, "what was done").unwrap();
+    let msg = w.work().close_line(&t.tl, &line, "what was done").unwrap().0;
     let posted = w.n.posted("line_closed");
     assert_eq!(posted.len(), 1);
     assert_eq!((&posted[0].id, posted[0].recipient.as_deref(), posted[0].intent.as_ref(), posted[0].root.as_ref()), (&msg, Some("manager"), Some(&t.intent), None));
@@ -462,7 +453,7 @@ fn t9_a_review_delivers_its_findings_and_commit_and_t11_decides_them() {
         findings: vec![NewFinding { level: Level::P1, text: "a".into() }, NewFinding { level: Level::P2, text: "b".into() }, NewFinding { level: Level::P3, text: "c".into() }],
         reviewed_sha: Some("abc123".into()),
     };
-    let found = w.work().deliver(&rc, &review, &d).unwrap();
+    let found = w.work().deliver(&rc, &review, &d).unwrap().0;
     let detail = task_of(&w, &w.user, &review).unwrap();
     assert_eq!((detail.task.reviewed_sha.as_deref(), detail.findings.len(), detail.findings[2].no), (Some("abc123"), 3, 3));
     // T11: the teamlead only; open only; the three decisions.
@@ -571,7 +562,7 @@ fn t6a_makes_a_blind_reviews_worker_and_gives_it_the_review_in_one_unit() {
     invalid(w.work().assign_new(&t.tl, &blind, &NewWorker { name, ..new.clone() }), "is taken");
     // Made: a worker of the intent, made for this review from its first write, starting; the
     // review its; "assigned to you" in its thread, to it.
-    let made = w.work().assign_new(&t.tl, &blind, &new).unwrap();
+    let made = w.work().assign_new(&t.tl, &blind, &new).unwrap().0;
     let row = w.n.row_of(&made);
     assert_eq!((row.role, row.intent.as_ref(), row.blind.as_ref(), row.state), (Role::Worker, Some(&t.intent), Some(&blind), workriver::agents::AgentState::Starting));
     assert_eq!((row.harness.as_str(), row.model.as_deref(), row.started_by.clone()), ("claude", Some("opus"), workriver::agents::By::Agent(t.lead.id.clone())));
@@ -703,13 +694,13 @@ fn t1_team_finish_is_refused_until_everything_is_settled() {
     // A merge request with no result and not withdrawn.
     let code = w.line(&t, Some(&w.remote));
     w.work().close_line(&t.tl, &code, "h").unwrap();
-    let request = w.merges().request(&t.tl, &code, "feat/x", "c0ffee").unwrap();
+    let request = w.merges().request(&t.tl, &code, "feat/x", "c0ffee").unwrap().0;
     invalid(w.work().finish_team(&t.tl, &t.intent, "h"), "merge request");
     w.merges().withdraw(&t.tl, &request).unwrap();
     // Only the teamlead.
     not_allowed(w.work().finish_team(&w.mc, &t.intent, "h"));
     not_allowed(w.work().finish_team(&w.user, &t.intent, "h"));
-    let msg = w.work().finish_team(&t.tl, &t.intent, "what the team did").unwrap();
+    let msg = w.work().finish_team(&t.tl, &t.intent, "what the team did").unwrap().0;
     let posted = w.n.posted("team_finished");
     assert_eq!((posted.len(), &posted[0].id, posted[0].recipient.as_deref(), posted[0].root.as_ref()), (1, &msg, Some("manager"), None));
     let team = team_of(&w, &t.intent).unwrap();
@@ -764,17 +755,12 @@ fn a_finish_and_a_launch_one_wins_in_either_order() {
 // --- intent done (W17) ---
 
 #[test]
-fn w17_intent_done_needs_the_finished_team_its_handoff_here_every_agent_closed_and_no_approval() {
+fn w17_intent_done_needs_the_finished_team_every_agent_closed_and_no_approval() {
     let w = World::new();
     let t = settled(&w);
     not_allowed(w.work().done(&t.tl, &t.intent, None));
     invalid(w.work().done(&w.mc, &t.intent, None), "has not finished");
-    let handoff = w.work().finish_team(&t.tl, &t.intent, "done").unwrap();
-    // The handoff not here.
-    w.n.set_here(&handoff, false);
-    w.n.set_life(&t.lead.id, "closed", false, None);
-    invalid(w.work().done(&w.mc, &t.intent, None), "is not here");
-    w.n.set_here(&handoff, true);
+    let _ = w.work().finish_team(&t.tl, &t.intent, "done").unwrap();
     // An agent not closed.
     w.n.set_life(&t.lead.id, "running", false, None);
     invalid(w.work().done(&w.mc, &t.intent, None), "not closed");
@@ -867,8 +853,6 @@ fn x2_a_kill_between_stopped_and_the_closes_finds_every_agent_again() {
     let mut both = vec![t.lead.id.clone(), worker.id.clone()];
     both.sort();
     assert_eq!(again, both);
-    // The second target needs no gate.
-    w.n.flag("gate_closed", true);
     assert_eq!(w.work().teams_to_stop().unwrap(), vec![t.intent.clone()]);
     w.n.set_life(&worker.id, "closed", false, None);
     assert_eq!(w.work().stop_team(&t.intent).unwrap(), vec![t.lead.id.clone()]);
@@ -1009,7 +993,7 @@ fn the_posts_the_text_requires_are_made_with_their_records() {
     let assigned = w.n.posted("assigned");
     assert_eq!((assigned.len(), assigned[0].recipient.as_deref(), assigned[0].record.as_deref()), (1, Some(reviewer.id.as_str()), Some(review.as_str())));
     w.work().start_task(&rc, &review).unwrap();
-    let found = w.work().deliver(&rc, &review, &Delivery { note: "one".into(), findings: vec![NewFinding { level: Level::P2, text: "x".into() }], reviewed_sha: Some("c".into()) }).unwrap();
+    let found = w.work().deliver(&rc, &review, &Delivery { note: "one".into(), findings: vec![NewFinding { level: Level::P2, text: "x".into() }], reviewed_sha: Some("c".into()) }).unwrap().0;
     let (delivered, cards) = (w.n.posted("delivered"), w.n.posted("finding"));
     assert_eq!((delivered.len(), delivered[0].author.as_str()), (1, reviewer.id.as_str()));
     assert_eq!((cards.len(), cards[0].recipient.as_deref(), cards[0].record.as_deref()), (1, None, Some(found[0].as_str())));
@@ -1022,7 +1006,7 @@ fn the_posts_the_text_requires_are_made_with_their_records() {
     assert!(w.n.posted("intent_ended").is_empty());
     w.work().abandon(&w.mc, &t.intent, None).unwrap();
     let u = w.team("two");
-    let new = w.work().supersede(&w.user, &u.intent, &new_intent("three"), None).unwrap();
+    let new = w.work().supersede(&w.user, &u.intent, &new_intent("three"), None).unwrap().0;
     let ended = w.n.posted("intent_ended");
     assert_eq!(ended.iter().map(|m| (m.record.clone(), m.recipient.clone(), m.text.clone())).collect::<Vec<_>>(), vec![
         (Some(t.intent.to_string()), Some("teamlead".into()), "The intent is abandoned.".into()),
@@ -1040,7 +1024,7 @@ fn r8_returns_the_causing_findings_id_to_a_blind_reviewer() {
     let review = w.task(&t, Kind::Review, None);
     w.work().assign(&t.tl, &review, &reviewer.id).unwrap();
     w.work().start_task(&rc, &review).unwrap();
-    let f = w.work().deliver(&rc, &review, &Delivery { note: "n".into(), findings: vec![NewFinding { level: Level::P2, text: "x".into() }], reviewed_sha: Some("c1".into()) }).unwrap();
+    let f = w.work().deliver(&rc, &review, &Delivery { note: "n".into(), findings: vec![NewFinding { level: Level::P2, text: "x".into() }], reviewed_sha: Some("c1".into()) }).unwrap().0;
     w.work().decide(&t.tl, &f[0], FindingState::Accepted, None).unwrap();
     let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, cause: Some(f[0].clone()), ..new_task(Kind::Review, "b") }).unwrap();
     let (_, oc) = w.blind_worker(&t, &blind, &model("codex", None));

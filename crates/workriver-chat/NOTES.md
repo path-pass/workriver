@@ -9,10 +9,10 @@ not repeated here; these are the places where it is silent or could not be built
 handed over and which turn a message took effect in are the
 `delivery` module's (`crates/workriver/src/delivery/`, `docs/design/next/delivery.md`): it
 is the only writer of a delivery's state. Chat keeps the messages, their places and their
-`pos` in a channel, and answers `delivery`'s questions about a message (`addressed`, `form`,
-`place_of`). Chat has no receipt, no delivery table and no hand-over bounds. What
-arrives on a side (`recipient_side`, `ord`, `Source`, `Seen`) stays as delivery reads it
-until step 3 of services.md 11.3.
+`pos` in a channel, and answers `delivery`'s questions about a message (`addressed_one`,
+`form`, `place_of`). Chat has no receipt, no delivery table and no hand-over bounds. A post
+to an agent or a role returns what its delivery row is written from (`Posted`), and
+`delivery` writes that row in the post's own unit.
 
 ## The interface
 
@@ -61,8 +61,6 @@ until step 3 of services.md 11.3.
     page) and the reply counts (one seek per root, `thread_root IN` a JSON list); the partial
     `message(project_id, intent_id, thread_root, pos) WHERE recipient = 'human'` for the
     unread rows and counts, from the larger of the read position and the cursor (perf.md 3
-    item 3: a place read to its end costs one probe however long its history);
-    `message(recipient_side, ord)` for what arrives on a side, in order; the partial
-    `message(recipient_side, id) WHERE void_at IS NOT NULL` for the voided ones.
+    item 3: a place read to its end costs one probe however long its history).
 11. Without statistics SQLite picks other indexes, so the queries name theirs
     (`INDEXED BY`); unit tests assert the plans and the VM steps.

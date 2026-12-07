@@ -1,7 +1,8 @@
 //! Row 24 through chat (delivery.md section 10): one system message to whoever sent a
 //! delivery that did not get through, posted in the unit that writes its end. Its recipient
 //! is the sender (the user: it @s the user; an agent: a message to it, which is a delivery of
-//! its own), its record the failed thing (`delivery_failed`).
+//! its own, written by the caller in the same unit from what the post returns), its record
+//! the failed thing (`delivery_failed`).
 //!
 //! It is posted where the sender did it (decision 127): at the place of the message the act
 //! was made at (`Delivery::at`: a message itself, an answer the card of its request), or,
@@ -12,22 +13,20 @@
 //! delivery is not applied at all; or here and wrong (a message the system may not read, a
 //! routing the rows refuse), which is a fault, as a storage error is.
 
-use workriver_chat::{Channel, Chat, ChatStore, Place, RecordRef, Recipient};
-use workriver_unit::{Fault, FaultKind, Side};
+use workriver_chat::{Channel, Chat, ChatStore, Place, Posted, RecordRef, Recipient};
+use workriver_unit::{Fault, FaultKind};
 
 use super::{Delivery, Error, Kind, Notices, Sender, State};
 use crate::access::chat::{self, PlaceFacts};
 use crate::access::{self, Facts, Principal};
-use crate::inputs::Counter;
 use crate::projects::ProjectsStore;
 use crate::work::{WorkStore, team_of};
 
-/// `delivery`'s notices written through chat, with the inputs' counter for those of the page
-/// machine's side and the agents' rows for routing to an agent. `node` puts it together.
+/// `delivery`'s notices written through chat, with the agents' rows for routing to an agent.
+/// `node` puts it together.
 pub struct ChatNotices<'a, B: ChatStore> {
     pub b: &'a B,
     pub chat: &'a Chat<B>,
-    pub counter: &'a dyn Counter<B>,
     pub facts: &'a dyn Facts<B>,
 }
 
@@ -57,7 +56,7 @@ fn text(d: &Delivery) -> String {
 }
 
 impl<B: ChatStore + WorkStore + ProjectsStore> Notices<B> for ChatNotices<'_, B> {
-    fn failed(&self, unit: &mut B::Unit<'_>, d: &Delivery) -> Result<(), Error> {
+    fn failed(&self, unit: &mut B::Unit<'_>, d: &Delivery) -> Result<Posted, Error> {
         let view = B::view(unit);
         let (to, agent) = match &d.by {
             // Row 24 tells nobody of what the system sent (B7); that is `step`'s to decide.
@@ -83,12 +82,8 @@ impl<B: ChatStore + WorkStore + ProjectsStore> Notices<B> for ChatNotices<'_, B>
             Channel::Project(_) => None,
         };
         // Every row routing reads is here: what it refuses is wrong.
-        let mut routing = chat::routing(&scope, &place, Some(&to), &PlaceFacts { team }, agent.as_ref()).map_err(fault)?;
-        if d.side == Side::Project {
-            routing.ord = Some(self.counter.next_ord(unit)?);
-        }
+        let routing = chat::routing(&scope, &place, Some(&to), &PlaceFacts { team }, agent.as_ref()).map_err(fault)?;
         let record = RecordRef { kind: "delivery_failed".into(), id: d.thing.to_string() };
-        self.chat.post(unit, &scope, place, &text(d), routing, Some(record)).map_err(|e| fault(e.into()))?;
-        Ok(())
+        Ok(self.chat.post(unit, &scope, place, &text(d), routing, Some(record)).map_err(|e| fault(e.into()))?)
     }
 }

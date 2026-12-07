@@ -10,6 +10,8 @@ use std::sync::{Arc, Mutex};
 
 use tempfile::TempDir;
 use workriver::access::{self, AgentRef, AgentRow, BlindTask, Bound, Caller, Connection, Error, Facts, Principal, Role, Standing, Who};
+use workriver::agents::AgentObjects;
+use workriver::delivery::{ChatNotices, Deliveries};
 use workriver::ids::{AgentId, Fresh, IntentId, MachineId, MessageId, ProjectId};
 use workriver_chat::Chat;
 use workriver::projects::{self, Here, Machine, ProjectView, Repository, Todo};
@@ -111,9 +113,27 @@ pub struct Node {
     pub stand: &'static Stand,
     /// Chat over this node's backend, with `work`'s `team_of`, as `node` puts it together.
     pub chat: &'static Chat<Sqlite>,
-    /// `work`'s and `merges`' posts through `chat`, with the inputs' counter stood in.
+    /// `work`'s and `merges`' posts through `chat`, each message's delivery row written by
+    /// `delivery` over the objects as `node` resolves them, or over a test's own model
+    /// ([`Node::deliver_with`]).
     pub posts: &'static workriver::work::ChatPosts<'static, Sqlite>,
     pub merge_posts: &'static workriver::merges::ChatPosts<'static, Sqlite>,
+}
+
+/// `delivery` as `node` puts it together over a store: the agents' objects of machine `me`
+/// and the notices through chat.
+fn deliveries(b: &'static Sqlite, chat: &'static Chat<Sqlite>, stand: &'static Stand, me: &MachineId) -> &'static Deliveries<'static, Sqlite> {
+    let me: &'static MachineId = Box::leak(Box::new(me.clone()));
+    let objects = Box::leak(Box::new(AgentObjects { b, me, others: stand }));
+    let notices = Box::leak(Box::new(ChatNotices { b, chat, facts: stand }));
+    Box::leak(Box::new(Deliveries { b, chat, objects, notices, facts: stand }))
+}
+
+type Posts = (&'static workriver::work::ChatPosts<'static, Sqlite>, &'static workriver::merges::ChatPosts<'static, Sqlite>);
+
+/// `work`'s and `merges`' posts over `deliveries`.
+fn posts(b: &'static Sqlite, chat: &'static Chat<Sqlite>, deliveries: &'static Deliveries<'static, Sqlite>) -> Posts {
+    (Box::leak(Box::new(workriver::work::ChatPosts { b, chat, deliveries })), Box::leak(Box::new(workriver::merges::ChatPosts { b, chat, deliveries })))
 }
 
 impl Node {
@@ -124,17 +144,22 @@ impl Node {
         let b: &'static Sqlite = Box::leak(Box::new(Arc::clone(&shared)));
         let chat: &'static Chat<Sqlite> = Box::leak(Box::new(Chat::new(shared, |b: &Sqlite, v: &View<'_>, i: &IntentId| workriver::work::team_of(b, v, i).map(|r| r.map(|t| t.map(|(project, _)| project))))));
         let stand: &'static Stand = Box::leak(Box::new(Stand::new(b, chat, dir.path().to_path_buf())));
-        let posts = Box::leak(Box::new(workriver::work::ChatPosts { b, chat, counter: stand }));
-        let merge_posts = Box::leak(Box::new(workriver::merges::ChatPosts { b, chat }));
+        let (posts, merge_posts) = posts(b, chat, deliveries(b, chat, stand, &me));
         Node { dir, b, me, facts: Box::leak(Box::default()), stand, chat, posts, merge_posts }
     }
 
     /// A node over a store another assembly opened (`workriver::node`'s, in the process
-    /// tests): its data directory, its store and chat, and the stand-in it was given.
-    pub fn over(dir: TempDir, me: MachineId, b: &'static Sqlite, chat: &'static Chat<Sqlite>, stand: &'static Stand) -> Node {
-        let posts = Box::leak(Box::new(workriver::work::ChatPosts { b, chat, counter: stand }));
-        let merge_posts = Box::leak(Box::new(workriver::merges::ChatPosts { b, chat }));
+    /// tests): its data directory, its store and chat, the stand-in it was given, and its
+    /// `delivery`.
+    pub fn over(dir: TempDir, me: MachineId, b: &'static Sqlite, chat: &'static Chat<Sqlite>, stand: &'static Stand, deliveries: &'static Deliveries<'static, Sqlite>) -> Node {
+        let (posts, merge_posts) = posts(b, chat, deliveries);
         Node { dir, b, me, facts: Box::leak(Box::default()), stand, chat, posts, merge_posts }
+    }
+
+    /// The posts of `work` and `merges` write their delivery rows through `deliveries`: a
+    /// world whose objects are a model of the test's own, or the consumer's.
+    pub fn deliver_with(&mut self, deliveries: &'static Deliveries<'static, Sqlite>) {
+        (self.posts, self.merge_posts) = posts(self.b, self.chat, deliveries);
     }
 
     /// The stand-in for the modules not built yet, over a store and chat.

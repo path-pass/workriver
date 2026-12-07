@@ -127,7 +127,7 @@ impl World {
         let place = self.n.dir.path().join("place");
         std::fs::create_dir_all(&place).unwrap();
         let new = NewWorker { name: format!("reviewer-{task}"), harness: m.harness.clone(), model: m.model.clone(), dir: Some(place.display().to_string()) };
-        let id = self.work().assign_new(&t.tl, task, &new).unwrap();
+        let id = self.work().assign_new(&t.tl, task, &new).unwrap().0;
         self.n.set_life(&id, "running", false, None);
         let a = self.n.stand_agent(&id);
         let c = self.n.caller_of(&a);

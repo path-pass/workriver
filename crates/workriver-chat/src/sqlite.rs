@@ -11,22 +11,20 @@
 //! equality.
 //!
 //! Chat keeps no delivery state: what became of a message sent to an agent is `delivery`'s
-//! (delivery.md). Chat gives it what has arrived on a side ([`Port::addressed`]), in the order
-//! it came there: by `ord` for what was written in P, by the local rowid for the rest.
+//! (delivery.md), which writes its row in the unit of the post from what `post` returns.
 
 use workriver_store::rusqlite::types::Value;
 use workriver_store::rusqlite::{self, Connection, OptionalExtension, Row, params, params_from_iter};
 use workriver_store::{Part, Sqlite, Table, owner_of, Unit, Version, View, fault};
 use workriver_unit::{Fault, FaultKind, Side};
 
-use crate::model::{Addressed, AgentId, Author, Channel, IntentId, Kind, MachineId, Message, MessageId, Ord, Place, Pos, ProjectId, Recipient, RecordRef, Seen, Source};
+use crate::model::{Addressed, AgentId, Author, Channel, IntentId, Kind, Message, MessageId, Place, Pos, ProjectId, Recipient, RecordRef};
 use crate::store::{ChannelKey, ChatChanged, Cut, MentionFrom, MentionPlace, NewMessage, Own, Port};
 
 const MESSAGE: Table = Table {
     name: "message",
     columns: &[
-        "id", "owner", "created_at", "project_id", "intent_id", "thread_root", "author", "kind", "text", "record_kind", "record_id", "recipient", "recipient_side", "ord", "void_at",
-        "order_no", "pos",
+        "id", "owner", "created_at", "project_id", "intent_id", "thread_root", "author", "kind", "text", "record_kind", "record_id", "recipient", "void_at", "order_no", "pos",
     ],
     key: &["id"],
 };
@@ -60,12 +58,11 @@ fn create(c: &Connection) -> rusqlite::Result<()> {
              project_id TEXT NOT NULL, intent_id TEXT, thread_root TEXT,
              author TEXT NOT NULL,
              kind TEXT NOT NULL, text TEXT NOT NULL, record_kind TEXT, record_id TEXT,
-             recipient TEXT, recipient_side TEXT, ord INTEGER, void_at TEXT,
+             recipient TEXT, void_at TEXT,
              order_no INTEGER, pos INTEGER NOT NULL);
          CREATE INDEX message_place ON message(project_id, intent_id, thread_root, pos);
          CREATE INDEX message_unread ON message(project_id, intent_id, thread_root, pos) WHERE recipient = 'human';
          CREATE INDEX message_channel ON message(project_id, intent_id, pos);
-         CREATE INDEX message_side ON message(recipient_side, ord);
          CREATE TABLE chat_read(
              project_id TEXT NOT NULL, intent_id TEXT NOT NULL, thread_root TEXT NOT NULL,
              owner TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
@@ -74,20 +71,9 @@ fn create(c: &Connection) -> rusqlite::Result<()> {
     )
 }
 
-/// The `owner` of the rows a side writes.
-fn owner(side: &Side) -> String {
-    owner_of(side)
-}
-
+/// The `owner` of the project's side, whose rows the read positions are.
 fn hub() -> String {
     owner_of(&Side::Project)
-}
-
-fn side_of(owner: &str) -> Result<Side, Fault> {
-    if owner == hub() {
-        return Ok(Side::Project);
-    }
-    MachineId::parse(owner).map(Side::Machine).map_err(|e| broken(&format!("a side that is not one: {}", e.given())))
 }
 
 fn broken(what: &str) -> Fault {
@@ -142,7 +128,7 @@ fn recipient_of(code: &str) -> Result<Recipient, Fault> {
 /// bytes when it is longer than `?2` (bytes, so a NUL in it cuts nothing).
 const COLUMNS: &str = "m.id, m.project_id, m.intent_id, m.thread_root, m.author, m.kind,
      CASE WHEN length(CAST(m.text AS BLOB)) > ?2 THEN substr(CAST(m.text AS BLOB), 1, ?1) ELSE CAST(m.text AS BLOB) END,
-     length(CAST(m.text AS BLOB)) > ?2, m.record_kind, m.record_id, m.recipient, m.recipient_side, m.ord, m.void_at,
+     length(CAST(m.text AS BLOB)) > ?2, m.record_kind, m.record_id, m.recipient, m.void_at,
      m.created_at, m.pos, m.order_no";
 
 /// The values of a message row before its codes are checked.
@@ -157,8 +143,6 @@ struct Raw {
     long: bool,
     record: Option<RecordRef>,
     recipient: Option<String>,
-    side: Option<String>,
-    ord: Option<Ord>,
     void: bool,
     created_at: String,
     pos: Pos,
@@ -181,12 +165,10 @@ fn message_row(r: &Row<'_>) -> rusqlite::Result<Raw> {
         long: r.get(7)?,
         record,
         recipient: r.get(10)?,
-        side: r.get(11)?,
-        ord: r.get(12)?,
-        void: r.get::<_, Option<String>>(13)?.is_some(),
-        created_at: r.get(14)?,
-        pos: r.get(15)?,
-        order_no: r.get(16)?,
+        void: r.get::<_, Option<String>>(11)?.is_some(),
+        created_at: r.get(12)?,
+        pos: r.get(13)?,
+        order_no: r.get(14)?,
     })
 }
 
@@ -217,9 +199,7 @@ fn complete(raw: Raw) -> Result<Message, Fault> {
         long: raw.long,
         record: raw.record,
         recipient: raw.recipient.as_deref().map(recipient_of).transpose()?,
-        recipient_side: raw.side.as_deref().map(side_of).transpose()?,
         order_no: raw.order_no,
-        ord: raw.ord,
         void_requested: raw.void,
         created_at: raw.created_at,
         pos: raw.pos,
@@ -263,22 +243,22 @@ fn id_list(ids: &[MessageId]) -> String {
 /// The cut that reads a text whole.
 const WHOLE: Cut = Cut { whole_up_to: i64::MAX as usize, prefix: 0 };
 
-/// The columns [`addressed`] reads, before the mark.
-const ADDRESSED_COLUMNS: &str = "m.id, m.recipient, m.recipient_side, m.project_id, m.intent_id, m.thread_root, m.author, m.order_no, m.void_at IS NOT NULL";
+/// The columns [`addressed`] reads.
+const ADDRESSED_COLUMNS: &str = "m.id, m.recipient, m.project_id, m.intent_id, m.thread_root, m.author, m.order_no, m.void_at IS NOT NULL";
 
-/// A message to an agent or a role: one with a side that answers for its recipient.
+/// A message to an agent or a role.
 const TO_AGENT: &str = "m.recipient IS NOT NULL AND m.recipient <> 'human'";
 
-fn addressed(conn: &Connection, sql: &str, args: impl rusqlite::Params) -> Result<Vec<Addressed>, Fault> {
-    type Raw = (String, String, String, String, Option<String>, Option<String>, String, Option<u32>, bool, i64);
+fn addressed(conn: &Connection, sql: &str, args: impl rusqlite::Params, side: &Side) -> Result<Vec<Addressed>, Fault> {
+    type Raw = (String, String, String, Option<String>, Option<String>, String, Option<u32>, bool);
     let mut st = conn.prepare_cached(sql).map_err(fault)?;
     let raws = st
-        .query_map(args, |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?)))
+        .query_map(args, |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)))
         .map_err(fault)?
         .collect::<rusqlite::Result<Vec<Raw>>>()
         .map_err(fault)?;
     raws.into_iter()
-        .map(|(m, recipient, side, project, intent, root, author, order_no, void, mark)| {
+        .map(|(m, recipient, project, intent, root, author, order_no, void)| {
             let project = id(ProjectId::parse, &project)?;
             let channel = match &intent {
                 Some(i) => Channel::Intent(id(IntentId::parse, i)?),
@@ -287,13 +267,12 @@ fn addressed(conn: &Connection, sql: &str, args: impl rusqlite::Params) -> Resul
             Ok(Addressed {
                 message: id(MessageId::parse, &m)?,
                 recipient: recipient_of(&recipient)?,
-                side: side_of(&side)?,
+                side: side.clone(),
                 project,
                 place: Place { channel, root: root.as_deref().map(|r| id(MessageId::parse, r)).transpose()? },
                 author: author_of(&author)?,
                 order_no: order_no.ok_or_else(|| broken("a message to an agent with no order number"))?,
                 void,
-                mark: Seen(mark),
             })
         })
         .collect()
@@ -301,9 +280,6 @@ fn addressed(conn: &Connection, sql: &str, args: impl rusqlite::Params) -> Resul
 
 impl Port for Sqlite {
     fn put_message(&self, _: Own, unit: &mut Unit<'_>, m: &NewMessage<'_>) -> Result<MessageId, Fault> {
-        if (*unit.side() == Side::Project) != m.ord.is_some() {
-            return Err(refused("a message written for the project's side has an ord, and no other message has one"));
-        }
         let conn = unit.conn();
         if let Some(root) = m.root {
             let main: bool = conn
@@ -318,8 +294,8 @@ impl Port for Sqlite {
         let at = now(conn)?;
         conn.prepare_cached(
             "INSERT INTO message(id, owner, created_at, project_id, intent_id, thread_root, author,
-                                 kind, text, record_kind, record_id, recipient, recipient_side, ord, void_at, order_no, pos)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, NULL, ?15,
+                                 kind, text, record_kind, record_id, recipient, void_at, order_no, pos)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, NULL, ?13,
                      (SELECT coalesce(max(pos), 0) + 1 FROM message INDEXED BY message_channel WHERE project_id = ?4 AND intent_id IS ?5))",
         )
         .and_then(|mut st| {
@@ -336,8 +312,6 @@ impl Port for Sqlite {
                 m.record.map(|r| r.kind.as_str()),
                 m.record.map(|r| r.id.as_str()),
                 m.recipient.map(Recipient::code),
-                m.side.map(owner),
-                m.ord,
                 m.order_no,
             ])
         })
@@ -388,18 +362,9 @@ impl Port for Sqlite {
         messages(view.conn(), &unread_rows_sql(), &args)
     }
 
-    fn addressed(&self, _: Own, view: &View<'_>, side: &Side, source: Source, from: Option<Seen>, limit: u32) -> Result<Vec<Addressed>, Fault> {
-        let sql = match source {
-            Source::Project => format!("SELECT {ADDRESSED_COLUMNS}, m.ord FROM message m INDEXED BY message_side WHERE m.recipient_side = ?1 AND m.ord > ?2 AND {TO_AGENT} ORDER BY m.ord LIMIT ?3"),
-            Source::Machine => format!("SELECT {ADDRESSED_COLUMNS}, m.rowid FROM message m INDEXED BY message_side WHERE m.recipient_side = ?1 AND m.ord IS NULL AND m.rowid > ?2 AND {TO_AGENT} ORDER BY m.rowid LIMIT ?3"),
-        };
-        let from = from.map_or(i64::MIN, |s| s.0);
-        addressed(view.conn(), &sql, params![owner(side), from, limit])
-    }
-
-    fn addressed_one(&self, _: Own, view: &View<'_>, id: &MessageId) -> Result<Option<Addressed>, Fault> {
-        let sql = format!("SELECT {ADDRESSED_COLUMNS}, coalesce(m.ord, m.rowid) FROM message m WHERE m.id = ?1 AND {TO_AGENT}");
-        Ok(addressed(view.conn(), &sql, params![id.as_str()])?.pop())
+    fn addressed_one(&self, _: Own, view: &View<'_>, id: &MessageId, side: &Side) -> Result<Option<Addressed>, Fault> {
+        let sql = format!("SELECT {ADDRESSED_COLUMNS} FROM message m WHERE m.id = ?1 AND {TO_AGENT}");
+        Ok(addressed(view.conn(), &sql, params![id.as_str()], side)?.pop())
     }
 
     fn void(&self, _: Own, unit: &mut Unit<'_>, id: &MessageId) -> Result<(), Fault> {
@@ -597,14 +562,13 @@ mod tests {
     const WORKER: &str = "agent:0193a000-0000-7000-8000-0000000000f1";
 
     /// `n` messages of one intent channel's main line, `pos` 1 to `n`. With `mentions`, each
-    /// is the team's, for the user; else each is an input written in P for a worker on X.
+    /// is the team's, for the user; else each is an input written in P for a worker.
     fn channel(c: &Connection, n: i64, mentions: bool) {
         c.execute(
             "WITH RECURSIVE s(k) AS (SELECT 1 UNION ALL SELECT k + 1 FROM s WHERE k < ?1)
-             INSERT INTO message(id, owner, created_at, project_id, intent_id, author, kind, text, recipient, recipient_side, ord, pos)
+             INSERT INTO message(id, owner, created_at, project_id, intent_id, author, kind, text, recipient, pos)
              SELECT printf('0193a000-0000-7000-8000-%012x', k), CASE WHEN ?4 THEN ?3 ELSE 'hub' END, '2026-12-01T00:00:00.000Z', ?2, ?5,
-                    'human', 'text', 'hi', CASE WHEN ?4 THEN 'human' ELSE ?6 END,
-                    CASE WHEN ?4 THEN NULL ELSE ?3 END, CASE WHEN ?4 THEN NULL ELSE k END, k FROM s",
+                    'human', 'text', 'hi', CASE WHEN ?4 THEN 'human' ELSE ?6 END, k FROM s",
             params![n, P, X, mentions, I, WORKER],
         )
         .unwrap();
@@ -697,21 +661,6 @@ mod tests {
         assert_eq!(next(Some(I), None, P), Some((P.into(), s(I), s(root))));
         assert_eq!(next(Some(I), Some(root), P), Some((other.into(), None, None)));
         assert_eq!(next(None, None, other), None);
-    }
-
-    #[test]
-    fn what_arrived_on_a_side_is_read_from_its_mark_on_the_side_index() {
-        let mut seen = Vec::new();
-        for n in [60, 60_000] {
-            let c = db();
-            channel(&c, n, false);
-            let sql = format!("SELECT {ADDRESSED_COLUMNS}, m.ord FROM message m INDEXED BY message_side WHERE m.recipient_side = ?1 AND m.ord > ?2 AND {TO_AGENT} ORDER BY m.ord LIMIT ?3");
-            assert!(!plan(&c, &sql).contains("TEMP B-TREE"), "{}", plan(&c, &sql));
-            seen.push(steps(&c, &sql, &[text(X), int(n - 50), int(50)]));
-            let all = steps(&c, &sql, &[text(X), int(i64::MIN), int(50)]);
-            assert!(all < 2_000, "50 messages of the side read in {all} steps");
-        }
-        assert!(seen[1] - seen[0] < 10, "steps from a mark with 60 and 60,000 before it: {seen:?}");
     }
 
     /// A page of a place seeks the place index by `pos`, back and forward, and costs the same

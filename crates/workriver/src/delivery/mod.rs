@@ -32,8 +32,10 @@
 //! close's start counter, the take-back and the content of a thing that is not a message) and
 //! [`Notices`] (row 24's message, [`ChatNotices`] through chat). Messages are chat's.
 //!
-//! The consumer calls, in its unit of the side: [`Deliveries::arrive_messages`] and
-//! [`Deliveries::arrive`] when things come; [`Deliveries::take`] on a `take`, and sends the
+//! A message to an agent or a role has its row written in the unit of its post
+//! ([`Deliveries::arrive_posted`], from what chat's `post` returned), under the side that
+//! answers for its recipient; an answer, a stop or a close in the unit that writes it
+//! ([`Deliveries::arrive`]). The consumer calls, in its unit of the side: [`Deliveries::take`] on a `take`, and sends the
 //! `ask` it returns after the commit; [`Deliveries::owed`] after a `hello`;
 //! [`Deliveries::report`] and [`Deliveries::turn_ended`] for the sidecar's notices,
 //! [`Deliveries::closed`] for its `closed` and [`Deliveries::harness_gone`] for its
@@ -57,7 +59,7 @@ pub use posts::ChatNotices;
 pub use store::{Delivery, Obj, Origin};
 pub use table::{Arrow, Change, Event, Evidence, Kind, Left, NotWritten, Object, ROWS, Reason, Report, Row, Sender, State, evidence, step};
 
-use workriver_chat::{Chat, ChatStore, Recipient, Source};
+use workriver_chat::{Chat, ChatStore, Posted, Recipient};
 use workriver_unit::{Backend, Fault, FaultKind, Side};
 
 use crate::access::Facts;
@@ -135,10 +137,12 @@ pub fn answered<B: DeliveryStore>(b: &B, view: &B::View<'_>, side: &Side, agent:
 }
 
 /// Row 24: one system message to whoever sent a delivery that ended `no_effect`, `unknown`
-/// or `moot`, posted in the unit that writes the end. [`Error::NotYet`] when this copy
-/// cannot resolve its place (data.md 5.5: a stream it needs is not here as it will be).
+/// or `moot`, posted in the unit that writes the end; what the post returned, whose own
+/// delivery row the caller writes in the same unit ([`Deliveries::arrive_posted`]).
+/// [`Error::NotYet`] when this copy cannot resolve its place (data.md 5.5: a stream it needs
+/// is not here as it will be).
 pub trait Notices<B: Backend>: Send + Sync {
-    fn failed(&self, unit: &mut B::Unit<'_>, d: &Delivery) -> Result<(), Error>;
+    fn failed(&self, unit: &mut B::Unit<'_>, d: &Delivery) -> Result<Posted, Error>;
 }
 
 /// Why an entry wrote nothing.
@@ -161,6 +165,17 @@ impl std::fmt::Display for Error {
         match self {
             Error::NotYet(what) => write!(f, "not yet: {what}"),
             Error::Fault(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+/// A delivery entry's failure where only `access`' error can be given: "not yet" is the
+/// store's copy lacking what it needs (data.md 5.5), which the caller tries again.
+impl From<Error> for crate::access::Error {
+    fn from(e: Error) -> crate::access::Error {
+        match e {
+            Error::NotYet(what) => crate::access::Error::Missing(format!("not here yet: {what}").into()),
+            Error::Fault(f) => crate::access::Error::Fault(f),
         }
     }
 }
@@ -296,26 +311,34 @@ fn bounded(limit: u32) -> u32 {
     limit.clamp(1, PAGE)
 }
 
-/// A message addressed to a side, as arrival reads it: from which source, and whether it has
-/// its row there already.
-#[derive(Clone, Debug)]
-pub struct ToArrive {
-    pub source: Source,
-    pub addressed: workriver_chat::Addressed,
-    pub here: bool,
-}
-
 /// A message's id as the thing id its delivery has.
 fn message_thing(m: &MessageId) -> Result<ThingId, Fault> {
     ThingId::parse(m.as_str()).map_err(|_| broken(format!("message {m} is no thing id")))
 }
 
+/// The agents whose sidecars are told `more` (delivery.md 1) after a unit commits.
+pub type More = BTreeSet<AgentId>;
+
 /// What the caller does after the unit commits: tell these agents' sidecars `more`, and
-/// start these sweeps (section 9).
+/// start these sweeps (section 9). A path that drops it does not compile: it goes to the
+/// consumer's effects, or its `more` is handed on to them.
+#[must_use = "the sidecars it names are told `more` after the unit commits, and its sweeps started"]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Done {
-    pub more: BTreeSet<AgentId>,
+    pub more: More,
     pub sweep: Vec<Sweep>,
+}
+
+impl Done {
+    /// Adds what `other` asks to what this one asks.
+    pub fn join(&mut self, other: Done) {
+        self.more.extend(other.more);
+        for s in other.sweep {
+            if !self.sweep.contains(&s) {
+                self.sweep.push(s);
+            }
+        }
+    }
 }
 
 /// A sweep of a dead generation for the close handed to it (row 18): it runs under the
@@ -432,7 +455,9 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
             }
         }
         if c.notify {
-            self.notices.failed(unit, &next)?;
+            let posted = self.notices.failed(unit, &next)?;
+            let (_, told) = self.arrive_posted(unit, posted)?;
+            done.join(told);
         }
         if c.to.is_some() {
             self.b.update(O, unit, &next)?;
@@ -539,9 +564,9 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
         }
     }
 
-    /// Rows 1, 2, 6a and 6c: gives a thing its row on the unit's side, once, its object
-    /// resolved the one way; then its take-back if one was asked (rows 8, 4), else a role's
-    /// claim (row 3). Arrival copies between sides and decides nothing the rows do not name.
+    /// Rows 1, 2, 6a and 6c: gives a thing its row on its side, once, its object resolved the
+    /// one way; then its take-back if one was asked (rows 8, 4), else a role's claim (row 3).
+    /// It decides nothing the rows do not name.
     fn arrive_row(&self, unit: &mut B::Unit<'_>, mut d: Delivery, void: bool) -> Result<Done, Error> {
         let mut done = Done::default();
         if self.b.get(O, B::view(unit), &d.side, &d.thing)?.is_some() {
@@ -560,9 +585,11 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
             d.closed_try = self.objects.start_try(B::view(unit), &d)?;
         }
         if c.notify {
-            self.notices.failed(unit, &d)?;
+            let posted = self.notices.failed(unit, &d)?;
+            let (_, told) = self.arrive_posted(unit, posted)?;
+            done.join(told);
         }
-        d.no = self.b.next_no(O, unit)?;
+        d.no = self.b.next_no(O, unit, &d.side)?;
         self.b.put(O, unit, &d)?;
         self.carry_out(unit, &d, &c, &mut done)?;
         if void || also_void {
@@ -573,100 +600,43 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
         Ok(done)
     }
 
-    /// The sources arrival on a side reads, in order (section 4.1): what was written in P first
-    /// when `project_current`, then the machine streams' in the order they came here.
-    pub fn sources(project_current: bool) -> &'static [Source] {
-        if project_current { &[Source::Project, Source::Machine] } else { &[Source::Machine] }
-    }
-
-    /// The bound of arrival on `side` in `source` (`delivery_seen`): every message addressed
-    /// to the side up to it has its row there.
-    pub fn arrived_to(&self, view: &B::View<'_>, side: &Side, source: Source) -> Result<Option<i64>, Fault> {
-        self.b.seen(O, view, side, source)
-    }
-
-    /// What arrival on `side` reads of `source` after the mark `from` (section 4.1): at most
-    /// `limit` messages addressed to the side, each with whether it has its row there already.
-    /// Every record read counts, those that arrived before included, so a read is bounded
-    /// whatever lies behind a message that cannot arrive yet. Each arrives in its own unit
-    /// ([`Deliveries::arrive_message`]).
-    pub fn to_arrive(&self, view: &B::View<'_>, side: &Side, source: Source, from: Option<i64>, limit: u32) -> Result<Paged<ToArrive, i64>, Error> {
-        let limit = bounded(limit);
-        let mut batch = self.chat.addressed(view, side, source, from.map(workriver_chat::Seen), limit + 1).map_err(chat_fault)?;
-        let more = batch.len() > limit as usize;
-        batch.truncate(limit as usize);
-        let mut out = Vec::with_capacity(batch.len());
-        for a in batch {
-            let here = self.b.get(O, view, side, &message_thing(&a.message)?)?.is_some();
-            out.push(ToArrive { source, addressed: a, here });
-        }
-        let next = out.last().filter(|_| more).map(|t| t.addressed.mark.0);
-        Ok(Paged { items: out, next })
-    }
-
-    /// One message's arrival (rows 1, 2, 6a) on the unit's side, once; the bound of its source
-    /// moves to it when `bound` (everything before it in that source arrived). A message that
-    /// cannot arrive yet holds itself only: the caller goes on with the next, its bound not
-    /// moved.
-    pub fn arrive_message(&self, unit: &mut B::Unit<'_>, t: &ToArrive, bound: bool) -> Result<Done, Error> {
-        let side = self.b.unit_side(O, unit);
-        let a = &t.addressed;
+    /// The row of a message just posted (rows 1, 2, 6a), in the unit of its post: for a
+    /// message to an agent or a role, built from what the post returned and written under the
+    /// side that answers for its recipient ([`Deliveries::arrive_row`]); for one to the user
+    /// or to nobody, nothing. Returns the message's id and what the caller does after the unit
+    /// commits.
+    pub fn arrive_posted(&self, unit: &mut B::Unit<'_>, posted: Posted) -> Result<(MessageId, Done), Error> {
+        let (id, addressed) = posted.take();
+        let Some(a) = addressed else { return Ok((id, Done::default())) };
         let d = Delivery {
             kind: Kind::Message,
             thing: message_thing(&a.message)?,
-            side,
+            side: a.side,
             origin: Origin::Row,
-            by: match &a.author {
+            by: match a.author {
                 workriver_chat::Author::Human => Sender::User,
                 workriver_chat::Author::System => Sender::System,
-                workriver_chat::Author::Agent(id) => Sender::Agent(id.clone()),
+                workriver_chat::Author::Agent(id) => Sender::Agent(id),
             },
-            recipient: Some(a.recipient.clone()),
-            project: a.project.clone(),
-            intent: match &a.place.channel {
-                workriver_chat::Channel::Intent(i) => Some(i.clone()),
+            recipient: Some(a.recipient),
+            project: a.project,
+            intent: match a.place.channel {
+                workriver_chat::Channel::Intent(i) => Some(i),
                 workriver_chat::Channel::Project(_) => None,
             },
             agent: None,
             generation: None,
             turn: None,
             request: None,
-            at: Some(a.message.clone()),
+            at: Some(a.message),
             order_no: a.order_no,
             no: 0,
             state: State::Waiting,
             reason: None,
             closed_try: None,
         };
-        let done = self.arrive_row(unit, d, a.void)?;
-        if bound {
-            self.b.put_seen(O, unit, t.source, a.mark.0)?;
-        }
-        Ok(done)
-    }
-
-    /// Arrival of every source from its bound, at most `limit` messages read, all in the
-    /// caller's one unit (a tool's and a test's; the daemon gives each its own unit).
-    pub fn arrive_messages(&self, unit: &mut B::Unit<'_>, project_current: bool, limit: u32) -> Result<Done, Error> {
-        let side = self.b.unit_side(O, unit);
-        let mut done = Done::default();
-        let mut left = limit;
-        for &source in Self::sources(project_current) {
-            let mut from = self.b.seen(O, B::view(unit), &side, source)?;
-            while left > 0 {
-                let page = self.to_arrive(B::view(unit), &side, source, from, left.min(PAGE))?;
-                for t in &page.items {
-                    let got = self.arrive_message(unit, t, true)?;
-                    done.more.extend(got.more);
-                }
-                left -= page.items.len() as u32;
-                match page.next {
-                    Some(n) => from = Some(n),
-                    None => break,
-                }
-            }
-        }
-        Ok(done)
+        let done = self.arrive_row(unit, d, false)?;
+        Ok((id, done))
     }
 
     /// The deliveries on `side` whose take-back the reaction has left to do (section 4.2):
@@ -855,12 +825,12 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
     }
 
     /// Whether the sender asked to take `d` back: only a message can be (rows 4, 8, 20), and
-    /// its take-back is chat's `void_at` while arrival copies between sides.
+    /// its take-back is chat's `void_at`.
     fn void(&self, view: &B::View<'_>, d: &Delivery) -> Result<bool, Fault> {
         if d.kind != Kind::Message {
             return Ok(false);
         }
-        Ok(self.chat.addressed_one(view, &d.message()?).map_err(chat_fault)?.is_some_and(|a| a.void))
+        Ok(self.chat.addressed_one(view, &d.message()?, &d.side).map_err(chat_fault)?.is_some_and(|a| a.void))
     }
 
     /// Rows 4, 8 and 20: the sender takes a thing back; the answer is the state it is in
@@ -965,7 +935,7 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
         Ok(match d.kind {
             Kind::Message => {
                 let id = d.message()?;
-                let role = match self.chat.addressed_one(view, &id).map_err(chat_fault)?.map(|a| a.author) {
+                let role = match self.chat.addressed_one(view, &id, &d.side).map_err(chat_fault)?.map(|a| a.author) {
                     Some(workriver_chat::Author::Agent(a)) => Some(self.facts.agent(view, &a)?.here_or(Error::NotYet)?.agent.role),
                     _ => None,
                 };

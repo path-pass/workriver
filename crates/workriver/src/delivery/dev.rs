@@ -10,13 +10,13 @@ use super::table::{Kind, State};
 use super::{DeliveryStore, O};
 use crate::ids::AgentId;
 
-/// Writes `d` as the unit's side's row: a new one with the side's next written number (the
-/// one given is not used), or what may change of the side's row for the same thing.
+/// Writes `d` as its side's row: a new one with the side's next written number (the one
+/// given is not used), or what may change of the side's row for the same thing.
 pub fn put_delivery<B: DeliveryStore>(b: &B, unit: &mut B::Unit<'_>, d: &Delivery) -> Result<(), Fault> {
     if b.get(O, B::view(unit), &d.side, &d.thing)?.is_some() {
         return b.update(O, unit, d);
     }
-    let no = b.next_no(O, unit)?;
+    let no = b.next_no(O, unit, &d.side)?;
     b.put(O, unit, &Delivery { no, ..d.clone() })
 }
 

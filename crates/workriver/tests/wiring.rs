@@ -1,7 +1,8 @@
 //! `access`, `work` and `merges` wired to the chat crate, over the real SQLite backend with all
 //! the owners' tables in one database (chat.md sections 2 to 7, code.md 4.5): every record
 //! card and notice is in its channel or thread, showing its own record, addressed to its
-//! recipient, written in its side's stream, with its author's turn when that is certain;
+//! recipient, written in its side's stream with its delivery row, with its author's turn when
+//! that is certain;
 //! `work` reads back what chat holds; and `delivery`, with a free sidecar stood in for each
 //! agent, hands them over in order to the right agent, in chat's one form.
 
@@ -20,7 +21,7 @@ use workriver::delivery::{Carries, Report, Situation, State, What};
 use workriver::delivery::Turn;
 use workriver_chat::{Author, Message, Recipient};
 use workriver_store::{View, owner_of};
-use workriver_unit::{Backend, FaultKind, Side};
+use workriver_unit::{Backend, Side};
 
 /// The world's manager, as chat names an author.
 fn manager(w: &World) -> workriver_chat::Who {
@@ -90,10 +91,19 @@ fn task(w: &World, id: &TaskId) -> Task {
     detail(w, id).task
 }
 
-/// What a card or notice says of itself: its record, author, recipient and side.
-fn card(m: &Message) -> (&str, &str, Author, Option<Recipient>, Option<Side>) {
+/// What a card or notice says of itself: its record, author, recipient, and the side its
+/// delivery row was written under (none: it has no row).
+fn card<'m>(w: &World, m: &'m Message) -> (&'m str, &'m str, Author, Option<Recipient>, Option<Side>) {
     let r = m.record.as_ref().expect("a system message shows its record");
-    (r.kind.as_str(), r.id.as_str(), m.author.clone(), m.recipient.clone(), m.recipient_side.clone())
+    (r.kind.as_str(), r.id.as_str(), m.author.clone(), m.recipient.clone(), row_side(w, &m.id))
+}
+
+/// The side a message's delivery row was written under, by the row's owner; none when it has
+/// no row.
+fn row_side(w: &World, m: &MessageId) -> Option<Side> {
+    use workriver_store::rusqlite::OptionalExtension;
+    let owner: Option<String> = w.n.raw().query_row("SELECT owner FROM delivery WHERE thing_id = ?1", [m.as_str()], |r| r.get(0)).optional().unwrap();
+    owner.map(|o| if o == project_stream() { Side::Project } else { Side::Machine(MachineId::parse(&o).unwrap()) })
 }
 
 static TURNS: AtomicU32 = AtomicU32::new(1);
@@ -111,26 +121,25 @@ fn seat(k: &Keeper, lead: &AgentId) {
     k.objects.with(|m| m.teamlead = Some(lead.clone()));
 }
 
-/// One message handed to `agent` on `side`: what was addressed there arrives, then the agent's
-/// free sidecar takes, is handed the first by the two numbers, writes the prompt and sees the
-/// model's first output; its turn runs. None when nothing waits for it.
+/// One message handed to `agent` on `side`: the agent's free sidecar takes, is handed the
+/// first by the two numbers, writes the prompt and sees the model's first output; its turn
+/// runs. None when nothing waits for it.
 fn start(k: &Keeper, agent: &AgentId, side: &Side) -> Option<(MessageId, String, Turn, String)> {
-    k.on(side, |d, u| d.arrive_messages(u, true, 500));
     let generation = k.w.n.stand_agent(agent).generation;
     let free = Situation { free: true, turn: None, open: Vec::new() };
     let carries = Carries { what: vec!["prompt".into()], answers: Vec::new() };
     let ask = k.on(side, |d, u| d.take(u, agent, generation, &free, &carries)).0?;
     let What::Prompt { text } = ask.what else { panic!("a message is handed as a prompt: {ask:?}") };
     let n = TURNS.fetch_add(1, Ordering::Relaxed);
-    k.on(side, |d, u| d.report(u, agent, &ask.action, Report::Prompted { turn: n }));
-    k.on(side, |d, u| d.report(u, agent, &ask.action, Report::Used { turn: n }));
+    let _ = k.on(side, |d, u| d.report(u, agent, &ask.action, Report::Prompted { turn: n }));
+    let _ = k.on(side, |d, u| d.report(u, agent, &ask.action, Report::Used { turn: n }));
     let id = ask.action.strip_prefix("prompt:").and_then(|r| r.split('/').next()).expect("a prompt's action names its message");
     Some((MessageId::parse(id).unwrap(), text, Turn { agent: agent.clone(), generation, n }, ask.action))
 }
 
 /// The turn a prompt started ends.
 fn end_turn(k: &Keeper, side: &Side, turn: &Turn) {
-    k.on(side, |d, u| d.turn_ended(u, turn));
+    let _ = k.on(side, |d, u| d.turn_ended(u, turn));
 }
 
 /// The next message for `agent`, handed over whole: prompted, and its turn ended.
@@ -187,10 +196,10 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
     assert_eq!(to_reviewer.len(), 1);
     let root = task(w, &review).thread_root;
     let m = replies(w, &intent, &root).into_iter().find(|m| m.id == to_reviewer[0].0).expect("handed from the review's thread");
-    assert_eq!((card(&m).0, card(&m).1), ("task", review.as_str()));
+    assert_eq!((card(w, &m).0, card(w, &m).1), ("task", review.as_str()));
     w.work().start_task(&rc, &review).unwrap();
     let findings = vec![NewFinding { level: Level::P2, text: "a finding".into() }];
-    let finding = w.work().deliver(&rc, &review, &Delivery { note: "reviewed".into(), findings, reviewed_sha: Some("aaa111".into()) }).unwrap().remove(0);
+    let finding = w.work().deliver(&rc, &review, &Delivery { note: "reviewed".into(), findings, reviewed_sha: Some("aaa111".into()) }).unwrap().0.remove(0);
     // After it delivers it is still a blind worker: its scope is its thread.
     assert!(matches!(&scope_of(w, &reviewer.id).read, chat::Places::Thread { root, .. } if *root == task(w, &review).thread_root));
 
@@ -201,7 +210,7 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
     // The line closes with its handoff; its merge is requested, the manager answers in the
     // channel (README 5.6), and its result is recorded.
     w.work().close_line(&tl, &line, "the line's handoff").unwrap();
-    let request = w.merges().request(&tl, &line, "feat/x", "aaa111").unwrap();
+    let request = w.merges().request(&tl, &line, "feat/x", "aaa111").unwrap().0;
     k.post_at(&intent, None, manager(w), Recipient::Teamlead, "Merge now.");
     w.merges().done(&tl, &request, "bbb222", Way::MergeCommit).unwrap();
 
@@ -214,7 +223,7 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
     // request, the manager's answer (written on the project's side, showing no record)
     // and the result, each other showing its own record.
     let main = all(w, &intent_channel(&intent));
-    let shown: Vec<_> = main.iter().filter(|m| m.record.is_some()).map(card).collect();
+    let shown: Vec<_> = main.iter().filter(|m| m.record.is_some()).map(|m| card(w, m)).collect();
     assert_eq!(shown, vec![
         ("task", implement.as_str(), system.clone(), None, None),
         ("task", review.as_str(), system.clone(), None, None),
@@ -223,18 +232,18 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
         ("merge_request", request.as_str(), lead_author.clone(), Some(Recipient::Manager), manager_side.clone()),
         ("merge_result", request.as_str(), lead_author.clone(), Some(Recipient::Manager), manager_side.clone()),
     ]);
-    assert!([0, 1, 2, 3, 4, 6].iter().all(|&k| main[k].ord.is_none() && stream_of(w, &main[k].id) == machine_stream(&me)));
+    assert!([0, 1, 2, 3, 4, 6].iter().all(|&k| stream_of(w, &main[k].id) == machine_stream(&me)));
     assert!(main.windows(2).all(|p| p[0].pos < p[1].pos), "in pos order");
     let turn = &main[5];
-    assert_eq!((turn.record.as_ref(), &turn.author, turn.recipient.as_ref(), turn.recipient_side.as_ref()), (None, &Author::Agent(w.manager.id.clone()), Some(&Recipient::Teamlead), Some(&on_me)));
-    assert_eq!((turn.ord.is_some(), stream_of(w, &turn.id)), (true, project_stream()));
+    assert_eq!((turn.record.as_ref(), &turn.author, turn.recipient.as_ref(), row_side(w, &turn.id)), (None, &Author::Agent(w.manager.id.clone()), Some(&Recipient::Teamlead), Some(on_me.clone())));
+    assert_eq!(stream_of(w, &turn.id), project_stream());
     // The tasks' threads are under their roots.
     assert_eq!([&t_impl.thread_root, &t_review.thread_root, &t_gate.thread_root], [&main[0].id, &main[1].id, &main[2].id]);
 
     // The implementation's thread: "assigned to you" to the worker, the delivery note to the
     // teamlead, which the task keeps as its delivery and reads back from chat.
     let implement_thread = replies(w, &intent, &t_impl.thread_root);
-    let shown: Vec<_> = implement_thread.iter().map(card).collect();
+    let shown: Vec<_> = implement_thread.iter().map(|m| card(w, m)).collect();
     assert_eq!(shown, vec![
         ("task", implement.as_str(), lead_author.clone(), Some(Recipient::Agent(worker.id.clone())), Some(on_me.clone())),
         ("task", implement.as_str(), Author::Agent(worker.id.clone()), Some(Recipient::Teamlead), Some(on_me.clone())),
@@ -244,7 +253,7 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
     assert_eq!(detail(w, &implement).delivery_note.as_deref(), Some("built"));
     // The review's thread: its delivery is one notice and one card per finding.
     let review_thread = replies(w, &intent, &t_review.thread_root);
-    let shown: Vec<_> = review_thread.iter().map(card).collect();
+    let shown: Vec<_> = review_thread.iter().map(|m| card(w, m)).collect();
     let reviewer_author = Author::Agent(reviewer.id.clone());
     assert_eq!(shown, vec![
         ("task", review.as_str(), lead_author.clone(), Some(Recipient::Agent(reviewer.id.clone())), Some(on_me.clone())),
@@ -253,7 +262,7 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
     ]);
     // The gate's thread: it waits for the user, who is not prompted but has it unread.
     let gate_thread = replies(w, &intent, &t_gate.thread_root);
-    assert_eq!(gate_thread.iter().map(card).collect::<Vec<_>>(), vec![("task", gate.as_str(), system.clone(), Some(Recipient::Human), None)]);
+    assert_eq!(gate_thread.iter().map(|m| card(w, m)).collect::<Vec<_>>(), vec![("task", gate.as_str(), system.clone(), Some(Recipient::Human), None)]);
     let user = user_scope(w);
     let unread = w.n.b.read(|v| w.n.chat.unread(v, &user)).unwrap();
     assert_eq!(unread.iter().map(|u| (u.place.clone(), u.count)).collect::<Vec<_>>(), vec![(thread(&intent, &t_gate.thread_root), 1)]);
@@ -279,23 +288,25 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
         assert!(hand_over(&k, a, side).is_none());
     }
     assert!(k.w.n.b.read(|v| k.d().delivery(v, &on_me, &node::deliver::thing(&gate_thread[0].id))).unwrap().is_none());
-    // Every message to a role has its delivery on its message's side, in effect.
+    // Every message to a role has its delivery on the side that answers for its recipient, in
+    // effect.
     let read = all(w, &intent_channel(&intent));
     for m in read.iter().filter(|m| matches!(m.recipient, Some(Recipient::Manager | Recipient::Teamlead))) {
-        let d = delivery_of(&k, m.recipient_side.as_ref().unwrap(), &m.id);
+        let side = if m.recipient == Some(Recipient::Manager) { Side::Project } else { on_me.clone() };
+        let d = delivery_of(&k, &side, &m.id);
         assert_eq!(d.state, State::Effect, "{:?}", m.record);
     }
 }
 
 #[test]
-fn the_project_side_s_notices_carry_an_ord_and_reach_a_live_teamlead_in_that_order() {
+fn the_manager_s_answers_reach_a_live_teamlead_in_the_order_they_were_posted() {
     let k = keeper();
     let w = &k.w;
     let on_me = Side::Machine(w.n.me.clone());
     let t = w.team("live");
     seat(&k, &t.lead.id);
     // The manager answers a merge request in the channel, twice: both written on the page
-    // machine's side, to the teamlead, each with the next `ord`.
+    // machine's side, to the teamlead, each with its row on the team's machine's side.
     let line = w.line(&t, Some(&w.remote));
     w.work().close_line(&t.tl, &line, "the handoff").unwrap();
     w.merges().request(&t.tl, &line, "feat/x", "aaa111").unwrap();
@@ -303,17 +314,15 @@ fn the_project_side_s_notices_carry_an_ord_and_reach_a_live_teamlead_in_that_ord
     k.post_at(&t.intent, None, manager(w), Recipient::Teamlead, "Wait: take main in first.");
 
     let main = all(w, &intent_channel(&t.intent));
-    let p_side: Vec<_> = main.iter().filter(|m| m.ord.is_some()).collect();
+    let p_side: Vec<_> = main.iter().filter(|m| stream_of(w, &m.id) == project_stream()).collect();
     let manager = Author::Agent(w.manager.id.clone());
-    assert_eq!(p_side.iter().map(|m| (m.author.clone(), m.recipient.clone(), m.recipient_side.clone(), m.text.as_str())).collect::<Vec<_>>(), vec![
+    assert_eq!(p_side.iter().map(|m| (m.author.clone(), m.recipient.clone(), row_side(w, &m.id), m.text.as_str())).collect::<Vec<_>>(), vec![
         (manager.clone(), Some(Recipient::Teamlead), Some(on_me.clone()), "Merge now."),
         (manager.clone(), Some(Recipient::Teamlead), Some(on_me.clone()), "Wait: take main in first."),
     ]);
-    assert!(p_side[0].ord < p_side[1].ord);
-    assert!(p_side.iter().all(|m| stream_of(w, &m.id) == project_stream()));
-    // Every other message of the channel is the team machine's own, with no `ord`.
-    assert!(main.iter().filter(|m| m.ord.is_none()).all(|m| stream_of(w, &m.id) == machine_stream(&w.n.me)));
-    // The teamlead is handed both, in `ord` order: they arrive in it.
+    // Every other message of the channel is the team machine's own.
+    assert!(main.iter().filter(|m| stream_of(w, &m.id) != project_stream()).all(|m| stream_of(w, &m.id) == machine_stream(&w.n.me)));
+    // The teamlead is handed both, in the order they were posted.
     let to_lead: Vec<_> = handed(&k, &t.lead.id, &on_me).into_iter().map(|(m, _)| m).collect();
     assert_eq!(to_lead, vec![p_side[0].id.clone(), p_side[1].id.clone()]);
 }
@@ -328,14 +337,14 @@ fn a_superseded_intent_s_teamlead_is_handed_nothing_once_its_team_is_settled() {
     w.work().close_line(&t.tl, &line, "the handoff").unwrap();
     w.merges().request(&t.tl, &line, "feat/x", "aaa111").unwrap();
     k.post_at(&t.intent, None, manager(w), Recipient::Teamlead, "Wait: take main in first.");
-    let next = w.work().supersede(&w.user, &t.intent, &new_intent("second"), None).unwrap();
+    let next = w.work().supersede(&w.user, &t.intent, &new_intent("second"), None).unwrap().0;
     let main = all(w, &intent_channel(&t.intent));
-    let p_side: Vec<_> = main.iter().filter(|m| m.ord.is_some()).collect();
+    let p_side: Vec<_> = main.iter().filter(|m| stream_of(w, &m.id) == project_stream()).collect();
     assert_eq!(p_side.iter().map(|m| (m.record.as_ref().map(|r| r.kind.as_str()), m.author.clone(), m.recipient.clone())).collect::<Vec<_>>(), vec![
         (None, Author::Agent(w.manager.id.clone()), Some(Recipient::Teamlead)),
         (Some("intent"), Author::Human, Some(Recipient::Teamlead)),
     ]);
-    assert_eq!((card(p_side[1]).1, p_side[1].text.clone()), (t.intent.as_str(), format!("The intent is superseded by intent {next}.")));
+    assert_eq!((card(w, p_side[1]).1, p_side[1].text.clone()), (t.intent.as_str(), format!("The intent is superseded by intent {next}.")));
 
     // X2 stops the old team; what reaches its teamlead now is `delivery`'s and the agents'
     // to decide (its object), not chat's.
@@ -377,29 +386,18 @@ fn a_team_s_handoff_is_a_notice_to_the_manager_showing_its_team_and_work_reads_b
     assert_eq!(listed.iter().map(|d| d.delivery_note.clone()).collect::<Vec<_>>(), vec![Some(beginning.clone())]);
 
     w.n.set_life(&worker.id, "closed", false, None);
-    let handoff = w.work().finish_team(&t.tl, &t.intent, "what the team did").unwrap();
+    let handoff = w.work().finish_team(&t.tl, &t.intent, "what the team did").unwrap().0;
     let team = w.n.b.read(|v| work::show_team(w.n.b, v, &w.user, &t.intent)).unwrap().unwrap();
     let main = all(w, &intent_channel(&t.intent));
     let m = main.iter().find(|m| m.id == handoff).expect("the handoff is in the intent's channel");
-    assert_eq!(card(m), ("team", team.id.as_str(), Author::Agent(t.lead.id.clone()), Some(Recipient::Manager), Some(Side::Project)));
-    assert_eq!((m.text.as_str(), m.ord, stream_of(w, &m.id)), ("what the team did", None, machine_stream(&w.n.me)));
+    assert_eq!(card(w, m), ("team", team.id.as_str(), Author::Agent(t.lead.id.clone()), Some(Recipient::Manager), Some(Side::Project)));
+    assert_eq!((m.text.as_str(), stream_of(w, &m.id)), ("what the team did", machine_stream(&w.n.me)));
     let to_manager: Vec<_> = handed(&k, &w.manager.id, &Side::Project).into_iter().map(|(m, _)| m).collect();
     assert_eq!(to_manager, vec![handoff]);
 
-    // W17 finds the handoff in the intent's channel with its order row, in chat itself.
+    // W17: the team finished with its handoff, every agent closed.
     w.n.set_life(&t.lead.id, "closed", false, None);
     w.work().done(&w.mc, &t.intent, Some("shipped")).unwrap();
-}
-
-#[test]
-fn a_storage_fault_under_the_handoff_s_reading_keeps_its_kind() {
-    // Review P3-1: a broken read under the handoff's check came back as a refusal.
-    let w = World::new();
-    let t = w.team("broken");
-    let handoff = w.work().finish_team(&t.tl, &t.intent, "what the team did").unwrap();
-    w.n.raw().execute_batch("ALTER TABLE message RENAME TO message_gone").unwrap();
-    let got = w.n.b.read(|v| Others::ordered_in(w.n.stand, v, &handoff, &intent_channel(&t.intent)));
-    assert!(matches!(&got, Err(f) if f.kind == FaultKind::Broken), "{got:?}");
 }
 
 #[test]
@@ -412,7 +410,7 @@ fn a_teamlead_taking_an_unassigned_task_gets_the_assignment_reply_through_chat()
     w.work().start_task(&t.tl, &id).unwrap();
     let in_thread = replies(w, &t.intent, &task(w, &id).thread_root);
     let lead = Author::Agent(t.lead.id.clone());
-    assert_eq!(in_thread.iter().map(card).collect::<Vec<_>>(), vec![("task", id.as_str(), lead, Some(Recipient::Agent(t.lead.id.clone())), Some(on_me.clone()))]);
+    assert_eq!(in_thread.iter().map(|m| card(w, m)).collect::<Vec<_>>(), vec![("task", id.as_str(), lead, Some(Recipient::Agent(t.lead.id.clone())), Some(on_me.clone()))]);
     let to_lead: Vec<_> = handed(&k, &t.lead.id, &on_me).into_iter().map(|(m, _)| m).collect();
     assert_eq!(to_lead, vec![in_thread[0].id.clone()]);
 }
@@ -455,7 +453,6 @@ fn a_worker_a_message_waits_for_never_becomes_blind() {
     let (worker, _) = w.worker(&t, &model("codex", None));
     let lead = workriver_chat::Who::Agent { id: t.lead.id.clone(), role: workriver::access::Role::Teamlead };
     let m = k.post_at(&t.intent, None, lead, Recipient::Agent(worker.id.clone()), "in the intent's channel");
-    k.on(&on_me, |d, u| d.arrive_messages(u, true, 500));
     assert_eq!(delivery_of(&k, &on_me, &m).state, State::Waiting);
     let review = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..new_task(Kind::Review, "review") }).unwrap();
     assert!(w.work().assign(&t.tl, &review, &worker.id).is_err(), "an existing worker is never given a blind review");

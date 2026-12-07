@@ -461,7 +461,7 @@ fn open(data: &Path, port: u16, o: &Opts) -> anyhow::Result<Up> {
         |b, chat| {
             let st = node::Node::stand(b, chat, data);
             stand = Some(st);
-            Unbuilt { others: st, work: st, counter: st, here: Here { me: me.clone() } }
+            Unbuilt { others: st, work: st, here: Here { me: me.clone() } }
         },
         |h, _| {
             let r = Arc::new(Sidecars::new(settings, h.clone()));
@@ -561,7 +561,7 @@ impl Case {
     /// will not open with again (a case whose daemon is started again has none).
     fn build(up: Up, data: PathBuf, port: u16, owner: Option<Owner>, moves: bool) -> Case {
         let parts = up.opened.parts();
-        let n = node::Node::over(tempfile::tempdir_in(&data).unwrap(), node::mid(node::A), parts.b, parts.chat, up.stand);
+        let n = node::Node::over(tempfile::tempdir_in(&data).unwrap(), node::mid(node::A), parts.b, parts.chat, up.stand, parts.deliveries);
         if moves {
             log_moves(&n);
         }
@@ -653,7 +653,7 @@ impl Case {
     fn from_up(up: Up, data: &Path, port: u16) -> Case {
         let names = Names::read(data);
         let parts = up.opened.parts();
-        let n = node::Node::over(tempfile::tempdir_in(data).unwrap(), node::mid(node::A), parts.b, parts.chat, up.stand);
+        let n = node::Node::over(tempfile::tempdir_in(data).unwrap(), node::mid(node::A), parts.b, parts.chat, up.stand, parts.deliveries);
         let node = up.opened.start().unwrap();
         Case { data: data.to_path_buf(), port, rt: up.rt, spy: up.spy, node: Some(node), n, names, users: None, _owner: None }
     }
@@ -791,8 +791,20 @@ impl Case {
         let scope = Scope { who, read: Places::All, post: Places::All };
         let place = Place { channel: Channel::Intent(self.names.intent.clone()), root: None };
         let side = self.side();
-        let routing = Routing { side: (to != Recipient::Human).then(|| side.clone()), recipient: Some(to), ord: None };
-        n.b.write(&side, |u| n.chat.post(u, &scope, place.clone(), text, routing.clone(), None).map_err(access::Error::from)).unwrap()
+        let routing = Routing { side: (to != Recipient::Human).then(|| side.clone()), recipient: Some(to) };
+        let d = self.parts().deliveries;
+        let (id, done) = n
+            .b
+            .write(&side, |u| {
+                let posted = n.chat.post(u, &scope, place.clone(), text, routing.clone(), None)?;
+                Ok::<_, access::Error>(d.arrive_posted(u, posted)?)
+            })
+            .unwrap();
+        // As a route does after the unit of its post committed.
+        if !done.more.is_empty() {
+            self.more(done.more);
+        }
+        id
     }
 
     /// The handle's `More`, as a route puts it after it recorded an order.

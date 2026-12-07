@@ -20,7 +20,7 @@ fn input(n: &Node, text: &str) -> MessageId {
 }
 
 fn notice(n: &Node, text: &str) -> MessageId {
-    n.post_as_is(&on(X), &system(), intent_main(), text, Routing::default()).unwrap()
+    n.post(&on(X), &system(), intent_main(), text, Routing::default()).unwrap()
 }
 
 fn back(n: &Node, before: Option<Cursor>, limit: u32) -> Page {

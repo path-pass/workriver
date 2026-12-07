@@ -10,6 +10,10 @@
 //! code.md 4.3's module `cli` cannot take its path while the old binary's `src/cli/` is
 //! there: the slice that builds it removes the old folder first, or builds it elsewhere
 //! until the last slice.
+//!
+//! A value marked `#[must_use]` is never dropped unseen here: a post's delivery row to write,
+//! a unit's `more` to tell (delivery.md 1).
+#![deny(unused_must_use)]
 
 pub mod access;
 pub mod agents;
@@ -19,7 +23,6 @@ pub mod dev;
 pub mod files;
 pub mod http;
 pub mod ids;
-pub mod inputs;
 pub mod merges;
 pub mod metrics;
 pub mod node;

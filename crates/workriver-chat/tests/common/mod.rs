@@ -5,7 +5,6 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, Ordering};
 
 use tempfile::TempDir;
 use workriver_chat::*;
@@ -72,14 +71,12 @@ pub fn schema() -> Schema {
     Schema::new(vec![Version { tables: vec![TASK], step }]).unwrap().with_part(workriver_chat::sqlite::part()).unwrap()
 }
 
-/// One machine: its data directory, its backend, chat over it, and the inputs' counter the
-/// callers would take `ord` from.
+/// One machine: its data directory, its backend, and chat over it.
 pub struct Node {
     pub dir: TempDir,
     pub b: Arc<Sqlite>,
     pub chat: Chat<Sqlite>,
     pub me: &'static str,
-    ord: AtomicI64,
 }
 
 pub type U<'a> = <Sqlite as Backend>::Unit<'a>;
@@ -87,17 +84,17 @@ pub type U<'a> = <Sqlite as Backend>::Unit<'a>;
 pub fn node(id: &'static str) -> Node {
     let dir = TempDir::new().unwrap();
     let b = Arc::new(Sqlite::open(&dir.path().join("main.sqlite"), &schema()).unwrap());
-    Node { chat: Chat::<Sqlite>::new(Arc::clone(&b), team_of), b, dir, me: id, ord: AtomicI64::new(0) }
+    Node { chat: Chat::<Sqlite>::new(Arc::clone(&b), team_of), b, dir, me: id }
 }
 
 impl Node {
     /// The same data directory opened again, as after a restart.
     pub fn reopen(self) -> Node {
-        let Node { dir, b, chat, me, ord } = self;
+        let Node { dir, b, chat, me } = self;
         drop(chat);
         drop(b);
         let b = Arc::new(Sqlite::open(&dir.path().join("main.sqlite"), &schema()).unwrap());
-        Node { chat: Chat::<Sqlite>::new(Arc::clone(&b), team_of), b, dir, me, ord }
+        Node { chat: Chat::<Sqlite>::new(Arc::clone(&b), team_of), b, dir, me }
     }
 
     pub fn path(&self) -> PathBuf {
@@ -117,22 +114,15 @@ impl Node {
         self.b.read(f)
     }
 
-    /// The next `ord`, as `inputs`' counter gives it.
-    pub fn next_ord(&self) -> Ord {
-        self.ord.fetch_add(1, Ordering::SeqCst) + 1
+    /// Posts in a unit of `side` and gives the message's id.
+    pub fn post(&self, side: &Side, scope: &Scope, place: Place, text: &str, routing: Routing) -> Result<MessageId> {
+        Ok(self.posted(side, scope, place, text, routing)?.0)
     }
 
-    /// Posts as the caller would: a post for the project's side takes the next `ord`.
-    pub fn post(&self, side: &Side, scope: &Scope, place: Place, text: &str, mut routing: Routing) -> Result<MessageId> {
-        if *side == Side::Project && routing.ord.is_none() {
-            routing.ord = Some(self.next_ord());
-        }
-        self.post_as_is(side, scope, place, text, routing)
-    }
-
-    /// Posts with the routing exactly as given.
-    pub fn post_as_is(&self, side: &Side, scope: &Scope, place: Place, text: &str, routing: Routing) -> Result<MessageId> {
-        self.write(side, |u| self.chat.post(u, scope, place.clone(), text, routing.clone(), None))
+    /// Posts in a unit of `side` and gives what the post returned: the id, and what a
+    /// delivery row is written from.
+    pub fn posted(&self, side: &Side, scope: &Scope, place: Place, text: &str, routing: Routing) -> Result<(MessageId, Option<Addressed>)> {
+        self.write(side, |u| Ok(self.chat.post(u, scope, place.clone(), text, routing.clone(), None)?.take()))
     }
 
     pub fn page(&self, scope: &Scope, place: Place) -> Page {
@@ -151,7 +141,7 @@ impl Node {
     /// both when `fail`.
     pub fn make_task(&self, side: &Side, id: &str, fail: bool) -> Result<MessageId> {
         self.write(side, |u| {
-            let root = self.chat.post(u, &system(), intent_main(), &format!("task {id}"), Routing::default(), Some(RecordRef { kind: "task".into(), id: id.into() }))?;
+            let (root, _) = self.chat.post(u, &system(), intent_main(), &format!("task {id}"), Routing::default(), Some(RecordRef { kind: "task".into(), id: id.into() }))?.take();
             u.conn().execute("INSERT INTO task(id, owner, thread_root) VALUES (?1, ?2, ?3)", params![id, u.owner(), root.as_str()]).map_err(fault)?;
             if fail {
                 return Err(Error::Fault(Fault::new(FaultKind::Refused, "the rule refused after both")));
@@ -222,19 +212,19 @@ pub fn blind(root: &MessageId) -> Scope {
 }
 
 pub fn to(a: &str, side: Side) -> Routing {
-    Routing { recipient: Some(Recipient::Agent(agent(a))), side: Some(side), ord: None }
+    Routing { recipient: Some(Recipient::Agent(agent(a))), side: Some(side) }
 }
 
 pub fn to_lead() -> Routing {
-    Routing { recipient: Some(Recipient::Teamlead), side: Some(on(X)), ord: None }
+    Routing { recipient: Some(Recipient::Teamlead), side: Some(on(X)) }
 }
 
 pub fn to_manager() -> Routing {
-    Routing { recipient: Some(Recipient::Manager), side: Some(Side::Project), ord: None }
+    Routing { recipient: Some(Recipient::Manager), side: Some(Side::Project) }
 }
 
 pub fn to_user() -> Routing {
-    Routing { recipient: Some(Recipient::Human), side: None, ord: None }
+    Routing { recipient: Some(Recipient::Human), side: None }
 }
 
 pub fn refused<T: std::fmt::Debug>(r: Result<T>) -> Refusal {

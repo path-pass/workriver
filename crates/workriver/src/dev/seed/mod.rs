@@ -49,7 +49,6 @@ use crate::access::{self, AgentRef, Bound, Caller, Connection, Role, Standing};
 use crate::agents::{self, Agent, AgentObjects, AgentState, By};
 use crate::delivery::{self, ChatNotices, Deliveries, Kind as DKind, Origin, Sender, State as DState};
 use crate::ids::{AgentId, IntentId, LineId, MachineId, ProjectId, RepositoryId, TaskId, ThingId};
-use crate::inputs::Counter;
 use crate::merges::{self, Merges, Way};
 use crate::projects::{self, Approvals, Here, Model, NewProject, NewTodo, Size, Source};
 use crate::work::{self, FindingState, Kind, Level, NewFinding, NewIntent, NewLine, NewTask, Work};
@@ -119,17 +118,25 @@ impl Mach {
         let root = if first { data.to_path_buf() } else { Path::new("/srv/workriver").join(name) };
         let stand: &'static Stand = leak(Stand::new(b, chat, root.clone()));
         let here: &'static Here = leak(Here { me: me.clone() });
-        let posts = leak(work::ChatPosts { b, chat, counter: stand });
-        let merge_posts = leak(merges::ChatPosts { b, chat });
         let me_s: &'static MachineId = leak(me.clone());
         let objects = leak(AgentObjects { b, me: me_s, others: stand });
-        let notices = leak(ChatNotices { b, chat, counter: stand, facts: stand });
+        let notices = leak(ChatNotices { b, chat, facts: stand });
         let deliveries = leak(Deliveries { b, chat, objects, notices, facts: stand });
+        let posts = leak(work::ChatPosts { b, chat, deliveries });
+        let merge_posts = leak(merges::ChatPosts { b, chat, deliveries });
         Ok(Mach { me, name, data: data.to_path_buf(), root, b, chat, stand, here, posts, merge_posts, deliveries })
     }
 
     fn side(&self) -> Side {
         Side::Machine(self.me.clone())
+    }
+
+    /// A message posted in the caller's unit with its delivery row, as a route posts one. No
+    /// daemon runs while the generator writes: no sidecar is there to be told `more`.
+    fn post(&self, u: &mut workriver_store::Unit<'_>, scope: &workriver_chat::Scope, place: Place, text: &str, routing: Routing) -> anyhow::Result<()> {
+        let posted = self.chat.post(u, scope, place, text, routing, None).map_err(|e| anyhow!("post: {e}"))?;
+        let (_, _no_sidecar) = self.deliveries.arrive_posted(u, posted).map_err(|e| anyhow!("its delivery: {e}"))?;
+        Ok(())
     }
 
     fn work(&self) -> Work<'_, Sqlite> {
@@ -213,11 +220,9 @@ enum End {
     Live,
 }
 
-/// Where a run's time went, beside the owners' commands: delivery arriving messages, writing
-/// the output files.
+/// Where a run's time went, beside the owners' commands: writing the output files.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Spent {
-    pub arrive: Duration,
     pub output: Duration,
 }
 
@@ -300,7 +305,7 @@ fn generate(data: &Path, me: MachineId, p: Profile, seed: u64, at: SystemTime) -
     g.setup()?;
     g.intents()?;
     g.top_up()?;
-    g.sync()?;
+    g.claim_roles()?;
     // The managers have taken in all but their newest message.
     let managers: Vec<AgentId> = g.projects.iter().map(|p| p.2.a.id.clone()).collect();
     for id in &managers {
@@ -352,6 +357,28 @@ impl Gen {
         &self.machines[0]
     }
 
+    /// The first machine claims the messages to a role that no holder took at their post (a
+    /// team's posts to its manager from another machine find no manager there), as its
+    /// consumer's reading of the roles does in the daemon: every such channel on the
+    /// project's side, in one unit.
+    fn claim_roles(&self) -> anyhow::Result<()> {
+        let a = self.page();
+        a.b.write(&Side::Project, |u| {
+            let mut after = None;
+            loop {
+                let page = a.deliveries.roles_unclaimed(<Sqlite as Backend>::view(u), &Side::Project, after.as_ref(), 100)?;
+                for (role, project, intent) in &page.items {
+                    // No sidecar runs here: what the claim would tell is nobody's to hear.
+                    let _told = a.deliveries.claim(u, role, project, intent.as_ref()).map_err(|e| anyhow!("{e}"))?;
+                }
+                match page.next {
+                    Some(n) => after = Some(n),
+                    None => return Ok::<_, anyhow::Error>(()),
+                }
+            }
+        })
+    }
+
     /// The clock moves on by `d`.
     fn tick(&mut self, d: Duration) {
         self.now += d;
@@ -368,27 +395,6 @@ impl Gen {
     /// Turns in an output file: enough for the profile's rows a file.
     fn turns(&self) -> u32 {
         (self.p.output_rows / 12).max(1) as u32
-    }
-
-    // ---- the exchange, as far as the generator needs it -------------------------------
-
-    /// Each side arrives the messages addressed to it (delivery's reaction, as the daemon runs
-    /// it), twice: a second time for what the first posted.
-    fn sync(&mut self) -> anyhow::Result<()> {
-        for _ in 0..2 {
-            for (i, mc) in self.machines.iter().enumerate() {
-                let mut sides = vec![mc.side()];
-                if i == 0 {
-                    sides.push(Side::Project);
-                }
-                for side in sides {
-                    let began = Instant::now();
-                    mc.b.write(&side, |u| mc.deliveries.arrive_messages(u, true, 1_000_000).map_err(|e| anyhow!("{e}")))?;
-                    self.spent.arrive += began.elapsed();
-                }
-            }
-        }
-        Ok(())
     }
 
     // ---- the projects -----------------------------------------------------------------
@@ -449,7 +455,7 @@ impl Gen {
             let manager = self.new_agent(0, &project, None, Role::Manager, "manager", AgentState::Idle, None)?;
             self.projects.push((project, repos, manager));
         }
-        self.sync()
+        Ok(())
     }
 
     /// A new agent's row on machine `mi`, written by `agents` itself, and its caller.
@@ -710,7 +716,6 @@ impl Gen {
         let x = plan.machine;
         let xme = self.machines[x].me.clone();
         m("delegate", self.machines[0].work().delegate(&mc_c, &intent, &xme, None, Some(&words::sentence(&mut self.r, 14))))?;
-        self.sync()?;
         // The team, on its machine: X1 claims the teamlead, its launch completes.
         let session = format!("session-{}", self.r.u32(..));
         let mx = &self.machines[x];
@@ -746,13 +751,11 @@ impl Gen {
             End::Live => self.live(x, &tl, &workers),
             End::Abandoned => {
                 self.end_team(x, &tl, &workers, &intent, &lines, false)?;
-                self.sync()?;
                 m("abandon", self.machines[0].work().abandon(&mc_c, &intent, Some("superseded by a later plan")))?;
                 Ok(())
             }
             _ => {
                 self.end_team(x, &tl, &workers, &intent, &lines, true)?;
-                self.sync()?;
                 m("intent done", self.machines[0].work().done(&mc_c, &intent, Some(&words::sentence(&mut self.r, 10))))?;
                 self.read_all(&intent)
             }
@@ -810,7 +813,7 @@ impl Gen {
                 let name = format!("reviewer-{}", k + 1);
                 let harness = ["codex", "claude"][self.r.usize(..2)];
                 let new = work::NewWorker { name: name.clone(), harness: harness.into(), model: None, dir: None };
-                let id = m("review assign", self.machines[x].work().assign_new(&tl.c, &review, &new))?;
+                let (id, _) = m("review assign", self.machines[x].work().assign_new(&tl.c, &review, &new))?;
                 made_for = self.put_new_agent(x, id, &project, Some(intent), Role::Worker, &name, harness, AgentState::Idle, Some(&review))?;
                 &made_for
             } else {
@@ -821,7 +824,7 @@ impl Gen {
             m("review start", mx.work().start_task(&reviewer.c, &review))?;
             let findings: Vec<NewFinding> = (0..reviews[k.min(reviews.len() - 1)]).map(|_| NewFinding { level: [Level::P1, Level::P2, Level::P3][self.r.usize(..3)], text: words::sentence(&mut self.r, 16) }).collect();
             let sha = words::sha(&mut self.r);
-            let found = m("review deliver", mx.work().deliver(&reviewer.c, &review, &work::Delivery { note: words::sentence(&mut self.r, 20), findings, reviewed_sha: Some(sha) }))?;
+            let (found, _) = m("review deliver", mx.work().deliver(&reviewer.c, &review, &work::Delivery { note: words::sentence(&mut self.r, 20), findings, reviewed_sha: Some(sha) }))?;
             for f in found {
                 let d = [FindingState::Accepted, FindingState::Rejected, FindingState::Deferred][self.r.usize(..3)];
                 m("decide", mx.work().decide(&tl.c, &f, d, Some("decided in the review round")))?;
@@ -854,8 +857,6 @@ impl Gen {
 
     /// The agents' and the user's words in an intent's channel and its first task's thread.
     fn chatter(&mut self, plan: &Plan, x: usize, intent: &IntentId, tl: &Member, workers: &[Member]) -> anyhow::Result<()> {
-        // The user writes on the first machine: what the team wrote is there first.
-        self.sync()?;
         let thread_root = if plan.thread > 0 {
             let mx = &self.machines[x];
             let tasks = mx.b.read(|v| work::tasks(mx.b, v, mx.stand, &tl.c, intent)).map_err(|e| anyhow!("{e}"))?;
@@ -903,9 +904,8 @@ impl Gen {
         a.b.write(&Side::Project, |u| -> anyhow::Result<()> {
             let scope = access::chat::scope(&who.c.principal(<Sqlite as Backend>::view(u))?)?;
             for (text, to) in texts.iter().zip(&to) {
-                let ord = a.stand.next_ord(u)?;
-                let routing = Routing { side: to.as_ref().filter(|r| **r != Recipient::Human).map(|_| side.clone()), recipient: to.clone(), ord: Some(ord) };
-                a.chat.post(u, &scope, place.clone(), text, routing, None).map_err(|e| anyhow!("post: {e}"))?;
+                let routing = Routing { side: to.as_ref().filter(|r| **r != Recipient::Human).map(|_| side.clone()), recipient: to.clone() };
+                a.post(u, &scope, place.clone(), text, routing)?;
             }
             Ok(())
         })?;
@@ -921,9 +921,8 @@ impl Gen {
         a.b.write(&Side::Project, |u| -> anyhow::Result<()> {
             let scope = access::chat::scope(&user.principal(<Sqlite as Backend>::view(u))?)?;
             for (text, (agent, machine)) in texts.iter().zip(&to) {
-                let ord = a.stand.next_ord(u)?;
-                let routing = Routing { side: Some(Side::Machine(machine.clone())), recipient: Some(Recipient::Agent(agent.clone())), ord: Some(ord) };
-                a.chat.post(u, &scope, place.clone(), text, routing, None).map_err(|e| anyhow!("post: {e}"))?;
+                let routing = Routing { side: Some(Side::Machine(machine.clone())), recipient: Some(Recipient::Agent(agent.clone())) };
+                a.post(u, &scope, place.clone(), text, routing)?;
             }
             Ok(())
         })?;
@@ -937,17 +936,14 @@ impl Gen {
         let user = &self.user;
         a.b.write(&Side::Project, |u| -> anyhow::Result<()> {
             let scope = access::chat::scope(&user.principal(<Sqlite as Backend>::view(u))?)?;
-            let ord = a.stand.next_ord(u)?;
-            let routing = Routing { side: Some(Side::Machine(to.a.machine.clone())), recipient: Some(Recipient::Agent(to.a.id.clone())), ord: Some(ord) };
-            a.chat.post(u, &scope, place.clone(), text, routing, None).map_err(|e| anyhow!("post: {e}"))?;
-            Ok(())
+            let routing = Routing { side: Some(Side::Machine(to.a.machine.clone())), recipient: Some(Recipient::Agent(to.a.id.clone())) };
+            a.post(u, &scope, place.clone(), text, routing)
         })
     }
 
     /// The end of a team: lines closed and merged, workers closed, the team finished (or,
     /// abandoned, its team stopped), the teamlead closed.
     fn end_team(&mut self, x: usize, tl: &Member, workers: &[Member], intent: &IntentId, lines: &[(LineId, Option<RepositoryId>)], merge: bool) -> anyhow::Result<()> {
-        self.sync()?;
         for w in workers {
             self.settle(x, &w.a.id, 0)?;
         }
@@ -967,23 +963,20 @@ impl Gen {
             if merge && repo.is_some() {
                 let sha = words::sha(&mut self.r);
                 let branch = format!("feat/{}", line.as_str().get(30..).unwrap_or("x"));
-                requests.push(m("merge request", self.machines[x].merges().request(&tl.c, line, &branch, &sha))?);
+                requests.push(m("merge request", self.machines[x].merges().request(&tl.c, line, &branch, &sha))?.0);
             }
         }
         if !requests.is_empty() {
-            self.sync()?;
             for id in &requests {
                 self.minutes(15);
                 let sha = words::sha(&mut self.r);
                 m("merge done", self.machines[x].merges().done(&tl.c, id, &sha, if self.r.bool() { Way::FastForward } else { Way::MergeCommit }))?;
-                self.sync()?;
             }
         }
         if merge {
             m("team finish", self.machines[x].work().finish_team(&tl.c, intent, &words::message(&mut self.r, 50)))?;
         }
-        // What was sent to the teamlead up to here is arrived and taken in before it ends.
-        self.sync()?;
+        // What was sent to the teamlead up to here is taken in before it ends.
         self.settle(x, &tl.a.id, 0)?;
         let turns = self.turns().max(6);
         self.close_agent(&tl.a.id, false, start_try, Some(turns))?;
@@ -996,7 +989,6 @@ impl Gen {
     /// left one message, which its fake harness's script holds a turn open on once `serve`
     /// starts it again (page.md 21.5): an agent at work, made by the harness, not by a row.
     fn live(&mut self, x: usize, tl: &Member, workers: &[Member]) -> anyhow::Result<()> {
-        self.sync()?;
         let turns = self.turns();
         for (i, w) in workers.iter().enumerate() {
             self.settle(x, &w.a.id, i % 3)?;
@@ -1020,7 +1012,6 @@ impl Gen {
             self.held = true;
             let place = Place { channel: Channel::Intent(tl.a.intent.clone().ok_or_else(|| anyhow!("a teamlead without an intent"))?), root: None };
             self.post_user_to(place, HOLD, tl)?;
-            self.sync()?;
         }
         Ok(())
     }
@@ -1100,7 +1091,6 @@ impl Gen {
 
     /// The managers' words in their project channels, up to the profile's messages.
     fn top_up(&mut self) -> anyhow::Result<()> {
-        self.sync()?;
         let have = self.page().b.read(|v| -> Result<i64, workriver_unit::Fault> { v.conn().query_row("SELECT COUNT(*) FROM message", [], |r| r.get(0)).map_err(workriver_store::fault) })? as usize;
         let mut left = self.p.messages.saturating_sub(have);
         let mut k = 0;
@@ -1115,9 +1105,7 @@ impl Gen {
                 let view = <Sqlite as Backend>::view(u);
                 let scope = access::chat::scope(&mgr.principal(view)?)?;
                 for text in &texts {
-                    let ord = a.stand.next_ord(u)?;
-                    let routing = Routing { side: None, recipient: None, ord: Some(ord) };
-                    a.chat.post(u, &scope, Place { channel: Channel::Project(project.clone()), root: None }, text, routing, None).map_err(|e| anyhow!("post: {e}"))?;
+                    a.post(u, &scope, Place { channel: Channel::Project(project.clone()), root: None }, text, Routing::default())?;
                 }
                 Ok(())
             })?;

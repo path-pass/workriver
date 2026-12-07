@@ -15,8 +15,7 @@
 //! 6. No transition outside section 4's table, as the document has it.
 //! 7. Whoever sent a delivery that ended `no_effect`, `unknown` or `moot` is told once, and
 //!    nobody is told of what the system sent.
-//! 8. Every message to an agent or a role has its delivery on the side it names, once both
-//!    sides have looked.
+//! 8. Every message to an agent or a role has its delivery, written in the unit of its post.
 //! 9. What a report or a turn's end gives to what it is about is the table's.
 //! 10. After a start is known dead and swept, nothing of the agent is `handed` and nothing of
 //!     that start waits, but messages that wait for the agent.
@@ -268,12 +267,6 @@ impl Sim {
         }
     }
 
-    /// Both sides look at what was addressed to them: this machine's and P's (the manager's).
-    fn arrive(&self) {
-        self.k.arrive(&Side::Project);
-        self.k.arrive(&self.me());
-    }
-
     fn post(&mut self, to: &AgentId) {
         let lead = Who::Agent { id: self.c.team.lead.id.clone(), role: Role::Teamlead };
         let other = if *to == self.c.x.id { &self.c.y.id } else { &self.c.x.id };
@@ -288,7 +281,6 @@ impl Sim {
             return;
         }
         self.k.post(&self.c, who, recipient, "a message");
-        self.arrive();
     }
 
     fn order(&mut self, a: &AgentId, kind: Kind, g: u32) {
@@ -309,7 +301,7 @@ impl Sim {
             agent: a.clone(),
             generation,
         };
-        self.k.on(&self.me(), |d, u| d.arrive(u, &new));
+        let _ = self.k.on(&self.me(), |d, u| d.arrive(u, &new));
     }
 
     fn take(&mut self, a: &AgentId, g: u32) {
@@ -363,11 +355,11 @@ impl Sim {
         ];
         let report = reports[self.rng.below(reports.len())].clone();
         let mut states = said(r.kind, r.state, &report);
-        self.k.on(&self.me(), |d, u| d.report(u, a, &action(t, r), report.clone()));
+        let _ = self.k.on(&self.me(), |d, u| d.report(u, a, &action(t, r), report.clone()));
         // The sidecar's `closed`, a fact of the start, sometimes after it: every close of that
         // start that has not ended, waiting or handed, is `effect` (rows 6c, 13).
         if r.kind == Kind::Close && self.rng.chance(30) {
-            self.k.on(&self.me(), |d, u| d.closed(u, a, g));
+            let _ = self.k.on(&self.me(), |d, u| d.closed(u, a, g));
             if r.generation == Some(g) {
                 states = states.into_iter().map(|s| if matches!(s, State::Handed | State::Waiting) { State::Effect } else { s }).collect();
             }
@@ -383,7 +375,7 @@ impl Sim {
             }
         }
         self.k.objects.with(|m| m.turns_ended.insert((a.clone(), g, turn)));
-        self.k.on(&self.me(), |d, u| d.turn_ended(u, &Turn { agent: a.clone(), generation: g, n: turn }));
+        let _ = self.k.on(&self.me(), |d, u| d.turn_ended(u, &Turn { agent: a.clone(), generation: g, n: turn }));
     }
 
     fn take_back(&mut self) {
@@ -406,7 +398,7 @@ impl Sim {
         self.void.insert(t);
         let state = self.k.on(&self.me(), |d, u| d.take_back(u, &thing)).0;
         if self.rng.chance(50) {
-            self.k.on(&self.me(), |d, u| d.take_backs(u, 50));
+            let _ = self.k.on(&self.me(), |d, u| d.take_backs(u, 50));
         }
         assert!(state.is_some());
     }
@@ -414,7 +406,7 @@ impl Sim {
     fn request_ended(&mut self, a: &AgentId, g: u32) {
         let request = self.rng.below(3) as u64;
         self.k.objects.with(|m| m.ended.insert(request));
-        self.k.on(&self.me(), |d, u| d.gone(u, &Of::Request { agent: a.clone(), generation: g, request }, Reason::RequestEnded));
+        let _ = self.k.on(&self.me(), |d, u| d.gone(u, &Of::Request { agent: a.clone(), generation: g, request }, Reason::RequestEnded));
     }
 
     /// Another agent holds the teamlead role: the one before is closed, by the system, and
@@ -437,10 +429,10 @@ impl Sim {
                 agent: old.clone(),
                 generation: g,
             };
-            self.k.on(&self.me(), |d, u| d.arrive(u, &close));
+            let _ = self.k.on(&self.me(), |d, u| d.arrive(u, &close));
         }
         self.k.objects.with(|m| m.teamlead = Some(next.clone()));
-        self.k.on(&self.me(), |d, u| d.claim(u, &Recipient::Teamlead, &self.k.w.project, Some(&self.c.team.intent)));
+        let _ = self.k.on(&self.me(), |d, u| d.claim(u, &Recipient::Teamlead, &self.k.w.project, Some(&self.c.team.intent)));
     }
 
     /// The start is known dead: what was handed to it is not knowable (row 17), its close is
@@ -449,7 +441,7 @@ impl Sim {
         let mut done = self.k.on(&self.me(), |d, u| d.dead(u, a, g));
         done.sweep.extend(self.k.on(&self.me(), |d, u| d.daemon_take(u, a, g)).sweep);
         for s in &done.sweep {
-            self.k.on(&self.me(), |d, u| d.swept(u, &s.agent, s.generation, &s.action));
+            let _ = self.k.on(&self.me(), |d, u| d.swept(u, &s.agent, s.generation, &s.action));
         }
         self.swept = Some((a.clone(), g));
         self.k.objects.with(|m| {
@@ -457,17 +449,12 @@ impl Sim {
             m.closed.retain(|(x, _)| x != a);
         });
         if self.k.objects.with(|m| m.teamlead.as_ref() == Some(a)) {
-            self.k.on(&self.me(), |d, u| d.claim(u, &Recipient::Teamlead, &self.k.w.project, Some(&self.c.team.intent)));
+            let _ = self.k.on(&self.me(), |d, u| d.claim(u, &Recipient::Teamlead, &self.k.w.project, Some(&self.c.team.intent)));
         }
     }
 
     /// Checks the invariants against the rows before the step, then keeps the new ones.
     fn check(&mut self) {
-        // Both sides look at what came, the notices of this step included (a notice to an
-        // agent is a message too); a notice of a notice is nobody's (B7), so it ends.
-        for _ in 0..3 {
-            self.arrive();
-        }
         let now = snapshot(&self.k);
         let moves = self.k.moves_after(self.checked);
         for (thing, kind, from, to) in &moves {
@@ -513,10 +500,11 @@ impl Sim {
             let tell = self.failed.contains(t) && r.by != "workriver";
             assert_eq!(told.get(t).copied().unwrap_or(0), usize::from(tell), "7: {t} {:?} by {}", r.state, r.by);
         }
-        // 8: every message to an agent or a role has its delivery on the side it names.
+        // 8: every message to an agent or a role has its delivery, the notices of this step
+        // included (a notice to an agent is a message too).
         let raw = self.k.w.n.raw();
         let missing: Vec<String> = raw
-            .prepare("SELECT m.id FROM message m WHERE m.recipient IS NOT NULL AND m.recipient <> 'human' AND NOT EXISTS (SELECT 1 FROM delivery d WHERE d.thing_id = m.id AND d.owner = m.recipient_side)")
+            .prepare("SELECT m.id FROM message m WHERE m.recipient IS NOT NULL AND m.recipient <> 'human' AND NOT EXISTS (SELECT 1 FROM delivery d WHERE d.thing_id = m.id)")
             .unwrap()
             .query_map([], |r| r.get(0))
             .unwrap()
@@ -525,10 +513,10 @@ impl Sim {
         let shown: Vec<String> = missing
             .iter()
             .map(|m| {
-                raw.query_row("SELECT author || ' ' || recipient || ' ' || recipient_side || ' ' || coalesce(ord, -1) || ' ' || coalesce((SELECT group_concat(owner || ':' || state) FROM delivery WHERE thing_id = ?1), '-') FROM message WHERE id = ?1", [m], |r| r.get(0)).unwrap()
+                raw.query_row("SELECT author || ' ' || recipient FROM message WHERE id = ?1", [m], |r| r.get(0)).unwrap()
             })
             .collect();
-        assert!(missing.is_empty(), "8: no delivery on the side it names: {shown:?}");
+        assert!(missing.is_empty(), "8: no delivery: {shown:?}");
         // 9: what the table says.
         for (key, states) in self.expect.drain(..) {
             let got = now.get(&key).map(|r| r.state);

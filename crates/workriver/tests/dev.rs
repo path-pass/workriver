@@ -738,10 +738,13 @@ fn earlier_rows(data: &Path) -> BTreeMap<String, String> {
 /// table but `hub` holds the same rows, and `packet` one fewer.
 /// Pinned again when the store stopped syncing (services.md 11.3 step 4 (d), commit 2): no
 /// unit draws an id for a packet mark any more, so every later id moved (and the output
-/// files' keys, made of agent ids); and every machine of the profile writes the one store, so
-/// `delivery_seen` holds a mark for each side that arrived in it. The output files' digests
-/// are the same; the proof of the whole step compares the generator before it with the one
-/// after, ids blanked.
+/// files' keys, made of agent ids); and every machine of the profile writes the one store.
+/// The output files' digests are the same. Pinned again in the same step (commit 3) when a
+/// message's delivery row came to be written in the unit of its post: `message` lost `ord`
+/// and `recipient_side`, a delivery's `no` is given at the post, and the table of arrival
+/// marks is gone. The ids did not move; `delivery.state`, `reason` and the rows per agent are
+/// those of the generator before it. The proof of the whole step compares the generator
+/// before it with the one after, ids blanked.
 const DEMO_17_BEFORE_TODOS: &[(&str, &str)] = &[
     ("file/019b76df-1027-7003-9e2d-990293127cf3/action", "5 08b4d5b5bb7d0d6e441dc8eef36b927b52f5c02532ac402f2a888bb67be98e46"),
     ("file/019b76df-1027-7003-9e2d-990293127cf3/event", "74 e461307c3f2226f23566fe23195d1aec952b7c287885b497084b0d3c73698d1b"),
@@ -767,8 +770,7 @@ const DEMO_17_BEFORE_TODOS: &[(&str, &str)] = &[
     ("store/agent", "30 f3408c24f9fe9f41104ad2ad95d6a9eacefc795cf628c9e6da5699756b4ca75a"),
     ("store/chat_read", "2 8534ac464b61f9bd3c0832b09b1ad69710ddb943036d139fac6c5a189ddc2e9f"),
     ("store/counter", "3 5bc99c4b37112ea12146d0cfdba7b98738ef3ffc439800b7abc638c6da6dd7e6"),
-    ("store/delivery", "151 eb44da6b6f11752494ed0815c9a310ed8a4456ba5d4f60457d24ec11a70b4daf"),
-    ("store/delivery_seen", "4 8dc125e403662cecdf89249b0bb407af6a6a54d039227169c6420db6b5b790e6"),
+    ("store/delivery", "151 109584ee4849b4308cc3dfb20ff447de9c8fbb86b19fad2022b128caf1cc05a2"),
     ("store/evidence", "16 d1b6cfbd6b06e89e660b00f1bea3f01dad3969992596e503cf844e06ab5c0c9c"),
     ("store/finding", "50 d47acf2d6eaf153c8d56b71089aa0af8707fe4174071f65d0f348489d68e0513"),
     ("store/intent", "8 b7d43bea80eb9c6a9be177f060561814d620aa16f562f7c2060ed138f36ac495"),
@@ -777,7 +779,7 @@ const DEMO_17_BEFORE_TODOS: &[(&str, &str)] = &[
     ("store/machine_harness", "0 39b868d46a8d660cf7d9b92e5e10a73326f1dbfec1b994e634554bb45e786d3d"),
     ("store/merge_request", "4 7caa0b0374298beb503e68f31585e0a7e51d0b21abcc490cd26a75daca12c83a"),
     ("store/merge_result", "4 a268dedc945c356c53e13f686562172ae1fb648ac657e02b93160dd10af02d65"),
-    ("store/message", "400 a9b12446594c3cb0162a6a2bd344624009a40bf45604a067a1714b842beaf34d"),
+    ("store/message", "400 922ce1066f25422f02671ed00de4516bb38047807ad765af15286225e81e5ccd"),
     ("store/note", "0 df4d546d31418fc94545cdadce8fde450a536ebcd0027bd2b72171417fef7359"),
     ("store/project", "2 b74efe088d3781f6101c0b4f2ba72692434d03ef3b2a00cd537a63668003f740"),
     ("store/project_machine", "0 8ed4cff40eeddf5051e1a558568a1b17968d1fe993de0b3732ce6dc6f20065c7"),

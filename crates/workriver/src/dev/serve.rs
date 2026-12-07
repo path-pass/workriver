@@ -66,7 +66,7 @@ pub fn open(data: &Path, port: u16) -> anyhow::Result<(Opened, super::Held)> {
         super::schema(),
         |b, chat| {
             let st: &'static Stand = Box::leak(Box::new(Stand::new(b, chat, data.to_path_buf())));
-            Unbuilt { others: st, work: st, counter: st, here: Here { me: me.clone() } }
+            Unbuilt { others: st, work: st, here: Here { me: me.clone() } }
         },
         // The sidecars are told the port `node` bound (0 included: it binds once, after the
         // user's token exists).

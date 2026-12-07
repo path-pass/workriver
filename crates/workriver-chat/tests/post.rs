@@ -1,21 +1,26 @@
-//! Posting: the one recipient and its side, threads, scope as a rule, the text, the `ord`,
-//! and one unit with the caller's own record (chat.md sections 1, 2, 4, 5).
+//! Posting: the one recipient and its side, threads, scope as a rule, the text, and one unit
+//! with the caller's own record (chat.md sections 1, 2, 4, 5).
 
 mod common;
 
 use common::*;
 use workriver_chat::*;
-use workriver_unit::{FaultKind, Side};
+use workriver_unit::Side;
+
+/// The side a post gave for its recipient's delivery row; none for the user and for nobody.
+fn side_of(p: &(MessageId, Option<Addressed>)) -> Option<Side> {
+    p.1.as_ref().map(|a| a.side.clone())
+}
 
 #[test]
 fn a_post_of_the_user_has_a_recipient_which_access_resolved() {
     let n = node(X);
     assert!(matches!(refused(n.post(&Side::Project, &user(), project_main(), "to nobody", Routing::default())), Refusal::Routing(_)));
-    let p = n.post(&Side::Project, &user(), project_main(), "to the manager", to_manager()).unwrap();
-    assert_eq!((n.full(&p).recipient, n.full(&p).recipient_side), (Some(Recipient::Manager), Some(Side::Project)));
-    let i = n.post(&Side::Project, &user(), intent_main(), "to the teamlead", to_lead()).unwrap();
-    assert_eq!((n.full(&i).recipient, n.full(&i).recipient_side), (Some(Recipient::Teamlead), Some(on(X))));
-    let r = n.post(&Side::Project, &user(), in_thread(&i), "a reply", to_lead()).unwrap();
+    let p = n.posted(&Side::Project, &user(), project_main(), "to the manager", to_manager()).unwrap();
+    assert_eq!((n.full(&p.0).recipient, side_of(&p)), (Some(Recipient::Manager), Some(Side::Project)));
+    let i = n.posted(&Side::Project, &user(), intent_main(), "to the teamlead", to_lead()).unwrap();
+    assert_eq!((n.full(&i.0).recipient, side_of(&i)), (Some(Recipient::Teamlead), Some(on(X))));
+    let r = n.post(&Side::Project, &user(), in_thread(&i.0), "a reply", to_lead()).unwrap();
     assert_eq!(n.full(&r).recipient, Some(Recipient::Teamlead));
 }
 
@@ -23,7 +28,7 @@ fn a_post_of_the_user_has_a_recipient_which_access_resolved() {
 fn the_teamlead_is_an_intent_channels_on_a_machines_side() {
     // Code review P3-1: an explicit teamlead with the project's side was taken.
     let n = node(X);
-    let project_side = Routing { recipient: Some(Recipient::Teamlead), side: Some(Side::Project), ord: None };
+    let project_side = Routing { recipient: Some(Recipient::Teamlead), side: Some(Side::Project) };
     assert!(matches!(refused(n.post(&Side::Project, &user(), intent_main(), "x", project_side)), Refusal::Routing(_)));
     assert!(matches!(refused(n.post(&Side::Project, &user(), project_main(), "x", to_lead())), Refusal::Routing(_)));
 }
@@ -31,30 +36,27 @@ fn the_teamlead_is_an_intent_channels_on_a_machines_side() {
 #[test]
 fn an_agent_without_an_at_prompts_nobody_and_a_name_in_the_text_is_no_at() {
     let n = node(X);
-    let id = n.post(&on(X), &worker(), intent_main(), &format!("done; <@agent:{LEAD}> please look, @manager"), Routing::default()).unwrap();
-    assert_eq!((n.full(&id).recipient, n.full(&id).recipient_side), (None, None));
-    for (side, source) in [(on(X), Source::Machine), (Side::Project, Source::Machine)] {
-        assert_eq!(n.read(|v| n.chat.addressed(v, &side, source, None, 10)).unwrap(), vec![]);
-    }
+    let p = n.posted(&on(X), &worker(), intent_main(), &format!("done; <@agent:{LEAD}> please look, @manager"), Routing::default()).unwrap();
+    assert_eq!((n.full(&p.0).recipient, p.1), (None, None));
 }
 
 #[test]
 fn at_manager_in_an_intent_channel_is_the_projects_side() {
     let n = node(X);
-    let id = n.post(&on(X), &lead(), intent_main(), "please merge", to_manager()).unwrap();
-    assert_eq!(n.full(&id).recipient_side, Some(Side::Project));
-    let elsewhere = Routing { recipient: Some(Recipient::Manager), side: Some(on(X)), ord: None };
+    let p = n.posted(&on(X), &lead(), intent_main(), "please merge", to_manager()).unwrap();
+    assert_eq!(side_of(&p), Some(Side::Project));
+    let elsewhere = Routing { recipient: Some(Recipient::Manager), side: Some(on(X)) };
     assert!(matches!(refused(n.post(&on(X), &lead(), intent_main(), "x", elsewhere)), Refusal::Routing(_)));
 }
 
 #[test]
 fn the_user_and_nobody_have_no_side_and_an_agent_recipient_has_one() {
     let n = node(X);
-    let id = n.post(&on(X), &worker(), intent_main(), "a question", to_user()).unwrap();
-    assert_eq!((n.full(&id).recipient, n.full(&id).recipient_side), (Some(Recipient::Human), None));
-    let sided = Routing { recipient: Some(Recipient::Human), side: Some(on(X)), ord: None };
+    let p = n.posted(&on(X), &worker(), intent_main(), "a question", to_user()).unwrap();
+    assert_eq!((n.full(&p.0).recipient, side_of(&p)), (Some(Recipient::Human), None));
+    let sided = Routing { recipient: Some(Recipient::Human), side: Some(on(X)) };
     assert!(matches!(refused(n.post(&on(X), &worker(), intent_main(), "x", sided)), Refusal::Routing(_)));
-    let unsided = Routing { recipient: Some(Recipient::Agent(agent(LEAD))), side: None, ord: None };
+    let unsided = Routing { recipient: Some(Recipient::Agent(agent(LEAD))), side: None };
     assert!(matches!(refused(n.post(&on(X), &worker(), intent_main(), "x", unsided)), Refusal::Routing(_)));
 }
 
@@ -64,22 +66,6 @@ fn a_named_agent_is_stored_as_named() {
     let id = n.post(&Side::Project, &user(), intent_main(), "for you", to(WORKER, on(X))).unwrap();
     let m = n.full(&id);
     assert_eq!((m.recipient, m.author, m.kind), (Some(Recipient::Agent(agent(WORKER))), Author::Human, Kind::Text));
-}
-
-#[test]
-fn the_ord_goes_with_the_side_the_unit_writes_for() {
-    // Code review P2-4, robustness P2-3, architecture P3-1: a message of the project's
-    // side without an ord was stored and lost its place before the team's messages.
-    let n = node(X);
-    let no_ord = n.post_as_is(&Side::Project, &user(), intent_main(), "input", to(WORKER, on(X)));
-    assert_eq!(fault_kind(no_ord), FaultKind::Refused);
-    let with_ord = n.post_as_is(&on(X), &lead(), intent_main(), "team", Routing { ord: Some(7), ..to(WORKER, on(X)) });
-    assert_eq!(fault_kind(with_ord), FaultKind::Refused);
-    let local = n.post(&on(X), &lead(), intent_main(), "team", to(WORKER, on(X))).unwrap();
-    let input = n.post(&Side::Project, &user(), intent_main(), "input", to(WORKER, on(X))).unwrap();
-    assert_eq!((n.full(&local).ord, n.full(&input).ord.is_some()), (None, true));
-    let arrived = |source| n.read(|v| n.chat.addressed(v, &on(X), source, None, 10)).unwrap().into_iter().map(|a| a.message).collect::<Vec<_>>();
-    assert_eq!((arrived(Source::Project), arrived(Source::Machine)), (vec![input], vec![local]), "an input arrives by its ord, the team's message as it came");
 }
 
 #[test]

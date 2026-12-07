@@ -130,7 +130,7 @@ fn merges_are_told_of_a_request_and_a_result_and_not_of_others() {
         &commits,
         workriver::merges::sqlite::V1,
         || {
-            let id = w.merges().request(&t.tl, &line, "feat/x", "aaa111").unwrap();
+            let id = w.merges().request(&t.tl, &line, "feat/x", "aaa111").unwrap().0;
             w.merges().done(&t.tl, &id, "bbb222", Way::MergeCommit).unwrap();
         },
         || {
@@ -187,7 +187,6 @@ fn deliveries_are_told_of_a_message_taken_back_and_not_of_others() {
     let k = Keeper::new();
     let t = k.w.team("one");
     let sent = k.post_at(&t.intent, None, Who::Human, Recipient::Agent(k.w.manager.id.clone()), "first");
-    k.arrive(&Side::Project);
     let commits = Commits::new(k.w.n.b);
     let notices = heard(|f| k.d().watch(f));
     holds(
@@ -195,7 +194,7 @@ fn deliveries_are_told_of_a_message_taken_back_and_not_of_others() {
         &commits,
         &workriver::delivery::sqlite::part().versions[0].tables,
         || {
-            k.on(&Side::Project, |d, u| d.take_back(u, &thing(&sent)));
+            let _ = k.on(&Side::Project, |d, u| d.take_back(u, &thing(&sent)));
         },
         || {
             projects::add_repository(k.w.n.b, &k.w.user, &k.w.project, "docs", &Source::Remote { url: "https://example.org/docs.git".into() }).unwrap();

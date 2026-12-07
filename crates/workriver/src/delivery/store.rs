@@ -1,10 +1,10 @@
-//! The port of `delivery` (code.md 4.5): the `delivery` rows, the written-number counter
-//! and the bound of arrival, in delivery's own terms. A row is written by the side that keeps it and
-//! read only as that side's (`owner`, data.md 6.2). The module is private: outside
+//! The port of `delivery` (code.md 4.5): the `delivery` rows and the written-number counter,
+//! in delivery's own terms. A row is written under the side that keeps it and read only as
+//! that side's (`owner`, data.md 6.2). The module is private: outside
 //! `delivery` the port is the bound [`super::DeliveryStore`] and nothing more, and every
 //! method takes [`Own`], which only `delivery` can make (code.md 4.5 item 2).
 
-use workriver_chat::{Recipient, Source};
+use workriver_chat::Recipient;
 use workriver_unit::{Backend, Fault, Side};
 
 use super::table::{Kind, Reason, Sender, State};
@@ -76,17 +76,19 @@ pub struct Obj {
 /// `delivery`'s port. Only `delivery` names it. Every read seeks by what it is about and
 /// reads one page at most (code.md 4.6).
 pub trait Port: Backend {
-    /// Writes a new delivery row as the unit's side's. Refused when `d.side` is not the
-    /// unit's side, or the side already has a row for the thing.
+    /// Writes a new delivery row as `d.side`'s, whatever side the unit was opened for (a
+    /// message's row is written in the unit of its post). Refused when the side already has a
+    /// row for the thing.
     fn put(&self, own: Own, unit: &mut Self::Unit<'_>, d: &Delivery) -> Result<(), Fault>;
-    /// Writes what may change of a row: its state, reason, agent, and a message's turn. Its
-    /// kind, thing, sender, the rest of its object, two numbers and `closed_try` stay.
+    /// Writes what may change of `d.side`'s row: its state, reason, agent, and a message's
+    /// turn. Its kind, thing, sender, the rest of its object, two numbers and `closed_try`
+    /// stay.
     fn update(&self, own: Own, unit: &mut Self::Unit<'_>, d: &Delivery) -> Result<(), Fault>;
     /// The side's row for a thing.
     fn get(&self, own: Own, view: &Self::View<'_>, side: &Side, thing: &ThingId) -> Result<Option<Delivery>, Fault>;
-    /// The next written number of the unit's side, from its counter.
+    /// The next written number of `side`, from its counter.
     /// Needs: serial with every other write of a delivery of the side.
-    fn next_no(&self, own: Own, unit: &mut Self::Unit<'_>) -> Result<i64, Fault>;
+    fn next_no(&self, own: Own, unit: &mut Self::Unit<'_>, side: &Side) -> Result<i64, Fault>;
     /// At most `limit` of the agent's `waiting` rows on the side, by (order number, written
     /// number), after `after`.
     fn waiting(&self, own: Own, view: &Self::View<'_>, side: &Side, agent: &AgentId, after: Option<(u32, i64)>, limit: u32) -> Result<Vec<Delivery>, Fault>;
@@ -125,11 +127,6 @@ pub trait Port: Backend {
     /// `unclaimed`) and whose take-back was asked: what the reaction to take-backs has left to
     /// do, so a bounded pass always makes progress.
     fn withdrawn(&self, own: Own, view: &Self::View<'_>, side: &Side, after: Option<i64>, limit: u32) -> Result<Vec<Delivery>, Fault>;
-    /// How far arrival on `side` has looked in a source of messages (`delivery_seen`): a
-    /// fact about (side, source).
-    fn seen(&self, own: Own, view: &Self::View<'_>, side: &Side, source: Source) -> Result<Option<i64>, Fault>;
-    /// Moves the bound of arrival on the unit's side in a source; it never moves back.
-    fn put_seen(&self, own: Own, unit: &mut Self::Unit<'_>, source: Source, mark: i64) -> Result<(), Fault>;
     /// The side the unit writes for: the one that keeps what it writes.
     fn unit_side(&self, own: Own, unit: &Self::Unit<'_>) -> Side;
     /// Calls `f` after every commit that changed one of these tables, outside the unit.

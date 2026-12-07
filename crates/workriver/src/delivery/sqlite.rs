@@ -1,8 +1,7 @@
 //! The SQLite adapter of `delivery`: the only code of `delivery` that names the store, SQL,
 //! a table or a column. Its share of the schema is [`part`]: `delivery` and `counter`
-//! (registered for either kind of stream: P's rows for the project's side, a machine's
-//! for its own; data.md 6.2) and the local derived `delivery_seen` (data.md 6.3), all made by
-//! schema version 1.
+//! (a row's `owner` is its side's: P's rows for the project's side, a machine's for its own;
+//! data.md 6.2), both made by schema version 1.
 //!
 //! One read joins chat's `message` (its `void_at`), in this same database: what the reaction
 //! to take-backs has left to do is a fact of both (`withdrawn`).
@@ -10,7 +9,7 @@
 //! `counter` is the inputs' table (data.md 6.2: `ord` and `delivery`); its slice is not built,
 //! so `delivery` registers it with its `delivery` rows until `inputs` owns it.
 
-use workriver_chat::{Recipient, Source};
+use workriver_chat::Recipient;
 use workriver_store::rusqlite::{self, Connection, OptionalExtension, Row, params};
 use workriver_store::{Part, Sqlite, Table, owner_of, Unit, Version, View, fault};
 use workriver_unit::{Fault, FaultKind, MachineId, Side};
@@ -33,8 +32,8 @@ const COUNTER: Table = Table { name: "counter", columns: &["name", "owner", "nex
 /// `delivery`'s registered tables: what its notice is of.
 const TABLES: &[Table] = &[DELIVERY, COUNTER];
 
-/// `delivery`'s whole share of the store's schema: its synced tables at version 1 with the
-/// step that makes them, and its derived table.
+/// `delivery`'s whole share of the store's schema: its tables at version 1 with the step
+/// that makes them.
 pub fn part() -> Part {
     Part { versions: vec![Version { tables: TABLES.to_vec(), step: create }], at_open: None }
 }
@@ -57,8 +56,7 @@ fn create(c: &Connection) -> rusqlite::Result<()> {
          CREATE INDEX delivery_movable ON delivery(owner, no) WHERE kind = 'message' AND state IN ('waiting', 'unclaimed');
          CREATE INDEX delivery_open ON delivery(owner, agent_id, ifnull(generation, -1)) WHERE state IN ('waiting', 'handed');
          CREATE INDEX delivery_user_close ON delivery(owner, project_id, closed_try) WHERE kind = 'close' AND by = 'human' AND state IN ('waiting', 'handed', 'effect');
-         CREATE TABLE counter(name TEXT NOT NULL, owner TEXT NOT NULL, next INTEGER NOT NULL, PRIMARY KEY (name, owner));
-         CREATE TABLE delivery_seen(owner TEXT NOT NULL, source TEXT NOT NULL, mark INTEGER NOT NULL, PRIMARY KEY (owner, source));",
+         CREATE TABLE counter(name TEXT NOT NULL, owner TEXT NOT NULL, next INTEGER NOT NULL, PRIMARY KEY (name, owner));",
     )
 }
 
@@ -205,19 +203,9 @@ fn rows(conn: &Connection, sql: &str, args: impl rusqlite::Params) -> Result<Vec
     raws.into_iter().map(delivery).collect()
 }
 
-fn source_code(s: Source) -> &'static str {
-    match s {
-        Source::Project => "message:project",
-        Source::Machine => "message:machine",
-    }
-}
-
 impl Port for Sqlite {
     fn put(&self, _: Own, unit: &mut Unit<'_>, d: &Delivery) -> Result<(), Fault> {
-        if *unit.side() != d.side {
-            return Err(Fault::new(FaultKind::Refused, "a delivery row is written by the side that keeps it"));
-        }
-        let me = unit.owner().to_string();
+        let me = owner(&d.side);
         unit.conn()
             .prepare_cached(&format!(
                 "INSERT INTO delivery(thing_id, owner, created_at, updated_at, kind, origin, by, recipient, project_id, intent_id, agent_id,
@@ -251,10 +239,7 @@ impl Port for Sqlite {
     }
 
     fn update(&self, _: Own, unit: &mut Unit<'_>, d: &Delivery) -> Result<(), Fault> {
-        if *unit.side() != d.side {
-            return Err(Fault::new(FaultKind::Refused, "a delivery row is changed by the side that keeps it"));
-        }
-        let me = unit.owner().to_string();
+        let me = owner(&d.side);
         let n = unit
             .conn()
             .prepare_cached(&format!(
@@ -283,8 +268,8 @@ impl Port for Sqlite {
         Ok(rows(view.conn(), &format!("SELECT {COLUMNS} FROM delivery WHERE thing_id = ?1 AND owner = ?2"), params![thing.as_str(), owner(side)])?.pop())
     }
 
-    fn next_no(&self, _: Own, unit: &mut Unit<'_>) -> Result<i64, Fault> {
-        let me = unit.owner().to_string();
+    fn next_no(&self, _: Own, unit: &mut Unit<'_>, side: &Side) -> Result<i64, Fault> {
+        let me = owner(side);
         unit.conn()
             .prepare_cached("INSERT INTO counter(name, owner, next) VALUES ('delivery', ?1, 2) ON CONFLICT(name, owner) DO UPDATE SET next = next + 1 RETURNING next - 1")
             .and_then(|mut st| st.query_row([me], |r| r.get(0)))
@@ -445,22 +430,6 @@ impl Port for Sqlite {
             ),
             params![owner(side), after.unwrap_or(i64::MIN), limit],
         )
-    }
-
-    fn seen(&self, _: Own, view: &View<'_>, side: &Side, source: Source) -> Result<Option<i64>, Fault> {
-        view.conn()
-            .prepare_cached("SELECT mark FROM delivery_seen WHERE owner = ?1 AND source = ?2")
-            .and_then(|mut st| st.query_row(params![owner(side), source_code(source)], |r| r.get(0)).optional())
-            .map_err(fault)
-    }
-
-    fn put_seen(&self, _: Own, unit: &mut Unit<'_>, source: Source, mark: i64) -> Result<(), Fault> {
-        let me = unit.owner().to_string();
-        unit.conn()
-            .prepare_cached("INSERT INTO delivery_seen(owner, source, mark) VALUES (?1, ?2, ?3) ON CONFLICT(owner, source) DO UPDATE SET mark = max(mark, excluded.mark)")
-            .and_then(|mut st| st.execute(params![me, source_code(source), mark]))
-            .map_err(fault)?;
-        Ok(())
     }
 
     fn unit_side(&self, _: Own, unit: &Unit<'_>) -> Side {

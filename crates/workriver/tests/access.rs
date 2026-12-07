@@ -264,12 +264,10 @@ fn the_user_without_an_at_goes_to_the_channel_s_owner() {
     assert_eq!(route(&w.n, &user, &w.project_channel(), None, &PlaceFacts::default(), None).unwrap(), Routing {
         recipient: Some(Recipient::Manager),
         side: Some(Side::Project),
-        ord: None
     });
     assert_eq!(route(&w.n, &user, &w.intent_channel(), None, &w.delegated(), None).unwrap(), Routing {
         recipient: Some(Recipient::Teamlead),
         side: Some(Side::Machine(mid(B))),
-        ord: None
     });
     assert_eq!(route(&w.n, &user, &w.thread(), None, &w.delegated(), None).unwrap().recipient, Some(Recipient::Teamlead));
     // An intent's channel is usable once the intent is delegated.
@@ -278,7 +276,6 @@ fn the_user_without_an_at_goes_to_the_channel_s_owner() {
     assert_eq!(route(&w.n, &w.n.agent_caller(&w.worker, None), &w.intent_channel(), Some(&Recipient::Human), &w.delegated(), None).unwrap(), Routing {
         recipient: Some(Recipient::Human),
         side: None,
-        ord: None
     });
 }
 

@@ -220,23 +220,13 @@ impl Node {
         self.put_row(&Agent { runs_model: runs.map(str::to_string), ..self.row_of(id) });
     }
 
-    /// Sets or clears a stand-in flag: `gate_closed`, `pending:<intent>`.
+    /// Sets or clears a stand-in flag: `pending:<intent>`.
     pub fn flag(&self, name: &str, on: bool) {
         if on {
             self.local("INSERT OR IGNORE INTO stand_flag(name) VALUES (?1)", &[&name]);
         } else {
             self.local("DELETE FROM stand_flag WHERE name = ?1", &[&name]);
         }
-    }
-
-    /// Takes a message's row away behind the store's back (damage, as a test makes it), or
-    /// puts it back.
-    pub fn set_here(&self, id: &MessageId, here: bool) {
-        let raw = self.raw();
-        raw.execute("CREATE TABLE IF NOT EXISTS stand_gone AS SELECT * FROM message WHERE 0", []).unwrap();
-        let (from, to) = if here { ("stand_gone", "message") } else { ("message", "stand_gone") };
-        raw.execute(&format!("INSERT INTO {to} SELECT * FROM {from} WHERE id = ?1"), [id.as_str()]).unwrap();
-        raw.execute(&format!("DELETE FROM {from} WHERE id = ?1"), [id.as_str()]).unwrap();
     }
 
     /// Every message chat holds, in the order written.

@@ -264,7 +264,7 @@ fn reply_counts_are_right_at_zero_and_at_800() {
     let busy = say(&n, intent_main(), "800 replies");
     n.write(&on(X), |u| {
         for i in 0..800 {
-            n.chat.post(u, &worker(), in_thread(&busy), &format!("r{i}"), Routing::default(), None)?;
+            n.chat.post(u, &worker(), in_thread(&busy), &format!("r{i}"), Routing::default(), None)?.take();
         }
         Ok(())
     })

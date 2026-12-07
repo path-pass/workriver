@@ -1,34 +1,29 @@
 //! Stand-ins for the modules not built yet (moved here from the tests, page.md 21.3, A0):
-//! `inputs` (a pending approval, the counter of `ord`, whether an agent waits on the user),
-//! and `sync` (project state current, a copy not based). The tests and the development
-//! daemon (`workriver-next serve`) give them to `node` alike; A2 deletes them. They keep their
-//! records in local tables of the node's own database (`stand_flag`, `stand_counter`), written
-//! in the caller's unit, so a unit that rolls back takes them with it. What `work` asks of
-//! chat ([`work::Others::ordered_in`], [`work::Others::texts`]) the real chat answers.
+//! `inputs` (a pending approval, whether an agent waits on the user, an answer, a request
+//! gone). The tests and the development daemon (`workriver-next serve`) give them to `node`
+//! alike; A2 deletes them. They keep their records in a local table of the node's own
+//! database (`stand_flag`), written in the caller's unit, so a unit that rolls back takes them
+//! with it. What `work` asks of chat ([`work::Others::texts`]) the real chat answers.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use workriver_chat::{self as wc, Chat, Ord};
+use workriver_chat::{self as wc, Chat};
 use workriver_store::rusqlite::{self, OptionalExtension, Result as SqlResult};
 use workriver_store::{Sqlite, Unit, View, fault};
 use workriver_unit::{Backend, Fault, FaultKind, Read};
 
-use crate::access::chat::{self, Place, Scope};
-use crate::access::{AgentRow, BlindTask, Error, Facts, Principal, Row};
+use crate::access::chat::Scope;
+use crate::access::{AgentRow, BlindTask, Error, Facts, Row};
 use crate::agents::{self, AccessFacts};
 use crate::delivery::{Answer, Delivery, Reason};
 use crate::ids::{AgentId, IntentId, MachineId, MessageId, ProjectId, TaskId};
-use crate::inputs::Counter;
 use crate::projects::Model;
 use crate::work::{self, AgentFacts};
 
-/// The stand-ins' tables, local and unsynced: a step of version 1 beside the modules'.
+/// The stand-ins' table, local: a step of version 1 beside the modules'.
 pub fn v1(conn: &rusqlite::Connection) -> SqlResult<()> {
-    conn.execute_batch(
-        "CREATE TABLE stand_flag(name TEXT NOT NULL PRIMARY KEY);
-         CREATE TABLE stand_counter(k INTEGER NOT NULL PRIMARY KEY, n INTEGER NOT NULL);",
-    )
+    conn.execute_batch("CREATE TABLE stand_flag(name TEXT NOT NULL PRIMARY KEY);")
 }
 
 pub struct Stand {
@@ -36,20 +31,18 @@ pub struct Stand {
     pub chat: &'static Chat<Sqlite>,
     /// The data directory the node's agents work under.
     pub data: PathBuf,
-    /// While set, the next `agents::Others::current` panics (in the unit that asks it): a
-    /// panic inside a unit of the agents' consumer.
+    /// While set, the next `agents::Others::waits_on_user` panics (in the view or unit that
+    /// asks it; a pass asks it of each live agent it considers for a reminder): a panic in the
+    /// agents' consumer.
     pub panic_once: AtomicBool,
-    /// While above 0, the next post's order number panics (in the unit that posts) and the
-    /// count goes down by one: a report whose unit panics every time.
-    pub panic_posts: AtomicU32,
 }
 
 impl Stand {
     pub fn new(b: &'static Sqlite, chat: &'static Chat<Sqlite>, data: PathBuf) -> Stand {
-        Stand { b, chat, data, panic_once: AtomicBool::new(false), panic_posts: AtomicU32::new(0) }
+        Stand { b, chat, data, panic_once: AtomicBool::new(false) }
     }
 
-    /// Whether a flag is set: `gate_closed`, `pending:<intent>`, `waits:<agent>`,
+    /// Whether a flag is set: `pending:<intent>`, `waits:<agent>`,
     /// `void:<thing>`, `answered:<n>`, `ended:<n>`.
     pub fn flag(&self, view: &View<'_>, name: &str) -> Result<bool, Fault> {
         Ok(view.conn().query_row("SELECT 1 FROM stand_flag WHERE name = ?1", [name], |_| Ok(())).optional().map_err(fault)?.is_some())
@@ -82,14 +75,10 @@ impl Facts<Sqlite> for Stand {
 }
 
 impl agents::Others<Sqlite> for Stand {
-    fn current(&self, view: &View<'_>) -> Result<bool, Fault> {
-        if self.panic_once.swap(false, Ordering::SeqCst) {
-            panic!("the stand was told to panic in a unit");
-        }
-        Ok(!self.flag(view, "gate_closed")?)
-    }
-
     fn waits_on_user(&self, view: &View<'_>, agent: &AgentId) -> Result<bool, Fault> {
+        if self.panic_once.swap(false, Ordering::SeqCst) {
+            panic!("the stand was told to panic in the consumer");
+        }
         self.flag(view, &format!("waits:{agent}"))
     }
 
@@ -128,20 +117,6 @@ impl work::Others<Sqlite> for Stand {
         self.flag(view, &format!("pending:{intent}"))
     }
 
-    fn ordered_in(&self, view: &View<'_>, message: &MessageId, channel: &Place) -> Result<bool, Fault> {
-        // A storage fault keeps its kind; only a refusal of `access` becomes a refused read.
-        let scope = chat::scope(&Principal::workriver()).map_err(|e| match e {
-            Error::Fault(f) => f,
-            other => fault_of(other),
-        })?;
-        match self.chat.full(view, &scope, message.clone()) {
-            Ok(m) => Ok(&m.place == channel),
-            Err(wc::Error::Refused(wc::Refusal::NoSuchMessage | wc::Refusal::OutOfScope)) => Ok(false),
-            Err(wc::Error::Refused(r)) => Err(fault_of(r)),
-            Err(wc::Error::Fault(f)) => Err(f),
-        }
-    }
-
     fn texts(&self, view: &View<'_>, scope: &Scope, messages: &[MessageId]) -> Result<Vec<(MessageId, String)>, Fault> {
         let mut out = Vec::new();
         for batch in messages.chunks(wc::MOST_PER_PAGE as usize) {
@@ -152,10 +127,6 @@ impl work::Others<Sqlite> for Stand {
             }
         }
         Ok(out)
-    }
-
-    fn current(&self, view: &View<'_>) -> Result<bool, Fault> {
-        Ok(!self.flag(view, "gate_closed")?)
     }
 
     fn claim_teamlead(&self, unit: &mut Unit<'_>, project: &ProjectId, intent: &IntentId, lead: &Model, agent: Option<&AgentId>) -> Result<AgentId, Fault> {
@@ -177,14 +148,5 @@ impl Stand {
         Ok(work::intent(self.b, Sqlite::view(unit), intent)?
             .and_then(|row| row.machine)
             .expect("a claimed agent's intent must be delegated to a machine"))
-    }
-}
-
-impl Counter<Sqlite> for Stand {
-    fn next_ord(&self, unit: &mut Unit<'_>) -> Result<Ord, Fault> {
-        if self.panic_posts.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok() {
-            panic!("the stand was told to panic as a post is ordered");
-        }
-        unit.conn().query_row("INSERT INTO stand_counter(k, n) VALUES (1, 1) ON CONFLICT(k) DO UPDATE SET n = n + 1 RETURNING n", [], |r| r.get(0)).map_err(fault)
     }
 }

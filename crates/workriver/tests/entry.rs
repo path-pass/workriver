@@ -312,10 +312,10 @@ impl Fx {
         let (worker_row, worker_caller) = w.worker(&team, &model("codex", None));
         let (blind_row, blind_caller) = w.blind_worker(&team, &blind_task, &model("claude", None));
         w.work().close_line(&team.tl, &line, "the line's handoff").unwrap();
-        let a = w.merges().request(&team.tl, &line, "feat/a", "a1").unwrap();
+        let a = w.merges().request(&team.tl, &line, "feat/a", "a1").unwrap().0;
         let other_line = w.line(&other, Some(&w.remote));
         w.work().close_line(&other.tl, &other_line, "handoff").unwrap();
-        let q = w.merges().request(&other.tl, &other_line, "feat/q", "q1").unwrap();
+        let q = w.merges().request(&other.tl, &other_line, "feat/q", "q1").unwrap().0;
         let (other_row, _) = w.worker(&other, &model("codex", None));
         let gate = w.task(&team, Kind::Gate, None);
         assert!(w.work().make_gate_wait(&gate).unwrap(), "the gate waits");
@@ -1785,8 +1785,9 @@ fn to_the_user(n: usize) -> Fx {
                 let scope = workriver::access::chat::scope(&team.tl.principal(v)?)?;
                 let place = workriver_chat::Place::main(workriver_chat::Channel::Intent(team.intent.clone()));
                 for k in 1..=n {
-                    let routing = workriver_chat::Routing { recipient: Some(workriver_chat::Recipient::Human), side: None, ord: None };
-                    w.n.chat.post(u, &scope, place.clone(), &format!("for the user {k}"), routing, None)?;
+                    let routing = workriver_chat::Routing { recipient: Some(workriver_chat::Recipient::Human), side: None };
+                    let (_, to_nobody) = w.n.chat.post(u, &scope, place.clone(), &format!("for the user {k}"), routing, None)?.take();
+                    assert!(to_nobody.is_none(), "a message to the user has no delivery row");
                 }
                 Ok(())
             })

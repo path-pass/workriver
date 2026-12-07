@@ -5,7 +5,7 @@
 //!
 //! The crate knows no task, agent, intent or page. What it cannot look up reaches it as
 //! arguments: [`Scope`] (who acts, what it may read and where it may post, as rules),
-//! [`Routing`] (the recipient, its side, the input's `ord`), the author's turn, and
+//! [`Routing`] (the recipient and its side), the author's turn, and
 //! [`TeamOf`] (an intent channel's project), given once to [`Chat::new`]. A message gets its
 //! `pos` in the unit that posts it (chat.md 3.1); every read, cursor and unread count counts
 //! in `pos`. Its rules are generic over the backend and see only chat's port, which nothing
@@ -28,6 +28,9 @@
 //!
 //! The module [`sqlite`] implements the port for the SQLite backend and is the only one that
 //! names `workriver-store`. State it owns: its two tables.
+
+// A post's [`Posted`] is never dropped unread: the compiler finds the path that forgets it.
+#![deny(unused_must_use)]
 
 pub mod sqlite;
 
@@ -137,9 +140,11 @@ impl<B: ChatStore> Chat<B> {
         }
     }
 
-    /// Posts a message in the caller's unit and returns its id (chat.md sections 2 and 3). The
-    /// message gets its `pos` in this unit: one above its channel's highest.
-    pub fn post(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Place, text: &str, routing: Routing, record: Option<RecordRef>) -> Result<MessageId> {
+    /// Posts a message in the caller's unit (chat.md sections 2 and 3) and returns what it
+    /// wrote: its id and, for a message to an agent or a role, what its delivery row is written
+    /// from in the same unit. The message gets its `pos` in this unit: one above its channel's
+    /// highest.
+    pub fn post(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Place, text: &str, routing: Routing, record: Option<RecordRef>) -> Result<Posted> {
         let key = self.reach(B::view(tx), &scope.post, &place)?;
         self.check_root(B::view(tx), &key, &place)?;
         let text = text::clean(text);
@@ -152,7 +157,7 @@ impl<B: ChatStore> Chat<B> {
         fits(&key, routing.recipient.as_ref(), routing.side.as_ref())?;
         let author = scope.who.author();
         let order_no = order_no(&scope.who, routing.recipient.as_ref());
-        Ok(self.b.put_message(OWN, tx, &NewMessage {
+        let id = self.b.put_message(OWN, tx, &NewMessage {
             channel: &key,
             root: place.root.as_ref(),
             author: &author,
@@ -160,10 +165,14 @@ impl<B: ChatStore> Chat<B> {
             text: &text,
             record: record.as_ref(),
             recipient: routing.recipient.as_ref(),
-            side: routing.side.as_ref(),
-            ord: routing.ord,
             order_no,
-        })?)
+        })?;
+        // `fits` gives an agent or a role a side, the user and nobody none; `order_no` the same.
+        let addressed = match (routing.recipient, routing.side, order_no) {
+            (Some(recipient), Some(side), Some(order_no)) => Some(Addressed { message: id.clone(), recipient, side, project: key.project, place, author, order_no, void: false }),
+            _ => None,
+        };
+        Ok(Posted::new(id, addressed))
     }
 
     /// The user asks to take back a message of theirs to an agent or a role (inputs.md 1.5);
@@ -203,19 +212,11 @@ impl<B: ChatStore> Chat<B> {
         Ok(self.b.put_read(OWN, tx, &key, place.root.as_ref(), upto)?)
     }
 
-    /// For `delivery`, on the recipient's side: up to `limit` messages to an agent or a role
-    /// that name `side`, of `source`, after `from`, in the order they came to this side
-    /// (chat.md 4). It returns messages whose role has no holder too: who holds a role is not
-    /// chat's to know.
-    pub fn addressed(&self, read: &B::View<'_>, side: &Side, source: Source, from: Option<Seen>, limit: u32) -> Result<Vec<Addressed>> {
-        Ok(self.b.addressed(OWN, read, side, source, from, limit.min(MOST_PER_PAGE))?)
-    }
-
-    /// For `delivery`: one message to an agent or a role as `addressed` gives it, by id, so
-    /// that every unit that moves its delivery towards an agent reads its take-back first
-    /// (delivery.md 4.2). None when it is not here.
-    pub fn addressed_one(&self, read: &B::View<'_>, message: &MessageId) -> Result<Option<Addressed>> {
-        Ok(self.b.addressed_one(OWN, read, message)?)
+    /// For `delivery`: one message to an agent or a role, by id, so that every unit that
+    /// moves its delivery towards an agent reads its take-back first (delivery.md 4.2). `side`
+    /// is the side of the delivery row it is read for. None when it is not here.
+    pub fn addressed_one(&self, read: &B::View<'_>, message: &MessageId, side: &Side) -> Result<Option<Addressed>> {
+        Ok(self.b.addressed_one(OWN, read, message, side)?)
     }
 
     /// The one form a message is handed in (chat.md 3.2): a head workriver writes (who said

@@ -19,6 +19,7 @@ use workriver_unit::{Backend, Fault, Side};
 
 use crate::access::chat::{self, Place, Poster};
 use crate::access::{Action, Caller, Error, Row, Target, Why, authorize};
+use crate::delivery::{Done, More};
 use crate::ids::{IntentId, LineId, MergeRequestId, MessageId, ProjectId, TaskId};
 use crate::projects::{Here, Model, ProjectsStore};
 use crate::work::{self, FindingState, Intent, LineState, WorkStore};
@@ -49,13 +50,14 @@ const O: Own = Own(());
 
 /// The messages `merges` posts, each in the unit that writes its record, all in the intent's
 /// channel (chat.md 7), each showing that record; each takes who posts ([`Poster`]: the
-/// author's chat scope as `access` builds it, the side the unit was opened for). [`ChatPosts`] writes them through the chat crate. A
-/// post chat refuses refuses the command.
+/// author's chat scope as `access` builds it, the side the unit was opened for). [`ChatPosts`] writes them through the chat crate. Each
+/// returns the message's id and what its delivery row, written in the same unit, asks after
+/// the commit. A post chat refuses refuses the command.
 pub trait Posts<B: Backend>: Send + Sync {
     /// A request, to the manager; it shows the request.
-    fn requested(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, request: &MergeRequest) -> Result<MessageId, Error>;
+    fn requested(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, request: &MergeRequest) -> Result<(MessageId, Done), Error>;
     /// A result, to the manager; it shows the result, which the request's id keys.
-    fn result(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, request: &MergeRequest, result: &MergeResult) -> Result<MessageId, Error>;
+    fn result(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, request: &MergeRequest, result: &MergeResult) -> Result<(MessageId, Done), Error>;
 }
 
 /// `merges` over one backend, with where it runs and what it posts through.
@@ -109,8 +111,8 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
     /// T12 `merge request`: the teamlead; the team working; the line closed (so it has a
     /// handoff) and naming a repository; never a spike (its line's branch or the one named).
     /// Names one exact candidate commit; a line that moved is a new request. Posts it to the
-    /// manager in the intent's channel.
-    pub fn request(&self, c: &Caller<'_, B>, line: &LineId, branch: &str, head_sha: &str) -> Result<MergeRequestId, Error> {
+    /// manager in the intent's channel. Returns the request, and the agents to tell `more`.
+    pub fn request(&self, c: &Caller<'_, B>, line: &LineId, branch: &str, head_sha: &str) -> Result<(MergeRequestId, More), Error> {
         let side = Side::Machine(self.here.me.clone());
         self.b.write(&side, |unit| {
             let view = B::view(unit);
@@ -144,8 +146,8 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
                 machine: self.here.me.clone(),
             };
             self.b.insert_request(O, unit, &request)?;
-            self.posts.requested(unit, &by?, &work::channel(&intent), &request)?;
-            Ok(request.id)
+            let (_, done) = self.posts.requested(unit, &by?, &work::channel(&intent), &request)?;
+            Ok((request.id, done.more))
         })
     }
 
@@ -166,23 +168,24 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
 
     /// T13a `merge done --sha --how`: the teamlead records that the team merged the
     /// request's commit, with the commit that resulted. Keyed by the request: the same result again records nothing more.
-    pub fn done(&self, c: &Caller<'_, B>, id: &MergeRequestId, sha: &str, how: Way) -> Result<(), Error> {
+    /// Returns the agents to tell `more`.
+    pub fn done(&self, c: &Caller<'_, B>, id: &MergeRequestId, sha: &str, how: Way) -> Result<More, Error> {
         nonempty("the resulting commit", sha)?;
         self.record(c, id, Outcome::Merged { sha: sha.to_string(), how })
     }
 
     /// T13a `merge failed --note`: the teamlead records that the team could not merge, and
     /// why. As `merge done`.
-    pub fn failed(&self, c: &Caller<'_, B>, id: &MergeRequestId, note: &str) -> Result<(), Error> {
+    pub fn failed(&self, c: &Caller<'_, B>, id: &MergeRequestId, note: &str) -> Result<More, Error> {
         nonempty("the note", note)?;
         self.record(c, id, Outcome::Failed { note: note.to_string() })
     }
 
-    fn record(&self, c: &Caller<'_, B>, id: &MergeRequestId, outcome: Outcome) -> Result<(), Error> {
+    fn record(&self, c: &Caller<'_, B>, id: &MergeRequestId, outcome: Outcome) -> Result<More, Error> {
         self.team_side(c, id, Action::MergeResult, |unit, by, row, intent, request| {
             let view = B::view(unit);
             if let Some(r) = self.b.result(O, view, id, &request.machine)? {
-                return if r.outcome == outcome { Ok(()) } else { Err(Error::Invalid(format!("{row}: merge request {id} has a result already").into())) };
+                return if r.outcome == outcome { Ok(More::new()) } else { Err(Error::Invalid(format!("{row}: merge request {id} has a result already").into())) };
             }
             work::require_working(self.b, view, &self.here.me, row, &intent.id)?;
             if request.state != RequestState::Requested {
@@ -190,8 +193,8 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
             }
             let result = MergeResult { request: id.clone(), machine: request.machine.clone(), repository: request.repository.clone(), request_sha: request.head_sha.clone(), outcome: outcome.clone() };
             self.b.insert_result(O, unit, &result)?;
-            self.posts.result(unit, &by?, &work::channel(&intent), &request, &result)?;
-            Ok(())
+            let (_, done) = self.posts.result(unit, &by?, &work::channel(&intent), &request, &result)?;
+            Ok(done.more)
         })
     }
 
