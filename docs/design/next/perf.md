@@ -56,7 +56,7 @@ A "small" set (today's two weeks) is the control: it tells "slow because of volu
 | 4 | Opening a task thread (the long one) | Click → usable | 200 ms | 500 ms |
 | 5 | Opening a task's detail | Click → usable | 200 ms | 500 ms |
 | 6 | My own message appears in the channel, marked "not delivered" | Send → drawn | 100 ms | 200 ms |
-| 7 | "Not delivered" becomes "in progress" (handed), one machine | Send → the mark changes | 100 ms | 300 ms |
+| 7 | "Not delivered" becomes "in progress" (begun), one machine | Send → the mark changes | 100 ms | 300 ms |
 | 8 | The same, across machines | Send → the mark changes | round trip + 100 ms | round trip + 500 ms |
 | 9 | Someone else's new message, written → shown, one machine | The writer's commit → drawn | 300 ms | 1 s |
 | 10 | The same, across machines | The same | 500 ms | 1.5 s |
@@ -68,14 +68,15 @@ A "small" set (today's two weeks) is the control: it tells "slow because of volu
 | 16 | **The workflow graph's first layout** of the large intent; a placeholder shows until then | The data arrives → laid out | 1 s | 1.5 s |
 
 - "Usable" means the expected elements are in the DOM with their content and take a click.
-- **The mark in 7 and 8 changes when the delivery is `handed`** ([delivery.md](delivery.md)),
+- **The mark in 7 and 8 changes when the delivery is `begun`** ([delivery.md](delivery.md)),
   not when the message is written. The path measured is: the unit that writes the message
-  and its delivery, `more`, the sidecar's `take`, the unit that writes `handed`; across
-  machines, `more` and `take` travel the machine service's WebSocket. The scenario uses a
-  scripted agent whose sidecar is bound and says free. The moments before it are reported
-  too: drawn optimistically, written (`waiting`). An agent in a turn is a separate scenario
-  with no target: its message waits, and the page shows its place and how long.
-- **"The next for this agent that fits" is one seek** on the partial index of `delivery`
+  and its delivery, `give`, the sidecar's durable "begun", its `entry`, the unit that
+  records it; across machines, `give` and `entry` travel the machine service's WebSocket.
+  The scenario uses a scripted agent whose sidecar is bound and free. The moments before
+  it are reported too: drawn optimistically, written (`waiting`). An agent in a turn is a
+  separate scenario with no target: its message waits, and the page shows its place and
+  how long.
+- **A waiting message's place among its agent's** is read on the index of `delivery`
   ([data.md](data.md) section 6.1), whatever the number waiting: asserted by query plan
   with 10,000 waiting for one agent.
 - Item 15's script counts the requests each change makes and reports them: a notice
@@ -97,8 +98,8 @@ A "small" set (today's two weeks) is the control: it tells "slow because of volu
    ([chat.md](chat.md) section 9).
 3. **"Needs you" and unread counts come from indexes, never from a scan.**
    - Unread is "messages whose recipient is the user, after the read position": a partial
-     index of the messages by `(project_id, intent_id, thread_root, pos, message_id) WHERE
-     at_human = 1`.
+     index of the messages by `(project_id, intent_id, thread_root, pos) WHERE
+     recipient = 'human'` ([chat.md](chat.md) section 3.3).
    - A waiting gate: `task(intent_id) WHERE kind = 'gate' AND state = 'waiting'`.
    - A pending approval: `approval(agent_id) WHERE state = 'pending'`.
    - The sidebar reads intents under way only:

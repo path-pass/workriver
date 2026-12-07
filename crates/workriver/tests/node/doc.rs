@@ -1,6 +1,11 @@
 //! delivery.md section 4's table, read as text: each row's number, the states it is from,
 //! its kinds and the states it goes to. The tests hold the code against this, never the
 //! code against itself.
+//!
+//! The text read is the frozen copy `__fixtures__/delivery.md`: the design the delivery code
+//! was built from. docs/design/next/delivery.md is the design from zero (decisions 170 to
+//! 186) and has no such table; this copy, this file and the code it is held against go
+//! together in step 4 (h).
 
 use workriver::delivery::{Kind, State};
 
@@ -48,7 +53,7 @@ fn kinds(cell: &str) -> Vec<Kind> {
 
 /// Section 2's table B2: each state and the kinds a delivery in it can be of.
 pub fn kinds_of_states() -> Vec<(State, Vec<Kind>)> {
-    let doc = include_str!("../../../../docs/design/next/delivery.md");
+    let doc = include_str!("__fixtures__/delivery.md");
     let start = doc.find("| What is known | The page | `delivery.state` | Kinds |").expect("section 2's table B2");
     table_rows(&doc[start..])
         .map(|c| {
@@ -81,7 +86,7 @@ pub fn table_rows(table: &str) -> impl Iterator<Item = Vec<&str>> {
 
 /// The rows of section 4's table, in the document's order.
 pub fn rows() -> Vec<DocRow> {
-    let doc = include_str!("../../../../docs/design/next/delivery.md");
+    let doc = include_str!("__fixtures__/delivery.md");
     let start = doc.find("| # | From | Event | Kinds | Written, in this order | To | By |").expect("section 4's table");
     table_rows(&doc[start..])
         .map(|c| DocRow { id: c[0].to_string(), from: states(c[1]), kinds: kinds(c[3]), to: states(c[5]) })

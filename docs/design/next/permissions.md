@@ -75,14 +75,15 @@ Agents here are managers.
 
 | # | Operation | Action · canonical target | Allowed | Scope | State required |
 |---|---|---|---|---|---|
-| W1 | `project add` | project.make · the new project | user | — | — |
-| W2 | `project edit` (title, models, machine) | project.edit · the project | user | — | not archived. **The machine: only while the project's manager is closed or stopped**, and the new machine registered and `active`, as W12 asks ([services.md](services.md) 6.5). The same unit empties the manager's `session`; its `machine_id` follows the project's at its next claim ([data.md](data.md) section 2) |
+| W1 | `project add` | project.make · the new project | user | — | —. The same unit makes its manager's agent row, `closed` with start number 0 ([data.md](data.md) 6.1) |
+| W2 | `project edit` (title, models) | project.edit · the project | user | — | not archived |
+| W2a | `manager machine` (where a project's manager runs) | agent.machine · the project's manager | user | — | the project not archived; **the manager closed or stopped**; the new machine registered and `active`, as W12 asks ([services.md](services.md) 6.5). The unit sets the manager's `machine_id` and empties its `session` ([data.md](data.md) section 2; decision 185) |
 | W3 | `project repo add`, `project repo edit`, `project repo remove` | project.repository · the repository (its project) | user | — | add: the name is free in that project, **is not `.local` and does not end in `.worktrees`**; a remote URL, or a local path with its machine. **The name is not changed afterwards** (the places follow from it). edit of the source, and remove: no line in that repository is open |
 | W5 | `project archive` | project.archive · the project | user | — | open |
-| W6 | `project start-again` | project.start_manager · the project | user | — | its manager is closed or stopped. **Refused when the project's machine is `removed`**, with the reason, the way out (W2: another machine for the project) and that work not pushed stays on the removed machine ([services.md](services.md) 6.5) |
+| W6 | `project start-again` | project.start_manager · the project | user | — | its manager is closed or stopped. **Refused when the manager's machine is `removed`**, with the reason, the way out (W2a: another machine for the manager) and that work not pushed stays on the removed machine ([services.md](services.md) 6.5) |
 | W7 | `machine add` | machine.register · the new machine | user | — | The page shows the new machine's id, which the user writes into that machine's configuration file, with the always-on machine's ssh address: that is the join, and no command ([services.md](services.md) section 10) |
-| W7a | `machine remove` | machine.remove · the machine | user | — | `active`; **not offered for the always-on machine's own row** ([services.md](services.md) section 10). **One unit** ([services.md](services.md) 6.5): the machine `removed`, and its connection, if any, ended; each of its agents not closed is closed, "its machine was removed"; what waits for such an agent is `moot`, and a message for a role goes back to `unclaimed`; what was `handed` there is `unknown`, and its sender is told; an intent delegated there with no team and a project whose manager runs there are ended as a failed start. Nothing is given to a `removed` machine afterwards, of any kind. A machine joined again is a new machine |
-| W8 | `intent add` | intent.make · the new intent in a project | user; manager | its project | project open |
+| W7a | `machine remove` | machine.remove · the machine | user | — | `active`; **not offered for the always-on machine's own row** ([services.md](services.md) section 10). **One unit** ([services.md](services.md) 6.5): the machine `removed`, and its connection, if any, ended; each of its agents not closed is closed, "its machine was removed"; nothing is written of their deliveries; an intent delegated there with no team and a project whose manager runs there are ended as a failed start. Nothing is given to a `removed` machine afterwards, of any kind. A machine joined again is a new machine |
+| W8 | `intent add` | intent.make · the new intent in a project | user; manager | its project | project open. The same unit makes its teamlead's agent row, `closed` with start number 0 ([data.md](data.md) 6.1); so does every row that makes an intent (W15, W16, W18a) |
 | W9 | `intent edit` (title, goal, brief, size) | intent.edit · the intent | user; manager | its project | draft or delegated |
 | W10 | `intent edit --lead-harness/--lead-model` | intent.lead_model · the intent | user; manager | its project | draft |
 | W11 | `intent rank` | intent.rank · the intent | user; manager | its project | draft or delegated |
@@ -97,11 +98,11 @@ Agents here are managers.
 | W22 | `chat post` (the user, from the page) | chat.post · the place; the one recipient | user | — | the place exists; an intent channel only when delegated; the recipient is in that channel |
 | W23 | `chat post` (a manager) | chat.post · the place; the one recipient | manager | the project channel of its project, or an intent channel of its project | as W22. The place is named: a post with none is refused |
 | W24 | mark read | chat.mark_read · the place (channel and root) | user | — | — |
-| W25 | take back | input.void · the message | user | — | a message written by the user. The same unit decides: taken back while it is unclaimed or waiting; "already handed" otherwise ([delivery.md](delivery.md) section 4.2). The page offers it for a waiting message only (the user's decision 111) |
+| W25 | take back | input.void · the message | user | — | a message written by the user. The unit sets `void_at` and decides nothing: the message is given again, and its entry's statement says whether it was taken back or had begun ([delivery.md](delivery.md) section 7; decision 173). The page offers it for a waiting message only (the user's decision 111) |
 | W26 | answer a gate | gate.answer · the gate task | user | — | the gate is `waiting` |
-| W27 | answer an approval | approval.answer · the approval | user | — | it is `pending` |
+| W27 | answer an approval | approval.answer · the approval | user | — | — (the unit does not look at the request's state: [inputs.md](inputs.md) section 2.3) |
 | W28 | stop a turn | agent.order_stop · the agent, start, turn | user | — | — (what the writing unit does: [inputs.md](inputs.md) section 2.4) |
-| W29 | close an agent | agent.order_close · the agent, start | user | — | Also while the agent is `starting`: the close waits as a delivery, is handed when the start binds, first in what is owed, and the sidecar closes at once; if the launch fails the machine service carries it out ([delivery.md](delivery.md) section 9; the user's decision 86; no refusal, and the page does not disable Close) |
+| W29 | close an agent | agent.order_close · the agent, start | user | — | Also while the agent is `starting`: the close waits as a delivery, is given when the start binds, and the sidecar closes at once; if the launch fails the machine service carries it out ([delivery.md](delivery.md) R8; the user's decision 86; no refusal, and the page does not disable Close) |
 | W30 | end leftover processes | process.order_sweep · the machine and the named processes | user | — | the list is not empty; carried out by O4 |
 | W32 | attach a file to a post | attachment.add · the message being posted | user; manager | as W22, W23 | in the post's transaction |
 | W33 | `harness detect` ("detect again") | harness.detect · a machine | user | — | the machine registered; carried out by O5 |
@@ -175,7 +176,7 @@ A read resolves its target in one read snapshot and returns only the columns nam
 | R21 | To-dos | The project's `open` `todo` rows in rank order; its `archived` rows, newest first, and their count (decision 135); each list whole ([services.md](services.md) U8); one `todo` row in any state | user; manager | its project |
 | R22 | Change notices | The kind of what changed, for the page ([services.md](services.md) 4.3) | user | — (agents: refused) |
 | R23 | `workriver guide` | The embedded guides | any authenticated principal | — |
-| R24 | What became of an input | The input row and its delivery (a gate answer, a sweep: its receipt), as the five words; for a waiting message its place in the line and how long it has waited; for an agent, that it is held at an unconfirmed message and how many wait behind it | user | — |
+| R24 | What became of an input | The input row and its delivery (a gate answer, a sweep: its receipt), in the page's words; for a waiting message its place in the line and how long it has waited; for an agent, that it is held at an unconfirmed message and how many wait behind it | user | — |
 | R25 | `workriver kept` | The caller's own kept commands: the rows of its machine's command table of the agent whose token it is asked with, each with its outcome; answered by that machine service ([services.md](services.md) section 7) | manager; teamlead; worker; blind worker | itself |
 
 An agent has no read of "its pending messages": it is prompted; it does not poll.
@@ -192,27 +193,30 @@ WebSocket, in the order they happened there ([services.md](services.md) 4.1). Ev
 is authorized as `sidecar(agent, start)` and is **dropped, with a log line, unless all
 hold**: it came on the connection that sent `hello` for that agent and start, **and that
 connection is the one bound now** (a later `hello` for the same agent and start takes the
-binding); that start is the agent's present one; its close has not been accounted for.
+binding); that start is the agent's present one; its close has not been accounted for. **An
+`entry` is the exception to the last two**: it is taken from the connection bound to its
+agent whatever start made the entry, since an entry is the agent's
+([delivery.md](delivery.md) R7).
 Both tokens end when the close is accounted for. **What each notice may then change, and
 what it must match first (its turn, the row's state), is the table of
 [runtime.md](runtime.md) section 12.3**: a notice of an earlier turn, or a repeated one,
-does not move the row. Evidence is accepted for a delivery only when it names that
-delivery's action id, or is the only action issued for that exact target
-([delivery.md](delivery.md) section 5). **A delivery's state is written only by the data
-service, only by a row of delivery.md section 4, and a sidecar's notice can move only a
-delivery handed to its own start.** Each write is made by the reaction named, in one
-transaction.
+does not move the row. **A delivery's state is written only by the data service, only
+from an `entry` ([delivery.md](delivery.md) R6) or, for a close of a start whose sidecar
+is dead, the machine service's report (R8), and a sidecar's `entry` can change only a
+delivery of its own agent that is not ended**: the row is looked up by the connection's
+agent and the id the entry names ([data.md](data.md) `delivery`), so one that names
+anything else finds no row and changes nothing. Each write is made by the reaction named,
+in one transaction.
 
 | # | Notice | Target | Written by |
 |---|---|---|---|
-| S1 | `hello` | Its agent | X18 binds the connection. Every running row takes the state and turn as S2 allows. A row `starting` stays so. X19 for the pending set. X8 hands a waiting close of that start in the same unit. Publish `owed`: what was handed to this start and has not ended, close first |
-| S2 | `state`, `quota`, `compacted` | Its agent | X11 for a starting harness's first up report or launch failure; otherwise X18 for `agent.state`, `turn`, `quota_until`, `runs_model`; `machine_harness` quota; X9 for the message |
+| S1 | `hello` | Its agent | X18 binds the connection. Every running row takes the state and turn as S2 allows. A row `starting` stays so. X19 for the pending set. Publish `give`: every delivery of this agent that is not ended |
+| S2 | `state`, `unusable`, `usable`, `compacted` | Its agent | X11 for a starting harness's first up report or launch failure; otherwise X18 for `agent.state`, `turn`, `runs_model`, and for `unusable_reason` and `unusable_since`, set by `unusable` and emptied by `usable`; `machine_harness` quota; X9 for the message, for `unusable` with the reason `quota` |
 | S3 | `pending` added | A request of its agent | X19: opens an `approval` row. A request of a turn that was running when the team ended is opened too. X9 for the message to the user |
-| S4 | `pending` settled | A request of its agent | X19: `approval.settled`; X7 for the answer it is evidence for |
-| S5 | `take` | Its agent's waiting deliveries | X8: at most one, `waiting` to `handed`; then `ask` |
-| S5a | `outcome` of an action (for a prompt its echo); `used` | An action of its agent | X7: the delivery of that action id |
-| S6 | `turn_ended` | A turn of its agent | X18: `agent.turn`; `sign_in_expired_at`, set by an end with `why: sign_in_expired` and emptied by an end with `how: finished` and no `why`, on every agent of that machine and harness, closed ones too; an end with `why: failed` does neither ([runtime.md](runtime.md) section 6); nothing of a delivery |
-| S7 | `closed` | Its agent | X7: every close delivery of that start takes effect. X18: `agent.closed`, `close_outcome`, once per start (an earlier start's outcome in the row does not count); **its tokens end**; X16 |
+| S4 | `pending` settled | A request of its agent | X19: `approval.settled` |
+| S5 | `entry` | A delivery of its agent | X7: a delivery that is not ended takes what is stated; an ended one does not change |
+| S6 | `turn_ended` | A turn of its agent | X18: `agent.turn`; nothing of another agent and nothing of a delivery |
+| S7 | `closed` | Its agent | X18: `agent.closed`, `close_outcome`, once per start (an earlier start's outcome in the row does not count); **its tokens end**; X16. Nothing of a delivery: the close's own `entry`, stated before `closed`, ends it |
 | S8 | `notice`, `head` | Its agent | X9: a message for a classifier's refusal; the page is told the output grew |
 
 ### 7.2 A machine ([services.md](services.md) 4.1)
@@ -249,7 +253,7 @@ owed, and is acted on there once per id ([services.md](services.md) 6.2):
 |---|---|---|---|---|
 | O1 | Start a sidecar for an agent | The agent's row `starting` at a start number, with the tokens issued in that unit (X25) | The agent and the start number: started at most once | That it was spawned or could not be (X11). Then M4 and the sidecar's `hello` |
 | O2 | End a sidecar | A launch past its deadline ([runtime.md](runtime.md) 12.2) | The start's | That it ended; or that it cannot be done now |
-| O2a | End what a dead start left: the sweep of its marker | A close `handed` to a start whose sidecar is dead ([delivery.md](delivery.md) rows 18, 18a, section 9) | The close's action id | `Swept`: per process ended, alive, not verifiable; the close's outcome is recorded from it (X7) |
+| O2a | End what a dead start left: the sweep of its marker | A close that is not ended, of a start whose sidecar is known dead ([delivery.md](delivery.md) R8) | The close's id | `Swept`: per process ended, alive, not verifiable; the close's row ends `effect` and its outcome is recorded from it (X7) |
 | O3 | Look at a start | At a connection's opening: an agent not closed whose start has no binding | None | M4. It is not this order's answer: the machine service sends the same by itself when something changes |
 | O4 | A sweep of leftover processes | W30 | The order's | Per process: ended, alive, not verifiable (`order_receipt`) |
 | O5 | Detect harnesses; the behaviour test | W33, W34 | None | What was found (X13, X22) |
@@ -264,24 +268,23 @@ Each calls its own module's write, reads the present state, and is safe to run a
 |---|---|---|---|---|
 | X1 | Start a team | A delegated intent, on the machine it was delegated to | Also at the data service's start. No team, or `start_try` above `team.tried`; **if the teamlead was closed by the user, the request is the user's** (W13; closed by the user: the close row of its present start, the user's first, [runtime.md](runtime.md) section 12.4). **Never a `finished` or `stopped` team. While the teamlead's row is `starting`: only `team.tried` is taken up, no new claim. While a close of the teamlead is owed, or its row is `lost`: nothing, and `team.tried` is left**. A request that may not start the team is taken up: `tried` reaches it and nothing is claimed | `team`; the teamlead's `agent` row as `starting`. The spawn is X25's |
 | X2 | Stop a team | A live team whose intent is abandoned. **And a `stopped` team with an agent not `closed`** | The second also at the data service's start | The first: `team.stopped`, nothing else. The second: nothing of `work`; each such agent is closed through `agents`. Run again: only those still not closed |
-| X3 | Close a finished team's teamlead | A `finished` team's teamlead | Idle, **none of its requests pending, and no delivery waiting or in progress for it** (a close would make what waits for it `moot`: [delivery.md](delivery.md) section 7) (the card of a denial under `auto` is pending for at most its 1 minute, [sidecar.md](sidecar.md) section 5.5) | The agent closed |
-| X5 | Write what is sent to an agent | A message, an answer, a stop or a close, in the unit that writes it | **Nothing about any agent's state is read** | Its `delivery` row with its written number: `waiting`, `unclaimed`, `moot` or `taken_back` ([delivery.md](delivery.md) rows 1 to 4, 6a, 6c). A close: its row is the record that it was asked; row 9 for what waits for that agent. A gate answer and a sweep have a receipt instead (`gate_receipt`, `order_receipt`), a gate also its task and its message |
-| X6 | Tell a sidecar | An agent whose sidecar is connected | After the unit: `owed` at each `hello` (what was handed to this sidecar and has not ended, close first); `more` after a delivery became `waiting` for it; `ask` after X8 committed `handed`. By the dispatch, a step of the data service's one consumer; sent to that agent's connection and to no other ([runtime.md](runtime.md) section 12.1). A sweep is the machine service's own | Nothing; sends to the sidecar and does not wait |
-| X7 | Write what a report gives | A delivery `handed` to a sidecar: on that sidecar's `outcome`, `used` or `closed` notice; or, when that sidecar is gone (known dead, or replaced by a new start), `unknown`. Nothing is judged from the rows a dead start wrote in the agent's file: not what became of a thing handed to it, not which processes it left. The file is the agent's: rows not yet sent are sent, and the next start goes on writing it. `harness.json` and `launch.json` are records of processes and are read as before. For a dead sidecar's close, the data service commits `handed` itself, the machine service ends what was left, and its report supplies the outcome (runtime.md §12.2; rows 18, 18a). **Also an `unknown`, to `effect` only, on evidence of done that names it, reported later by the sidecar it was handed to (row 25)** | — | That delivery, by [delivery.md](delivery.md) rows 12 to 25; for an answer, its request's settlement; for a close, the agent's row; **for a delivery the user or an agent sent that did not get through, one system message to its sender in the same unit (row 24)** |
-| X8 | Hand one delivery | The waiting delivery of an agent with the smallest order number, then written number, that fits | **Only on that agent's sidecar's `take`, on the bound connection of its present start** (and, for a waiting close, at the binding). Three things, as [delivery.md](delivery.md) B5 has them. No other attempt of its kind on its object is in progress, from the data service's own rows: no other message of that agent `handed`, no other answer to that request, stop of that turn or close of that start `handed`. It fits what the `take` says: a close always; a stop whose turn is the `take`'s; an answer whose request is in its `open`; a message when it says `free`.  **The unit reads the thing's `void_at` first: taken back, it is `taken_back` and not handed.** **The data service reads no agent state to hand a delivery and waits for none.** Scope, a close of the agent and the team were checked when it was written (X5) | `handed`, committed before X6 sends `ask` |
-| X9 | Post a message for a record | The record just written | In that record's transaction, by the reaction or command that writes the record | `message` |
-| X10 | Recover an agent | A manager or teamlead whose process died: its row is `stopped`, never `lost`. **A worker ended by its machine service's restart is not this row's**: its new start is claimed in the unit that records the deaths (M1), for each such worker this row's conditions allow ([services.md](services.md) 5.3) | The team working (a manager: its project open); **no close of it was written**. What was handed to the dead sidecar is `unknown` already (X7) and holds nothing up. Leave a teamlead whose last start failed (`team.fail_reason` set) to `intent start-again`. A manager whose launch failed waits for `project start-again` | The agent's row, a new start |
-| X11 | Complete or fail a launch | An agent row `starting` for a start | Still `starting` for that start. The first `hello` only binds and gets `owed`. A close in it is carried out before starting a harness. Otherwise the first report that the harness is up completes the launch no close reached with its session, model and version. A spawn failure, `state stopped` or the present child's exit before that report fails the launch. On success the agent takes the reported running state and turn. For a teamlead, change the team to `working` only if it is still `starting`. On failure the agent is `stopped`, and for a teamlead, **when the team is `starting`**, `team.failed` with the reason; **a `working` team stays `working`, with the reason in `team.fail_reason`** (shown as Stuck). **A `hello` for a start with a close owed is bound and answered with what is owed, the close; one for a start the row has left is refused** | The agent's row; the team's row |
-| X12 | Start and stop managers | Each open project, on the machine its `machine` field names ([services.md](services.md) U23) | A project's manager is started when **no start of it was ever claimed, or `project.start_try` is above its row's `launch_try`** (the request last taken up: at a claim, and when the user's close is written). One whose process died is X10's. A closed manager gets its new start only once its close is accounted for ([runtime.md](runtime.md) section 12.4). Closed when the project is archived (a close of workriver's) | The manager's `agent` row |
+| X3 | Close a finished team's teamlead | A `finished` team's teamlead | Idle, **none of its requests pending, and no delivery waiting or in progress for it** (what waits for a closed agent stays waiting: [delivery.md](delivery.md) section 8) (the card of a denial under `auto` is pending for at most its 1 minute, [sidecar.md](sidecar.md) section 5.5) | The agent closed |
+| X5 | Write what is sent to an agent | A message, an answer, a stop or a close, in the unit that writes it | **Nothing about any agent's state is read** | Its `delivery` row with its written number: `waiting`; or, for a recipient that may not read the message's place, `not_done`, `not_visible` ([delivery.md](delivery.md) section 4), and then, in the same unit, the one system message to its sender ([delivery.md](delivery.md) section 9). A close: its row is the record that it was asked. A gate answer and a sweep have a receipt instead (`gate_receipt`, `order_receipt`), a gate also its task and its message |
+| X6 | Give to a sidecar | An agent whose sidecar is connected | After the unit that writes a delivery or sets its message's `void_at` ([chat.md](chat.md) section 2): `give` with that delivery. At each `hello`: `give` with every delivery of the agent that is not ended. Nothing is kept of what was sent. By the dispatch, a step of the data service's one consumer; sent to that agent's connection and to no other ([runtime.md](runtime.md) section 12.1). A sweep is the machine service's own | Nothing; sends to the sidecar and does not wait |
+| X7 | Write what is stated | A delivery that is not ended: on an `entry` of its agent's sidecar; for a close of a start whose sidecar is known dead, on the machine service's report (O2a) | — | That delivery, by [delivery.md](delivery.md) R6; for a close, the agent's row; **for a delivery that ended `not_done` or `unknown`, one system message to its sender in the same unit** ([delivery.md](delivery.md) section 9); **for a stop or a close that ended `effect`, the message it leaves in the agent's place** ([inputs.md](inputs.md) section 2.4), in that unit too |
+| X9 | Post a message for a record | The record just written (for S2: `unusable` with the reason `quota`, when the fact is set) | In that record's transaction, by the reaction or command that writes the record | `message` |
+| X10 | Recover an agent | A manager or teamlead whose process died: its row is `stopped`, never `lost`. **A worker ended by its machine service's restart is not this row's**: its new start is claimed in the unit that records the deaths (M1), for each such worker this row's conditions allow ([services.md](services.md) 5.3) | The team working (a manager: its project open); **no close of it was written**. Leave a teamlead whose last start failed (`team.fail_reason` set) to `intent start-again`. A manager whose launch failed waits for `project start-again` | The agent's row, a new start |
+| X11 | Complete or fail a launch | An agent row `starting` for a start | Still `starting` for that start. The first `hello` only binds and gets its `give`. A close in it is carried out before starting a harness. Otherwise the first report that the harness is up completes the launch no close reached with its session, model and version. A spawn failure, `state stopped` or the present child's exit before that report fails the launch. On success the agent takes the reported running state and turn. For a teamlead, change the team to `working` only if it is still `starting`. On failure the agent is `stopped`, and for a teamlead, **when the team is `starting`**, `team.failed` with the reason; **a `working` team stays `working`, with the reason in `team.fail_reason`** (shown as Stuck). **A `hello` for a start with a close not ended is bound and given it; one for a start the row has left is refused** | The agent's row; the team's row |
+| X12 | Start and stop managers | Each open project's manager, on the machine its row names ([services.md](services.md) U23) | A project's manager is started when **no start of it was ever claimed, or `project.start_try` is above its row's `launch_try`** (the request last taken up: at a claim, and when the user's close is written). One whose process died is X10's. A closed manager gets its new start only once its close is accounted for ([runtime.md](runtime.md) section 12.4). Closed when the project is archived (a close of workriver's) | The manager's `agent` row |
 | X13 | Record the harnesses found | A machine | Its machine service's report (M5), by itself or for O5 | `machine_harness` |
-| X14 | Send an idle reminder | An idle agent, per [runtime.md](runtime.md) section 6 | Not already sent for this idle period; still idle since then, no `sign_in_expired_at`, no close written, its team not `stopped`, not waiting on the user: all in the writing unit | `reminder`; a message |
+| X14 | Send an idle reminder | An idle agent, per [runtime.md](runtime.md) section 6 | Not already sent for this idle period; still idle since then, no `unusable_reason`, no close written, its team not `stopped`, not waiting on the user: all in the writing unit | `reminder`; a message |
 | X16 | Mark requests gone | The approvals of an agent that closed or changed start | — | `approval.settled`, `gone` |
 | X17 | Make a gate wait | A gate `todo` whose predecessors are all delivered; a gate with a dropped predecessor | The intent delegated and its team `working`, checked in the transaction that writes | `task.state = waiting` and its message to the user; for a dropped predecessor nothing is written: the read shows "its predecessor was dropped" |
 | X18 | Record a sidecar's notice | Its agent (S1, S2, S6, S7; M3, M4) | The conditions of 7.1 and the notice's row of [runtime.md](runtime.md) section 12.3, checked in the writing unit. **By the data service's one consumer, each connection's notices in the order they came; nothing else writes what a sidecar says is so** | `agent`; `machine_harness` quota; the tokens' end |
 | X19 | Open or settle an approval | A request of an agent (S3, S4), or the pending set in its hello (S1) | The conditions of 7.1 | `approval` |
 | X22 | Record a behaviour test | A machine's harness (O5) | — | `machine_harness`: `passed_version`, `check_result`, `check_summary`, `checked_at` |
-| X23 | Carry out a teamlead's stop or close | The agent, start (and turn) of T15, T16 | The same exact-target checks as X5. **The delivery row is written in the command's own unit (`origin` `local`, order number 200 or 100, its written number), a close's row being all that says it was asked, and the command answers from it at once: in its own unit, without waiting for any delivery** ([runtime.md](runtime.md) section 12.6). While its machine is cut off the command is kept like any other ([services.md](services.md) section 7); X6 sends `more` | A `delivery` of kind `stop` or `close` (a close's row is the record that it was asked); row 9 for what waits for a closed agent |
-| X25 | Order a claimed launch | An agent row `starting` for a start | Its team, if any, is not `stopped` (X2 closes its agents), and no close of that start was written (its close row), **checked with the row in the unit that issues the start's tokens, the last before the order**. O1 is owed from that unit, and the machine starts at most one sidecar per agent and start number. A close or a team stop committed after that unit reaches the sidecar with its first `owed`, and it starts no harness | The tokens; O1. X11 settles it |
+| X23 | Carry out a teamlead's stop or close | The agent, start (and turn) of T15, T16 | The same exact-target checks as X5. **The delivery row is written in the command's own unit (`origin` `local`, order number 200 or 100, its written number), a close's row being all that says it was asked, and the command answers from it at once: in its own unit, without waiting for any delivery** ([runtime.md](runtime.md) section 12.6). While its machine is cut off the command is kept like any other ([services.md](services.md) section 7); X6 gives it | A `delivery` of kind `stop` or `close` (a close's row is the record that it was asked) |
+| X25 | Order a claimed launch | An agent row `starting` for a start | Its team, if any, is not `stopped` (X2 closes its agents), and no close of that start was written (its close row), **checked with the row in the unit that issues the start's tokens, the last before the order**. O1 is owed from that unit, and the machine starts at most one sidecar per agent and start number. A close or a team stop committed after that unit reaches the sidecar with its first `give`, and it starts no harness | The tokens; O1. X11 settles it |
 
 ## 8. Test cases beyond one per row
 
@@ -293,39 +296,30 @@ Each calls its own module's write, reads the present state, and is safe to run a
   agent closed since (refused); a sidecar notice of G; a notice on a connection that did not
   send `hello` for that agent; a `pending` notice after that start's close was accounted
   for; T16 naming G.
-- **Taking, handing and late notices** ([runtime.md](runtime.md) section 12;
-  [delivery.md](delivery.md) section 4): a `take` that says not free (no message handed;
-  a stop, an answer and a close still are); a `take` on a connection that is not the
-  bound one (dropped); a second message while one is `handed` (not handed);
-  a close written while messages wait (all `moot` in that unit, a role's back to
-  `unclaimed`; nothing handed after it); a close written while a prompt is being
-  written, and in the middle of a turn (at once; nothing written after it); a stop and a
-  close asked while an earlier delivery has no outcome (the command answers at once);
-  the data service killed between `handed` and `ask` (the same sidecar; given in the next
-  `owed`; one write); a delivery given again in `owed` after the data service restarted
-  while its confirmation is pending (one write and one outcome); the machine service
-  killed between `handed` and `ask` (every sidecar of before ended by KILL; the delivery
-  `unknown`, its sender told; each agent that may be started is started once; kept
-  commands applied); a store fault applying an outcome (drop the binding, reconnect,
-  settle); a delivery written with no sidecar connected (`waiting`, shown "not delivered";
-  handed at the first `take`); a notice of start G for a delivery handed to G+1 (refused);
-  an order number in a request (ignored: the writing unit computes it); a notice put in
-  the channel by the connection's thread while another is applied (applied in order); a
-  `hello` arriving while a lost connection is observed (the row is never left `lost` with
-  a sidecar bound); a replaced connection's end and an old child's exit (neither changes
-  the row); a first `hello` with no close written (still `starting` until the harness
-  reports that it is up); a team stopped between X25's unit and the child's start (the
-  sidecar starts no harness), and between a message's writing and its `take` (`moot`, no
-  prompt); the end of turn 1, and `idle` of turn 1, after turn 2 began (the row stays
-  `working`, 2); a liveness check across a reconnect with a turn running (never `idle`);
-  `not known` in a look at a connection's opening (`lost`, no new start); a message
-  written while unreachable, the harness then starting a turn by itself (the `take` says
-  not free; no prompt until that turn ends, then one); a close written while the present
-  start's close is not accounted for, then a start again (no second start beside the
-  first; the start not used up); the user's close after a close of workriver's (the
-  user's governs: the manager is not started again); `closed` of start 2 with start 1's
-  outcome in the row (recorded); a teamlead's stop with the data service killed after its
-  unit (found again, one interrupt).
+- **Giving, stating and late notices** ([runtime.md](runtime.md) section 12): the cases
+  of [delivery.md](delivery.md) sections 7 and 8, each as a test; and of these rows: an
+  `entry` on a connection that is not the bound one (dropped); an `entry` whose id finds
+  no delivery of the connection's agent (nothing changes); an `entry` for an ended
+  delivery (nothing changes); a
+  delivery written with no sidecar connected (`waiting`, shown "not delivered"; given at
+  the next `hello`); an order number in a request (ignored: the writing unit computes
+  it); a store fault applying an `entry` (drop the binding, reconnect, given and stated
+  again); a notice put in the channel by the connection's thread while another is applied
+  (applied in order); a `hello` arriving while a lost connection is observed (the row is
+  never left `lost` with a sidecar bound); a replaced connection's end and an old child's
+  exit (neither changes the row); a first `hello` with no close written (still `starting`
+  until the harness reports that it is up); a team stopped between X25's unit and the
+  child's start (the sidecar starts no harness); the end of turn 1, and `idle` of turn 1,
+  after turn 2 began (the row stays `working`, 2); a liveness check across a reconnect
+  with a turn running (never `idle`); `not known` in a look at a connection's opening
+  (`lost`, no new start); a close written while the present start's close is not
+  accounted for, then a start again (no second start beside the first; the start not used
+  up); the user's close after a close of workriver's (the user's governs: the manager is
+  not started again); `closed` of start 2 with start 1's outcome in the row (recorded); a
+  teamlead's stop with the data service killed after its unit (given at the next `hello`,
+  one interrupt); the machine service killed with an entry begun (every sidecar of before
+  ended by KILL; the entry `unknown` when the next start opens the file, its sender told
+  then; each agent that may be started is started once; kept commands applied).
 - **The command line is never the user**: a command with no agent's token, or with one
   refused, acts as nobody.
 - **To-dos and branches**: `todo start` twice on one to-do (one intent; the second
@@ -345,5 +339,5 @@ Each calls its own module's write, reads the present state, and is safe to run a
   identity (nothing restarted) and with another (the deaths recorded, but those named, and
   each worker X10's conditions allow claimed in that unit); an
   order given again after a reconnect (acted on once); `project start-again` and `intent
-  start-again` for a removed machine (refused, with the way out); W2 changing the machine
+  start-again` for a removed machine (refused, with the way out); W2a changing the machine
   while the manager runs (refused).
