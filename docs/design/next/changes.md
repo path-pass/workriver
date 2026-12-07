@@ -7,7 +7,7 @@ revision 3's ledger.
 
 # Revision 3.6
 
-One thing: the user's decisions 170 to 185. **[delivery.md](delivery.md) is written anew
+One thing: the user's decisions 170 to 186. **[delivery.md](delivery.md) is written anew
 from five needs and seven facts, and a mechanism is in it only where a need is named for
 it.** Revision 3.5 gave delivery explicit states; its mechanism kept every waiting thing
 in the database and had the sidecar ask for the next, and each race between the two

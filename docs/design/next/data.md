@@ -361,7 +361,7 @@ not ended ([runtime.md](runtime.md) section 12.4). A worker's row is made by wha
 | `runs_model?`, `runs_version?` | What the harness of the present start reports it really runs; emptied when a new start is claimed |
 | `runs_mode?` | The session mode the harness of the present start reports, where it reports one (an ACP agent); shown on the agent's row, never set or checked by workriver ([sidecar.md](sidecar.md) 10.2); emptied with the two above |
 | `session?` | The harness's own session id; kept across starts, since a launch resumes it. A manager's is emptied when its machine is changed (section 2) |
-| `generation` INTEGER, `turn` INTEGER | The number of the present start, and its turn. The turn only goes up within a start; a new start begins at 0. A row never started has `generation` 0; its first start is 1 |
+| `generation` INTEGER, `turn` INTEGER | The number of the present start, and its turn. The turn only goes up within a start; a new start begins at 0. A row never started has `generation` 0; its first start is 1. The page shows the number on the agent's line, and 0 is how it shows "never started" (decision 186) |
 | `launch_try?` INTEGER | A manager only: the project's `start_try` last taken up, at a claim of a start and when the user's close of it is written. Only a higher try starts the manager again after a failed launch or the user's close; a close of workriver's own does not move it |
 | `start_error?` | Why the last launch failed; emptied when a new start is claimed |
 | `state` | `starting` / `idle` / `working` / `blocked` / `lost` / `stopped` / `closed` |

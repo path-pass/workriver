@@ -507,9 +507,9 @@ The intent's agents, and one agent's output beside its line.
 
 **The list** (R12), on the left part of the middle: the teamlead first, then the workers by
 name; each a line: the agent's mark, its name, its role (teamlead, worker, blind worker),
-its state in words, and its actions. On hover or focus: its harness, the model asked and
+its state in words, **its start number** (`agent.generation`, the count of its starts; decision 186), and its actions. On hover or focus: its harness, the model asked and
 what it really runs (`runs_model`, `runs_version`; "not reported"), the session mode it
-reports when it reports one (`runs_mode`), its start number, since
+reports when it reports one (`runs_mode`), since
 when. "copy id". A click shows its output beside the list.
 
 **The line's state, the first row that holds** (data.md `agent.state`; sidecar.md 2.6,
@@ -522,7 +522,7 @@ when. "copy id". A click shows its output beside the list.
 | 3 | A close accepted that cannot complete: `starting` past the launch deadline, and its machine cannot end the sidecar ([services.md](services.md) 6.2) | "closing: it cannot complete: it did not come up" | orange | "end its processes" (below) |
 | 4 | A close written (the fence) that has not taken effect: its delivery `waiting` or `begun`, also while the row already says `closed` | "closing…", with the close's state (section 9); while `starting`: "closing…: it closes as soon as it has started" | amber | none |
 | 5 | `closed`, its close `failed` with processes still running | "closed; N processes are still running", with the list (the rule for those with no marker, below) | orange | "end these processes" (below) |
-| 6 | `closed` | "closed by you / by its teamlead / by workriver"; a role's row that was never started ([data.md](data.md) 6.1: no start yet, so nobody closed it): "not started" | neutral | a manager: "start again" (W6, the project open). A teamlead: "start again" (W13) **only while its team is neither `finished` nor `stopped`** (permissions.md W13; the same condition as row 11). A worker: none, and nobody else can either: "it stays closed" |
+| 6 | `closed` | "closed by you / by its teamlead / by workriver". **With start number 0** (a role's row never started, [data.md](data.md) 6.1) the line says no state: nobody closed it, and the 0 beside it says that it never started (decision 186: no word and no state of its own for that) | neutral | a manager: "start again" (W6, the project open). A teamlead: "start again" (W13) **only while its team is neither `finished` nor `stopped`** (permissions.md W13; the same condition as row 11). A worker: none, and nobody else can either: "it stays closed" |
 | 7 | `starting` | "starting" | amber | close |
 | 8 | `lost`, no binding for 45 s while its lock is held | "its sidecar does not answer" | orange | close |
 | 9 | `lost`, the sidecar gone and its harness still running | "its sidecar is gone; its harness process is still running" | orange | close |

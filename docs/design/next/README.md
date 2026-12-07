@@ -285,6 +285,22 @@ In the user's words. The numbers are the ones the decisions were recorded under.
 | — | The manager's decisions in the fix rounds of the agents' runtime, 2026-12-03 (not the user's) | **The report three bindings in a row ended on is passed over**, as read past with its fault logged (the binding's normal end breaks the count). **A position is in a file identity**: (the file's identity, sequence number) per agent ([services.md](services.md) 5.1), so a copy put back or a file made again is read from its own start. Which processes a dead start left is not judged from the rows it wrote in the agent's file; what it left of its deliveries is said by the agent's next start from that file (decisions 170, 172). The file is the agent's: rows not yet sent are sent, and the next start goes on writing it. `harness.json` and `launch.json` are records of processes and are read as before ([services.md](services.md) U16; the user's «b», section 3.4) | [sidecar.md](sidecar.md) §3.5, §8.2 |
 | — | The designer's readings from the base rules for slice N2.2, 2026-12-03 (not the user's) | ~~A stop carried out on a running turn with nothing to interrupt took effect~~: **withdrawn, wrong, replaced by decision 137.** The reading made the attempt and then called its having written nothing an effect; in that window the harness most likely runs the prompt. **Whatever answers "not known" for an agent owes the next look**: the runtime sends it, and the consumer keeps no timer for an agent the machine does not show dead. **A sweep that was started always reports its end, a failure included**; the consumer keeps no deadline for one. Left to the user: what the data service's process does when its consumer's thread has ended | [sidecar.md](sidecar.md) 4.5, 2.6, 12.1, 12.2 |
 
+**Numbers 154 to 169** are the user's decisions of 2026-12-04 to 2026-12-06 as the intent's
+record counts them. This table carries no row for them; the files that cite one have its
+words or its rule in the place named here. The others of that range are cited nowhere.
+
+| # | Day | What the files cite it for | Where it stands |
+|---|---|---|---|
+| 154 | 2026-12-04 | A process the tree or a session ties to a start is ended without its environment being read, and a workriver an agent started under itself is ended with it | [sidecar.md](sidecar.md) §6.0, §6.1; [runtime.md](runtime.md) §5 |
+| 161 | 2026-12-05 | The cautious mode for an answer on a Codex version the cases were not run on; lifted by the user on 2026-12-06 | [sidecar.md](sidecar.md) §14.4, row 19 |
+| 162 | 2026-12-05 | The Codex version the measurements are of | [sidecar.md](sidecar.md) §14.4, row 17 |
+| 163 | 2026-12-05 | The tests that need the real Codex are run when needed, without asking each time | [sidecar.md](sidecar.md) §14.4, row 14 |
+| 164 | 2026-12-05 | workriver sets nothing of Codex's question feature | [sidecar.md](sidecar.md) §14.4, row 18; §5.5 |
+| 165 | 2026-12-05 | The user is reminded when Codex's question feature is off; where the page shows it is N4's | [sidecar.md](sidecar.md) §14.1.3 |
+| 167 | 2026-12-05 | «测试应该记录usecase，输入什么给codex， 然后期待什么行为»: a harness's behaviour is tested by use cases, and nothing recorded is kept as evidence | [sidecar.md](sidecar.md) §14.1.3 |
+| 168 | 2026-12-05 | No CI until after the cutover to main; until then the cases are run by hand | [sidecar.md](sidecar.md) §14.1.3 |
+| 169 | 2026-12-06 | workriver does not verify what the harness did with an answer | The first row of the table below |
+
 **Decided by the user on 2026-12-06**, on what is sent to an agent and on the seam to a
 harness. Where a row above says otherwise, these hold.
 
@@ -306,7 +322,7 @@ harness. Where a row above says otherwise, these hold.
 | The user's decisions U1 to U26, with their words in [services.md](services.md) section 1 | One database on one always-on machine, behind one data service that holds every record and runs every rule; a page service; a machine service on every machine, a process of its own. The user signs in on the page with a password; the command line carries nothing of the user's. The client is a window given the page service's URL and runs no workriver command. The merge queue and resending are deleted. A machine service that restarts restarts its sidecars, ending those of before itself (decision 88 changes for that case). Which processes a dead start left is not judged from the rows it wrote in the agent's file (what it left of its deliveries is said by the agent's next start: decisions 170, 172). The file is the agent's: rows not yet sent are sent, and the next start goes on writing it. `harness.json` and `launch.json` are records of processes and are read as before. "Generation" is only the number of a start. A sidecar's notices go up the machine service's one WebSocket; the sidecar's own file keeps its SQL in the sidecar's package. An expired authentication (ssh's or a harness's, every 20 hours) is shown under "needs you" and the user renews it; the client says when it cannot reach the page service | [services.md](services.md); [sidecar.md](sidecar.md) §1, §2.6, §4.1 |
 
 **Decided by the user on 2026-12-07**, on how a thing sent to an agent reaches it. Where a
-row above says otherwise, these hold. 171 to 178 and 180 to 185 answer the designer's
+row above says otherwise, these hold. 171 to 178 and 180 to 186 answer the designer's
 questions on [delivery.md](delivery.md).
 
 | # | The user | What it decides | Where |
@@ -327,6 +343,7 @@ questions on [delivery.md](delivery.md).
 | 183 | Of the four places the designer listed where a state comes from elsewhere than the agent's own sidecar: «4条都可以» | The four stay. A machine that is cut off shows its agents lost ([services.md](services.md) §6.3). An expired sign-in is one "needs you" line per machine and harness, with how many agents carry it ([page.md](page.md) §7.2; services.md U26). A machine's harness is shown out of quota while an agent there is ([data.md](data.md) `machine_harness`). The idle reminders look at the team's state ([runtime.md](runtime.md) §6). The first is a state taken from the machine's connection; the other three are sums or conditions and conclude nothing of one agent from another, so decision 182 stands beside them | As named |
 | 184 | Of a manager whose machine is changed and changed back, which does again what its old file still held to do; asked «会丢消息？» (the manager's answer: nothing is lost, things are repeated): «换机器再会回来可以重复。 标注成已知问题» | A known issue, of decision 175's class. No mechanism | [delivery.md](delivery.md) §8 |
 | 185 | Of where a manager runs: «这个项目在哪台机器上 需要这个设置？ 或者说需要设置的是manager在哪台机器上 不是项目？»; to the manager's proposal that the field moves from the project to the manager and the page names it so: «改» | The machine a manager runs on is a field of the manager's own agent row, set by the user, the always-on machine by default, changed while the manager is closed or stopped. `project.machine_id` goes; a project is on no machine. Changes U23 in where the field is held. The designer's: the command `manager machine`, its row W2a, the page's words "where the manager runs" | [data.md](data.md) §2, §6.1; [permissions.md](permissions.md) W2a; [page.md](page.md) |
+| 186 | Of the page's word for a role never started, asked whether "not started" is right: «那就代数» | The manager's reading: the page shows an agent's start number, the count of its starts, on the agent's line; 0 says it never started. No word and no state of its own for "never started". The designer's: at 0 the line shows no state word, so that it does not read as closed by somebody | [page.md](page.md) §5.3; [data.md](data.md) `agent.generation` |
 
 ## 4. Architecture
 

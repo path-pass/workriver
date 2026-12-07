@@ -4,7 +4,7 @@ How a thing sent to an agent (a message, an answer to an approval or a question,
 close, a take-back) gets to it, and how its sender learns what became of it. The main
 document is [README.md](README.md). This file starts from the needs and the facts; a
 mechanism is here only where a need is named for it. The user's decisions it rests on are
-170 to 185 in [README.md](README.md) section 3.4, with his words.
+170 to 186 in [README.md](README.md) section 3.4, with his words.
 
 ## 1. The needs
 
@@ -242,7 +242,7 @@ row that is not ended:
 
 | Beside it | From |
 |---|---|
-| The agent's state when it is not running: starting, stopped, closed (a role never started is a closed agent with no start, [data.md](data.md) 6.1), cut off since when, its sidecar does not answer | The agent's row |
+| The agent's state when it is not running: starting, stopped, closed (a role never started is a closed agent with start number 0, which the page shows, [page.md](page.md) 5.3), cut off since when, its sidecar does not answer | The agent's row |
 | A waiting message's place among the agent's waiting messages, and how long it has waited | The rows' two numbers and the time written. It is the order the sidecar will take them in, by R4 |
 | How long a delivery has been in progress; past 30 s for a message, the hint that the agent may be stuck (decision 149) | The time `begun` was recorded |
 | That the agent's harness cannot be used now, why and since when | The agent's row ([runtime.md](runtime.md) section 6) |
