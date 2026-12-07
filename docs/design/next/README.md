@@ -297,8 +297,8 @@ words or its rule in the place named here. The others of that range are cited no
 | 163 | 2026-12-05 | The tests that need the real Codex are run when needed, without asking each time | [sidecar.md](sidecar.md) §14.4, row 14 |
 | 164 | 2026-12-05 | workriver sets nothing of Codex's question feature | [sidecar.md](sidecar.md) §14.4, row 18; §5.5 |
 | 165 | 2026-12-05 | The user is reminded when Codex's question feature is off; where the page shows it is N4's | [sidecar.md](sidecar.md) §14.1.3 |
-| 167 | 2026-12-05 | «测试应该记录usecase，输入什么给codex， 然后期待什么行为»: a harness's behaviour is tested by use cases, and nothing recorded is kept as evidence | [sidecar.md](sidecar.md) §14.1.3 |
-| 168 | 2026-12-05 | No CI until after the cutover to main; until then the cases are run by hand | [sidecar.md](sidecar.md) §14.1.3 |
+| 167 | 2026-12-06 | «测试应该记录usecase，输入什么给codex， 然后期待什么行为»: a harness's behaviour is tested by use cases, and nothing recorded is kept as evidence | [sidecar.md](sidecar.md) §14.1.3 |
+| 168 | 2026-12-06 | No CI until after the cutover to main; until then the cases are run by hand | [sidecar.md](sidecar.md) §14.1.3 |
 | 169 | 2026-12-06 | workriver does not verify what the harness did with an answer | The first row of the table below |
 
 **Decided by the user on 2026-12-06**, on what is sent to an agent and on the seam to a
