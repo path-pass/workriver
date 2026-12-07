@@ -4,7 +4,7 @@ How a thing sent to an agent (a message, an answer to an approval or a question,
 close, a take-back) gets to it, and how its sender learns what became of it. The main
 document is [README.md](README.md). This file starts from the needs and the facts; a
 mechanism is here only where a need is named for it. The user's decisions it rests on are
-170 to 181 in [README.md](README.md) section 3.4, with his words.
+170 to 182 in [README.md](README.md) section 3.4, with his words.
 
 ## 1. The needs
 
@@ -209,7 +209,7 @@ Each line is what the rules give. None is a rule.
 | A take-back, and the entry is begun or ended | Nothing changes. The page shows the message's own state and that the take-back came too late | R3, R5 |
 | A take-back while the machine is cut off | It does not arrive. The sidecar may begin the message meanwhile; when the machine is back the entry says what happened | R2 |
 | The quota is used up, or the harness's sign-in has expired: a turn fails "cannot be used now" | Section 5. The message that started the turn is to do again unless the model had answered it; every minute the sidecar asks or tries while a message is to do; when the harness can be used again the agent goes on with that same message, by itself | R4, R5 |
-| The same, and no message is to do (the turn failed after the model had answered) | Decision 181, no second rule: nothing is asked and the agent does nothing until a message comes; that message is asked or tried at once. Until then the page shows the agent with "its harness cannot be used" and the reason, also after the cause is gone, unless another agent of that machine and harness gets a turn through ([runtime.md](runtime.md) section 6) | R4 |
+| The same, and no message is to do (the turn failed after the model had answered) | Decision 181, no second rule: nothing is asked and the agent does nothing until a message comes; that message is asked or tried at once. Until then the page shows the agent with "its harness cannot be used" and the reason, also after the cause is gone: the fact is its own sidecar's to end, and nothing of it is concluded from another agent (decision 182; [runtime.md](runtime.md) section 6) | R4 |
 | A higher level is written while lower ones wait | It goes first at the next moment the agent is free, never before the message that is begun. A lower level that keeps being passed over waits; starvation is not handled (decision 109) | R4 |
 | A second stop of one turn; a second answer to one request; a second close | The second stop is `effect` at once when the first's interrupt was written. The second answer is `not_done`, `request_ended`. The second close ends as the first does | Section 5 |
 | The user stops a turn and writes nothing | The agent is free and goes on with the next to-do message (decision 110) | R4 |

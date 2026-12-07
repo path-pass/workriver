@@ -208,7 +208,7 @@ in one transaction.
 | S3 | `pending` added | A request of its agent | X19: opens an `approval` row. A request of a turn that was running when the team ended is opened too. X9 for the message to the user |
 | S4 | `pending` settled | A request of its agent | X19: `approval.settled`; X7 for the answer it is evidence for |
 | S5 | `entry` | A delivery of its agent | X7: a delivery that is not ended takes what is stated; an ended one does not change |
-| S6 | `turn_ended` | A turn of its agent | X18: `agent.turn`; an end with `how: finished` and no `why` empties `unusable_reason` on every agent of that machine and harness, closed ones too ([runtime.md](runtime.md) section 6); nothing of a delivery |
+| S6 | `turn_ended` | A turn of its agent | X18: `agent.turn`; nothing of another agent and nothing of a delivery |
 | S7 | `closed` | Its agent | X18: `agent.closed`, `close_outcome`, once per start (an earlier start's outcome in the row does not count); **its tokens end**; X16. Nothing of a delivery: the close's own `entry`, stated before `closed`, ends it |
 | S8 | `notice`, `head` | Its agent | X9: a message for a classifier's refusal; the page is told the output grew |
 

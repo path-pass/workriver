@@ -296,10 +296,9 @@ The product records and shows:
   the adapter's list) and `agent.unusable_since`. The sidecar's `unusable` sets it (kept,
   not moved, when already set with that reason); the turn that failed ends after it as
   any failed turn, and the agent is `idle`.
-- **Cleared** by the agent's own `usable` (its read said so, or a turn of it got through),
-  or by a turn of any agent of that machine and harness that ends normally (`turn_ended`
-  with `how: finished` and no `why`), in the unit that applies it (12.3, S6), on every
-  agent there, closed ones too: one success shows the harness can be used.
+- **Cleared by the agent's own `usable` and by nothing else** (its read said so, or a
+  turn of it got through): decision 182. Each agent's fact is its own sidecar's; nothing
+  of one agent is concluded from another's turn.
 - **Who is told, by reason.** `quota`: one message when the fact is set, in the task's
   thread to the teamlead (an agent with no task: the intent channel; a blind worker:
   always its review's thread; the teamlead itself: to the manager, in the same place; a
@@ -312,14 +311,10 @@ The product records and shows:
   do**: the one whose turn failed before the model said anything, or one that came after.
   With none (the turn failed after the model had answered) nothing is asked and the fact
   stays, also after its cause is gone, until a message reaches the agent, which is asked
-  or tried at once, or another agent there gets a turn through; it gets no idle reminder
+  or tried at once (decisions 181, 182); it gets no idle reminder
   meanwhile. When the fact is cleared its reminders are as before (an idle one's counted
   from the clearing, above).
-- Not measured: whether a harness picks up a new authentication without a restart; that
-  the agents of one machine and one harness share one account, which clearing all of them
-  on one success assumes. A known consequence, with no check against it: a turn that
-  began before the cause and ends normally after it clears the fact though the harness
-  still cannot be used; the next failed turn sets it again. What is to be measured before
+- Not measured: whether a harness picks up a new authentication without a restart. What is to be measured before
   this is built is [delivery.md](delivery.md) section 10.
 
 ## 7. Recovery (direction, N2)
@@ -857,7 +852,7 @@ sidecar states each entry again. Then, per kind:
 | S2, S8 | `compacted`, `notice`, `head` | Nothing of `agent` | | |
 | S3, S4 | `pending` | Nothing of `agent`: `approval`, by X19 ([inputs.md](inputs.md) section 2.3) | | |
 | S5 | `entry` | Nothing of `agent` but, when an entry says a prompt began a turn above the row's, `turn` and `working`. The delivery it names (X7): a row that is not ended takes what is stated ([delivery.md](delivery.md) R6) | The delivery is of this agent | Changes an ended row; changes a delivery of another agent |
-| S6 | `turn_ended` | `turn`, upward only. `state` to `idle`, only when that turn is not below the row's and the row is `working` or `blocked`. With `how: finished` and no `why`, `unusable_reason` and `unusable_since` emptied on every agent of that machine and harness, closed ones and its own included, and the reminder deadline of each other one that is `idle` set from then (section 6). Nothing of any delivery | — | Changes the row for a turn below the row's |
+| S6 | `turn_ended` | `turn`, upward only. `state` to `idle`, only when that turn is not below the row's and the row is `working` or `blocked`. Nothing of `unusable_reason` (its own `usable` empties that, S2) and nothing of any delivery | — | Changes the row for a turn below the row's |
 | S7 | `closed` | `state` to `closed`, `closed_generation` with `close_outcome`, the tokens' end, in one unit. The close's delivery is ended by its own `entry`. With no close row for that start, who closed is workriver | Recorded once per start: it is skipped only when `closed_generation` is this start and `close_outcome` is set | Is taken as recorded because an earlier start's outcome is in the row |
 
 - When its harness dies, the sidecar settles what was tied to that process

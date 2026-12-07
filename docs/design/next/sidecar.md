@@ -2397,7 +2397,7 @@ The table and its conditions are runtime.md section 6. N2 builds the timer:
 
 - When a notice makes a row `idle`, the consumer sets that agent's deadline to the first
   threshold from `state_since`; when the first reminder is written, to the second. An idle
-  agent whose `unusable_reason` another's turn clears counts from the clearing instead
+  agent whose `unusable_reason` its own `usable` clears counts from the clearing instead
   (runtime.md section 6).
 - At the deadline the consumer runs X14 for that agent: one unit that reads the row, its
   tasks and its team again and writes the `reminder` row and its message, or nothing.
