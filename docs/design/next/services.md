@@ -1,7 +1,7 @@
 # next: one database behind one data service
 
 This file replaces "a database on every machine, joined by sync" ([data.md](data.md)
-sections 1, 2 and 5; [sync.md](sync.md) whole) with one database on one machine that is
+sections 1, 2 and 5; the former sync.md whole) with one database on one machine that is
 always on. The other files are written to agree with it; where one differs from this one,
 this one holds. The main document is
 [README.md](README.md).
@@ -59,7 +59,7 @@ Each says what a part is or what can be known. Sections 3 to 9 follow from them.
 | **S2** | **A machine service is what can touch things on its machine, and holds no record of the product.** It is a process of its own. It starts and ends processes, holds its sidecars' connections, reads the agents' files and the checkouts. It decides nothing: it authorizes nobody and keeps no state of a task, a message or a delivery. **Its sidecars live and end with it** | U2, U14, U15. It passes a `give` on to its sidecar or drops it; a close of a start whose sidecar is dead is its own to carry out ([delivery.md](delivery.md) R8) |
 | **S3** | **What a machine tells is one of three things.** **An event** cannot be read again: it is a row of a file on that machine before it is sent, it is sent in the file's order, and the data service keeps how far it has applied that file, in the unit that applies it. **A snapshot** says how things are now: it belongs to the connection it came on and is never replayed. **An observation** can be made again: it is written nowhere and made again. **The machine service is itself a teller**, of snapshots and observations of its own, beside what it passes on for its sidecars. What came of an order is none of the three: it is S4's report, by the order's id, as a sidecar's `entry` is by its delivery's | U3. All three are the sidecar's already: a notice "is an event row of the sidecar's file first" (sidecar.md:579-580); "`hello` is a snapshot and replay is history" (sidecar.md 3.5); a look at a process is made again (runtime.md 12.2) |
 | **S4** | **What the data service wants done on a machine waits as rows of the database.** It is given on that machine's connection only, after its commit, and again at every connection while it is owed; the machine acts once per id and reports what came of it | [delivery.md](delivery.md) R2 and R3, said of the machine service |
-| **S5** | **A machine that is cut off is one about which nothing new is known, and to which nothing can be given.** No command of an agent takes effect locally. What a sidecar was given before goes on from its file (decision 174). A lost connection records one thing only: the bindings it carried are gone. No other row changes | U3. A lost connection is never "dead" (sidecar.md:512) |
+| **S5** | **A machine that is cut off is one about which nothing new is known, and to which nothing can be given.** No command of an agent takes effect locally. What a sidecar was given before goes on from its file (decision 174). A lost connection records one thing only: the bindings it carried are gone. No other row changes | U3. A lost connection is never "dead" ([sidecar.md](sidecar.md) 2.5) |
 | **S6** | **A read is answered by whoever holds what is read.** Records and output: the data service. What exists only on a machine (a checkout's diff, a harness's frame as received, its processes, its load): that machine, and not at all while it is cut off | U4, U22 |
 | **S7** | **The page service holds no record.** It turns a request of the application into calls of the data service and tells the application the kind of what changed. Any number of applications may be open | U2, U21 |
 | **S8** | **Whatever can be made again has an identity made with it, and what refers to it names that identity.** A number counts only beside the identity it counts in. An agent's file, a connection, a start of an agent and a start of a machine service can each be made again. **A row written on a machine says who wrote it by such an identity, not by a credential**: a credential ends, what was written stays written | The rule for a file ("a position is a position in one file", sidecar.md 3.5) and for a connection ("never reused in the life of the daemon", runtime.md 12.1), carried to the output's rows and to a machine's connection |
@@ -149,7 +149,7 @@ under there, and so every process of that account. An ssh login on the always-on
 is a terminal there. Joining a machine is therefore the user's act and a grant of
 everything. An agent's token still says which agent it is, and the entry authorizes it as
 that agent; that is a rule for agents that follow the rules, "not a guard against a
-process of the same account" (runtime.md:173-174).
+process of the same account" ([runtime.md](runtime.md) 4.1).
 
 ### 4.1 The API between a machine service and the data service (U12, U13)
 
@@ -268,7 +268,7 @@ asks for a look only where it has seen nothing: at a connection's opening. There
 - **What an end does**: the sidecar bindings that connection carried are gone
   (section 6.3). On its side the machine service closes its sidecars' connections and
   answers a sidecar's connect with 503 until it is connected again, which a sidecar
-  already takes as "try again" (sidecar.md:499-500). The harness runs on, and the
+  already takes as "try again" ([sidecar.md](sidecar.md) 2.5). The harness runs on, and the
   sidecar's file records everything.
 - **When it is back**: the data service asks the machine to look at each agent it does
   not show closed, then sends what is owed (S4). Sidecars connect again and are given
@@ -397,7 +397,7 @@ refusal also says that work not pushed stays on the removed machine.
 ## 7. An agent's commands
 
 **An agent's command line talks to its own machine's service, which passes it on.** It
-is today's rule (runtime.md:40), and the command needs a place on its own machine to be
+is today's rule ([runtime.md](runtime.md) section 1), and the command needs a place on its own machine to be
 written before it is sent (S3).
 
 **A command that writes is an event: a row of the machine's command table first, whether
@@ -528,7 +528,7 @@ lines that name a thing is not a count of lines that will be deleted.
 
 | Where | Goes |
 |---|---|
-| [sync.md](sync.md) | The whole file (208 lines), but its premise that code travels by git |
+| sync.md | The whole file (208 lines), but its premise that code travels by git |
 | [data.md](data.md) | Sections 1, 2 and 5, and section 4's items 2 to 5 (244 of 659 lines); `owner` in every table and key; `hub`; the local tables of sync; `delivery_seen`; the four derived chat tables; the tables of the merge queue and `message.resend_of` (U10) |
 | [permissions.md](permissions.md) | 15 rows of sync and the page machine (L2 to L4; P1 to P6, P8; W35; X4, X15, X20, X21); W19 to W21 and W31 (U10) |
 | [README.md](README.md) | 11 of its 40 one-way doors (1 to 4, 10 to 13, 17, 26, 34); "page machine" on 218 lines of 13 files |
@@ -543,7 +543,7 @@ lines that name a thing is not a count of lines that will be deleted.
 
 | New | Rests on |
 |---|---|
-| The API under `/api/v1/` and its WebSocket; the ssh forward; heartbeat and reconnect | Nothing built. One hop of a kept-open ssh connection was measured at p95 13.7 ms (sync.md:33-34) |
+| The API under `/api/v1/` and its WebSocket; the ssh forward; heartbeat and reconnect | Nothing built. One hop of a kept-open ssh connection was measured at p95 13.7 ms (recorded in the former sync.md) |
 | The machine service as a process of its own | `agents/sidecars/` is the machine's half already: 3,002 lines and 1,011 of tests |
 | The runtime's seam as orders and reports | 23 call sites; `sweep` and `Swept` |
 | The command table, "kept", the one outcome beside the position, the notice of a refusal, `workriver kept` | The position rule of sidecar.md 3.5 |
@@ -560,7 +560,7 @@ Every step leaves the whole suite green. Steps 1 to 7 need one computer.
 | 1 | Facts out of `owner`: the machine columns are added and read |
 | 2 | One writer in chat: `pos` at the post |
 | 3 | One keeper, as far as two sides allow (done): delivery's states and rows as the delivery.md of then had them, held by a test of every combination (step 4's part (h) writes them again); leftover processes named by workriver's marker alone; a start's end written in one entry. **A thing and its delivery in one unit is not in it: the store refuses a unit that writes two sides, so it is step 4's** |
-| 4 | One store, one side. In this order, each part a merge that leaves the suite green: **(a)** the inventory's rows no code performs go, and the reactions' calls of `authorize` as workriver; **(b)** notices say the kind only (U21): places go from the store, the entry and the page; **(c)** the page machine goes: `hub`, serving, the three ways to serve, the chat routes' `hub`; **(d)** the store without streams or capture, `Side` and `owner` gone with every caller, and with them what is defined by two sides (the arrival of a message between sides and `message.ord`; the consumer's pass, position and units per side; the seed's second store; the tests that copy a stream), in one merge; **(e)** what one unit now allows: a channel's one message at a `pos` held by a unique key, "not here yet" gone from the reads and the refusals; **(f)** the walk that repaired the difference between two sides at a death goes; **(g)** all SQL into the store package, `store/`, and `workriver-store` folded into it (U6); **(h)** delivery as [delivery.md](delivery.md) has it, after (d) and before step 5 (below) |
+| 4 | One store, one side. Each part is a merge that leaves the suite green; their order is below the table. **(a)** the inventory's rows no code performs go, and the reactions' calls of `authorize` as workriver; **(b)** notices say the kind only (U21): places go from the store, the entry and the page; **(c)** the page machine goes: `hub`, serving, the three ways to serve, the chat routes' `hub`; **(d)** the store without streams or capture, `Side` and `owner` gone with every caller, and with them what is defined by two sides (the arrival of a message between sides and `message.ord`; the consumer's pass, position and units per side; the seed's second store; the tests that copy a stream), in one merge; **(e)** what one unit now allows: a channel's one message at a `pos` held by a unique key, "not here yet" gone from the reads and the refusals; **(f)** the walk that repaired the difference between two sides at a death goes; **(g)** all SQL into the store package, `store/`, and `workriver-store` folded into it (U6); **(h)** delivery as [delivery.md](delivery.md) has it (below) |
 | 5 | The machine service as its own process, reached through `/api/v1`: orders and reports, the heartbeat. Of delivery it carries two frames, `give` and `entry` |
 | 6 | The output at the data service |
 | 7 | An agent's commands through the machine service |
@@ -569,8 +569,9 @@ Every step leaves the whole suite green. Steps 1 to 7 need one computer.
 | Apart, in any order before 4 | The merge queue and resending deleted (U10); lists returned whole, after step 2 (U8) |
 | Apart, before 8 | Sign-in by password; the client as a window |
 
-**Step 4's parts (designer).** (a), (b) and (c) are taken off (d) and may be merged
-in any order before it; (d) cannot be divided: a write names its side, every synced row
+**Step 4's parts (designer). The order: (a), (b) and (c) in any order; then (d); then
+(h); then what is left of (e); then (f); then (g); then step 5.** (a), (b) and (c) are
+taken off (d); (d) cannot be divided: a write names its side, every synced row
 holds its `owner`, and the store checks each against the other, so the argument, the column
 and the check go together, and the code written for two sides cannot be compiled without
 them. Nothing temporary is kept between the parts: (d) writes a message's delivery row in
@@ -582,10 +583,14 @@ agent's row keeps taking its machine from that process until step 5, where the r
 written by the data service and takes the intent's machine ([data.md](data.md) section 2):
 the checks "on this machine" turn into orders to a machine there, not here.
 
-**Part (h), delivery (designer).** It comes after (d), which writes a message's delivery
-row in the unit of its post and need not carry over the code of what goes (a role's
-claim, the return to `waiting`), and before step 5, which puts these frames under
-`/api/v1/`, after which their shape is hard to change. (b), (c) and (g) do not touch it.
+**Part (h), delivery (designer).** It comes after (d). (d) makes the consumer one-sided
+and writes a message's delivery row in the unit of its post; **the delivery code of step 3
+and its test of every combination it moves as they are and rewrites nothing of them**, so
+they stay green unchanged, and (h) deletes them. It comes before (e), (f) and (g): what is
+left of (e) is the channel's one message at a `pos` (its take-back and its role's claim
+are (h)'s); (f) only deletes the walk, which after (h) nothing calls; and (g) moves the
+SQL that is then left, so none is moved that (h) writes again. It comes before step 5,
+which puts these frames under `/api/v1/`, after which their shape is hard to change.
 
 | | |
 |---|---|
@@ -595,14 +600,15 @@ claim, the return to `waiting`), and before step 5, which puts these frames unde
 | Merged code it replaces | Step 3's delivery module with its table by combination and that table's tests; the consumer's handling of `take`, `outcome`, `used` and of a dead start's deliveries; in the sidecar's core, the action record and the outcomes. Most of the table and its tests go, the rest is written again and is smaller. Not measured line by line |
 | Before it is built | The measurements of [delivery.md](delivery.md) section 10 |
 
-**The Codex adapter (branch `feat/n2-4-adapter`) and part (h).** The adapter's interface
-is what part (h) uses, unchanged: write a prompt, interrupt, write an answer, close, and
-the facts it gives. One thing goes before the branch is merged: its schedule of quota
+**The Codex adapter (branch `feat/n2-4-adapter`) and part (h).** What the adapter does
+for a prompt, an interrupt, an answer and a close stays. Its seam changes in one place,
+"cannot be used now" ([sidecar.md](sidecar.md) 8.2, section 10): its schedule of quota
 reads (`adapter/codex/quota.rs`: the `waiting` argument, the 30-minute timer, the reset
-time) and `Adapter::waits`. In their place the adapter names the reason of a turn that
-failed "cannot be used now" and offers the rate-limit read for the reason `quota`. With
-that the branch may be merged on the present core, before part (h); what part (h) writes
-again is the core under it, not the adapter.
+time) and `Adapter::waits` go; it names the reason of a turn that failed so, and makes
+the rate-limit read for the reason `quota` when the core asks. The branch makes that
+change now and **is merged with part (h)'s core, not on the present core**: the present
+core has no look once a minute and calls what goes, and a core written only for the time
+between would be thrown away.
 
 **Not in any step yet (designer).** [permissions.md](permissions.md) and
 [data.md](data.md) no longer have a project's approval mode (W2's part, W4,

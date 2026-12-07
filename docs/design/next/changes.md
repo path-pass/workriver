@@ -7,7 +7,7 @@ revision 3's ledger.
 
 # Revision 3.6
 
-One thing: the user's decisions 170 to 182. **[delivery.md](delivery.md) is written anew
+One thing: the user's decisions 170 to 183. **[delivery.md](delivery.md) is written anew
 from five needs and seven facts, and a mechanism is in it only where a need is named for
 it.** Revision 3.5 gave delivery explicit states; its mechanism kept every waiting thing
 in the database and had the sidecar ask for the next, and each race between the two
@@ -30,7 +30,7 @@ from first principles, and sketched a queue that is the sidecar's own.
 | Whose the "cannot be used" fact is | An expired sign-in was cleared on every agent of a machine and harness when a turn of any of them ended normally | Each agent's is set and ended by its own sidecar alone (decision 182) | runtime.md §6 |
 | An ended entry | The action record kept everything | It keeps its id and its result and loses its content (decision 178) | delivery.md §4 |
 | The reasons of "not done" | 12 codes over `no_effect` and `moot` | 6, under `not_done` | delivery.md §4 |
-| When a message took effect | At the first of three: the harness's echo, the model's first output, the end of the call that wrote it | At the model's first output; a turn that ends with none: `not_done`, `no_output` (decision 180) | delivery.md §5 |
+| When a message took effect | At the first of the harness's echo and the model's first output (the user's two), or, for a harness with no echo, the end of the call that wrote it | At the model's first output; a turn that ends with none: `not_done`, `no_output` (decision 180) | delivery.md §5 |
 
 # Revision 3.5
 

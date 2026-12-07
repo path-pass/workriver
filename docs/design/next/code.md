@@ -50,14 +50,13 @@ store uses read-only connections for them.
 4. A reaction that writes uses its own module's write, in its own unit of work. **One that wants something done by an agent writes the thing as a row and
    stops there**: no reaction calls a sidecar and waits, and none has a second step that
    acts on what a first one read. The thing is a delivery; the agent's sidecar
-   takes it when it fits and carries it out; the outcome comes back as a notice
+   is given it and carries it out when it can; what became of it comes back as an `entry`
    ([delivery.md](delivery.md); [runtime.md](runtime.md) section 12.1).
 5. **A reaction calls its own module's write and is not authorized at run time**: it is
    no principal and borrows nobody's rights. The rows of
    [permissions.md](permissions.md) section 7.3 describe what each reaction does, on what
    target, each with its test (checklist item 14, section 5).
-6. What waits is a row, not memory: a thing sent to an agent that waits is a `delivery` row `waiting`, **in the
-   database and nowhere else** (no queue in the data service's memory, none in the sidecar). **The same holds for an
+6. What waits is a row, not memory: a thing sent to an agent that waits is a `delivery` row `waiting` (no queue in the data service's memory). **The same holds for an
    effect outside the database**: a process to spawn is "an agent row `starting` with no
    spawn made for it"; an agent to close is "not `closed`, in a team that is `stopped`".
    What a write returns to its caller (the teamlead it claimed, the agents it found) only
@@ -83,7 +82,7 @@ store uses read-only connections for them.
 | | A finished team whose teamlead is idle, has no request pending and has no delivery waiting or in progress | Closes the teamlead |
 | | A gate whose predecessors are all delivered, its intent delegated and its team `working` | Makes it wait and posts to the user |
 | `inputs` | The approvals of an agent that closed or started again | Marks them gone |
-| `agents` | A delivery written for an agent whose sidecar is bound (the consumer, after the unit) | Sends `give`. Nothing is written |
+| `agents` | `Give`: a delivery written or voided, its agent's sidecar bound (the consumer; [runtime.md](runtime.md) 12.1 item 4) | Sends `give`. Nothing is written |
 | | A `hello` that binds (the consumer) | After S1's unit, `give`: every delivery of that agent that is not ended, to that agent's connection alone |
 | | An agent row `starting` whose start has no sidecar yet. Its team, if any, is not `stopped`; no close of that start was written | Issues the tokens in that unit. The order to start a sidecar is owed to the agent's machine from that row, given at every connection and acted on once per agent and start number ([services.md](services.md) 6.2) |
 | | For a row `starting`, the first report after the binding that the harness is up; a spawn error, `state stopped` or the child's exit before that report | Completes or fails the launch (X11). A teamlead's success moves only a `starting` team to `working`. A teamlead's failure makes a `starting` team `failed`; a `working` team stays `working` and keeps the reason |
@@ -165,7 +164,8 @@ the other layers; a module otherwise. Each says what state it owns and who may c
    runtime hands it the harness's events and does not write those rows.
 5a. **One module writes a delivery's state**: `delivery` owns the `delivery` table. Nobody
    else writes it, and after the unit that writes the row `delivery` changes it only by
-   what an `entry` states ([delivery.md](delivery.md) R6), in one function.
+   what an `entry` states ([delivery.md](delivery.md) R6) or, for a close of a start whose
+   sidecar is dead, the machine service's report (R8), in one function.
 6. **Storage is behind ports** (section 4.5). An owner's logic depends on its own port
    only, and names no backend. `rusqlite`, SQL, the table names of the data service's two
    files and of `machine.sqlite`, and the store's API are seen only by the store, and by
@@ -458,7 +458,7 @@ Every implementation task's review goes through this. It looks at ownership and 
 | 1 | Each mutable state has exactly one owner (section 4); other code goes through its functions. One port per owner; no port serves two |
 | 2 | State that can be read from the database is not kept a second time, in memory or in another table. Where a bound seems to need it, measurements show first why an index or a different query cannot meet that bound |
 | 3 | No structure that holds everything: a structure's fields belong to one state. The present `App` with 51 fields is the counter-example |
-| 4 | To wait for something, subscribe to it. A timer is a deadline that something owns, never a way to look again. **Nothing in the data service calls a sidecar and waits**: what is sent to an agent is a delivery row, the sidecar takes it when it fits, and the outcome is a notice ([delivery.md](delivery.md); [runtime.md](runtime.md) section 12.1). **Nothing in the data service waits for an agent to be idle either** |
+| 4 | To wait for something, subscribe to it. A timer is a deadline that something owns, never a way to look again. **Nothing in the data service calls a sidecar and waits**: what is sent to an agent is a delivery row, the sidecar is given it and carries it out when it can, and what became of it is an `entry` ([delivery.md](delivery.md); [runtime.md](runtime.md) section 12.1). **Nothing in the data service waits for an agent to be idle either** |
 | 5 | A lock where single ownership with a channel will not do, with the state it guards named; never held across an await. **No step is decided in one unit and carried out after a wait.** What a sidecar says is so is written by the data service's one consumer, from its one queue; a command or a reaction writes a request and its receipt, never that. No handling of the consumer waits for another process, and there is no task per agent |
 | 6 | Every write is in a unit of work and goes through its owner's port. In the store: only on the file's one write connection |
 | 7 | No write transaction across an external wait: accept, act, record |
@@ -468,7 +468,7 @@ Every implementation task's review goes through this. It looks at ownership and 
 | 11 | No limit, cut or budget against a runaway agent. No workflow rule made a product rule (recorded and shown only). Idle reminders are not workflow |
 | 12 | No two mechanisms side by side; nothing for the old system's data; no switch kept for later |
 | 13 | A task's `agent_id` is a row of `agent`. A blind review's is a worker made for it; no code reads a task's state to decide what an agent may reach |
-| 14 | Behaviour is tested through the real entry: one case per row of the permission inventory; a kill at each boundary (before commit, after commit, after the external write, before the record) leaves a correct state after restart. **Tests of an external effect count the effects on the stand-in, not the action ids.** No test that greps the source for names |
+| 14 | Behaviour is tested through the real entry: one case per row of the permission inventory; a kill at each boundary (before commit, after commit, after the external write, before the record) leaves a correct state after restart. **Tests of an external effect count the effects on the stand-in, not the ids.** No test that greps the source for names |
 | 15 | UI text through the i18n dictionaries; three languages in step |
 | 16 | The storage boundary (section 4.5). An owner's logic names no backend and nothing a backend is made of. A port's signature is in its owner's terms: nothing of item 4 in it (a machine is a named field), and no general query (no SQL fragment, no filter built by the caller, no row type shared by two owners). A closure uses only the unit or view it was given and has no effect outside it. A watcher only hands on the notice, after commit and outside the lock. No port method is `async`. A method that leans on the backend says so in a `Needs:` line. A port method takes its owner's witness, so a call from outside the owner does not compile (4.5 item 2). No backend written as a stand-in for tests |
 | 17 | Dependencies (section 4.1). Nothing is written by hand that a maintained crate with a fine licence does without notably adding size or memory; each new dependency is named in the delivery with its licence, its maintenance and why it is needed. Ids come from the `uuid` crate, through one function |

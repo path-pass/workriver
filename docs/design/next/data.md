@@ -70,7 +70,7 @@ names it. **[one-way]**
 - **No order is taken from ids or clocks.** Where an order matters it is a stored integer
   given when the row is written: `pos` for messages ([chat.md](chat.md) section 3.1); for
   deliveries the order number and the written number ([delivery.md](delivery.md) section
-  6); for an agent's output the order of its files and the `seq` in each (section 6.2).
+  5); for an agent's output the order of its files and the `seq` in each (section 6.2).
   There is no tie-break by `created_at` or `id` anywhere. **[one-way]**
 
 ## 4. Transactions
@@ -144,7 +144,7 @@ configuration, and cannot be removed (services.md section 10).
 | `command_outcome?` | The outcome of that last command: `recorded` with the result, or `refused` with the reason. Asked again for the command at the position, the data service gives it; the next command's unit replaces it |
 
 **`counter`** — key: `name`. `next` INTEGER. One row, `delivery`: the written numbers of
-deliveries, moved in the unit that writes a delivery's row ([delivery.md](delivery.md) section 7).
+deliveries, moved in the unit that writes a delivery's row ([delivery.md](delivery.md) R4).
 
 **`project`** `+u`
 
@@ -321,17 +321,16 @@ request.
 | Column | | Written by, and when |
 |---|---|---|
 | `kind` | `message` / `answer` / `stop` / `close` | When written. Never changes |
-| `thing_id` | The id of the `message`, the `approval_answer` or the `agent_order`. For a thing with no input row (a teamlead's stop or close, workriver's own close): an id made for it | When written. Never changes |
+| `thing_id` | The id of the `message`, the `approval_answer` or the `agent_order`. For a thing with no input row (a teamlead's stop or close, workriver's own close): an id made for it. **The `id` of the frames** (`give`, `entry`) is made from the row's key and from nothing else, in the one function that writes a `give`: `prompt:<thing_id>/<the message's recipient>` for a message, `order:<thing_id>` for a stop or an answer, `close:<thing_id>` for a close ([sidecar.md](sidecar.md) 3.4); an `entry` is matched to its row by `agent_id` and that text | When written. Never changes |
 | `origin` | `row`: the thing has a row of its own. `local`: this row is the whole thing | When written |
 | `by?` | For `local`: who asked (an agent's id, `workriver`) | When written |
 | `agent_id` | The agent. Never empty: a role is one agent for its life ([delivery.md](delivery.md) section 4) | When written. Never changes |
-| `generation?`, `turn?`, `request?` | The object as named. An answer: the start and the request. A stop: the start and the turn. A close: the start. A message names none; its `turn` is the turn its entry states | When written; a message's `turn` with the entry's statement |
+| `generation?`, `turn?`, `request?` | The object as named. An answer: the start and the request. A stop: the start and the turn. A close: the start. A message names none; its `generation` and `turn` are those its entry states, the start its evidence came in and the turn of that start | When written; a message's two with the entry's statement |
 | `order_no` INTEGER | The order number, **copied from the thing's own row** (for `local`: computed in the writing unit). It is here so that one index orders by it; the port's write does not take it: it copies it from the thing's own row in the same statement | When written. Never changes |
 | `no` INTEGER | The written number, from the `delivery` counter | In the unit that writes the row. Never changes |
 | `state` | `waiting` / `begun` / `effect` / `not_done` / `unknown` / `taken_back` | The data service, from the sidecar's statements: a row that is not ended takes what is stated, an ended row never changes ([delivery.md](delivery.md) R6). Written ended only by chat, for a recipient that may not read the message's place |
 | `reason?` | Why, for `not_done`: `refused` / `no_output` / `turn_ended` / `request_ended` / `cannot_read` / `not_visible` | With the state |
-| `void_at?` | A message only: when its sender took it back. The row is given again with it; the entry's statement says whether it was taken back or had begun | The unit of the take-back, which decides nothing else |
-| `begun_at?` | When `begun` was recorded | With that statement |
+| `begun_at?` | When `begun` was recorded; emptied when the row goes back to `waiting`. A `give` says `begun` of a row whose state is `begun` | With the statement |
 | `created_at`, `updated_at` | The table's own two times (section 6). **"How long it has waited" is read from `created_at`; "in progress for how long" from `begun_at`.** For display only, on the data service's clock; they order nothing | The store |
 
 Indexes (the SQLite backend's; **[two-way]**):
@@ -347,27 +346,29 @@ section 1.2); an answer, a stop and a close have no receipt: their row is `deliv
 **`agent`** `+u`. A manager's row is made with its project and a teamlead's with its
 intent (decision 176), before any start: a role is one row for its life, and replacing
 who holds it is a new start that does not resume, with `harness`, `model` and `session`
-set at that start. A worker's row is made by what starts it.
+set at that start. **A role's row is made `closed`, with `generation` 0**, and with no
+`machine_id`, `harness`, `dir`, `session` or `started_by`: its first start sets them as
+every start does, and it may be started as any closed agent with no close of it that is
+not ended ([runtime.md](runtime.md) section 12.4). A worker's row is made by what starts it.
 
 | Column | |
 |---|---|
 | `project_id`, `intent_id?` | A manager has no intent |
 | `role` | `manager` / `teamlead` / `worker` |
-| `machine_id` | The machine it runs on: its project's for a manager, taken at each claim of a start; its intent's for a teamlead and a worker (section 2) |
+| `machine_id?` | The machine it runs on: its project's for a manager, taken at each claim of a start; its intent's for a teamlead and a worker (section 2) |
 | `blind_task_id?` | **The blind review this worker was made for.** Written with the row by `task assign --new` ([permissions.md](permissions.md) T6a) and never changed or emptied, by a new start, a resume, the task's delivery or its drop. Empty for every other agent. It is what makes the agent a blind worker: the column identifies its principal and names the task whose thread it can read, and no other task can be assigned to it |
 | `name`, `harness?`, `model?`, `dir?` | What it was started with; a role's row has none before its first start |
 | `runs_model?`, `runs_version?` | What the harness of the present start reports it really runs; emptied when a new start is claimed |
 | `runs_mode?` | The session mode the harness of the present start reports, where it reports one (an ACP agent); shown on the agent's row, never set or checked by workriver ([sidecar.md](sidecar.md) 10.2); emptied with the two above |
 | `session?` | The harness's own session id; kept across starts, since a launch resumes it. A manager's is emptied when its project's machine changes (section 2) |
-| `generation` INTEGER, `turn` INTEGER | The number of the present start, and its turn. The turn only goes up within a start; a new start begins at 0 |
+| `generation` INTEGER, `turn` INTEGER | The number of the present start, and its turn. The turn only goes up within a start; a new start begins at 0. A row never started has `generation` 0; its first start is 1 |
 | `launch_try?` INTEGER | A manager only: the project's `start_try` last taken up, at a claim of a start and when the user's close of it is written. Only a higher try starts the manager again after a failed launch or the user's close; a close of workriver's own does not move it |
 | `start_error?` | Why the last launch failed; emptied when a new start is claimed |
 | `state` | `starting` / `idle` / `working` / `blocked` / `lost` / `stopped` / `closed` |
 | `state_since` | |
 | `unusable_reason?`, `unusable_since?` | That its harness cannot be used now, why (`quota`, `sign_in`) and since when; absent otherwise. A fact beside the state, not a state. Set in the unit that applies the sidecar's `unusable`, and kept, not moved, when already set with that reason. Emptied by the agent's own `usable` and by nothing else (decision 182); a new start does not empty it. For `sign_in`, "needs you" has one line per machine and harness while an agent there, not closed, carries it ([delivery.md](delivery.md) section 5; [runtime.md](runtime.md) section 6; [services.md](services.md) U26) |
-| `started_by` | An agent id, `human`, or `workriver` |
+| `started_by?` | An agent id, `human`, or `workriver` |
 | `closed_generation?`, `close_outcome?` | The start whose close is accounted for, and its outcome, JSON, of that close and of no other: three lists, `ended`, `alive`, `unverifiable` ([runtime.md](runtime.md) section 5), each process as pid, start time and marker, so that a sweep can name it. Written together in the unit that records the close's outcome (the sidecar's `closed`, the sweep's end, the data service's own attempt); they stay until the next close is accounted for. **Who closed it is the close's delivery row's**: the row has no fence of its own |
-| `ended_turn?` INTEGER | The latest turn of the present start whose end the row recorded (S6's `turn_ended`, S2's `idle`). It stays when the row becomes `lost`, so a lost connection does not erase that the turn ended. Emptied when a new start is claimed |
 
 A start writes the row as `starting` with its new start number **before** anything is
 spawned: that row is the launch's claim. A user's or teamlead's close while it is
@@ -408,7 +409,7 @@ the data service keeps it.
 | `models?` | JSON: the models the harness offers, when it says. For reference only; never used to refuse |
 | `seen_at` | When it was last detected |
 | `passed_version?`, `check_result?`, `check_summary?`, `checked_at?` | The behaviour test: the last version that passed; the latest run's outcome and, for a failure, its summary |
-| `quota`, `quota_seen_at?` | `ok` / `exhausted`: `exhausted` while an agent of that machine and harness carries `unusable_reason` `quota`; the last limit met |
+| `quota_seen_at?` | When an agent of that machine and harness last reported `unusable` with reason `quota`, written in the unit that applies it. That the harness is out of quota now is not stored: it is read, as "an agent there, not closed, carries `unusable_reason` `quota`" |
 | `questions?` | Codex only: `on` / `off`, whether its question feature is set in the user's Codex configuration, read there read-only at the machine service's start and on "detect again"; empty when it cannot tell. The one value of that file that is kept ([sidecar.md](sidecar.md) 14.1.3) |
 
 Written from what the machine service reports at its start, on "detect again", and when a
@@ -461,8 +462,8 @@ caller its own agent's rows.
 
 **`action`** — the machine service's record of its own acts (services.md 5.2, 6.2), in
 `machine.sqlite`: per order's id, the mark written before the act and the outcome beside it
-after. Asked again by the id, the machine answers from this row. Its shape is the sidecar's
-`action` table, with one row per id ([sidecar.md](sidecar.md) section 4.1).
+after. Asked again by the id, the machine answers from this row. The table is in
+[sidecar.md](sidecar.md) section 4.1.
 
 An agent's file, its events and its entries are the sidecar's
 ([sidecar.md](sidecar.md) section 4). An ended entry keeps its id and its result and

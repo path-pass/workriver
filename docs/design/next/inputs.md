@@ -17,7 +17,8 @@ the gate answer and the sweep.
 ## 1. The shared shape
 
 **Every row here is written by the data service** ([services.md](services.md) S1), and an
-input and what became of it are written in one unit: nothing arrives later.
+input and its other row (a delivery `waiting`, or a receipt) are written in one unit. A
+delivery's state then follows its sidecar's statements ([delivery.md](delivery.md) R6).
 
 ### 1.1 One row for the input, one row for what became of it **[one-way]**
 
@@ -43,10 +44,10 @@ Every input carries: **[one-way]**
 
 | The page | A delivery ([delivery.md](delivery.md) section 4) | A receipt (a gate answer, a sweep) |
 |---|---|---|
-| **not delivered** (with what stands beside it: the agent's state when it is not running, the machine cut off, its place among the agent's waiting messages and how long it has waited; or the reason of a `not_done`) | `waiting`; `not_done` | A sweep whose machine has not taken it up |
+| **not delivered** (with what stands beside it: the agent's state when it is not running, the machine cut off, its place among the agent's waiting messages and how long it has waited; or the reason of a `not_done`) | `waiting`; `not_done` with any other reason | — |
 | **in progress** | `begun` | `accepted` (a sweep only) |
 | **took effect** (an approval's answer reads "answered: <option>": the answer's exchange with the harness is complete (for a reply: its write is done), or the harness said the request is over; nothing of what came of it, sidecar.md 5.5) | `effect` | `confirmed`, with the result |
-| **did not take effect**, with the reason | `not_done`, `refused` | `not_accepted` |
+| **did not take effect**, with the reason | `not_done`, `refused` or `no_output` | `not_accepted` |
 | **cannot be confirmed** (rare) | `unknown` | — |
 
 `taken_back` is shown as "taken back". Nothing is sent again.
@@ -121,8 +122,9 @@ decision 125; [delivery.md](delivery.md) section 9).
 - **Only a message can be taken back, and only while it is `waiting`** (the user's
   decisions 111 and of 2026-12-06). A gate answer, an approval answer, a stop, a close and
   a sweep are carried out as written; none has a `void_at`.
-- The user asks to take a message back: the request sets `void_at` on the message's row,
-  and the message is given again, now void. A message has one recipient, so it is all or
+- The user asks to take a message back: the request sets `void_at` on the message's row
+  ([chat.md](chat.md) section 2; its delivery has no such column), and the message is
+  given again, now void. A message has one recipient, so it is all or
   nothing.
 - **The unit that sets it decides nothing** (decision 173). The agent's sidecar states
   which it was: `taken_back` when the entry was still to do; the message's own state when
@@ -175,7 +177,9 @@ An answer is a delivery of kind `answer` ([delivery.md](delivery.md)); there is 
 `approval_receipt`. Its object is the request: `(agent, start, request)`.
 
 - **Refused when it is written**: an option that is not offered, or an
-  answer that does not fit the form. No delivery exists.
+  answer that does not fit the request's recorded form. No delivery exists. This is the
+  one place that check is made; `cannot_read` is the sidecar's alone, for an answer its
+  adapter cannot address to the harness's request.
 - **The writing unit does not look at the request's state.** An answer to a request that
   is not open any more (answered, withdrawn, or of a start that is over) is `not_done`,
   `request_ended`, as the sidecar states it ([delivery.md](delivery.md) section 5). So
@@ -334,7 +338,7 @@ the close is accounted for):
 
 A close that took effect, and a stop that took effect, leave a message in the agent's place
 ([chat.md](chat.md) section 7); the close's message says what is left when something is.
-A stop that is `not_done` and a sweep leave none. The page asks once before a close and not
+A sweep leaves none. The page asks once before a close and not
 before a stop.
 
 ## 3. What is not an input
@@ -362,8 +366,8 @@ answer and the sweep in the same situations, and what the user does.
 | Situation | Gate answer | Sweep | What is sent to an agent: the page, and the user |
 |---|---|---|---|
 | Online, the agent free | Receipt `confirmed`, `pass` or `fail`, in one transaction: completes the gate, posts to the teamlead, writes the receipt, all or nothing. The gate card shows the answer; this "needs you" clears | Receipt `confirmed`, each process's outcome; no message. Each named process is checked at the signal | "not delivered", "in progress", "took effect" (an answer: "answered: <option>", the card closed when its request is settled). A stop with no turn running: "not delivered: that turn has ended". After a close that left processes the user sweeps what is listed |
-| A turn is running | The gate does not wait for anyone. Its notice to the teamlead is a message of level 1 and waits its turn: "not delivered" | `confirmed`, per process, whatever the turn does | A message: "not delivered", its place among the waiting and how long; the user takes it back, or stops the turn. An answer, a stop and a close are not held behind it |
-| B is cut off, and comes back | `confirmed` or `not_accepted` at once: the gate is a record, not on B. Its notice waits as a message | `accepted`, owed to B, carried out when it is back. Nothing is signalled while cut off | Every input is written at once ([services.md](services.md) 6.3). "not delivered: B cut off since …", or, for what B's sidecar was given before the cut, "in progress" until B is back (decision 174). A close is not carried out by any other machine |
+| A turn is running | The gate does not wait for anyone. Its notice to the teamlead is a message of order number 1000 and waits its turn: "not delivered" | `confirmed`, per process, whatever the turn does | A message: "not delivered", its place among the waiting and how long; the user takes it back, or stops the turn. An answer, a stop and a close are not held behind it |
+| B is cut off, and comes back | `confirmed` or `not_accepted` at once: the gate is a record, not on B. Its notice waits as a message | `accepted`, owed to B, carried out when it is back. Nothing is signalled while cut off | Every input is written at once ([services.md](services.md) 6.3). "not delivered: B cut off since …", or, for what B's sidecar stated begun before the cut, "in progress" until B is back (decision 174). A close is not carried out by any other machine |
 | The target is gone | `not_accepted`: `already_answered`, `not_waiting`, `intent_abandoned`, `no_target`; result empty. "did not take effect" with the reason | `confirmed`; a named process that is gone is `ended`, one that no longer matches is not signalled and is `unverifiable` | A message to an agent that is closed, or whose team is stopped: "not delivered" beside the agent's state; it stays so (decision 171) and the user may take it back. An answer whose request ended: "not delivered: the request has ended"; the card is already closed |
 | A take-back | — | — | "take-back asked" (1.5); then "taken back", the message struck through, and no notice to anybody; or that it came too late and the message's own state. Then the user writes a new message if the effect is unwanted, or stops the turn |
 | The connection between B and the data service drops, or the data service restarts | Written whole or not at all; none can be written while the data service is down | Owed again, acted on once per id: a recorded outcome is kept; one cut short is done with the outcome written beside its mark, "interrupted", nothing sent; one never begun runs on the list it was first asked with | As "B is cut off" |

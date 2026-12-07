@@ -522,7 +522,7 @@ when. "copy id". A click shows its output beside the list.
 | 3 | A close accepted that cannot complete: `starting` past the launch deadline, and its machine cannot end the sidecar ([services.md](services.md) 6.2) | "closing: it cannot complete: it did not come up" | orange | "end its processes" (below) |
 | 4 | A close written (the fence) that has not taken effect: its delivery `waiting` or `begun`, also while the row already says `closed` | "closing…", with the close's state (section 9); while `starting`: "closing…: it closes as soon as it has started" | amber | none |
 | 5 | `closed`, its close `failed` with processes still running | "closed; N processes are still running", with the list (the rule for those with no marker, below) | orange | "end these processes" (below) |
-| 6 | `closed` | "closed by you / by its teamlead / by workriver" | neutral | a manager: "start again" (W6, the project open). A teamlead: "start again" (W13) **only while its team is neither `finished` nor `stopped`** (permissions.md W13; the same condition as row 11). A worker: none, and nobody else can either: "it stays closed" |
+| 6 | `closed` | "closed by you / by its teamlead / by workriver"; a role's row that was never started ([data.md](data.md) 6.1: no start yet, so nobody closed it): "not started" | neutral | a manager: "start again" (W6, the project open). A teamlead: "start again" (W13) **only while its team is neither `finished` nor `stopped`** (permissions.md W13; the same condition as row 11). A worker: none, and nobody else can either: "it stays closed" |
 | 7 | `starting` | "starting" | amber | close |
 | 8 | `lost`, no binding for 45 s while its lock is held | "its sidecar does not answer" | orange | close |
 | 9 | `lost`, the sidecar gone and its harness still running | "its sidecar is gone; its harness process is still running" | orange | close |
@@ -1014,10 +1014,10 @@ section 4) map onto the words; a gate answer and a sweep have a receipt.
 | Words | Look | A delivery | A receipt | Beside the words |
 |---|---|---|---|---|
 | **not delivered** | Neutral, a hollow dot | `waiting` | A sweep its machine has not taken up | What stands beside a row that is not ended ([delivery.md](delivery.md) section 9), the first that holds: the agent's state when it is not running ("the agent is closed", "stopped", "starting", "its sidecar does not answer"); "desk-mini cut off"; that its harness cannot be used (5.3 rows 12, 12a); else its place and its wait: "2nd in line · 3 min". "Take back" on the user's own message, then "take-back asked" (7.1) |
-| **not delivered**, ended | Neutral, a crossed dot | `not_done`, but `refused` | — | The reason (below). Nothing to do: it is over |
+| **not delivered**, ended | Neutral, a crossed dot | `not_done`, but `refused` and `no_output` | — | The reason (below). Nothing to do: it is over |
 | **in progress** | Amber, a moving dot (still under "reduce motion"), and how long | `begun` | `accepted` (a sweep) | "in progress · 2 min", from the time `begun` was recorded; the agent's state or "desk-mini cut off" when it is not running or cut off; on hover, when it was begun |
 | **took effect** | Water | `effect` | `confirmed` | By kind (below) |
-| **did not take effect** | Neutral | `not_done`, `refused` | `not_accepted` | The reason (below) |
+| **did not take effect** | Neutral | `not_done` with `refused` or `no_output` | `not_accepted` | The reason (below) |
 | **cannot be confirmed** | Orange | `unknown` | — | "cannot be confirmed", the agent's present state, and a link to its output since |
 | **taken back** | Struck through | `taken_back` | — | — |
 

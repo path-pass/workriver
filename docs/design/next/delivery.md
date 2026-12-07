@@ -4,7 +4,7 @@ How a thing sent to an agent (a message, an answer to an approval or a question,
 close, a take-back) gets to it, and how its sender learns what became of it. The main
 document is [README.md](README.md). This file starts from the needs and the facts; a
 mechanism is here only where a need is named for it. The user's decisions it rests on are
-170 to 182 in [README.md](README.md) section 3.4, with his words.
+170 to 183 in [README.md](README.md) section 3.4, with his words.
 
 ## 1. The needs
 
@@ -12,7 +12,7 @@ mechanism is here only where a need is named for it. The user's decisions it res
 |---|---|
 | **N1** | A thing sent to an agent arrives. It is not lost |
 | **N2** | It is never done twice |
-| **N3** | A message is not pushed into a running turn |
+| **N3** | A message is not pushed into a running turn. Today's condition, not a principle of the user's (decision 116): lifting it later is one condition of "free" |
 | **N4** | Its sender sees what became of it |
 | **N5** | A stop, a close and an answer act while the agent is busy |
 
@@ -40,9 +40,9 @@ them and add none.
 | **R3** | **The sidecar knows a delivery by its id.** One it has no entry for becomes an entry. One it has keeps its entry; from a repeat it takes only `void`. Either way it states the entry as it now is | N2: sending twice does nothing twice |
 | **R4** | **Only the sidecar decides when, and which first.** An entry is carried out when the condition of its kind holds (section 5). Among those whose condition holds: the smaller order number first, then the smaller written number. Both numbers are the delivery's own, given when it is written; nothing else compares them | N3, N5, F1. The user: «这个优先级的判断逻辑只保留在sidecar这里» |
 | **R5** | **"Begun" is durable in the file before the first byte goes to the harness, and a begun entry is begun again only when the harness itself said that it did not run it.** When the harness process it was written to is gone and its evidence did not come, it ends `unknown` | N2, F4, F5. Where "not lost" and "not twice" cannot both be kept, "not twice" is kept and the sender is told |
-| **R6** | **The sidecar states its entries, and the data service records what is stated and judges nothing itself.** A row that is not ended takes what is stated; an ended row never changes. A statement that was lost is made again at the next `hello`, because R2 sends that delivery again. **Nothing compares the two lists and nothing repairs one from the other**: the database only lags behind the file (decision 179) | N4, N1 |
+| **R6** | **The sidecar states its entries, and the data service records what is stated and judges nothing itself.** A row that is not ended takes what is stated; an ended row never changes. A statement that was lost is made again at the next `hello`, because R2 sends that delivery again. **Nothing compares the two lists and nothing repairs one from the other**: the database only lags behind the file (decision 179), because one process writes the file at a time (F6), its statements arrive in order on one connection, and after a new connection every delivery that is not ended is given and stated again. The one state not written from a statement is R8's | N4, N1 |
 | **R7** | **An entry belongs to the agent, not to one start of it.** A new start goes on with the to-do entries, and R5 holds for the begun ones. What names a turn or a request of a start that is over cannot be done any more | N1, N2, F6 |
-| **R8** | **A close is carried out by whatever can touch the start: its sidecar, and once that is dead, the machine service** | N5, F2. It is the one kind whose object outlives the sidecar |
+| **R8** | **A close is carried out by whatever can touch the start: its sidecar, and once that is dead, the machine service**, whose report that it ended what that start left is what the data service records the close `effect` from | N5, F2. It is the one kind whose object outlives the sidecar |
 
 And one rule that is the user's decision, not a consequence: **whoever sent a delivery that
 ended `not_done` or `unknown` is told by one system message** (section 9).
@@ -80,9 +80,11 @@ was never started: it waits.
   rows already.
 - **The reasons of `not_done`**: `refused` (the harness answered the write with an error), `no_output` (a message's turn
   ended and the model had given no output),
-  `turn_ended` (a stop), `request_ended` (an answer), `cannot_read` (an answer that does
-  not fit its request, or a kind this sidecar does not know), and `not_visible`, which
-  only the writer gives (below).
+  `turn_ended` (a stop), `request_ended` (an answer), `cannot_read` (this sidecar cannot
+  carry it out as written: a kind it does not know, an answer its adapter cannot address
+  to the harness's request; whether an answer fits the request's recorded form is checked
+  when it is written, [inputs.md](inputs.md) 2.3), and `not_visible`, which only the
+  writer gives (below).
 - **Whoever writes a delivery may write it already ended.** Chat does so for a recipient
   that may not read the message's place (a blind worker @-ed outside its review's thread):
   `not_done`, `not_visible`. Nothing else is written ended.
@@ -103,14 +105,16 @@ was never started: it waits.
   harness is not known to be unusable now (below); no close is begun. This is N3, and "one message at a
   time" is part of it, not a rule beside it.
 - **The sidecar looks at its entries whenever something happens to it**: a frame arrives,
-  the harness says something, a timer comes due. It is the only writer of its file, so it
-  has nothing to poll.
+  the harness says something, a timer comes due. It is the only writer of its file, so
+  between two of these there is nothing to find; the one timer of its own is the minute
+  below.
 - **A stop, an answer and a close are not held behind anything** (N5): their conditions do
   not ask whether a turn runs.
 - **When the harness process is gone** (it died, a close ended it, or a new start opens the
   file after its sidecar died), one function settles what was tied to that process: a
-  begun entry without evidence ends `unknown` (R5); a to-do stop or answer ends `not_done`
-  (R7); **a to-do message stays to do** (R7).
+  begun message, answer or stop without evidence ends `unknown` (R5); a to-do stop or
+  answer ends `not_done` (R7); **a to-do message stays to do** (R7); a close of that
+  start, to do or begun, ends `effect`: what it asks is so.
 - **When the harness cannot be used now** (decision 177: one rule, not one per kind of
   error). A turn that fails with an error its adapter recognizes as "cannot be used now"
   (the quota is used up, the sign-in has expired, and the like: the adapter's list) was
@@ -134,8 +138,8 @@ Between the data service and a sidecar, passed on by the machine service as they
 
 | Frame | Direction | Carries | When |
 |---|---|---|---|
-| `give` | Down | Deliveries, each `{id, kind, what, order_no, no, void, begun}`. `what` is the content: a prompt's text; a stop's start and turn; an answer's start, request and answer; a close's start. `begun` is what the database has of it | After the commit that wrote or voided a delivery: that one. After every `hello`: all of the agent's that are not ended, in one frame, sent also when there are none (it is what binds the connection, [sidecar.md](sidecar.md) 2.3) |
-| `entry` | Up | `{id, state, result?, reason?, turn?}`: one entry of the file as it is, after its commit | When an entry is made, begun or ended; and for each delivery of a `give` |
+| `give` | Down | Deliveries, each `{id, kind, what, order_no, no, void, begun}`. `what` is the content: a prompt's text; a stop's start and turn; an answer's start, request and answer; a close's start. `void`: the message was taken back. `begun`: the row's state is `begun` | After the commit that wrote or voided a delivery: that one. After every `hello`: all of the agent's that are not ended, in one frame, sent also when there are none (it is what binds the connection, [sidecar.md](sidecar.md) 2.3) |
+| `entry` | Up | `{id, state, result?, reason?, generation?, turn?}`: one entry of the file as it is, after its commit. The start and the turn are those its evidence came in (R7: the entry is the agent's, so a later start may be the one that states it) | When an entry is made, begun, put back to do or ended; and for each delivery of a `give` |
 
 - The machine service passes a `give` to the agent's sidecar if one is connected and drops
   it if none is. It answers nothing and keeps nothing: the next `hello` brings a `give`
@@ -143,9 +147,11 @@ Between the data service and a sidecar, passed on by the machine service as they
 - **A delivery in a `give` that the file has no entry for, and that says `begun`**, was
   begun in a file that is gone. Its entry is made ended, `unknown` (R5).
 - **A statement the data service receives twice, late, or from another start than the
-  present one** is handled by R6 alone: the file is the agent's, one process writes it at a
-  time (F6), and an entry's result is set once, so every statement of one entry agrees with
-  every other. A statement for a row that is ended changes nothing.
+  present one** is handled by R6 alone: a row that is not ended takes it, an ended row
+  does not. That is enough because the file is the agent's and one process writes it at a
+  time (F6): what is stated is the entry as it is, the statements of one connection arrive
+  in order, and a new connection begins with every not-ended delivery stated again. An
+  `entry` is taken from the connection bound to its agent, whatever start made the entry.
 - The other frames of the connection (`hello`, the agent's state, `unusable` and `usable`,
   turns, requests, the output's position) are not delivery's and stay ([sidecar.md](sidecar.md) section 3).
 
@@ -177,7 +183,7 @@ close's id; its report ends the close `effect` (R8; [services.md](services.md) 6
 sidecar that is neither connected nor known dead: the close waits, and nothing is ended on
 a guess.
 
-**A take-back** is not a delivery of its own. It sets `void` on the message's row, and the
+**A take-back** is not a delivery of its own. It sets the message's `void_at` ([chat.md](chat.md)), and the
 message is given again, now void. The sidecar ends a to-do entry `taken_back`; an entry
 begun or ended stays what it is. Either way it states the entry, and the page shows which
 it was; there is no answer before that (decision 173). Only a message can be taken back.
@@ -204,7 +210,7 @@ Each line is what the rules give. None is a rule.
 | A close is written while the agent is starting | It waits. The first `give` after `hello` carries it; it has the smallest number, so the sidecar closes and starts no harness. A launch that never connects is known dead at its deadline, and the line above holds | R4, R8 |
 | A sidecar holds its lock and does not answer | Everything waits. Ending it is the user's sweep, as now | R6 |
 | A role's holder is replaced | A close of the present start, then a start that does not resume, with the harness and the model it is given. The same agent, the same file: the lines for a close and for a new start | R7 |
-| A take-back, and the message has not reached a sidecar | The row is `waiting` and void. The first sidecar that is given it ends it `taken_back` without doing it | R3 |
+| A take-back, and the message has not reached a sidecar | The row is `waiting` and void. The first sidecar that is given it ends it `taken_back` without doing it. **For an agent that is closed or was never started that is its next start: until then the page shows "take-back asked"**, and the message is not done meanwhile. Taking back is decision 171's own way out of a message left waiting for a closed agent, so this is seen often; it is the lag of R6, shown | R3 |
 | A take-back, and the entry is to do | `taken_back` | R3 |
 | A take-back, and the entry is begun or ended | Nothing changes. The page shows the message's own state and that the take-back came too late | R3, R5 |
 | A take-back while the machine is cut off | It does not arrive. The sidecar may begin the message meanwhile; when the machine is back the entry says what happened | R2 |
@@ -235,7 +241,7 @@ row that is not ended:
 
 | Beside it | From |
 |---|---|
-| The agent's state when it is not running: starting, stopped, closed, cut off since when, its sidecar does not answer | The agent's row |
+| The agent's state when it is not running: starting, stopped, closed (a role never started is a closed agent with no start, [data.md](data.md) 6.1), cut off since when, its sidecar does not answer | The agent's row |
 | A waiting message's place among the agent's waiting messages, and how long it has waited | The rows' two numbers and the time written. It is the order the sidecar will take them in, by R4 |
 | How long a delivery has been in progress; past 30 s for a message, the hint that the agent may be stuck (decision 149) | The time `begun` was recorded |
 | That the agent's harness cannot be used now, why and since when | The agent's row ([runtime.md](runtime.md) section 6) |
@@ -247,8 +253,8 @@ Each with what follows either way. None is relied on above.
 
 | The measurement | If yes | If no |
 |---|---|---|
-| Does a turn of Codex that failed "cannot be used now" ([sidecar.md](sidecar.md) 8.2) leave its prompt in the session, so that a retry adds a copy? | Where the adapter has a read, a message is written again only after the read said yes: the agent sees it twice, once. Where it has none, each minute's try adds a copy: then the tries of that reason are spaced further apart, or the copies are accepted; the user's to say with the number in hand | Nothing: a retry is the first write again |
+| Does a turn of Codex that failed "cannot be used now" ([sidecar.md](sidecar.md) 8.2) leave its prompt in the session, so that a retry adds a copy? | Where the adapter has a read, a message is written again only after the read said yes: the agent sees it twice, once. Where it has none, each minute's try adds a copy: then the tries of that reason are spaced further apart, or the copies are accepted; the user's to say with the number in hand | Nothing of copies: a retry is the first write again. **Either way, where there is no read each minute's try is a failed turn in the agent's output and a statement of begun and one of to do**: over a night of an expired sign-in, several hundred. The same choice: space the tries of that reason, or accept |
 | Is the read of the quota itself limited at once a minute? | Its interval is lengthened to what the harness allows | One minute |
 | Which reads does each harness have for the other errors (an expired sign-in)? | That reason is asked by its read | That reason is tried with the waiting message |
-| How long after a prompt does the model's first output come, on each harness? | It decides the threshold of the "may be stuck" hint of decision 149, which stays 30 s until measured | — |
+| How long after a prompt does the model's first output come, on each harness? | It decides the threshold of the "may be stuck" hint of decision 149, which stays 30 s until measured: if it comes later than that on a harness, the hint's threshold is raised for it | If it comes within 30 s everywhere, 30 s stays |
 

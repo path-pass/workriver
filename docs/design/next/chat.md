@@ -47,7 +47,7 @@ order number, and gives the form it is given to the agent in.
 | `recipient?` | **At most one**: `human`, `agent:<id>`, `manager`, `teamlead`; or none |
 | `pos` INTEGER | Its place in its channel, given when it is written (section 3.1) |
 | `order_no?` INTEGER | The order number of a message that has an agent or a role as its recipient: 1000 when the author is the user or the system, 2000 a manager, 3000 a teamlead, 4000 a worker ([delivery.md](delivery.md) section 5). **`post` computes it from the scope's `who`, once; nobody passes it and nothing changes it** |
-| `void_at?` | The user's request to take it back ([inputs.md](inputs.md) section 1.5) |
+| `void_at?` | The user's request to take it back ([inputs.md](inputs.md) section 1.5). The one column that says so: a `give` reads its `void` here, and the delivery row has none |
 
 - Insert only. No edit, no delete. `void_at` is the one column that changes; the
   unit that sets it decides nothing of the message's delivery
