@@ -10,10 +10,13 @@ use std::sync::{Arc, Mutex};
 
 use node::deliver::Keeper;
 use node::world::*;
+use node::deliver::thing;
 use workriver::access::Role;
 use workriver::merges::Way;
+use workriver::projects::{self, ProjectsStore, Source};
 use workriver::work::{Kind, WorkChanged};
 use workriver_chat::{Recipient, Who};
+use workriver_unit::Side;
 
 /// Every notice `watch` gives from now on, as it comes.
 fn heard<N: Send + 'static>(watch: impl FnOnce(Box<dyn Fn(N) + Send + Sync>)) -> Arc<Mutex<Vec<N>>> {
@@ -83,4 +86,30 @@ fn agents_name_an_agent() {
     w.worker(&t, &model("codex", None));
     let got = take(&notices);
     assert!(got.iter().any(|n| n.agents), "{got:?}");
+}
+
+#[test]
+fn projects_name_a_repository_and_a_machine() {
+    let w = World::new();
+    let notices = heard(|f| ProjectsStore::watch(w.n.b, f));
+    projects::add_repository(w.n.b, &w.user, &w.project, "docs", &Source::Remote { url: "https://example.org/docs.git".into() }).unwrap();
+    let got = take(&notices);
+    assert!(!got.is_empty() && got.iter().all(|n| n.repositories && !n.machines), "{got:?}");
+    projects::add_machine(w.n.b, &w.user, &node::mid("0193a000-0000-7000-8000-00000000000c"), "c").unwrap();
+    let got = take(&notices);
+    assert!(!got.is_empty() && got.iter().all(|n| n.machines && !n.repositories), "{got:?}");
+}
+
+/// The real delivery watcher: taking back a message in its queue is a notice of the
+/// deliveries.
+#[test]
+fn deliveries_name_a_message_taken_back() {
+    let k = Keeper::new();
+    let t = k.w.team("one");
+    let sent = k.post_at(&t.intent, None, Who::Human, Recipient::Agent(k.w.manager.id.clone()), "first");
+    k.arrive(&Side::Project);
+    let notices = heard(|f| k.d().watch(f));
+    k.on(&Side::Project, |d, u| d.take_back(u, &thing(&sent)));
+    let got = take(&notices);
+    assert!(!got.is_empty() && got.iter().all(|n| n.deliveries), "{got:?}");
 }

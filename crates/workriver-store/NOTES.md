@@ -43,7 +43,7 @@ to 3.4). Where the text could be read more than one way, this is how the code re
 
 9. **What a commit reports.** `write`, `apply` and `apply_whole` return a `Commit`: the
     stream, its new mark, the tables changed (not the keys: a whole content may hold every
-    row of a stream), and where each table's changed rows are (item 16). Sending notices is the business of the one holder of the `Store`:
+    row of a stream; item 16). Sending notices is the business of the one holder of the `Store`:
     `Sqlite`, which hands the changed tables to its `on_commit` listeners. If a listener
     panics, the panic hook receives the original panic and the dispatcher reports the
     failed listener on stderr. It continues with the remaining listeners and returns the

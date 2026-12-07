@@ -119,7 +119,7 @@ function ProjectMiddle({ address }: { address: Extract<Address, { kind: 'project
 
 function IntentMiddle({ address }: { address: Extract<Address, { kind: 'intent' }> }) {
   const { t } = useAppText()
-  const live = useLive(`intent:${address.intent}`, ['work', 'projects'], async life => {
+  const live = useLive(`intent:${address.intent}`, ['work', 'merges', 'projects', 'agents'], async life => {
     const [parts, m] = await Promise.all([calls.intent(address.intent), calls.machines()])
     // An earlier attempt names its present one: the end of the chain of attempts after it.
     const present = parts.intent.state === 'abandoned' && parts.intent.project === address.project ? await presentAttempt(parts.intent, life) : undefined

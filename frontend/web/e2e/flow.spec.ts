@@ -1,6 +1,6 @@
 // An intent's flow (page.md 5.1, 21.7's P3): a node sets the task's address and an address
-// (a chip's) picks its node; a change redraws only what it changed; a change in another intent
-// reads nothing of the open one; the line key folds and is remembered.
+// (a chip's) picks its node; a change redraws only what it changed; the line key folds and is
+// remembered.
 import { watchDeliveredNode } from '../perf/flowChecks'
 import type { Page } from '@playwright/test'
 import { project, signIn, type Daemon } from './daemon'

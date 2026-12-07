@@ -1225,12 +1225,18 @@ Each answers at once with the row written or the refusal with its code.
 - **One change stream** (`GET /api/changes`, server-sent events; R22): a notice says what
   kind of record changed; the page then reads; the stream carries no content.
 - **A notice carries only the kind of what changed** ([services.md](services.md) 4.3,
-  U21): chat (messages, deliveries, read positions), work, merges, projects, agents, an
-  agent's output, machines. **A view that cares about that kind reads again**: what only
-  grows (a conversation, an output) after the last position it has; a bounded list whole.
-  **A view reads at most once per 0.2 s, the first time at once**; notices during a read
-  make one more read after it. A hidden tab reads nothing; shown again it reads forward
-  from its position until it reaches the end (21.2 rule 4).
+  U21). The kinds are the six the stream sends: `work` (intents, teams, lines, tasks with
+  their dependencies, evidence and notes, findings), `merges` (merge requests and their
+  results), `agents` (agents, the harnesses found on each machine, reminders), `chat`
+  (messages, read positions), `deliveries` (the deliveries of messages) and `projects`
+  (projects with their per-machine settings, repositories, machines, to-dos). An agent's
+  output has no kind yet: it comes with the output's slice. **A view names every kind of what
+  it draws and reads again on a notice of one**: what only grows (a conversation, an output)
+  after the last position it has; a bounded list whole. **A view reads at most once per
+  0.2 s, the first time at once, and never twice at once**; a notice during a read or within
+  the 0.2 s makes one read when both are over, however many came. A hidden tab reads
+  nothing; shown again it reads forward from its position until it reaches the end (21.2
+  rule 4).
 - **Read when asked, never polled**: processes, the whole request, a diff, a long message,
   `raw`.
 - **Read on a timer while visible**: load, every 15 s on an open machine card ([two-way]).
