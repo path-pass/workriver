@@ -121,18 +121,13 @@ impl Changes {
             let c = Arc::clone(self);
             move || c.publish(kind)
         };
-        let f = to("work");
-        work::watch(b, Box::new(move || f()));
-        let f = to("merges");
-        merges::watch(b, Box::new(move || f()));
-        let f = to("agents");
-        agents::watch(b, Box::new(move || f()));
+        work::watch(b, Box::new(to("work")));
+        merges::watch(b, Box::new(to("merges")));
+        agents::watch(b, Box::new(to("agents")));
         let f = to("chat");
         workriver_chat::watch(b, Box::new(move |_| f()));
-        let f = to("deliveries");
-        parts.deliveries.watch(Box::new(move || f()));
-        let f = to("projects");
-        projects::ProjectsStore::watch(b, Box::new(move || f()));
+        parts.deliveries.watch(Box::new(to("deliveries")));
+        projects::ProjectsStore::watch(b, Box::new(to("projects")));
     }
 }
 

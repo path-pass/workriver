@@ -100,10 +100,7 @@ fn w1_the_user_makes_a_project_in_the_project_stream() {
     let n = Node::new(A);
     let here = n.here();
     let notices = n.project_notices();
-    let before = n.packets();
     let id = projects::add_project(n.b, &here, &n.user_caller(), &new_project("one")).unwrap();
-    // data.md 2: a project is the project stream's; one transaction, one packet.
-    assert_eq!(n.packets(), (before.0 + 1, before.1));
     assert_eq!(notices.take(), 1);
     let p = rd::show_project(&n, &n.user_caller(), &id).unwrap();
     assert_eq!((p.title.as_str(), p.state), ("one", ProjectState::Open));
@@ -173,7 +170,6 @@ fn w6_starts_the_manager_again_only_when_it_is_closed_or_stopped() {
 #[test]
 fn w3_a_project_has_a_list_of_repositories_and_one_is_a_list_of_one() {
     let w = world();
-    let before = w.n.packets();
     let one = projects::add_repository(w.n.b, &w.user, &w.other, "app", &remote("git@example.org:a/app.git")).unwrap();
     let only = rd::repositories(&w.n, &w.user, &w.other).unwrap();
     assert_eq!(only.iter().map(|r| &r.id).collect::<Vec<_>>(), vec![&one]);
@@ -186,8 +182,6 @@ fn w3_a_project_has_a_list_of_repositories_and_one_is_a_list_of_one() {
         ("app", &remote("https://example.org/app.git"), RepositoryState::Active),
         ("lib", &local, RepositoryState::Active)
     ]);
-    // Every repository row is the project stream's.
-    assert_eq!(w.n.packets(), (before.0 + 4, before.1));
     for p in w.others() {
         not_allowed(projects::add_repository(w.n.b, &p, &w.project, "x", &remote("https://example.org/u.git")));
     }
@@ -476,13 +470,10 @@ fn a_started_todo_is_never_written_again() {
 }
 
 #[test]
-fn start_is_one_packet() {
+fn start_is_one_unit() {
     let w = world();
     let t = projects::add_todo(w.n.b, &w.user, &w.project, &NewTodo { title: "share notes".into(), text: "a link to a note".into(), size: Some(Size::L) }).unwrap();
-    let before = w.n.packets();
     let started = projects::start_todo(w.n.b, &w.user, &t, &w.n.work(&w.here)).unwrap();
-    // data.md 6.1: one transaction in the project stream.
-    assert_eq!(w.n.packets(), (before.0 + 1, before.1));
     // The draft with the to-do's title, its text as the goal and its size.
     let i = w.n.b.read(|v| workriver::work::show_intent(w.n.b, v, &w.user, &started.intent)).unwrap();
     assert_eq!((i.title.as_str(), i.goal.as_str(), i.size, i.state, i.project.clone(), i.no), ("share notes", "a link to a note", Some(Size::L), workriver::work::IntentState::Draft, w.project.clone(), started.no));
@@ -519,9 +510,9 @@ impl TodoStarts<Sqlite> for NoCard<'_> {
 fn a_start_refused_in_any_part_writes_nothing() {
     let w = world();
     let t = add_todo(&w, &w.user, "share notes").unwrap();
-    let before = (w.n.packets(), todo(&w, &t));
+    let before = todo(&w, &t);
     invalid(projects::start_todo(w.n.b, &w.user, &t, &NoCard(w.n.work(&w.here))), "the card is refused");
-    assert_eq!((w.n.packets(), todo(&w, &t)), before, "no to-do started");
+    assert_eq!(todo(&w, &t), before, "no to-do started");
     let (intents, cards): (i64, i64) = w.n.raw().query_row("SELECT (SELECT count(*) FROM intent), (SELECT count(*) FROM message WHERE record_kind = 'todo')", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
     assert_eq!((intents, cards), (0, 0), "no draft, no card");
 }

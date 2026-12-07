@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use tempfile::TempDir;
 use workriver_chat::*;
 use workriver_store::rusqlite::{self, Connection, params};
-use workriver_store::{Schema, Sqlite, Streams, Table, Version, fault};
+use workriver_store::{Schema, Sqlite, Table, Version, fault};
 use workriver_unit::{Backend, Fault, FaultKind, Side};
 
 pub const X: &str = "0193a000-0000-7000-8000-0000000000bb";
@@ -59,7 +59,7 @@ pub fn team_of(_: &Sqlite, _: &<Sqlite as Backend>::View<'_>, i: &IntentId) -> R
 }
 
 /// Another owner's record, written in the same unit as a post (chat.md 4).
-const TASK: Table = Table { name: "task", columns: &["id", "owner", "thread_root"], key: &["id"], streams: Streams::Machine };
+const TASK: Table = Table { name: "task", columns: &["id", "owner", "thread_root"], key: &["id"] };
 
 fn step(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch(
@@ -86,7 +86,7 @@ pub type U<'a> = <Sqlite as Backend>::Unit<'a>;
 
 pub fn node(id: &'static str) -> Node {
     let dir = TempDir::new().unwrap();
-    let b = Arc::new(Sqlite::open(&dir.path().join("main.sqlite"), &mid(id), &schema()).unwrap());
+    let b = Arc::new(Sqlite::open(&dir.path().join("main.sqlite"), &schema()).unwrap());
     Node { chat: Chat::<Sqlite>::new(Arc::clone(&b), team_of), b, dir, me: id, ord: AtomicI64::new(0) }
 }
 
@@ -96,7 +96,7 @@ impl Node {
         let Node { dir, b, chat, me, ord } = self;
         drop(chat);
         drop(b);
-        let b = Arc::new(Sqlite::open(&dir.path().join("main.sqlite"), &mid(me), &schema()).unwrap());
+        let b = Arc::new(Sqlite::open(&dir.path().join("main.sqlite"), &schema()).unwrap());
         Node { chat: Chat::<Sqlite>::new(Arc::clone(&b), team_of), b, dir, me, ord }
     }
 

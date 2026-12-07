@@ -14,7 +14,7 @@ use workriver::ids::{AgentId, Fresh, IntentId, MachineId, MessageId, ProjectId};
 use workriver_chat::Chat;
 use workriver::projects::{self, Here, Machine, ProjectView, Repository, Todo};
 use workriver_store::rusqlite;
-use workriver_store::{Schema, Sqlite, Stream, View};
+use workriver_store::{Schema, Sqlite, View};
 use workriver_unit::{Backend, Fault, Read, Side};
 
 pub const A: &str = "0193a000-0000-7000-8000-00000000000a";
@@ -120,7 +120,7 @@ impl Node {
     pub fn new(machine: &str) -> Node {
         let dir = TempDir::new().unwrap();
         let me = mid(machine);
-        let shared = Arc::new(Sqlite::open(&dir.path().join("workriver.sqlite"), &me, &schema()).unwrap());
+        let shared = Arc::new(Sqlite::open(&dir.path().join("workriver.sqlite"), &schema()).unwrap());
         let b: &'static Sqlite = Box::leak(Box::new(Arc::clone(&shared)));
         let chat: &'static Chat<Sqlite> = Box::leak(Box::new(Chat::new(shared, |b: &Sqlite, v: &View<'_>, i: &IntentId| workriver::work::team_of(b, v, i).map(|r| r.map(|t| t.map(|(project, _)| project))))));
         let stand: &'static Stand = Box::leak(Box::new(Stand::new(b, chat, dir.path().to_path_buf())));
@@ -189,13 +189,6 @@ impl Node {
         rusqlite::Connection::open(self.stand.data.join("workriver.sqlite")).unwrap()
     }
 
-    /// How many packets each stream has: (P, this machine's).
-    pub fn packets(&self) -> (usize, usize) {
-        let r = self.b.read_handle();
-        let n = |s: &Stream| r.packets_after(s, 0).unwrap().unwrap().len();
-        (n(&Stream::PROJECT), n(self.b.machine()))
-    }
-
     /// How many notices `projects` sends from now on.
     pub fn project_notices(&self) -> Notices {
         let seen = Notices::default();
@@ -258,11 +251,4 @@ pub mod rd {
     pub fn project(n: &Node, id: &ProjectId) -> projects::Project {
         n.b.read(|v| projects::project(n.b, v, id)).unwrap().unwrap()
     }
-}
-
-/// Sends `stream` whole from one node to another, as the exchange will (the connection is
-/// N5's): what a second machine sees once the stream has arrived.
-pub fn copy(from: &Node, to: &Node, stream: &Stream) {
-    let whole = from.b.read_handle().build_whole(stream).unwrap();
-    to.b.apply_whole(&whole, workriver_store::Replace::Ordinary).unwrap();
 }

@@ -4,7 +4,7 @@
 //! result's machine is the row's `owner`; a result is keyed by its request and `owner`.
 
 use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
-use workriver_store::{Sqlite, Streams, Table, Unit, View, fault};
+use workriver_store::{Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
 use super::store::{MergeRequest, MergeResult, Outcome, Own, Port, RequestState, Way};
@@ -14,13 +14,11 @@ const MERGE_REQUEST: Table = Table {
     name: "merge_request",
     columns: &["id", "owner", "created_at", "updated_at", "line_id", "intent_id", "repository_id", "branch", "head_sha", "state"],
     key: &["id"],
-    streams: Streams::Machine,
 };
 const MERGE_RESULT: Table = Table {
     name: "merge_result",
     columns: &["request_id", "owner", "created_at", "repository_id", "request_sha", "outcome", "merged_sha", "how", "note"],
     key: &["request_id", "owner"],
-    streams: Streams::Machine,
 };
 
 /// The synced tables `merges` registers at schema version 1.

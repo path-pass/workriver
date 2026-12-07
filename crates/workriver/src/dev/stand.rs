@@ -49,8 +49,8 @@ impl Stand {
         Stand { b, chat, data, panic_once: AtomicBool::new(false), panic_posts: AtomicU32::new(0) }
     }
 
-    /// Whether a flag is set: `gate_closed`, `pending:<intent>`, `stale:<machine>`,
-    /// `waits:<agent>`, `void:<thing>`, `answered:<n>`, `ended:<n>`.
+    /// Whether a flag is set: `gate_closed`, `pending:<intent>`, `waits:<agent>`,
+    /// `void:<thing>`, `answered:<n>`, `ended:<n>`.
     pub fn flag(&self, view: &View<'_>, name: &str) -> Result<bool, Fault> {
         Ok(view.conn().query_row("SELECT 1 FROM stand_flag WHERE name = ?1", [name], |_| Ok(())).optional().map_err(fault)?.is_some())
     }
@@ -156,10 +156,6 @@ impl work::Others<Sqlite> for Stand {
 
     fn current(&self, view: &View<'_>) -> Result<bool, Fault> {
         Ok(!self.flag(view, "gate_closed")?)
-    }
-
-    fn stale(&self, view: &View<'_>, machine: &MachineId) -> Result<bool, Fault> {
-        self.flag(view, &format!("stale:{machine}"))
     }
 
     fn claim_teamlead(&self, unit: &mut Unit<'_>, project: &ProjectId, intent: &IntentId, lead: &Model, agent: Option<&AgentId>) -> Result<AgentId, Fault> {

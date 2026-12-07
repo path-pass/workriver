@@ -142,8 +142,6 @@ pub trait Others<B: Backend>: Send + Sync {
     fn texts(&self, view: &B::View<'_>, scope: &Scope, messages: &[MessageId]) -> Result<Vec<(MessageId, String)>, Fault>;
     /// `sync`: project state is current (inputs.md 1.6).
     fn current(&self, view: &B::View<'_>) -> Result<bool, Fault>;
-    /// `sync`: this copy of `machine`'s records is not based on the present schema.
-    fn stale(&self, view: &B::View<'_>, machine: &MachineId) -> Result<bool, Fault>;
     /// `agents`, X1: claims the launch of an intent's teamlead, in the caller's unit: its
     /// row `starting` with a new generation (of `agent` when it has one). Spawns nothing:
     /// `agents` finds the claim (X25). Returns its id.
@@ -619,8 +617,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
 
     /// W17 `intent done` (README 5.1): delegated, and as synced here: the team written by
     /// the intent's machine is `finished`; its handoff is here, in this intent's channel;
-    /// every agent of the intent is closed; no approval of them is
-    /// pending; and this copy of that machine's records is based on the present schema.
+    /// every agent of the intent is closed; and no approval of them is pending.
     pub fn done(&self, c: &Caller<'_, B>, id: &IntentId, note: Option<&str>) -> Result<(), Error> {
         self.intent_write(c, id, Action::IntentDone, |unit, _, row, mut intent| {
             let view = B::view(unit);
@@ -628,9 +625,6 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 return Err(Error::Invalid(Why::new("work.intent_not_delegated", format!("{row}: intent {id} is {:?}, not delegated", intent.state)).with("row", row.id).with("intent", &id)));
             }
             let machine = intent.machine.clone().ok_or_else(|| broken(format!("intent {id} is delegated to no machine")))?;
-            if self.others.stale(view, &machine)? {
-                return Err(Error::Invalid(Why::new("work.copy_not_based", format!("{row}: this copy of machine {machine}'s records is not based on the present schema")).with("row", row.id).with("machine", &machine)));
-            }
             let team = self.b.team(O, view, id, &machine)?;
             let Some(team) = team.filter(|t| t.state == TeamState::Finished) else {
                 return Err(Error::Invalid(Why::new("work.team_not_finished", format!("{row}: the team of intent {id} has not finished")).with("row", row.id).with("intent", &id)));

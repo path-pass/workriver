@@ -295,23 +295,6 @@ fn owed_gives_what_was_handed_to_the_generation_close_first() {
 }
 
 #[test]
-fn arrival_looks_from_the_start_once_when_its_bound_is_emptied() {
-    let k = Keeper::new();
-    let c = k.crew();
-    for i in 0..3 {
-        k.post(&c, Who::Human, Recipient::Agent(c.x.id.clone()), &format!("m{i}"));
-        k.post(&c, worker(&c), Recipient::Agent(c.x.id.clone()), &format!("w{i}"));
-    }
-    k.arrive(&k.me());
-    let count = || k.w.n.raw().query_row("SELECT count(*) FROM delivery", [], |r| r.get::<_, i64>(0)).unwrap();
-    assert_eq!(count(), 6);
-    k.w.n.raw().execute("DELETE FROM delivery_seen", []).unwrap();
-    k.arrive(&k.me());
-    assert_eq!(count(), 6, "what had arrived is found, not made twice");
-    assert!(k.w.n.b.is_derived("delivery_seen"));
-}
-
-#[test]
 fn a_waiting_answer_or_stop_goes_with_the_harness_and_a_message_stays() {
     // One entry for "the harness of this generation is gone", whichever way it is known: the
     // sidecar's `stopped`, its `closed`, or the generation known dead. A message waits for the

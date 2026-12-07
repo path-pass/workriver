@@ -1,10 +1,10 @@
-//! The SQLite backend (code.md 4.5): the store as a [`Backend`] for the owners' ports, and
-//! the stream API that `sync` uses through it, so that every commit reaches one hook.
+//! The SQLite backend (code.md 4.5): the store as a [`Backend`] for the owners' ports, so
+//! that every commit reaches one hook.
 //!
 //! The store's connection is not `Sync`, so the store is behind a lock; reads run beside it
-//! on read-only connections of their own. A unit is a [`WriteTx`] with the side it was
-//! opened for; a view is a connection inside a transaction: a write's, a reader's or an
-//! apply's. Writes are serial, so a closure runs once.
+//! on read-only connections of their own. A unit is the write connection inside the store's
+//! transaction, with the side it was opened for; a view is a connection inside a transaction:
+//! a write's or a reader's. Writes are serial, so a closure runs once.
 
 use std::cell::Cell;
 use std::io::Write;
@@ -13,17 +13,12 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 use rusqlite::{Connection, Transaction, TransactionBehavior};
-use workriver_unit::{Backend, Fault, FaultKind, MachineId, Side};
+use workriver_unit::{Backend, Fault, FaultKind, Side};
 
-use crate::apply::Applied;
 use crate::error::{Error, Result};
-use crate::local::{Commit, Packet};
 use crate::read::ReadHandle;
 use crate::registry::Schema;
 use crate::store::Store;
-use crate::stream::Stream;
-use crate::whole::{Replace, Whole};
-use crate::write::WriteTx;
 
 type Listener = dyn Fn(&[&str]) + Send + Sync;
 
@@ -52,44 +47,46 @@ impl Drop for Callback {
     }
 }
 
-/// One machine's main database as a backend.
+/// The daemon's main database as a backend.
 pub struct Sqlite {
     /// The write connection and everything that writes through it.
     store: Mutex<Store>,
     read: ReadHandle,
-    me: Stream,
     version: i64,
-    /// The local tables this store registers as derived (emptied by every whole-content
-    /// apply).
-    derived: Arc<[&'static str]>,
     listeners: RwLock<Vec<Arc<Listener>>>,
 }
 
-/// One write of the SQLite backend: the store's write transaction, the side it was opened
-/// for, and a view of the same connection, so the unit reads its own writes.
+/// One write of the SQLite backend: the write connection inside the store's transaction, the
+/// side it was opened for, and a view of the same connection, so the unit reads its own
+/// writes.
 pub struct Unit<'a> {
-    tx: &'a WriteTx<'a>,
     side: &'a Side,
     view: View<'a>,
 }
 
 impl<'a> Unit<'a> {
-    pub fn tx(&self) -> &WriteTx<'a> {
-        self.tx
-    }
-
-    /// The write connection, inside the store's transaction, under the store's guard.
+    /// The write connection, inside the store's transaction.
     pub fn conn(&self) -> &'a Connection {
         self.view.conn
     }
 
-    /// The owner every row this unit writes must carry.
-    pub fn owner(&self) -> &str {
-        self.tx.owner()
+    /// The text of the side this unit was opened for, which the `owner` column of the rows
+    /// it writes carries ([`owner_of`]).
+    pub fn owner(&self) -> String {
+        owner_of(self.side)
     }
 
     pub fn side(&self) -> &Side {
         self.side
+    }
+}
+
+/// The text of a side in an `owner` column: `hub` for the project's side, the machine's id
+/// for a machine's.
+pub fn owner_of(side: &Side) -> String {
+    match side {
+        Side::Project => "hub".to_string(),
+        Side::Machine(id) => id.as_str().to_string(),
     }
 }
 
@@ -102,7 +99,6 @@ impl<'a> View<'a> {
     pub fn conn(&self) -> &'a Connection {
         self.conn
     }
-
 }
 
 /// The closure's error, carried through the store's `From<Error>` bound.
@@ -121,21 +117,16 @@ impl Backend for Sqlite {
     type Unit<'a> = Unit<'a>;
     type View<'a> = View<'a>;
 
-    /// `Side::Project` writes the project stream, `Side::Machine` that machine's stream,
-    /// which must be this machine's. Runs `f` once.
+    /// Runs `f` once, in one write transaction.
     fn write<T, E: From<Fault>>(&self, side: &Side, f: impl Fn(&mut Unit<'_>) -> Result<T, E>) -> Result<T, E> {
         Callback::check()?;
-        let stream = match side {
-            Side::Project => Stream::PROJECT,
-            Side::Machine(id) => Stream::machine(id),
-        };
         let (out, tables) = {
             let store = self.store();
-            match store.write(&stream, |tx| {
+            match store.write(|conn| {
                 let _callback = Callback::enter();
-                f(&mut Unit { tx, side, view: View { conn: tx.conn() } }).map_err(Carried::Caller)
+                f(&mut Unit { side, view: View { conn } }).map_err(Carried::Caller)
             }) {
-                Ok((out, commit)) => (out, changed(&store, commit)),
+                Ok(done) => done,
                 Err(Carried::Store(e)) => return Err(Fault::from(e).into()),
                 Err(Carried::Caller(e)) => return Err(e),
             }
@@ -164,29 +155,18 @@ impl Backend for Sqlite {
 }
 
 impl Sqlite {
-    /// [`Store::open`], as a backend.
-    pub fn open(path: &Path, machine: &MachineId, schema: &Schema) -> Result<Sqlite> {
-        let store = Store::open(path, machine, schema)?;
-        let (read, me, version, derived) = (store.read_handle(), store.machine().clone(), store.schema_version(), Arc::clone(&store.derived));
-        Ok(Sqlite { store: Mutex::new(store), read, me, version, derived, listeners: RwLock::new(Vec::new()) })
-    }
-
-    /// Whether `table` is registered as derived in this store: an adapter that keeps derived
-    /// rows asks before it relies on their being emptied.
-    pub fn is_derived(&self, table: &str) -> bool {
-        self.derived.iter().any(|d| d.eq_ignore_ascii_case(table))
+    /// Opens (creating it if new) the database at `path`, migrated to the newest version of
+    /// `schema`, as a backend.
+    pub fn open(path: &Path, schema: &Schema) -> Result<Sqlite> {
+        let store = Store::open(path, schema)?;
+        let (read, version) = (store.read_handle(), store.schema_version());
+        Ok(Sqlite { store: Mutex::new(store), read, version, listeners: RwLock::new(Vec::new()) })
     }
 
     /// Calls `f` after each commit, outside the lock and on the committing thread, with the
-    /// names of the tables it changed: the synced ones of its packet, and the local ones a
-    /// write wrote (also when it made no packet). A listener only passes the notice on.
+    /// names of the tables whose rows it changed. A listener only passes the notice on.
     pub fn on_commit(&self, f: impl Fn(&[&str]) + Send + Sync + 'static) {
         self.listeners.write().unwrap_or_else(PoisonError::into_inner).push(Arc::new(f));
-    }
-
-    /// This machine's own stream.
-    pub fn machine(&self) -> &Stream {
-        &self.me
     }
 
     pub fn schema_version(&self) -> i64 {
@@ -197,55 +177,10 @@ impl Sqlite {
         self.read.clone()
     }
 
-    /// [`Store::rebase_own_project`].
-    pub fn rebase_own_project(&self) -> Result<()> {
-        self.store().rebase_own_project()
-    }
-
-    /// [`Store::apply`]; what it changed reaches the hook.
-    pub fn apply(&self, p: &Packet) -> Result<Applied> {
-        let applied = self.store().apply(p)?;
-        self.tell_applied(&applied);
-        Ok(applied)
-    }
-
-    /// [`Store::apply_verified`], the verification given a view of the apply's transaction.
-    pub fn apply_verified<E: From<Error>>(&self, p: &Packet, verify: impl FnOnce(&View<'_>) -> Result<(), E>) -> Result<Applied, E> {
-        let applied = self.store().apply_verified(p, |conn| {
-            let _callback = Callback::enter();
-            verify(&View { conn })
-        })?;
-        self.tell_applied(&applied);
-        Ok(applied)
-    }
-
-    /// [`Store::apply_whole`]; what it changed reaches the hook.
-    pub fn apply_whole(&self, w: &Whole, replace: Replace) -> Result<Commit> {
-        let commit = self.store().apply_whole(w, replace)?;
-        self.tell(&reported(&commit));
-        Ok(commit)
-    }
-
-    /// [`Store::apply_whole_verified`], the verification given a view of its transaction.
-    pub fn apply_whole_verified<E: From<Error>>(&self, w: &Whole, replace: Replace, verify: impl FnOnce(&View<'_>) -> Result<(), E>) -> Result<Commit, E> {
-        let commit = self.store().apply_whole_verified(w, replace, |conn| {
-            let _callback = Callback::enter();
-            verify(&View { conn })
-        })?;
-        self.tell(&reported(&commit));
-        Ok(commit)
-    }
-
     /// The store. A panic inside a write rolled its transaction back and turned the guard
     /// off, so a lock it poisoned guards a consistent store.
     fn store(&self) -> MutexGuard<'_, Store> {
         self.store.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn tell_applied(&self, applied: &Applied) {
-        if let Applied::Applied(commit) = applied {
-            self.tell(&reported(commit));
-        }
     }
 
     /// Calls every listener with `tables`, unless nothing changed. The listeners are taken
@@ -266,18 +201,4 @@ impl Sqlite {
             }
         }
     }
-}
-
-/// What a commit reports: each table it changed.
-fn reported(commit: &Commit) -> Vec<String> {
-    commit.tables.iter().map(|t| t.to_string()).collect()
-}
-
-/// What a write changed: the synced tables of its packet, then the local tables its
-/// statements wrote. The store's own tables are never written by a write's statements.
-fn changed(store: &Store, commit: Option<Commit>) -> Vec<String> {
-    let mut tables = commit.as_ref().map_or_else(Vec::new, reported);
-    let synced = |t: &str| store.tables.iter().any(|s| s.name.eq_ignore_ascii_case(t));
-    tables.extend(store.guard.written().into_iter().filter(|t| !synced(t)));
-    tables
 }

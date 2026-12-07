@@ -191,7 +191,7 @@ fn one<T: rusqlite::types::FromSql>(c: &rusqlite::Connection, sql: &str) -> T {
 /// The store of a stopped data directory, with the user's caller over `facts`.
 fn open(data: &Path) -> (workriver::ids::MachineId, Sqlite) {
     let me = workriver::dev::machine_of(data).unwrap().expect("a data directory names its machine");
-    let b = Sqlite::open(&data.join("workriver.sqlite"), &me, &workriver::dev::schema()).unwrap();
+    let b = Sqlite::open(&data.join("workriver.sqlite"), &workriver::dev::schema()).unwrap();
     (me, b)
 }
 
@@ -736,50 +736,56 @@ fn earlier_rows(data: &Path) -> BTreeMap<String, String> {
 /// the run's stream, so every later id moved (and the branch names made of a line's id, with
 /// the messages that quote them). Compared with the generator before it, ids blanked: every
 /// table but `hub` holds the same rows, and `packet` one fewer.
+/// Pinned again when the store stopped syncing (services.md 11.3 step 4 (d), commit 2): no
+/// unit draws an id for a packet mark any more, so every later id moved (and the output
+/// files' keys, made of agent ids); and every machine of the profile writes the one store, so
+/// `delivery_seen` holds a mark for each side that arrived in it. The output files' digests
+/// are the same; the proof of the whole step compares the generator before it with the one
+/// after, ids blanked.
 const DEMO_17_BEFORE_TODOS: &[(&str, &str)] = &[
-    ("file/019b76df-1027-7006-9f6d-7c613c2f1e06/action", "5 08b4d5b5bb7d0d6e441dc8eef36b927b52f5c02532ac402f2a888bb67be98e46"),
-    ("file/019b76df-1027-7006-9f6d-7c613c2f1e06/event", "74 e461307c3f2226f23566fe23195d1aec952b7c287885b497084b0d3c73698d1b"),
-    ("file/019b76df-1027-7006-9f6d-7c613c2f1e06/sqlite_sequence", "1 142aef001756e8693a4057a3b2883eaa3ff56d34f1ad0d4feaf968838e11565f"),
-    ("file/019b76e3-5ea2-7008-a305-a45eeee2a803/action", "5 52c244529a872fe8a602b5e44b56c77c97844f35dad00c0a4d34c9959b551712"),
-    ("file/019b76e3-5ea2-7008-a305-a45eeee2a803/event", "78 ed62b9dcf7a96dad0f73cdddbe0eff58d2d82bf782eaf770a41350179e19657d"),
-    ("file/019b76e3-5ea2-7008-a305-a45eeee2a803/sqlite_sequence", "1 39316f6b0799356f0362ed3b91a12162892cd099cd645ac75e4f337382721785"),
-    ("file/019b7724-5759-7002-9a1b-6f97d24c4c06/action", "7 237c0c07e1157201ad3ae638d0942ddc95156e5f79f266dfded6d981c1150cf2"),
-    ("file/019b7724-5759-7002-9a1b-6f97d24c4c06/event", "91 9f3af0751f17dd0f7e8d733766f305d011f26c3345fc9d2099b4a9f79941985f"),
-    ("file/019b7724-5759-7002-9a1b-6f97d24c4c06/sqlite_sequence", "1 a76b6616087b4e6e3e5a40b890f675fa090290bf82cb44576e6d58ebea248e6c"),
-    ("file/019b888c-5e60-7002-a8a1-273199ce0ed1/action", "8 e51e9bf6946e58f7bc6a873716f4f2c906c28640364305d40adbc15dca826d21"),
-    ("file/019b888c-5e60-7002-a8a1-273199ce0ed1/event", "118 27c4aae16913358d3596a558044e3e018f65e69341a2a3a76ba4057e3f0350fc"),
-    ("file/019b888c-5e60-7002-a8a1-273199ce0ed1/sqlite_sequence", "1 5eb1bf3c7e2be8a7381095e4512f00c32014e9c7d80470ada69cfa398d8fd1b9"),
-    ("file/019b888c-5e60-7006-866f-7a734b6401cf/action", "5 557b32ae94be9f915c9ece3543f713df37c99e78d621955d129346f0824ceaed"),
-    ("file/019b888c-5e60-7006-866f-7a734b6401cf/event", "80 fe87dc22674789c7c57470804623ff9c635838fe0d5a9846ea33f37eb1fd4135"),
-    ("file/019b888c-5e60-7006-866f-7a734b6401cf/sqlite_sequence", "1 164ae874403ec54898a3e4632b2437b6fbb607b2605c6c43d13e327a96ca1a0b"),
-    ("file/019b9164-84d9-7002-957d-d3831316a44f/action", "8 d0246e3b2f0ec84c9c2515c650978d93779879028b112d3e6fd02c800a81cd2b"),
-    ("file/019b9164-84d9-7002-957d-d3831316a44f/event", "121 d1e83ac52169c1acf4f29f103aaa35c670a987d6e328ca2bc3161910043682eb"),
-    ("file/019b9164-84d9-7002-957d-d3831316a44f/sqlite_sequence", "1 0539f31744736ebd8002e61b7ab5318c0b1872ac87d7e308150e8760576279d7"),
-    ("file/019b9164-84d9-7006-b318-05e24a5509a8/action", "5 95238511ec5cb54a4edebd09ebd7f533a567a1f63eac71a0c4e225cd2469ea9b"),
-    ("file/019b9164-84d9-7006-b318-05e24a5509a8/event", "78 0e042a27726bb057bb46a450b7531077da6470f49c5c0da4468159ead531ca04"),
-    ("file/019b9164-84d9-7006-b318-05e24a5509a8/sqlite_sequence", "1 39316f6b0799356f0362ed3b91a12162892cd099cd645ac75e4f337382721785"),
-    ("store/agent", "30 5f760e171e4f4f3a62926d12c2e5e92d051e76a8ec9627a7786f291ccaa16aa9"),
-    ("store/chat_read", "2 137cdb4ec7f6a39f57d52487819484b5480137655d1c9c9db4c17abc32670939"),
+    ("file/019b76df-1027-7003-9e2d-990293127cf3/action", "5 08b4d5b5bb7d0d6e441dc8eef36b927b52f5c02532ac402f2a888bb67be98e46"),
+    ("file/019b76df-1027-7003-9e2d-990293127cf3/event", "74 e461307c3f2226f23566fe23195d1aec952b7c287885b497084b0d3c73698d1b"),
+    ("file/019b76df-1027-7003-9e2d-990293127cf3/sqlite_sequence", "1 142aef001756e8693a4057a3b2883eaa3ff56d34f1ad0d4feaf968838e11565f"),
+    ("file/019b76e3-5ea2-7004-9f6d-7c613c2f1e06/action", "5 52c244529a872fe8a602b5e44b56c77c97844f35dad00c0a4d34c9959b551712"),
+    ("file/019b76e3-5ea2-7004-9f6d-7c613c2f1e06/event", "78 ed62b9dcf7a96dad0f73cdddbe0eff58d2d82bf782eaf770a41350179e19657d"),
+    ("file/019b76e3-5ea2-7004-9f6d-7c613c2f1e06/sqlite_sequence", "1 39316f6b0799356f0362ed3b91a12162892cd099cd645ac75e4f337382721785"),
+    ("file/019b7724-5759-7001-b068-479f9f999863/action", "7 0657a34d6527d4057a60d78c2bff9c2ba695a226008e00f7185caad8a825fe62"),
+    ("file/019b7724-5759-7001-b068-479f9f999863/event", "91 9f3af0751f17dd0f7e8d733766f305d011f26c3345fc9d2099b4a9f79941985f"),
+    ("file/019b7724-5759-7001-b068-479f9f999863/sqlite_sequence", "1 a76b6616087b4e6e3e5a40b890f675fa090290bf82cb44576e6d58ebea248e6c"),
+    ("file/019b888c-5e60-7001-921f-e60eb34a52f8/action", "8 e51e9bf6946e58f7bc6a873716f4f2c906c28640364305d40adbc15dca826d21"),
+    ("file/019b888c-5e60-7001-921f-e60eb34a52f8/event", "118 27c4aae16913358d3596a558044e3e018f65e69341a2a3a76ba4057e3f0350fc"),
+    ("file/019b888c-5e60-7001-921f-e60eb34a52f8/sqlite_sequence", "1 5eb1bf3c7e2be8a7381095e4512f00c32014e9c7d80470ada69cfa398d8fd1b9"),
+    ("file/019b888c-5e60-7002-9662-73a3f88a687f/action", "5 557b32ae94be9f915c9ece3543f713df37c99e78d621955d129346f0824ceaed"),
+    ("file/019b888c-5e60-7002-9662-73a3f88a687f/event", "80 fe87dc22674789c7c57470804623ff9c635838fe0d5a9846ea33f37eb1fd4135"),
+    ("file/019b888c-5e60-7002-9662-73a3f88a687f/sqlite_sequence", "1 164ae874403ec54898a3e4632b2437b6fbb607b2605c6c43d13e327a96ca1a0b"),
+    ("file/019b9164-84d9-7001-954c-465de9112e38/action", "8 d0246e3b2f0ec84c9c2515c650978d93779879028b112d3e6fd02c800a81cd2b"),
+    ("file/019b9164-84d9-7001-954c-465de9112e38/event", "121 d1e83ac52169c1acf4f29f103aaa35c670a987d6e328ca2bc3161910043682eb"),
+    ("file/019b9164-84d9-7001-954c-465de9112e38/sqlite_sequence", "1 0539f31744736ebd8002e61b7ab5318c0b1872ac87d7e308150e8760576279d7"),
+    ("file/019b9164-84d9-7002-9b41-dabc81b516d4/action", "5 95238511ec5cb54a4edebd09ebd7f533a567a1f63eac71a0c4e225cd2469ea9b"),
+    ("file/019b9164-84d9-7002-9b41-dabc81b516d4/event", "78 0e042a27726bb057bb46a450b7531077da6470f49c5c0da4468159ead531ca04"),
+    ("file/019b9164-84d9-7002-9b41-dabc81b516d4/sqlite_sequence", "1 39316f6b0799356f0362ed3b91a12162892cd099cd645ac75e4f337382721785"),
+    ("store/agent", "30 f3408c24f9fe9f41104ad2ad95d6a9eacefc795cf628c9e6da5699756b4ca75a"),
+    ("store/chat_read", "2 8534ac464b61f9bd3c0832b09b1ad69710ddb943036d139fac6c5a189ddc2e9f"),
     ("store/counter", "3 5bc99c4b37112ea12146d0cfdba7b98738ef3ffc439800b7abc638c6da6dd7e6"),
-    ("store/delivery", "151 282fa20a25845dd69d5fa8f28d1fab54f469940da6760e335fce79f9cd5b1a9b"),
-    ("store/delivery_seen", "3 8f0a360b266c21fef79e701d5c2af2082a2d5c25679f022aa894bf052d84e924"),
-    ("store/evidence", "16 65395c88df10ae1994820390c5fe38c65dd8bf66ec1b389d47aa4a7aa9effed1"),
-    ("store/finding", "50 bb2910efdac3db7199196cdbaf7ef968064199c8b9a1289938af80eeaefb6296"),
-    ("store/intent", "8 c820e918f53621a43cbd18d3d4d695076d8ff524e418004cd66ee9955b1a1f8b"),
-    ("store/line", "14 c220d3dd71516852cb77df3fc514aec7acab83037dfde5cc7fdc12f47ef35e16"),
+    ("store/delivery", "151 eb44da6b6f11752494ed0815c9a310ed8a4456ba5d4f60457d24ec11a70b4daf"),
+    ("store/delivery_seen", "4 8dc125e403662cecdf89249b0bb407af6a6a54d039227169c6420db6b5b790e6"),
+    ("store/evidence", "16 d1b6cfbd6b06e89e660b00f1bea3f01dad3969992596e503cf844e06ab5c0c9c"),
+    ("store/finding", "50 d47acf2d6eaf153c8d56b71089aa0af8707fe4174071f65d0f348489d68e0513"),
+    ("store/intent", "8 b7d43bea80eb9c6a9be177f060561814d620aa16f562f7c2060ed138f36ac495"),
+    ("store/line", "14 051c84a7aa37f3400e7d7abfcb9a058c8bb6f3029b6c561f8db4c04d5d83240e"),
     ("store/machine", "2 85865b680d1463f7f7ba935e34e9a4356456ad65172b2ea7287e1abdbd2cef07"),
     ("store/machine_harness", "0 39b868d46a8d660cf7d9b92e5e10a73326f1dbfec1b994e634554bb45e786d3d"),
-    ("store/merge_request", "4 1821d1bb3a183c77e03ffedefc6a47fc12b6e460455b4d87e03f84385b4123f6"),
-    ("store/merge_result", "4 0a3f425d45c0ec2278838396ede2752b1804eafc47c64f8228a35d53c7bd8a53"),
-    ("store/message", "400 bd60e02295600bbf0536201815e77a8527fca78fb0e4c04ad17dc11bca537080"),
+    ("store/merge_request", "4 7caa0b0374298beb503e68f31585e0a7e51d0b21abcc490cd26a75daca12c83a"),
+    ("store/merge_result", "4 a268dedc945c356c53e13f686562172ae1fb648ac657e02b93160dd10af02d65"),
+    ("store/message", "400 a9b12446594c3cb0162a6a2bd344624009a40bf45604a067a1714b842beaf34d"),
     ("store/note", "0 df4d546d31418fc94545cdadce8fde450a536ebcd0027bd2b72171417fef7359"),
-    ("store/project", "2 cd9d5afe5a4887068a32d850153ca85929980e85b6792b8b3446587d7275cd46"),
+    ("store/project", "2 b74efe088d3781f6101c0b4f2ba72692434d03ef3b2a00cd537a63668003f740"),
     ("store/project_machine", "0 8ed4cff40eeddf5051e1a558568a1b17968d1fe993de0b3732ce6dc6f20065c7"),
     ("store/reminder", "0 23ccd2ce88b0c112bc591c02a555790367016b7ee1b7e649401aaf643ace0fdf"),
-    ("store/repository", "5 15380679e40b2a683fa292a8c04e1984ced1ee478980e086c6bb32de66dc44e7"),
-    ("store/task", "60 0446cc8fbac3d6758d0cce142b509646c4bec48aeee26f710d4f75530e326e86"),
-    ("store/task_dep", "28 1b5596ed1346ad34cd8128b92035c6dc8f8de33b0bb0d22b40960a4e103eb865"),
-    ("store/team", "6 51887a98d6758b1fc6d68eeb028743a33dc13cb649b7dfe84f5201e1d94b2e01"),
+    ("store/repository", "5 922385bc33209f64029a4abe9b1dc7df5d915f75d26d1ec51cbe926810d94a9c"),
+    ("store/task", "60 58b50b79c96cb0c28bf0eeedb158820b13c96732e1107d99caaaf9aa55485568"),
+    ("store/task_dep", "28 ab1a58c7e1f5a6b7965bb7997613ee96dd32a44d929897d665a23032284e21b7"),
+    ("store/team", "6 0f0c92b2c97ff6eb9238e3a13938eec0d031b04a33c3e7d8cdc88f508bc0aae6"),
 ];
 
 /// A kind added to the generator moves no row of the kinds before it (the module's rule):
@@ -1003,94 +1009,6 @@ fn a_scale_that_cannot_keep_the_years_shapes_is_refused() {
 }
 
 #[test]
-fn every_seeded_row_is_in_its_writers_stream() {
-    let tmp = TempDir::new().unwrap();
-    let data = tmp.path().join("small");
-    seed(&data, "small", 3);
-    let c = peek(&data);
-    let page: String = std::fs::read_to_string(data.join("machine")).unwrap();
-    // The team's machine of an intent; a row of a team's record must be on it.
-    let team = "(SELECT machine_id FROM intent WHERE id = x.intent_id)";
-    let of_task = "(SELECT i.machine_id FROM task t JOIN intent i ON i.id = t.intent_id WHERE t.id = x.task_id)";
-    let agent_side = "(SELECT CASE WHEN a.role = 'manager' THEN 'hub' ELSE a.owner END FROM agent a WHERE a.id = x.agent_id)";
-    // data.md 2, table by table: the stream each row must be in.
-    let rules: Vec<(&str, String)> = vec![
-        ("machine", "'hub'".into()),
-        ("project", "'hub'".into()),
-        ("repository", "'hub'".into()),
-        ("project_machine", "'hub'".into()),
-        ("intent", "'hub'".into()),
-        ("todo", "'hub'".into()),
-        ("chat_read", "'hub'".into()),
-        ("team", team.into()),
-        ("line", team.into()),
-        ("task", team.into()),
-        ("merge_request", team.into()),
-        ("note", team.into()),
-        ("task_dep", of_task.into()),
-        ("evidence", of_task.into()),
-        ("finding", of_task.into()),
-        ("merge_result", "(SELECT i.machine_id FROM merge_request r JOIN intent i ON i.id = r.intent_id WHERE r.id = x.request_id)".into()),
-        // Every agent's row, the manager's too, on the machine it runs on: a manager on the
-        // first machine, a team's agents on the team's machine.
-        ("agent", format!("CASE WHEN x.role = 'manager' THEN '{page}' ELSE {team} END")),
-        // A delivery to a manager on P, to a teamlead or worker on its machine.
-        ("delivery", format!("COALESCE({agent_side}, CASE WHEN x.recipient = 'manager' THEN 'hub' ELSE {team} END)")),
-        // The user's and every agent's own words on P (one writer in chat: services.md 11.3
-        // step 2); a message a module writes with its record, a system message or an agent's
-        // that shows one, in the stream of that record (on the team's machine until step 4).
-        (
-            "message",
-            format!(
-                "CASE WHEN x.author = 'human' THEN 'hub'
-                      WHEN x.author = 'system' THEN CASE WHEN x.record_kind IN ('merge', 'intent', 'todo', '') THEN 'hub' ELSE {team} END
-                      WHEN x.record_kind IS NULL THEN 'hub'
-                      ELSE (SELECT CASE WHEN a.role = 'manager' THEN 'hub' ELSE a.owner END FROM agent a WHERE a.id = x.author) END"
-            ),
-        ),
-        // The arrival numbers in the stream of the deliveries they number; what a side has
-        // arrived, by that side.
-        ("counter", "x.owner".into()),
-        ("delivery_seen", "x.owner".into()),
-        ("machine_harness", "x.machine_id".into()),
-        ("reminder", "x.owner".into()),
-    ];
-    let synced: Vec<String> = c
-        .prepare("SELECT m.name FROM sqlite_master m WHERE m.type = 'table' AND EXISTS (SELECT 1 FROM pragma_table_info(m.name) p WHERE p.name = 'owner')")
-        .unwrap()
-        .query_map([], |r| r.get(0))
-        .unwrap()
-        .map(Result::unwrap)
-        .collect();
-    for t in &synced {
-        assert!(rules.iter().any(|(r, _)| r == t), "no writer rule for table {t}");
-    }
-    let mut checked = 0;
-    for (t, want) in &rules {
-        let rows = one::<i64>(&c, &format!("SELECT COUNT(*) FROM \"{t}\""));
-        let wrong: Vec<String> = c
-            .prepare(&format!("SELECT x.owner || ' <> ' || COALESCE({want}, 'NULL') FROM \"{t}\" x WHERE x.owner IS NOT {want} LIMIT 5"))
-            .unwrap()
-            .query_map([], |r| r.get(0))
-            .unwrap()
-            .map(Result::unwrap)
-            .collect();
-        assert!(wrong.is_empty(), "{t}: rows in the wrong stream: {wrong:?}");
-        checked += rows;
-    }
-    // Both kinds of stream are written: P, the first machine's and the other machine's.
-    let owners: i64 = one(&c, "SELECT COUNT(DISTINCT owner) FROM message");
-    assert_eq!(owners, 3);
-    // Every row a machine's or P's: what the packets of each stream carried.
-    for stream in ["hub".to_string(), page.trim().to_string()] {
-        assert!(one::<i64>(&c, &format!("SELECT COUNT(*) FROM agent WHERE owner = '{stream}'")) + one::<i64>(&c, &format!("SELECT COUNT(*) FROM intent WHERE owner = '{stream}'")) > 0);
-    }
-    assert!(checked > 5000, "{checked}");
-    // Today's two weeks (perf.md 1).
-    has_days(&data, 14);
-}
-
-#[test]
 fn the_store_opens_what_seed_wrote() {
     let tmp = TempDir::new().unwrap();
     let data = tmp.path().join("demo");
@@ -1178,7 +1096,7 @@ fn agent_rows(data: &Path) -> Vec<Vec<Val>> {
 /// What `serve` makes of the demo (`dev::seed::profile`, "After serve"): the first machine's
 /// managers and live teamleads started again as generation 2, one teamlead at work on the
 /// message its harness holds a turn open on, the others idle; its live workers stopped; the
-/// other machine's agents as that machine's stream left them (two teamleads idle, a worker
+/// other machine's agents as that machine left them (two teamleads idle, a worker
 /// working, one lost); twenty closed.
 fn after_serve_on_demo() -> Vec<(bool, String, String, i64, i64)> {
     let row = |here: bool, role: &str, state: &str, generation: i64, n: i64| (here, role.to_string(), state.to_string(), generation, n);

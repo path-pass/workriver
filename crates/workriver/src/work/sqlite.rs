@@ -6,7 +6,7 @@
 //! `commit_link` is not in N1.
 
 use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
-use workriver_store::{Sqlite, Streams, Table, Unit, View, fault};
+use workriver_store::{Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
 use super::store::{Evidence, Finding, FindingState, GateResult, Intent, IntentState, Phase, Kind, Level, Line, LineState, Note, Own, Port, StartBy, Task, TaskState, Team, TeamState};
@@ -39,19 +39,16 @@ const INTENT: Table = Table {
         "size",
     ],
     key: &["id"],
-    streams: Streams::Project,
 };
 const TEAM: Table = Table {
     name: "team",
     columns: &["id", "owner", "created_at", "updated_at", "intent_id", "state", "lead_agent_id", "tried", "fail_reason", "handoff_message_id"],
     key: &["id"],
-    streams: Streams::Machine,
 };
 const LINE: Table = Table {
     name: "line",
     columns: &["id", "owner", "created_at", "updated_at", "intent_id", "no", "title", "repository_id", "branch", "base", "worktree", "state", "handoff_message_id"],
     key: &["id"],
-    streams: Streams::Machine,
 };
 const TASK: Table = Table {
     name: "task",
@@ -81,17 +78,15 @@ const TASK: Table = Table {
         "answer_id",
     ],
     key: &["id"],
-    streams: Streams::Machine,
 };
-const TASK_DEP: Table = Table { name: "task_dep", columns: &["task_id", "after_id", "owner", "created_at"], key: &["task_id", "after_id", "owner"], streams: Streams::Machine };
-const EVIDENCE: Table = Table { name: "evidence", columns: &["id", "owner", "created_at", "task_id", "agent_id", "command", "result"], key: &["id"], streams: Streams::Machine };
+const TASK_DEP: Table = Table { name: "task_dep", columns: &["task_id", "after_id", "owner", "created_at"], key: &["task_id", "after_id", "owner"] };
+const EVIDENCE: Table = Table { name: "evidence", columns: &["id", "owner", "created_at", "task_id", "agent_id", "command", "result"], key: &["id"] };
 const FINDING: Table = Table {
     name: "finding",
     columns: &["id", "owner", "created_at", "updated_at", "task_id", "no", "level", "text", "state", "decided_note", "fix_task_id"],
     key: &["id"],
-    streams: Streams::Machine,
 };
-const NOTE: Table = Table { name: "note", columns: &["id", "owner", "created_at", "intent_id", "task_id", "agent_id", "text"], key: &["id"], streams: Streams::Machine };
+const NOTE: Table = Table { name: "note", columns: &["id", "owner", "created_at", "intent_id", "task_id", "agent_id", "text"], key: &["id"] };
 
 /// The synced tables `work` registers at schema version 1.
 pub const V1: &[Table] = &[INTENT, TEAM, LINE, TASK, TASK_DEP, EVIDENCE, FINDING, NOTE];
@@ -963,7 +958,7 @@ mod tests {
         let (a, b_) = (MachineId::parse("0193a000-0000-7000-8000-00000000000a").unwrap(), MachineId::parse("0193a000-0000-7000-8000-00000000000b").unwrap());
         let dir = tempfile::TempDir::new().unwrap();
         let schema = Schema::new(vec![Version { tables: V1.to_vec(), step: v1 }]).unwrap();
-        let b = Sqlite::open(&dir.path().join("db.sqlite"), &a, &schema).unwrap();
+        let b = Sqlite::open(&dir.path().join("db.sqlite"), &schema).unwrap();
         let intent = Intent {
             id: IntentId::new(),
             project: ProjectId::new(),

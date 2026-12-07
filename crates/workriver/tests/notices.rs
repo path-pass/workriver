@@ -19,7 +19,7 @@ use workriver::projects::{self, ProjectsStore, Source};
 use workriver::work::Kind;
 use workriver_chat::{Recipient, Who};
 use workriver_store::{Sqlite, Table};
-use workriver_unit::Side;
+use workriver_unit::{Backend, Side};
 
 /// Counts the notices `watch` gives from now on.
 fn heard(watch: impl FnOnce(Box<dyn Fn() + Send + Sync>)) -> Notices {
@@ -201,4 +201,45 @@ fn deliveries_are_told_of_a_message_taken_back_and_not_of_others() {
             projects::add_repository(k.w.n.b, &k.w.user, &k.w.project, "docs", &Source::Remote { url: "https://example.org/docs.git".into() }).unwrap();
         },
     );
+}
+
+/// What a commit changed is what SQLite reports changed: a unit whose statements match no
+/// row of the owner's tables brings no notice.
+#[test]
+fn a_unit_that_matches_no_row_brings_no_notice() {
+    let w = World::new();
+    let notices = heard(|f| ProjectsStore::watch(w.n.b, f));
+    w.n.b
+        .write(&Side::Project, |u| {
+            u.conn().execute("UPDATE repository SET name = name WHERE id = 'none'", []).map_err(workriver_store::fault)?;
+            u.conn().execute("DELETE FROM project_machine WHERE project_id = 'none'", []).map_err(workriver_store::fault)
+        })
+        .unwrap();
+    assert_eq!(notices.take(), 0);
+}
+
+/// A command refused after it wrote is rolled back whole, and brings no notice.
+#[test]
+fn a_refused_command_brings_no_notice() {
+    let w = World::new();
+    let t = w.team("one");
+    let notices = heard(|f| workriver::work::watch(w.n.b, f));
+    let refused: Result<(), workriver_unit::Fault> = w.n.b.write(&Side::Project, |u| {
+        u.conn().execute("UPDATE intent SET title = 'changed' WHERE id = ?1", [t.intent.as_str()]).map_err(workriver_store::fault)?;
+        Err(workriver_unit::Fault::new(workriver_unit::FaultKind::Refused, "refused after it wrote"))
+    });
+    assert!(refused.is_err());
+    assert_eq!(notices.take(), 0);
+}
+
+/// The owners' statements are cached: the same statement run by a second command is reported
+/// as the first was.
+#[test]
+fn the_same_command_twice_brings_two_notices() {
+    let w = World::new();
+    let notices = heard(|f| ProjectsStore::watch(w.n.b, f));
+    for name in ["docs", "site"] {
+        projects::add_repository(w.n.b, &w.user, &w.project, name, &Source::Remote { url: format!("https://example.org/{name}.git") }).unwrap();
+    }
+    assert_eq!(notices.take(), 2);
 }

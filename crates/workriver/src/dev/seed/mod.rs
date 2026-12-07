@@ -1,14 +1,11 @@
 //! `workriver-next seed --data <dir> --profile small|year|demo --seed N` (page.md 21.3, A0;
 //! perf.md 5): a new data directory holding a profile of made-up records, written through
-//! the owners' functions, each row on the stream the writer matrix gives it (data.md 2).
+//! the owners' functions.
 //!
-//! **How.** Every machine of the profile has a store of its own: the first machine's is the
-//! one in `<dir>`, the others' are in a temporary directory. A record is written on the
-//! machine that writes it, by the principal that writes it (the user and the managers on the
-//! first machine, a team on its machine), through the module's command; what one machine
-//! wrote reaches the other as the exchange would carry it, packet by packet (N5 builds the
-//! exchange; here the project stream goes to every machine and each machine's stream to the
-//! first machine). What only the consumer writes (an agent's state, a delivery's state past
+//! **How.** One store, in `<dir>`; every machine of the profile is a set of the modules over
+//! it with its own id. A record is written by the machine's modules that write it, by the
+//! principal that writes it (the user and the managers on the first machine, a team on its
+//! machine), through the module's command. What only the consumer writes (an agent's state, a delivery's state past
 //! its arrival) is written by `agents::dev` and `delivery::dev`, the owners' own writers of
 //! those rows. The agents' output files are written by the sidecar crate's writer, for the
 //! agents of the first machine.
@@ -44,7 +41,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, anyhow, bail};
 use fastrand::Rng;
 use workriver_chat::{Channel, Chat, Place, Recipient, Routing};
-use workriver_store::{Sqlite, Stream};
+use workriver_store::Sqlite;
 use workriver_unit::{Backend, Side};
 
 use super::stand::Stand;
@@ -110,8 +107,10 @@ fn leak<T>(t: T) -> &'static T {
 }
 
 impl Mach {
-    fn open(data: &Path, me: MachineId, name: &'static str, first: bool) -> anyhow::Result<Mach> {
-        let shared = std::sync::Arc::new(Sqlite::open(&data.join("workriver.sqlite"), &me, &super::schema()).context("the store cannot be opened")?);
+    /// Machine `me`'s modules over the one store `shared`. The first machine's agents' places
+    /// are under the data directory; the others' under a made-up one.
+    fn open(shared: &std::sync::Arc<Sqlite>, data: &Path, me: MachineId, name: &'static str, first: bool) -> anyhow::Result<Mach> {
+        let shared = std::sync::Arc::clone(shared);
         let b: &'static Sqlite = leak::<std::sync::Arc<Sqlite>>(std::sync::Arc::clone(&shared));
         let chat: &'static Chat<Sqlite> = leak(Chat::new(shared, |b: &Sqlite, v: &workriver_store::View<'_>, i: &IntentId| work::team_of(b, v, i).map(|r| r.map(|t| t.map(|(project, _)| project)))));
         // The first machine's agents' places are under its data directory, where `serve` starts
@@ -126,8 +125,6 @@ impl Mach {
         let objects = leak(AgentObjects { b, me: me_s, others: stand });
         let notices = leak(ChatNotices { b, chat, counter: stand, facts: stand });
         let deliveries = leak(Deliveries { b, chat, objects, notices, facts: stand });
-        // The seeded clock on this store's one write connection.
-        b.write(&Side::Machine(me.clone()), |u| super::clock::install(u.conn()).map_err(workriver_store::fault))?;
         Ok(Mach { me, name, data: data.to_path_buf(), root, b, chat, stand, here, posts, merge_posts, deliveries })
     }
 
@@ -216,11 +213,10 @@ enum End {
     Live,
 }
 
-/// Where a run's time went, beside the owners' commands: carrying packets between the
-/// machines' stores, delivery arriving messages, writing the output files.
+/// Where a run's time went, beside the owners' commands: delivery arriving messages, writing
+/// the output files.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Spent {
-    pub forward: Duration,
     pub arrive: Duration,
     pub output: Duration,
 }
@@ -289,17 +285,13 @@ fn count(b: &Sqlite) -> anyhow::Result<Vec<(String, i64)>> {
 }
 
 fn generate(data: &Path, me: MachineId, p: Profile, seed: u64, at: SystemTime) -> anyhow::Result<(Profile, usize, usize, Vec<(String, i64)>, Spent)> {
-    let others_dir = tempfile::tempdir().context("a temporary directory for the other machines")?;
+    let shared = std::sync::Arc::new(Sqlite::open(&data.join("workriver.sqlite"), &super::schema()).context("the store cannot be opened")?);
+    // The seeded clock on the store's one write connection.
+    shared.write(&Side::Machine(me.clone()), |u| super::clock::install(u.conn()).map_err(workriver_store::fault))?;
     let mut machines = Vec::new();
     for i in 0..p.machines {
-        let (dir, me) = if i == 0 {
-            (data.to_path_buf(), me.clone())
-        } else {
-            let d = others_dir.path().join(format!("m{i}"));
-            workriver_sidecar::dir::private(&d, workriver_sidecar::dir::Policy::Check).map_err(|e| anyhow!("{e}"))?;
-            (d, MachineId::parse(&workriver_unit::new_id()).expect("a UUIDv7 is a machine id"))
-        };
-        machines.push(Mach::open(&dir, me, words::MACHINES[i], i == 0)?);
+        let me = if i == 0 { me.clone() } else { MachineId::parse(&workriver_unit::new_id()).expect("a UUIDv7 is a machine id") };
+        machines.push(Mach::open(&shared, data, me, words::MACHINES[i], i == 0)?);
     }
     let a = &machines[0];
     let secret = m("the user's standing", access::standing(a.b, &a.me, Standing::User))?;
@@ -380,29 +372,10 @@ impl Gen {
 
     // ---- the exchange, as far as the generator needs it -------------------------------
 
-    /// Sends what `from` wrote of `stream` and `to` has not, packet by packet.
-    fn forward(from: &Mach, to: &Mach, stream: &Stream) -> anyhow::Result<()> {
-        let have = to.b.read_handle().progress(stream)?.map_or(0, |p| p.mark.seq);
-        let Some(packets) = from.b.read_handle().packets_after(stream, have)? else { bail!("{} trimmed its packets", from.name) };
-        for packet in &packets {
-            to.b.apply(packet).with_context(|| format!("{}'s packet on {}", from.name, to.name))?;
-        }
-        Ok(())
-    }
-
-    /// The project stream to every machine, each machine's stream to the first machine; then
-    /// each side arrives the messages addressed to it (delivery's reaction, as the daemon runs
-    /// it).
+    /// Each side arrives the messages addressed to it (delivery's reaction, as the daemon runs
+    /// it), twice: a second time for what the first posted.
     fn sync(&mut self) -> anyhow::Result<()> {
         for _ in 0..2 {
-            let began = Instant::now();
-            let (first, rest) = self.machines.split_first().expect("a first machine");
-            for o in rest {
-                Self::forward(first, o, &Stream::PROJECT)?;
-                Self::forward(o, first, &Stream::machine(&o.me))?;
-            }
-            self.spent.forward += began.elapsed();
-            // P is written in the first store alone; the others have it only as forwarded.
             for (i, mc) in self.machines.iter().enumerate() {
                 let mut sides = vec![mc.side()];
                 if i == 0 {
@@ -565,9 +538,7 @@ impl Gen {
             reason: None,
             closed_try,
         };
-        // A manager's deliveries are kept on the project's side, of the first machine.
-        let km = if keeper == Side::Project { &self.machines[0] } else { mc };
-        km.b.write(&keeper, |u| delivery::dev::put_delivery(km.b, u, &d))?;
+        mc.b.write(&keeper, |u| delivery::dev::put_delivery(mc.b, u, &d))?;
         if let Some(turns) = turns {
             self.lived(mi, id, turns, output::Last::Closed, Some(d.action()))?;
         }
@@ -619,8 +590,7 @@ impl Gen {
         let mc = &self.machines[mi];
         let a = mc.agent(id)?;
         let keeper = agents::keeper(&a);
-        let km = if keeper == Side::Project { &self.machines[0] } else { mc };
-        let waiting = km.b.read(|v| delivery::dev::waiting(km.b, v, &keeper, id))?;
+        let waiting = mc.b.read(|v| delivery::dev::waiting(mc.b, v, &keeper, id))?;
         let n = waiting.len();
         let done: Vec<delivery::Delivery> = waiting
             .into_iter()
@@ -633,7 +603,7 @@ impl Gen {
             .collect();
         // In units of a few hundred, as the consumer settles them a batch at a time.
         for batch in done.chunks(BATCH) {
-            km.b.write(&keeper, |u| batch.iter().try_for_each(|d| delivery::dev::put_delivery(km.b, u, d)))?;
+            mc.b.write(&keeper, |u| batch.iter().try_for_each(|d| delivery::dev::put_delivery(mc.b, u, d)))?;
         }
         Ok(())
     }

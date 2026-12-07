@@ -41,8 +41,6 @@ fn tokens_are_local_records_and_are_noticed() {
     n.b.watch(Box::new(move |c: AccessChanged| s.lock().unwrap().push(c)));
     access::standing(n.b, &n.me, Standing::User).unwrap();
     n.agent_token(&agent(Role::Worker, &ProjectId::new(), Some(&IntentId::new()), &n.me));
-    // Not synced: no packet in any stream.
-    assert_eq!(n.packets(), (0, 0));
     assert_eq!(*seen.lock().unwrap(), vec![AccessChanged { tokens: true }; 2]);
 }
 

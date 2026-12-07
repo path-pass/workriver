@@ -211,8 +211,7 @@ fn next_code(root: &Path) -> Vec<(String, String)> {
 /// Step 4 (c): "page machine" stops being a term (services.md 3), and with it `hub`, its table.
 /// What the line allows: the word `hub` as the owner value of the project stream P, which (d)
 /// deletes with `owner` (this allowance goes in (d)): written `'hub'`, `"hub"` or `` `hub` ``
-/// anywhere, the store's constant `HUB` in `stream.rs` and chat's `hub()` in its `sqlite.rs`
-/// that give it. Nothing else names a page machine or `hub`, in any case or spelling.
+/// anywhere, and chat's `hub()` in its `sqlite.rs` that gives it. Nothing else names a page machine or `hub`, in any case or spelling.
 #[test]
 fn no_page_machine_in_the_next_code() {
     let me = "crates/workriver/tests/boundaries.rs";
@@ -223,9 +222,6 @@ fn no_page_machine_in_the_next_code() {
         }
         for (n, line) in text.lines().enumerate() {
             let mut rest = line.replace("'hub'", "").replace("\"hub\"", "").replace("`hub`", "");
-            if rel == "crates/workriver-store/src/stream.rs" {
-                rest = rest.replace("HUB", "");
-            }
             if rel == "crates/workriver-chat/src/sqlite.rs" {
                 rest = rest.replace("hub()", "");
             }

@@ -7,7 +7,7 @@
 use std::time::SystemTime;
 
 use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params, params_from_iter, types::Value};
-use workriver_store::{Sqlite, Streams, Table, Unit, View, fault};
+use workriver_store::{Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind, Side};
 
 use super::store::{Agent, AgentState, By, Harness, Own, Port, Position, Quota, Reminder, Stuck};
@@ -22,7 +22,6 @@ const AGENT: Table = Table {
         "launch_try", "blind_task_id", "ended_turn",
     ],
     key: &["id"],
-    streams: Streams::Machine,
 };
 const MACHINE_HARNESS: Table = Table {
     name: "machine_harness",
@@ -31,9 +30,8 @@ const MACHINE_HARNESS: Table = Table {
         "quota", "quota_until", "quota_seen_at",
     ],
     key: &["machine_id", "harness", "owner"],
-    streams: Streams::Machine,
 };
-const REMINDER: Table = Table { name: "reminder", columns: &["subject_id", "kind", "stage", "idle_since", "owner", "created_at"], key: &["subject_id", "kind", "stage", "idle_since", "owner"], streams: Streams::Machine };
+const REMINDER: Table = Table { name: "reminder", columns: &["subject_id", "kind", "stage", "idle_since", "owner", "created_at"], key: &["subject_id", "kind", "stage", "idle_since", "owner"] };
 
 /// The synced tables `agents` registers at schema version 1.
 pub const V1: &[Table] = &[AGENT, MACHINE_HARNESS, REMINDER];
@@ -578,7 +576,7 @@ mod tests {
     fn store(dir: &std::path::Path) -> Sqlite {
         use workriver_store::{Schema, Version};
         let schema = Schema::new(vec![Version { tables: V1.to_vec(), step: v1 }]).unwrap();
-        Sqlite::open(&dir.join("db.sqlite"), &mid(A), &schema).unwrap()
+        Sqlite::open(&dir.join("db.sqlite"), &schema).unwrap()
     }
 
     const O: Own = Own(());

@@ -12,7 +12,7 @@
 
 use workriver_chat::{Recipient, Source};
 use workriver_store::rusqlite::{self, Connection, OptionalExtension, Row, params};
-use workriver_store::{Part, Sqlite, Stream, Streams, Table, Unit, Version, View, fault};
+use workriver_store::{Part, Sqlite, Table, owner_of, Unit, Version, View, fault};
 use workriver_unit::{Fault, FaultKind, MachineId, Side};
 
 use super::store::{Delivery, Obj, Origin, Own, Port};
@@ -26,10 +26,9 @@ const DELIVERY: Table = Table {
         "reason", "closed_try",
     ],
     key: &["thing_id", "owner"],
-    streams: Streams::Either,
 };
 
-const COUNTER: Table = Table { name: "counter", columns: &["name", "owner", "next"], key: &["name", "owner"], streams: Streams::Either };
+const COUNTER: Table = Table { name: "counter", columns: &["name", "owner", "next"], key: &["name", "owner"] };
 
 /// `delivery`'s registered tables: what its notice is of.
 const TABLES: &[Table] = &[DELIVERY, COUNTER];
@@ -37,7 +36,7 @@ const TABLES: &[Table] = &[DELIVERY, COUNTER];
 /// `delivery`'s whole share of the store's schema: its synced tables at version 1 with the
 /// step that makes them, and its derived table.
 pub fn part() -> Part {
-    Part { versions: vec![Version { tables: TABLES.to_vec(), step: create }], derived: &["delivery_seen"], at_open: None }
+    Part { versions: vec![Version { tables: TABLES.to_vec(), step: create }], at_open: None }
 }
 
 /// Creates the tables and indexes (the step of schema version 1).
@@ -109,10 +108,7 @@ fn next_key(conn: &Connection, arm: &Arm, owner: &str, after: &(String, i64)) ->
 }
 
 fn owner(side: &Side) -> String {
-    match side {
-        Side::Project => Stream::PROJECT.owner().to_string(),
-        Side::Machine(id) => Stream::machine(id).owner().to_string(),
-    }
+    owner_of(side)
 }
 
 fn broken(what: &str) -> Fault {
@@ -120,7 +116,7 @@ fn broken(what: &str) -> Fault {
 }
 
 fn side_of(owner: &str) -> Result<Side, Fault> {
-    if owner == Stream::PROJECT.owner() {
+    if owner == owner_of(&Side::Project) {
         return Ok(Side::Project);
     }
     MachineId::parse(owner).map(Side::Machine).map_err(|_| broken("an owner that is no side"))

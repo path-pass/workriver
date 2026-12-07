@@ -49,18 +49,13 @@ fn the_whole_path_request_done_and_who_writes_what() {
     let w = World::new();
     let t = w.team("one");
     let line = closed_line(&w, &t, &w.remote);
-    let before = w.n.packets();
     let id = w.merges().request(&t.tl, &line, "feat/x", "aaa111").unwrap();
-    // The request is the team's machine's.
-    assert_eq!(w.n.packets(), (before.0, before.1 + 1));
     let posted = w.n.posted("merge_requested");
     assert_eq!((posted.len(), posted[0].recipient.as_deref(), posted[0].intent.as_ref()), (1, Some("manager"), Some(&t.intent)));
     let v = shown(&w, &t.tl, &id);
     assert_eq!((v.request.state, v.result), (RequestState::Requested, None));
     // The result is the team's machine's, and prompts the manager.
-    let before = w.n.packets();
     w.merges().done(&t.tl, &id, "bbb222", Way::MergeCommit).unwrap();
-    assert_eq!(w.n.packets(), (before.0, before.1 + 1));
     assert_eq!(w.n.posted("merge_result")[0].recipient.as_deref(), Some("manager"));
     let v = shown(&w, &w.user, &id);
     assert_eq!(v.request.state, RequestState::Requested);

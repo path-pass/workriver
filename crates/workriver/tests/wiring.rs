@@ -19,7 +19,7 @@ use workriver::work::{self, Delivery, Kind, Level, NewFinding, NewLine, NewTask,
 use workriver::delivery::{Carries, Report, Situation, State, What};
 use workriver::delivery::Turn;
 use workriver_chat::{Author, Message, Recipient};
-use workriver_store::{Stream, View};
+use workriver_store::{View, owner_of};
 use workriver_unit::{Backend, FaultKind, Side};
 
 /// The world's manager, as chat names an author.
@@ -60,11 +60,11 @@ fn stream_of(w: &World, m: &MessageId) -> String {
 }
 
 fn project_stream() -> String {
-    Stream::PROJECT.owner().to_string()
+    owner_of(&Side::Project)
 }
 
 fn machine_stream(me: &MachineId) -> String {
-    Stream::machine(me).owner().to_string()
+    owner_of(&Side::Machine(me.clone()))
 }
 
 fn intent_channel(intent: &IntentId) -> Place {

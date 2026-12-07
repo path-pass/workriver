@@ -3,13 +3,13 @@
 //! `project`, `project_machine`, `repository` and `todo` (data.md 6.1).
 
 use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
-use workriver_store::{Sqlite, Streams, Table, Unit, View, fault};
+use workriver_store::{Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
 use super::store::{AddedBy, Approvals, Machine, MachineState, Model, Project, ProjectState, ProjectsStore, Repository, RepositoryState, Size, Source, Todo, TodoState};
 use crate::ids::{AgentId, IntentId, MachineId, ProjectId, RepositoryId, TodoId};
 
-const MACHINE: Table = Table { name: "machine", columns: &["id", "owner", "created_at", "updated_at", "name", "state"], key: &["id"], streams: Streams::Project };
+const MACHINE: Table = Table { name: "machine", columns: &["id", "owner", "created_at", "updated_at", "name", "state"], key: &["id"] };
 const PROJECT: Table = Table {
     name: "project",
     columns: &[
@@ -28,25 +28,21 @@ const PROJECT: Table = Table {
         "machine_id",
     ],
     key: &["id"],
-    streams: Streams::Project,
 };
 const PROJECT_MACHINE: Table = Table {
     name: "project_machine",
     columns: &["project_id", "machine_id", "owner", "created_at", "updated_at", "approvals"],
     key: &["project_id", "machine_id", "owner"],
-    streams: Streams::Project,
 };
 const REPOSITORY: Table = Table {
     name: "repository",
     columns: &["id", "owner", "created_at", "updated_at", "project_id", "name", "source_kind", "source", "source_machine", "state"],
     key: &["id"],
-    streams: Streams::Project,
 };
 const TODO: Table = Table {
     name: "todo",
     columns: &["id", "owner", "created_at", "updated_at", "project_id", "title", "text", "size", "rank", "added_by", "state", "intent_id"],
     key: &["id"],
-    streams: Streams::Project,
 };
 
 /// The synced tables `projects` registers at schema version 1.
@@ -502,8 +498,7 @@ mod tests {
 
     fn store(dir: &std::path::Path) -> Sqlite {
         let schema = Schema::new(vec![Version { tables: V1.to_vec(), step: v1 }]).unwrap();
-        let me = MachineId::parse("0193a000-0000-7000-8000-00000000000a").unwrap();
-        Sqlite::open(&dir.join("db.sqlite"), &me, &schema).unwrap()
+        Sqlite::open(&dir.join("db.sqlite"), &schema).unwrap()
     }
 
     /// services.md 11.3 step 1: a project's machine is its `machine_id`, written as given; a

@@ -16,7 +16,7 @@
 
 use workriver_store::rusqlite::types::Value;
 use workriver_store::rusqlite::{self, Connection, OptionalExtension, Row, params, params_from_iter};
-use workriver_store::{Part, Sqlite, Stream, Streams, Table, Unit, Version, View, fault};
+use workriver_store::{Part, Sqlite, Table, owner_of, Unit, Version, View, fault};
 use workriver_unit::{Fault, FaultKind, Side};
 
 use crate::model::{Addressed, AgentId, Author, Channel, IntentId, Kind, MachineId, Message, MessageId, Ord, Place, Pos, ProjectId, Recipient, RecordRef, Seen, Source};
@@ -29,14 +29,12 @@ const MESSAGE: Table = Table {
         "order_no", "pos",
     ],
     key: &["id"],
-    streams: Streams::Either,
 };
 
 const READ: Table = Table {
     name: "chat_read",
     columns: &["project_id", "intent_id", "thread_root", "owner", "created_at", "updated_at", "upto"],
     key: &["project_id", "intent_id", "thread_root", "owner"],
-    streams: Streams::Project,
 };
 
 /// Chat's registered tables: what its notice is of.
@@ -46,7 +44,7 @@ const TABLES: &[Table] = &[MESSAGE, READ];
 /// ([`workriver_store::Schema::with_part`]): its tables at each version with the step that
 /// makes them (version 1 creates every table and index). Nothing is derived from them.
 pub fn part() -> Part {
-    Part { versions: vec![Version { tables: TABLES.to_vec(), step: create }], derived: &[], at_open: None }
+    Part { versions: vec![Version { tables: TABLES.to_vec(), step: create }], at_open: None }
 }
 
 /// Chat's tables and their indexes (the step of schema version 1).
@@ -78,14 +76,11 @@ fn create(c: &Connection) -> rusqlite::Result<()> {
 
 /// The `owner` of the rows a side writes.
 fn owner(side: &Side) -> String {
-    match side {
-        Side::Project => Stream::PROJECT.owner().to_string(),
-        Side::Machine(id) => Stream::machine(id).owner().to_string(),
-    }
+    owner_of(side)
 }
 
-fn hub() -> &'static str {
-    Stream::PROJECT.owner()
+fn hub() -> String {
+    owner_of(&Side::Project)
 }
 
 fn side_of(owner: &str) -> Result<Side, Fault> {
@@ -387,7 +382,7 @@ impl Port for Sqlite {
             opt(place.channel.intent.as_ref().map(|i| i.as_str())),
             opt(place.root.as_ref().map(|r| r.as_str())),
             int(after),
-            text(hub()),
+            text(&hub()),
             int(n as i64),
         ];
         messages(view.conn(), &unread_rows_sql(), &args)
