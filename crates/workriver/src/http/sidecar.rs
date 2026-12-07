@@ -52,7 +52,7 @@ async fn sidecar(State(e): State<Arc<Entry>>, headers: HeaderMap, upgrade: Resul
         Ok(c) => c,
         Err(err) => return not_read(&err),
     };
-    let caller: Caller<'static, Sqlite> = Caller::new(credential, Connection { on_hello: true, peer: None }, e.parts.facts);
+    let caller: Caller<'static, Sqlite> = Caller::new(credential, Connection { on_hello: true }, e.parts.facts);
     match e.parts.b.read(|view| caller.principal(view).map(|p| p.sidecar().is_some())) {
         Ok(true) => {}
         Ok(false) => return refused("not a sidecar's token"),

@@ -15,7 +15,7 @@ use workriver_store::rusqlite::{self, Connection, OptionalExtension, Row, params
 use workriver_store::{Part, Sqlite, Stream, Streams, Table, Unit, Version, View, fault};
 use workriver_unit::{Fault, FaultKind, MachineId, Side};
 
-use super::store::{Delivery, DeliveryChanged, Obj, Origin, Own, Port};
+use super::store::{Delivery, Obj, Origin, Own, Port};
 use super::table::{Kind, Reason, Sender, State};
 use crate::ids::{AgentId, IntentId, MessageId, ProjectId, ThingId};
 
@@ -31,10 +31,13 @@ const DELIVERY: Table = Table {
 
 const COUNTER: Table = Table { name: "counter", columns: &["name", "owner", "next"], key: &["name", "owner"], streams: Streams::Either };
 
+/// `delivery`'s registered tables: what its notice is of.
+const TABLES: &[Table] = &[DELIVERY, COUNTER];
+
 /// `delivery`'s whole share of the store's schema: its synced tables at version 1 with the
 /// step that makes them, and its derived table.
 pub fn part() -> Part {
-    Part { versions: vec![Version { tables: vec![DELIVERY, COUNTER], step: create }], derived: &["delivery_seen"], at_open: None }
+    Part { versions: vec![Version { tables: TABLES.to_vec(), step: create }], derived: &["delivery_seen"], at_open: None }
 }
 
 /// Creates the tables and indexes (the step of schema version 1).
@@ -468,11 +471,10 @@ impl Port for Sqlite {
         unit.side().clone()
     }
 
-    fn watch(&self, _: Own, f: Box<dyn Fn(DeliveryChanged) + Send + Sync>) {
+    fn watch(&self, _: Own, f: Box<dyn Fn() + Send + Sync>) {
         self.on_commit(move |tables| {
-            // The counters are no part of the notice.
-            if tables.iter().any(|t| t.eq_ignore_ascii_case("delivery")) {
-                f(DeliveryChanged { deliveries: true });
+            if Table::any_changed(TABLES, tables) {
+                f();
             }
         });
     }

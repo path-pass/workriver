@@ -10,7 +10,7 @@ pub mod sqlite;
 mod store;
 
 pub use posts::ChatPosts;
-pub use store::{MergeRequest, MergeResult, MergesChanged, Outcome, RequestState, Way};
+pub use store::{MergeRequest, MergeResult, Outcome, RequestState, Way};
 
 use store::{Own, Port};
 use std::collections::{HashMap, HashSet};
@@ -354,6 +354,6 @@ pub fn unsettled<B: MergesStore>(b: &B, view: &B::View<'_>, intent: &IntentId) -
 
 /// Calls `f` after every committed change to `merges`' records, outside the unit: `node`
 /// connects the reactions and the page service once.
-pub fn watch<B: MergesStore>(b: &B, f: Box<dyn Fn(MergesChanged) + Send + Sync>) {
+pub fn watch<B: MergesStore>(b: &B, f: Box<dyn Fn() + Send + Sync>) {
     b.watch(O, f)
 }

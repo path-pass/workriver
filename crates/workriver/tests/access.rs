@@ -28,15 +28,9 @@ fn the_user_s_standing_token_is_made_once_and_gives_the_user() {
     assert_eq!(first.expose().len(), 64);
     // Never printed: its Debug shows nothing of it.
     assert!(!format!("{first:?}").contains(first.expose()));
-    let peer = access::standing(n.b, &n.me, Standing::Peer).unwrap();
-    assert_ne!(peer, first);
     let c = access::authenticate(n.b, first.expose()).unwrap();
     assert_eq!(c.bound(), &Bound::User);
     assert_eq!(n.bind(&Caller::new(c, Connection::default(), n.facts)), Ok(Who::User));
-    // A credential serves one purpose: the peer's token, on a connection that is not a
-    // peer's, binds to nobody.
-    let c = access::authenticate(n.b, peer.expose()).unwrap();
-    not_authenticated(n.bind(&Caller::new(c, Connection::default(), n.facts)), "peer");
 }
 
 #[test]
@@ -110,7 +104,7 @@ fn a_new_generation_or_a_close_ends_the_tokens_with_the_reason() {
 #[test]
 fn only_an_agent_s_or_a_sidecar_s_token_is_issued_per_generation() {
     let n = Node::new(A);
-    for bound in [Bound::User, Bound::Peer] {
+    for bound in [Bound::User, Bound::Session] {
         let r = n.b.write(&Side::Machine(n.me.clone()), |u| access::issue(n.b, u, &bound));
         assert!(matches!(r, Err(Error::Invalid(_))), "{r:?}");
     }
@@ -127,16 +121,6 @@ fn a_sidecar_is_its_agent_s_on_the_connection_that_sent_hello() {
     not_authenticated(n.bind(&other_connection), "hello");
     n.facts.close(&row.id);
     not_authenticated(n.bind(&caller), "closed");
-}
-
-#[test]
-fn a_peer_is_a_registered_machine() {
-    let n = Node::new(A);
-    let secret = access::standing(n.b, &n.me, Standing::Peer).unwrap();
-    let c = access::authenticate(n.b, secret.expose()).unwrap();
-    not_authenticated(n.bind(&Caller::new(c, Connection { on_hello: false, peer: Some(mid(C)) }, n.facts)), "not a registered machine");
-    let caller = n.peer_caller(B);
-    assert_eq!(n.with(&caller, |p| (p.who(), p.peer_machine().cloned())), (Who::Peer, Some(mid(B))));
 }
 
 #[test]
@@ -231,8 +215,7 @@ fn chat_scope_follows_chat_md_section_5() {
     assert_eq!(blind.read, Places::Thread { intent: w.intent.clone(), root: w.blind.thread_root.clone() });
     let workriver = chat::scope(&Principal::workriver()).unwrap();
     assert_eq!((workriver.who, workriver.read), (workriver_chat::Who::System, Places::All));
-    assert!(matches!(scope(n, &n.peer_caller(B)), Err(Error::NotAllowed(_))));
-    // A sidecar's credential is not for chat either.
+    // A sidecar's credential is not for chat.
     assert!(matches!(scope(n, &n.sidecar_caller(&w.worker)), Err(Error::NotAllowed(_))));
 }
 

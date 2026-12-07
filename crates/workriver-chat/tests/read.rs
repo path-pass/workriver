@@ -4,7 +4,6 @@
 
 mod common;
 
-use std::time::Duration;
 
 use common::*;
 use workriver_chat::*;
@@ -144,28 +143,6 @@ fn only_the_user_has_a_read_position_and_it_is_the_projects_sides() {
     assert_eq!(refused(n.write(&Side::Project, |u| n.chat.mark_read(u, &lead(), intent_main(), 1))), Refusal::NotTheUser);
     assert_eq!(refused(n.read(|v| n.chat.unread(v, &lead()))), Refusal::NotTheUser);
     assert!(matches!(n.write(&on(X), |u| n.chat.mark_read(u, &user(), intent_main(), 1)), Err(Error::Fault(_))));
-}
-
-#[test]
-fn the_users_page_hears_of_changes_and_a_paused_one_holds_one_notice() {
-    // Robustness P3-1: a page not read for 1,200 commits held 1,200 notices.
-    let n = node(X);
-    assert_eq!(refused(n.chat.subscribe(&lead()).map(|_| ())), Refusal::NotTheUser);
-    let s = n.chat.subscribe(&user()).unwrap();
-    assert_eq!(s.try_next(), None);
-    say(&n, intent_main(), "hello");
-    assert!(s.next_within(Duration::from_secs(5)).unwrap().messages);
-    assert!(n.make_task(&on(X), "t", true).is_err());
-    assert_eq!(s.try_next(), None, "a failed unit tells nothing");
-    for i in 0..1200 {
-        say(&n, intent_main(), &format!("changed {i}"));
-    }
-    n.write(&Side::Project, |u| n.chat.mark_read(u, &user(), intent_main(), 1)).unwrap();
-    let pending = std::iter::from_fn(|| s.try_next()).collect::<Vec<_>>();
-    assert_eq!(pending.len(), 1, "{pending:?}");
-    assert!(pending[0].messages && pending[0].read_positions);
-    drop(s);
-    say(&n, intent_main(), "after the page left");
 }
 
 

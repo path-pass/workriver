@@ -122,17 +122,17 @@ impl Changes {
             move || c.publish(kind)
         };
         let f = to("work");
-        work::watch(b, Box::new(move |_| f()));
+        work::watch(b, Box::new(move || f()));
         let f = to("merges");
-        merges::watch(b, Box::new(move |_| f()));
+        merges::watch(b, Box::new(move || f()));
         let f = to("agents");
-        agents::watch(b, Box::new(move |_| f()));
+        agents::watch(b, Box::new(move || f()));
         let f = to("chat");
         workriver_chat::watch(b, Box::new(move |_| f()));
         let f = to("deliveries");
-        parts.deliveries.watch(Box::new(move |_| f()));
+        parts.deliveries.watch(Box::new(move || f()));
         let f = to("projects");
-        projects::ProjectsStore::watch(b, Box::new(move |_| f()));
+        projects::ProjectsStore::watch(b, Box::new(move || f()));
     }
 }
 

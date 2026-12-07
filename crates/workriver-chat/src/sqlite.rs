@@ -39,11 +39,14 @@ const READ: Table = Table {
     streams: Streams::Project,
 };
 
+/// Chat's registered tables: what its notice is of.
+const TABLES: &[Table] = &[MESSAGE, READ];
+
 /// Chat's whole share of the store's schema, in one value so that none of it can be left out
 /// ([`workriver_store::Schema::with_part`]): its tables at each version with the step that
 /// makes them (version 1 creates every table and index). Nothing is derived from them.
 pub fn part() -> Part {
-    Part { versions: vec![Version { tables: vec![MESSAGE, READ], step: create }], derived: &[], at_open: None }
+    Part { versions: vec![Version { tables: TABLES.to_vec(), step: create }], derived: &[], at_open: None }
 }
 
 /// Chat's tables and their indexes (the step of schema version 1).
@@ -65,7 +68,6 @@ fn create(c: &Connection) -> rusqlite::Result<()> {
          CREATE INDEX message_unread ON message(project_id, intent_id, thread_root, pos) WHERE recipient = 'human';
          CREATE INDEX message_channel ON message(project_id, intent_id, pos);
          CREATE INDEX message_side ON message(recipient_side, ord);
-         CREATE INDEX message_voided ON message(recipient_side, id) WHERE void_at IS NOT NULL;
          CREATE TABLE chat_read(
              project_id TEXT NOT NULL, intent_id TEXT NOT NULL, thread_root TEXT NOT NULL,
              owner TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
@@ -405,14 +407,6 @@ impl Port for Sqlite {
         Ok(addressed(view.conn(), &sql, params![id.as_str()])?.pop())
     }
 
-    fn voided(&self, _: Own, view: &View<'_>, side: &Side, after: Option<&MessageId>, limit: u32) -> Result<Vec<Addressed>, Fault> {
-        let sql = format!(
-            "SELECT {ADDRESSED_COLUMNS}, coalesce(m.ord, m.rowid) FROM message m INDEXED BY message_voided
-              WHERE m.recipient_side = ?1 AND m.void_at IS NOT NULL AND m.id > ?2 AND {TO_AGENT} ORDER BY m.id LIMIT ?3"
-        );
-        addressed(view.conn(), &sql, params![owner(side), after.map_or("", |a| a.as_str()), limit])
-    }
-
     fn void(&self, _: Own, unit: &mut Unit<'_>, id: &MessageId) -> Result<(), Fault> {
         let conn = unit.conn();
         let at = now(conn)?;
@@ -466,9 +460,8 @@ impl Port for Sqlite {
 
     fn watch(&self, _: Own, f: Box<dyn Fn(ChatChanged) + Send + Sync>) {
         self.on_commit(move |tables| {
-            let changed = changed(tables);
-            if changed.any() {
-                f(changed);
+            if Table::any_changed(TABLES, tables) {
+                f(ChatChanged { messages: tables.iter().any(|t| t.eq_ignore_ascii_case(MESSAGE.name)) });
             }
         });
     }
@@ -572,19 +565,6 @@ const UNREAD_IN: &str = "SELECT count(*) FROM message m INDEXED BY message_unrea
       WHERE m.recipient = 'human' AND m.project_id = ?1 AND m.intent_id IS ?2 AND m.thread_root IS ?3
         AND m.pos > coalesce((SELECT r.upto FROM chat_read r
                                WHERE r.project_id = ?1 AND r.intent_id = coalesce(?2, '') AND r.thread_root = coalesce(?3, '') AND r.owner = ?4), 0)";
-
-/// The one mapping from the tables a commit changed to chat's notice.
-fn changed(tables: &[&str]) -> ChatChanged {
-    let mut n = ChatChanged::default();
-    for t in tables {
-        match t.to_ascii_lowercase().as_str() {
-            "message" => n.messages = true,
-            "chat_read" => n.read_positions = true,
-            _ => {}
-        }
-    }
-    n
-}
 
 #[cfg(test)]
 mod tests {
@@ -853,10 +833,4 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_notice_names_what_changed() {
-        assert_eq!(changed(&["message"]), ChatChanged { messages: true, ..Default::default() });
-        assert_eq!(changed(&["chat_read", "task"]), ChatChanged { read_positions: true, ..Default::default() });
-        assert_eq!(changed(&["task"]), ChatChanged::default());
-    }
 }

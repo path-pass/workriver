@@ -56,7 +56,7 @@ pub(super) fn places(p: &Principal<'_>) -> Result<(wc::Who, Places), Error> {
             let agent = p.agent().ok_or_else(|| Error::NotAllowed(Why::new("access.no_agent", format!("a {} principal without its agent", p.who()))))?;
             rule(agent, p.blind())
         }
-        Who::Sidecar | Who::Peer => Err(Error::NotAllowed(Why::new("chat.not_for_this_principal", format!("a {} does not use chat", p.who())))),
+        Who::Sidecar => Err(Error::NotAllowed(Why::new("chat.not_for_this_principal", format!("a {} does not use chat", p.who())))),
     }
 }
 
@@ -74,7 +74,7 @@ fn rule(agent: &AgentRef, blind: Option<&BlindTask>) -> Result<(wc::Who, Places)
     Ok((who, places))
 }
 
-/// The caller's scope. A sidecar and a peer have none: their credential is not for chat. An
+/// The caller's scope. A sidecar has none: its credential is not for chat. An
 /// agent's is [`scope_of`] its row, the same function.
 pub fn scope(p: &Principal<'_>) -> Result<Scope, Error> {
     match p.agent() {

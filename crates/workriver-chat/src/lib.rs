@@ -27,7 +27,7 @@
 //! ```
 //!
 //! The module [`sqlite`] implements the port for the SQLite backend and is the only one that
-//! names `workriver-store`. State it owns: its two tables and, in memory, the subscribers.
+//! names `workriver-store`. State it owns: its two tables.
 
 pub mod sqlite;
 
@@ -35,8 +35,7 @@ mod model;
 mod store;
 mod text;
 
-use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
 
 use workriver_unit::{Fault, FaultKind, Side};
 
@@ -65,44 +64,10 @@ const OWN: Own = Own(());
 
 const CUT: Cut = Cut { whole_up_to: text::LONG, prefix: text::PREFIX_BYTES };
 
-/// Chat over a backend that implements its port. It holds the backend, `team_of`, and its
-/// subscribers.
+/// Chat over a backend that implements its port. It holds the backend and `team_of`.
 pub struct Chat<B: ChatStore> {
     b: Arc<B>,
     team_of: TeamOf<B>,
-    /// The user's pages listening for changes; one that was dropped is let go at the next
-    /// notice.
-    subscribers: Arc<Mutex<Vec<Weak<Slot>>>>,
-}
-
-/// One subscriber's pending notice: at most one, the changes since it last looked merged in.
-struct Slot {
-    pending: Mutex<Option<ChatChanged>>,
-    ready: Condvar,
-}
-
-/// The changes the user's page hears of, after commits; each says the kinds that changed. While it is
-/// not read it holds one pending notice, not one per commit.
-pub struct Subscription(Arc<Slot>);
-
-impl Subscription {
-    /// What changed since the last look, if anything.
-    pub fn try_next(&self) -> Option<ChatChanged> {
-        self.0.pending.lock().unwrap_or_else(PoisonError::into_inner).take()
-    }
-
-    /// The next change, waiting at most `wait`.
-    pub fn next_within(&self, wait: Duration) -> Option<ChatChanged> {
-        let until = Instant::now() + wait;
-        let mut pending = self.0.pending.lock().unwrap_or_else(PoisonError::into_inner);
-        loop {
-            if let Some(c) = pending.take() {
-                return Some(c);
-            }
-            let left = until.checked_duration_since(Instant::now())?;
-            pending = self.0.ready.wait_timeout(pending, left).unwrap_or_else(PoisonError::into_inner).0;
-        }
-    }
 }
 
 /// What a scope is asked to hold: a place, or a stored message (its id and its place).
@@ -112,30 +77,9 @@ enum Holds<'a> {
 }
 
 impl<B: ChatStore> Chat<B> {
-    /// Chat over `b`, with `work`'s answer to "which project has this intent". It
-    /// watches chat's records for its subscribers; the watcher lives as long as the backend
-    /// (one `Chat` per process).
+    /// Chat over `b`, with `work`'s answer to "which project has this intent".
     pub fn new(b: Arc<B>, team_of: TeamOf<B>) -> Chat<B> {
-        let subscribers: Arc<Mutex<Vec<Weak<Slot>>>> = Arc::new(Mutex::new(Vec::new()));
-        let heard = Arc::clone(&subscribers);
-        b.watch(
-            OWN,
-            Box::new(move |c| {
-                heard.lock().unwrap_or_else(PoisonError::into_inner).retain(|w| match w.upgrade() {
-                    Some(slot) => {
-                        let mut pending = slot.pending.lock().unwrap_or_else(PoisonError::into_inner);
-                        *pending = Some(match pending.take() {
-                            Some(p) => p.with(c.clone()),
-                            None => c.clone(),
-                        });
-                        slot.ready.notify_all();
-                        true
-                    }
-                    None => false,
-                })
-            }),
-        );
-        Chat { b, team_of, subscribers }
+        Chat { b, team_of }
     }
 
     /// The channel of a place, when it is usable: a project's always, an intent's once
@@ -272,12 +216,6 @@ impl<B: ChatStore> Chat<B> {
     /// (delivery.md 4.2). None when it is not here.
     pub fn addressed_one(&self, read: &B::View<'_>, message: &MessageId) -> Result<Option<Addressed>> {
         Ok(self.b.addressed_one(OWN, read, message)?)
-    }
-
-    /// For `delivery`'s reaction to take-backs: up to `limit` messages to an agent or a role
-    /// that name `side` and whose take-back was asked, by id after `after`.
-    pub fn voided(&self, read: &B::View<'_>, side: &Side, after: Option<&MessageId>, limit: u32) -> Result<Vec<Addressed>> {
-        Ok(self.b.voided(OWN, read, side, after, limit.min(MOST_PER_PAGE))?)
     }
 
     /// The one form a message is handed in (chat.md 3.2): a head workriver writes (who said
@@ -570,15 +508,6 @@ impl<B: ChatStore> Chat<B> {
         Ok(Unreads { messages, next })
     }
 
-    /// The user's page hears of every change to chat's records after it commits.
-    pub fn subscribe(&self, scope: &Scope) -> Result<Subscription> {
-        if scope.who != Who::Human {
-            return refuse(Refusal::NotTheUser);
-        }
-        let slot = Arc::new(Slot { pending: Mutex::new(None), ready: Condvar::new() });
-        self.subscribers.lock().unwrap_or_else(PoisonError::into_inner).push(Arc::downgrade(&slot));
-        Ok(Subscription(slot))
-    }
 }
 
 /// The order number `post` writes (chat.md 2; delivery.md 6): of a message to an agent or a

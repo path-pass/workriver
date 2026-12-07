@@ -50,18 +50,15 @@ fn other_project(w: &World) -> workriver::ids::ProjectId {
 #[test]
 fn w8_the_user_or_the_manager_makes_an_intent_in_the_project_stream() {
     let w = World::new();
-    let notices = {
-        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let s = std::sync::Arc::clone(&seen);
-        work::watch(w.n.b, Box::new(move |c| s.lock().unwrap().push(c)));
-        seen
-    };
+    let notices = node::Notices::default();
+    let s = notices.clone();
+    work::watch(w.n.b, Box::new(move || s.heard()));
     let before = w.n.packets();
     let one = w.work().add_intent(&w.user, &w.project, &new_intent("one")).unwrap();
     let two = w.work().add_intent(&w.mc, &w.project, &new_intent("two")).unwrap();
     // data.md 2: an intent is the project stream's, one packet each.
     assert_eq!(w.n.packets(), (before.0 + 2, before.1));
-    assert_eq!(notices.lock().unwrap().iter().filter(|c| c.intents).count(), 2);
+    assert_eq!(notices.take(), 2);
     let (one, two) = (intent_of(&w, &one), intent_of(&w, &two));
     assert_eq!((one.no, two.no, one.state), (1, 2, IntentState::Draft));
     // The teamlead's harness and model are copied from the project.
@@ -854,8 +851,6 @@ fn reads_r4_to_r7_in_their_scopes() {
     }
     // The list of a project's intents: the user and its manager only.
     not_allowed(w.n.b.read(|v| work::intents(w.n.b, v, &t.tl, &w.project)));
-    let peer = w.n.peer_caller(B);
-    not_allowed(w.n.b.read(|v| work::show_intent(w.n.b, v, &peer, &t.intent)));
     not_allowed(w.n.b.read(|v| work::show_intent(w.n.b, v, &wr(), &t.intent)));
 }
 

@@ -73,13 +73,6 @@ pub struct Obj {
     pub request: Option<u64>,
 }
 
-/// Which kinds of `delivery`'s records changed (code.md 4.5; services.md U21). A notice may say more
-/// than changed, never less.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct DeliveryChanged {
-    pub deliveries: bool,
-}
-
 /// `delivery`'s port. Only `delivery` names it. Every read seeks by what it is about and
 /// reads one page at most (code.md 4.6).
 pub trait Port: Backend {
@@ -139,6 +132,6 @@ pub trait Port: Backend {
     fn put_seen(&self, own: Own, unit: &mut Self::Unit<'_>, source: Source, mark: i64) -> Result<(), Fault>;
     /// The side the unit writes for: the one that keeps what it writes.
     fn unit_side(&self, own: Own, unit: &Self::Unit<'_>) -> Side;
-    /// Calls `f` after every committed change to these records, outside the unit.
-    fn watch(&self, own: Own, f: Box<dyn Fn(DeliveryChanged) + Send + Sync>);
+    /// Calls `f` after every commit that changed one of these tables, outside the unit.
+    fn watch(&self, own: Own, f: Box<dyn Fn() + Send + Sync>);
 }

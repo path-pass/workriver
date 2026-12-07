@@ -13,7 +13,7 @@
 pub mod sqlite;
 mod store;
 
-pub use store::{AddedBy, Approvals, Machine, MachineState, Model, Project, ProjectState, ProjectsChanged, ProjectsStore, Repository, RepositoryState, Size, Source, Todo, TodoState};
+pub use store::{AddedBy, Approvals, Machine, MachineState, Model, Project, ProjectState, ProjectsStore, Repository, RepositoryState, Size, Source, Todo, TodoState};
 
 use std::path::{Path, PathBuf};
 

@@ -82,7 +82,7 @@ fn world() -> World {
 impl World {
     /// Every principal but the user, for "refused for every other principal".
     fn others(&self) -> Vec<Calling> {
-        vec![self.manager.clone(), self.teamlead.clone(), self.worker.clone(), self.blind.clone(), self.n.sidecar_caller(&agent(Role::Worker, &self.project, None, &self.n.me)), self.n.peer_caller(B), Caller::workriver()]
+        vec![self.manager.clone(), self.teamlead.clone(), self.worker.clone(), self.blind.clone(), self.n.sidecar_caller(&agent(Role::Worker, &self.project, None, &self.n.me)), Caller::workriver()]
     }
 }
 
@@ -104,7 +104,7 @@ fn w1_the_user_makes_a_project_in_the_project_stream() {
     let id = projects::add_project(n.b, &here, &n.user_caller(), &new_project("one")).unwrap();
     // data.md 2: a project is the project stream's; one transaction, one packet.
     assert_eq!(n.packets(), (before.0 + 1, before.1));
-    assert_eq!(notices.lock().unwrap().last().map(|c| c.projects), Some(true));
+    assert_eq!(notices.take(), 1);
     let p = rd::show_project(&n, &n.user_caller(), &id).unwrap();
     assert_eq!((p.title.as_str(), p.state), ("one", ProjectState::Open));
     let counters = rd::project(&n, &id);
@@ -250,7 +250,7 @@ fn r2a_repositories_are_read_within_the_project() {
         assert_eq!(rd::repositories(&w.n, p, &w.project).unwrap().len(), 1, "{:?}", w.n.bind(p));
     }
     // Outside its scope; a blind worker; the services.
-    for p in [&w.other_manager, &w.other_worker, &w.blind, &Caller::workriver(), &w.n.peer_caller(B)] {
+    for p in [&w.other_manager, &w.other_worker, &w.blind, &Caller::workriver()] {
         not_allowed(rd::repositories(&w.n, p, &w.project));
     }
 }
@@ -297,7 +297,7 @@ fn r3_machines_are_read_by_the_user_and_agents_but_not_a_blind_worker() {
     for p in [&w.user, &w.manager, &w.teamlead, &w.worker, &w.other_worker] {
         assert_eq!(rd::machines(&w.n, p).unwrap().len(), 1);
     }
-    for p in [&w.blind, &Caller::workriver(), &w.n.peer_caller(B)] {
+    for p in [&w.blind, &Caller::workriver()] {
         not_allowed(rd::machines(&w.n, p));
     }
 }
@@ -547,10 +547,8 @@ fn every_change_reaches_the_watchers_after_commit() {
     add_todo(&w, &w.user, "t").unwrap();
     projects::set_machine_approvals(w.n.b, &w.user, &w.project, &mid(B), None).unwrap();
     let _ = add_todo(&w, &w.teamlead, "refused");
-    let got = notices.lock().unwrap().clone();
-    let one = |f: fn(&ProjectsChanged) -> bool| got.iter().filter(|c| f(c)).count();
-    assert_eq!(got.len(), 4, "{got:?}");
-    assert_eq!((one(|c| c.machines), one(|c| c.repositories), one(|c| c.todos), one(|c| c.projects)), (1, 1, 1, 1));
+    // One for each committed change; the refused one commits nothing.
+    assert_eq!(notices.take(), 4);
 }
 
 // --- review round 1 ---

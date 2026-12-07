@@ -161,7 +161,6 @@ pub enum Who {
     /// A worker that holds an undelivered blind review; replaces `Worker` for every row.
     BlindWorker,
     Sidecar,
-    Peer,
     /// Reactions, on this machine.
     Workriver,
 }
@@ -175,7 +174,6 @@ impl fmt::Display for Who {
             Who::Worker => "worker",
             Who::BlindWorker => "blind worker",
             Who::Sidecar => "sidecar",
-            Who::Peer => "peer",
             Who::Workriver => "workriver",
         })
     }
@@ -244,9 +242,6 @@ enum Binding<'a> {
     /// A sidecar's: its agent's row, and whether this is the connection that sent `hello`
     /// for that agent and generation.
     Sidecar { row: Option<&'a AgentRow>, on_hello_connection: bool },
-    /// A peer's: the machine its `hello` named, and whether the records confirm it (a
-    /// registered machine).
-    Peer { machine: MachineId, confirmed: bool },
 }
 
 /// Who acts. Made only by [`Caller::principal`], in a view (and [`Principal::workriver`]
@@ -285,7 +280,6 @@ enum Inner {
     User,
     Agent { agent: AgentRef, blind: Option<BlindTask> },
     Sidecar { agent: AgentId, generation: u32 },
-    Peer { machine: MachineId },
     Workriver,
 }
 
@@ -309,7 +303,6 @@ impl<'v> Principal<'v> {
                 (Role::Worker, Some(_)) => Who::BlindWorker,
             },
             Inner::Sidecar { .. } => Who::Sidecar,
-            Inner::Peer { .. } => Who::Peer,
             Inner::Workriver => Who::Workriver,
         }
     }
@@ -351,14 +344,6 @@ impl<'v> Principal<'v> {
             _ => None,
         }
     }
-
-    /// A peer's machine.
-    pub fn peer_machine(&self) -> Option<&MachineId> {
-        match &self.0 {
-            Inner::Peer { machine } => Some(machine),
-            _ => None,
-        }
-    }
 }
 
 /// The second half of token → principal: binds a credential to the records as `view` holds
@@ -380,12 +365,6 @@ fn principal<'v>(c: &Credential, binding: Binding<'_>) -> Result<Principal<'v>, 
                 return refuse(format!("this is not the connection that sent hello for agent {agent}, generation {generation}"));
             }
             Ok(Principal::new(Inner::Sidecar { agent: agent.clone(), generation: *generation }))
-        }
-        (Bound::Peer, Binding::Peer { machine, confirmed }) => {
-            if !confirmed {
-                return refuse(format!("machine {machine} is not a registered machine"));
-            }
-            Ok(Principal::new(Inner::Peer { machine }))
         }
         (bound, _) => refuse(format!("a {} credential bound as another kind", kind(bound))),
     }
@@ -432,8 +411,6 @@ pub trait Facts<B: Backend>: Send + Sync {
     /// names none; not here when the row or that task is not; a fault when the task is here
     /// and is not a blind review.
     fn blind(&self, view: &B::View<'_>, agent: &AgentId) -> Result<Read<Option<BlindTask>>, Fault>;
-    /// The machine is registered.
-    fn registered(&self, view: &B::View<'_>, machine: &MachineId) -> Result<bool, Fault>;
     /// The token with this secret is here and has not ended: the user's standing, read in
     /// the operation's own view (page.md 21.2 rule 2: standing is read in the unit that acts).
     fn live_token(&self, view: &B::View<'_>, secret: &str) -> Result<bool, Fault>;
@@ -444,8 +421,6 @@ pub trait Facts<B: Backend>: Send + Sync {
 pub struct Connection {
     /// A sidecar's: this is the connection that sent `hello` for its agent and generation.
     pub on_hello: bool,
-    /// A peer's: the machine its `hello` named.
-    pub peer: Option<MachineId>,
 }
 
 /// Who calls, not yet bound: the entry makes one from the token, an operation binds it in
@@ -511,11 +486,6 @@ impl<'a, B: Backend> Caller<'a, B> {
                 let row = facts.agent(view, agent)?.here_or(not_here)?;
                 principal(c, Binding::Sidecar { row: Some(&row), on_hello_connection: connection.on_hello })
             }
-            Bound::Peer => {
-                let machine = connection.peer.clone().ok_or_else(|| Error::NotAuthenticated(Why::new("access.peer_names_no_machine", "a peer's connection names no machine")))?;
-                let confirmed = facts.registered(view, &machine)?;
-                principal(c, Binding::Peer { machine, confirmed })
-            }
         }
     }
 }
@@ -529,7 +499,6 @@ fn kind(bound: &Bound) -> &'static str {
     match bound {
         Bound::User => "user",
         Bound::Session => "session",
-        Bound::Peer => "peer",
         Bound::Agent { .. } => "agent",
         Bound::Sidecar { .. } => "sidecar",
     }
@@ -552,8 +521,8 @@ pub fn authenticate<B: AccessStore>(b: &B, given: &str) -> Result<Credential, Er
 /// Issues a token for an agent's or a sidecar's generation, in the caller's unit (opened
 /// for this machine's side: tokens are local). The agent's start writes it with the row.
 pub fn issue<B: AccessStore>(b: &B, unit: &mut B::Unit<'_>, bound: &Bound) -> Result<Secret, Error> {
-    if matches!(bound, Bound::User | Bound::Session | Bound::Peer) {
-        return Err(Error::Invalid(Why::new("access.standing_token", "the user's and the peers' tokens are standing tokens")));
+    if matches!(bound, Bound::User | Bound::Session) {
+        return Err(Error::Invalid(Why::new("access.standing_token", "the user's tokens are standing tokens")));
     }
     let secret = Secret::new();
     b.put_token(unit, secret.expose(), bound)?;
@@ -561,7 +530,7 @@ pub fn issue<B: AccessStore>(b: &B, unit: &mut B::Unit<'_>, bound: &Bound) -> Re
 }
 
 /// The standing token of `kind`, made at the daemon's first start and the same after: the
-/// user's command line and the peers read it from the data directory. Writing it there is
+/// user's command line reads it from the data directory. Writing it there is
 /// the daemon's.
 pub fn standing<B: AccessStore>(b: &B, me: &MachineId, kind: Standing) -> Result<Secret, Error> {
     b.write(&Side::Machine(me.clone()), |unit| {
@@ -571,7 +540,6 @@ pub fn standing<B: AccessStore>(b: &B, me: &MachineId, kind: Standing) -> Result
         let secret = Secret::new();
         let bound = match kind {
             Standing::User => Bound::User,
-            Standing::Peer => Bound::Peer,
         };
         b.put_token(unit, secret.expose(), &bound)?;
         Ok(secret)

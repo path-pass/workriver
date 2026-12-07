@@ -149,17 +149,6 @@ pub struct Todo {
     pub updated_at: String,
 }
 
-/// Which kinds of `projects`' records changed (code.md 4.5; services.md U21). A notice may say more
-/// than changed, never less.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ProjectsChanged {
-    /// Projects, and their per-machine settings.
-    pub projects: bool,
-    pub repositories: bool,
-    pub machines: bool,
-    pub todos: bool,
-}
-
 pub trait ProjectsStore: Backend {
     fn insert_project(&self, unit: &mut Self::Unit<'_>, project: &Project) -> Result<(), Fault>;
     /// Writes every field of a project that is here.
@@ -209,6 +198,6 @@ pub trait ProjectsStore: Backend {
     /// How many of a project's to-dos are archived.
     fn archived_count(&self, view: &Self::View<'_>, project: &ProjectId) -> Result<i64, Fault>;
 
-    /// Calls `f` after every committed change to these records, outside the unit.
-    fn watch(&self, f: Box<dyn Fn(ProjectsChanged) + Send + Sync>);
+    /// Calls `f` after every commit that changed one of these tables, outside the unit.
+    fn watch(&self, f: Box<dyn Fn() + Send + Sync>);
 }

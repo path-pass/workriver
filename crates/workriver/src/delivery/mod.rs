@@ -54,7 +54,7 @@ mod table;
 use std::collections::BTreeSet;
 
 pub use posts::ChatNotices;
-pub use store::{Delivery, DeliveryChanged, Obj, Origin};
+pub use store::{Delivery, Obj, Origin};
 pub use table::{Arrow, Change, Event, Evidence, Kind, Left, NotWritten, Object, ROWS, Reason, Report, Row, Sender, State, evidence, step};
 
 use workriver_chat::{Chat, ChatStore, Recipient, Source};
@@ -1146,7 +1146,7 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
     }
 
     /// Calls `f` after every committed change to the deliveries.
-    pub fn watch(&self, f: Box<dyn Fn(DeliveryChanged) + Send + Sync>) {
+    pub fn watch(&self, f: Box<dyn Fn() + Send + Sync>) {
         Port::watch(self.b, O, f);
     }
 }

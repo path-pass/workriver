@@ -10,7 +10,7 @@ use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResu
 use workriver_store::{Sqlite, Streams, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind, Side};
 
-use super::store::{Agent, AgentState, AgentsChanged, By, Harness, Own, Port, Position, Quota, Reminder, Stuck};
+use super::store::{Agent, AgentState, By, Harness, Own, Port, Position, Quota, Reminder, Stuck};
 use crate::access::Role;
 use crate::ids::{AgentId, IntentId, MachineId, ProjectId, TaskId};
 
@@ -546,29 +546,13 @@ impl Port for Sqlite {
         Ok(())
     }
 
-    fn watch(&self, _: Own, f: Box<dyn Fn(AgentsChanged) + Send + Sync>) {
+    fn watch(&self, _: Own, f: Box<dyn Fn() + Send + Sync>) {
         self.on_commit(move |tables| {
-            if let Some(notice) = notice(tables) {
-                f(notice);
+            if Table::any_changed(V1, tables) {
+                f();
             }
         });
     }
-}
-
-/// The one mapping from changed tables to `agents`' notice.
-fn notice(tables: &[&str]) -> Option<AgentsChanged> {
-    let mut n = AgentsChanged::default();
-    let mut any = false;
-    for t in tables {
-        match t.to_ascii_lowercase().as_str() {
-            "agent" => n.agents = true,
-            "machine_harness" => n.harnesses = true,
-            "reminder" => n.reminders = true,
-            _ => continue,
-        }
-        any = true;
-    }
-    any.then_some(n)
 }
 
 #[cfg(test)]

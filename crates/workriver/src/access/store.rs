@@ -14,8 +14,6 @@ pub enum Bound {
     /// The user's page: a session, made at a sign-in, ended by signing out (page.md 21.2
     /// rule 2 point 4). Its principal is the user.
     Session,
-    /// Another machine, come in over ssh: `/api/peer` only.
-    Peer,
     /// An agent, for one generation: in its environment.
     Agent { agent: AgentId, generation: u32 },
     /// An agent's sidecar, for one generation: `/api/sidecar` only.
@@ -34,7 +32,6 @@ pub struct Token {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Standing {
     User,
-    Peer,
 }
 
 /// What changed of `access`'s records. A notice may say more than changed, never less.

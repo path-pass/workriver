@@ -60,7 +60,7 @@ pub use consumer::{Consumer, Handled, PASS_AGAIN};
 pub use daemon::{Daemon, Handle, Queue, SHARE, Timings};
 pub use objects::AgentObjects;
 pub use runtime::{ActionId, ChildId, CloseOutcome, Conn, DirSeen, Entry, Event, Fail, Found, Killed, Launch, ListedAs, Listed, Listing, Observed, Process, ProcessOutcome, Runtime, Seen, SeenBy, SweepTarget, Swept};
-pub use store::{Agent, AgentState, AgentsChanged, By, Harness, Position, Quota, Reminder, Stuck};
+pub use store::{Agent, AgentState, By, Harness, Position, Quota, Reminder, Stuck};
 
 use store::{Own, Port};
 use workriver_chat::{Chat, ChatStore};
@@ -71,7 +71,7 @@ use crate::access::chat::{self as access_chat, Channel, Place, PlaceFacts, Recip
 use crate::delivery::{self, Deliveries, Delivery, DeliveryStore, NewThing, Order, Origin, Reason, Sender, State};
 use crate::access::{self, AccessStore, Action, AgentRef, AgentRow, BlindTask, Caller, End, Error, Principal, Role, Target, authorize};
 use crate::ids::{AgentId, Fresh, IntentId, MachineId, ProjectId, TaskId, ThingId};
-use crate::projects::{self, Here, MachineState, Model, Project, ProjectState, ProjectsStore};
+use crate::projects::{self, Here, Model, Project, ProjectState, ProjectsStore};
 use crate::work::{self, AgentFacts, CloseArrived, Life, Task as WorkTask, TeamState, WorkStore};
 pub use crate::work::NewWorker;
 /// `agents`' storage port, as a bound: every backend that implements the port, inside
@@ -513,10 +513,6 @@ impl<B: AgentsStore + WorkStore + ProjectsStore + AccessStore> access::Facts<B> 
         }
     }
 
-    fn registered(&self, view: &B::View<'_>, machine: &MachineId) -> Result<bool, Fault> {
-        Ok(projects::machine(self.b, view, machine)?.is_some_and(|m| m.state == MachineState::Active))
-    }
-
     fn live_token(&self, view: &B::View<'_>, secret: &str) -> Result<bool, Fault> {
         Ok(AccessStore::token(self.b, view, secret)?.is_some_and(|t| t.ended.is_none()))
     }
@@ -608,7 +604,7 @@ pub fn list_agents<B: AgentsStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Ca
 
 /// Calls `f` after every committed change to `agents`' records, outside the unit: `node`
 /// connects the reactions and the page service once.
-pub fn watch<B: AgentsStore>(b: &B, f: Box<dyn Fn(AgentsChanged) + Send + Sync>) {
+pub fn watch<B: AgentsStore>(b: &B, f: Box<dyn Fn() + Send + Sync>) {
     b.watch(O, f)
 }
 
@@ -622,14 +618,14 @@ where
     B: AgentsStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
 {
     let w = std::sync::Arc::clone(&wake);
-    watch(b, Box::new(move |_| w()));
+    watch(b, Box::new(move || w()));
     let w = std::sync::Arc::clone(&wake);
     workriver_chat::watch(b, Box::new(move |c| if c.messages { w() }));
     let w = std::sync::Arc::clone(&wake);
-    deliveries.watch(Box::new(move |_| w()));
+    deliveries.watch(Box::new(move || w()));
     let w = std::sync::Arc::clone(&wake);
-    work::watch(b, Box::new(move |_| w()));
-    ProjectsStore::watch(b, Box::new(move |_| wake()));
+    work::watch(b, Box::new(move || w()));
+    ProjectsStore::watch(b, Box::new(move || wake()));
 }
 
 

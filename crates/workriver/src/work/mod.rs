@@ -30,7 +30,7 @@ pub mod sqlite;
 mod store;
 
 pub use posts::ChatPosts;
-pub use store::{Evidence, Finding, FindingState, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Phase, StartBy, Task, TaskState, Team, TeamState, WorkChanged};
+pub use store::{Evidence, Finding, FindingState, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Phase, StartBy, Task, TaskState, Team, TeamState};
 
 use std::collections::HashMap;
 
@@ -1609,7 +1609,7 @@ pub fn show_finding<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, 
 
 /// Calls `f` after every committed change to `work`'s records, outside the unit: `node`
 /// connects the reactions and the page service once.
-pub fn watch<B: WorkStore>(b: &B, f: Box<dyn Fn(WorkChanged) + Send + Sync>) {
+pub fn watch<B: WorkStore>(b: &B, f: Box<dyn Fn() + Send + Sync>) {
     b.watch(O, f)
 }
 

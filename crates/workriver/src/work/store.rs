@@ -227,18 +227,6 @@ pub struct Note {
     pub text: String,
 }
 
-/// Which kinds of `work`'s records changed (code.md 4.5; services.md U21). A notice may say more
-/// than changed, never less.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct WorkChanged {
-    pub intents: bool,
-    pub teams: bool,
-    pub lines: bool,
-    /// Tasks, their dependencies, evidence and notes.
-    pub tasks: bool,
-    pub findings: bool,
-}
-
 /// `work`'s port: its reads and writes, in its own terms. Only `work` names it.
 ///
 /// Every read of one record that a unit then writes on carries the same need: read in a
@@ -339,6 +327,6 @@ pub trait Port: Backend {
     /// The notes of `tasks`, each task's in the order added (by id).
     fn notes_of(&self, own: Own, view: &Self::View<'_>, tasks: &[TaskId]) -> Result<Vec<Note>, Fault>;
 
-    /// Calls `f` after every committed change to these records, outside the unit.
-    fn watch(&self, own: Own, f: Box<dyn Fn(WorkChanged) + Send + Sync>);
+    /// Calls `f` after every commit that changed one of these tables, outside the unit.
+    fn watch(&self, own: Own, f: Box<dyn Fn() + Send + Sync>);
 }

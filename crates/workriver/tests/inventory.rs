@@ -140,7 +140,6 @@ fn who(word: &str) -> Who {
         "worker" => Who::Worker,
         "blind" => Who::BlindWorker,
         "sidecar" => Who::Sidecar,
-        "peer" => Who::Peer,
         "workriver" => Who::Workriver,
         _ => panic!("{word}"),
     }
@@ -199,7 +198,6 @@ fn world() -> World {
         n.agent_caller(&worker, None),
         n.agent_caller(&blind_agent, Some(blind.clone())),
         n.sidecar_caller(&worker),
-        n.peer_caller(B),
         Caller::workriver(),
     ];
     World { _n: n, p1, p2, i0, i1, i2, manager, teamlead, worker, blind_agent, other_worker, foreign, blind, callers }
@@ -405,16 +403,15 @@ fn section_8_old_generation_and_old_connection() {
 fn section_8_a_credential_serves_one_purpose() {
     let w = world();
     w.run(|principals| {
-        // A sidecar and a peer call no route of sections 3 to 6.
-        for p in [&principals[5], &principals[6]] {
-            for row in access::rows().iter().filter(|r| r.section != access::Section::Sidecar) {
-                for action in row.actions {
-                    assert!(access::authorize(p, *action, &Target::none()).is_err(), "{} {action}", p.who());
-                }
+        // A sidecar calls no route of sections 3 to 6.
+        let sidecar = &principals[5];
+        for row in access::rows().iter().filter(|r| r.section != access::Section::Sidecar) {
+            for action in row.actions {
+                assert!(access::authorize(sidecar, *action, &Target::none()).is_err(), "{} {action}", sidecar.who());
             }
         }
         // Workriver itself does only section 7.3, whose reactions are no action: no row allows it.
-        let workriver = &principals[7];
+        let workriver = &principals[6];
         for row in access::rows() {
             for action in row.actions {
                 assert!(access::authorize(workriver, *action, &Target::project(&w.p1)).is_err(), "workriver {action}");

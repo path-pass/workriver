@@ -4,7 +4,8 @@
 //! bound inside each operation's unit.
 #![allow(dead_code)]
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use tempfile::TempDir;
@@ -52,7 +53,6 @@ pub fn schema() -> Schema {
 pub struct TestFacts {
     agents: Mutex<HashMap<AgentId, AgentRow>>,
     blind: Mutex<HashMap<AgentId, BlindTask>>,
-    machines: Mutex<HashSet<MachineId>>,
 }
 
 impl Facts<Sqlite> for TestFacts {
@@ -62,10 +62,6 @@ impl Facts<Sqlite> for TestFacts {
 
     fn blind(&self, v: &View<'_>, agent: &AgentId) -> Result<Read<Option<BlindTask>>, Fault> {
         self.agent(v, agent)?.and_then(|_| Ok(Read::Here(self.blind.lock().unwrap().get(agent).cloned())))
-    }
-
-    fn registered(&self, _: &View<'_>, machine: &MachineId) -> Result<bool, Fault> {
-        Ok(self.machines.lock().unwrap().contains(machine))
     }
 
     /// The token table as the store holds it: the tests make real tokens.
@@ -185,14 +181,7 @@ impl Node {
         self.facts.agents.lock().unwrap().entry(row.id.clone()).or_insert(AgentRow { agent: row.clone(), closed: false });
         let bound = Bound::Sidecar { agent: row.id.clone(), generation: row.generation };
         let secret = self.b.write(&Side::Machine(self.me.clone()), |u| access::issue(self.b, u, &bound)).unwrap();
-        Caller::new(access::authenticate(self.b, secret.expose()).unwrap(), Connection { on_hello: true, peer: None }, self.facts)
-    }
-
-    /// A peer's caller: registered machine `machine` came in with this machine's peer token.
-    pub fn peer_caller(&self, machine: &str) -> Calling {
-        self.facts.machines.lock().unwrap().insert(mid(machine));
-        let secret = access::standing(self.b, &self.me, Standing::Peer).unwrap();
-        Caller::new(access::authenticate(self.b, secret.expose()).unwrap(), Connection { on_hello: false, peer: Some(mid(machine)) }, self.facts)
+        Caller::new(access::authenticate(self.b, secret.expose()).unwrap(), Connection { on_hello: true }, self.facts)
     }
 
     /// A second connection that writes behind the store's back: damage, as a test makes it.
@@ -207,12 +196,27 @@ impl Node {
         (n(&Stream::PROJECT), n(self.b.machine()))
     }
 
-    /// Every notice `projects` sends, as they come.
-    pub fn project_notices(&self) -> Arc<Mutex<Vec<projects::ProjectsChanged>>> {
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        let s = Arc::clone(&seen);
-        projects::ProjectsStore::watch(self.b, Box::new(move |n| s.lock().unwrap().push(n)));
+    /// How many notices `projects` sends from now on.
+    pub fn project_notices(&self) -> Notices {
+        let seen = Notices::default();
+        let s = seen.clone();
+        projects::ProjectsStore::watch(self.b, Box::new(move || s.heard()));
         seen
+    }
+}
+
+/// A count of an owner's notices.
+#[derive(Clone, Default)]
+pub struct Notices(Arc<AtomicUsize>);
+
+impl Notices {
+    pub fn heard(&self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// How many came since the last `take`.
+    pub fn take(&self) -> usize {
+        self.0.swap(0, Ordering::SeqCst)
     }
 }
 

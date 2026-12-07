@@ -62,14 +62,6 @@ pub struct MergeResult {
     pub outcome: Outcome,
 }
 
-/// Which kinds of `merges`' records changed (code.md 4.5; services.md U21). A notice may say more
-/// than changed, never less.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct MergesChanged {
-    pub requests: bool,
-    pub results: bool,
-}
-
 /// `merges`' port: its reads and writes, in its own terms. Only `merges` names it.
 pub trait Port: Backend {
     /// Writes a request as `request.machine`'s record: the unit must be opened for that side.
@@ -95,6 +87,6 @@ pub trait Port: Backend {
     /// The results of `requests`, each the one its request's own machine recorded.
     fn results_of(&self, own: Own, view: &Self::View<'_>, requests: &[MergeRequestId]) -> Result<Vec<MergeResult>, Fault>;
 
-    /// Calls `f` after every committed change to these records, outside the unit.
-    fn watch(&self, own: Own, f: Box<dyn Fn(MergesChanged) + Send + Sync>);
+    /// Calls `f` after every commit that changed one of these tables, outside the unit.
+    fn watch(&self, own: Own, f: Box<dyn Fn() + Send + Sync>);
 }

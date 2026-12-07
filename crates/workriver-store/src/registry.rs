@@ -36,6 +36,12 @@ pub struct Table {
 }
 
 impl Table {
+    /// Whether a commit that changed the tables named `changed` (as [`crate::Sqlite::on_commit`]
+    /// gives them) changed one of `tables`: an owner's notice, read from its registration.
+    pub fn any_changed(tables: &[Table], changed: &[&str]) -> bool {
+        changed.iter().any(|c| tables.iter().any(|t| t.name.eq_ignore_ascii_case(c)))
+    }
+
     pub(crate) fn column(&self, name: &str) -> usize {
         self.columns.iter().position(|c| *c == name).expect("a registered column")
     }

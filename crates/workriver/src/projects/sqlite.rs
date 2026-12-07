@@ -6,7 +6,7 @@ use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResu
 use workriver_store::{Sqlite, Streams, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
-use super::store::{AddedBy, Approvals, Machine, MachineState, Model, Project, ProjectState, ProjectsChanged, ProjectsStore, Repository, RepositoryState, Size, Source, Todo, TodoState};
+use super::store::{AddedBy, Approvals, Machine, MachineState, Model, Project, ProjectState, ProjectsStore, Repository, RepositoryState, Size, Source, Todo, TodoState};
 use crate::ids::{AgentId, IntentId, MachineId, ProjectId, RepositoryId, TodoId};
 
 const MACHINE: Table = Table { name: "machine", columns: &["id", "owner", "created_at", "updated_at", "name", "state"], key: &["id"], streams: Streams::Project };
@@ -483,30 +483,13 @@ impl ProjectsStore for Sqlite {
         view.conn().query_row("SELECT count(*) FROM todo WHERE project_id = ?1 AND state = 'archived'", [project.as_str()], |r| r.get(0)).map_err(fault)
     }
 
-    fn watch(&self, f: Box<dyn Fn(ProjectsChanged) + Send + Sync>) {
+    fn watch(&self, f: Box<dyn Fn() + Send + Sync>) {
         self.on_commit(move |tables| {
-            if let Some(notice) = notice(tables) {
-                f(notice);
+            if Table::any_changed(V1, tables) {
+                f();
             }
         });
     }
-}
-
-/// The one mapping from changed tables to `projects`' notice.
-fn notice(tables: &[&str]) -> Option<ProjectsChanged> {
-    let mut n = ProjectsChanged::default();
-    let mut any = false;
-    for t in tables {
-        match t.to_ascii_lowercase().as_str() {
-            "project" | "project_machine" => n.projects = true,
-            "repository" => n.repositories = true,
-            "machine" => n.machines = true,
-            "todo" => n.todos = true,
-            _ => continue,
-        }
-        any = true;
-    }
-    any.then_some(n)
 }
 
 #[cfg(test)]

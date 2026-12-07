@@ -66,8 +66,6 @@ fn a_take_back_shows_on_the_addressed_message_and_by_its_id() {
     n.write(&Side::Project, |u| n.chat.request_void(u, &user(), id.clone())).unwrap();
     assert!(addressed(&n, &on(X), Source::Project, None)[0].void);
     assert_eq!(n.read(|v| n.chat.addressed_one(v, &id)).unwrap().map(|a| a.void), Some(true));
-    let voided = n.read(|v| n.chat.voided(v, &on(X), None, 10)).unwrap();
-    assert_eq!(voided.iter().map(|a| a.message.clone()).collect::<Vec<_>>(), vec![id]);
 }
 
 #[test]

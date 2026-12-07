@@ -9,7 +9,7 @@ use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResu
 use workriver_store::{Sqlite, Streams, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
-use super::store::{Evidence, Finding, FindingState, GateResult, Intent, IntentState, Phase, Kind, Level, Line, LineState, Note, Own, Port, StartBy, Task, TaskState, Team, TeamState, WorkChanged};
+use super::store::{Evidence, Finding, FindingState, GateResult, Intent, IntentState, Phase, Kind, Level, Line, LineState, Note, Own, Port, StartBy, Task, TaskState, Team, TeamState};
 use crate::ids::{AgentId, EvidenceId, FindingId, InputId, IntentId, LineId, MachineId, MessageId, NoteId, ProjectId, RepositoryId, TaskId, TeamId};
 use crate::projects::{Model, Size};
 
@@ -938,31 +938,13 @@ impl Port for Sqlite {
         )
     }
 
-    fn watch(&self, _: Own, f: Box<dyn Fn(WorkChanged) + Send + Sync>) {
+    fn watch(&self, _: Own, f: Box<dyn Fn() + Send + Sync>) {
         self.on_commit(move |tables| {
-            if let Some(notice) = notice(tables) {
-                f(notice);
+            if Table::any_changed(V1, tables) {
+                f();
             }
         });
     }
-}
-
-/// The one mapping from changed tables to `work`'s notice.
-fn notice(tables: &[&str]) -> Option<WorkChanged> {
-    let mut n = WorkChanged::default();
-    let mut any = false;
-    for t in tables {
-        match t.to_ascii_lowercase().as_str() {
-            "intent" => n.intents = true,
-            "team" => n.teams = true,
-            "line" => n.lines = true,
-            "task" | "task_dep" | "evidence" | "note" => n.tasks = true,
-            "finding" => n.findings = true,
-            _ => continue,
-        }
-        any = true;
-    }
-    any.then_some(n)
 }
 
 #[cfg(test)]

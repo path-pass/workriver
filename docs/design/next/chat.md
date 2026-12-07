@@ -219,9 +219,6 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
     /// Several messages by id, each as a page gives it: a long one as its beginning.
     pub fn beginnings(&self, read: &B::View<'_>, scope: &Scope, messages: &[MessageId]) -> Result<Vec<Message>>;
     pub fn unread(&self, read: &B::View<'_>, scope: &Scope) -> Result<Vec<Unread>>;
-
-    // The user's page only.
-    pub fn subscribe(&self, scope: &Scope) -> Result<Subscription>;
 }
 ```
 
@@ -249,7 +246,7 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
   witness, which only chat makes ([code.md](code.md) section 4.5 item 2). Its SQLite implementation, with its SQL, is in the store package
   ([services.md](services.md) U6). The functions above are the whole interface.
 - A caller's unit may be rolled back whole ([code.md](code.md) section 4.5 item 3), so
-  nothing here has an effect outside the unit: subscribers hear of a post from the
+  nothing here has an effect outside the unit: the page hears of a post from the
   backend's change notice after the commit, not from `post`.
 - `post` looks nothing up but `team_of` and the channel's highest `pos`: the caller passes
   the place and the one recipient. `access` builds `Scope` and the recipient of `Routing`
@@ -311,12 +308,8 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
   answer is in the order asked, without the ones left out. At most 200 ids; more is
   refused. It is for a caller that holds ids in its own rows (the delivery notes of a page
   of tasks) and would otherwise call `full` once per message and carry every text whole.
-- `subscribe` exists for the user's page alone and refuses anyone else. A notice says only
-  which kind of chat record changed, so nothing in it is filtered by scope; the page then
-  reads, and the reads are filtered. A subscription that is not being read holds one
-  pending notice, not one per commit.
 
-**State the module owns**: `message` and `chat_read`. Nothing in memory but subscribers.
+**State the module owns**: `message` and `chat_read`. Nothing in memory.
 The delivery row is `delivery`'s ([data.md](data.md) section 6.1). The crate exports no
 table name and holds no SQL: the SQLite implementation of its port is in the store package
 (`impl ChatStore for Sqlite`; [code.md](code.md) section 4.5). The caller names the
@@ -324,7 +317,7 @@ backend when it supplies `team_of` (`Chat::<Sqlite>::new(b, work::team_of::<Sqli
 
 | Caller | Uses | For |
 |---|---|---|
-| Page service | `read`, `read_around`, `read_after`, `full`, `post`, `mark_read`, `request_void`, `subscribe`, `unread`, `unread_messages` | The user reads and speaks. A message's state it reads from `delivery` |
+| Page service | `read`, `read_around`, `read_after`, `full`, `post`, `mark_read`, `request_void`, `unread`, `unread_messages` | The user reads and speaks. A message's state it reads from `delivery` |
 | An agent's command line, through its machine service | `post`, `read`, `full` | An agent speaks and looks back |
 | Work rules, merges | `post` with a record, inside their own transaction | Every notice (section 7); they store the returned id in their own row |
 | Work rules, for a list of tasks | `beginnings`, with the reader's scope | The texts of the messages their rows name |
@@ -339,8 +332,7 @@ backend when it supplies `team_of` (`Chat::<Sqlite>::new(b, work::team_of::<Sqli
 `access` builds the `Scope`; the module filters `read`, `full`, `beginnings`
 and `unread` with the same function, and `delivery` asks it when a message is written. That
 function is chat's, `Places::holds`, and `access` authorizes a read or a post of a place
-with it too: the rule is written once. `subscribe` is the user's alone and its notices carry
-nothing to filter (section 4).
+with it too: the rule is written once.
 
 **The scope of an agent that is not the caller.** A message's delivery row needs the
 recipient's scope, and `delivery`, which asks, acts as workriver and holds no
@@ -434,8 +426,7 @@ record; it prompts the manager.
 ## 8. What the backend does, and what it does not
 
 **Does**: messages; threads; reading by channel and thread, in pages; the order number of a
-message and the form it is given in; the user's read position; system messages; the user's
-subscription.
+message and the form it is given in; the user's read position; system messages.
 
 **Does not, in this version, and keeps no place for:**
 

@@ -154,15 +154,6 @@ pub struct Reminder {
     pub machine: MachineId,
 }
 
-/// Which kinds of `agents`' records changed (code.md 4.5; services.md U21). A notice may say more
-/// than changed, never less.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct AgentsChanged {
-    pub agents: bool,
-    pub harnesses: bool,
-    pub reminders: bool,
-}
-
 /// `agents`' port: its reads and writes, in its own terms. Only `agents` names it.
 pub trait Port: Backend {
     /// Writes a new agent, its machine as `agent.machine` says.
@@ -217,8 +208,8 @@ pub trait Port: Backend {
     fn put_stuck(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &AgentId, stuck: &Stuck) -> Result<(), Fault>;
     /// The streak of `agent`'s bindings ends: its row goes.
     fn drop_stuck(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &AgentId) -> Result<(), Fault>;
-    /// Calls `f` after every committed change to these records, outside the unit.
-    fn watch(&self, own: Own, f: Box<dyn Fn(AgentsChanged) + Send + Sync>);
+    /// Calls `f` after every commit that changed one of these tables, outside the unit.
+    fn watch(&self, own: Own, f: Box<dyn Fn() + Send + Sync>);
 }
 
 /// Where a sidecar's events were applied on one stream: a `seq` is a position in one file of

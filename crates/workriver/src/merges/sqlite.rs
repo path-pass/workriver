@@ -7,7 +7,7 @@ use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResu
 use workriver_store::{Sqlite, Streams, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
-use super::store::{MergeRequest, MergeResult, MergesChanged, Outcome, Own, Port, RequestState, Way};
+use super::store::{MergeRequest, MergeResult, Outcome, Own, Port, RequestState, Way};
 use crate::ids::{IntentId, LineId, MachineId, MergeRequestId, ProjectId, RepositoryId};
 
 const MERGE_REQUEST: Table = Table {
@@ -249,28 +249,13 @@ impl Port for Sqlite {
         rows.into_iter().map(result).collect()
     }
 
-    fn watch(&self, _: Own, f: Box<dyn Fn(MergesChanged) + Send + Sync>) {
+    fn watch(&self, _: Own, f: Box<dyn Fn() + Send + Sync>) {
         self.on_commit(move |tables| {
-            if let Some(notice) = notice(tables) {
-                f(notice);
+            if Table::any_changed(V1, tables) {
+                f();
             }
         });
     }
-}
-
-/// The one mapping from changed tables to `merges`' notice.
-fn notice(tables: &[&str]) -> Option<MergesChanged> {
-    let mut n = MergesChanged::default();
-    let mut any = false;
-    for t in tables {
-        match t.to_ascii_lowercase().as_str() {
-            "merge_request" => n.requests = true,
-            "merge_result" => n.results = true,
-            _ => continue,
-        }
-        any = true;
-    }
-    any.then_some(n)
 }
 
 #[cfg(test)]

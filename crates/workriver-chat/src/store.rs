@@ -61,26 +61,12 @@ pub enum MentionFrom<'a> {
     After(&'a MentionPlace),
 }
 
-/// Which kinds of chat's records changed (code.md 4.5; services.md U21): it may say more than
-/// changed, never less.
+/// That one of chat's tables changed (code.md 4.5; services.md U21), and whether messages
+/// did: it may say more than changed, never less.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ChatChanged {
     /// Messages.
     pub messages: bool,
-    pub read_positions: bool,
-}
-
-impl ChatChanged {
-    pub(crate) fn any(&self) -> bool {
-        self.messages || self.read_positions
-    }
-
-    /// Both, joined: the kinds by "or".
-    pub(crate) fn with(mut self, o: ChatChanged) -> ChatChanged {
-        self.messages |= o.messages;
-        self.read_positions |= o.read_positions;
-        self
-    }
 }
 
 /// Chat's port: its reads and writes, in its own terms. Only this crate names it.
@@ -126,10 +112,6 @@ pub trait Port: Backend {
     /// One message as [`Port::addressed`] gives it, by id; none when it is not here or has no
     /// agent or role as recipient.
     fn addressed_one(&self, own: Own, view: &Self::View<'_>, id: &MessageId) -> Result<Option<Addressed>, Fault>;
-
-    /// Up to `limit` messages that name `side`, with an agent or a role as recipient, whose
-    /// take-back was asked, by id after `after`.
-    fn voided(&self, own: Own, view: &Self::View<'_>, side: &Side, after: Option<&MessageId>, limit: u32) -> Result<Vec<Addressed>, Fault>;
 
     /// Sets the user's request to void the message. The side that keeps its delivery decides
     /// what became of it (delivery.md 4.2).
