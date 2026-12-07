@@ -30,14 +30,14 @@ export async function projectRows(life: Life): Promise<{ rows: ProjectRow[]; arc
   const all = await calls.projects()
   going(life)
   // absent-part: the manager's line of each project (GET /api/projects, R1 with R12; page.md 14.1): until then, one GET /api/agents?project=&state=live per project
-  const managers = await Promise.all(all.map(p => managerOf(p.id, life)))
+  const managers = await Promise.all(all.map(p => managerOf(p.id)))
   // absent-part: the count of archived projects, "archived (N)" (GET /api/projects, R1; page.md 14.1)
   return { rows: all.map((project, k) => ({ project, manager: managers[k] })) }
 }
 
 /** The project's manager on this or any machine: the live one, or none. */
-export async function managerOf(project: string, life: Life): Promise<Agent | null> {
-  const live = await calls.liveAgents(project, life)
+export async function managerOf(project: string): Promise<Agent | null> {
+  const live = await calls.liveAgents(project)
   return live.find(a => a.role === 'manager' && a.intent === null) ?? null
 }
 
@@ -55,8 +55,8 @@ export interface ProjectLevel {
   othersNeed?: number
 }
 
-export async function projectLevel(id: string, life: Life): Promise<ProjectLevel> {
-  const [{ project }, manager, intents, m] = await Promise.all([calls.project(id), managerOf(id, life), calls.sidebar(id, life), calls.machines()])
+export async function projectLevel(id: string): Promise<ProjectLevel> {
+  const [{ project }, manager, intents, m] = await Promise.all([calls.project(id), managerOf(id), calls.sidebar(id), calls.machines()])
   return { project, manager, intents, machines: m.items, here: m.this }
 }
 
@@ -84,7 +84,7 @@ export const ATTEMPTS = 16
  * way, then forward through the ended ones, each bounded. None when no attempt supersedes it.
  */
 export async function presentAttempt(earlier: Intent, life: Life): Promise<Intent | undefined> {
-  const under = await calls.sidebar(earlier.project, life)
+  const under = await calls.sidebar(earlier.project)
   const direct = under.find(i => i.supersedes === earlier.id)
   if (direct) return direct
   // Under way, two or more attempts on: its chain back reaches `earlier`.
@@ -102,14 +102,8 @@ export async function presentAttempt(earlier: Intent, life: Life): Promise<Inten
   }
   // Every attempt after it ended too: forward through the ended ones.
   const next = new Map<string, Intent>()
-  let after: string | undefined
-  for (let page = 0; page < 4; page++) {
-    going(life)
-    const p = await calls.endedIntents(earlier.project, after)
-    for (const i of p.items) if (i.supersedes) next.set(i.supersedes, i)
-    if (!p.next) break
-    after = p.next
-  }
+  going(life)
+  for (const i of await calls.endedIntents(earlier.project)) if (i.supersedes) next.set(i.supersedes, i)
   let present: Intent | undefined
   for (let at = next.get(earlier.id), k = 0; at && k < ATTEMPTS; at = next.get(at.id), k++) present = at
   return present

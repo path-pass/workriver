@@ -727,12 +727,15 @@ fn earlier_rows(data: &Path) -> BTreeMap<String, String> {
 /// run's stream, so every later id moved. Compared with the generator before it, table by table:
 /// those are the only counts that changed, but `packet` (14 fewer units) and the plain messages
 /// that bring chat to its count (4 more).
+/// Pinned again when lists came back whole (services.md U8): `intent` lost `ranked_no`, the
+/// number a reading's position skipped what was ranked after it by. Compared with the generator
+/// before it, on the columns both have: every value is the same.
 /// Pinned again when every process came to serve (services.md 11.3 step 4 (c)): the table
 /// `hub` and its one row are gone, and the generator no longer takes the role of the one
-/// machine that served the page, a unit that had drawn the row's id and a packet mark's from the run's stream, so every later
-/// id moved (and the branch names made of a line's id, with the messages that quote them).
-/// Compared with the generator before it, ids blanked: every table but `hub` holds the same
-/// rows, and `packet` one fewer.
+/// machine that served the page, a unit that had drawn the row's id and a packet mark's from
+/// the run's stream, so every later id moved (and the branch names made of a line's id, with
+/// the messages that quote them). Compared with the generator before it, ids blanked: every
+/// table but `hub` holds the same rows, and `packet` one fewer.
 const DEMO_17_BEFORE_TODOS: &[(&str, &str)] = &[
     ("file/019b76df-1027-7006-9f6d-7c613c2f1e06/action", "5 08b4d5b5bb7d0d6e441dc8eef36b927b52f5c02532ac402f2a888bb67be98e46"),
     ("file/019b76df-1027-7006-9f6d-7c613c2f1e06/event", "74 e461307c3f2226f23566fe23195d1aec952b7c287885b497084b0d3c73698d1b"),
@@ -762,7 +765,7 @@ const DEMO_17_BEFORE_TODOS: &[(&str, &str)] = &[
     ("store/delivery_seen", "3 8f0a360b266c21fef79e701d5c2af2082a2d5c25679f022aa894bf052d84e924"),
     ("store/evidence", "16 65395c88df10ae1994820390c5fe38c65dd8bf66ec1b389d47aa4a7aa9effed1"),
     ("store/finding", "50 bb2910efdac3db7199196cdbaf7ef968064199c8b9a1289938af80eeaefb6296"),
-    ("store/intent", "8 719ac2c87fdce46dceb967fa9cc2483a8cbaff6b735bbca2a62f06549c7ba0df"),
+    ("store/intent", "8 c820e918f53621a43cbd18d3d4d695076d8ff524e418004cd66ee9955b1a1f8b"),
     ("store/line", "14 c220d3dd71516852cb77df3fc514aec7acab83037dfde5cc7fdc12f47ef35e16"),
     ("store/machine", "2 85865b680d1463f7f7ba935e34e9a4356456ad65172b2ea7287e1abdbd2cef07"),
     ("store/machine_harness", "0 39b868d46a8d660cf7d9b92e5e10a73326f1dbfec1b994e634554bb45e786d3d"),

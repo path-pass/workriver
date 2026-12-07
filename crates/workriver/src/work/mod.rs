@@ -32,7 +32,9 @@ mod store;
 pub use posts::ChatPosts;
 pub use store::{Evidence, Finding, FindingState, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Phase, StartBy, Task, TaskState, Team, TeamState, WorkChanged};
 
-use store::{IntentList, Own, Port};
+use std::collections::HashMap;
+
+use store::{Own, Port};
 use workriver_unit::{Backend, Fault, FaultKind, Read, Side};
 
 use crate::access::chat::{self, Channel, Place, Poster, Scope};
@@ -64,105 +66,6 @@ impl<B: Port> WorkStore for B {}
 
 /// The witness every port call carries.
 const O: Own = Own(());
-
-/// The most rows one list returns.
-pub const MOST_PER_PAGE: u32 = 200;
-
-/// How many findings, pieces of evidence and notes of each task a list of tasks carries;
-/// the rest is read a page at a time ([`findings`], [`evidence`], [`notes`]).
-pub const EACH_IN_A_LIST: u32 = 50;
-
-/// One page of a paged read, and where the next page goes on from.
-///
-/// **What every paged read of `work` and `merges` promises** (R4 a project's intents, R6
-/// an intent's lines, R7 an intent's tasks and each task's findings, evidence and notes, R9
-/// an intent's merge requests, a project's merge requests, and a request's
-/// implementations). A reading is a first page, read with no position, and the pages read
-/// after it, each from the `next` of the one before.
-///
-/// 1. **Order.** The rows are in a total order of keys, each read's own (its function says
-///    which). `next` is a position in that order, the key of the last row returned, made
-///    by the read and passed back as it is: never a count of rows read, and never something
-///    the caller works out from the rows. A page goes on from the position itself, not from
-///    where the row it names stands now.
-/// 2. **More.** `next` is set exactly when a further page, read now, would return a row
-///    the reader may see; otherwise it is `None`, and the reading is at its end.
-/// 3. **Exactly once.** A row that is there and visible to the reader at the same key for
-///    the whole reading is returned exactly once.
-/// 4. **At most once.** A row that moves (its key changes), appears or disappears between
-///    pages is returned at most once: at its old place, at its new place, or not at all.
-///    Never twice. The key that can change is an intent's rank (R4; a project's merge
-///    requests, R9), which the reading's `epoch` covers: an intent ranked or made after the
-///    reading began is left out of the rest of it, with its requests. A withdrawal or a
-///    result moves nothing.
-/// 5. **Visibility first.** What the reader may not see is left out before the limit: a
-///    page holds at most `limit` rows, all visible to the reader, and a row the reader may
-///    not see never makes `next` set (a blind worker's notes: none, and no `next`).
-/// 6. **Each page seeks.** A page starts at its position by an index: what it costs does
-///    not grow with the rows read before it or with how deep the page is in the reading.
-///    A project's merge requests (R9) also pay for the ranked intents they read in batches.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Page<T, K> {
-    pub items: Vec<T>,
-    pub next: Option<K>,
-}
-
-impl<T, K> Page<T, K> {
-    /// The page of `rows`, read one beyond `limit` (all visible to the reader, in order):
-    /// at most `limit` of them, and the key of the last one kept when one more was there.
-    pub fn cut(mut rows: Vec<T>, limit: u32, key: impl Fn(&T) -> K) -> Page<T, K> {
-        let limit = limit as usize;
-        if rows.len() <= limit {
-            return Page { items: rows, next: None };
-        }
-        rows.truncate(limit);
-        let next = rows.last().map(key);
-        Page { items: rows, next }
-    }
-
-    /// A page with nothing on it, and no more.
-    pub fn none() -> Page<T, K> {
-        Page { items: Vec::new(), next: None }
-    }
-
-    pub fn map<U>(self, f: impl FnMut(T) -> U) -> Page<U, K> {
-        Page { items: self.items.into_iter().map(f).collect(), next: self.next }
-    }
-}
-
-/// The refusal of a position whose anchor is gone (page.md 21.2 rule 4): the row it was
-/// read up to is not in its list's place any more (removed, as a whole content replaced by a
-/// sync can remove one, or moved to another place). A row that is still there, at another key
-/// or in another state, is a row that moved ([`Page`] 4), and the reading goes on from the
-/// position. It is the entry's invalid-position refusal, by the same code: never a restart.
-pub fn anchor_gone() -> Error {
-    Error::Invalid(Why::new("position.invalid", "the row this position was read up to is no longer in this list: read the list again from its start"))
-}
-
-/// [`anchor_gone`] unless `there`.
-fn anchored(there: bool) -> Result<(), Error> {
-    if there { Ok(()) } else { Err(anchor_gone()) }
-}
-
-/// Where a reading of a project's intents in rank order stands (R4): after this place
-/// (rank, number, id), among the intents whose rank was set before the reading began
-/// (`ranked` not above `epoch`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct IntentAt {
-    pub rank: i64,
-    pub no: i64,
-    pub id: IntentId,
-    pub epoch: i64,
-}
-
-/// A line's place in its intent's order: its number, then its id (R6).
-pub type LineAt = (i64, LineId);
-
-/// A task's place in its intent's or its line's order: its number, then its id (R7, R9).
-pub type TaskAt = (i64, TaskId);
-
-/// A finding's place in its task's order: its number, then its id (R7).
-pub type FindingAt = (i64, FindingId);
 
 /// Where an agent is in its life, as `agents` reads its row's state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -235,7 +138,7 @@ pub trait Others<B: Backend>: Send + Sync {
     fn ordered_in(&self, view: &B::View<'_>, message: &MessageId, channel: &Place) -> Result<bool, Fault>;
     /// The chat crate, under the reader's `scope`: the texts of those of `messages` that are
     /// here and that it may read, as a page of a channel gives them, a long one as its
-    /// beginning (`beginnings`; at most [`MOST_PER_PAGE`] ids, one read).
+    /// beginning (`beginnings`, in batches of its bound).
     fn texts(&self, view: &B::View<'_>, scope: &Scope, messages: &[MessageId]) -> Result<Vec<(MessageId, String)>, Fault>;
     /// `sync`: project state is current (inputs.md 1.6).
     fn current(&self, view: &B::View<'_>) -> Result<bool, Fault>;
@@ -503,7 +406,6 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             Some(old) => old.no,
             None => next(self.b.last_intent_no(O, view, project)?, "the project's intent number")?,
         };
-        let ranked = next(self.b.last_ranked(O, view)?, "the intents' rank number")?;
         Ok(Intent {
             id: IntentId::new(),
             project: project.clone(),
@@ -521,7 +423,6 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             start_try: 0,
             start_by: None,
             human_try: 0,
-            ranked,
             close_note: None,
         })
     }
@@ -592,16 +493,11 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     }
 
     /// W11 `intent rank`: draft or delegated; the rank within `projects::MOST_RANK`, as a
-    /// to-do's (W18). A new rank takes the next `ranked` number: a
-    /// reading in rank order under way leaves the intent out of the rest of it (`Page`).
+    /// to-do's (W18).
     pub fn rank_intent(&self, c: &Caller<'_, B>, id: &IntentId, rank: i64) -> Result<(), Error> {
         self.page(c, id, Action::IntentRank, |unit, _, row, mut intent| {
             open(row, &intent)?;
-            let rank = projects::bounded_rank(row, rank)?;
-            if intent.rank != rank {
-                intent.ranked = next(self.b.last_ranked(O, B::view(unit))?, "the intents' rank number")?;
-            }
-            intent.rank = rank;
+            intent.rank = projects::bounded_rank(row, rank)?;
             self.b.update_intent(O, unit, &intent)?;
             Ok(())
         })
@@ -1499,12 +1395,7 @@ fn annotatable(row: &Row, task: &Task) -> Result<(), Error> {
 // --- reads (R4-R8) ---
 //
 // Each takes the caller's view, so that a read across owners is one snapshot, and binds the
-// caller in it. A list is a [`Page`]: at most `limit` rows (clamped to 1..=MOST_PER_PAGE),
-// read one beyond it to know whether there are more.
-
-fn clamp(limit: u32) -> u32 {
-    limit.clamp(1, MOST_PER_PAGE)
-}
+// caller in it. A list is returned whole (services.md 4.3).
 
 /// W18a's parts that are `work`'s and chat's, written in `projects`' unit (`node` gives
 /// `projects` this): the draft as W8 makes it, and the record card, posted by workriver as a
@@ -1532,32 +1423,18 @@ pub fn show_intent<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, i
     Ok(intent)
 }
 
-/// R4, a page of a project's intents without a successor, by rank, then number, then id,
-/// after `at`; the user; its manager. An intent ranked or made after the reading began is left
-/// out of the rest of it ([`Page`] 4).
-pub fn intents<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, project: &ProjectId, at: Option<&IntentAt>, limit: u32) -> Result<Page<Intent, IntentAt>, Error> {
-    intents_of(b, view, c, project, None, at, limit)
+/// R4, a project's intents without a successor, by rank, then number, then id; the user; its
+/// manager.
+pub fn intents<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, project: &ProjectId) -> Result<Vec<Intent>, Error> {
+    intents_of(b, view, c, project, None)
 }
 
 /// R4 as [`intents`], those in `phase` only when one is named: the page's sidebar (under
 /// way) and its list of ended intents (page.md 14.1).
-pub fn intents_of<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, project: &ProjectId, phase: Option<Phase>, at: Option<&IntentAt>, limit: u32) -> Result<Page<Intent, IntentAt>, Error> {
+pub fn intents_of<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, project: &ProjectId, phase: Option<Phase>) -> Result<Vec<Intent>, Error> {
     let p = c.principal(view)?;
     authorize(&p, Action::ReadIntent, &Target::project(project))?;
-    if let Some(a) = at {
-        anchored(b.intent(O, view, &a.id)?.is_some_and(|i| &i.project == project))?;
-    }
-    let epoch = match at {
-        Some(a) => a.epoch,
-        None => rank_epoch(b, view)?,
-    };
-    let limit = clamp(limit);
-    let list = match phase {
-        Some(phase) => IntentList::CurrentIn(project, phase),
-        None => IntentList::Current(project),
-    };
-    let rows = b.intents_page(O, view, list, at.map(|a| (a.rank, a.no, &a.id)), epoch, limit + 1)?;
-    Ok(Page::cut(rows, limit, |i| IntentAt { rank: i.rank, no: i.no, id: i.id.clone(), epoch }))
+    Ok(b.intents(O, view, project, phase)?)
 }
 
 /// R5 an intent's team: the one written by the machine it is delegated to; none before.
@@ -1571,13 +1448,12 @@ pub fn show_team<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, int
     }
 }
 
-/// R6 a page of an intent's lines by number, then id, after `at`.
-pub fn lines<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, intent: &IntentId, at: Option<&LineAt>, limit: u32) -> Result<Page<Line, LineAt>, Error> {
+/// R6 an intent's lines by number, then id.
+pub fn lines<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, intent: &IntentId) -> Result<Vec<Line>, Error> {
     let p = c.principal(view)?;
     let i = found("intent", intent, b.intent(O, view, intent)?)?;
     authorize(&p, Action::ReadLines, &Target::intent(&i.project, intent))?;
-    let limit = clamp(limit);
-    Ok(Page::cut(b.lines_page(O, view, intent, at.map(|(no, id)| (*no, id)), limit + 1)?, limit, |l| (l.no, l.id.clone())))
+    Ok(b.lines(O, view, intent)?)
 }
 
 /// R6 one line.
@@ -1614,9 +1490,7 @@ pub fn is_spike(branch: &str) -> bool {
     branch.starts_with("spike/")
 }
 
-/// A task as R7 returns it, with what is recorded of it: the first page of its findings,
-/// evidence and notes, at most [`EACH_IN_A_LIST`] each, whose `next` goes on with
-/// [`findings`], [`evidence`] and [`notes`].
+/// A task as R7 returns it, with what is recorded of it: its findings, evidence and notes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskDetail {
     pub task: Task,
@@ -1624,15 +1498,15 @@ pub struct TaskDetail {
     pub after: Vec<TaskId>,
     /// The delivery note's text, when it is here.
     pub delivery_note: Option<String>,
-    pub evidence: Page<Evidence, EvidenceId>,
-    pub findings: Page<Finding, FindingAt>,
-    pub notes: Page<Note, NoteId>,
+    pub evidence: Vec<Evidence>,
+    pub findings: Vec<Finding>,
+    pub notes: Vec<Note>,
     /// A gate: a task it comes after was dropped (README 5.4); the teamlead deals with it.
     pub predecessor_dropped: bool,
 }
 
 /// The one writer whose evidence a reader is limited to, if any (R8: a blind worker reads
-/// only what it wrote itself). Reads apply it before their limit ([`Page`] 5).
+/// only what it wrote itself).
 fn only_by(p: &Principal<'_>) -> Option<AgentId> {
     p.blind().and(p.agent_id().cloned())
 }
@@ -1642,29 +1516,43 @@ fn findings_seen(p: &Principal<'_>, task: &Task) -> bool {
     task.agent.as_ref().is_some_and(|by| sight(p, Thing::Written { by, task: &task.id }) == Sight::Whole)
 }
 
-/// The details of a page of tasks: one read per kind of child for the whole page, of the
-/// children the reader may see alone ([`Page`] 5): a blind worker's evidence is its own,
+fn by_task<T>(rows: Vec<T>, task: impl Fn(&T) -> Option<&TaskId>) -> HashMap<TaskId, Vec<T>> {
+    let mut groups = HashMap::<TaskId, Vec<T>>::new();
+    for row in rows {
+        if let Some(id) = task(&row) {
+            groups.entry(id.clone()).or_default().push(row);
+        }
+    }
+    groups
+}
+
+/// The details of tasks: one read per kind of child for them all, of the children the
+/// reader may see alone: a blind worker's evidence is its own,
 /// its notes none, and its findings those of a task whose findings it may read.
 fn details<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others: &dyn Others<B>, p: &Principal<'_>, tasks: Vec<Task>) -> Result<Vec<TaskDetail>, Error> {
     let ids: Vec<TaskId> = tasks.iter().map(|t| t.id.clone()).collect();
     let blind = p.blind().is_some();
     let deps = b.deps_of(O, view, &ids)?;
-    let fetch = EACH_IN_A_LIST + 1;
     let seen: Vec<TaskId> = tasks.iter().filter(|t| !blind || findings_seen(p, t)).map(|t| t.id.clone()).collect();
-    let findings = if seen.is_empty() { Vec::new() } else { b.findings_of(O, view, &seen, fetch)? };
-    let evidence = b.evidence_of(O, view, &ids, only_by(p).as_ref(), fetch)?;
-    let notes = if blind { Vec::new() } else { b.notes_of(O, view, &ids, fetch)? };
+    let findings = if seen.is_empty() { Vec::new() } else { b.findings_of(O, view, &seen)? };
+    let evidence = b.evidence_of(O, view, &ids, only_by(p).as_ref())?;
+    let notes = if blind { Vec::new() } else { b.notes_of(O, view, &ids)? };
     let messages: Vec<MessageId> = tasks.iter().filter_map(|t| t.delivery.clone()).collect();
     let texts = if messages.is_empty() || blind { Vec::new() } else { others.texts(view, &chat::scope(p)?, &messages)? };
+    let mut deps = by_task(deps, |(task, _, _)| Some(task));
+    let mut evidence = by_task(evidence, |e| Some(&e.task));
+    let mut findings = by_task(findings, |f| Some(&f.task));
+    let mut notes = by_task(notes, |n| n.task.as_ref());
+    let texts: HashMap<_, _> = texts.into_iter().collect();
     let mut out = Vec::new();
     for mut task in tasks {
-        let mine: Vec<&(TaskId, TaskId, Option<TaskState>)> = deps.iter().filter(|(t, _, _)| t == &task.id).collect();
-        let after: Vec<TaskId> = mine.iter().map(|(_, a, _)| a.clone()).collect();
+        let mine = deps.remove(&task.id).unwrap_or_default();
         let predecessor_dropped = task.kind == Kind::Gate && mine.iter().any(|(_, _, s)| *s == Some(TaskState::Dropped));
-        let evidence = Page::cut(evidence.iter().filter(|e| e.task == task.id).cloned().collect(), EACH_IN_A_LIST, |e| e.id.clone());
-        let findings = Page::cut(findings.iter().filter(|f| f.task == task.id).cloned().collect(), EACH_IN_A_LIST, |f| (f.no, f.id.clone()));
-        let notes = Page::cut(notes.iter().filter(|n| n.task.as_ref() == Some(&task.id)).cloned().collect(), EACH_IN_A_LIST, |n| n.id.clone());
-        let delivery_note = task.delivery.as_ref().and_then(|m| texts.iter().find(|(id, _)| id == m).map(|(_, t)| t.clone()));
+        let after = mine.into_iter().map(|(_, id, _)| id).collect();
+        let evidence = evidence.remove(&task.id).unwrap_or_default();
+        let findings = findings.remove(&task.id).unwrap_or_default();
+        let notes = notes.remove(&task.id).unwrap_or_default();
+        let delivery_note = task.delivery.as_ref().and_then(|m| texts.get(m).cloned());
         if blind {
             task.asked = None;
             task.ran_model = None;
@@ -1675,26 +1563,19 @@ fn details<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others: &dyn
     Ok(out)
 }
 
-/// R7 a page of an intent's tasks by number, then id, after `at`; R8 for a blind worker:
-/// its blind task alone.
-pub fn tasks<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others: &dyn Others<B>, c: &Caller<'_, B>, intent: &IntentId, at: Option<&TaskAt>, limit: u32) -> Result<Page<TaskDetail, TaskAt>, Error> {
+/// R7 an intent's tasks by number, then id; R8 for a blind worker: its blind task alone.
+pub fn tasks<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others: &dyn Others<B>, c: &Caller<'_, B>, intent: &IntentId) -> Result<Vec<TaskDetail>, Error> {
     let p = c.principal(view)?;
     let i = found("intent", intent, b.intent(O, view, intent)?)?;
-    let limit = clamp(limit);
-    if let Some((_, id)) = at {
-        anchored(b.task(O, view, id)?.is_some_and(|t| &t.intent == intent))?;
-    }
     let rows = if let Some(blind) = p.blind() {
         let task = found("task", &blind.task, b.task(O, view, &blind.task)?)?;
         authorize(&p, Action::ReadTasks, &task_target(&i, &task))?;
-        let after = at.is_some_and(|(no, id)| (task.no, &task.id) <= (*no, id));
-        if &task.intent != intent || after { Vec::new() } else { vec![task] }
+        if &task.intent != intent { Vec::new() } else { vec![task] }
     } else {
         authorize(&p, Action::ReadTasks, &Target::intent(&i.project, intent))?;
-        b.tasks_page(O, view, intent, at.map(|(no, id)| (*no, id)), limit + 1)?
+        b.tasks(O, view, intent)?
     };
-    let page = Page::cut(rows, limit, |t| (t.no, t.id.clone()));
-    Ok(Page { items: details(b, view, others, &p, page.items)?, next: page.next })
+    details(b, view, others, &p, rows)
 }
 
 /// R7 one task; R8 for a blind worker, its blind task.
@@ -1712,23 +1593,8 @@ fn readable<B: WorkStore>(b: &B, view: &B::View<'_>, p: &Principal<'_>, id: &Tas
     Ok(task)
 }
 
-/// R7 a page of one task's findings by number, then id, after `at`. A blind worker reads
-/// those of a task whose findings it may read, else none.
-pub fn findings<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, task: &TaskId, at: Option<&FindingAt>, limit: u32) -> Result<Page<Finding, FindingAt>, Error> {
-    let p = c.principal(view)?;
-    let t = readable(b, view, &p, task)?;
-    if p.blind().is_some() && !findings_seen(&p, &t) {
-        return Ok(Page::none());
-    }
-    if let Some((_, id)) = at {
-        anchored(b.finding(O, view, id)?.is_some_and(|f| &f.task == task))?;
-    }
-    let limit = clamp(limit);
-    Ok(Page::cut(b.findings_page(O, view, task, at.map(|(no, id)| (*no, id)), limit + 1)?, limit, |f| (f.no, f.id.clone())))
-}
-
-/// R7 one finding, as a page of its task's findings gives it (a blind worker: one of a task
-/// whose findings it may read; else it is not here for it).
+/// R7 one finding, as its task gives it (a blind worker: one of a task whose findings it may
+/// read; else it is not here for it).
 pub fn show_finding<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, id: &FindingId) -> Result<Finding, Error> {
     let p = c.principal(view)?;
     let f = found("finding", id, b.finding(O, view, id)?)?;
@@ -1737,33 +1603,6 @@ pub fn show_finding<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, 
         return found("finding", id, None);
     }
     Ok(f)
-}
-
-/// R7 a page of one task's evidence in the order added (by id), after `at`. A blind worker
-/// reads what it added itself.
-pub fn evidence<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, task: &TaskId, at: Option<&EvidenceId>, limit: u32) -> Result<Page<Evidence, EvidenceId>, Error> {
-    let p = c.principal(view)?;
-    readable(b, view, &p, task)?;
-    if let Some(id) = at {
-        anchored(b.evidence_in(O, view, task, id)?)?;
-    }
-    let limit = clamp(limit);
-    Ok(Page::cut(b.evidence_page(O, view, task, only_by(&p).as_ref(), at, limit + 1)?, limit, |e| e.id.clone()))
-}
-
-/// R7 a page of one task's notes in the order added (by id), after `at`. A blind worker
-/// reads none.
-pub fn notes<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, task: &TaskId, at: Option<&NoteId>, limit: u32) -> Result<Page<Note, NoteId>, Error> {
-    let p = c.principal(view)?;
-    readable(b, view, &p, task)?;
-    if p.blind().is_some() {
-        return Ok(Page::none());
-    }
-    if let Some(id) = at {
-        anchored(b.note_in(O, view, task, id)?)?;
-    }
-    let limit = clamp(limit);
-    Ok(Page::cut(b.notes_page(O, view, task, at, limit + 1)?, limit, |n| n.id.clone()))
 }
 
 // --- facts for other modules, in their own unit or view ---
@@ -1828,17 +1667,6 @@ pub fn intent<B: WorkStore>(b: &B, view: &B::View<'_>, id: &IntentId) -> Result<
     b.intent(O, view, id)
 }
 
-/// The epoch a reading in rank order begins with: the highest `ranked` here ([`Page`] 4).
-pub fn rank_epoch<B: WorkStore>(b: &B, view: &B::View<'_>) -> Result<i64, Fault> {
-    Ok(b.last_ranked(O, view)?.unwrap_or(0))
-}
-
-/// Up to `limit` of a project's intents in rank order after the place `after` (rank,
-/// number, id), of those ranked by `epoch`, for a module that authorizes its own row.
-pub fn ranked_intents<B: WorkStore>(b: &B, view: &B::View<'_>, project: &ProjectId, after: Option<(i64, i64, &IntentId)>, epoch: i64, limit: u32) -> Result<Vec<Intent>, Fault> {
-    b.intents_page(O, view, IntentList::All(project), after, epoch, limit)
-}
-
 /// A line, for a module that authorizes its own row.
 pub fn line<B: WorkStore>(b: &B, view: &B::View<'_>, id: &LineId) -> Result<Option<Line>, Fault> {
     b.line(O, view, id)
@@ -1862,9 +1690,8 @@ pub fn finding_counts<B: WorkStore>(b: &B, view: &B::View<'_>, lines: &[LineId])
     b.finding_counts(O, view, lines)
 }
 
-/// A page of a line's implementation tasks by number, then id, after `at`, for a module
-/// that authorizes its own row.
-pub fn implementations<B: WorkStore>(b: &B, view: &B::View<'_>, line: &LineId, at: Option<&TaskAt>, limit: u32) -> Result<Page<Task, TaskAt>, Fault> {
-    let limit = clamp(limit);
-    Ok(Page::cut(b.implementations_page(O, view, line, at.map(|(no, id)| (*no, id)), limit + 1)?, limit, |t| (t.no, t.id.clone())))
+/// A line's implementation tasks by number, then id, for a module that authorizes its own
+/// row.
+pub fn implementations<B: WorkStore>(b: &B, view: &B::View<'_>, line: &LineId) -> Result<Vec<Task>, Fault> {
+    b.implementations(O, view, line)
 }

@@ -216,7 +216,7 @@ executable or signed in by itself.
 
 | | Is read |
 |---|---|
-| Intents, to-dos, lines, tasks, findings, agents, merge requests, machines | Whole, in one read |
+| Intents, to-dos, lines, tasks, findings, agents, merge requests, machines | Whole, in one read, with all evidence, findings and notes for each task |
 | A channel or a thread; an agent's output | In pages, after the last id the view has |
 
 - **A change notice says only the kind of what changed.** A view that cares about that

@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { Hub } from './live'
-import { toTheEnd, type Page } from './pages'
+import { going, Hub, type Life } from './live'
 import type { Notice } from './places'
 
 /** A read the test ends by hand. */
@@ -25,6 +24,17 @@ function controlled() {
 const task: Notice = { kinds: ['work'], places: [{ project: 'p', intent: 'i' }] }
 const tick = () => new Promise(r => setTimeout(r, 0))
 
+/** A read of several requests, as a conversation's catching up is: each after the first only while its view lives. */
+async function steps<T>(ask: (k: number) => Promise<{ items: T[]; more: boolean }>, life: Life): Promise<T[]> {
+  const all: T[] = []
+  for (let k = 0; ; k++) {
+    if (k > 0) going(life)
+    const p = await ask(k)
+    all.push(...p.items)
+    if (!p.more) return all
+  }
+}
+
 describe('the views and the stream (page.md 14.3, 21.2 rule 4)', () => {
   it('a_view_reads_once_however_many_notices_came', async () => {
     const hub = new Hub({ hidden: () => false }, () => 0)
@@ -45,17 +55,17 @@ describe('the views and the stream (page.md 14.3, 21.2 rule 4)', () => {
   it('a_hidden_tab_reads_nothing_then_catches_up_to_the_end', async () => {
     let hidden = false
     const hub = new Hub({ hidden: () => hidden }, () => 0)
-    // A list of three pages: shown again, the view reads it to its end.
-    const pages: Page<number>[] = [{ items: [1, 2], next: 'a' }, { items: [3, 4], next: 'b' }, { items: [5] }]
-    const asked: (string | undefined)[] = []
+    // A read of three requests: shown again, the view reads it to its end.
+    const pages = [{ items: [1, 2], more: true }, { items: [3, 4], more: true }, { items: [5], more: false }]
+    const asked: number[] = []
     let shown: number[] = []
     hub.open({
       kinds: ['work'],
       place: { project: 'p' },
       read: async life => {
-        shown = await toTheEnd(async after => {
-          asked.push(after)
-          return pages[asked.length - 1]!
+        shown = await steps(async k => {
+          asked.push(k)
+          return pages[k]!
         }, life)
       },
     })
@@ -70,7 +80,7 @@ describe('the views and the stream (page.md 14.3, 21.2 rule 4)', () => {
     hidden = false
     hub.shown()
     await tick()
-    expect(asked).toEqual([undefined, 'a', 'b'])
+    expect(asked).toEqual([0, 1, 2])
     // A second "shown" owes nothing.
     hub.shown()
     await tick()
@@ -98,59 +108,59 @@ describe('the views and the stream (page.md 14.3, 21.2 rule 4)', () => {
     expect(hub.connection.connected).toBe(true)
   })
 
-  it('a_read_that_pages_starts_no_request_after_its_view_closed_or_the_tab_hid', async () => {
+  it('a_read_of_several_requests_starts_no_request_after_its_view_closed_or_the_tab_hid', async () => {
     let hidden = false
     const hub = new Hub({ hidden: () => hidden }, () => 0)
     // Closed: page one's answer comes after the view closed; page two is never asked for.
     let finish!: () => void
-    const asked: (string | undefined)[] = []
+    const asked: number[] = []
     const r = hub.open({
       kinds: ['work'],
       place: 'everything',
       read: async life => {
-        await toTheEnd(async after => {
-          asked.push(after)
-          if (!after) {
+        await steps(async k => {
+          asked.push(k)
+          if (k === 0) {
             await new Promise<void>(ok => (finish = ok))
-            return { items: [1], next: 'second' }
+            return { items: [1], more: true }
           }
-          return { items: [2] }
+          return { items: [2], more: false }
         }, life)
       },
     })
-    expect(asked).toEqual([undefined])
+    expect(asked).toEqual([0])
     hub.closeView(r)
     finish()
     await tick()
-    expect(asked).toEqual([undefined])
+    expect(asked).toEqual([0])
 
     // Hidden: it stops, and shown again it reads from the start to the end.
-    const seen: (string | undefined)[] = []
+    const seen: number[] = []
     let hold!: () => void
     let shown: number[] = []
     hub.open({
       kinds: ['work'],
       place: 'everything',
       read: async life => {
-        shown = await toTheEnd(async after => {
-          seen.push(after)
-          if (!after && seen.length === 1) {
+        shown = await steps(async k => {
+          seen.push(k)
+          if (k === 0 && seen.length === 1) {
             await new Promise<void>(ok => (hold = ok))
-            return { items: [1], next: 'second' }
+            return { items: [1], more: true }
           }
-          return after ? { items: [2] } : { items: [1], next: 'second' }
+          return k > 0 ? { items: [2], more: false } : { items: [1], more: true }
         }, life)
       },
     })
     hidden = true
     hold()
     await tick()
-    expect(seen).toEqual([undefined])
+    expect(seen).toEqual([0])
     expect(shown).toEqual([])
     hidden = false
     hub.shown()
     await tick()
-    expect(seen).toEqual([undefined, undefined, 'second'])
+    expect(seen).toEqual([0, 0, 1])
     expect(shown).toEqual([1, 2])
   })
 })

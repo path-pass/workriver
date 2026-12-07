@@ -22,15 +22,6 @@ pub enum IntentState {
     Abandoned,
 }
 
-/// R4 lists one attempt per display number. Merge requests can belong to any attempt.
-pub enum IntentList<'a> {
-    Current(&'a ProjectId),
-    All(&'a ProjectId),
-    /// The current attempts in these states only (the page's sidebar and its ended list,
-    /// page.md 14.1).
-    CurrentIn(&'a ProjectId, Phase),
-}
-
 /// Which intents a list holds by their state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
@@ -76,11 +67,6 @@ pub struct Intent {
     /// by the manager that follows does not hide it (README 5.2: a teamlead the user closed
     /// starts again only on a newer start by the user).
     pub human_try: i64,
-    /// One above the highest `ranked` of every intent here, taken when it is made and again
-    /// each time its rank changes: a reading in rank order leaves out an intent whose number
-    /// is above the highest there was when the reading began, since its place may have moved
-    /// (`Page` 4).
-    pub ranked: i64,
     pub close_note: Option<String>,
 }
 
@@ -265,13 +251,8 @@ pub trait Port: Backend {
     fn update_intent(&self, own: Own, unit: &mut Self::Unit<'_>, intent: &Intent) -> Result<(), Fault>;
     /// Needs: read in a unit, it cannot change before that unit commits.
     fn intent(&self, own: Own, view: &Self::View<'_>, id: &IntentId) -> Result<Option<Intent>, Fault>;
-    /// A page of a project's intents by rank, then number, then id, of those whose `ranked`
-    /// is not above `epoch`: after the place `after` (rank, number, id) in that order, from
-    /// the first when none; at most `limit`.
-    fn intents_page(&self, own: Own, view: &Self::View<'_>, list: IntentList<'_>, after: Option<(i64, i64, &IntentId)>, epoch: i64, limit: u32) -> Result<Vec<Intent>, Fault>;
-    /// The highest `ranked` of every intent here.
-    /// Needs: serial with every other taker of a number (the project's side writes alone).
-    fn last_ranked(&self, own: Own, view: &Self::View<'_>) -> Result<Option<i64>, Fault>;
+    /// A project's current intents in the requested phase, by rank, then number, then id.
+    fn intents(&self, own: Own, view: &Self::View<'_>, project: &ProjectId, phase: Option<Phase>) -> Result<Vec<Intent>, Fault>;
     /// The highest display number of a project's intents.
     /// Needs: serial with every other taker of a number in that project.
     fn last_intent_no(&self, own: Own, view: &Self::View<'_>, project: &ProjectId) -> Result<Option<i64>, Fault>;
@@ -296,9 +277,8 @@ pub trait Port: Backend {
     fn update_line(&self, own: Own, unit: &mut Self::Unit<'_>, line: &Line) -> Result<(), Fault>;
     /// Needs: read in a unit, it cannot change before that unit commits.
     fn line(&self, own: Own, view: &Self::View<'_>, id: &LineId) -> Result<Option<Line>, Fault>;
-    /// A page of an intent's lines by number, then id: after the place `after`, at most
-    /// `limit`.
-    fn lines_page(&self, own: Own, view: &Self::View<'_>, intent: &IntentId, after: Option<(i64, &LineId)>, limit: u32) -> Result<Vec<Line>, Fault>;
+    /// An intent's lines by number, then id.
+    fn lines(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<Line>, Fault>;
     /// Which of `lines` are here.
     fn lines_here(&self, own: Own, view: &Self::View<'_>, lines: &[LineId]) -> Result<Vec<LineId>, Fault>;
     /// The first open line of an intent, by number, if one.
@@ -316,9 +296,8 @@ pub trait Port: Backend {
     fn update_task(&self, own: Own, unit: &mut Self::Unit<'_>, task: &Task) -> Result<(), Fault>;
     /// Needs: read in a unit, it cannot change before that unit commits.
     fn task(&self, own: Own, view: &Self::View<'_>, id: &TaskId) -> Result<Option<Task>, Fault>;
-    /// A page of an intent's tasks by number, then id: after the place `after` (from the
-    /// first when none), at most `limit`.
-    fn tasks_page(&self, own: Own, view: &Self::View<'_>, intent: &IntentId, after: Option<(i64, &TaskId)>, limit: u32) -> Result<Vec<Task>, Fault>;
+    /// An intent's tasks by number, then id.
+    fn tasks(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<Task>, Fault>;
     /// The first task of an intent, by number, that is not delivered, dropped or answered.
     /// Needs: read in a unit, no other unit adds or reopens one before it commits (`team
     /// finish`).
@@ -327,9 +306,8 @@ pub trait Port: Backend {
     fn todo_gates(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<TaskId>, Fault>;
     /// The delivered reviews of each (line, commit) pair: the reviews of those commits alone.
     fn reviews_of(&self, own: Own, view: &Self::View<'_>, commits: &[(LineId, String)]) -> Result<Vec<Task>, Fault>;
-    /// A page of a line's implementation tasks by number, then id: after the place `after`,
-    /// at most `limit`.
-    fn implementations_page(&self, own: Own, view: &Self::View<'_>, line: &LineId, after: Option<(i64, &TaskId)>, limit: u32) -> Result<Vec<Task>, Fault>;
+    /// A line's implementation tasks by number, then id.
+    fn implementations(&self, own: Own, view: &Self::View<'_>, line: &LineId) -> Result<Vec<Task>, Fault>;
     /// Needs: serial with every other taker of a number in that intent.
     fn last_task_no(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Option<i64>, Fault>;
     /// The tasks `agent` holds that are `doing`, by id.
@@ -348,33 +326,20 @@ pub trait Port: Backend {
     fn update_finding(&self, own: Own, unit: &mut Self::Unit<'_>, finding: &Finding) -> Result<(), Fault>;
     /// Needs: read in a unit, it cannot change before that unit commits.
     fn finding(&self, own: Own, view: &Self::View<'_>, id: &FindingId) -> Result<Option<Finding>, Fault>;
-    /// The findings of `tasks`, at most `each` per task, each task's by number.
-    fn findings_of(&self, own: Own, view: &Self::View<'_>, tasks: &[TaskId], each: u32) -> Result<Vec<Finding>, Fault>;
-    /// A page of one task's findings by number, then id: after the place `after`, at most
-    /// `limit`.
-    fn findings_page(&self, own: Own, view: &Self::View<'_>, task: &TaskId, after: Option<(i64, &FindingId)>, limit: u32) -> Result<Vec<Finding>, Fault>;
+    /// The findings of `tasks`, each task's by number, then id.
+    fn findings_of(&self, own: Own, view: &Self::View<'_>, tasks: &[TaskId]) -> Result<Vec<Finding>, Fault>;
     /// The findings of each of `lines`' reviews, counted by state and by whether a delivered
     /// task has the finding as its cause: (line, state, handled, how many).
     fn finding_counts(&self, own: Own, view: &Self::View<'_>, lines: &[LineId]) -> Result<Vec<(LineId, FindingState, bool, i64)>, Fault>;
 
     fn insert_evidence(&self, own: Own, unit: &mut Self::Unit<'_>, evidence: &Evidence) -> Result<(), Fault>;
-    /// The evidence of `tasks` (added by `by` alone when it is set), at most `each` per
-    /// task, each task's in the order added (by id: ids sort as they were made).
-    fn evidence_of(&self, own: Own, view: &Self::View<'_>, tasks: &[TaskId], by: Option<&AgentId>, each: u32) -> Result<Vec<Evidence>, Fault>;
-    /// A page of one task's evidence in the order added, by id (added by `by` alone when it
-    /// is set): after the id `after`, at most `limit`.
-    fn evidence_page(&self, own: Own, view: &Self::View<'_>, task: &TaskId, by: Option<&AgentId>, after: Option<&EvidenceId>, limit: u32) -> Result<Vec<Evidence>, Fault>;
+    /// The evidence of `tasks` (added by `by` alone when it is set), each task's in the
+    /// order added (by id: ids sort as they were made).
+    fn evidence_of(&self, own: Own, view: &Self::View<'_>, tasks: &[TaskId], by: Option<&AgentId>) -> Result<Vec<Evidence>, Fault>;
 
     fn insert_note(&self, own: Own, unit: &mut Self::Unit<'_>, note: &Note) -> Result<(), Fault>;
-    /// The notes of `tasks`, at most `each` per task, each task's in the order added (by id).
-    fn notes_of(&self, own: Own, view: &Self::View<'_>, tasks: &[TaskId], each: u32) -> Result<Vec<Note>, Fault>;
-    /// A page of one task's notes in the order added, by id: after the id `after`, at most
-    /// `limit`.
-    fn notes_page(&self, own: Own, view: &Self::View<'_>, task: &TaskId, after: Option<&NoteId>, limit: u32) -> Result<Vec<Note>, Fault>;
-    /// Whether the evidence `id` is one of `task`'s: a position's anchor is still in its list.
-    fn evidence_in(&self, own: Own, view: &Self::View<'_>, task: &TaskId, id: &EvidenceId) -> Result<bool, Fault>;
-    /// Whether the note `id` is one of `task`'s: a position's anchor is still in its list.
-    fn note_in(&self, own: Own, view: &Self::View<'_>, task: &TaskId, id: &NoteId) -> Result<bool, Fault>;
+    /// The notes of `tasks`, each task's in the order added (by id).
+    fn notes_of(&self, own: Own, view: &Self::View<'_>, tasks: &[TaskId]) -> Result<Vec<Note>, Fault>;
 
     /// Calls `f` after every committed change to these records, outside the unit.
     fn watch(&self, own: Own, f: Box<dyn Fn(WorkChanged) + Send + Sync>);

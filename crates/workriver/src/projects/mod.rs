@@ -13,7 +13,7 @@
 pub mod sqlite;
 mod store;
 
-pub use store::{AddedBy, Approvals, ArchivedAt, Machine, MachineState, Model, Project, ProjectState, ProjectsChanged, ProjectsStore, Repository, RepositoryState, Size, Source, Todo, TodoAt, TodoState};
+pub use store::{AddedBy, Approvals, Machine, MachineState, Model, Project, ProjectState, ProjectsChanged, ProjectsStore, Repository, RepositoryState, Size, Source, Todo, TodoState};
 
 use std::path::{Path, PathBuf};
 
@@ -434,9 +434,9 @@ fn after_last(last: Option<i64>, what: &str) -> Result<i64, Error> {
     last.unwrap_or(0).checked_add(1).ok_or_else(|| Error::Fault(Fault::new(workriver_unit::FaultKind::Broken, format!("{what} is at its end"))))
 }
 
-/// A to-do's place at the end of its project's open to-dos, with the next `ranked` number.
-fn at_the_end<B: ProjectsStore>(b: &B, view: &B::View<'_>, project: &ProjectId) -> Result<(i64, i64), Error> {
-    Ok((after_last(b.last_open_rank(view, project)?, "the to-dos' rank")?, after_last(b.last_todo_ranked(view)?, "the to-dos' rank number")?))
+/// A to-do's place at the end of its project's open to-dos.
+fn at_the_end<B: ProjectsStore>(b: &B, view: &B::View<'_>, project: &ProjectId) -> Result<i64, Error> {
+    after_last(b.last_open_rank(view, project)?, "the to-dos' rank")
 }
 
 /// W18's and W18a's state that every to-do write shares: the project open.
@@ -473,7 +473,7 @@ pub fn add_todo<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, project: &Proje
         let row = authorize(p, Action::TodoWrite, &Target::project(project))?;
         project_open(b, view, row, project)?;
         nonempty("the title", &new.title)?;
-        let (rank, ranked) = at_the_end(b, view, project)?;
+        let rank = at_the_end(b, view, project)?;
         let todo = Todo {
             id: TodoId::new(),
             project: project.clone(),
@@ -481,7 +481,6 @@ pub fn add_todo<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, project: &Proje
             text: new.text.clone(),
             size: new.size,
             rank,
-            ranked,
             added_by: added_by(p)?,
             state: TodoState::Open,
             intent: None,
@@ -526,17 +525,11 @@ pub fn edit_todo<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &TodoId, e
     })
 }
 
-/// W18 `todo rank`: the to-do `open`; the rank within [`MOST_RANK`]. A new rank takes the
-/// next `ranked` number, as an intent's does (W11): a reading in rank order under way leaves
-/// it out of the rest of it.
+/// W18 `todo rank`: the to-do `open`; the rank within [`MOST_RANK`].
 pub fn rank_todo<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &TodoId, rank: i64) -> Result<(), Error> {
-    todo_write(b, caller, id, |view, row, todo| {
+    todo_write(b, caller, id, |_, row, todo| {
         in_state(row, todo, TodoState::Open)?;
-        let rank = bounded_rank(row, rank)?;
-        if todo.rank != rank {
-            todo.ranked = after_last(b.last_todo_ranked(view)?, "the to-dos' rank number")?;
-        }
-        todo.rank = rank;
+        todo.rank = bounded_rank(row, rank)?;
         Ok(())
     })
 }
@@ -555,7 +548,7 @@ pub fn archive_todo<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &TodoId
 pub fn restore_todo<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &TodoId) -> Result<(), Error> {
     todo_write(b, caller, id, |view, row, todo| {
         in_state(row, todo, TodoState::Archived)?;
-        (todo.rank, todo.ranked) = at_the_end(b, view, &todo.project)?;
+        todo.rank = at_the_end(b, view, &todo.project)?;
         todo.state = TodoState::Open;
         Ok(())
     })
@@ -666,73 +659,32 @@ pub fn show_machine<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Caller
     found("machine", id, b.machine(view, id)?)
 }
 
-/// One page of to-dos, and where the next goes on from: none at the end (page.md 21.2 rule 4).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TodoPage<K> {
-    pub items: Vec<Todo>,
-    pub next: Option<K>,
-}
-
-impl<K> TodoPage<K> {
-    /// The page of `rows`, read one beyond `limit`.
-    fn cut(mut rows: Vec<Todo>, limit: u32, key: impl Fn(&Todo) -> K) -> TodoPage<K> {
-        if rows.len() <= limit as usize {
-            return TodoPage { items: rows, next: None };
-        }
-        rows.truncate(limit as usize);
-        let next = rows.last().map(key);
-        TodoPage { items: rows, next }
-    }
-}
-
-/// The most to-dos one page holds (page.md 14.1: 50).
-pub const TODOS_PER_PAGE: u32 = 50;
-
-/// R21's readers, and a position whose anchor is gone: the to-do it was read up to is not a
-/// to-do of this project (page.md 21.2 rule 4, `position.invalid`). One still there in
-/// another state or at another rank moved, and the reading goes on from the position.
-fn todos_of<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Caller<'_, B>, project: &ProjectId, anchor: Option<&TodoId>) -> Result<(), Error> {
+/// R21's readers: the user; the project's manager.
+fn todos_of<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Caller<'_, B>, project: &ProjectId) -> Result<(), Error> {
     let p = caller.principal(view)?;
     found("project", project, b.project(view, project)?)?;
     authorize(&p, Action::ReadTodos, &Target::project(project))?;
-    if let Some(a) = anchor
-        && b.todo(view, a)?.is_none_or(|t| &t.project != project)
-    {
-        return Err(Error::Invalid(Why::new("position.invalid", "the row this position was read up to is no longer in this list: read the list again from its start")));
-    }
     Ok(())
 }
 
 /// R21, the project's open to-dos and how many are archived (page.md 14.1).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OpenTodos {
-    pub page: TodoPage<TodoAt>,
+    pub items: Vec<Todo>,
     pub archived: i64,
 }
 
-/// R21 a project's `open` to-dos in rank order (rank, then id), a page after `at`, with the
-/// count of its archived ones; the user; its manager. A to-do ranked, restored or added after
-/// the reading began is left out of the rest of it: its place may have moved (as an
-/// intent's, `work::Page` 4).
-pub fn open_todos<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Caller<'_, B>, project: &ProjectId, at: Option<&TodoAt>, limit: u32) -> Result<OpenTodos, Error> {
-    todos_of(b, view, caller, project, at.map(|a| &a.id))?;
-    let epoch = match at {
-        Some(a) => a.epoch,
-        None => b.last_todo_ranked(view)?.unwrap_or(0),
-    };
-    let limit = limit.clamp(1, TODOS_PER_PAGE);
-    let rows = b.open_todos_page(view, project, at.map(|a| (a.rank, &a.id)), epoch, limit + 1)?;
-    let page = TodoPage::cut(rows, limit, |t| TodoAt { rank: t.rank, id: t.id.clone(), epoch });
-    Ok(OpenTodos { page, archived: b.archived_count(view, project)? })
+/// R21 a project's `open` to-dos in rank order (rank, then id), with the count of its
+/// archived ones; the user; its manager.
+pub fn open_todos<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Caller<'_, B>, project: &ProjectId) -> Result<OpenTodos, Error> {
+    todos_of(b, view, caller, project)?;
+    Ok(OpenTodos { items: b.open_todos(view, project)?, archived: b.archived_count(view, project)? })
 }
 
-/// R21 a project's `archived` to-dos, newest first (decision 135), a page before `at`; the
-/// user; its manager.
-pub fn archived_todos<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Caller<'_, B>, project: &ProjectId, at: Option<&ArchivedAt>, limit: u32) -> Result<TodoPage<ArchivedAt>, Error> {
-    todos_of(b, view, caller, project, at.map(|a| &a.id))?;
-    let limit = limit.clamp(1, TODOS_PER_PAGE);
-    let rows = b.archived_todos_page(view, project, at.map(|a| (a.at.as_str(), &a.id)), limit + 1)?;
-    Ok(TodoPage::cut(rows, limit, |t| ArchivedAt { at: t.updated_at.clone(), id: t.id.clone() }))
+/// R21 a project's `archived` to-dos, newest first (decision 135); the user; its manager.
+pub fn archived_todos<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Caller<'_, B>, project: &ProjectId) -> Result<Vec<Todo>, Error> {
+    todos_of(b, view, caller, project)?;
+    Ok(b.archived_todos(view, project)?)
 }
 
 /// R21 one to-do, in any state; the user; its project's manager.

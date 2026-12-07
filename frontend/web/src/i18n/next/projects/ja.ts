@@ -20,7 +20,6 @@ const ja: OneForm<typeof en> = {
   ended: '終了',
   endedCount_other: '終了（{{count}}）',
   noEnded: '終了したものはありません。',
-  more: 'もっと…',
   noMachine: 'マシンなし',
   teamlead: 'teamlead',
   intentMenu: '{{name}} の操作',

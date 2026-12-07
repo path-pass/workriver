@@ -12,11 +12,11 @@ use workriver_unit::{Backend, Fault, FaultKind};
 use workriver_chat::Message;
 
 use crate::access::{Action, Caller, Error, Target, authorize};
-use crate::agents::{self, Agent, AgentAt, CloseOutcome, Harness};
+use crate::agents::{self, Agent, CloseOutcome, Harness};
 use crate::ids::{AgentId, IntentId, MachineId, ProjectId, TaskId, TodoId};
 use crate::merges::{self, MergeView};
 use crate::projects::{self, Machine, ProjectView, Repository, Todo};
-use crate::work::{self, Intent, Line, Page, TaskAt, TaskDetail, Team};
+use crate::work::{self, Intent, Line, TaskDetail, Team};
 
 type View<'v> = <Sqlite as Backend>::View<'v>;
 
@@ -67,41 +67,9 @@ pub struct IntentParts {
 pub fn intent(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &IntentId) -> Result<IntentParts, Error> {
     let intent = work::show_intent(b, view, c, id)?;
     let team = part(work::show_team(b, view, c, id))?;
-    let lines = part(all(|at| work::lines(b, view, c, id, at.as_ref(), work::MOST_PER_PAGE)))?;
-    let merges = part(all(|at| merges::of_intent(b, view, c, id, at.as_ref(), merges::MOST_PER_PAGE)))?;
+    let lines = part(work::lines(b, view, c, id))?;
+    let merges = part(merges::of_intent(b, view, c, id))?;
     Ok(IntentParts { intent, team, lines, merges })
-}
-
-/// Every page of a read, from the first until one says it is the end (rule 4), in the one
-/// view.
-fn all<T, K>(mut read: impl FnMut(Option<K>) -> Result<work::Page<T, K>, Error>) -> Result<Vec<T>, Error> {
-    let mut items = Vec::new();
-    let mut at = None;
-    loop {
-        let page = read(at)?;
-        items.extend(page.items);
-        match page.next {
-            Some(next) => at = Some(next),
-            None => return Ok(items),
-        }
-    }
-}
-
-/// `intents/{id}/tasks`: R7 (R8 for a blind worker) a page of up to `limit` tasks, the API's
-/// bound of 500 (page.md 14.1) in this one view: `work`'s own pages of at most its bound one
-/// after another, each with its children read in a batch within their own bounds.
-pub fn tasks(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, c: &Caller<'_, Sqlite>, intent: &IntentId, at: Option<&TaskAt>, limit: u32) -> Result<Page<TaskDetail, TaskAt>, Error> {
-    let mut items: Vec<TaskDetail> = Vec::new();
-    let mut at = at.cloned();
-    loop {
-        let want = (limit as usize - items.len()).min(work::MOST_PER_PAGE as usize) as u32;
-        let page = work::tasks(b, view, others, c, intent, at.as_ref(), want)?;
-        items.extend(page.items);
-        match page.next {
-            Some(next) if items.len() < limit as usize => at = Some(next),
-            next => return Ok(Page { items, next }),
-        }
-    }
 }
 
 /// `agents`, `agents/{id}`: R12's base (the row), and what its last close found, R19's part
@@ -124,17 +92,10 @@ pub fn agent(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &AgentId) 
     agent_parts(view, c, a)
 }
 
-/// A page of a project's (or an intent's) live agents, or of its closed ones (`closed`), each
-/// as [`agent`]; `next` only when a row follows, read in this view (rule 4).
-#[allow(clippy::too_many_arguments)]
-pub fn agents(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, project: &ProjectId, intent: Option<&IntentId>, closed: bool, at: Option<&AgentAt>, limit: u32) -> Result<Page<AgentParts, AgentAt>, Error> {
-    let rows = agents::list_agents(b, view, c, project, intent, closed, at, limit)?;
-    let next = match rows.last() {
-        Some((key, _)) if rows.len() == limit as usize => (!agents::list_agents(b, view, c, project, intent, closed, Some(key), 1)?.is_empty()).then(|| key.clone()),
-        _ => None,
-    };
-    let items = rows.into_iter().map(|(_, a)| agent_parts(view, c, a)).collect::<Result<_, _>>()?;
-    Ok(Page { items, next })
+/// A project's (or an intent's) live agents, or its closed ones (`closed`), each as
+/// [`agent`].
+pub fn agents(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, project: &ProjectId, intent: Option<&IntentId>, closed: bool) -> Result<Vec<AgentParts>, Error> {
+    agents::list_agents(b, view, c, project, intent, closed)?.into_iter().map(|a| agent_parts(view, c, a)).collect()
 }
 
 /// `machines`: R3, each machine with its harness rows (R3 too). The output files' sizes (R13)

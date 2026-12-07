@@ -436,6 +436,13 @@ fn walk(s: &Serve, path: &str, token: &str, limit: u32) -> Vec<Value> {
     }
 }
 
+/// A list read once: all of it, in one answer that says nothing of going on (services.md 4.3).
+fn whole(s: &Serve, path: &str, token: &str) -> Vec<Value> {
+    let list = ok(get(s.port, path, token));
+    assert!(list.get("next").is_none(), "{path}: {list}");
+    list["items"].as_array().unwrap().clone()
+}
+
 /// `open` to-dos and `archived` ones more in project `p`, added (and archived) by the user:
 /// their ids, the open ones first.
 fn some_todos(s: &Serve, user: &str, p: &str, open: usize, archived: usize) -> Vec<String> {
@@ -785,43 +792,35 @@ fn status_says_only_what_the_sign_in_page_shows() {
     assert_eq!((v["serving"].clone(), v["starting"].clone(), v["address"].clone(), v["instance"].clone()), (json!(false), json!(false), Value::Null, Value::Null));
 }
 
-// --- rule 4: paging ---
+// --- rule 4: lists whole, a conversation in pages ---
 
 #[test]
-fn paging_reads_each_row_once() {
+fn lists_are_whole_and_a_conversation_is_read_in_pages() {
     let (fx, s, user) = served();
     let p = fx.w.project.as_str();
-    // The sidebar, with an intent moved between pages: ranked before the reading's place
-    // after the reading began, it is left out of the rest; nothing is read twice.
+    // The sidebar in rank order, a rank's move read at once.
     for n in 0..4 {
         ok(post(s.port, &format!("/api/projects/{p}/intents"), &user, &json!({"title": format!("extra {n}"), "goal": "g"})));
     }
-    let all = ids(&walk(&s, &format!("/api/projects/{p}/sidebar"), &user, 200));
-    let first = ok(get(s.port, &format!("/api/projects/{p}/sidebar?limit=2"), &user));
+    let all = ids(&whole(&s, &format!("/api/projects/{p}/sidebar"), &user));
     let last = all.last().unwrap().clone();
     ok(post(s.port, &format!("/api/intents/{last}/rank"), &user, &json!({"rank": -100})));
-    let mut seen = ids(first["items"].as_array().unwrap());
-    let mut after = first["next"].as_str().map(str::to_string);
-    while let Some(a) = after {
-        let page = ok(get(s.port, &format!("/api/projects/{p}/sidebar?limit=2&after={a}"), &user));
-        seen.extend(ids(page["items"].as_array().unwrap()));
-        after = page["next"].as_str().map(str::to_string);
-    }
-    let unique: BTreeSet<_> = seen.iter().collect();
-    assert_eq!(unique.len(), seen.len(), "a row read twice: {seen:?}");
-    // Every paged route, a row a page and all at once, gives the same rows once each.
+    let moved = ids(&whole(&s, &format!("/api/projects/{p}/sidebar"), &user));
+    assert_eq!((moved.len(), moved.first()), (all.len(), Some(&last)));
+    // Every list route answers all its rows once, whatever is asked of a page.
     let i = fx.team.intent.as_str();
     some_todos(&s, &user, p, 3, 3);
     for path in [format!("/api/projects/{p}/sidebar"), format!("/api/projects/{p}/merges"), format!("/api/intents/{i}/tasks"), format!("/api/agents?project={p}&state=live"), format!("/api/projects/{p}/todos"), format!("/api/projects/{p}/todos?state=archived")] {
-        let one = ids(&walk(&s, &path, &user, 1));
+        let one = ids(&whole(&s, &path, &user));
         let unique: BTreeSet<_> = one.iter().collect();
         assert_eq!(unique.len(), one.len(), "{path}: {one:?}");
-        assert_eq!(one, ids(&walk(&s, &path, &user, 50)), "{path}");
         assert!(!one.is_empty(), "{path}");
+        let sep = if path.contains('?') { '&' } else { '?' };
+        assert_eq!(ids(&whole(&s, &format!("{path}{sep}limit=1&after=zz"), &user)), one, "{path}");
     }
     ok(post(s.port, &format!("/api/intents/{}/abandon", all[0]), &user, &json!({})));
     ok(post(s.port, &format!("/api/intents/{}/abandon", all[1]), &user, &json!({})));
-    let ended = ids(&walk(&s, &format!("/api/projects/{p}/intents?state=ended"), &user, 1));
+    let ended = ids(&whole(&s, &format!("/api/projects/{p}/intents?state=ended"), &user));
     assert_eq!(ended.iter().collect::<BTreeSet<_>>(), [&all[0], &all[1]].into_iter().collect());
     // A conversation, back from the newest, by its `older`.
     let mut texts = Vec::new();
@@ -842,46 +841,29 @@ fn paging_reads_each_row_once() {
     assert_eq!(texts.iter().collect::<BTreeSet<_>>().len(), texts.len());
 }
 
+/// A list is whole however long it is: past what were its pages' bounds (the ended intents and
+/// the to-dos 50, the closed agents 50). A conversation's limit is clamped.
 #[test]
-fn limits_are_clamped() {
+fn lists_are_whole_past_any_bound_and_a_conversations_limit_is_clamped() {
     let (fx, s, user) = served();
     let p = fx.w.project.as_str();
-    let i = fx.team.intent.as_str();
-    some_todos(&s, &user, p, 2, 2);
-    for path in [format!("/api/projects/{p}/sidebar"), format!("/api/projects/{p}/merges"), format!("/api/intents/{i}/tasks"), format!("/api/agents?project={p}&state=live"), format!("/api/projects/{p}/todos"), format!("/api/projects/{p}/todos?state=archived")] {
-        let sep = if path.contains('?') { '&' } else { '?' };
-        let zero = ok(get(s.port, &format!("{path}{sep}limit=0"), &user));
-        assert_eq!(zero["items"].as_array().unwrap().len(), 1, "{path}: 0 is 1");
-        let huge = ok(get(s.port, &format!("{path}{sep}limit=4000000000"), &user));
-        assert!(!huge["items"].as_array().unwrap().is_empty(), "{path}");
-        let bad = get(s.port, &format!("{path}{sep}limit=many"), &user);
-        assert_eq!((bad.status, bad.code().as_str()), (422, "http.bad_limit"), "{path}");
-        let bad = get(s.port, &format!("{path}{sep}after=zz"), &user);
-        assert_eq!((bad.status, bad.code().as_str()), (422, "position.invalid"), "{path}");
-    }
-    // The bounds: merges 50 a page, the ended intents 50, the sidebar 200.
     for n in 0..55 {
         ok(post(s.port, &format!("/api/projects/{p}/intents"), &user, &json!({"title": format!("n{n}"), "goal": "g"})));
     }
-    let page = ok(get(s.port, &format!("/api/projects/{p}/sidebar?limit=1000"), &user));
-    assert!(page["items"].as_array().unwrap().len() > 50);
-    let all = ids(page["items"].as_array().unwrap());
+    let all = ids(&whole(&s, &format!("/api/projects/{p}/sidebar"), &user));
+    assert!(all.len() > 55);
     for id in &all[..55] {
         ok(post(s.port, &format!("/api/intents/{id}/abandon"), &user, &json!({})));
     }
-    let ended = ok(get(s.port, &format!("/api/projects/{p}/intents?state=ended&limit=1000"), &user));
-    assert_eq!(ended["items"].as_array().unwrap().len(), 50);
-    assert!(ended.get("next").is_some());
-    let chat = ok(get(s.port, &format!("/api/chat?place=project:{p}&limit=100000"), &user));
-    assert!(chat["messages"].as_array().unwrap().len() <= 200);
-    // To-dos, 50 a page in each list.
-    some_todos(&s, &user, p, 50, 50);
-    for path in [format!("/api/projects/{p}/todos"), format!("/api/projects/{p}/todos?state=archived")] {
-        let sep = if path.contains('?') { '&' } else { '?' };
-        let page = ok(get(s.port, &format!("{path}{sep}limit=1000"), &user));
-        assert_eq!(page["items"].as_array().unwrap().len(), 50, "{path}");
-        assert!(page.get("next").is_some(), "{path}");
-    }
+    assert_eq!(whole(&s, &format!("/api/projects/{p}/intents?state=ended"), &user).len(), 55);
+    some_todos(&s, &user, p, 55, 55);
+    assert_eq!(whole(&s, &format!("/api/projects/{p}/todos"), &user).len(), 55);
+    assert_eq!(whole(&s, &format!("/api/projects/{p}/todos?state=archived"), &user).len(), 55);
+    let path = format!("/api/chat?place=project:{p}");
+    assert_eq!(ok(get(s.port, &format!("{path}&limit=0"), &user))["messages"].as_array().unwrap().len(), 1, "0 is 1");
+    assert!(ok(get(s.port, &format!("{path}&limit=100000"), &user))["messages"].as_array().unwrap().len() <= 200);
+    let bad = get(s.port, &format!("{path}&limit=many"), &user);
+    assert_eq!((bad.status, bad.code().as_str()), (422, "http.bad_limit"));
 }
 
 // --- the change stream ---
@@ -1027,14 +1009,12 @@ fn never_an_empty_list() {
 #[test]
 fn merges_are_by_rank_then_request() {
     let (fx, s, user) = served();
-    // The first intent is ranked before the second: the page reads its request first, across
-    // two pages.
+    // The first intent is ranked before the second: its request comes first.
     let p = fx.w.project.as_str();
-    let got = ids(&walk(&s, &format!("/api/projects/{p}/merges"), &user, 1));
+    let got = whole(&s, &format!("/api/projects/{p}/merges"), &user);
     let want: Vec<String> = fx.requests.iter().map(|r| r.as_str().to_string()).collect();
-    assert_eq!(got, want);
-    let page = ok(get(s.port, &format!("/api/projects/{p}/merges?limit=1"), &user));
-    for item in page["items"].as_array().unwrap() {
+    assert_eq!(ids(&got), want);
+    for item in &got {
         for absent in ["queue_no", "merge", "with_turn"] {
             assert!(item.get(absent).is_none(), "{absent} in {item}");
         }
@@ -1604,84 +1584,23 @@ fn a_session_that_ends_ends_its_streams() {
 // --- rule 4: positions ---
 
 #[test]
-fn a_position_is_of_its_list_its_place_and_its_reading() {
+fn a_position_is_of_its_place_and_its_reading() {
     let (fx, s, user) = served();
-    let (p, i, o) = (fx.w.project.as_str(), fx.team.intent.as_str(), fx.other.intent.as_str());
-    let next = |path: &str| ok(get(s.port, path, &user))["next"].as_str().unwrap_or_else(|| panic!("{path} goes on")).to_string();
-    let sidebar = next(&format!("/api/projects/{p}/sidebar?limit=1"));
-    let tasks = next(&format!("/api/intents/{i}/tasks?limit=1"));
-    let live = next(&format!("/api/agents?project={p}&state=live&limit=1"));
-    let merges = next(&format!("/api/projects/{p}/merges?limit=1"));
-    some_todos(&s, &user, p, 2, 2);
-    some_todos(&s, &user, fx.ended_project.as_str(), 2, 2);
-    let todos = next(&format!("/api/projects/{p}/todos?limit=1"));
-    let archived = next(&format!("/api/projects/{p}/todos?state=archived&limit=1"));
+    let (p, i) = (fx.w.project.as_str(), fx.team.intent.as_str());
     let bad = |path: String| {
         let a = get(s.port, &path, &user);
         assert_eq!((a.status, a.code().as_str()), (422, "position.invalid"), "{path}: {}", a.body);
     };
-    bad(format!("/api/projects/{p}/intents?state=ended&after={sidebar}"));
-    bad(format!("/api/projects/{}/sidebar?after={sidebar}", fx.ended_project.as_str()));
-    bad(format!("/api/projects/{p}/merges?after={sidebar}"));
-    bad(format!("/api/intents/{o}/tasks?after={tasks}"));
-    bad(format!("/api/intents/{i}/tasks?after={merges}"));
-    bad(format!("/api/agents?project={p}&state=closed&after={live}"));
-    bad(format!("/api/agents?project={p}&intent={i}&state=live&after={live}"));
-    let e = fx.ended_project.as_str();
-    bad(format!("/api/projects/{e}/todos?after={todos}"));
-    bad(format!("/api/projects/{e}/todos?state=archived&after={archived}"));
-    bad(format!("/api/projects/{p}/todos?state=archived&after={todos}"));
-    bad(format!("/api/projects/{p}/todos?after={archived}"));
-    bad(format!("/api/projects/{p}/todos?after={sidebar}"));
-    bad(format!("/api/projects/{p}/sidebar?after={todos}"));
     // A conversation's: of that place and that thread.
     let older = ok(get(s.port, &format!("/api/chat?place=project:{p}&limit=1"), &user))["older"].as_str().map(str::to_string);
     if let Some(older) = older {
         bad(format!("/api/chat?place=intent:{i}&before={older}"));
         bad(format!("/api/chat?place=project:{p}&root={}&before={older}", card_of(&fx, &fx.gate)));
-        bad(format!("/api/projects/{p}/sidebar?after={older}"));
     }
-    // Bytes that are no position, of any list: never a restart, never a panic.
+    // Bytes that are no position: never a restart, never a panic.
     let long = "ab".repeat(5000);
     for junk in ["%C3%A4%C3%A4", "%E2%82%AC%E2%82%AC%E2%82%AC", "zz", "0", "", long.as_str()] {
-        bad(format!("/api/projects/{p}/sidebar?after={junk}"));
-        bad(format!("/api/intents/{i}/tasks?after={junk}"));
-        bad(format!("/api/agents?project={p}&state=live&after={junk}"));
         bad(format!("/api/chat?place=project:{p}&before={junk}"));
-        bad(format!("/api/projects/{p}/todos?after={junk}"));
-        bad(format!("/api/projects/{p}/todos?state=archived&after={junk}"));
-    }
-}
-
-/// A position whose anchor is gone (its row removed, as a whole content replaced by a sync
-/// can remove one) is the invalid-position refusal: never a restart, never a page that goes
-/// on as if it were there.
-#[test]
-fn a_position_whose_anchor_is_gone_is_refused() {
-    let (fx, s, user) = served();
-    let (p, i) = (fx.w.project.as_str(), fx.team.intent.as_str());
-    some_todos(&s, &user, p, 2, 2);
-    for (path, table) in [
-        (format!("/api/projects/{p}/todos"), "todo"),
-        (format!("/api/projects/{p}/todos?state=archived"), "todo"),
-        (format!("/api/agents?project={p}&state=live"), "agent"),
-        (format!("/api/intents/{i}/tasks"), "task"),
-        (format!("/api/projects/{p}/sidebar"), "intent"),
-        (format!("/api/projects/{p}/merges"), "merge_request"),
-    ] {
-        let first = ok(get(s.port, &format!("{path}{}limit=1", if path.contains('?') { "&" } else { "?" }), &user));
-        let next = first["next"].as_str().unwrap_or_else(|| panic!("{path} goes on")).to_string();
-        let anchor = ids(first["items"].as_array().unwrap()).pop().unwrap();
-        let c = store(&fx);
-        c.execute_batch(&format!("CREATE TABLE IF NOT EXISTS kept_{table} AS SELECT * FROM {table} WHERE 0")).unwrap();
-        c.execute(&format!("INSERT INTO kept_{table} SELECT * FROM {table} WHERE id = ?1"), [anchor.as_str()]).unwrap();
-        assert_eq!(c.execute(&format!("DELETE FROM {table} WHERE id = ?1"), [anchor.as_str()]).unwrap(), 1, "{table}");
-        let a = get(s.port, &format!("{path}{}after={next}", if path.contains('?') { "&" } else { "?" }), &user);
-        assert_eq!((a.status, a.code().as_str()), (422, "position.invalid"), "{path}: {}", a.body);
-        // Put back, the same position goes on.
-        c.execute(&format!("INSERT INTO {table} SELECT * FROM kept_{table} WHERE id = ?1"), [anchor.as_str()]).unwrap();
-        let a = get(s.port, &format!("{path}{}after={next}", if path.contains('?') { "&" } else { "?" }), &user);
-        assert_eq!(a.status, 200, "{path}: {}", a.body);
     }
 }
 
@@ -1697,38 +1616,27 @@ fn forged(list: &str, place: &str, key: Value) -> String {
 #[test]
 fn a_position_the_service_did_not_give_is_refused() {
     let (fx, s, user) = served();
-    let (p, i) = (fx.w.project.as_str(), fx.team.intent.as_str());
-    // Each made two ways: the text alone, and the text with a tag of the right length that
-    // the service did not make.
+    let p = fx.w.project.as_str();
+    // Made two ways: the text alone, and the text with a tag of the right length that the
+    // service did not make.
     let bad = |path: String| {
         for path in [path.clone(), format!("{path}{}", "00".repeat(16))] {
             let a = get(s.port, &path, &user);
             assert_eq!((a.status, a.code().as_str()), (422, "position.invalid"), "{path}: {}", a.body);
         }
     };
-    let tasks = walk(&s, &format!("/api/intents/{i}/tasks"), &user, 500);
-    let last = tasks.last().unwrap();
-    bad(format!("/api/intents/{i}/tasks?after={}", forged("tasks", i, json!([last["no"], last["id"]]))));
-    let intents = walk(&s, &format!("/api/projects/{p}/sidebar"), &user, 50);
-    let one = &intents[0];
-    bad(format!("/api/projects/{p}/sidebar?after={}", forged("sidebar", p, json!([one["rank"], one["no"], one["id"], 0]))));
-    some_todos(&s, &user, p, 1, 1);
-    let open = walk(&s, &format!("/api/projects/{p}/todos"), &user, 50);
-    bad(format!("/api/projects/{p}/todos?after={}", forged("todos", p, json!([open[0]["rank"], open[0]["id"], 1_000_000]))));
-    let old = walk(&s, &format!("/api/projects/{p}/todos?state=archived"), &user, 50);
-    bad(format!("/api/projects/{p}/todos?state=archived&after={}", forged("archived_todos", p, json!([old[0]["updated_at"], old[0]["id"]]))));
-    let agents = walk(&s, &format!("/api/agents?project={p}&state=live"), &user, 200);
-    bad(format!("/api/agents?project={p}&state=live&after={}", forged("agents:live", p, json!(["9999-12-31 23:59:59", agents[0]["id"]]))));
     // A conversation's, of its place, at the oldest message there is.
     let cursor: String = "p|1".bytes().map(|b| format!("{b:02x}")).collect();
     bad(format!("/api/chat?place=project:{p}&before={}", forged("chat", &format!("project:{p}|"), json!(cursor))));
     // The positions it gave still go on.
-    let page = ok(get(s.port, &format!("/api/intents/{i}/tasks?limit=1"), &user));
-    assert_eq!(get(s.port, &format!("/api/intents/{i}/tasks?after={}", page["next"].as_str().unwrap()), &user).status, 200);
+    let page = ok(get(s.port, &format!("/api/chat?place=project:{p}&limit=1"), &user));
+    if let Some(older) = page["older"].as_str() {
+        assert_eq!(get(s.port, &format!("/api/chat?place=project:{p}&before={older}"), &user).status, 200);
+    }
 }
 
 #[test]
-fn live_and_closed_agents_page_apart() {
+fn live_and_closed_agents_are_read_apart_and_whole() {
     let fx = Fx::with(|w, team, _| {
         for _ in 0..60 {
             let a = w.n.put_agent(Role::Worker, &w.project, Some(&team.intent), &w.n.me, &model("codex", None));
@@ -1742,17 +1650,14 @@ fn live_and_closed_agents_page_apart() {
     assert!(items.iter().all(|a| a["state"] != json!("closed")), "{live}");
     assert!(ids(items).contains(&fx.worker_id.as_str().to_string()));
     assert!(live.get("next").is_none());
-    let closed = ok(get(s.port, &format!("/api/agents?project={p}&state=closed&limit=1000"), &user));
-    assert_eq!(closed["items"].as_array().unwrap().len(), 50, "closed: 50 a page");
-    assert!(closed.get("next").is_some());
-    let all = walk(&s, &format!("/api/agents?project={p}&state=closed"), &user, 50);
+    let all = whole(&s, &format!("/api/agents?project={p}&state=closed"), &user);
     assert!(all.len() >= 60 && all.iter().all(|a| a["state"] == json!("closed")), "{}", all.len());
     let a = get(s.port, &format!("/api/agents?project={p}"), &user);
     assert_eq!((a.status, a.code().as_str()), (422, "http.bad_state"));
 }
 
 #[test]
-fn a_page_holds_500_tasks_and_every_nested_list_goes_on() {
+fn an_intents_tasks_come_whole_with_every_nested_list() {
     let made = std::cell::RefCell::new(None);
     let fx = Fx::with(|w, team, (worker, wc)| {
         let t = w.task(team, Kind::Implement, None);
@@ -1775,36 +1680,15 @@ fn a_page_holds_500_tasks_and_every_nested_list_goes_on() {
     let (t, r) = made.into_inner().unwrap();
     let (fx, s, user) = serve_fx(fx);
     let i = fx.team.intent.as_str();
-    let first = ok(get(s.port, &format!("/api/intents/{i}/tasks?limit=500"), &user));
-    assert_eq!(first["items"].as_array().unwrap().len(), 500, "500 a page");
-    let all = ids(&walk(&s, &format!("/api/intents/{i}/tasks"), &user, 500));
-    assert!(all.len() > 500 && all.iter().collect::<BTreeSet<_>>().len() == all.len());
-    // Each nested list: 50 in the task, the rest by its own route from the task's position.
+    let all = whole(&s, &format!("/api/intents/{i}/tasks"), &user);
+    assert!(all.len() > 500 && ids(&all).iter().collect::<BTreeSet<_>>().len() == all.len());
+    // Each nested list whole, in the task as the list and its own route give it.
     for (task, list) in [(&t, "evidence"), (&t, "notes"), (&r, "findings")] {
         let d = ok(get(s.port, &format!("/api/tasks/{}", task.as_str()), &user));
-        let part = &d["task"][list];
-        assert_eq!((part["items"].as_array().unwrap().len(), part["more"].clone()), (50, json!(true)), "{list}");
-        let rest = ok(get(s.port, &format!("/api/tasks/{}/{list}?after={}", task.as_str(), part["next"].as_str().unwrap()), &user));
-        assert_eq!(rest["items"].as_array().unwrap().len(), 1, "{list}: the 51st");
-        assert!(rest.get("next").is_none());
-        let mut every = ids(part["items"].as_array().unwrap());
-        every.extend(ids(rest["items"].as_array().unwrap()));
-        assert_eq!(every.iter().collect::<BTreeSet<_>>().len(), 51, "{list}");
-        // Its position is of that task and that list.
-        let other = if task == &t { &r } else { &t };
-        let a = get(s.port, &format!("/api/tasks/{}/{list}?after={}", other.as_str(), part["next"].as_str().unwrap()), &user);
-        assert_eq!(a.code(), "position.invalid", "{list}");
-        assert_eq!(get(s.port, &format!("/api/tasks/{}/{list}", task.as_str()), &fx.other_worker).status, 403, "{list}");
-        // Its anchor gone, the same position is refused.
-        let table = match list {
-            "evidence" => "evidence",
-            "notes" => "note",
-            _ => "finding",
-        };
-        let anchor = ids(part["items"].as_array().unwrap()).pop().unwrap();
-        assert_eq!(store(&fx).execute(&format!("DELETE FROM {table} WHERE id = ?1"), [anchor.as_str()]).unwrap(), 1);
-        let a = get(s.port, &format!("/api/tasks/{}/{list}?after={}", task.as_str(), part["next"].as_str().unwrap()), &user);
-        assert_eq!((a.status, a.code().as_str()), (422, "position.invalid"), "{list}: {}", a.body);
+        let part = d["task"][list].as_array().unwrap();
+        assert_eq!(ids(part).iter().collect::<BTreeSet<_>>().len(), 51, "{list}");
+        let listed = all.iter().find(|x| x["id"] == json!(task.as_str())).unwrap();
+        assert_eq!(&listed[list], &d["task"][list], "{list}");
     }
 }
 
@@ -2212,7 +2096,7 @@ fn size_is_carried_and_shown() {
     assert_eq!(i["size"], json!("L"));
     let none = ok(post(s.port, &format!("/api/projects/{p}/intents"), mc, &json!({"title": "plain", "goal": "g"})))["intent"].clone();
     assert_eq!(none["size"], Value::Null);
-    let side = |id: &str| walk(&s, &format!("/api/projects/{p}/sidebar"), &user, 200).into_iter().find(|x| x["id"] == json!(id)).unwrap();
+    let side = |id: &str| whole(&s, &format!("/api/projects/{p}/sidebar"), &user).into_iter().find(|x| x["id"] == json!(id)).unwrap();
     assert_eq!(side(&id)["size"], json!("L"));
     assert_eq!(side(none["id"].as_str().unwrap())["size"], Value::Null);
     // W9: a size, kept when the edit names none, taken away by null.
@@ -2418,9 +2302,6 @@ fn the_diff_pages_by_file_in_one_snapshot() {
     let fresh = ok(get(s.port, &path, &user));
     assert_eq!((fresh["to"].clone(), hashes(&fresh).len()), (json!(c3), 3));
     let a = get(s.port, &format!("{path}?limit=1&after={next}&commit={}", r.c1), &user);
-    assert_eq!((a.status, a.code().as_str()), (422, "position.invalid"));
-    let line = fx.other.intent.as_str();
-    let a = get(s.port, &format!("/api/intents/{line}/tasks?after={next}"), &user);
     assert_eq!((a.status, a.code().as_str()), (422, "position.invalid"));
 }
 
@@ -2733,11 +2614,11 @@ fn t8_to_t11_a_tasks_work_through_http() {
     let e = json!({"command": "cargo test", "result": "12 passed"});
     refused_but(&fx, &s, &user, &path, &e, &["the worker", "the teamlead"], "T10");
     let a = ok(post(s.port, &path, wk, &e));
-    assert_eq!((a["task"]["evidence"]["items"][0]["result"].clone(), a["task"]["evidence"]["items"][0]["by"].clone(), a["evidence_made"].clone()), (json!("12 passed"), json!(fx.worker_id.as_str()), a["task"]["evidence"]["items"][0]["id"].clone()), "{a}");
+    assert_eq!((a["task"]["evidence"][0]["result"].clone(), a["task"]["evidence"][0]["by"].clone(), a["evidence_made"].clone()), (json!("12 passed"), json!(fx.worker_id.as_str()), a["task"]["evidence"][0]["id"].clone()), "{a}");
     let path = format!("/api/tasks/{t}/notes");
     refused_but(&fx, &s, &user, &path, &json!({"text": "n"}), &["the worker", "the teamlead"], "T10");
     let a = ok(post(s.port, &path, tl, &json!({"text": "from the lead"})));
-    assert_eq!(a["task"]["notes"]["items"][0]["text"], json!("from the lead"), "{a}");
+    assert_eq!(a["task"]["notes"][0]["text"], json!("from the lead"), "{a}");
     let dropped = task("dropped");
     ok(post(s.port, &format!("/api/tasks/{dropped}/drop"), tl, &json!({})));
     refused_in_state(post(s.port, &format!("/api/tasks/{dropped}/notes"), tl, &json!({"text": "n"})), "is dropped");
@@ -2912,8 +2793,8 @@ fn a_scripted_agents_call_is_authorized_as_that_agent() {
     // The teamlead's own token started it, so the task is the teamlead's (T8: an unassigned
     // task becomes its own), and the evidence is by it.
     let lead = fx.team.lead.id.as_str();
-    let t = task_until(&s, &user, &free, "the scripted teamlead's calls", |t| t["evidence"]["items"].as_array().is_some_and(|e| !e.is_empty()));
-    assert_eq!((t["state"].clone(), t["agent"].clone(), t["evidence"]["items"][0]["by"].clone()), (json!("doing"), json!(lead), json!(lead)), "{t}");
+    let t = task_until(&s, &user, &free, "the scripted teamlead's calls", |t| t["evidence"].as_array().is_some_and(|e| !e.is_empty()));
+    assert_eq!((t["state"].clone(), t["agent"].clone(), t["evidence"][0]["by"].clone()), (json!("doing"), json!(lead), json!(lead)), "{t}");
 }
 
 #[test]
@@ -2932,7 +2813,7 @@ fn is_refused_what_is_not_its_own() {
         format!("call POST /api/intents/{o}/lines {{\"title\": \"not mine\"}}"),
         format!("call POST /api/tasks/{theirs}/notes {{\"text\": \"tried\"}}"),
     ]);
-    let t = task_until(&s, &user, &theirs, "the scripted teamlead's last call", |t| t["notes"]["items"].as_array().is_some_and(|n| !n.is_empty()));
-    assert_eq!((t["state"].clone(), t["agent"].clone(), t["notes"]["items"][0]["by"].clone()), (json!("todo"), json!(fx.worker_id.as_str()), json!(fx.team.lead.id.as_str())), "{t}");
+    let t = task_until(&s, &user, &theirs, "the scripted teamlead's last call", |t| t["notes"].as_array().is_some_and(|n| !n.is_empty()));
+    assert_eq!((t["state"].clone(), t["agent"].clone(), t["notes"][0]["by"].clone()), (json!("todo"), json!(fx.worker_id.as_str()), json!(fx.team.lead.id.as_str())), "{t}");
     assert_eq!(ok(get(s.port, &format!("/api/intents/{o}"), &user))["lines"].as_array().unwrap().len(), lines_before);
 }

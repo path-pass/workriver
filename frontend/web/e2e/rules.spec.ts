@@ -243,45 +243,34 @@ test('a project whose intents all ended still shows its ended fold', async ({ pa
   await expect(page.locator('[data-ended] [data-intent]').first()).toBeVisible()
 })
 
-test('more history: one request at a time, no row twice, read again by a notice, its refusal in place', async ({ page, d }) => {
+test('the ended intents: read whole, read again by a notice, a refusal in place', async ({ page, d }) => {
   const p = await project(d, 'harbor')
   const history = await d.api.get(`/api/projects/${p.id}/intents?state=ended`)
   expect(history.items.length).toBeGreaterThan(1)
-  let later = 0
+  let reads = 0
   let refuse = false
-  let release!: () => void
-  const hold = new Promise<void>(ok => (release = ok))
   await page.route('**/intents?state=ended*', async r => {
-    if (new URL(r.request().url()).searchParams.has('after')) {
-      later++
-      await hold
-      if (refuse) return r.fulfill({ status: 503, json: { refused: { kind: 'fault', code: 'test.fault', params: {}, message: 'fixture fault' } } })
-      await r.fulfill({ json: { items: history.items.slice(1, 2) } })
-    } else await r.fulfill({ json: { items: history.items.slice(0, 1), next: 'made-up-page' } })
+    reads++
+    if (refuse) return r.fulfill({ status: 503, json: { refused: { kind: 'fault', code: 'test.fault', params: {}, message: 'fixture fault' } } })
+    await r.continue()
   })
   await enter(page, d, 'harbor')
   await page.getByRole('button', { name: /ended/i }).click()
-  try {
-    await page.locator('[data-ended] button', { hasText: 'More' }).dblclick()
-    await page.waitForTimeout(300)
-    expect(later).toBe(1)
-  } finally {
-    release()
-  }
-  await expect(page.locator('[data-ended] [data-intent]')).toHaveCount(2)
-  // A notice for the project reads the pages shown again, the later one too.
-  const before = later
+  await expect(page.locator('[data-ended] [data-intent]')).toHaveCount(history.items.length)
+  expect(reads).toBe(1)
+  // A notice for the project reads the list again.
+  const before = reads
   expect((await d.api.post(`/api/intents/${p.intent(13).id}/edit`, { title: 'changed fixture' })).status).toBe(200)
-  await expect.poll(() => later).toBeGreaterThan(before)
-  await expect(page.locator('[data-ended] [data-intent]')).toHaveCount(2)
-  // A refused page shows in place, with a retry.
+  await expect.poll(() => reads).toBeGreaterThan(before)
+  await expect(page.locator('[data-ended] [data-intent]')).toHaveCount(history.items.length)
+  // A refused read shows in place, with a retry.
   refuse = true
   expect((await d.api.post(`/api/intents/${p.intent(13).id}/edit`, { title: 'changed again' })).status).toBe(200)
   await expect(page.locator('[data-ended]').getByRole('alert')).toContainText('fixture fault')
   refuse = false
   await page.locator('[data-ended]').getByRole('button', { name: 'Try again' }).click()
   await expect(page.locator('[data-ended]').getByRole('alert')).toHaveCount(0)
-  await expect(page.locator('[data-ended] [data-intent]')).toHaveCount(2)
+  await expect(page.locator('[data-ended] [data-intent]')).toHaveCount(history.items.length)
 })
 
 test('an address two attempts back still leads to the present attempt', async ({ page, d }) => {
