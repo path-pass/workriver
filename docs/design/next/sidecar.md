@@ -9,24 +9,21 @@ processes are those of [services.md](services.md): a sidecar's machine service s
 holds its connection and reads its file; the data service keeps every record and runs
 every rule. Where this file and services.md differ, services.md holds.
 
-**This file is not additive in one place.** The user's decisions 102 to 115 put
-everything that waits for an agent into the data service's database and take the queue out of
-the sidecar ([delivery.md](delivery.md)). Slice N2.1 was built and merged before that.
-**Section 15 says exactly what of the merged protocol and file stays, what is
-added, what is unused and what changes**; nothing has shipped, so each change is allowed,
-and each is listed there.
+**What is sent to an agent is [delivery.md](delivery.md).** This file has the sidecar's
+side of it: the frames (3.3, 3.4), the entries of its file (4.1, 4.2) and what it does
+with them (4.4, 4.5).
 
 **Status.** FIXED for N2's build, once reviewed. Where it and a *direction* section of
 runtime.md (1, 2, 3, 5, 6, 7, 8) differ, this file holds, and section 13 lists each
 difference. Marks: **[one-way]** a door (section 11 collects them); **[two-way]** a name or
 a constant; **OPEN n** a choice the user sees, not decided here. None is left in 14.4;
-14.1.3 has those of N2.4: OPEN 14 to 19 (four settled by the user: 14 by decision 163, 17 by 162, 18 by 164, 19 by 161, which he lifted again with decision 169; 15 and 16 fell away with what the use cases showed) and **four asked by the revision made after the measuring, OPEN 21, 22, 23 and 25** (25 since settled by the user; 20 and 24 were withdrawn with decision 169: workriver does not verify what the harness did with an answer). The others are the user's decisions 87 to 100
+14.1.3 has those of N2.4: OPEN 14 to 19 (four settled by the user: 14 by decision 163, 17 by 162, 18 by 164, 19 by 161, which he lifted again with the decision of 2026-12-06 on answers ([README.md](README.md) section 3.4, the first row of that day's table); 15 and 16 fell away with what the use cases showed) and **four asked by the revision made after the measuring, OPEN 21, 22, 23 and 25** (25 since settled by the user; 20 and 24 were withdrawn with the decision of 2026-12-06 on answers: workriver does not verify what the harness did with an answer). The others are the user's decisions 87 to 100
 and are written where they belong.
 
 **Time** (the user's decision 87; the question was «一定要按时间来定吗？»). **Events first: wait
 for an event wherever one can come, and keep a deadline only where none ever can.** There
 are two deadlines: one launch deadline, which covers the launch up to the harness being
-up, and a short forced end at a close. A prompt written and not confirmed has none.
+up, and a short forced end at a close. A message that is begun has none.
 By the user's decision 100 one more stands on one offer, where no event can come either:
 a `denied` card nobody answers is settled as declined after 1 minute (5.5).
 Section 14.5 lists every time in this file against that rule; the other values there are
@@ -58,7 +55,7 @@ case holds and the sentence says so.
 ```mermaid
 flowchart LR
   subgraph data[Data service]
-    rows[(rows: deliveries, claim)] --> dispatch[dispatch: owed, more, ask]
+    rows[(rows: deliveries, claim)] --> dispatch[dispatch: give]
     q[one queue] --> consumer[one consumer] --> rows
     pos[(applied position per agent)] --- consumer
   end
@@ -67,12 +64,11 @@ flowchart LR
     rt[runtime: spawn, observe, kill, sweep]
   end
   subgraph sc[Sidecar, one per start]
-    given[what it was given: at most one message] --> core[core: record, turns, state]
+    entries[(output.sqlite: entry, event)] --- core[core: entries, turns, state]
     core --> adapter[adapter: Codex]
-    core --> file[(output.sqlite: event, action)]
   end
-  dispatch -- "owed, more, ask, events {after}" --> conns --> given
-  core -- "hello, take, then notices in seq order" --> conns -- "one WebSocket" --> q
+  dispatch -- "give, events {after}" --> conns --> entries
+  core -- "hello, entry, notices in seq order" --> conns -- "one WebSocket" --> q
   adapter -- "stdin / stdout" --> harness[codex app-server]
   harness --> tools[tool shells, MCP servers]
   rt -. "reads output.sqlite read-only" .-> file
@@ -88,13 +84,14 @@ flowchart LR
    what it is given comes down the same one ([services.md](services.md) 5). What it reports is first a row of its own file and then a notice, sent in
    the file's order; the data service tells it where to go on from, so nothing is lost
    and nothing applied twice.
-3. The action record and the output are one SQLite file per agent, written by the sidecar
+3. The entries and the output are one SQLite file per agent, written by the sidecar
    and read by its machine service directly, read-only. The protocol has no read
-   messages. **Nothing is judged from the rows a dead start wrote in the agent's file**: not what became of a thing handed to it, not which processes it left. The file is the agent's: rows not yet sent are sent, and the next start goes on writing it. `harness.json` and `launch.json` are records of processes and are read as before.
-4. **The sidecar holds no queue and no state of a delivery.** What waits for its agent is
-   in the data service's database. The sidecar asks for one delivery at a time and says
-   its situation (`take`); the data service records `handed` and gives one (`ask`). The sidecar's
-   file holds evidence of what it did and saw ([delivery.md](delivery.md); section 4.4).
+   messages. The file is the agent's: every start of it opens the same one, goes on with its entries and goes on writing it ([delivery.md](delivery.md) R7); the events of an earlier start are not sent again (3.5). Which processes a dead start left is not judged from it: `harness.json` and `launch.json` are records of processes and are read as before.
+4. **The sidecar keeps what its agent was given, and decides.** Every delivery of its
+   agent that is not ended is given to it (`give`) and is an entry of its file: to do,
+   begun, or ended with its result. The sidecar alone decides when each is carried out and
+   which first, and states each entry as it changes (`entry`); the data service records
+   what is stated ([delivery.md](delivery.md); sections 4.2, 4.4).
 5. `dead` is one local observation: the instance lock is free and the recorded harness
    process is gone. A connection that is lost, late or silent never gives it.
 
@@ -270,11 +267,14 @@ sets it, and no read: after a restart the runtime keeps none, and the look reads
    connects or starts anything, since a sidecar that cannot be named could not be
    identified by 6.4 and would hold the lock with no one able to end it as the sidecar;
    its exit frees the lock and the launch fails by the ordinary path. There is no
-   "running unnamed" state. Then it opens `output.sqlite` (section 4.1) and removes the two token
+   "running unnamed" state. Then it opens `output.sqlite` (section 4.1), **settles the
+   entries the start before left** (4.2), before it connects, so that what it then says
+   is of the file as it is, and removes the two token
    variables from its own environment after reading them.
-3. Connects, says `hello` with no state (the harness is not up), and waits for `owed`.
-   **It starts no harness before it has read its first `owed`.** A close in it: no harness
-   is started, the close is carried out on nothing (section 6.1) and `closed` reported.
+3. Connects, says `hello` with no state (the harness is not up), and waits for `give`.
+   **It starts no harness before it has read its first `give`.** A close of this start in
+   it: no harness is started, the close is carried out on nothing (section 6.1) and
+   `closed` reported.
 4. Otherwise starts the harness (2.4), and on the adapter's "up" reports the first `state`
    with the session, the model and the version (X11 completes the launch on it).
 
@@ -402,18 +402,18 @@ for a step of its own that did not complete (section 12).
 **Two cases where a close cannot be immediate**, and what the user sees in each:
 
 1. **A sidecar that hangs while it holds its lock** gives `NotKnown` for ever: the row is
-   `lost` (or `starting`), a close stays as it is, waiting or handed. The page shows on the agent "its sidecar
+   `lost` (or `starting`), and a close stays not ended. The page shows on the agent "its sidecar
    does not answer", with its processes (6.3). **The way to `dead`
    is the user's sweep** (6.4) of those processes: the sidecar among them gets TERM, then
    KILL; the kernel frees its lock; the lock's event brings the next observation, `Dead`,
-   and what was handed goes on by runtime.md 12.2 (a close: the marker sweep, then
+   and the close is carried out by the machine service (runtime.md 12.2: the marker sweep, then
    `closed`). **Nothing in workriver ends such a process by itself, after any time**
    (the user's decision 88, the former OPEN 3): what such a sidecar is doing is not
    known, and ending it is the user's. **One case is decided otherwise by the user: a
    machine service that has restarted ends the sidecars of before itself**, at its
    start, as its own start's work: a sidecar lives and ends with its machine service
-   ([services.md](services.md) S2, 5.3). What was handed to them ends `unknown`
-   ([delivery.md](delivery.md) row 17), and their agents are started again.
+   ([services.md](services.md) S2, 5.3). Their agents are started again, and each new
+   start says what the one before it left ([delivery.md](delivery.md) R7).
 2. **The sidecar is gone (its lock is free) and the harness it recorded does not exit**
    (hung, or stuck in its own exit; measured for Codex: gone within 50 ms; not measured
    for a harness in the middle of a turn). The row is `lost` and `NotKnown` for as long
@@ -439,20 +439,20 @@ close that cannot complete (6.4).
 A row cannot stay `starting` for ever. **A close asked while it is `starting` waits as a
 delivery** (the user's decision 86, which replaces decision 80: no refusal, and
 the page does not disable Close). Its row is all that says it arrived, from its arrival. When the sidecar
-says `hello` the close is handed in the binding's unit and is first in its `owed`, and it
+says `hello` the close is in its first `give` and has the smallest number, so it
 closes at once: no harness is started if none was, and no prompt is written (2.3). There is no way to call a start
 back. If the sidecar never connects, the launch deadline below fails the launch, the
 start is known dead, and the data service carries the close out through the machine
-service as any close of a dead start (runtime.md 12.2; [delivery.md](delivery.md) row 18:
+service as any close of a dead start (runtime.md 12.2; [delivery.md](delivery.md) R8:
 the marker sweep, then `closed`).
 
 | The launch | Ends by |
 |---|---|
 | `spawn` fails | X11 fails it at once (runtime.md 12.1 item 5) |
-| The child exits before "up" | Its exit is kept; the launch fails when `observe` says `Dead` (12.1 item 5) |
+| The child exits before "up" | Its exit is kept; the launch fails when `observe` says `Dead` (runtime.md 12.1 item 5) |
 | The harness exits, or refuses its handshake or its thread, before "up" | The sidecar reports `state stopped` with the reason (2.4); X11 fails it |
 | **The row is still `starting` at the launch deadline** (the sidecar never said `hello`; or it said it and no "up" came: the harness neither came up nor exited; or the sidecar went silent) | **`T_launch` after the launch's ask (the sweep before its spawn first asked: below, and B8), one deadline for the whole launch up to the harness being up** (120 s in the first version; decision 87; it covers the sweep every spawn waits for, section 9): **the consumer has the machine service end the sidecar child it holds for that start** (the order "end a sidecar", [services.md](services.md) 6.2) (`Runtime::kill`, section 12: KILL through the child's handle, so the process is certain; a runtime that holds no such child does nothing). **A kill that cannot be done now** (the runtime holds the child but cannot show that it is still its own, or the signal failed: 2.2) sends nothing, and the deadline stays owed until the row is settled: it comes again after the pause of an unsettled step, and the row's state and start number are read again then. An uncertain signal is never sent. The exit follows the second row. **With no spawn made yet** (the runtime says `NotStarted`: the sweep before it has not reported, is put aside for the lock, or failed and is asked again) the launch fails as a failed `spawn` does, first row: nothing was spawned; the runtime is told (`kill`), lets the lock go if it keeps it, and answers `NotStarted` no longer; that sweep's worker, if it still runs, finds another fence at the next start (6.0, B5), and its `Swept`, if it still comes, starts nothing (section 9). If that sidecar had started a harness, the harness loses its pipes; one that still does not go is ended by the machine service (6.5), and what else outlives it is a leftover (6.3). A start has no event that says "it will never come up", so this deadline stays |
-| After a restart of the machine service: `starting`, no child of it, `Dead` | Carry out a close that waits or was handed, by the marker sweep. With none, claim a new start (runtime.md 12.2) |
+| After a restart of the machine service: `starting`, no child of it, `Dead` | Carry out a close of it that is not ended, by the marker sweep. With none, claim a new start (runtime.md 12.2) |
 | After a restart of either service, or after the consumer started again from a panic: a row found `starting`, `NotKnown` | **The deadline is the recorded one** (below), not a new one. Its `hello` binds if it lives, and its "up" completes the launch for as long as the launch has not been failed, before the deadline or after it: the deadline gives the right to end a launch, it ends none by itself. At the deadline, or found past it, still `starting`: if the runtime still holds the child (a panic or a restart of the data service leaves the machine service and its handles as they are), the consumer has it ended as above. If it holds none (a sidecar of before a restart of the machine service that it could not end, 2.1), nothing ends it by itself (decision 88, 6.5): the page shows "starting: it did not come up" with its processes. Only beside a close does the page offer "end its processes" (6.4). Once the sweep leaves the start dead, the close takes effect and the agent stays closed |
 
 **The deadline is a time kept with the launch, and the timer only brings the consumer to
@@ -505,18 +505,18 @@ and the row is met again at its next step. `T_launch` is a constant of the machi
    N2.0 for Codex: the group holds the harness alone. An stdio MCP server leads a group
    of its own; it loses its pipes with the harness, and one that stays is a leftover,
    listed when the start gave it the marker (6.2).
-2. It gives everything it was given and has not finished its outcome, in its file first
-   (runtime.md 12.3): a message or an answer not yet written "not written (harness
-   gone)"; a prompt written and not confirmed "in doubt, gone"; an answer marked and
-   without outcome "in doubt, gone"; a stop marked whose interrupt's write was not done "in
-   doubt, gone". Then the span that was open ends `unknown`. A stop read after this is "not written:
-   harness gone" (4.4). With a close given it reports `closed` instead of step 3.
+2. It settles the entries that were tied to that process, in its file first
+   ([delivery.md](delivery.md) section 5): a begun message or answer without its evidence
+   ends `unknown`; a begun stop ends `effect` (its turn has ended); a close of that start
+   ends `effect`; a to-do stop or answer ends `not_done`; **a to-do message stays to do**, for
+   the agent's next start. Then the span that was open ends `unknown`. With a close begun
+   it reports `closed` instead of step 3.
 3. It writes and reports `state stopped` with the reason.
 4. **It exits when step 3 is written**, and no later than the forced end of 6.1 after
    step 1. The lock is free when the process is gone. One wait inside that forced end, as built
    in N2.1: a sidecar that is connected and has not yet been sent `events` (3.5) waits
    for it before it exits, so that the `stopped` or `closed` of this moment is sent and
-   not only written (a close in the first `owed` of 2.3 is the case). Not connected: it
+   not only written (a close in the first `give` of 2.3 is the case). Not connected: it
    does not wait.
 
 ## 3. The connection
@@ -541,7 +541,7 @@ What a side does with something it does not know is 3.2.
 | The first frame after the upgrade must be `hello` | 10 s | The connection is closed. Nothing was bound, nothing changes |
 | Ping, by both sides | Every 15 s | — |
 | Nothing received (no frame, no pong) | 45 s | The side closes the connection. For the machine service this is `Disconnected`, sent up as that connection's end ([services.md](services.md) 5.2): it looks, and the answer is `NotKnown` or `Dead` by section 2.6. **Never `dead` from the connection.** A connection that closes is an event and needs no bound: both ends are on one computer, and a process that dies closes its socket. This bound is for the one case that gives no event, a process that hangs with its socket open |
-| The machine service's buffer of frames to one sidecar | 256 frames; the first `owed` of a binding is always admitted | The connection is dropped (runtime.md 12.1 item 2) |
+| The machine service's buffer of frames to one sidecar | 256 frames; the first `give` of a binding is always admitted | The connection is dropped (runtime.md 12.1 item 2) |
 | A connection's share of the machine service's queue | 64 notices | Its reader waits; the sidecar's sends slow down. Nothing is dropped |
 | The sidecar's reconnect | 250 ms doubling to 5 s | — |
 | The consumer's pause after a panic | 1 s doubling to 60 s | — |
@@ -564,12 +564,10 @@ rule: additions only, and what is not known is ignored.
 
 - What the data service reads in a sidecar's frame that it does not know, a field or a
   kind, is ignored: it is logged and changes nothing, and a notice with a `seq` still
-  moves the position past it (3.5). A field of a request that the sidecar does not know
-  is ignored the same way. **A request whose `what` is of a kind the sidecar does not
-  know** is answered `not_written: cannot_read` for its action (3.4: the outer part
-  `{action, generation, what}` is fixed, so the action can always be read), and the data
-  service handles it by [delivery.md](delivery.md) row 14a. Only a request whose outer
-  part cannot be read ends with its sidecar ([delivery.md](delivery.md) row 17).
+  moves the position past it (3.5). A field of a delivery that the sidecar does not know
+  is ignored the same way. **A delivery whose `kind` the sidecar does not know** gets its
+  entry ended `not_done`, `cannot_read`, stated as any entry (3.4: the outer part is
+  fixed, so the id can always be read).
 - **`kind` in `pending_added` and `hello.pending` is an open set** (`question` and
   `denied` are the first two beyond the approvals, 5.5): a request of a kind the page has
   no card for is opened and shown as any other, and the page draws what it can (the
@@ -577,12 +575,11 @@ rule: additions only, and what is not known is ignored.
 - **`refused`** is what an old start that appears is given ([services.md](services.md)
   5.3): its `hello` is refused by the data service, which has recorded that start's
   death; the machine service passes `refused` on, closes, and binds nothing. The sidecar carries out section 6.1 at once and exits. **A refused
-  sidecar is given nothing**: it has no binding, so it sends no `take` and reads no
-  `ask`.
+  sidecar is given nothing**: it has no binding.
 
 ### 3.3 Sidecar → data service
 
-Every notice but `hello`, `take` and `head` **is an event row of the sidecar's file first**
+Every notice but `hello`, `entry` and `head` **is an event row of the sidecar's file first**
 and carries that row's `seq` (section 3.5). Those three report the state, and **what they
 report was made durable first**: in one input every commit comes before them, so a
 `hello`'s `pending` and `head` describe the file after the commit of everything that
@@ -591,14 +588,13 @@ input settled (a limit passed while the connection was down, 4.5). Fields beyond
 
 | Method | Params | Notes |
 |---|---|---|
-| `hello` | `protocol`, `agent`, `generation`, `harness`, `state?` (`idle` / `working` / `blocked`; absent before the harness is up), `turn`, `session?`, `runs_model?`, `runs_version?`, `pending` (+: the open requests, each as in `pending_added`), `head` (+: its last `seq`), `file` (+: the file's identity, 3.5), `quota?` (+: `{seq, until?}`, present while the sidecar knows the quota is used up; `seq` is its `quota` event's; section 8.2) | The first frame of every connection. `agent` and `generation` decide nothing: the token does |
+| `hello` | `protocol`, `agent`, `generation`, `harness`, `state?` (`idle` / `working` / `blocked`; absent before the harness is up), `turn`, `session?`, `runs_model?`, `runs_version?`, `pending` (+: the open requests, each as in `pending_added`), `head` (+: its last `seq`), `file` (+: the file's identity, 3.5), `unusable?` (+: the reason, present while the sidecar's note "the harness cannot be used" stands; **what a `hello` states of it is what holds**: present, the fact is set; absent, it is emptied; section 8.2) | The first frame of every connection. `agent` and `generation` decide nothing: the token does |
 | `state` | `seq`, `state`, `turn`, `session?`, `runs_model?`, `runs_version?`, `runs_mode?` | The first after "up" carries the three (X11). `runs_mode`: the session mode the harness itself reports, where it reports one (10.2); recorded and shown, never set or checked |
 | `stopped` | `seq`, `reason?` | The harness died or never came up |
-| `quota` | `seq`, `until?` | Section 8.2 |
-| `take` (+) | `free`, `turn?`, `open` | **The sidecar asks for one delivery and states its situation** ([delivery.md](delivery.md) section 2). `free`: a message can be written now (4.4). `turn`: **the turn a stop can be carried out on now** (4.5; decision 137): the running span, while a harness turn that the harness has named runs in it; absent between spans, and while the running span holds nothing the sidecar can interrupt. `open`: the ids of the open requests. Not an event, no `seq`, never replayed: a `take` that was lost is made good by the next one |
-| `outcome` | `seq`, `action`, `how`, `again?` (+) | `how` is N1's `How`, with `refused`. `again`: given once more from the record in answer to `owed` (3.5). For a prompt, done means its echo was read |
-| `used` (+) | `seq`, `action`, `turn` | The model's first output that is that prompt's, as its adapter says ([delivery.md](delivery.md) 5; for Codex the first item of the model after the echo, in the echo's turn, 5.2). The event row `used`. At most one per prompt. **One of a message's two evidences**: the echo's `outcome` or this, whichever comes first, makes it "took effect" ([delivery.md](delivery.md) 5; the user's decision of 2026-12-06, which replaces decision 107's two steps in sequence). Which output is a prompt's own is its adapter's to say, by the harness's protocol and never by order in time |
-| `turn_ended` | `seq`, `turn`, `how`, `why?` (+) | It names no delivery and moves none ([delivery.md](delivery.md) 5.1). `how`: `finished` / `interrupted` / `unknown` (4.5), as the harness said it; nothing is concluded from it. `why`: a turn that failed is `how: finished` with a `why`: `sign_in_expired` when the adapter recognizes its error as an expired sign-in (5.8), `failed` for any other error; absent for a turn that ended normally |
+| `unusable` (+) | `seq`, `reason`, `text?` | The note is set: a turn failed, or a write was answered, with an error that means the harness cannot be used now. `reason`: `quota`, `sign_in`; the adapter's list (8.2) |
+| `usable` (+) | `seq` | The note ended (8.2) |
+| `entry` (+) | `id`, `state` (`todo` / `begun` / `ended`), `result?`, `reason?`, `generation?`, `turn?` | **One entry of the file as it is, after its commit** ([delivery.md](delivery.md) section 6): when it is made, begun, put back to do or ended, and for each delivery of a `give`. `generation` and `turn` as the entry has them (4.1): from begun on. Not an event, no `seq`, never replayed: one that was lost is made again when the next `give` names its delivery |
+| `turn_ended` | `seq`, `turn`, `how`, `why?` (+) | It names no delivery and moves none. `how`: `finished` / `interrupted` / `unknown` (4.5), as the harness said it; nothing is concluded from it. `why`: `failed` for a turn that failed, whatever its error (one that means "cannot be used now" is reported by `unusable` before it); absent for a turn that ended normally |
 | `pending_added` (+) | `seq`, `request`, `turn`, `kind`, `summary`, `why?`, `why_kind?`, `source?`, `options` (each `id`, and `label?`) or `form` | X19. The whole request is the event row `request` names (4.3), read from the output at the data service (section 7). **An option of a kind workriver knows carries its `id` alone and the page writes its text** (the i18n dictionaries; the ids are in 5.5). `label` is only for an option the adapter has no id for: the harness's own words, shown as they came |
 | `pending_settled` (+) | `seq`, `request`, `how`: `answered` / `withdrawn` / `gone` | X19 |
 | `notice` (+) | `seq`, `text`, `level` | S8: N3's classifier refusal; nothing of N2 posts for it |
@@ -606,45 +602,38 @@ input settled (a limit passed while the connection was down, 4.5). Fields beyond
 | `head` (+) | `head` | "The output grew", at most one per 200 ms. Never replayed |
 | `closed` | `seq`, `outcome` | S7 |
 
-**How `how` is spelled** **[one-way]**, since it is kept in the file (`outcome` rows and
-`action.outcome`, 4.1). An object with one key, or a bare string where there is nothing
-to carry:
-
-| `how` | Spelled |
-|---|---|
-| Done | `{"done":{"prompted":{"turn":1}}}`, `{"done":{"interrupted":{"turn":1}}}`, `{"done":"already_ended"}`, `{"done":"answered"}` |
-| Refused (+) | The bare string `"refused"`: the harness refused it outright (an error reply to the write). The error's text is a `notice` event |
-| Not written | `{"not_written":"closed"}`, and in that place `"harness_gone"`, `"request_ended"`, `"cannot_read"`, `"in_progress"`, `"nothing_to_stop"` (15.2). `"cannot_read"`: an answer that does not fit its request (5.5), or a request whose `what` is of a kind the sidecar does not know (3.2) |
-| In doubt | `{"in_doubt":"gone"}` |
-
-For an answer to a request, which of these is reported when, and what the delivery and the
-user's words then are, is the answer's table of 5.5; the request's state is the
-request's own table there. No other place maps either.
+**An entry's `state`, `result` and `reason` are spelled** **[one-way]**, since they are
+kept in the file (4.1), as bare strings: the three states above; `effect`, `not_done`,
+`unknown`, `taken_back`; `refused`, `no_output`, `turn_ended`, `request_ended`, `cannot_read`
+([delivery.md](delivery.md) section 4). For an answer to a request, which result is
+stated when is the answer's table of 5.5; the request's state is the request's own table
+there. No other place maps either.
 
 ### 3.4 Data service → sidecar
 
 | Method | Params | Notes |
 |---|---|---|
-| `owed` | `requests` | After each `hello`, first, once per binding: every delivery **handed** to this start that has not ended, close first (runtime.md 12.1 item 2): the data service orders the set and the sidecar acts on it in that order (it does not order, 15.5). Nothing that only waits is in it |
-| (all) | — | **A request is admitted in one place, for `ask` and `owed` alike: on a binding only, and of this start** (a request of another is dropped and logged). A connection goes through the protocol's phases, and admission reads that one value: **connecting**; **`hello` sent**, its own first `owed` not read: not bound; **bound**, from the moment its own first `owed` is read (that `owed` is the data service's word that the connection is a binding); **refused**, from a `refused` on it: it binds nothing more, an `owed` on it included, and the sidecar closes (3.2). A connection that is not bound acts on no request, of any kind, however it came |
-| `more` (+) | — | "Something waits for your agent." No content. The sidecar answers with a `take` |
-| `ask` | `request` | **One** delivery, in answer to a `take`, sent after its `handed` is committed |
-| `events` (+) | `after` | Once per binding, right after its first `owed`: "send me what follows this position" (3.5) |
+| `give` (+) | `deliveries` | After each `hello`, first, once per binding: every delivery of the agent that is not ended, which may be none. After the commit that wrote or voided a delivery: that one ([delivery.md](delivery.md) R2). The sidecar orders them itself (R4) |
+| (all) | — | **A frame is acted on in one place: on a binding only.** A connection goes through the protocol's phases, and admission reads that one value: **connecting**; **`hello` sent**, its own first `give` not read: not bound; **bound**, from the moment its own first `give` is read (that `give` is the data service's word that the connection is a binding); **refused**, from a `refused` on it: it binds nothing more, a `give` on it included, and the sidecar closes (3.2). A connection that is not bound acts on nothing, however it came |
+| `events` (+) | `after` | Once per binding, right after its first `give`: "send me what follows this position" (3.5) |
 | `refused` (+) | `reason` | Then the machine service closes. 3.2 |
 
-A request is `{action, generation, what}` with `what` one of `prompt {text}`,
-`stop {turn}`, `answer {request, answer}`, `close`, spelled as `how` is **[one-way]**:
-`{"prompt":{"text":…}}`, `{"stop":{"turn":…}}`, `{"answer":{"request":…,"answer":…}}` and
-the bare string `"close"`. An answer that names an option is `{"option":"<id>"}`; an answer
-to a form is the form's own (5.5). `generation` is the start number; a request whose start
-is not the sidecar's own is dropped and logged.
+A delivery is `{id, kind, what, order_no, no, void, begun}`
+([delivery.md](delivery.md) section 6) with `what` one of `prompt {text}`,
+`stop {generation, turn}`, `answer {generation, request, answer}`, `close {generation}`,
+spelled **[one-way]**: `{"prompt":{"text":…}}`, `{"stop":{"generation":…,"turn":…}}`,
+`{"answer":{"generation":…,"request":…,"answer":…}}`, `{"close":{"generation":…}}`. An
+answer that names an option is `{"option":"<id>"}`; an answer to a form is the form's own
+(5.5). `generation` is the start a stop, an answer or a close names: one of a start that
+is over is settled by [delivery.md](delivery.md) section 5 (a stop and an answer
+`not_done`, a close `effect`), not dropped.
 
-**The action id's text** is what N1 built, and from N2 on it is kept in files
-**[one-way]**: `prompt:<message id>/<recipient code>` (the recipient as chat stores it:
-`human`, `manager`, `teamlead`, `agent:<id>`), `order:<order id>` for a stop, an answer or
-a sweep, `close:<thing>` for a close, the id of that close's delivery. Two closes of one
-start are two actions; the sidecar carries out the first, and its `closed` ends both
-(delivery.md 5.1).
+**A delivery's id** is the data service's text, and from N2 on it is kept in files
+**[one-way]**: `prompt:<thing_id>/<recipient>` (the message's id; the recipient as chat stores it),
+`order:<thing_id>` for a stop or an answer, `close:<thing_id>` for a close
+([data.md](data.md) `delivery`). The sidecar
+compares it whole and reads nothing in it. Two closes of one start are two entries; the
+sidecar carries out the first, and both end `effect` with it.
 
 ### 3.5 The event position: nothing lost, nothing twice
 
@@ -657,7 +646,8 @@ start are two actions; the sidecar carries out the first, and its `closed` ends 
   above the cursor that has one (4.3 says which kinds do), whether the row was written
   before this connection or after. A row of an earlier start is never sent: its
   `stopped` or `closed` carries no start number and would be taken for this one's. Before
-  `events` arrives it sends nothing but `hello`. So what a connection carries is always a
+  `events` arrives it sends nothing but `hello` and the `entry` statements of its first
+  `give`, which are no events. So what a connection carries is always a
   suffix of this start's rows, in order.
 - **The data service keeps what it applied, one position per agent**
   ([services.md](services.md) 5.1): `agent_position` (key `agent_id`; `generation`,
@@ -671,20 +661,20 @@ start are two actions; the sidecar carries out the first, and its `closed` ends 
   position is written **in the same unit**. So a crash, a store fault or a dropped binding
   before the commit leaves the position behind, and the next binding replays the notice. A
   notice at or below the position is dropped silently.
-- **A notice that 12.3's conditions refuse moves the position all the same**: it was read
+- **A notice that runtime.md 12.3's conditions refuse moves the position all the same**: it was read
   and decided; only a unit that failed leaves the position behind.
 - **A unit that fails every time** (not a passing store fault) would drop the binding,
   bind again and replay the same notice without end. A binding that ends on a report counts
-  one by that report's `seq` (an outcome given again included, though it is below the
-  cursor), and so does a panic while it is applied; a binding that ends normally breaks the
+  one by that report's `seq`, and so does a panic while it is applied; a binding that
+  ends normally breaks the
   streak, and so does a binding a later `hello` replaced, once that `hello` is taken. Each
   binding ends once, under one of these causes. The count is a row, `agent_stuck`
   ([data.md](data.md) 6.1), not the consumer's memory, and a restart of the data service
   keeps it. From the third binding in a row on the same `seq` of the same start in the
   same file, **that one report is passed over**: it is not applied and the position moves
   past it, as for a refused notice above.
-  Everything else of that sidecar is applied: its events are still asked for, `take`
-  works, and a close's outcome is recorded. The agent shows "a report of its sidecar cannot
+  Everything else of that sidecar is applied: its events are still asked for and its
+  entries are recorded. The agent shows "a report of its sidecar cannot
   be applied" with the `seq` and the error while that start is the present one and
   its close is not accounted for. What the report said is not applied and is not made up;
   the user can close the agent.
@@ -697,21 +687,15 @@ start are two actions; the sidecar carries out the first, and its `closed` ends 
   exit (a report already applied, or one passed over) and again in every unit that moves a
   position.
 - At a binding the consumer reads the position in this `hello`'s file and publishes
-  `owed`, then, always, `events {after}` from it.
-- **`hello` is a snapshot and replay is history, and they agree by 12.3's rows**: the row
+  `give`, then, always, `events {after}` from it.
+- **`hello` is a snapshot and replay is history, and they agree by runtime.md 12.3's rows**: the row
   takes `hello`'s state and turn; a replayed `state` of that turn or an earlier one moves
-  nothing (S2), a replayed `turn_ended` settles the delivery it names and nothing else
-  (S6), a replayed `outcome` or `used` settles its delivery (S5a). This is how a
-  stop's delivery whose turn's end came while the data service could not be reached ends: no `ended` is inferred from
-  `hello`.
-- **An outcome given again from the record** (`owed` named a request the sidecar
-  has an outcome for) is sent with its original `seq` and `again: true`, and only when
-  that `seq` is at or below the cursor (above it, the cursor brings it in its turn). It is
-  **not** checked against the position and does not move it: it is applied under 12.3,
-  where applying it twice changes nothing. This keeps N1's rule ("a request given
-  again is answered from the record") whole beside the replay, and covers a delivery that
-  stayed in progress though the position passed its outcome.
-- This position is 12.3's "one more thing to match". It replaces no row of that table.
+  nothing (S2), and a replayed `turn_ended` raises the turn and nothing else (S6). No
+  `ended` is inferred from `hello`.
+- **An `entry` is outside the position**: it has no `seq`, is not checked against the
+  position and does not move it. It is the entry as it is, and applying it twice changes
+  nothing ([delivery.md](delivery.md) R6).
+- This position is runtime.md 12.3's "one more thing to match". It replaces no row of that table.
 
 ### 3.6 What the entry and the consumer do with a connection
 
@@ -722,7 +706,7 @@ dropped and that connection hung up. (This answers the deferred point about a su
 connection of the same start: the notice is told by its connection, not by its start
 number.)
 
-## 4. The sidecar's file, its action record, and what it holds
+## 4. The sidecar's file, its entries, and what it holds
 
 ### 4.1 The file **[one-way]**
 
@@ -739,32 +723,38 @@ message that was written is written a second time by the next start; nothing is
 damaged and nothing is lost. It is not handled.
 
 ```sql
-meta(key TEXT PRIMARY KEY, value TEXT)                     -- format = 2; file = its identity (3.5)
+meta(key TEXT PRIMARY KEY, value TEXT)                     -- format = 3; file = its identity (3.5)
 event(seq INTEGER PRIMARY KEY AUTOINCREMENT,
       generation INTEGER NOT NULL, turn INTEGER NOT NULL,
       kind TEXT NOT NULL, at TEXT NOT NULL, body TEXT NOT NULL,   -- body is JSON
       raw TEXT)                      -- the harness's frame as received, or NULL (below)
   index (turn, seq); index (kind, seq)
-action(id TEXT NOT NULL, generation INTEGER NOT NULL,
-       kind TEXT NOT NULL,            -- prompt / stop / answer / close
-       target TEXT NOT NULL,          -- JSON: the request as asked
-       state TEXT NOT NULL,           -- accepted / possibly_issued / done
-       outcome TEXT, seq INTEGER,     -- the one outcome (JSON) and its event's seq
-       at TEXT NOT NULL,
-       PRIMARY KEY(id, generation))
+entry(id TEXT PRIMARY KEY,           -- the delivery's id
+      kind TEXT NOT NULL,            -- prompt / stop / answer / close
+      what TEXT,                     -- JSON: the content as given; NULL once ended
+      order_no INTEGER NOT NULL,     -- the two numbers of the order
+      no INTEGER NOT NULL,           --   (delivery.md R4)
+      void INTEGER NOT NULL,         -- 0 / 1: taken back
+      state TEXT NOT NULL,           -- todo / begun / ended
+      result TEXT,                   -- effect / not_done / unknown / taken_back
+      reason TEXT,                   -- of not_done
+      generation INTEGER,            -- a message: the start it was begun in; a stop, an
+                                     -- answer, a close: the start its `what` names
+      turn INTEGER,                  -- the span of that start (4.5): the one a message's
+                                     -- prompt begins, the one a stop or an answer names.
+                                     -- Both set when begun, kept at the end whatever the
+                                     -- result, emptied when put back to do
+      at TEXT NOT NULL)
 ```
 
-**An attempt and its record are of one sidecar** ([delivery.md](delivery.md) B4): a
-sidecar loads and consults its own rows only. Nothing is judged from the rows a dead start wrote in the agent's file: not what became of a thing handed to it, not which processes it left. The file is the agent's: rows not yet sent are sent, and the next start goes on writing it. `harness.json` and `launch.json` are records of processes and are read as before.
+**An entry is the agent's, not one start's** ([delivery.md](delivery.md) R7): its key is
+the delivery's id alone, and every start of the agent reads and writes the same rows.
 
-**What a row means is part of the format: the key `(id, generation)` is format 2.** Format
-1 keyed an action row by its id alone, so a reader of format 1 takes another start's
-row for this one's, and reads "no mark" where there is one. **The boundary: format 1 was
-never released; no installation has a file of it.** So no file is migrated: a file of
-format 1, as of any other format this version does not know, is not opened for writing
-(below), and **every reader meets it as unreadable** (no evidence: a delivery it would
-decide ends `unknown`, never "no mark", 4.2). No writer changes a file's format in place,
-so a reader that opened a file reads it in that format to its end.
+**What a row means is part of the format: the entries are format 3.** No earlier format
+was released and no installation has a file of one, so no file is migrated: a file of a
+format this version does not know is not opened for writing (below), and every reader
+meets it as unreadable. No writer changes a file's format in place, so a reader that
+opened a file reads it in that format to its end.
 
 A file whose `format` this version does not know is not opened for writing, and nothing
 is written to it: the format is read before anything else is done to the file, the
@@ -773,7 +763,7 @@ journal mode included. The sidecar logs the reason and exits with a status of it
 first (3.3), and this is the file it may not write. (The text had both; the check of
 slice N2.1 found that they cannot both hold.) The machine service learns of it as of any sidecar
 that exits before "up": the child's exit, `observe` (2.6), a failed launch (2.7). The
-reason is in `sidecar.log`. Nothing is ever deleted from the file.
+reason is in `sidecar.log`. No row is ever deleted from the file.
 
 **`event.raw`: what the harness returns is kept whole** (the user's decision 98:
 «sqllite不要删字段 返回的全部都保存下来»; and decision 99 for streamed deltas:
@@ -807,8 +797,7 @@ reason is in `sidecar.log`. Nothing is ever deleted from the file.
   others have NULL. A frame the adapter makes no event of: a row of kind `frame` (4.3),
   which is there only to hold it. No row's `raw` holds two frames. The rule in one
   place: the line is kept with the first row it gives, unless that row is a `delta`. A
-  row no frame gave (`prompt`, `outcome` of a request never written, `closed`, a `state`
-  the core derived) has NULL.
+  row no frame gave (`prompt`, `closed`, a `state` the core derived) has NULL.
 - **"As received" at the edges.** `raw` holds the line's bytes whether or not they are
   valid UTF-8: the column is declared TEXT, SQLite stores the bytes as given, and the
   reader hands them back as bytes (the page shows a byte that is no text as a
@@ -822,8 +811,8 @@ reason is in `sidecar.log`. Nothing is ever deleted from the file.
   it, and nothing of workriver's rules depends on it. Whoever reads it reads Codex's (or
   Claude's) own format, of the version in that start's `launch` row.
 - **What it does not hold**: what workriver writes *to* the harness (a prompt's text is
-  its `prompt` row, an answer its `action` row); the harness's error output, which is
-  not frames and is `notice` rows whole already (2.4).
+  its `prompt` row; an answer is its delivery, in the database); the harness's error
+  output, which is not frames and is `notice` rows whole already (2.4).
 - It is written in the same transaction as its row (for a `delta`, the batch of 4.3).
 
 **What was kept before decision 98, and what "everything" adds** (Codex):
@@ -836,7 +825,7 @@ reason is in `sidecar.log`. Nothing is ever deleted from the file.
 | **Streamed deltas** (a message's text, a command's output) | The text added, as a `delta` row. Dropped: the envelope (the thread, the turn and the item it names) | **The same as before: mapped text, no `raw`** (decision 99). The completed item's frame, in the row above, is whole |
 | A turn started or completed | A `turn` row's mapped fields | Whole |
 | **Notifications the adapter reads and makes no row of**: token usage after each step (only the last of a turn went into its `turn` row), a rate-limit update (it only prompts a read), `serverRequest/resolved` (it gave `settled`), a thread's start, a deprecation notice | Not kept, or one mapped value of them | Whole, as `frame` rows or on the row they give |
-| **Replies to our own requests**: to the handshake, to the thread's start or resume, to `turn/start`, to an interrupt, to a rate-limit read, to the retry call of 5.5 | The mapped values (`launch`, an `outcome`, `quota`) | Whole |
+| **Replies to our own requests**: to the handshake, to the thread's start or resume, to `turn/start`, to an interrupt, to a rate-limit read, to the retry call of 5.5 | The mapped values (`launch`, a result, the quota) | Whole |
 
 **What it costs.** From the frames the Codex probe kept (a selection of 198, not whole
 traces, so these are sizes of a frame and not of a day): a delta about 250 bytes, an
@@ -871,31 +860,27 @@ that is a random id per Codex directory; both are in `raw`, in this file and now
 else.
 
 The machine's own record, for a user's sweep and for the marker sweep of a dead
-start (runtime.md 12.2), is `<data>/agents/machine.sqlite`, the same `action` table,
-written by the machine service's sweep alone, **with one row per id** (a unique index on
-`id` beside the table's key): the machine service's action is found by its id alone,
-whatever start a request names (6.0, B4); a launch's id names its start.
+start (runtime.md 12.2), is `<data>/agents/machine.sqlite`. It is not the agent's file
+and holds no entry: one table of the machine service's own actions, written by its sweep
+alone, **with one row per id** (a unique index on `id` beside the table's key): an action
+is found by its id alone, whatever start a request names (6.0, B4); a launch's id names
+its start.
 
-### 4.2 The three states, and what is durable before what
+```sql
+action(id TEXT NOT NULL, generation INTEGER NOT NULL,
+       kind TEXT NOT NULL, target TEXT NOT NULL,     -- JSON: what was asked
+       state TEXT NOT NULL,           -- accepted / possibly_issued / done
+       outcome TEXT, seq INTEGER, at TEXT NOT NULL,
+       PRIMARY KEY(id, generation))
+```
 
-**The file holds evidence, not the state.** A delivery's state is one column in the
-data service's database ([delivery.md](delivery.md) section 3), written by it alone.
-The sidecar's file says what the sidecar did and saw: that it was about to act (the
-mark), that the echo was seen, that output was seen, how a turn ended. The data service
-writes the state from the sidecar's reports while it lives; nothing reads this file for
-that after the sidecar is dead ([services.md](services.md) U16).
+### 4.2 An entry's three states, and what is durable before what
 
-`action.state` says how far **the sidecar's own write** went and is exactly inputs.md
-1.3's three. `outcome` is the request's one outcome, set once (a later promotion aside),
-spelled as `how` is in 3.3: with `accepted` it is "not written" and why; with
-`possibly_issued` it is "in doubt"; with `done` it is what the harness confirmed, or
-`refused`. An action row is read by its own sidecar alone (4.1): there is no reader of a
-file's evidence ([services.md](services.md) section 2). **The evidence of a delivery is
-the reports that match its whole identity: its start, its action, and the turn its echo
-names** (decision 107). A `used` counts when it names all three; one that matches another
-identity (another turn, another action) is evidence of nothing.
+An entry is to do, begun or ended ([delivery.md](delivery.md) section 4). **The file is
+the truth about what was done to the harness.** The database is told of it by `entry`
+(3.3); nothing compares the two (decision 179).
 
-**A stored row is decoded once, into the whole record its kind writes, or into nothing**
+**A stored event row is decoded once, into the whole record its kind writes, or into nothing**
 (`notice.rs`): a body that is not that record (torn, not an object, a field missing or of
 another type, a number out of its range) is unreadable, and so is a row whose header is
 not of its columns' types and ranges (`generation`, `turn`, `kind`, `at`, the body's
@@ -904,36 +889,30 @@ text): the page reader gives it as its place alone. A failure of the read itself
 come through that one decoding.
 An unreadable row is evidence of nothing, and a position moves past it.
 
-| Evidence | Where it is in the file |
-|---|---|
-| About to act | `action.state` `possibly_issued`, committed before the first byte |
-| The echo was seen (a message is taken) | `action.state` `done`, outcome prompted with its turn; the `outcome` event row |
-| Output was seen (a message took effect) | The `used` event row, naming the action and the turn |
-| How a turn ended | The `turn` event row: how |
-| An answer was taken; a request settled | The `outcome` and `settled` event rows |
-| The processes are gone | The `closed` event row and the close's `action` row |
-
 Each step is one committed transaction (so synced to disk) **before** the next begins:
 
 | # | Step | Durable before |
 |---|---|---|
-| 1 | The request is read: its row `accepted` | Anything is decided about it |
-| 2 | **`possibly_issued`** | **The first byte of it is written to the harness** |
+| 1 | A delivery with no entry is read: its entry, to do | Anything is decided about it |
+| 2 | **Begun**, with `generation` and `turn` (4.1) | **The first byte of it is written to the harness** |
 | 3 | The write to the harness's input | — |
-| 4 | The harness's confirmation is read: `done`, the outcome, and the outcome's event row, in one transaction | The notice is sent |
-| 5 | The notice | — |
+| 4 | Its evidence is read: ended, with the result and the reason, `generation` and `turn` as begun, and `what` cleared (decision 178); in the transaction of the output row that is the evidence, where a row is | The statement is sent |
+| 5 | The statement, `entry` | — |
+
+Steps 1 and 2 are stated too, after their commit. A message that goes from begun back to
+to do (8.2) is one transaction and is stated the same way.
 
 The crash points of README 9.1 item 23. **A sidecar that is killed** takes its harness
-with it ([delivery.md](delivery.md) section 5.2). Nothing is judged from the rows a dead start wrote in the agent's file: not what became of a thing handed to it, not which processes it left. The file is the agent's: rows not yet sent are sent, and the next start goes on writing it. `harness.json` and `launch.json` are records of processes and are read as before. At every step above, what was handed to it ends `unknown` (a close: the machine
-service ends what was left, rows 18 and 18a), and what waited for the agent is handed to
-its next start. **The data service or the connection lost while the sidecar lives**:
-what was handed is in `owed` when it is back, and the sidecar answers from its record:
-
-| Its record says | It answers |
-|---|---|
-| No row, or `accepted` | It carries the request out now |
-| `possibly_issued` | Nothing yet: its own write still awaits its evidence |
-| `done` | The recorded outcome |
+with it. The agent's next start opens the same file ([delivery.md](delivery.md) R7): a
+to-do message goes on; a begun message or answer without evidence ends `unknown`, a begun
+stop `effect`, a close of the start that is over `effect`; a to-do stop or
+answer of the start that is over ends `not_done`; each is stated. **Of a start before it
+a start reads the entries, and for a resumed session the `launch` and `prompt` rows that
+say which guide the session has (5.1); nothing else.** The events of a dead start are not judged;
+`harness.json` and `launch.json` are records of processes and are read as before, and
+which processes a dead start left is found by the marker alone (6.0). **The data service
+or the connection lost while the sidecar lives**: it goes on, and when it is bound again
+the `give` names every delivery that is not ended and the sidecar states each.
 
 ### 4.3 The event kinds **[one-way]**
 
@@ -945,17 +924,16 @@ change. The frame itself is beside the body, in `raw` (4.1).
 |---|---|---|
 | `launch` | `harness`, `version?`, `model?`, `session`, `resumed`, `guide?` (the hash of the session's recorded guide, 5.1), `pid`, `start` (null when it could not be read), `pgid`, `sid`, **`boot`** (2.4; absent when it could not be read) | — (the first `state` carries what X11 needs) |
 | `state` | `state`; on the first after "up" also `session`, `runs_model?`, `runs_version?`, so that a replay gives the notice X11 needs | `state` |
-| `prompt` | `action`, `text`, `guide?` (the hash of the guide put before the text, 5.1) | — |
+| `prompt` | `id` (the delivery's), `text`, `guide?` (the hash of the guide put before the text, 5.1) | — |
 | `message` | `item`, `text`, `phase?` | — |
 | `delta` | `item`, `text`: what was added since this item's last row | — |
 | `reasoning` | `item`, `text` | — |
 | `tool` | `item`, `tool` (`command` / `file` / `mcp` / `web` / `other`), `phase` (`started` / `completed`), `title`, `input?`, `output?`, `exit?`, `diff?` | — |
 | `request` | `request`, `kind`, `item?`, `summary`, `why?`, `why_kind?`, `source?`, `options` (each `id`, `label?`, `payload`: the harness's own answer for it, kept as it came) or `form` (the one that is not there is null), `native`: the whole request as the harness sent it, `expires?`: the time at which the sidecar settles it if nobody has answered (4.5; only a request with a time limit has it) | `pending_added` |
-| `settled` | `request`, `how`. Which option was answered is not here: it is the `target` of the answer's row in `action` | `pending_settled` |
-| `outcome` | `action`, `how` | `outcome` |
-| `used` | `action`, `turn`: the model's first output that is that prompt's (5.2). Written once per prompt, in the transaction of the output row that is the evidence | `used` |
-| `turn` | `phase` (`started` / `ended`), `how?`, `why?` (`failed` / `sign_in_expired`, 3.3), `usage?`, `diff?` | `turn_ended`, for `ended` |
-| `quota` | `until?`, `text?` | `quota` (and `hello.quota` while it holds, 8.2) |
+| `settled` | `request`, `how`. Which option was answered is not here: it is the answer's delivery, in the database | `pending_settled` |
+| `turn` | `phase` (`started` / `ended`), `how?`, `why?` (`failed`, 3.3), `usage?`, `diff?` | `turn_ended`, for `ended` |
+| `unusable` | `reason`, `text?`: the harness cannot be used now (8.2) | `unusable` (and `hello.unusable` while it holds) |
+| `usable` | | `usable` |
 | `notice` | `text`, `level`, `show`: whether the user must see it | `notice`, only where `show` is true |
 | `compacted` | | `compacted` |
 | `stopped` | `reason?`, `group`: what the end of the group's members left (2.8) | `stopped` |
@@ -970,15 +948,15 @@ for the adapter to give them: `guide` in `launch` and in `prompt`, `usage` and `
 
 Any body may carry `source`: the harness's own sub-agent the frame came from. Rows of
 `delta` are batched: the sidecar commits pending output rows at most every 100 ms; a row
-that has a notice, and every `action` step, is committed at once.
+that has a notice, and every step of an entry, is committed at once.
 
-### 4.4 What the sidecar holds, and when it takes
+### 4.4 What the sidecar holds, and when it acts
 
 The sidecar is one loop, one thread: it takes the next of a frame from its connection, a line
 from the harness, a timer, the harness's exit. So "when it is read" is one place.
 
-**The core is a function of one input.** Everything of sections 3.5 and 4 (the record,
-turns, the cursor, the situation) is in a core that is called with one input (a frame of
+**The core is a function of one input.** Everything of sections 3.5 and 4 (the entries,
+turns, the cursor) is in a core that is called with one input (a frame of
 its connection, a line of the harness, a timer, the harness's exit, a connection made or lost)
 and returns what follows: the transactions to commit to the file, the bytes to write to
 the harness, the frames to send, the timers to set, the processes to end. It reads no
@@ -986,164 +964,111 @@ clock and no socket itself. The process is the loop around it that performs thes
 test can drive the real core one step at a time, in any order it chooses, and N1's
 invariants test can hold it in the stand-in's place (14.1, N2.2).
 
-**The sidecar holds no queue.** It holds what it was given and has not finished: **at
-most one message**, which it is writing or has written; and the stops, the answers and
-the close of its start. Nothing in it waits for a later moment to be written.
+**The sidecar holds its agent's entries, and it alone decides when each is carried out
+and which first.** The condition of each kind, the order by the two numbers, what "free"
+is and what is settled when the harness process is gone are
+[delivery.md](delivery.md) R4 and section 5, and are not repeated here. What is the
+sidecar's own:
 
-- **`free`** is the sidecar's own judgement, all of: the harness is up; nothing is under
-  way (4.5: no harness turn runs, no request that holds is open, no prompt is written and
-  without its end); the sidecar does not know the quota to be used up (8.2); no close was
-  read.
-- **It sends `take`**, with `free`, the turn that can be stopped now (4.5) and the open
-  requests: after it has bound and read `owed` and `events`; when its situation changes
-  (**the harness comes up**, a span begins or ends, **the harness names its turn** or
-  that turn ends, a request opens or settles, a prompt gets its outcome, the quota comes
-  back); when it reads `more`; and after each `ask`. (The harness coming up is in the
-  list because a message can wait for an agent that was just started: without it nothing
-  would be taken until the next `more`. The harness naming its turn is in it because a
-  stop can wait for exactly that: decision 137.) A `take` is a statement of the present,
-  not an event: it is not recorded and not replayed. Not connected, it sends none.
-- **A request it has a row for is never written again.** An outcome set: sent again
-  (3.5). Waiting for its own write's confirmation: nothing. This is "one effect for a
-  request given twice", by `action.id`.
-- **A request it has no row for is new**: step 1 of 4.2. There is no other answer for an
-  unknown id, and no message asks about one (runtime.md section 2).
-- **A prompt is written when it is read.** The sidecar asked for it while free, so
-  normally it still is. If it is not (the harness began a turn by itself between the
-  `take` and the `ask`): the Codex adapter writes it all the same and Codex joins it to
-  the running turn, where it is echoed and is `effect` (5.3). After a close was read it
-  is "not written: closed" (the delivery: `moot`, `agent_closed`); with the harness not
-  up, "not written: harness gone" (the delivery waits again, in the database,
-  for the agent's next start: [delivery.md](delivery.md) row 14a). **Row 14a is every "not written" in
-  which no attempt was made and the object is not gone**: harness gone (a message),
-  in progress (a second stop of a turn, a second answer to a
-  request, a prompt where the adapter writes none while one is outstanding), an answer
-  that does not fit its request (5.5), nothing to stop (a stop, below). **It is never kept to be written
-  later.**
-  This is the user's decision 116: "between turns" is the condition under which the
-  sidecar asks, not a principle, and nothing checks it again at the write
-  ([delivery.md](delivery.md) section 8).
-- **A stop and an answer** are decided when read (5.4, 5.5). **A close** is carried out
-  when read (6.1), whatever is under way.
-- **A prompt written and not confirmed has no time limit** (decision 87). It stays in
-  progress until an event settles it, and the page shows how long it has been in progress
-  and that the agent is held at it ([delivery.md](delivery.md) section 7):
+- **It goes through its entries at every input, and at a timer of one minute** (decision
+  177). Only its own hand changes an entry, so between two inputs there is nothing to
+  find. The minute is for the one thing no event announces: that a harness which could
+  not be used can be used again (8.2). **While that note stands, asking or trying happens
+  at two moments only**: the minute's timer, and the arrival of a message (an entry made
+  to do for an id the file did not have; a delivery repeated in a `give` is not an
+  arrival). After a try that failed nothing is written before the next minute.
+- **A delivery in a `give`** ([delivery.md](delivery.md) R3). No entry for its id: one is
+  made, to do (4.2, step 1); made ended `unknown` if the `give` says `begun`; made ended
+  `not_done`, `cannot_read`, if its kind is one this sidecar does not know (3.2). An
+  entry for its id: it stays, and takes `void` from the delivery and nothing else. A
+  to-do message that is void ends `taken_back`. Each delivery of the `give` is then
+  stated (`entry`, 3.3) as its entry now is.
+- **A message is begun in the step that judged the agent free**: the judgement and the
+  write come from one call of the core, and nothing is read between them. One message is
+  begun at a time; the others stay to do, across a close and across the harness's death
+  too. (A turn the harness begins by itself at that instant is the harness's to join,
+  5.3.)
+- **A message that is begun has no time limit** (decision 87). It stays begun until an
+  event ends it, and the page shows for how long
+  ([delivery.md](delivery.md) section 9):
 
-  | The event | The prompt's outcome | The delivery |
-  |---|---|---|
-  | The echo is read (5.2) | `done`, prompted | `effect` |
-  | The call that wrote it ends: the harness's reply to that write, whatever it says of the turn | `done`, prompted | `effect` |
-  | The model's first output in that span | The `used` notice | `effect`, when nothing came before it; else nothing |
-  | The harness answers the write with an error | `refused`, the error as a `notice` event | `no_effect`, `refused` |
-  | The harness dies, or a close ends it, before any of the three | "In doubt, gone" | `unknown` |
-  | The sidecar dies | — | `unknown` ([delivery.md](delivery.md) row 17) |
+  | The event | The entry |
+  |---|---|
+  | The model's first output that is this prompt's (5.2) | Ended, `effect`, with the turn |
+  | Its turn ends, and the model gave no output for it | Ended, `not_done`, `no_output` |
+  | The same, and the end is "cannot be used now" | To do again; the note is set (8.2) |
+  | The harness answers the write with an error its adapter recognizes as "cannot be used now" | The same: to do again; the note is set |
+  | The harness answers the write with any other error | Ended, `not_done`, `refused`; the error is a `notice` event |
+  | The harness dies, or a close ends it, before any of these | Ended, `unknown` |
+  | The sidecar dies | The agent's next start ends it `unknown` (4.2) |
 
-  **The first of the three evidences settles it** (the user's OR rule,
-  [delivery.md](delivery.md) section 5), so on every harness whose write is a call a
-  written prompt has an end, also when its turn ends with no output of the model.
-  **A stop does not settle it** (decision 137; decision 87's list had
-  "the user's stop"). While the harness has not answered a prompt it has most likely
-  received it and runs it, so a stop that wrote nothing would not be true, and neither
-  would "the turn has ended". Such a stop is not handed at all: the `take` states no turn
-  (4.5), the stop waits in the data service's database, and when the harness names its turn
-  the sidecar takes again and the interrupt is written. **If the harness never answers,
-  the stop keeps waiting and the prompt stays in progress; the way out is the close.**
-  A harness that hangs is not detected here: the page shows how long the prompt has been
-  unconfirmed, and nothing is settled by that time.
-
-  So no prompt is put "in doubt" while its harness lives and no close was read: "in
-  doubt" is `gone` alone, for a prompt, a stop and an answer alike, and nothing writes
-  any other value. **The reply "no active turn to
-  interrupt" says nothing of a prompt** either: it proves the interrupt's write (5.2),
-  and a prompt of that span that is still unconfirmed stays in progress. A confirmation
-  that still comes after an "in doubt" is evidence that names the action: the sidecar
-  sets `done` and sends the outcome. **For a prompt any late evidence is enough: the delivery goes from `unknown`
-  to `effect`**
-  ([delivery.md](delivery.md) row 25; an end never goes back to "in progress").
-  **A stop whose write is not done** has no
-  limit either: it is settled by that write, by its span's end, by the
-  harness's death or by a close. An answer gets its outcome by 5.5.
-
-  **A stop that is read**, in the order the checks are made:
-
-  | When it is read | Its outcome | The delivery |
-  |---|---|---|
-  | A close was read before it | "Not written: closed" | `moot`, `agent_closed` |
-  | The harness is not up | "Not written: harness gone" | `moot`, `turn_ended` |
-  | The turn it names is not the running span | `done`, `already_ended`: its only meaning | `moot`, `turn_ended` |
-  | An interrupt was already written for that span | "Not written: in progress" (`in_progress`) | `moot`, `in_progress` (row 14a) |
-  | The span runs and no named harness turn runs in it: what the `take` stated has changed since (the harness turn ended and requests keep the span open), or a keeper handed what did not fit | "Not written: nothing to stop" (`nothing_to_stop`): no attempt is made | `moot`, `nothing_to_stop` (row 14a) |
-  | A named harness turn runs in the span | The interrupt is marked and written (5.2). `done`, interrupted, at the first of: its write is done (`Written`, 14.1.3); the span has ended | `effect` |
-
-  The same "in progress" for a second answer to one request. If a confirmation or a
-  resolution never comes, the user can close the agent.
+  The harness's echo and the end of the call that wrote the prompt are read (5.2): they
+  name the entry's turn and end nothing.
+  **A stop does not end it** (decision 137). While the harness has not answered a prompt
+  it has most likely received it and runs it, so a stop that wrote nothing would not be
+  true. Such a stop stays to do until the harness names its turn (4.5). **If the harness
+  never answers, the stop stays to do and the message begun; the way out is the close.**
+  A harness that hangs is not detected here. **The reply "no active turn to interrupt"
+  says nothing of a message** either: it proves the interrupt's write (5.2).
+- **A stop** is 4.5, **an answer** 5.5. **A close** is begun when it is read, whatever is
+  under way (6.1).
+- **`unknown` is an end like every other**: evidence that comes after it changes nothing.
+- **Not connected**, the sidecar goes on with the entries it has. What it could not
+  state is stated when the next `give` names the delivery.
 ### 4.5 Turns, as the sidecar counts them **[one-way]** for the meaning
 
 `agent.turn`, a delivery's `turn` and a stop's target are stored, so what a turn *is* must
 not change later. It is the sidecar's count, not the harness's:
 
 - **A turn is a span of activity.** "Nothing under way" is: no harness turn runs, no
-  request is open, and no prompt is written and without its outcome (which the end of
-  the call that wrote it gives at the latest). A span begins when
+  request is open, and no message is begun and without its result (which the end of
+  its turn gives at the latest). A span begins when
   the sidecar leaves that: it writes a prompt; the harness reports a turn started by
   itself; or a request arrives outside any harness turn (N0: an approval 27 s after
   `result`). It ends when nothing is under way again. The count goes up by one at each
-  beginning; each start of the agent begins at 0. (A span begins at the write, not at the harness's
+  beginning; each start of the agent begins at 0, so an entry names its turn with the
+  start it is of (4.1). (A span begins at the write, not at the harness's
   word that its turn started, because the agent is busy from the write on: it is
-  `working`, it is not `free`, and the page shows the turn and the message it is held
+  `working`, it is not free, and the page shows the turn and the message it is held
   at. That a span runs does not say that it can be stopped: below.)
 - State: `blocked` while a request the harness waits on is open (not one that holds
   nothing);
   else `working` while anything else is
-  under way; else `idle`. A change is a `state` event. While quota is exhausted the
-  sidecar writes no `state idle`, even at a span's end. The first such event follows a
-  read of `ordinaryUsageAllowed: true` (8.2).
-- **A stop is handed only when it can be carried out** (decision 137:
-  «sidecar接受停止 不应该是先扣下来 agent回复收到，sidercar执行停止吗»;
-  «主服务扣住也一样，就是sidecar没收到回复的时候说我现在不接受吧？»). This is
-  [delivery.md](delivery.md) B5 for a stop: an attempt is made only when the object is in
-  a condition where it means something, and whoever can touch the object states that
-  condition. **The condition is "there is something in this span that the sidecar can
-  interrupt now"**, and the sidecar states it as `take.turn`:
+  under way; else `idle`. A change is a `state` event. That the harness cannot be used
+  now (8.2) is not a state: the agent is `idle`, with that note beside it.
+- **A stop is begun only when it can be carried out** (decision 137:
+  «sidecar接受停止 不应该是先扣下来 agent回复收到，sidercar执行停止吗»). The condition is
+  [delivery.md](delivery.md) section 5's: the turn it names runs, and there is something
+  in that span the sidecar can interrupt now.
 
-  | The running span holds | `take.turn` | A stop of it |
-  |---|---|---|
-  | **A harness turn that the harness has named** (the adapter gave the fact "the harness's turn, by its id": for Codex the turn id is known, so `turn/interrupt` can be written, 5.2) | The span's number | Handed at this `take`; the interrupt is written when it is read |
-  | A prompt written, and the harness has not named a turn for it yet | Absent | Waits in the data service's database ("not delivered", waiting). When the harness names its turn the situation has changed, the sidecar takes again (4.4) and the stop is handed and carried out |
-  | Open requests only: the harness turn they came in has ended, or they came outside one (N0) | Absent | Waits. The span ends when the requests settle, and the stop is then `moot`, `turn_ended`: nothing reached the turn. The user answers the request, or closes |
-  | Nothing: no span runs | Absent | It was `moot`, `turn_ended`, when the span ended ([delivery.md](delivery.md) row 9) |
+  | The span the stop names | The stop |
+  |---|---|
+  | **Runs, and holds a harness turn that the harness has named** (the adapter gave the fact "the harness's turn, by its id": for Codex the turn id is known, so `turn/interrupt` can be written, 5.2) | Begun at once: the interrupt is marked and written |
+  | Runs; a prompt was written and the harness has not named a turn for it yet | Stays to do. When the harness names its turn it is begun |
+  | Runs with open requests only: the harness turn they came in has ended, or they came outside one (N0) | Stays to do. The span ends when the requests settle, and the stop is then `not_done`, `turn_ended`: nothing reached the turn. The user answers the request, or closes |
+  | Is not the running span, or is of a start that is over | `not_done`, `turn_ended` |
 
-  `free` and `turn` are two statements, not one: a span that cannot be stopped yet is
-  still a span, so the agent is `working`, `free` is false and no message is handed.
-  **The core states `turn` from one fact it already keeps, "a harness turn runs, by its
-  id"**; the adapter's part is to give that fact at the first frame of the harness that
-  carries the id (5.2). Whether a harness can end a span that holds no harness turn is
-  its adapter's to state (section 10); no adapter of N2 can.
-- **A stop that is read is carried out by the adapter**: the core hands it the span and
+  A span that cannot be stopped yet is still a span: the agent is `working` and not free.
+  **The core judges from one fact it already keeps, "a harness turn runs, by its id"**;
+  the adapter's part is to give that fact at the first frame of the harness that carries
+  the id (5.2). Whether a harness can end a span that holds no harness turn is its
+  adapter's to state (section 10); no adapter of N2 can.
+- **A stop that is begun is carried out by the adapter**: the core hands it the span and
   the harness turn that runs in it, and the adapter writes the interrupt, in the
-  harness's own way. **Its outcome is `done`, interrupted, at the first of two: the
-  interrupt's write is done (`Written`, 14.1.3), or the span has ended** (the user's
-  decision of 2026-12-06). Nothing is concluded about why the span ended. A
-  stop that is read when there is nothing to interrupt is not carried out and is not
-  reported as if it were: 4.4's table has each case. A stop is `already_ended` in one case
-  only: the turn it names is not the running span when it is read. **A stop settles no
-  prompt** (4.4): a prompt of the span that is still unconfirmed stays so.
-- **A span's end names no delivery**, and the data service joins none to it.
-  Several messages can be in one span (decision 116); none is "the" one.
-  A confirmation binds the delivery to the span of the harness turn it names; if it is
-  the first word of that turn and no span is open, it opens one. A confirmation that
-  comes after the span's end (only after "in doubt", which for a prompt comes only with
-  the harness's death or a close, 4.4) is its outcome alone: the end
-  was reported once and is not reported again, and the delivery goes from `unknown`
-  to `effect` by it ([delivery.md](delivery.md) row 25).
-- **What waits for a span's evidence belongs to that span**: the stop whose interrupt
-  was written. An ended span holds nothing; output
-  after it is no prompt's `used`.
+  harness's own way. **Its entry ends `effect` at the first of two: the interrupt's write
+  is done (`Written`, 14.1.3), or the span has ended** (the user's decision of
+  2026-12-06). Nothing is concluded about why the span ended. A stop of a span for which
+  an interrupt was already written is `effect` at once. **A stop settles no message**
+  (4.4): a message of the span that is begun and without evidence stays so.
+- **A span's end names no delivery but the message that began it**, and only when no
+  output of the model ended that entry before: it ends `not_done`, `no_output`, or is to
+  do again when the end is "cannot be used now" (4.4). An entry's `turn` is the span its evidence came in. An
+  ended span holds nothing: output after it is no message's evidence.
 - `how`: `interrupted` when a stop is what ended the span, that is, its last harness
   turn ended so; else `finished` (a
   failed harness turn too, with `why` (3.3): its error is a `notice` event). **`unknown` when the span was
   open as the harness died or a close ended it**: nothing shows how it would have ended,
-  and a stop marked for it has its outcome by that end (above).
+  and what was begun in it is settled as for any harness process that is gone (4.4).
 - So "an approval or its resolution after the turn's end" is inside a turn: a request
   still open when the harness's own turn ends keeps the span `blocked` until it settles,
   and a request that arrives later opens a new span.
@@ -1163,15 +1088,15 @@ not change later. It is the sidecar's count, not the harness's:
   (`expires`: the row's `at` plus the limit) and returns one timer for it. **The limit
   is that instant; the timer only wakes the core.** Before it handles any input, the
   core compares the input's time with the instant of every open request: **if the
-  instant is not after that time, and no answer to the request is written and without its outcome**, the
+  instant is not after that time, and no answer to the request is begun and without its result**, the
   core settles it: a `settled` row with `withdrawn`, its notice, and nothing written to
   the harness. So an answer read after the instant finds the request ended, `hello`
   does not list it and comes after the commit of that `settled` row (its `head`
   includes it, 3.3), and the order in which the loop sees an answer and the timer
   decides nothing. The loop counts every timer from the time it gave the core with the
   input that asked for it, not from when it performs the effect; a timer that comes
-  before its instant asks again for what is left. If an answer was written and has no
-  outcome yet, the limit does nothing and that answer's outcome settles the request,
+  before its instant asks again for what is left. If an answer was begun and has no
+  result yet, the limit does nothing and that answer's result settles the request,
   as it would have (5.5). A request that holds
   (every other one) has no limit and gets none: the harness waits on it. N2.1's core had no such request (every open one held); it
   was added by N2.4's second commit (`Asked.holds`, `Asked.expires`, 14.1.3). No frame, no row of the file and no step of the
@@ -1228,9 +1153,9 @@ record, the turns, the situation and the notices.
   |---|---|
   | A new thread | `developerInstructions` of `thread/start` (M10: the first request to the model carries it as a developer message). The `launch` event records which guide that was (`guide`: its hash) |
   | A resumed thread whose recorded guide is this binary's | Nothing: the thread has it |
-  | A resumed thread whose recorded guide is another, or is not recorded (the binary was upgraded; the file was lost) | **Not `thread/resume`'s `developerInstructions`**: the field is accepted and does not reach the model; the start's stay (M10, 0.174.0, as on 0.172.0). While the session's recorded guide differs, the adapter prepends this binary's guide to the next prompt it writes. The delivery's text follows unchanged (chat.md 3.2). The `prompt` event carries the hash in `guide`. Only confirmation of that action makes the hash the session's recorded guide. If confirmation never comes, the next delivery carries the guide again |
+  | A resumed thread whose recorded guide is another, or is not recorded (the binary was upgraded; the file was lost) | **Not `thread/resume`'s `developerInstructions`**: the field is accepted and does not reach the model; the start's stay (M10, 0.174.0, as on 0.172.0). While the session's recorded guide differs, the adapter prepends this binary's guide to the next prompt it writes. The delivery's text follows unchanged (chat.md 3.2). The `prompt` event carries the hash in `guide`. Only that message's `effect` makes the hash the session's recorded guide. A message that is to do again, or ends otherwise, leaves it, and the next one written carries the guide again |
 
-  Nothing is written to the harness that is not a request of the data service: the head rides on
+  Nothing is written to the agent that is not a delivery: the head rides on
   one.
 - **Every agent is started and resumed under one approval mode, `auto`** (the user's
   decision of 2026-12-06: «这一版做成只支持auto»). The mode is no field of a launch, no
@@ -1245,7 +1170,7 @@ record, the turns, the situation and the notices.
   all the same (5.5) is shown and answered as 5.5 has it.
 - **Nothing reads the version.** It is taken from the handshake, recorded and shown;
   a start is not refused for it and no branch of the adapter asks it (14.1.3, "The
-  version": decision 161's gate was lifted by the user with decision 169).
+  version": decision 161's gate was lifted by the user with the decision of 2026-12-06 on answers).
 
 **Answered by the use cases** (0.174.0): 14.1.3 has the table, case by case, and each
 finding is written into this file where it belongs. The two tables that follow are the
@@ -1275,47 +1200,45 @@ word and stays one here: nothing below it may be built on.
 | Every kind of request the app-server can send its client | The schema declares ten. Six were sent in real turns: the three approvals, a model's question to the user, an MCP server's form, a call of a tool the client registered. Four are in the schema only: a token refresh, an attestation, the two legacy approvals | 5.5 lists the ten and what the adapter does with each. **Not verified**: the command request's subtypes `writeStdin` and the managed `humanCommand`; the legacy options; an MCP request in a mode other than the standard form |
 | The session, the process group and the readability of the environment of Codex's tool shells and of its MCP servers | Two launches, the same in both. app-server leads its own group and session (2.4). **The tool shell is its child and leads another group and another session, and its environment is withheld.** The tool's own process is the shell's child, in the shell's group and session, its marker read. An stdio MCP server is app-server's child, leads a group of its own **in the harness's session**; its environment is read and has no marker | Of these three the group reaches none, the session the MCP server alone, the marker the tool's process alone. Neither the session nor the marker finds the tool shell. 6.1 adds the parent relation, read while the harness lives. **Not verified**: a real close (no process was signalled), other MCP executables, other versions, Linux |
 | Can the start's configuration give the marker to an MCP server without touching the user's configuration? | Yes, for a server whose configuration at the thread's start forwards the variable: absent without it, present with it, by the server's own report and by the kernel's read | 6.2. **Not verified**: a server of the user's existing configuration, a resume or a reconnect, a remote MCP server, another transport |
-| When a turn fails at once (the 429), is there still a `userMessage` echo? | Yes: both `userMessage` notifications carried the action id, before the usage error and the failed turn | 5.2 stands: a prompt is confirmed apart from the model's success |
+| When a turn fails at once (the 429), is there still a `userMessage` echo? | Yes: both `userMessage` notifications carried the prompt's id, before the usage error and the failed turn | The echo says that Codex read the prompt, not that it ran it: it does not end a message (5.2). Whether the prompt stays in the session after such a turn is to be measured ([delivery.md](delivery.md) section 10) |
 | Besides an interrupt, what can resolve a server request before its response while the turn continues? | For the three approvals, nothing seen: each stayed open through 105 s of silence, through the automatic review's 90 s and through a steer of its turn, and resolved only after an interrupt. **An MCP server withdrew its own form**: its tool returned, the turn completed, and `serverRequest/resolved` came after the turn's end. A model's question waited 30 s unanswered; its frame had `isBlocking: false` and `autoResolutionMs: null` | 5.5: a request is over at its `resolved`, whoever ended it. **Not verified**: that nothing but an interrupt withdraws one of the three (none seen is not proof of none) |
-| Does `account/rateLimits/updated` arrive for a signed-in account while no turn runs? | None in 60 s before and in 60 s after one live turn; two during it | 8.2: while idle the reads are the only signals. **Not verified**: a push at a reset, or after use from another client |
+| Does `account/rateLimits/updated` arrive for a signed-in account while no turn runs? | None in 60 s before and in 60 s after one live turn; two during it | 8.2: while idle only a read says it. **Not verified**: a push at a reset, or after use from another client |
 | Does a refusal by Codex's own automatic review come to the client as a request a person can answer? | **No.** A review-started notification, `item/autoApprovalReview/completed` with `denied`, then the command `declined`; the turn went on. With the reviewer silent: `timedOut` after 90 s, the command failed with no exit code, the turn completed. No request in either. Under `ask` the command request stayed open through 105 s of silence. A human approval timeout is unverified | A denial is a `denied` card and a timeout a `notice` (decision 92; 5.5). The reviewer was scripted. **Not verified**: a live reviewer refusing a real action. The client's `thread/approveGuardianDeniedAction` was measured after N2.0, by the retry probe (5.5) |
 | Managed settings and a shell's start-up files against the environment set above | A start-up file wins (above). No managed requirement on this machine | Above. **Not verified**: a managed device |
 
 ### 5.2 The mapping
 
-| Asked | Written | Confirmation | Outcome |
+| The entry | Written | Evidence | The entry ends |
 |---|---|---|---|
-| `prompt {text}` | `turn/start {threadId, input: [{type: "text", text}], clientUserMessageId: <action id>}` | **Either, whichever is read first**: the echo, `item/started` or `item/completed` of a `userMessage` whose `clientId` is the action id (its `turnId` gives the turn); or the success reply to that `turn/start`, the end of the call that wrote it, tied to the prompt by the call's own id (it also names the harness turn: the `stop` row) | `done`, `Prompted {turn}`: the message is `effect`. An error reply to `turn/start`: `refused`, with the error as a `notice` event. No time limit (4.4). **And `used`**, once, the third evidence, which moves nothing after either: the first item of the model that starts after the write in that harness turn (an agent message, reasoning, a tool call or a command; not the `userMessage` and not a request of ours; for a prompt that joined a running turn an item begun before the write does not count, [delivery.md](delivery.md) section 8). Which item kinds count is the Codex adapter's list (14.1.3, commit 5), held on the real binary by X1 |
-| `stop {turn}` | **Only for a harness turn the harness has named** (4.5): `turn/interrupt {threadId, turnId}` (Codex ends that turn's open requests itself). The adapter gives the fact "the harness's turn, by its id" at the first frame that carries the id: the `turn/started` notification, the success reply to `turn/start`, or the echo, whichever is read first, **once per id** (the reply after its turn has ended must not make it run again). Before that there is no id to write, the `take` states no turn and no stop is handed (decision 137). No harness turn runs when the stop is read → nothing is written (a request still open after its harness turn ended is resolved by Codex itself, 5.5) | The reply `{}` | `done`, `Interrupted {turn}`: the interrupt was written. **The reply "no active turn to interrupt" is the same**: it proves the write and nothing more, of the stop or of a prompt. **The stop's outcome does not wait for this reply**: it is given when the interrupt's write is done, or when the span has ended (4.5). Not the running span: `done`, `AlreadyEnded`. The running span with no harness turn in it: "not written: nothing to stop". A second stop of a span whose interrupt was written: no second write, "not written: in progress" (4.4) |
-| `answer {request, answer}` | The request is open: the JSON-RPC result for the harness's request id, built from the option named (5.5). Otherwise nothing | **The write done** (5.5): the answer is a reply, and a reply has none. It says that workriver's part is done, not what Codex did with the answer | `done`, `Answered`; not written (`RequestEnded`); or "in doubt" (`gone`), when the harness goes before the write is done |
-| `close` | Nothing: the input is closed and the processes are signalled (6.1) | The processes are gone | `closed` |
+| A message | `turn/start {threadId, input: [{type: "text", text}], clientUserMessageId: <the delivery's id>}` | **The model's first output** ([delivery.md](delivery.md) section 5; decision 180): the first item of the model that starts after the write in that harness turn (an agent message, reasoning, a tool call or a command; not the `userMessage` and not a request of ours). Which item kinds count is the Codex adapter's list (14.1.3, commit 5), held on the real binary by X1. The echo (`item/started` or `item/completed` of a `userMessage` whose `clientId` is the id) and the success reply to `turn/start` name the harness turn and end nothing | `effect`, with the turn. An error reply to `turn/start`: `not_done`, `refused`, with the error as a `notice` event; one the adapter recognizes as "cannot be used now": to do again (8.2). `turn/completed` of the turn it started before any item of the model: `not_done`, `no_output`; to do again when that turn failed "cannot be used now" (8.2). No time limit (4.4) |
+| A stop | **Begun only for a harness turn the harness has named** (4.5; decision 137): `turn/interrupt {threadId, turnId}` (Codex ends that turn's open requests itself). The adapter gives the fact "the harness's turn, by its id" at the first frame that carries the id: the `turn/started` notification, the success reply to `turn/start`, or the echo, whichever is read first, **once per id** (the reply after its turn has ended must not make it run again). Before that there is no id to write and the stop stays to do | The interrupt's write is done, or the turn has ended. Not the reply: `{}` and "no active turn to interrupt" both prove the write and nothing more | `effect`. A stop of a turn whose interrupt was already written: `effect` at once, no second write. The turn ended before the stop was begun: `not_done`, `turn_ended` |
+| An answer | The request is open: the JSON-RPC result for the harness's request id, built from the option named (5.5) | **The write done** (5.5): the answer is a reply, and a reply has none. It says that workriver's part is done, not what Codex did with the answer | 5.5's table |
+| A close | Nothing: the input is closed and the processes are signalled (6.1) | The processes are gone | `effect` |
 
 ### 5.3 One effect, and never a prompt into a running turn
 
-Measured: Codex echoes the action id and keeps it in history, **and does not deduplicate**:
+Measured: Codex echoes the id and keeps it in history, **and does not deduplicate**:
 the same `turn/start` sent twice ran two turns. And a `turn/start` while a turn runs
 **joins that turn** (the reply names the running turn's id).
 
-- **A prompt marked `possibly_issued` is never written again.** One effect rests on the
-  record alone: the row is there before the write, and a repeat finds it (4.4).
-- **"Not written while a turn runs or a request is open" is the sidecar's own gate** (4.4),
-  from its own view: the `turn/started` and `turn/completed` it has read, the requests it
-  holds open, and the prompt it has written and not yet seen ended. Codex is never asked
-  to refuse.
+- **A begun message is not written again** ([delivery.md](delivery.md) R5), but the one
+  whose turn Codex itself failed as "cannot be used now" (8.2). One effect rests on the
+  entry alone: it is begun in the file before the write, and whoever opens the file
+  finds it (4.2).
+- **"Not written while a turn runs or a request is open" is the sidecar's own "free"**
+  (4.4), from its own view: the `turn/started` and `turn/completed` it has read, the
+  requests it holds open, and the message it has begun and not yet seen ended. Codex is
+  never asked to refuse.
 - **The race that is left**: the harness starts a turn by itself between the sidecar's
   check and its write (measured: it can, with a goal set on the thread), and the prompt
-  joins it. Then the echo names a turn that was
-  already running. The sidecar reports what happened: `done`, `Prompted {turn: that
-  span}`, and the data service joins that span's end to it by that turn. The delivery is `effect`
-  in that span, like any other; nothing is written twice and nothing is
-  taken back. The same holds when the sidecar already
-  knows it is not free as it reads the prompt (an `owed` after the data service was out of reach): it
-  writes it (decision 116, [delivery.md](delivery.md) section 8).
+  joins it. Then the frames name a turn that was already running. The entry ends
+  `effect` with that turn, like any other, at the model's first item begun after the
+  write; nothing is written twice.
 
 ### 5.4 A turn the harness starts by itself; the turn's end
 
 A `turn/started` with no prompt of ours pending opens a span in which nothing of ours
-was taken (4.5). The sidecar's next `take` says it is not free. `turn/completed` gives the status
+was begun (4.5). The agent is not free (4.4). `turn/completed` gives the status
 (`completed`, `interrupted`, `failed`). **It carries no token usage** (its schema has no
 such field): usage comes in `thread/tokenUsage/updated`, which names the thread and the
 turn. The adapter keeps the last one read for each harness turn and puts it into the
@@ -1425,10 +1348,11 @@ the `seq` of its `request` event** **[one-way]** (it is in `approval.request`).
   own description says a reply "arrives asynchronously as a new user message": for
   workriver that is a message to the agent, sent the way every message is. Nothing is
   built for it in N2.4. How the user should meet such a question is OPEN 21.
-- **An answer is written only for an open request.** A request that has ended: "not
-  written (`RequestEnded`)", **whatever the answer's shape**: the request decides first,
-  and the shape is checked only against an open request. An answer of a shape the sidecar
-  did not state in `hello` is not handed to it: it waits while the request is open.
+- **An answer is written only for an open request.** A request that has ended:
+  `not_done`, `request_ended`. The sidecar checks no shape and no option: whether an
+  answer fits the request's recorded form is checked when it is written
+  ([inputs.md](inputs.md) 2.3). An answer its adapter cannot address to the harness's
+  request is `not_done`, `cannot_read`.
 - **`serverRequest/resolved` says that the request is over. It does not say that the
   answer was taken** (0.172.0: in 4 of 8 races of an answer against an interrupt it came
   before `turn/completed` while Codex logged the request cancelled before it received a
@@ -1439,9 +1363,9 @@ the `seq` of its `request` event** **[one-way]** (it is in `approval.request`).
   the thread and the request and nothing else.
 
   **workriver does not verify what the harness did with an answer** (the user's
-  decision 169: «为什么要去证实不证实？ 结束 把状态传过 画面上的agent页面能看到
+  decision of 2026-12-06 on answers: «为什么要去证实不证实？ 结束 把状态传过 画面上的agent页面能看到
   teamlead也能看到交付物 不是吗？»). **It records what it did, and what the harness
-  said.** What it did: the answer was not written, and why; it was marked, before the
+  said.** What it did: the answer was not written, and why; it was begun, before the
   first byte; its write was done. What the harness said: of the write, a reply; of the
   request, that it is over. What the harness
   did after an answer is the harness's own output: the item of the command or of the
@@ -1463,40 +1387,34 @@ the `seq` of its `request` event** **[one-way]** (it is in `approval.request`).
   it was answered (a permission request of ACP: the client's response with the
   selected option completes it, by its schema) is answered at the write, and so is an
   approval of Codex, whose `serverRequest/resolved` then finds the request settled.
-  **The mark and the write done are two moments**: the mark is recorded before the
-  first byte, the outcome after the write returned; a death between them leaves the
-  mark alone, which is "cannot be confirmed" (the table of the file, below).
+  **"Begun" and the write done are two moments**: the entry is begun before the
+  first byte and ended after the write returned; a death between them leaves it
+  begun, which is `unknown` when the file is next opened (4.2).
 
   **An answer and its request are two records, and each has its own table** (14.1.3,
-  rule E, whose one table is the core's). The first table gives, for one answer, its
-  receipt and what the user reads of *that answer*. The second gives the request's
-  state. A receipt is given per attempt, and three of them before the request is even
-  looked up; a request is settled once. They are also 3.3's spelling, the recovery
-  rows of inputs.md section 4 and the page's words ([page.md](page.md) 8.3, 8.4, 9).
+  rule E, whose one table is the core's). The first gives, for one answer, what its
+  entry becomes and what the user reads of *that answer*. The second gives the
+  request's state. The page's words are [page.md](page.md) 8.3, 8.4, 9.
 
-  *The answer.* Rows 1 to 5 are the guards of `Core::answer`, in its order; the first
-  that holds returns, and nothing after it is looked at.
+  *The answer.*
 
-  | # | The core finds, or the adapter says | Given by | The sidecar reports (`how`) | The answer's delivery | The user reads |
-  |---|---|---|---|---|---|
-  | 1 | The sidecar has read a close of its start (`closing` is set). The request is not looked up | `answer`, first guard | `{"not_written":"closed"}` | `moot`, `agent_closed` | "not delivered: the agent is closed" |
-  | 2 | The harness is not up: starting, ending (after a close, or after the adapter's `Failed`), or gone. The request is not looked up | `answer`, second guard | `{"not_written":"harness_gone"}` | `moot`, `request_ended` | "not delivered: the request has ended" |
-  | 3 | The request is not among the open ones: it was settled, whichever way | `answer`: `open.get` | `{"not_written":"request_ended"}` | `moot`, `request_ended` | "not delivered: the request has ended" |
-  | 4 | Another answer to that request is written and has no outcome | `answer`: `open.answer` | `{"not_written":"in_progress"}` | Not an attempt: `moot`, `in_progress` (delivery.md row 14a) | "not delivered", with its wait |
-  | 5 | The answer cannot be read: its shape; an option the request does not offer; or the adapter wrote nothing for it (a reply of its id could not name one call, A10) | `answer`: the shape, the option, `out.writes` empty | `{"not_written":"cannot_read"}` | Not an attempt: `moot`, `cannot_read` (delivery.md row 14a) | "not delivered: the answer does not fit the request" |
-  | 6 | The adapter gave a write for it; the mark is made, and then the write is given to the harness | `answer`: `set_action(PossiblyIssued)`, `commit`, the write | Nothing yet | `handed`, with no time limit | "in progress" |
-  | 7 | The exchange is complete (the write done, for a reply; the result read, for a call of ours); or `Resolved`: the harness says the request is over. The first of them | `written`; `resolved` | `{"done":"answered"}` | `effect` | "answered: <option>" |
-  | 8 | `AnswerRefused`: an error reply to a call of ours that is the answer | `answer_refused` | `"refused"` | `no_effect`, `refused` | "did not take effect: the harness refused it" |
-  | 9 | A close, or the harness's end, the answer marked and none of rows 7 and 8 yet (the write failed or was cut; a call's reply never came) | `settle_all` | `{"in_doubt":"gone"}` | `unknown` | "cannot be confirmed: the agent went away" |
+  | # | The core finds, or the adapter says | The answer's entry | The user reads |
+  |---|---|---|---|
+  | 1 | The request is not open: it was settled, whichever way, or it is of a start that is over | `not_done`, `request_ended` | "not delivered: the request has ended" |
+  | 2 | The adapter cannot address the answer to the harness's request and wrote nothing for it (a reply of its id could not name one call, A10) | `not_done`, `cannot_read` | The page's words for `cannot_read` ([page.md](page.md) section 9) |
+  | 3 | Another answer to that request is begun and has no result | It stays to do until that one has its result; then row 1 | "not delivered" until then |
+  | 4 | The adapter gave a write for it: the entry is begun, and then the write is given to the harness | Begun, with no time limit | "in progress" |
+  | 5 | The exchange is complete (the write done, for a reply; the result read, for a call of ours); or `Resolved`: the harness says the request is over. The first of them | `effect` | "answered: <option>" |
+  | 6 | `AnswerRefused`: an error reply to a call of ours that is the answer | `not_done`, `refused` | "did not take effect: the harness refused it" |
+  | 7 | The harness process is gone (a close, its death, or a later start opening the file) with the answer begun and neither of rows 5 and 6 yet | `unknown` | "cannot be confirmed" |
 
-  **`effect`, for an answer, is the delivery's name for row 7 and nothing wider**:
-  the answer's exchange with the harness is complete, or the harness said that its
-  request is over. The card
+  **`effect`, for an answer, is row 5 and nothing wider**: the answer's exchange with
+  the harness is complete, or the harness said that its request is over. The card
   shows what the user chose ("answered: run and always allow") and no sentence about
-  what came of it. Row 9 is the one place an answer is `unknown`: workriver marked it
-  and the harness went before the exchange was complete; that is workriver's own lack of a
-  word, not a judgement of what the harness did, and what it brings with it (the
-  notice to its sender, B7) is as for any delivery that ends so.
+  what came of it. Row 7 is the one place an answer is `unknown`: it was begun and the
+  harness went before the exchange was complete; that is workriver's own lack of a
+  word, not a judgement of what the harness did, and its sender is told as for any
+  delivery that ends so ([delivery.md](delivery.md) section 9).
 
   *The request.* Its state is its own `settled` row, written once (`Core::settle`, and
   `settle_all` for what is still open):
@@ -1504,22 +1422,19 @@ the `seq` of its `request` event** **[one-way]** (it is in `approval.request`).
   | The request is | When | Given by |
   |---|---|---|
   | Open | From its `request` row until it has a `settled` row | — |
-  | `answered` | Its answer is `answered` (row 7), in the same step | `written`; `resolved` |
-  | `withdrawn` | `Resolved` with no answer marked; its limit passed with no answer marked; `AnswerRefused` | `resolved`; `expire`; `answer_refused` |
-  | `gone` | It is still open at a close or at the harness's end, with an answer marked or without | `settle_all` |
+  | `answered` | Its answer is `answered` (row 5), in the same step | `written`; `resolved` |
+  | `withdrawn` | `Resolved` with no answer begun; its limit passed with no answer begun; `AnswerRefused` | `resolved`; `expire`; `answer_refused` |
+  | `gone` | It is still open at a close or at the harness's end, with an answer begun or without | `settle_all` |
 
   A word of the adapter that names no open request is logged and settles nothing.
 
-  So an answer refused by row 1 for a request that was `answered` long before leaves
-  that request `answered`, and one refused by row 2 while the harness is ending leaves
-  its request open until `settle_all` makes it `gone`. Each is the two tables, read
-  apart.
+  So an answer that row 1 ends for a request that was `answered` long before leaves
+  that request `answered`. Each is the two tables, read apart.
 
-  **Nothing is judged from the rows a dead start wrote in the agent's file**: not what
-  became of a thing handed to it, not which processes it left ([services.md](services.md)
-  U16). The file is the agent's: rows not yet sent are sent, and the next start goes on writing it. `harness.json` and `launch.json` are records of processes and are read as before. An answer handed to a dead start ends `unknown` ([delivery.md](delivery.md) row 17), and
-  its request is `gone` (X16). A living sidecar given the answer again in `owed` answers
-  from its record (4.2).
+  **What a dead start left of an answer is said by the agent's next start**, from the
+  entries of the agent's file ([delivery.md](delivery.md) section 5): one begun is
+  `unknown`, one to do is `not_done`, `request_ended`; its request is `gone` (X16). A
+  sidecar given an answer again states its entry (4.2).
 
   A notice replayed that the data service had already applied moves nothing (3.5). On the
   page a card is open while its request has no `settled` row and no longer: a refused
@@ -1529,7 +1444,7 @@ the `seq` of its `request` event** **[one-way]** (it is in `approval.request`).
   later frame: the agent is not `blocked` while what was approved runs, the card
   folds, and what the data service holds back for a pending request (inputs.md 2.3: a
   team's finish, `intent done`, the idle reminder) is held back no longer. That is
-  earlier than in the text before decision 169, and it is meant: nothing waits for
+  earlier than in the text before the decision of 2026-12-06 on answers, and it is meant: nothing waits for
   what the harness does with an answer.
 
   **The adapter says two words and the core holds the one table** (14.1.3, rule E):
@@ -1576,9 +1491,9 @@ on. No request of Codex's is open.
 - **What workriver records of the answer is the reply to its call**, matched by our
   own request id: the answer is a call, so its exchange is complete at the reply. The
   reply `{}`: the adapter says `Resolved`, so the
-  answer is `done`, `Answered`, its delivery `effect`, and `pending_settled` says
+  answer's entry ends `effect`, and `pending_settled` says
   `answered`; the card closes as "answered: approve one retry". An error reply is
-  `AnswerRefused`: the answer's delivery ends `no_effect`, `refused`, the error is a
+  `AnswerRefused`: the answer's entry ends `not_done`, `refused`, the error is a
   `notice` event, and the card closes `withdrawn` (measured: an error reply left no
   consent). **Nothing else is recorded of it.** Whether the consent reached the model
   is not visible to a client. A retry, if the model makes one, is a command in the
@@ -1595,10 +1510,9 @@ on. No request of Codex's is open.
   request `withdrawn` at its time limit with no answer reads "not approved in time:
   recorded as declined" (below), where the general sentence would say that the harness
   withdrew it.
-- **Sent once.** The record's one effect holds (4.2, 4.4): the call is marked
-  `possibly_issued` before it is written and never written again (measured: a second
-  submission adds a second consent). No reply before the harness is gone: "in
-  doubt", and the delivery is `unknown`. So one denial takes one
+- **Sent once.** One effect holds (4.2): the entry is begun before the call is
+  written and never begun again (measured: a second submission adds a second
+  consent). No reply before the harness is gone: `unknown`. So one denial takes one
   answer, whatever came of it.
 - **A card nobody answers is settled as declined after 1 minute** (the user's decision
   100: «他也应该走审批一条路吧 只不过是带有时限的审批 不然还得造一条单独的路径？» / «加个timeout
@@ -1611,17 +1525,17 @@ on. No request of Codex's is open.
     turn and after a resume in a new process still reached the next model input).
   - **What settles it is the sidecar itself** (the core's rule of 4.5), and nothing is
     written to the harness: the command was declined already, and not consenting needs
-    no word to Codex. **No outcome and no reason code is added.** The request ends
+    no word to Codex. **No result and no reason code is added.** The request ends
     `withdrawn`: that value already means "this request ended with no answer written",
     `pending_settled` carries it, X19 settles the `approval` row with it, and a later
-    answer is refused `request_ended` by the rules that stand. "Recorded as declined"
+    answer is `not_done`, `request_ended` by the rules that stand. "Recorded as declined"
     is that row: a `denied` request, `settled`, `withdrawn`, with no answer; the page
     writes it so (the table above). No answer row is written: workriver still never
     answers for the user.
   - **An answer written before the limit and not yet replied to is not cut off**: the
     timer does nothing then, and the reply (`{}`, or an error) settles the card as
-    above. An answer the sidecar reads after the limit finds the request ended: "not
-    written (`RequestEnded`)".
+    above. An answer the sidecar reads after the limit finds the request ended:
+    `not_done`, `request_ended`.
   - **Counted from the `request` row's time in the file** (`expires` in that row), by
     the one sidecar of that start, whose timer it is. **A reconnect and a restart of the
     data service do nothing to it**: the data service has no clock on a card; the sidecar settles
@@ -1660,24 +1574,23 @@ on. No request of Codex's is open.
 
 ### 5.6 After a crash: what history can and cannot say
 
-No sidecar reads history to settle anything: a crash is a dead sidecar, and what was handed to it is
-`unknown` (4.2). What the probe showed of Codex's own history, for the record:
+No sidecar reads history to settle anything: a crash is a dead sidecar, and what it
+had begun is `unknown` (4.2). What the probe showed of Codex's own history, for the record:
 
 | | |
 |---|---|
 | A new app-server can list, read, page and resume the thread | Recovery's first step works (runtime.md 7) |
-| The prompt's action id and its turn are in history, the turn as `interrupted` though no stop was sent | It could confirm a delivery that ended `unknown`. **Not used**: a notice of start G+1 cannot settle a delivery handed to G (permissions.md 7.1, S5a), and nothing reads a later start's history today. So an `unknown` of a dead start stays `unknown` ([delivery.md](delivery.md) section 7). History that names the action id would be evidence by the same rule, if it were read. The user sees "cannot be confirmed: the agent went away" and the recovered agent's output. Adding it later is one new notice kind |
-| An answer written at the crash and one never written give the same history | Never learned from history, and nothing is judged from the rows a dead start wrote in the agent's file: not what became of a thing handed to it, not which processes it left. The file is the agent's: rows not yet sent are sent, and the next start goes on writing it. `harness.json` and `launch.json` are records of processes and are read as before. Both are `unknown` |
+| The prompt's id and its turn are in history, the turn as `interrupted` though no stop was sent | It could confirm a delivery that ended `unknown`. **Not used**: nothing reads a harness's history, and an `unknown` stays `unknown` ([delivery.md](delivery.md) R5). The user sees "cannot be confirmed" and the recovered agent's output |
+| An answer written at the crash and one never written give the same history | Never learned from history. The entry says which: begun is `unknown`, to do is `not_done` ([delivery.md](delivery.md) section 5) |
 | The old approval is not asked again after a resume | X16 marks it gone; nothing is stale in the new start |
 
-Which branch of the action rule (README 9.2's four questions) Codex gives:
+What the Codex adapter says to the three things README 9.2 asks of each real harness:
 
-| Question | Codex 0.172.0 |
+| Asked | Codex |
 |---|---|
-| An echo that names the action | **Yes** (`clientId`) |
-| Deduplication by id | **No**: never issued again |
-| A restarted sidecar learns how a request or a turn ended | There is no restarted sidecar, and nothing is judged from the rows a dead start wrote in the agent's file: not what became of a thing handed to it, not which processes it left. The file is the agent's: rows not yet sent are sent, and the next start goes on writing it. `harness.json` and `launch.json` are records of processes and are read as before. What was handed is `unknown`, the rest "gone" |
-| A certain turn for a post | **No** (5.7) |
+| Which output is the model's first | The first item of the model begun after the write (5.2) |
+| Which errors mean it cannot be used now, and which of them it has a read for | `quota`, with a read; `sign_in` is not measured (8.2) |
+| Whether a restarted sidecar learns how a request ended | There is no restarted sidecar. The agent's next start reads the entries of the agent's file (4.2): what was begun is `unknown`, a request is `gone` |
 
 ### 5.7 A post's turn
 
@@ -1694,12 +1607,9 @@ The evidence check saw the same on 0.172.0 (the turn's empty); no use case reads
   harness detection (X13) runs `--version`, and for Codex one short app-server exchange
   (`initialize`, `model/list`), on a thread of its own, bounded at 10 s; a failure leaves
   `models` empty.
-- Quota: section 8.2.
-- **An expired sign-in**: a turn that fails with an error the adapter recognizes as an
-  expired sign-in ends with `turn_ended` carrying `why: sign_in_expired` (3.3). Any other
-  error is a failed turn, `why: failed` ([services.md](services.md) U26). The sidecar holds no
-  mark for it: `take.free` is as for any idle agent (4.4). Which of Codex's errors is
-  that one is the adapter's list; none has been seen yet.
+- The quota used up, an expired sign-in ([services.md](services.md) U26), and every
+  other error that means the harness cannot be used now: section 8.2. Any other error is
+  a failed turn, `why: failed`.
 
 ## 6. Close, sweep and leftovers
 
@@ -1918,8 +1828,9 @@ seems to need a rule of its own shows that one of these is read wrongly.
    did. **That a start never ran is known only from evidence**: its launch's record
    in `machine.sqlite` is there and not marked (rule B, item 5). A start that is
    marked, or has no launch record, may have run, and is looked for by its marker, or by the `harness.json` record:
-   **nothing is judged from the rows a dead start wrote in the agent's file**: not what became of a thing handed to it, not which processes it left (the user's decision of
-   2026-12-06, «b»). The file is the agent's: rows not yet sent are sent, and the next start goes on writing it. `harness.json` and `launch.json` are records of processes and are read as before.
+   **which processes a dead start left is never judged from the rows it wrote in the agent's
+   file** (the user's decision of 2026-12-06, «b»; of that file the agent's next start reads its
+   entries, [delivery.md](delivery.md) R7, and a resumed session's guide rows, 5.1; nothing else of a dead start). `harness.json` and `launch.json` are records of processes and are read as before.
 5. **One process a signal.** A group is a way to find processes, never a thing to signal.
 
 **Rule B. One hand per agent on its processes: whoever holds the agent's instance lock.**
@@ -2050,13 +1961,14 @@ each wait below ends as soon as what it waits for has happened (a process's exit
 the times are only the latest moment for the next, harder step. A process that ignores
 TERM gives no event, so this one deadline stays.
 
-1. The close's row is `possibly_issued` (a close is idempotent on its start). From
-   here nothing of a request is written to the harness; what the adapter writes to ask
+1. The close's entry is begun (a close is idempotent on its start). From
+   here nothing of an entry is written to the harness; what the adapter writes to ask
    for its exit (step 4) is the one thing that still is.
-2. Everything else it was given and has not finished gets its outcome (runtime.md 12.3,
-   12.5): a message, an answer or a stop not yet written "not written (closed)"; a
-   prompt or an answer written and unconfirmed, or a stop marked whose write was not done, "in doubt, gone". Then
-   the span that was open ends `unknown`.
+2. What was tied to this harness process is settled when the process is gone
+   ([delivery.md](delivery.md) section 5): a message, an answer or a stop begun and
+   without its evidence ends `unknown`; an answer or a stop still to do ends `not_done`;
+   **a message still to do stays to do** (decision 171). Then the span that was open
+   ends `unknown`.
 3. **A snapshot of the processes tied to this launch, taken now: before the harness's
    input is closed, while the harness lives.** One read of this account's processes
    (for each: pid, start time, parent, session, each process's own values from one call),
@@ -2198,7 +2110,7 @@ TERM gives no event, so this one deadline stays.
    The snapshot takes no process of another account (for example, a command run with
    sudo) and signals none; the parent chain follows the descendants of this account below
    one through its row (6.0, A2).
-8. `closed` with the outcome: the record `done`, the `closed` event, the notice; then it
+8. `closed` with the outcome: the close's entry ended `effect` and stated, the `closed` event, the notice; then it
    exits. A close with something `alive` has still taken effect when the harness is gone:
    the list is in `agent.close_outcome` and on the page, and the user sweeps it.
 
@@ -2383,7 +2295,7 @@ sequenceDiagram
   still there under a new id.
 - **The marker sweep of a dead start's close** is the same execution and record, with
   `Marker {agent, generation}` in place of a list and the close's action id. It ends
-  what carries that exact marker, and nothing else: **nothing is judged from the rows a dead start wrote in the agent's file**: not what became of a thing handed to it, not which processes it left (the user's decision of 2026-12-06, «b»). The file is the agent's: rows not yet sent are sent, and the next start goes on writing it. `harness.json` and `launch.json` are records of processes and are read as before. So what a dead start
+  what carries that exact marker, and nothing else (6.0, rule A item 4). So what a dead start
   left is found by workriver's marker, or by the `harness.json` record (6.3, 6.5). **Whether there is anything to look by
   is asked of the launch's record first** (6.0, rule A item 4): not marked, nothing ran
   and nothing is looked for. This sweep has no harness session and no parent to tie a
@@ -2501,7 +2413,7 @@ The table and its conditions are runtime.md section 6. N2 builds the timer:
 
 - When a notice makes a row `idle`, the consumer sets that agent's deadline to the first
   threshold from `state_since`; when the first reminder is written, to the second. An idle
-  agent whose expired sign-in another's turn clears counts from the clearing instead
+  agent whose `unusable_reason` its own `usable` clears counts from the clearing instead
   (runtime.md section 6).
 - At the deadline the consumer runs X14 for that agent: one unit that reads the row, its
   tasks and its team again and writes the `reminder` row and its message, or nothing.
@@ -2509,61 +2421,51 @@ The table and its conditions are runtime.md section 6. N2 builds the timer:
   idle period begin again then. A reminder can come up to one threshold late after a
   restart, and never twice for one period.
 
-### 8.2 Quota
+### 8.2 When the harness cannot be used now
 
-- **Exhausted** (measured with a scripted 429: an `error` with
-  `codexErrorInfo: usageLimitExceeded`, then the turn `failed`): the adapter reads
-  `account/rateLimits/read` once and takes `until` from the window that is used up
-  (`usedPercent` at 100; the later one if both), or none.
-- **The order is `quota`, then the turn's end.** The sidecar writes and reports
-  `quota {until?}` first and `turn_ended` after it: the row goes `working` to
-  `waiting_quota`, and the turn's end then only raises its turn (runtime.md 12.3, S6). In
-  the other order the row would be `idle` between the two for no reason. Nothing is
-  handed by the row's state: what keeps a message out of an account that cannot run it
-  is the next point.
-- **The sidecar says it is not free while it knows the quota is used up** (4.4): its
-  `take` carries `free: false`, so no message is handed and messages wait in the
-  database. It holds none.
-- **`hello` says it** (`quota {seq, until?}`, 3.3), because a `quota` notice below the
-  position is not replayed and `hello`'s `state` has no word for it. At S1: when
-  `quota.seq` is at or below the position (that notice was applied, and its message
-  posted, before), the row is `waiting_quota` with that `until`, and nothing is posted.
-  When it is above the position, the row takes `hello`'s state and the replay brings the
-  `quota` notice next, which moves the row and posts X9's one message. So a restart of
-  the data service or a lost connection neither turns a waiting agent `idle` nor posts twice.
-- A later `account/rateLimits/updated` that gives the time sends `quota` again: the row's
-  `quota_until` is filled and nothing is posted (runtime.md 12.3).
-- `machine_harness.quota` is `exhausted` while an agent of that harness on this machine is
-  `waiting_quota`, written in the unit that moves a row into or out of that state.
-- **Leaving `waiting_quota`** (the user's decision 89, the former OPEN 6: the agent
-  leaves it by itself). **What says the quota is back** is one thing
-  only: a read of `account/rateLimits/read` whose `ordinaryUsageAllowed` is `true`. The
-  schema says of that field: null means unavailable, and a client must not infer
-  recovery from percentages or reset times. So `false`, null and a read that fails all
-  leave the agent waiting; a window below 100 and a reset time that has passed prove
-  nothing. On `true` the sidecar reports `state idle` and sends `take`, and a waiting message is
-  handed by the ordinary rule. workriver sends no prompt of its own, switches no model
-  and starts no worker. The state stays what it is: it only keeps the row from being
-  `idle`, and there is no other holding mechanism.
-- **A stated limit: the message whose turn hit the limit is not sent again.** Its prompt
-  was written and echoed (measured: the echo comes before the usage error), so its
-  delivery is `effect`: the harness has it. It is in the session's
-  history; the agent meets it at its next turn, which a waiting message or the idle
-  reminder brings (8.1). Nothing sends it a second time. Known, and not decided otherwise by decision 89.
-- **When that read is made**: on an event where one can come.
+One rule for every error of a harness that means it cannot be used now, the quota used
+up and an expired sign-in alike (the user's decision 177; [delivery.md](delivery.md)
+section 5). What is Codex's of it:
 
-  | The read is made | |
-  |---|---|
-  | At `until` | The harness's own stated time. It schedules the read and proves nothing |
-  | When `account/rateLimits/updated` arrives | The push has no `ordinaryUsageAllowed`, so it only prompts the read. Measured in N2.0, signed in: none in 60 s of idleness before a live turn and none in 60 s after it, two during it. So an idle agent is not told by a push; whether one comes at a reset, or after use from another client, is not verified (5.1) |
-  | When `more` arrives for an agent that waits | At most one read a minute |
-  | Every 30 minutes, **only while something waits (a `more` came and the sidecar could take no message since) and no `until` is known** | No event can be counted on here. **[two-way]** |
+- **The adapter names the reason**, whether the error came as a turn's failure or as
+  the reply to the write itself ([delivery.md](delivery.md) section 5): `quota`
+  (measured with a scripted 429: an `error` with `codexErrorInfo: usageLimitExceeded`,
+  then the turn `failed`). Any other error is a failed turn, or a refused write, and
+  nothing more. **Which error of Codex says that the sign-in expired is not measured.
+  Until it is, the adapter knows `quota` alone: an expired sign-in on Codex is an
+  ordinary failed turn, its message ends, its sender is told, and this rule does not
+  act for it** ([delivery.md](delivery.md) section 10).
+- **The sidecar notes it** and is not free while the note stands (4.4). It writes and
+  reports `unusable {reason, text?}` first and `turn_ended` (`why: failed`) after it
+  (3.3), and `hello` carries the reason while the note stands (`hello.unusable`). **What
+  a `hello` states is what holds**: with the reason, the fact stays, so a restart of the
+  data service or a lost connection neither clears it nor tells anyone twice; without
+  it, the fact is emptied, so a new start, whose harness has failed at nothing yet,
+  carries none of the start before (decision 182: the fact is its own sidecar's). An
+  `Unusable` of another reason while the note stands: the note takes the later reason
+  and `unusable` is stated again. What the data service records and whom it tells: runtime.md section 6.
+- **The message whose turn failed so with no item of the model after it, or whose
+  write was answered so, is to do again** (5.2). Measured: the echo comes before the usage error; whether the prompt
+  then stays in the session, so that the later write adds a copy, is not measured
+  ([delivery.md](delivery.md) section 10).
+- **Asking**, at two moments only (4.4): the minute's timer, and the arrival of a
+  message. When a message is to do and the note stands:
 
-  An agent that waits with nothing to deliver and no time known is not read at all:
-  nothing waits for the answer, and the next `more` asks. **The core tells the adapter**
-  of each `more` it reads while its quota mark is set (`Adapter::waits`, section 10), and
-  of nothing else; the reads, and their timers, are the adapter's (N2.4, commits 3 and 5).
-- Not verified: a real subscription running out. Only the scripted stream was used.
+  | Reason | The adapter | |
+  |---|---|---|
+  | `quota` | Has a read: `account/rateLimits/read` | **Usable is one thing only**: `ordinaryUsageAllowed` is `true`. The schema says of that field: null means unavailable, and a client must not infer recovery from percentages or reset times. So `false`, null and a read that fails all leave the note; a window below 100 and a reset time that has passed prove nothing. Whether the read is itself limited at once a minute is not measured |
+  | `sign_in` | Has no read known | The first to-do message is written: the model's first output ends the note; a failure of the same kind leaves it and the message to do, and nothing is written before the next minute |
+
+  A message that arrives (an entry made to do; not a delivery repeated in a `give`) is
+  asked or tried at once. No reset time is
+  kept, and nothing is asked while no message is to do. `account/rateLimits/updated`
+  has no `ordinaryUsageAllowed` and decides nothing (measured in N2.0, signed in: none
+  in 60 s of idleness before a live turn and none in 60 s after it, two during it).
+- **When the note ends** the sidecar reports `usable` and goes on with its to-do
+  messages by the ordinary order. workriver writes nothing of its own making to the
+  agent, switches no model and starts no worker (decision 89).
+- Not verified: a real subscription running out, and a real expired sign-in. Only the
+  scripted stream was used.
 
 ## 9. Recovery, N2's part
 
@@ -2573,7 +2475,7 @@ The table and its conditions are runtime.md section 6. N2 builds the timer:
   that agent, in its place (a worker: its task's thread, or the intent's channel when it
   has no task; a teamlead: the intent's channel; a manager: the project's channel). It is
   an ordinary message, delivered as one (a system message: order number 1000, so it is
-  handed before any message of an agent that waited), and is what makes the agent take
+  written before any message of an agent that waited), and is what makes the agent take
   its work up again. Two texts, by `resumed` of the launch (5.1), and both say what decision 94 did:
 
   | The launch | The message |
@@ -2585,6 +2487,9 @@ The table and its conditions are runtime.md section 6. N2 builds the timer:
   or `unverifiable`, and some are out of its reach (below), so a port or a file may
   still be held.
 
+- **What the start before left of its deliveries** is said by the new start when it opens
+  the agent's file: what was begun is `unknown`, a to-do stop or answer is `not_done`, and
+  the to-do messages go on ([delivery.md](delivery.md) R7, section 5).
 - **A worker ended by its machine service's restart is started again**: its new start is
   claimed in the unit that records those deaths, as far as X10's conditions allow
   ([services.md](services.md) 5.3); a manager and a teamlead are started by their rules.
@@ -2652,24 +2557,24 @@ pub trait Adapter {
     /// for a harness turn the harness named (`span.harness_turn` is set), and it always
     /// writes.
     fn stop(&mut self, span: &Span, out: &mut Out);
-    /// Asked before the core marks the answer: no write is "not written" (`cannot_read`),
-    /// never marked. `request` names the request by `instance`; its `id` is the harness's
+    /// Asked before the core begins the answer: no write is `not_done`, `cannot_read`,
+    /// never begun. `request` names the request by `instance`; its `id` is the harness's
     /// own, what the reply is addressed with. An adapter writes nothing when a reply of
-    /// that id cannot name one call (`Requests::reply`, 14.1.3).
-    fn answer(&mut self, request: &HarnessRequest, payload: &Value, out: &mut Out);
+    /// that id cannot name one call (`Requests::reply`, 14.1.3). Returns whether a reply
+    /// to the write is to come (14.1.3).
+    fn answer(&mut self, request: &HarnessRequest, payload: &Value, out: &mut Out) -> bool;
     /// Ask the harness to exit in its own way (6.1 step 4): called by the core when it
     /// reads a close; its bytes go with the effect that ends the harness and the host
     /// writes them as "`leave`, bounded" says (14.1.3). Codex: nothing is written.
     fn leave(&mut self, out: &mut Out);
-    /// Something waits for this agent and the quota keeps it back: called at each `more`
-    /// the core reads while its quota mark is set (8.2). By default nothing.
-    fn waits(&mut self, out: &mut Out);
+    /// A message is to do and the harness is noted as unusable for `reason` (8.2): write
+    /// the harness's own read for that reason and return true; `Usable` comes back as a
+    /// fact. False, the default: there is none, and the core tries with the message.
+    fn ask(&mut self, reason: Reason, out: &mut Out) -> bool;
     /// One line of the harness's output, as facts. The core keeps the line itself with
     /// the first row those facts give, unless that row is a `delta`, or with a `frame`
     /// row when they give none (4.1).
     fn read(&mut self, line: &[u8], out: &mut Out) -> Vec<Fact>;
-    /// A timer the adapter asked for (the quota reads of 8.2).
-    fn timer(&mut self, which: u32, out: &mut Out) -> Vec<Fact>;
     fn limits(&self) -> Limits;   // deduplicates prompts by id?
 }
 // The adapters' table: one adapter per harness name, made from the launch and the
@@ -2679,9 +2584,9 @@ pub enum Fact {
     Up { session, model, version, guide }, Failed { reason },
                                     // guide: the hash of the guide a new session was given
     TurnStarted { turn }, TurnEnded { turn, how, why, usage, diff },
-                                    // why: failed, sign_in_expired, or none (3.3, 5.8)
-    Echo { action, turn },          // the harness confirms a prompt, in any of its ways
-    Refused { action, error },
+                                    // why: failed, or none (3.3)
+    Echo { action, turn },          // the harness names a prompt's turn; it ends nothing (5.2)
+    Refused { action, error },      // the write answered with an error that is not Unusable
     ModelOutput { turn },           // the model began an item of output in that turn
     Request { instance, id, turn, kind, holds, expires, .. },
                                     // instance: the adapter's number of it, 1, 2, ...;
@@ -2689,7 +2594,11 @@ pub enum Fact {
                                     // expires: its time limit, if any (4.5)
     Resolved { instance },          // the request: the harness says it is over (5.5)
     AnswerRefused { instance },     // the answer written to it: refused outright
-    Output(Event), Quota { until }, QuotaBack, Notice { text, level, show }, Compacted,
+    Output(Event), Unusable { reason, text }, Usable, Notice { text, level, show }, Compacted,
+                                    // Unusable: before the TurnEnded of the turn that failed so,
+                                    // or for a write answered so, in Refused's place;
+                                    // Usable: the read of `ask` said yes (8.2); the core ends the
+                                    // note itself at the model's first output
 }
 ```
 
@@ -2699,7 +2608,7 @@ nothing else:
 | Claude, measured in N0 | Already in the core |
 |---|---|
 | An approval arrives after `result`; a turn starts with no prompt; an empty result comes while input closes | Turns are spans (4.5); several requests open at once; a harness turn that ends with nothing in it changes nothing |
-| An interrupt's receipt succeeds though the turn had finished | A stop's outcome is "the interrupt was written, or the turn has ended"; nothing is said of whether it stopped the turn |
+| An interrupt's receipt succeeds though the turn had finished | A stop is `effect` when the interrupt was written or the turn has ended; nothing is said of whether it stopped the turn |
 | A span can hold only open requests, with no harness turn (the approval after `result`) | A stop is the adapter's to carry out (4.5): the core never assumes a harness turn to interrupt. For Claude: refuse the open requests |
 | Options a person reads | A known option travels as its id and the page writes the text (3.3); the adapter makes no text of the interface |
 | A single classifier refusal has no request; the third in a row is one | `notice` with `show`: S8 and X9's message. A request is a request, whatever its reason (`why_kind`) |
@@ -2709,12 +2618,12 @@ nothing else:
 | The user's login-shell PATH decides whether hooks and MCP servers work | 2.1, 2.4. The probe ahead of N3 saw four hooks find an executable on the login shell's PATH (10.1, row 11); its MCP servers were started by an absolute path, so it shows nothing of the PATH for them |
 | Resume is an argument (`--resume`) | `command` sees `launch.resume` |
 | The handshake cannot show that approvals, stop or resume work | Nothing is refused at the handshake; the behaviour test is N3's |
-| `rate_limit_event` | `Quota`, `QuotaBack` |
+| `rate_limit_event` | `Unusable`, where it says the limit is met. It gives no `Usable`: the note ends by a read or by the model's first output (8.2) |
 | A sub-agent's frames carry `agent_id` | `source` on any event |
 
-N3 must show the four answers of 5.6 for Claude. `Limits` is where "deduplicates by id"
-would let the core issue a `possibly_issued` prompt again; with no sidecar restart no path
-of N2 uses it, and it stays false for Codex. The probe ahead of N3 measured a completed
+N3 must give 5.6's three answers for Claude. `Limits` is where an adapter says that
+its harness deduplicates prompts by id; nothing of N2 uses it (a begun message is never
+begun again, [delivery.md](delivery.md) R5), and it stays false for Codex. The probe ahead of N3 measured a completed
 input only (10.1, row 1), which is not the case this is for: Claude's answer is N3's.
 
 **What N3's design must answer, with no change to the core or the frames.** Where the
@@ -2725,10 +2634,10 @@ probe ahead of N3 measured something of a question, the row says so and 10.1 has
 |---|---|
 | Claude's interrupt names no turn. When the sidecar's view lags, it can hit the next turn Claude started by itself. What is reported then? **Measured (10.1, row 4): four interrupts had a receipt; no field naming a turn was found at the top level of three requests, and the top-level fields of the main `result` whose name holds "turn" were counts. The fields were picked by name. Open** | A stop's delivery claims no turn's end: it is done at the interrupt's write (4.5) |
 | A new Claude session's id may not be known before its first turn. How is `session` given at "up"? (Claude takes a `--session-id` of the caller's choosing.) **Measured (10.1, row 7): in two starts left 2 s without an input, the id the caller chose was in no frame. Open, with what shows that a resume took** | X11 completes a launch on the first `state` with the session; "up" must not have to wait for a turn |
-| What completes an answer's exchange, what says that a request is over, and what refuses an answer's write (5.5, for Claude). **Measured (10.1, row 5): a tool result that names the tool use came for a command that was not allowed; a cancellation carried the request's id. Open** | The same rule: the harness's own word that the request is over, and nothing concluded about what it did with an answer (decision 169) |
+| What completes an answer's exchange, what says that a request is over, and what refuses an answer's write (5.5, for Claude). **Measured (10.1, row 5): a tool result that names the tool use came for a command that was not allowed; a cancellation carried the request's id. Open** | The same rule: the harness's own word that the request is over, and nothing concluded about what it did with an answer (the decision of 2026-12-06 on answers) |
 | How the guide reaches a resumed session (5.1's table, for Claude). **Measured (10.1, row 8): in three resumes the answers did not follow a guide given with the resume. Open** | A resumed session may hold an old guide |
-| What says the quota is back (8.2). **Not tested** (10.1) | `hello.quota` and `take.free` are the core's; the fact is the adapter's |
-| What names Claude's turn, so that a stop can be carried out (4.5)? Can Claude end a span that holds requests only, with no turn of its own running? | `take.turn` is the core's, from the fact "the harness's turn, by its id", which is the adapter's. Until the adapter gives it a stop waits. If Claude can end a span with no turn of its own, the adapter says so by one more fact; nothing of N2 needs it. **Measured (10.1, row 4): no field naming a turn at the top level of three requests; the main `result`'s top-level fields whose name holds "turn" were counts; the fields were picked by name, and nothing else was looked at. Open** |
+| Which of Claude's errors mean that it cannot be used now, and whether it has a read for any of them (8.2). **Not tested** (10.1) | The note, the once-a-minute look and `hello.unusable` are the core's; the reason and the read are the adapter's |
+| What names Claude's turn, so that a stop can be carried out (4.5)? Can Claude end a span that holds requests only, with no turn of its own running? | When a stop is begun is the core's, from the fact "the harness's turn, by its id", which is the adapter's. Until the adapter gives it a stop stays to do. If Claude can end a span with no turn of its own, the adapter says so by one more fact; nothing of N2 needs it. **Measured (10.1, row 4): no field naming a turn at the top level of three requests; the main `result`'s top-level fields whose name holds "turn" were counts; the fields were picked by name, and nothing else was looked at. Open** |
 | How Claude is asked to exit, and what its normal exit leaves (6.1 step 4, for Codex: the closed input, and the exit probe). **Measured (10.1, row 10): a closed input alone ended it with status 0 in seven runs, within 0.13 s when idle and after 2.6 to 3.9 s with a command running or an approval pending. Open** | `leave` is the adapter's. The close ends what is tied whatever the answer; the answer says what the page should expect to see `alive` |
 
 ### 10.1 Measured ahead of N3: the direct CLI
@@ -2752,11 +2661,11 @@ nothing of a model's success.
 
 | # | Measured (runs) | What it does not show | An existing rule that speaks of it |
 |---|---|---|---|
-| 1 | **An input that had completed, sent again with the same UUID, was echoed and its effect was not repeated.** Three sequences A, B, A in one process (A and B the same text, two UUIDs; the effect a byte appended to a file): the file held 1, 2, 2 bytes each time. The repeated A was echoed, with no assistant frame and no `result` in the 15 s watched. Once more after a resume in a new process: A again left 2; a new UUID made 3 | Exactly-once through a failure. A repeat of an input that had **not** completed (cut before its echo, or during its turn) was never sent | [delivery.md](delivery.md) B4 and 5.3 here: a delivery has at most one attempt that may have reached the harness, and a `possibly_issued` prompt is never written again; B4's accepted gap stands (decision 123: a loss of power can lose the mark, and then one message that was written is written a second time). The three sequences are evidence for an input that had completed, and for no other |
-| 2 | **In the crash windows sampled, the write left no row and the echo did.** The CLI was killed at three points, six times each, and the session's own file read for the input's UUID: before the write 0 of 6 (an unsent UUID, the control); right after the write was flushed 0 of 6; right after the matching echo was read 6 of 6 | That the turn ran, that a tool had its effect or that an answer was taken: the echo shows a user row and no more. Other moments than these three | 4.2: the mark is durable before the first byte, and a write without its confirmation is `possibly_issued`, which ends `unknown`. Which frame is Claude's echo is N3's to state ([delivery.md](delivery.md) section 5, the table per harness) |
-| 3 | **A resumed process, left idle, said nothing of the past.** After each of those 18 kills a new process resumed the session and was watched for 1 s with no input: only the handshake's answer came, never the input's UUID. Three more kills with a permission request pending: the resumed process did not ask again in the 3 s watched, and the command's file was not made | Anything beyond the resumed process's own output in those 1 s and 3 s. What the model does with the history once it is given an input | 5.6 as it stands: no sidecar reads history to settle anything; an `unknown` of a dead sidecar stays `unknown` ([delivery.md](delivery.md) 5.2). The measurement changes none of it |
+| 1 | **An input that had completed, sent again with the same UUID, was echoed and its effect was not repeated.** Three sequences A, B, A in one process (A and B the same text, two UUIDs; the effect a byte appended to a file): the file held 1, 2, 2 bytes each time. The repeated A was echoed, with no assistant frame and no `result` in the 15 s watched. Once more after a resume in a new process: A again left 2; a new UUID made 3 | Exactly-once through a failure. A repeat of an input that had **not** completed (cut before its echo, or during its turn) was never sent | [delivery.md](delivery.md) R5 and 5.3 here: a begun message is not written again; the accepted gap stands (decision 123: a loss of power can lose "begun", and then one message that was written is written a second time). The three sequences are evidence for an input that had completed, and for no other |
+| 2 | **In the crash windows sampled, the write left no row and the echo did.** The CLI was killed at three points, six times each, and the session's own file read for the input's UUID: before the write 0 of 6 (an unsent UUID, the control); right after the write was flushed 0 of 6; right after the matching echo was read 6 of 6 | That the turn ran, that a tool had its effect or that an answer was taken: the echo shows a user row and no more. Other moments than these three | 4.2: "begun" is durable before the first byte, and an entry begun without its evidence ends `unknown` when the harness process is gone. Which output is the model's first, for Claude, is N3's to state ([delivery.md](delivery.md) section 5) |
+| 3 | **A resumed process, left idle, said nothing of the past.** After each of those 18 kills a new process resumed the session and was watched for 1 s with no input: only the handshake's answer came, never the input's UUID. Three more kills with a permission request pending: the resumed process did not ask again in the 3 s watched, and the command's file was not made | Anything beyond the resumed process's own output in those 1 s and 3 s. What the model does with the history once it is given an input | 5.6 as it stands: no sidecar reads history to settle anything; an `unknown` of a dead sidecar stays `unknown` ([delivery.md](delivery.md) R5). The measurement changes none of it |
 | 4 | **An interrupt had a receipt. No turn was found in the places looked at.** Six trials in which a sub-agent in the background asked for a permission **after** the main `result`, each such request with its agent id. Four had an interrupt, each with a matching receipt: two before the next input, two after the next input had been written (in the stricter one that input's echo had not come in 5 s). **In all four the driver also denied the pending request**, and the file was absent. The two controls without an interrupt: a denial alone, no file; an approval of the exact command alone, the file. Three requests were read field by field: none had a field naming a turn at its top level, and the main `result`'s fields with "turn" in their name were counts | **That an interrupt stopped anything**: with the denial in every one of the four, the absent file is the denial's effect as much as the interrupt's. Which turn an interrupt ended. That the next turn had begun because its input was written. A turn in the receipt's other fields, in a request below its top level, or in any other frame: not looked at | Section 10's first table, second row: a stop's outcome is "the interrupt was issued", and whether it stopped the turn is the span's end. What names Claude's turn is a question below |
-| 5 | **Neither the write of an answer nor a tool result that names the tool use showed that the answer had its effect.** Two races of "allow" against an interrupt, one in each order: both times the tool result for that tool use came with an error and no file was made; only with the interrupt first did a cancellation come that carried the request's id. Two commands asked for in parallel (1 run): one request came within the 5 s it was held, the second only after the first was approved; the two request ids differed; **both tool-use ids appeared in tool results, and only the first command's file was made**; the second was absent after an interrupt and then a denial. A question of the model (`AskUserQuestion`): answered, the answer was in the final text (1); interrupted unanswered, a cancellation frame and an error result (1) | Two requests held open at once. More than one run of each condition. That a tool-use id is the request's id, or evidence for it: the two are different ids, and a result naming the tool use came for the command that was never allowed | 5.5: nothing is concluded about an answer from a tool result or from the order of frames (decision 169). What says that a request is over, for Claude, is a question below |
+| 5 | **Neither the write of an answer nor a tool result that names the tool use showed that the answer had its effect.** Two races of "allow" against an interrupt, one in each order: both times the tool result for that tool use came with an error and no file was made; only with the interrupt first did a cancellation come that carried the request's id. Two commands asked for in parallel (1 run): one request came within the 5 s it was held, the second only after the first was approved; the two request ids differed; **both tool-use ids appeared in tool results, and only the first command's file was made**; the second was absent after an interrupt and then a denial. A question of the model (`AskUserQuestion`): answered, the answer was in the final text (1); interrupted unanswered, a cancellation frame and an error result (1) | Two requests held open at once. More than one run of each condition. That a tool-use id is the request's id, or evidence for it: the two are different ids, and a result naming the tool use came for the command that was never allowed | 5.5: nothing is concluded about an answer from a tool result or from the order of frames (the decision of 2026-12-06 on answers). What says that a request is over, for Claude, is a question below |
 | 6 | **The processes looked at carried `CLAUDE_CODE_SESSION_ID`, the session's id; two names for a turn were absent.** Four tool processes (two in the foreground, two detached in the turn before): all four had it equal to the session; `CLAUDE_CODE_TURN_ID` and `CLAUDE_TURN_ID` were in none. A child detached in one turn wrote 0.97 s before the next turn's tool did, with the same value. Every MCP server instrumented had it too, and no `CLAUDE_SESSION_ID` | A sweep by it: no process was looked for system-wide. A carrier of the turn under any other name. Which start of a session a process is of | Nothing: no variable of a harness's own is read (6.2) |
 | 7 | **In two starts the session id the caller chose was in no frame before the first input.** Both were left idle 2 s. In one traced start the first frame that held the id after an input was `command_lifecycle` | A longer wait. Whether `system/init` comes before the first input: the probe looked for the id, not for that frame. **That the CLI took the id asked for in general, or what it does with one it cannot take: no control with an invalid id or an invalid resume was run** | None gives a consequence. "The session at "up"", below |
 | 8 | **In three resumes a guide given with the resume did not change the answers.** Two resumes with another guide in `--append-system-prompt`: the old conversation's word (VIOLET) came back and the new guide's word (RIVER) did not. One controlled sequence of three launches: the first, with the original guide, answered AMBER and VIOLET; its resume with the new guide answered AMBER and VIOLET again; a new session with the new guide and the same question answered RIVER, without VIOLET | What instructions the model was given at the resume: only answers were read. Whether the argument was dropped or was taken and outweighed. A resume with no such argument. Any other source of instructions | 5.1 records the same of Codex and has a rule for it; whether it is Claude's is a question. "The guide at a resume", below |
@@ -2783,7 +2692,7 @@ What the design says now: 5.1's table, written for Codex. Its third row was meas
 there (`thread/resume` accepts the instructions and the model's next request still
 carries the old guide, or none) and has a rule: while the session's recorded guide
 differs, the adapter puts this binary's guide before the text of the next prompt it
-writes, the `prompt` row carries the hash, and only that action's confirmation makes the
+writes, the `prompt` row carries the hash, and only that message's `effect` makes the
 hash the session's recorded guide.
 
 What row 8 adds: in three resumes of Claude the answers did not follow the guide given
@@ -2793,22 +2702,21 @@ adapter takes 5.1's third row is N3's to decide (the fifth question below).
 Two things an existing rule gives, if it does:
 
 - **Which message carries the guide is the existing order's to say**, and nothing new:
-  the next message handed, by [delivery.md](delivery.md) B6. The restart message of
-  section 9 is a level-1 message with the written number of the moment it is written,
-  and "level-1 messages that waited earlier are handed before it" (delivery.md section
-  7). The order is the level first, then the written number: a level-1 message that
-  waited before the restart goes before it; a message of level 2 to 4 goes after it,
-  however long it waited. **The guide goes with the message that is in fact handed
+  the next message begun ([delivery.md](delivery.md) section 5). The restart message of
+  section 9 is a message of order number 1000 with the written number of the moment it
+  is written. The order is the order number first, then the written number: a message
+  of 1000 that waited before the restart goes before it; one of 2000 to 4000 goes after
+  it, however long it waited. **The guide goes with the message that is in fact begun
   first**, whichever that is.
-- **The recorded hash says which guide's delivery was last confirmed** (5.1: "only
-  confirmation of that action"). It does not say what the model is given at a later
+- **The recorded hash says which guide's delivery last ended `effect`** (5.1). It does
+  not say what the model is given at a later
   resume, whether an older instruction is still in force, or which of two the model
   follows.
 
 #### Not tested
 
-- **A quota's reset**: nothing was run to exhaustion. 8.2's question (what says the quota
-  is back) is as open as before.
+- **A quota used up, and its reset**: nothing was run to exhaustion. Which of Claude's
+  errors mean that it cannot be used now, and whether it has a read (8.2), is open.
 - **Two approvals held open at once**: no run had both open (row 5).
 - **A subscription login.** Every row is from an API key. Rate-limit events, the
   classifier's modes and what it denies, and what an account is entitled to may differ.
@@ -2828,18 +2736,17 @@ Questions these rows leave or raise. None is settled here, and none gets a rule 
 
 1. **What names Claude's turn**, when none was found in the places looked at (row 4)?
    The same question for every fact that carries a turn, not only for a stop:
-   - `Echo { action, turn }`: the span a message's echo is in (4.5: "a confirmation
-     binds the delivery to the span of the harness turn it names");
+   - `Echo { action, turn }`: the span a message's echo is in (4.5);
    - `Request { id, turn, .. }`: the span of a request that comes after a `result`, or
      from a sub-agent (row 4);
-   - `TurnStarted` and `TurnEnded { turn, .. }`: where a span ends, and so where `used`
-     and a stop's evidence are looked for.
-   [delivery.md](delivery.md) section 5 leaves the echo, the first output and a refused
-   prompt to N3, and section 8 leaves to it how Claude is given an input during a turn.
-2. **A stop** (4.5: handed only for a harness turn the harness has named). What is
+   - `TurnStarted` and `TurnEnded { turn, .. }`: where a span ends, and so where a
+     message's and a stop's evidence are looked for.
+   Which output is the model's first and what a refused prompt is, for Claude, are the
+   adapter's to say ([delivery.md](delivery.md) section 5).
+2. **A stop** (4.5: begun only for a harness turn the harness has named). What is
    reported when an interrupt written for one turn meets the next? **A span that holds
    requests only**: section 10's first table says "for Claude: refuse the open
-   requests", 4.5 says a stop of such a span waits and that no adapter of N2 can end
+   requests", 4.5 says a stop of such a span stays to do and that no adapter of N2 can end
    one. Which requests are refused, and when is that span ended?
 3. **An input that meets a running turn**: a turn Claude started by itself, or a
    sub-agent's request still open. To which span do its echo and its output belong?
@@ -2851,7 +2758,7 @@ Questions these rows leave or raise. None is settled here, and none gets a rule 
    which runtime.md 8's command does not list). And one ending: **if a resume turns out
    to have failed only after the first input**, the launch is already complete, the
    session is recorded and X11 has posted the message "your session was resumed"
-   (section 9), which by then either still waits or has been handed: how does each
+   (section 9), which by then either is still to do or was written: how does each
    end? Also: can a session that was never given an input be resumed, and
    where do `runs_model` and `runs_version` come from at "up"?
 5. **The guide.** Does Claude's adapter take 5.1's third row? What is passed in the
@@ -2903,22 +2810,22 @@ was run. "Base" is in the base protocol, "capability" behind one the agent may o
 |---|---|---|
 | `command`, `begin`, `Up`, `Failed`; `prompt` as text; `read` of deltas, thoughts, tool calls and their diffs; `Request` for a permission and its options; `answer` as the reply to that request; a turn's start and end for a prompt of ours; `Refused`; a frame kept whole | Base | General |
 | A resumed session; the guide at system priority; a question's form; a sub-agent's source; `Notice`; `Compacted`; `leave` as the session's close | Capability | Used when offered. Without resume: a load whose replay is no evidence, else a new session, `resumed: false`. Without the system prompt: the guide rides in the prompt, as it does for a guide that changed. Without close: the process is ended as every harness is (6.1) |
-| `Fact::Echo` (the harness has this prompt) | Base | The adapter says it at the first of: the harness's own item that carries the action id (**Codex's and Claude's**, an extension), or the end of the call that wrote the prompt, which the call's id ties to it (base: the reply to `session/prompt`, with any stop reason). So every written prompt has an end on a harness whose write is a call, also when its turn has no output of the model; `ModelOutput` is the third evidence |
-| A prompt written while a turn runs, joining it (decision 116) | Extension | **Codex's.** A harness that takes none in the middle of a turn has its message wait for the turn's end ([delivery.md](delivery.md) section 5); the situation of a `take` says "not free", which is general |
-| `stop`, "only for a turn the harness has named"; its reply | Base, as a notification with no reply | The turn a stop names is **what the adapter can address a stop with**: Codex's own turn id, read from its frames; for ACP the session, from the prompt's write on. That it has to wait for a naming (decision 137) is Codex's. A stop's outcome needs no reply (4.5), so the two facts of a reply to an interrupt are gone from the seam |
+| `Fact::Echo` (the harness names a prompt's turn by the prompt's id) | Extension | **Codex's and Claude's.** It ends nothing. What ends a message is base: `ModelOutput` (`effect`), or the end of the turn it started with none (`no_output`; for ACP the reply to `session/prompt`, with any stop reason), so every written prompt has an end |
+| A prompt that meets a turn the harness started by itself joins it (5.3) | Extension | **Codex's.** What another harness does with it is its adapter's to say; "free" is the sidecar's own and general ([delivery.md](delivery.md) section 5) |
+| `stop`, "only for a turn the harness has named"; its reply | Base, as a notification with no reply | The turn a stop names is **what the adapter can address a stop with**: Codex's own turn id, read from its frames; for ACP the session, from the prompt's write on. That it has to wait for a naming (decision 137) is Codex's. A stop's end needs no reply (4.5), so the two facts of a reply to an interrupt are gone from the seam |
 | `Resolved`, `AnswerRefused` | Extension | **Codex's.** Rule E settles an answer at its write or its call's reply, and these two only where an adapter has them (14.1.3) |
 | `Request.holds` false, `expires`; the `denied` card and its one retry | Extension | **Codex's.** No card where the harness has no such call |
 | `TurnEnded.usage` as a turn's exact tokens; `TurnEnded.diff` as the turn's whole diff | Extension | **Codex's.** Absent otherwise: the session's usage as the harness gives it, and each tool's own diff, are base |
-| `Quota`, `QuotaBack`, `waits`, `timer` | Extension | **Codex's.** Without them an exhausted quota is the error the harness gives, shown as that; nothing waits on a reset nobody announced |
+| `Unusable`, `Usable`, `ask` | Extension | Each adapter's own list and read (8.2). Without `Unusable` such an error is a failed turn, shown as that. Without a read (`ask` false) the waiting message is the try |
 | `Limits.deduplicates` | Extension | False unless an adapter says otherwise; the one-write rule is the sidecar's own |
 | The approval mode and the sandbox as parameters of a start (5.1) | Extension | **Codex's.** "`auto` only" is what workriver sets on the harnesses it can set. **On an ACP agent workriver neither forces nor chooses a session mode** (the user's decision of 2026-12-06): it sends no `session/set_mode`, the agent is started whatever its mode is, and the mode the agent itself reports (at the session's start, and at each change it announces) is recorded and shown on the agent's row. The requests that come are shown as any other |
 | The tool shell's environment set by the harness's own configuration (5.1) | Extension | **Codex's.** Otherwise the agent's process has the values and its shells inherit what the agent passes on, unchecked |
 | Process ids, the process tree, the marker read from a process, leftovers (section 6) | Not in ACP | None of it is the adapter's: the host reads the system for a process it started itself, whatever the harness. A tool's process id is mapped for no harness |
 
 **Shaped after Codex only, and to be said in the adapter's terms where the text still
-says Codex's**: the naming of a turn before a stop can be handed; a message joining a
+says Codex's**: the naming of a turn before a stop can be begun; a message joining a
 running turn; the two words about a request; the request that holds nothing; a turn's
-exact tokens and whole diff; the quota's facts; the start's three parameters; the tool
+exact tokens and whole diff; the read that asks whether the harness can be used again; the start's three parameters; the tool
 shell's environment. Each is optional at the seam already or is made so by the rows
 above, and no rule of [delivery.md](delivery.md) rests on any of them.
 
@@ -2926,11 +2833,11 @@ above, and no rule of [delivery.md](delivery.md) rests on any of them.
 
 | # | The door | Why it is one |
 |---|---|---|
-| D1 | One sidecar process per start; a dead sidecar is a dead start; no reattaching to a harness (section 1) | The action rule's "older mark" branch, `turn_ended` `unknown` and every recovery path are built on it. Reattaching later would need a harness that survives its pipes and a new meaning for a mark found at start |
-| D2 | The spelling of `how` and of a request's `what` (3.3, 3.4) | They are kept in the file (4.1), which every later version reads (D4). Between a sidecar and its machine service the frames are no door: a sidecar is never served by another version of its machine service. What travels on to the data service is `/api/v1/`'s, and changes as that API does: additions only, what is not known ignored, and a request whose `what` is of a kind the sidecar does not know answered `cannot_read` (3.2) |
+| D1 | One sidecar process per start; a dead sidecar is a dead start; no reattaching to a harness (section 1) | "Begun, and the harness process gone, is `unknown`" ([delivery.md](delivery.md) R5), `turn_ended` `unknown` and every recovery path are built on it. Reattaching later would need a harness that survives its pipes and a new meaning for an entry found begun at a start |
+| D2 | The spelling of `how`, of an entry's result and reason and of a delivery's `what` (3.3, 3.4) | They are kept in the file (4.1), which every later version reads (D4). Between a sidecar and its machine service the frames are no door: a sidecar is never served by another version of its machine service. What travels on to the data service is `/api/v1/`'s, and changes as that API does: additions only, what is not known ignored, and a delivery whose `what` is of a kind the sidecar does not know ended `not_done`, `cannot_read` (3.2) |
 | D3 | The instance directory's lock and `harness.json` are what `dead` is (2.6) | A later version that observed otherwise would call a living old sidecar dead and start a second harness on the same session |
-| D4 | The file: `output.sqlite`'s two tables, `format`, **`event.raw` holding each frame of the harness as received, a streamed delta's excepted**, and the event kinds with the bodies 4.3 lists, the first `state` after "up" with its session, model and version among them (4.1, 4.3) | Nothing is deleted, so every later version reads every earlier file |
-| D5 | The action id's text (3.4); and `launch:<agent id>/<generation>` in `machine.sqlite` (6.4) | It is in files and in the machine service's parsing of them |
+| D4 | The file: `output.sqlite`'s events and entries, `format`, **`event.raw` holding each frame of the harness as received, a streamed delta's excepted**, and the event kinds with the bodies 4.3 lists, the first `state` after "up" with its session, model and version among them (4.1, 4.3) | Nothing is deleted, so every later version reads every earlier file |
+| D5 | A delivery's id as text (3.4); and `launch:<agent id>/<generation>` in `machine.sqlite` (6.4) | It is in files and in the machine service's parsing of them |
 | D6 | A turn is the sidecar's span of activity (4.5) | `agent.turn`, `delivery.turn` and a stop's target are stored |
 | D7 | A request's id is its event's `seq`. Its known option ids are `accept`, `accept_session`, `decline`, `cancel`, `amend_exec_policy`, `amend_network`, `grant_turn`, `grant_session`, `deny`, `approve_retry`; an option with no id of ours is `other:<n>` (5.5) | `approval.request` is stored. The option ids are in stored requests, notices and answers. The page uses them for its labels |
 | D8 | The marker's form and its tag (6.2) | Processes carry it across upgrades |
@@ -2963,12 +2870,11 @@ Additive only:
 
 | Where | Added |
 |---|---|
-| `Hello` | `protocol`, `harness`, `pending`, `head` (the build left them out); `quota` |
-| `Notice` | `seq` on each; `PendingAdded`, `PendingSettled`, `Notice`, `Compacted`, `Head`; `again` on `Outcome` |
-| `How` | Two values. `refused`: the harness refused it outright. "Not written: withdrawn": in the record only, never in a notice (3.3) |
-| `Publish` | `EventsAfter(seq)`; `More` |
-| `Notice` | `Take`, `Used`; `Busy` is gone (section 15) |
-| S1 | With `hello.quota` whose `seq` is at or below the position: the row is `waiting_quota` (8.2). Nothing else of S1 changes |
+| `Hello` | `protocol`, `harness`, `pending`, `head` (the build left them out); `unusable` |
+| `Notice` | `seq` on each; `PendingAdded`, `PendingSettled`, `Notice`, `Compacted`, `Head` |
+| `Publish` | `EventsAfter(seq)`; `Give`; `Refused` (3.2) |
+| `Notice` | `Entry`, `Unusable`, `Usable` (3.3) |
+| S1 | With `hello.unusable`: the row carries the fact with that reason; without it: the fact is emptied (8.2; runtime.md section 6). Nothing else of S1 changes |
 | What the machine service sends up by itself | Beside a child's exit and a sweep's end: the observation of a look it made again (2.6; [services.md](services.md) 5.2), for whichever of its reasons: the instance lock came free, its repeat while a recorded harness still runs, a `harness.json` with no process reached 5 s |
 | The consumer | The position read at S1 and written with each notice's unit; the launch timer it asks the shell for when it first meets a start `starting`, for the time left the machine gave (2.7), and at that timer `Runtime::kill`; an observation at each look the machine service sends, and no timer of its own after `NotKnown` (2.6); the reminder deadlines |
 | The trait | Methods added: `kill(agent, generation)` (12.1 below); `processes`, the one read of the machine's processes behind 6.3's list (14.1.2). `SweepTarget` gains `Before`, `Observed` gains `NotStarted` (2.6), a sweep's entry is the list's entry whole (6.3), and an outcome gains `incomplete` and `superseded` (6.0). `Runtime::deadline(agent, generation)`: the time left of the launch's recorded deadline (2.7). `kill` also lets go the lock the runtime keeps for that start's spawn. The other signatures are as built. The real `observe` may signal the recorded harness during one handling without waiting for its exit (6.5, section 13). A marker sweep of a dead start is the started one of runtime.md 12.8 (`sweep` with `Marker`, `Swept` back), not a call that returns the outcome; **a sweep that was started always ends in one `Swept`, its failure included** (12.2 below) |
@@ -2993,10 +2899,10 @@ merged now:
 | 1 | The consumer cannot end its own child at the launch deadline: it holds a number, and `Runtime` has no such method | **Written here** | `Runtime::kill(agent, generation)`: KILL through the handle of the sidecar child the runtime holds for that start; it returns without waiting, the exit comes as `ChildExited`, and a runtime that holds no such child does nothing. Named by agent and start number, not by the child's number: after a consumer's panic the new consumer holds no number while the runtime still holds the handle (2.7), and after a restart of the machine service the same call does nothing: that service ended the sidecars of before at its start (2.1) |
 | 2 | `Observed` cannot tell the consumer which of 2.6's waits applies; one 30 s deadline served every `NotKnown` | **Written here** | The trait and `Observed` stay. Whatever answered `NotKnown` owes the next look (2.6): the machine service looks again by itself and sends the observation. The consumer sets no timer after `NotKnown`; its 30 s timer stays for a step of its own that did not complete (a unit that failed) |
 | 3 | After a consumer's panic the exit of a child spawned before it is ignored | **Applied** | Built: the exit of a child the consumer does not hold is an observation when the start is the row's, its close is not accounted for and no sidecar is bound |
-| 4 | A delivery handed to a start that dies has no place to be ended from; chat has no read for it | **Obsolete** | The receipts in chat it speaks of are gone. A delivery is a row of `delivery`, and what was handed to a sidecar that is gone ends `unknown` ([delivery.md](delivery.md) 5.2, row 17) |
-| 5 | The sweep before a recovery has no shape in the seam: no target, and `Swept` names an agent only in a field called `close` | **Part obsolete, part written here** | Obsolete: a `Swept` can no longer be taken for a close's, since a sweep's end acts only through the close its action id names, still handed to that start ([delivery.md](delivery.md) B3). Written: the field is `of`, "the agent and start it was for"; the target `Before {agent, generation}` (the start being made; 6.4 says how far back it goes) and the spawn that waits for its `Swept` are N2.3's (section 9) |
-| 6 | A dead start's close joined the sweep's three lists to the ones its sidecar had recorded, so one process could be both alive and ended | **Obsolete** | Nothing is joined now: nothing is judged from the rows a dead start wrote in the agent's file: not what became of a thing handed to it, not which processes it left. The file is the agent's: rows not yet sent are sent, and the next start goes on writing it. `harness.json` and `launch.json` are records of processes and are read as before. The row's outcome is the sweep's alone |
-| 7 | The stand-in wrote a held prompt only after the new connection's first `owed`; the core wrote it with no connection | **Obsolete** | No prompt is held (section 15), and there is no stand-in |
+| 4 | A delivery given to a start that dies has no place to be ended from; chat has no read for it | **Obsolete** | The receipts in chat it speaks of are gone. A delivery is a row of `delivery`, and what a sidecar that is gone had begun is said by the agent's next start ([delivery.md](delivery.md) R7) |
+| 5 | The sweep before a recovery has no shape in the seam: no target, and `Swept` names an agent only in a field called `close` | **Part obsolete, part written here** | Obsolete: a `Swept` can no longer be taken for a close's, since a sweep's end acts only through the close its id names ([delivery.md](delivery.md) R8). Written: the field is `of`, "the agent and start it was for"; the target `Before {agent, generation}` (the start being made; 6.4 says how far back it goes) and the spawn that waits for its `Swept` are N2.3's (section 9) |
+| 6 | A dead start's close joined the sweep's three lists to the ones its sidecar had recorded, so one process could be both alive and ended | **Obsolete** | Nothing is joined now: which processes a dead start left is not judged from the rows it wrote in the agent's file (6.0). The row's outcome is the sweep's alone |
+| 7 | The stand-in wrote a held prompt only after the new connection's first frame; the core wrote it with no connection | **Obsolete** | There is no stand-in. A to-do message is written when the agent is free, with a connection or without (4.4) |
 
 The same check listed nine small differences. **Applied**: the pause and the timer's length
 are the shell's settings; one "rows changed" waits at most, a pass-again joins it. **Written
@@ -3016,25 +2922,25 @@ consumer, which needs `inputs` (its slice).
 |---|---|---|
 | **A sweep that never reports its end.** The consumer starts each sweep once in its life and forgets it only at its `Swept` | **`Runtime::sweep` always ends in exactly one `Swept`, whatever happened**: `Swept.failed` says why when the sweep could not run to its end (the process list could not be read, its record could not be written, its thread panicked: the runtime catches that and reports). The consumer keeps no deadline for a sweep. On a failed `Swept` it changes no row and asks for a pass again after the pause; the rows still say the sweep is owed, so that pass starts it again | Events first (decision 87): the sweep's own thread can always give the event, so no clock stands in for it. "A reaction of its own that failed runs again after a pause" is the pass's existing rule (runtime.md 12.1); a failed scan is kept apart from an empty one (the leftover acceptance of 2026-11-28) |
 | **The death's record on the sidecar's own live `stopped`** | One function records a death, on every path, the live `stopped` among them (runtime.md 12.4) | — |
-| **A `starting` start with no close, observed dead.** Nothing observed it again | The death is recorded from any state, and nothing is judged from the rows it wrote in the agent's file ([services.md](services.md) U16); the consumer's own timer brings the observation that then claims the launch again. N2.2 owes the test with real files (14.1.1, K4) | — |
-| **A stop given while a prompt is written and the harness has not answered it.** As merged: read at once, nothing written, the span ended, the stop `moot`, `turn_ended`. As this file first read it: carried out with nothing written, the stop `effect` | **Neither: a stop is handed only when it can be carried out** (the user's decision 137; 4.5). In that window the harness has most likely received the prompt and runs it, so "the turn has ended" and "the stop took effect" were both false. `take.turn` is stated only once the harness has named its turn; before that the stop waits at the keeper, and the harness's answer makes the sidecar take again. A stop settles no prompt, so decision 87's list loses "the user's stop" (4.4). `already_ended` keeps its one meaning (the turn named is not the running span); what is left of "nothing to interrupt" for a stop that was handed is "not written: nothing to stop" (4.4's table) | [delivery.md](delivery.md) B5: an attempt is made only when the object's condition, stated by whoever can touch it, makes it meaningful. Both earlier answers made the attempt first and then gave a name to its having done nothing |
-| **The thread of the consumer ends** outside what catches a consumer's panic (a panic in the runtime's `hang_up_all`, or in the loop itself) | `node` learns of it (the thread's end) and its `run` returns that error to its caller. **What the data service's process then does is not decided in this slice**: nothing but tests calls `node` yet. Recommended for the slice that builds the process: it exits with a status of its own, and the machine services keep their agents' commands and connect again when it is back (2.5) | runtime.md 12.7 covers a consumer's panic only. A data service with no consumer applies nothing and hands nothing, and "a restart of the data service stops no agent" makes its exit harmless. The user sees it, so it is the user's to confirm |
+| **A `starting` start with no close, observed dead.** Nothing observed it again | The death is recorded from any state; the consumer's own timer brings the observation that then claims the launch again. N2.2 owes the test with real files (14.1.1, K4) | — |
+| **A stop given while a prompt is written and the harness has not named its turn** | **A stop is begun only when it can be carried out** (the user's decision 137; 4.5). In that window the harness has most likely received the prompt and runs it, so neither "the turn has ended" nor "the stop took effect" would be true. The stop stays to do in the sidecar until the harness names its turn, and is then begun. A stop settles no message. It is `not_done`, `turn_ended` only when its turn ended before it was begun | [delivery.md](delivery.md) section 5 |
+| **The thread of the consumer ends** outside what catches a consumer's panic (a panic in the runtime's `hang_up_all`, or in the loop itself) | `node` learns of it (the thread's end) and its `run` returns that error to its caller. **What the data service's process then does is not decided in this slice**: nothing but tests calls `node` yet. Recommended for the slice that builds the process: it exits with a status of its own, and the machine services keep their agents' commands and connect again when it is back (2.5) | runtime.md 12.7 covers a consumer's panic only. A data service with no consumer applies nothing and gives nothing, and "a restart of the data service stops no agent" makes its exit harmless. The user sees it, so it is the user's to confirm |
 
 Points left to N2 by reviews and notes, and where each is answered:
 
 | Point | Answer |
 |---|---|
 | A superseded connection of the same start and its queued notice | 3.6 |
-| A bound on `spawn`, `observe`; concurrency of the runtime's calls | None waits: 2.2, 2.6. A slow spawn is handed to a thread (runtime.md 12.1) |
+| A bound on `spawn`, `observe`; concurrency of the runtime's calls | None waits: 2.2, 2.6. A slow spawn is given to a thread (runtime.md 12.1) |
 | A launch taken as final too early; tokens issued again beside a living sidecar | Observe first (12.2); the lock taken before anything (2.3); a refused sidecar with no harness exits (2.5) |
 | A `lost` row is never looked at again | 2.6: the child's exit, or the lock's event |
 | The speculative `working` mark, the `heard` counter, `ASK_AGAIN` | Gone with the subscription; the position replaces `heard` |
 | A hung launch before the first `hello`; death with a hung lock | 2.7, 2.6 |
 | How soon a sidecar frees its lock after its harness died | 2.8: when its report is written, and no later than the forced end of a close |
-| A stop that arrives when a close has arrived for its agent | `moot`, `agent_closed`, when written ([delivery.md](delivery.md) row 6a) |
+| A stop that arrives when a close has arrived for its agent | It is to do, and ends `not_done`, `turn_ended` when the close has ended the harness ([delivery.md](delivery.md) section 5) |
 | No `ended` inferred from a `hello` | 3.5: replay |
-| The action id's text | 3.4 |
-| The write buffer admits the largest `owed` | 3.1 |
+| A delivery's id as text | 3.4 |
+| The write buffer admits the largest `give` | 3.1 |
 | S7 for a close by hand | 2.5 |
 
 ## 13. The present code, and where this differs from runtime.md's direction
@@ -3050,7 +2956,7 @@ Points left to N2 by reviews and notes, and where each is answered:
 | `codex/mod.rs`: the handshake, the three approval kinds' fields, the item and diff handling, sub-agent sources | **Material, rewritten**: it projects onto an ACP subset and answers calls. `check_config`, `check_layer`, `read_billing` **go** (the user's decision of 2026-11-29) |
 | `codex/tests.rs`, `tests/hosted.rs`, `tests/__fixtures__/hosted_app_server.rs` | **Material** for N2.4's scripted app-server |
 | `wire.rs` (line reading with a bound, non-blocking pipes) | **Carried** for the harness's pipes |
-| `host/mod.rs` (a Unix socket the service calls into, prompt and answer as calls with replies), `host/peer.rs`, `service.rs`, `side.rs` | **Go**: the sidecar connects and subscribes |
+| `host/mod.rs` (a Unix socket the service calls into, prompt and answer as calls with replies), `host/peer.rs`, `service.rs`, `side.rs` | **Go**: the sidecar connects and is given |
 | `journal.rs`, `journal/` | **Go** (the JSONL journal); the reader's bounded paging is the idea kept in section 7 |
 | `server/hosted/` (`mod.rs`, `lifecycle.rs`) | **Go**: `agents` is the owner |
 
@@ -3061,17 +2967,14 @@ Points left to N2 by reviews and notes, and where each is answered:
 | §2 | Reads `read`, `request`, and `events {after}` as a read | No read messages: the machine service reads the file. `events {after}` is the replay's start, and nothing is answered |
 | §2, §12.7 | "N2 says whether a sidecar can come back to a living harness" | It cannot (D1) |
 | §3 | The instance directory holds "the bodies of large approval requests" | They are `request` events of the file |
-| §3 | `action(id, kind, state, outcome, at)` | Also `generation`, `target`, `seq`; `meta`; `event.seq` autoincrement; `event.raw` (decision 98) |
 | §5 | The marker's tag | The data directory's own, random, kept in `<data>/tag` (6.2); the parent relation and the session as ties at a close (6.1) |
 | §5 | "Ending leftover processes is the user's alone" | It stands for what is listed as a leftover, with the exceptions the user decided: the machine service ends a recorded harness whose sidecar is certainly gone (decision 88; 6.5) and, at its own start, the sidecars of before (2.1), and what a dead start left is ended before its agent is recovered (decision 94; section 9) |
 | §5 | "Unverifiable processes are not signalled" | At a close, a process tied by the tree read while the harness lived, or by its session, is ended whether its marker can be read or not (decision 93; 6.1). Where only a marker ties a process (a crash, a sweep) one that cannot be read is still not signalled. runtime.md section 5 is changed to say so |
 | §5 | Measured for Claude: MCP servers are in the harness's group; the marker reaches the tool shell and MCP servers | For Codex neither holds (measured in N2.0): an MCP server leads its own group and has no marker unless the start forwards it; the tool shell leads its own session with its environment withheld (6.1, 6.2) |
-| §6 | "No wake at reset" | Read as: workriver sends no prompt of its own. The sidecar learns that the quota is back and the agent is `idle` again (8.2; the user's decision 89) |
-| §7 | A failed resume: "a new session whose first prompt is the mechanism guide and the output of `workriver brief`" | The guide is a new thread's instructions and tells the agent to run `workriver brief`; for a resumed thread that holds another guide it is the head of the first prompt written (5.1); the restart is told by an ordinary message (section 9; decision 90), after what the dead start left was ended (decision 94). Nothing is written to the harness that is not a row |
+| §7 | A failed resume: "a new session whose first prompt is the mechanism guide and the output of `workriver brief`" | The guide is a new thread's instructions and tells the agent to run `workriver brief`; for a resumed thread that holds another guide it is the head of the first prompt written (5.1); the restart is told by an ordinary message (section 9; decision 90), after what the dead start left was ended (decision 94). Nothing is written to the agent that is not a delivery |
 | §12.1 item 4 | A sweep starts separately and its completion is an event | The signal in 6.5 is sent by the machine service in its look. It waits for no exit, and the observation goes up its one queue ([services.md](services.md) 4.1), so no `hello` can come between the observation and its write |
 | §12.2 | `NotKnown` signals no process | With the sidecar certainly gone, 6.5 permits a signal only to its rechecked harness. The observation still answers `NotKnown` while it lives. The signal itself changes no row |
 | §12.8 | `observe` is a local observation | The real runtime can send the signal in 6.5. The method signature and the stand-in stay the same |
-| §12.5 | "When confirmation can no longer come" | No clock says so: an error from the harness, its death or a close (4.4). Not the user's stop: it waits until it can be carried out (decision 137) |
 | §12.2 | Observe an unbound agent again at a deadline | Observe on child exit or lock release. With the lock free, recheck a live harness or wait for a file that names the start alone to reach 5 s (2.6) |
 | §12.2 | A `starting` row, `NotKnown`: "stays `starting`" with the end left open | 2.7 |
 
@@ -3083,21 +2986,21 @@ Each is its own branch and review. "Scripted" is the probe's local Responses str
 the real `codex`; "fake harness" is a test program that speaks a ten-line protocol through
 a test adapter, so the core is tested with no Codex at all.
 
-**After decisions 102 to 115**: the rows below say what each slice was planned or built
-to do. Where one names the sidecar's queue, a held prompt, `busy` or a prompt that is
-`not_issued`, read section 15: no prompt is held, and a slice still to build is built to
-the new frames (`take`, `more`, `used`). N2.1 is merged; what of it changes is 15.2 to 15.6.
+The rows below say what each slice was planned or built to do. The delivery cases of
+N2.1 to N2.3 are written from [delivery.md](delivery.md) sections 7 and 8 when the new
+piece is planned ([services.md](services.md) section 11.3); the Codex adapter's, the
+once-a-minute look included, are in 14.1.3.
 
 | # | Builds | Proves | Makes real |
 |---|---|---|---|
 | **N2.0** (a spike) | Nothing kept: the questions 5.1 still lists (every kind of server request; the session, group and readable environment of Codex's tool shells and MCP servers; the marker for MCP servers; the echo at a 429; the item states that prove an answer and what else can resolve a request before its response; the idle rate-limit push, signed in; what an automatic review's refusal sends; managed settings and shell start-up files) | The fallbacks of 5.1 that still depend on an answer | **Done**: 5.1's second table, 5.5, 6.1 and 6.2 are written from it; it gave decisions 92 and 93 their facts and found the question that decision 91 answers. Two probes followed it: one retry after a denial (5.5), what a normal exit leaves (6.1) |
-| **N2.1** | `workriver-sidecar`: **the core as a function of one input (4.4)** and the loop around it; the file, the record with its five steps, the queue (**removed by section 15**), turns as spans, the notices in `seq` order of the sidecar's own start, the protocol's types, what it does with what it does not know (3.2); the fake harness; **a test endpoint** (a WebSocket server of the tests that speaks the fixture frames); **the frames as JSON fixtures both sides' tests read**; **a `tool` row's `pid`, `start` and `sid`** (decision 97, added after its first build: the fake adapter gives a pid, the loop reads the other two); **`event.raw` and `frame` rows** (decision 98, the same) | A `tool` row of a living process has the three, and one of a process already gone has `pid` alone; **every line the fake harness wrote, but a delta's, is in exactly one row's `raw`, byte for byte, a line that gives no event and one that is not UTF-8 included; a delta's line is in no `raw` and its text is in a `delta` row; a page read returns no `raw` unless asked, and returns the `seq` it looked up to when every row it passed was a `frame`**; a `tool` row gets `start` and `sid` only for a process under the harness; one effect; the order of 4.2 under a kill at each step (a fail point named in the environment, the real process killed); a stop and a close acting when read; an error reply to a prompt write and a stop with nothing to interrupt each leave the receipt `no_echo` after the span ends (**as built; section 15 makes the first `refused`**); a late confirmation binds and settles the delivery on the matching span; **a file that already holds an earlier start's `closed` and `stopped`: the new start sends none of them**; the lock taken on a retry and refused to a second sidecar; **the file opened read-only after its writer was killed (SIGKILL) mid-write**, and a reader that holds no transaction open | "The protocol's language-neutral tests"; README 9.1 item 23 on disk, the sidecar's half |
-| **N2.2** | The machine service's real runtime and the sidecar's entry, **in full in 14.1.1**: `http` with `GET /api/sidecar` alone; `node`, the assembly; in `agents`, the real `Runtime` and the seam's additions of section 12; `workriver host --dir`; in the sidecar's core, `take.turn` and the stop of decision 137 (4.5) | **The acceptance list of 14.1.1**, with a real sidecar process over the real WebSocket and the fake harness: each kind of delivery end to end; the data service killed and started again stops no agent and applies nothing twice; the machine service killed and started again ends every sidecar of before, starts each agent that may be started once, and applies the commands it kept; a connection cut against a process killed; a sidecar killed, and the next start only after the old one is settled; both killed; a pass that spawns many; the launch deadline; the entry's refusals and bounds. (N1's invariants test already runs on the real core and the fake harness: it was merged so) | "Connection lost against process dead"; "a restart of the data service that stops no agent and applies no event twice"; inputs.md 4.7 |
-| **N2.3** | **In full in 14.1.2.** Close and sweep: 6.1 to 6.4 (**the runtime's sweep itself**: N2.2's only reports that it failed, 14.1.1), the signals of 6.5, `machine.sqlite`, the process read, the signal as a close by hand; **the close ends what is tied by the tree or the session** (decision 93); **the sweep before a recovery** (`SweepTarget::Before`, section 12), and the spawn that waits for it (decision 94); the force-end's one end and the start button's state (decision 95) | The close fence against a real spawn (a close in the first `owed` starts nothing; a close mid-turn; a held prompt `not_issued`); leftovers in three kinds, each checked again before a signal, with a process that changed identity between the checks; **the marker still read from a process that called `setsid` and from one that forked twice** (the user's acceptance, 2026-11-28); **a child of the harness that leads its own session with no readable marker, and a process under it, are ended by the close after pid and start time are read again, one whose pid was taken by another process is not signalled, and a subtree with another start's marker is ended with the agent, while this directory's machine service and what is under it are never signalled** (6.1; decision 154); a close whose harness is already gone goes by the markers alone; **a recovery ends what the dead start left before the new spawn, never after it, and spawns all the same when something could not be ended** (section 9); after the user's force-end the agent stays ended, and a manager that crashed is recovered (6.4); a hung sidecar ended by the user's sweep and by nothing else; **a harness that outlives its sidecar ended by the machine service, and not signalled when its pid names another process** (6.5); **a close signals neither its own sidecar nor the machine service, by whatever tie, and never a group: a process in the harness's group that is also in the snapshot gets one TERM and one KILL of its own** (6.1 step 6); **after the machine service stopped between a claim and its spawn, the next recovery's sweep ends what the start that really died left; a sweep that never reports fails the launch at the deadline recorded at its ask, an accepted close then settles, and its late `Swept` starts nothing** (2.7, section 9) | "The close fence against a real spawn"; "leftovers in three kinds"; the Operation cells of inputs.md 4.1, 4.2, 4.5, 4.9, 4.12, 4.13 |
-| **N2.4** | **In full in 14.1.3, which was revised after the measuring and holds where this row says otherwise**: `isBlocking` is not read and a question is given as a request the harness waits on, by choice; "contract test" here means the use cases, and nothing of a run is kept (decision 167). **First, in the core** (the check of slice N2.1): the core settles a request and its answer by the adapter's two words (`Resolved`, `AnswerRefused`: 14.1.3, rule E) and the harness's death alone, and its own inference (a started item, "the turn went on") goes, with the test that held it; a request that holds nothing, and its time limit (4.5); the way for the adapter to give `guide`, `usage`, `diff` and `expires` (4.3); `leave` (6.1 step 4). Then the Codex adapter, scripted: 5.1 to 5.5, 5.8, with **the question mapped to a `form`** (decision 91), **the `denied` card and its one action** (decision 92) | **A request that holds nothing leaves the state, the span and a held prompt as they are, and is in `hello.pending`; with a time limit it is settled `withdrawn` at the timer with nothing written to the harness, is left to its answer's outcome when one is written and unconfirmed at the timer, and an answer read after the limit is "not written (`RequestEnded`)"** (the fake harness, a clock the test moves); **the completed item's frame holds all that its deltas streamed, for each kind of item that streams, and whether the replies to `thread/start` and `thread/resume` give back the tool shell's environment** (4.1); a `question` answered and withdrawn settles by the adapter's word alone; **the retry action against the real binary: the call's shape, `{}` as the request's end, one write for an answer delivered twice, an error reply `refused` and the card closed, a timed-out review with no card**; the mapping as a use case for each kind of request and each option it offers, the frames after an answered question, and the effect of a refusal on the turn; **the marker on an stdio MCP server of a user configuration, at a start and at a resume** (6.2); a prompt confirmed by the reply and by the echo; no second write; the join (5.3); **an answer racing an interrupt in both orders of writing, and a `resolved` that comes late after a written answer: `answered` at its `resolved`, whatever came between (5.5)**; an unknown server request refused; the 429; **what the model is actually sent as developer and user content, at a start and at a resume** (the guide); usage taken from its own notification | "Per real harness, which branch of the action rule it gives" |
-| **N2.5** | Approvals through `inputs` (X19, `pending` in `hello`), output reads (section 7), `head`; **the two new cards**: a `question` (the flat form: text, choices, another answer typed) and a `denied` (the command, its cwd, the rationale, "approve one retry"); a `kind` the page has no card for drawn from what the request has (3.2) | An answer from the page's call to the harness and back; one answer in flight; a request gone with its start; **a form's answer stored and delivered whole; a `denied` card open while its agent is `idle` or `working`, answered once, "answered: approve one retry" at the reply to its call, `gone` with its start, and closed as "not approved in time" when the sidecar settles it at its limit, after which `team finish` and `intent done` are no longer refused for it; its texts chosen by `kind`** (5.5) | The Approval cells of inputs.md 4.1, 4.2, 4.5, 4.7, 4.8, 4.9, 4.12; perf.md item 14 |
-| **N2.6** | Reminders, quota, the restart message in its two texts (decisions 90, 94), detection with models | Each row of runtime.md section 6 by a clock the test moves; no reminder twice; **one restart message for each start above the first, by `resumed`, in the agent's place, and none for a first start**; quota in, kept across a reconnect and a restart of the data service (`hello.quota`), and out only on `ordinaryUsageAllowed: true` | The idle reminders and quota of the N2 row |
-| **N2.7** | The case table's sidecar cells end to end with a real sidecar and scripted Codex; measurements | Every Message, Approval and Operation cell of 4.1, 4.2, 4.5, 4.7, 4.8, 4.9, 4.12, 4.13; perf.md item 22; **the file's size with `raw`** (4.1); a sidecar's memory and idle CPU (the user asked for a lean sidecar with a budget: reported, with a budget proposed from the number) | "The case table's sidecar cells for real, with kills on disk" |
+| **N2.1** | `workriver-sidecar`: **the core as a function of one input (4.4)** and the loop around it; the file, the entries (4.1, 4.2), turns as spans, the notices in `seq` order of the sidecar's own start, the protocol's types, what it does with what it does not know (3.2); the fake harness; **a test endpoint** (a WebSocket server of the tests that speaks the fixture frames); **the frames as JSON fixtures both sides' tests read**; **a `tool` row's `pid`, `start` and `sid`** (decision 97, added after its first build: the fake adapter gives a pid, the loop reads the other two); **`event.raw` and `frame` rows** (decision 98, the same) | A `tool` row of a living process has the three, and one of a process already gone has `pid` alone; **every line the fake harness wrote, but a delta's, is in exactly one row's `raw`, byte for byte, a line that gives no event and one that is not UTF-8 included; a delta's line is in no `raw` and its text is in a `delta` row; a page read returns no `raw` unless asked, and returns the `seq` it looked up to when every row it passed was a `frame`**; a `tool` row gets `start` and `sid` only for a process under the harness; one effect; the order of 4.2 under a kill at each step (a fail point named in the environment, the real process killed); a close acting when read; **a file that already holds an earlier start's `closed` and `stopped`: the new start sends none of them**; the lock taken on a retry and refused to a second sidecar; **the file opened read-only after its writer was killed (SIGKILL) mid-write**, and a reader that holds no transaction open | "The protocol's language-neutral tests"; README 9.1 item 23 on disk, the sidecar's half |
+| **N2.2** | The machine service's real runtime and the sidecar's entry, **in full in 14.1.1**: `http` with `GET /api/sidecar` alone; `node`, the assembly; in `agents`, the real `Runtime` and the seam's additions of section 12; `workriver host --dir`; in the sidecar's core, the stop of decision 137 (4.5) | **The acceptance list of 14.1.1**, with a real sidecar process over the real WebSocket and the fake harness: each kind of delivery end to end; the data service killed and started again stops no agent and applies nothing twice; the machine service killed and started again ends every sidecar of before, starts each agent that may be started once, and applies the commands it kept; a connection cut against a process killed; a sidecar killed, and the next start only after the old one is settled; both killed; a pass that spawns many; the launch deadline; the entry's refusals and bounds. (N1's invariants test already runs on the real core and the fake harness: it was merged so) | "Connection lost against process dead"; "a restart of the data service that stops no agent and applies no event twice"; [delivery.md](delivery.md) section 8 |
+| **N2.3** | **In full in 14.1.2.** Close and sweep: 6.1 to 6.4 (**the runtime's sweep itself**: N2.2's only reports that it failed, 14.1.1), the signals of 6.5, `machine.sqlite`, the process read, the signal as a close by hand; **the close ends what is tied by the tree or the session** (decision 93); **the sweep before a recovery** (`SweepTarget::Before`, section 12), and the spawn that waits for it (decision 94); the force-end's one end and the start button's state (decision 95) | The close fence against a real spawn (a close given at the `hello` starts nothing; a close mid-turn); leftovers in three kinds, each checked again before a signal, with a process that changed identity between the checks; **the marker still read from a process that called `setsid` and from one that forked twice** (the user's acceptance, 2026-11-28); **a child of the harness that leads its own session with no readable marker, and a process under it, are ended by the close after pid and start time are read again, one whose pid was taken by another process is not signalled, and a subtree with another start's marker is ended with the agent, while this directory's machine service and what is under it are never signalled** (6.1; decision 154); a close whose harness is already gone goes by the markers alone; **a recovery ends what the dead start left before the new spawn, never after it, and spawns all the same when something could not be ended** (section 9); after the user's force-end the agent stays ended, and a manager that crashed is recovered (6.4); a hung sidecar ended by the user's sweep and by nothing else; **a harness that outlives its sidecar ended by the machine service, and not signalled when its pid names another process** (6.5); **a close signals neither its own sidecar nor the machine service, by whatever tie, and never a group: a process in the harness's group that is also in the snapshot gets one TERM and one KILL of its own** (6.1 step 6); **after the machine service stopped between a claim and its spawn, the next recovery's sweep ends what the start that really died left; a sweep that never reports fails the launch at the deadline recorded at its ask, an accepted close then settles, and its late `Swept` starts nothing** (2.7, section 9) | "The close fence against a real spawn"; "leftovers in three kinds"; a stop's and a close's lives and failures ([delivery.md](delivery.md) sections 7 and 8) and the sweep's rows of [inputs.md](inputs.md) section 4 |
+| **N2.4** | **In full in 14.1.3, which was revised after the measuring and holds where this row says otherwise**: `isBlocking` is not read and a question is given as a request the harness waits on, by choice; "contract test" here means the use cases, and nothing of a run is kept (decision 167). **First, in the core** (the check of slice N2.1): the core settles a request and its answer by the adapter's two words (`Resolved`, `AnswerRefused`: 14.1.3, rule E) and the harness's death alone, and its own inference (a started item, "the turn went on") goes, with the test that held it; a request that holds nothing, and its time limit (4.5); the way for the adapter to give `guide`, `usage`, `diff` and `expires` (4.3); `leave` (6.1 step 4). Then the Codex adapter, scripted: 5.1 to 5.5, 5.8, with **the question mapped to a `form`** (decision 91), **the `denied` card and its one action** (decision 92) | **A request that holds nothing leaves the state and the span as they are, and is in `hello.pending`; with a time limit it is settled `withdrawn` at the timer with nothing written to the harness, is left to its answer's outcome when one is written and unconfirmed at the timer, and an answer read after the limit is `not_done`, `request_ended`** (the fake harness, a clock the test moves); **the completed item's frame holds all that its deltas streamed, for each kind of item that streams, and whether the replies to `thread/start` and `thread/resume` give back the tool shell's environment** (4.1); a `question` answered and withdrawn settles by the adapter's word alone; **the retry action against the real binary: the call's shape, `{}` as the request's end, one write for an answer delivered twice, an error reply `refused` and the card closed, a timed-out review with no card**; the mapping as a use case for each kind of request and each option it offers, the frames after an answered question, and the effect of a refusal on the turn; **the marker on an stdio MCP server of a user configuration, at a start and at a resume** (6.2); a prompt's evidence ([delivery.md](delivery.md) section 5); no second write; the join (5.3); **an answer racing an interrupt in both orders of writing, and a `resolved` that comes late after a written answer (5.5)**; an unknown server request refused; the 429; **what the model is actually sent as developer and user content, at a start and at a resume** (the guide); usage taken from its own notification | "Per real harness, what its adapter is to say" (5.6) |
+| **N2.5** | Approvals through `inputs` (X19, `pending` in `hello`), output reads (section 7), `head`; **the two new cards**: a `question` (the flat form: text, choices, another answer typed) and a `denied` (the command, its cwd, the rationale, "approve one retry"); a `kind` the page has no card for drawn from what the request has (3.2) | An answer from the page's call to the harness and back; one answer in flight; a request gone with its start; **a form's answer stored and delivered whole; a `denied` card open while its agent is `idle` or `working`, answered once, "answered: approve one retry" at the reply to its call, `gone` with its start, and closed as "not approved in time" when the sidecar settles it at its limit, after which `team finish` and `intent done` are no longer refused for it; its texts chosen by `kind`** (5.5) | An answer's life and failures ([delivery.md](delivery.md) sections 7 and 8) and the gate answer's rows of [inputs.md](inputs.md) section 4; perf.md item 14 |
+| **N2.6** | Reminders, a harness that cannot be used now (8.2), the restart message in its two texts (decisions 90, 94), detection with models | Each row of runtime.md section 6 by a clock the test moves; no reminder twice; **one restart message for each start above the first, by `resumed`, in the agent's place, and none for a first start**; the fact that a harness cannot be used set by `unusable`, kept across a reconnect and a restart of the data service (`hello.unusable`), and cleared by `usable` or by a `hello` without it (runtime.md section 6) | The idle reminders and the unusable harness of the N2 row |
+| **N2.7** | The delivery cases a sidecar is in, end to end with a real sidecar and scripted Codex; measurements | Every life of [delivery.md](delivery.md) section 7 and every row of its section 8 that a sidecar is in; perf.md item 22; **the file's size with `raw`** (4.1); a sidecar's memory and idle CPU (the user asked for a lean sidecar with a budget: reported, with a budget proposed from the number) | "The case table's sidecar cells for real, with kills on disk" |
 
 **N2.5's half in the data service is built by N4** ([page.md](page.md) 21.1, 21.3): approvals through
 `inputs` (slice A2), the output reads and `head` (slice A4), on the fake harness, and the
@@ -3107,7 +3010,7 @@ answer whole, a denied request's minute and what its end releases. It is not clo
 N4's own acceptance.
 
 N2.1 before N2.2 (the machine service needs a sidecar to talk to); N2.3 and N2.4 after N2.2 in either
-order; N2.5 and N2.6 after N2.4 (quota and the model list are the adapter's); N2.7 last.
+order; N2.5 and N2.6 after N2.4 (the reasons a harness cannot be used and the model list are the adapter's); N2.7 last.
 N2.0 runs beside N2.1: nothing N2.1 builds waits for it.
 
 ### 14.1.1 N2.2 in full
@@ -3129,7 +3032,7 @@ library; a real `Runtime`; an executable that runs a sidecar; any caller of
 | `agents`: the real `Runtime` | Made with: the data directory, the port, the login shell's PATH (2.1), the machine's tag for the marker (6.2), **the command line that starts a sidecar** (in the product: this executable, `host`, `--dir`), the queue's handle, the bounds. `spawn`: 2.2 whole (the directory, `launch.json`, the child in its own session with the three variables, `sidecar.log`), and a thread that waits for the child and sends `ChildExited`. `kill` (12.1). `publish`, `hang_up`, `hang_up_all` on its connections. `observe`: 2.6's table and the look it owes with each `NotKnown` (one thread blocked on the lock of a sidecar that is not its child; its timer while a recorded harness runs, or for a young `harness.json`); **it sends no signal**: 6.5 is N2.3's. `sweep`: **it reports `Swept` with `failed` at once**; the sweep itself is N2.3's | 2.1, 2.2, 2.6; 12.1, 12.2 |
 | `agents`: the consumer and its shell | "Look at this agent again" as one event from the shell's timer and from the runtime (today's `Deadline`). The launch timer: asked for when a start is first met `starting`, its event `LaunchDue {agent, generation}`; at it, a row still `starting` at that start gets `Runtime::kill`. No timer after `NotKnown`. A failed `Swept` asks for a pass again. `Launch.harness_path`. The queue's handle apart from the thread's start | 2.6, 2.7; 12.1, 12.2 |
 | `node` (new; [code.md](code.md) 4.3) | Assembly only, in this order: the data directory (2.1); `<data>/lock` (2.1); the store; **the listener, bound** (a node that cannot have its port starts nothing that could act); the queue's handle; the runtime, **made by its caller's function** from that handle (`node` has no default runtime); the store's change notice into the handle; the consumer's thread; then `http` serves on that listener (a frame that comes before the consumer takes it waits in the queue). A stop: the listener closes, the thread is joined, **no child is signalled**. What `agents` needs of modules not built (`inputs`) is its caller's too, until they exist. Its `run` returns when the consumer's thread ended (12.2) | [code.md](code.md) 4.3: no decision and no recovery logic |
-| `workriver-sidecar` | **Decision 137 in the core** (4.4, 4.5), four changes: (1) the situation's `turn` is the span's number only while a named harness turn runs in it (`running` is set), so the naming of the harness turn and its end change the situation and bring a `take`; `free`, the state and the span itself are as before (a span still begins at the write, and the agent is `working` from then). (2) A stop read for the running span with no harness turn in it is "not written: nothing to stop" (`Unwritten`'s new value, 15.2): no outcome `already_ended`, no span ended by it, the adapter not called. (3) Nothing puts a prompt "in doubt" but the harness's death and a close: the two calls that did (the stop that wrote nothing; the reply "nothing to interrupt") go. (4) `already_ended` is left with one source, a turn that is not the running span. Tests in `tests/core.rs`, and the fixture `to_daemon/outcome_nothing_to_stop.json`. A merged test that reaches a prompt's "in doubt" through a stop (the late echo after it among them) reaches it through the harness's death, or goes. **The fake harness's protocol gets one script, `late`** (below). **The fake harness's program and the role "run the sidecar's loop with the fake adapter" move from `tests/process.rs` into `testing`**, so both crates' process tests run the same two | 4.4, 4.5; 12.2 |
+| `workriver-sidecar` | **Decision 137 in the core** (4.4, 4.5): a stop is begun only while a named harness turn runs in the span, and nothing ends a begun prompt `unknown` but the harness's death and a close. **The fake harness's protocol gets one script, `late`** (below). **The fake harness's program and the role "run the sidecar's loop with the fake adapter" move from `tests/process.rs` into `testing`**, so both crates' process tests run the same two | 4.4, 4.5; 12.2 |
 
 **How the fake harness gets in.** The runtime starts whatever command line it was made
 with. The binary's process tests are one test binary with a main of its own (as the
@@ -3154,12 +3057,10 @@ it does today; with the core's change it is not called otherwise.
 table; turned down: a `[[bin]]` of the sidecar crate): its place is the cutover, when
 `main.rs` runs `node`; until then only the tests' binary starts a sidecar (`--host`). 2.2 and 2.4 rest on one
 binary (the token variables are two-way because of it; the agent's `workriver` is found
-beside the sidecar's own executable). Any route but `/api/sidecar`: T15 and T16 are called as functions by the
-tests, which then put `More` in the queue as a route will; the page; the command line.
+beside the sidecar's own executable). Any route but `/api/sidecar`: T15 and T16 are called as functions by the tests; the page; the command line.
 `inputs` (an answer arrives through the tests' own `Others`). The sweep itself,
-`machine.sqlite`, the marker scan, 6.5's signals, the sweep before a recovery, the second
-marker, the lists of processes and leftovers (N2.3): so in N2.2 **a close of a start
-known dead stays `handed`**, its sweep asked again at the pass's pause, and a start
+`machine.sqlite`, the marker scan, 6.5's signals, the sweep before a recovery, the lists of processes and leftovers (N2.3): so in N2.2 **a close of a start
+known dead stays not ended**, its sweep asked again at the pass's pause, and a start
 above the first is spawned without a sweep before it. Every adapter of a real harness
 (N2.4). Approvals through `inputs`, output reads for the page, `head` (N2.5). Reminders,
 quota, the restart message (N2.6). A process of its own for each service: `main` is still
@@ -3172,29 +3073,20 @@ real runtime; the services are `node` in the test's process, except where one is
 launch deadline, the first-frame bound and the silence bound are shortened through the
 settings), and **every child a test starts is ended by the test**, also when it fails: a
 guard ends, by pid and start time, each sidecar (its role writes its pid in its
-directory), each harness (`harness.json`) and each service's process. "As the table gives"
-is [delivery.md](delivery.md) section 4.
+directory), each harness (`harness.json`) and each service's process.
 
 | # | The test | Holds |
 |---|---|---|
-| E1 | A message for a started agent | The fake harness read one prompt with that action id; the delivery goes `handed`, `effect`; the row is `working`, then `idle`; the positions are at the file's head |
-| E2 | An answer to a request the fake harness opened | The harness read that answer once; the delivery ends `effect`; the request is settled |
-| E3 | A teamlead's stop of a turn that runs (`Agents::stop_turn`, then `More`) | One interrupt is written; the turn ends interrupted; the stop ends `effect`, and the message as the table gives |
-| E3a | **A stop given before the harness has named its turn** (script `late`): `tests/core.rs` of the sidecar, and here | Before the release: the `take` states `free: false` and no turn; the stop stays `waiting` and the harness read no `stop` line; the row is `working` in that turn; the message is `handed`. After the release: a `take` that states the turn; the stop is handed, one interrupt is written, the turn ends interrupted; the stop ends `effect` and the message as the table gives (`taken`, then `no_effect`, `stopped`) |
-| E3b | **The harness never answers** (script `silent`), a stop given, then a close | The stop waits for as long as the test looks, and nothing is written to the harness; at the close's arrival the stop is `moot`, `agent_closed`; the close is carried out, the message ends `unknown`, the row is `closed` |
-| E3c | `tests/core.rs` only: a stop read for the running span when no harness turn runs in it (its harness turn ended, a request keeps the span open); the reply "nothing to interrupt" with a prompt of the span unconfirmed | "Not written: nothing to stop", no span ended, no `already_ended`; the prompt keeps `possibly_issued` and no outcome. `already_ended` only for a turn that is not the running span |
-| E4 | A teamlead's close of a running agent (`Agents::close`, then `More`) | The harness and the sidecar are gone and the lock is free; the row is `closed` with its outcome; the close ends `effect` and what waited for the agent ends by row 9; a connection with that sidecar's token is refused |
-| E5 | A close that arrived while the agent was `starting` | It is first in the first `owed`; no harness is started (`harness.json` has no process); the row is `closed` |
 | R1 | **The data service's process killed (SIGKILL) while a turn runs**, a data service started on that directory and port | The sidecar and the harness are the same processes; the row never was `stopped` and its start number is the same; the harness read the prompt once; the delivery is in the state it had |
-| R2 | As R1, and the turn ends while no data service runs | After the start, `turn_ended` and what followed are applied once from `events {after}`: one end for the message, one system message at most, the position at the file's head; a second restart with nothing new applies nothing |
-| R1m | **The machine service's process killed (SIGKILL) while a turn runs**, with a command of its agent kept, a machine service started on that directory and port | Every sidecar of before is ended by KILL at the start, before the WebSocket opens, and its harness goes with it; the data service records each death once, by the new start's identity ([services.md](services.md) 5.3); what was `handed` ends `unknown`; each agent that may be started is started once, as a new start that resumes its session, after the sweep before its spawn; the kept command is applied once |
+| R2 | As R1, and the turn ends while no data service runs | After the start, `turn_ended` and what followed are applied once from `events {after}`: one end for the turn, one system message at most, the position at the file's head; a second restart with nothing new applies nothing |
+| R1m | **The machine service's process killed (SIGKILL) while a turn runs**, with a command of its agent kept, a machine service started on that directory and port | Every sidecar of before is ended by KILL at the start, before the WebSocket opens, and its harness goes with it; the data service records each death once, by the new start's identity ([services.md](services.md) 5.3); what was begun is stated `unknown` by the new start ([delivery.md](delivery.md) R7); each agent that may be started is started once, as a new start that resumes its session, after the sweep before its spawn; the kept command is applied once |
 | R3 | A second machine service on the directory of a running one | It says so and exits; the first is untouched |
 | C1 | **Every connection cut, no process killed** (`hang_up_all`) | Each sidecar says `hello` again; no row becomes `stopped`; no start is claimed; nothing is written to a harness twice |
 | C2 | A sidecar stopped (SIGSTOP) past the silence bound, then continued | The machine service ends the connection; the row is `lost`, never `stopped`; after the continue it binds again and the row takes its `hello`'s state |
-| K1 | **A sidecar killed (SIGKILL) while a turn runs**, of an agent workriver recovers | The harness goes with it; the child's exit brings the observation; the row is `stopped`; what was handed is `unknown`, with no file read. **At the claim of start 2 nothing handed to start 1 is in progress**; start 2 is spawned once and resumes the session; the message that may have reached start 1 is not given again, and one that waited is |
+| K1 | **A sidecar killed (SIGKILL) while a turn runs**, of an agent workriver recovers | The harness goes with it; the child's exit brings the observation; the row is `stopped`; start 2 is spawned once and resumes the session; it states what start 1 had begun as `unknown` and writes it no second time, and a message that was to do is written ([delivery.md](delivery.md) R5, R7) |
 | K2 | A worker's sidecar killed; its teamlead's resume | The same order; no start is claimed before the resume |
 | K3 | The data service restarted while a sidecar lives; that sidecar killed later | The machine service still holds the child: its exit brings the look; `lost` becomes `stopped` by itself, with no timer |
-| K4 | **Real files**: with no data service running, a harness that exits before it is up; the sidecar writes `stopped` and exits; the data service starts | The row was `starting` with no close: the death is recorded once and nothing is judged from the rows the dead start wrote; the launch fails once, and no second start is claimed for it |
+| K4 | **Real files**: with no data service running, a harness that exits before it is up; the sidecar writes `stopped` and exits; the data service starts | The row was `starting` with no close: the death is recorded once; the launch fails once, and no second start is claimed for it |
 | B1 | **Both**: the data service killed, then the sidecar killed, then a data service started | As K1 from the connection's first look: `Dead` by the free lock and the harness that is gone |
 | B1m | The machine service killed, then the sidecar killed, then a machine service started | Its start finds no sidecar of before to end; the death is recorded once by the new start's identity; then as K1 |
 | B2 | The sidecar killed, and the data service killed before it handled the exit; a data service started | The same end as B1 |
@@ -3203,15 +3095,15 @@ is [delivery.md](delivery.md) section 4.
 | L1 | **A sidecar that never says `hello`** | At the launch deadline the runtime kills that child; its exit and the observation fail the launch with a reason; nothing of it runs |
 | L2 | A sidecar that says `hello` and whose harness never comes up | The same; the harness is gone with its pipes |
 | L3 | A row found `starting` at the data service's start, its sidecar alive and silent | The deadline is the recorded one; at it the machine service, which still holds the child, ends it (2.7); its exit and the observation fail the launch once |
-| L4 | A close accepted while `starting`, and the sidecar never connects | At the deadline the start is known dead and the data service hands the close to the machine service ([delivery.md](delivery.md) row 18); **the sweep is asked, reports that it failed, and is asked again at the pause, never two at once**; nothing starts the agent meanwhile |
+| L4 | A close accepted while `starting`, and the sidecar never connects | At the deadline the start is known dead and the close is carried out by the machine service ([delivery.md](delivery.md) R8); **the sweep is asked, reports that it failed, and is asked again at the pause, never two at once**; nothing starts the agent meanwhile |
 | A1 | `/api/sidecar` with no token, an unknown one, an ended one, an agent's | Refused before the upgrade |
 | A2 | A first frame that is not `hello`; none within the bound; a `hello` that names another agent; a frame over the size bound; a frame after its token was ended | Closed and nothing bound, for the first two and the fourth; the binding is the token's agent, for the third; the connection ended, for the last |
 | A3 | More frames than the buffer holds to a sidecar that reads nothing | That connection is ended and `publish` answers `false`; another agent's frames go on |
 | A4 | The thread of the consumer ended by a panic in the runtime's `hang_up_all` (`tests/node`, a runtime of the test) | `node`'s `run` returns the error |
 
-Already held by the merged tests, and not repeated with a process: the data service
-stopped between `handed` and `ask`; three bindings ended on one report
-(`tests/consumer.rs`).
+The delivery cases of this slice (each kind end to end, a stop before its turn is named,
+a close while `starting`) are written from [delivery.md](delivery.md) sections 7 and 8
+when the new piece is planned ([services.md](services.md) section 11.3).
 
 ### 14.1.2 N2.3 in full
 
@@ -3244,7 +3136,7 @@ sweep before a spawn; the process list; a boot in any identity.
 | "A start above the first" as a case | Every spawn has the sweep before it (B3; decision 144) |
 | Any signal to a process group | A5 |
 | The send by number where no pid descriptor is to be had | A3 |
-| A `tool` row's `pid`, `start` and `sid`, and the reads that write them | Nothing is judged from the rows a dead start wrote in the agent's file: not what became of a thing handed to it, not which processes it left (6.4). The file is the agent's: rows not yet sent are sent, and the next start goes on writing it. `harness.json` and `launch.json` are records of processes and are read as before; nothing else reads them |
+| A `tool` row's `pid`, `start` and `sid`, and the reads that write them | Which processes a dead start left is not judged from the rows it wrote in the agent's file (6.4). `harness.json` and `launch.json` are records of processes and are read as before; nothing else reads them |
 
 **Built, commit by commit.** Each leaves `cargo test --workspace` green on macOS. Names
 of files, types and functions are **[two-way]**. A commit corrects the sentences of this
@@ -3275,7 +3167,7 @@ boot; the choice of what to signal is always the product's.
 |---|---|---|
 | The agent stays ended after the user's force-end (decision 95) | The row is `closed` and nothing claims a start (U1, U2) | The start button: the page (N4) |
 | The user's sweep | The runtime's execution, called by the test with entries as `Agents::processes()` gave them (U1 to U4). **What an entry and a receipt hold is fixed here** (6.3; inputs.md 2.4), so that the order can carry it | The order, its authorization and its receipt end to end: `inputs`' slice |
-| inputs.md's Operation cells 4.1, 4.2, 4.5, 4.9, 4.12, 4.13 | What the runtime and the rows do in each | Each cell end to end from the user's entry: `inputs`' slice, and N2.7 with a real sidecar |
+| A stop's, a close's and a sweep's cases ([delivery.md](delivery.md) sections 7 and 8; [inputs.md](inputs.md) section 4) | What the runtime and the rows do in each | Each case end to end from the user's entry: `inputs`' slice, and N2.7 with a real sidecar |
 | The lists on the machine page and on an agent's line | `Agents::processes()` (G1); the `unverifiable` and `incomplete` of the last outcome, in `agent.close_outcome` and the sweep's record | The page (N4) |
 
 **The script `spawn`.** The fake harness reads shapes, one a line, from the file named by
@@ -3322,8 +3214,8 @@ never only a list.
 | T1 | Sidecar | `own`, a close | Both processes ended, in `ended` with an empty marker; before the close the test shows that neither has a marker read or the harness's session |
 | T2 | Sidecar | `other` and `child`, a close | `other`, the unmarked process under it and `child` are ended, by the tree, whatever `other`'s marker says (decision 154). Pure: a process the tree or a session ties, with an environment unreadable, empty, or changing between reads, is ended with **no read of any environment** (the scripted table's reads counted); no send but to single processes |
 | T3 | Sidecar | A process nothing structural ties that carries another start's marker of ours; a close | It is not signalled or listed. Pure: a process nothing structural ties whose read is not complete (withheld, cut, ambiguous, failed) is not admitted and not listed; one admitted whose read is not complete at a send is `unverifiable` and gets nothing |
-| T4 | Sidecar | **The harness reaped before the close**: `session`, `far` and `quiet`; the harness ends by itself; the test waits for the `stopped` row; the endpoint gives the close in its first `owed`, before `events` | Before the close: each one's marker read directly, and `quiet` in the harness's former session. After: `session` and `far` ended, each by its marker alone; `quiet` alive and in no list |
-| T5 | Sidecar | 14.1.1's E5 run again as the control of T4 | No harness was started; the same close path gives an empty outcome |
+| T4 | Sidecar | **The harness reaped before the close**: `session`, `far` and `quiet`; the harness ends by itself; the test waits for the `stopped` row; the endpoint gives the close at the `hello`, before `events` | Before the close: each one's marker read directly, and `quiet` in the harness's former session. After: `session` and `far` ended, each by its marker alone; `quiet` alive and in no list |
+| T5 | Sidecar | A close with no harness started, as the control of T4 | No harness was started; the same close path gives an empty outcome |
 | T6 | Sidecar | A close while the leader has exited and is held (a group member that ignores TERM keeps the end open), with `quiet` (in the session, outside the group, no marker) and a process of the test's own whose parent is the dead leader's former child | `quiet` is ended, by the session alone; the other is not signalled: the parent ties nothing then |
 | T7 | Machine service | TERM to the sidecar of a running agent, no close given | The harness, identified before, is gone; the row is `closed`, by workriver |
 | T9 | Sidecar | **This directory's machine service under the harness**: `daemon`, a close; once more with the data directory's `lock` unreadable, and once with it cut short. **And a machine service of another directory under the harness**: `foreign` | The named process and the one under it live, in no list, though parent and session each reach them; the rest of the set is ended. Unreadable or cut short: only the harness is signalled, the others are `unverifiable`, the outcome `incomplete`. **The other directory's machine service is ended by the close together with its sidecar, its harness and what they started** (decision 154). Pure: the machine service named at the scan and another one named at a send: nothing but the held child is sent to |
@@ -3355,8 +3247,8 @@ never only a list.
 | H2 | Pure, and Machine service | `harness.json` naming: a live process of the test's with another start; the same numbers under another boot; no `boot`; a start other than `launch.json`'s; the machine service itself; and the boot's read failing | No send in any. `Dead`, `Dead`, `NotKnown`, `Dead` (2.6), `NotKnown`, `NotKnown` |
 | H3 | Machine service | **A start that left no record of its harness**: the sidecar killed between the harness's start and the second write of `harness.json` (the test's hook), the harness alive and showing its marker; then the harness ended by the test | Past the grace the look stays `NotKnown` for as long as that process shows the marker, the page's line names it, and no start is claimed; after its end, `Dead` |
 
-Already held and not repeated: a close of a running agent (14.1.1's E4, which now reads
-the outcome's lists). "A held prompt `not_issued`" of 14.1's row is void (section 15).
+Already held and not repeated: a close of a running agent (14.1.1), which reads the
+outcome's lists.
 
 **Decided by the user while this was written**: 144 (before every spawn of an agent, what
 its earlier starts left is swept, a start after a recorded close included; what
@@ -3380,7 +3272,7 @@ they stand, said more exactly.
 | One put aside blocks what would free it | B6: it holds nothing; `NotStarted` from the ask | 6.0; 2.2; 2.6; V10 |
 | A holder before its exec | B1: marked from creation; "held, by nothing identified" | 6.0; 2.2; 2.3; 2.6; N1 |
 | A close by TERM reaches past the sweep's list | Not a rule: naming the sidecar asks for the close; each record owns its own sends | 6.4; U2 |
-| An old attribution with a newer fence | B5: one fact | 6.3; G2 |
+| An old attribution with a newer fence | B5: one fact | 6.3 |
 | What is read again on the candidate itself | A1: listed once | 6.0; W3 |
 | A lost record gives a complete empty sweep | A4: never ran only on evidence | 6.0; 6.4; V4 |
 | A scan that failed: retry or spawn | A4: `failed` holds the spawn, `incomplete` does not | 6.0; section 9; W5 |
@@ -3413,8 +3305,8 @@ answered. "Not a rule" is said where the fault was in the plan or a test.
 | The event layouts lacked `boot`; the unit of a start on Linux | Not a rule: 4.3's table was not carried | 4.3; P3 |
 
 Of the first review's findings the second left five not closed: the empty environment (P1), the sweep before a spawn
-without foreign controls (V1), the deadline's effect (V8), the entry's attribution (U3
-(b), inputs.md 2.4), and the machine service as a target (T9).
+without foreign controls (V1), the deadline's effect (V8), the entry's attribution (U3,
+inputs.md 2.4), and the machine service as a target (T9).
 
 **A listed marker** is `name=value`, split at the first `=` (a value may hold one); it is
 empty for a process tied without a marker.
@@ -3458,6 +3350,26 @@ reviewed four times: after the first review it was rewritten whole from its base
 and after the second, the third and the fourth it was changed only where a rule had not
 been applied to its end.
 Nothing below is an exception added for a finding.
+"The mark" in this plan is the entry made begun, durable before the write (4.2); an
+answer's and a stop's result is its entry's ([delivery.md](delivery.md) section 4).
+
+**Whose part is whose.** The slice's branch builds the adapter and merges with the core
+of the new delivery piece ([services.md](services.md) 11.3, part (h)), not on the
+present core. **Until then it is built and tested against the present core**, changed in
+the commit that changes the seam by the least that compiles: it takes `Unusable` and
+`Usable` as it took the quota's two facts (its mark set and ended), never calls `ask`,
+and has no look of its own. Nothing of that is released.
+
+| | Is | Built |
+|---|---|---|
+| **The adapter's** | Commits 5 to 7: the Codex adapter behind the seam of section 10. Of delivery it gives facts and writes what it is asked: `Echo`, `ModelOutput`, `Refused`, `TurnEnded`, `Unusable {reason, text}` before the end of the turn that failed so, `Usable`, and `ask(reason)`. It keeps no entry, no note and no timer, and decides no result | On the branch, now. Cases: T (but T11 and the core's half of T12), A, R, Q, D |
+| **The core's** | The entries and their results (4.1, 4.2), "free" and the order (4.4), a message's `effect` at `ModelOutput` and `no_output` at a turn's end without one, the note that the harness cannot be used and the look once a minute (8.2), the frames `give`, `entry`, `unusable`, `usable` (3.3, 3.4), the session's guide taken at a message's `effect` | With part (h). Cases: N1 to N9, and what K, H and G say of an entry |
+| **Both, at the merge** | The whole sidecar on the real binary; the Codex adapter with part (h)'s core | Cases X1 to X6; T11; of T12 what goes through the core (`no_output`, `effect` at the item's start) |
+
+Commits 1 to 4 were made on the present core, and the removal, the first of what is
+left, is made on it too. Where a row below says
+what they built of delivery (the present code's outcome and its words), part (h)
+replaces it; what they built of requests (rule E) stays.
 
 **Where the slice stands** (this revision, the one made after the measuring). Commits 1
 to 3 are merged, and commit 4 is merged as the use cases (`tests/codex_real.rs`): 27
@@ -3474,7 +3386,7 @@ options a command approval offers ("not triggered"; *found*, exactly three); `pr
 rewritten, and the parts "What follows from M", "The command's process", "A model's
 question" and "Whether the question feature is on" are written anew.
 
-**Revised again by the user's decision 169** (2026-12-06): **workriver does not verify
+**Revised again by the user's decision of 2026-12-06 on answers** (2026-12-06): **workriver does not verify
 what the harness did with an answer.** The revision after the measuring had a rule P
 (an answer's record claims what was observed of its item or its turn), the words
 `Proved` and `Unproved`, a version gate (decision 161) and cases for each. All of it
@@ -3488,7 +3400,7 @@ matter, already there: the whole path of an answer in the core (`What::Answer`, 
 before the write, `Adapter::answer`, the adapter's words about a request, `settle_all` at a
 death or a close); `form` and an unknown `kind` carried whole; `raw` and
 `frame` rows; a `tool` row's `pid` with the walk that lets `start`, `sid` and `leader` be
-written; `Quota` and `QuotaBack` in the core; the fake harness and its two rigs (the core
+written; the quota's facts in the core (they become `Unusable` and `Usable` with the seam of section 10); the fake harness and its two rigs (the core
 driven a step at a time, and real processes). **Not there**: any adapter but the fake,
 and any table that picks one; a request that holds nothing, a limit, `expires`; `guide`
 in any row, `usage` and `diff` in a `turn` row's writer beyond the last usage; `leave`;
@@ -3516,12 +3428,12 @@ No row is added or changed, and no frame's handling.
 
 Three, and the cases are derived from them. Each is forced by a decision or by a fact.
 (A fourth, rule P, said what an answer's record may claim of what the harness did
-with it. It went with decision 169: the record claims nothing of that.)
+with it. It went with the decision of 2026-12-06 on answers: the record claims nothing of that.)
 
 | # | Rule | Forced by |
 |---|---|---|
-| **C** | **The adapter says what is so of the harness; the core decides what follows for the record. Neither does the other's part, and what one needs of the other crosses by one named entry of the adapter's interface.** The core reads no `kind`, no option and no frame, and concludes nothing about a harness from what it saw; the adapter keeps no record and decides no outcome. Nothing reaches the adapter by a side way (the process's environment, a file) and nothing it must know is left on the other side | Section 5's first paragraph and section 10 (N3 adds an adapter and nothing else). The fact that what ends a request is the harness's own frame (Codex's `serverRequest/resolved`, or the reply to a call of ours), so a rule in the core that read frames, items or turns would be wrong for the next harness: N2.1's was. The fact that two things 5.1 and 8.2 need were on the wrong side with no way across (the agent's token and the final PATH: in the host; the data service's `more`: in the core) |
-| **E** | **workriver records what it did and what the harness said, and concludes nothing from what the harness did afterwards.** For an answer that is: not written, and why; marked; its exchange with the harness complete, or refused. A request is open until its answer's exchange is complete, the harness says it is over, or its start is gone, whichever comes first; it is settled once, and an answer marked for it gets its one outcome in that step. **No part of this needs what one harness alone gives**: every word is one a JSON-RPC exchange has, or one an adapter may never say. The end of a turn or of an item names no request; time names none, but for the one limit where no event can ever come | The user's decision 169 («为什么要去证实不证实？ 结束 把状态传过 画面上的agent页面能看到 teamlead也能看到交付物 不是吗？»): what the harness did with an answer is seen in the agent's output and in what the agent delivers. Measured: `serverRequest/resolved` came before the turn's end in races where the answer was not taken (4 of 8 on 0.172.0; M18), so that frame says the request is over and nothing of the answer; and it came after the turn's end in every unanswered control, so a turn's end says nothing of a request (5.5). The user's requirement of 2026-12-06 («现在workriver用到的接口 都必须acp能实现»): what workriver uses of a harness must be something ACP can provide, so an answer cannot wait for a frame ACP does not have. Decisions 87 (events first) and 100 (the one limit) |
+| **C** | **The adapter says what is so of the harness; the core decides what follows for the record. Neither does the other's part, and what one needs of the other crosses by one named entry of the adapter's interface.** The core reads no `kind`, no option and no frame, and concludes nothing about a harness from what it saw; the adapter keeps no record and decides no outcome. Nothing reaches the adapter by a side way (the process's environment, a file) and nothing it must know is left on the other side | Section 5's first paragraph and section 10 (N3 adds an adapter and nothing else). The fact that what ends a request is the harness's own frame (Codex's `serverRequest/resolved`, or the reply to a call of ours), so a rule in the core that read frames, items or turns would be wrong for the next harness: N2.1's was. The fact that what 5.1 needs was on the wrong side with no way across (the agent's token and the final PATH: in the host) |
+| **E** | **workriver records what it did and what the harness said, and concludes nothing from what the harness did afterwards.** For an answer that is: not written, and why; marked; its exchange with the harness complete, or refused. A request is open until its answer's exchange is complete, the harness says it is over, or its start is gone, whichever comes first; it is settled once, and an answer marked for it gets its one outcome in that step. **No part of this needs what one harness alone gives**: every word is one a JSON-RPC exchange has, or one an adapter may never say. The end of a turn or of an item names no request; time names none, but for the one limit where no event can ever come | The user's the decision of 2026-12-06 on answers («为什么要去证实不证实？ 结束 把状态传过 画面上的agent页面能看到 teamlead也能看到交付物 不是吗？»): what the harness did with an answer is seen in the agent's output and in what the agent delivers. Measured: `serverRequest/resolved` came before the turn's end in races where the answer was not taken (4 of 8 on 0.172.0; M18), so that frame says the request is over and nothing of the answer; and it came after the turn's end in every unanswered control, so a turn's end says nothing of a request (5.5). The user's requirement of 2026-12-06 («现在workriver用到的接口 都必须acp能实现»): what workriver uses of a harness must be something ACP can provide, so an answer cannot wait for a frame ACP does not have. Decisions 87 (events first) and 100 (the one limit) |
 | **M** | **Nothing is built on a behaviour of Codex until a use case run against the real binary has shown it.** The case says what Codex is given and what is expected; its verdict, for each version it was run on, is one line of that version's list. **The case is the evidence, and nothing of a run is kept.** One case shows what it triggered and saw, and nothing more: what it did not trigger is "not triggered"; what it did not see before its window ended is "unknown"; a point no counter-frames can be written for is baseline only. None of the three is built on, and none is read as "does not happen". What is not shown takes the cautious branch that already exists (a refusal, a notice, no mapping) and gets no branch of its own | The user's decision 167. The user's rule for this design (an assumption the plan rests on becomes a first step that tests it; what is measured is kept apart from what is assumed). The fact that a kept frame of an old version shows only that the code still reads that old version |
 
 ##### What follows from C
@@ -3529,7 +3441,7 @@ with it. It went with decision 169: the record claims nothing of that.)
 - **One predicate, "a request the harness waits on"**, replaces "a request is open" in
   the three places that read it for what is under way: `under_way`, the state `blocked`,
   and whether a span begins or stays open (4.5). Everything else about a request
-  (`pending_added`, `hello.pending`, `take.open`, one answer, its settling, `gone` with
+  (`pending_added`, `hello.pending`, one answer, its settling, `gone` with
   its start)
   reads that it is open and nothing more. The adapter says which it is with the fact
   (`holds`); no branch names a kind.
@@ -3546,7 +3458,7 @@ with it. It went with decision 169: the record claims nothing of that.)
 - **The guide: the core knows which guide a session holds, the adapter knows how to give
   one** (*proposed* split; 5.1's table is the behaviour). Which guide the session holds
   is a matter of record (the `launch` row of the start that made the thread, the `prompt`
-  row of a confirmed action), so the core keeps it and asks the adapter to put this
+  row of a message that took effect), so the core keeps it and asks the adapter to put this
   binary's guide before a prompt while they differ; how a guide reaches the model at a
   start and before a prompt is the harness's own way.
 - **`usage` and `diff` come with the fact of a turn's end.** The core stores what it is
@@ -3555,16 +3467,16 @@ with it. It went with decision 169: the record claims nothing of that.)
   The fake is not in it: the tests add it.
 
 **The entries, whole.** Everything that crosses between the adapter and the rest, and
-the one way each crosses. The two in bold are new here (*proposed* names); without them
-5.1's environment and 8.2's reads cannot be built as those sections say.
+the one way each crosses. The one in bold is new here; without it 5.1's environment
+cannot be built as that section says.
 
 | What crosses | From, to | The one entry |
 |---|---|---|
 | A prompt (with the guide, when the core asks for it), a stop, an answer | Core to adapter | `prompt`, `stop`, `answer` |
-| What a line of the harness says; what a timer of the adapter's gives | Adapter to core | The facts of `read` and of `timer` |
+| What a line of the harness says | Adapter to core | The facts of `read` |
 | The harness's program and arguments | Adapter to host | `command` |
 | **The environment the harness is started with**: `WORKRIVER_TOKEN`, `WORKRIVER_AGENT`, `WORKRIVER_HOME`, `WORKRIVER_PORT` and the final `PATH` | Host to adapter | **The adapter is made with it.** The host builds these five once (one function beside the harness's start, from the agent's token it took out of its own environment and from `launch.json`; the final `PATH` is the one it already computes, its own directory before the launch's) and uses that one value twice: to start the harness's process, and as the second argument of the function that makes the adapter. So what 5.1 sets in `shell_environment_policy.set`, at a start and at a resume, is by construction what the harness's own process has. **Neither the host nor the core writes the value anywhere of its own**: not into `launch.json`, not into a row either of them makes, not into a log; its `Debug` prints the names only. That is a statement about what workriver writes, not about what the harness sends back: a frame the harness returns is kept as received (decision 98) whatever is in it, which is M4's matter (it found that neither reply gives the environment back) |
-| **"Something waits for this agent, and the quota keeps it back"** | Core to adapter | **`Adapter::waits`**, called by the core each time it reads `more` while its quota mark is set, and never otherwise. What the adapter does with it is 8.2's table and its own: one read, at most one a minute, and the 30-minute read from then on while no `until` is known. With no such call it reads only at `until` and at a push. The default does nothing (a harness that says by itself when the quota is back needs none) |
+| That the harness cannot be used now, and the question whether it can be used again | Adapter to core; core to adapter | The fact `Unusable {reason, text}` (`quota`, `sign_in`), given at the error and before the `TurnEnded` of the turn that failed so; the turn's end carries no reason. `ask(reason)`: the adapter writes the harness's own read for that reason and returns true, and gives `Usable` when the read says so; false when it has none, and the core tries with the message (8.2, section 10). Codex: `account/rateLimits/read`, for `quota`. The adapter keeps no timer and no schedule: the minute is the core's |
 | How the harness is asked to exit | Core to adapter | `leave` (below) |
 
 ##### What follows from E
@@ -3587,17 +3499,18 @@ puts one input into the loop's queue, `Written {action}`, the way a failed write
 reported from there already (its `failed` callback, which becomes `InputBroken`).
 Queued is not written: a write still in the queue when the harness goes, when the
 pipe fails or when a close fences it gives no `Written`, ever. So a death after the
-queueing and before the bytes are out leaves the mark alone: "in doubt" (`gone`),
-`unknown`. The thread already tells a waiting caller whether a write was written
+queueing and before the bytes are out leaves the entry begun and without a result:
+`unknown`, said by the sidecar when the harness is gone, and by the agent's next start
+from the file when the sidecar is (4.2). The thread already tells a waiting caller whether a write was written
 whole (`write_acked`, which the tests' fail point uses); `Written` is that word, sent
 to the loop without anyone waiting. **The thread sends it for every write that names
 an action** (it knows no kinds); **the core acts on it for an answer (below) and for a stop**,
-whose outcome `done`, interrupted, it then gives if the span's end has not given it
+whose outcome `effect`, it then gives if the span's end has not given it
 already (4.5); it drops it for a prompt, which no write settles.
 
 Nothing else is a word about a request or its answer: not an item's start or end, not
 a turn's end, not the order of two frames. **What the harness did with an answer is
-its output, and workriver draws no conclusion from it** (decision 169).
+its output, and workriver draws no conclusion from it** (the decision of 2026-12-06 on answers).
 
 **Checked against ACP** (the user's requirement: what workriver uses of a harness
 must be something ACP can provide). A request with its options and what it is about:
@@ -3607,9 +3520,8 @@ An answer: the response. The request over with no answer: the adapter's own
 a request that holds nothing are said by an adapter that has them and by no other;
 the `denied` card is Codex's, and no rule needs it. The adapter's own number of a
 request, and "an answer is written only when its reply can name one call", are
-JSON-RPC's. A prompt's evidence is the same on every harness: the echo, or the model's first
-output after the prompt ([delivery.md](delivery.md) section 5); a harness with no echo
-has the second alone.
+JSON-RPC's. A prompt's evidence is the same on every harness
+([delivery.md](delivery.md) section 5).
 
 **What each word names.** A request's identity in the record is the `seq` of its
 `request` row (5.5). The harness's own id is not one: it is used again across launches,
@@ -3637,15 +3549,13 @@ written, and that is known before the mark, so the answer is never marked.** The
 is asked for an answer's write before the core marks the answer, in the order a stop
 has (`core/mod.rs`, `stop`): the adapter fills `Out`, of which nothing has
 reached the harness; with a write in it the core notes the request answered, marks the
-row `possibly_issued`, commits, and only then gives the write to the harness; with none
+entry begun, commits, and only then gives the write to the harness; with none
 there is no mark. An adapter writes for every answer it
 can address (the `denied` card's too), so no write means no attempt. The adapter logs
-why, and the outcome is "not written", `cannot_read`: the answer does not fit its
+why, and the entry ends `not_done`, `cannot_read`, never begun: the answer does not fit its
 request as the harness holds it.
 No word is added, on the wire or to the adapter's two, and neither of the two is said.
-The row stays `accepted`. The delivery goes by [delivery.md](delivery.md) row 14a (B4:
-an attempt recorded and known not made): the answer ends `moot`, `cannot_read`. Neither
-request is moved: both stay open with no answer written, each holds or not by its own
+Neither request is moved: both stay open with no answer written, each holds or not by its own
 `holds`, and both cards stay open. A second answer the core reads for either while both
 still await a reply gets the same outcome.
 
@@ -3671,30 +3581,29 @@ The core does not choose: it finds the open request that has the number a word
 carries, and a number no open request has is the table's "nothing".
 
 **The core's table**, whole. A request is open with no answer marked; open with an
-answer marked (`possibly_issued`) that has no outcome; or settled. It is
+answer begun that has no result; or settled. It is
 settled once, its `settled` row says how, and **an answer marked for it gets its one
 outcome in the step that settles it**:
 
 | The core is told | Open, no answer marked | Open, an answer marked | Settled |
 |---|---|---|---|
-| `Written`: the answer's write is done | — | No reply is to come: the answer `done`, `Answered`; the request `settled` `answered`. One is to come: nothing | Nothing |
-| `Resolved` | `settled` `withdrawn` | The answer: `done`, `Answered`. The request: `settled` `answered` | Logged, nothing |
-| `AnswerRefused` | Logged, nothing | The answer: `refused`. The request: `settled` `withdrawn` | Logged, nothing |
+| `Written`: the answer's write is done | — | No reply is to come: the answer `effect`; the request `settled` `answered`. One is to come: nothing | Nothing |
+| `Resolved` | `settled` `withdrawn` | The answer: `effect`. The request: `settled` `answered` | Logged, nothing |
+| `AnswerRefused` | Logged, nothing | The answer: `not_done`, `refused`. The request: `settled` `withdrawn` | Logged, nothing |
 | Its limit (a request that has one) | `settled` `withdrawn` | Nothing: the word that ends it is still to come | Nothing |
-| The harness's death; a close | `settled` `gone` | The answer: "in doubt" (`gone`). The request: `settled` `gone` | Nothing |
+| The harness's death; a close | `settled` `gone` | The answer: `unknown`. The request: `settled` `gone` | Nothing |
 
-`done`, `Answered`, says: the answer's exchange with the harness is complete, or the
-harness said that its request is over. "In doubt" (`gone`) says: the answer was
+`effect` says: the answer's exchange with the harness is complete, or the
+harness said that its request is over. `unknown` says: the answer was
 marked, and the harness went before either. Neither says what the harness did with
 the answer. A request
 is not settled by its turn's end, and nothing moves a settled request or an answer
-that has its outcome: a `serverRequest/resolved` that Codex sends after an approval
+that has its result: a `serverRequest/resolved` that Codex sends after an approval
 was answered finds the request settled, and is logged.
 
-**Removed by decision 169**, from what commits 1 to 3 built: the words `Proved` and
-`Unproved`; the second table, of an answer "in doubt" whose request was settled, with
-the core's memory of such answers and the proof that came late; "in doubt" (`no_echo`)
-for an answer, and with it the value `no_echo`, which nothing else writes (4.4); the
+**Removed by the decision of 2026-12-06 on answers**, from what commits 1 to 3 built: the words `Proved` and
+`Unproved`; the second table, of an answer `unknown` whose request was settled, with
+the core's memory of such answers and the proof that came late; the
 condition "resolved, an answer written, holds nothing, still open": a request is
 settled when its answer's exchange is complete, so its agent is not `blocked` while what
 was approved runs. The code is "The removal", under "The commits".
@@ -3727,8 +3636,8 @@ unknown), and nothing showed that it cannot.
 | 1 | The question's frame, in a turn | `Request`, `holds: true` | Open: `pending`, the agent `blocked`, under "needs you" | — |
 | 2 | Items of that turn start and complete; no `resolved` | Each item as any item is said | **Open, as before.** No frame named it. The agent stays `blocked` (4.5: a request the harness waits on is open) **and its output grows**: the page shows both, and the card is still answerable | — |
 | 3 | That turn's `turn/completed` | `TurnEnded` | **Open.** The span stays open and `blocked` (4.5) | — |
-| 3a | Only if Codex sends it: `serverRequest/resolved` of the question, then or later | `Resolved` | `settled` `withdrawn`: by its own frame, not by the end. The span ends: `idle`, `free` | An answer that arrives after it: `{"not_written":"request_ended"}`, `moot`, "not delivered: the request has ended" |
-| 4 | Otherwise an answer is read, in that turn or after it; the mark; the result is written, and the write is done | — | `settled` `answered`. The span ends | `{"done":"answered"}`, `effect`, "answered" with what he chose |
+| 3a | Only if Codex sends it: `serverRequest/resolved` of the question, then or later | `Resolved` | `settled` `withdrawn`: by its own frame, not by the end. The span ends: `idle`, `free` | An answer that arrives after it: `not_done`, `request_ended`, "not delivered: the request has ended" |
+| 4 | Otherwise an answer is read, in that turn or after it; the mark; the result is written, and the write is done | — | `settled` `answered`. The span ends | `effect`, "answered" with what he chose |
 | 5 | `serverRequest/resolved` of the question, if Codex sends it | `Resolved` | Settled: logged, nothing | Nothing |
 
 **What this history costs, stated**: from step 2 to step 3a or 4 a live agent that is
@@ -3805,7 +3714,7 @@ recording of" a measuring case.
 Decision 161 (the user's, 2026-12-05) held back what is concluded from a measured
 behaviour for a start whose harness reported another version than the measured
 one. **The user removed it on 2026-12-06** («去掉»), with the proof of an answer that it
-mostly guarded (decision 169). What stood behind it, and what each needs now:
+mostly guarded (the decision of 2026-12-06 on answers). What stood behind it, and what each needs now:
 
 | Was gated | Now | Does it need a version |
 |---|---|---|
@@ -3836,8 +3745,8 @@ null at `item/started` and present at `item/completed`; the approval request car
 none. What the number is was not established (it was not looked for in Codex's source).
 It is mapped to nothing and stays in `raw`.
 
-Nothing is judged from the rows a dead start wrote in the agent's file: not what became of a thing handed to it, not which processes it left (the user's decision of 2026-12-06,
-«b»). The file is the agent's: rows not yet sent are sent, and the next start goes on writing it. `harness.json` and `launch.json` are records of processes and are read as before. So what finds what a Codex command left is:
+Which processes a dead start left is not judged from the rows it wrote in the agent's file (the user's decision of 2026-12-06,
+«b»). `harness.json` and `launch.json` are records of processes and are read as before. So what finds what a Codex command left is:
 
 | The tie | Shown by | Finds | Does not find |
 |---|---|---|---|
@@ -3869,7 +3778,7 @@ by which way that terminal showed that question is not known. What is known is w
 | The point | Expected here | 0.174.0 | What follows |
 |---|---|---|---|
 | `isBlocking` (Q1, Q2, Q3) | `holds` was to be read from it, "unless Q2 contradicts it" | `false` in every question frame: in the three answered runs, where the further work ran, and in the unanswered one, where nothing more happened within the window | **The field is not read**: it was the same where the turn went on and where it did not, so it tells nothing apart. What `holds` should be was not measured: the adapter gives `true`, by choice (rule C). No blocking question could be made to compare (baseline only) |
-| What shows an answer was taken (Q3) | A frame after the answer that names the request or its item, absent from the control | **None.** Only `resolved`, which the control has too. The answer was in the call's output to the model, which no client reads | Nothing claims it (decision 169): the record of a question's answer says that it was written and that Codex then closed the request, as for any answer. M8 shows why nothing more could be said: `resolved` and a completed turn also followed an error reply |
+| What shows an answer was taken (Q3) | A frame after the answer that names the request or its item, absent from the control | **None.** Only `resolved`, which the control has too. The answer was in the call's output to the model, which no client reads | Nothing claims it (the decision of 2026-12-06 on answers): the record of a question's answer says that it was written and that Codex then closed the request, as for any answer. M8 shows why nothing more could be said: `resolved` and a completed turn also followed an error reply |
 | A question with no choices (Q1) | A text field alone | Refused by Codex before it is asked: "requires non-empty options" (not triggered, baseline only) | Every question that arrives has choices. The form keeps `options?` optional: it is workriver's and N3's too |
 | A secret question (Q1) | `isSecret: true`, and the adapter refuses it | **`isSecret: false`**: the model's `is_secret` is not carried | The refusal stays (a frame that says secret is refused) and never fires on 0.174.0. A question the model meant as secret is shown and its answer stored: OPEN 23 |
 | An answer after the turn completed (Q4) | Unknown; history 2 was written for it | No turn completed with its question open within the window: unknown | Nothing is built for it. If it ever happens, rule E's tables say what follows (below) |
@@ -3928,30 +3837,36 @@ makes untrue. Lines are estimates: source, then tests.
 
 | # | Where (`crates/workriver-sidecar` unless said) | Adds | Deletes | Cases | Lines |
 |---|---|---|---|---|---|
-| 1 | `src/adapter.rs`, `src/core/facts.rs`, `src/core/mod.rs`, `src/testing.rs`; `tests/core.rs`, `tests/invariants.rs`; `crates/workriver/tests/sidecar_delivery.rs` and `crates/workriver/tests/consumer.rs` | **Merged. The core settles by the adapter's word alone**, with no inference of its own. (As merged it has four words and two tables; the removal leaves the two words and the one table of rule E.) `Asked.instance`, the adapter's number of a request: kept by the core with the request, given back to the adapter with the answer (a field of `HarnessRequest`, which gets no `seq`), and carried by every word, each found by it. The set of the requests owed a `resolved`, per harness's id, as one type beside the trait, used by the fake; the same type says whether a reply of an id can name one call, and the fake writes no answer line when it cannot. **The core asks the adapter for an answer's write before the mark** (the order `stop` has): no write is "not written", `cannot_read`, with no mark and the request not noted answered. `Fact::Withdrawn` renamed `Fact::AnswerRefused`, the fake's line with it. **In the fake, the harness's id (`req`) and the adapter's number (`instance`) are two fields and neither stands for the other; no line has a `seq`**: the fake adapter numbers the `request` lines it reads; its answer line carries both; the parser reads `instance`, and never `req`, from the refusal, and `req`, and never `instance`, from `resolved`, which goes through the set. At least one case of each crate uses a request whose `req` and `instance` differ in value, so that a line read by the wrong one fails | `Fact::ItemStarted` and its arm (**not `ModelOutput`**); `Open.resolved`; the core's two inferences from a turn's end; the fake's line `item` | K1 to K6, as they then were | 100 − 90; 350 |
-| 2 | `src/adapter.rs`, `src/core/` (`mod.rs`, `facts.rs`), `src/host/mod.rs` (the timer), `src/testing.rs`; `tests/core.rs`, `tests/invariants.rs`, `tests/process.rs` | **A request that holds nothing, and a limit.** `Asked.holds` and `Asked.expires` (a duration); the three places of rule C's predicate read it from commit 1. `Timer::Request(seq)`; the `request` row's `expires` (the row's `at` plus the limit: `at` is a text the loop gives the core with each input, so the core adds a duration to a time it was given and still reads no clock); the limit's row of the table. The fake's `request` line takes `holds` and `expires_ms`; the model of the invariants test makes such requests, and its invariants `busy`, `take` and `span` read the predicate | Nothing | H1 to H7 | 160; 450 |
-| 3 | `src/adapter.rs` becomes `src/adapter/mod.rs`; `src/launch.rs`, `src/core/`, `src/file.rs` (one read), `src/host/` (`mod.rs`, `harness.rs`, `input.rs`), `src/testing.rs`; `tests/core.rs`, `tests/process.rs`; **`crates/workriver`: every literal of the sidecar's `Launch`** (`src/agents/sidecars/files.rs`, and any merged by then) | **What crosses, beyond requests** (the entries of rule C). `Fact::Up.guide` (the hash of the guide a new session was given, none for a resumed one); `Adapter::prompt` takes the guide to put first, when the core asks for it; the core keeps the session's guide (from `Up`, else, for the session its launch resumes, from the one read of the file at its start: the last `launch` or confirmed `prompt` row of that session that has one, read newest first over the three kinds' index and no further back than that answer) and writes `guide` in the `launch` and `prompt` rows; an echo of a prompt that carried it makes it the session's. `Launch.guide` (`{hash, text}`, optional: absent, nothing is given and no row has one). `Fact::TurnEnded.diff`; `usage` and `diff` written in the `turn` row: the span's last harness turn's, when that turn reported its end, and none when it did not (rule C: never an earlier one's). **The environment**: built once by the host, used for the harness's start and given to the function that makes the adapter (`Make` takes the launch and it). **`Adapter::waits`**, and the core's call of it at `more`. **`Adapter::leave`**, called by the core when it reads a close, its bytes given with the effect that ends the harness (**the seam with N2.3**) and written as "`leave`, bounded" says below. `adapter::make(harness, …)` and `adapter::second_marker`, the table, empty. (As merged, `second_marker` also took the version at every asker; the removal takes it out.) The product's function still names nothing (commit 7 gives it the table); the tests' function names a marker, which is what S2 and S3 are driven with | Nothing | G1 to G4, L1 to L3, C1, C2, S2, S3 | 300; 450 |
+| 1 | `src/adapter.rs`, `src/core/facts.rs`, `src/core/mod.rs`, `src/testing.rs`; `tests/core.rs`, `tests/invariants.rs`; `crates/workriver/tests/sidecar_delivery.rs` and `crates/workriver/tests/consumer.rs` | **Merged. The core settles by the adapter's word alone**, with no inference of its own. (As merged it has four words and two tables; the removal leaves the two words and the one table of rule E.) `Asked.instance`, the adapter's number of a request: kept by the core with the request, given back to the adapter with the answer (a field of `HarnessRequest`, which gets no `seq`), and carried by every word, each found by it. The set of the requests owed a `resolved`, per harness's id, as one type beside the trait, used by the fake; the same type says whether a reply of an id can name one call, and the fake writes no answer line when it cannot. **The core asks the adapter for an answer's write before the mark** (the order `stop` has): no write is `not_done`, `cannot_read`, with no mark and the request not noted answered. `Fact::Withdrawn` renamed `Fact::AnswerRefused`, the fake's line with it. **In the fake, the harness's id (`req`) and the adapter's number (`instance`) are two fields and neither stands for the other; no line has a `seq`**: the fake adapter numbers the `request` lines it reads; its answer line carries both; the parser reads `instance`, and never `req`, from the refusal, and `req`, and never `instance`, from `resolved`, which goes through the set. At least one case of each crate uses a request whose `req` and `instance` differ in value, so that a line read by the wrong one fails | `Fact::ItemStarted` and its arm (**not `ModelOutput`**); `Open.resolved`; the core's two inferences from a turn's end; the fake's line `item` | K1 to K6, as they then were | 100 − 90; 350 |
+| 2 | `src/adapter.rs`, `src/core/` (`mod.rs`, `facts.rs`), `src/host/mod.rs` (the timer), `src/testing.rs`; `tests/core.rs`, `tests/invariants.rs`, `tests/process.rs` | **A request that holds nothing, and a limit.** `Asked.holds` and `Asked.expires` (a duration); the three places of rule C's predicate read it from commit 1. `Timer::Request(seq)`; the `request` row's `expires` (the row's `at` plus the limit: `at` is a text the loop gives the core with each input, so the core adds a duration to a time it was given and still reads no clock); the limit's row of the table. The fake's `request` line takes `holds` and `expires_ms`; the model of the invariants test makes such requests, and its invariants `busy` and `span` read the predicate | Nothing | H1 to H7 | 160; 450 |
+| 3 | `src/adapter.rs` becomes `src/adapter/mod.rs`; `src/launch.rs`, `src/core/`, `src/file.rs` (one read), `src/host/` (`mod.rs`, `harness.rs`, `input.rs`), `src/testing.rs`; `tests/core.rs`, `tests/process.rs`; **`crates/workriver`: every literal of the sidecar's `Launch`** (`src/agents/sidecars/files.rs`, and any merged by then) | **What crosses, beyond requests** (the entries of rule C). `Fact::Up.guide` (the hash of the guide a new session was given, none for a resumed one); `Adapter::prompt` takes the guide to put first, when the core asks for it; the core keeps the session's guide (from `Up`, else, for the session its launch resumes, from the one read of the file at its start beside the entries (4.2): the last `launch` row, or `prompt` row of a message that took effect, of that session that has one, read newest first over the three kinds' index and no further back than that answer) and writes `guide` in the `launch` and `prompt` rows; a message that carried it and took effect makes it the session's (as merged: at its echo; at its `effect` with part (h)). `Launch.guide` (`{hash, text}`, optional: absent, nothing is given and no row has one). `Fact::TurnEnded.diff`; `usage` and `diff` written in the `turn` row: the span's last harness turn's, when that turn reported its end, and none when it did not (rule C: never an earlier one's). **The environment**: built once by the host, used for the harness's start and given to the function that makes the adapter (`Make` takes the launch and it). **`Adapter::leave`**, called by the core when it reads a close, its bytes given with the effect that ends the harness (**the seam with N2.3**) and written as "`leave`, bounded" says below. `adapter::make(harness, …)` and `adapter::second_marker`, the table, empty. (As merged, `second_marker` also took the version at every asker; the removal takes it out.) The product's function still names nothing (commit 7 gives it the table); the tests' function names a marker, which is what S2 and S3 are driven with | Nothing | G1 to G4, L1 to L3, C1, S2, S3 | 300; 450 |
 | 4 | `tests/codex/` (support), `tests/codex_real.rs`, `src/adapter/codex/VERSION`; `Cargo.toml` (dev) | **Merged. The use cases; no adapter.** The scripted Responses stream (`tests/codex/stream.rs`: a local HTTP server of the tests that plays a case's script and keeps, in memory, every request it was sent: its receiving end is what a case reads to know what the model was given); a JSON-RPC client of the tests over the real binary's pipes; a role of the tests' binary that is a stdio MCP server; the temporary `HOME` and `CODEX_HOME`; points, verdicts and the one window (`point.rs`); the list by version (`expected.rs`); the guard that every checked point can fail. **Cases M1 to M21 and Q0 to Q4** (as merged, also the ten runs of the feature list, which "The removal" takes out). Nothing is written to the repository by a run | Nothing | M1 to M21, Q0 to Q4 | 0; 4,960 as merged |
-| R | "The removal", below: the sidecar crate's `adapter/mod.rs`, `core/`, `protocol.rs`, `testing.rs`, `adapter/codex/VERSION` and tests; `crates/workriver`: the askers of a second marker, and the tests that write the fake's lines | **The removal (decision 169, and the second marker), before commit 6.** Rule E's one table as `Core::resolved` and one function for a refusal: an answer is `done`, `Answered`, and its request settled `answered`, in one step, at `Written` when no reply is to come, or at `Resolved`; `Input::Written` and the adapter's word of the answer's shape are added | `Fact::Proved`, `Fact::Unproved`, the core's `Word` and `word`, the set of answers "in doubt" and the late proof, `Doubt::NoEcho`, the state "resolved, an answer written, holds nothing", the version at every asker of a second marker, `VERSION` | K1 to K6, H3, H7, H8, S1 to S3, as they read now | 30 − 150; 150 − 350 |
-| 5 | `src/adapter/codex/` (`mod.rs`, `wire.rs`, `session.rs`, `turns.rs`, `items.rs`, `quota.rs`); `tests/codex.rs` (Lines); `tests/codex_real.rs` and `tests/codex/` (the Real cases of the adapter, and their rig) | **The adapter without requests**: 5.1 to 5.4, 5.8 and 8.2's facts. `wire`: our calls' ids and their replies, the encoding. `session`: the handshake, `thread/resume` and its fall back to `thread/start`, **an error reply to `thread/start` as the launch's failure with Codex's own message as its reason** (5.1), the mode's three parameters, **the tool shell's environment from the value the adapter was made with**, the marker forwarded to stdio MCP servers (6.2), and the guide. Nothing reads the version ("The version"). `turns`: `turn/start` with the action id, the echo and nothing else as its confirmation, the harness turn named once per id by whichever frame is first, `ModelOutput`, the interrupt and its two replies, the end with the last usage and diff. `items`: items to `message` (an asynchronous question among them, as the message it is), `reasoning`, `tool` (**no `pid`**: "The command's process"), deltas joined, `other`. `quota`: `Quota` at the usage error, the reads and `QuotaBack` (8.2's table: the adapter's timers, and `waits`). `models(path)`: the one exchange of 5.8, bounded; its caller is N2.6's. **The rig for Real cases of the product**: the tests' support runs the Codex adapter with the real core over the real binary's pipes, against the scripted stream, the adapter made directly (the table has no entry until commit 7) | Nothing | T1 to T10 | 950; 900 |
+| R | "The removal", below: the sidecar crate's `adapter/mod.rs`, `core/`, `protocol.rs`, `testing.rs`, `adapter/codex/VERSION` and tests; `crates/workriver`: the askers of a second marker, and the tests that write the fake's lines | **The removal (the decision of 2026-12-06 on answers, and the second marker), before commit 6.** Rule E's one table as `Core::resolved` and one function for a refusal: an answer is `effect`, and its request settled `answered`, in one step, at `Written` when no reply is to come, or at `Resolved`; `Input::Written` and the adapter's word of the answer's shape are added | `Fact::Proved`, `Fact::Unproved`, the core's `Word` and `word`, the set of answers `unknown` and the late proof, `Doubt::NoEcho`, the state "resolved, an answer written, holds nothing", the version at every asker of a second marker, `VERSION` | K1 to K6, H3, H7, H8, S1 to S3, as they read now | 30 − 150; 150 − 350 |
+| 5 | `src/adapter/codex/` (`mod.rs`, `wire.rs`, `session.rs`, `turns.rs`, `items.rs`, `quota.rs`); `tests/codex.rs` (Lines); `tests/codex_real.rs` and `tests/codex/` (the Real cases of the adapter, and their rig) | **The adapter without requests**: 5.1 to 5.4, 5.8 and 8.2's facts. `wire`: our calls' ids and their replies, the encoding. `session`: the handshake, `thread/resume` and its fall back to `thread/start`, **an error reply to `thread/start` as the launch's failure with Codex's own message as its reason** (5.1), the mode's three parameters, **the tool shell's environment from the value the adapter was made with**, the marker forwarded to stdio MCP servers (6.2), and the guide. Nothing reads the version ("The version"). `turns`: `turn/start` with the delivery's id, the echo and the model's first output given as the facts they are, the harness turn named once per id by whichever frame is first, `ModelOutput`, the interrupt and its two replies, the end with the last usage and diff. `items`: items to `message` (an asynchronous question among them, as the message it is), `reasoning`, `tool` (**no `pid`**: "The command's process"), deltas joined, `other`. `quota`: the usage error given as `Unusable {reason: quota, text}` before the failed turn's `TurnEnded`; `ask(quota)` writes `account/rateLimits/read`, and `Usable` is given when its reply has `ordinaryUsageAllowed` `true` and at nothing else (8.2); `ask` of any other reason writes nothing and returns false; no timer and no schedule. **`quota` is the one reason this commit knows**: no error of Codex is known to say that the sign-in expired (8.2), so until one is measured such a turn is an ordinary failed turn ([delivery.md](delivery.md) section 10). `models(path)`: the one exchange of 5.8, bounded; its caller is N2.6's. **The rig for Real cases of the product**: the tests' support runs the Codex adapter with the real core over the real binary's pipes, against the scripted stream, the adapter made directly (the table has no entry until commit 7) | Nothing | T1, T3, T5 to T9, the adapter's half of T12 (T11 and the rest of T12 at the merge) | 950; 900 |
 | 6 | `src/adapter/codex/` (`requests.rs`); `tests/codex.rs`, `tests/codex_real.rs` | **Requests** (5.5): the three approvals with their options as the request lists them and their ids, the diff copied from the item; a question as a `form`, `holds` true, one whose frame says secret refused; the six kinds refused, each with its own reply, an `other` row and a notice; **the adapter's part of rule E**: each of these answers is a reply, with none to come, so the core settles it at its write; `Resolved` at a `serverRequest/resolved` that names one request, by the set of commit 1 (it ends a request nobody answered); nothing said of a request at an item's end or a turn's end. It keeps, per request, its number, the harness's id and whether a reply was written, and nothing of the item, the turn or the option | Nothing | A1, A2, A5, A8, A10, A11, the two tables of 5.5, R1 to R3, Q5 to Q7 | 250; 600 |
-| 7 | `src/adapter/codex/` (`denied.rs`, `mod.rs`), `src/adapter/mod.rs` (the table's one entry); `crates/workriver`: the line where the runtime is made; `tests/codex.rs`, `tests/codex_real.rs` | **`auto`**: the `denied` request (holds nothing, 1 minute, one option), its answer as our call, with a reply to come, `Resolved` at the reply `{}`, `AnswerRefused` at an error, a timed-out review as a notice. The table's entry `codex`. The tests' binary gets the role "the sidecar's loop with the table's adapter", and **the whole sidecar is run on the real binary** (X1 to X5). The Live cases | Nothing | D1 to D5, S1, X1 to X5, V1 to V4 | 250; 450 |
+| 7 | `src/adapter/codex/` (`denied.rs`, `mod.rs`), `src/adapter/mod.rs` (the table's one entry); `crates/workriver`: the line where the runtime is made; `tests/codex.rs`, `tests/codex_real.rs` | **`auto`**: the `denied` request (holds nothing, 1 minute, one option), its answer as our call, with a reply to come, `Resolved` at the reply `{}`, `AnswerRefused` at an error, a timed-out review as a notice. The table's entry `codex`. The tests' binary gets the role "the sidecar's loop with the table's adapter", and **the whole sidecar is run on the real binary** (X1 to X6). The Live cases | Nothing | D1 to D5, S1, X1 to X6, V1 to V4 | 250; 450 |
 
 About 2,000 lines of source in all; commits 1 to 4 are merged. Of what is left the
 removal comes first, and commit 5 is the large one. None waits for an answer of the
-user's.
+user's. **Before commit 5 merges the seam is as section 10 has it**: `Adapter::waits`
+and the adapter's `timer` go, with `quota.rs`'s schedule (its `waiting` argument, the
+30 minutes, the reset time), and `Fact::Quota` and `Fact::QuotaBack` become
+`Fact::Unusable` and `Fact::Usable`; `ask` comes; what the present core does with them
+until the merge is said under "Whose part is whose". The cases N1 to N9 are the core's and
+are built with part (h), in `tests/core.rs`, with the fake adapter and the test's clock.
 
-**The removal, as a list for its implementer** (decision 169; one commit, the whole
-workspace green). It changes no frame's shape, no row's format and nothing of the
-delivery module: the data service reads the same `outcome` and `pending_settled` as before,
-and gets `{"done":"answered"}` at another moment.
+**The removal, as a list for its implementer** (the decision of 2026-12-06 on answers; one commit, the whole
+workspace green). It changes no row's format: the data service gets the answer's result
+at another moment. It is made on the present core, and the names below are the present
+code's; what of them carries a delivery's result to the data service is replaced by
+part (h).
 
 *Goes, in `crates/workriver-sidecar`:*
 
 - `src/adapter/mod.rs`: `Fact::Proved` and `Fact::Unproved`;
   `Adapter::second_marker` and `adapter::second_marker`, whole (6.2).
 - `src/core/facts.rs`: the enum `Word` and `Core::word`. `Core::resolved` becomes the
-  table's row: with an answer marked, that answer's outcome `done`, `Answered`, and
+  table's row: with an answer marked, that answer `effect`, and
   `settle(Answered)`; with none, `settle(Withdrawn)` as now. Its branch that sets
   `holds` false and leaves the request open goes. One function for
   `Fact::AnswerRefused`: with an answer marked, `refused` and `settle(Withdrawn)`;
@@ -3960,15 +3875,14 @@ and gets `{"done":"answered"}` at another moment.
   parameter of `settle_all` (it is `Gone` at both callers);
   `Core::second_marker`, and the scan for a second marker in `host/tied.rs` and
   `host/ending.rs`.
-- `src/protocol.rs`: `Doubt::NoEcho` (`{"in_doubt":"gone"}` is the one value left, its
-  shape unchanged; nothing but tests ever wrote the other). The doc of
+- `src/protocol.rs`: `Doubt::NoEcho` (nothing but tests ever wrote it). The doc of
   `Done::Answered` says what it now means: the answer's exchange with the harness is
   complete, or the harness said its request is over.
 - `src/testing.rs`: the fake's lines `proved` and `unproved`; the scripted process
   no longer writes `proved` after an answer line (a reply-shaped answer is settled by
   its write); the fake's `second_marker` and its `FAKE_SESSION`.
 - `Fact::Interrupted` and `Fact::NothingToInterrupt`, and the core's steps on them: a
-  stop's outcome is given at `Written` or at the span's end, and no reply to an
+  stop is `effect` at `Written` or at the span's end, and no reply to an
   interrupt is read for it.
 - `src/adapter/codex/VERSION`: the file. Nothing reads it.
 - `tests/codex_real.rs` and `tests/codex/`: the runs that set the question feature
@@ -3991,14 +3905,13 @@ and gets `{"done":"answered"}` at another moment.
   process that carries the second marker alone go with it.
 - The fake's lines written by hand: `tests/sidecar_delivery.rs` (`row_13`, and the
   random driver, which writes nothing where it wrote `proved`: the answer's own
-  `outcome` follows its write) and `tests/consumer.rs` (`row_13_an_answer_the_harness_took_is_effect`,
+  result follows its write) and `tests/consumer.rs` (`row_13_an_answer_the_harness_took_is_effect`,
   renamed for what it now shows, and the random play). No source file of `delivery`,
-  `inputs` or `agents/seam.rs` changes: `How::InDoubt` is mapped whole, and
-  `Settled::Answered` still gives `already_answered`.
+  `inputs` or `agents/seam.rs` changes with the removal.
 
-*Added: the one thing the rule needs that the code does not have* (the reviewer's
-point, the mark and the write done kept apart; and the user's requirement that
-nothing wait for a frame ACP does not send):
+*Added: the one thing the rule needs that the code does not have* (the mark and
+the write done kept apart; and the user's requirement of 2026-12-06 that everything
+used of a harness be reachable through ACP):
 
 - `Adapter::answer` says, with the write, whether a reply to it is to come (its
   return value; the fake has both shapes). The core keeps it with the open request's
@@ -4010,22 +3923,22 @@ nothing wait for a frame ACP does not send):
   return says nothing of the write. A write dropped from the queue (the fence of a
   close, a failed pipe, the harness's end) reports nothing. The
   core's one function for it: the action is an answer marked, without outcome, with
-  no reply to come: `done`, `Answered`, and `settle(Answered)`; anything else:
+  no reply to come: `effect`, and `settle(Answered)`; anything else:
   nothing.
 
 *Tests added, so that the removal is held:*
 
-- **K2**: an answer is `done`, `Answered`, at `Written` and not in the step of its
+- **K2**: an answer is `effect`, at `Written` and not in the step of its
   mark, and that is the same after an item that completed or was declined and after a
   turn that ended `completed` or `interrupted`. Turns red when the outcome is recorded
   before the write is done, or depends on anything read after it.
-- **K3**: the mark alone, then the harness's death: "in doubt" (`gone`).
-- **K3a**: bytes queued and not written, then the harness's or the sidecar's death:
-  no `Written`, the mark alone, `unknown`. Turns red when `Written` is given at the
+- **K3**: the mark alone, then the harness's death: `unknown`.
+- **K3a**: bytes queued and not written, then the harness's death: no `Written`, the
+  mark alone, `unknown`. Turns red when `Written` is given at the
   queueing.
-- **K4**: nothing after a close turns "in doubt" into `done`, and no request gets a
+- **K4**: nothing after a close turns `unknown` into `effect`, and no request gets a
   second `settled` row.
-- **K6**: the invariant over random histories: `done`, `Answered`, only in a step of
+- **K6**: the invariant over random histories: `effect`, only in a step of
   `Written` for it or of a `Resolved` of its own request, never in the step of the mark.
 - **Data service side**, in `tests/sidecar_delivery.rs` over the fake: an answer written,
   with no further line of the harness: the delivery is `effect` and the approval's row
@@ -4038,7 +3951,7 @@ has of it goes there, before its merge.
 
 **One case to add** (listed here, not written; a use case on the real binary with the
 scripted stream). The others that stood here (Y1 to Y6 and Y8) each widened what an
-answer's record might claim, and went with decision 169.
+answer's record might claim, and went with the decision of 2026-12-06 on answers.
 
 | # | Given | The point | What it would change |
 |---|---|---|---|
@@ -4098,7 +4011,7 @@ case tests no code of the product, so it has no change that turns it red: its gu
 | # | Given | 0.174.0 | What rests on it |
 |---|---|---|---|
 | M1 | The handshake with and without `experimentalApi`; `thread/start` and `thread/resume` with `excludeTurns`, in both modes; a command sent for approval | Found: `userAgent` gives the version; a start and a resume give the thread, its model and the mode asked for, and no turns. **Found with `experimentalApi` true and false alike: `availableDecisions`**, the same three | 5.1 (corrected), T1, A1 |
-| M2 | 20 turns; then a `turn/start` while a turn runs | Found: always the reply, then `turn/started`, then the echo; the echo 17 to 167 ms after the write (a scripted stream: Codex's own share). Found: the second start's reply names the running turn and no second `turn/started` comes | 5.2, 5.3, T2, T4. The times are what decision 149's 30 s hint is set against; nothing is built on them |
+| M2 | 20 turns; then a `turn/start` while a turn runs | Found: always the reply, then `turn/started`, then the echo; the echo 17 to 167 ms after the write (a scripted stream: Codex's own share). Found: the second start's reply names the running turn and no second `turn/started` comes | 5.2, 5.3, T12. The echo names the turn and ends nothing; its times are not what decision 149's hint is set against ([delivery.md](delivery.md) section 10); nothing is built on them |
 | M3 | A streamed item of each kind that streams | Found, byte for byte: agent message, reasoning summary, reasoning text, plan. **Command output: the completed item holds the deltas in order, and begins with a chunk that came in no delta.** File change output: not triggered (baseline only) | Decision 99's premise holds for what it was for (the completed item is the whole). 4.1 states the limit for command output |
 | M4 | A made-up token in the tool shell's environment at a start and a resume | **Not found**, three points: in neither reply, and in no frame of the resumed app-server | 4.1's sentence. OPEN 16 is not asked |
 | M6 | Ten commands, five at once and five after an approval, each writing its own pid and its shell's | **Not found, ten of ten**: `processId` names neither the shell nor the command. Null at `item/started` after an approval | "The command's process" |
@@ -4107,13 +4020,13 @@ case tests no code of the product, so it has no change that turns it red: its gu
 | M9 | One model step with two commands that need approval | Found: both arrive before either is answered; two ids, two items; each `resolved` names its own | 5.5; A8 |
 | M10 | Developer instructions at a start and at a resume; a `turn/start` whose text is a guide and then a delivery, after each | Found: the start's instructions reach the model; the user message is the text, whole, once, after a start and after a resume. **Not found: a resume's instructions reach the model** | 5.1's way to give a resumed session its guide; T8, X3 |
 | M11 | Every frame of a full run | Found: the largest, a reply to `experimentalFeature/list`, 35,885 bytes, against the line reader's 64 MiB | 4.1's bound |
-| M12 | The model's stream answers 429 `usage_limit_reached`; then `account/rateLimits/read` with no account | Found: the echo, then an error classed `usageLimitExceeded`, the turn `failed`. Found: the read is refused without an account | 8.2; T7, T10 |
+| M12 | The model's stream answers 429 `usage_limit_reached`; then `account/rateLimits/read` with no account | Found: the echo, then an error classed `usageLimitExceeded`, the turn `failed`. Found: the read is refused without an account | 8.2; T7, T11, X6 |
 | M13 | A command approval, answered once with each option offered | Found: exactly `accept`, the amendment, `cancel` are offered. `accept` and the amendment: the item `completed` with the command's own output, the turn `completed`. `cancel`: the item `declined`, no output, the turn `interrupted`. `decline`, `acceptForSession`: not triggered (not offered; baseline only) | 5.5: the options a command's card offers, and that `cancel` stops the turn; A1, A2. Nothing is said of an answer from how its item ended |
 | M14 | A file approval under a read-only sandbox: the four options | Found, all four. Accepted: the item's changes name the file with its content, and it is on disk. `decline`: `declined`, not written, the turn `completed`. `cancel`: no `item/completed`, not written, the turn `interrupted` | 5.5: a file's four options; A2, A11 |
 | M15 | A permissions approval (the feature `request_permissions_tool` set): a grant for the turn, for the session, a denial | Found, all three: `resolved` once, the turn `completed`, no item. The model's next input has exactly the grant and its scope, or none | 5.5: the three options and the answer's shape; A2 |
 | M16 | A command that needs the network under the sandbox (a listener of the test on 127.0.0.1), and the same with full access | `applyNetworkPolicyAmendment` offered: not triggered (baseline only). Found: with no request the sandbox kept the command off the network (exit 7, no connection), and the same command with full access reached the listener | `amend_network` keeps its id; its answer is written and recorded as any other |
 | M17 | An approval of each kind left unanswered through one window, and through a steer of its turn | **Unknown**, six points: none ended. The steer was answered with the running turn's id | 5.5: what is said of an unanswered request. Nothing is built on it |
-| M18 | An `accept` and an interrupt written back to back, both orders, eight runs each | Found, 32 points: in every run `resolved` once before the turn's end, and the item ended `declined` or `failed`, the turn `interrupted`. **One race: a command's `accept`** | 5.5: `resolved` says the request is over and not that the answer was taken, which is why no record claims it (decision 169); A5 |
+| M18 | An `accept` and an interrupt written back to back, both orders, eight runs each | Found, 32 points: in every run `resolved` once before the turn's end, and the item ended `declined` or `failed`, the turn `interrupted`. **One race: a command's `accept`** | 5.5: `resolved` says the request is over and not that the answer was taken, which is why no record claims it (the decision of 2026-12-06 on answers); A5 |
 | M19 | A configuration that drops `WORKRIVER_*` and replaces the PATH; the five set at a start and at a resume; a control with nothing set | Found: the five reach the tool, both times; in the control the four are empty. Codex puts a folder of its own before the PATH given | 5.1; T1, C1's reason, X1, X3 |
 | M20 | A scripted reviewer denies a command; `thread/approveGuardianDeniedAction` with the assessment built as the terminal builds it; again; with the notice's body unchanged; for an unknown thread | Found, seven points: `{}` both times; the model's next input has one consent after one call and two after two; the unchanged body refused ("unknown variant `unifiedExec`"); an unknown thread refused | 5.5's card; D1 to D4, X5 |
 | M21 | A review that times out (its limit 1 s in the temporary configuration) | Found: `timedOut`, the command's item `failed`, no request, the turn `completed` | D5 |
@@ -4135,20 +4048,20 @@ before the commit is delivered, and the case seen red.
 | # | Needs | The case | Holds | Turns red |
 |---|---|---|---|---|
 | K1 | Core | Each cell of rule E's table: `Written` (for an answer with no reply to come, and for one with a reply to come), each of the two words, the limit, and the harness's death, in each condition of the request | The outcome and the `settled` row of that cell; nothing but a log line in the others | A word about a settled request moves something; an answer whose exchange is complete left without an outcome; `Written` settling an answer whose reply is to come |
-| K2 | Core | **An answer is settled when its write is done, whatever comes after.** A reply-shaped answer is read: the mark is committed and the write is among the effects; **before `Written`** an item of the turn completes; then `Written`; then the turn ends, once `completed` and once `interrupted`; then `resolved` | **Asserted after each input apart.** Before `Written`: the mark alone, the request open, `blocked`. At `Written`: `done`, `Answered`, one `settled` row, `answered`, `pending_settled`; the hold is released (`working` while the turn runs; at its end `idle`, and `take` says `free`). After it nothing of the request or the answer moves: the `resolved` is a log line. **The same outcome whichever way the turn ended** | An outcome recorded in the step of the mark, before the write is done (the mark and the write made one); the end of a turn or of an item settling a request or an answer; an outcome that depends on how the turn ended |
-| K3 | Core | **The mark and no more.** An answer is marked; the write fails (`InputBroken`), or no `Written` comes; then the harness dies. And a call-shaped answer: `Written`, no reply, the turn ends, then the harness dies | Open and without outcome until the death; then "in doubt" (`gone`) and `settled` `gone` | An answer `answered` by its mark; a call-shaped answer `answered` by its write; a request settled for want of a word |
-| K3a | The sidecar's loop, the fake harness | **Queued is not written.** A harness that does not read its input, so that the pipe is full and the answer's bytes stay queued; an answer is delivered; then the harness is killed. And the same with the sidecar killed instead | No `Written` and no outcome while the bytes are queued: the file has the mark alone. At the harness's death: "in doubt" (`gone`), the delivery `unknown`, the request `gone`. At the sidecar's death: `unknown`, with no file read | `Written` given at the queueing (the loop's own return taken for the write); `answered` replayed for an answer that never left the queue |
-| K4 | Core | **Nothing moves what is settled.** An answer settled by `Written`, then a `resolved` and a refusal of the same number; a request nobody answered, `resolved` twice. And an answer "in doubt" by a close, then a `resolved` of its number while the harness's lines are still read | One outcome and one `settled` row, as first written; each later word is a log line. After the close the answer stays "in doubt" (`gone`) and its request `gone` | A second outcome or a second `settled` row; a word after a close that turns "in doubt" into `done` (the removed late proof put back) |
-| K5 | Core | **Which request a word names.** *Two open at once*, with different ids, answered in reverse order, each write then done. *The same harness's id again*: A (`7`) is answered and resolved; B opens with `7` and nobody answers it; a `resolved` of `7`. *Two of one id that both await a reply*: A and B are open with `7`, neither answered; an answer for B is read, then one for A; a `resolved` of `7`; then the harness dies | In the first: each answer line carries its own request's `req` and number and its own payload, and each `Written` gives `done` and `settled` `answered` to its own request alone. In the second: the `resolved` names B alone (A's was read, so one is owed), and B is `withdrawn`. In the third: no answer line is written for either and neither answer is marked: each has the outcome "not written", `cannot_read`, at once, its row `accepted`; the `resolved` names nothing and nothing is written for it; both requests stay open with no answer written and hold; a second answer read for B gets the same outcome (not `in_progress`: none was written); at the death both are `settled` `gone`, and no answer gets an outcome "in doubt". Data service side, in `sidecar_delivery.rs` over the same fake: each answer's delivery is `moot`, `cannot_read`, at once (row 14a) | A word given to the request answered first; an answer line written while two calls of its id await a reply; such an answer marked `possibly_issued`, or ended "in doubt" at the death; its delivery handed again to the start that reported it; a request found by the harness's id; a `resolved` given to one of two requests that are owed one |
-| K6 | Core | The invariants test, with the `evidence` invariant as it now is: an answer is `done`, `Answered`, only in a step of `Written` for it (no reply to come) or of a `Resolved` of its own request, after that answer was marked, and that step writes the request's `settled` row, `answered`; a request has one `settled` row | Holds over the seeds the merged test runs | `answered` in the step of the mark; two `settled` rows of one request |
-| H1 | Core | A request with `holds: false` while idle, while a turn runs, and as the first word outside a span; then a prompt | The state, the span and its count, and `free` are what they were without it; the prompt is written; the request is in `take.open`, `pending_added` and the next `hello.pending`; its `turn` is the span it came in, or the last | The predicate dropped in any one of its places (one mutant for each) |
+| K2 | Core | **An answer is settled when its write is done, whatever comes after.** A reply-shaped answer is read: the mark is committed and the write is among the effects; **before `Written`** an item of the turn completes; then `Written`; then the turn ends, once `completed` and once `interrupted`; then `resolved` | **Asserted after each input apart.** Before `Written`: the mark alone, the request open, `blocked`. At `Written`: `effect`, one `settled` row, `answered`, `pending_settled`; the hold is released (`working` while the turn runs; at its end `idle`, and free). After it nothing of the request or the answer moves: the `resolved` is a log line. **The same outcome whichever way the turn ended** | An outcome recorded in the step of the mark, before the write is done (the mark and the write made one); the end of a turn or of an item settling a request or an answer; an outcome that depends on how the turn ended |
+| K3 | Core | **The mark and no more.** An answer is marked; the write fails (`InputBroken`), or no `Written` comes; then the harness dies. And a call-shaped answer: `Written`, no reply, the turn ends, then the harness dies | Open and without outcome until the death; then `unknown` and `settled` `gone` | An answer `answered` by its mark; a call-shaped answer `answered` by its write; a request settled for want of a word |
+| K3a | The sidecar's loop, the fake harness | **Queued is not written.** A harness that does not read its input, so that the pipe is full and the answer's bytes stay queued; an answer is delivered; then the harness is killed. And the same with the sidecar killed instead | No `Written` and no outcome while the bytes are queued: the file has the mark alone. At the harness's death: `unknown`, the delivery `unknown`, the request `gone`. At the sidecar's death: the file has the entry begun and no result, and nothing is written of the delivery; the agent's next start on that file ends it `unknown` and states it (4.2), and with no next start the row stays `begun` | `Written` given at the queueing (the loop's own return taken for the write); `answered` replayed for an answer that never left the queue |
+| K4 | Core | **Nothing moves what is settled.** An answer settled by `Written`, then a `resolved` and a refusal of the same number; a request nobody answered, `resolved` twice. And an answer `unknown` by a close, then a `resolved` of its number while the harness's lines are still read | One outcome and one `settled` row, as first written; each later word is a log line. After the close the answer stays `unknown` and its request `gone` | A second outcome or a second `settled` row; a word after a close that turns `unknown` into `effect` (the removed late proof put back) |
+| K5 | Core | **Which request a word names.** *Two open at once*, with different ids, answered in reverse order, each write then done. *The same harness's id again*: A (`7`) is answered and resolved; B opens with `7` and nobody answers it; a `resolved` of `7`. *Two of one id that both await a reply*: A and B are open with `7`, neither answered; an answer for B is read, then one for A; a `resolved` of `7`; then the harness dies | In the first: each answer line carries its own request's `req` and number and its own payload, and each `Written` gives `effect` and `settled` `answered` to its own request alone. In the second: the `resolved` names B alone (A's was read, so one is owed), and B is `withdrawn`. In the third: no answer line is written for either and neither answer is marked: each is `not_done`, `cannot_read`, at once, never begun; the `resolved` names nothing and nothing is written for it; both requests stay open with no answer written and hold; a second answer read for B gets the same outcome; at the death both are `settled` `gone`, and no answer is `unknown`. Data service side: each answer's delivery is `not_done`, `cannot_read` | A word given to the request answered first; an answer line written while two calls of its id await a reply; such an answer begun, or ended `unknown` at the death; a request found by the harness's id; a `resolved` given to one of two requests that are owed one |
+| K6 | Core | The invariants test, with the `evidence` invariant as it now is: an answer is `effect`, only in a step of `Written` for it (no reply to come) or of a `Resolved` of its own request, after that answer was marked, and that step writes the request's `settled` row, `answered`; a request has one `settled` row | Holds over the seeds the merged test runs | `answered` in the step of the mark; two `settled` rows of one request |
+| H1 | Core | A request with `holds: false` while idle, while a turn runs, and as the first word outside a span; then a prompt | The state, the span and its count, and `free` are what they were without it; the prompt is written; the request is in `pending_added` and the next `hello.pending`; its `turn` is the span it came in, or the last | The predicate dropped in any one of its places (one mutant for each) |
 | H2 | Core | Such a request with a limit; the test gives the timer | `request.expires` is the row's time plus the limit; one timer was asked; at it `settled` `withdrawn` and its notice; nothing written to the harness | The timer settles nothing; or writes |
 | H3 | Core | A call-shaped answer marked and written (a request with a limit), then the timer, then its reply: once `Resolved`, once refused | The timer does nothing; `answered`, or `refused` with `withdrawn` | The timer settles a request with an answer marked |
-| H4 | Core | An answer read after the limit. **The instant, with the test's clock moved past it**: an answer and the timer in both orders; `hello` before any timer, the limit passed while the connection was down; and a timer given before the instant | "Not written: request ended"; one `settled` `withdrawn` and no answer line in both orders; `hello.pending` without it, and `hello` after the commit of that `settled` row, its `head` including it (the rig checks of every input that no commit follows a `hello` or a `take`, and that `hello.head` is the last `seq` committed); the early timer settles nothing and asks one timer for what is left. The loop's timer counted from the input that asked for it (`host`'s own test) | The request left open after the limit; an answer written because it was read before the timer; the timer counted from the effect; a `hello` sent before what its input settled is durable |
+| H4 | Core | An answer read after the limit. **The instant, with the test's clock moved past it**: an answer and the timer in both orders; `hello` before any timer, the limit passed while the connection was down; and a timer given before the instant | `not_done`, `request_ended`; one `settled` `withdrawn` and no answer line in both orders; `hello.pending` without it, and `hello` after the commit of that `settled` row, its `head` including it (the rig checks of every input that no commit follows a `hello`, and that `hello.head` is the last `seq` committed); the early timer settles nothing and asks one timer for what is left. The loop's timer counted from the input that asked for it (`host`'s own test) | The request left open after the limit; an answer written because it was read before the timer; the timer counted from the effect; a `hello` sent before what its input settled is durable |
 | H5 | Core | A limit on a request that holds; a request with a limit, and the harness dies before the timer is given; the timer given after the request settled | No timer is asked for the first (a request the harness waits on has none: 4.5); `gone` for the second and the late timer does nothing; nothing for the third | A timer for a request that holds; a late timer settling |
 | H6 | Core, as processes | The fake harness opens such a request with a limit of 300 ms, connected, and again with the test's endpoint closed until after it | The `settled` row is in the file without the endpoint; the notice comes with the replay; `hello.pending` after the limit does not list it. The test waits for the row, not for a time | The limit counted by the connection |
-| H7 | Core | A request that holds, an answer marked, its write done while its turn runs. **With a second request that holds open beside it** | At `Written`: `done`, `Answered`, `settled` `answered`; the state is `working` and not `blocked`, and the span ends with the turn. With the second: after the first one's `Written` the state is still `blocked` and the span stays open at the turn's end, until the second is settled | An answered request that still holds after its write; its settling releasing another request's hold |
-| G1 | Core | A new session with `Launch.guide`; a resumed one whose file has that hash; one whose file has another; one with no file; a resume that came up on another session. **And the read of the file** (`file`'s own test): the guide of the session resumed with 100 and 2,000 earlier prompts of another session, and with 10 and 2,000 later output rows | `launch.guide` for the first; no guide asked for the second; the next prompt carries it and its row has `guide`, for the third, fourth and fifth; the read takes the same SQLite steps in each case and its plan sorts nothing; after its echo the following prompt carries none; **with no echo the following prompt carries it again** | The session's guide set at the write and not at the echo |
+| H7 | Core | A request that holds, an answer marked, its write done while its turn runs. **With a second request that holds open beside it** | At `Written`: `effect`, `settled` `answered`; the state is `working` and not `blocked`, and the span ends with the turn. With the second: after the first one's `Written` the state is still `blocked` and the span stays open at the turn's end, until the second is settled | An answered request that still holds after its write; its settling releasing another request's hold |
+| G1 | Core | A new session with `Launch.guide`; a resumed one whose file has that hash; one whose file has another; one with no file; a resume that came up on another session. **And the read of the file** (`file`'s own test): the guide of the session resumed with 100 and 2,000 earlier prompts of another session, and with 10 and 2,000 later output rows | `launch.guide` for the first; no guide asked for the second; the next prompt carries it and its row has `guide`, for the third, fourth and fifth; the read takes the same SQLite steps in each case and its plan sorts nothing; after that prompt's `effect` (the model's first output) the following prompt carries none; **a prompt that ended otherwise, or was put back to do, leaves the session's guide as it was, and the following prompt carries it again** | The session's guide set at the write or at the echo, and not at the `effect` |
 | G2 | Core | No `Launch.guide` | Nothing given, no `guide` in any row | — |
 | G3 | Core | A span of two harness turns, each ended with usage and a diff. **And the second never ends**: the close, or the harness's death, ends the span | The `turn` row has the last one's of each. **With the second not ended, the row (`unknown`) has neither** | The first one's kept |
 | G4 | Core | `adapter::make` of a name not in the table | The sidecar's start fails with that reason, as the merged code fails a `make`; none | — |
@@ -4156,48 +4069,56 @@ before the commit is delivered, and the case seen red.
 | L2 | Core, as processes | **A fake harness that keeps its input open and never reads it**, its pipe full when the close comes; `leave` gives a line. And one with a write cut by the fence in its middle. **And a receiver that reads before the TERM** (`host`'s own test, a real child, the looks given by the test): a `leave` larger than the pipe, partly written; the child reads all the pipe holds; then the TERM's moment, the pipe empty. **And a close whose end began 50 ms more than the TERM's time before its effect** (the same test's way) | The close's outcome comes within the close's one deadline (6.1), by the same steps as with no `leave`; nothing queued before the fence, and no ordinary write after it, reaches the pipe; in the second, no byte of `leave` is written; in the third, the child reads nothing after the TERM's moment and then its input's end; in the fourth, the child reads no byte and then its input's end | The host waits for `leave` to be written; `leave` appended to a torn line; the write before the deadline at a look, the first write included |
 | L3 | Core, as processes | A fake harness that has closed its own input before the close | The write's failure ends nothing early or late: the close goes on at once | A failed `leave` reported as a failed close |
 | C1 | Core, as processes | **The environment, from the real input**: the sidecar's own process is started with a made-up agent token in its environment and a `launch.json` whose `path` is known; the fake adapter writes the value it was made with to its harness as a line; the fake harness compares that line with its own process's environment and reports, for each of the five names, `equal` or `differs`, and `PATH` whole. **It reports no other value**, so nothing the harness returned holds the token | All five `equal`; `PATH` begins with the sidecar's own directory; the token is in neither `launch.json` nor the sidecar's log, and in no row of the file: none, because neither the host nor the core wrote it and the harness sent none back. The case does not ask that a frame a harness really returned be changed (that is M4, which found none) | The adapter made from the launch alone; the launch's `path` given in the place of the final one |
-| C2 | Core | **The need, from the real input**: the frame `more` given to the core, with the quota mark set and with it not set; an `ask` and an `owed` with the mark set | The fake adapter's `waits` was called once for each `more` read with the mark set, and for nothing else | The call dropped; `waits` called with no quota known |
 | T1 | Real (M1's and M19's given); Lines for the failures | A start; a resume. Lines: a resume that fails; **an error reply to `thread/start`**. Real, once: a `config.toml` with `profile =` | `Up` with the session, the model, the version from `userAgent`; `guide` only for the start. **The tool's own output has the five of the value the adapter was made with**, at a start and at a resume, and the mode's three parameters are in both calls. The failed resume falls back to a new session, `resumed: false`. The refused start: `Failed`, its reason Codex's message, whole | The resume's failure taken for a failed start; the environment set at the start and not at the resume; a refused start with a reason of workriver's own in the place of Codex's |
-| T2 | Lines; Real once (M2's given) | **A prompt confirmed by the echo or by the reply, whichever is read first**: the reply first and no echo; the echo first; both. Real: one prompt | `done`, `Prompted`, once, at the first of the two in each, and the harness turn is named; the second changes nothing; on the real binary too | A second outcome for one prompt; no outcome when no echo comes |
 | T3 | Lines | A request given twice | One `turn/start` (already held by the core's test; here that the adapter is asked once) | — |
-| T4 | Lines (shapes: M2's join) | The join: a prompt read while a turn the harness started runs | Written; its echo names the running turn; `used` at the first item of the model that starts after the echo, not one begun before it | An item begun before the echo counts |
 | T5 | Lines | A stop: the reply `{}`; the reply "no active turn to interrupt"; the reply after the turn's end; the `turn/start` reply after its turn has ended | No fact of the stop for the first two (a stop's outcome is given at its write, 4.5); nothing runs again in the last two (the turn named once per id). On the real binary a stop is X2 | The late reply names the turn again |
 | T6 | Lines | A turn with three usage notifications and two diffs; an interrupted and a failed end | The last of each in `TurnEnded`; its `how` `interrupted`, or `finished` with `why: failed` and the error as a notice | Usage read from `turn/completed` |
-| T7 | Real (M12's given); Lines for the reads | The usage error; then the read, refused for want of an account. Lines: a read with `ordinaryUsageAllowed` `true`, `false`, null | `Quota` before the turn's end; no `QuotaBack` at a refused read; `QuotaBack` on `true` alone | `QuotaBack` from a window below 100, or from a refused read |
+| T7 | Real (M12's given); Lines for the reads | The usage error. Lines: `ask(quota)`, then its reply with `ordinaryUsageAllowed` `true`, `false`, null, and an error reply; `ask(sign_in)`; an `account/rateLimits/updated` | `Unusable {reason: quota}` with Codex's text, before the `TurnEnded` of that turn, which is `finished` with `why: failed` and names no reason. `ask(quota)` writes one `account/rateLimits/read` and returns true; `Usable` on `true` alone, no fact for the other three. `ask(sign_in)` writes nothing and returns false. The `updated` notification gives no fact | The reason carried by the turn's end; `Usable` from a window below 100, a reset time that has passed, a refused read or the `updated` notification; a read written without `ask` |
+| T11 | Lines, the Codex adapter and the real core of part (h), the clock moved by the test; **built at the merge** | **The look once a minute, on Codex** (8.2). A message's turn fails with the usage error before any item of the model; the minute, three times: the read answers `false`, then is refused, then answers `true`. And the same with a second message to do behind the first | The entry is to do again and stated so; `unusable` then `turn_ended`; no `turn/start` while the note stands. At each minute one `account/rateLimits/read` and nothing else. At `true`: `usable`, and one `turn/start` whose `clientUserMessageId` is the first message's id; the second follows by the ordinary order | A `turn/start` written at a minute for `quota` (tried in the place of asked); the note ended by the timer; the message ended `no_output` or `effect` at the failed turn; a new id for the message written again |
+| T12 | Lines (shapes: M2's and M3's); the adapter's facts with commit 5, the part "through the real core" at the merge | **What ends a message** (5.2; decision 180). The `turn/start` reply, `turn/started` and the echo, then the turn completes with no item of the model. The same, then an `agentMessage` item starts. An item of each kind the adapter's list counts, and a request of ours and the `userMessage` item, which it does not | `Echo` names the harness turn, once, by whichever frame is first; no `ModelOutput` for the echo, the reply or a request. `ModelOutput` at the first item of the model, once per turn. Through the real core of part (h): the first history ends the entry `not_done`, `no_output`; the second `effect` at the item's start, with the turn | `ModelOutput` given at the echo or at the reply; a message `effect` at its turn's end; the `userMessage` item counted as the model's |
 | T8 | Real (M10's given) | The guide put before a prompt, after a start and after a resume | One `turn/start`; at the stream's receiving end the model's user message is the guide and then the delivery's text unchanged, once | The guide given as `developerInstructions` at a resume |
 | T9 | Real (M3's given); Lines for what the binary does not send | A turn with an item of each kind that streams, and a command. Lines: a line that is not JSON; a notification the adapter has no kind for; an `agentMessage` with `delivery: "async"` | The rows of 4.3; **no `pid` in any `tool` row**; every line in one `raw` or, a delta, in none; for the command's output the `delta` rows lack the first chunk and the completed row has the whole. The unknown line: an `other` row and no failure. The asynchronous question: a `message` row, and no request | A delta that keeps its frame; a `pid` taken from `processId`; a request opened for an asynchronous question |
-| T10 | Lines, the Codex adapter and the real core, the clock moved by the test | **When the quota is read, from the real `more`** (8.2's table). After the usage error with no `until`: the frame `more`; a second within the minute; a third after it; then no `more` for two hours. The same with an `until`. And two hours with no `more` at all, no `until` known and no push | One `account/rateLimits/read` at the first `more`, none at the second, one at the third; from the first on, one every 30 minutes until a read gives `true`. With `until`: the read at `until`, and none by the 30 minutes. With no `more`, no `until` and no push: no read at all | The core's call of `waits` dropped (the agent never wakes); a read with nothing waiting |
 | A1 | Real (M13's given); Lines for the two the binary does not give | A command approval. Lines: `availableDecisions` absent; an option the adapter has no id for | The options are the three the request lists, with the ids of 5.5; the answer written is the option's payload as it came. Absent: the four of a file. No id of ours: `other:1` | A payload rebuilt from the id; a `decline` offered that the request did not list |
-| A2 | Real (M13's, M14's and M15's given) | **Each option a request offered, answered once**: a command's three, a file's four, the three of `permissions` | The answer written is the option's payload as it came (for `permissions`, `{permissions, scope}` as 5.5 has it). **Settled when the write is done**: `done`, `Answered`, one `settled` row, `answered`, the delivery `effect`; from it the agent is not `blocked`. Codex's `resolved` after it is a log line. The item's end and the turn's end are rows of the output, for a `cancel` too, whose turn ends `interrupted` | A word said at an item's end or at a turn's end; an outcome that differs by option |
-| A5 | Real (M18's given); Lines for the order the binary did not give | **An answer and a stop of ours in one turn.** Real: a command's `accept` and an interrupt, both orders of writing. Lines: the interrupt's `resolved` read before the answer (the answer is then "not written", `request_ended`) | Where the answer was written: `done`, `Answered`, `settled` `answered`, at its write, in every run, **though the item ended `declined` or `failed`**: the output's rows say that, and the record of the answer does not. Lines: `withdrawn` at the `resolved`, and the answer never marked. The stop: `Interrupted`, by its own rule, in all | An answer put "in doubt" because a stop was written too, or because its item was declined; a request settled by its turn's end |
+| A2 | Real (M13's, M14's and M15's given) | **Each option a request offered, answered once**: a command's three, a file's four, the three of `permissions` | The answer written is the option's payload as it came (for `permissions`, `{permissions, scope}` as 5.5 has it). **Settled when the write is done**: `effect`, one `settled` row, `answered`, the delivery `effect`; from it the agent is not `blocked`. Codex's `resolved` after it is a log line. The item's end and the turn's end are rows of the output, for a `cancel` too, whose turn ends `interrupted` | A word said at an item's end or at a turn's end; an outcome that differs by option |
+| A5 | Real (M18's given); Lines for the order the binary did not give | **An answer and a stop of ours in one turn.** Real: a command's `accept` and an interrupt, both orders of writing. Lines: the interrupt's `resolved` read before the answer (the answer is then `not_done`, `request_ended`) | Where the answer was written: `effect`, `settled` `answered`, at its write, in every run, **though the item ended `declined` or `failed`**: the output's rows say that, and the record of the answer does not. Lines: `withdrawn` at the `resolved`, and the answer never marked. The stop: `effect` at its write (4.5), in all | An answer put `unknown` because a stop was written too, or because its item was declined; a request settled by its turn's end |
 | A8 | Real (M9's given) | Two approvals open at once, answered in reverse order | Each reply is addressed with its own request's id and built from its own option; each write settles its own request, and each later `resolved` names its own and is a log line | A word given to the request answered first |
-| A10 | Lines | **One harness's id, two requests of one start** (K5's histories on the Codex adapter): the first answered and resolved, a second with the same id answered, then a `resolved` of it; two of one id with neither resolved, then a `resolved` of that id; two calls of one id, neither answered, and an answer for the second | `Resolved` carries the second's number, and no word is said of the first. No word at a `resolved` that two are owed. No write for an answer whose reply could not name one call: "not written", `cannot_read`, no mark | A request found by the harness's id; a reply written when two calls of its id await one |
+| A10 | Lines | **One harness's id, two requests of one start** (K5's histories on the Codex adapter): the first answered and resolved, a second with the same id answered, then a `resolved` of it; two of one id with neither resolved, then a `resolved` of that id; two calls of one id, neither answered, and an answer for the second | `Resolved` carries the second's number, and no word is said of the first. No word at a `resolved` that two are owed. No write for an answer whose reply could not name one call: `not_done`, `cannot_read`, no mark | A request found by the harness's id; a reply written when two calls of its id await one |
 | A11 | Real (M14's given) | A file approval | The diff of the `fileChange` item is in the `request` row | — |
-| **The two tables of 5.5** | Core and Lines | **The answer's table**, each of its nine rows through the real core and the keeper's table: the five guards, each made to be the first that holds (a close read, for an open request and for one answered before; the harness ending after the adapter's `Failed`, the request open; the request settled; a second answer; an unreadable one and one the adapter wrote nothing for); the write done, `Resolved` for a call's reply, `AnswerRefused`, a close and the harness's end. **Between the mark and the write done**, a death: the mark alone. **The request's table**, apart: each of its four states from what settles it. **A death**: nothing is judged from the rows the dead start wrote | The `how`, the delivery's end and reason and the code the page takes its words from are the answer's row; the request's state is its own row, **whatever the answer's receipt was**: `answered` stays under a `closed` receipt, and an open request under `harness_gone` becomes `gone` only at `settle_all`. A refused answer's request is `withdrawn` and no card is pending. At a death: the answer handed `unknown`, never `moot`, its request `gone` | A request's state taken from the answer's receipt; `withdrawn` written over `gone`, or `gone` over `answered`; something judged from the rows a dead start wrote |
-| **The last request, across the layers** (inputs.md 2.3) | Machine service (14.1.2's kind), the fake harness | (1) One agent, one pending request, the only one of its intent; the user's answer is delivered and written. (2) The same with a second request pending for the same intent | (1) At the answer's `outcome`, with no further line of the harness: the request's row `answered`, the card closed, "needs you" without it; a team's finish and `intent done`, refused until then for the pending request, are accepted; the agent's row is not `blocked`. (2) The first card closes the same way; the finish and `intent done` are still refused, and the agent still `blocked`, until the second is settled | A request that stays pending until a later frame of the harness; one request's settling releasing what another holds back |
+| **The two tables of 5.5** | Core and Lines | **The answer's table** of 5.5, each row through the real core: the write done, `Resolved` for a call's reply, `AnswerRefused`, a close and the harness's end. **Between the mark and the write done**, a death: the mark alone. **The request's table**, apart: each of its four states from what settles it | The answer's result is its entry's; the request's state is its own row, whatever the answer's result was. A refused answer's request is `withdrawn` and no card is pending. At a death: an answer begun is `unknown`, its request `gone` | A request's state taken from the answer's result; `withdrawn` written over `gone`, or `gone` over `answered` |
+| **The last request, across the layers** (inputs.md 2.3) | Machine service (14.1.2's kind), the fake harness | (1) One agent, one pending request, the only one of its intent; the user's answer is delivered and written. (2) The same with a second request pending for the same intent | (1) At the answer's `entry`, with no further line of the harness: the request's row `answered`, the card closed, "needs you" without it; a team's finish and `intent done`, refused until then for the pending request, are accepted; the agent's row is not `blocked`. (2) The first card closes the same way; the finish and `intent done` are still refused, and the agent still `blocked`, until the second is settled | A request that stays pending until a later frame of the harness; one request's settling releasing what another holds back |
 | R1 | Lines | Each of the six refused kinds, and a method not in the schema | **What they have in common**: a reply is written before the next line is read; an `other` row; a notice with `show`; no request opened, the state not `blocked` | A refused request opened; no reply written |
 | R2 | Real (M8's given) | An MCP form; a call of a tool the test registered | The form: the result `{action: "decline"}`, its server gets the decline, the turn completes. The tool: a JSON-RPC error, its item fails, the turn completes | An error written to an MCP form |
 | R3 | Lines (shapes: Q1's, `isSecret` set) | A question with one question marked secret | Refused as R1, by an error; nothing of it in a `request` row | A secret question shown |
 | Q5 | Real (Q1's given) | A question as a request | `form` as 5.5; **`holds` true, by the adapter's choice**: the agent is `blocked`; an answer `{<id>: [text]}` is written as `{answers: {<id>: {answers: […]}}}`; `other` true where `isOther` | `holds` read from `isBlocking` |
-| Q6 | Real (Q3's given) | A question answered; the control, ended by a stop of ours with no answer | At the write: `done`, `Answered`, `settled` `answered`, the agent `working` while the turn goes on. The control: `withdrawn` at its `resolved` | A question's answer left `handed` after its write; a question settled at its turn's end |
-| Q7 | Lines | **The history of rule E**: a question nobody answers while items of its turn start, the turn completes, and no `resolved` comes; then an answer | Step by step as the history: the request open and the agent `blocked` through the items and the turn's end; at the answer's write `done`, `Answered` and `settled` `answered` | A question settled or its agent freed by an item or a turn's end; an answer refused because the turn went on |
+| Q6 | Real (Q3's given) | A question answered; the control, ended by a stop of ours with no answer | At the write: `effect`, `settled` `answered`, the agent `working` while the turn goes on. The control: `withdrawn` at its `resolved` | A question's answer left begun after its write; a question settled at its turn's end |
+| Q7 | Lines | **The history of rule E**: a question nobody answers while items of its turn start, the turn completes, and no `resolved` comes; then an answer | Step by step as the history: the request open and the agent `blocked` through the items and the turn's end; at the answer's write `effect` and `settled` `answered` | A question settled or its agent freed by an item or a turn's end; an answer refused because the turn went on |
 | D1 | Real (M20's given) | The denial | A request `denied`, `holds: false`, `expires` 1 minute, one option `approve_retry`, `summary` the command, `why` the rationale, `item` the target, or none | A second option; `holds` true |
-| D2 | Real (M20's given) | The answer, `{}` | The answer is a call: nothing at its write; `Resolved`, by the reply to it: `done`, `Answered`, `settled` `answered` | — |
-| D3 | Core; and Lines | **An answer delivered twice** (the request in `owed` again) | One call written | — (the core's rule; on the real binary it is X5) |
+| D2 | Real (M20's given) | The answer, `{}` | The answer is a call: nothing at its write; `Resolved`, by the reply to it: `effect`, `settled` `answered` | — |
+| D3 | Core; and Lines | **An answer delivered twice** (the delivery given again) | One call written | — (the core's rule; on the real binary it is X5) |
 | D4 | Lines (shapes: M20's refusal) | An error reply | `AnswerRefused`: the answer `refused`, `settled` `withdrawn`, the error a notice | "In doubt" for an error |
 | D5 | Real (M21's given) | A review that timed out | A notice; no request | A card for `timedOut` |
-| X1 | Real, the whole sidecar | A message to an agent on the real binary, **the sidecar started with a made-up agent token in its own environment**: a prompt; a command the scripted model asks for that prints the five variables | The prompt's `outcome` at its echo, the turn's end, `state idle`, in the order the notices give; **the command's output has that token, and a `PATH` in which the sidecar's own directory stands before the launch's entries (after whatever Codex itself puts first: M19)** | The adapter's environment not the host's |
-| X2 | Real, the whole sidecar | A stop mid-turn; a close mid-turn with a tool running | The stop is `done`, interrupted, at its write; the turn's end is the harness's own word; the close's outcome lists the tool's shell `ended` | — |
-| X3 | Real, the whole sidecar | The sidecar killed mid-turn with a request open; start 2 on the same file and session, **its `Launch.guide` another than start 1's**; then a prompt to it, whose turn runs a command that prints the five and completes | It resumes the thread, `resumed: true`. **Bounded by that interaction and not by a silence**: in everything read up to the end of that turn, the old request was not asked again. The model's input for that turn, at the stream's receiving end, has one user message: the new guide and then the delivery's text unchanged; the prompt after its echo carries none. The command's output has the five | The environment not set at a resume; the guide not given, or given as `developerInstructions` |
+| X1 | Real, the whole sidecar | A message to an agent on the real binary, **the sidecar started with a made-up agent token in its own environment**: a prompt; a command the scripted model asks for that prints the five variables | The prompt's entry `effect` ([delivery.md](delivery.md) section 5), the turn's end, `state idle`, in the order the notices give; **the command's output has that token, and a `PATH` in which the sidecar's own directory stands before the launch's entries (after whatever Codex itself puts first: M19)** | The adapter's environment not the host's |
+| X2 | Real, the whole sidecar | A stop mid-turn; a close mid-turn with a tool running | The stop is `effect`, at its write; the turn's end is the harness's own word; the close's outcome lists the tool's shell `ended` | — |
+| X3 | Real, the whole sidecar | The sidecar killed mid-turn with a request open; start 2 on the same file and session, **its `Launch.guide` another than start 1's**; then a prompt to it, whose turn runs a command that prints the five and completes | It resumes the thread, `resumed: true`. **Bounded by that interaction and not by a silence**: in everything read up to the end of that turn, the old request was not asked again. The model's input for that turn, at the stream's receiving end, has one user message: the new guide and then the delivery's text unchanged; the prompt after that one's `effect` carries none. The command's output has the five | The environment not set at a resume; the guide not given, or given as `developerInstructions` |
 | X4 | Real, the whole sidecar | `auto`: a denied command; nobody answers | The card is open while the turn goes on and the agent is not `blocked`; `withdrawn` at the limit (set short by the test through the adapter's one constant, as a parameter of its constructor) | — |
-| X5 | Real, the whole sidecar | `auto`: a denied command, answered; the test's endpoint drops the connection before it has taken the outcome and gives the same answer again in `owed`; then a prompt | The model's input for that prompt, at the stream's receiving end, carries one consent; one call is in what the sidecar wrote | A second call for a request given twice |
+| X5 | Real, the whole sidecar | `auto`: a denied command, answered; the test's endpoint drops the connection before it has read the entry and gives the same answer again at the `hello`; then a prompt | The model's input for that prompt, at the stream's receiving end, carries one consent; one call is in what the sidecar wrote | A second call for a request given twice |
+| X6 | Real, the whole sidecar (M12's given) | **The harness cannot be used, end to end.** A message to an agent whose model's stream answers 429; the look's interval set short by the test through the core's one constant, as X4's limit is | At the test's endpoint: the message's `entry` begun, then to do; `unusable` with reason `quota`, then `turn_ended`; `hello.unusable` after the endpoint drops the connection. At each look one `account/rateLimits/read`, refused for want of an account: the note stays and no second `turn/start` is written. That the read says yes on an account is V1's | The message ended at the failed turn; a prompt written while the read does not say yes |
+| N1 | Core | **A turn that fails "cannot be used now" before any output.** A message is begun; `Echo`; `Unusable {quota}`; `TurnEnded` failed. A second message is to do behind it. Once more with `sign_in`. **Once more with the write itself answered so**: `Refused` whose error the adapter names "cannot be used now" (`Unusable` first), and no turn | The entry is to do again in each, the refused write too (not `refused`), in the transaction that sets the note, and stated (`entry`, to do); the frame `unusable` with the reason comes before `turn_ended`; the agent is `idle` and not free: the second message is not begun. No result was written for the entry | The message ended `no_output`, `refused`, `effect` or `unknown`; `turn_ended` before `unusable`; a message begun while the note stands; the begun mark left on an entry put back |
+| N2 | Core | **Asked, where the adapter has a read.** The note stands for a reason the fake adapter answers `ask` with true; a message is to do; the test gives the minute's timer three times, and the adapter gives `Usable` after the third only | At each minute `ask` is called once and no prompt is written. At `Usable`: the note ends, `usable` is stated, and the same message (its id) is begun again, first by the order of the two numbers. One timer is asked at a time | A prompt written before `Usable`; the note ended by a timer; `ask` called with no timer and no arrival; another message begun first |
+| N3 | Core | **Tried, where it has none.** The same with `ask` answering false. The first try's turn fails so again; the second gets through (`ModelOutput`) | At the minute the first to-do message by the order is begun and written, and `ask` wrote nothing. After the failed try: to do again, the note stands, no second `unusable`, **and nothing is written before the next minute** (the failed turn's own end, and every other event but a message's arrival, asks and tries nothing). After the second: `effect` at `ModelOutput`, the model's first output; the note ends there and `usable` is stated; the next message follows when the agent is free | Every to-do message written at one minute; a try at the failed turn's end; a second `unusable` for a note that stands; the note kept after the model's first output; the note ended at an echo or a turn's end without output |
+| N4 | Core | **Nothing to do, nothing asked.** The note stands and no message is to do; the minute, twice. Then a `give` with a message, between two minutes. Then a `give` that repeats that message (a reconnect), between two minutes | No `ask` and no write at the minutes. The message is asked (N2's adapter) or tried (N3's) in the step that read the `give`, not at the next minute. The repeated one is no arrival: its entry is stated again and nothing is asked or tried | A read or a prompt with no message to do; a message that waits for the minute; a read or a try at a delivery the file already had |
+| N5 | Core | **A stop, an answer and a close while the note stands** ([delivery.md](delivery.md) N5). A request the harness waits on is open from the failed turn; an answer to it; a stop that names the failed turn; a close | The answer is begun and written, and settled by rule E; the stop ends `not_done`, `turn_ended`; the close is begun at once, and the to-do message stays to do across it | Any of the three held back because the agent is not free |
+| N6 | Core | **The failure after the model's output.** A message is begun; `ModelOutput`; then `Unusable` and `TurnEnded` failed. Then the minute | The entry ended `effect` at `ModelOutput` and stays so; the note is set and `unusable` stated; nothing is to do again, so the minute asks nothing (N4) | An ended entry put back to do; a read made for a message that took effect |
+| N7 | Core | **`hello` says it.** The note stands; the connection is lost and made again, once before the `unusable` row was acknowledged and once after. Then the note ends while the connection is down. **Then a new start** of an agent whose row carries the fact (its sidecar died, or it was closed and resumed) | `hello.unusable` is the reason both times; the `unusable` event is sent once (by the position, 3.5), so nothing is told twice. After the note ended: `hello` has no `unusable`, and `usable` is replayed by the position. The new start has no note: its `hello` has no `unusable`, and the data service empties the fact from that `hello` alone and tells nobody (what a `hello` states holds, runtime.md 12.3, S1) | The note forgotten at a reconnect; `unusable` sent again for a note that stands; the fact left on the row after a `hello` without it; a note read by a new start from the start before |
+| N8 | Core | **A turn that ends with no output.** A message is begun; `Echo`; `TurnEnded`, once `finished` and once interrupted, with no `ModelOutput` and no `Unusable` | `not_done`, `no_output`, with the turn; the next message is begun when the agent is free | The message `effect` at its turn's end, or left begun |
+| N9 | Core | **The echo alone ends nothing.** A message is begun; `Echo`; then the harness dies. And: `Echo`; nothing for longer than any bound of the test's clock; then `ModelOutput` | First: `unknown` at the death; the entry's turn is the one the echo named. Second: begun the whole time, with no timer asked for it; `effect` at `ModelOutput` | `effect` at the echo or at the write's end; a time limit on a begun message |
 | V1 | Live | The handshake, `model/list`, `account/rateLimits/read` | As 5.1, 5.8, 8.2, for the account | — |
-| V2 | Live | One prompt and its echo, with usage | T2 and T6 on a real model | — |
+| V2 | Live | One prompt, with usage | T6 on a real model | — |
 | V3 | Live | One stop mid-turn; one resume after a kill | As X2, X3 | — |
 | V4 | Live | One approval a real model asks for, declined | As 14.2 | — |
 
-**The clauses of 14.1's row, against the cases.** A request that holds nothing: H1 ("a
-held prompt" in that row is void, section 15). Its limit: H2 to H6. The completed item's
+**The clauses of 14.1's row, against the cases.** A request that holds nothing: H1.
+Its limit: H2 to H6. The completed item's
 frame: M3. The replies and the environment: M4; the environment in a real tool: M19, T1,
 X1, X3. A question by the adapter's word: Q5, Q6, with K1. The retry action against the
 real binary: M20 and D1, D2 (the call's shape, `{}`), X5 with D3 (one write for an
@@ -4205,15 +4126,17 @@ answer delivered twice), D4 (the row's "an error reply cannot be confirmed" is o
 than 5.5, which holds: `refused`), M21 with D5 (a timed-out review). `processId`: M6, which found it is no process id; T9 holds that none is
 mapped. The row's "the mapping as a contract test for each kind of request and each
 option, each row of 5.5's matrix" and its "cannot be confirmed unless an effect proves
-it" are void (decision 169): what each kind offers and how its answer is written is
+it" are void (the decision of 2026-12-06 on answers): what each kind offers and how its answer is written is
 M13 to M15 with A1 and A2, and an answer's record is the two tables of 5.5. An answer
 and a stop of ours in one turn: M18, A5. The frames after an
 answered question: Q3, Q6. The effect of a refusal: M8, R2. The marker on an MCP
-server: M7. A prompt confirmed: T2 (the reply confirms nothing since section 15). No
-second write: T3, D3, X5. The join: M2, T4. An answer racing an interrupt (one race, a command's `accept`), and a late
+server: M7. No
+second write: T3, D3, X5. The join: M2. An answer racing an interrupt (one race, a command's `accept`), and a late
 `resolved`: M18, A5, with K2 in the core; which request a `resolved` names:
 K5, A10. An unknown request refused: R1, R2.
-The 429: M12, T7; the reads that follow it: C2, T10. What the model is actually sent as
+The 429: M12, T7, N1, N6; the look once a minute, asking by the read or trying with
+the message: N2 to N4, T11, X6; what acts meanwhile: N5; `hello.unusable`: N7. What
+ends a message: T12, N8, N9. What the model is actually sent as
 developer and user content: M10, T8, X3. Usage from its notification: T6. `leave`: L1 to
 L3. The way for `guide`, `usage`, `diff`, `expires`: G1 to G3, H2.
 
@@ -4226,17 +4149,15 @@ L3. The way for `guide`, `usage`, `diff`, `expires`: G1 to G3, H2.
 | 6.1, step 4 | `leave` with no bound stated | "`leave`, bounded" above | Commit 3 |
 | 6.1, step 5 | TERM "1 s after the input was closed" | "1 s after step 4 began": the host had `leave`'s bytes, or with none closed the input. For Codex the two are one moment, as measured | Commit 3 |
 | 6.1, step 5, a close taken while the end of 2.8 runs | Nothing of `leave` | It gives no `leave`, and the deadline it finishes by is that end's, which neither it nor `leave` moves | Commit 3 |
-| 8.2, "When that read is made" | The reads as the sidecar's, with no way from the core's `more` to the adapter | The core tells the adapter of each `more` read while the quota is used up (`waits`); the reads and their timers are the adapter's | Commit 3, commit 5 |
-| Section 10's sketch | `Fact::Withdrawn`; `ItemStarted` absent there, present in the code; the words about a request with the harness's id, `Asked` with no number and `HarnessRequest` with none; `prompt` without the guide; no `waits`; an adapter made from the launch alone | The trait as commits 1 to 3 and the removal leave it | Commits 1 to 3 |
-| 14.1's row | "the core settles an answer by `Proved`, `Resolved`, `Withdrawn` and the harness's death alone"; "a prompt confirmed by the reply and by the echo"; "an error reply cannot be confirmed" | The two words of rule E; as 15.2 and 5.5 have the other two | Commit 1, commit 5, commit 7 |
+| Section 10's sketch | `Fact::Withdrawn`; `ItemStarted` absent there, present in the code; the words about a request with the harness's id, `Asked` with no number and `HarnessRequest` with none; `prompt` without the guide; an adapter made from the launch alone | The trait as commits 1 to 3 and the removal leave it | Commits 1 to 3 |
+| 14.1's row | "the core settles an answer by `Proved`, `Resolved`, `Withdrawn` and the harness's death alone" | The two words of rule E | Commit 1, commit 5, commit 7 |
 | 5.1 | `adapter/codex/VERSION` "shown on the machine page"; `availableDecisions` "exist only" with `experimentalApi` | There is no such file: nothing reads the version ("The version"). The list of decisions comes with the capability and without it (M1) | The removal; commit 5 |
 | 5.5, a model's question; 14.1.3, rule C | "`holds` as `isBlocking`" | `holds` is true for every question, as the adapter's cautious choice; the field is not read (it was `false` in every frame). The history of a harness that goes on with a request open is kept, with `holds: true` | This revision; commit 6 |
 | 5.5, a command's options | "Absent: `accept`, `acceptForSession`, `decline`, `cancel`" as the usual case | The request lists them, and on 0.174.0 lists no `decline` and no `acceptForSession` (M13): the card has none | This revision; commit 6 |
 | 14.1.3, rule M and every "recording", "Replay", `recorded/`, `made/` | Kept frames as the evidence, replayed by the tests that need no binary | The use case is the evidence; nothing is kept; the kinds Core, Lines, Real, Live (decision 167) | This revision |
 | 14.1.3, OPEN 15 | A question that does not stop its agent and that nobody answers | Not asked of the user: every question is given as one the harness waits on, by choice, and the history of rule E says what follows if the harness goes on; the asynchronous one is no request (OPEN 21) | This revision |
 | 4.1, a streamed delta | "The completed item's frame has all that its deltas streamed" as the whole of it | So it is; and for a command's output the completed item has more: a first chunk that came in no delta (M3) | This revision |
-| [delivery.md](delivery.md) section 5 and section 8; [runtime.md](runtime.md) 8 | "N2.4's contract test fixes the list", "measures whether Codex shows where the model first reads a joined input"; "a contract test of N2" | The list is the adapter's (5.2); no case measured where a joined input is first read, and `used` is the first item of the model's output after the echo; the mapping is 5.5, of which the use cases answered nine options once each | This revision |
-| 5.5 (the observations, an option's line, "in doubt" at `Unproved`, a late proof); 14.1.3, rule P and "The version"; 6.2, 6.3, 6.4 and 14.1.2, where a second marker was asked | An answer's record claims what was observed of the thing its request names; nothing is concluded on a version the cases were not run on | **workriver does not verify what the harness did with an answer.** Its record is: not written, and why; written, and the request then over; refused. A request ends at the harness's word. Nothing reads the version | Decision 169; the removal |
+| 5.5 (the observations, an option's line, `unknown` at `Unproved`, a late proof); 14.1.3, rule P and "The version"; 6.2, 6.3, 6.4 and 14.1.2, where a second marker was asked | An answer's record claims what was observed of the thing its request names; nothing is concluded on a version the cases were not run on | **workriver does not verify what the harness did with an answer.** Its record is: not written, and why; written, and the request then over; refused. A request ends at the harness's word. Nothing reads the version | Decision 169; the removal |
 
 #### Not in N2.4, and whose it is
 
@@ -4245,7 +4166,7 @@ L3. The way for `guide`, `usage`, `diff`, `expires`: G1 to G3, H2.
 | The data service's record of a request, an answer made from the user's act, `hello.pending` read | `inputs`: N4's slice A2 |
 | The cards, their texts by `kind`, "when it ends" | The page: N4's slice P6 |
 | A request through the card to a real Codex and back | N2.5 |
-| The row `waiting_quota`, its message, the reminders, harness detection and the caller of `models` | N2.6 |
+| The agent's row while its harness cannot be used (runtime.md section 6), its message, the reminders, harness detection and the caller of `models` | N2.6 |
 | The case table's cells end to end with both services; the file's size with `raw`; a sidecar's memory | N2.7 |
 | The product's `workriver host`, which calls `host::run` with the table | The cutover |
 | The guide's text, and the data service's writing of `Launch.guide` | The slice of the command line and the guides; until then no guide is given |
@@ -4267,7 +4188,7 @@ L3. The way for `guide`, `usage`, `diff`, `expires`: G1 to G3, H2.
   shown by any case, on any version.
 - **An answer's record says that its exchange with the harness is complete (for a
   reply: that its write is done), and nothing of what the harness did with it**
-  (decision 169). A
+  (the decision of 2026-12-06 on answers). A
   command accepted in a race with a stop reads "answered: run it" while its item, in
   the agent's output, ended `declined` (M18). What came of an answer is read in the
   agent's output and in what the agent delivers.
@@ -4309,7 +4230,7 @@ Each is a choice the user sees or must make. The numbers go on from 14.4's. Each
 says what it costs against what he has already decided.
 
 **Asked by the revision made after the measuring** (21, 22 and 23; 25, asked with them, is settled; 20 and 24 were
-withdrawn with decision 169 and are listed under "No longer to be asked"). Each is
+withdrawn with the decision of 2026-12-06 on answers and are listed under "No longer to be asked"). Each is
 written so that it can be read without the rest of this file.
 
 | # | The choice | Options, and what each costs | Recommended | Can the build go on without it |
@@ -4326,8 +4247,8 @@ the record of what was chosen between):
 | 14 | **Settled by the user's decision 163**: the tests that need the real Codex, the Live cases included, are run directly when they are needed, without asking the user each time. The row as it was asked: **The four Live cases use the user's Codex login and a few model turns** (about six turns in all, small). The login would be read from the user's own Codex directory into a temporary one for the run and removed after it; nothing else of that directory is read | (a) Run them once, at the slice's end, when the user says so. Cost: those turns of his subscription, and his login copied for the run. (b) Not in N2.4. **This puts off the verification against a real account itself**, not only its place: N2.7 runs a scripted Codex (14.1) and shows nothing of an account. N2.4 is then delivered with "the account: not verified" (the handshake, `model/list` and the rate-limit read for a real login, a real model's approval), until some later run is asked for. (c) The user runs the one command himself and gives the output. Cost: his time; nothing of his is read by an agent | (a). N2.0 did the same for one turn | Yes: commits 1 to 7 need no account; only V1 to V4 wait |
 | 17 | **Settled by the user's decision 162: (a).** The user updated Codex himself before commit 4; the installed version is codex-cli 0.174.0, and commit 4 measures it. The measurements taken on 0.172.0 (N2.0 to N2.3) are not carried over. The row as it was asked: **Which Codex version N2.4 is measured on.** It is one version: the one installed when commit 4 runs. What decides it is which version his agents are to run on: what is concluded from a measured behaviour (the rows of proof, the two findings that name a process) is concluded on that version alone, and what a question does is shown for that version's app-server alone. 0.172.0 is installed; the question that does not stop its agent was seen in the terminal of 0.173.0. The user updates Codex himself; no agent does | (a) The user installs the version he means to run, 0.173.0 or later, before commit 4. The Q cases then show what that version's app-server gives a client. **They do not show by which way the terminal showed him that question**: no case goes through the terminal, and that stays "not verified" either way. Cost: the measurements N2.0 to N2.3 took on 0.172.0 are not carried over; commit 4 takes its own on the new version in any case (rule M). (b) Commit 4 runs on 0.172.0. Cost: the four questions are answered for 0.172.0's app-server only, and once he updates, his agents run on a version nothing was measured on, with every approval answer "cannot be confirmed" (decision 161), until the Real cases are run again. **Not an option of the same size** (the words of the question as it was asked then, before decision 167; kept as history, and no recording is made now): both versions, each with its own recordings and its own Real run. That is supporting a second version, which nothing asks for today; it would be added scope | (a) | Yes for commits 1 to 3; commit 4 waits for the version to be the one he wants |
 | 18 | **Settled by the user's decision 164: (a).** workriver sets nothing of Codex's question feature in N2.4; it may be asked again after Q0. The row as it was asked: **Whether workriver's Codex agents may ask questions at all.** N2.0 was sent one with Codex's question feature set at the thread's start; workriver does not set it (5.5). **What Codex does with the feature not set is not known**: Q0 records it, and this row then says what a user gets by default | (a) As now: the user's configuration decides. Cost against decision 91: the card he asked for appears only where his configuration makes Codex send a question; whether that is every user or only one who set the feature is Q0's finding. (b) workriver turns it on for every Codex agent, once the card can be answered (N2.5). Cost: workriver sets an experimental feature of Codex that the user did not set; and every agent can then open a question that stays pending, with what OPEN 15 says of that | (a) for N2.4: it sets nothing, whatever Q0 finds. (b) is to be decided after Q0, and with OPEN 15 if that comes to be asked | Yes |
-| 19 | **Settled on 2026-12-05 by the user's decision 161: (a), the cautious mode. Lifted by the user on 2026-12-06** («去掉»), with the proof of an answer that it guarded (decision 169; "The version"). The row as it was asked: what an answer to an approval shows on a Codex version nobody measured: (a) cautious, "cannot be confirmed" until the cases are rerun and workriver rebuilt; (b) compatible, the rows of proof used on every version | — | — | Settled then, lifted since |
-| 25 | **Settled by the user's decision of 2026-12-06 («b»)**: nothing is judged from the rows a dead start wrote in the agent's file: not what became of a thing handed to it, not which processes it left. The file is the agent's: rows not yet sent are sent, and the next start goes on writing it. `harness.json` and `launch.json` are records of processes and are read as before. After a crash what a start left is found by workriver's marker, or by the `harness.json` record, and nothing replaces decision 97's tie. The row as it was asked: **After a crash, workriver can find fewer leftover processes of a Codex agent than planned.** You decided (decision 97) that workriver notes the process id of each command Codex runs, so that after a crash it can end what those commands left running. Codex's number turned out not to be a process id, so that cannot be done. What still works: workriver's own tag in each command's environment, which finds a command and what it started, unless a program wiped its own environment. An ordinary close is not affected | (a) **Nothing replaces it for now.** After a crash, a leftover that carries no tag is not listed; you end it by hand or it goes at the next restart of the machine. (b) **A looser replacement**: each time a command starts, workriver reads which processes are under Codex at that moment and remembers their sessions. Cost: a read of the process table at every command, and it remembers "whatever was there about then", not "this command's process" | (a) | Yes |
+| 19 | **Settled on 2026-12-05 by the user's decision 161: (a), the cautious mode. Lifted by the user on 2026-12-06** («去掉»), with the proof of an answer that it guarded (the decision of 2026-12-06 on answers; "The version"). The row as it was asked: what an answer to an approval shows on a Codex version nobody measured: (a) cautious, "cannot be confirmed" until the cases are rerun and workriver rebuilt; (b) compatible, the rows of proof used on every version | — | — | Settled then, lifted since |
+| 25 | **Settled by the user's decision of 2026-12-06 («b»)**: which processes a dead start left is not judged from the rows it wrote in the agent's file. `harness.json` and `launch.json` are records of processes and are read as before. After a crash what a start left is found by workriver's marker, or by the `harness.json` record, and nothing replaces decision 97's tie. The row as it was asked: **After a crash, workriver can find fewer leftover processes of a Codex agent than planned.** You decided (decision 97) that workriver notes the process id of each command Codex runs, so that after a crash it can end what those commands left running. Codex's number turned out not to be a process id, so that cannot be done. What still works: workriver's own tag in each command's environment, which finds a command and what it started, unless a program wiped its own environment. An ordinary close is not affected | (a) **Nothing replaces it for now.** After a crash, a leftover that carries no tag is not listed; you end it by hand or it goes at the next restart of the machine. (b) **A looser replacement**: each time a command starts, workriver reads which processes are under Codex at that moment and remembers their sessions. Cost: a read of the process table at every command, and it remembers "whatever was there about then", not "this command's process" | (a) | Yes |
 
 **No longer to be asked:**
 
@@ -4335,8 +4256,8 @@ the record of what was chosen between):
 |---|---|---|
 | 16 | If the reply to a thread's start or resume gave back the tool shell's environment, the agent's token would be in a kept frame | M4: not found. The token is in neither reply and in no frame of the resumed app-server |
 | 15 | A question that does not stop its agent, and that nobody answers | Not a choice of the user's any more: the adapter gives every question as one the harness waits on, by a stated cautious choice, and the history of rule E says what follows if Codex goes on. The asynchronous question is not a request at all: OPEN 21 |
-| 20 | Whether to keep decision 161's gate: no confirmation of an answer on a Codex version the cases were not run on | **Withdrawn.** The user removed the gate on 2026-12-06 («去掉»), with what it guarded (decision 169): workriver confirms nothing of an answer on any version, so there is nothing to hold back ("The version") |
-| 24 | What the user is told where an answer's record is narrower than the option he clicked ("the command ran" for "run and always allow") | **Withdrawn.** By decision 169 no record says what came of an answer: the card says "answered: <option>", and what the harness did is in the agent's output. Nothing is narrower than anything |
+| 20 | Whether to keep decision 161's gate: no confirmation of an answer on a Codex version the cases were not run on | **Withdrawn.** The user removed the gate on 2026-12-06 («去掉»), with what it guarded (the decision of 2026-12-06 on answers): workriver confirms nothing of an answer on any version, so there is nothing to hold back ("The version") |
+| 24 | What the user is told where an answer's record is narrower than the option he clicked ("the command ran" for "run and always allow") | **Withdrawn.** By the decision of 2026-12-06 on answers no record says what came of an answer: the card says "answered: <option>", and what the harness did is in the agent's output. Nothing is narrower than anything |
 
 ### 14.2 A real Codex with a real subscription, or a scripted stream
 
@@ -4379,7 +4300,7 @@ None is left here; 14.1.3 has those of N2.4.
 | OPEN 4, running agents at an upgrade that changes the sidecar protocol | U15 ([services.md](services.md) section 1): when the machine service restarts, for any reason, its sidecars restart with it and resume their sessions; nothing is between versions of a sidecar and its machine service (3.2) | 2.1, 2.5, 3.2 |
 | OPEN 1, the time limits | 87: events first, two deadlines | 2.7, 4.4, 6.1, 14.5 |
 | OPEN 3, a process that stands in the way | 88: (i) a sidecar that holds its lock and does not answer, `lost` or `starting`, is ended by the user's sweep alone, never by workriver (U15 excepts the sidecars of before a restart of the machine service, which it ends at its start); (ii) a harness that lives on after its sidecar is certainly gone is ended by the machine service itself, that one process, after its pid and start time are checked again | 2.6, 2.7, 6.5 |
-| OPEN 6, leaving `waiting_quota` | 89: by itself, when the harness says the account may be used again; it is `idle` again and waiting messages are delivered by the ordinary rule; workriver sends no prompt of its own. Stated limit: the message whose turn hit the limit is not sent again | 8.2 |
+| OPEN 6, an agent whose quota is used up | 89, changed by 177: one rule for every error that means the harness cannot be used now; while a message is to do the sidecar asks the harness or tries with that message once a minute; workriver sends no prompt of its own. The manager's reading, told to the user: the message whose turn failed so is to do again | 8.2; [delivery.md](delivery.md) section 5 |
 | OPEN 7, the message to a restarted agent | 90: one system message in its place, in two texts | Section 9 |
 | OPEN 11, a request that is not an approval | 91: a model's question is a card answered on the page; one marked secret is refused; an MCP server's form is refused for now | 5.5 |
 | OPEN 5, `ask` and `auto` for Codex | 92: both as measured; **only `auto` is used** (the user, 2026-12-06); under `auto` a denial is a card with one action, "approve one retry"; a timed-out review is a notice | 5.1, 5.5, 4.5 |
@@ -4407,7 +4328,7 @@ a `denied` card is the user's own value, decision 100; it is two-way like the ot
 |---|---|---|---|
 | The harness's start, at the sidecar (was `T_up`, 60 s) | A launch that fails | Yes: the harness's exit, or its refusal | **Removed** (2.4) |
 | The launch deadline, `T_launch`, 120 s | "Starting" that ends in a failed launch | No: nothing says "it will never come up" | **Kept**, one for the whole launch; recorded at the launch's ask (the sweep before its spawn first asked, B8) and read from that record by every reader (2.7) |
-| A prompt or a stop written and not confirmed (was `T_confirm`, 60 s) | "Cannot be confirmed" | Yes: the confirmation, an error, the turn's end, a death, the user's close (a stop settles no prompt: decision 137) | **Removed**; the page shows how long it has been in progress and that the agent is held at it (4.4) |
+| A message or a stop begun and without its evidence (was `T_confirm`, 60 s) | "Cannot be confirmed" | Yes: its evidence, an error, the turn's end, a death, the user's close (a stop settles no prompt: decision 137) | **Removed**; the page shows how long it has been in progress and that the agent is held at it (4.4) |
 | A close's forced end, `T_close` (was 10 s) | A close that reports what it could not end | Partly: a process's exit is an event and ends each wait early; a process that ignores a signal gives none | **Kept and shortened** to 5 s in all (6.1); a sweep's waits and 2.8 are the same |
 | A request called ended 5 s after its turn's end with no `resolved` | An approval card that closes as withdrawn | Yes: `resolved` itself (measured to come after the turn's end) | **Removed** (5.5) |
 | **A `denied` card nobody answers, 1 minute** (decision 100) | The card closes as "not approved in time: recorded as declined"; until then it is a pending approval with all that follows (5.5) | No: nothing of Codex ends the offer (measured), and the agent does not wait on it | **Added, as a deadline where no event can come.** The sidecar's timer, counted from the `request` row's time; one constant of the Codex adapter |
@@ -4415,124 +4336,8 @@ a `denied` card is the user's own value, decision 100; it is two-way like the ot
 | Observing an unbound agent again (was 1 s doubling to 60 s) | How soon a `lost` agent whose sidecar died becomes `stopped` | Yes: the child's exit, or the instance lock coming free | **Replaced** by the event (2.6). A short repeat (250 ms to 5 s) is kept only while a harness that is not ours outlives its sidecar: an event exists for that on each system and can replace it later. The first observation at least 1 s after first sighting may send TERM. The first at least 5 s after TERM may send KILL (6.5) |
 | A free lock and a `harness.json` with only this start, younger than 5 s | A lost or starting agent can be declared dead | No process was recorded to watch | Observe again when the file reaches 5 s, the forced end of a close (2.6) |
 | Nothing received for 45 s | `lost` on an agent whose sidecar hangs; "its sidecar does not answer" | Not in the one case it is for: a process that hangs with its socket open. A connection that closes is an event already | **Kept** (3.1) |
-| The quota read every 30 minutes when no reset time is known | When an agent that waits for quota goes on | Partly: the reset time, a push, a message that arrives | **Narrowed** to "something waits and no time is known" (8.2) |
+| The sidecar's look at its file, once a minute (decision 177) | When an agent whose harness could not be used goes on with a message that is to do | Partly: a message that arrives is an event, and is asked or tried at once | **Kept**, one interval for every reason (8.2) |
 | Idle reminders, 10 and 30 minutes | The reminder messages | They are periods of nothing happening: a time is what they are | runtime.md section 6, the user's; not changed here |
-| The first frame within 10 s; ping every 15 s; reconnect 250 ms to 5 s; a refused sidecar trying again every 60 s; the lock's retry for 2 s; the consumer's pause after a panic | Nothing, but a delay | — | Internal, **[two-way]** |
+| The first frame within 10 s; ping every 15 s; reconnect 250 ms to 5 s; a refused sidecar trying again every 60 s; the consumer's pause after a panic | Nothing, but a delay | — | Internal, **[two-way]** |
 | The login shell's PATH within 5 s; the model list within 10 s | A machine service that starts with its own PATH; an empty model list | No: a program that hangs gives no event | **Kept** (2.1, 5.8) |
 | `head` at most every 200 ms; output rows committed every 100 ms | How live the output is | They are rates, not limits | Kept (perf.md item 14) |
-
-## 15. What changes of the merged N2.1, after decisions 102 to 115
-
-Slice N2.1 (`crates/workriver-sidecar`) is merged with version 1's frames, its file and
-its fixtures. This section is the whole difference between that and what
-[delivery.md](delivery.md) and [services.md](services.md) need. **The protocol's version
-stays 1, and the file's `format` goes to 2** (the action row's key, 4.1: what a key means
-is part of a file's format, and a reader of the other format must meet the file as
-unreadable, not misread it). Format 1 is not migrated, as no installation has a file of
-it.
-
-### 15.1 Stays as it is
-
-| What | Why nothing changes |
-|---|---|
-| `hello` and all its fields; `state`, `stopped`, `quota`, `pending_added`, `pending_settled`, `notice`, `compacted`, `head`, `closed` | They report what is so of the agent and its requests. None is about a delivery |
-| `outcome {seq, action, how, again?}` and the spelling of `done`, `not_written` (`closed`, `harness_gone`, `request_ended`, `cannot_read`, and the added `in_progress` and `nothing_to_stop`; `not_supported` is removed) and `in_doubt` (`gone`) | The reports of 5.1 of delivery.md are these, read anew by the data service |
-| `turn_ended {seq, turn, how}` | An end names no delivery and moves none |
-| `events {after}`, the position, the replay (3.5) | Unchanged |
-| `Request {action, generation, what}` and `what`: `prompt`, `stop`, `answer`, `close`, and an unknown one | A delivery handed is this request. An unknown one is answered `not_written: cannot_read` (3.2) |
-| The action id's text (3.4): `prompt:<message id>/<recipient code>`, `order:<id>` for a stop and an answer, `close:<thing>` | The id of a delivery's thing fits where the input's id stood. Each close is its own thing and its own action; the start's `closed` ends every close of it |
-| The file: `event` and its columns, `raw`, every event kind and body of 4.3; `action` and its columns (its key changes: 15.3) | The file was always the record of what the sidecar did and saw. It is now named as that: evidence |
-| `action.state` `accepted` / `possibly_issued` / `done`, and the five steps of 4.2 | It is how far the sidecar's own write went. It is not the delivery's state |
-| A turn is the sidecar's span; a stop names a turn's number (4.5, D6) | delivery.md §2 |
-| The reader's `page`, `read`, `part`, `head` | The output's path (section 7; [services.md](services.md) 8.1) |
-
-### 15.2 Added
-
-The frames and values are added to version 1 (3.2).
-
-| What | Shape | Why |
-|---|---|---|
-| **`take`**, sidecar → data service | `{"method":"take","params":{"free":bool,"turn":n?,"open":[seq,…]}}`. Not an event, no `seq` | "The supervisor asks, with its situation" (decision 104). `free`, `turn` and `open` are the three facts the four fit conditions read |
-| **`more`**, data service → sidecar | `{"method":"more"}`, no params | "There is something" (decision 104). It carries nothing, so nothing is given before `handed` is committed |
-| **`used`**, sidecar → data service, and the event kind `used` | `{seq, action, turn}`; the row's body `{action, turn}` | One of the two evidences of "took effect" (delivery.md 5), and the one a harness with no echo has. Without it the data service would have to read the output rows of every turn to find the first |
-| **`refused`** as a value of `how` | The bare string `"refused"` | Row 14: "the harness refused it outright" ends "did not take effect". Version 1 had no word for it and said "in doubt" |
-| **`not_written: in_progress`** | The string `"in_progress"` under `not_written` | A second stop of a turn, or a second answer to a request: no attempt was made and the object is not gone (4.4) |
-| **`not_written: nothing_to_stop`** (decision 137) | The string `"nothing_to_stop"` under `not_written` | A stop read for the running span when no named harness turn runs in it: no attempt was made (4.4). The data service reads it as row 14a: the stop is `moot` with that reason. |
-
-And in the adapter's contract (section 10), which is inside one binary and no door:
-
-| What | |
-|---|---|
-| `Fact::Echo`: the harness has this prompt | Said once per prompt, at the first of the item that carries the action id and the end of the call that wrote it (5.2). The trait is unchanged |
-| A fact for "the model's first output of this harness turn" | New: the core writes `used` from it, once per prompt. The fake harness of the tests gets a line for it |
-
-### 15.3 Changed in meaning
-
-| What | Version 1 as merged | Now |
-|---|---|---|
-| **`owed`** | Every request owed of the agent and start, the unwritten ones too; sent again "whenever the set is refreshed"; a held request that a fresh `owed` no longer names is dropped and recorded "withdrawn" | **Once per binding: what was handed to this start and has not ended.** It is never sent to withdraw anything: nothing that was handed is taken back. A request in `owed` that the sidecar has no row for is acted on as an `ask` |
-| **`ask`** | "One more", pushed whenever a request's row was committed | **One delivery, only in answer to a `take`.** The sidecar may rely on having asked: a prompt it reads is written at once |
-| **A prompt that is read while the sidecar is not free** | `busy`, and the prompt is held and written later | **Never held.** Written if the harness takes input (Codex joins it to the running turn, where it is echoed); "not written" after a close or with the harness gone (4.4). Decided by the user (decision 116) |
-| **An error reply to a prompt's write** | "In doubt" (`no_echo`), settled when the span ends | `refused`, at once |
-| **`done`, prompted** | Read as "delivered" (`confirmed`, `handed`) | "Taken". "Took effect" is `used` |
-| **A dead start's file** | Its action record read (`recorded`); one that could not be read held the delivery in progress and the agent unstarted | Nothing is judged from the rows a dead start wrote in the agent's file: not what became of a thing handed to it, not which processes it left ([services.md](services.md) U16). The file is the agent's: rows not yet sent are sent, and the next start goes on writing it. `harness.json` and `launch.json` are records of processes and are read as before. What was handed ends `unknown`, a stop too, and the agent may be started (4.2) |
-| **The action table's key** | `id`, format 1 | `(id, generation)`, **format 2**: an attempt and its record are of one start (4.1). A file of format 1 is not migrated: every reader meets it as unreadable, and no writer opens it. The in-place additions to a format-1 file (the `raw` column) go with it |
-| **A stop read after a close; with the harness not up; a second stop** | `done`, `already_ended` | "Not written": `closed`, `harness_gone`, `in_progress` (4.4) |
-| **`take.turn`** (decision 137) | The running span | The turn a stop can be carried out on now: the running span while a named harness turn runs in it. The frame's bytes do not change; a span that cannot be stopped yet is `free: false` with no `turn` |
-| **A stop read for the running span with nothing to interrupt** | Nothing written, `done`, `already_ended`, the span ended, its unconfirmed prompts "in doubt" (`no_echo`) | "Not written: nothing to stop"; the span and its prompts are not touched (4.4) |
-| **The reply "no active turn to interrupt", for a prompt of that span** | The span's unconfirmed prompts "in doubt" (`no_echo`) | Nothing: the reply is evidence about the interrupt alone (4.4) |
-| **The reply "no active turn to interrupt"** | `already_ended` | Nothing of the stop: its outcome was given at its write (5.2) |
-| **An echo that comes after "in doubt"** | Promoted the receipt | Sent as before; the data service takes it as the message's evidence: `unknown` to `effect` (4.4) |
-| **The quota read every 30 minutes** | "While a prompt is held and no `until` is known" | "While something waits (a `more` it could take no message for) and no `until` is known" (8.2) |
-
-### 15.4 Unused, and what is removed
-
-| What | Verdict |
-|---|---|
-| **`busy {action}`** (`ToDaemon::Busy`, the fixture `to_daemon/busy.json`) | **Removed.** Nothing is held, so nothing says it. Kept, it would be a frame no code sends |
-| **The held-prompt queue** (the core's `held`, `try_held`, the "held" branch of `handle`, `held_bodies`) | **Removed.** It is the second place where a thing waited, which decision 104 ends |
-| **`not_written: withdrawn`** (`Unwritten::Withdrawn`) | **Removed** with the branch of `owed` that wrote it. It was never sent; no file outside tests holds it |
-| **`refused`'s `speaks` and `then`, and what a sidecar does by each `then`** | **Removed.** Nothing is between versions of a sidecar and its machine service (3.2): a refused sidecar carries out 6.1 and exits |
-| **A fresh `owed` on a connection that stayed up** | **Unused.** The data service sends `owed` at a binding only |
-
-### 15.5 What does not change though one might expect it
-
-- **No frame carries a delivery's state.** The sidecar never learns `waiting`, `handed` or
-  any other state, and needs none.
-- **The sidecar does not order.** It never sees two waiting deliveries, so it has no
-  order number and no rule about one. An `owed` set is acted on in the order the data
-  service gave it; the close first is the data service's rule (3.4).
-- **`hello` does not carry the situation.** The first `take` follows `owed` and `events`
-  on every binding; folding it into `hello` would make `hello` an ask.
-- **A close is not pushed.** It is handed at the binding or at a `take`, like the rest;
-  `more` is what makes that prompt. If the measured time from the user's press to the
-  sidecar's act is too long, `more` may carry the stop or the close
-  ([delivery.md](delivery.md) section 9); that would be one more addition.
-
-### 15.6 The merged code of N2.1 this touches
-
-By file of `crates/workriver-sidecar`. Complete as far as the review of this text read
-the code; the build finds the rest by the compiler once the two types change.
-
-| File | Removed | Changed | Added |
-|---|---|---|---|
-| `src/protocol.rs` | `ToDaemon::Busy`, with its arm in `ToDaemon::seq()` and its doc; `Unwritten::Withdrawn`; the `speaks` and `then` of the refusal | The docs of `Owed` and `Ask` | `ToDaemon::Take`, `ToDaemon::Used`, `FromDaemon::More`, `How::Refused` |
-| `src/core/mod.rs` | `held`, `try_held`, `held_bodies`; the "held" branch of `handle`; the held loop in `settle_all`; the `Busy` arm of `reply_key`; the `Busy` replies of `handle` and `pump`; the branch of `owed` that writes "withdrawn" | `owed` (acts on what it has no row for; withdraws nothing); `handle` (a prompt is written when read, free or not: decision 116); `can_write` becomes the `free` that a `take` states | The `take` at each moment of 4.4 |
-| `src/core/facts.rs` | The calls of `try_held()` in `up()` and at `Fact::QuotaBack` | Both send a `take` instead; `Fact::Refused` gives `How::Refused` (it gives `InDoubt(NoEcho)` today); `Fact::Withdrawn` of a request with an answer written gives that answer `How::Refused` | `used`, once per prompt, from the new fact |
-| `src/core/notice.rs` | The file: it moves to `src/notice.rs`, at the crate's root | — | — |
-| `src/notice.rs` | — | — | The one decoding of a row (4.2): strict and typed; the notice of a `used` row |
-| `src/adapter.rs` | — | The doc of `Fact::Echo` (the item, or the end of the call that wrote the prompt) | A fact for the model's first output of a harness turn |
-| `src/file.rs` | The in-place additions to a format-1 file (the `raw` column), and the reader's look for that column; `recorded`, `recorded_at`, `recorded_for`, `RecordRead`; `evidence` and `notices`, the reads of a dead start's file | `FORMAT` is 2, the action key `(id, generation)`; a row whose header cannot be read is `Item::Unreadable` | — |
-| `src/testing.rs` | — | — | A line of the fake harness for the first output |
-
-| Tests and fixtures | |
-|---|---|
-| Fixtures to add | `to_daemon/take.json` (free), `to_daemon/take_busy.json` (not free, a turn, an open request), `to_daemon/used.json`, `to_daemon/outcome_refused.json`, `from_daemon/more.json` |
-| Fixtures to remove | `to_daemon/busy.json`, and its line in the fixtures' README |
-| Fixtures renamed | `to_daemon/outcome_not_supported.json` → `to_daemon/outcome_cannot_read.json` (decision 122) |
-| Fixtures added later | `to_daemon/outcome_in_progress.json`; `unknown/from_daemon_ask_without_what.json` |
-| Fixtures whose meaning changes, bytes unchanged | `from_daemon/owed.json`, `owed_empty.json`, `ask_*.json` |
-| `tests/core.rs` | The held, busy and withdrawn cases go; "an error reply to a prompt write leaves `no_echo` after the span ends" becomes "`refused`, at once"; new: a `take` at each change of the situation (the harness coming up among them), none while not connected, one after each `ask`; a prompt read is written at once, also when the sidecar is not free by then; `used` only for an item that starts after the echo; `used` once per prompt; a late echo after "in doubt" is sent and a `used` after it too |
-| `tests/file.rs` | The case "accepted (held)" goes, and so do the cases of `recorded`, `evidence` and `notices` |
-| `tests/frames.rs` | The new fixtures; `busy` out |
-| `tests/invariants.rs` | "No prompt while a turn runs or a request is open" stays as the sidecar's own check of `free` at the `take`; a prompt can be in a running turn when the situation changed after the `take`, or when `owed` gives it during a turn (5.3); the test allows these and no other |
