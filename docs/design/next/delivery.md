@@ -78,7 +78,7 @@ was never started: it waits.
 - **An ended entry keeps its id and its result and loses its content** (decision 178): the
   two are what answers a delivery that is sent again; a message's text is in the output's
   rows already.
-- **The reasons of `not_done`**: `refused` (the harness answered the write with an error), `no_output` (a message's turn
+- **The reasons of `not_done`**: `refused` (the harness answered the write with an error that is not "cannot be used now", section 5), `no_output` (a message's turn
   ended and the model had given no output),
   `turn_ended` (a stop), `request_ended` (an answer), `cannot_read` (this sidecar cannot
   carry it out as written: a kind it does not know, an answer its adapter cannot address
@@ -98,7 +98,7 @@ was never started: it waits.
 | Order number | 1000 the user and the system, 2000 a manager, 3000 a teamlead, 4000 a worker | 300 | 200 | 100 |
 | Begun when | The agent is **free** | The request is open | The turn runs and the harness has named it, so that there is something to interrupt | At once |
 | Evidence: `effect` | The model's first output after it (decision 180). Not the harness's echo of it, not the return of the call that wrote it, not the end of its turn | The answer's exchange with the harness is complete, or the harness said the request is over. Nothing of what the harness did with it | Once begun, the first of two: the interrupt's write is done, or the turn has ended. A stop of a turn for which an interrupt was already written is `effect` at once. Nothing is concluded about why the turn ended | The harness and what a close ends are gone ([sidecar.md](sidecar.md) 6.1) |
-| Cannot be done: `not_done` | `refused`: the harness answered the write with an error. `no_output`: the turn it started ended and the model had given no output | The request is not open: it ended, was answered, or is of a start that is over | The turn is not running: it ended before the stop was begun, or is of a start that is over | Never. A close of a start that is over is `effect`: what it asks is so |
+| Cannot be done: `not_done` | `refused`: the harness answered the write with an error. `no_output`: the turn it started ended and the model had given no output. Neither when the error is "cannot be used now": then it is to do again (below) | `request_ended`: the request is not open (it ended, was answered, or is of a start that is over). `refused`: the harness answered the write with an error. `cannot_read`: the adapter cannot address the answer to the harness's request | The turn is not running: it ended before the stop was begun, or is of a start that is over | Never. A close of a start that is over is `effect`: what it asks is so |
 
 - **Free** is the sidecar's own judgement, whole: the harness is up; no turn runs; no
   request the harness waits on is open; no message is begun and without its result; the
@@ -112,20 +112,23 @@ was never started: it waits.
   not ask whether a turn runs.
 - **When the harness process is gone** (it died, a close ended it, or a new start opens the
   file after its sidecar died), one function settles what was tied to that process: a
-  begun message, answer or stop without evidence ends `unknown` (R5); a to-do stop or
-  answer ends `not_done` (R7); **a to-do message stays to do** (R7); a close of that
+  begun message or answer without evidence ends `unknown` (R5); a begun stop ends
+  `effect`, since its turn has ended; a to-do stop or answer ends `not_done` (R7); **a to-do message stays to do** (R7); a close of that
   start, to do or begun, ends `effect`: what it asks is so.
 - **When the harness cannot be used now** (decision 177: one rule, not one per kind of
   error). A turn that fails with an error its adapter recognizes as "cannot be used now"
   (the quota is used up, the sign-in has expired, and the like: the adapter's list) was
-  not run. **The message that started it, if the model gave no output for it, is to do
+  not run; the same holds when that error comes as the reply to the write itself. **The message that started it, if the model gave no output for it, is to do
   again** and not `no_output` (R5: the harness itself said that it did not run it), and the sidecar notes that the harness cannot
   be used, with the reason. While the note stands the agent is not free; a stop, an answer
   and a close act as always. **Besides its events the sidecar looks at its file once a
   minute. When a message is to do, it asks the harness, by the harness's own read where
   its adapter has one for that reason; where it has none, it tries with the first to-do
-  message itself.** A read that says the harness can be used, or a turn that gets through,
-  ends the note. A message that arrives is such an event, so it is asked or tried at once.
+  message itself.** A read that says the harness can be used, or the model's first output
+  in a try, ends the note. **While the note stands the sidecar asks or tries at two
+  moments only: the minute, and the arrival of a message** (an entry made for an id the
+  file did not have; a delivery repeated in a `give` is no arrival). After a try that
+  failed nothing is written before the next minute.
   workriver writes nothing of its own making to the agent (decision 89). No reset time is
   kept and nothing is asked while no message is to do.
 - **Evidence per harness** (which output is the model's first, which errors mean "cannot
@@ -216,7 +219,7 @@ Each line is what the rules give. None is a rule.
 | A take-back, and the entry is begun or ended | Nothing changes. The page shows the message's own state and that the take-back came too late | R3, R5 |
 | A take-back while the machine is cut off | It does not arrive. The sidecar may begin the message meanwhile; when the machine is back the entry says what happened | R2 |
 | The quota is used up, or the harness's sign-in has expired: a turn fails "cannot be used now" | Section 5. The message that started the turn is to do again unless the model had answered it; every minute the sidecar asks or tries while a message is to do; when the harness can be used again the agent goes on with that same message, by itself | R4, R5 |
-| The same, and no message is to do (the turn failed after the model had answered) | Decision 181, no second rule: nothing is asked and the agent does nothing until a message comes; that message is asked or tried at once. Until then the page shows the agent with "its harness cannot be used" and the reason, also after the cause is gone: the fact is its own sidecar's to end, and nothing of it is concluded from another agent (decision 182; [runtime.md](runtime.md) section 6) | R4 |
+| The same, and no message is to do (the turn failed after the model had answered) | Decision 181, no second rule: nothing is asked and the agent does nothing until a message comes; that message is asked or tried at once. Until then the page shows the agent with "its harness cannot be used" and the reason, also after the cause is gone: the fact is its own sidecar's to end, and nothing of it is concluded from another agent (decision 182). A new start of the agent is a new harness that has failed at nothing: its `hello` does not state the fact, and the fact is gone ([runtime.md](runtime.md) section 6) | R4 |
 | A higher level is written while lower ones wait | It goes first at the next moment the agent is free, never before the message that is begun. A lower level that keeps being passed over waits; starvation is not handled (decision 109) | R4 |
 | A second stop of one turn; a second answer to one request; a second close | The second stop is `effect` at once when the first's interrupt was written. The second answer is `not_done`, `request_ended`. The second close ends as the first does | Section 5 |
 | The user stops a turn and writes nothing | The agent is free and goes on with the next to-do message (decision 110) | R4 |
@@ -257,5 +260,6 @@ Each with what follows either way. None is relied on above.
 | Does a turn of Codex that failed "cannot be used now" ([sidecar.md](sidecar.md) 8.2) leave its prompt in the session, so that a retry adds a copy? | Where the adapter has a read, a message is written again only after the read said yes: the agent sees it twice, once. Where it has none, each minute's try adds a copy: then the tries of that reason are spaced further apart, or the copies are accepted; the user's to say with the number in hand | Nothing of copies: a retry is the first write again. **Either way, where there is no read each minute's try is a failed turn in the agent's output and a statement of begun and one of to do**: over a night of an expired sign-in, several hundred. The same choice: space the tries of that reason, or accept |
 | Is the read of the quota itself limited at once a minute? | Its interval is lengthened to what the harness allows | One minute |
 | Which reads does each harness have for the other errors (an expired sign-in)? | That reason is asked by its read | That reason is tried with the waiting message |
+| Which error of each harness says that the sign-in has expired? **Not known for Codex.** | The adapter lists it and the rule acts for it | **Until it is known, an expired sign-in is an ordinary failed turn on that harness: its message ends `no_output` or `refused`, the sender is told, and nothing is tried again by itself.** The rule acts for the quota only |
 | How long after a prompt does the model's first output come, on each harness? | It decides the threshold of the "may be stuck" hint of decision 149, which stays 30 s until measured: if it comes later than that on a harness, the hint's threshold is raised for it | If it comes within 30 s everywhere, 30 s stays |
 

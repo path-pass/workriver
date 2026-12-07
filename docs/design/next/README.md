@@ -7,7 +7,7 @@ the user's decisions hold over both.
 | File | Holds | Status |
 |---|---|---|
 | This file | Overview, glossary, what is fixed, state machines, flows, segments and N1's acceptance, objections | Fixed, except sections 8 and 9.2 |
-| [services.md](services.md) | **The architecture**: the user's decisions U1 to U23, the base rules S1 to S9, the parts and their connections, what a machine sends up and is sent, an agent's commands, the output, the cases, what goes and the order of work | **Fixed**; its section 12 lists what is open |
+| [services.md](services.md) | **The architecture**: the user's decisions U1 to U26, the base rules S1 to S9, the parts and their connections, what a machine sends up and is sent, an agent's commands, the output, the cases, what goes and the order of work | **Fixed**; its section 12 lists what is open |
 | [data.md](data.md) | Ids, transactions, tables | **Fixed** |
 | [delivery.md](delivery.md) | **Everything sent to an agent**, from the needs: the four kinds, the two lists (the database's rows, the agent's file's entries), the eight rules, what the sidecar does with an entry, the two frames, every failure, who is told | **Fixed** |
 | [inputs.md](inputs.md) | The four kinds of input, the page's words, the gate answer and the sweep, the gate, the case table | **Fixed** |
@@ -165,7 +165,7 @@ tables or meanings. All are decided now.
 | 8 | One write connection; all SQL in the data service's store package | [data.md](data.md) §4; [services.md](services.md) S1, U6 |
 | 9 | Chat joins the caller's transaction, passed as an opaque unit of work | [data.md](data.md) §4; [chat.md](chat.md) §4 |
 | 14 | An input is a row; what became of it (a delivery, or a receipt) is keyed by the input's id and written in the same unit | [inputs.md](inputs.md) §1.1; [services.md](services.md) §6.1 |
-| 15 | **A delivery is a row in the database and an entry in its agent's file. The row has six states and takes only what the sidecar states of the entry; an ended row never changes; one word on the page for each state.** A receipt (a gate answer, a sweep) keeps progress and result as two columns | [delivery.md](delivery.md) §3 (R1, R6), §4; [inputs.md](inputs.md) §1.2 |
+| 15 | **A delivery is a row in the database and an entry in its agent's file. The row has six states and takes only what the sidecar states of the entry, or, for a close of a start whose sidecar is dead, the machine service's report (R8); an ended row never changes; one word on the page for each state.** A receipt (a gate answer, a sweep) keeps progress and result as two columns | [delivery.md](delivery.md) §3 (R1, R6), §4; [inputs.md](inputs.md) §1.2 |
 | 16 | **The data service gives every delivery that is not ended, when it is written and at every `hello`; the sidecar keeps it by its id, alone decides when it is done and which first, and states its entries. "Begun" is durable in the file before the first byte goes to the harness, and a begun entry is begun again only when the harness itself said it did not run it. An entry belongs to the agent, not to a start** | [delivery.md](delivery.md) §3 (R2 to R5, R7), §5; [inputs.md](inputs.md) §1.3; [runtime.md](runtime.md) §2 |
 | 18 | **A launch writes its row before spawning, and a close asked while an agent is starting waits as a delivery (decision 86); what the user closed only the user starts again**. An unbound agent is observed again on child exit or lock release, with the checks in §2.6 | [inputs.md](inputs.md) §2.4, [sidecar.md](sidecar.md) §2.6 |
 | 19 | The shape of chat: two kinds of channel; **a thread is a message's optional root, flat; at most one recipient per message; a role recipient resolved to the role's agent when the message is written; a delivery bound to the start and the turn its evidence names; an agent's post always names its place** | [chat.md](chat.md) §1–3 |
@@ -175,7 +175,7 @@ tables or meanings. All are decided now.
 | 23 | An intent is two rows: the project's half and the team's half | [data.md](data.md) §6 |
 | 24 | Handoffs and delivery notes are messages written by their own command; rows hold only the id | [chat.md](chat.md) §7 |
 | 25 | **Every operation that adds work or agents is fenced by `team.state = working` in its transaction; `intent done` needs the finished team, its handoff in the channel, every agent closed, no approval pending** | this file §5.1, §5.2; [permissions.md](permissions.md) §5 |
-| 27 | The sidecar never touches the main database; an agent's output and its entries are a file of its own, which its machine service sends to the data service | [runtime.md](runtime.md) §1, §3; [services.md](services.md) §8 |
+| 27 | The sidecar never touches the main database; an agent's output and its entries are a file of its own; its machine service sends the output's events to the data service, and the sidecar states its entries (`entry`) | [runtime.md](runtime.md) §1, §3; [services.md](services.md) §8 |
 | 28 | A reaction reads present state and is safe to repeat | [code.md](code.md) §2 |
 | 29 | One owner per state; the store owns the mechanism, the domains own the tables; reads go through the owner | [code.md](code.md) §4.1 |
 | 30 | Code travels by git only: a repository is exchanged through its remote | [services.md](services.md) U23 |
@@ -287,19 +287,18 @@ In the user's words. The numbers are the ones the decisions were recorded under.
 
 **Numbers 154 to 169** are the user's decisions of 2026-12-04 to 2026-12-06 as the intent's
 record counts them. This table carries no row for them; the files that cite one have its
-words or its rule in the place named here. The others of that range are cited nowhere.
+words or its rule in the place named here. The others of that range are cited by no number (169 is the first row of the table of 2026-12-06 below).
 
 | # | Day | What the files cite it for | Where it stands |
 |---|---|---|---|
 | 154 | 2026-12-04 | A process the tree or a session ties to a start is ended without its environment being read, and a workriver an agent started under itself is ended with it | [sidecar.md](sidecar.md) §6.0, §6.1; [runtime.md](runtime.md) §5 |
-| 161 | 2026-12-05 | The cautious mode for an answer on a Codex version the cases were not run on; lifted by the user on 2026-12-06 | [sidecar.md](sidecar.md) §14.4, row 19 |
-| 162 | 2026-12-05 | The Codex version the measurements are of | [sidecar.md](sidecar.md) §14.4, row 17 |
-| 163 | 2026-12-05 | The tests that need the real Codex are run when needed, without asking each time | [sidecar.md](sidecar.md) §14.4, row 14 |
-| 164 | 2026-12-05 | workriver sets nothing of Codex's question feature | [sidecar.md](sidecar.md) §14.4, row 18; §5.5 |
+| 161 | 2026-12-05 | The cautious mode for an answer on a Codex version the cases were not run on; lifted by the user on 2026-12-06 | [sidecar.md](sidecar.md) §14.1.3, "OPEN, for the user", row 19 |
+| 162 | 2026-12-05 | The Codex version the measurements are of | [sidecar.md](sidecar.md) §14.1.3, "OPEN, for the user", row 17 |
+| 163 | 2026-12-05 | The tests that need the real Codex are run when needed, without asking each time | [sidecar.md](sidecar.md) §14.1.3, "OPEN, for the user", row 14 |
+| 164 | 2026-12-05 | workriver sets nothing of Codex's question feature | [sidecar.md](sidecar.md) §14.1.3, "OPEN, for the user", row 18; §5.5 |
 | 165 | 2026-12-05 | The user is reminded when Codex's question feature is off; where the page shows it is N4's | [sidecar.md](sidecar.md) §14.1.3 |
 | 167 | 2026-12-06 | «测试应该记录usecase，输入什么给codex， 然后期待什么行为»: a harness's behaviour is tested by use cases, and nothing recorded is kept as evidence | [sidecar.md](sidecar.md) §14.1.3 |
 | 168 | 2026-12-06 | No CI until after the cutover to main; until then the cases are run by hand | [sidecar.md](sidecar.md) §14.1.3 |
-| 169 | 2026-12-06 | workriver does not verify what the harness did with an answer | The first row of the table below |
 
 **Decided by the user on 2026-12-06**, on what is sent to an agent and on the seam to a
 harness. Where a row above says otherwise, these hold.
@@ -336,11 +335,11 @@ questions on [delivery.md](delivery.md).
 | 176 | Of the manager's id existing from the project's creation and the teamlead's from the intent's: «可以» | A role's agent row is made with what it is the role of. A message to a role never started waits for it | [delivery.md](delivery.md) §4; [data.md](data.md) `agent` |
 | 177 | «不需要特殊的规则，agent api error（额度用完，api认证失效等等） 都直接每分钟查一次不就行了？ 又不用额度 sidevar反正也没事做？»; «第7条，sidecar知道文件里有没有没处理的消息，sidecar除了有事件 1分钟定时读文件，有消息就尝试唤醒agent呢»; «主要是 看文件尝试唤醒 能对应：。如果某种错误没有"问一句"的办法，那一种就只能靠别的方式恢复 而且也不会发送莫名其妙的系统消息»; «那就是falllback的逻辑。 有接口问接口，没接口发消息试» | One rule for every error of a harness that means it cannot be used now, the quota used up and an expired sign-in alike. Besides its events the sidecar looks at its file once a minute; when a message is to do it asks the harness by the harness's own read where there is one, and where there is none it tries with the waiting message. workriver sends nothing of its own making. The manager's reading, told to the user: the message whose turn failed so is not done and stays to do; the reset time and the 30 minutes go | [delivery.md](delivery.md) §5, §10; [sidecar.md](sidecar.md) §8.2; [runtime.md](runtime.md) §6 |
 | 178 | Of ended entries in the file: «sqllite不会膨胀？»; to "an ended entry keeps its id and result, its text is cleared": «可以» | An ended entry keeps its id and its result and loses its content | [delivery.md](delivery.md) §4 |
-| 179 | «都是系统内，不需要考虑和数据服务的数据不一致？» The manager's answer, which the user did not dispute | Nothing compares the database with an agent's file and nothing repairs one from the other: the database only lags | [delivery.md](delivery.md) R6 |
+| 179 | «都是系统内，不需要考虑和数据服务的数据不一致？» The manager's answer, which the user did not dispute | (The manager's answer, not disputed.) Nothing compares the database with an agent's file and nothing repairs one from the other: the database only lags | [delivery.md](delivery.md) R6 |
 | 180 | Of when a message took effect, asked with the rule of decision 177 given as its reason: «这个和第7条完全是不同的问题，完全是codex的问题，不要硬凑到一起。 按照第一段输出» | A message took effect at the model's first output after it: not at the harness's echo, not at the return of the call that wrote it. This is a rule of its own and does not rest on decision 177; that Codex echoes a prompt and then fails the turn is a fact of that adapter ([sidecar.md](sidecar.md) 8.2). The manager's reading of his words, as decision 107 had it: nor at the end of the turn, so a turn that ends with no output did not take effect. Changes the decision of 2026-12-06 (the echo or the model's first output, whichever comes first) | [delivery.md](delivery.md) §5 |
 | 181 | Of an agent out of quota with nothing to do, which stays shown as waiting until a message comes: «可以» | No second rule: nothing is asked while no message is to do | [delivery.md](delivery.md) §8 |
 | 182 | Of clearing an agent's "cannot be used" mark when another agent of that machine and harness finishes a turn: «现在sidecar知道每个agent的状态了，完全能做到每个agent状态单独显示。 而且现在即使额度没了 认证没了 也能继续接受消息，回复之后sidecar会让harness继续。 理解有问题？» | The manager's reading, told to the user: the rule goes whole, for the quota and for an expired sign-in. An agent's mark is set and ended by its own sidecar alone; each agent's state is shown by itself; nothing of one agent is concluded from another. An agent with nothing to do stays shown as it was until a message comes. Changes the user's «a» of 2026-12-06 on one success clearing all ([services.md](services.md) U26) | [runtime.md](runtime.md) §6; [delivery.md](delivery.md) §8 |
-| 183 | Of the four places the designer listed where a state comes from elsewhere than the agent's own sidecar: «4条都可以» | The four stay. A machine that is cut off shows its agents lost ([services.md](services.md) §6.3). An expired sign-in is one "needs you" line per machine and harness, with how many agents carry it ([page.md](page.md) §7.2; services.md U26). A machine's harness is shown out of quota while an agent there is ([data.md](data.md) `machine_harness`). The idle reminders look at the team's state ([runtime.md](runtime.md) §6). The first is a state taken from the machine's connection; the other three are sums or conditions and conclude nothing of one agent from another, so decision 182 stands beside them | As named |
+| 183 | Of the four places the designer listed where a state comes from elsewhere than the agent's own sidecar: «4条都可以» | The four stay. A machine that is cut off shows its agents lost ([services.md](services.md) §6.3). An expired sign-in is one "needs you" line per machine and harness, with how many agents carry it ([page.md](page.md) §7.2; services.md U26). A machine's harness is shown out of quota while an agent there is ([data.md](data.md) `machine_harness`). The idle reminders look at the team's state ([runtime.md](runtime.md) §6). (The designer's note:) the first is a state taken from the machine's connection; the other three are sums or conditions and conclude nothing of one agent from another, so decision 182 stands beside them | As named |
 | 184 | Of a manager whose machine is changed and changed back, which does again what its old file still held to do; asked «会丢消息？» (the manager's answer: nothing is lost, things are repeated): «换机器再会回来可以重复。 标注成已知问题» | A known issue, of decision 175's class. No mechanism | [delivery.md](delivery.md) §8 |
 | 185 | Of where a manager runs: «这个项目在哪台机器上 需要这个设置？ 或者说需要设置的是manager在哪台机器上 不是项目？»; to the manager's proposal that the field moves from the project to the manager and the page names it so: «改» | The machine a manager runs on is a field of the manager's own agent row, set by the user, the always-on machine by default, changed while the manager is closed or stopped. `project.machine_id` goes; a project is on no machine. Changes U23 in where the field is held. The designer's: the command `manager machine`, its row W2a, the page's words "where the manager runs" | [data.md](data.md) §2, §6.1; [permissions.md](permissions.md) W2a; [page.md](page.md) |
 | 186 | Of the page's word for a role never started, asked whether "not started" is right: «那就代数» | The manager's reading: the page shows an agent's start number, the count of its starts, on the agent's line; 0 says it never started. No word and no state of its own for "never started". The designer's: at 0 the line shows no state word, so that it does not read as closed by somebody | [page.md](page.md) §5.3; [data.md](data.md) `agent.generation` |
@@ -486,8 +485,8 @@ run a second time.
   and after it only the user's request raises `start_try` above `team.tried`. A
   request that may not start the team is taken up all the same: `tried` reaches it and
   nothing is claimed, so the team leaves the start list until a newer request.
-- **"Closed by the user" is the fence**: a close written for the teamlead's present
-  start, from the moment it is written, whatever the row's state says meanwhile.
+- **"Closed by the user" holds from the moment it is written**: it is a close written for
+  the teamlead's present start, whatever the row's state says meanwhile.
   **While that close is still being carried out, or the teamlead is `lost`, X1 neither
   claims nor takes `tried` up**: the request waits, and starts the teamlead once the close
   is accounted for. A new start is never claimed beside one that may still run
@@ -712,7 +711,7 @@ ordinary approval.
 ### 7.2 Other flows
 
 - **Cut off and back**: [services.md](services.md) sections 6.3, 7 and 9; [inputs.md](inputs.md)
-  sections 4.3 and 4.4.
+  section 4; [delivery.md](delivery.md) section 8.
 - **Supersede**: one transaction abandons X and makes Y with a new id and X's display number.
   The sidebar has one entry for that number: Y, with X inside it as an abandoned earlier
   attempt. Y's tasks start from 1. Its brief has what was recorded of X. X's team stops
@@ -799,9 +798,10 @@ Each has its own branch and its own review, and runs on its own at its end. Revi
 One computer. No agent runtime, no machine service, no page. What stands in for them:
 
 - **Agents are scripts** with real tokens issued through the real entry.
-- **The runtime is a stand-in that plays the sidecar**, behind the interface of
+- **The tests' runtime puts the real sidecar core in each sidecar's place**, the sidecar
+  crate's rig with a fake harness, behind the interface of
   [runtime.md](runtime.md) section 12.8: frames are published to it and it gives notices
-  back; nothing is called and waited for. **It keeps its entries as a sidecar must**
+  back; nothing is called and waited for. **It keeps its entries as a sidecar does**
   ([delivery.md](delivery.md) sections 4 and 5): it is given deliveries, decides when each
   is done, states its entries, and
   **counts every write to its harness**. It can drop the connection with a statement still
@@ -1038,9 +1038,9 @@ Each gets its own detailed design and review before it starts.
 
 | Segment | Builds | Its acceptance will at least cover |
 |---|---|---|
-| N2 | The sidecar and its protocol, the Codex adapter, close and sweep, recovery, the idle reminders, quota | [sidecar.md](sidecar.md) section 14 has the slices and which of these each makes real. The protocol's language-neutral tests; **per real harness, what its adapter is to say** (which output is the model's first; which errors mean it cannot be used now and which of them it has a read for; whether a restarted sidecar learns how a request ended); the case table's sidecar cells for real, with kills on disk; connection lost against process dead; a restart of the data service (the same sidecars and harnesses, nothing applied twice) and of the machine service (every sidecar of before ended by KILL, each agent that may be started is started once, kept commands applied), as two cases; the close fence against a real spawn; leftovers in three kinds, checked again before a signal |
+| N2 | The sidecar and its protocol, the Codex adapter, close and sweep, recovery, the idle reminders, quota | [sidecar.md](sidecar.md) section 14 has the slices and which of these each makes real. The protocol's language-neutral tests; **per real harness, what its adapter is to say** (which output is the model's first; which errors mean it cannot be used now and which of them it has a read for; whether a restarted sidecar learns how a request ended); the case table's sidecar cells for real, with kills on disk; connection lost against process dead; a restart of the data service (the same sidecars and harnesses, nothing applied twice) and of the machine service (every sidecar of before ended by KILL, each agent that may be started is started once, kept commands applied), as two cases; a close written before a spawn, against a real spawn; leftovers in three kinds, checked again before a signal |
 | N3 | The Claude adapter, the behaviour test, PATH | The same per-harness answers for Claude; what N0 did not test; the classifier's two forms; no MCP configuration in the arguments. **A probe ran ahead of it** (`claude` 2.1.336, an API key; [sidecar.md](sidecar.md) section 10.1): that section has what it measured, what it did not test (a quota's reset, two approvals held at once, a subscription login, a signal in a close) and the questions it leaves for this segment's design. It decides none of them |
-| N4 | The page service's API, the page, the desktop client. **[page.md](page.md) section 21 has the slices** (A0 to A8 the API, with `inputs`, the generator and the routes N1 left; P0 to P7 the page; C1 to C3 the client; Z the acceptance), its rules (a response authorized part by part; acceptance on what is merged; a paged read as a snapshot with a position, for chat and an agent's output only: [services.md](services.md) section 4.3), sign-in by password (services.md section 4.2), what is real before the real harnesses, and each slice's named tests | Every user action; the five words, a waiting message's place and wait, an agent's hold, "take back"; threads; first, the 10,000-message channel with `react-virtuoso`; its performance items; the client's terminal reachable by its own view alone |
+| N4 | The page service's API, the page, the desktop client. **[page.md](page.md) section 21 has the slices** (A0 to A8 the API, with `inputs`, the generator and the routes N1 left; P0 to P7 the page; C1 to C3 the client; Z the acceptance), its rules (a response authorized part by part; acceptance on what is merged; a paged read as a snapshot with a position, for chat and an agent's output only: [services.md](services.md) section 4.3), sign-in by password (services.md section 4.2), what is real before the real harnesses, and each slice's named tests | Every user action; the page's words, a waiting message's place and wait, an agent's hold, "take back"; threads; first, the 10,000-message channel with `react-virtuoso`; its performance items; the client's terminal reachable by its own view alone |
 | N5 | The machine service as its own process, reached through `/api/v1/` (orders and reports, the heartbeat); the output at the data service; an agent's commands through the machine service; ssh and a joined machine: [services.md](services.md) section 11.3, steps 5 to 8 | The cases of services.md section 9 for real; three machines; real git for a merge; its performance items, across the API ([perf.md](perf.md)) |
 | N6 | Offline, supersede, split | Offline is [services.md](services.md) section 9: its cases on real machines, with a machine cut off and back, and a machine service restarted across it; supersede and split across two machines; everything measured once more |
 
@@ -1133,7 +1133,7 @@ the eleven fixes interact, how they were reconciled. Nothing is changed silently
    choice, closing at once, would leave a harness blocked on a card nobody can see.
 8. **Fix 6 with decision 54**: the audit asks to split the site probe from harness
    detection. With no sites there is no probe to split; the row is gone, and detection and
-   the behaviour test each have their own rows (W33, W34, P9, P10, X13, X22).
+   the behaviour test each have their own rows (W33, W34, X13, X22).
 10. **Unverified, as before**: what a real harness's errors are that mean "it did not run
     this", the one case in which a begun message is begun again
     ([delivery.md](delivery.md) R5, section 10). Where a harness gives none, the safe

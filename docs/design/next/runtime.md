@@ -293,9 +293,10 @@ The product records and shows:
   the adapter's list) and `agent.unusable_since`. The sidecar's `unusable` sets it (kept,
   not moved, when already set with that reason); the turn that failed ends after it as
   any failed turn, and the agent is `idle`.
-- **Cleared by the agent's own `usable` and by nothing else** (its read said so, or a
-  turn of it got through): decision 182. Each agent's fact is its own sidecar's; nothing
-  of one agent is concluded from another's turn.
+- **Cleared by its own sidecar and by nothing else** (decision 182): by `usable` (its
+  read said so, or the model gave output for a message it tried), or by a `hello` that
+  does not state `unusable`, since a new start is a new harness that has failed at
+  nothing yet (12.3, S1). Nothing of one agent is concluded from another's turn.
 - **Who is told, by reason.** `quota`: one message when the fact is set, in the task's
   thread to the teamlead (an agent with no task: the intent channel; a blind worker:
   always its review's thread; the teamlead itself: to the manager, in the same place; a
@@ -582,7 +583,7 @@ between them.
    (12.2).
 2. **One frame goes down a sidecar's connection for deliveries: `give`.** After the
    commit of a unit that wrote a delivery, or set `void_at` on the message of one
-   ([data.md](data.md) 6.1), it is sent to the agent's bound sidecar (item 4: the unit
+   ([chat.md](chat.md) section 2), it is sent to the agent's bound sidecar (item 4: the unit
    raises `Give`, the dispatch sends); after `hello` binds a connection (12.3, S1), one `give` carries
    every delivery of that agent that is not ended, read then from the rows. The data
    service tracks nothing it sent. Sending does not wait: the data service writes to the
@@ -635,7 +636,8 @@ between them.
      few by construction: one "rows changed" and one deadline per agent, and one `Give` per delivery written.
 
    **What changes a delivery's row: the unit that writes its thing, and one step of the
-   consumer.**
+   consumer** (and, for a close of a start known dead, the sweep's report below:
+   [delivery.md](delivery.md) R8).
 
    | Step | On | In one unit | Then |
    |---|---|---|---|
@@ -672,8 +674,8 @@ between them.
    everything. Two connections for one agent at once: the later `hello` takes the
    binding, the earlier connection is ended and nothing more is sent on it. Tokens are per
    start, so a connection of another start never binds. On a binding, that `give` is the
-   first thing written. Item 22 of [perf.md](perf.md) measures the user's press to the
-   sidecar's act for a stop and a close while notices arrive.
+   first thing written. Item 22 of [perf.md](perf.md) measures a close from its commit to the
+   machine service's write to the sidecar's connection.
 
    **What orders events across agents is the queue**: the order in which their sources
    put them in. A connection's notices keep their order; two connections' notices have no
@@ -721,8 +723,8 @@ between them.
 
    | Columns | Written by | How |
    |---|---|---|
-   | **What is asked.** The claim: `generation` (the start number), `state = starting`, the manager's `launch_try`, and what claiming resets (12.4). A close asks by its delivery row alone (12.6): the agent row has no fence | The command or reaction that asks (X1, X10, X12, T6a, T14, T17). The consumer also claims when it observes a `starting` start dead with no close of it that is not ended (12.2, 12.4) | One unit, under 12.4's conditions read in that unit |
-   | **What is so.** Every other value of `state`; `state_since`, `turn`, `session`, `runs_model`, `runs_version`, `start_error`, `unusable_reason`, `unusable_since`, `closed_generation` with `close_outcome` when a close is accounted for, and the tokens' end at a close | The consumer alone | One unit per notice or observation, by 12.3 and 12.2 |
+   | **What is asked.** The making of a role's row, `closed` with start number 0, in the unit that makes its project or its intent ([data.md](data.md) 6.1). A manager's `machine_id`, and its `session` emptied with it, by the user's W2a. The claim: `generation` (the start number), `state = starting`, the manager's `launch_try`, and what claiming resets (12.4). A close asks by its delivery row alone (12.6): the agent row has no fence | The command or reaction that asks (W1, W8 and the other rows that make an intent, W2a; X1, X10, X12, T6a, T14, T17), each through `agents`' own function. The consumer also claims when it observes a `starting` start dead with no close of it that is not ended (12.2, 12.4) | One unit, under 12.4's conditions read in that unit |
+   | **What is so.** Every other value of `state`; `state_since`, `turn`, `session` as the harness reports it, `runs_model`, `runs_version`, `start_error`, `unusable_reason`, `unusable_since`, `closed_generation` with `close_outcome` when a close is accounted for, and the tokens' end at a close | The consumer alone | One unit per notice or observation, by 12.3 and 12.2 |
 
    **No command and no reaction writes what is so**, and none reads it to carry something
    out later. A reaction that goes over many agents (X2, X14) writes each agent's
@@ -846,14 +848,14 @@ sidecar states each entry again. Then, per kind:
 
 | # | Notice | May change | Must match, besides 7.1 | Never |
 |---|---|---|---|---|
-| S1 | `hello` | The binding. `session`, `runs_model`, `runs_version`, each only when it states one. X19 takes the reported `pending` set as what is open: what a lost connection did not bring. A row `starting` stays so. Every bound sidecar gets its `give`. Every running row (`idle`, `working`, `blocked`, `lost`) takes the reported state and turn as S2 allows; from N2, a `hello` that says `unusable`, for an `unusable` notice already applied, leaves the fact as it is and posts nothing ([sidecar.md](sidecar.md) section 8.2) | — | Moves a row `stopped`: a start known dead is left only by a new one. Such a `hello` is refused and logged |
+| S1 | `hello` | The binding. `session`, `runs_model`, `runs_version`, each only when it states one. X19 takes the reported `pending` set as what is open: what a lost connection did not bring. A row `starting` stays so. Every bound sidecar gets its `give`. Every running row (`idle`, `working`, `blocked`, `lost`) takes the reported state and turn as S2 allows. **The "cannot be used" fact is taken as stated**: a `hello` that says `unusable` sets it with that reason (`unusable_since` kept when it is already set with it, and nothing is posted then); one that does not empties it ([sidecar.md](sidecar.md) section 8.2) | — | Moves a row `stopped`: a start known dead is left only by a new one. Such a `hello` is refused and logged |
 | S2 | First `state` reporting the harness up after the first `give`, with session, model and version | X11 settles the launch and records what the harness reports | Still `starting` in that start, no close of it that is not ended | Completes a launch with a close of it written |
 | S2 | `state` `idle` / `working` / `blocked`, with its turn | `state`, `state_since`, `turn` | The row is `idle`, `working`, `blocked` or `lost`. The notice's turn is not below the row's. With the row's own turn: `working` or `blocked` only while the row does not say that turn has ended (it is not `idle`) | Completes a launch (a row `starting` is X11's alone); revives a row `stopped` |
 | S2 | `state` `stopped`: the harness died and the sidecar knows | `state` to `stopped` | The row is `idle`, `working`, `blocked` or `lost`, with no close written for the start. With one, the close follows 12.2's sweep and records its outcome on `Swept`. A row `starting`: X11 fails the launch | |
-| S2 | `unusable`, `usable` | `unusable`: `unusable_reason` and `unusable_since`, kept when already set with that reason; for `quota`, the `machine_harness` quota columns and one message (X9), when the fact is set. `usable`: both emptied on this agent, and its reminder deadline set from then if it is `idle` (section 6) | The row is `idle`, `working` or `blocked` | Changes `state` |
+| S2 | `unusable`, `usable` | `unusable`: `unusable_reason` and `unusable_since`, kept when already set with that reason; for `quota`, `machine_harness.quota_seen_at` and one message (X9), when the fact is set. `usable`: both emptied on this agent, and its reminder deadline set from then if it is `idle` (section 6) | The row is `idle`, `working` or `blocked` | Changes `state` |
 | S2, S8 | `compacted`, `notice`, `head` | Nothing of `agent` | | |
 | S3, S4 | `pending` | Nothing of `agent`: `approval`, by X19 ([inputs.md](inputs.md) section 2.3) | | |
-| S5 | `entry` | Nothing of `agent` but, when an entry says a prompt began a turn above the row's, `turn` and `working`. The delivery it names (X7): a row that is not ended takes what is stated ([delivery.md](delivery.md) R6) | The delivery is of this agent | Changes an ended row; changes a delivery of another agent |
+| S5 | `entry` | Nothing of `agent` but, when an entry says a prompt began a turn above the row's, `turn` and `working` (a begun message's entry carries its start and turn, [sidecar.md](sidecar.md) 4.2). The delivery it names (X7), looked up by the connection's agent and the id: a row that is not ended takes what is stated ([delivery.md](delivery.md) R6); an id that finds no row of that agent changes nothing | — | Changes an ended row |
 | S6 | `turn_ended` | `turn`, upward only. `state` to `idle`, only when that turn is not below the row's and the row is `working` or `blocked`. Nothing of `unusable_reason` (its own `usable` empties that, S2) and nothing of any delivery | — | Changes the row for a turn below the row's |
 | S7 | `closed` | `state` to `closed`, `closed_generation` with `close_outcome`, the tokens' end, in one unit. The close's delivery is ended by its own `entry`. With no close row for that start, who closed is workriver | Recorded once per start: it is skipped only when `closed_generation` is this start and `close_outcome` is set | Is taken as recorded because an earlier start's outcome is in the row |
 
@@ -957,7 +959,7 @@ section 7).
 | The user's sweep | Its `agent_order` and `order_receipt`. It names processes, not an agent, and is the machine service's own | As above | 12.2 |
 
 T15 and T16 write a delivery as any other writer does
-([delivery.md](delivery.md) R1). What the page shows is one of the five words
+([delivery.md](delivery.md) R1). What the page shows is one of the page's words
 and nothing new ([inputs.md](inputs.md) section 1.2).
 
 ### 12.7 A restart, on either side

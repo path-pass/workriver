@@ -138,7 +138,7 @@ in the conversation.
 
 - An agent speaks only by `workriver chat post`. Nothing is taken from its output.
 
-What the page shows for a message ([inputs.md](inputs.md) section 1.2 has the five words):
+What the page shows for a message ([inputs.md](inputs.md) section 1.2 has the page's words):
 
 The words for each state, and what stands beside a message that is not ended (the agent's
 state when it is not running, the message's place among the agent's waiting messages,
@@ -328,7 +328,8 @@ backend when it supplies `team_of` (`Chat::<Sqlite>::new(b, work::team_of::<Sqli
 | An agent's command line, through its machine service | `post`, `read`, `full` | An agent speaks and looks back |
 | Work rules, merges | `post` with a record, inside their own transaction | Every notice (section 7); they store the returned id in their own row |
 | Work rules, for a list of tasks | `beginnings`, with the reader's scope | The texts of the messages their rows name |
-| Input handlers | `post` with a record, inside their own transaction | A gate answered, an approval settled, an agent stopped or closed |
+| Input handlers | `post` with a record, inside their own transaction | A gate answered, an approval settled |
+| `delivery`, recording an end | `post` with a record, in the unit that records it | An agent stopped or closed: the message a stop or a close that took effect leaves in the agent's place (for a close the machine service ended, in the unit that records its report); the notice to the sender of what ended `not_done` or `unknown` |
 | `delivery` | `Addressed` from `post`; `form`; `Places::holds` for the recipient's scope | A message's delivery row, in its unit; the prompt's text when it is given |
 | `node` | `new` with `work`'s `team_of` | Assemble |
 | `access` | builds `Scope` (the caller's, or an agent's from its row) and `Routing` | Section 5 |
@@ -365,8 +366,9 @@ only from a credential.
   it, and after it delivered: read and post there, to the teamlead or to nobody. After the
   delivery it stays to answer questions about its review in that thread, until the teamlead
   closes it.
-- A message elsewhere that @s it is `not_done`, `not_visible`, when written, and its author sees
-  that. Nothing from elsewhere can be waiting for it: it did not exist before
+- A message elsewhere that @s it is `not_done`, `not_visible`, when written, and its author is
+  told by the notice of every `not_done`, written in that same unit
+  ([delivery.md](delivery.md) section 9). Nothing from elsewhere can be waiting for it: it did not exist before
   its task was given to it.
 - In its thread a system message shows the record's own text; a card that refers to an
   object outside the thread shows the id and no more. An attachment is readable when its

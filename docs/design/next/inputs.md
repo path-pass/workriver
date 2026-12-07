@@ -40,7 +40,7 @@ Every input carries: **[one-way]**
 
 - Every such row carries the input's id and the exact target it acted on.
 
-### 1.2 What the page shows: five words **[one-way]**
+### 1.2 What the page shows: its words **[one-way]**
 
 | The page | A delivery ([delivery.md](delivery.md) section 4) | A receipt (a gate answer, a sweep) |
 |---|---|---|
@@ -337,7 +337,7 @@ the close is accounted for):
 ([README.md](README.md) section 5.2 lists what still goes through).
 
 A close that took effect, and a stop that took effect, leave a message in the agent's place
-([chat.md](chat.md) section 7); the close's message says what is left when something is.
+([chat.md](chat.md) section 7), written in the unit that records that `effect`, not by a handler here; the close's message says what is left when something is.
 A sweep leaves none. The page asks once before a close and not
 before a stop.
 
@@ -356,7 +356,7 @@ before a stop.
 Each cell is an acceptance case: a fixture with the precondition named, and assertions on
 the receipt's two columns (for what is sent to an agent: the delivery's state and reason),
 what the page's read call returns, the effects counted on the stand-in, and what the user
-can do. "B" is the agent's machine. The page's column uses the five words of 1.2.
+can do. "B" is the agent's machine. The page's column uses the words of 1.2.
 
 **For a message, an approval answer, a stop and a close the cases are
 [delivery.md](delivery.md) sections 7 (the lives) and 8 (every failure), one case per
