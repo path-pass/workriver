@@ -6,7 +6,6 @@ vi.mock('./client', () => ({
   http: () => ({
     get: async (url: string) => {
       const u = new URL(url, 'http://x')
-      if (u.pathname === '/api/session') return { page_machine: { n: 1, machine: 'm' } }
       asked.push(url)
       return { items: u.searchParams.get('ids')!.split(',').map(id => ({ id, text: id })) }
     },

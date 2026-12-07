@@ -602,7 +602,7 @@ fn fits(key: &ChannelKey, recipient: Option<&Recipient>, side: Option<&Side>) ->
         (None | Some(Recipient::Human), None) => Ok(()),
         (None | Some(Recipient::Human), Some(_)) => refuse(Refusal::Routing("no side answers for the user or for nobody")),
         (Some(Recipient::Manager), Some(Side::Project)) => Ok(()),
-        (Some(Recipient::Manager), _) => refuse(Refusal::Routing("the manager answers on the page machine's side")),
+        (Some(Recipient::Manager), _) => refuse(Refusal::Routing("the manager answers on the project's side")),
         (Some(Recipient::Teamlead), Some(Side::Machine(_))) if key.intent.is_some() => Ok(()),
         (Some(Recipient::Teamlead), _) => refuse(Refusal::Routing("the teamlead is an intent channel's, on a machine's side")),
         (Some(Recipient::Agent(_)), Some(_)) => Ok(()),

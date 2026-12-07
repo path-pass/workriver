@@ -1,35 +1,24 @@
 //! `workriver-next serve --data <dir> --port <n>` (page.md 21.3, A0): `node` put together with
 //! the real runtime, whose sidecars run this executable with the fake adapter and the fake
 //! harness, the only harness this machine has; until A2 `node` is given the stand-ins of
-//! [`super::stand`] for `inputs` and `sync`. On a new directory this machine takes the page
-//! machine's role before anything starts; on one it served before, it keeps it.
+//! [`super::stand`] for `inputs` and `sync`.
 //!
 //! Rule 2's order (page.md 21.2): the executable checks its environment first (the user's
 //! marker, no agent's token: [`super::user::here`]); then the directory and its lock, the
-//! store and the standing token, L2's case and the token's file ([`super::user::before_listening`]),
+//! store and the standing token, the token's file ([`super::user::before_listening`]),
 //! and only then the port.
 
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use anyhow::{Context, anyhow};
-use workriver_store::Sqlite;
 use workriver_unit::Backend;
 
 use super::stand::Stand;
-use crate::access::{self, Caller, Connection, Standing};
 use crate::agents::sidecars::Sidecars;
 use crate::agents::{self, Detected, Timings};
 use crate::node::{Node, Opened, Settings, Unbuilt};
-use crate::projects::{self, Here, How, PageMachine};
-
-/// What `sync` would remember of the page machine; `serve` fills it from the store.
-type Remembered = Arc<Mutex<Option<PageMachine>>>;
-
-fn here(me: &crate::ids::MachineId, remembered: &Remembered, service_runs: bool) -> Here<Sqlite> {
-    let r = Arc::clone(remembered);
-    Here { me: me.clone(), service_runs, remembered: Box::new(move |_| Ok(r.lock().unwrap_or_else(PoisonError::into_inner).clone())) }
-}
+use crate::projects::{self, Here};
 
 /// What `serve` does first, as a process, before it starts a thread or another process (rule
 /// 2 point 3; client.md 3): the environment checked to be the user's ([`super::user::here`]),
@@ -72,33 +61,18 @@ pub fn open(data: &Path, port: u16) -> anyhow::Result<(Opened, super::Held)> {
     let super::Claim { me, tag, held, .. } = super::claim(data)?;
     super::user::earlier_start_forgotten(data)?;
     let exe = std::env::current_exe().context("this executable cannot be named")?;
-    let remembered: Remembered = Arc::default();
-    let mut stand: Option<&'static Stand> = None;
     let opened = Node::open(
         Settings { data: data.to_path_buf(), port, me: me.clone(), timings: Timings::default(), before_listening: Some(super::user::before_listening(data.to_path_buf(), me.clone())) },
         super::schema(),
         |b, chat| {
             let st: &'static Stand = Box::leak(Box::new(Stand::new(b, chat, data.to_path_buf())));
-            stand = Some(st);
-            Unbuilt { others: st, work: st, counter: st, here: here(&me, &remembered, true) }
+            Unbuilt { others: st, work: st, counter: st, here: Here { me: me.clone() } }
         },
         // The sidecars are told the port `node` bound (0 included: it binds once, after the
         // user's token exists).
         |h, port| Arc::new(Sidecars::new(super::sidecar_settings(data, port, &exe, tag), h.clone())),
     )?;
-    let (b, stand) = (opened.parts().b, stand.expect("node asked for the stand-ins"));
-    // The page machine's role: taken on a new directory, kept on an old one.
-    let hub = b.read(|v| projects::newest_hub(b, v)).context("the page machine cannot be read")?;
-    let page = match hub {
-        Some(h) => PageMachine { n: h.n, machine: h.machine },
-        None => {
-            let secret = access::standing(b, &me, Standing::User).map_err(|e| anyhow!("the user's standing cannot be made: {e}"))?;
-            let user = Caller::new(access::authenticate(b, secret.expose()).map_err(|e| anyhow!("{e}"))?, Connection::default(), stand);
-            let n = projects::take_page_machine(b, &here(&me, &remembered, false), &user, How::First).map_err(|e| anyhow!("the page machine's role cannot be taken: {e}"))?;
-            PageMachine { n, machine: me.clone() }
-        }
-    };
-    *remembered.lock().unwrap_or_else(PoisonError::into_inner) = Some(page);
+    let b = opened.parts().b;
     // The fake harness under both names the agents are started with.
     let path = exe.display().to_string();
     let detected: Vec<Detected> = ["codex", "claude"].iter().map(|h| Detected { harness: (*h).into(), path: path.clone(), version: Some("fake".into()), models: None }).collect();

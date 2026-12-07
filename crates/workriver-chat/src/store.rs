@@ -89,7 +89,7 @@ impl ChatChanged {
 pub trait Port: Backend {
     /// Writes a new message, with an id, a time and its `pos` made here, and returns the id.
     /// Its `pos` is one above the highest of its channel (chat.md 3.1). Refused (a program
-    /// error) when the `ord` does not go with the unit's side: a unit of the page machine's
+    /// error) when the `ord` does not go with the unit's side: a unit of the project's
     /// side writes a message with an `ord`, a machine's unit one without; and when a root is
     /// given that is not a main-line message of the same channel here.
     /// Needs: serial with every other post in the channel.

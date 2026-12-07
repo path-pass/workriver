@@ -244,7 +244,7 @@ async fn edit(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String
     let p: ProjectEditIn = body(&b)?;
     let edit = ProjectEdit { title: p.title, manager: p.manager.map(Into::into), lead: p.lead.map(Into::into), approvals: p.approvals.as_deref().map(approvals).transpose()? };
     blocking(move || {
-        projects::edit_project(e.parts.b, e.parts.here, &called.caller, &id, &edit)?;
+        projects::edit_project(e.parts.b, &called.caller, &id, &edit)?;
         project_receipt(&e, &called, &id)
     })
     .await
@@ -254,7 +254,7 @@ async fn edit(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String
 async fn archive(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer {
     let id = project_id(&id)?;
     blocking(move || {
-        projects::archive_project(e.parts.b, e.parts.here, &called.caller, &id)?;
+        projects::archive_project(e.parts.b, &called.caller, &id)?;
         project_receipt(&e, &called, &id)
     })
     .await
@@ -284,7 +284,7 @@ async fn start_again(State(e): State<Arc<Entry>>, called: Called, Path(id): Path
                 }
             }
         };
-        let tried = projects::start_manager_again(b, e.parts.here, caller, &id, ended)?;
+        let tried = projects::start_manager_again(b, caller, &id, ended)?;
         let read = project_now(&e, &called, &id).map(|mut out| {
             out["start_try"] = json!(tried);
             out
@@ -309,7 +309,7 @@ async fn machine_approvals(State(e): State<Arc<Entry>>, called: Called, Path((id
     let mode = a.approvals.as_deref().map(approvals).transpose()?;
     blocking(move || {
         let b = e.parts.b;
-        projects::set_machine_approvals(b, e.parts.here, &called.caller, &id, &machine, mode)?;
+        projects::set_machine_approvals(b, &called.caller, &id, &machine, mode)?;
         let written = json!({"project": id.as_str(), "machine": machine.as_str()});
         let read = b.read(|v| projects::machine_approvals(b, v, &called.caller, &id, &machine)).map_err(Refusal::from).map(|(set, effective)| {
             json!({"project": id.as_str(), "machine": machine.as_str(), "approvals": set.as_ref().map(wire::word), "effective": wire::word(&effective)})
@@ -360,7 +360,7 @@ async fn add_repository(State(e): State<Arc<Entry>>, called: Called, Path(id): P
     let r: RepositoryIn = body(&b)?;
     let src = source(r.source)?;
     blocking(move || {
-        let made = projects::add_repository(e.parts.b, e.parts.here, &called.caller, &id, &r.name, &src)?;
+        let made = projects::add_repository(e.parts.b, &called.caller, &id, &r.name, &src)?;
         repository_now(&e, &called, &made)
     })
     .await
@@ -382,7 +382,7 @@ async fn edit_repository(State(e): State<Arc<Entry>>, called: Called, Path(id): 
     let r: RepositoryEditIn = body(&b)?;
     let src = source(r.source)?;
     blocking(move || {
-        projects::edit_repository(e.parts.b, e.parts.here, &called.caller, &id, &src, open_line(e.parts.b))?;
+        projects::edit_repository(e.parts.b, &called.caller, &id, &src, open_line(e.parts.b))?;
         repository_now(&e, &called, &id)
     })
     .await
@@ -392,7 +392,7 @@ async fn edit_repository(State(e): State<Arc<Entry>>, called: Called, Path(id): 
 async fn remove_repository(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer {
     let id = repository_id(&id)?;
     blocking(move || {
-        projects::remove_repository(e.parts.b, e.parts.here, &called.caller, &id, open_line(e.parts.b))?;
+        projects::remove_repository(e.parts.b, &called.caller, &id, open_line(e.parts.b))?;
         repository_now(&e, &called, &id)
     })
     .await
@@ -418,7 +418,7 @@ async fn add_machine(State(e): State<Arc<Entry>>, called: Called, b: Bytes) -> A
     let m: MachineIn = body(&b)?;
     let id = machine_id(&m.id)?;
     blocking(move || {
-        projects::add_machine(e.parts.b, e.parts.here, &called.caller, &id, &m.name)?;
+        projects::add_machine(e.parts.b, &called.caller, &id, &m.name)?;
         machine_now(&e, &called, &id)
     })
     .await
@@ -428,7 +428,7 @@ async fn add_machine(State(e): State<Arc<Entry>>, called: Called, b: Bytes) -> A
 async fn remove_machine(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer {
     let id = machine_id(&id)?;
     blocking(move || {
-        projects::remove_machine(e.parts.b, e.parts.here, &called.caller, &id)?;
+        projects::remove_machine(e.parts.b, &called.caller, &id)?;
         machine_now(&e, &called, &id)
     })
     .await

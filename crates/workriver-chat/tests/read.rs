@@ -139,7 +139,7 @@ fn unread_counts_the_users_messages_after_the_read_position_per_place() {
 }
 
 #[test]
-fn only_the_user_has_a_read_position_and_it_is_the_page_machines_sides() {
+fn only_the_user_has_a_read_position_and_it_is_the_projects_sides() {
     let n = node(X);
     assert_eq!(refused(n.write(&Side::Project, |u| n.chat.mark_read(u, &lead(), intent_main(), 1))), Refusal::NotTheUser);
     assert_eq!(refused(n.read(|v| n.chat.unread(v, &lead()))), Refusal::NotTheUser);

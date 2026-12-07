@@ -3,9 +3,7 @@
 //! Every way in is a row: its action, the principals it allows, and each one's scope. What
 //! is not a row is refused, for everyone (rule 1). A row's state is not here: the module
 //! that owns the target checks it after `authorize`, in the same transaction (rule 3), and
-//! says so in its refusal (rule 6). The one state every row of section 3 shares, "page
-//! machine, serving", is marked on the row ([`Row::needs_page_machine`]) for the owner to
-//! check.
+//! says so in its refusal (rule 6).
 //!
 //! Containing gives no right (rule 5): a scope compares the target's facts with the
 //! principal's binding; nothing is inherited from a parent.
@@ -19,7 +17,7 @@ use crate::ids::{AgentId, IntentId, MachineId, MessageId, ProjectId, TaskId};
 /// One action of the inventory, as `<object>.<verb>`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Action {
-    // Section 3: writes on the page machine.
+    // Section 3: writes of the user and of managers.
     ProjectMake,
     ProjectEdit,
     ProjectRepository,
@@ -50,11 +48,6 @@ pub enum Action {
     AttachmentAdd,
     HarnessDetect,
     HarnessCheck,
-    // Section 4: the user's local entries.
-    RouteSet,
-    HubServe,
-    HubEmergency,
-    HubKeep,
     // Section 5: writes on a team's machine.
     TeamFinish,
     LineWrite,
@@ -146,10 +139,6 @@ impl Action {
             AttachmentAdd => "attachment.add",
             HarnessDetect => "harness.detect",
             HarnessCheck => "harness.check",
-            RouteSet => "route.set",
-            HubServe => "hub.serve",
-            HubEmergency => "hub.emergency",
-            HubKeep => "hub.keep",
             TeamFinish => "team.finish",
             LineWrite => "line.write",
             LineEnd => "line.end",
@@ -270,10 +259,8 @@ impl Reaction {
 /// The section of permissions.md a row is in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
-    /// 3: writes on the page machine; all require "page machine, serving".
-    PageMachine,
-    /// 4: the user's local entries, on any machine.
-    Local,
+    /// 3: writes of the user and of managers.
+    UserAndManagers,
     /// 5: writes on a team's machine.
     TeamMachine,
     /// 6: reads.
@@ -339,14 +326,6 @@ pub struct Row {
     pub second: Option<Scope>,
     /// A row of section 7.3 names its reaction here and no action.
     pub reaction: Option<Reaction>,
-}
-
-impl Row {
-    /// Section 3's shared state: the write is made only on the page machine while its
-    /// service runs. The owning module checks it with the rest of the row's state.
-    pub fn needs_page_machine(&self) -> bool {
-        self.section == Section::PageMachine
-    }
 }
 
 impl fmt::Display for Row {
@@ -487,7 +466,7 @@ fn within(p: &Principal<'_>, scope: Scope, t: &Target) -> bool {
 use Action as A;
 use Reaction as R;
 use Scope as S;
-use Section::{Local, PageMachine, Read, TeamMachine};
+use Section::{Read, TeamMachine, UserAndManagers};
 use Who::*;
 
 const ANY: &[Scope] = &[S::Any];
@@ -521,43 +500,38 @@ const fn reaction(id: &'static str, reaction: Reaction) -> Row {
 }
 
 static INVENTORY: &[Row] = &[
-    // Section 3: writes on the page machine (project stream).
-    row("W1", PageMachine, &[A::ProjectMake], USER),
-    row("W2", PageMachine, &[A::ProjectEdit], USER),
-    row("W3", PageMachine, &[A::ProjectRepository], USER),
-    row("W4", PageMachine, &[A::ProjectMachineApprovals], USER),
-    row("W5", PageMachine, &[A::ProjectArchive], USER),
-    row("W6", PageMachine, &[A::ProjectStartManager], USER),
-    row("W7", PageMachine, &[A::MachineRegister], USER),
-    row("W8", PageMachine, &[A::IntentMake], USER_MANAGER),
-    row("W9", PageMachine, &[A::IntentEdit], USER_MANAGER),
-    row("W10", PageMachine, &[A::IntentLeadModel], USER_MANAGER),
-    row("W11", PageMachine, &[A::IntentRank], USER_MANAGER),
-    row("W12", PageMachine, &[A::IntentDelegate], USER_MANAGER),
-    row("W13", PageMachine, &[A::IntentStartTeam], USER_MANAGER),
-    row("W14", PageMachine, &[A::IntentAbandon], USER_MANAGER),
-    pair("W15", PageMachine, &[A::IntentSupersede], USER_MANAGER, S::OwnProject),
-    pair("W16", PageMachine, &[A::IntentSplit], USER_MANAGER, S::OwnProject),
-    row("W17", PageMachine, &[A::IntentDone], USER_MANAGER),
-    row("W18", PageMachine, &[A::TodoWrite], USER_MANAGER),
-    row("W18a", PageMachine, &[A::TodoStart], USER_MANAGER),
-    row("W22", PageMachine, &[A::ChatPost], USER),
-    row("W23", PageMachine, &[A::ChatPost], &[(Manager, POSTS)]),
-    row("W24", PageMachine, &[A::ChatMarkRead], USER),
-    row("W25", PageMachine, &[A::InputVoid], USER),
-    row("W26", PageMachine, &[A::GateAnswer], USER),
-    row("W27", PageMachine, &[A::ApprovalAnswer], USER),
-    row("W28", PageMachine, &[A::AgentOrderStop], USER),
-    row("W29", PageMachine, &[A::AgentOrderClose], USER),
-    row("W30", PageMachine, &[A::ProcessOrderSweep], USER),
-    row("W32", PageMachine, &[A::AttachmentAdd], &[(User, ANY), (Manager, POSTS)]),
-    row("W33", PageMachine, &[A::HarnessDetect], USER),
-    row("W34", PageMachine, &[A::HarnessCheck], USER),
-    // Section 4: local entries of the user, on any machine. L6 is R23 and R18.
-    row("L1", Local, &[A::RouteSet], USER),
-    row("L2", Local, &[A::HubServe], USER),
-    row("L3", Local, &[A::HubEmergency], USER),
-    row("L4", Local, &[A::HubKeep], USER),
+    // Section 3: writes of the user and of managers.
+    row("W1", UserAndManagers, &[A::ProjectMake], USER),
+    row("W2", UserAndManagers, &[A::ProjectEdit], USER),
+    row("W3", UserAndManagers, &[A::ProjectRepository], USER),
+    row("W4", UserAndManagers, &[A::ProjectMachineApprovals], USER),
+    row("W5", UserAndManagers, &[A::ProjectArchive], USER),
+    row("W6", UserAndManagers, &[A::ProjectStartManager], USER),
+    row("W7", UserAndManagers, &[A::MachineRegister], USER),
+    row("W8", UserAndManagers, &[A::IntentMake], USER_MANAGER),
+    row("W9", UserAndManagers, &[A::IntentEdit], USER_MANAGER),
+    row("W10", UserAndManagers, &[A::IntentLeadModel], USER_MANAGER),
+    row("W11", UserAndManagers, &[A::IntentRank], USER_MANAGER),
+    row("W12", UserAndManagers, &[A::IntentDelegate], USER_MANAGER),
+    row("W13", UserAndManagers, &[A::IntentStartTeam], USER_MANAGER),
+    row("W14", UserAndManagers, &[A::IntentAbandon], USER_MANAGER),
+    pair("W15", UserAndManagers, &[A::IntentSupersede], USER_MANAGER, S::OwnProject),
+    pair("W16", UserAndManagers, &[A::IntentSplit], USER_MANAGER, S::OwnProject),
+    row("W17", UserAndManagers, &[A::IntentDone], USER_MANAGER),
+    row("W18", UserAndManagers, &[A::TodoWrite], USER_MANAGER),
+    row("W18a", UserAndManagers, &[A::TodoStart], USER_MANAGER),
+    row("W22", UserAndManagers, &[A::ChatPost], USER),
+    row("W23", UserAndManagers, &[A::ChatPost], &[(Manager, POSTS)]),
+    row("W24", UserAndManagers, &[A::ChatMarkRead], USER),
+    row("W25", UserAndManagers, &[A::InputVoid], USER),
+    row("W26", UserAndManagers, &[A::GateAnswer], USER),
+    row("W27", UserAndManagers, &[A::ApprovalAnswer], USER),
+    row("W28", UserAndManagers, &[A::AgentOrderStop], USER),
+    row("W29", UserAndManagers, &[A::AgentOrderClose], USER),
+    row("W30", UserAndManagers, &[A::ProcessOrderSweep], USER),
+    row("W32", UserAndManagers, &[A::AttachmentAdd], &[(User, ANY), (Manager, POSTS)]),
+    row("W33", UserAndManagers, &[A::HarnessDetect], USER),
+    row("W34", UserAndManagers, &[A::HarnessCheck], USER),
     // Section 5: writes on a team's machine (that machine's stream).
     row("T1", TeamMachine, &[A::TeamFinish], TEAMLEAD),
     pair("T2", TeamMachine, &[A::LineWrite], TEAMLEAD, S::OwnProject),

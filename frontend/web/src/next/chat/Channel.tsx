@@ -42,7 +42,7 @@ export function Channel({ of, at }: { of: ChannelOf; at?: string }) {
     let live = true
     const conversation: calls.Conversation = of.intent ? { channel: 'intent', id: of.intent } : { channel: 'project', id: of.project }
     const r = new Reads(
-      { read: way => calls.chat(conversation, way), reload: () => window.location.reload(), again: () => reader.current?.poke() },
+      { read: way => calls.chat(conversation, way), again: () => reader.current?.poke() },
       at,
       (held, error, made) => live && setShown({ held, error, made }),
     )

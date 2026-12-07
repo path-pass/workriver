@@ -31,7 +31,7 @@ vi.mock('../api/calls', () => ({
     return ids.map(id => ({ id, text: `what ${id} taught\nmore` }))
   },
 }))
-const hub = new Hub({ hidden: () => false }, () => 0, () => {})
+const hub = new Hub({ hidden: () => false }, () => 0)
 const withHub = (n: React.ReactNode) => <HubContext.Provider value={hub}>{n}</HubContext.Provider>
 
 let root: Root, host: HTMLDivElement

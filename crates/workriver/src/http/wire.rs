@@ -3,8 +3,8 @@
 //! and absent at the end; a limit is clamped to the read's bound.
 //!
 //! **A position names its list, its place and what it was read under** (rule 4): the list
-//! (`tasks`, `sidebar`, …), the place the list is of (an intent, a project, a conversation
-//! and the page machine it was read under), and the key of the last row, whole (never an id
+//! (`tasks`, `sidebar`, …), the place the list is of (an intent, a project, a conversation),
+//! and the key of the last row, whole (never an id
 //! the service looks up again, which a removed row would turn into a restart). **It is only
 //! one this service gave**: it carries a tag ([`tag`]) the service made with a key of this
 //! process, so a position a client wrote, however well formed and whatever row it names, is

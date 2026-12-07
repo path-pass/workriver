@@ -143,7 +143,7 @@ fn one_below_the_receivers_progress_or_at_its_seq_with_another_id_is_refused_unl
     let empty = Machine::new(H).whole(&P);
     assert!(matches!(b.apply_whole(&empty), Err(Error::Stale { have: 2, got: 0, .. })));
     assert_eq!(b.notes().len(), 2);
-    // Regardless (the user's repair, or P from a higher page machine): each replaces.
+    // Regardless (the user's repair, or P from its newer writer): each replaces.
     b.store.apply_whole(&other, Replace::Regardless).unwrap();
     assert_eq!(b.progress(&P).unwrap().mark.id, "another");
     b.store.apply_whole(&old, Replace::Regardless).unwrap();

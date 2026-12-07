@@ -21,7 +21,7 @@ fn a_post_of_the_user_has_a_recipient_which_access_resolved() {
 
 #[test]
 fn the_teamlead_is_an_intent_channels_on_a_machines_side() {
-    // Code review P3-1: an explicit teamlead with the page machine's side was taken.
+    // Code review P3-1: an explicit teamlead with the project's side was taken.
     let n = node(X);
     let project_side = Routing { recipient: Some(Recipient::Teamlead), side: Some(Side::Project), ord: None };
     assert!(matches!(refused(n.post(&Side::Project, &user(), intent_main(), "x", project_side)), Refusal::Routing(_)));
@@ -39,7 +39,7 @@ fn an_agent_without_an_at_prompts_nobody_and_a_name_in_the_text_is_no_at() {
 }
 
 #[test]
-fn at_manager_in_an_intent_channel_is_the_page_machines_side() {
+fn at_manager_in_an_intent_channel_is_the_projects_side() {
     let n = node(X);
     let id = n.post(&on(X), &lead(), intent_main(), "please merge", to_manager()).unwrap();
     assert_eq!(n.full(&id).recipient_side, Some(Side::Project));
@@ -68,7 +68,7 @@ fn a_named_agent_is_stored_as_named() {
 
 #[test]
 fn the_ord_goes_with_the_side_the_unit_writes_for() {
-    // Code review P2-4, robustness P2-3, architecture P3-1: a message of the page machine's
+    // Code review P2-4, robustness P2-3, architecture P3-1: a message of the project's
     // side without an ord was stored and lost its place before the team's messages.
     let n = node(X);
     let no_ord = n.post_as_is(&Side::Project, &user(), intent_main(), "input", to(WORKER, on(X)));

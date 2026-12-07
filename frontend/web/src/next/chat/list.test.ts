@@ -18,7 +18,7 @@ function m(id: string, pos: number): Message {
     pos,
   }
 }
-const page = (messages: Message[], p: Partial<ChatPage> = {}): ChatPage => ({ messages, hub: { n: 1, machine: 'm' }, upto: 'u', ...p })
+const page = (messages: Message[], p: Partial<ChatPage> = {}): ChatPage => ({ messages, upto: 'u', ...p })
 const ids = (ms: Message[]) => ms.map(x => x.id)
 
 describe('the list of a conversation', () => {

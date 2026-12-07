@@ -1,5 +1,5 @@
 //! README 9.1 item 6 and data.md 5.5: schema changes. Three data directories stand for the
-//! page machine H and the team machines A and B; the page machine relays, as sync.md 1 says.
+//! machine H, which writes P and relays, as sync.md 1 says, and the team machines A and B.
 
 mod common;
 
@@ -83,10 +83,10 @@ fn rows(x: &Machine) -> Vec<Vec<Option<String>>> {
     st.query_map([], |row| (0..n).map(|i| row.get(i)).collect()).unwrap().map(Result::unwrap).collect()
 }
 
-/// The writer's whole content, taken by the page machine and forwarded from its now based copy.
-fn whole_through(writer: &Machine, hub: &Machine, others: &[&Machine], stream: &workriver_store::Stream) {
-    hub.apply_whole(&writer.whole(stream)).unwrap();
-    let forwarded = hub.whole(stream);
+/// The writer's whole content, taken by H and forwarded from its now based copy.
+fn whole_through(writer: &Machine, relay: &Machine, others: &[&Machine], stream: &workriver_store::Stream) {
+    relay.apply_whole(&writer.whole(stream)).unwrap();
+    let forwarded = relay.whole(stream);
     for o in others {
         o.apply_whole(&forwarded).unwrap();
     }
@@ -95,7 +95,7 @@ fn whole_through(writer: &Machine, hub: &Machine, others: &[&Machine], stream: &
 #[test]
 fn a_row_local_migration_with_stale_copies_ends_equal_after_every_stream_was_sent_whole_once() {
     let (h, a, b) = (Machine::new(H), Machine::new(A), Machine::new(B));
-    // At version 1: the project stream, A's and B's streams, relayed by the page machine.
+    // At version 1: the project stream, A's and B's streams, relayed by H.
     h.note(&P, "p1", "project").unwrap();
     a.note(&m(A), "a1", "team a").unwrap();
     b.note(&m(B), "b1", "team b").unwrap();
@@ -118,7 +118,7 @@ fn a_row_local_migration_with_stale_copies_ends_equal_after_every_stream_was_sen
         assert_eq!(x.packet_count(&P) + x.packet_count(&m(A)) + x.packet_count(&m(B)), 0, "every packet is deleted");
         assert!(x.store.read_handle().is_based(x.store.machine()).unwrap(), "its own stream stays based");
     }
-    assert!(h.store.read_handle().is_based(&P).unwrap(), "the page machine's own P");
+    assert!(h.store.read_handle().is_based(&P).unwrap(), "H's own P");
     assert!(!h.store.read_handle().is_based(&m(A)).unwrap() && !a.store.read_handle().is_based(&P).unwrap() && !b.store.read_handle().is_based(&m(A)).unwrap());
 
     // A team's own work on its own stream goes on.
@@ -136,7 +136,7 @@ fn a_row_local_migration_with_stale_copies_ends_equal_after_every_stream_was_sen
     mark.id = "another".into();
     assert!(matches!(h.apply_whole(&disagreeing), Err(Error::Diverged { .. })));
 
-    // Every stream is sent whole once, beginning at its writer, through the page machine.
+    // Every stream is sent whole once, beginning at its writer, through H.
     let project = h.whole(&P);
     a.apply_whole(&project).unwrap();
     b.apply_whole(&project).unwrap();

@@ -881,7 +881,7 @@ fn a_dead_manager_is_recovered_only_on_its_projects_machine() {
 fn a_pass_closes_the_manager_of_an_archived_project() {
     let t = up();
     let w = &t.k.w;
-    workriver::projects::archive_project(w.n.b, &w.here, &w.user, &w.project).unwrap();
+    workriver::projects::archive_project(w.n.b, &w.user, &w.project).unwrap();
     t.tell(Event::Changed);
     t.run();
     assert_eq!(closes(&t, &w.manager.id).len(), 1, "the manager's close arrived");
@@ -1786,7 +1786,7 @@ fn a_manager_the_user_closed_is_not_started_again_once_its_close_is_accounted() 
         t.run();
     }
     assert_eq!(t.agent(&manager).generation, g, "read from P's rows: the user closed it and did not start it again");
-    // A page machine with no row of that manager (as after a switch) reads the same rows.
+    // A store with no row of that manager reads the same rows.
     let raw = t.k.w.n.raw();
     raw.execute("DELETE FROM agent WHERE id = ?1", [manager.as_str()]).unwrap();
     drop(raw);

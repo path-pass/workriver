@@ -211,7 +211,7 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
     let manager_side = Some(Side::Project);
 
     // The intent's main line, in the order written (`pos`): the tasks' roots, the handoff, the
-    // request, the manager's answer (written on the page machine's side, showing no record)
+    // request, the manager's answer (written on the project's side, showing no record)
     // and the result, each other showing its own record.
     let main = all(w, &intent_channel(&intent));
     let shown: Vec<_> = main.iter().filter(|m| m.record.is_some()).map(card).collect();
@@ -271,7 +271,7 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
     let to_worker = handed(&k, &worker.id, &on_me);
     assert_eq!(to_worker.iter().map(|(m, _)| m.clone()).collect::<Vec<_>>(), vec![implement_thread[0].id.clone()]);
     assert!(to_worker[0].1.starts_with(&format!("From agent {lead} (teamlead)")));
-    // The manager, on the page machine's side: the handoff, the request, the result.
+    // The manager, on the project's side: the handoff, the request, the result.
     let to_manager = handed(&k, &w.manager.id, &Side::Project);
     assert_eq!(to_manager.iter().map(|(m, _)| m.clone()).collect::<Vec<_>>(), vec![main[3].id.clone(), main[4].id.clone(), main[6].id.clone()]);
     // Nothing more waits for anyone; the user's is not a delivery.
@@ -288,7 +288,7 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
 }
 
 #[test]
-fn the_page_machine_s_notices_carry_an_ord_and_reach_a_live_teamlead_in_that_order() {
+fn the_project_side_s_notices_carry_an_ord_and_reach_a_live_teamlead_in_that_order() {
     let k = keeper();
     let w = &k.w;
     let on_me = Side::Machine(w.n.me.clone());
@@ -389,20 +389,6 @@ fn a_team_s_handoff_is_a_notice_to_the_manager_showing_its_team_and_work_reads_b
     // W17 finds the handoff in the intent's channel with its order row, in chat itself.
     w.n.set_life(&t.lead.id, "closed", false, None);
     w.work().done(&w.mc, &t.intent, Some("shipped")).unwrap();
-}
-
-#[test]
-fn a_command_needs_no_page_machine_row() {
-    // Chat's scope reads no page machine: a command that posts, like one that does not, goes
-    // through with no hub row.
-    let w = World::new();
-    let t = w.team("no hub");
-    let line = w.line(&t, Some(&w.remote));
-    w.n.raw().execute_batch("DELETE FROM hub").unwrap();
-    let other = w.work().add_line(&t.tl, &t.intent, &NewLine { title: "another".into(), ..NewLine::default() }).unwrap();
-    w.work().edit_line(&t.tl, &line, &work::LineEdit { title: Some("renamed".into()), ..work::LineEdit::default() }).unwrap();
-    w.work().drop_line(&t.tl, &other).unwrap();
-    w.work().close_line(&t.tl, &line, "the handoff").unwrap();
 }
 
 #[test]

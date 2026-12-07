@@ -2,16 +2,16 @@
 //! perf.md 5): a new data directory holding a profile of made-up records, written through
 //! the owners' functions, each row on the stream the writer matrix gives it (data.md 2).
 //!
-//! **How.** Every machine of the profile has a store of its own: the page machine's is the
+//! **How.** Every machine of the profile has a store of its own: the first machine's is the
 //! one in `<dir>`, the others' are in a temporary directory. A record is written on the
 //! machine that writes it, by the principal that writes it (the user and the managers on the
-//! page machine, a team on its machine), through the module's command; what one machine
+//! first machine, a team on its machine), through the module's command; what one machine
 //! wrote reaches the other as the exchange would carry it, packet by packet (N5 builds the
 //! exchange; here the project stream goes to every machine and each machine's stream to the
-//! page machine). What only the consumer writes (an agent's state, a delivery's state past
+//! first machine). What only the consumer writes (an agent's state, a delivery's state past
 //! its arrival) is written by `agents::dev` and `delivery::dev`, the owners' own writers of
 //! those rows. The agents' output files are written by the sidecar crate's writer, for the
-//! agents of the page machine.
+//! agents of the first machine.
 //!
 //! **The same seed, the same rows.** The ids and every time come from the seed
 //! (`workriver_unit::seeded`, `dev::clock`); the content from a generator seeded with it;
@@ -54,7 +54,7 @@ use crate::delivery::{self, ChatNotices, Deliveries, Kind as DKind, Origin, Send
 use crate::ids::{AgentId, IntentId, LineId, MachineId, ProjectId, RepositoryId, TaskId, ThingId};
 use crate::inputs::Counter;
 use crate::merges::{self, Merges, Way};
-use crate::projects::{self, Approvals, Here, How, Model, NewProject, NewTodo, PageMachine, Size, Source};
+use crate::projects::{self, Approvals, Here, Model, NewProject, NewTodo, Size, Source};
 use crate::work::{self, FindingState, Kind, Level, NewFinding, NewIntent, NewLine, NewTask, Work};
 pub use profile::Profile;
 
@@ -77,7 +77,7 @@ pub struct Report {
     pub profile: String,
     pub seed: u64,
     pub seconds: f64,
-    /// Rows per table of the page machine's store.
+    /// Rows per table of the first machine's store.
     pub rows: Vec<(String, i64)>,
     /// The store's size on disk (the database and its log), in bytes.
     pub bytes: u64,
@@ -98,7 +98,7 @@ struct Mach {
     b: &'static Sqlite,
     chat: &'static Chat<Sqlite>,
     stand: &'static Stand,
-    here: &'static Here<Sqlite>,
+    here: &'static Here,
     posts: &'static work::ChatPosts<'static, Sqlite>,
     merge_posts: &'static merges::ChatPosts<'static, Sqlite>,
     deliveries: &'static Deliveries<'static, Sqlite>,
@@ -110,17 +110,16 @@ fn leak<T>(t: T) -> &'static T {
 }
 
 impl Mach {
-    fn open(data: &Path, me: MachineId, name: &'static str, page: &std::sync::Arc<std::sync::Mutex<Option<PageMachine>>>, serving: bool) -> anyhow::Result<Mach> {
+    fn open(data: &Path, me: MachineId, name: &'static str, first: bool) -> anyhow::Result<Mach> {
         let shared = std::sync::Arc::new(Sqlite::open(&data.join("workriver.sqlite"), &me, &super::schema()).context("the store cannot be opened")?);
         let b: &'static Sqlite = leak::<std::sync::Arc<Sqlite>>(std::sync::Arc::clone(&shared));
         let chat: &'static Chat<Sqlite> = leak(Chat::new(shared, |b: &Sqlite, v: &workriver_store::View<'_>, i: &IntentId| work::team_of(b, v, i).map(|r| r.map(|t| t.map(|(project, _)| project)))));
-        // The page machine's agents' places are under its data directory, where `serve` starts
+        // The first machine's agents' places are under its data directory, where `serve` starts
         // them; another machine's are under a made-up one, the same in every run and nobody's
         // path (nothing starts them here).
-        let root = if serving { data.to_path_buf() } else { Path::new("/srv/workriver").join(name) };
+        let root = if first { data.to_path_buf() } else { Path::new("/srv/workriver").join(name) };
         let stand: &'static Stand = leak(Stand::new(b, chat, root.clone()));
-        let p = std::sync::Arc::clone(page);
-        let here: &'static Here<Sqlite> = leak(Here { me: me.clone(), service_runs: serving, remembered: Box::new(move |_| Ok(p.lock().unwrap().clone())) });
+        let here: &'static Here = leak(Here { me: me.clone() });
         let posts = leak(work::ChatPosts { b, chat, counter: stand });
         let merge_posts = leak(merges::ChatPosts { b, chat });
         let me_s: &'static MachineId = leak(me.clone());
@@ -251,7 +250,7 @@ struct Gen {
     pace: f64,
     /// The live intents' workers so far: their states go round the cycle across the run.
     live_workers: usize,
-    /// Whether a teamlead of the page machine has been left the message that holds its turn.
+    /// Whether a teamlead of the first machine has been left the message that holds its turn.
     held: bool,
 }
 
@@ -291,7 +290,6 @@ fn count(b: &Sqlite) -> anyhow::Result<Vec<(String, i64)>> {
 
 fn generate(data: &Path, me: MachineId, p: Profile, seed: u64, at: SystemTime) -> anyhow::Result<(Profile, usize, usize, Vec<(String, i64)>, Spent)> {
     let others_dir = tempfile::tempdir().context("a temporary directory for the other machines")?;
-    let page_machine = std::sync::Arc::new(std::sync::Mutex::new(None));
     let mut machines = Vec::new();
     for i in 0..p.machines {
         let (dir, me) = if i == 0 {
@@ -301,14 +299,11 @@ fn generate(data: &Path, me: MachineId, p: Profile, seed: u64, at: SystemTime) -
             workriver_sidecar::dir::private(&d, workriver_sidecar::dir::Policy::Check).map_err(|e| anyhow!("{e}"))?;
             (d, MachineId::parse(&workriver_unit::new_id()).expect("a UUIDv7 is a machine id"))
         };
-        machines.push(Mach::open(&dir, me, words::MACHINES[i], &page_machine, i == 0)?);
+        machines.push(Mach::open(&dir, me, words::MACHINES[i], i == 0)?);
     }
     let a = &machines[0];
     let secret = m("the user's standing", access::standing(a.b, &a.me, Standing::User))?;
     let user = Caller::new(m("the user", access::authenticate(a.b, secret.expose()))?, Connection::default(), a.stand);
-    let not_serving = Here { me: a.me.clone(), service_runs: false, remembered: Box::new(|_| Ok(None)) };
-    let n = m("take the page machine's role", projects::take_page_machine(a.b, &not_serving, &user, How::First))?;
-    *page_machine.lock().unwrap() = Some(PageMachine { n, machine: a.me.clone() });
     let mut g = Gen { seed, r: Rng::with_seed(seed), machines, user, projects: Vec::new(), now: at, output_files: 0, output_rows: 0, blind_done: Vec::new(), spent: Spent::default(), p, pace: 60.0, live_workers: 0, held: false };
     g.setup()?;
     g.intents()?;
@@ -395,21 +390,22 @@ impl Gen {
         Ok(())
     }
 
-    /// The project stream to every machine, each machine's stream to the page machine; then
+    /// The project stream to every machine, each machine's stream to the first machine; then
     /// each side arrives the messages addressed to it (delivery's reaction, as the daemon runs
     /// it).
     fn sync(&mut self) -> anyhow::Result<()> {
         for _ in 0..2 {
             let began = Instant::now();
-            let (page, rest) = self.machines.split_first().expect("a page machine");
+            let (first, rest) = self.machines.split_first().expect("a first machine");
             for o in rest {
-                Self::forward(page, o, &Stream::PROJECT)?;
-                Self::forward(o, page, &Stream::machine(&o.me))?;
+                Self::forward(first, o, &Stream::PROJECT)?;
+                Self::forward(o, first, &Stream::machine(&o.me))?;
             }
             self.spent.forward += began.elapsed();
-            for mc in &self.machines {
+            // P is written in the first store alone; the others have it only as forwarded.
+            for (i, mc) in self.machines.iter().enumerate() {
                 let mut sides = vec![mc.side()];
-                if mc.here.service_runs {
+                if i == 0 {
                     sides.push(Side::Project);
                 }
                 for side in sides {
@@ -428,7 +424,7 @@ impl Gen {
         let names: Vec<(MachineId, &'static str)> = self.machines.iter().map(|x| (x.me.clone(), x.name)).collect();
         let a = &self.machines[0];
         for (id, name) in &names {
-            m("machine add", projects::add_machine(a.b, a.here, &self.user, id, name))?;
+            m("machine add", projects::add_machine(a.b, &self.user, id, name))?;
         }
         // Each machine's harnesses, as X13 finds them: what a teamlead starts a worker with
         // (T6a's blind reviewers below). A kind of its own (`seeded::kind`): its ids and time
@@ -466,7 +462,7 @@ impl Gen {
                 approvals: if i % 2 == 0 { Approvals::Ask } else { Approvals::Auto },
             };
             let project = m("project add", projects::add_project(a.b, a.here, &self.user, &new))?;
-            // Its agents' places on the page machine, as `serve` makes them.
+            // Its agents' places on the first machine, as `serve` makes them.
             super::places(&a.data, &project)?;
             let mut repos = Vec::new();
             for (k, repo) in ["app", "infra", "docs"].iter().enumerate().take(2 + i % 2) {
@@ -475,7 +471,7 @@ impl Gen {
                 } else {
                     Source::Remote { url: format!("https://example.org/{}/{repo}.git", new.title) }
                 };
-                repos.push(m("repo add", projects::add_repository(a.b, a.here, &self.user, &project, repo, &source))?);
+                repos.push(m("repo add", projects::add_repository(a.b, &self.user, &project, repo, &source))?);
             }
             let manager = self.new_agent(0, &project, None, Role::Manager, "manager", AgentState::Idle, None)?;
             self.projects.push((project, repos, manager));
@@ -569,7 +565,7 @@ impl Gen {
             reason: None,
             closed_try,
         };
-        // A manager's deliveries are kept on the page machine's side, of the page machine.
+        // A manager's deliveries are kept on the project's side, of the first machine.
         let km = if keeper == Side::Project { &self.machines[0] } else { mc };
         km.b.write(&keeper, |u| delivery::dev::put_delivery(km.b, u, &d))?;
         if let Some(turns) = turns {
@@ -590,7 +586,7 @@ impl Gen {
     }
 
     /// An agent's generation lived: `ended` turns, then `last`. Its row's turn says so, and on
-    /// the page machine its output file holds that history, from the same session and model.
+    /// the first machine its output file holds that history, from the same session and model.
     fn lived(&mut self, mi: usize, id: &AgentId, ended: u32, last: output::Last, close: Option<String>) -> anyhow::Result<()> {
         let mut a = self.machines[mi].agent(id)?;
         let session = a.session.clone().ok_or_else(|| anyhow!("agent {id} has no session"))?;
@@ -888,7 +884,7 @@ impl Gen {
 
     /// The agents' and the user's words in an intent's channel and its first task's thread.
     fn chatter(&mut self, plan: &Plan, x: usize, intent: &IntentId, tl: &Member, workers: &[Member]) -> anyhow::Result<()> {
-        // The user writes on the page machine: what the team wrote is there first.
+        // The user writes on the first machine: what the team wrote is there first.
         self.sync()?;
         let thread_root = if plan.thread > 0 {
             let mx = &self.machines[x];
@@ -903,7 +899,7 @@ impl Gen {
             let root = if in_thread > 0 { thread_root.clone() } else { None };
             let n = if root.is_some() { in_thread.min(BATCH) } else { left.min(BATCH) };
             // Whose batch: a worker or the teamlead on the team's machine; now and then the
-            // user on the page machine.
+            // user on the first machine.
             let pick = self.r.usize(..10);
             let place = Place { channel: Channel::Intent(intent.clone()), root: root.clone() };
             if pick == 0 {
@@ -931,7 +927,7 @@ impl Gen {
             })
             .collect();
         self.tick(Duration::from_secs(5));
-        // Written on the page machine, as all chat is (one writer); the team's machine answers
+        // Written on the first machine, as all chat is (one writer); the team's machine answers
         // for the agents it is to.
         let (a, side) = (&self.machines[0], self.machines[x].side());
         a.b.write(&Side::Project, |u| -> anyhow::Result<()> {
@@ -964,7 +960,7 @@ impl Gen {
         Ok(())
     }
 
-    /// One message of the user's to `to`, on the page machine.
+    /// One message of the user's to `to`, on the first machine.
     fn post_user_to(&mut self, place: Place, text: &str, to: &Member) -> anyhow::Result<()> {
         self.tick(Duration::from_secs(5));
         let a = &self.machines[0];
@@ -1026,7 +1022,7 @@ impl Gen {
 
     /// A live intent: its agents stay, as the daemon that ran them left them when it stopped;
     /// some deliveries are still on their way. The workers' states go round [`LIVE`] across
-    /// the run, so that a small profile has each. The first teamlead of the page machine is
+    /// the run, so that a small profile has each. The first teamlead of the first machine is
     /// left one message, which its fake harness's script holds a turn open on once `serve`
     /// starts it again (page.md 21.5): an agent at work, made by the harness, not by a row.
     fn live(&mut self, x: usize, tl: &Member, workers: &[Member]) -> anyhow::Result<()> {
@@ -1107,18 +1103,18 @@ impl Gen {
             let by = if k % 3 == 0 { self.user.clone() } else { mgr };
             let new = NewTodo { title: words::title(&mut r), text: words::sentence(&mut r, 12), size: SIZES[(k + 1) % SIZES.len()] };
             let a = &self.machines[0];
-            let t = m("todo add", projects::add_todo(a.b, a.here, &by, &project, &new))?;
+            let t = m("todo add", projects::add_todo(a.b, &by, &project, &new))?;
             if k >= open + archived {
                 workriver_unit::seeded::set(t0 + Duration::from_secs(3600));
-                m("todo start", projects::start_todo(a.b, a.here, &self.user, &t, &a.work()))?;
+                m("todo start", projects::start_todo(a.b, &self.user, &t, &a.work()))?;
                 continue;
             }
             workriver_unit::seeded::set(t0 + Duration::from_secs(600));
             if k >= open || k % 5 == 2 {
-                m("todo archive", projects::archive_todo(a.b, a.here, &by, &t))?;
+                m("todo archive", projects::archive_todo(a.b, &by, &t))?;
             }
             if k < open && k % 5 == 2 {
-                m("todo restore", projects::restore_todo(a.b, a.here, &self.user, &t))?;
+                m("todo restore", projects::restore_todo(a.b, &self.user, &t))?;
             }
             if k < open {
                 last = Some((t, by, t0));
@@ -1127,7 +1123,7 @@ impl Gen {
         if let Some((t, by, t0)) = last {
             workriver_unit::seeded::set(t0 + Duration::from_secs(1200));
             let a = &self.machines[0];
-            m("todo rank", projects::rank_todo(a.b, a.here, &by, &t, 0))?;
+            m("todo rank", projects::rank_todo(a.b, &by, &t, 0))?;
         }
         Ok(())
     }

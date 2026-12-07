@@ -56,7 +56,6 @@ macro_rules! id {
 
 id!(RepositoryId: "repository id");
 id!(TodoId: "to-do id");
-id!(HubId: "hub id");
 id!(TaskId: "task id");
 id!(TeamId: "team id");
 id!(LineId: "line id");

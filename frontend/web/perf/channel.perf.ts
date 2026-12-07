@@ -58,12 +58,10 @@ test.beforeAll(async () => {
     const ended = (await t.d.api.get(`/api/projects/${harbor.id}/intents?state=ended`)).items as { id: string; no: number }[]
     const i1 = ended.find(i => i.no === 1)!
     // Its messages counted through the API, back page by page.
-    const s = await t.d.api.get('/api/session')
-    const hub = `${s.page_machine.n}:${s.page_machine.machine}`
     let messages = 0
     let before: string | undefined
     do {
-      const q = new URLSearchParams({ place: `intent:${i1.id}`, hub, limit: '200', ...(before ? { before } : {}) })
+      const q = new URLSearchParams({ place: `intent:${i1.id}`, limit: '200', ...(before ? { before } : {}) })
       const p = await t.d.api.get(`/api/chat?${q}`)
       messages += p.messages.length
       before = p.older

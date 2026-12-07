@@ -51,14 +51,12 @@ function run() {
   const hub = new Hub(
     { hidden: () => document.visibilityState === 'hidden' },
     () => Date.now(),
-    // Another page machine now serves this origin: what is shown is of another machine.
-    () => window.location.reload(),
   )
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') hub.shown()
   })
   connect(browserStream(), {
-    first: f => hub.first(f),
+    first: () => hub.first(),
     notice: n => hub.notice(n),
     lost: () => hub.lost(),
     signedOut: () => window.location.assign(SIGN_IN),

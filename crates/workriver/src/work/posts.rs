@@ -2,7 +2,7 @@
 //! unit that writes its record, routed there by `access`, and carries the record it shows.
 //! A record card has no recipient; a notice has its one. Who posts is the [`Poster`] the
 //! command made where it opened the unit: its scope, its turn (certain, or none: chat.md 4;
-//! workriver's own posts none), and the unit's side. A post in a unit of the page machine's
+//! workriver's own posts none), and the unit's side. A post in a unit of the project's
 //! side takes its `ord` from the inputs' counter in that unit; one of a team's machine none.
 
 use workriver_chat::{Channel, Chat, ChatStore, RecordRef};

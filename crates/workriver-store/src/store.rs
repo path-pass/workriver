@@ -91,11 +91,9 @@ impl Store {
         self.read.clone()
     }
 
-    /// The page machine's own project stream stays based on itself after a migration
-    /// (data.md 5.5). Only the caller knows whether this machine is the page machine: `sync`
-    /// calls this at every start of the page service, when the newest `hub` row names this
-    /// machine and it remembers no higher one (sync.md 5.1), before the first write of P or
-    /// any forwarding. A write of P before it is refused as not based.
+    /// This machine's own project stream stays based on itself after a migration (data.md
+    /// 5.5): called before the first write of P or any forwarding. A write of P before it is
+    /// refused as not based.
     pub fn rebase_own_project(&self) -> Result<()> {
         local::rebase(&self.conn, &Stream::PROJECT, self.version)
     }

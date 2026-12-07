@@ -82,7 +82,7 @@ pub struct Unbuilt {
     pub work: &'static dyn work::Others<Sqlite>,
     /// `inputs`' counter of `ord`, for the failure notices delivery posts.
     pub counter: &'static dyn Counter<Sqlite>,
-    pub here: Here<Sqlite>,
+    pub here: Here,
 }
 
 /// The modules' tables at schema version 1, one line a module: what each registers with the
@@ -121,7 +121,7 @@ pub struct Parts {
     pub b: &'static Sqlite,
     pub me: &'static MachineId,
     pub data: &'static Path,
-    pub here: &'static Here<Sqlite>,
+    pub here: &'static Here,
     pub chat: &'static Chat<Sqlite>,
     pub agents: Agents<'static, Sqlite>,
     pub deliveries: &'static Deliveries<'static, Sqlite>,
@@ -228,7 +228,7 @@ impl Node {
         let un = unbuilt(b, chat);
         let me: &'static MachineId = leak(s.me.clone());
         let data: &'static Path = leak(s.data.clone());
-        let here: &'static Here<Sqlite> = leak(un.here);
+        let here: &'static Here = leak(un.here);
         let facts: &'static AccessFacts<'static, Sqlite> = leak(AccessFacts { b });
         let objects: &'static AgentObjects<'static, Sqlite> = leak(AgentObjects { b, me, others: un.others });
         let notices: &'static delivery::ChatNotices<'static, Sqlite> = leak(delivery::ChatNotices { b, chat, counter: un.counter, facts });

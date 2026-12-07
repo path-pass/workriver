@@ -1,11 +1,10 @@
 //! The port of `projects` (code.md 4.5): its records and their reads and writes, in its own
-//! terms, and its change notice. Every record here but a route is the project's: a unit
-//! that writes them is opened for the project's side. A route is local: this machine's
-//! side.
+//! terms, and its change notice. Every record here is the project's: a unit that writes
+//! them is opened for the project's side.
 
 use workriver_unit::{Backend, Fault, Where};
 
-use crate::ids::{AgentId, HubId, IntentId, MachineId, ProjectId, RepositoryId, TodoId};
+use crate::ids::{AgentId, IntentId, MachineId, ProjectId, RepositoryId, TodoId};
 
 /// What an agent runs: a harness, and a model when one is named.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -171,33 +170,6 @@ pub struct ArchivedAt {
     pub id: TodoId,
 }
 
-/// How a machine took the page machine's role (sync.md 5.1).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum How {
-    First,
-    Switch,
-    Emergency,
-    Keep,
-}
-
-/// Who the page machine is: one row each time a machine takes the role. Insert only; the
-/// row with the highest number holds.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Hub {
-    pub id: HubId,
-    /// Goes up by one each time a machine takes the role.
-    pub n: i64,
-    pub machine: MachineId,
-    pub how: How,
-}
-
-/// How this machine reaches another (local to this machine).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Route {
-    pub machine: MachineId,
-    pub ssh: String,
-}
-
 /// What changed of `projects`' records, and where (code.md 4.5, "Notices that say where"). A
 /// notice may say more than changed, never less.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -207,9 +179,6 @@ pub struct ProjectsChanged {
     pub repositories: bool,
     pub machines: bool,
     pub todos: bool,
-    /// Who the page machine is.
-    pub hub: bool,
-    pub routes: bool,
     pub places: Where,
 }
 
@@ -266,16 +235,6 @@ pub trait ProjectsStore: Backend {
     fn archived_todos_page(&self, view: &Self::View<'_>, project: &ProjectId, before: Option<(&str, &TodoId)>, limit: u32) -> Result<Vec<Todo>, Fault>;
     /// How many of a project's to-dos are archived.
     fn archived_count(&self, view: &Self::View<'_>, project: &ProjectId) -> Result<i64, Fault>;
-
-    fn insert_hub(&self, unit: &mut Self::Unit<'_>, hub: &Hub) -> Result<(), Fault>;
-    /// The row with the highest number. Two rows with that number (two machines that took
-    /// the role apart): the one first in id order.
-    /// Needs: read in a unit, no other unit adds a row before it commits (the next number).
-    fn newest_hub(&self, view: &Self::View<'_>) -> Result<Option<Hub>, Fault>;
-
-    /// Sets this machine's route to `route.machine`.
-    fn put_route(&self, unit: &mut Self::Unit<'_>, route: &Route) -> Result<(), Fault>;
-    fn route(&self, view: &Self::View<'_>, machine: &MachineId) -> Result<Option<Route>, Fault>;
 
     /// Calls `f` after every committed change to these records, outside the unit.
     fn watch(&self, f: Box<dyn Fn(ProjectsChanged) + Send + Sync>);

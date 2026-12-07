@@ -196,3 +196,44 @@ fn key_names_and_own_words_do_not_count() {
     assert_eq!(without_keys(FACADE.0, "mod herdr;\nuse herdr as adapter;\n/// Herdr\n    mod herdr;", &keys), "/// Herdr\n    mod herdr;");
     assert!(names("in its pane.", "pane") && names("Panes", "pane") && !names("panel", "pane") && !names("a_pane", "pane"));
 }
+
+/// The next code (services.md 11.3): this crate's sources but the old system's `server/`,
+/// `cli/` and `runtime/`, its tests, and the chat, store and unit crates.
+fn next_code(root: &Path) -> Vec<(String, String)> {
+    let mut files = sources(&root.join("crates/workriver/src"), &["rs"]);
+    files.retain(|f| !["server", "cli", "runtime"].iter().any(|d| f.starts_with(root.join("crates/workriver/src").join(d))));
+    for dir in ["crates/workriver/tests", "crates/workriver-chat", "crates/workriver-store", "crates/workriver-unit"] {
+        files.extend(sources(&root.join(dir), &["rs"]));
+    }
+    files.into_iter().map(|f| (f.strip_prefix(root).unwrap().to_string_lossy().into_owned(), std::fs::read_to_string(&f).unwrap())).collect()
+}
+
+/// Step 4 (c): "page machine" stops being a term (services.md 3), and with it `hub`, its table.
+/// What the line allows: the word `hub` as the owner value of the project stream P, which (d)
+/// deletes with `owner` (this allowance goes in (d)): written `'hub'`, `"hub"` or `` `hub` ``
+/// anywhere, the store's constant `HUB` in `stream.rs` and chat's `hub()` in its `sqlite.rs`
+/// that give it. Nothing else names a page machine or `hub`, in any case or spelling.
+#[test]
+fn no_page_machine_in_the_next_code() {
+    let me = "crates/workriver/tests/boundaries.rs";
+    let mut found = Vec::new();
+    for (rel, text) in next_code(&root()) {
+        if rel == me {
+            continue;
+        }
+        for (n, line) in text.lines().enumerate() {
+            let mut rest = line.replace("'hub'", "").replace("\"hub\"", "").replace("`hub`", "");
+            if rel == "crates/workriver-store/src/stream.rs" {
+                rest = rest.replace("HUB", "");
+            }
+            if rel == "crates/workriver-chat/src/sqlite.rs" {
+                rest = rest.replace("hub()", "");
+            }
+            let lower = rest.to_lowercase();
+            if ["page machine", "page_machine", "page-machine", "pagemachine"].iter().any(|w| lower.contains(w)) || names(&rest, "hub") {
+                found.push(format!("{rel}:{}: {line}", n + 1));
+            }
+        }
+    }
+    assert!(found.is_empty(), "the page machine named in the next code:\n{}", found.join("\n"));
+}

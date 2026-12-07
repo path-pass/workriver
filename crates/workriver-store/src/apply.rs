@@ -38,7 +38,7 @@ impl Store {
     }
 
     /// [`Store::apply`], then `verify` on the result inside the same transaction, which may
-    /// refuse it: the page machine's `hub` row of sync.md 5.2 rule 1. It reads only.
+    /// refuse it (sync.md 5.2 rule 1). It reads only.
     pub fn apply_verified<E: From<Error>>(&self, p: &Packet, verify: impl FnOnce(&Connection) -> Result<(), E>) -> Result<Applied, E> {
         self.apply_with(p, || self.guard.around(&self.conn, Guarded::Read, || verify(&self.conn)))
     }

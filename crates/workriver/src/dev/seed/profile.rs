@@ -16,13 +16,13 @@
 //! A seeded directory is a daemon's directory after it stopped: the agents of the live
 //! intents and the managers are as their daemon left them, and none of their processes runs.
 //! `serve` on it does what the product does at a start (runtime.md 12.7): it observes each
-//! agent of this machine (the page machine) whose close is not accounted for, finds it dead,
+//! agent of this machine (the first machine) whose close is not accounted for, finds it dead,
 //! and starts again, as a new generation on the fake harness, each manager of an open project
 //! and each teamlead of a working team; a worker of a dead generation is stopped, and left
 //! to its teamlead. The agents of the other machines are that machine's stream: this daemon
 //! does not observe them, and the page draws them as their rows say. A generation started
 //! again first takes what waited for it (a turn a message, which the fake harness ends at
-//! once), then rests. One message is left for the first live teamlead of the page machine
+//! once), then rests. One message is left for the first live teamlead of the first machine
 //! whose last word is the fake harness's script `hold` (page.md 21.5): that teamlead's new
 //! generation holds a turn open on it, so the page has an agent at work, made by the harness.
 //! Within a few seconds nothing changes any more.
@@ -32,7 +32,7 @@
 //!
 //! | Machine | Agents | State |
 //! |---|---|---|
-//! | desk (the page machine) | 2 managers | `idle`, generation 2 |
+//! | desk (the first machine) | 2 managers | `idle`, generation 2 |
 //! | desk | 2 live teamleads | one `working` (the held turn), one `idle`, generation 2 |
 //! | desk | 2 live workers | `stopped`, generation 1 |
 //! | lab-1 | 2 live teamleads | `idle`, generation 1 |
@@ -59,7 +59,7 @@
 pub struct Profile {
     pub name: String,
     pub projects: usize,
-    /// The page machine and the others.
+    /// The first machine and the others.
     pub machines: usize,
     pub intents: usize,
     /// Intents under way at the end (delegated, their teams working), spread over the
@@ -85,7 +85,7 @@ pub struct Profile {
     pub long_messages: usize,
     /// The large intent: lines, tasks and findings, or none.
     pub large: Option<(usize, usize, usize)>,
-    /// Rows in each output file of an agent of the page machine.
+    /// Rows in each output file of an agent of the first machine.
     pub output_rows: usize,
     /// A project's to-dos at the end, across the projects (perf.md names none: the numbers
     /// are this file's): open (every fifth of them archived once and restored, and one moved

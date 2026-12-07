@@ -1,6 +1,6 @@
 // The page kept live (page.md 21.2 items 2 and 4): one stream; on every (re)connection every
 // open view reads again; offline, what is shown stays and a bar says so.
-import { forward, project, signIn, type Forward } from './daemon'
+import { forward, project, type Forward } from './daemon'
 import { enter, expect, row, settled, test } from './fixtures'
 
 let net: Forward
@@ -46,23 +46,6 @@ test('a_lost_connection_keeps_what_is_shown_and_reads_again_when_back', async ({
   await expect(page.locator('[data-connection="lost"]')).toHaveCount(0, { timeout: 15_000 })
   await expect.poll(() => reads).toBeGreaterThan(before)
   await expect(row(page, 'i13')).toBeVisible()
-})
-
-test('the_page_machine_changed_reloads', async ({ page, d }) => {
-  await signIn(page, d, net)
-  await expect(page.locator('[data-project="harbor"]')).toBeVisible()
-  await page.evaluate(() => ((window as unknown as { marked: boolean }).marked = true))
-  // From now on the stream says another page machine serves this origin.
-  await page.route('**/api/changes', r =>
-    r.fulfill({ status: 200, contentType: 'text/event-stream', body: 'event: stream\ndata: {"stream":"s","page_machine":{"n":99,"machine":"another"}}\n\n' }),
-  )
-  const loaded = page.waitForEvent('load')
-  net.cut()
-  net.restore()
-  await loaded
-  expect(await page.evaluate(() => (window as unknown as { marked?: boolean }).marked)).toBeUndefined()
-  await expect(page.locator('[data-project="harbor"]')).toBeVisible()
-  await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
 test('the stream is one request while nothing changes', async ({ page, d }) => {

@@ -82,9 +82,8 @@ fn w8_is_refused_for_other_principals_outside_its_scope_and_its_state() {
     let other = other_project(&w);
     let om = w.n.put_agent(Role::Manager, &other, None, &w.n.me, &model("claude", None));
     not_allowed(w.work().add_intent(&w.n.caller_of(&om), &w.project, &new_intent("x")));
-    // Not on the page machine serving; a project archived.
-    invalid(w.n.work(&w.n.not_serving()).add_intent(&w.user, &w.project, &new_intent("x")), "page machine");
-    projects::archive_project(w.n.b, &w.here, &w.user, &other).unwrap();
+    // A project archived.
+    projects::archive_project(w.n.b, &w.user, &other).unwrap();
     invalid(w.work().add_intent(&w.user, &other, &new_intent("x")), "not open");
 }
 
@@ -98,7 +97,7 @@ fn w9_to_w12_edit_rank_lead_and_delegate_in_their_states() {
     w.work().rank_intent(&w.mc, &id, 7).unwrap();
     // W12: the machine must be registered and active.
     invalid(w.work().delegate(&w.mc, &id, &mid(C), None, None), "not registered");
-    projects::remove_machine(w.n.b, &w.here, &w.user, &mid(B)).unwrap();
+    projects::remove_machine(w.n.b, &w.user, &mid(B)).unwrap();
     invalid(w.work().delegate(&w.mc, &id, &mid(B), None, None), "not registered");
     w.work().delegate(&w.mc, &id, &w.n.me, None, Some("the note")).unwrap();
     let i = intent_of(&w, &id);
@@ -319,7 +318,7 @@ fn t2_a_line_names_its_repository_and_a_local_path_only_on_its_machine() {
     invalid(w.work().add_line(&t.tl, &t.intent, &new), "no repository");
     // A repository of another project: outside the teamlead's scope.
     let other = other_project(&w);
-    let theirs = projects::add_repository(w.n.b, &w.here, &w.user, &other, "app", &projects::Source::Remote { url: "https://example.org/b.git".into() }).unwrap();
+    let theirs = projects::add_repository(w.n.b, &w.user, &other, "app", &projects::Source::Remote { url: "https://example.org/b.git".into() }).unwrap();
     not_allowed(w.work().add_line(&t.tl, &t.intent, &NewLine { title: "x".into(), repository: Some(theirs), ..NewLine::default() }));
     // Only the teamlead.
     let (_, wc) = w.worker(&t, &model("codex", None));
@@ -359,9 +358,9 @@ fn w3_a_repository_with_an_open_line_is_neither_edited_nor_removed() {
     let t = w.team("one");
     let line = w.line(&t, Some(&w.remote));
     let open_line = |v: &<workriver_store::Sqlite as Backend>::View<'_>, r: &workriver::ids::RepositoryId| work::open_line_in(w.n.b, v, r);
-    invalid(projects::remove_repository(w.n.b, &w.here, &w.user, &w.remote, open_line), "is open");
+    invalid(projects::remove_repository(w.n.b, &w.user, &w.remote, open_line), "is open");
     w.work().close_line(&t.tl, &line, "the handoff").unwrap();
-    projects::remove_repository(w.n.b, &w.here, &w.user, &w.remote, open_line).unwrap();
+    projects::remove_repository(w.n.b, &w.user, &w.remote, open_line).unwrap();
     // A removed repository takes no new line, and an existing line's edit is refused.
     invalid(w.work().add_line(&t.tl, &t.intent, &NewLine { title: "x".into(), repository: Some(w.remote.clone()), ..NewLine::default() }), "removed");
     w.work().reopen_line(&t.tl, &line).unwrap();
@@ -907,13 +906,13 @@ fn x2_a_kill_between_stopped_and_the_closes_finds_every_agent_again() {
 
 #[test]
 fn x1_two_start_requests_in_a_row_make_one_launch() {
-    // README 9.1; robustness P2-1: the page machine and the team's machine apart.
+    // README 9.1; robustness P2-1: the user's machine and the team's machine apart.
     let w = World::new();
     let b = Node::new(B);
     let id = w.intent("remote");
     w.work().delegate(&w.mc, &id, &b.me, None, None).unwrap();
     copy(&w.n, &b, &workriver_store::Stream::PROJECT);
-    let here = b.not_serving();
+    let here = b.here();
     let work = b.work(&here);
     let lead = work.start_team(&id).unwrap().unwrap();
     b.b.write(&Side::Machine(b.me.clone()), |u| work::launched(b.b, u, &b.me, &id, Err("no harness"))).unwrap();
@@ -1131,14 +1130,14 @@ fn r7_lists_are_pages_and_a_tasks_children_come_in_pages() {
 
 // --- fix round 2 ---
 
-/// A team on machine B for an intent the page machine delegated, its first launch failed:
+/// A team on machine B for an intent delegated to it, its first launch failed:
 /// the setting of a retry crossing a launch.
 fn failed_on_b(w: &World) -> (Node, IntentId, workriver::ids::AgentId) {
     let b = Node::new(B);
     let id = w.intent("remote");
     w.work().delegate(&w.mc, &id, &b.me, None, None).unwrap();
     copy(&w.n, &b, &workriver_store::Stream::PROJECT);
-    let here = b.not_serving();
+    let here = b.here();
     let lead = b.work(&here).start_team(&id).unwrap().unwrap();
     b.b.write(&Side::Machine(b.me.clone()), |u| work::launched(b.b, u, &b.me, &id, Err("no harness"))).unwrap();
     b.set_life(&lead, "stopped", false, None);
@@ -1153,7 +1152,7 @@ fn x1_a_retry_arriving_after_the_launch_completed_only_takes_tried_up() {
     // still starting, is x1_two_start_requests_in_a_row_make_one_launch.)
     let w = World::new();
     let (b, id, lead) = failed_on_b(&w);
-    let here = b.not_serving();
+    let here = b.here();
     w.work().start_team_again(&w.user, &id).unwrap();
     copy(&w.n, &b, &workriver_store::Stream::PROJECT);
     assert_eq!(b.work(&here).start_team(&id).unwrap(), Some(lead.clone()));
@@ -1271,7 +1270,7 @@ fn x1_the_users_start_after_the_users_close_is_not_hidden_by_a_managers_later_on
         for together in [true, false] {
             let w = World::new();
             let (b, id, lead) = failed_on_b(&w);
-            let here = b.not_serving();
+            let here = b.here();
             b.set_life(&lead, "closed", true, Some(0));
             let mut claims = Vec::new();
             let order = if user_first { [&w.user, &w.mc] } else { [&w.mc, &w.user] };
@@ -1304,7 +1303,7 @@ fn x1_a_managers_start_alone_after_the_users_close_starts_nothing_and_is_taken_u
     // nothing starts, and the team leaves the start list until a newer request.
     let w = World::new();
     let (b, id, lead) = failed_on_b(&w);
-    let here = b.not_serving();
+    let here = b.here();
     b.set_life(&lead, "closed", true, Some(0));
     w.work().start_team_again(&w.mc, &id).unwrap();
     copy(&w.n, &b, &workriver_store::Stream::PROJECT);

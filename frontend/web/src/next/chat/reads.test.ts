@@ -21,7 +21,7 @@ function m(id: string, pos: number): Message {
     pos,
   }
 }
-const page = (ids: string[], p: Partial<ChatPage> = {}): ChatPage => ({ messages: ids.map((id, k) => m(id, k + 1)), hub: { n: 1, machine: 'm' }, upto: 'u0', ...p })
+const page = (ids: string[], p: Partial<ChatPage> = {}): ChatPage => ({ messages: ids.map((id, k) => m(id, k + 1)), upto: 'u0', ...p })
 const refused = (code: string) => new Refused(422, { kind: 'invalid', code, params: {}, message: code })
 
 /** A service the test answers by hand, request by request. */
@@ -55,10 +55,9 @@ function service() {
 
 function reads(s: ReturnType<typeof service>, at?: string) {
   const seen: { held?: Held; error?: unknown }[] = []
-  let reloads = 0
   // The reader's read once more, as the hub's reader does after the one in flight.
-  const r: Reads = new Reads({ read: s.read, reload: () => reloads++, again: () => void r.read(ALWAYS) }, at, (held, error) => seen.push({ held, error }))
-  return { r, seen, last: () => seen[seen.length - 1]!, reloads: () => reloads }
+  const r: Reads = new Reads({ read: s.read, again: () => void r.read(ALWAYS) }, at, (held, error) => seen.push({ held, error }))
+  return { r, seen, last: () => seen[seen.length - 1]! }
 }
 const ids = (h?: Held) => h?.items.map(x => x.id)
 
@@ -110,26 +109,6 @@ describe("a read's answer (page.md 21.2 rule 4)", () => {
     expect(ids(c.last().held)).toEqual(['z'])
     expect(c.last().error).toBeUndefined()
   })
-
-  it('another page machine reloads once, and only for the list still shown', async () => {
-    const s = service()
-    const c = reads(s)
-    void c.r.read(ALWAYS)
-    await s.answer(page(['c'], { older: 'o1', upto: 'u1' }))
-    void c.r.older('c')
-    void c.r.read(ALWAYS)
-    await s.answer(refused('chat.other_page_machine'))
-    await s.answer(refused('chat.other_page_machine'))
-    expect(c.reloads()).toBe(1)
-    // A list closed (the view went to another channel) asks for nothing.
-    const t = service()
-    const d = reads(t)
-    void d.r.read(ALWAYS)
-    d.r.close()
-    await t.answer(refused('chat.other_page_machine'))
-    expect(d.reloads()).toBe(0)
-    expect(d.seen).toEqual([])
-  })
 })
 
 describe("a list's generation owns everything the list holds", () => {
@@ -164,19 +143,6 @@ describe("a list's generation owns everything the list holds", () => {
     await s.answer(page(['b']), 0)
     void c.r.older('z')
     expect(s.asked.filter(w => w.before === 'o9')).toHaveLength(1)
-  })
-
-  it('a list ended by another page machine asks nothing more: the reload is asked once', async () => {
-    const s = service()
-    const c = reads(s)
-    void c.r.read(ALWAYS)
-    await s.answer(page(['a'], { upto: 'u1' }))
-    void c.r.read(ALWAYS)
-    await s.answer(refused('chat.other_page_machine'))
-    // The page has not gone yet; a notice comes.
-    void c.r.read(ALWAYS)
-    expect(s.waiting).toBe(0)
-    expect(c.reloads()).toBe(1)
   })
 })
 
@@ -303,14 +269,6 @@ describe("a conversation's reads (page.md 21.2 rule 4)", () => {
     // The older page comes last: it was of the list read before.
     await s.answer(page(['b']))
     expect(ids(c.last().held)).not.toContain('b')
-  })
-
-  it('another page machine reloads the page', async () => {
-    const s = service()
-    const c = reads(s)
-    void c.r.read(ALWAYS)
-    await s.answer(refused('chat.other_page_machine'))
-    expect(c.reloads()).toBe(1)
   })
 
   it('a failed first read is shown; the next read starts again', async () => {

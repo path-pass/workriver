@@ -31,7 +31,7 @@ use workriver::agents::{self, ActionId, AgentState, ChildId, Conn, Detected, Eve
 use workriver::delivery::{Delivery, NewThing, Order, Origin, Reason, Sender, State};
 use workriver::ids::{AgentId, IntentId, MessageId, ThingId};
 use workriver::node::{self as daemon_node, Opened, Settings, Unbuilt};
-use workriver::projects::PageMachine;
+use workriver::projects::Here;
 use workriver_chat::{Channel, Place, Places, Recipient, Routing, Scope, Who};
 use workriver_sidecar::launch::HarnessFile;
 use workriver_sidecar::protocol::FromDaemon;
@@ -386,8 +386,6 @@ fn daemon(args: &[String]) -> i32 {
             std::mem::forget(c);
         }
         None => {
-            let names = Names::read(&data);
-            *up.remembered.lock().unwrap() = Some(names.page.clone());
             std::mem::forget(up.opened.start().unwrap());
         }
     }
@@ -442,14 +440,12 @@ struct Up {
     rt: Arc<Sidecars>,
     spy: Arc<Spy>,
     stand: &'static node::Stand,
-    remembered: Arc<Mutex<Option<PageMachine>>>,
 }
 
 /// `node`'s assembly over `data`, with the real runtime starting this executable as the
 /// sidecar.
 fn open(data: &Path, port: u16, o: &Opts) -> anyhow::Result<Up> {
     let me = node::mid(node::A);
-    let remembered: Arc<Mutex<Option<PageMachine>>> = Arc::default();
     let mut stand = None;
     let mut rt = None;
     let spy = Arc::new(Spy::default());
@@ -465,7 +461,7 @@ fn open(data: &Path, port: u16, o: &Opts) -> anyhow::Result<Up> {
         |b, chat| {
             let st = node::Node::stand(b, chat, data);
             stand = Some(st);
-            Unbuilt { others: st, work: st, counter: st, here: node::Node::here_of(&me, &remembered, true) }
+            Unbuilt { others: st, work: st, counter: st, here: Here { me: me.clone() } }
         },
         |h, _| {
             let r = Arc::new(Sidecars::new(settings, h.clone()));
@@ -474,7 +470,7 @@ fn open(data: &Path, port: u16, o: &Opts) -> anyhow::Result<Up> {
             Arc::new(Spied { inner: r, spy: Arc::clone(&spy), handle: h.clone() })
         },
     )?;
-    Ok(Up { opened, rt: rt.unwrap(), spy, stand: stand.unwrap(), remembered })
+    Ok(Up { opened, rt: rt.unwrap(), spy, stand: stand.unwrap() })
 }
 
 /// The ids a case needs, kept in the data directory for a daemon started on it again.
@@ -483,12 +479,11 @@ struct Names {
     intent: IntentId,
     lead: AgentId,
     x: Option<AgentId>,
-    page: PageMachine,
 }
 
 impl Names {
     fn write(&self, data: &Path) {
-        let v = json!({"intent": self.intent.as_str(), "lead": self.lead.as_str(), "x": self.x.as_ref().map(|x| x.as_str().to_owned()), "page": self.page.n, "page_machine": self.page.machine.as_str()});
+        let v = json!({"intent": self.intent.as_str(), "lead": self.lead.as_str(), "x": self.x.as_ref().map(|x| x.as_str().to_owned())});
         std::fs::write(data.join("names.json"), v.to_string()).unwrap();
     }
 
@@ -499,7 +494,6 @@ impl Names {
             intent: IntentId::parse(&s("intent")).unwrap(),
             lead: AgentId::parse(&s("lead")).unwrap(),
             x: v["x"].as_str().map(|x| AgentId::parse(x).unwrap()),
-            page: PageMachine { n: v["page"].as_i64().unwrap(), machine: node::mid(&s("page_machine")) },
         }
     }
 }
@@ -521,7 +515,6 @@ struct Case {
 }
 
 struct Users {
-    here: workriver::projects::Here<Sqlite>,
     user: node::Calling,
     project: workriver::ids::ProjectId,
     manager: AgentId,
@@ -568,7 +561,7 @@ impl Case {
     /// will not open with again (a case whose daemon is started again has none).
     fn build(up: Up, data: PathBuf, port: u16, owner: Option<Owner>, moves: bool) -> Case {
         let parts = up.opened.parts();
-        let n = node::Node::over(tempfile::tempdir_in(&data).unwrap(), node::mid(node::A), parts.b, parts.chat, up.stand, Arc::clone(&up.remembered));
+        let n = node::Node::over(tempfile::tempdir_in(&data).unwrap(), node::mid(node::A), parts.b, parts.chat, up.stand);
         if moves {
             log_moves(&n);
         }
@@ -585,11 +578,10 @@ impl Case {
         // since has passed.
         w.n.set_life(&w.manager.id, "closed", true, Some(i64::from(u32::MAX)));
         let manager = w.manager.id.clone();
-        let page = w.n.remembered.lock().unwrap().clone().unwrap();
-        let World { n, here, user, project, .. } = w;
-        let users = Some(Users { here, user, project, manager: manager.clone() });
+        let World { n, user, project, .. } = w;
+        let users = Some(Users { user, project, manager: manager.clone() });
         let node = up.opened.start().unwrap();
-        let c = Case { data: data.clone(), port, rt: up.rt, spy: up.spy, node: Some(node), n, names: Names { intent, lead: lead.clone(), x: None, page }, users, _owner: owner };
+        let c = Case { data: data.clone(), port, rt: up.rt, spy: up.spy, node: Some(node), n, names: Names { intent, lead: lead.clone(), x: None }, users, _owner: owner };
         c.until("the lead is up", || c.state(&lead) == AgentState::Idle);
         // The manager closed by the user stays closed: no generation of it is claimed, so no
         // sidecar of it runs or holds a connection, whatever its directory is on this machine.
@@ -660,9 +652,8 @@ impl Case {
     /// The case over a daemon opened again on `data`, started.
     fn from_up(up: Up, data: &Path, port: u16) -> Case {
         let names = Names::read(data);
-        *up.remembered.lock().unwrap() = Some(names.page.clone());
         let parts = up.opened.parts();
-        let n = node::Node::over(tempfile::tempdir_in(data).unwrap(), node::mid(node::A), parts.b, parts.chat, up.stand, Arc::clone(&up.remembered));
+        let n = node::Node::over(tempfile::tempdir_in(data).unwrap(), node::mid(node::A), parts.b, parts.chat, up.stand);
         let node = up.opened.start().unwrap();
         Case { data: data.to_path_buf(), port, rt: up.rt, spy: up.spy, node: Some(node), n, names, users: None, _owner: None }
     }
@@ -2914,7 +2905,7 @@ impl Case {
             // present one.
             self.close_manager();
         }
-        workriver::projects::start_manager_again(self.n.b, &u.here, &u.user, &u.project, |_| Ok(true)).unwrap();
+        workriver::projects::start_manager_again(self.n.b, &u.user, &u.project, |_| Ok(true)).unwrap();
         self.until("the manager claimed", || self.agent(m).generation > before);
         let g = self.agent(m).generation;
         let mut s = Shapes::new(&dir.join(format!("spawned-{g}")));

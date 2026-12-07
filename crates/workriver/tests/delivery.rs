@@ -383,7 +383,7 @@ fn a_stopped_harness_leaves_its_close_to_its_own_evidence() {
 
 #[test]
 fn both_sides_kept_on_one_machine_each_come_to_know_what_names_them() {
-    // One database keeps the page machine's side (the manager's) and its own (its team's);
+    // One database keeps the project's side (the manager's) and its own (its team's);
     // both read what was written in P. Each side's bound is its own.
     for project_first in [true, false] {
         let k = Keeper::new();

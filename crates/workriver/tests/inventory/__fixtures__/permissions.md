@@ -44,10 +44,6 @@ These do not require a page service. They act on this machine only.
 
 | # | Operation | Action · canonical target | Allowed | State required |
 |---|---|---|---|---|
-| L1 | `machine route` | route.set · this machine's route to a paired machine | user | the machine is known here |
-| L2 | `workriver serve` | hub.serve · this machine and the page machine it remembers | user | one of the cases of [sync.md](sync.md) section 5.1 that serves: first; an ordinary restart; a switch from a stopped, reachable page machine |
-| L3 | `workriver serve --emergency` | hub.emergency · the same | user | the page machine on record cannot be reached; the user confirmed the watermark and the two costs |
-| L4 | `workriver serve --keep` | hub.keep · the same | user | **this machine has itself seen another machine holding its own number** |
 | L6 | `workriver guide`, `workriver brief` | R23, R18 | as there | — |
 
 ## 5. Writes on a team's machine (that machine's stream)
