@@ -291,7 +291,7 @@ harness. Where a row above says otherwise, these hold.
 | The user | What it decides | Where |
 |---|---|---|
 | «为什么要去证实不证实？ 结束 把状态传过 画面上的agent页面能看到 teamlead也能看到交付物 不是吗？»; «去掉» | workriver does not verify what the harness did with an answer. An answer written is shown as answered; what follows is in the agent's output. The exact Codex version gate goes | [sidecar.md](sidecar.md) §5.5, §14.1.3 |
-| «现在的两步保留 条件改成or»; «按照之前的or原则» | **Narrowed with decision 177 (2026-12-07), the designer's reading, asked of the user**: a message whose turn failed "cannot be used now" must be to do again, so the echo and the call's end alone no longer end a message; it is delivered at the first of two, the model's first output after it or the end of its turn. It was: A message is delivered at the first of three: the harness's echo, the model's first output after it, the end of the call that wrote it. One state, for every harness, with no separate rule for one that has no echo. Replaces decision 107's two steps in sequence | [delivery.md](delivery.md) §5 |
+| «现在的两步保留 条件改成or»; «按照之前的or原则» | **Changed by decision 180 (2026-12-07)**: a message took effect at the model's first output, and at nothing else. It was: A message is delivered at the first of three: the harness's echo, the model's first output after it, the end of the call that wrote it. One state, for every harness, with no separate rule for one that has no echo. Replaces decision 107's two steps in sequence | [delivery.md](delivery.md) §5 |
 | «可以» | A stop is done when the interrupt has been written to the harness or the turn has ended, whichever comes first. Nothing is concluded about why the turn ended. Replaces decisions 120 and 121 | [delivery.md](delivery.md) §5 |
 | «可以» | **No longer arises (decision 170, 2026-12-07)**: the sidecar keeps it until it can be done or cannot. It was: An answer or a stop that its sidecar reports as not attempted ends `moot` at once with its reason; only a message goes back to waiting | [delivery.md](delivery.md) §5 |
 | «可以» | Only a waiting message can be taken back; an answer, a stop and a close cannot once sent. Decision 111's "by the mechanism" goes | [delivery.md](delivery.md) §7 |
@@ -306,7 +306,7 @@ harness. Where a row above says otherwise, these hold.
 | The user's decisions U1 to U26, with their words in [services.md](services.md) section 1 | One database on one always-on machine, behind one data service that holds every record and runs every rule; a page service; a machine service on every machine, a process of its own. The user signs in on the page with a password; the command line carries nothing of the user's. The client is a window given the page service's URL and runs no workriver command. The merge queue and resending are deleted. A machine service that restarts restarts its sidecars, ending those of before itself (decision 88 changes for that case). Nothing is judged from the rows a dead start wrote in the agent's file: not what became of a thing handed to it, not which processes it left. The file is the agent's: rows not yet sent are sent, and the next start goes on writing it. `harness.json` and `launch.json` are records of processes and are read as before. "Generation" is only the number of a start. A sidecar's notices go up the machine service's one WebSocket; the sidecar's own file keeps its SQL in the sidecar's package. An expired authentication (ssh's or a harness's, every 20 hours) is shown under "needs you" and the user renews it; the client says when it cannot reach the page service | [services.md](services.md); [sidecar.md](sidecar.md) §1, §2.6, §4.1 |
 
 **Decided by the user on 2026-12-07**, on how a thing sent to an agent reaches it. Where a
-row above says otherwise, these hold. The eight answers (171 to 178) are to the designer's
+row above says otherwise, these hold. 171 to 178, 180 and 181 answer the designer's
 questions on [delivery.md](delivery.md).
 
 | # | The user | What it decides | Where |
@@ -321,6 +321,8 @@ questions on [delivery.md](delivery.md).
 | 177 | «不需要特殊的规则，agent api error（额度用完，api认证失效等等） 都直接每分钟查一次不就行了？ 又不用额度 sidevar反正也没事做？»; «第7条，sidecar知道文件里有没有没处理的消息，sidecar除了有事件 1分钟定时读文件，有消息就尝试唤醒agent呢»; «主要是 看文件尝试唤醒 能对应：。如果某种错误没有"问一句"的办法，那一种就只能靠别的方式恢复 而且也不会发送莫名其妙的系统消息»; «那就是falllback的逻辑。 有接口问接口，没接口发消息试» | One rule for every error of a harness that means it cannot be used now, the quota used up and an expired sign-in alike. Besides its events the sidecar looks at its file once a minute; when a message is to do it asks the harness by the harness's own read where there is one, and where there is none it tries with the waiting message. workriver sends nothing of its own making. The manager's reading, told to the user: the message whose turn failed so is not done and stays to do; the reset time and the 30 minutes go | [delivery.md](delivery.md) §5, §10; [sidecar.md](sidecar.md) §8.2; [runtime.md](runtime.md) §6 |
 | 178 | Of ended entries in the file: «sqllite不会膨胀？»; to "an ended entry keeps its id and result, its text is cleared": «可以» | An ended entry keeps its id and its result and loses its content | [delivery.md](delivery.md) §4 |
 | 179 | «都是系统内，不需要考虑和数据服务的数据不一致？» The manager's answer, which the user did not dispute | Nothing compares the database with an agent's file and nothing repairs one from the other: the database only lags | [delivery.md](delivery.md) R6 |
+| 180 | Of when a message took effect, asked with the rule of decision 177 given as its reason: «这个和第7条完全是不同的问题，完全是codex的问题，不要硬凑到一起。 按照第一段输出» | A message took effect at the model's first output after it: not at the harness's echo, not at the return of the call that wrote it. This is a rule of its own and does not rest on decision 177; that Codex echoes a prompt and then fails the turn is a fact of that adapter ([sidecar.md](sidecar.md) 8.2). The manager's reading of his words, as decision 107 had it: nor at the end of the turn, so a turn that ends with no output did not take effect. Changes the decision of 2026-12-06 "the first of three" | [delivery.md](delivery.md) §5 |
+| 181 | Of an agent out of quota with nothing to do, which stays shown as waiting until a message comes: «可以» | No second rule: nothing is asked while no message is to do | [delivery.md](delivery.md) §8 |
 
 ## 4. Architecture
 
@@ -921,8 +923,8 @@ each port method takes its owner's witness and, where it leans on the backend, h
     harness. Among them: a delivery written while the sidecar is connected is given at
     once, and every one not ended is given again at each `hello`; given twice, it is kept
     once and its entry stated again; a turn running → the message stays to do; the model's
-    first output after it, or the end of its turn → `effect`; a refusal → `not_done`,
-    `refused`; the harness gone after "begun" → `unknown`, and nothing after it; a
+    first output after it → `effect`; its turn ended with no output → `not_done`,
+    `no_output`; a refusal → `not_done`, `refused`; the harness gone after "begun" → `unknown`, and nothing after it; a
     statement for an ended row changes nothing. A post with no place is refused; a turn
     the harness started settles nothing; the recipient's scope checked when the message is
     written (a blind worker @-ed outside its thread: `not_done`, `not_visible`).

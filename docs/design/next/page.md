@@ -551,7 +551,7 @@ agent, section 14.1). Quiet lines under the state, each shown only when it holds
 
 | Holds | The line says |
 |---|---|
-| A message of this agent is `begun` and its evidence has not come: the model's first output after it, or the end of its turn ([delivery.md](delivery.md) section 5; no time ends it). The time is counted from when `begun` was recorded | "held at an unconfirmed message for 6 min; 3 wait behind it", the message a link: a fact, shown from the first second in ordinary ink (decision 137). **Past 30 s unconfirmed, an orange "may be stuck" beside it, pointing to stop and close** (decision 149): a hint, nothing is done by itself. 30 s is the manager's estimate, measured again when N2.4 has the real Codex, with how long the model's first output takes ([delivery.md](delivery.md) section 10). The user's close ends it; a stop of that turn waits ("not delivered", waiting) until the harness names the turn, and is then carried out (decision 137) |
+| A message of this agent is `begun` and its evidence has not come: the model's first output after it ([delivery.md](delivery.md) section 5; no time ends it). The time is counted from when `begun` was recorded | "held at an unconfirmed message for 6 min; 3 wait behind it", the message a link: a fact, shown from the first second in ordinary ink (decision 137). **Past 30 s unconfirmed, an orange "may be stuck" beside it, pointing to stop and close** (decision 149): a hint, nothing is done by itself. 30 s is the manager's estimate, measured again when N2.4 has the real Codex, with how long the model's first output takes ([delivery.md](delivery.md) section 10). The user's close ends it; a stop of that turn waits ("not delivered", waiting) until the harness names the turn, and is then carried out (decision 137) |
 | Deliveries wait for it | "3 waiting", which opens the waiting list (below) |
 
 **The waiting list** (the user, 2026-12-02: «行»), at the top of the agent's output view, folded to its
@@ -1040,6 +1040,7 @@ section 4):
 | `not_visible` | "not delivered: it sees only its review's thread" |
 | `cannot_read` | "not delivered: the answer does not fit the request"; for a request of a kind the sidecar does not know, "not delivered: the agent's machine cannot read this request" |
 | `refused` | "did not take effect: the harness refused it" |
+| `no_output` | "did not take effect: the turn ended with no output" |
 
 A receipt's (inputs.md 1.2): `no_target` "it is not there"; `intent_abandoned` "the
 intent is abandoned"; `already_answered` "answered by another

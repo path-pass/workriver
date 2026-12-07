@@ -329,7 +329,7 @@ request.
 | `order_no` INTEGER | The order number, **copied from the thing's own row** (for `local`: computed in the writing unit). It is here so that one index orders by it; the port's write does not take it: it copies it from the thing's own row in the same statement | When written. Never changes |
 | `no` INTEGER | The written number, from the `delivery` counter | In the unit that writes the row. Never changes |
 | `state` | `waiting` / `begun` / `effect` / `not_done` / `unknown` / `taken_back` | The data service, from the sidecar's statements: a row that is not ended takes what is stated, an ended row never changes ([delivery.md](delivery.md) R6). Written ended only by chat, for a recipient that may not read the message's place |
-| `reason?` | Why, for `not_done`: `refused` / `turn_ended` / `request_ended` / `cannot_read` / `not_visible` | With the state |
+| `reason?` | Why, for `not_done`: `refused` / `no_output` / `turn_ended` / `request_ended` / `cannot_read` / `not_visible` | With the state |
 | `void_at?` | A message only: when its sender took it back. The row is given again with it; the entry's statement says whether it was taken back or had begun | The unit of the take-back, which decides nothing else |
 | `begun_at?` | When `begun` was recorded | With that statement |
 | `created_at`, `updated_at` | The table's own two times (section 6). **"How long it has waited" is read from `created_at`; "in progress for how long" from `begun_at`.** For display only, on the data service's clock; they order nothing | The store |

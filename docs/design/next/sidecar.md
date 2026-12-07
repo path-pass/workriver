@@ -981,8 +981,8 @@ sidecar's own:
   | The event | The entry |
   |---|---|
   | The model's first output that is this prompt's (5.2) | Ended, `effect`, with the turn |
-  | Its turn ends, and not as "cannot be used now" | Ended, `effect`, when nothing ended it before |
-  | Its turn fails "cannot be used now", and the model gave no output for it | To do again; the note is set (8.2) |
+  | Its turn ends, and the model gave no output for it | Ended, `not_done`, `no_output` |
+  | The same, and the end is "cannot be used now" | To do again; the note is set (8.2) |
   | The harness answers the write with any other error | Ended, `not_done`, `refused`; the error is a `notice` event |
   | The harness dies, or a close ends it, before any of these | Ended, `unknown` |
   | The sidecar dies | The agent's next start ends it `unknown` (4.2) |
@@ -1044,9 +1044,9 @@ not change later. It is the sidecar's count, not the harness's:
   2026-12-06). Nothing is concluded about why the span ended. A stop of a span for which
   an interrupt was already written is `effect` at once. **A stop settles no message**
   (4.4): a message of the span that is begun and without evidence stays so.
-- **A span's end names no delivery but the message that began it**: that entry ends
-  `effect` at the span's end if no output of the model ended it before, unless the end is
-  "cannot be used now" (4.4). An entry's `turn` is the span its evidence came in. An
+- **A span's end names no delivery but the message that began it**, and only when no
+  output of the model ended that entry before: it ends `not_done`, `no_output`, or is to
+  do again when the end is "cannot be used now" (4.4). An entry's `turn` is the span its evidence came in. An
   ended span holds nothing: output after it is no message's evidence.
 - `how`: `interrupted` when a stop is what ended the span, that is, its last harness
   turn ended so; else `finished` (a
@@ -1194,7 +1194,7 @@ word and stays one here: nothing below it may be built on.
 
 | The entry | Written | Evidence | The entry ends |
 |---|---|---|---|
-| A message | `turn/start {threadId, input: [{type: "text", text}], clientUserMessageId: <the delivery's id>}` | **The first of two** ([delivery.md](delivery.md) section 5): the first item of the model that starts after the write in that harness turn (an agent message, reasoning, a tool call or a command; not the `userMessage` and not a request of ours); or `turn/completed` of the turn it started, unless that turn failed "cannot be used now" (8.2). Which item kinds count is the Codex adapter's list (14.1.3, commit 5), held on the real binary by X1. The echo (`item/started` or `item/completed` of a `userMessage` whose `clientId` is the id) and the success reply to `turn/start` name the harness turn and end nothing | `effect`, with the turn. An error reply to `turn/start` that is not "cannot be used now": `not_done`, `refused`, with the error as a `notice` event. The turn failed "cannot be used now" before any item of the model: to do again (8.2). No time limit (4.4) |
+| A message | `turn/start {threadId, input: [{type: "text", text}], clientUserMessageId: <the delivery's id>}` | **The model's first output** ([delivery.md](delivery.md) section 5; decision 180): the first item of the model that starts after the write in that harness turn (an agent message, reasoning, a tool call or a command; not the `userMessage` and not a request of ours). Which item kinds count is the Codex adapter's list (14.1.3, commit 5), held on the real binary by X1. The echo (`item/started` or `item/completed` of a `userMessage` whose `clientId` is the id) and the success reply to `turn/start` name the harness turn and end nothing | `effect`, with the turn. An error reply to `turn/start`: `not_done`, `refused`, with the error as a `notice` event. `turn/completed` of the turn it started before any item of the model: `not_done`, `no_output`; to do again when that turn failed "cannot be used now" (8.2). No time limit (4.4) |
 | A stop | **Begun only for a harness turn the harness has named** (4.5; decision 137): `turn/interrupt {threadId, turnId}` (Codex ends that turn's open requests itself). The adapter gives the fact "the harness's turn, by its id" at the first frame that carries the id: the `turn/started` notification, the success reply to `turn/start`, or the echo, whichever is read first, **once per id** (the reply after its turn has ended must not make it run again). Before that there is no id to write and the stop stays to do | The interrupt's write is done, or the turn has ended. Not the reply: `{}` and "no active turn to interrupt" both prove the write and nothing more | `effect`. A stop of a turn whose interrupt was already written: `effect` at once, no second write. The turn ended before the stop was begun: `not_done`, `turn_ended` |
 | An answer | The request is open: the JSON-RPC result for the harness's request id, built from the option named (5.5) | **The write done** (5.5): the answer is a reply, and a reply has none. It says that workriver's part is done, not what Codex did with the answer | 5.5's table |
 | A close | Nothing: the input is closed and the processes are signalled (6.1) | The processes are gone | `effect` |
@@ -1217,7 +1217,7 @@ the same `turn/start` sent twice ran two turns. And a `turn/start` while a turn 
   check and its write (measured: it can, with a goal set on the thread), and the prompt
   joins it. Then the frames name a turn that was already running. The entry ends
   `effect` with that turn, like any other, at the model's first item begun after the
-  write or at that turn's end; nothing is written twice.
+  write; nothing is written twice.
 
 ### 5.4 A turn the harness starts by itself; the turn's end
 
@@ -2782,7 +2782,7 @@ was run. "Base" is in the base protocol, "capability" behind one the agent may o
 |---|---|---|
 | `command`, `begin`, `Up`, `Failed`; `prompt` as text; `read` of deltas, thoughts, tool calls and their diffs; `Request` for a permission and its options; `answer` as the reply to that request; a turn's start and end for a prompt of ours; `Refused`; a frame kept whole | Base | General |
 | A resumed session; the guide at system priority; a question's form; a sub-agent's source; `Notice`; `Compacted`; `leave` as the session's close | Capability | Used when offered. Without resume: a load whose replay is no evidence, else a new session, `resumed: false`. Without the system prompt: the guide rides in the prompt, as it does for a guide that changed. Without close: the process is ended as every harness is (6.1) |
-| `Fact::Echo` (the harness names a prompt's turn by the prompt's id) | Extension | **Codex's and Claude's.** It ends nothing. What ends a message is base: `ModelOutput`, or the end of the turn it started (for ACP the reply to `session/prompt`, with any stop reason), so every written prompt has an end, also when its turn has no output of the model |
+| `Fact::Echo` (the harness names a prompt's turn by the prompt's id) | Extension | **Codex's and Claude's.** It ends nothing. What ends a message is base: `ModelOutput` (`effect`), or the end of the turn it started with none (`no_output`; for ACP the reply to `session/prompt`, with any stop reason), so every written prompt has an end |
 | A prompt that meets a turn the harness started by itself joins it (5.3) | Extension | **Codex's.** What another harness does with it is its adapter's to say; "free" is the sidecar's own and general ([delivery.md](delivery.md) section 5) |
 | `stop`, "only for a turn the harness has named"; its reply | Base, as a notification with no reply | The turn a stop names is **what the adapter can address a stop with**: Codex's own turn id, read from its frames; for ACP the session, from the prompt's write on. That it has to wait for a naming (decision 137) is Codex's. A stop's end needs no reply (4.5), so the two facts of a reply to an interrupt are gone from the seam |
 | `Resolved`, `AnswerRefused` | Extension | **Codex's.** Rule E settles an answer at its write or its call's reply, and these two only where an adapter has them (14.1.3) |
