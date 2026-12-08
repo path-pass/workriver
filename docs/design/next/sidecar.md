@@ -640,9 +640,10 @@ sidecar carries out the first, and both end `effect` with it.
 **The rule of reading these frames.** No frame refuses a field it does not know. A
 delivery's `kind` is read as text and its `what` as JSON as it came: the sidecar turns them
 into what it can do, and what it cannot is the delivery's entry ended `not_done`,
-`cannot_read`, stated as any entry, never a frame refused. A delivery whose outer part
-(`id`, `kind`, `order_no`, `no`) cannot be read has no entry to end: it is left out of the
-`give` and logged. An entry's `reason`, and `unusable`'s, is text to the data service.
+`cannot_read`, stated as any entry, never a frame refused. A delivery's outer part (`id`,
+`kind`, `order_no`, `no`) is typed in the frame, and a change of its form is a new protocol,
+refused at `hello`: a `give` whose outer part does not parse is an unreadable frame, as any
+other. An entry's `reason`, and `unusable`'s, is text to the data service.
 
 ### 3.5 The event position: nothing lost, nothing twice
 
@@ -989,9 +990,12 @@ sidecar's own:
 - **A delivery in a `give`** ([delivery.md](delivery.md) R3). No entry for its id: one is
   made, to do (4.2, step 1); made ended `unknown` if the `give` says `begun`; made ended
   `not_done`, `cannot_read`, if its kind is one this sidecar does not know (3.2). An
-  entry for its id: it stays, and takes `void` from the delivery and nothing else. A
-  to-do message that is void ends `taken_back`. Each delivery of the `give` is then
-  stated (`entry`, 3.3) as its entry now is.
+  entry for its id: it stays, and takes `void` from the delivery and nothing else. Each
+  delivery of the `give` is then stated (`entry`, 3.3) as its entry now is.
+- **A message that is to do and void ends `taken_back`** ([delivery.md](delivery.md) R3),
+  at the one place the core chooses what to begin (the look at the end of every step),
+  however it came to be so: given void, taken back while to do, or put back to do after
+  a take-back that came while it was begun. It is never begun again.
 - **A message is begun in the step that judged the agent free**: the judgement and the
   write come from one call of the core, and nothing is read between them. One message is
   begun at a time; the others stay to do, across a close and across the harness's death
@@ -3375,8 +3379,9 @@ and has no look of its own. Nothing of that is released.
 | **The core's** | The entries and their results (4.1, 4.2), "free" and the order (4.4), a message's `effect` at `ModelOutput` and `no_output` at a turn's end without one, the note that the harness cannot be used and the look once a minute (8.2), the frames `give`, `entry`, `unusable`, `usable` (3.3, 3.4), the session's guide taken at a message's `effect` | With part (h). Cases: N1 to N9, and what K, H and G say of an entry |
 | **Both, at the merge** | The whole sidecar on the real binary; the Codex adapter with part (h)'s core | Cases X1 to X6; T11; of T12 what goes through the core (`no_output`, `effect` at the item's start) |
 
-Commits 1 to 4 were made on the present core, and the removal, the first of what is
-left, is made on it too. Where a row below says
+Commits 1 to 4 were made on the present core. The removal is not made on it: its *Goes*
+list is that core's deletion in part (h), its *Added* list is in part (h)'s core, and its
+tests are written once, for entries. Where a row below says
 what they built of delivery (the present code's outcome and its words), part (h)
 replaces it; what they built of requests (rule E) stays.
 
@@ -3925,13 +3930,13 @@ used of a harness be reachable through ACP):
 - `Adapter::answer` says, with the write, whether a reply to it is to come (its
   return value; the fake has both shapes). The core keeps it with the open request's
   answer.
-- `Input::Written {action}`: `host/input.rs`, the thread that writes the harness's
-  input, reports each queued write that names an action when it has written it whole
+- `Input::Written {entry}`: `host/input.rs`, the thread that writes the harness's
+  input, reports each queued write that names an entry when it has written it whole
   (a callback beside `failed`; `host/mod.rs` makes it an input, as it makes
   `InputBroken` of the other). The loop's own `Harness::write` only queues and its
   return says nothing of the write. A write dropped from the queue (the fence of a
   close, a failed pipe, the harness's end) reports nothing. The
-  core's one function for it: the action is an answer marked, without outcome, with
+  core's one function for it: the entry is an answer marked, without outcome, with
   no reply to come: `effect`, and `settle(Answered)`; anything else:
   nothing.
 

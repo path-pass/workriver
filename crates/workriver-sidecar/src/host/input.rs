@@ -14,6 +14,10 @@
 //!
 //! A write that fails (the harness closed its input) is reported once, through the
 //! `failed` callback; the pipe is unusable from then on and nothing more is written.
+//!
+//! A write that names an entry is reported through the `done` callback when its last
+//! byte went into the harness's input (sidecar.md 14.1.3, "The removal", *Added*); one
+//! dropped before that (the fence, a failed pipe, the harness's end) reports nothing.
 
 use std::collections::VecDeque;
 use std::io;
@@ -23,8 +27,11 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
-/// One write; `ack` is told whether it was written whole.
-type Queued = (Vec<u8>, Option<mpsc::SyncSender<bool>>);
+/// One write; `ack` is told whether it was written whole; the entry it carries out, if any.
+type Queued = (Vec<u8>, Option<mpsc::SyncSender<bool>>, Option<String>);
+
+/// The write under way: its bytes, how many are written, its `ack` and its entry.
+type Current = (Vec<u8>, usize, Option<mpsc::SyncSender<bool>>, Option<String>);
 
 struct Shared {
     queue: VecDeque<Queued>,
@@ -35,7 +42,7 @@ impl Shared {
     /// Nothing more is written: every write still waiting is told it was not.
     fn shut(&mut self) {
         self.closed = true;
-        for (_, ack) in self.queue.drain(..) {
+        for (_, ack, _) in self.queue.drain(..) {
             if let Some(a) = ack {
                 let _ = a.send(false);
             }
@@ -82,9 +89,10 @@ fn wake_pair() -> io::Result<(OwnedFd, OwnedFd)> {
 }
 
 impl Pipe {
-    /// A pipe over the harness's input `input`. `failed` is called once if a write fails.
+    /// A pipe over the harness's input `input`. `failed` is called once if a write fails;
+    /// `done` with the entry of each write that names one, once it is written whole.
     /// Fails, with nothing started, when its descriptors cannot be made or set up.
-    pub fn new(input: impl Into<OwnedFd>, failed: Box<dyn Fn(String) + Send>) -> io::Result<Pipe> {
+    pub fn new(input: impl Into<OwnedFd>, failed: Box<dyn Fn(String) + Send>, done: Box<dyn Fn(String) + Send>) -> io::Result<Pipe> {
         let input: OwnedFd = input.into();
         let (wake_rd, wake_wr) = wake_pair()?;
         set_nonblocking(input.as_raw_fd())?;
@@ -96,14 +104,14 @@ impl Pipe {
         let torn = Arc::new(AtomicBool::new(false));
         let (sh, count, fd, cut) = (shared.clone(), written.clone(), input.as_raw_fd(), torn.clone());
         let thread = std::thread::Builder::new().name("harness input".into()).spawn(move || {
-            let mut current: Option<(Vec<u8>, usize, Option<mpsc::SyncSender<bool>>)> = None;
+            let mut current: Option<Current> = None;
             loop {
                 // What to do next: stop at a close, else take the next write.
                 {
                     let mut s = sh.lock().unwrap();
                     if s.closed {
                         s.shut();
-                        if let Some((b, at, a)) = current.take() {
+                        if let Some((b, at, a, _)) = current.take() {
                             if at > 0 && at < b.len() {
                                 cut.store(true, Ordering::SeqCst);
                             }
@@ -114,7 +122,7 @@ impl Pipe {
                         return;
                     }
                     if current.is_none() {
-                        current = s.queue.pop_front().map(|(b, a)| (b, 0, a));
+                        current = s.queue.pop_front().map(|(b, a, e)| (b, 0, a, e));
                     }
                 }
                 let mut fds = [libc::pollfd { fd: wake_rd.as_raw_fd(), events: libc::POLLIN, revents: 0 }, libc::pollfd { fd, events: libc::POLLOUT, revents: 0 }];
@@ -127,7 +135,7 @@ impl Pipe {
                     while unsafe { libc::read(wake_rd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) } > 0 {}
                     continue;
                 }
-                let Some((bytes, at, ack)) = current.as_mut() else { continue };
+                let Some((bytes, at, ack, entry)) = current.as_mut() else { continue };
                 // SAFETY: writes from a live buffer to the input, which outlives this thread.
                 let k = unsafe { libc::write(fd, bytes[*at..].as_ptr().cast(), bytes.len() - *at) };
                 if k >= 0 {
@@ -136,6 +144,9 @@ impl Pipe {
                     if *at == bytes.len() {
                         if let Some(a) = ack.take() {
                             let _ = a.send(true);
+                        }
+                        if let Some(e) = entry.take() {
+                            done(e);
                         }
                         current = None;
                     }
@@ -147,7 +158,7 @@ impl Pipe {
                 }
                 failed(format!("a write to the harness's input failed: {e}"));
                 sh.lock().unwrap().shut();
-                if let Some((_, _, Some(a))) = current.take() {
+                if let Some((_, _, Some(a), _)) = current.take() {
                     let _ = a.send(false);
                 }
                 return;
@@ -176,15 +187,15 @@ impl Pipe {
         }
     }
 
-    /// Queues bytes for the harness.
-    pub fn write(&self, bytes: Vec<u8>) {
-        self.push((bytes, None));
+    /// Queues bytes for the harness, which carry out `entry` if they name one.
+    pub fn write(&self, bytes: Vec<u8>, entry: Option<String>) {
+        self.push((bytes, None, entry));
     }
 
     /// Writes bytes and waits until they are written whole; whether they were.
-    pub fn write_acked(&self, bytes: Vec<u8>) -> bool {
+    pub fn write_acked(&self, bytes: Vec<u8>, entry: Option<String>) -> bool {
         let (tx, rx) = mpsc::sync_channel(1);
-        if !self.push((bytes, Some(tx))) {
+        if !self.push((bytes, Some(tx), entry)) {
             return false;
         }
         rx.recv().unwrap_or(false)

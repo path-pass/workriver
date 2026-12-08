@@ -1,24 +1,18 @@
 //! What the core does with each fact an adapter reads (sidecar.md 4.4, 4.5, 5.2 to 5.5, 8.2),
 //! in workriver's terms: no harness is known here.
 //!
-//! A request and the answer written to it are two records, each moved only by the adapter's
-//! word that names it by the adapter's number (14.1.3, rule E): `Resolved` of the request;
-//! `Proved`, `AnswerRefused` and `Unproved` of the answer; and the harness's death or a
-//! close. The end of a turn names neither, and the core infers nothing from it.
+//! A request and the answer begun to it are two records (14.1.3, rule E): the request moves
+//! by the adapter's word that names it by the adapter's number (`Resolved`), by its limit and
+//! by the harness's death or a close; the answer by its write done (`Input::Written`) when no
+//! reply is to come, by its request's `Resolved` when one is, by `AnswerRefused`, and by the
+//! settling function. The end of a turn names neither, and the core infers nothing from it.
 
 use serde_json::{Value, json};
 
 use super::{Core, Harness, Open};
 use crate::adapter::{Asked, Fact, HarnessEnd};
-use crate::protocol::{Doubt, Done, How, Live, Settled};
-
-/// What the answer's table is told (14.1.3).
-#[derive(Clone, Copy, Debug)]
-enum Word {
-    Proved,
-    AnswerRefused,
-    Unproved,
-}
+use crate::file::{EntryResult, NotDone};
+use crate::protocol::{Live, Settled};
 
 impl Core {
     pub(super) fn fact(&mut self, f: Fact) {
@@ -37,45 +31,25 @@ impl Core {
                 self.update_state();
             }
             Fact::TurnEnded { turn, how, usage, diff } => self.turn_ended(&turn, how, usage, diff),
-            Fact::Echo { action, turn } => self.echo(&action, &turn),
+            Fact::Echo { entry, turn } => self.echo(&entry, &turn),
             Fact::ModelOutput { turn } => self.model_output(&turn),
-            Fact::Refused { action, error } => {
-                if let Some(i) = self.prompts_out.iter().position(|p| *p == action) {
+            Fact::Refused { entry, error } => {
+                if self.message.as_ref().is_some_and(|m| m.id == entry) {
                     // An error reply to the write: the harness refused it outright (15.3), the
                     // error as a notice event (5.2).
-                    self.prompts_out.remove(i);
                     self.row("notice", json!({"text": error, "level": "error"}));
-                    self.outcome(&action, How::Refused);
+                    self.end(&entry, EntryResult::NotDone(NotDone::Refused));
                     self.settled_something();
                 } else {
-                    self.log(format!("a refusal of {action}, which is not a prompt written and waiting for its echo"));
+                    self.log(format!("a refusal of {entry}, which is not the message begun"));
                 }
             }
-            // Either reply is the same: it proves the write (5.2).
-            Fact::Interrupted { turn } | Fact::NothingToInterrupt { turn } => self.interrupt_reply(&turn),
             Fact::Request(asked) => self.request(*asked),
             Fact::Resolved { instance } => self.resolved(instance),
-            Fact::Proved { instance } => self.word(instance, Word::Proved),
-            Fact::AnswerRefused { instance } => self.word(instance, Word::AnswerRefused),
-            Fact::Unproved { instance } => self.word(instance, Word::Unproved),
+            Fact::AnswerRefused { instance } => self.answer_refused(instance),
             Fact::Output(e) => self.batch(&e.kind, e.body),
-            Fact::Unusable { reason, text } => {
-                // `unusable`, then the turn's end (8.2); another reason while the note stands
-                // takes its place and is stated again.
-                self.row("unusable", json!({"reason": reason, "text": text}));
-                self.unusable = Some(reason);
-            }
-            Fact::Usable => {
-                if self.unusable.take().is_some() {
-                    self.row("usable", json!({}));
-                    // The daemon saw the note: the state is said again even if it is the one
-                    // the sidecar last wrote (8.2).
-                    if !self.under_way() {
-                        self.state = None;
-                    }
-                    self.update_state();
-                }
-            }
+            Fact::Unusable { reason, text } => self.unusable(reason, text),
+            Fact::Usable => self.usable(),
             Fact::Notice { text, level, show } => {
                 self.row("notice", json!({"text": text, "level": level, "show": show}));
             }
@@ -144,89 +118,76 @@ impl Core {
         let Some(span_turn) = self.harness_turns.get(h).copied() else {
             return self.log(format!("the end of a harness turn never seen: {h}"));
         };
-        if let Some(span) = self.span.as_mut().filter(|s| s.turn == span_turn) {
-            // Only the end of the span's latest harness turn says how the span's last turn
-            // ended; an earlier one's end, said again, does not.
-            if span.latest.as_deref().is_none_or(|l| l == h) {
-                span.ended = Some(super::Ended { turn: h.to_owned(), how, usage, diff });
-            }
-            // Output after the harness turn's end is not that turn's: an echo of it waits no
-            // more.
-            span.awaiting.retain(|(_, t)| t != h);
-            // A stop written for this span is settled by the end of the harness turn its
-            // interrupt named (4.4), never by another turn's of the same span. Its interrupt
-            // was written, whatever ended the turn (decision 120).
-            if span.interrupt_turn.as_deref().is_none_or(|t| t == h) {
-                let span = span.clone();
-                self.interrupt_written(&span);
-            }
+        let Some(span) = self.span.as_mut().filter(|s| s.turn == span_turn) else {
+            return self.settled_something();
+        };
+        // Only the end of the span's latest harness turn says how the span's last turn ended;
+        // an earlier one's end, said again, does not.
+        if span.latest.as_deref().is_none_or(|l| l == h) {
+            span.ended = Some(super::Ended { turn: h.to_owned(), how, usage, diff });
+        }
+        // A stop begun for this span is `effect` at the end of the harness turn its interrupt
+        // named at the latest (4.5), never at another turn's of the same span.
+        let stop = span.interrupt.clone().filter(|_| span.interrupt_turn.as_deref().is_none_or(|t| t == h));
+        if let Some(i) = stop {
+            self.end_if_begun(&i, EntryResult::Effect);
+        }
+        // The turn the message began ended and the model gave no output for it (4.4).
+        if let Some(m) = self.message.clone() {
+            self.end(&m.id, EntryResult::NotDone(NotDone::NoOutput));
         }
         self.settled_something();
     }
 
-    fn echo(&mut self, action: &str, h: &str) {
-        let Some(a) = self.actions.get(action).filter(|a| a.kind == "prompt").cloned() else {
-            return self.log(format!("an echo of {action}, which this sidecar did not write"));
-        };
-        let current = self.prompts_out.iter().position(|p| p == action);
-        let doubt = matches!(self.outcome_of(action), Some(How::InDoubt(_)));
-        if current.is_none() && !doubt {
-            // Already confirmed, or never written: nothing to do.
-            if a.state != crate::file::Step::Done {
-                self.log(format!("an echo of {action} in state {:?}", a.state));
-            }
-            return;
+    /// The echo names the harness turn the message is in, and ends nothing (4.4).
+    fn echo(&mut self, entry: &str, h: &str) {
+        if self.message.as_ref().is_none_or(|m| m.id != entry) {
+            return self.log(format!("an echo of {entry}, which is not the message begun"));
         }
-        if let Some(i) = current {
-            self.prompts_out.remove(i);
+        if !self.harness_turns.contains_key(h) {
+            self.harness_turn(h);
         }
-        // A prompt that carried the guide, confirmed: the session holds it from now on.
-        if let Some(i) = self.guided.iter().position(|p| p == action) {
-            self.guided.remove(i);
+    }
+
+    /// The model began an item of output: the message begun without a result takes effect
+    /// (decision 180), in the transaction of the output, and a guide it carried is the
+    /// session's from now on; the model's first output in a try ends the note (8.2).
+    fn model_output(&mut self, _h: &str) {
+        let Some(m) = self.message.clone() else { return };
+        if m.guided {
             self.guide = self.launch.guide.as_ref().map(|g| g.hash.clone());
         }
-        // The turn it names: a span already ended, the open span, or one it opens (4.5).
-        let span_turn = match self.harness_turns.get(h).copied() {
-            Some(t) => t,
-            None => {
-                self.harness_turn(h);
-                self.span.as_ref().expect("span").turn
-            }
-        };
-        self.outcome(action, How::Done(Done::Prompted { turn: span_turn }));
-        // The model's first output of this harness turn after the echo is its `used`, while
-        // the span runs; an ended span holds nothing, and its end was reported once.
-        if let Some(span) = self.span.as_mut().filter(|s| s.turn == span_turn) {
-            span.awaiting.push((action.to_owned(), h.to_owned()));
+        self.end(&m.id, EntryResult::Effect);
+        self.usable();
+        self.settled_something();
+    }
+
+    /// The note "the harness cannot be used now" (8.2): `unusable`, before the turn's end; a
+    /// message begun without output is to do again (the harness said it did not run it);
+    /// the minute is set while the note stands. The same reason again while it stands is no
+    /// news; another takes its place and is stated.
+    fn unusable(&mut self, reason: String, text: Option<String>) {
+        if self.unusable.as_deref() != Some(reason.as_str()) {
+            self.row("unusable", json!({"reason": reason, "text": text}));
         }
+        self.unusable = Some(reason);
+        if let Some(m) = self.message.clone() {
+            self.put_back(&m.id);
+        }
+        self.set_minute();
         self.settled_something();
     }
 
-    fn interrupt_reply(&mut self, h: &str) {
-        // A reply settles only the interrupt written for that harness turn, in the open span:
-        // a late reply to an older one changes nothing (5.2).
-        let Some(span) = self.span.clone().filter(|s| s.interrupt.is_some() && s.interrupt_turn.as_deref() == Some(h)) else {
-            return self.log(format!("a reply to an interrupt of {h}, which is not the open span's"));
-        };
-        // Either reply proves the write, and only that, of the stop or of a prompt: the span's
-        // end says whether it ended the turn (decision 120), and a prompt of the span that is
-        // still unconfirmed stays so (decision 137; 5.2).
-        self.interrupt_written(&span);
-        self.settled_something();
-    }
-
-    /// The model began an item of output in harness turn `h`: each prompt echoed in it and
-    /// without its `used` gets it, once (decision 107), in the transaction of the output.
-    fn model_output(&mut self, h: &str) {
-        let Some(span) = self.span.as_mut() else { return };
-        let turn = span.turn;
-        let (now, later): (Vec<_>, Vec<_>) = std::mem::take(&mut span.awaiting).into_iter().partition(|(_, t)| t == h);
-        span.awaiting = later;
-        for (action, _) in now {
-            let saved = self.turn;
-            self.turn = turn;
-            self.row("used", json!({"action": action, "turn": turn}));
-            self.turn = saved;
+    /// The note ends (8.2).
+    fn usable(&mut self) {
+        if self.unusable.take().is_some() {
+            self.row("usable", json!({}));
+            // The daemon saw the note: the state is said again even if it is the one the
+            // sidecar last wrote (8.2).
+            if !self.under_way() {
+                self.state = None;
+            }
+            self.update_state();
         }
     }
 
@@ -268,7 +229,7 @@ impl Core {
             }
         }
         let seq = self.row("request", body);
-        if self.closing.is_some() {
+        if self.closing {
             // A request that comes while the close is under way is recorded and is gone at
             // once: nothing will answer it, and nothing is written to the harness (6.1).
             self.row("settled", json!({"request": seq, "how": Settled::Gone}));
@@ -316,64 +277,35 @@ impl Core {
         self.open.iter().find(|(_, o)| o.instance == instance).map(|(s, _)| *s)
     }
 
-    /// The request's table (14.1.3): `Resolved` settles a request with no answer written; one
-    /// with an answer written is not settled here, and the harness waits on it no more: how
-    /// it ended is what becomes of its answer. A number no open request has: nothing.
+    /// The request's table (14.1.3): `Resolved` settles the request; an answer begun to it
+    /// takes effect in the same step and the request is `answered`, else it is `withdrawn`. A
+    /// number no open request has: nothing.
     fn resolved(&mut self, instance: u64) {
         let Some(seq) = self.open_by(instance) else {
             return self.log(format!("resolved: no open request is number {instance}"));
         };
-        let o = self.open.get_mut(&seq).expect("open");
-        if o.answer.is_some() {
-            o.holds = false;
-        } else {
-            self.settle(seq, Settled::Withdrawn);
+        match self.open[&seq].answer.clone() {
+            Some(a) => {
+                self.end_if_begun(&a.entry, EntryResult::Effect);
+                self.settle(seq, Settled::Answered);
+            }
+            None => self.settle(seq, Settled::Withdrawn),
         }
         self.settled_something();
     }
 
-    /// The answer's table (14.1.3): a word about the answer written to request `instance`.
-    /// A word that gives the answer an outcome settles its open request in the same step; of
-    /// an answer "in doubt" whose request was settled, only `Proved` moves anything (`done`,
-    /// as a late confirmation), and nothing of the request. Anything else is logged.
-    fn word(&mut self, instance: u64, word: Word) {
-        if let Some(seq) = self.open_by(instance) {
-            let Some(a) = self.open[&seq].answer.clone() else {
-                return self.log(format!("{word:?} of request number {instance}, to which no answer was written"));
-            };
-            match word {
-                Word::Proved => {
-                    self.outcome(&a, How::Done(Done::Answered));
-                    self.settle(seq, Settled::Answered);
-                }
-                Word::AnswerRefused => {
-                    self.outcome(&a, How::Refused);
-                    self.settle(seq, Settled::Withdrawn);
-                }
-                Word::Unproved => {
-                    self.outcome(&a, How::InDoubt(Doubt::NoEcho));
-                    self.settle(seq, Settled::Withdrawn);
-                    self.doubted.insert(instance, (seq, a));
-                }
-            }
-            return self.settled_something();
-        }
-        match (word, self.doubted.get(&instance).cloned()) {
-            (Word::Proved, Some((_, a))) => {
-                self.doubted.remove(&instance);
-                self.outcome(&a, How::Done(Done::Answered));
-                self.settled_something();
-            }
-            // "In doubt" has no way to "known not true" (delivery.md B3): a late refusal is
-            // logged and moves nothing.
-            (Word::AnswerRefused, Some((_, a))) => self.log(format!("AnswerRefused of request number {instance}, whose answer {a} is in doubt: logged, nothing moves")),
-            // Nor back to itself.
-            (Word::Unproved, Some(_)) => {}
-            (_, None) => self.log(format!("{word:?} of request number {instance}, which has no answer written and without its outcome")),
-        }
+    /// The harness refused the answer begun to request `instance` outright: the answer is
+    /// `not_done`, `refused`, and its request `withdrawn`. Otherwise a log line.
+    fn answer_refused(&mut self, instance: u64) {
+        let Some((seq, a)) = self.open_by(instance).and_then(|seq| self.open[&seq].answer.clone().map(|a| (seq, a))) else {
+            return self.log(format!("AnswerRefused of request number {instance}, which has no answer begun"));
+        };
+        self.end_if_begun(&a.entry, EntryResult::NotDone(NotDone::Refused));
+        self.settle(seq, Settled::Withdrawn);
+        self.settled_something();
     }
 
-    fn settle(&mut self, seq: u64, how: Settled) {
+    pub(super) fn settle(&mut self, seq: u64, how: Settled) {
         if self.open.remove(&seq).is_some() {
             self.row("settled", json!({"request": seq, "how": how}));
         }

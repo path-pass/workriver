@@ -21,9 +21,10 @@ use std::time::{Duration, Instant};
 use common::daemon::{Daemon, Got};
 use common::*;
 use serde_json::{Value, json};
-use workriver_sidecar::file::{Action, Evidence, Page, Reader, Row, Step, Tx, Writer};
+use workriver_sidecar::core::Input;
+use workriver_sidecar::file::{EntryKind, EntryResult, EntryWrite, Page, Reader, Row, Tx, Writer};
 use workriver_sidecar::launch::{AGENT_TOKEN, SIDECAR_TOKEN};
-use workriver_sidecar::protocol::{Done, FromDaemon, How, Live, ToDaemon, TurnHow};
+use workriver_sidecar::protocol::{EntryState, FromDaemon, Given, Live, ToDaemon, TurnHow};
 
 const TOKEN: &str = "sidecar-token-for-tests";
 const WAIT: Duration = Duration::from_secs(10);
@@ -43,7 +44,7 @@ fn writer(path: &Path, barrier: &Path) -> i32 {
             })
             .collect::<Vec<_>>()
     };
-    w.commit(&Tx { entries: vec![], rows: rows(200), actions: vec![] }).unwrap();
+    w.commit(&Tx { entries: vec![], rows: rows(200) }).unwrap();
     drop(w);
     // The same pragmas as the writer, and a transaction left open in the middle.
     let c = rusqlite::Connection::open(path).unwrap();
@@ -138,8 +139,18 @@ impl Instance {
         Some((u32::try_from(v["pid"].as_u64()?).ok()?, v["start"].as_u64()?))
     }
 
+    /// Every row of the file, page by page.
     fn rows(&self) -> Vec<Row> {
-        Reader::open(&self.file()).unwrap().page(Page::After(0), 500).unwrap().into_iter().filter_map(|i| i.row().cloned()).collect()
+        let rd = Reader::open(&self.file()).unwrap();
+        let mut rows: Vec<Row> = Vec::new();
+        loop {
+            let after = rows.last().map_or(0, |r| r.seq);
+            let page: Vec<Row> = rd.page(Page::After(after), 500).unwrap().into_iter().filter_map(|i| i.row().cloned()).collect();
+            if page.is_empty() {
+                return rows;
+            }
+            rows.extend(page);
+        }
     }
 
     /// What the harness itself received: one entry a line, whole or cut short, with its size.
@@ -293,10 +304,10 @@ fn hello(d: &mut Daemon) {
     d.frame(WAIT, |f| matches!(f, ToDaemon::Hello(_))).expect("hello");
 }
 
-/// `hello`, then the first `owed` with `requests` and `events {after: 0}`.
-fn bind(d: &mut Daemon, requests: Vec<workriver_sidecar::protocol::Request>) {
+/// `hello`, then the first `give` with `deliveries` and `events {after: 0}`.
+fn bind(d: &mut Daemon, deliveries: Vec<Given>) {
     hello(d);
-    d.send(&FromDaemon::Owed { requests });
+    d.send(&FromDaemon::Give { deliveries });
     d.send(&FromDaemon::Events { after: 0 });
 }
 
@@ -304,10 +315,79 @@ fn up(d: &mut Daemon) {
     d.frame(WAIT, |f| matches!(f, ToDaemon::State { state: Live::Idle, session: Some(_), .. })).expect("the harness up");
 }
 
-fn outcome(d: &mut Daemon, action: &str) -> How {
-    match d.frame(WAIT, |f| matches!(f, ToDaemon::Outcome { action: a, .. } if a == action)) {
-        Some(ToDaemon::Outcome { how, .. }) => how,
-        other => panic!("no outcome of {action}: {other:?}\n{:?}", d.log),
+/// The first statement of entry `id` in `state`, as its word.
+fn stated(d: &mut Daemon, id: &str, state: EntryState) -> String {
+    match d.frame(WAIT, |f| matches!(f, ToDaemon::Entry(e) if e.id == id && e.state == state)) {
+        Some(ToDaemon::Entry(e)) => word(&e),
+        other => panic!("no statement of {id} {state:?}: {other:?}\n{:?}", d.log),
+    }
+}
+
+/// How entry `id` ended, as the sidecar stated it.
+fn ended(d: &mut Daemon, id: &str) -> String {
+    stated(d, id, EntryState::Ended)
+}
+
+/// Entry `id` as the file has it: its state's word (`todo`, `begun`, or the result, with its
+/// reason for `not_done`); none when the file has no such entry.
+fn kept(path: &Path, id: &str) -> Option<String> {
+    let c = rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let row = c.query_row("SELECT state, result, reason FROM entry WHERE id = ?1", [id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?)));
+    match row {
+        Ok((_, Some(result), Some(reason))) => Some(format!("{result}:{reason}")),
+        Ok((_, Some(result), None)) => Some(result),
+        Ok((state, None, _)) => Some(state),
+        Err(rusqlite::Error::QueryReturnedNoRows) => None,
+        Err(e) => panic!("{e}"),
+    }
+}
+
+/// Waits until the harness has said the echo of `id`: it read the message and ran it.
+fn echoed(i: &Instance, id: &str) {
+    let said = || {
+        Reader::open(&i.file()).ok().and_then(|r| r.read(&workriver_sidecar::file::Read { raw: true, ..workriver_sidecar::file::Read::page(Page::After(0), 1000) }).ok()).is_some_and(|items| {
+            items.iter().filter_map(|x| x.row()?.raw.as_ref()).any(|raw| {
+                let line = String::from_utf8_lossy(raw);
+                line.contains(r#""t":"echo""#) && line.contains(id)
+            })
+        })
+    };
+    let until = Instant::now() + WAIT;
+    while !said() {
+        assert!(Instant::now() < until, "the harness never echoed {id}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The `seq` of each of the first `n` requests the sidecar reported, in order.
+fn asked(d: &mut Daemon, n: usize) -> Vec<u64> {
+    let until = Instant::now() + WAIT;
+    loop {
+        d.drain();
+        let seqs: Vec<u64> = d.frames().iter().filter_map(|f| match f {
+            ToDaemon::PendingAdded(a) => Some(a.seq),
+            _ => None,
+        }).collect();
+        if seqs.len() >= n {
+            return seqs[..n].to_vec();
+        }
+        assert!(Instant::now() < until, "{} of {n} requests reported", seqs.len());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// An answer of the one long option to each of `seqs`, `order:a<k>`.
+fn long_answers(seqs: &[u64]) -> Vec<Given> {
+    let option = workriver_sidecar::testing::program::long_option();
+    seqs.iter().enumerate().map(|(k, seq)| Given { no: k as i64, ..answer(&format!("order:a{k}"), 1, *seq, &option) }).collect()
+}
+
+/// Waits until entry `id` is no longer to do in the file.
+fn begun_in_file(i: &Instance, id: &str) {
+    let until = Instant::now() + WAIT;
+    while kept(&i.file(), id).is_none_or(|k| k == "todo") {
+        assert!(Instant::now() < until, "{id} was never begun");
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
@@ -328,17 +408,18 @@ fn still(pid: u32, start: u64) -> bool {
 
 // ---- the tests --------------------------------------------------------------------------
 
-/// The order of 4.2 under a kill at each step: the real sidecar killed (SIGKILL) at a fail
-/// point; its file says how far the write went, and its harness goes with it.
+/// The order of 4.2 and R5 under a kill at each step: the real sidecar killed (SIGKILL) at a
+/// fail point of the entry of its first message; its file says how far the entry went, its
+/// harness goes with it, and the harness has the message's bytes only from its `begun` on.
+/// The next start ends what was begun `unknown` and goes on with what is to do (R7).
 fn a_kill_at_each_step_leaves_the_record_of_that_step() {
-    // Read and nothing more is no attempt, as never read is (B4): no mark.
-    let cases: [(&str, Evidence); 6] = [
-        ("before:accepted", Evidence::NoMark(None)),
-        ("after:accepted", Evidence::NoMark(None)),
-        ("after:possibly_issued", Evidence::Marked),
-        ("after:write", Evidence::Marked),
-        ("before:done", Evidence::Marked),
-        ("after:done", Evidence::Echo { turn: 1 }),
+    let cases: [(&str, Option<&str>); 6] = [
+        ("before:todo", None),
+        ("after:todo", Some("todo")),
+        ("after:begun", Some("begun")),
+        ("after:write", Some("begun")),
+        ("before:ended", Some("begun")),
+        ("after:ended", Some("effect")),
     ];
     for (point, want) in cases {
         let mut d = Daemon::start(TOKEN);
@@ -346,30 +427,36 @@ fn a_kill_at_each_step_leaves_the_record_of_that_step() {
         let mut child = i.spawn(Some(point));
         bind(&mut d, vec![]);
         up(&mut d);
-        d.send(&FromDaemon::Ask { request: prompt("prompt:m1/human", 1, "quick") });
+        d.send(&FromDaemon::Give { deliveries: vec![prompt("prompt:m1/human", 1, "reply")] });
         let status = exits(&mut child, WAIT).unwrap_or_else(|| panic!("{point}: the sidecar was not killed"));
         use std::os::unix::process::ExitStatusExt;
         assert_eq!(status.signal(), Some(libc::SIGKILL), "{point}");
-        assert_eq!(Reader::evidence_at(&i.file(), 1, "prompt:m1/human"), want, "{point}");
+        assert_eq!(kept(&i.file(), "prompt:m1/human").as_deref(), want, "{point}");
         let pid = i.harness_pid().expect("harness.json names the harness");
         assert!(gone_soon(pid), "{point}: the harness outlived its sidecar");
         // What the harness itself received: nothing before the write, the prompt from it on.
-        let written = matches!(point, "after:write" | "before:done" | "after:done");
+        let written = matches!(point, "after:write" | "before:ended" | "after:ended");
         assert_eq!(i.prompts_received(), usize::from(written), "{point}: {:?}", i.received());
+        // The next start of the agent, on the same file.
+        let mut r = Rig::on(&i.file(), 2);
+        r.step(Input::Connected);
+        let next = want.map(|w| if w == "begun" { "unknown" } else { w });
+        assert_eq!(r.kept("prompt:m1/human").map(|k| k.0).as_deref(), next, "{point}");
     }
 }
 
-/// One effect for a request delivered twice, by its action id, with the real process.
-fn a_request_published_twice_is_written_once() {
+/// One effect for a delivery given twice, by its id, with the real process (R3, N1).
+fn a_delivery_given_twice_is_written_once() {
     let mut d = Daemon::start(TOKEN);
     let i = Instance::new(1, &d.url);
     let mut child = i.spawn(None);
     bind(&mut d, vec![]);
     up(&mut d);
-    d.send(&FromDaemon::Ask { request: prompt("prompt:m1/human", 1, "quick") });
-    d.send(&FromDaemon::Ask { request: prompt("prompt:m1/human", 1, "quick") });
-    d.send(&FromDaemon::Owed { requests: vec![prompt("prompt:m1/human", 1, "quick")] });
-    assert_eq!(outcome(&mut d, "prompt:m1/human"), How::Done(Done::Prompted { turn: 1 }));
+    let m = prompt("prompt:m1/human", 1, "reply");
+    d.send(&FromDaemon::Give { deliveries: vec![m.clone()] });
+    d.send(&FromDaemon::Give { deliveries: vec![m.clone()] });
+    d.send(&FromDaemon::Give { deliveries: vec![m] });
+    assert_eq!(ended(&mut d, "prompt:m1/human"), "effect");
     d.frame(WAIT, |f| matches!(f, ToDaemon::TurnEnded { .. })).unwrap();
     // The harness's own count, after the turn it answered.
     assert_eq!(i.prompts_received(), 1, "{:?}", i.received());
@@ -384,31 +471,34 @@ fn a_stop_and_a_close_act_when_read() {
     let mut child = i.spawn(None);
     bind(&mut d, vec![]);
     up(&mut d);
-    d.send(&FromDaemon::Ask { request: prompt("prompt:m1/human", 1, "hold") });
-    assert_eq!(outcome(&mut d, "prompt:m1/human"), How::Done(Done::Prompted { turn: 1 }));
+    d.send(&FromDaemon::Give { deliveries: vec![prompt("prompt:m1/human", 1, "hold")] });
+    stated(&mut d, "prompt:m1/human", EntryState::Begun);
     // The turn runs until something stops it: the stop does, when read.
-    d.send(&FromDaemon::Ask { request: stop("order:o1", 1, 1) });
-    assert_eq!(outcome(&mut d, "order:o1"), How::Done(Done::Interrupted { turn: 1 }));
+    d.send(&FromDaemon::Give { deliveries: vec![stop("order:o1", 1, 1)] });
+    assert_eq!(ended(&mut d, "order:o1"), "effect");
     match d.frame(WAIT, |f| matches!(f, ToDaemon::TurnEnded { .. })) {
         Some(ToDaemon::TurnEnded { how: TurnHow::Interrupted, .. }) => {}
         other => panic!("{other:?}"),
     }
-    // A close in the middle of a turn, with a prompt behind it in the same set.
-    d.send(&FromDaemon::Ask { request: prompt("prompt:m2/human", 1, "hold") });
-    assert_eq!(outcome(&mut d, "prompt:m2/human"), How::Done(Done::Prompted { turn: 2 }));
+    assert_eq!(ended(&mut d, "prompt:m1/human"), "not_done:no_output");
+    // A close in the middle of a turn, with a message behind it in the same `give`.
+    d.send(&FromDaemon::Give { deliveries: vec![prompt("prompt:m2/human", 2, "hold")] });
+    stated(&mut d, "prompt:m2/human", EntryState::Begun);
     let harness = i.harness_pid().unwrap();
-    d.send(&FromDaemon::Owed { requests: vec![close(1), prompt("prompt:m3/human", 1, "quick")] });
+    d.send(&FromDaemon::Give { deliveries: vec![close(1), prompt("prompt:m3/human", 3, "quick")] });
     match d.frame(WAIT, |f| matches!(f, ToDaemon::Closed { .. })) {
         Some(ToDaemon::Closed { outcome, .. }) => assert!(outcome.ended.iter().any(|p| p.pid == harness), "{outcome:?}"),
         other => panic!("{other:?}"),
     }
     assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
     assert!(!alive(harness));
-    assert_eq!(Reader::evidence_at(&i.file(), 1, "prompt:m3/human"), Evidence::NoMark(Some(workriver_sidecar::protocol::Unwritten::Closed)));
+    for (id, want) in [("prompt:m2/human", "unknown"), ("prompt:m3/human", "todo"), ("close:c1", "effect")] {
+        assert_eq!(kept(&i.file(), id).as_deref(), Some(want), "{id}");
+    }
     assert_eq!(i.rows().iter().filter(|r| r.kind == "prompt").count(), 2);
 }
 
-fn a_close_in_the_first_owed_starts_no_harness() {
+fn a_close_in_the_first_give_starts_no_harness() {
     let mut d = Daemon::start(TOKEN);
     let i = Instance::new(1, &d.url);
     let mut child = i.spawn(None);
@@ -416,26 +506,32 @@ fn a_close_in_the_first_owed_starts_no_harness() {
     d.frame(WAIT, |f| matches!(f, ToDaemon::Closed { .. })).expect("closed");
     assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
     assert!(!i.dir.join("harness.json").exists());
-    assert_eq!(outcome(&mut d, "prompt:m1/human"), How::NotWritten(workriver_sidecar::protocol::Unwritten::Closed));
+    assert_eq!(stated(&mut d, "prompt:m1/human", EntryState::Todo), "todo");
+    assert_eq!(kept(&i.file(), "prompt:m1/human").as_deref(), Some("todo"), "the agent's next start has it");
 }
 
-/// The frames as the fixtures have them, sent as they are.
+/// The frames as the fixtures have them, sent as they are: an empty `give` binds; a delivery
+/// of a kind this build does not have ends `cannot_read`; `give.json` closes, and settles what
+/// it gives with the close.
 fn the_fixture_frames_drive_a_real_sidecar() {
     let fixture = |side: &str, name: &str| std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/__fixtures__/frames").join(side).join(format!("{name}.json"))).unwrap();
     let mut d = Daemon::start(TOKEN);
     let i = Instance::new(2, &d.url);
     let mut child = i.spawn(None);
     hello(&mut d);
-    d.send_text(&fixture("from_daemon", "owed_empty"));
+    d.send_text(&fixture("from_daemon", "give_empty"));
     // A new generation's position is 0 (3.5); the fixture's `events` names another.
     d.send(&FromDaemon::Events { after: 0 });
     up(&mut d);
     d.send_text(&fixture("unknown", "from_daemon_unknown_method"));
-    d.send_text(&fixture("unknown", "from_daemon_unknown_what"));
-    assert_eq!(outcome(&mut d, "order:o8"), How::NotWritten(workriver_sidecar::protocol::Unwritten::CannotRead));
-    d.send_text(&fixture("from_daemon", "ask_close"));
+    d.send_text(&fixture("give", "unknown_kind"));
+    assert_eq!(ended(&mut d, "order:o20"), "not_done:cannot_read");
+    d.send_text(&fixture("from_daemon", "give"));
     d.frame(WAIT, |f| matches!(f, ToDaemon::Closed { .. })).expect("closed");
     assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
+    for (id, want) in [("close:c4", "effect"), ("order:o7", "not_done:turn_ended"), ("order:o8", "not_done:request_ended"), ("prompt:m12/manager", "unknown"), ("prompt:m13/019b76df-1027-7003-9e2d-990293127cf3", "taken_back")] {
+        assert_eq!(kept(&i.file(), id).as_deref(), Some(want), "{id}");
+    }
 }
 
 fn a_refused_token_with_no_harness_exits() {
@@ -578,7 +674,7 @@ fn a_new_generation_of_a_real_sidecar_sends_no_row_of_an_earlier_one() {
     let mut child = i.spawn(None);
     bind(&mut d, vec![]);
     up(&mut d);
-    d.send(&FromDaemon::Ask { request: close(2) });
+    d.send(&FromDaemon::Give { deliveries: vec![close(2)] });
     d.frame(WAIT, |f| matches!(f, ToDaemon::Closed { .. })).expect("closed");
     exits(&mut child, WAIT).unwrap();
     let frames = d.frames();
@@ -622,11 +718,10 @@ fn the_file_is_read_after_its_writer_is_killed_mid_write() {
         assert_eq!(head, before + 200, "round {round}");
         assert_eq!(seqs.len() as u64, head, "round {round}: the committed rows, whole");
         assert!(seqs.windows(2).all(|w| w[0] + 1 == w[1]));
-        assert_eq!(reader.evidence(1, "x"), Evidence::NoMark(None));
         // The reader stays open; a writer opens the file again, commits, and checkpoints.
         let (mut w, loaded) = Writer::open(&path, 1).unwrap();
         assert_eq!(loaded.head, head);
-        w.commit(&Tx { entries: vec![], rows: vec![Row { seq: head + 1, generation: 1, turn: 0, kind: "delta".into(), at: "t".into(), body: json!({}), raw: None }], actions: vec![] }).unwrap();
+        w.commit(&Tx { entries: vec![], rows: vec![Row { seq: head + 1, generation: 1, turn: 0, kind: "delta".into(), at: "t".into(), body: json!({}), raw: None }] }).unwrap();
         let busy: i64 = rusqlite::Connection::open(&path).unwrap().query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0)).unwrap();
         assert_eq!(busy, 0, "round {round}: a reader held a transaction");
         assert_eq!(reader.head().unwrap(), head + 1);
@@ -646,13 +741,13 @@ fn nothing_reaches_the_harness_after_its_close_was_read() {
     bind(&mut d, vec![]);
     up(&mut d);
     // The harness ends a turn and then reads nothing until the close is in the file.
-    d.send(&FromDaemon::Ask { request: prompt("prompt:m1/human", 1, "gate") });
+    d.send(&FromDaemon::Give { deliveries: vec![prompt("prompt:m1/human", 1, "gate")] });
     d.frame(WAIT, |f| matches!(f, ToDaemon::TurnEnded { .. })).expect("the first turn's end");
     // A prompt larger than any pipe: its write blocks; then the close.
     let big = "b".repeat(400_000);
-    d.send(&FromDaemon::Ask { request: prompt("prompt:m2/human", 1, &big) });
+    d.send(&FromDaemon::Give { deliveries: vec![prompt("prompt:m2/human", 2, &big)] });
     d.frame(WAIT, |f| matches!(f, ToDaemon::State { state: Live::Working, turn: 2, .. })).expect("the large prompt written");
-    d.send(&FromDaemon::Ask { request: close(1) });
+    d.send(&FromDaemon::Give { deliveries: vec![close(1)] });
     let until = Instant::now() + WAIT;
     let drained = loop {
         if let Some((_, n, _)) = i.received().into_iter().find(|(_, _, head)| head == "drained") {
@@ -664,7 +759,7 @@ fn nothing_reaches_the_harness_after_its_close_was_read() {
     assert!(drained < 400_000, "the harness took {drained} bytes after the close was in the file");
     std::fs::write(i.dir.join("resume"), b"").unwrap();
     d.frame(WAIT, |f| matches!(f, ToDaemon::Closed { .. })).expect("closed");
-    assert_eq!(outcome(&mut d, "prompt:m2/human"), How::InDoubt(workriver_sidecar::protocol::Doubt::Gone));
+    assert_eq!(kept(&i.file(), "prompt:m2/human").as_deref(), Some("unknown"));
     assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
     // It never received the large prompt whole.
     let got = i.received();
@@ -679,11 +774,11 @@ fn a_close_ends_by_its_deadline_whatever_the_harness_does() {
     let mut child = i.spawn(None);
     bind(&mut d, vec![]);
     up(&mut d);
-    d.send(&FromDaemon::Ask { request: prompt("prompt:m1/human", 1, "chatty") });
-    assert_eq!(outcome(&mut d, "prompt:m1/human"), How::Done(Done::Prompted { turn: 1 }));
+    d.send(&FromDaemon::Give { deliveries: vec![prompt("prompt:m1/human", 1, "chatty")] });
+    echoed(&i, "prompt:m1/human");
     let harness = i.harness_pid().unwrap();
     let asked = Instant::now();
-    d.send(&FromDaemon::Ask { request: close(1) });
+    d.send(&FromDaemon::Give { deliveries: vec![close(1)] });
     d.frame(WAIT, |f| matches!(f, ToDaemon::Closed { .. })).expect("closed");
     let took = asked.elapsed();
     assert!(took < workriver_sidecar::host::CLOSE_ALL + Duration::from_secs(1), "the close took {took:?}");
@@ -692,22 +787,22 @@ fn a_close_ends_by_its_deadline_whatever_the_harness_does() {
 }
 
 /// A harness that closes its own input: the next write fails, and the sidecar ends it and
-/// says so, the request it wrote in doubt.
+/// says so, the message it wrote `unknown`.
 fn a_harness_that_closes_its_input_is_ended() {
     let mut d = Daemon::start(TOKEN);
     let i = Instance::new(1, &d.url);
     let mut child = i.spawn(None);
     bind(&mut d, vec![]);
     up(&mut d);
-    d.send(&FromDaemon::Ask { request: prompt("prompt:m1/human", 1, "closein") });
+    d.send(&FromDaemon::Give { deliveries: vec![prompt("prompt:m1/human", 1, "closein")] });
     d.frame(WAIT, |f| matches!(f, ToDaemon::TurnEnded { .. })).expect("the turn's end");
     std::thread::sleep(Duration::from_millis(100));
-    d.send(&FromDaemon::Ask { request: prompt("prompt:m2/human", 1, "quick") });
+    d.send(&FromDaemon::Give { deliveries: vec![prompt("prompt:m2/human", 2, "quick")] });
     match d.frame(WAIT, |f| matches!(f, ToDaemon::Stopped { .. })) {
         Some(ToDaemon::Stopped { reason: Some(r), .. }) => assert!(r.contains("input"), "{r}"),
         other => panic!("{other:?}"),
     }
-    assert_eq!(outcome(&mut d, "prompt:m2/human"), How::InDoubt(workriver_sidecar::protocol::Doubt::Gone));
+    assert_eq!(ended(&mut d, "prompt:m2/human"), "unknown");
     assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
 }
 
@@ -747,7 +842,7 @@ fn a_tool_row_holds_its_process_as_the_loop_read_it() {
     let mut child = i.spawn(None);
     bind(&mut d, vec![]);
     up(&mut d);
-    d.send(&FromDaemon::Ask { request: prompt("prompt:m1/human", 1, "tool") });
+    d.send(&FromDaemon::Give { deliveries: vec![prompt("prompt:m1/human", 1, "tool")] });
     d.frame(WAIT, |f| matches!(f, ToDaemon::TurnEnded { .. })).expect("the turn's end");
     kill(&mut child, libc::SIGTERM);
     exits(&mut child, WAIT).unwrap();
@@ -803,7 +898,7 @@ fn closed_reaches_the_daemon_though_an_older_acknowledgment_comes_first() {
     let mut child = i.spawn(Some("early:drained"));
     bind(&mut d, vec![]);
     up(&mut d);
-    d.send(&FromDaemon::Ask { request: close(1) });
+    d.send(&FromDaemon::Give { deliveries: vec![close(1)] });
     d.frame(WAIT, |f| matches!(f, ToDaemon::Closed { .. })).expect("closed reached the daemon");
     assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
 }
@@ -812,43 +907,45 @@ fn closed_reaches_the_daemon_though_an_older_acknowledgment_comes_first() {
 /// in any of its states: one sidecar per generation, and never a second (section 1). It
 /// starts no harness, connects to no daemon, writes nothing, and exits with its own status.
 fn a_second_sidecar_of_a_closed_generation_starts_nothing() {
-    for state in [Step::Accepted, Step::PossiblyIssued, Step::Done] {
+    for state in ["todo", "begun", "effect"] {
         let mut d = Daemon::start(TOKEN);
         let i = Instance::new(1, &d.url);
         {
             let (mut w, _) = Writer::open(&i.file(), 1).unwrap();
-            let outcome = (state == Step::Done).then(|| json!({"ended": [], "alive": [], "unverifiable": []}));
-            let close = Action { id: "close:c1".into(), generation: 1, kind: "close".into(), target: Some(json!("close")), state, outcome, seq: None, at: "t".into() };
-            w.commit(&Tx { entries: vec![], rows: vec![], actions: vec![close] }).unwrap();
+            let id = || "close:c1".to_owned();
+            let mut entries = vec![EntryWrite::Make { id: id(), kind: EntryKind::Close, what: json!({"close": {"generation": 1}}), order_no: 100, no: 0, void: false, at: "t".into() }];
+            if state != "todo" {
+                entries.push(EntryWrite::Begin { id: id(), generation: 1, turn: 0, at: "t".into() });
+            }
+            if state == "effect" {
+                entries.push(EntryWrite::End { id: id(), result: EntryResult::Effect, at: "t".into() });
+            }
+            w.commit(&Tx { entries, ..Tx::default() }).unwrap();
         }
-        let before = Reader::open(&i.file()).unwrap().evidence(1, "close:c1");
         let mut child = i.spawn(None);
-        assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(workriver_sidecar::host::EXIT_SECOND), "{state:?}");
-        assert!(!i.dir.join("harness.json").exists(), "{state:?}: a harness was started");
-        assert!(d.wait(Duration::ZERO, |g| matches!(g, Got::Connected(_))).is_none(), "{state:?}: it connected");
+        assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(workriver_sidecar::host::EXIT_SECOND), "{state}");
+        assert!(!i.dir.join("harness.json").exists(), "{state}: a harness was started");
+        assert!(d.wait(Duration::ZERO, |g| matches!(g, Got::Connected(_))).is_none(), "{state}: it connected");
         let r = Reader::open(&i.file()).unwrap();
-        assert_eq!(r.head().unwrap(), 0, "{state:?}: it wrote a row");
-        assert_eq!(r.evidence(1, "close:c1"), before);
+        assert_eq!(r.head().unwrap(), 0, "{state}: it wrote a row");
+        assert_eq!(kept(&i.file(), "close:c1").as_deref(), Some(state));
     }
 }
 
-/// A shutdown has one deadline (6.1, 2.8 step 4). A close in the first owed, with no harness:
-/// the sidecar is held 2 s at the commit of the close's row and the daemon sends no `events`;
-/// it still exits within the forced end counted from when it read the close.
+/// A shutdown has one deadline (6.1, 2.8 step 4). A close in the first `give`, with no
+/// harness: the sidecar is held 2 s at the commit that begins the close's entry and the daemon
+/// sends no `events`; it still exits within the forced end counted from when it read the close.
 fn a_shutdown_ends_by_one_deadline_whatever_holds_it() {
     let mut d = Daemon::start(TOKEN);
     let i = Instance::new(1, &d.url);
     let mut child = i.spawn(Some("pause:close"));
     hello(&mut d);
     let read = Instant::now();
-    d.send(&FromDaemon::Owed { requests: vec![close(1)] });
-    // The hold: the close's row is in the file, the loop waits for `resume`.
+    d.send(&FromDaemon::Give { deliveries: vec![close(1)] });
+    // The hold: the close's entry is begun in the file, the loop waits for `resume`.
     let until = Instant::now() + WAIT;
-    // The close's row is in the file (its state is not what is waited for: read and nothing
-    // more is no mark, B4).
-    let recorded = |p: &std::path::Path| rusqlite::Connection::open_with_flags(p, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).and_then(|c| c.query_row("SELECT COUNT(*) FROM action WHERE id = 'close:c1'", [], |r| r.get::<_, i64>(0))).unwrap_or(0) > 0;
-    while !i.file().exists() || !recorded(&i.file()) {
-        assert!(Instant::now() < until, "the close was never recorded");
+    while !i.file().exists() || kept(&i.file(), "close:c1").as_deref() != Some("begun") {
+        assert!(Instant::now() < until, "the close was never begun");
         std::thread::sleep(Duration::from_millis(10));
     }
     std::thread::sleep(Duration::from_secs(2));
@@ -856,7 +953,7 @@ fn a_shutdown_ends_by_one_deadline_whatever_holds_it() {
     assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
     let took = read.elapsed();
     assert!(took < workriver_sidecar::host::CLOSE_ALL + Duration::from_millis(700), "it exited {took:?} after it read the close");
-    assert!(matches!(Reader::evidence_at(&i.file(), 1, "close:c1"), Evidence::Closed(_)));
+    assert_eq!(kept(&i.file(), "close:c1").as_deref(), Some("effect"));
 }
 
 /// A start that fails after the harness is running (one of its three helper threads cannot
@@ -892,8 +989,8 @@ fn a_dead_sidecars_guard_ends_its_reparented_harness() {
     bind(&mut d, vec![]);
     up(&mut d);
     // A harness that ignores TERM and outlives its input.
-    d.send(&FromDaemon::Ask { request: prompt("prompt:m1/human", 1, "chatty") });
-    assert_eq!(outcome(&mut d, "prompt:m1/human"), How::Done(Done::Prompted { turn: 1 }));
+    d.send(&FromDaemon::Give { deliveries: vec![prompt("prompt:m1/human", 1, "chatty")] });
+    echoed(&i, "prompt:m1/human");
     let (harness, start) = i.harness().expect("the harness");
     kill(&mut child, libc::SIGKILL);
     child.wait().unwrap();
@@ -1031,8 +1128,8 @@ fn spawned(d: &mut Daemon, i: &Instance, shapes: &[&str], more: impl FnOnce(&mut
     bind(d, vec![]);
     up(d);
     child.own();
-    d.send(&FromDaemon::Ask { request: prompt("prompt:m1/human", 1, "spawn") });
-    assert_eq!(outcome(d, "prompt:m1/human"), How::Done(Done::Prompted { turn: 1 }));
+    d.send(&FromDaemon::Give { deliveries: vec![prompt("prompt:m1/human", 1, "spawn")] });
+    stated(d, "prompt:m1/human", EntryState::Begun);
     let until = Instant::now() + WAIT;
     while !out.exists() && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(10));
@@ -1057,7 +1154,7 @@ fn marker_of(i: &Instance) -> String {
 
 /// A close of generation 1, and the outcome its `closed` carries.
 fn close_now(d: &mut Daemon) -> CloseOutcome {
-    d.send(&FromDaemon::Ask { request: close(1) });
+    d.send(&FromDaemon::Give { deliveries: vec![close(1)] });
     closed(d)
 }
 
@@ -1090,7 +1187,7 @@ fn a_resumed_session_is_reported_as_the_one_asked() {
         Some(ToDaemon::State { session, .. }) => assert_eq!(session.as_deref(), Some("s-resumed")),
         other => panic!("{other:?}"),
     }
-    d.send(&FromDaemon::Ask { request: close(1) });
+    d.send(&FromDaemon::Give { deliveries: vec![close(1)] });
     closed(&mut d);
     assert_eq!(exits(&mut child, WAIT).and_then(|x| x.code()), Some(0));
 }
@@ -1143,43 +1240,14 @@ fn t2_another_starts_subtree_in_the_tree_is_ended_with_the_agent() {
     assert_eq!(exits(&mut child, WAIT).and_then(|x| x.code()), Some(0));
 }
 
-/// T3: `second` (no marker, the second marker) is ended and listed by it; neither `both` (the
-/// second marker beside another start's marker) is signalled or listed.
-fn t3_the_second_marker_ends_only_what_shows_no_marker_of_another_start() {
-    let mut d = Daemon::start(TOKEN);
-    let i = Instance::new(1, &d.url);
-    let (mut child, s) = spawned(&mut d, &i, &["second", "both:agent", "both:tag"], |_| {});
-    let h = harness_row(&i);
-    let session = format!("s{}", h.pid);
-    let ours = marker_of(&i);
-    for role in ["second", "both:agent", "both:tag"] {
-        let r = s.row(role);
-        assert_eq!(r.parent, 1, "{role}");
-        assert_ne!(r.session, h.session, "{role}");
-        assert_eq!(s.var(role, "FAKE_SESSION"), Var::Value(session.clone()), "{role}");
-    }
-    assert_eq!(s.var("second", MARKER), Var::Absent);
-    for role in ["both:agent", "both:tag"] {
-        assert!(matches!(s.var(role, MARKER), Var::Value(v) if v != ours), "{role}");
-    }
-    let o = close_now(&mut d);
-    assert_eq!(ended_as(&o, s.pid("second")), Some(format!("FAKE_SESSION={session}")), "{o:?}");
-    assert!(!s.alive("second"));
-    for role in ["both:agent", "both:tag"] {
-        assert!(s.alive(role), "{role} was ended");
-        assert!(!listed(&o, s.pid(role)), "{role} is listed: {o:?}");
-    }
-    assert_eq!(exits(&mut child, WAIT).and_then(|x| x.code()), Some(0));
-}
-
 /// T4: the harness ends by itself and is reaped (2.8: its group only); a close given in a new
-/// sidecar's first `owed` then ends `session` and `far` by their markers alone, and leaves
+/// sidecar's first `give` then ends `session` and `far` by their markers alone, and leaves
 /// `quiet` (no marker, in the harness's former session) alive and in no list.
 fn t4_a_close_after_the_harness_was_reaped_goes_by_the_markers_alone() {
     let mut d = Daemon::start(TOKEN);
     let i = Instance::new(1, &d.url);
     let end = i.dir.join("end-harness");
-    let (mut child, s) = spawned(&mut d, &i, &["session", "far", "quiet", "second"], |c| {
+    let (mut child, s) = spawned(&mut d, &i, &["session", "far", "quiet"], |c| {
         c.env("FAKE_END", &end);
     });
     let h = harness_row(&i);
@@ -1196,24 +1264,20 @@ fn t4_a_close_after_the_harness_was_reaped_goes_by_the_markers_alone() {
     d.frame(WAIT, |f| matches!(f, ToDaemon::Stopped { .. })).expect("stopped");
     assert!(i.rows().iter().any(|r| r.kind == "stopped"));
     assert_eq!(exits(&mut child, WAIT).and_then(|x| x.code()), Some(0));
-    // 2.8 ended its group alone: the four live.
-    for role in ["session", "far", "quiet", "second"] {
+    // 2.8 ended its group alone: the three live.
+    for role in ["session", "far", "quiet"] {
         assert!(s.alive(role), "{role} was ended with the harness's group");
     }
-    // A new endpoint, the close in its first `owed`, before `events`.
+    // A new endpoint, the close in its first `give`, before `events`.
     let mut d2 = Daemon::start(TOKEN);
     let mut l: Value = serde_json::from_slice(&std::fs::read(i.dir.join("launch.json")).unwrap()).unwrap();
     l["daemon"] = json!(d2.url);
     std::fs::write(i.dir.join("launch.json"), serde_json::to_vec(&l).unwrap()).unwrap();
     let mut again = i.spawn(None);
     hello(&mut d2);
-    d2.send(&FromDaemon::Owed { requests: vec![close(1)] });
+    d2.send(&FromDaemon::Give { deliveries: vec![close(1)] });
     d2.send(&FromDaemon::Events { after: 0 });
     let o = closed(&mut d2);
-    // The second marker of the session the `launch` row recorded, though the sidecar was
-    // started again after the harness was reaped.
-    assert_eq!(ended_as(&o, s.pid("second")), Some(format!("FAKE_SESSION=s{}", h.pid)), "{o:?}");
-    assert!(!s.alive("second"), "second outlived the close");
     for role in ["session", "far"] {
         assert_eq!(ended_as(&o, s.pid(role)), Some(format!("{MARKER}={ours}")), "{role}: {o:?}");
         assert!(!s.alive(role), "{role} outlived the close");
@@ -1230,7 +1294,7 @@ fn t5_a_close_with_no_harness_ever_gives_an_empty_outcome() {
     let i = Instance::new(1, &d.url);
     let mut child = i.spawn(None);
     hello(&mut d);
-    d.send(&FromDaemon::Owed { requests: vec![close(1)] });
+    d.send(&FromDaemon::Give { deliveries: vec![close(1)] });
     d.send(&FromDaemon::Events { after: 0 });
     let o = closed(&mut d);
     assert_eq!(o, CloseOutcome::default());
@@ -1379,7 +1443,7 @@ fn h6_a_limit_is_the_sidecars_whatever_its_connection() {
         let mut child = i.spawn(None);
         bind(&mut d, vec![]);
         up(&mut d);
-        d.send(&FromDaemon::Ask { request: prompt("prompt:m1/human", 1, "offer") });
+        d.send(&FromDaemon::Give { deliveries: vec![prompt("prompt:m1/human", 1, "offer")] });
         let seq = match d.frame(WAIT, |f| matches!(f, ToDaemon::PendingAdded(_))) {
             Some(ToDaemon::PendingAdded(a)) => a.seq,
             other => panic!("no request: {other:?}"),
@@ -1404,13 +1468,63 @@ fn h6_a_limit_is_the_sidecars_whatever_its_connection() {
                 },
                 other => panic!("no hello again: {other:?}"),
             }
-            d.send(&FromDaemon::Owed { requests: vec![] });
+            d.send(&FromDaemon::Give { deliveries: vec![] });
             d.send(&FromDaemon::Events { after: 0 });
         }
         let conn = if shut { 2 } else { 1 };
         d.wait(WAIT, |g| matches!(g, Got::Frame(c, f) if *c == conn && matches!(**f, ToDaemon::PendingSettled { request, .. } if request == seq))).unwrap_or_else(|| panic!("shut {shut}: no pending_settled on connection {conn}"));
         kill(&mut child, libc::SIGTERM);
         assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0), "shut {shut}");
+    }
+}
+
+/// K3a (sidecar.md 14.1.3): answers to a harness that reads nothing, most of them queued
+/// behind its full input. The harness dies: each answer written whole took effect at its
+/// write (rule E) and its request is `answered`; each other one is `unknown`, its request
+/// `gone`. The sidecar is killed instead: they are left begun, and the next start ends them
+/// `unknown`.
+fn k3a_an_answer_to_a_harness_that_reads_nothing_is_unknown_at_its_end() {
+    const ASKS: usize = 400;
+    for way in ["the harness dies", "the sidecar is killed"] {
+        let mut d = Daemon::start(TOKEN);
+        let i = Instance::new(1, &d.url);
+        let end = i.dir.join("end");
+        let mut c = i.spawn_cmd(TOKEN, None);
+        c.env("FAKE_ASKS", ASKS.to_string()).env("FAKE_END", &end);
+        let mut child = Started::sidecar(c.spawn().unwrap(), &i.dir);
+        bind(&mut d, vec![]);
+        up(&mut d);
+        d.send(&FromDaemon::Give { deliveries: vec![prompt("prompt:m1/human", 1, "deaf")] });
+        let seqs = asked(&mut d, ASKS);
+        d.send(&FromDaemon::Give { deliveries: long_answers(&seqs) });
+        begun_in_file(&i, &format!("order:a{}", ASKS - 1));
+        let words = |i: &Instance| (0..ASKS).map(|k| kept(&i.file(), &format!("order:a{k}")).unwrap()).collect::<Vec<_>>();
+        if way == "the harness dies" {
+            std::fs::write(&end, "").unwrap();
+            d.frame(WAIT, |f| matches!(f, ToDaemon::Stopped { .. })).expect("stopped");
+            assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
+            let words = words(&i);
+            assert!(words.iter().all(|w| w == "effect" || w == "unknown"), "{way}: {words:?}");
+            assert!(words.iter().any(|w| w == "unknown"), "{way}: none was queued");
+            let rows = i.rows();
+            for (k, seq) in seqs.iter().enumerate() {
+                let how: Vec<&Value> = rows.iter().filter(|r| r.kind == "settled" && r.body["request"] == *seq).map(|r| &r.body["how"]).collect();
+                let want = if words[k] == "effect" { "answered" } else { "gone" };
+                assert!(matches!(how.as_slice(), [h] if *h == want), "{way}: request {seq}, answer {}: {how:?}", words[k]);
+            }
+        } else {
+            kill(&mut child, libc::SIGKILL);
+            child.wait().unwrap();
+            let before = words(&i);
+            assert!(before.iter().any(|w| w == "begun"), "{way}: none was left begun: {before:?}");
+            let mut r = Rig::on(&i.file(), 2);
+            r.step(Input::Connected);
+            for (k, was) in before.iter().enumerate() {
+                let now = r.kept(&format!("order:a{k}")).unwrap().0;
+                let want = if was == "begun" { "unknown" } else { was.as_str() };
+                assert_eq!(now, want, "{way}: order:a{k} was {was}");
+            }
+        }
     }
 }
 
@@ -1425,9 +1539,9 @@ fn main() {
     }
     let tests: Vec<(&str, fn())> = vec![
         ("a_kill_at_each_step_leaves_the_record_of_that_step", a_kill_at_each_step_leaves_the_record_of_that_step),
-        ("a_request_published_twice_is_written_once", a_request_published_twice_is_written_once),
+        ("a_delivery_given_twice_is_written_once", a_delivery_given_twice_is_written_once),
         ("a_stop_and_a_close_act_when_read", a_stop_and_a_close_act_when_read),
-        ("a_close_in_the_first_owed_starts_no_harness", a_close_in_the_first_owed_starts_no_harness),
+        ("a_close_in_the_first_give_starts_no_harness", a_close_in_the_first_give_starts_no_harness),
         ("the_fixture_frames_drive_a_real_sidecar", the_fixture_frames_drive_a_real_sidecar),
         ("a_refused_token_with_no_harness_exits", a_refused_token_with_no_harness_exits),
         ("a_sidecar_takes_its_lock_once_and_only_its_own", a_sidecar_takes_its_lock_once_and_only_its_own),
@@ -1451,6 +1565,7 @@ fn main() {
         ("closed_reaches_the_daemon_though_an_older_acknowledgment_comes_first", closed_reaches_the_daemon_though_an_older_acknowledgment_comes_first),
         ("a_resumed_session_is_reported_as_the_one_asked", a_resumed_session_is_reported_as_the_one_asked),
         ("h6_a_limit_is_the_sidecars_whatever_its_connection", h6_a_limit_is_the_sidecars_whatever_its_connection),
+        ("k3a_an_answer_to_a_harness_that_reads_nothing_is_unknown_at_its_end", k3a_an_answer_to_a_harness_that_reads_nothing_is_unknown_at_its_end),
         ("l1_leave_is_read_before_the_input_ends", l1_leave_is_read_before_the_input_ends),
         ("l2_leave_never_holds_the_close", l2_leave_never_holds_the_close),
         ("l3_a_leave_the_harness_cannot_take_ends_nothing_early_or_late", l3_a_leave_the_harness_cannot_take_ends_nothing_early_or_late),
@@ -1458,7 +1573,6 @@ fn main() {
         ("g4_a_harness_the_table_does_not_have_fails_the_start", g4_a_harness_the_table_does_not_have_fails_the_start),
         ("t1_a_child_in_a_session_of_its_own_with_no_marker_is_ended_by_the_tree", t1_a_child_in_a_session_of_its_own_with_no_marker_is_ended_by_the_tree),
         ("t2_another_starts_subtree_in_the_tree_is_ended_with_the_agent", t2_another_starts_subtree_in_the_tree_is_ended_with_the_agent),
-        ("t3_the_second_marker_ends_only_what_shows_no_marker_of_another_start", t3_the_second_marker_ends_only_what_shows_no_marker_of_another_start),
         ("t4_a_close_after_the_harness_was_reaped_goes_by_the_markers_alone", t4_a_close_after_the_harness_was_reaped_goes_by_the_markers_alone),
         ("t5_a_close_with_no_harness_ever_gives_an_empty_outcome", t5_a_close_with_no_harness_ever_gives_an_empty_outcome),
         ("t6_a_close_while_the_leader_is_held_ties_by_the_session_not_the_parent", t6_a_close_while_the_leader_is_held_ties_by_the_session_not_the_parent),
@@ -1520,9 +1634,9 @@ fn l1_leave_is_read_before_the_input_ends() {
         let mut child = spawn_leaving(&i, leave.then_some(LEAVE));
         bind(&mut d, vec![]);
         up(&mut d);
-        d.send(&FromDaemon::Ask { request: prompt("prompt:m1/human", 1, "quick") });
-        assert_eq!(outcome(&mut d, "prompt:m1/human"), How::Done(Done::Prompted { turn: 1 }));
-        d.send(&FromDaemon::Ask { request: close(1) });
+        d.send(&FromDaemon::Give { deliveries: vec![prompt("prompt:m1/human", 1, "quick")] });
+        d.frame(WAIT, |f| matches!(f, ToDaemon::TurnEnded { .. })).expect("the turn's end");
+        d.send(&FromDaemon::Give { deliveries: vec![close(1)] });
         d.frame(WAIT, |f| matches!(f, ToDaemon::Closed { .. })).expect("closed");
         assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
         let got = heads(&i);
@@ -1543,44 +1657,42 @@ fn l1_leave_is_read_before_the_input_ends() {
 /// `leave` is larger than any pipe, so that it can never be written whole there. And a
 /// write cut by the fence in its middle: no byte of `leave` is written.
 fn l2_leave_never_holds_the_close() {
-    // The pipe full on a line's boundary: every prompt line is shorter than PIPE_BUF, so no
-    // write of one is ever cut; what does not fit stays queued.
+    // The pipe full on a line's boundary: the harness's requests are answered, and every
+    // answer line is shorter than PIPE_BUF, so no write of one is ever cut; what does not fit
+    // stays queued. (A message is begun one at a time, so messages cannot fill it.)
     // Larger than a pipe (64 KiB at most) and smaller than the 128 KiB Linux allows one
     // environment string, which is how the fake is given it.
     let long = format!(r#"{{"t":"leave","pad":"{}"}}"#, "p".repeat(100_000));
     let is_leave = |h: &str| h.starts_with(r#"{"t":"leave""#);
+    const SENT: usize = 600;
     let mut d = Daemon::start(TOKEN);
     let i = Instance::new(1, &d.url);
-    let mut child = spawn_leaving(&i, Some(&long));
+    let mut c = i.spawn_cmd(TOKEN, None);
+    c.env("FAKE_LEAVE", &long).env("FAKE_ASKS", SENT.to_string());
+    let mut child = Started::sidecar(c.spawn().unwrap(), &i.dir);
     bind(&mut d, vec![]);
     up(&mut d);
-    d.send(&FromDaemon::Ask { request: prompt("prompt:m1/human", 1, "deaf") });
-    assert_eq!(outcome(&mut d, "prompt:m1/human"), How::Done(Done::Prompted { turn: 1 }));
-    const SENT: usize = 600;
-    let filler = "f".repeat(300);
-    for k in 0..SENT {
-        d.send(&FromDaemon::Ask { request: prompt(&format!("prompt:f{k}/human"), 1, &filler) });
-    }
-    // Every prompt row is in the file, so each was given to the pipe's queue.
-    let until = Instant::now() + WAIT;
-    while matches!(Reader::evidence_at(&i.file(), 1, &format!("prompt:f{}/human", SENT - 1)), workriver_sidecar::file::Evidence::NoMark(_) | workriver_sidecar::file::Evidence::Unreadable) {
-        assert!(Instant::now() < until, "the prompts never reached the file");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    d.send(&FromDaemon::Give { deliveries: vec![prompt("prompt:m1/human", 1, "deaf")] });
+    let seqs = asked(&mut d, SENT);
+    d.send(&FromDaemon::Give { deliveries: long_answers(&seqs) });
+    // Every answer is begun in the file, so each was given to the pipe's queue.
+    begun_in_file(&i, &format!("order:a{}", SENT - 1));
     std::thread::sleep(Duration::from_millis(300));
     let asked = Instant::now();
-    d.send(&FromDaemon::Ask { request: close(1) });
+    d.send(&FromDaemon::Give { deliveries: vec![close(1)] });
     d.frame(WAIT, |f| matches!(f, ToDaemon::Closed { .. })).expect("closed");
     let took = asked.elapsed();
     assert!(took < workriver_sidecar::host::CLOSE_ALL + Duration::from_secs(1), "the close took {took:?}");
     assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
     let got = heads(&i);
     assert!(got.iter().any(|(_, h)| h == "deaf-end"), "the harness took its input at the TERM: {got:?}");
-    let fillers = got.iter().filter(|(_, h)| h.contains("prompt:f")).count();
+    // An answer's line, by its head (the log keeps 200 bytes; its keys come in order).
+    let is_answer = |h: &str| h.starts_with(r#"{"instance":"#);
+    let fillers = got.iter().filter(|(_, h)| is_answer(h)).count();
     assert!(fillers > 0 && fillers < SENT, "the pipe was full and the rest dropped: {fillers} of {SENT}");
-    // After the last filler: at most a piece of `leave`, then the harness's end; every
-    // filler whole, and no other line.
-    let last = got.iter().rposition(|(_, h)| h.contains("prompt:f")).unwrap();
+    // After the last answer: at most a piece of `leave`, then the harness's end; every
+    // answer whole, and no other line.
+    let last = got.iter().rposition(|(_, h)| is_answer(h)).unwrap();
     assert!(got[..=last].iter().all(|(whole, _)| *whole), "a line cut before the fence: {got:?}");
     let after: Vec<&String> = got[last + 1..].iter().map(|(_, h)| h).collect();
     assert!(matches!(after.as_slice(), [e] if *e == "deaf-end") || matches!(after.as_slice(), [l, e] if is_leave(l) && *e == "deaf-end"), "{after:?}");
@@ -1591,13 +1703,13 @@ fn l2_leave_never_holds_the_close() {
     let mut child = spawn_leaving(&i, Some(LEAVE));
     bind(&mut d, vec![]);
     up(&mut d);
-    d.send(&FromDaemon::Ask { request: prompt("prompt:m1/human", 1, "gate") });
+    d.send(&FromDaemon::Give { deliveries: vec![prompt("prompt:m1/human", 1, "gate")] });
     d.frame(WAIT, |f| matches!(f, ToDaemon::TurnEnded { .. })).expect("the first turn's end");
     let big = "b".repeat(400_000);
-    d.send(&FromDaemon::Ask { request: prompt("prompt:m2/human", 1, &big) });
+    d.send(&FromDaemon::Give { deliveries: vec![prompt("prompt:m2/human", 2, &big)] });
     d.frame(WAIT, |f| matches!(f, ToDaemon::State { state: Live::Working, turn: 2, .. })).expect("the large prompt written");
     std::thread::sleep(Duration::from_millis(200));
-    d.send(&FromDaemon::Ask { request: close(1) });
+    d.send(&FromDaemon::Give { deliveries: vec![close(1)] });
     d.frame(WAIT, |f| matches!(f, ToDaemon::Closed { .. })).expect("closed");
     assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
     let until = Instant::now() + WAIT;
@@ -1619,13 +1731,12 @@ fn l3_a_leave_the_harness_cannot_take_ends_nothing_early_or_late() {
         let mut child = spawn_leaving(&i, leave.then_some(LEAVE));
         bind(&mut d, vec![]);
         up(&mut d);
-        d.send(&FromDaemon::Ask { request: prompt("prompt:m1/human", 1, "closein") });
-        assert_eq!(outcome(&mut d, "prompt:m1/human"), How::Done(Done::Prompted { turn: 1 }));
+        d.send(&FromDaemon::Give { deliveries: vec![prompt("prompt:m1/human", 1, "closein")] });
         d.frame(WAIT, |f| matches!(f, ToDaemon::TurnEnded { .. })).expect("the turn's end");
         std::thread::sleep(Duration::from_millis(200));
         let harness = i.harness_pid().unwrap();
         let asked = Instant::now();
-        d.send(&FromDaemon::Ask { request: close(1) });
+        d.send(&FromDaemon::Give { deliveries: vec![close(1)] });
         let outcome = match d.frame(WAIT, |f| matches!(f, ToDaemon::Closed { .. })) {
             Some(ToDaemon::Closed { outcome, .. }) => outcome,
             other => panic!("{other:?}"),
@@ -1668,7 +1779,7 @@ fn c1_the_harness_and_its_adapter_have_one_environment() {
     let launch: Value = serde_json::from_slice(&std::fs::read(i.dir.join("launch.json")).unwrap()).unwrap();
     let path = lines.iter().find_map(|l| l.strip_prefix("PATH= ")).expect("PATH whole");
     assert_eq!(path, format!("{own}:{}", launch["path"].as_str().unwrap()), "{report}");
-    d.send(&FromDaemon::Ask { request: close(1) });
+    d.send(&FromDaemon::Give { deliveries: vec![close(1)] });
     d.frame(WAIT, |f| matches!(f, ToDaemon::Closed { .. })).expect("closed");
     assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
     // Not in launch.json, not in the sidecar's log, not in the file (any of its files).

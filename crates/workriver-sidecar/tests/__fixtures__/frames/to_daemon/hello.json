@@ -11,18 +11,6 @@
     "session": "019a-thread",
     "runs_model": "gpt-5.5",
     "runs_version": "0.172.0",
-    "carries": {
-      "what": [
-        "prompt",
-        "stop",
-        "answer",
-        "close"
-      ],
-      "answers": [
-        "option",
-        "form"
-      ]
-    },
     "pending": [
       {
         "request": 57,

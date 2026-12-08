@@ -33,13 +33,14 @@ pub struct Harness {
 }
 
 impl Harness {
-    /// Queues bytes for the harness's input; with `ack`, waits until they are written, and
-    /// says whether they were.
-    pub fn write(&self, bytes: Vec<u8>, ack: bool) -> bool {
+    /// Queues bytes for the harness's input, which carry out `entry` if they name one (its
+    /// [`Ev::Written`] follows when they are written whole); with `ack`, waits until they
+    /// are written, and says whether they were.
+    pub fn write(&self, bytes: Vec<u8>, entry: Option<String>, ack: bool) -> bool {
         if ack {
-            self.input.write_acked(bytes)
+            self.input.write_acked(bytes, entry)
         } else {
-            self.input.write(bytes);
+            self.input.write(bytes, entry);
             true
         }
     }
@@ -179,10 +180,16 @@ fn ready(child: &mut Child, dir: &Path, launch: &Launch, start: Option<u64>, boo
     let stdout = child.stdout.take().expect("piped");
     let stderr = child.stderr.take().expect("piped");
     let stdin = child.stdin.take().expect("piped");
-    let failed = ev.clone();
-    let input = Pipe::new(stdin, Box::new(move |e| {
-        let _ = failed.send(Ev::InputFailed(e));
-    }))
+    let (failed, written) = (ev.clone(), ev.clone());
+    let input = Pipe::new(
+        stdin,
+        Box::new(move |e| {
+            let _ = failed.send(Ev::InputFailed(e));
+        }),
+        Box::new(move |entry| {
+            let _ = written.send(Ev::Written(entry));
+        }),
+    )
     .map_err(|e| format!("cannot set up the harness's input: {e}"))?;
     let helper = |name: &str, f: Box<dyn FnOnce() + Send>| {
         if fail == Some(format!("start:{name}").as_str()) {
@@ -254,7 +261,7 @@ fn end_failed(mut child: Child, hold: process::ChildHold, start: Option<u64>, la
     // The forced end's clock runs from before the snapshot: the snapshot counts.
     let began = std::time::Instant::now();
     let by = began + super::ending::CLOSE_ALL;
-    let mut set = super::tied::snapshot(super::tied::look(launch, super::tied::reader(None, launch, by), Some((hold.clone(), start)), super::tied::Moment::Close { leader_lives: true }, None, by));
+    let mut set = super::tied::snapshot(super::tied::look(launch, super::tied::reader(None, launch, by), Some((hold.clone(), start)), super::tied::Moment::Close { leader_lives: true }, by));
     let exited = || {
         let how = process::exited(pid).ok().flatten()?;
         let mut g = hold.lock();

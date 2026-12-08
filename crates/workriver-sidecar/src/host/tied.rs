@@ -13,8 +13,8 @@ use crate::process::set::{Daemon, Held, Look, Set};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Moment {
     /// A close (6.1 step 3), or a start that failed, which is ended as a close is (2.4): the
-    /// parent chain while the leader lives, its session while it is held, this generation's
-    /// marker and the second marker.
+    /// parent chain while the leader lives, its session while it is held, and this
+    /// generation's marker.
     Close { leader_lives: bool },
     /// The harness died and no close was asked (2.8): the members of its group alone, each
     /// by a signal of its own; no marker sweep.
@@ -39,14 +39,14 @@ pub fn reader(under_way: Option<&Set>, launch: &Launch, by: Instant) -> Daemon {
 
 /// What a set of this launch is looked for by, the daemon read by `daemon` (the end's one
 /// [`reader`]), within the close's one deadline `by`.
-pub fn look(launch: &Launch, daemon: Daemon, leader: Option<(ChildHold, Option<u64>)>, moment: Moment, second: Option<(String, String)>, by: Instant) -> Look {
-    Look { by: Some(by), ..look_for(std::process::id(), daemon, &launch.marker, leader, moment, second) }
+pub fn look(launch: &Launch, daemon: Daemon, leader: Option<(ChildHold, Option<u64>)>, moment: Moment, by: Instant) -> Look {
+    Look { by: Some(by), ..look_for(std::process::id(), daemon, &launch.marker, leader, moment) }
 }
 
 /// What a set is looked for by: `me`, the sidecar; `leader`, the harness and its start, whose
 /// pid ties anything only while it is held (the set reads it under its lock, [`Held`]);
 /// `marker`, this generation's. No deadline: [`look`] gives the close's.
-pub fn look_for(me: u32, daemon: Daemon, marker: &str, leader: Option<(ChildHold, Option<u64>)>, moment: Moment, second: Option<(String, String)>) -> Look {
+pub fn look_for(me: u32, daemon: Daemon, marker: &str, leader: Option<(ChildHold, Option<u64>)>, moment: Moment) -> Look {
     let held = leader.map(|(child, start)| match moment {
         Moment::Close { leader_lives } => Held { child, start, tree: leader_lives, session: true, group: false },
         Moment::Died => Held { child, start, tree: false, session: false, group: true },
@@ -59,7 +59,7 @@ pub fn look_for(me: u32, daemon: Daemon, marker: &str, leader: Option<(ChildHold
         held,
         markers: vec![marker.to_string()],
         by_marker: close,
-        second: second.filter(|_| close),
+        second: None,
         sessions: Vec::new(),
         by: None,
     }

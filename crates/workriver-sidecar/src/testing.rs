@@ -8,23 +8,24 @@ pub mod fake {
     //! speaks a ten-line protocol through a test adapter, so the core is tested with no Codex at
     //! all"). One JSON object per line, its type in `t`.
     //!
-    //! To the harness: `begin`; `prompt {id, text}`; `stop {turn}`; `answer {req, instance,
-    //! payload}` (`req`: the harness's own id, which the reply is addressed with; `instance`:
-    //! the adapter's number of the request, which the harness gives back in a word about the
-    //! answer); `error {req}` (a refusal of a request the adapter does not know).
+    //! To the harness: `begin`; `prompt {id, text}` (`id`: the message's entry); `stop
+    //! {turn}`; `answer {req, instance, payload}` (`req`: the harness's own id, which the reply
+    //! is addressed with; `instance`: the adapter's number of the request, which the harness
+    //! gives back in a word about the answer); `error {req}` (a refusal of a request the
+    //! adapter does not know); `ask {reason}` (the adapter's read of whether it can be used
+    //! again, written only when it is made with one, [`Fake::reads`]).
     //!
     //! From the harness: `up {session, model, version}`; `fail {reason}`; `started {turn}`;
-    //! `ended {turn, how}`; `echo {id, turn}`; `refused {id, error}`; `interrupted {turn}`;
-    //! `nothing {turn}`; `output {turn}` (the model's output: a message row and the fact that
-    //! it began); `request {req, turn?, kind, options, holds?, expires_ms?}` (`holds`: true
-    //! unless said; `expires_ms`: a limit; the adapter numbers these lines 1,
-    //! 2, ... in the order it reads them); `strange {req, method}` (a request of a kind the
-    //! adapter does not know); `resolved {req}` (read through [`Requests`]: it names the
-    //! request when exactly one of that id is owed one); `proved {instance}`, `unproved
-    //! {instance}`, `answer_refused {instance}` (words about the answer written to the
-    //! request of that number; never read by `req`); `say {text}`; `unusable {reason, text?}`; `usable`;
-    //! `delta {text}`; `compacted`; `mixed` (two facts of one line: `compacted`, then output); `tool {item, phase,
-    //! title, pid?}` (a command's item).
+    //! `ended {turn, how}`; `echo {id, turn}`; `refused {id, error}`; `output {turn}` (the
+    //! model's output: a message row and the fact that it began); `request {req, turn?,
+    //! kind, options, holds?, expires_ms?}` (`holds`: true unless said; `expires_ms`: a
+    //! limit; the adapter numbers these lines 1, 2, ... in the order it reads them); `strange
+    //! {req, method}` (a request of a kind the adapter does not know); `resolved {req}` (read
+    //! through [`Requests`]: it names the request when exactly one of that id is owed one);
+    //! `answer_refused {instance}` (a word about the answer written to the request of that
+    //! number; never read by `req`); `say {text}`; `unusable {reason, text?}`; `usable`;
+    //! `delta {text}`; `compacted`; `mixed` (two facts of one line: `compacted`, then output);
+    //! `tool {item, phase, title, pid?}` (a command's item).
 
     use std::path::PathBuf;
 
@@ -54,8 +55,11 @@ pub mod fake {
         /// The environment it was made with: written to the harness as a line `env` at
         /// `begin` (C1), when set.
         pub environment: Option<Environment>,
-        /// The session's version the second marker is named for; none: every version.
-        pub marker_version: Option<String>,
+        /// A reply to an answer's write is to come (rule E): its `effect` is the request's
+        /// `resolved`; without, the write done.
+        pub replies: bool,
+        /// It has a read for "cannot be used now" (8.2): `ask` writes a line `ask` and says so.
+        pub reads: bool,
     }
 
     impl Fake {
@@ -86,10 +90,10 @@ pub mod fake {
             }
         }
 
-        fn prompt(&mut self, action: &str, text: &str, guide: Option<&Guide>, out: &mut Out) {
+        fn prompt(&mut self, entry: &str, text: &str, guide: Option<&Guide>, out: &mut Out) {
             match guide {
-                Some(g) => out.write(line(json!({"t": "prompt", "id": action, "text": text, "guide": g.text}))),
-                None => out.write(line(json!({"t": "prompt", "id": action, "text": text}))),
+                Some(g) => out.write(line(json!({"t": "prompt", "id": entry, "text": text, "guide": g.text}))),
+                None => out.write(line(json!({"t": "prompt", "id": entry, "text": text}))),
             }
         }
 
@@ -99,11 +103,19 @@ pub mod fake {
             }
         }
 
-        fn answer(&mut self, request: &HarnessRequest, payload: &Value, out: &mut Out) {
+        fn answer(&mut self, request: &HarnessRequest, payload: &Value, out: &mut Out) -> bool {
             // A reply of an id that two calls await could answer either: none is written.
             if self.requests.reply(request.instance) {
                 out.write(line(json!({"t": "answer", "req": request.id, "instance": request.instance, "payload": payload})));
             }
+            self.replies
+        }
+
+        fn ask(&mut self, reason: &str, out: &mut Out) -> bool {
+            if self.reads {
+                out.write(line(json!({"t": "ask", "reason": reason})));
+            }
+            self.reads
         }
 
         fn read(&mut self, bytes: &[u8], out: &mut Out) -> Vec<Fact> {
@@ -122,15 +134,6 @@ pub mod fake {
             }
         }
 
-        fn timer(&mut self, _: u32, _: &mut Out) -> Vec<Fact> {
-            Vec::new()
-        }
-
-        /// A line `waits`, each time it is called (C2).
-        fn waits(&mut self, out: &mut Out) {
-            out.write(line(json!({"t": "waits"})));
-        }
-
         fn leave(&mut self, out: &mut Out) {
             if let Some(b) = &self.leave {
                 out.write(b.clone());
@@ -139,14 +142,6 @@ pub mod fake {
 
         fn flush(&mut self, _: &mut Out) -> Vec<Fact> {
             self.held.take().map(|text| Fact::Output(Event { kind: "delta".into(), body: json!({"item": "m", "text": text}) })).into_iter().collect()
-        }
-
-        /// The fake harness's sessions are carried in `FAKE_SESSION` by what it starts.
-        fn second_marker(&self, version: Option<&str>, session: &str) -> Option<(String, String)> {
-            match &self.marker_version {
-                Some(v) if version != Some(v.as_str()) => None,
-                _ => Some(("FAKE_SESSION".into(), session.into())),
-            }
         }
 
         fn limits(&self) -> Limits {
@@ -178,10 +173,8 @@ pub mod fake {
                     usage: v.get("usage").cloned(),
                     diff: v.get("diff").cloned(),
                 },
-                "echo" => Fact::Echo { action: s("id"), turn: s("turn") },
-                "refused" => Fact::Refused { action: s("id"), error: s("error") },
-                "interrupted" => Fact::Interrupted { turn: s("turn") },
-                "nothing" => Fact::NothingToInterrupt { turn: s("turn") },
+                "echo" => Fact::Echo { entry: s("id"), turn: s("turn") },
+                "refused" => Fact::Refused { entry: s("id"), error: s("error") },
                 // The model's output in that turn: its row, then the fact that it began.
                 "output" => return vec![Fact::Output(Event { kind: "message".into(), body: json!({"item": "o", "text": s("text")}) }), Fact::ModelOutput { turn: s("turn") }],
                 "request" => Fact::Request(Box::new(Asked {
@@ -217,8 +210,6 @@ pub mod fake {
                     // None of that id owed one, or more than one: the frame names nothing.
                     None => return Vec::new(),
                 },
-                "proved" => Fact::Proved { instance: instance() },
-                "unproved" => Fact::Unproved { instance: instance() },
                 "answer_refused" => Fact::AnswerRefused { instance: instance() },
                 "say" => Fact::Output(Event { kind: "message".into(), body: json!({"item": "m", "text": s("text")}) }),
                 // A streamed piece of a message's text.
@@ -243,7 +234,7 @@ use serde_json::{Value, json};
 use crate::core::{Core, Effect, Input};
 use crate::file::{Loaded, Writer};
 use crate::launch::Launch;
-use crate::protocol::{FromDaemon, How, Request, ToDaemon, What};
+use crate::protocol::{Entry, EntryState, FromDaemon, Given, ToDaemon};
 
 pub const AGENT: &str = "a7";
 
@@ -292,22 +283,29 @@ pub fn launch(generation: u32, harness: &Path, daemon: &str, dir: &Path) -> Laun
     }
 }
 
-pub fn prompt(id: &str, generation: u32, text: &str) -> Request {
-    Request { action: id.into(), generation, what: What::Prompt { text: text.into() } }
+/// A delivery as the data service gives it (sidecar.md 3.4), with the order number of its
+/// kind (delivery.md section 5).
+pub fn given(id: &str, kind: &str, what: Value, order_no: u32, no: i64) -> Given {
+    Given { id: id.into(), kind: kind.into(), what, order_no, no, void: false, begun: false }
 }
 
-pub fn stop(id: &str, generation: u32, turn: u32) -> Request {
-    Request { action: id.into(), generation, what: What::Stop { turn } }
+/// A message from the user, written `no`-th.
+pub fn prompt(id: &str, no: i64, text: &str) -> Given {
+    given(id, "prompt", json!({"prompt": {"text": text}}), 1000, no)
 }
 
-/// A close of `generation`. Its action is `close:<thing>`, the id of that close's delivery
-/// (sidecar.md 3.4): each close is its own action; the sidecar reads ids as opaque.
-pub fn close(generation: u32) -> Request {
-    Request { action: format!("close:c{generation}"), generation, what: What::Close }
+pub fn stop(id: &str, generation: u32, turn: u32) -> Given {
+    given(id, "stop", json!({"stop": {"generation": generation, "turn": turn}}), 200, 0)
 }
 
-pub fn answer(id: &str, generation: u32, request: u64, option: &str) -> Request {
-    Request { action: id.into(), generation, what: What::Answer { request, answer: json!({"option": option}) } }
+/// A close of `generation`, whose id is `close:c<generation>`: each close is its own
+/// delivery; the sidecar reads ids as opaque.
+pub fn close(generation: u32) -> Given {
+    given(&format!("close:c{generation}"), "close", json!({"close": {"generation": generation}}), 100, 0)
+}
+
+pub fn answer(id: &str, generation: u32, request: u64, option: &str) -> Given {
+    given(id, "answer", json!({"answer": {"generation": generation, "request": request, "answer": {"option": option}}}), 300, 0)
 }
 
 /// The real core over a real file, with the fake adapter. The test is the loop: it gives one
@@ -319,7 +317,7 @@ pub struct Rig {
     _dir: Option<tempfile::TempDir>,
     /// Every frame sent, in order.
     pub sent: Vec<ToDaemon>,
-    /// Every write to the harness, parsed, with the action it carried.
+    /// Every write to the harness, parsed, with the entry it carried out.
     pub written: Vec<(Value, Option<String>)>,
     /// Every effect, in order.
     pub effects: Vec<Effect>,
@@ -345,6 +343,20 @@ impl Rig {
         let mut r = Rig::on(&path, generation);
         r._dir = Some(dir);
         r
+    }
+
+    /// A rig on a file of its own, with this fake adapter.
+    pub fn of(generation: u32, adapter: fake::Fake) -> Rig {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("output.sqlite");
+        let mut r = Rig::with(&path, generation, adapter);
+        r._dir = Some(dir);
+        r
+    }
+
+    /// Entry `id`'s bytes went into the harness's input whole.
+    pub fn wrote(&mut self, id: &str) -> Vec<Effect> {
+        self.step(Input::Written { entry: id.into() })
     }
 
     /// A rig on the file at `path`, which may hold earlier generations.
@@ -419,8 +431,8 @@ impl Rig {
     }
 
     /// What is reported was made durable first (sidecar.md 3.3), checked of every input: in
-    /// one input's effects no commit follows a frame that reports the state (`hello`, `head`, `take`),
-    /// and each reported head is the last committed sequence.
+    /// one input's effects no commit follows a frame that reports the state (`hello`, `head`,
+    /// `entry`), and each reported head is the last committed sequence.
     fn reported_after_durable(&mut self, effects: &[Effect]) {
         let mut reported = None;
         for (i, e) in effects.iter().enumerate() {
@@ -439,7 +451,7 @@ impl Rig {
                     assert_eq!(*head, self.head, "head is not the last seq committed before it: {effects:?}");
                     reported = Some(i);
                 }
-                Effect::Send(ToDaemon::Take { .. }) => reported = Some(i),
+                Effect::Send(ToDaemon::Entry(_)) => reported = Some(i),
                 _ => {}
             }
         }
@@ -466,7 +478,7 @@ impl Rig {
                 self.handed += 1;
                 self.sent.push(f.clone());
             }
-            Effect::Write { bytes, action } => self.written.push((serde_json::from_slice(bytes).unwrap(), action.clone())),
+            Effect::Write { bytes, entry } => self.written.push((serde_json::from_slice(bytes).unwrap(), entry.clone())),
             Effect::Exit(s) => self.exited = Some(*s),
             _ => {}
         }
@@ -487,39 +499,64 @@ impl Rig {
         self.step(Input::Frame(f))
     }
 
-    pub fn owed(&mut self, requests: Vec<Request>) -> Vec<Effect> {
-        self.frame(FromDaemon::Owed { requests })
-    }
-
-    pub fn ask(&mut self, request: Request) -> Vec<Effect> {
-        self.frame(FromDaemon::Ask { request })
+    pub fn give(&mut self, deliveries: Vec<Given>) -> Vec<Effect> {
+        self.frame(FromDaemon::Give { deliveries })
     }
 
     pub fn harness(&mut self, v: Value) -> Vec<Effect> {
         self.step(Input::Line(v.to_string().into_bytes()))
     }
 
-    /// Connected, `hello`, the first `owed` (empty), `events {after: 0}`, the harness started
+    /// Connected, `hello`, the first `give` (empty), `events {after: 0}`, the harness started
     /// and up.
     pub fn up(&mut self) {
         self.step(Input::Connected);
-        self.owed(vec![]);
+        self.give(vec![]);
         self.frame(FromDaemon::Events { after: 0 });
         self.step(Input::Spawned { pid: 1, start: Some(1), pgid: 1, sid: 1, boot: Some("b".into()) });
         self.harness(json!({"t": "up", "session": "s1", "model": "m", "version": "v"}));
     }
 
-    /// The outcomes sent for `action`, in order.
-    pub fn outcomes(&self, action: &str) -> Vec<How> {
+    /// The statements sent of entry `id`, in order.
+    pub fn stated(&self, id: &str) -> Vec<Entry> {
         self.sent.iter().filter_map(|f| match f {
-            ToDaemon::Outcome { action: a, how, again: false, .. } if a == action => Some(*how),
+            ToDaemon::Entry(e) if e.id == id => Some(e.clone()),
             _ => None,
         }).collect()
     }
 
-    /// The prompts written to the harness for `action`.
-    pub fn prompt_writes(&self, action: &str) -> usize {
-        self.written.iter().filter(|(v, _)| v["t"] == "prompt" && v["id"] == action).count()
+    /// The last statement sent of entry `id`.
+    pub fn last(&self, id: &str) -> Option<Entry> {
+        self.stated(id).pop()
+    }
+
+    /// The results stated of entry `id`, in order: `effect`, `not_done:<reason>`, `unknown`,
+    /// `taken_back`; and `todo`, `begun` for the statements before.
+    pub fn states(&self, id: &str) -> Vec<String> {
+        self.stated(id).iter().map(word).collect()
+    }
+
+    /// Entry `id` as the file has it: its state's word (as [`Rig::states`] spells it), its
+    /// start and turn. None when the file has no such entry.
+    pub fn kept(&self, id: &str) -> Option<(String, Option<u32>, Option<u32>)> {
+        let c = rusqlite::Connection::open_with_flags(&self.path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let row = c.query_row("SELECT state, result, reason, generation, turn FROM entry WHERE id = ?1", [id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?, r.get(3)?, r.get(4)?)));
+        match row {
+            Ok((state, result, reason, g, t)) => Some((kept_word(&state, result.as_deref(), reason.as_deref()), g, t)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => None,
+            Err(e) => panic!("{e}"),
+        }
+    }
+
+    /// The prompts written to the harness for entry `id`.
+    pub fn prompt_writes(&self, id: &str) -> usize {
+        self.written.iter().filter(|(v, _)| v["t"] == "prompt" && v["id"] == id).count()
+    }
+
+    /// The writes the core gave for entry `id`, as [`Input::Written`] would report them once
+    /// written whole: the test says when.
+    pub fn written_of(&self, id: &str) -> usize {
+        self.written.iter().filter(|(_, e)| e.as_deref() == Some(id)).count()
     }
 
     pub fn turn_ends(&self) -> Vec<ToDaemon> {
@@ -530,6 +567,26 @@ impl Rig {
         self.sent.clear();
         self.written.clear();
         self.effects.clear();
+    }
+}
+
+/// A statement's word: `todo`, `begun`, or the result, `not_done:<reason>` for `not_done`.
+pub fn word(e: &Entry) -> String {
+    match e.state {
+        EntryState::Todo => "todo".into(),
+        EntryState::Begun => "begun".into(),
+        EntryState::Ended => {
+            let result = serde_json::to_value(e.result).unwrap();
+            kept_word("ended", result.as_str(), e.reason.as_deref())
+        }
+    }
+}
+
+fn kept_word(state: &str, result: Option<&str>, reason: Option<&str>) -> String {
+    match (state, result, reason) {
+        ("ended", Some(r), Some(why)) => format!("{r}:{why}"),
+        ("ended", Some(r), None) => r.into(),
+        (s, ..) => s.into(),
     }
 }
 
@@ -729,6 +786,13 @@ pub mod program {
 
     use serde_json::{Value, json};
 
+    /// The one option of the requests `deaf` makes with `FAKE_ASKS`: long, so that each answer
+    /// line is about 370 bytes, shorter than `PIPE_BUF` (a write of one is never cut) and
+    /// enough of them fill a pipe.
+    pub fn long_option() -> String {
+        format!("accept-{}", "p".repeat(300))
+    }
+
     use super::fake;
 
     /// One `call` line, `METHOD PATH JSON` (the body may be left out): an HTTP/1.1 request to
@@ -759,12 +823,12 @@ pub mod program {
     /// `quick` (a turn that ends at once), `reply` (one in which the model says something,
     /// then it ends), `hold` (a turn that runs until stopped), `slow` (one
     /// that ends after 300 ms), `refuse` (an error reply), `gate` (a turn that ends, then it
-    /// reads nothing until the file `FAKE_GATE` holds a close's row, and logs how much then
+    /// reads nothing until the file `FAKE_GATE` holds a close begun, and logs how much then
     /// reaches it), `chatty` (it ignores TERM, keeps talking every 5 ms and outlives
     /// its input), `tool` (a command's item with its own process), `closein` (it closes its own
     /// input and lives on), `silent` (it reads the prompt and says nothing of it), `ask` (a
-    /// turn that opens a request with the options `accept` and `decline`, and proves the
-    /// answer it reads, then ends), `late` (it reads the prompt and says nothing until the file
+    /// turn that opens a request with the options `accept` and `decline`, says something of
+    /// the answer it reads, then ends), `late` (it reads the prompt and says nothing until the file
     /// named by `FAKE_RELEASE` exists, reading on meanwhile; then it says `started` and the
     /// echo and runs as `hold`: the window before the harness names its turn, decision 137),
     /// `released` (a turn that runs until the file `FAKE_RELEASE` exists, then the model says
@@ -1008,7 +1072,7 @@ pub mod program {
                             let until = Instant::now() + Duration::from_secs(60);
                             while Instant::now() < until {
                                 let seen = rusqlite::Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-                                    .and_then(|c| c.query_row("SELECT COUNT(*) FROM action WHERE kind = 'close'", [], |r| r.get::<_, i64>(0)))
+                                    .and_then(|c| c.query_row("SELECT COUNT(*) FROM entry WHERE kind = 'close' AND state <> 'todo'", [], |r| r.get::<_, i64>(0)))
                                     .unwrap_or(0);
                                 if seen > 0 {
                                     break;
@@ -1063,6 +1127,12 @@ pub mod program {
                             unsafe { libc::signal(libc::SIGTERM, termed as *const () as libc::sighandler_t) };
                             say(json!({"t": "started", "turn": t}));
                             say(json!({"t": "echo", "id": id, "turn": t}));
+                            // With `FAKE_ASKS=<n>`: n requests, each of the one option
+                            // [`long_option`], whose answers it never reads (K3a, L2).
+                            let asks = std::env::var("FAKE_ASKS").ok().and_then(|n| n.parse::<usize>().ok()).unwrap_or(0);
+                            for k in 0..asks {
+                                say(json!({"t": "request", "req": format!("q{k}"), "turn": t, "kind": "command", "summary": "run it", "options": [long_option()]}));
+                            }
                             say(json!({"t": "ended", "turn": t, "how": "completed"}));
                             let until = Instant::now() + Duration::from_secs(60);
                             while !TERMED.load(std::sync::atomic::Ordering::SeqCst) && Instant::now() < until {
@@ -1133,8 +1203,8 @@ pub mod program {
                                 let _ = o.flush();
                             });
                         }
-                        // A turn that asks (one request with two options), proves the answer it
-                        // reads and ends.
+                        // A turn that asks (one request with two options), says something of the
+                        // answer it reads and ends.
                         "ask" => {
                             say(json!({"t": "started", "turn": t}));
                             say(json!({"t": "echo", "id": id, "turn": t}));
@@ -1174,7 +1244,6 @@ pub mod program {
                 }
                 "answer" => {
                     if let Some(t) = asking.take() {
-                        say(json!({"t": "proved", "instance": v["instance"]}));
                         say(json!({"t": "output", "turn": t, "text": format!("answered {}", v["payload"])}));
                         say(json!({"t": "ended", "turn": t, "how": "completed"}));
                     }
@@ -1184,10 +1253,7 @@ pub mod program {
                     let mut running = running.lock().unwrap();
                     if running.as_deref() == Some(t.as_str()) {
                         *running = None;
-                        say(json!({"t": "interrupted", "turn": t}));
                         say(json!({"t": "ended", "turn": t, "how": "interrupted"}));
-                    } else {
-                        say(json!({"t": "nothing", "turn": t}));
                     }
                 }
                 _ => {}

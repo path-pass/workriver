@@ -750,7 +750,7 @@ fn an_exited_recorded_leader_does_not_hide_its_members() {
 
 /// The look a close takes of the harness `child` (its start 20), as the host takes it.
 fn close_look(child: &ChildHold, moment: crate::host::tied::Moment) -> Look {
-    crate::host::tied::look_for(ME, Daemon::fixed(Ok(daemon_id())), M, Some((child.clone(), Some(20))), moment, None)
+    crate::host::tied::look_for(ME, Daemon::fixed(Ok(daemon_id())), M, Some((child.clone(), Some(20))), moment)
 }
 
 /// The harness was reaped and its number came round: a new session and group of that number,

@@ -178,7 +178,7 @@ fn an_exited_leader_ties_by_its_session_not_its_tree() {
     t.add(101, 100, 101, 101, 2, Some(&[("HOME", "/h")]));
     t.add(102, 1, 102, 100, 3, None);
     let taken = |leader_lives: bool| {
-        let look = look_for(50, Daemon::fixed(Ok(Identity { pid: 40, start: 1, boot: "b".into() })), MARK, Some((ChildHold::new(100), Some(1))), Moment::Close { leader_lives }, None);
+        let look = look_for(50, Daemon::fixed(Ok(Identity { pid: 40, start: 1, boot: "b".into() })), MARK, Some((ChildHold::new(100), Some(1))), Moment::Close { leader_lives });
         Set::read(&t, look).unwrap().entries().iter().map(|e| (e.id().pid, e.ties().to_vec())).collect::<Vec<_>>()
     };
     let alive = taken(true);
@@ -203,7 +203,7 @@ fn failed_start() -> (workriver_sidecar::process::scripted::Scripted, workriver_
     t.add(50, 40, 50, 50, 1, Some(&[("WORKRIVER_AGENT", MARK)]));
     t.add(100, 50, 100, 100, 1, Some(&[("WORKRIVER_AGENT", MARK)]));
     t.add(101, 1, 101, 100, 2, None);
-    let look = look_for(50, Daemon::fixed(Ok(Identity { pid: 40, start: 1, boot: "b".into() })), MARK, Some((ChildHold::new(100), Some(1))), Moment::Close { leader_lives: true }, None);
+    let look = look_for(50, Daemon::fixed(Ok(Identity { pid: 40, start: 1, boot: "b".into() })), MARK, Some((ChildHold::new(100), Some(1))), Moment::Close { leader_lives: true });
     let set = Set::read(&t, look).unwrap();
     (t, set)
 }
@@ -256,8 +256,9 @@ fn os_pipe() -> (File, File) {
 #[test]
 fn closing_the_pipe_stops_every_write_and_keeps_the_input_open_until_its_end() {
     let (mut rd, wr) = os_pipe();
-    let mut p = Pipe::new(wr, Box::new(|_| {})).unwrap();
-    p.write(vec![b'x'; 300_000]);
+    let (tx, done) = std::sync::mpsc::channel();
+    let mut p = Pipe::new(wr, Box::new(|_| {}), Box::new(move |e| tx.send(e).unwrap())).unwrap();
+    p.write(vec![b'x'; 300_000], Some("prompt:m1/human".into()));
     // The write fills the pipe and blocks there, the harness reading nothing.
     let until = Instant::now() + Duration::from_secs(5);
     while p.written() == 0 && Instant::now() < until {
@@ -281,9 +282,34 @@ fn closing_the_pipe_stops_every_write_and_keeps_the_input_open_until_its_end() {
     };
     assert!(open, "the input ended at the fence");
     assert_eq!(got, written);
-    p.write(b"after\n".to_vec());
+    p.write(b"after\n".to_vec(), None);
     p.end();
     assert_eq!(rd.read(&mut buf).unwrap(), 0, "nothing after the fence, then the input's end");
+    // A write cut by the fence was never written whole: nothing says it was.
+    assert_eq!(done.try_recv(), Err(std::sync::mpsc::TryRecvError::Disconnected));
+}
+
+/// `Input::Written` (sidecar.md 14.1.3, "The removal", *Added*): a write that names an entry
+/// is reported once it is written whole, in order; one that names none is not.
+#[test]
+fn a_write_that_names_an_entry_is_reported_when_it_is_written_whole() {
+    let (mut rd, wr) = os_pipe();
+    let (tx, done) = std::sync::mpsc::channel();
+    let mut p = Pipe::new(wr, Box::new(|_| {}), Box::new(move |e| tx.send(e).unwrap())).unwrap();
+    p.write(b"one\n".to_vec(), Some("order:s1".into()));
+    p.write(b"two\n".to_vec(), None);
+    p.write(vec![b'x'; 300_000], Some("order:a1".into()));
+    assert_eq!(done.recv_timeout(Duration::from_secs(5)), Ok("order:s1".to_owned()));
+    // The large one fills the pipe: not reported until the harness has read it all.
+    assert_eq!(done.recv_timeout(Duration::from_millis(200)), Err(std::sync::mpsc::RecvTimeoutError::Timeout));
+    let mut buf = vec![0; 1 << 16];
+    let mut got = 0;
+    while got < 8 + 300_000 {
+        got += rd.read(&mut buf).unwrap();
+    }
+    assert_eq!(done.recv_timeout(Duration::from_secs(5)), Ok("order:a1".to_owned()));
+    p.end();
+    assert_eq!(done.recv_timeout(Duration::from_secs(5)), Err(std::sync::mpsc::RecvTimeoutError::Disconnected));
 }
 
 /// T2, pure (sidecar.md 14.1.2): the same set on a scripted table. A close's two moments send
@@ -308,7 +334,7 @@ fn t2_the_close_sends_to_single_processes_only() {
     for pid in [child, other, under] {
         t.edit(pid, |p| p.dies_at = None);
     }
-    let look = look_for(sidecar, Daemon::fixed(Ok(Identity { pid: daemon, start: 1, boot: "b".into() })), MARK, Some((ChildHold::new(harness), Some(1))), Moment::Close { leader_lives: true }, None);
+    let look = look_for(sidecar, Daemon::fixed(Ok(Identity { pid: daemon, start: 1, boot: "b".into() })), MARK, Some((ChildHold::new(harness), Some(1))), Moment::Close { leader_lives: true });
     let mut set = Set::read(&t, look).unwrap();
     for sig in [libc::SIGTERM, libc::SIGKILL] {
         set.rescan(&t);
@@ -374,10 +400,10 @@ fn join_uses_positive_evidence_that_replaces_a_transient_lookup_error() {
     t.add(201, 1, 100, 100, 2, Some(&[("WORKRIVER_AGENT", "ours")]));
     let child = ChildHold::new(100);
     *child.lock() = ChildState::Exited;
-    let first = look_for(50, Daemon::fixed(Err("temporarily unreadable".into())), "ours", Some((child.clone(), Some(1))), Moment::Died, None);
+    let first = look_for(50, Daemon::fixed(Err("temporarily unreadable".into())), "ours", Some((child.clone(), Some(1))), Moment::Died);
     let mut old = Set::read(&t, first).unwrap();
     assert_eq!(old.outcome(&t).unverifiable.len(), 1);
-    let later = look_for(50, probe_look().daemon, "ours", Some((child, Some(1))), Moment::Close { leader_lives: false }, None);
+    let later = look_for(50, probe_look().daemon, "ours", Some((child, Some(1))), Moment::Close { leader_lives: false });
     let new = Set::read(&t, later).unwrap();
     assert_eq!(new.outcome(&t).alive.len(), 1);
     old.join(new);

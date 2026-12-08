@@ -3,18 +3,17 @@
 //! that is not the record its kind writes (torn, of another type, a field missing or of the
 //! wrong type, a number out of its range) is unreadable, and an unreadable row is evidence of
 //! nothing (B3). The row as it is written and the row read back from the file go through the
-//! same function, so a replay sends exactly what was sent live, and the reader of a dead
-//! generation's evidence reads `used` rows through it too.
+//! same function, so a replay sends exactly what was sent live.
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::file::Row;
-use crate::protocol::{Added, Choice, CloseOutcome, How, Live, Pending, Settled, ToDaemon, TurnHow};
+use crate::protocol::{Added, Choice, CloseOutcome, Live, Pending, Settled, ToDaemon, TurnHow};
 
 /// The kinds whose rows may have a notice: a row of any other kind is never decoded for one.
-pub const KINDS: &[&str] = &["state", "stopped", "unusable", "usable", "outcome", "turn", "request", "settled", "notice", "compacted", "used", "closed"];
+pub const KINDS: &[&str] = &["state", "stopped", "unusable", "usable", "turn", "request", "settled", "notice", "compacted", "closed"];
 
 /// The body of `row` as the record `T`, whole, or nothing. Every record is a JSON object:
 /// a body of any other type is none (serde would read a record from an array).
@@ -45,12 +44,6 @@ struct UnusableBody {
 }
 
 #[derive(Deserialize)]
-struct OutcomeBody {
-    action: String,
-    how: How,
-}
-
-#[derive(Deserialize)]
 struct TurnBody {
     phase: String,
     how: Option<TurnHow>,
@@ -67,12 +60,6 @@ struct NoticeBody {
     text: String,
     level: String,
     show: Option<bool>,
-}
-
-#[derive(Deserialize)]
-struct UsedBody {
-    action: String,
-    turn: u32,
 }
 
 #[derive(Deserialize)]
@@ -108,10 +95,6 @@ pub fn notice_of(row: &Row) -> Option<ToDaemon> {
             ToDaemon::Unusable { seq, reason: b.reason, text: b.text }
         }
         "usable" => ToDaemon::Usable { seq },
-        "outcome" => {
-            let b: OutcomeBody = body(row)?;
-            ToDaemon::Outcome { seq, action: b.action, how: b.how, again: false }
-        }
         "turn" => {
             let b: TurnBody = body(row)?;
             if b.phase != "ended" {
@@ -134,10 +117,6 @@ pub fn notice_of(row: &Row) -> Option<ToDaemon> {
         "compacted" => {
             body::<Nothing>(row)?;
             ToDaemon::Compacted { seq }
-        }
-        "used" => {
-            let b: UsedBody = body(row)?;
-            ToDaemon::Used { seq, action: b.action, turn: b.turn }
         }
         // Never a clean close made of a damaged one (the empty lists and an unreadable list
         // differ).
