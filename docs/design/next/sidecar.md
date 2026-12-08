@@ -2634,11 +2634,16 @@ thread, so each try after it would put one more copy of the message before the m
 Codex adapter removes it, and nothing of the core, the frames or the trait knows:
 
 - **When.** A turn ended failed with an error of the list (8.2) read for that turn (the
-  end of another turn leaves it), the adapter gave no `ModelOutput` for it, and it is still
-  the tip: the adapter named no turn after it. Then
+  end of another turn leaves it), no item but the user's own (`userMessage`) started or
+  completed in it, and it is still the tip: the adapter named no turn after it. Then
   it writes `thread/revert {threadId, beforeTurnId: that turn}`. `beforeTurnId` removes
   that turn and every later one, and Codex can start a turn by itself (5.4): a turn that is
   no longer the tip is not reverted, and the try after it adds one copy.
+- **"No item" is wider than `ModelOutput`'s list** (5.2), and on purpose: a web search, or
+  a kind this adapter does not map, is work of the model that the revert would remove from
+  the thread while its rows stay in the agent's file. Such a turn is not reverted; its
+  message is still to do again (no `ModelOutput` was given for it), and the try adds one
+  copy of the prompt. The cautious branch: a copy may stay, work is never removed.
 - **The facts are not held.** `Unusable` and the turn's end go to the core at once, so the
   message is to do before anything else can happen. What the adapter holds is its own next
   write: **no `turn/start` is written while a revert has no reply**; the one asked for

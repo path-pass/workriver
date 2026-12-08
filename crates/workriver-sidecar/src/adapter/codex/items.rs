@@ -82,6 +82,9 @@ impl Codex {
             (_, false) => Some(other(native.clone())),
             (_, true) => None,
         };
+        // For the revert, any item but the user's own is the model's, on the list below or not
+        // (section 10): what no point showed takes the cautious branch.
+        self.turns.spoke_in(&turn);
         let mut facts: Vec<Fact> = made.into_iter().collect();
         if started && MODEL.contains(&kind) && self.turns.output_in(&turn) {
             facts.push(Fact::ModelOutput { turn });

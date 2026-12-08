@@ -753,6 +753,28 @@ fn a_turn_with_output_is_never_reverted() {
     assert!(l.calls("thread/revert").is_empty());
 }
 
+/// For the revert a turn spoke at any item but the user's own, started or completed, whether
+/// `ModelOutput` counts its kind or not (section 10): a web search, and a kind the adapter does
+/// not map (an invented one stands for any). Such a turn that fails "cannot be used now" is not
+/// reverted; its message is to do again, and one copy of the prompt stays in the thread. Red:
+/// work removed from the thread because its kind is not on `ModelOutput`'s list.
+#[test]
+fn a_turn_with_any_item_of_the_model_is_never_reverted() {
+    for kind in [json!({"type": "webSearch", "id": "ws", "query": "q"}), json!({"type": "collabAgentToolCall", "id": "cx"})] {
+        let mut l = rig(launch(None, None));
+        l.up(VERSION);
+        l.prompt("p1", "hello");
+        l.started_as("t1");
+        l.line(echo("started", "p1", "t1"));
+        l.line(item("started", "t1", kind.clone()));
+        l.line(item("completed", "t1", kind.clone()));
+        l.line(error_of("t1", usage_limit()));
+        l.line(failed_with("t1", usage_limit()));
+        assert!(l.calls("thread/revert").is_empty(), "{kind}");
+        assert_eq!(l.r.states("p1"), vec!["begun", "todo"], "{kind}");
+    }
+}
+
 /// `beforeTurnId` removes that turn and every later one: a failed turn that is no longer the
 /// tip (Codex started a turn of its own after it, 5.4) is not reverted. Red: a revert that
 /// would remove a later turn.

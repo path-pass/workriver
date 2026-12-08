@@ -6,7 +6,8 @@
 //! - [`wire`]: our calls, their replies, the encoding.
 //! - [`session`]: the handshake, the thread's start or resume.
 //! - [`turns`]: prompts, the harness turn's name, the interrupt, the turn's end, and the
-//!   revert of a turn that failed "cannot be used now" with no output (section 10).
+//!   revert of a turn that failed "cannot be used now" with no item but the user's own
+//!   (section 10).
 //! - [`items`]: items and deltas as event rows.
 //! - [`quota`]: the errors that say Codex cannot be used now, and the read that says it can
 //!   again (8.2).

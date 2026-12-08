@@ -2,8 +2,8 @@
 //! turn is named once per id, by whichever frame names it first (the echo and the success
 //! reply name it and end nothing); the interrupt, whose reply settles nothing; the end with the
 //! turn's last usage and diff. And the revert (section 10): a turn that failed "cannot be used
-//! now" with no output of the model, still the tip, is removed from the thread, so the try that
-//! follows puts one copy of the message before the model.
+//! now" in which no item but the user's own started or completed, still the tip, is removed
+//! from the thread, so the try that follows puts one copy of the message before the model.
 
 use std::collections::{HashMap, HashSet};
 
@@ -21,7 +21,8 @@ pub(super) struct Turns {
     named: HashSet<String>,
     /// The turn named last: the thread's tip, as far as this start has seen.
     tip: Option<String>,
-    /// The turns in which the model began an item of output.
+    /// The turns in which an item but the user's own started or completed, of any kind:
+    /// never reverted (section 10).
     spoke: HashSet<String>,
     /// The turns given `ModelOutput` since the last prompt's write: once per turn and prompt
     /// (5.2, 5.3).
@@ -52,11 +53,15 @@ impl Turns {
         self.named(turn).then(|| Fact::TurnStarted { turn: turn.to_owned() })
     }
 
-    /// The model began an item of output in `turn`: whether it is that turn's first since the
-    /// last prompt's write, which is evidence (5.2; a prompt that joins a turn, 5.3, gets it at
-    /// the turn's next item).
-    pub(super) fn output_in(&mut self, turn: &str) -> bool {
+    /// An item but the user's own started or completed in `turn`: the revert leaves the turn.
+    pub(super) fn spoke_in(&mut self, turn: &str) {
         self.spoke.insert(turn.to_owned());
+    }
+
+    /// The model began an item of `ModelOutput`'s list in `turn`: whether it is that turn's
+    /// first since the last prompt's write, which is evidence (5.2; a prompt that joins a turn,
+    /// 5.3, gets it at the turn's next item).
+    pub(super) fn output_in(&mut self, turn: &str) -> bool {
         self.told.insert(turn.to_owned())
     }
 }
