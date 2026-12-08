@@ -408,7 +408,7 @@ impl Port for Sqlite {
     }
 
     fn watch(&self, _: Own, f: Box<dyn Fn(ChatChanged) + Send + Sync>) {
-        self.on_commit(move |tables| {
+        self.on_commit(move |tables, _| {
             if Table::any_changed(TABLES, tables) {
                 f(ChatChanged { messages: tables.iter().any(|t| t.eq_ignore_ascii_case(MESSAGE.name)) });
             }

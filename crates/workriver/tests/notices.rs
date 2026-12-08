@@ -36,7 +36,7 @@ impl Commits {
     fn new(b: &Sqlite) -> Commits {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let s = Arc::clone(&seen);
-        b.on_commit(move |tables| s.lock().unwrap().push(tables.iter().map(|t| t.to_string()).collect()));
+        b.on_commit(move |tables, _| s.lock().unwrap().push(tables.iter().map(|t| t.to_string()).collect()));
         Commits(seen)
     }
 

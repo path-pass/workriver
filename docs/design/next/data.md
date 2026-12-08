@@ -93,8 +93,10 @@ a unit of work ([code.md](code.md) section 4.5), never through the connection.
 A write returns the caller's result. After commit, the SQLite backend's `on_commit` hook
 reports the tables the unit changed (as SQLite's update hook noted them) to the owners'
 adapters, which turn them into their owners' change notices: the kind of what changed, and
-nothing of where ([services.md](services.md) U21; [code.md](code.md) section 4.5). Nothing
-else of a write is captured for it.
+nothing of where ([services.md](services.md) U21; [code.md](code.md) section 4.5). Beside
+them it hands on what the unit raised (`Unit::raise`: a kind and a key, such as the agent a
+delivery row was written for, [runtime.md](runtime.md) 12.1); a unit that rolls back raised
+nothing. Nothing else of a write is captured for it.
 
 ## 5. Schema changes
 

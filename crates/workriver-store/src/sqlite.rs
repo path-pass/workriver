@@ -20,7 +20,15 @@ use crate::read::ReadHandle;
 use crate::registry::Schema;
 use crate::store::Store;
 
-type Listener = dyn Fn(&[&str]) + Send + Sync;
+type Listener = dyn Fn(&[&str], &[Raised]) + Send + Sync;
+
+/// What a unit raised for after its commit: a thing named by its kind and its key. It promises
+/// no row: what reads it afterwards finds the row or finds none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Raised {
+    pub kind: &'static str,
+    pub key: String,
+}
 
 thread_local! {
     static IN_CALLBACK: Cell<bool> = const { Cell::new(false) };
@@ -60,12 +68,21 @@ pub struct Sqlite {
 /// a view of the same connection, so the unit reads its own writes.
 pub struct Unit<'a> {
     view: View<'a>,
+    /// What this unit raised, handed to the listeners after its commit; dropped with the unit
+    /// when it rolls back or panics.
+    raised: Vec<Raised>,
 }
 
 impl<'a> Unit<'a> {
     /// The write connection, inside the store's transaction.
     pub fn conn(&self) -> &'a Connection {
         self.view.conn
+    }
+
+    /// Names `what` for the listeners of this unit's commit, in the order raised. A unit that
+    /// does not commit raises nothing.
+    pub fn raise(&mut self, what: Raised) {
+        self.raised.push(what);
     }
 }
 
@@ -99,18 +116,22 @@ impl Backend for Sqlite {
     /// Runs `f` once, in one write transaction.
     fn write<T, E: From<Fault>>(&self, f: impl Fn(&mut Unit<'_>) -> Result<T, E>) -> Result<T, E> {
         Callback::check()?;
+        let mut raised = Vec::new();
         let (out, tables) = {
             let store = self.store();
             match store.write(|conn| {
                 let _callback = Callback::enter();
-                f(&mut Unit { view: View { conn } }).map_err(Carried::Caller)
+                let mut unit = Unit { view: View { conn }, raised: Vec::new() };
+                let out = f(&mut unit).map_err(Carried::Caller)?;
+                raised = unit.raised;
+                Ok(out)
             }) {
                 Ok(done) => done,
                 Err(Carried::Store(e)) => return Err(Fault::from(e).into()),
                 Err(Carried::Caller(e)) => return Err(e),
             }
         };
-        self.tell(&tables);
+        self.tell(&tables, &raised);
         Ok(out)
     }
 
@@ -143,8 +164,9 @@ impl Sqlite {
     }
 
     /// Calls `f` after each commit, outside the lock and on the committing thread, with the
-    /// names of the tables whose rows it changed. A listener only passes the notice on.
-    pub fn on_commit(&self, f: impl Fn(&[&str]) + Send + Sync + 'static) {
+    /// names of the tables whose rows it changed and what its unit raised, in that order. A
+    /// listener only passes the notice on.
+    pub fn on_commit(&self, f: impl Fn(&[&str], &[Raised]) + Send + Sync + 'static) {
         self.listeners.write().unwrap_or_else(PoisonError::into_inner).push(Arc::new(f));
     }
 
@@ -162,16 +184,16 @@ impl Sqlite {
         self.store.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Calls every listener with `tables`, unless nothing changed. The listeners are taken
-    /// out first, so one may register another.
-    fn tell(&self, tables: &[String]) {
-        if tables.is_empty() {
+    /// Calls every listener with `tables` and `raised`, unless nothing changed and nothing was
+    /// raised. The listeners are taken out first, so one may register another.
+    fn tell(&self, tables: &[String], raised: &[Raised]) {
+        if tables.is_empty() && raised.is_empty() {
             return;
         }
         let listeners: Vec<Arc<Listener>> = self.listeners.read().unwrap_or_else(PoisonError::into_inner).clone();
         let tables: Vec<&str> = tables.iter().map(String::as_str).collect();
         for listener in listeners {
-            if let Err(payload) = catch_unwind(AssertUnwindSafe(|| listener(&tables))) {
+            if let Err(payload) = catch_unwind(AssertUnwindSafe(|| listener(&tables, raised))) {
                 let _ = writeln!(std::io::stderr().lock(), "workriver-store: a post-commit listener panicked");
                 // A listener can panic with its own type. Its destructor is listener code too.
                 if let Err(second) = catch_unwind(AssertUnwindSafe(|| drop(payload))) {
