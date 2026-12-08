@@ -100,7 +100,7 @@ const CASES: &[(&str, &[Action], &str)] = &[
     ("S2", &[A::SidecarState], "sidecar:its-agent"),
     ("S3", &[A::SidecarPendingAdded], "sidecar:its-agent"),
     ("S4", &[A::SidecarPendingSettled], "sidecar:its-agent"),
-    ("S5", &[A::SidecarOutcome], "sidecar:its-agent"),
+    ("S5", &[A::SidecarEntry], "sidecar:its-agent"),
     ("S6", &[A::SidecarTurnEnded], "sidecar:its-agent"),
     ("S7", &[A::SidecarClosed], "sidecar:its-agent"),
     ("S8", &[A::SidecarNotice], "sidecar:its-agent"),

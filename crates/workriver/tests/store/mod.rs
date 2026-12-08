@@ -10,10 +10,10 @@ const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
 // --- delivery ---
 
-/// The closes of `agent`'s generation `generation` withdrawn (`taken_back`), which no command
-/// does to a close: a test's way to an agent of another life at the same start.
-pub fn closes_withdrawn(c: &Connection, agent: &str, generation: u32) {
-    c.execute("UPDATE delivery SET state = 'taken_back' WHERE agent_id = ?1 AND generation = ?2 AND kind = 'close'", params![agent, generation]).unwrap();
+/// The closes of `agent`'s generation `generation` deleted, which no command does (rows only
+/// grow): a test's way to an agent of another life at the same start.
+pub fn closes_forgotten(c: &Connection, agent: &str, generation: u32) {
+    c.execute("DELETE FROM delivery WHERE agent_id = ?1 AND generation = ?2 AND kind = 'close'", params![agent, generation]).unwrap();
 }
 
 // --- agents ---

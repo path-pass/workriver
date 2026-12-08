@@ -66,7 +66,7 @@ use workriver_sidecar::protocol::{Decoded, ToDaemon};
 use workriver_unit::{Backend, Fault, FaultKind, Read};
 
 use crate::access::chat::{self as access_chat, Channel, Place, PlaceFacts, Recipient, Scope};
-use crate::delivery::{self, Deliveries, DeliveryStore, New, Order, Origin, Sender, State, Things};
+use crate::delivery::{self, Deliveries, DeliveryStore, New, Order, Origin, Sender, Things};
 use crate::access::{self, AccessStore, Action, AgentRef, AgentRow, BlindTask, Caller, End, Error, Principal, Role, Target, authorize};
 use crate::ids::{AgentId, Fresh, IntentId, MachineId, ProjectId, TaskId, ThingId};
 use crate::projects::{self, Here, Model, Project, ProjectState, ProjectsStore};
@@ -387,9 +387,9 @@ pub fn closes<B: AgentsStore + DeliveryStore>(b: &B, view: &B::View<'_>, a: &Age
 
 /// The closes of `generation` of `a`, read from its deliveries.
 pub fn closes_of<B: AgentsStore + DeliveryStore>(b: &B, view: &B::View<'_>, a: &Agent, generation: u32) -> Result<Closes, Fault> {
-    // The close that governs: of those written and not withdrawn (a close ends no other way
-    // than `effect`), the user's, else the first.
-    let arrived = match delivery::closes_of(b, view, &a.id, generation)?.into_iter().find(|d| matches!(d.state, State::Waiting | State::Begun | State::Effect)) {
+    // The close that governs: the user's, else the first written (`closes_of`'s order; a
+    // close is never taken back, and ends no other way than `effect`).
+    let arrived = match delivery::closes_of(b, view, &a.id, generation)?.into_iter().next() {
         Some(d) => Some(by_of(d.by.as_ref().ok_or_else(|| Fault::new(FaultKind::Broken, format!("the close {} names nobody who asked", d.thing)))?)),
         None => None,
     };
@@ -1025,7 +1025,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     pub fn frame(&self, c: &Caller<'_, B>, conn: Conn, frame: Decoded<ToDaemon>) -> Result<(AgentId, Event), Error> {
         let action = match &frame {
             Decoded::Known(ToDaemon::Hello(_)) => Action::SidecarHello,
-            Decoded::Known(ToDaemon::Entry(_)) => Action::SidecarOutcome,
+            Decoded::Known(ToDaemon::Entry(_)) => Action::SidecarEntry,
             Decoded::Known(ToDaemon::TurnEnded { .. }) => Action::SidecarTurnEnded,
             Decoded::Known(ToDaemon::Closed { .. }) => Action::SidecarClosed,
             Decoded::Known(_) | Decoded::Unknown { .. } => Action::SidecarState,

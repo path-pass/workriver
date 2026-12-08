@@ -193,9 +193,10 @@ impl Node {
         (a.state, a.closed_generation, a.close_outcome) = (state, closed.then_some(a.generation), closed.then(|| agents::CloseOutcome::default().json()));
         // A reader never sees a closed row without its close (X12 would take it for a close of
         // workriver's and start the manager again): a closed row is written in the unit of its
-        // close, carried out. The closes of that start before it count no more (withdrawn,
-        // which no command does: rows only grow).
-        super::store::closes_withdrawn(&self.raw(), id.as_str(), a.generation);
+        // close, carried out. The stand forgets the closes of that start written before: the
+        // life it sets is the start's whole story (no command removes a close: rows only grow,
+        // and a close is never taken back).
+        super::store::closes_forgotten(&self.raw(), id.as_str(), a.generation);
         if !closed {
             self.put_row(&a);
             return;
