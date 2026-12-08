@@ -97,9 +97,6 @@ pub trait Objects<B: Backend>: Send + Sync {
     /// The answer `d` carries, as its row holds it; none when that row is not in this copy
     /// yet (an answer always has one).
     fn answer(&self, view: &B::View<'_>, d: &Delivery) -> Result<Option<Answer>, Fault>;
-    /// The start counter a close records at its arrival (runtime.md 12.4): its agent's
-    /// intent's, or its project's for a manager, as it stands now.
-    fn start_try(&self, view: &B::View<'_>, close: &Delivery) -> Result<Option<i64>, Fault>;
 }
 
 /// Whether `agent`'s `generation` has something unsettled (runtime.md 12.4): a
@@ -120,13 +117,6 @@ pub fn unsettled<B: DeliveryStore>(b: &B, view: &B::View<'_>, agent: &AgentId, g
 /// besides (B1).
 pub fn governing_close<B: DeliveryStore>(b: &B, view: &B::View<'_>, agent: &AgentId, generation: u32) -> Result<Option<Delivery>, Fault> {
     b.governing_close(O, view, agent, generation)
-}
-
-/// Whether the user closed a manager of `project` by a close that stands (waiting,
-/// handed or carried out) at a start counter not below `start_try` (runtime.md 12.4, X12): read
-/// from the rows, so a close taken back leaves nothing behind.
-pub fn user_closed_manager<B: DeliveryStore>(b: &B, view: &B::View<'_>, project: &ProjectId, start_try: i64) -> Result<bool, Fault> {
-    b.user_closed(O, view, project, start_try)
 }
 
 /// An answer to `request` of `agent`'s `generation` took effect (4.1
@@ -584,9 +574,6 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
         if let Some(a) = &c.agent {
             d.agent = a.clone();
         }
-        if d.kind == Kind::Close {
-            d.closed_try = self.objects.start_try(B::view(unit), &d)?;
-        }
         if c.notify {
             self.notices.failed(unit, &d)?;
         }
@@ -630,7 +617,6 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
             no: 0,
             state: State::Waiting,
             reason: None,
-            closed_try: None,
         };
         self.arrive_row(unit, d, a.void)
     }
@@ -669,7 +655,6 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
             no: 0,
             state: State::Waiting,
             reason: None,
-            closed_try: None,
         };
         self.arrive_row(unit, d, false)
     }

@@ -63,10 +63,6 @@ pub struct Intent {
     /// Raised to start the team again.
     pub start_try: i64,
     pub start_by: Option<StartBy>,
-    /// The highest `start_try` the user asked for; 0 when the user asked for none. A start
-    /// by the manager that follows does not hide it (README 5.2: a teamlead the user closed
-    /// starts again only on a newer start by the user).
-    pub human_try: i64,
     pub close_note: Option<String>,
 }
 

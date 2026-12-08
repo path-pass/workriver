@@ -127,9 +127,6 @@ impl Objects<Sqlite> for Armed {
     fn answer(&self, view: &workriver_store::View<'_>, d: &Delivery) -> Result<Option<Answer>, workriver_unit::Fault> {
         self.objects.answer(view, d)
     }
-    fn start_try(&self, view: &workriver_store::View<'_>, close: &Delivery) -> Result<Option<i64>, workriver_unit::Fault> {
-        self.objects.start_try(view, close)
-    }
 }
 
 pub struct T {

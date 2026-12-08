@@ -573,9 +573,9 @@ impl Case {
         let lead = w.work().start_team(&intent).unwrap().expect("X1 starts the team");
         // The project's place on this machine, where its agents work.
         std::fs::create_dir_all(workriver::projects::project_dir(&data, &w.project)).unwrap();
-        // Only the team runs here: the manager was closed by the user, at a try no start
-        // since has passed.
-        w.n.set_life(&w.manager.id, "closed", true, Some(i64::from(u32::MAX)));
+        // Only the team runs here: the manager was closed by the user, and no request since
+        // is newer than its close.
+        w.n.set_life(&w.manager.id, "closed", true);
         let manager = w.manager.id.clone();
         let World { n, user, project, .. } = w;
         let users = Some(Users { user, project, manager: manager.clone() });
@@ -2899,11 +2899,6 @@ impl Case {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("shapes"), shapes.join("\n")).unwrap();
         std::fs::write(dir.join("shapes.now"), "").unwrap();
-        if self.state(m) == AgentState::Closed {
-            // The build's close stands at a try no start passes: the user's close is at the
-            // present one.
-            self.close_manager();
-        }
         workriver::projects::start_manager_again(self.n.b, &u.user, &u.project, |_| Ok(true)).unwrap();
         self.until("the manager claimed", || self.agent(m).generation > before);
         let g = self.agent(m).generation;
@@ -2917,11 +2912,10 @@ impl Case {
     }
 
     /// The user's close of the manager, as the stand-in records it (the page's close is not
-    /// built in this slice): closed by the human at the project's present try.
+    /// built in this slice): closed by the human, the mark taken up to the present request.
     fn close_manager(&self) {
         let u = self.users.as_ref().expect("a case built here");
-        let at = self.b().read(|v| workriver::projects::project(self.b(), v, &u.project)).unwrap().unwrap().start_try;
-        self.n.set_life(&u.manager, "closed", true, Some(at));
+        self.n.set_life(&u.manager, "closed", true);
     }
 }
 

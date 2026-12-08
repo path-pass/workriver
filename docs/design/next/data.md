@@ -339,6 +339,7 @@ Indexes (the SQLite backend's; **[two-way]**):
 |---|---|
 | (`agent_id`) where `state in ('waiting', 'begun')` | **What is not ended for an agent**: what a `give` carries, and the closes not ended, among them the one the machine service carries out for a start whose sidecar is dead ([runtime.md](runtime.md) sections 12.4, 12.6) |
 | (`agent_id`, `order_no`, `no`) where `kind = 'message'` and `state = 'waiting'` | An agent's waiting messages in their order, for the page |
+| (`agent_id`, `generation`) where `kind = 'close'` | **The closes of a start, ended or not**: who closed it, the user's close counting over the others ([runtime.md](runtime.md) 12.4), read where "closed by the user" decides a start (X1, X12; "Closed by the user, and the start requests" below). A start has one or two closes |
 
 `gate_receipt` and `order_receipt` (a sweep's only) are the inputs' ([inputs.md](inputs.md)
 section 1.2); an answer, a stop and a close have no receipt: their row is `delivery`.

@@ -33,7 +33,6 @@ const INTENT: Table = Table {
         "start_try",
         "start_by",
         "close_note",
-        "human_try",
         "size",
     ],
     key: &["id"],
@@ -96,7 +95,7 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
             project_id TEXT NOT NULL, no INTEGER NOT NULL, title TEXT NOT NULL, goal TEXT NOT NULL, state TEXT NOT NULL,
             rank INTEGER NOT NULL, machine_id TEXT, brief TEXT, lead_harness TEXT, lead_model TEXT,
             supersedes TEXT, split_from TEXT, start_try INTEGER NOT NULL, start_by TEXT, close_note TEXT,
-            human_try INTEGER NOT NULL, size TEXT);
+            size TEXT);
          CREATE INDEX intent_project ON intent(project_id, no);
          CREATE INDEX intent_rank ON intent(project_id, rank, no, id);
          CREATE INDEX intent_machine ON intent(machine_id, state);
@@ -209,7 +208,7 @@ fn first<R, T>(view: &View<'_>, sql: &str, args: impl workriver_store::rusqlite:
 
 // --- intent ---
 
-const INTENT_COLUMNS: &str = "id, project_id, no, title, goal, state, rank, machine_id, brief, lead_harness, lead_model, supersedes, split_from, start_try, start_by, close_note, human_try, size";
+const INTENT_COLUMNS: &str = "id, project_id, no, title, goal, state, rank, machine_id, brief, lead_harness, lead_model, supersedes, split_from, start_try, start_by, close_note, size";
 
 struct IntentRow {
     id: String,
@@ -228,7 +227,6 @@ struct IntentRow {
     start_try: i64,
     start_by: Option<String>,
     close_note: Option<String>,
-    human_try: i64,
     size: Option<String>,
 }
 
@@ -250,8 +248,7 @@ fn intent_row(r: &Row<'_>) -> SqlResult<IntentRow> {
         start_try: r.get(13)?,
         start_by: r.get(14)?,
         close_note: r.get(15)?,
-        human_try: r.get(16)?,
-        size: r.get(17)?,
+        size: r.get(16)?,
     })
 }
 
@@ -278,7 +275,6 @@ fn intent(r: IntentRow) -> Result<Intent, Fault> {
         split_from: opt(T, r.split_from, IntentId::parse)?,
         start_try: r.start_try,
         start_by,
-        human_try: r.human_try,
         close_note: r.close_note,
     })
 }
@@ -481,7 +477,7 @@ fn json<T: std::fmt::Display>(items: &[T]) -> String {
 
 /// A project's intents by rank, then number, then id: current attempts in a phase
 /// (`?2`: 0 any, 1 under way, 2 ended).
-const INTENTS: &str = "SELECT id, project_id, no, title, goal, state, rank, machine_id, brief, lead_harness, lead_model, supersedes, split_from, start_try, start_by, close_note, human_try, size
+const INTENTS: &str = "SELECT id, project_id, no, title, goal, state, rank, machine_id, brief, lead_harness, lead_model, supersedes, split_from, start_try, start_by, close_note, size
      FROM intent WHERE project_id = ?1
        AND NOT EXISTS (SELECT 1 FROM intent successor WHERE successor.supersedes = intent.id)
        AND (?2 = 0 OR (?2 = 1) = (state IN ('draft', 'delegated')))
@@ -526,8 +522,8 @@ impl Port for Sqlite {
             .execute(
                 &format!(
                     "INSERT INTO intent(id, created_at, updated_at, project_id, no, title, goal, state, rank, machine_id, brief,
-                                        lead_harness, lead_model, supersedes, split_from, start_try, start_by, close_note, human_try, size)
-                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)"
+                                        lead_harness, lead_model, supersedes, split_from, start_try, start_by, close_note, size)
+                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)"
                 ),
                 params![
                     i.id.as_str(),
@@ -546,7 +542,6 @@ impl Port for Sqlite {
                     i.start_try,
                     start_by(&i.start_by),
                     i.close_note,
-                    i.human_try,
                     i.size.map(Size::letter)
                 ],
             )
@@ -561,7 +556,7 @@ impl Port for Sqlite {
                 &format!(
                     "UPDATE intent SET updated_at = {NOW}, title = ?2, goal = ?3, state = ?4, rank = ?5, machine_id = ?6, brief = ?7,
                             lead_harness = ?8, lead_model = ?9, supersedes = ?10, split_from = ?11, start_try = ?12, start_by = ?13,
-                            close_note = ?14, human_try = ?15, size = ?16
+                            close_note = ?14, size = ?15
                      WHERE id = ?1"
                 ),
                 params![
@@ -579,7 +574,6 @@ impl Port for Sqlite {
                     i.start_try,
                     start_by(&i.start_by),
                     i.close_note,
-                    i.human_try,
                     i.size.map(Size::letter)
                 ],
             )
@@ -965,7 +959,6 @@ mod tests {
             split_from: None,
             start_try: 0,
             start_by: None,
-            human_try: 0,
             close_note: None,
         };
         b.write(|u| b.insert_intent(O, u, &intent)).unwrap();

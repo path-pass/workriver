@@ -321,12 +321,12 @@ impl Fx {
         assert!(w.work().make_gate_wait(&gate).unwrap(), "the gate waits");
         let finished = w.team("finished");
         let _ = w.work().finish_team(&finished.tl, &finished.intent, "what the team did").unwrap();
-        w.n.set_life(&finished.lead.id, "closed", false, None);
+        w.n.set_life(&finished.lead.id, "closed", false);
         let ended_project = projects::add_project(w.n.b, &w.here, &w.user, &workriver::agents::RoleRows(w.n.b), &NewProject { title: "ended".into(), manager: model("claude", None), lead: model("codex", None) }).unwrap();
         let ended_manager = w.n.put_agent(Role::Manager, &ended_project, None, &w.n.me, &model("claude", None));
         // Closed by the user at the project's try (0): X12 starts it no more until W6 raises
         // the try. A close of workriver's would be started again at the daemon's start.
-        w.n.set_life(&ended_manager.id, "closed", true, Some(0));
+        w.n.set_life(&ended_manager.id, "closed", true);
         w.n.raw().execute("UPDATE agent SET close_outcome = ?1 WHERE id = ?2", workriver_store::rusqlite::params![CLOSE_OUTCOME, worker_row.id.as_str()]).unwrap();
         let worker = (worker_row, worker_caller);
         extra(&w, &team, &worker);
@@ -1632,7 +1632,7 @@ fn live_and_closed_agents_are_read_apart_and_whole() {
     let fx = Fx::with(|w, team, _| {
         for _ in 0..60 {
             let a = w.n.put_agent(Role::Worker, &w.project, Some(&team.intent), &w.n.me, &model("codex", None));
-            w.n.set_life(&a.id, "closed", false, None);
+            w.n.set_life(&a.id, "closed", false);
         }
     });
     let (fx, s, user) = serve_fx(fx);
@@ -2673,7 +2673,7 @@ fn t14_to_t17_and_t1_a_teamleads_agents_and_its_finish_through_http() {
     let mut stopped = None;
     let fx = Fx::with(|w, team, _| {
         let (a, _) = w.worker(team, &model("claude", None));
-        w.n.set_life(&a.id, "stopped", false, None);
+        w.n.set_life(&a.id, "stopped", false);
         stopped = Some(a.id);
     });
     let stopped = stopped.unwrap().as_str().to_string();

@@ -142,7 +142,7 @@ fn w15_superseding_is_one_unit_and_the_new_teamlead_reads_the_old_intent() {
     // R4: the new intent's teamlead reads the intent it supersedes; a worker does not.
     w.work().delegate(&w.mc, &new, &w.n.me, None, None).unwrap();
     let lead = w.work().start_team(&new).unwrap().unwrap();
-    w.n.set_life(&lead, "running", false, None);
+    w.n.set_life(&lead, "running", false);
     let tl = w.n.caller_of(&w.n.stand_agent(&lead));
     assert_eq!(w.n.b.read(|v| work::show_intent(w.n.b, v, &tl, &old.intent)).unwrap().id, old.intent);
     let worker = w.n.put_agent(Role::Worker, &w.project, Some(&new), &w.n.me, &model("codex", None));
@@ -208,7 +208,7 @@ fn x11_a_failed_launch_fails_the_team_and_w13_starts_it_again() {
     // W13 before anything failed or stopped: refused.
     invalid(w.work().start_team_again(&w.user, &id), "neither closed nor stopped");
     w.launched(&id, Err("codex is not installed"));
-    w.n.set_life(&lead, "stopped", false, None);
+    w.n.set_life(&lead, "stopped", false);
     let team = team_of(&w, &id).unwrap();
     assert_eq!((team.state, team.fail_reason.as_deref()), (TeamState::Failed, Some("codex is not installed")));
     // A teamlead or a worker may not start it again; the manager may.
@@ -229,18 +229,38 @@ fn x11_a_failed_launch_fails_the_team_and_w13_starts_it_again() {
 fn w13_what_the_user_closed_only_the_user_starts_again() {
     let w = World::new();
     let t = w.team("one");
-    w.n.set_life(&t.lead.id, "closed", true, Some(0));
+    w.n.set_life(&t.lead.id, "closed", true);
     invalid(w.work().start_team_again(&w.mc, &t.intent), "only the user");
     // A raise by the manager (made before the user's close, say) does not start it either.
-    w.n.set_life(&t.lead.id, "stopped", false, None);
+    w.n.set_life(&t.lead.id, "stopped", false);
     w.work().start_team_again(&w.mc, &t.intent).unwrap();
-    w.n.set_life(&t.lead.id, "closed", true, Some(0));
+    w.n.set_life(&t.lead.id, "closed", true);
     assert_eq!(w.work().start_team(&t.intent).unwrap(), None);
     // The user's newer start does.
     assert_eq!(w.work().start_team_again(&w.user, &t.intent).unwrap(), 2);
     assert_eq!(w.work().start_team(&t.intent).unwrap(), Some(t.lead.id.clone()));
     // The team was working: it stays working while its teamlead starts again.
     assert_eq!(team_of(&w, &t.intent).unwrap().state, TeamState::Working);
+}
+
+#[test]
+fn x1_a_teamlead_the_user_closed_is_not_started_again_when_its_close_has_ended_effect_and_a_newer_request_starts_it() {
+    let w = World::new();
+    let t = w.team("one");
+    // A request not taken up yet (the manager's, while the teamlead was stopped): the user's
+    // close takes the mark up to it.
+    w.n.set_life(&t.lead.id, "stopped", false);
+    w.work().start_team_again(&w.mc, &t.intent).unwrap();
+    w.n.set_life(&t.lead.id, "closed", true);
+    let state: String = w.n.raw().query_row("SELECT state FROM delivery WHERE kind = 'close' AND agent_id = ?1", [t.lead.id.as_str()], |r| r.get(0)).unwrap();
+    assert_eq!(state, "effect", "the close has ended: no read of the closes not ended sees it");
+    let generation = w.n.row_of(&t.lead.id).generation;
+    assert_eq!(w.work().start_team(&t.intent).unwrap(), None, "the mark: no request is newer than the user's close");
+    assert_eq!(w.n.row_of(&t.lead.id).generation, generation);
+    // The user's request, newer than the close, starts it.
+    w.work().start_team_again(&w.user, &t.intent).unwrap();
+    assert_eq!(w.work().start_team(&t.intent).unwrap(), Some(t.lead.id.clone()), "a start request newer than the close starts it");
+    assert_eq!(w.n.row_of(&t.lead.id).generation, generation + 1);
 }
 
 #[test]
@@ -260,9 +280,9 @@ fn x2_stops_the_team_of_an_abandoned_intent_and_names_its_agents_to_close() {
     assert_eq!(close, want);
     assert_eq!(team_of(&w, &t.intent).unwrap().state, TeamState::Stopped);
     // The closes are found again from the rows: run again, it names those still not closed.
-    w.n.set_life(&worker.id, "closed", false, None);
+    w.n.set_life(&worker.id, "closed", false);
     assert_eq!(w.work().stop_team(&t.intent).unwrap(), vec![t.lead.id.clone()]);
-    w.n.set_life(&t.lead.id, "closed", false, None);
+    w.n.set_life(&t.lead.id, "closed", false);
     assert!(w.work().stop_team(&t.intent).unwrap().is_empty());
     assert!(w.work().teams_to_stop().unwrap().is_empty());
 }
@@ -430,7 +450,7 @@ fn t6_to_t9_a_task_is_assigned_started_and_delivered_with_a_note() {
     let (stranger, _) = w.worker(&u, &model("codex", None));
     not_allowed(w.work().assign(&t.tl, &task, &stranger.id));
     let (gone, _) = w.worker(&t, &model("codex", None));
-    w.n.set_life(&gone.id, "closed", false, None);
+    w.n.set_life(&gone.id, "closed", false);
     invalid(w.work().assign(&t.tl, &task, &gone.id), "is closed");
     let gate = w.task(&t, Kind::Gate, None);
     invalid(w.work().assign(&t.tl, &gate, &worker.id), "gate");
@@ -575,7 +595,7 @@ fn t6a_makes_a_blind_reviews_worker_and_gives_it_the_review_in_one_unit() {
     let rc = w.n.caller_of(&w.n.stand_agent(&made));
     assert_eq!(w.n.bind(&rc).unwrap(), workriver::access::Who::BlindWorker);
     // Once assigned the review keeps that worker, even closed.
-    w.n.set_life(&made, "closed", false, None);
+    w.n.set_life(&made, "closed", false);
     invalid(w.work().assign_new(&t.tl, &blind, &NewWorker { name: "again".into(), ..new.clone() }), "not a blind review waiting for its worker");
 }
 
@@ -684,9 +704,9 @@ fn t1_team_finish_is_refused_until_everything_is_settled() {
     // A live worker; a launch under way.
     let (worker, _) = w.worker(&t, &model("codex", None));
     invalid(w.work().finish_team(&t.tl, &t.intent, "h"), "not closed");
-    w.n.set_life(&worker.id, "starting", false, None);
+    w.n.set_life(&worker.id, "starting", false);
     invalid(w.work().finish_team(&t.tl, &t.intent, "h"), "Starting");
-    w.n.set_life(&worker.id, "closed", false, None);
+    w.n.set_life(&worker.id, "closed", false);
     // A merge request with no result and not withdrawn.
     let code = w.line(&t, Some(&w.remote));
     let _ = w.work().close_line(&t.tl, &code, "h").unwrap();
@@ -717,7 +737,7 @@ fn after_team_finish_everything_that_adds_work_is_fenced() {
     w.work().drop_task(&t.tl, &todo).unwrap();
     let review = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..new_task(Kind::Review, "b") }).unwrap();
     w.work().drop_task(&t.tl, &review).unwrap();
-    w.n.set_life(&worker.id, "closed", false, None);
+    w.n.set_life(&worker.id, "closed", false);
     let _ = w.work().finish_team(&t.tl, &t.intent, "done").unwrap();
     invalid(w.work().add_task(&t.tl, &t.intent, &new_task(Kind::Implement, "late")), "not working");
     invalid(w.work().add_line(&t.tl, &t.intent, &NewLine { title: "late".into(), ..NewLine::default() }), "not working");
@@ -729,7 +749,7 @@ fn after_team_finish_everything_that_adds_work_is_fenced() {
     invalid(w.merges().request(&t.tl, &code, "feat/x", "c0ffee"), "not working");
     invalid(w.work().finish_team(&t.tl, &t.intent, "again"), "not working");
     // Nothing starts a finished team again.
-    w.n.set_life(&t.lead.id, "stopped", false, None);
+    w.n.set_life(&t.lead.id, "stopped", false);
     assert_eq!(w.work().start_team(&t.intent).unwrap(), None);
 }
 
@@ -739,7 +759,7 @@ fn a_finish_and_a_launch_one_wins_in_either_order() {
     let w = World::new();
     let t = settled(&w);
     let (worker, _) = w.worker(&t, &model("codex", None));
-    w.n.set_life(&worker.id, "starting", false, None);
+    w.n.set_life(&worker.id, "starting", false);
     invalid(w.work().finish_team(&t.tl, &t.intent, "h"), "not closed");
     // The finish first: the fence refuses what adds work after it.
     let w = World::new();
@@ -758,9 +778,9 @@ fn w17_intent_done_needs_the_finished_team_every_agent_closed_and_no_approval() 
     invalid(w.work().done(&w.mc, &t.intent, None), "has not finished");
     let _ = w.work().finish_team(&t.tl, &t.intent, "done").unwrap();
     // An agent not closed.
-    w.n.set_life(&t.lead.id, "running", false, None);
+    w.n.set_life(&t.lead.id, "running", false);
     invalid(w.work().done(&w.mc, &t.intent, None), "not closed");
-    w.n.set_life(&t.lead.id, "closed", false, None);
+    w.n.set_life(&t.lead.id, "closed", false);
     // A pending approval.
     w.n.flag(&format!("pending:{}", t.intent), true);
     invalid(w.work().done(&w.mc, &t.intent, None), "pending");
@@ -850,7 +870,7 @@ fn x2_a_kill_between_stopped_and_the_closes_finds_every_agent_again() {
     both.sort();
     assert_eq!(again, both);
     assert_eq!(w.work().teams_to_stop().unwrap(), vec![t.intent.clone()]);
-    w.n.set_life(&worker.id, "closed", false, None);
+    w.n.set_life(&worker.id, "closed", false);
     assert_eq!(w.work().stop_team(&t.intent).unwrap(), vec![t.lead.id.clone()]);
 }
 
@@ -865,7 +885,7 @@ fn x1_a_second_start_request_after_the_claim_is_refused_and_makes_no_second_laun
     let work = w.n.work(&here);
     let lead = work.start_team(&id).unwrap().unwrap();
     w.n.b.write(|u| work::launched(w.n.b, u, &here.me, &id, Err("no harness"))).unwrap();
-    w.n.set_life(&lead, "stopped", false, None);
+    w.n.set_life(&lead, "stopped", false);
     w.work().start_team_again(&w.user, &id).unwrap();
     assert_eq!(work.start_team(&id).unwrap(), Some(lead.clone()));
     invalid(w.work().start_team_again(&w.user, &id), "neither closed nor stopped");
@@ -882,14 +902,14 @@ fn x11_a_failed_restart_of_a_working_teams_teamlead_keeps_the_team_working_with_
     // Robustness P2-2, code review P2 (X1/X11).
     let w = World::new();
     let t = w.team("one");
-    w.n.set_life(&t.lead.id, "stopped", false, None);
+    w.n.set_life(&t.lead.id, "stopped", false);
     w.work().start_team_again(&w.user, &t.intent).unwrap();
     assert_eq!(w.work().start_team(&t.intent).unwrap(), Some(t.lead.id.clone()));
     w.launched(&t.intent, Err("harness unavailable"));
     let team = team_of(&w, &t.intent).unwrap();
     assert_eq!((team.state, team.fail_reason.as_deref()), (TeamState::Working, Some("harness unavailable")));
     // The next claim empties the reason.
-    w.n.set_life(&t.lead.id, "stopped", false, None);
+    w.n.set_life(&t.lead.id, "stopped", false);
     w.work().start_team_again(&w.user, &t.intent).unwrap();
     w.work().start_team(&t.intent).unwrap().unwrap();
     assert_eq!(team_of(&w, &t.intent).unwrap().fail_reason, None);
@@ -914,14 +934,14 @@ fn w13_is_refused_for_an_ended_team_and_for_a_manager_after_the_users_close() {
     let w = World::new();
     let t = w.team("one");
     let _ = w.work().finish_team(&t.tl, &t.intent, "handoff").unwrap();
-    w.n.set_life(&t.lead.id, "closed", false, None);
+    w.n.set_life(&t.lead.id, "closed", false);
     invalid(w.work().start_team_again(&w.user, &t.intent), "Finished");
     // A failed team whose teamlead the user closed: the manager may not, the user may.
     let id = w.intent("two");
     w.work().delegate(&w.mc, &id, &w.n.me, None, None).unwrap();
     let lead = w.work().start_team(&id).unwrap().unwrap();
     w.launched(&id, Err("no harness"));
-    w.n.set_life(&lead, "closed", true, Some(0));
+    w.n.set_life(&lead, "closed", true);
     invalid(w.work().start_team_again(&w.mc, &id), "only the user");
     assert_eq!(w.work().start_team_again(&w.user, &id).unwrap(), 1);
 }
@@ -1071,7 +1091,7 @@ fn failed_on_b(w: &World) -> (Here, IntentId, workriver::ids::AgentId) {
     let here = Here { me: mid(B) };
     let lead = w.n.work(&here).start_team(&id).unwrap().unwrap();
     w.n.b.write(|u| work::launched(w.n.b, u, &here.me, &id, Err("no harness"))).unwrap();
-    w.n.set_life(&lead, "stopped", false, None);
+    w.n.set_life(&lead, "stopped", false);
     (here, id, lead)
 }
 
@@ -1085,7 +1105,7 @@ fn x1_a_retry_after_the_launch_completed_is_refused() {
     w.work().start_team_again(&w.user, &id).unwrap();
     assert_eq!(w.n.work(&here).start_team(&id).unwrap(), Some(lead.clone()));
     w.n.b.write(|u| work::launched(w.n.b, u, &here.me, &id, Ok(()))).unwrap();
-    w.n.set_life(&lead, "running", false, None);
+    w.n.set_life(&lead, "running", false);
     // A second retry, as from a page that still shows the failed team.
     invalid(w.work().start_team_again(&w.user, &id), "neither closed nor stopped");
     assert_eq!(w.n.work(&here).start_team(&id).unwrap(), None);
@@ -1172,7 +1192,7 @@ fn x1_the_users_start_after_the_users_close_is_not_hidden_by_a_managers_later_on
         for together in [true, false] {
             let w = World::new();
             let (here, id, lead) = failed_on_b(&w);
-                    w.n.set_life(&lead, "closed", true, Some(0));
+                    w.n.set_life(&lead, "closed", true);
             let mut claims = Vec::new();
             let order = if user_first { [&w.user, &w.mc] } else { [&w.mc, &w.user] };
             for c in order {
@@ -1207,7 +1227,7 @@ fn x1_a_managers_start_after_the_users_close_is_refused_and_starts_nothing() {
     // on the start list until the user's request.
     let w = World::new();
     let (here, id, lead) = failed_on_b(&w);
-    w.n.set_life(&lead, "closed", true, Some(0));
+    w.n.set_life(&lead, "closed", true);
     invalid(w.work().start_team_again(&w.mc, &id), "only the user starts it again");
     assert_eq!(w.n.work(&here).start_team(&id).unwrap(), None);
     assert!(w.n.work(&here).teams_to_start().unwrap().is_empty());
@@ -1327,7 +1347,7 @@ fn x1_a_teamlead_starting_or_running_only_takes_tried_up() {
     assert_eq!(team_of(&w, &id).unwrap().tried, intent_of(&w, &id).start_try);
     // Running: the same.
     w.launched(&id, Ok(()));
-    w.n.set_life(&lead, "running", false, None);
+    w.n.set_life(&lead, "running", false);
     raise();
     assert_eq!(w.work().start_team(&id).unwrap(), None);
     assert_eq!(team_of(&w, &id).unwrap().tried, intent_of(&w, &id).start_try);

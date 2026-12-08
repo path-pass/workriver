@@ -234,7 +234,7 @@ pub fn work_facts(a: &Agent, c: &Closes) -> AgentFacts {
         AgentState::Lost => Life::Lost,
         AgentState::Closed => Life::Closed,
     };
-    let close = c.closed().then(|| CloseArrived { by_human: c.by() == By::Human, at_try: c.at_try(), accounted: c.accounted });
+    let close = c.closed().then(|| CloseArrived { by_human: c.by() == By::Human, accounted: c.accounted });
     let asked = a.harness.as_ref().map(|h| Model { harness: h.clone(), model: a.model.clone() });
     AgentFacts { agent: reference(a), life, close, asked, runs_model: a.runs_model.clone(), blind: a.blind.clone() }
 }
@@ -293,12 +293,24 @@ fn new_generation<B: AgentsStore + AccessStore + DeliveryStore>(b: &B, unit: &mu
     Ok(a)
 }
 
-/// The start counter a close records: its intent's, or its project's for a manager.
-fn start_try<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, a: &Agent) -> Result<Option<i64>, Error> {
-    Ok(match &a.intent {
-        Some(i) => work::intent(b, view, i)?.map(|i| i.start_try),
-        None => projects::project(b, view, &a.project)?.map(|p| p.start_try),
-    })
+/// The user's close of `a`, in the unit that writes it, takes the mark up to the request
+/// (data.md 6.1, "Closed by the user, and the start requests"): a manager's `launch_try` to
+/// its project's `start_try`, a teamlead's team's `tried` to its intent's `start_try`. So
+/// what the user closed is started again only by a request newer than the close, which
+/// after it only the user may make (W6, W13). The unit that writes the user's close of an
+/// agent (W29) calls it; nothing else writes the mark but a claim.
+pub fn user_closes<B: AgentsStore + WorkStore + ProjectsStore>(b: &B, unit: &mut B::Unit<'_>, agent: &AgentId) -> Result<(), Error> {
+    let view = B::view(unit);
+    let a = b.agent(O, view, agent)?.ok_or_else(|| broken(format!("agent {agent} is not here")))?;
+    match (&a.role, &a.intent, &a.machine) {
+        (Role::Manager, None, _) => {
+            let pr = projects::project(b, view, &a.project)?.ok_or_else(|| broken(format!("the project of manager {} is not here", a.id)))?;
+            b.update_agent(O, unit, &Agent { launch_try: Some(pr.start_try), ..a })?;
+        }
+        (Role::Teamlead, Some(i), Some(m)) => work::take_tried_up(b, unit, i, m)?,
+        _ => {}
+    }
+    Ok(())
 }
 
 /// What arrived of closes for one generation of an agent, read from its delivery rows (runtime.md 12.4: there is no fence), beside what the agent's row records of the
@@ -306,9 +318,8 @@ fn start_try<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, a: &Agent)
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Closes {
     /// A close of that generation arrived and was not withdrawn: who sent it (the user's when
-    /// one of them is the user's, else the first to arrive) and the start counter its arrival
-    /// recorded.
-    pub arrived: Option<(By, Option<i64>)>,
+    /// one of them is the user's, else the first to arrive).
+    pub arrived: Option<By>,
     /// The close of that generation is accounted for: its outcome is in the row.
     pub accounted: bool,
 }
@@ -327,12 +338,7 @@ impl Closes {
 
     /// Who closed it: the close that arrived; workriver for a `closed` nobody sent.
     pub fn by(&self) -> By {
-        self.arrived.as_ref().map_or(By::Workriver, |(b, _)| b.clone())
-    }
-
-    /// The start counter the close recorded at its arrival.
-    pub fn at_try(&self) -> Option<i64> {
-        self.arrived.as_ref().and_then(|(_, t)| *t)
+        self.arrived.clone().unwrap_or(By::Workriver)
     }
 }
 
@@ -352,7 +358,7 @@ pub fn closes<B: AgentsStore + DeliveryStore>(b: &B, view: &B::View<'_>, a: &Age
 
 /// The closes of `generation` of `a`, read from its deliveries.
 pub fn closes_of<B: AgentsStore + DeliveryStore>(b: &B, view: &B::View<'_>, a: &Agent, generation: u32) -> Result<Closes, Fault> {
-    let arrived = delivery::governing_close(b, view, &a.id, generation)?.map(|d| (by_of(&d.by), d.closed_try));
+    let arrived = delivery::governing_close(b, view, &a.id, generation)?.map(|d| by_of(&d.by));
     Ok(Closes { arrived, accounted: a.closed_generation == Some(generation) && a.close_outcome.is_some() })
 }
 
@@ -373,11 +379,11 @@ pub fn may_claim<B: AgentsStore + DeliveryStore>(b: &B, view: &B::View<'_>, a: &
     Ok(claimable(a, &closes(b, view, a)?) && !delivery::unsettled(b, view, &a.id, a.generation, a.accounted())?)
 }
 
-/// X12's predicate: the project's manager is to run, its project open, unless the user closed
-/// it and has not started it again: a close of the user's on P that stands, at a start counter
-/// not below the project's (read from the rows; a close taken back leaves nothing behind).
-fn manager_wanted<B: DeliveryStore>(b: &B, view: &B::View<'_>, project: &Project) -> Result<bool, Fault> {
-    Ok(project.state == ProjectState::Open && !delivery::user_closed_manager(b, view, &project.id, project.start_try)?)
+/// X12: a manager closed by the user (a close of the user's of its present start, read over
+/// its closes ended or not) is started again only by a request newer than the close: the
+/// project's `start_try` above its `launch_try`, the mark the close took up (data.md 6.1).
+fn user_closed_since<B: AgentsStore + DeliveryStore>(b: &B, view: &B::View<'_>, m: &Agent, project: &Project) -> Result<bool, Fault> {
+    Ok(closes(b, view, m)?.by() == By::Human && Some(project.start_try) <= m.launch_try)
 }
 
 // --- facts for other modules, in their own unit or view ---
@@ -891,8 +897,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     /// never `lost`) and for which no close is accepted: a new generation, to be spawned by
     /// X25. A teamlead only while its team is `working` and its last start did not fail (that
     /// one is left to `intent start-again`); a manager only while its project is open and runs
-    /// it on this machine, the user did not close it since the project's last start, and its
-    /// last launch did not fail (that one waits for `project start-again`: X12). A worker is
+    /// it on this machine and its last launch did not fail (that one waits for `project start-again`: X12). A worker is
     /// not recovered: its teamlead decides. For each, whether it was recovered.
     pub fn recover(&self) -> Result<Each<AgentId, bool>, Error> {
         let dead = self.b.read(|view| Ok::<_, Error>(self.b.in_states(O, view, self.me(), &[AgentState::Stopped])?))?;
@@ -909,7 +914,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
                         _ => return Ok(false),
                     },
                     (Role::Manager, None) => match projects::project(self.b, view, &a.project)? {
-                        Some(pr) if &pr.machine == self.me() && manager_wanted(self.b, view, &pr)? => Some(pr.start_try),
+                        Some(pr) if &pr.machine == self.me() && pr.state == ProjectState::Open => Some(pr.start_try),
                         _ => return Ok(false),
                     },
                     _ => return Ok(false),
@@ -929,7 +934,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     /// X12, the start: each open project of this machine
     /// (its `machine_id`, data.md 2) has its manager
     /// claimed unless the user closed it and has not started it again (a close of the user's
-    /// on P that stands, its `closed_try` not below `start_try`: [`manager_wanted`]): a new generation of the row
+    /// of its present start, and no request newer than it: [`user_closed_since`]): a new generation of the row
     /// made with the project, when it was never started or is closed with its close accounted
     /// for, or of one whose
     /// launch failed once `project start-again` raised the try past that launch's. One that
@@ -943,7 +948,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
                 let view = B::view(unit);
                 let Some(pr) = projects::project(self.b, view, project)? else { return Ok(None) };
                 // Only on the machine the project names (data.md 2; X12).
-                if &pr.machine != me || !manager_wanted(self.b, view, &pr)? {
+                if &pr.machine != me || pr.state != ProjectState::Open {
                     return Ok(None);
                 }
                 let again = |m: Agent, unit: &mut B::Unit<'_>| -> Result<Option<AgentId>, Error> {
@@ -960,13 +965,8 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
                 match role_row(self.b, view, &pr.id, None)? {
                     // What its last generation was handed is settled first (12.4).
                     m if !may_claim(self.b, view, &m)? => Ok(None),
-                    m if m.state == AgentState::Closed => {
-                        let c = closes(self.b, view, &m)?;
-                        if c.by() == By::Human && c.at_try().is_some_and(|t| t >= pr.start_try) {
-                            return Ok(None);
-                        }
-                        again(m, unit)
-                    }
+                    m if m.state == AgentState::Closed && user_closed_since(self.b, view, &m, &pr)? => Ok(None),
+                    m if m.state == AgentState::Closed => again(m, unit),
                     m if m.state == AgentState::Stopped && !closes(self.b, view, &m)?.closed() && m.start_error.is_some() && m.launch_try.is_none_or(|t| t < pr.start_try) => again(m, unit),
                     _ => Ok(None),
                 }

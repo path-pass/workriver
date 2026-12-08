@@ -506,7 +506,7 @@ impl Gen {
     /// An agent's end: its row `closed` by workriver at its generation, accounted for, its
     /// tokens ended with it (runtime.md 4.1), and the close's own row, carried out. With `turns`, its output file first: that
     /// many turns ended, then the close.
-    fn close_agent(&mut self, id: &AgentId, by_user: bool, closed_try: Option<i64>, turns: Option<u32>) -> anyhow::Result<()> {
+    fn close_agent(&mut self, id: &AgentId, turns: Option<u32>) -> anyhow::Result<()> {
         // The agent's own machine: its row is that machine's record (others hold copies).
         let mut mi = None;
         for (i, x) in self.machines.iter().enumerate() {
@@ -523,7 +523,7 @@ impl Gen {
             kind: DKind::Close,
             thing: ThingId::new(),
             origin: Origin::Local,
-            by: if by_user { Sender::User } else { Sender::System },
+            by: Sender::System,
             recipient: None,
             project: a.project.clone(),
             intent: a.intent.clone(),
@@ -536,7 +536,6 @@ impl Gen {
             no: 0,
             state: DState::Effect,
             reason: None,
-            closed_try,
         };
         mc.b.write(|u| delivery::dev::put_delivery(mc.b, u, &d))?;
         if let Some(turns) = turns {
@@ -944,12 +943,10 @@ impl Gen {
             self.settle(x, &w.a.id, 0)?;
         }
         self.settle(x, &tl.a.id, 0)?;
-        let a = &self.machines[0];
-        let start_try = Some(a.b.read(|v| work::intent(a.b, v, intent)).with_context(|| format!("intent {intent}"))?.ok_or_else(|| anyhow!("intent {intent} is not there"))?.start_try);
         let blind = std::mem::take(&mut self.blind_done);
         for w in workers.iter().map(|w| &w.a.id).chain(&blind) {
             self.settle(x, w, 0)?;
-            self.close_agent(w, false, start_try, None)?;
+            self.close_agent(w, None)?;
         }
         let mut requests = Vec::new();
         for (line, repo) in lines {
@@ -975,7 +972,7 @@ impl Gen {
         // What was sent to the teamlead up to here is taken in before it ends.
         self.settle(x, &tl.a.id, 0)?;
         let turns = self.turns().max(6);
-        self.close_agent(&tl.a.id, false, start_try, Some(turns))?;
+        self.close_agent(&tl.a.id, Some(turns))?;
         Ok(())
     }
 

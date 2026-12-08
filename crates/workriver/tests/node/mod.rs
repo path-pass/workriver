@@ -142,9 +142,6 @@ impl Objects<Sqlite> for Switch {
     fn answer(&self, view: &View<'_>, d: &Delivery) -> Result<Option<Answer>, Fault> {
         self.now().answer(view, d)
     }
-    fn start_try(&self, view: &View<'_>, close: &Delivery) -> Result<Option<i64>, Fault> {
-        self.now().start_try(view, close)
-    }
 }
 
 /// Posts `text` to `to` through the entrance chat has for it, as a route does: chat writes

@@ -84,13 +84,11 @@ pub enum Life {
 }
 
 /// A close that arrived for the agent's present generation (runtime.md 12.4: its delivery
-/// row, the user's first): who closed it and at which try is decided by it, whatever the
-/// state says meanwhile.
+/// row, the user's first): who closed it is decided by it, whatever the state says
+/// meanwhile.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CloseArrived {
     pub by_human: bool,
-    /// The intent's `start_try` (a manager's: the project's) when the close was accepted.
-    pub at_try: Option<i64>,
     /// The close is carried out and its outcome recorded.
     pub accounted: bool,
 }
@@ -121,9 +119,9 @@ impl AgentFacts {
         self.close.is_some_and(|c| !c.accounted)
     }
 
-    /// The user closed it: the try it was closed at.
-    pub fn closed_by_human(&self) -> Option<Option<i64>> {
-        self.close.filter(|c| c.by_human).map(|c| c.at_try)
+    /// The user closed its present start.
+    pub fn closed_by_human(&self) -> bool {
+        self.close.is_some_and(|c| c.by_human)
     }
 }
 
@@ -418,7 +416,6 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             split_from: None,
             start_try: 0,
             start_by: None,
-            human_try: 0,
             close_note: None,
         })
     }
@@ -529,8 +526,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// neither `finished` nor `stopped` (nothing starts such a team); it is
     /// `failed`, or its teamlead is closed or stopped. A teamlead the user closed is the
     /// user's alone to start again, whatever the team's state. Raises `start_try`, which X1
-    /// acts on; the user's start also raises `human_try` to it, which a later start by the
-    /// manager leaves as it is. Returns the new `start_try`.
+    /// acts on. Returns the new `start_try`.
     pub fn start_team_again(&self, c: &Caller<'_, B>, id: &IntentId) -> Result<i64, Error> {
         self.intent_write(c, id, Action::IntentStartTeam, |unit, by, row, mut intent| {
             let view = B::view(unit);
@@ -546,7 +542,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 Some(a) => self.others.agent(view, a)?,
                 None => None,
             };
-            if by.agent.is_some() && lead.as_ref().is_some_and(|l| l.closed_by_human().is_some()) {
+            if by.agent.is_some() && lead.as_ref().is_some_and(AgentFacts::closed_by_human) {
                 return Err(Error::Invalid(Why::new("work.teamlead_closed_by_user", format!("{row}: the user closed the teamlead; only the user starts it again")).with("row", row.id)));
             }
             // A close that arrived decides it, whatever the state says meanwhile (runtime.md 12.4).
@@ -557,10 +553,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             intent.start_try = next(Some(intent.start_try), "the intent's start_try")?;
             intent.start_by = Some(match by.agent {
                 Some(a) => StartBy::Agent(a),
-                None => {
-                    intent.human_try = intent.start_try;
-                    StartBy::Human
-                }
+                None => StartBy::Human,
             });
             self.b.update_intent(O, unit, &intent)?;
             Ok(intent.start_try)
@@ -664,8 +657,9 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
 
     /// X1, start a team: an intent delegated to this machine.
     /// No team yet, or `start_try` above `team.tried`, never for a `finished` or `stopped`
-    /// team; when the user closed the teamlead, only a newer start by the user: `human_try`
-    /// above the try it was closed at, whoever raised `start_try` last. A request that may
+    /// team; the user's close of the teamlead took `tried` up to the request in its unit, so
+    /// only a request newer than the close starts it, which only the user may make (W13;
+    /// data.md 6.1). A request that may
     /// not start it is taken up all the same (`tried` reaches it, nothing is claimed), so
     /// the team is off the start list until a newer request. Writes the
     /// team and claims its teamlead's launch (the teamlead's row `starting`) in one unit of
@@ -697,11 +691,6 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                         // While its close is owed, or it is lost, nothing starts it and the
                         // request is kept: `tried` is left (runtime.md 12.4).
                         Some(l) if l.close_owed() || l.life == Life::Lost => return Ok(None),
-                        Some(l) if l.closed_by_human().is_some_and(|at| intent.human_try <= at.unwrap_or(0)) => {
-                            t.tried = intent.start_try;
-                            self.b.update_team(O, unit, &t)?;
-                            return Ok(None);
-                        }
                         Some(l) if l.close.is_none() && matches!(l.life, Life::Starting | Life::Running) => {
                             t.tried = intent.start_try;
                             self.b.update_team(O, unit, &t)?;
@@ -1634,6 +1623,17 @@ pub fn open_line_in<B: WorkStore>(b: &B, view: &B::View<'_>, repository: &Reposi
 /// (`agents`: a launch's team, the fence of `agent start` and `agent resume`).
 pub fn team<B: WorkStore>(b: &B, view: &B::View<'_>, intent: &IntentId, machine: &MachineId) -> Result<Option<Team>, Fault> {
     b.team(O, view, intent, machine)
+}
+
+/// The user's close of an intent's teamlead takes the mark up to the request, in the unit
+/// that writes the close (data.md 6.1): `tried` of the team on `machine` reaches the
+/// intent's `start_try`. `agents::user_closes` calls it.
+pub fn take_tried_up<B: WorkStore>(b: &B, unit: &mut B::Unit<'_>, intent: &IntentId, machine: &MachineId) -> Result<(), Error> {
+    let view = B::view(unit);
+    let i = b.intent(O, view, intent)?.ok_or_else(|| broken(format!("intent {intent} is not here")))?;
+    let t = b.team(O, view, intent, machine)?.ok_or_else(|| broken(format!("intent {intent} has no team on {machine}")))?;
+    b.update_team(O, unit, &Team { tried: i.start_try, ..t })?;
+    Ok(())
 }
 
 /// The tasks `agent` holds that are `doing` (`agents`' idle reminders).

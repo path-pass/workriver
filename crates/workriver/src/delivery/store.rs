@@ -52,9 +52,6 @@ pub struct Delivery {
     pub no: i64,
     pub state: State,
     pub reason: Option<Reason>,
-    /// A close's: the start counter of its agent's intent (a manager's: its project's) as it
-    /// stood when the close arrived (runtime.md 12.4), written by the arrival and never after.
-    pub closed_try: Option<i64>,
 }
 
 /// The object of B5's exclusion and of a seek by what evidence is about: a message's agent;
@@ -77,8 +74,7 @@ pub trait Port: Backend {
     /// Refused when the thing already has a row.
     fn put(&self, own: Own, unit: &mut Self::Unit<'_>, d: &Delivery) -> Result<(), Fault>;
     /// Writes what may change of `d`'s row: its state, reason, agent, and a message's
-    /// turn. Its kind, thing, sender, the rest of its object, two numbers and `closed_try`
-    /// stay.
+    /// turn. Its kind, thing, sender, the rest of its object, and two numbers stay.
     fn update(&self, own: Own, unit: &mut Self::Unit<'_>, d: &Delivery) -> Result<(), Fault>;
     /// The row for a thing.
     fn get(&self, own: Own, view: &Self::View<'_>, thing: &ThingId) -> Result<Option<Delivery>, Fault>;
@@ -113,9 +109,6 @@ pub trait Port: Backend {
     /// arrived and were not withdrawn (waiting, handed or carried out), the user's first, then
     /// the first to arrive. One read over all of them.
     fn governing_close(&self, own: Own, view: &Self::View<'_>, agent: &AgentId, generation: u32) -> Result<Option<Delivery>, Fault>;
-    /// Whether the user closed a manager of `project` by a close that stands
-    /// (waiting, handed or carried out) and recorded a start counter at or above `start_try`.
-    fn user_closed(&self, own: Own, view: &Self::View<'_>, project: &ProjectId, start_try: i64) -> Result<bool, Fault>;
     /// The channels (role, project, intent) with an `unclaimed` message: at most
     /// `limit`, in that order after `after`.
     fn roles_unclaimed(&self, own: Own, view: &Self::View<'_>, after: Option<&(Recipient, ProjectId, Option<IntentId>)>, limit: u32) -> Result<Vec<(Recipient, ProjectId, Option<IntentId>)>, Fault>;

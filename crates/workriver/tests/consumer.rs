@@ -809,11 +809,11 @@ fn random_histories_through_the_consumer_keep_the_invariants() {
 
 // ---- no fence: a close arrived and not withdrawn is the keeper's own rows -------------------
 
-/// The close deliveries of `a`: (state, the start counter its arrival recorded).
-fn closes(t: &T, a: &AgentId) -> Vec<(State, Option<i64>)> {
+/// The states of the close deliveries of `a`, in the order they arrived.
+fn closes(t: &T, a: &AgentId) -> Vec<State> {
     let raw = t.k.w.n.raw();
-    let mut st = raw.prepare("SELECT state, closed_try FROM delivery WHERE kind = 'close' AND agent_id = ?1 ORDER BY no").unwrap();
-    st.query_map([a.as_str()], |r| Ok((State::from_code(&r.get::<_, String>(0)?).unwrap(), r.get(1)?))).unwrap().map(Result::unwrap).collect()
+    let mut st = raw.prepare("SELECT state FROM delivery WHERE kind = 'close' AND agent_id = ?1 ORDER BY no").unwrap();
+    st.query_map([a.as_str()], |r| Ok(State::from_code(&r.get::<_, String>(0)?).unwrap())).unwrap().map(Result::unwrap).collect()
 }
 
 #[test]
@@ -876,7 +876,7 @@ fn x1_after_x10_claimed_the_teamlead_takes_tried_up_and_claims_nothing_again() {
     let t = up();
     let w = &t.k.w;
     let (intent, lead) = (t.crew.team.intent.clone(), t.crew.team.lead.id.clone());
-    w.n.set_life(&lead, "stopped", false, None);
+    w.n.set_life(&lead, "stopped", false);
     assert_eq!(w.work().start_team_again(&w.user, &intent).unwrap(), 1);
     let recovered = t.ag().recover().unwrap().into_iter().find(|(id, _)| id == &lead).map(|(_, r)| r.unwrap());
     assert_eq!(recovered, Some(true), "X10 claims the teamlead's next generation");
@@ -904,24 +904,23 @@ fn a_pass_closes_the_manager_of_an_archived_project() {
 }
 
 #[test]
-fn a_close_records_its_try_on_its_row_and_the_agent_row_only_what_is_so() {
+fn a_close_is_its_row_and_the_agent_row_holds_only_what_is_so() {
     let t = up();
     let x = t.x();
+    let mark = t.agent(&x).launch_try;
     t.hold.set(true);
     let _ = t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
     t.run();
-    let c = closes(&t, &x);
-    assert_eq!(c.len(), 1);
-    assert_eq!(c[0].0, State::Handed);
-    assert!(c[0].1.is_some(), "the start counter as it stood at the arrival");
+    assert_eq!(closes(&t, &x), [State::Handed]);
     let a = t.agent(&x);
     assert_eq!((a.closed_generation, a.close_outcome.as_deref()), (None, None), "nothing of the close is in the agent's row before it is carried out");
+    assert_eq!(a.launch_try, mark, "a close that is not the user's takes no mark up");
     t.hold.set(false);
     t.deliver();
     let a = t.agent(&x);
     assert_eq!((a.state, a.closed_generation), (AgentState::Closed, Some(1)));
     assert!(a.close_outcome.is_some());
-    assert_eq!(closes(&t, &x)[0].0, State::Effect);
+    assert_eq!(closes(&t, &x), [State::Effect]);
 }
 
 // ---- what the daemon owes deliveries is read in the pass, from the keeper's own rows --------
@@ -995,7 +994,7 @@ fn a_manager_s_failed_closed_frame_leaves_neither_its_row_nor_its_close() {
     let _ = t.ag().stop_managers(true).unwrap();
     t.run_for(200);
     assert!(!t.agent(&manager).accounted(), "the row does not show generation {g} closed");
-    assert_eq!(closes(&t, &manager)[0].0, State::Handed, "and the close is not taken");
+    assert_eq!(closes(&t, &manager)[0], State::Handed, "and the close is not taken");
 }
 
 #[test]
@@ -1065,11 +1064,11 @@ fn a_close_handed_to_a_dead_generation_has_its_sweep_started_again_after_a_resta
 fn a_role_s_unclaimed_message_is_claimed_when_the_role_has_a_holder_again() {
     let t = up();
     let lead = t.crew.team.lead.id.clone();
-    t.k.w.n.set_life(&lead, "closed", true, Some(1));
+    t.k.w.n.set_life(&lead, "closed", true);
     let m = thing(&t.send(Who::Human, Recipient::Teamlead, "for the role"));
     t.run();
     assert_eq!(t.state(&m).0, State::Unclaimed);
-    t.k.w.n.set_life(&lead, "running", false, None);
+    t.k.w.n.set_life(&lead, "running", false);
     t.tell(Event::Changed);
     t.run();
     let d = t.row(&m);
@@ -1082,7 +1081,7 @@ fn a_role_s_unclaimed_message_ends_when_its_intent_is_abandoned() {
     let t = up();
     let w = &t.k.w;
     let lead = t.crew.team.lead.id.clone();
-    w.n.set_life(&lead, "closed", true, Some(1));
+    w.n.set_life(&lead, "closed", true);
     let m = thing(&t.send(Who::Human, Recipient::Teamlead, "for the role"));
     t.run();
     assert_eq!(t.state(&m).0, State::Unclaimed);
@@ -1419,9 +1418,26 @@ fn a_waiting_stop_of_a_generation_known_dead_ends_once_its_sender_is_here() {
 }
 
 /// The user's close of `a`'s `g`, arrived as `inputs` arrives it.
+/// The user's close of `a`'s generation `g`: its row, and the mark taken up to the request in
+/// the same unit, as the unit that writes the user's close does (`agents::user_closes`).
 fn user_close(t: &T, a: &AgentId, g: u32) -> ThingId {
-    let new = delivery::NewThing { order: Order::Close, thing: ThingId::new(), origin: delivery::Origin::Row, by: delivery::Sender::User, project: t.k.w.project.clone(), intent: t.agent(a).intent, agent: a.clone(), generation: g };
-    t.k.w.n.b.write(|u| t.d.arrive(u, &new)).unwrap();
+    close_by(t, a, g, delivery::Sender::User)
+}
+
+/// A close of `a`'s generation `g` by `by`, arrived; the user's takes the mark up in its unit.
+fn close_by(t: &T, a: &AgentId, g: u32, by: delivery::Sender) -> ThingId {
+    let user = by == delivery::Sender::User;
+    let new = delivery::NewThing { order: Order::Close, thing: ThingId::new(), origin: delivery::Origin::Row, by, project: t.k.w.project.clone(), intent: t.agent(a).intent, agent: a.clone(), generation: g };
+    let b = t.k.w.n.b;
+    let broken = |e: String| workriver_unit::Fault::new(workriver_unit::FaultKind::Broken, e);
+    b.write(|u| {
+        t.d.arrive(u, &new).map_err(|e| broken(format!("{e:?}")))?;
+        if user {
+            agents::user_closes(b, u, a).map_err(|e| broken(e.to_string()))?;
+        }
+        Ok::<_, workriver_unit::Fault>(())
+    })
+    .unwrap();
     t.run();
     new.thing
 }
@@ -1521,7 +1537,7 @@ fn a_role_s_message_ends_in_its_own_unit_whatever_another_s_sender_lacks() {
     let t = up();
     let w = &t.k.w;
     let lead = t.crew.team.lead.id.clone();
-    w.n.set_life(&lead, "closed", true, Some(1));
+    w.n.set_life(&lead, "closed", true);
     let y = t.crew.y.id.clone();
     let from_y = thing(&t.send(Who::Agent { id: y.clone(), role: Role::Worker }, Recipient::Teamlead, "from y"));
     let from_user = thing(&t.send(Who::Human, Recipient::Teamlead, "from the user"));
@@ -1677,7 +1693,7 @@ fn steps<R>(t: &T, f: impl Fn(&workriver_store::View<'_>) -> R) -> (R, u64) {
 fn a_page_of_the_roles_cursor_costs_the_same_however_deep_in_one_project() {
     let t = up();
     let lead = t.crew.team.lead.id.clone();
-    t.k.w.n.set_life(&lead, "closed", true, Some(1));
+    t.k.w.n.set_life(&lead, "closed", true);
     let first = thing(&t.send(Who::Human, Recipient::Teamlead, "for the role"));
     t.run();
     assert_eq!(t.state(&first).0, State::Unclaimed);
@@ -1703,32 +1719,45 @@ fn a_page_of_the_roles_cursor_costs_the_same_however_deep_in_one_project() {
     assert!(*high <= low * 2, "a page seeks; its cost does not grow with the pages before it: {costs:?}");
 }
 
-#[test]
-fn a_manager_the_user_closed_is_not_started_again_once_its_close_is_accounted() {
-    let t = up();
-    let manager = manager_up(&t);
+/// A manager closed by `by` at its present start, its close carried out to `effect` (the
+/// daemon carries it out for a generation known dead): the generation it was closed at.
+fn manager_closed_to_effect(t: &T, by: delivery::Sender) -> (AgentId, u32) {
+    let manager = manager_up(t);
     let g = t.agent(&manager).generation;
-    lose(&t, &manager);
-    user_close(&t, &manager, g);
+    lose(t, &manager);
+    close_by(t, &manager, g, by);
     t.m.dead.lock().unwrap().insert((manager.clone(), g));
     t.deadline(&manager);
     t.tell(Event::Changed);
     t.run();
-    let a = t.agent(&manager);
-    assert!(a.accounted(), "the daemon carried the close out: {a:?}");
+    (manager, g)
+}
+
+#[test]
+fn a_manager_the_user_closed_is_not_started_again_when_its_close_has_ended_effect_and_a_newer_request_starts_it() {
+    let t = up();
+    let (manager, g) = manager_closed_to_effect(&t, delivery::Sender::User);
+    assert!(t.agent(&manager).accounted(), "the daemon carried the close out");
+    assert_eq!(closes(&t, &manager).last(), Some(&State::Effect), "the close has ended: no read of the closes not ended sees it");
     for _ in 0..3 {
         t.tell(Event::Changed);
         t.run();
     }
-    assert_eq!(t.agent(&manager).generation, g, "read from P's rows: the user closed it and did not start it again");
-    // A store with no row of that manager reads the same rows.
-    let raw = t.k.w.n.raw();
-    raw.execute("DELETE FROM agent WHERE id = ?1", [manager.as_str()]).unwrap();
-    drop(raw);
+    assert_eq!(t.agent(&manager).generation, g, "the mark: the user closed it and no request is newer than the close");
+    // The user's start of the manager, newer than the close, starts it.
+    let w = &t.k.w;
+    workriver::projects::start_manager_again(w.n.b, &w.user, &w.project, |_| Ok(true)).unwrap();
     t.tell(Event::Changed);
     t.run();
-    let managers: i64 = t.k.w.n.raw().query_row("SELECT count(*) FROM agent WHERE role = 'manager'", [], |r| r.get(0)).unwrap();
-    assert_eq!(managers, 0, "no manager is made where the user's close stands");
+    assert_eq!(t.agent(&manager).generation, g + 1, "a start request newer than the close starts it");
+}
+
+#[test]
+fn a_manager_workriver_closed_is_started_again_without_a_request() {
+    let t = up();
+    let (manager, g) = manager_closed_to_effect(&t, delivery::Sender::System);
+    assert_eq!(closes(&t, &manager).last(), Some(&State::Effect), "the close has ended");
+    assert_eq!(t.agent(&manager).generation, g + 1, "no mark was taken up: X12 starts it again once the close is carried out");
 }
 
 #[test]
@@ -2151,7 +2180,7 @@ fn the_roles_channels_are_read_to_the_65th_at_the_consumer_s_page() {
     for (n, expected) in [(64, vec![64]), (65, vec![64, 1])] {
         let t = up();
         let lead = t.crew.team.lead.id.clone();
-        t.k.w.n.set_life(&lead, "closed", true, Some(1));
+        t.k.w.n.set_life(&lead, "closed", true);
         let first = thing(&t.send(Who::Human, Recipient::Teamlead, "for the role"));
         t.run();
         assert_eq!(t.state(&first).0, State::Unclaimed);
@@ -2170,7 +2199,7 @@ fn a_channel_s_unclaimed_messages_are_read_to_the_65th_at_the_consumer_s_page() 
     for (n, expected) in [(64, vec![64]), (65, vec![64, 1])] {
         let t = up();
         let lead = t.crew.team.lead.id.clone();
-        t.k.w.n.set_life(&lead, "closed", true, Some(1));
+        t.k.w.n.set_life(&lead, "closed", true);
         let first = thing(&t.send(Who::Human, Recipient::Teamlead, "for the role"));
         t.run();
         let raw = t.k.w.n.raw();
@@ -2403,7 +2432,7 @@ fn every_unclaimed_message_of_a_channel_is_claimed_past_a_page() {
     let t = up();
     let w = &t.k.w;
     let lead = t.crew.team.lead.id.clone();
-    w.n.set_life(&lead, "closed", true, Some(1));
+    w.n.set_life(&lead, "closed", true);
     let y = t.crew.y.id.clone();
     let from_y: Vec<ThingId> = (0..64).map(|i| thing(&t.send(Who::Agent { id: y.clone(), role: Role::Worker }, Recipient::Teamlead, &format!("from y {i}")))).collect();
     t.run();

@@ -6,10 +6,10 @@
 //! own) it asks of [`Others`].
 
 use workriver_chat::{ChatStore, Recipient};
-use workriver_unit::{Fault, FaultKind};
+use workriver_unit::Fault;
 
 use super::store::Own;
-use super::{Agent, AgentState, AgentsStore, Others, closes, start_try};
+use super::{Agent, AgentState, AgentsStore, Others, closes};
 use crate::delivery::{Answer, Delivery, DeliveryStore, Kind, Object, Objects, Reason};
 use crate::ids::{AgentId, MachineId};
 use crate::projects::ProjectsStore;
@@ -131,20 +131,5 @@ impl<B: AgentsStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore> Obj
 
     fn answer(&self, view: &B::View<'_>, d: &Delivery) -> Result<Option<Answer>, Fault> {
         self.others.answer(view, d)
-    }
-
-    fn start_try(&self, view: &B::View<'_>, close: &Delivery) -> Result<Option<i64>, Fault> {
-        let Some(id) = &close.agent else { return Ok(None) };
-        match self.b.agent(O, view, id)? {
-            Some(a) => start_try(self.b, view, &a).map_err(fault),
-            None => Ok(None),
-        }
-    }
-}
-
-fn fault(e: crate::access::Error) -> Fault {
-    match e {
-        crate::access::Error::Fault(f) => f,
-        other => Fault::new(FaultKind::Refused, other.to_string()),
     }
 }

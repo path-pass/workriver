@@ -126,10 +126,6 @@ impl Objects<Sqlite> for TestObjects {
     fn answer(&self, _: &View<'_>, d: &Delivery) -> Result<Option<Answer>, Fault> {
         Ok(d.request.as_ref().map(|_| Answer::Option("accept".into())))
     }
-
-    fn start_try(&self, _: &View<'_>, _: &Delivery) -> Result<Option<i64>, Fault> {
-        Ok(None)
-    }
 }
 
 /// A world with `delivery` over it: the objects the test sets and the notices through chat.

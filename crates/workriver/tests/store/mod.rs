@@ -74,7 +74,7 @@ pub fn copy_delivery(c: &Connection, seed: &str, copy: &Copy<'_>) {
 
 /// The delivery row of `seed` again under `thing`, in the channel of `intent`.
 pub fn copy_delivery_to_intent(c: &Connection, seed: &str, thing: &str, intent: &str) {
-    let cols = "created_at, updated_at, kind, origin, by, recipient, project_id, agent_id, generation, turn, request, at_message, order_no, no, state, reason, closed_try";
+    let cols = "created_at, updated_at, kind, origin, by, recipient, project_id, agent_id, generation, turn, request, at_message, order_no, no, state, reason";
     c.prepare_cached(&format!("INSERT INTO delivery(thing_id, intent_id, {cols}) SELECT ?1, ?2, {cols} FROM delivery WHERE thing_id = ?3"))
         .unwrap()
         .execute([thing, intent, seed])
@@ -83,7 +83,7 @@ pub fn copy_delivery_to_intent(c: &Connection, seed: &str, thing: &str, intent: 
 
 /// The delivery row of `seed` again under `thing`, written `plus` after it.
 pub fn copy_delivery_after(c: &Connection, seed: &str, thing: &str, plus: i64) {
-    let cols = "created_at, updated_at, kind, origin, by, recipient, project_id, intent_id, agent_id, generation, turn, request, at_message, order_no, state, reason, closed_try";
+    let cols = "created_at, updated_at, kind, origin, by, recipient, project_id, intent_id, agent_id, generation, turn, request, at_message, order_no, state, reason";
     c.prepare_cached(&format!("INSERT INTO delivery(thing_id, no, {cols}) SELECT ?1, no + ?2, {cols} FROM delivery WHERE thing_id = ?3"))
         .unwrap()
         .execute(params![thing, plus, seed])

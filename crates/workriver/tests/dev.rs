@@ -766,6 +766,11 @@ fn earlier_rows(data: &Path) -> BTreeMap<String, String> {
 /// nothing but `ok` and null, the new ones hold null.
 /// Pinned again when the agent's file got its `entry` table (sidecar.md 4.1): each output
 /// file has it, empty (the generator writes no entry yet); every other digest is the same.
+/// Pinned again when "closed by the user" came to be read from the start counters (data.md
+/// 6.1): `delivery` lost `closed_try` and `intent` lost `human_try`. Compared with the
+/// generator before it on the columns both have, ids blanked: every row of every table is
+/// the same; the columns gone held 0 (each of the 20 closes, all workriver's, and every
+/// intent) and null. The generator writes no close of the user's, so no mark moved.
 const DEMO_17_BEFORE_TODOS: &[(&str, &str)] = &[
     ("file/019b76df-1027-7001-b7cb-b7b134d86198/action", "5 08b4d5b5bb7d0d6e441dc8eef36b927b52f5c02532ac402f2a888bb67be98e46"),
     ("file/019b76df-1027-7001-b7cb-b7b134d86198/entry", "0 21d4ea6a861732b7b254bc146a478a68af7738f3d3f94602741a487f3d3fa585"),
@@ -798,10 +803,10 @@ const DEMO_17_BEFORE_TODOS: &[(&str, &str)] = &[
     ("store/agent", "34 0aa14e031686254cd2a5fbec9eeb261d118d11065b9b15ae5f794bb0b3b94cb5"),
     ("store/chat_read", "2 074a1c669a345a5881123336d9751451be4bdd4d8fb841570f31c7bbccccbf94"),
     ("store/counter", "1 7b9cb0daf314bb1ac7a500a459b84eabee818d17d8d0c459f83e6ecdf78beb6d"),
-    ("store/delivery", "151 9ef09782ff150cba15afcd3d2269f86567ceb477fd6e6fa121b09bdc8a51f916"),
+    ("store/delivery", "151 d79ea5b97ebb7d7d81f46e263185913f8d94b99bca3e69a8beba805fa495dc9b"),
     ("store/evidence", "16 8c3834da9da116d3005608bcbcc21c9a4db8df69540e2d7fef188c73bb5f7d42"),
     ("store/finding", "50 a6d546454da037499493f00e93701edb860325d673cd986785ce9e6cd4f2230c"),
-    ("store/intent", "8 1ebb614a41c71fe28cd49b6547dd9b2de4d977695acb701834835de5b6769ecc"),
+    ("store/intent", "8 ce567c93a24144e2ba4f33342606eacb5a92ecd044d8356ecc20a93be3e37caf"),
     ("store/line", "14 88a779f356aaece59601d9183341244734a9be0a0b0ff9c3a743b006ee0c54b4"),
     ("store/machine", "2 243a101a4d539176c13178949f8af86aba1cf794e32bc75442c8b75b983c2fd4"),
     ("store/machine_harness", "0 83665d68d527edc24e61a0fa6772ebedd64f81b1b21e3831fa2a7b671c282c76"),

@@ -174,9 +174,10 @@ impl Node {
     }
 
     /// Sets an agent's life through `agents::dev`: `running` (idle), `starting`, `stopped`,
-    /// `lost`, or `closed` (by the user or by workriver, at a try), with the close's own row
-    /// through `delivery::dev`.
-    pub fn set_life(&self, id: &AgentId, life: &str, by_human: bool, closed_try: Option<i64>) {
+    /// `lost`, or `closed` (by the user or by workriver), with the close's own row through
+    /// `delivery::dev`. The user's close takes the mark up to the request, as the unit that
+    /// writes it does (`agents::user_closes`).
+    pub fn set_life(&self, id: &AgentId, life: &str, by_human: bool) {
         let state = match life {
             "running" => AgentState::Idle,
             "starting" => AgentState::Starting,
@@ -190,15 +191,15 @@ impl Node {
         // A close found nothing: the three lists empty, as a close records it (never `{}`,
         // which is no record a close makes, and which a reader takes for a broken store).
         (a.state, a.closed_generation, a.close_outcome) = (state, closed.then_some(a.generation), closed.then(|| agents::CloseOutcome::default().json()));
-        // The row and the close are two units. A reader never sees a closed row
-        // without its close, or the close taken back under a closed row (X12 would take either
-        // for a close of workriver's and start the manager again): a close is written before its
-        // row, any other life after its row.
+        // A reader never sees a closed row without its close, or the close taken back under a
+        // closed row (X12 would take either for a close of workriver's and start the manager
+        // again): a closed row is written in the unit of its close, any other life before
+        // the earlier closes are taken back.
         if !closed {
             self.put_row(&a);
         }
-        // Who closed it and at which try are the close's own row, carried out (there is no
-        // other record of a close); an earlier one counts no more (withdrawn: rows only grow).
+        // Who closed it is the close's own row, carried out (there is no other record of a
+        // close); an earlier one counts no more (withdrawn: rows only grow).
         self.b
             .write(|u| {
                 for d in delivery::dev::closes(self.b, Sqlite::view(u), id, a.generation)? {
@@ -222,16 +223,16 @@ impl Node {
                         no: 0,
                         state: delivery::State::Effect,
                         reason: None,
-                        closed_try,
                     };
                     delivery::dev::put_delivery(self.b, u, &d)?;
+                    agents::dev::put_agent(self.b, u, &a)?;
+                    if by_human {
+                        agents::user_closes(self.b, u, id).map_err(|e| Fault::new(workriver_unit::FaultKind::Broken, e.to_string()))?;
+                    }
                 }
                 Ok::<_, Fault>(())
             })
             .unwrap();
-        if closed {
-            self.put_row(&a);
-        }
     }
 
     pub fn set_runs_model(&self, id: &AgentId, runs: Option<&str>) {

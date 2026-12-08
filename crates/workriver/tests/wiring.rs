@@ -157,7 +157,7 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
     let lead = w.work().start_team(&intent).unwrap().expect("X1 starts the team");
     seat(&k, &lead);
     w.launched(&intent, Ok(()));
-    w.n.set_life(&lead, "running", false, None);
+    w.n.set_life(&lead, "running", false);
     let tl = w.n.caller_of(&w.n.stand_agent(&lead));
     let team = Team { intent: intent.clone(), lead: w.n.stand_agent(&lead), tl: tl.clone() };
 
@@ -361,7 +361,7 @@ fn a_team_s_handoff_is_a_notice_to_the_manager_showing_its_team_and_work_reads_b
     let listed = w.n.b.read(|v| work::tasks(w.n.b, v, w.n.stand, &t.tl, &t.intent)).unwrap();
     assert_eq!(listed.iter().map(|d| d.delivery_note.clone()).collect::<Vec<_>>(), vec![Some(beginning.clone())]);
 
-    w.n.set_life(&worker.id, "closed", false, None);
+    w.n.set_life(&worker.id, "closed", false);
     let handoff = w.work().finish_team(&t.tl, &t.intent, "what the team did").unwrap();
     let team = w.n.b.read(|v| work::show_team(w.n.b, v, &w.user, &t.intent)).unwrap().unwrap();
     let main = all(w, &intent_channel(&t.intent));
@@ -372,7 +372,7 @@ fn a_team_s_handoff_is_a_notice_to_the_manager_showing_its_team_and_work_reads_b
     assert_eq!(to_manager, vec![handoff]);
 
     // W17: the team finished with its handoff, every agent closed.
-    w.n.set_life(&t.lead.id, "closed", false, None);
+    w.n.set_life(&t.lead.id, "closed", false);
     w.work().done(&w.mc, &t.intent, Some("shipped")).unwrap();
 }
 

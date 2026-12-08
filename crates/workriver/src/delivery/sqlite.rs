@@ -21,7 +21,7 @@ const DELIVERY: Table = Table {
     name: "delivery",
     columns: &[
         "thing_id", "created_at", "updated_at", "kind", "origin", "by", "recipient", "project_id", "intent_id", "agent_id", "generation", "turn", "request", "at_message", "order_no", "no", "state",
-        "reason", "closed_try",
+        "reason",
     ],
     key: &["thing_id"],
 };
@@ -49,24 +49,24 @@ fn create(c: &Connection) -> rusqlite::Result<()> {
              project_id TEXT NOT NULL, intent_id TEXT, agent_id TEXT,
              generation INTEGER, turn INTEGER, request INTEGER, at_message TEXT,
              order_no INTEGER NOT NULL, no INTEGER NOT NULL,
-             state TEXT NOT NULL, reason TEXT, closed_try INTEGER);
+             state TEXT NOT NULL, reason TEXT);
          CREATE INDEX delivery_waiting ON delivery(agent_id, order_no, no) WHERE state = 'waiting';
          CREATE INDEX delivery_object ON delivery(agent_id, kind, generation, turn, request, state, no);
          CREATE INDEX delivery_handed ON delivery(agent_id, no) WHERE state = 'handed';
          CREATE INDEX delivery_unclaimed ON delivery(recipient, project_id, ifnull(intent_id, ''), no) WHERE state = 'unclaimed';
          CREATE INDEX delivery_movable ON delivery(no) WHERE kind = 'message' AND state IN ('waiting', 'unclaimed');
          CREATE INDEX delivery_open ON delivery(agent_id, ifnull(generation, -1)) WHERE state IN ('waiting', 'handed');
-         CREATE INDEX delivery_user_close ON delivery(project_id, closed_try) WHERE kind = 'close' AND by = 'human' AND state IN ('waiting', 'handed', 'effect');
+         CREATE INDEX delivery_closes ON delivery(agent_id, generation) WHERE kind = 'close';
          CREATE TABLE counter(name TEXT NOT NULL PRIMARY KEY, next INTEGER NOT NULL);",
     )
 }
 
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
-const COLUMNS: &str = "thing_id, kind, origin, by, recipient, project_id, intent_id, agent_id, generation, turn, request, at_message, order_no, no, state, reason, closed_try";
+const COLUMNS: &str = "thing_id, kind, origin, by, recipient, project_id, intent_id, agent_id, generation, turn, request, at_message, order_no, no, state, reason";
 
 /// The same columns of the row `d` (for a read that joins another table).
-const D_COLUMNS: &str = "d.thing_id, d.kind, d.origin, d.by, d.recipient, d.project_id, d.intent_id, d.agent_id, d.generation, d.turn, d.request, d.at_message, d.order_no, d.no, d.state, d.reason, d.closed_try";
+const D_COLUMNS: &str = "d.thing_id, d.kind, d.origin, d.by, d.recipient, d.project_id, d.intent_id, d.agent_id, d.generation, d.turn, d.request, d.at_message, d.order_no, d.no, d.state, d.reason";
 
 /// A list of states as SQL, from their codes (constants of this module, never input).
 fn states_sql(states: &[State]) -> String {
@@ -132,7 +132,6 @@ struct Raw {
     no: i64,
     state: String,
     reason: Option<String>,
-    closed_try: Option<i64>,
 }
 
 fn raw(r: &Row<'_>) -> rusqlite::Result<Raw> {
@@ -153,7 +152,6 @@ fn raw(r: &Row<'_>) -> rusqlite::Result<Raw> {
         no: r.get(13)?,
         state: r.get(14)?,
         reason: r.get(15)?,
-        closed_try: r.get(16)?,
     })
 }
 
@@ -180,7 +178,6 @@ fn delivery(r: Raw) -> Result<Delivery, Fault> {
         no: r.no,
         state: State::from_code(&r.state).ok_or_else(|| broken("a state"))?,
         reason: r.reason.as_deref().map(|c| Reason::from_code(c).ok_or_else(|| broken("a reason"))).transpose()?,
-        closed_try: r.closed_try,
     })
 }
 
@@ -195,8 +192,8 @@ impl Port for Sqlite {
         unit.conn()
             .prepare_cached(&format!(
                 "INSERT INTO delivery(thing_id, created_at, updated_at, kind, origin, by, recipient, project_id, intent_id, agent_id,
-                                      generation, turn, request, at_message, order_no, no, state, reason, closed_try)
-                 VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)"
+                                      generation, turn, request, at_message, order_no, no, state, reason)
+                 VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)"
             ))
             .and_then(|mut st| {
                 st.execute(params![
@@ -216,7 +213,6 @@ impl Port for Sqlite {
                     d.no,
                     d.state.code(),
                     d.reason.map(Reason::code),
-                    d.closed_try,
                 ])
             })
             .map_err(fault)?;
@@ -338,23 +334,13 @@ impl Port for Sqlite {
         Ok(rows(
             view.conn(),
             &format!(
-                "SELECT {COLUMNS} FROM delivery INDEXED BY delivery_object
+                "SELECT {COLUMNS} FROM delivery INDEXED BY delivery_closes
                   WHERE agent_id = ?1 AND kind = 'close' AND generation = ?2 AND state IN ('waiting', 'handed', 'effect')
                   ORDER BY by <> 'human', no LIMIT 1"
             ),
             params![agent.as_str(), generation],
         )?
         .pop())
-    }
-
-    fn user_closed(&self, _: Own, view: &View<'_>, project: &ProjectId, start_try: i64) -> Result<bool, Fault> {
-        view.conn()
-            .prepare_cached(
-                "SELECT EXISTS(SELECT 1 FROM delivery INDEXED BY delivery_user_close
-                  WHERE project_id = ?1 AND closed_try >= ?2 AND kind = 'close' AND by = 'human' AND state IN ('waiting', 'handed', 'effect'))",
-            )
-            .and_then(|mut st| st.query_row(params![project.as_str(), start_try], |r| r.get(0)))
-            .map_err(fault)
     }
 
     fn roles_unclaimed(&self, _: Own, view: &View<'_>, after: Option<&(Recipient, ProjectId, Option<IntentId>)>, limit: u32) -> Result<Vec<(Recipient, ProjectId, Option<IntentId>)>, Fault> {

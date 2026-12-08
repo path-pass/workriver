@@ -95,7 +95,7 @@ impl World {
         self.work().delegate(&self.mc, &intent, &self.n.me, None, None).unwrap();
         let lead = self.work().start_team(&intent).unwrap().expect("X1 starts the team");
         self.launched(&intent, Ok(()));
-        self.n.set_life(&lead, "running", false, None);
+        self.n.set_life(&lead, "running", false);
         let lead = self.n.stand_agent(&lead);
         let tl = self.n.caller_of(&lead);
         Team { intent, lead, tl }
@@ -128,7 +128,7 @@ impl World {
         std::fs::create_dir_all(&place).unwrap();
         let new = NewWorker { name: format!("reviewer-{task}"), harness: m.harness.clone(), model: m.model.clone(), dir: Some(place.display().to_string()) };
         let id = self.work().assign_new(&t.tl, task, &new).unwrap();
-        self.n.set_life(&id, "running", false, None);
+        self.n.set_life(&id, "running", false);
         let a = self.n.stand_agent(&id);
         let c = self.n.caller_of(&a);
         (a, c)
