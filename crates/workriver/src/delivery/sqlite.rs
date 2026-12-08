@@ -10,7 +10,7 @@
 
 use workriver_chat::Recipient;
 use workriver_store::rusqlite::{self, Connection, OptionalExtension, Row, params};
-use workriver_store::{Part, Sqlite, Table, Unit, Version, View, fault};
+use workriver_store::{Part, Raised, Sqlite, Table, Unit, Version, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
 use super::store::{Delivery, Obj, Origin, Own, Port};
@@ -30,6 +30,9 @@ const COUNTER: Table = Table { name: "counter", columns: &["name", "next"], key:
 
 /// `delivery`'s registered tables: what its notice is of.
 const TABLES: &[Table] = &[DELIVERY, COUNTER];
+
+/// The kind a unit raises for an agent whose sidecar is told after the commit.
+const TELL: &str = "delivery";
 
 /// `delivery`'s whole share of the store's schema: its tables at version 1 with the step
 /// that makes them.
@@ -413,6 +416,20 @@ impl Port for Sqlite {
         self.on_commit(move |tables, _| {
             if Table::any_changed(TABLES, tables) {
                 f();
+            }
+        });
+    }
+
+    fn tell(&self, _: Own, unit: &mut Unit<'_>, agent: &AgentId) -> Result<(), Fault> {
+        unit.raise(Raised { kind: TELL, key: agent.to_string() });
+        Ok(())
+    }
+
+    fn told(&self, _: Own, f: Box<dyn Fn(Vec<AgentId>) + Send + Sync>) {
+        self.on_commit(move |_, raised| {
+            let agents: std::collections::BTreeSet<AgentId> = raised.iter().filter(|r| r.kind == TELL).filter_map(|r| AgentId::parse(&r.key).ok()).collect();
+            if !agents.is_empty() {
+                f(agents.into_iter().collect());
             }
         });
     }

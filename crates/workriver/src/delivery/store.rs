@@ -125,4 +125,10 @@ pub trait Port: Backend {
     fn withdrawn(&self, own: Own, view: &Self::View<'_>, after: Option<i64>, limit: u32) -> Result<Vec<Delivery>, Fault>;
     /// Calls `f` after every commit that changed one of these tables, outside the unit.
     fn watch(&self, own: Own, f: Box<dyn Fn() + Send + Sync>);
+    /// Raises `agent` on the unit: its sidecar is told after the unit commits, and not at all
+    /// if the unit rolls back.
+    fn tell(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &AgentId) -> Result<(), Fault>;
+    /// Calls `f` after every commit whose unit raised agents ([`Port::tell`]), with each agent
+    /// once, outside the unit.
+    fn told(&self, own: Own, f: Box<dyn Fn(Vec<AgentId>) + Send + Sync>);
 }

@@ -590,6 +590,13 @@ pub fn watch<B: AgentsStore>(b: &B, f: Box<dyn Fn() + Send + Sync>) {
     b.watch(O, f)
 }
 
+/// Connects to `put` (the daemon's queue) the agents a committed unit raised for their
+/// sidecars to be told (runtime.md 12.1: the unit raises, the dispatch sends), as
+/// [`Event::More`]. `node` calls it once when it assembles, and so does the tests' world.
+pub fn tell_on_commits<B: DeliveryStore + ChatStore + ProjectsStore>(deliveries: &Deliveries<'_, B>, put: std::sync::Arc<dyn Fn(Event) + Send + Sync>) {
+    deliveries.on_told(Box::new(move |agents| put(Event::More { agents })));
+}
+
 /// Connects to `wake` (the daemon's [`Daemon::changed`]) the commit notice of every owner
 /// whose records a pass reads or an entry waits for (runtime.md 12.1 item 4, "rows changed";
 /// code.md 2): `agents`' own, chat's messages, `delivery`'s rows, `work`'s and `projects`'.
@@ -637,10 +644,6 @@ pub enum CloseAccepted {
     Restarted,
 }
 
-/// What a write of the agents' own that arrived a delivery leaves for the consumer: the
-/// agents whose sidecars are told `more` (the frozen delivery rules, tests/node/__fixtures__/delivery.md section 1), as [`Event::More`].
-pub use crate::delivery::More;
-
 /// One reminder sent.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sent {
@@ -652,8 +655,7 @@ pub struct Sent {
 }
 
 /// What a run of X14 did, and when it is to run again: the deadline of the earliest reminder
-/// not due yet (a timer that something owns, not a poll). The agents to tell `more` of the
-/// reminders' delivery rows come beside it, not in it, so that the compiler sees them.
+/// not due yet (a timer that something owns, not a poll).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Reminding {
     pub sent: Vec<Sent>,
@@ -738,7 +740,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     /// state. The stop arrives as a delivery written in the command's unit
     /// (delivery.md 4.1): it waits, or its object is already gone. Whether that turn runs is
     /// the sidecar's to say.
-    pub fn stop_turn(&self, c: &Caller<'_, B>, id: &AgentId, generation: u32, turn: u32) -> Result<(Stopping, More), Error> {
+    pub fn stop_turn(&self, c: &Caller<'_, B>, id: &AgentId, generation: u32, turn: u32) -> Result<Stopping, Error> {
         let me = self.me();
         self.b.write(|unit| {
             let view = B::view(unit);
@@ -750,10 +752,10 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
                 return Err(Error::Invalid(format!("{row}: agent {id} is not on this machine").into()));
             }
             let by = p.agent_id().cloned().ok_or_else(|| broken(format!("{row} allowed a principal that is no agent")))?;
-            let (d, more) = self.arrive_local(unit, &a, generation, Order::Stop { turn }, Sender::Agent(by))?;
+            let d = self.arrive_local(unit, &a, generation, Order::Stop { turn }, Sender::Agent(by))?;
             Ok(match d.state {
-                State::Waiting => (Stopping::Waits(ActionId(d.action())), more),
-                State::Moot => (Stopping::Moot(d.reason.unwrap_or(Reason::NoTarget)), more),
+                State::Waiting => Stopping::Waits(ActionId(d.action())),
+                State::Moot => Stopping::Moot(d.reason.unwrap_or(Reason::NoTarget)),
                 other => return Err(broken(format!("a stop arrived as {other:?}"))),
             })
         })
@@ -763,7 +765,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     /// generation, or already closed (an older one is refused: the teamlead never saw the
     /// newer); also while it is `starting` (the user's decision 86). The close arrives as a
     /// delivery written, and its arrival is all there is of it (delivery.md 4.1).
-    pub fn close(&self, c: &Caller<'_, B>, id: &AgentId, generation: u32) -> Result<(CloseAccepted, More), Error> {
+    pub fn close(&self, c: &Caller<'_, B>, id: &AgentId, generation: u32) -> Result<CloseAccepted, Error> {
         let me = self.me();
         self.b.write(|unit| {
             let view = B::view(unit);
@@ -772,27 +774,24 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
             let row = authorize(&p, Action::AgentClose, &Target::agent(reference(&a)))?;
             work::require_on_machine(&p, me, row)?;
             let by = p.agent_id().cloned().ok_or_else(|| broken(format!("{row} allowed a principal that is no agent")))?;
-            let (d, more) = self.arrive_local(unit, &a, generation, Order::Close, Sender::Agent(by))?;
+            let d = self.arrive_local(unit, &a, generation, Order::Close, Sender::Agent(by))?;
             match closing(&d)? {
                 CloseAccepted::Restarted => Err(Error::Invalid(format!("{row}: agent {id} has moved to generation {}; look at it as it is now", a.generation).into())),
                 CloseAccepted::NoTarget => Err(Error::Invalid(format!("{row}: agent {id} has no generation {generation} on this machine").into())),
-                done => Ok((done, more)),
+                done => Ok(done),
             }
         })
     }
 
     /// A stop or a close of `a` written with its delivery alone (delivery.md 4.1: "a
     /// teamlead's stop or close of a worker; workriver's own close"): the delivery row is the
-    /// thing, arrived in the caller's unit. Returns the row as it
-    /// arrived and whose sidecars to tell `more`.
-    fn arrive_local(&self, unit: &mut B::Unit<'_>, a: &Agent, generation: u32, order: Order, by: Sender) -> Result<(Delivery, More), Error> {
+    /// thing, arrived in the caller's unit. Returns the row as it arrived.
+    fn arrive_local(&self, unit: &mut B::Unit<'_>, a: &Agent, generation: u32, order: Order, by: Sender) -> Result<Delivery, Error> {
         let thing = ThingId::new();
         let t = NewThing { order, thing: thing.clone(), origin: Origin::Local, by, project: a.project.clone(), intent: a.intent.clone(), agent: a.id.clone(), generation };
-        // An arrival has no sweep (`Done::into_parts`): a stop or a close handed to a dead
-        // generation is the consumer's, at that generation's death or the daemon's attempt.
-        let (more, _) = self.delivery.arrive(unit, &t)?.into_parts();
+        self.delivery.arrive(unit, &t)?;
         let d = self.delivery.delivery(B::view(unit), &thing)?.ok_or_else(|| broken(format!("the delivery {thing} it arrived is not there")))?;
-        Ok((d, more))
+        Ok(d)
     }
 
     /// X6 for a sweep: the processes named, each checked again at the signal by the runtime.
@@ -810,16 +809,17 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
 
     /// `agents`' part of X2's second target: each agent `work` named of a `stopped` team gets
     /// workriver's own close. Run again, it closes none twice.
-    pub fn close_for_stopped(&self, ids: &[AgentId]) -> Result<Each<AgentId, Option<More>>, Error> {
+    pub fn close_for_stopped(&self, ids: &[AgentId]) -> Result<Each<AgentId, bool>, Error> {
         let one = |id: &AgentId| {
             self.b.write(|unit| {
                 let view = B::view(unit);
                 let a = self.row(view, id)?;
                 if a.state == AgentState::Closed || &a.machine != self.me() || closes(self.b, view, &a)?.closed() || !self.team_stopped(view, &a)? {
-                    return Ok(None);
+                    return Ok(false);
                 }
                 let g = a.generation;
-                Ok::<_, Error>(Some(self.arrive_local(unit, &a, g, Order::Close, Sender::System)?.1))
+                self.arrive_local(unit, &a, g, Order::Close, Sender::System)?;
+                Ok::<_, Error>(true)
             })
         };
         Ok(ids.iter().map(|id| each("close a stopped team's agent", id.clone(), one(id))).collect())
@@ -833,35 +833,34 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     /// one is left to `intent start-again`); a manager only while its project is open and runs
     /// it on this machine, the user did not close it since the project's last start, and its
     /// last launch did not fail (that one waits for `project start-again`: X12). A worker is
-    /// not recovered: its teamlead decides. For each one recovered, the agents to tell `more`
-    /// of the message that says so.
-    pub fn recover(&self) -> Result<Each<AgentId, Option<More>>, Error> {
+    /// not recovered: its teamlead decides. For each, whether it was recovered.
+    pub fn recover(&self) -> Result<Each<AgentId, bool>, Error> {
         let dead = self.b.read(|view| Ok::<_, Error>(self.b.in_states(O, view, self.me(), &[AgentState::Stopped])?))?;
         let one = |id: &AgentId| {
             self.b.write(|unit| {
                 let view = B::view(unit);
                 let a = self.row(view, id)?;
                 if a.state != AgentState::Stopped || !may_claim(self.b, view, &a)? || closes(self.b, view, &a)?.closed() || a.start_error.is_some() {
-                    return Ok(None);
+                    return Ok(false);
                 }
                 let launch_try = match (&a.role, &a.intent) {
                     (Role::Teamlead, Some(i)) => match work::team(self.b, view, i, self.me())? {
                         Some(t) if t.state == TeamState::Working && t.fail_reason.is_none() => None,
-                        _ => return Ok(None),
+                        _ => return Ok(false),
                     },
                     (Role::Manager, None) => match projects::project(self.b, view, &a.project)? {
                         Some(pr) if &pr.machine == self.me() && manager_wanted(self.b, view, &pr)? => Some(pr.start_try),
-                        _ => return Ok(None),
+                        _ => return Ok(false),
                     },
-                    _ => return Ok(None),
+                    _ => return Ok(false),
                 };
                 let mut claimed = new_generation(self.b, unit, a)?;
                 if launch_try.is_some() {
                     claimed.launch_try = launch_try;
                     self.b.update_agent(O, unit, &claimed)?;
                 }
-                let told = self.tell(unit, &claimed, &format!("Agent {} ({}) stopped and is being started again (generation {}).", claimed.name, claimed.id, claimed.generation))?;
-                Ok::<_, Error>(Some(told))
+                self.tell(unit, &claimed, &format!("Agent {} ({}) stopped and is being started again (generation {}).", claimed.name, claimed.id, claimed.generation))?;
+                Ok::<_, Error>(true)
             })
         };
         Ok(dead.into_iter().filter(|a| a.role != Role::Worker).map(|a| each("recover", a.id.clone(), one(&a.id))).collect())
@@ -921,7 +920,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     /// X12, the stop: the managers of this machine are closed by workriver: all of them when
     /// the page service stops (`all`), else those of a project that is no longer open. Each
     /// close arrives in a unit of its own.
-    pub fn stop_managers(&self, all: bool) -> Result<Each<AgentId, Option<More>>, Error> {
+    pub fn stop_managers(&self, all: bool) -> Result<Each<AgentId, bool>, Error> {
         let live = self.b.read(|view| {
             let mut out = Vec::new();
             for a in self.b.managers(O, view, self.me())? {
@@ -937,10 +936,11 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
                 let a = self.row(view, &m.id)?;
                 let open = projects::project(self.b, view, &a.project)?.is_some_and(|pr| pr.state == ProjectState::Open);
                 if a.state == AgentState::Closed || closes(self.b, view, &a)?.closed() || (!all && open) {
-                    return Ok(None);
+                    return Ok(false);
                 }
                 let g = a.generation;
-                Ok::<_, Error>(Some(self.arrive_local(unit, &a, g, Order::Close, Sender::System)?.1))
+                self.arrive_local(unit, &a, g, Order::Close, Sender::System)?;
+                Ok::<_, Error>(true)
             })
         };
         Ok(live.iter().map(|m| each("stop a manager", m.id.clone(), one(m))).collect())
@@ -981,9 +981,8 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     /// closed, recovered, waiting for quota): in its doing task's thread, else its intent's
     /// channel, to its teamlead (a teamlead's: to the manager, in the same place); a
     /// manager's, in the project's channel to the user. In the caller's unit, which writes the
-    /// record, with the message's delivery row; returns whose sidecars to tell `more` after the
-    /// commit.
-    fn tell(&self, unit: &mut B::Unit<'_>, a: &Agent, text: &str) -> Result<More, Error> {
+    /// record, with the message's delivery row.
+    fn tell(&self, unit: &mut B::Unit<'_>, a: &Agent, text: &str) -> Result<(), Error> {
         let (place, to) = self.place_for(B::view(unit), a)?;
         self.post(unit, &place, to, text, a)
     }
@@ -999,9 +998,8 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     }
 
     /// A system message about `a` in `place` to `to`, in the caller's unit, with its delivery
-    /// row; returns whose sidecars to tell `more` after the commit (an arrival has no sweep:
-    /// [`delivery::Done::into_parts`]).
-    fn post(&self, unit: &mut B::Unit<'_>, place: &Place, to: Recipient, text: &str, a: &Agent) -> Result<More, Error> {
+    /// row.
+    fn post(&self, unit: &mut B::Unit<'_>, place: &Place, to: Recipient, text: &str, a: &Agent) -> Result<(), Error> {
         let view = B::view(unit);
         let by: Scope = access_chat::scope(&Principal::workriver())?;
         let team = match &place.channel {
@@ -1015,9 +1013,8 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
         let routing = access_chat::routing(&by, place, Some(&to), &PlaceFacts { team }, named.as_ref())?;
         let record = workriver_chat::RecordRef { kind: "agent".into(), id: a.id.to_string() };
         let posted = self.chat.post(unit, &by, place.clone(), text, routing, Some(record))?;
-        let (_, done) = self.delivery.arrive_posted(unit, posted)?;
-        let (more, _) = done.into_parts();
-        Ok(more)
+        self.delivery.arrive_posted(unit, posted)?;
+        Ok(())
     }
 
     /// "A report of its sidecar cannot be applied" (sidecar.md 3.5): the report three bindings
@@ -1064,11 +1061,10 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     /// X14 (runtime.md 6): for each idle agent of this machine, the reminders due at `now`
     /// that were not sent for this idle period, each one ordinary message with its one
     /// recipient and a `reminder` row, in one unit that checks everything again. Returns what
-    /// it sent, the deadline of the next one, and the agents to tell `more`.
-    pub fn remind(&self, now: SystemTime) -> Result<(Reminding, More), Error> {
+    /// it sent and the deadline of the next one.
+    pub fn remind(&self, now: SystemTime) -> Result<Reminding, Error> {
         let idle = self.b.read(|view| Ok::<_, Error>(self.b.in_states(O, view, self.me(), &[AgentState::Idle])?))?;
         let mut out = Reminding::default();
-        let mut more = More::new();
         for a in idle {
             let plan = match self.b.read(|view| self.plan(view, &a)) {
                 Ok(p) => p,
@@ -1088,29 +1084,28 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
                     let view = B::view(unit);
                     let row = self.row(view, &a.id)?;
                     if row.state != AgentState::Idle || row.state_since != a.state_since || row.generation != a.generation || self.b.reminded(O, view, &reminder)? {
-                        return Ok(None);
+                        return Ok(false);
                     }
                     // Everything the plan looked at, again in this unit.
                     if !self.plan(view, &row)?.iter().any(|n| n.subject == d.subject && n.kind == d.kind && n.stage == d.stage) {
-                        return Ok(None);
+                        return Ok(false);
                     }
                     self.b.put_reminder(O, unit, &reminder)?;
-                    let told = self.post(unit, &d.place, d.to.clone(), &reminder_text(d.kind, d.stage, &row), &row)?;
-                    Ok::<_, Error>(Some(told))
+                    self.post(unit, &d.place, d.to.clone(), &reminder_text(d.kind, d.stage, &row), &row)?;
+                    Ok::<_, Error>(true)
                 });
                 match sent {
-                    Ok(Some(told)) => {
-                        more.extend(told);
+                    Ok(true) => {
                         out.sent.push(Sent { subject: d.subject, agent: a.id.clone(), kind: d.kind, stage: d.stage });
                     }
-                    Ok(None) => {}
+                    Ok(false) => {}
                     Err(e) => {
                         let _ = each("remind", a.id.clone(), Err::<(), _>(e));
                     }
                 }
             }
         }
-        Ok((out, more))
+        Ok(out)
     }
 
     /// The reminders runtime.md 6's table gives for `a` now. None while it waits on the user,

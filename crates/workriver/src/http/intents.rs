@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use workriver_unit::Backend;
 
-use super::{Entry, tell};
+use super::Entry;
 use super::answer::{Answer, Called, Refusal, blocking, receipt};
 use super::projects::{ModelIn, body};
 use super::wire::{self, id};
@@ -247,7 +247,7 @@ async fn abandon(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Str
     let id = intent_id(&id)?;
     let n = note(&b)?;
     blocking(move || {
-        tell(&e, e.parts.work.abandon(&called.caller, &id, n.note.as_deref())?);
+        e.parts.work.abandon(&called.caller, &id, n.note.as_deref())?;
         intent_now(&e, &called, &id, json!({}))
     })
     .await
@@ -258,8 +258,7 @@ async fn supersede(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<S
     let id = intent_id(&id)?;
     let (new, note) = body::<IntentIn>(&b)?.into_parts()?;
     blocking(move || {
-        let (made, more) = e.parts.work.supersede(&called.caller, &id, &new, note.as_deref())?;
-        tell(&e, more);
+        let made = e.parts.work.supersede(&called.caller, &id, &new, note.as_deref())?;
         intent_now(&e, &called, &made, json!({"superseded": id.as_str()}))
     })
     .await

@@ -4,8 +4,8 @@
 //! through chat, as `node` will put them together. The world's posts write their delivery
 //! rows through it too.
 
-use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use workriver::delivery::{self, Answer, Deliveries, Delivery, Kind, Object, Objects, Reason, State};
@@ -137,6 +137,8 @@ pub struct Keeper {
     pub w: World,
     pub objects: &'static TestObjects,
     pub notices: &'static delivery::ChatNotices<'static, Sqlite>,
+    /// The agents the committed units raised to be told, as the store handed them on.
+    pub told: Arc<Mutex<BTreeSet<AgentId>>>,
 }
 
 impl Keeper {
@@ -148,12 +150,16 @@ impl Keeper {
     pub fn over(mut w: World) -> Keeper {
         let objects: &'static TestObjects = Box::leak(Box::default());
         let notices = Box::leak(Box::new(delivery::ChatNotices { b: w.n.b, chat: w.n.chat, facts: w.n.stand }));
-        w.n.deliver_with(Box::leak(Box::new(Deliveries { b: w.n.b, chat: w.n.chat, objects, notices, facts: w.n.stand })));
+        let d: &'static Deliveries<'static, Sqlite> = Box::leak(Box::new(Deliveries { b: w.n.b, chat: w.n.chat, objects, notices, facts: w.n.stand }));
+        w.n.deliver_with(d);
+        let told = Arc::new(Mutex::new(BTreeSet::new()));
+        let t = Arc::clone(&told);
+        d.on_told(Box::new(move |agents| t.lock().unwrap().extend(agents)));
         objects.with(|m| {
             m.present.insert(w.manager.id.clone(), 1);
             m.manager = Some(w.manager.id.clone());
         });
-        Keeper { w, objects, notices }
+        Keeper { w, objects, notices, told }
     }
 
     /// Record each inserted state and each subsequent change, including intermediate states in one transaction.
@@ -226,7 +232,12 @@ impl Keeper {
         self.post_done(intent, root, who, to, text).0
     }
 
-    /// The same, giving what the unit of the post left to do after its commit.
+    /// The agents told since the last look, as the store handed them on after their commits.
+    pub fn told(&self) -> BTreeSet<AgentId> {
+        std::mem::take(&mut *self.told.lock().unwrap())
+    }
+
+    /// The same, giving the agents its commit told.
     pub fn post_done(
         &self,
         intent: &workriver::ids::IntentId,
@@ -234,8 +245,10 @@ impl Keeper {
         who: workriver_chat::Who,
         to: Recipient,
         text: &str,
-    ) -> (workriver::ids::MessageId, delivery::Done) {
-        self.try_post(intent, root, who, to, text).unwrap()
+    ) -> (workriver::ids::MessageId, BTreeSet<AgentId>) {
+        self.told();
+        let m = self.try_post(intent, root, who, to, text).unwrap();
+        (m, self.told())
     }
 
     /// The same, giving the error that rolled the post's unit back. The row is written by the
@@ -247,7 +260,7 @@ impl Keeper {
         who: workriver_chat::Who,
         to: Recipient,
         text: &str,
-    ) -> Result<(workriver::ids::MessageId, delivery::Done), workriver::access::Error> {
+    ) -> Result<workriver::ids::MessageId, workriver::access::Error> {
         use workriver_chat::{Channel, Place, Places, Routing, Scope};
         let n = &self.w.n;
         let scope = Scope { who, read: Places::All, post: Places::All };

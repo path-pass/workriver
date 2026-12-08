@@ -142,14 +142,14 @@ pub fn request(ask: &Ask) -> p::Request {
 /// that keeps its deliveries, which checked the binding. The ask a `take` gives is published
 /// after that unit commits.
 pub fn apply<B: DeliveryStore + ChatStore + ProjectsStore>(d: &Deliveries<'_, B>, unit: &mut B::Unit<'_>, agent: &AgentId, generation: u32, carried: &Carries, entry: &Entry) -> Result<(Option<Ask>, Done), delivery::Error> {
-    let none = |done: Done| Ok((None, done));
+    let none = |()| Ok((None, Done::default()));
     match entry {
         Entry::Take(s) => d.take(unit, agent, generation, s, carried),
         Entry::Report { action, report } => none(d.report(unit, agent, action, report.clone())?),
         Entry::TurnEnded { turn } => none(d.turn_ended(unit, &Turn { agent: agent.clone(), generation, n: *turn })?),
         Entry::RequestGone { request, reason } => none(d.gone(unit, &Of::Request { agent: agent.clone(), generation, request: *request }, *reason)?),
         Entry::HarnessGone => none(d.harness_gone(unit, agent, generation)?),
-        Entry::Closed(_) => none(d.closed(unit, agent, generation)?),
-        Entry::Nothing => none(Done::default()),
+        Entry::Closed(_) => Ok((None, d.closed(unit, agent, generation)?)),
+        Entry::Nothing => none(()),
     }
 }

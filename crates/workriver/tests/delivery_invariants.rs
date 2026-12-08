@@ -378,7 +378,7 @@ impl Sim {
             return;
         }
         self.void.insert(t);
-        let state = self.k.on(|d, u| d.take_back(u, &thing)).0;
+        let state = self.k.on(|d, u| d.take_back(u, &thing));
         if self.rng.chance(50) {
             let _ = self.k.on(|d, u| d.take_backs(u, 50));
         }
@@ -420,9 +420,9 @@ impl Sim {
     /// The start is known dead: what was handed to it is not knowable (row 17), its close is
     /// the daemon's (row 18) and is swept; the agent comes back at the next start.
     fn restart(&mut self, a: &AgentId, g: u32) {
-        let mut done = self.k.on(|d, u| d.dead(u, a, g));
-        done.join(self.k.on(|d, u| d.daemon_take(u, a, g)));
-        for s in &done.into_parts().1 {
+        let mut sweeps = self.k.on(|d, u| d.dead(u, a, g)).into_sweeps();
+        sweeps.extend(self.k.on(|d, u| d.daemon_take(u, a, g)).into_sweeps());
+        for s in &sweeps {
             let _ = self.k.on(|d, u| d.swept(u, &s.agent, s.generation, &s.action));
         }
         self.swept = Some((a.clone(), g));

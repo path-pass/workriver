@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use workriver_store::Sqlite;
 use workriver_unit::Backend;
 
-use super::{Entry, tell};
+use super::Entry;
 use super::answer::{Answer, Called, Refusal, blocking, receipt};
 use super::projects::body;
 use super::wire::{self, id, word};
@@ -141,8 +141,7 @@ async fn finish(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Stri
     let id = intent_id(&id)?;
     let x: HandoffIn = body(&b)?;
     blocking(move || {
-        let (handoff, more) = e.parts.work.finish_team(&called.caller, &id, &x.handoff)?;
-        tell(&e, more);
+        let handoff = e.parts.work.finish_team(&called.caller, &id, &x.handoff)?;
         team_now(&e, &called, &id, json!({"handoff": handoff.as_str()}))
     })
     .await
@@ -201,8 +200,7 @@ async fn close_line(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<
     let id = line_id(&id)?;
     let x: HandoffIn = body(&b)?;
     blocking(move || {
-        let (handoff, more) = e.parts.work.close_line(&called.caller, &id, &x.handoff)?;
-        tell(&e, more);
+        let handoff = e.parts.work.close_line(&called.caller, &id, &x.handoff)?;
         line_now(&e, &called, &id, json!({"handoff": handoff.as_str()}))
     })
     .await
@@ -298,7 +296,7 @@ async fn assign(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Stri
     let x: AssignIn = body(&b)?;
     let agent = agent_id(&x.agent)?;
     blocking(move || {
-        tell(&e, e.parts.work.assign(&called.caller, &id, &agent)?);
+        e.parts.work.assign(&called.caller, &id, &agent)?;
         task_now(&e, &called, &id, json!({}))
     })
     .await
@@ -326,8 +324,7 @@ async fn assign_new(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<
     let id = task_id(&id)?;
     let new: NewWorker = body::<WorkerIn>(&b)?.into();
     blocking(move || {
-        let (made, more) = e.parts.work.assign_new(&called.caller, &id, &new)?;
-        tell(&e, more);
+        let made = e.parts.work.assign_new(&called.caller, &id, &new)?;
         task_now(&e, &called, &id, json!({"agent": made.as_str()}))
     })
     .await
@@ -347,7 +344,7 @@ async fn drop_task(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<S
 async fn start_task(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer {
     let id = task_id(&id)?;
     blocking(move || {
-        tell(&e, e.parts.work.start_task(&called.caller, &id)?);
+        e.parts.work.start_task(&called.caller, &id)?;
         task_now(&e, &called, &id, json!({}))
     })
     .await
@@ -377,8 +374,7 @@ async fn deliver(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Str
     let findings = x.findings.into_iter().map(|f| Ok(NewFinding { level: one_of(&f.level, &[Level::P1, Level::P2, Level::P3], "finding level")?, text: f.text })).collect::<Result<_, Refusal>>()?;
     let d = Delivery { note: x.note, findings, reviewed_sha: x.reviewed_sha };
     blocking(move || {
-        let (found, more) = e.parts.work.deliver(&called.caller, &id, &d)?;
-        tell(&e, more);
+        let found = e.parts.work.deliver(&called.caller, &id, &d)?;
         task_now(&e, &called, &id, json!({"findings_made": found.iter().map(|f| f.as_str()).collect::<Vec<_>>()}))
     })
     .await
@@ -451,8 +447,7 @@ async fn request_merge(State(e): State<Arc<Entry>>, called: Called, Path(id): Pa
     let id = line_id(&id)?;
     let x: RequestIn = body(&b)?;
     blocking(move || {
-        let (made, more) = e.parts.merges.request(&called.caller, &id, &x.branch, &x.head_sha)?;
-        tell(&e, more);
+        let made = e.parts.merges.request(&called.caller, &id, &x.branch, &x.head_sha)?;
         merge_now(&e, &called, &made)
     })
     .await
@@ -481,7 +476,7 @@ async fn merged(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Stri
     let x: DoneIn = body(&b)?;
     let how = one_of(&x.how, &[Way::FastForward, Way::MergeCommit, Way::Other], "way of merging")?;
     blocking(move || {
-        tell(&e, e.parts.merges.done(&called.caller, &id, &x.sha, how)?);
+        e.parts.merges.done(&called.caller, &id, &x.sha, how)?;
         merge_now(&e, &called, &id)
     })
     .await
@@ -492,7 +487,7 @@ async fn merge_failed(State(e): State<Arc<Entry>>, called: Called, Path(id): Pat
     let id = merge_id(&id)?;
     let x: NoteIn = body(&b)?;
     blocking(move || {
-        tell(&e, e.parts.merges.failed(&called.caller, &id, &x.text)?);
+        e.parts.merges.failed(&called.caller, &id, &x.text)?;
         merge_now(&e, &called, &id)
     })
     .await
@@ -521,8 +516,7 @@ async fn stop(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String
     let id = agent_id(&id)?;
     let x: StopIn = body(&b)?;
     blocking(move || {
-        let (stopping, more) = e.parts.agents.stop_turn(&called.caller, &id, x.generation, x.turn)?;
-        tell(&e, more);
+        let stopping = e.parts.agents.stop_turn(&called.caller, &id, x.generation, x.turn)?;
         let stopping = match stopping {
             Stopping::Waits(action) => json!({"waits": action.as_str()}),
             Stopping::Moot(reason) => json!({"moot": reason.code()}),
@@ -543,8 +537,7 @@ async fn close(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Strin
     let id = agent_id(&id)?;
     let x: CloseIn = body(&b)?;
     blocking(move || {
-        let (accepted, more) = e.parts.agents.close(&called.caller, &id, x.generation)?;
-        tell(&e, more);
+        let accepted = e.parts.agents.close(&called.caller, &id, x.generation)?;
         let closing = match accepted {
             CloseAccepted::Waits => "waits",
             CloseAccepted::AlreadyClosed => "already_closed",

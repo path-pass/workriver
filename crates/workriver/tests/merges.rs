@@ -49,7 +49,7 @@ fn the_whole_path_request_done_and_who_writes_what() {
     let w = World::new();
     let t = w.team("one");
     let line = closed_line(&w, &t, &w.remote);
-    let id = w.merges().request(&t.tl, &line, "feat/x", "aaa111").unwrap().0;
+    let id = w.merges().request(&t.tl, &line, "feat/x", "aaa111").unwrap();
     let posted = w.n.posted("merge_requested");
     assert_eq!((posted.len(), posted[0].recipient.as_deref(), posted[0].intent.as_ref()), (1, Some("manager"), Some(&t.intent)));
     let v = shown(&w, &t.tl, &id);
@@ -79,7 +79,7 @@ fn who_may_do_what_of_a_merge() {
     not_allowed(w.merges().request(&w.mc, &line, "feat/x", "a1"));
     not_allowed(w.merges().request(&w.user, &line, "feat/x", "a1"));
     not_allowed(w.merges().request(&wc, &line, "feat/x", "a1"));
-    let id = w.merges().request(&t.tl, &line, "feat/x", "a1").unwrap().0;
+    let id = w.merges().request(&t.tl, &line, "feat/x", "a1").unwrap();
     not_allowed(w.merges().done(&w.mc, &id, "b1", Way::FastForward));
     not_allowed(w.merges().failed(&w.mc, &id, "x"));
     not_allowed(w.merges().withdraw(&w.mc, &id));
@@ -128,7 +128,7 @@ fn t12_a_spike_is_never_requested_for_a_merge() {
 fn a_withdrawn_request_is_withdrawn_once_and_takes_no_result() {
     let w = World::new();
     let u = w.team("two");
-    let b = w.merges().request(&u.tl, &closed_line(&w, &u, &w.remote), "feat/b", "b1").unwrap().0;
+    let b = w.merges().request(&u.tl, &closed_line(&w, &u, &w.remote), "feat/b", "b1").unwrap();
     w.merges().withdraw(&u.tl, &b).unwrap();
     assert_eq!(shown(&w, &w.mc, &b).request.state, RequestState::Withdrawn);
     invalid(w.merges().withdraw(&u.tl, &b), "withdrawn");
@@ -141,14 +141,14 @@ fn two_intents_one_merges_first_the_other_takes_it_in_and_requests_again() {
     let one = w.team("one");
     let two = w.team("two");
     let line_two = closed_line(&w, &two, &w.remote);
-    let r1 = w.merges().request(&one.tl, &closed_line(&w, &one, &w.remote), "feat/one", "o1").unwrap().0;
-    let r2 = w.merges().request(&two.tl, &line_two, "feat/two", "t1").unwrap().0;
+    let r1 = w.merges().request(&one.tl, &closed_line(&w, &one, &w.remote), "feat/one", "o1").unwrap();
+    let r2 = w.merges().request(&two.tl, &line_two, "feat/two", "t1").unwrap();
     let _ = w.merges().done(&one.tl, &r1, "o2", Way::FastForward).unwrap();
     // The team takes the trunk in on its line and makes a new request for a new commit.
     w.work().reopen_line(&two.tl, &line_two).unwrap();
     let _ = w.work().close_line(&two.tl, &line_two, "rebased").unwrap();
     w.merges().withdraw(&two.tl, &r2).unwrap();
-    let r3 = w.merges().request(&two.tl, &line_two, "feat/two", "t2").unwrap().0;
+    let r3 = w.merges().request(&two.tl, &line_two, "feat/two", "t2").unwrap();
     let _ = w.merges().done(&two.tl, &r3, "t3", Way::MergeCommit).unwrap();
     let all = w.n.b.read(|v| merges::of_intent(w.n.b, v, &two.tl, &two.intent)).unwrap();
     assert_eq!(all.iter().map(|v| (v.request.state, v.result.as_ref().map(|r| r.outcome.clone()))).collect::<Vec<_>>(), vec![
@@ -162,8 +162,8 @@ fn an_intents_requests_in_two_repositories_show_together() {
     let w = World::new();
     let one = w.team("one");
     // An intent with requests in two repositories; one merged while the other failed.
-    let a = w.merges().request(&one.tl, &closed_line(&w, &one, &w.remote), "feat/a", "a1").unwrap().0;
-    let b = w.merges().request(&one.tl, &closed_line(&w, &one, &w.local_here), "feat/b", "b1").unwrap().0;
+    let a = w.merges().request(&one.tl, &closed_line(&w, &one, &w.remote), "feat/a", "a1").unwrap();
+    let b = w.merges().request(&one.tl, &closed_line(&w, &one, &w.local_here), "feat/b", "b1").unwrap();
     let _ = w.merges().done(&one.tl, &a, "a2", Way::FastForward).unwrap();
     let _ = w.merges().failed(&one.tl, &b, "the tests fail on the trunk").unwrap();
     let together = w.n.b.read(|v| merges::of_intent(w.n.b, v, &w.user, &one.intent)).unwrap();
@@ -185,7 +185,7 @@ fn a_request_shows_its_reviews_findings_and_models_and_is_never_refused_for_them
     let implement = w.delivered(&t, Kind::Implement, Some(&line), &worker.id, &wc, None);
     let _ = w.work().close_line(&t.tl, &line, "h").unwrap();
     // No review of this commit: shown, not refused.
-    let id = w.merges().request(&t.tl, &line, "feat/x", "c1").unwrap().0;
+    let id = w.merges().request(&t.tl, &line, "feat/x", "c1").unwrap();
     let v = shows(shown(&w, &w.mc, &id));
     assert!(v.reviews.is_empty());
     let ran = w.n.b.read(|v| merges::implementations(w.n.b, v, &w.mc, &id)).unwrap();
@@ -200,7 +200,7 @@ fn a_request_shows_its_reviews_findings_and_models_and_is_never_refused_for_them
     let found = w
         .work()
         .deliver(&rc, &review, &Delivery { note: "one".into(), findings: vec![workriver::work::NewFinding { level: workriver::work::Level::P2, text: "x".into() }], reviewed_sha: Some("c1".into()) })
-        .unwrap().0;
+        .unwrap();
     w.delivered(&t, Kind::Review, Some(&other), &reviewer.id, &rc, Some("c1"));
     let v = shows(shown(&w, &w.mc, &id));
     assert_eq!(v.reviews.iter().map(|r| (r.task.clone(), r.ran_model.clone())).collect::<Vec<_>>(), vec![(review, Some("gpt-5-real".into()))]);
@@ -227,7 +227,7 @@ fn a_request_whose_line_is_not_here_shows_reviews_not_available() {
     let line = w.line(&t, Some(&w.remote));
     w.delivered(&t, Kind::Review, Some(&line), &t.lead.id, &t.tl, Some("head"));
     let _ = w.work().close_line(&t.tl, &line, "ready").unwrap();
-    let r = w.merges().request(&t.tl, &line, "topic", "head").unwrap().0;
+    let r = w.merges().request(&t.tl, &line, "topic", "head").unwrap();
     assert_eq!(shows(shown(&w, &w.user, &r)).reviews.len(), 1);
     w.n.raw().execute("DELETE FROM line WHERE id = ?1", [line.as_str()]).unwrap();
     let v = shown(&w, &w.user, &r);
@@ -247,7 +247,7 @@ fn an_accepted_finding_is_handled_when_any_of_its_fixes_is_delivered() {
     let f = w
         .work()
         .deliver(&rc, &review, &Delivery { note: "n".into(), findings: vec![workriver::work::NewFinding { level: workriver::work::Level::P2, text: "x".into() }], reviewed_sha: Some("c1".into()) })
-        .unwrap().0;
+        .unwrap();
     w.work().decide(&t.tl, &f[0], workriver::work::FindingState::Accepted, None).unwrap();
     let first = w.work().add_task(&t.tl, &t.intent, &NewTask { cause: Some(f[0].clone()), line: Some(line.clone()), ..new_task(Kind::Implement, "fix") }).unwrap();
     w.work().drop_task(&t.tl, &first).unwrap();
@@ -255,7 +255,7 @@ fn an_accepted_finding_is_handled_when_any_of_its_fixes_is_delivered() {
     let _ = w.work().start_task(&t.tl, &second).unwrap();
     let _ = w.work().deliver(&t.tl, &second, &note("fixed")).unwrap();
     let _ = w.work().close_line(&t.tl, &line, "h").unwrap();
-    let r = w.merges().request(&t.tl, &line, "b", "c1").unwrap().0;
+    let r = w.merges().request(&t.tl, &line, "b", "c1").unwrap();
     assert_eq!(shows(shown(&w, &w.mc, &r)).findings, FindingCounts { accepted: 1, ..FindingCounts::default() });
 }
 
@@ -311,9 +311,9 @@ fn a_projects_requests_are_by_rank_then_request() {
     let high = w.team("high");
     let low = w.team("low");
     // The low-ranked intent's request is made first.
-    let q = w.merges().request(&low.tl, &closed_line(&w, &low, &w.remote), "q", "q1").unwrap().0;
-    let a = w.merges().request(&high.tl, &closed_line(&w, &high, &w.remote), "a", "a1").unwrap().0;
-    let b = w.merges().request(&high.tl, &closed_line(&w, &high, &w.remote), "b", "b1").unwrap().0;
+    let q = w.merges().request(&low.tl, &closed_line(&w, &low, &w.remote), "q", "q1").unwrap();
+    let a = w.merges().request(&high.tl, &closed_line(&w, &high, &w.remote), "a", "a1").unwrap();
+    let b = w.merges().request(&high.tl, &closed_line(&w, &high, &w.remote), "b", "b1").unwrap();
     let read = w.n.b.read(|v| merges::of_project(w.n.b, v, &w.mc, &w.project)).unwrap();
     assert_eq!(read.into_iter().map(|v| v.request.id).collect::<Vec<_>>(), vec![a, b, q]);
     // R9: the project's manager and the user; a teamlead is refused.
@@ -329,9 +329,9 @@ fn at_equal_ranks_requests_are_by_their_id() {
     let y = w.team("y");
     w.work().rank_intent(&w.mc, &x.intent, 5).unwrap();
     w.work().rank_intent(&w.mc, &y.intent, 5).unwrap();
-    let x1 = w.merges().request(&x.tl, &closed_line(&w, &x, &w.remote), "x1", "x1").unwrap().0;
-    let y1 = w.merges().request(&y.tl, &closed_line(&w, &y, &w.remote), "y1", "y1").unwrap().0;
-    let x2 = w.merges().request(&x.tl, &closed_line(&w, &x, &w.remote), "x2", "x2").unwrap().0;
+    let x1 = w.merges().request(&x.tl, &closed_line(&w, &x, &w.remote), "x1", "x1").unwrap();
+    let y1 = w.merges().request(&y.tl, &closed_line(&w, &y, &w.remote), "y1", "y1").unwrap();
+    let x2 = w.merges().request(&x.tl, &closed_line(&w, &x, &w.remote), "x2", "x2").unwrap();
     let mut want = vec![x1, y1, x2];
     want.sort();
     let seen = w.n.b.read(|v| merges::of_project(w.n.b, v, &w.mc, &w.project)).unwrap();

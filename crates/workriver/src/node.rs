@@ -237,6 +237,8 @@ impl Node {
         let merges: &'static Merges<'static, Sqlite> = leak(Merges { b, here, posts: leak(crate::merges::ChatPosts { b, chat, deliveries }) });
         let wake = handle.clone();
         agents::wake_on_commits(b, deliveries, Arc::new(move || wake.changed()));
+        let put = handle.clone();
+        agents::tell_on_commits(deliveries, Arc::new(move |e| put.put(e)));
         Ok(Opened { parts: Parts { b, me, data, here, chat, agents, deliveries, facts, work, merges }, handle, runtime: rt, listener, instance, timings: s.timings, lock })
     }
 
@@ -262,7 +264,7 @@ impl Opened {
         };
         let addr = listener.local_addr()?;
         let daemon = Daemon::start_on(handle.clone(), parts.agents, timings);
-        let entry = Arc::new(crate::http::Entry::new(parts, Arc::clone(rt), handle.clone(), instance.0, addr.port()));
+        let entry = Arc::new(crate::http::Entry::new(parts, Arc::clone(rt), instance.0, addr.port()));
         let (tx, rx) = tokio::sync::oneshot::channel::<()>();
         server.spawn(crate::http::serve(listener, entry, rx));
         Ok(Node { parts, handle, daemon, server: Some(server), shutdown: Some(tx), addr, _lock: lock })
@@ -274,7 +276,7 @@ impl Node {
         self.addr
     }
 
-    /// The queue's handle: the tests put `More` in it after a stop or a close, as a route will.
+    /// The queue's handle.
     pub fn handle(&self) -> &Handle {
         &self.handle
     }

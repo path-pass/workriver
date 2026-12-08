@@ -312,10 +312,10 @@ impl Fx {
         let (worker_row, worker_caller) = w.worker(&team, &model("codex", None));
         let (blind_row, blind_caller) = w.blind_worker(&team, &blind_task, &model("claude", None));
         let _ = w.work().close_line(&team.tl, &line, "the line's handoff").unwrap();
-        let a = w.merges().request(&team.tl, &line, "feat/a", "a1").unwrap().0;
+        let a = w.merges().request(&team.tl, &line, "feat/a", "a1").unwrap();
         let other_line = w.line(&other, Some(&w.remote));
         let _ = w.work().close_line(&other.tl, &other_line, "handoff").unwrap();
-        let q = w.merges().request(&other.tl, &other_line, "feat/q", "q1").unwrap().0;
+        let q = w.merges().request(&other.tl, &other_line, "feat/q", "q1").unwrap();
         let (other_row, _) = w.worker(&other, &model("codex", None));
         let gate = w.task(&team, Kind::Gate, None);
         assert!(w.work().make_gate_wait(&gate).unwrap(), "the gate waits");

@@ -11,7 +11,7 @@ use workriver_chat::{Channel, Chat, ChatStore, Posted, RecordRef};
 use super::{Finding, Posts, WorkStore, broken, team_of};
 use crate::access::chat::{self, Place, PlaceFacts, Poster, Recipient};
 use crate::access::{AgentRef, Error};
-use crate::delivery::{Deliveries, DeliveryStore, More};
+use crate::delivery::{Deliveries, DeliveryStore};
 use crate::ids::{IntentId, LineId, MessageId, TaskId, TeamId, TodoId};
 use crate::projects::ProjectsStore;
 
@@ -45,14 +45,10 @@ impl<B: ChatStore + WorkStore + ProjectsStore + DeliveryStore> ChatPosts<'_, B> 
         Ok(self.chat.post(unit, &by.scope, p.place.clone(), p.text, routing, Some(record))?)
     }
 
-    /// A post to an agent or a role, with its delivery row in the same unit: the message's id
-    /// and whose sidecars to tell `more` after the commit (an arrival has no sweep:
-    /// [`crate::delivery::Done::into_parts`]).
-    fn post(&self, unit: &mut B::Unit<'_>, by: &Poster, p: Post<'_>) -> Result<(MessageId, More), Error> {
+    /// A post to an agent or a role, with its delivery row in the same unit: the message's id.
+    fn post(&self, unit: &mut B::Unit<'_>, by: &Poster, p: Post<'_>) -> Result<MessageId, Error> {
         let posted = self.write(unit, by, p)?;
-        let (id, done) = self.deliveries.arrive_posted(unit, posted)?;
-        let (more, _) = done.into_parts();
-        Ok((id, more))
+        Ok(self.deliveries.arrive_posted(unit, posted)?)
     }
 
     /// A post to the user or to nobody: no delivery row, so nothing to tell after the commit.
@@ -72,12 +68,12 @@ impl<B: ChatStore + WorkStore + ProjectsStore + DeliveryStore> Posts<B> for Chat
         self.card(unit, by, Post { place: channel, to: None, agent: None, text: title, kind: "task", id: task.to_string() })
     }
 
-    fn assigned(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, agent: &AgentRef) -> Result<(MessageId, More), Error> {
+    fn assigned(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, agent: &AgentRef) -> Result<MessageId, Error> {
         let to = Some(Recipient::Agent(agent.id.clone()));
         self.post(unit, by, Post { place: thread, to, agent: Some(agent), text: "Assigned to you.", kind: "task", id: task.to_string() })
     }
 
-    fn delivered(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, note: &str) -> Result<(MessageId, More), Error> {
+    fn delivered(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, note: &str) -> Result<MessageId, Error> {
         self.post(unit, by, Post { place: thread, to: Some(Recipient::Teamlead), agent: None, text: note, kind: "task", id: task.to_string() })
     }
 
@@ -85,11 +81,11 @@ impl<B: ChatStore + WorkStore + ProjectsStore + DeliveryStore> Posts<B> for Chat
         self.card(unit, by, Post { place: thread, to: None, agent: None, text: &finding.text, kind: "finding", id: finding.id.to_string() })
     }
 
-    fn line_closed(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, line: &LineId, handoff: &str) -> Result<(MessageId, More), Error> {
+    fn line_closed(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, line: &LineId, handoff: &str) -> Result<MessageId, Error> {
         self.post(unit, by, Post { place: channel, to: Some(Recipient::Manager), agent: None, text: handoff, kind: "line", id: line.to_string() })
     }
 
-    fn team_finished(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, team: &TeamId, handoff: &str) -> Result<(MessageId, More), Error> {
+    fn team_finished(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, team: &TeamId, handoff: &str) -> Result<MessageId, Error> {
         self.post(unit, by, Post { place: channel, to: Some(Recipient::Manager), agent: None, text: handoff, kind: "team", id: team.to_string() })
     }
 
@@ -97,7 +93,7 @@ impl<B: ChatStore + WorkStore + ProjectsStore + DeliveryStore> Posts<B> for Chat
         self.card(unit, by, Post { place: thread, to: Some(Recipient::Human), agent: None, text: "A gate waits for you.", kind: "task", id: task.to_string() })
     }
 
-    fn intent_ended(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, intent: &IntentId, superseded_by: Option<&IntentId>) -> Result<(MessageId, More), Error> {
+    fn intent_ended(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, intent: &IntentId, superseded_by: Option<&IntentId>) -> Result<MessageId, Error> {
         let text = match superseded_by {
             Some(n) => format!("The intent is superseded by intent {n}."),
             None => "The intent is abandoned.".to_string(),

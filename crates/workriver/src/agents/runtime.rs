@@ -360,8 +360,8 @@ pub enum Event {
     /// The launch timer of that generation ran out (sidecar.md 2.7).
     LaunchDue { agent: AgentId, generation: u32 },
     Swept(Swept),
-    /// Things arrived for these agents outside the consumer (a command's stop or close): their
-    /// bound sidecars are told `more`.
+    /// Committed units raised these agents (`tell_on_commits`): their bound sidecars are
+    /// told `more`.
     More { agents: Vec<AgentId> },
 }
 

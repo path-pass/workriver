@@ -131,9 +131,8 @@ fn row_21_a_stop_interrupts_its_turn_and_is_effect() {
     started(&t, "h1");
     assert_eq!(t.agent(&t.x()).turn, 1);
     let tl = &t.crew.team.tl;
-    let (stopping, more) = t.ag().stop_turn(tl, &t.x(), 1, 1).unwrap();
+    let stopping = t.ag().stop_turn(tl, &t.x(), 1, 1).unwrap();
     assert!(matches!(stopping, agents::Stopping::Waits(_)), "{stopping:?}");
-    t.tell(Event::More { agents: more.into_iter().collect() });
     t.run();
     let s = t.k.w.n.b.read(|v| {
         let mut st = v.conn().prepare("SELECT thing_id FROM delivery WHERE kind = 'stop'").unwrap();
@@ -151,9 +150,8 @@ fn row_21_a_stop_interrupts_its_turn_and_is_effect() {
 #[test]
 fn row_13_a_close_ends_by_closed_and_closes_the_row() {
     let t = up();
-    let (accepted, more) = t.ag().close(&t.crew.team.tl, &t.x(), 1).unwrap();
+    let accepted = t.ag().close(&t.crew.team.tl, &t.x(), 1).unwrap();
     assert_eq!(accepted, agents::CloseAccepted::Waits);
-    t.tell(Event::More { agents: more.into_iter().collect() });
     t.run();
     let raw = t.k.w.n.raw();
     let c: String = raw.query_row("SELECT thing_id FROM delivery WHERE kind = 'close'", [], |r| r.get(0)).unwrap();
@@ -170,8 +168,7 @@ fn row_16_and_9_a_message_waiting_when_a_close_arrives_is_moot_agent_closed() {
     let first = message(&t, "one");
     let second = t.post(t.lead(), &t.x(), "two");
     assert_eq!(t.state(&second).0, State::Waiting, "one message at a time");
-    let (_, more) = t.ag().close(&t.crew.team.tl, &t.x(), 1).unwrap();
-    t.tell(Event::More { agents: more.into_iter().collect() });
+    let _ = t.ag().close(&t.crew.team.tl, &t.x(), 1).unwrap();
     t.run();
     assert_eq!(t.state(&second), (State::Moot, Some(Reason::AgentClosed)));
     assert!(matches!(t.state(&first).0, State::Unknown | State::NoEffect | State::Moot), "{:?}", t.state(&first));
@@ -398,9 +395,8 @@ fn a_close_of_a_generation_that_died_is_the_daemons_and_ends_when_swept() {
     let t = up();
     t.cars.borrow_mut().get_mut(&t.x()).unwrap().reconnects = false;
     t.kill(&t.x());
-    let (accepted, more) = t.ag().close(&t.crew.team.tl, &t.x(), 1).unwrap();
+    let accepted = t.ag().close(&t.crew.team.tl, &t.x(), 1).unwrap();
     assert_eq!(accepted, agents::CloseAccepted::Waits);
-    t.tell(Event::More { agents: more.into_iter().collect() });
     t.tell(Event::Look { agent: t.x() });
     t.run();
     let raw = t.k.w.n.raw();
@@ -632,16 +628,14 @@ impl History {
                     return;
                 }
                 self.log.push(format!("stop {a} turn {}", row.turn));
-                if let Ok((_, more)) = t.ag().stop_turn(&t.crew.team.tl, &a, row.generation, row.turn) {
-                    t.tell(Event::More { agents: more.into_iter().collect() });
+                if t.ag().stop_turn(&t.crew.team.tl, &a, row.generation, row.turn).is_ok() {
                     t.run();
                 }
             }
             13 if self.rng.chance(30) => {
                 let row = t.agent(&a);
                 self.log.push(format!("close {a} g{}", row.generation));
-                if let Ok((_, more)) = t.ag().close(&t.crew.team.tl, &a, row.generation) {
-                    t.tell(Event::More { agents: more.into_iter().collect() });
+                if t.ag().close(&t.crew.team.tl, &a, row.generation).is_ok() {
                     t.run();
                 }
             }
@@ -833,7 +827,7 @@ fn the_page_service_stop_closes_its_manager() {
     assert_eq!(t.agent(&manager).closed_generation, None, "no fence is written at arrival");
     // Run again, it closes none twice.
     let r = t.ag().stop_managers(true).unwrap();
-    assert!(r.iter().all(|(_, r)| r.as_ref().is_ok_and(Option::is_none)), "{r:?}");
+    assert!(r.iter().all(|(_, r)| r.as_ref().is_ok_and(|closed| !closed)), "{r:?}");
     assert_eq!(closes(&t, &manager).len(), 1);
 }
 
@@ -865,7 +859,7 @@ fn a_dead_manager_is_recovered_only_on_its_projects_machine() {
     let raw = w.n.raw();
     raw.execute("UPDATE agent SET state = 'stopped' WHERE id = ?1", [m.as_str()]).unwrap();
     raw.execute("UPDATE project SET machine_id = '0193a000-0000-7000-8000-0000000000ee' WHERE id = ?1", [w.project.as_str()]).unwrap();
-    let recovered = |r: agents::Each<AgentId, Option<agents::More>>| r.into_iter().find(|(id, _)| id == &m).map(|(_, r)| r.unwrap().is_some());
+    let recovered = |r: agents::Each<AgentId, bool>| r.into_iter().find(|(id, _)| id == &m).map(|(_, r)| r.unwrap());
     assert_eq!(recovered(t.ag().recover().unwrap()), Some(false), "another machine's project: not here");
     raw.execute("UPDATE project SET machine_id = ?1 WHERE id = ?2", [w.n.me.as_str(), w.project.as_str()]).unwrap();
     assert_eq!(recovered(t.ag().recover().unwrap()), Some(true), "its project's machine: started again");
@@ -884,7 +878,7 @@ fn x1_after_x10_claimed_the_teamlead_takes_tried_up_and_claims_nothing_again() {
     let (intent, lead) = (t.crew.team.intent.clone(), t.crew.team.lead.id.clone());
     w.n.set_life(&lead, "stopped", false, None);
     assert_eq!(w.work().start_team_again(&w.user, &intent).unwrap(), 1);
-    let recovered = t.ag().recover().unwrap().into_iter().find(|(id, _)| id == &lead).map(|(_, r)| r.unwrap().is_some());
+    let recovered = t.ag().recover().unwrap().into_iter().find(|(id, _)| id == &lead).map(|(_, r)| r.unwrap());
     assert_eq!(recovered, Some(true), "X10 claims the teamlead's next generation");
     assert_eq!(w.n.teamleads(&intent), vec![(lead.clone(), 2, workriver::work::Life::Starting)]);
     let team = |w: &node::world::World| {
@@ -914,8 +908,7 @@ fn a_close_records_its_try_on_its_row_and_the_agent_row_only_what_is_so() {
     let t = up();
     let x = t.x();
     t.hold.set(true);
-    let (_, more) = t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
-    t.tell(Event::More { agents: more.into_iter().collect() });
+    let _ = t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
     t.run();
     let c = closes(&t, &x);
     assert_eq!(c.len(), 1);
@@ -999,8 +992,7 @@ fn a_manager_s_failed_closed_frame_leaves_neither_its_row_nor_its_close() {
     assert!(t.consumer.borrow().bound(&manager).is_some(), "the manager's sidecar is bound");
     // The manager's `closed` is one unit, its row and its close: the close's write fails.
     fault(&t, "close_effect", Some("NEW.kind = 'close' AND NEW.state = 'effect'"));
-    let more: Vec<AgentId> = t.ag().stop_managers(true).unwrap().into_iter().filter_map(|(_, r)| r.unwrap()).flatten().collect();
-    t.tell(Event::More { agents: more });
+    let _ = t.ag().stop_managers(true).unwrap();
     t.run_for(200);
     assert!(!t.agent(&manager).accounted(), "the row does not show generation {g} closed");
     assert_eq!(closes(&t, &manager)[0].0, State::Handed, "and the close is not taken");
@@ -1109,8 +1101,7 @@ fn a_closed_frame_is_one_unit_with_its_delivery_entry_and_its_position() {
     let x = t.x();
     t.cars.borrow_mut().get_mut(&x).unwrap().reconnects = false;
     fault(&t, "close_effect", Some("NEW.kind = 'close' AND NEW.state = 'effect'"));
-    let (_, more) = t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
-    t.tell(Event::More { agents: more.into_iter().collect() });
+    let _ = t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
     t.run_for(200);
     let c = close_of(&t, &x);
     assert_eq!(t.state(&c).0, State::Handed);
@@ -1183,7 +1174,7 @@ fn a_stop_of_the_turn_of_a_lost_agent_waits_and_is_carried_out_when_it_binds_aga
     let x = t.x();
     started(&t, "h1");
     lose(&t, &x);
-    let (stopping, _) = t.ag().stop_turn(&t.crew.team.tl, &x, 1, 1).unwrap();
+    let stopping = t.ag().stop_turn(&t.crew.team.tl, &x, 1, 1).unwrap();
     assert!(matches!(stopping, agents::Stopping::Waits(_)), "a lost connection is no end of the turn: {stopping:?}");
     t.cars.borrow_mut().get_mut(&x).unwrap().reconnects = true;
     t.run();
@@ -1204,7 +1195,7 @@ fn a_lost_connection_does_not_erase_that_the_turn_had_ended() {
     t.line(&x, json!({"t": "ended", "turn": "h1", "how": "completed"}));
     assert_eq!((t.agent(&x).state, t.agent(&x).turn), (AgentState::Idle, 1));
     lose(&t, &x);
-    let (stopping, _) = t.ag().stop_turn(&t.crew.team.tl, &x, 1, 1).unwrap();
+    let stopping = t.ag().stop_turn(&t.crew.team.tl, &x, 1, 1).unwrap();
     assert_eq!(stopping, agents::Stopping::Moot(Reason::TurnEnded), "the row recorded that turn's end");
 }
 
@@ -1328,7 +1319,7 @@ fn a_stop_read_after_a_close_arrived_is_moot_agent_closed() {
     started(&t, "h1");
     t.hold.set(true);
     let _ = t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
-    let (stopping, _) = t.ag().stop_turn(&t.crew.team.tl, &x, 1, 1).unwrap();
+    let stopping = t.ag().stop_turn(&t.crew.team.tl, &x, 1, 1).unwrap();
     assert_eq!(stopping, agents::Stopping::Moot(Reason::AgentClosed), "the first reason of 4.1");
 }
 
@@ -1371,7 +1362,7 @@ fn a_waiting_stop_of_a_generation_known_dead_ends_once_its_sender_is_here() {
     let x = t.x();
     started(&t, "h1");
     lose(&t, &x);
-    let (stopping, _) = t.ag().stop_turn(&t.crew.team.tl, &x, 1, 1).unwrap();
+    let stopping = t.ag().stop_turn(&t.crew.team.tl, &x, 1, 1).unwrap();
     assert!(matches!(stopping, agents::Stopping::Waits(_)), "{stopping:?}");
     let s: String = t.k.w.n.raw().query_row("SELECT thing_id FROM delivery WHERE kind = 'stop'", [], |r| r.get(0)).unwrap();
     let s = ThingId::parse(&s).unwrap();
@@ -1391,8 +1382,7 @@ fn a_waiting_stop_of_a_generation_known_dead_ends_once_its_sender_is_here() {
 /// The user's close of `a`'s `g`, arrived as `inputs` arrives it.
 fn user_close(t: &T, a: &AgentId, g: u32) -> ThingId {
     let new = delivery::NewThing { order: Order::Close, thing: ThingId::new(), origin: delivery::Origin::Row, by: delivery::Sender::User, project: t.k.w.project.clone(), intent: t.agent(a).intent, agent: a.clone(), generation: g };
-    let done = t.k.w.n.b.write(|u| t.d.arrive(u, &new)).unwrap();
-    t.tell(Event::More { agents: done.into_parts().0.into_iter().collect() });
+    t.k.w.n.b.write(|u| t.d.arrive(u, &new)).unwrap();
     t.run();
     new.thing
 }
@@ -1474,8 +1464,7 @@ fn a_live_frame_after_its_generation_s_close_is_accounted_changes_no_delivery() 
     let m = message(&t, "one");
     assert_eq!(t.state(&m).0, State::Handed);
     t.cars.borrow_mut().get_mut(&x).unwrap().reconnects = false;
-    let (_, more) = t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
-    t.tell(Event::More { agents: more.into_iter().collect() });
+    let _ = t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
     t.run();
     assert!(t.agent(&x).accounted());
     let conn = t.consumer.borrow().bound(&x).expect("the binding stands until its connection's end is consumed").0;
@@ -1591,8 +1580,7 @@ fn a_report_passed_over_does_not_close_the_way_of_a_close() {
     }
     assert_eq!(t.failures.borrow().len(), 3);
     assert!(t.consumer.borrow().bound(&x).is_some(), "the fourth binding stands");
-    let (_, more) = t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
-    t.tell(Event::More { agents: more.into_iter().collect() });
+    let _ = t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
     t.run();
     assert_eq!(t.state(&close_of(&t, &x)).0, State::Effect, "the close is taken and carried out");
     assert!(t.agent(&x).accounted(), "and its outcome recorded");
@@ -2423,7 +2411,7 @@ fn more_published(t: &T, conn: agents::Conn) -> bool {
 }
 
 #[test]
-fn a_system_post_to_a_bound_teamlead_tells_its_sidecar_more_in_the_same_handle() {
+fn a_system_post_to_a_bound_teamlead_tells_its_sidecar_more_on_the_queue_s_next_turn() {
     let t = up();
     let x = t.x();
     let lead = t.crew.team.lead.id.clone();
@@ -2432,28 +2420,36 @@ fn a_system_post_to_a_bound_teamlead_tells_its_sidecar_more_in_the_same_handle()
     t.run();
     let lead_conn = t.consumer.borrow().bound(&lead).expect("the teamlead's sidecar is bound").0;
     // x's harness exits: in the frame's unit workriver posts to the teamlead and writes its
-    // row; the same handle tells the teamlead's sidecar.
+    // row, which raises the teamlead; the commit puts `Event::More` on the queue, and its
+    // handling tells the teamlead's sidecar.
     let conn = t.consumer.borrow().bound(&x).unwrap().0;
     let h = t.consumer.borrow_mut().handle(&t.ag(), Event::Frame { conn, frame: Decoded::Known(ToDaemon::Stopped { seq: 100, reason: Some("the harness ended".into()) }) });
     assert!(h.failures.is_empty(), "{:?}", h.failures);
     assert_eq!(t.agent(&x).state, AgentState::Stopped);
     let told: i64 = t.k.w.n.raw().query_row("SELECT count(*) FROM message WHERE recipient = 'teamlead' AND text LIKE '%stopped: its harness exited.'", [], |r| r.get(0)).unwrap();
     assert_eq!(told, 1, "one system post to the teamlead");
-    assert!(more_published(&t, lead_conn), "the teamlead's sidecar is told more in the same handle");
+    let told: Vec<Event> = t.told.lock().unwrap().drain(..).collect();
+    assert!(told.iter().any(|e| matches!(e, Event::More { agents } if agents.contains(&lead))), "the commit handed on the teamlead: {told:?}");
+    for e in told {
+        let h = t.consumer.borrow_mut().handle(&t.ag(), e);
+        assert!(h.failures.is_empty(), "{:?}", h.failures);
+    }
+    assert!(more_published(&t, lead_conn), "the teamlead's sidecar is told more");
 }
 
 #[test]
-fn a_route_s_more_handled_tells_the_agent_s_sidecar_more() {
+fn a_route_s_post_raises_more_and_its_handling_tells_the_agent_s_sidecar_more() {
     let t = up();
     let x = t.x();
     let w = &t.k.w;
     let id = w.task(&t.crew.team, workriver::work::Kind::Implement, None);
-    // The route's unit: the assignment is posted to x with its row; the command returns what
-    // the route puts as `Event::More`.
-    let more = w.work().assign(&t.crew.team.tl, &id, &x).unwrap();
-    assert_eq!(more, [x.clone()].into_iter().collect());
+    // The route's unit: the assignment is posted to x with its row, which raises x on the
+    // unit; the commit hands it on, as the daemon's listener puts it: `Event::More`.
+    w.work().assign(&t.crew.team.tl, &id, &x).unwrap();
+    let told: Vec<Event> = t.told.lock().unwrap().drain(..).collect();
+    assert_eq!(told, [Event::More { agents: vec![x.clone()] }], "the commit handed on whom to tell, once");
     let conn = t.consumer.borrow().bound(&x).unwrap().0;
-    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::More { agents: more.into_iter().collect() });
+    let h = t.consumer.borrow_mut().handle(&t.ag(), told.into_iter().next().unwrap());
     assert!(h.failures.is_empty(), "{:?}", h.failures);
     assert!(more_published(&t, conn), "x's sidecar is told more");
 }

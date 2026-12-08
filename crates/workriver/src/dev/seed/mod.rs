@@ -131,7 +131,7 @@ impl Mach {
     /// daemon runs while the generator writes: no sidecar is there to be told `more`.
     fn post(&self, u: &mut workriver_store::Unit<'_>, scope: &workriver_chat::Scope, place: Place, text: &str, routing: Routing) -> anyhow::Result<()> {
         let posted = self.chat.post(u, scope, place, text, routing, None).map_err(|e| anyhow!("post: {e}"))?;
-        let (_, _no_sidecar) = self.deliveries.arrive_posted(u, posted).map_err(|e| anyhow!("its delivery: {e}"))?;
+        self.deliveries.arrive_posted(u, posted).map_err(|e| anyhow!("its delivery: {e}"))?;
         Ok(())
     }
 
@@ -364,7 +364,7 @@ impl Gen {
                 let page = a.deliveries.roles_unclaimed(<Sqlite as Backend>::view(u), after.as_ref(), 100)?;
                 for (role, project, intent) in &page.items {
                     // No sidecar runs here: what the claim would tell is nobody's to hear.
-                    let _told = a.deliveries.claim(u, role, project, intent.as_ref()).map_err(|e| anyhow!("{e}"))?;
+                    a.deliveries.claim(u, role, project, intent.as_ref()).map_err(|e| anyhow!("{e}"))?;
                 }
                 match page.next {
                     Some(n) => after = Some(n),
@@ -740,7 +740,7 @@ impl Gen {
             End::Live => self.live(x, &tl, &workers),
             End::Abandoned => {
                 self.end_team(x, &tl, &workers, &intent, &lines, false)?;
-                let _ = m("abandon", self.machines[0].work().abandon(&mc_c, &intent, Some("superseded by a later plan")))?;
+                m("abandon", self.machines[0].work().abandon(&mc_c, &intent, Some("superseded by a later plan")))?;
                 Ok(())
             }
             _ => {
@@ -775,17 +775,17 @@ impl Gen {
             let mx = &self.machines[x];
             let new = NewTask { kind: Kind::Implement, title: words::title(&mut self.r), text: words::sentence(&mut self.r, 30), line: line.clone(), blind: false, after: Vec::new(), reviews: None, cause: None };
             let task = m("task add", mx.work().add_task(&tl.c, intent, &new))?;
-            let _ = m("assign", mx.work().assign(&tl.c, &task, &w.a.id))?;
+            m("assign", mx.work().assign(&tl.c, &task, &w.a.id))?;
             if k >= open_from {
                 // Still open: the first ones started, a follow-up waiting after each.
                 if k < open_from + 2 {
-                    let _ = m("task start", mx.work().start_task(&w.c, &task))?;
+                    m("task start", mx.work().start_task(&w.c, &task))?;
                 }
                 let next = NewTask { kind: Kind::Implement, title: words::title(&mut self.r), text: words::sentence(&mut self.r, 12), line, blind: false, after: vec![task], reviews: None, cause: None };
                 m("follow-up add", self.machines[x].work().add_task(&tl.c, intent, &next))?;
                 continue;
             }
-            let _ = m("task start", mx.work().start_task(&w.c, &task))?;
+            m("task start", mx.work().start_task(&w.c, &task))?;
             self.minutes(30);
             let mx = &self.machines[x];
             m("evidence", mx.work().add_evidence(&w.c, &task, "cargo test --workspace", &format!("{} passed", self.r.u32(10..900))))?;
@@ -802,18 +802,18 @@ impl Gen {
                 let name = format!("reviewer-{}", k + 1);
                 let harness = ["codex", "claude"][self.r.usize(..2)];
                 let new = work::NewWorker { name: name.clone(), harness: harness.into(), model: None, dir: None };
-                let (id, _) = m("review assign", self.machines[x].work().assign_new(&tl.c, &review, &new))?;
+                let id = m("review assign", self.machines[x].work().assign_new(&tl.c, &review, &new))?;
                 made_for = self.put_new_agent(x, id, &project, Some(intent), Role::Worker, &name, harness, AgentState::Idle, Some(&review))?;
                 &made_for
             } else {
-                let _ = m("review assign", self.machines[x].work().assign(&tl.c, &review, &reviewer.a.id))?;
+                m("review assign", self.machines[x].work().assign(&tl.c, &review, &reviewer.a.id))?;
                 reviewer
             };
             let mx = &self.machines[x];
-            let _ = m("review start", mx.work().start_task(&reviewer.c, &review))?;
+            m("review start", mx.work().start_task(&reviewer.c, &review))?;
             let findings: Vec<NewFinding> = (0..reviews[k.min(reviews.len() - 1)]).map(|_| NewFinding { level: [Level::P1, Level::P2, Level::P3][self.r.usize(..3)], text: words::sentence(&mut self.r, 16) }).collect();
             let sha = words::sha(&mut self.r);
-            let (found, _) = m("review deliver", mx.work().deliver(&reviewer.c, &review, &work::Delivery { note: words::sentence(&mut self.r, 20), findings, reviewed_sha: Some(sha) }))?;
+            let found = m("review deliver", mx.work().deliver(&reviewer.c, &review, &work::Delivery { note: words::sentence(&mut self.r, 20), findings, reviewed_sha: Some(sha) }))?;
             for f in found {
                 let d = [FindingState::Accepted, FindingState::Rejected, FindingState::Deferred][self.r.usize(..3)];
                 m("decide", mx.work().decide(&tl.c, &f, d, Some("decided in the review round")))?;
@@ -830,8 +830,8 @@ impl Gen {
             let research = m("research add", mx.work().add_task(&tl.c, intent, &new))?;
             if plan.end != End::Live {
                 let w = &workers[0];
-                let _ = m("research assign", mx.work().assign(&tl.c, &research, &w.a.id))?;
-                let _ = m("research start", mx.work().start_task(&w.c, &research))?;
+                m("research assign", mx.work().assign(&tl.c, &research, &w.a.id))?;
+                m("research start", mx.work().start_task(&w.c, &research))?;
                 let _ = m("research deliver", mx.work().deliver(&w.c, &research, &work::Delivery { note: words::message(&mut self.r, 50), findings: Vec::new(), reviewed_sha: None }))?;
             }
         }
@@ -951,14 +951,14 @@ impl Gen {
             if merge && repo.is_some() {
                 let sha = words::sha(&mut self.r);
                 let branch = format!("feat/{}", line.as_str().get(30..).unwrap_or("x"));
-                requests.push(m("merge request", self.machines[x].merges().request(&tl.c, line, &branch, &sha))?.0);
+                requests.push(m("merge request", self.machines[x].merges().request(&tl.c, line, &branch, &sha))?);
             }
         }
         if !requests.is_empty() {
             for id in &requests {
                 self.minutes(15);
                 let sha = words::sha(&mut self.r);
-                let _ = m("merge done", self.machines[x].merges().done(&tl.c, id, &sha, if self.r.bool() { Way::FastForward } else { Way::MergeCommit }))?;
+                m("merge done", self.machines[x].merges().done(&tl.c, id, &sha, if self.r.bool() { Way::FastForward } else { Way::MergeCommit }))?;
             }
         }
         if merge {

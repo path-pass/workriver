@@ -69,15 +69,15 @@ fn a_message_arrives_in_the_unit_of_its_post_with_its_order_number_and_a_written
     let c = k.crew();
     let x = Recipient::Agent(c.x.id.clone());
     let (by_worker, done) = k.post_done(&c.team.intent, None, worker(&c), x.clone(), "from a worker");
-    assert_eq!(done.clone().into_parts().0, [c.x.id.clone()].into(), "the agent is told that something waits");
+    assert_eq!(done, [c.x.id.clone()].into(), "the agent is told that something waits");
     let (by_user, done) = k.post_done(&c.team.intent, None, Who::Human, x, "from the user");
-    assert_eq!(done.clone().into_parts().0, [c.x.id.clone()].into());
+    assert_eq!(done, [c.x.id.clone()].into());
     let (w, u) = (k.row(&thing(&by_worker)), k.row(&thing(&by_user)));
     assert_eq!((w.kind, w.state, w.order_no, w.agent.clone()), (Kind::Message, State::Waiting, 4000, Some(c.x.id.clone())));
     assert_eq!((u.order_no, u.by.clone()), (1000, Sender::User));
     assert_ne!(w.no, u.no);
     let (_, done) = k.post_done(&c.team.intent, None, worker(&c), Recipient::Human, "to the user");
-    assert_eq!(done, workriver::delivery::Done::default(), "a message to the user has no row");
+    assert!(done.is_empty(), "a message to the user has no row");
 }
 
 #[test]
@@ -206,8 +206,8 @@ fn a_take_back_ends_what_waits_and_not_what_was_handed() {
     for m in [&handed, &waiting, &unseen] {
         k.w.n.b.write(|u| k.w.n.chat.request_void(u, &scope, m.clone()).map_err(workriver::access::Error::from)).unwrap();
     }
-    assert_eq!(k.on(|d, u| d.take_back(u, &thing(&handed))).0, Some(State::Handed), "the answer is the real state");
-    assert_eq!(k.on(|d, u| d.take_back(u, &thing(&waiting))).0, Some(State::TakenBack));
+    assert_eq!(k.on(|d, u| d.take_back(u, &thing(&handed))), Some(State::Handed), "the answer is the real state");
+    assert_eq!(k.on(|d, u| d.take_back(u, &thing(&waiting))), Some(State::TakenBack));
     let first = k.w.n.b.read(|v| k.d().owed(v, &c.x.id, 1)).unwrap().remove(0);
     report(&k, &c.x.id, &first, Report::Prompted { turn: 1 });
     report(&k, &c.x.id, &first, Report::Used { turn: 1 });
@@ -240,7 +240,7 @@ fn a_dead_start_s_handed_things_are_unknown_and_its_close_the_daemon_s() {
     let handed_answer = take(&k, &c.x.id, 1, &Situation { free: false, turn: Some(1), open: vec![9] }).unwrap();
     assert_eq!(handed_answer.action, format!("order:{answer}"));
     let done = k.on(|d, u| d.dead(u, &c.x.id, 1));
-    assert!(done.clone().into_parts().1.is_empty());
+    assert!(done.clone().into_sweeps().is_empty());
     for t in [thing(&m), answer.clone()] {
         let row = k.row(&t);
         assert_eq!((row.state, row.reason), (State::Unknown, None));
@@ -249,9 +249,9 @@ fn a_dead_start_s_handed_things_are_unknown_and_its_close_the_daemon_s() {
 
     let close = order(&k, &c, Kind::Close, 1, None, None);
     let done = k.on(|d, u| d.dead(u, &c.x.id, 1));
-    assert!(done.clone().into_parts().1.is_empty(), "a close that waits is not the dead start's: the daemon's attempt is its own entry");
+    assert!(done.clone().into_sweeps().is_empty(), "a close that waits is not the dead start's: the daemon's attempt is its own entry");
     let done = k.on(|d, u| d.daemon_take(u, &c.x.id, 1));
-    assert_eq!(done.clone().into_parts().1, [workriver::delivery::Sweep { agent: c.x.id.clone(), generation: 1, action: format!("close:{close}") }], "the daemon makes the close's attempt, swept under its action id");
+    assert_eq!(done.clone().into_sweeps(), [workriver::delivery::Sweep { agent: c.x.id.clone(), generation: 1, action: format!("close:{close}") }], "the daemon makes the close's attempt, swept under its action id");
     assert_eq!(k.row(&close).state, State::Handed);
     let _ = k.on(|d, u| d.swept(u, &c.x.id, 1, &format!("close:{close}")));
     assert_eq!(k.row(&close).state, State::Effect);
@@ -266,7 +266,7 @@ fn a_close_handed_to_a_start_that_died_is_its_sweep_s() {
     let a = take(&k, &c.x.id, 1, &free()).unwrap();
     assert_eq!(a.action, format!("close:{close}"));
     let done = k.on(|d, u| d.dead(u, &c.x.id, 1));
-    assert_eq!(done.clone().into_parts().1, [workriver::delivery::Sweep { agent: c.x.id.clone(), generation: 1, action: a.action.clone() }]);
+    assert_eq!(done.clone().into_sweeps(), [workriver::delivery::Sweep { agent: c.x.id.clone(), generation: 1, action: a.action.clone() }]);
     assert_eq!(k.row(&close).state, State::Handed);
     assert!(failed_notices(&k).is_empty());
 }
@@ -293,7 +293,7 @@ fn a_waiting_answer_or_stop_goes_with_the_harness_and_a_message_stays() {
     // agent, unless the agent is closed (`closed`).
     type Gone = fn(&Keeper, &AgentId);
     let ways: [(&str, Gone); 3] = [
-        ("stopped", |k, a| drop(k.on(|d, u| d.harness_gone(u, a, 1)))),
+        ("stopped", |k, a| k.on(|d, u| d.harness_gone(u, a, 1))),
         ("closed", |k, a| drop(k.on(|d, u| d.closed(u, a, 1)))),
         ("dead", |k, a| drop(k.on(|d, u| d.dead(u, a, 1)))),
     ];
@@ -427,7 +427,7 @@ fn a_dead_generation_ends_what_waits_of_it_in_the_same_call() {
     assert_eq!(k.row(&thing(&m)).state, State::Moot, "the close's arrival ended it");
     assert_eq!(k.row(&close).state, State::Handed, "the daemon's attempt");
     assert_eq!(k.row(&again).state, State::Waiting, "one close of a generation at a time");
-    assert_eq!(done.clone().into_parts().1, [workriver::delivery::Sweep { agent: c.x.id.clone(), generation: 1, action: format!("close:{close}") }]);
+    assert_eq!(done.clone().into_sweeps(), [workriver::delivery::Sweep { agent: c.x.id.clone(), generation: 1, action: format!("close:{close}") }]);
 }
 
 #[test]
@@ -441,7 +441,7 @@ fn what_waits_of_a_dead_generation_goes_with_it_without_a_close() {
     assert_eq!((k.row(&answer).state, k.row(&answer).reason), (State::Moot, Some(Reason::RequestEnded)));
     assert_eq!((k.row(&stop).state, k.row(&stop).reason), (State::Moot, Some(Reason::TurnEnded)));
     assert_eq!(k.row(&thing(&m)).state, State::Waiting, "a message waits for the agent, not a generation");
-    assert!(done.clone().into_parts().1.is_empty());
+    assert!(done.clone().into_sweeps().is_empty());
 }
 
 #[test]

@@ -144,6 +144,9 @@ pub struct T {
     pub conns: AtomicU64,
     /// The store said "rows changed" since the last look.
     pub changed: Arc<AtomicBool>,
+    /// What the committed units raised, as the product's one listener puts it on the queue
+    /// (`agents::tell_on_commits`), not yet moved onto [`T::queue`].
+    pub told: Arc<std::sync::Mutex<VecDeque<Event>>>,
     pub dir: tempfile::TempDir,
     /// Every handling's failures.
     pub failures: RefCell<Vec<String>>,
@@ -194,6 +197,9 @@ impl T {
         let changed = Arc::new(AtomicBool::new(false));
         let c = Arc::clone(&changed);
         agents::wake_on_commits(n.b, d, Arc::new(move || c.store(true, Ordering::SeqCst)));
+        let told = Arc::new(std::sync::Mutex::new(VecDeque::new()));
+        let tl = Arc::clone(&told);
+        agents::tell_on_commits(d, Arc::new(move |e| tl.lock().unwrap().push_back(e)));
         let t = T {
             k,
             crew,
@@ -204,6 +210,7 @@ impl T {
             cars: RefCell::default(),
             conns: AtomicU64::new(1),
             changed,
+            told,
             dir: tempfile::tempdir().unwrap(),
             failures: RefCell::default(),
             deadlines: RefCell::default(),
@@ -240,6 +247,7 @@ impl T {
         let (c, h) = Consumer::begin_paged(&self.ag(), self.page.get()).unwrap();
         *self.consumer.borrow_mut() = c;
         self.queue.borrow_mut().clear();
+        self.told.lock().unwrap().clear();
         self.after(h);
     }
 
@@ -283,6 +291,12 @@ impl T {
         self.queue.borrow_mut().push_back(e);
     }
 
+    /// What the committed units raised, onto the queue in the order it came.
+    pub fn told(&self) {
+        let told: Vec<Event> = self.told.lock().unwrap().drain(..).collect();
+        self.queue.borrow_mut().extend(told);
+    }
+
     /// The agent's sidecar of generation `g` comes up: a fresh core over its file, which
     /// connects.
     pub fn sidecar(&self, a: &AgentId, g: u32) {
@@ -307,6 +321,7 @@ impl T {
         for _ in 0..5000 {
             self.carry_out();
             self.collect();
+            self.told();
             if self.changed.swap(false, Ordering::SeqCst) && !self.queue.borrow().contains(&Event::Changed) {
                 self.tell(Event::Changed);
             }
@@ -322,6 +337,7 @@ impl T {
         for _ in 0..n {
             self.carry_out();
             self.collect();
+            self.told();
             if self.changed.swap(false, Ordering::SeqCst) && !self.queue.borrow().contains(&Event::Changed) {
                 self.tell(Event::Changed);
             }
@@ -585,12 +601,10 @@ impl T {
         thing(&m)
     }
 
-    /// A message posted in the crew's intent channel with its delivery row, and its `more`
-    /// told, as a route tells it after the unit of its post.
+    /// A message posted in the crew's intent channel with its delivery row; its `more` is
+    /// raised by the row's write and comes onto the queue after the commit.
     pub fn send(&self, who: Who, to: Recipient, text: &str) -> MessageId {
-        let (m, done) = self.k.post_done(&self.crew.team.intent, None, who, to, text);
-        self.tell(Event::More { agents: done.into_parts().0.into_iter().collect() });
-        m
+        self.k.post_at(&self.crew.team.intent, None, who, to, text)
     }
 
     pub fn lead(&self) -> Who {
@@ -605,8 +619,7 @@ impl T {
     /// The same, for a thing the test named before.
     pub fn order_of(&self, a: &AgentId, g: u32, order: Order, thing: ThingId) -> ThingId {
         let new = NewThing { order, thing, origin: Origin::Row, by: Sender::User, project: self.k.w.project.clone(), intent: Some(self.crew.team.intent.clone()), agent: a.clone(), generation: g };
-        let done = self.k.w.n.b.write(|u| self.d.arrive(u, &new)).unwrap();
-        self.tell(Event::More { agents: done.into_parts().0.into_iter().collect() });
+        self.k.w.n.b.write(|u| self.d.arrive(u, &new)).unwrap();
         self.run();
         new.thing
     }

@@ -787,24 +787,12 @@ impl Case {
         let place = Place { channel: Channel::Intent(self.names.intent.clone()), root: None };
         let routing = Routing { recipient: Some(to) };
         let d = self.parts().deliveries;
-        let (id, done) = n
-            .b
-            .write(|u| {
-                let posted = n.chat.post(u, &scope, place.clone(), text, routing.clone(), None)?;
-                Ok::<_, access::Error>(d.arrive_posted(u, posted)?)
-            })
-            .unwrap();
-        // As a route does after the unit of its post committed.
-        let agents: Vec<_> = done.into_parts().0.into_iter().collect();
-        if !agents.is_empty() {
-            self.more(agents);
-        }
-        id
-    }
-
-    /// The handle's `More`, as a route puts it after it recorded an order.
-    fn more(&self, agents: impl IntoIterator<Item = AgentId>) {
-        self.node.as_ref().unwrap().handle().put(Event::More { agents: agents.into_iter().collect() });
+        // The row's write raises the agent; the node's listener puts its `more` after the commit.
+        n.b.write(|u| {
+            let posted = n.chat.post(u, &scope, place.clone(), text, routing.clone(), None)?;
+            Ok::<_, access::Error>(d.arrive_posted(u, posted)?)
+        })
+        .unwrap()
     }
 
     /// An answer to request `request` of `a`, as `inputs` will arrive it.
@@ -821,8 +809,7 @@ impl Case {
             generation: self.agent(a).generation,
         };
         let d = self.parts().deliveries;
-        let done = self.b().write(|u| d.arrive(u, &new)).unwrap();
-        self.more(done.into_parts().0);
+        self.b().write(|u| d.arrive(u, &new)).unwrap();
         new.thing
     }
 
@@ -1446,6 +1433,22 @@ fn e1() {
     c.until("the position at the file's head", || c.position(&x) == Some((1, head)));
 }
 
+/// R2, the product's wiring (services.md 11.3 step 4 (h)): a message the product's own
+/// service posts, the lead's assignment, reaches the real sidecar. Nothing in this case puts
+/// `more` on the queue: the node's listener does it after the commit, or the bound sidecar
+/// is never told and never takes it.
+fn e1s() {
+    let c = Case::new();
+    let x = c.x();
+    let p = c.parts();
+    let task = p.work.add_task(&c.tl(), &c.names.intent, &node::world::new_task(workriver::work::Kind::Implement, "wired")).unwrap();
+    p.work.assign(&c.tl(), &task, &x).unwrap();
+    let m: String = c.n.raw().query_row("SELECT id FROM message WHERE text = 'Assigned to you.'", [], |r| r.get(0)).unwrap();
+    let m = thing(&MessageId::parse(&m).unwrap());
+    c.until("the assignment's effect", || c.dstate(&m).0 == State::Effect);
+    assert_eq!(c.prompts_of(&x, &c.delivery(&m).action()), 1, "{:?}", c.received(&x));
+}
+
 /// E2: an answer to a request the fake harness opened.
 fn e2() {
     let c = Case::new();
@@ -1488,9 +1491,8 @@ fn e3() {
     let m = thing(&c.post(&x, "hold"));
     c.until("the message in effect at its echo", || c.dstate(&m).0 == State::Effect);
     let a = c.agent(&x);
-    let (stopping, more) = c.parts().agents.stop_turn(&c.tl(), &x, a.generation, a.turn).unwrap();
+    let stopping = c.parts().agents.stop_turn(&c.tl(), &x, a.generation, a.turn).unwrap();
     assert!(matches!(stopping, agents::Stopping::Waits(_)), "{stopping:?}");
-    c.more(more);
     let s = c.thing_of("stop", &x);
     c.until("the stop's effect", || c.dstate(&s).0 == State::Effect);
     assert_eq!(c.read_of(&x, "stop"), 1, "{:?}", c.received(&x));
@@ -1508,9 +1510,8 @@ fn e3a() {
     c.until("the worker is working", || c.state(&x) == AgentState::Working);
     let a = c.agent(&x);
     assert_eq!(a.turn, 1, "the span began at the write");
-    let (stopping, more) = c.parts().agents.stop_turn(&c.tl(), &x, a.generation, a.turn).unwrap();
+    let stopping = c.parts().agents.stop_turn(&c.tl(), &x, a.generation, a.turn).unwrap();
     assert!(matches!(stopping, agents::Stopping::Waits(_)), "{stopping:?}");
-    c.more(more);
     let s = c.thing_of("stop", &x);
     // Before the release: the stop waits and nothing of it reached the harness.
     c.holds("the stop waits, never handed, the message handed, the row working", || {
@@ -1532,12 +1533,10 @@ fn e3b() {
     c.until("the prompt is read", || c.prompts_of(&x, &action) == 1);
     c.until("the worker is working", || c.state(&x) == AgentState::Working);
     let a = c.agent(&x);
-    let (_, more) = c.parts().agents.stop_turn(&c.tl(), &x, a.generation, a.turn).unwrap();
-    c.more(more);
+    let _ = c.parts().agents.stop_turn(&c.tl(), &x, a.generation, a.turn).unwrap();
     let s = c.thing_of("stop", &x);
     c.holds("the stop waits and nothing is written", || c.dstate(&s).0 == State::Waiting && c.read_of(&x, "stop") == 0);
-    let (_, more) = c.parts().agents.close(&c.tl(), &x, a.generation).unwrap();
-    c.more(more);
+    let _ = c.parts().agents.close(&c.tl(), &x, a.generation).unwrap();
     c.until("the row closed", || c.state(&x) == AgentState::Closed);
     assert_eq!(c.dstate(&s), (State::Moot, Some(Reason::AgentClosed)));
     assert_eq!(c.dstate(&m).0, State::Unknown);
@@ -1558,8 +1557,7 @@ fn e4() {
     let token = c.sidecar_token(&x);
     assert_eq!(upgrade_status(c.port_of(), Some(&token)), 101, "the token's own generation is let in before the close");
     let g = c.agent(&x).generation;
-    let (_, more) = c.parts().agents.close(&c.tl(), &x, g).unwrap();
-    c.more(more);
+    let _ = c.parts().agents.close(&c.tl(), &x, g).unwrap();
     c.until("the row closed", || c.state(&x) == AgentState::Closed);
     assert!(c.agent(&x).accounted(), "the close's outcome is recorded");
     let close = c.thing_of("close", &x);
@@ -1583,9 +1581,8 @@ fn e5() {
     c.names.x = Some(x.clone());
     c.until("its sidecar is started and holds", || sidecar_of(&c.dir(&x)).is_some());
     assert_eq!(c.state(&x), AgentState::Starting);
-    let (accepted, more) = c.parts().agents.close(&c.tl(), &x, c.agent(&x).generation).unwrap();
+    let accepted = c.parts().agents.close(&c.tl(), &x, c.agent(&x).generation).unwrap();
     assert_eq!(accepted, agents::CloseAccepted::Waits);
-    c.more(more);
     std::fs::remove_file(&hold).unwrap();
     c.until("the row closed", || c.state(&x) == AgentState::Closed);
     assert!(harness_of(&c.dir(&x)).is_none(), "no harness was started");
@@ -2070,9 +2067,8 @@ fn l4() {
     let mut c = Case::lead(Opts { hold: Some(hold.clone()), launch: Duration::from_secs(2), ..Opts::default() });
     std::fs::write(&hold, "").unwrap();
     let x = c.start_x_held();
-    let (accepted, more) = c.parts().agents.close(&c.tl(), &x, 1).unwrap();
+    let accepted = c.parts().agents.close(&c.tl(), &x, 1).unwrap();
     assert_eq!(accepted, agents::CloseAccepted::Waits);
-    c.more(more);
     let close = c.thing_of("close", &x);
     c.until("the row closed", || c.state(&x) == AgentState::Closed);
     c.settle();
@@ -2128,8 +2124,7 @@ fn a2() {
     // A frame after its token was ended: the connection ended. Its tokens end the way they
     // do, when its close is accounted for: the lead closes x, the close is handed on this
     // connection, and it reports `closed`.
-    let (_, more) = c.parts().agents.close(&c.tl(), &x, g).unwrap();
-    c.more(more);
+    let _ = c.parts().agents.close(&c.tl(), &x, g).unwrap();
     assert!(w.send(take()));
     assert!(w.text_with("\"close\"", BOUND).is_some(), "the close handed on that connection");
     let closed = json!({"jsonrpc": "2.0", "method": "closed", "params": {"seq": 2, "outcome": {"ended": [], "alive": [], "unverifiable": []}}});
@@ -3211,8 +3206,7 @@ impl Case {
 
     /// The lead's close of `a`'s generation `g`, put in the queue as the route does.
     fn close(&self, a: &AgentId, g: u32) {
-        let (_, more) = self.parts().agents.close(&self.tl(), a, g).unwrap();
-        self.more(more);
+        let _ = self.parts().agents.close(&self.tl(), a, g).unwrap();
     }
 }
 
@@ -4834,7 +4828,7 @@ fn h3() {
     none_left();
 }
 
-const CASES: &[(&str, fn())] = &[("e1", e1), ("e2", e2), ("e3", e3), ("e3a", e3a), ("e3b", e3b), ("e4", e4), ("e5", e5), ("r1", r1), ("r3", r3), ("a1", a1), ("c1", c1), ("c2", c2), ("k1", k1), ("l1", l1), ("r2", r2), ("k1x", k1x), ("k2", k2), ("k3", k3), ("k4", k4), ("b1", b1), ("b2", b2), ("s1", s1), ("s2", s2), ("l2", l2), ("l3", l3), ("w1", l4), ("a2", a2), ("a3", a3), ("a4", a4), ("private_data", private_data), ("auto_reaping", auto_reaping), ("sentinel_fd", sentinel_fd), ("refused_then_closed", refused_then_closed), ("ends_under_backpressure", ends_under_backpressure), ("store_fault_is_not_refused", store_fault_is_not_refused), ("taken_port", taken_port), ("frame_panic_ends_the_connection", frame_panic_ends_the_connection), ("hang_up_writes_out_within_its_bound", hang_up_writes_out_within_its_bound), ("deadline_kill_not_now", deadline_kill_not_now), ("harness_keeps_the_callers_mask", harness_keeps_the_callers_mask), ("hang_up_bound_while_a_frame_is_read", hang_up_bound_while_a_frame_is_read), ("sentinel_above_the_limit", sentinel_above_the_limit), ("cleanup_without_identities", cleanup_without_identities), ("w8", daemon_hands_no_marker_on), ("n1", n1), ("t7", t7), ("lock_link", lock_link), ("lock_hardlink", lock_hardlink), ("g1", g1), ("g2", g2), ("harness_left", harness_left), ("w2", w2), ("w4", w4), ("w5", w5), ("v1", v1), ("v2", v2), ("v4", v4), ("v6", v6), ("v7", v7), ("v10", v10), ("w6", w6), ("w7", w7), ("v3", v3), ("u1", u1), ("u2", u2), ("u3", u3), ("v5", v5), ("v9", v9), ("u4", u4), ("v8", v8), ("v5b", v5b), ("h1", h1), ("h2", h2), ("h3", h3)];
+const CASES: &[(&str, fn())] = &[("e1", e1), ("e1s", e1s), ("e2", e2), ("e3", e3), ("e3a", e3a), ("e3b", e3b), ("e4", e4), ("e5", e5), ("r1", r1), ("r3", r3), ("a1", a1), ("c1", c1), ("c2", c2), ("k1", k1), ("l1", l1), ("r2", r2), ("k1x", k1x), ("k2", k2), ("k3", k3), ("k4", k4), ("b1", b1), ("b2", b2), ("s1", s1), ("s2", s2), ("l2", l2), ("l3", l3), ("w1", l4), ("a2", a2), ("a3", a3), ("a4", a4), ("private_data", private_data), ("auto_reaping", auto_reaping), ("sentinel_fd", sentinel_fd), ("refused_then_closed", refused_then_closed), ("ends_under_backpressure", ends_under_backpressure), ("store_fault_is_not_refused", store_fault_is_not_refused), ("taken_port", taken_port), ("frame_panic_ends_the_connection", frame_panic_ends_the_connection), ("hang_up_writes_out_within_its_bound", hang_up_writes_out_within_its_bound), ("deadline_kill_not_now", deadline_kill_not_now), ("harness_keeps_the_callers_mask", harness_keeps_the_callers_mask), ("hang_up_bound_while_a_frame_is_read", hang_up_bound_while_a_frame_is_read), ("sentinel_above_the_limit", sentinel_above_the_limit), ("cleanup_without_identities", cleanup_without_identities), ("w8", daemon_hands_no_marker_on), ("n1", n1), ("t7", t7), ("lock_link", lock_link), ("lock_hardlink", lock_hardlink), ("g1", g1), ("g2", g2), ("harness_left", harness_left), ("w2", w2), ("w4", w4), ("w5", w5), ("v1", v1), ("v2", v2), ("v4", v4), ("v6", v6), ("v7", v7), ("v10", v10), ("w6", w6), ("w7", w7), ("v3", v3), ("u1", u1), ("u2", u2), ("u3", u3), ("v5", v5), ("v9", v9), ("u4", u4), ("v8", v8), ("v5b", v5b), ("h1", h1), ("h2", h2), ("h3", h3)];
 
 fn cases(args: &[String]) -> i32 {
     let filters: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();

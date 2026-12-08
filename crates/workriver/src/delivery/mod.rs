@@ -43,8 +43,9 @@
 //! [`Deliveries::dead`] and [`Deliveries::swept`] for a generation known dead and its sweep,
 //! [`Deliveries::left_start`] for a start the agent's row has left;
 //! [`Deliveries::claim_one`], [`Deliveries::gone`], [`Deliveries::take_back`] and
-//! [`Deliveries::take_backs`] when objects and things change. After each it tells the agents
-//! its [`Done`] names `more` and starts its sweeps.
+//! [`Deliveries::take_backs`] when objects and things change. The agents whose sidecars are to
+//! be told are raised on the unit by the write ([`Deliveries::on_told`] hands them on after the
+//! commit); the consumer starts the sweeps a [`Done`] names.
 
 #[cfg(feature = "dev")]
 pub mod dev;
@@ -53,7 +54,6 @@ pub mod sqlite;
 mod store;
 mod table;
 
-use std::collections::BTreeSet;
 
 pub use posts::ChatNotices;
 pub use store::{Delivery, Obj, Origin};
@@ -316,81 +316,19 @@ fn message_thing(m: &MessageId) -> Result<ThingId, Fault> {
     ThingId::parse(m.as_str()).map_err(|_| broken(format!("message {m} is no thing id")))
 }
 
-/// The agents whose sidecars are told `more` (the frozen delivery rules,
-/// tests/node/__fixtures__/delivery.md section 1) after a unit commits. Every path that posts
-/// to an agent or a role, or ends what one waits for, returns one, up to the queue's
-/// `Event::More` or the consumer's effects. It is `must_use`, and it is not a set to look
-/// into: its one way out is to be taken whole ([`IntoIterator`]), so a read of it is not a
-/// use of it.
-#[must_use = "the sidecars it names are told `more` after the unit commits; dropped, a row's sidecar is never told"]
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct More(BTreeSet<AgentId>);
-
-impl More {
-    pub fn new() -> More {
-        More::default()
-    }
-}
-
-impl IntoIterator for More {
-    type Item = AgentId;
-    type IntoIter = std::collections::btree_set::IntoIter<AgentId>;
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.into_iter()
-    }
-}
-
-impl Extend<AgentId> for More {
-    fn extend<I: IntoIterator<Item = AgentId>>(&mut self, items: I) {
-        self.0.extend(items);
-    }
-}
-
-impl<const N: usize> From<[AgentId; N]> for More {
-    fn from(agents: [AgentId; N]) -> More {
-        More(agents.into())
-    }
-}
-
-impl FromIterator<AgentId> for More {
-    fn from_iter<I: IntoIterator<Item = AgentId>>(items: I) -> More {
-        More(items.into_iter().collect())
-    }
-}
-
-/// What the caller does after the unit commits: tell these agents' sidecars `more`, and
-/// start these sweeps (section 9). Its parts are its own: it is joined with another, given
-/// more agents to tell, or taken apart whole ([`Done::into_parts`]), so a sweep is never
-/// left behind unseen.
-#[must_use = "the sidecars it names are told `more` after the unit commits, and its sweeps started"]
+/// What the consumer does after the unit commits: start these sweeps (section 9). Only the
+/// functions the consumer alone calls return it; whom to tell `more` is raised on the unit by
+/// the row's write ([`DeliveryStore`]'s `tell`), and handed on after the commit.
+#[must_use = "its sweeps are started after the unit commits"]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Done {
-    more: More,
     sweep: Vec<Sweep>,
 }
 
 impl Done {
-    /// Adds what `other` asks to what this one asks.
-    pub fn join(&mut self, other: Done) {
-        self.more.extend(other.more);
-        for s in other.sweep {
-            if !self.sweep.contains(&s) {
-                self.sweep.push(s);
-            }
-        }
-    }
-
-    /// Adds agents to tell `more`.
-    pub fn tell(&mut self, more: More) {
-        self.more.extend(more);
-    }
-
-    /// The one way out: the agents to tell `more` and the sweeps to start. A caller that is
-    /// not the consumer leaves the sweeps with a `_` it writes: such a caller only arrives
-    /// things (a post, a stop, a close), and an arrival hands no close to a sweep (only
-    /// [`Deliveries::dead`] and [`Deliveries::daemon_take`] do, row 18).
-    pub fn into_parts(self) -> (More, Vec<Sweep>) {
-        (self.more, self.sweep)
+    /// The sweeps to start.
+    pub fn into_sweeps(self) -> Vec<Sweep> {
+        self.sweep
     }
 }
 
@@ -509,8 +447,7 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
         }
         if c.notify {
             let posted = self.notices.failed(unit, &next)?;
-            let (_, told) = self.arrive_posted(unit, posted)?;
-            done.join(told);
+            self.arrive_posted(unit, posted)?;
         }
         if c.to.is_some() {
             self.b.update(O, unit, &next)?;
@@ -536,7 +473,7 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
     /// What a row writes besides the state, in the same unit.
     fn carry_out(&self, unit: &mut B::Unit<'_>, d: &Delivery, c: &Change, done: &mut Done) -> Result<(), Error> {
         if let (true, Some(a)) = (c.more, &d.agent) {
-            done.more.0.insert(a.clone());
+            self.b.tell(O, unit, a)?;
         }
         if let (true, Some(a), Some(g)) = (c.sweep, &d.agent, d.generation) {
             let s = Sweep { agent: a.clone(), generation: g, action: d.action() };
@@ -619,10 +556,10 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
     /// Rows 1, 2, 6a and 6c: gives a thing its row, once, its object resolved the
     /// one way; then its take-back if one was asked (rows 8, 4), else a role's claim (row 3).
     /// It decides nothing the rows do not name.
-    fn arrive_row(&self, unit: &mut B::Unit<'_>, mut d: Delivery, void: bool) -> Result<Done, Error> {
+    fn arrive_row(&self, unit: &mut B::Unit<'_>, mut d: Delivery, void: bool) -> Result<(), Error> {
         let mut done = Done::default();
         if self.b.get(O, B::view(unit), &d.thing)?.is_some() {
-            return Ok(done);
+            return Ok(());
         }
         let (also_void, object) = self.resolve(B::view(unit), &d)?;
         let role = matches!(d.recipient, Some(Recipient::Manager | Recipient::Teamlead));
@@ -638,8 +575,7 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
         }
         if c.notify {
             let posted = self.notices.failed(unit, &d)?;
-            let (_, told) = self.arrive_posted(unit, posted)?;
-            done.join(told);
+            self.arrive_posted(unit, posted)?;
         }
         d.no = self.b.next_no(O, unit)?;
         self.b.put(O, unit, &d)?;
@@ -649,17 +585,16 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
         } else if d.state == State::Unclaimed {
             self.enter(unit, &mut d, &mut done)?;
         }
-        Ok(done)
+        Ok(())
     }
 
     /// The row of a message just posted (rows 1, 2, 6a), in the unit of its post: for a
     /// message to an agent or a role, built from what the post returned and written
     /// ([`Deliveries::arrive_row`]); for one to the user
-    /// or to nobody, nothing. Returns the message's id and what the caller does after the unit
-    /// commits.
-    pub fn arrive_posted(&self, unit: &mut B::Unit<'_>, posted: Posted) -> Result<(MessageId, Done), Error> {
+    /// or to nobody, nothing. Returns the message's id.
+    pub fn arrive_posted(&self, unit: &mut B::Unit<'_>, posted: Posted) -> Result<MessageId, Error> {
         let (id, addressed) = posted.take();
-        let Some(a) = addressed else { return Ok((id, Done::default())) };
+        let Some(a) = addressed else { return Ok(id) };
         let d = Delivery {
             kind: Kind::Message,
             thing: message_thing(&a.message)?,
@@ -686,8 +621,8 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
             reason: None,
             closed_try: None,
         };
-        let done = self.arrive_row(unit, d, false)?;
-        Ok((id, done))
+        self.arrive_row(unit, d, false)?;
+        Ok(id)
     }
 
     /// The deliveries whose take-back the reaction has left to do (section 4.2):
@@ -699,7 +634,7 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
     }
 
     /// Arrival of an answer, a stop or a close (rows 1, 6a, 6c), in the caller's unit.
-    pub fn arrive(&self, unit: &mut B::Unit<'_>, t: &NewThing) -> Result<Done, Error> {
+    pub fn arrive(&self, unit: &mut B::Unit<'_>, t: &NewThing) -> Result<(), Error> {
         let kind = t.order.kind();
         let order_no = kind.order_no().ok_or_else(|| broken(format!("{kind:?} has no order number of its kind")))?;
         let (turn, request, at) = match &t.order {
@@ -740,31 +675,28 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
 
     /// Every `unclaimed` message of a channel claimed or ended, all in the caller's one unit (a
     /// tool's and a test's; the daemon gives each its own unit).
-    pub fn claim(&self, unit: &mut B::Unit<'_>, role: &Recipient, project: &ProjectId, intent: Option<&IntentId>) -> Result<Done, Error> {
-        let mut done = Done::default();
+    pub fn claim(&self, unit: &mut B::Unit<'_>, role: &Recipient, project: &ProjectId, intent: Option<&IntentId>) -> Result<(), Error> {
         let mut after = None;
         loop {
             let page = self.unclaimed(B::view(unit), role, project, intent, after, PAGE)?;
             for d in &page.items {
-                let got = self.claim_one(unit, &d.thing)?;
-                done.more.extend(got.more);
-                done.sweep.extend(got.sweep);
+                self.claim_one(unit, &d.thing)?;
             }
             match page.next {
                 Some(n) => after = Some(n),
-                None => return Ok(done),
+                None => return Ok(()),
             }
         }
     }
 
     /// Row 3, and row 9 for a role whose holder or intent went, for one message: if it is still
     /// `unclaimed` it goes the one way into waiting, its notice (if it ends) in the same unit.
-    pub fn claim_one(&self, unit: &mut B::Unit<'_>, thing: &ThingId) -> Result<Done, Error> {
+    pub fn claim_one(&self, unit: &mut B::Unit<'_>, thing: &ThingId) -> Result<(), Error> {
         let mut done = Done::default();
         if let Some(mut d) = self.b.get(O, B::view(unit), thing)?.filter(|d| d.state == State::Unclaimed) {
             self.enter(unit, &mut d, &mut done)?;
         }
-        Ok(done)
+        Ok(())
     }
 
     /// Applies `event` to every row of an object in `states`, page by page.
@@ -783,7 +715,7 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
     }
 
     /// Row 9: an object is gone, in the unit that records its end.
-    pub fn gone(&self, unit: &mut B::Unit<'_>, of: &Of, reason: Reason) -> Result<Done, Error> {
+    pub fn gone(&self, unit: &mut B::Unit<'_>, of: &Of, reason: Reason) -> Result<(), Error> {
         let mut done = Done::default();
         let event = Event::Gone(reason);
         match of {
@@ -810,7 +742,7 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
                 }
             }
         }
-        Ok(done)
+        Ok(())
     }
 
     /// Applies `event` to what waits of `generation` of the agent, page by page: its answers,
@@ -841,21 +773,23 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
     /// `unknown`, its sender told (every handed row is the present start's); what waits of its
     /// answers and stops went with it (B1); its messages wait for the agent, and its closes are
     /// decided by their own evidence (`closed`) or by the daemon (`dead`).
-    pub fn harness_gone(&self, unit: &mut B::Unit<'_>, agent: &AgentId, generation: u32) -> Result<Done, Error> {
-        let mut done = Done::default();
+    pub fn harness_gone(&self, unit: &mut B::Unit<'_>, agent: &AgentId, generation: u32) -> Result<(), Error> {
+        self.harness_gone_in(unit, agent, generation, &mut Done::default())
+    }
+
+    fn harness_gone_in(&self, unit: &mut B::Unit<'_>, agent: &AgentId, generation: u32, done: &mut Done) -> Result<(), Error> {
         let mut after = None;
         loop {
             let page = self.b.handed(O, B::view(unit), agent, after, PAGE)?;
             for d in &page {
-                self.apply(unit, &mut d.clone(), &Event::HarnessGone, &mut done)?;
+                self.apply(unit, &mut d.clone(), &Event::HarnessGone, done)?;
             }
             if page.len() < PAGE as usize {
                 break;
             }
             after = page.last().map(|d| d.no);
         }
-        self.waiting_of(unit, agent, generation, &|_| Event::HarnessGone, &mut done)?;
-        Ok(done)
+        self.waiting_of(unit, agent, generation, &|_| Event::HarnessGone, done)
     }
 
     /// Rows 9 and 10 for `generation`, a start the agent's row has left: nothing is handed to
@@ -879,21 +813,21 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
     /// Rows 4, 8 and 20: the sender takes a thing back; the answer is the state it is in
     /// after (`handed`: already handed). None when the thing has not arrived here: its
     /// arrival reads the take-back.
-    pub fn take_back(&self, unit: &mut B::Unit<'_>, thing: &ThingId) -> Result<(Option<State>, Done), Error> {
+    pub fn take_back(&self, unit: &mut B::Unit<'_>, thing: &ThingId) -> Result<Option<State>, Error> {
         let mut done = Done::default();
-        let Some(mut d) = self.b.get(O, B::view(unit), thing)? else { return Ok((None, done)) };
+        let Some(mut d) = self.b.get(O, B::view(unit), thing)? else { return Ok(None) };
         self.apply(unit, &mut d, &Event::TakeBack, &mut done)?;
-        Ok((Some(d.state), done))
+        Ok(Some(d.state))
     }
 
     /// The reaction to take-backs of messages (section 4.2): at most `limit` of the
     /// withdrawals that still have a delivery that can move, each ended.
-    pub fn take_backs(&self, unit: &mut B::Unit<'_>, limit: u32) -> Result<Done, Error> {
+    pub fn take_backs(&self, unit: &mut B::Unit<'_>, limit: u32) -> Result<(), Error> {
         let mut done = Done::default();
         for mut d in self.b.withdrawn(O, B::view(unit), None, limit.min(PAGE))? {
             self.apply(unit, &mut d, &Event::TakeBack, &mut done)?;
         }
-        Ok(done)
+        Ok(())
     }
 
     /// B5's exclusion, from the rows: an attempt on the object is in progress.
@@ -1023,11 +957,11 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
     /// Rows 13 to 16, 21, 25: the bound sidecar of the agent reports of the delivery its
     /// action id names, in the caller's unit. One that names no delivery of the agent, or is
     /// not a row's evidence from its state, changes nothing.
-    pub fn report(&self, unit: &mut B::Unit<'_>, agent: &AgentId, action: &str, report: Report) -> Result<Done, Error> {
+    pub fn report(&self, unit: &mut B::Unit<'_>, agent: &AgentId, action: &str, report: Report) -> Result<(), Error> {
         let mut done = Done::default();
-        let Some(mut d) = self.named(B::view(unit), agent, action)? else { return Ok(done) };
+        let Some(mut d) = self.named(B::view(unit), agent, action)? else { return Ok(()) };
         self.apply(unit, &mut d, &Event::Report(report), &mut done)?;
-        Ok(done)
+        Ok(())
     }
 
     /// The sidecar's `closed` (rows 6c, 13), or the pass for a generation the agent's row shows
@@ -1039,8 +973,7 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
         let mut done = Done::default();
         let o = Obj { kind: Kind::Close, agent: agent.clone(), generation: Some(generation), turn: None, request: None };
         self.each_of(unit, &o, &[State::Waiting, State::Handed], &Event::CloseDone, &mut done)?;
-        let gone = self.harness_gone(unit, agent, generation)?;
-        done.more.extend(gone.more);
+        self.harness_gone_in(unit, agent, generation, &mut done)?;
         self.agent_closed(unit, agent, &mut done)?;
         Ok(done)
     }
@@ -1077,11 +1010,11 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
 
     /// `turn_ended` (row 9): a turn's end moves no delivery but the stops of that turn that
     /// wait, which are `moot`, `turn_ended`. What was handed in it ends by its own evidence.
-    pub fn turn_ended(&self, unit: &mut B::Unit<'_>, turn: &Turn) -> Result<Done, Error> {
+    pub fn turn_ended(&self, unit: &mut B::Unit<'_>, turn: &Turn) -> Result<(), Error> {
         let mut done = Done::default();
         let o = Obj { kind: Kind::Stop, agent: turn.agent.clone(), generation: Some(turn.generation), turn: Some(turn.n), request: None };
         self.each_of(unit, &o, &[State::Waiting], &Event::Gone(Reason::TurnEnded), &mut done)?;
-        Ok(done)
+        Ok(())
     }
 
     /// Rows 9, 10, 17, 18: `agent`'s `generation`, its present start, is known dead, in the
@@ -1090,7 +1023,8 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
     /// [`Done`]'s sweeps). The daemon's attempt at a close that waits is its own entry
     /// ([`Deliveries::daemon_take`]).
     pub fn dead(&self, unit: &mut B::Unit<'_>, agent: &AgentId, generation: u32) -> Result<Done, Error> {
-        let mut done = self.harness_gone(unit, agent, generation)?;
+        let mut done = Done::default();
+        self.harness_gone_in(unit, agent, generation, &mut done)?;
         let o = Obj { kind: Kind::Close, agent: agent.clone(), generation: Some(generation), turn: None, request: None };
         self.each_of(unit, &o, &[State::Handed], &Event::Dead, &mut done)?;
         Ok(done)
@@ -1157,5 +1091,12 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
     /// Calls `f` after every committed change to the deliveries.
     pub fn watch(&self, f: Box<dyn Fn() + Send + Sync>) {
         Port::watch(self.b, O, f);
+    }
+
+    /// Calls `f` after every commit that wrote or moved a delivery whose sidecar is to be told,
+    /// with those agents, outside the unit (runtime.md 12.1: the unit raises, the dispatch
+    /// sends). `agents::tell_on_commits` connects it, for the product and the tests' world.
+    pub fn on_told(&self, f: Box<dyn Fn(Vec<AgentId>) + Send + Sync>) {
+        Port::told(self.b, O, f);
     }
 }

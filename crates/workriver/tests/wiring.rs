@@ -182,7 +182,7 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
     assert_eq!((card(w, &m).0, card(w, &m).1), ("task", review.as_str()));
     let _ = w.work().start_task(&rc, &review).unwrap();
     let findings = vec![NewFinding { level: Level::P2, text: "a finding".into() }];
-    let finding = w.work().deliver(&rc, &review, &Delivery { note: "reviewed".into(), findings, reviewed_sha: Some("aaa111".into()) }).unwrap().0.remove(0);
+    let finding = w.work().deliver(&rc, &review, &Delivery { note: "reviewed".into(), findings, reviewed_sha: Some("aaa111".into()) }).unwrap().remove(0);
     // After it delivers it is still a blind worker: its scope is its thread.
     assert!(matches!(&scope_of(w, &reviewer.id).read, chat::Places::Thread { root, .. } if *root == task(w, &review).thread_root));
 
@@ -193,7 +193,7 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
     // The line closes with its handoff; its merge is requested, the manager answers in the
     // channel (README 5.6), and its result is recorded.
     let _ = w.work().close_line(&tl, &line, "the line's handoff").unwrap();
-    let request = w.merges().request(&tl, &line, "feat/x", "aaa111").unwrap().0;
+    let request = w.merges().request(&tl, &line, "feat/x", "aaa111").unwrap();
     k.post_at(&intent, None, manager(w), Recipient::Teamlead, "Merge now.");
     let _ = w.merges().done(&tl, &request, "bbb222", Way::MergeCommit).unwrap();
 
@@ -312,7 +312,7 @@ fn a_superseded_intent_s_teamlead_is_handed_nothing_once_its_team_is_settled() {
     let _ = w.work().close_line(&t.tl, &line, "the handoff").unwrap();
     let _ = w.merges().request(&t.tl, &line, "feat/x", "aaa111").unwrap();
     k.post_at(&t.intent, None, manager(w), Recipient::Teamlead, "Wait: take main in first.");
-    let next = w.work().supersede(&w.user, &t.intent, &new_intent("second"), None).unwrap().0;
+    let next = w.work().supersede(&w.user, &t.intent, &new_intent("second"), None).unwrap();
     let main = all(w, &intent_channel(&t.intent));
     let from_above: Vec<_> = main.iter().filter(|m| m.author == Author::Human || m.author == Author::Agent(w.manager.id.clone())).collect();
     assert_eq!(from_above.iter().map(|m| (m.record.as_ref().map(|r| r.kind.as_str()), m.author.clone(), m.recipient.clone())).collect::<Vec<_>>(), vec![
@@ -361,7 +361,7 @@ fn a_team_s_handoff_is_a_notice_to_the_manager_showing_its_team_and_work_reads_b
     assert_eq!(listed.iter().map(|d| d.delivery_note.clone()).collect::<Vec<_>>(), vec![Some(beginning.clone())]);
 
     w.n.set_life(&worker.id, "closed", false, None);
-    let handoff = w.work().finish_team(&t.tl, &t.intent, "what the team did").unwrap().0;
+    let handoff = w.work().finish_team(&t.tl, &t.intent, "what the team did").unwrap();
     let team = w.n.b.read(|v| work::show_team(w.n.b, v, &w.user, &t.intent)).unwrap().unwrap();
     let main = all(w, &intent_channel(&t.intent));
     let m = main.iter().find(|m| m.id == handoff).expect("the handoff is in the intent's channel");
