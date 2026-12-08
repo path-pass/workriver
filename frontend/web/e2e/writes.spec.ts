@@ -231,7 +231,7 @@ test.describe('accepted', () => {
         edit: `
     update intent set state='delegated' where no=1 and project_id=(select id from project where title='harbor');
     update agent set state='closed',closed_generation=generation,close_outcome='{"ended":[],"alive":[],"unverifiable":[]}',launch_try=(select start_try from project where project.id=agent.project_id) where role='manager' and project_id=(select id from project where title='harbor');
-    update delivery set by='human',intent_id=null, agent_id=(select id from agent where role='manager' and project_id=delivery.project_id),generation=(select generation from agent where role='manager' and project_id=delivery.project_id) where rowid=(select rowid from delivery where kind='close' and project_id=(select id from project where title='harbor') limit 1);`,
+    update delivery set by='human', agent_id=(select id from agent where role='manager' and project_id=(select id from project where title='harbor')),generation=(select generation from agent where role='manager' and project_id=(select id from project where title='harbor')) where rowid=(select rowid from delivery where kind='close' and agent_id in (select id from agent where project_id=(select id from project where title='harbor')) limit 1);`,
       },
     },
   })

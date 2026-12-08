@@ -2055,7 +2055,7 @@ fn the_card_has_no_recipient_and_no_delivery() {
     assert_eq!(m["record"]["todo"]["intent"], started["intent"]["id"]);
     let chat = ok(get(s.port, &format!("/api/chat?place=project:{p}&limit=200"), &user));
     assert!(ids(chat["messages"].as_array().unwrap()).contains(&card), "in the project channel");
-    let deliveries: i64 = store(&fx).query_row("SELECT count(*) FROM delivery WHERE thing_id = ?1 OR at_message = ?1", [card.as_str()], |r| r.get(0)).unwrap();
+    let deliveries: i64 = store(&fx).query_row("SELECT count(*) FROM delivery WHERE thing_id = ?1", [card.as_str()], |r| r.get(0)).unwrap();
     assert_eq!(deliveries, 0, "no delivery of the card");
     let manager = ok(get(s.port, &format!("/api/messages/{card}"), &fx.manager))["message"].clone();
     assert_eq!(manager, m, "the manager reads the same, its to-do part included");

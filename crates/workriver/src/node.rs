@@ -32,7 +32,7 @@ use workriver_store::{Schema, Sqlite, Table, Version};
 
 use crate::access;
 use crate::agents::sidecars::Attach;
-use crate::agents::{self, AccessFacts, AgentObjects, Agents, Daemon, Handle, Others, Runtime, Timings};
+use crate::agents::{self, AccessFacts, AgentThings, Agents, Daemon, Handle, Others, Runtime, Timings};
 use crate::delivery::{self, Deliveries};
 use crate::ids::MachineId;
 use crate::projects::{self, Here};
@@ -230,10 +230,10 @@ impl Node {
         let data: &'static Path = leak(s.data.clone());
         let here: &'static Here = leak(un.here);
         let facts: &'static AccessFacts<'static, Sqlite> = leak(AccessFacts { b });
-        let objects: &'static AgentObjects<'static, Sqlite> = leak(AgentObjects { b, me, others: un.others });
-        let chat: &'static Chat<Sqlite> = leak(Chat::<Sqlite>::new(shared, team_of, delivery::deliverer(b, objects, facts)));
-        let notices: &'static delivery::ChatNotices<'static, Sqlite> = leak(delivery::ChatNotices { b, chat, facts });
-        let deliveries: &'static Deliveries<'static, Sqlite> = leak(Deliveries { b, chat, objects, notices, facts });
+        let things: &'static AgentThings<'static, Sqlite> = leak(AgentThings { b, others: un.others });
+        let chat: &'static Chat<Sqlite> = leak(Chat::<Sqlite>::new(shared, team_of, delivery::deliverer(b, things, facts)));
+        let notices: &'static delivery::ChatNotices<'static, Sqlite> = leak(delivery::ChatNotices { b, chat, facts, things });
+        let deliveries: &'static Deliveries<'static, Sqlite> = leak(Deliveries { b, chat, things, notices, facts });
         let runtime: &'static dyn Runtime = &**rt;
         let agents = Agents { b, here, data, runtime, chat, others: un.others, delivery: deliveries };
         let work: &'static Work<'static, Sqlite> = leak(Work { b, here, others: un.work, posts: leak(work::ChatPosts { b, chat }) });

@@ -5,9 +5,9 @@
 //! **How.** One store, in `<dir>`; every machine of the profile is a set of the modules over
 //! it with its own id. A record is written by the machine's modules that write it, by the
 //! principal that writes it (the user and the managers on the first machine, a team on its
-//! machine), through the module's command. What only the consumer writes (an agent's state, a delivery's state past
-//! its arrival) is written by `agents::dev` and `delivery::dev`, the owners' own writers of
-//! those rows. The agents' output files are written by the sidecar crate's writer, for the
+//! machine), through the module's command. What only the consumer writes is written by its
+//! owner's own functions: an agent's state by `agents::dev`, a delivery's state by what its
+//! sidecar would state (`Deliveries::stated`). The agents' output files are written by the sidecar crate's writer, for the
 //! agents of the first machine.
 //!
 //! **The same seed, the same rows.** The ids and every time come from the seed
@@ -47,8 +47,8 @@ use workriver_unit::Backend;
 use super::stand::Stand;
 use crate::access::chat::Routed;
 use crate::access::{self, AgentRef, Bound, Caller, Connection, Role, Standing};
-use crate::agents::{self, Agent, AgentObjects, AgentState, By};
-use crate::delivery::{self, ChatNotices, Deliveries, Kind as DKind, Origin, Sender, State as DState};
+use crate::agents::{self, Agent, AgentState, AgentThings, By};
+use crate::delivery::{self, ChatNotices, Deliveries, New, Order, Origin, Sender, State as DState, Statement};
 use crate::ids::{AgentId, IntentId, LineId, MachineId, ProjectId, RepositoryId, TaskId, ThingId};
 use crate::merges::{self, Merges, Way};
 use crate::projects::{self, Here, Model, NewProject, NewTodo, Size, Source};
@@ -119,11 +119,10 @@ impl Mach {
         let root = if first { data.to_path_buf() } else { Path::new("/srv/workriver").join(name) };
         let stand: &'static Stand = leak(Stand::new(b, leak(Reader::<Sqlite>::reader(std::sync::Arc::clone(&shared), team_of)), root.clone()));
         let here: &'static Here = leak(Here { me: me.clone() });
-        let me_s: &'static MachineId = leak(me.clone());
-        let objects = leak(AgentObjects { b, me: me_s, others: stand });
-        let chat: &'static Chat<Sqlite> = leak(Chat::<Sqlite>::new(shared, team_of, delivery::deliverer(b, objects, stand)));
-        let notices = leak(ChatNotices { b, chat, facts: stand });
-        let deliveries = leak(Deliveries { b, chat, objects, notices, facts: stand });
+        let things: &'static AgentThings<'static, Sqlite> = leak(AgentThings { b, others: stand });
+        let chat: &'static Chat<Sqlite> = leak(Chat::<Sqlite>::new(shared, team_of, delivery::deliverer(b, things, stand)));
+        let notices = leak(ChatNotices { b, chat, facts: stand, things });
+        let deliveries = leak(Deliveries { b, chat, things, notices, facts: stand });
         let posts = leak(work::ChatPosts { b, chat });
         let merge_posts = leak(merges::ChatPosts { b, chat });
         Ok(Mach { me, name, data: data.to_path_buf(), root, b, chat, stand, here, posts, merge_posts, deliveries })
@@ -302,7 +301,6 @@ fn generate(data: &Path, me: MachineId, p: Profile, seed: u64, at: SystemTime) -
     g.setup()?;
     g.intents()?;
     g.top_up()?;
-    g.claim_roles()?;
     // The managers have taken in all but their newest message.
     let managers: Vec<AgentId> = g.projects.iter().map(|p| p.2.a.id.clone()).collect();
     for id in &managers {
@@ -353,27 +351,6 @@ fn met(b: &Sqlite, p: &Profile) -> anyhow::Result<()> {
 impl Gen {
     fn page(&self) -> &Mach {
         &self.machines[0]
-    }
-
-    /// The first machine claims the messages to a role that no holder took at their post (a
-    /// team's posts to its manager from another machine find no manager there), as its
-    /// consumer's reading of the roles does in the daemon: every such channel, in one unit.
-    fn claim_roles(&self) -> anyhow::Result<()> {
-        let a = self.page();
-        a.b.write(|u| {
-            let mut after = None;
-            loop {
-                let page = a.deliveries.roles_unclaimed(<Sqlite as Backend>::view(u), after.as_ref(), 100)?;
-                for (role, project, intent) in &page.items {
-                    // No sidecar runs here: what the claim would tell is nobody's to hear.
-                    a.deliveries.claim(u, role, project, intent.as_ref()).map_err(|e| anyhow!("{e}"))?;
-                }
-                match page.next {
-                    Some(n) => after = Some(n),
-                    None => return Ok::<_, anyhow::Error>(()),
-                }
-            }
-        })
     }
 
     /// The clock moves on by `d`.
@@ -519,27 +496,16 @@ impl Gen {
         let mi = mi.ok_or_else(|| anyhow!("agent {id} is on none of the machines"))?;
         let mc = &self.machines[mi];
         let a = mc.agent(id)?;
-        let d = delivery::Delivery {
-            kind: DKind::Close,
-            thing: ThingId::new(),
-            origin: Origin::Local,
-            by: Sender::System,
-            recipient: None,
-            project: a.project.clone(),
-            intent: a.intent.clone(),
-            agent: Some(a.id.clone()),
-            generation: Some(a.generation),
-            turn: None,
-            request: None,
-            at: None,
-            order_no: 0,
-            no: 0,
-            state: DState::Effect,
-            reason: None,
-        };
-        mc.b.write(|u| delivery::dev::put_delivery(mc.b, u, &d))?;
+        // Workriver's close, written as a command writes it, and ended as its sidecar states it.
+        let close = New { order: Order::Close, thing: ThingId::new(), origin: Origin::Local, by: Sender::System, agent: a.id.clone(), generation: a.generation };
+        let id_text = delivery::id_text(close.order.kind(), &close.thing, None);
+        mc.b.write(|u| -> anyhow::Result<()> {
+            mc.deliveries.write(u, &close).map_err(|e| anyhow!("{e}"))?;
+            let ended = Statement { id: id_text.clone(), state: DState::Effect, reason: None, generation: None, turn: None };
+            mc.deliveries.stated(u, &a.id, &ended).map_err(|e| anyhow!("{e}"))
+        })?;
         if let Some(turns) = turns {
-            self.lived(mi, id, turns, output::Last::Closed, Some(d.action()))?;
+            self.lived(mi, id, turns, output::Last::Closed, Some(id_text))?;
         }
         let mc = &self.machines[mi];
         let mut a = mc.agent(id)?;
@@ -584,24 +550,26 @@ impl Gen {
         self.machines[mi].put_agent(&a)
     }
 
-    /// The waiting deliveries of `id` carried out, all but the newest `keep` (handed, then
-    /// waiting): what its sidecar took and the harness confirmed.
+    /// The waiting messages of `id` carried out, all but the newest `keep` (begun, then
+    /// waiting): what its sidecar stated of them, the model having answered each in its
+    /// first turn.
     fn settle(&mut self, mi: usize, id: &AgentId, keep: usize) -> anyhow::Result<()> {
         let mc = &self.machines[mi];
+        let generation = mc.agent(id)?.generation;
         let waiting = mc.b.read(|v| delivery::dev::waiting(mc.b, v, id))?;
         let n = waiting.len();
-        let done: Vec<delivery::Delivery> = waiting
+        let stated: Vec<Statement> = waiting
             .into_iter()
             .enumerate()
             .filter_map(|(i, d)| {
                 let left = n - i;
-                let state = if left > keep { DState::Effect } else if left == keep && keep > 0 { DState::Handed } else { return None };
-                Some(delivery::Delivery { state, turn: (state == DState::Effect && d.kind == delivery::Kind::Message).then_some(1).or(d.turn), ..d })
+                let (state, turn) = if left > keep { (DState::Effect, Some(1)) } else if left == keep && keep > 0 { (DState::Begun, None) } else { return None };
+                Some(Statement { id: delivery::id_text(d.kind, &d.thing, None), state, reason: None, generation: Some(generation), turn })
             })
             .collect();
-        // In units of a few hundred, as the consumer settles them a batch at a time.
-        for batch in done.chunks(BATCH) {
-            mc.b.write(|u| batch.iter().try_for_each(|d| delivery::dev::put_delivery(mc.b, u, d)))?;
+        // In units of a few hundred, as the consumer applies a connection's frames one by one.
+        for batch in stated.chunks(BATCH) {
+            mc.b.write(|u| batch.iter().try_for_each(|st| mc.deliveries.stated(u, id, st)).map_err(|e| anyhow!("{e}")))?;
         }
         Ok(())
     }

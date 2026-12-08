@@ -771,39 +771,42 @@ fn earlier_rows(data: &Path) -> BTreeMap<String, String> {
 /// generator before it on the columns both have, ids blanked: every row of every table is
 /// the same; the columns gone held 0 (each of the 20 closes, all workriver's, and every
 /// intent) and null. The generator writes no close of the user's, so no mark moved.
+/// Pinned again when delivery came to be given and stated by the entries (delivery.md R2, R6):
+/// `delivery` lost `recipient`, `project_id`, `intent_id` and `at_message` and has
+/// `begun_at`; the output files lost `action`, the `outcome` and `used` rows, and have their
+/// entries. Compared with the generator before it, column by column on the columns both
+/// have: the same 151 rows by their ids; `handed` is `begun` (5), the 145 in effect and the
+/// one waiting are as they were; a message's `by` is empty (its sender is its author) and
+/// its `generation` is the one its entry states (1, for the 130 begun or in effect); the 20
+/// closes have the order number of their kind (100, not 0). Each file's events are the same
+/// rows in the same order without the 84 `outcome` and `used` rows (a prompt's row names its
+/// `id`, not its `action`), and each action is an entry of the same id, ended `effect`.
 const DEMO_17_BEFORE_TODOS: &[(&str, &str)] = &[
-    ("file/019b76df-1027-7001-b7cb-b7b134d86198/action", "5 08b4d5b5bb7d0d6e441dc8eef36b927b52f5c02532ac402f2a888bb67be98e46"),
-    ("file/019b76df-1027-7001-b7cb-b7b134d86198/entry", "0 21d4ea6a861732b7b254bc146a478a68af7738f3d3f94602741a487f3d3fa585"),
-    ("file/019b76df-1027-7001-b7cb-b7b134d86198/event", "74 d6d784bb2edb53c911782cb688f51e0a06cf6787e731f503799c48a010f8a03f"),
-    ("file/019b76df-1027-7001-b7cb-b7b134d86198/sqlite_sequence", "1 142aef001756e8693a4057a3b2883eaa3ff56d34f1ad0d4feaf968838e11565f"),
-    ("file/019b76e3-5ea2-7001-bfb7-059fd7d13107/action", "5 52c244529a872fe8a602b5e44b56c77c97844f35dad00c0a4d34c9959b551712"),
-    ("file/019b76e3-5ea2-7001-bfb7-059fd7d13107/entry", "0 21d4ea6a861732b7b254bc146a478a68af7738f3d3f94602741a487f3d3fa585"),
-    ("file/019b76e3-5ea2-7001-bfb7-059fd7d13107/event", "78 a7d0cf113ca4efcd3953931eee6b174d6e99f79595885c508737314bc643b476"),
-    ("file/019b76e3-5ea2-7001-bfb7-059fd7d13107/sqlite_sequence", "1 39316f6b0799356f0362ed3b91a12162892cd099cd645ac75e4f337382721785"),
-    ("file/019b76e3-5ea2-7006-9c85-649b41efeb30/action", "7 0657a34d6527d4057a60d78c2bff9c2ba695a226008e00f7185caad8a825fe62"),
-    ("file/019b76e3-5ea2-7006-9c85-649b41efeb30/entry", "0 21d4ea6a861732b7b254bc146a478a68af7738f3d3f94602741a487f3d3fa585"),
-    ("file/019b76e3-5ea2-7006-9c85-649b41efeb30/event", "91 b544ed9387e0b744aa5ca91cca6b900e33ca24467bfe2cc236547942a0007248"),
-    ("file/019b76e3-5ea2-7006-9c85-649b41efeb30/sqlite_sequence", "1 a76b6616087b4e6e3e5a40b890f675fa090290bf82cb44576e6d58ebea248e6c"),
-    ("file/019b885f-3322-7001-9662-73a3f88a687f/action", "8 e51e9bf6946e58f7bc6a873716f4f2c906c28640364305d40adbc15dca826d21"),
-    ("file/019b885f-3322-7001-9662-73a3f88a687f/entry", "0 21d4ea6a861732b7b254bc146a478a68af7738f3d3f94602741a487f3d3fa585"),
-    ("file/019b885f-3322-7001-9662-73a3f88a687f/event", "118 ffcefd09b28b0aec457cb839ec4bb3abae9801b8afc3685a2338a619c2397455"),
-    ("file/019b885f-3322-7001-9662-73a3f88a687f/sqlite_sequence", "1 5eb1bf3c7e2be8a7381095e4512f00c32014e9c7d80470ada69cfa398d8fd1b9"),
-    ("file/019b888c-5e60-7001-9e9e-18344e0da358/action", "5 557b32ae94be9f915c9ece3543f713df37c99e78d621955d129346f0824ceaed"),
-    ("file/019b888c-5e60-7001-9e9e-18344e0da358/entry", "0 21d4ea6a861732b7b254bc146a478a68af7738f3d3f94602741a487f3d3fa585"),
-    ("file/019b888c-5e60-7001-9e9e-18344e0da358/event", "80 4d726497f4b762a80a7b7c05fc544a101733286bbae70946893ca1a5173297cf"),
-    ("file/019b888c-5e60-7001-9e9e-18344e0da358/sqlite_sequence", "1 164ae874403ec54898a3e4632b2437b6fbb607b2605c6c43d13e327a96ca1a0b"),
-    ("file/019b911d-1d62-7001-9b41-dabc81b516d4/action", "8 d0246e3b2f0ec84c9c2515c650978d93779879028b112d3e6fd02c800a81cd2b"),
-    ("file/019b911d-1d62-7001-9b41-dabc81b516d4/entry", "0 21d4ea6a861732b7b254bc146a478a68af7738f3d3f94602741a487f3d3fa585"),
-    ("file/019b911d-1d62-7001-9b41-dabc81b516d4/event", "121 1c50577d7fcb07f31f7271cf7b692c83094527bae6c66217e35ca56557f542b4"),
-    ("file/019b911d-1d62-7001-9b41-dabc81b516d4/sqlite_sequence", "1 0539f31744736ebd8002e61b7ab5318c0b1872ac87d7e308150e8760576279d7"),
-    ("file/019b9164-84d9-7001-8925-d25d8ee019a4/action", "5 95238511ec5cb54a4edebd09ebd7f533a567a1f63eac71a0c4e225cd2469ea9b"),
-    ("file/019b9164-84d9-7001-8925-d25d8ee019a4/entry", "0 21d4ea6a861732b7b254bc146a478a68af7738f3d3f94602741a487f3d3fa585"),
-    ("file/019b9164-84d9-7001-8925-d25d8ee019a4/event", "78 1ad8a265cf3b6a16a6ecea4ab9a93cfc72f0a325564c6a283ea85f3bb6131f7a"),
-    ("file/019b9164-84d9-7001-8925-d25d8ee019a4/sqlite_sequence", "1 39316f6b0799356f0362ed3b91a12162892cd099cd645ac75e4f337382721785"),
+    ("file/019b76df-1027-7001-b7cb-b7b134d86198/entry", "5 7c2bfc8c86a47c205ec1e96235eeb193e50c921e466691a17c647961681ed68e"),
+    ("file/019b76df-1027-7001-b7cb-b7b134d86198/event", "64 439796618d58640f7c90cb29f24f8ce3c3221371a786d3904c2298f89cfc5c1a"),
+    ("file/019b76df-1027-7001-b7cb-b7b134d86198/sqlite_sequence", "1 6ec1dc720207b01b7ed69cbae3fb2a81bad2fa8ad7bf69f2de43273beb5fa05d"),
+    ("file/019b76e3-5ea2-7001-bfb7-059fd7d13107/entry", "5 cf41bf7fa113c5becd11685544236a0d1171df2ac113a06cac6b85236ece3731"),
+    ("file/019b76e3-5ea2-7001-bfb7-059fd7d13107/event", "68 b117d5aff998c4f398eed72b4ae78b03c3511b299998d54d7ac177e891d3efc9"),
+    ("file/019b76e3-5ea2-7001-bfb7-059fd7d13107/sqlite_sequence", "1 69620e62e3ef506f4aa90f782f903d69bd6c3e6a98d810bf82de025974ff8596"),
+    ("file/019b76e3-5ea2-7006-9c85-649b41efeb30/entry", "7 43b2ca00ff3302b4ab861412397d37e1957872ffc5a62e9d9f5e898ba059c258"),
+    ("file/019b76e3-5ea2-7006-9c85-649b41efeb30/event", "79 4f041a3892925f31b095e2a065567a2b1f1f9cbb53dbf093d13eb2dca2f2796a"),
+    ("file/019b76e3-5ea2-7006-9c85-649b41efeb30/sqlite_sequence", "1 e58f3f74a0ca7e68b6e570953bcc4dc83825450547c26059d44fa3c961327a15"),
+    ("file/019b885f-3322-7001-9662-73a3f88a687f/entry", "8 6ba214c7300c70328f968062d0f832a463c9a4697e14e4f720aac70f1f1ff66f"),
+    ("file/019b885f-3322-7001-9662-73a3f88a687f/event", "102 7da9f76fb9efc32ad04da8f4f077aac361f49ad4488a20d9e7eea118936840c0"),
+    ("file/019b885f-3322-7001-9662-73a3f88a687f/sqlite_sequence", "1 322d5462c1dfebedfdd9a406ca6f403cf5b283c81d46a185d85928a7bb61a572"),
+    ("file/019b888c-5e60-7001-9e9e-18344e0da358/entry", "5 d7a5cb3cb03b5489110063abd58635d63feb9b01ff775cd5cf92598e0240a11b"),
+    ("file/019b888c-5e60-7001-9e9e-18344e0da358/event", "70 21fb0d813882229d55a47c0228a2aacc4307207dc2fad4bdff713328ea15edb5"),
+    ("file/019b888c-5e60-7001-9e9e-18344e0da358/sqlite_sequence", "1 482dd2337f2a329d4062c452fad9a5fa548ef6de41539649bcde90065d70530b"),
+    ("file/019b911d-1d62-7001-9b41-dabc81b516d4/entry", "8 62c948faf26f8192d5e35de4ec99399c8e23e11f7500dd462c6d526976060e7e"),
+    ("file/019b911d-1d62-7001-9b41-dabc81b516d4/event", "105 cb405e52c499558eec1aa460f603701a4ec2bc0f4ba8dafc4aac788e137c1d39"),
+    ("file/019b911d-1d62-7001-9b41-dabc81b516d4/sqlite_sequence", "1 2ae430d9afcfd05a9f098e6a5eb2c54863c81c90c97c374ad067b655d120a021"),
+    ("file/019b9164-84d9-7001-8925-d25d8ee019a4/entry", "5 d3979545aec333f175aae41b41fc45b90c9cf99e3cfe4298db0891b2369bc380"),
+    ("file/019b9164-84d9-7001-8925-d25d8ee019a4/event", "68 64377dc455b5a1194148475eb4130108930429871bbda25995163cf629f6ca99"),
+    ("file/019b9164-84d9-7001-8925-d25d8ee019a4/sqlite_sequence", "1 69620e62e3ef506f4aa90f782f903d69bd6c3e6a98d810bf82de025974ff8596"),
     ("store/agent", "34 0aa14e031686254cd2a5fbec9eeb261d118d11065b9b15ae5f794bb0b3b94cb5"),
     ("store/chat_read", "2 074a1c669a345a5881123336d9751451be4bdd4d8fb841570f31c7bbccccbf94"),
     ("store/counter", "1 7b9cb0daf314bb1ac7a500a459b84eabee818d17d8d0c459f83e6ecdf78beb6d"),
-    ("store/delivery", "151 d79ea5b97ebb7d7d81f46e263185913f8d94b99bca3e69a8beba805fa495dc9b"),
+    ("store/delivery", "151 38689b027d1bef30ac339489ac721ba662c9423116eecbba3d983664d26ba9bf"),
     ("store/evidence", "16 8c3834da9da116d3005608bcbcc21c9a4db8df69540e2d7fef188c73bb5f7d42"),
     ("store/finding", "50 a6d546454da037499493f00e93701edb860325d673cd986785ce9e6cd4f2230c"),
     ("store/intent", "8 ce567c93a24144e2ba4f33342606eacb5a92ecd044d8356ecc20a93be3e37caf"),
@@ -1274,28 +1277,27 @@ fn an_agents_row_and_its_output_file_tell_one_history() {
         assert_eq!((last, last_ended), (turn, ended), "agent {id}");
         // The kinds of such a history.
         let kinds = q("SELECT DISTINCT kind FROM event ORDER BY kind");
-        for k in ["launch", "state", "prompt", "outcome", "turn", "reasoning", "delta", "message", "used", "tool", "notice", "compacted", "frame", "other"] {
+        for k in ["launch", "state", "prompt", "turn", "reasoning", "delta", "message", "tool", "notice", "compacted", "frame", "other"] {
             assert!(kinds.iter().any(|x| x == k), "agent {id}: no {k} in {kinds:?}");
         }
         // Each ended turn with its usage and whole diff; a file's change with its diff.
         assert_eq!(one::<i64>(&f, "SELECT COUNT(*) FROM event WHERE kind = 'turn' AND json_extract(body, '$.phase') = 'ended' AND (json_extract(body, '$.diff') IS NULL OR json_extract(body, '$.usage') IS NULL)"), 0);
         assert!(one::<i64>(&f, "SELECT COUNT(*) FROM event WHERE kind = 'tool' AND json_extract(body, '$.tool') = 'file' AND json_extract(body, '$.diff') IS NOT NULL") > 0);
-        // Each prompt's action has its outcome's row.
-        assert_eq!(one::<i64>(&f, "SELECT COUNT(*) FROM action a WHERE a.kind = 'prompt' AND NOT EXISTS (SELECT 1 FROM event e WHERE e.seq = a.seq AND e.kind = 'outcome')"), 0);
+        // Each prompt has its entry, ended in effect: the model's first output came.
+        assert_eq!(one::<i64>(&f, "SELECT COUNT(*) FROM event e WHERE e.kind = 'prompt' AND NOT EXISTS (SELECT 1 FROM entry n WHERE n.id = json_extract(e.body, '$.id') AND n.state = 'ended' AND n.result = 'effect')"), 0);
         // How it ended.
         let end = q("SELECT kind FROM event ORDER BY seq DESC LIMIT 1").remove(0);
         match state.as_str() {
             "closed" => {
                 closed_files += 1;
                 assert_eq!(end, "closed", "agent {id}");
-                // Its close: the action's outcome is the closed row, and the close's delivery
-                // is carried out on the side that keeps it.
-                let action: String = f.query_row("SELECT a.id FROM action a JOIN event e ON e.seq = a.seq WHERE a.kind = 'close' AND e.kind = 'closed'", [], |r| r.get(0)).unwrap();
-                let thing = action.strip_prefix("close:").unwrap();
+                // Its close: the entry ended in effect, and the close's delivery row says so.
+                let entry: String = f.query_row("SELECT id FROM entry WHERE kind = 'close' AND state = 'ended' AND result = 'effect'", [], |r| r.get(0)).unwrap();
+                let thing = entry.strip_prefix("close:").unwrap();
                 assert_eq!(one::<String>(&c, &format!("SELECT state FROM delivery WHERE thing_id = '{thing}' AND agent_id = '{id}' AND kind = 'close'")), "effect");
             }
             "stopped" => assert_eq!(end, "stopped", "agent {id}"),
-            _ => assert!(end == "state" || end == "used" || end == "delta", "agent {id} {state}: ends with {end}"),
+            _ => assert!(end == "state" || end == "delta", "agent {id} {state}: ends with {end}"),
         }
         files += 1;
     }

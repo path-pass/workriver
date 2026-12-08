@@ -1,37 +1,30 @@
 //! Random histories against `delivery` over the real backend and chat, checked after every
-//! step. The transition checks read section 4's table as text (`node::doc`). The expectations
-//! for reports and turn ends are a hand-written model of section 4's rows (`said`,
-//! `turn_said`).
-//! Invariants that name no scenario:
+//! step against R6's model (delivery.md): a row not ended takes what its agent's sidecar
+//! states, an ended row never changes, and an agent's statement of a row it does not have
+//! changes nothing. The steps: posts to an agent or a role, orders written, take-backs, the
+//! statements of each agent's sidecar (of its own rows mostly; of ended rows, of another's
+//! rows and of no row at all too), and sweeps of closes.
+//! Invariants after each step:
 //!
-//! 1. What is known only grows: an end changes only from `unknown` to `effect`.
-//! 2. At most one attempt that may have reached the object: a thing is handed again only
-//!    after the attempt before was shown not made (row 14a, back to `waiting`).
-//! 3. An attempt is recorded before anything is given: what `take` returns is `handed` to
-//!    that agent in the store when it returns.
-//! 4. Among the deliveries of one kind on one object at most one is `handed`.
-//! 5. What is handed is the first by (order number, written number) among those that can be
-//!    attempted (B5, B6), as a small model computes it from the rows.
-//! 6. No transition outside section 4's table, as the document has it.
-//! 7. Whoever sent a delivery that ended `no_effect`, `unknown` or `moot` is told once, and
-//!    nobody is told of what the system sent.
-//! 8. Every message to an agent or a role has its delivery, written in the unit of its post.
-//! 9. What a report or a turn's end gives to what it is about is the table's.
-//! 10. After a start is known dead and swept, nothing of the agent is `handed` and nothing of
-//!     that start waits, but messages that wait for the agent.
+//! 1. Every row is the model's: its state, its reason, and a message's start and turn as last
+//!    stated.
+//! 2. Every message to an agent or a role has its row, written in the unit of its post; the
+//!    only other rows are the notices of section 9, posted by the system.
+//! 3. Whoever sent a delivery that ended `not_done` or `unknown` is told once, and nobody else
+//!    and of nothing else (the system as sender is nobody).
+//! 4. What a `give` carries to an agent is each of its rows not ended, by (order number,
+//!    written number), void where its take-back was asked, `begun` where it is.
 //!
 //! `DELIVERY_SEEDS` sets how many histories run (default 12), `DELIVERY_STEPS` their length.
 
 mod node;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
-use node::deliver::{Crew, Keeper};
-use node::doc::DocRow;
+use node::deliver::{Crew, Keeper, thing};
 use workriver::access::Role;
-use workriver::delivery::{Ask, Carries, Kind, NewThing, NotWritten, Of, Order, Origin, Reason, Report, Sender, Situation, State};
+use workriver::delivery::{Kind, New, Order, Origin, Sender, State, Statement, id_text, reason};
 use workriver::ids::{AgentId, ThingId};
-use workriver::delivery::Turn;
 use workriver_chat::{Recipient, Who};
 use workriver_unit::Backend;
 
@@ -52,491 +45,242 @@ impl Rng {
     }
 }
 
+/// One row as the model holds it.
+#[derive(Clone, Debug, PartialEq)]
+struct Row {
+    id: String,
+    agent: AgentId,
+    kind: Kind,
+    /// Who is told of its failure; none for the system.
+    told: Option<String>,
+    state: State,
+    reason: Option<String>,
+    generation: Option<u32>,
+    turn: Option<u32>,
+    void: bool,
+    /// A message the user wrote (a take-back may be asked).
+    by_user: bool,
+}
+
 /// One row as the store holds it, read behind the module's back.
 #[derive(Clone, Debug, PartialEq)]
 struct Snap {
-    kind: Kind,
+    agent: String,
     state: State,
-    by: String,
-    recipient: Option<String>,
-    agent: Option<String>,
+    reason: Option<String>,
     generation: Option<u32>,
     turn: Option<u32>,
-    request: Option<i64>,
     order_no: u32,
     no: i64,
 }
 
-type Rows = BTreeMap<String, Snap>;
-
-fn snapshot(k: &Keeper) -> Rows {
-    node::store::deliveries(&k.w.n.raw())
-        .into_iter()
-        .map(|r| {
-            (r.thing, Snap {
-                kind: Kind::from_code(&r.kind).unwrap(),
-                state: State::from_code(&r.state).unwrap(),
-                by: r.by,
-                recipient: r.recipient,
-                agent: r.agent,
-                generation: r.generation,
-                turn: r.turn,
-                request: r.request,
-                order_no: r.order_no,
-                no: r.no,
-            })
-        })
-        .collect()
+fn snapshot(k: &Keeper) -> BTreeMap<String, Snap> {
+    let raw = k.w.n.raw();
+    let mut st = raw.prepare("SELECT thing_id, agent_id, state, reason, generation, turn, order_no, no FROM delivery").unwrap();
+    st.query_map([], |r| {
+        Ok((r.get::<_, String>(0)?, Snap {
+            agent: r.get(1)?,
+            state: State::from_code(&r.get::<_, String>(2)?).unwrap(),
+            reason: r.get(3)?,
+            generation: r.get(4)?,
+            turn: r.get(5)?,
+            order_no: r.get(6)?,
+            no: r.get(7)?,
+        }))
+    })
+    .unwrap()
+    .map(Result::unwrap)
+    .collect()
 }
 
-fn notices(k: &Keeper) -> HashMap<String, usize> {
-    let raw = k.w.n.raw();
-    let mut st = raw.prepare("SELECT record_id FROM message WHERE record_kind = 'delivery_failed'").unwrap();
-    let mut n = HashMap::new();
-    for id in st.query_map([], |r| r.get::<_, String>(0)).unwrap() {
-        *n.entry(id.unwrap()).or_insert(0) += 1;
+/// The notices of section 9 by the thing they are of: (how many, to whom).
+fn notices(k: &Keeper) -> HashMap<String, (usize, Option<String>)> {
+    let mut n: HashMap<String, (usize, Option<String>)> = HashMap::new();
+    for m in k.w.n.messages().into_iter().filter(|m| m.kind == "delivery_failed") {
+        let e = n.entry(m.record.unwrap()).or_default();
+        e.0 += 1;
+        e.1 = m.recipient;
     }
     n
 }
 
-fn is_end(s: State) -> bool {
-    matches!(s, State::Effect | State::NoEffect | State::Unknown | State::TakenBack | State::Moot)
+fn is_notice(k: &Keeper, thing: &str) -> bool {
+    k.w.n.raw().query_row("SELECT record_kind = 'delivery_failed' AND author = 'system' FROM message WHERE id = ?1", [thing], |r| r.get(0)).unwrap()
 }
-
-/// The object a delivery's exclusion is about (B1): a message's agent; an answer's request,
-/// a stop's turn, a close's generation, each of its agent.
-type Object = (Kind, Option<String>, Option<u32>, Option<u32>, Option<i64>);
-
-fn object(s: &Snap) -> Object {
-    let (g, t, q) = match s.kind {
-        Kind::Message => (None, None, None),
-        Kind::Answer => (s.generation, None, s.request),
-        Kind::Stop => (s.generation, s.turn, None),
-        Kind::Close => (s.generation, None, None),
-    };
-    (s.kind, s.agent.clone(), g, t, q)
-}
-
-/// sidecar.md 3.4's action ids: each names its delivery.
-fn action(thing: &str, s: &Snap) -> String {
-    match s.kind {
-        Kind::Message => format!("prompt:{thing}/{}", s.recipient.clone().unwrap()),
-        Kind::Answer | Kind::Stop => format!("order:{thing}"),
-        Kind::Close => format!("close:{thing}"),
-    }
-}
-
-fn name(k: Kind) -> &'static str {
-    match k {
-        Kind::Message => "prompt",
-        Kind::Answer => "answer",
-        Kind::Stop => "stop",
-        Kind::Close => "close",
-    }
-}
-
-/// The model's choice (invariant 5), from the rows alone, by B1's table: the condition, the
-/// exclusion, what the sidecar carries, a message's take-back (read at the take while arrival
-/// stays), B6's order.
-#[allow(clippy::too_many_arguments)]
-fn expected(rows: &Rows, void: &HashSet<String>, agent: &AgentId, generation: u32, s: &Situation, carries: &Carries) -> Option<String> {
-    let me = Some(agent.to_string());
-    let busy = |o: &Object| rows.values().any(|r| &object(r) == o && r.state == State::Handed);
-    rows.iter()
-        .filter(|(t, r)| {
-            r.agent == me
-                && r.state == State::Waiting
-                && carries.what.iter().any(|w| w == name(r.kind))
-                && !busy(&object(r))
-                && !void.contains(*t)
-                && match r.kind {
-                    Kind::Message => s.free,
-                    Kind::Answer => r.generation == Some(generation) && s.open.iter().any(|o| Some(*o as i64) == r.request),
-                    Kind::Stop => r.generation == Some(generation) && s.turn.is_some() && s.turn == r.turn,
-                    Kind::Close => r.generation == Some(generation),
-                }
-        })
-        .min_by_key(|(_, r)| (r.order_no, r.no))
-        .map(|(t, r)| action(t, r))
-}
-
-/// What section 4's rows say a report gives to the delivery it names, from the state it was
-/// in: the states it may be in after. A return to `waiting` goes the one way into waiting,
-/// which may end it at once (its object gone, its take-back asked, its role's holder gone).
-fn said(kind: Kind, from: State, r: &Report) -> Vec<State> {
-    use NotWritten as N;
-    use State::*;
-    let back = vec![Waiting, Moot, TakenBack, Unclaimed, Effect];
-    match (kind, from, r) {
-        // Rows 21, 13, 25: the kind's evidence of done, from `handed` or `unknown`.
-        (Kind::Message, Handed | Unknown, Report::Prompted { .. } | Report::Used { .. }) => vec![Effect],
-        (Kind::Answer, Handed | Unknown, Report::Answered) => vec![Effect],
-        (Kind::Stop, Handed | Unknown, Report::Interrupted) => vec![Effect],
-        // Row 14.
-        (Kind::Message | Kind::Answer | Kind::Stop, Handed, Report::Refused) => vec![NoEffect],
-        // Row 15.
-        (Kind::Message | Kind::Answer | Kind::Stop, Handed, Report::InDoubt) => vec![Unknown],
-        // Row 16.
-        (Kind::Message | Kind::Answer | Kind::Stop, Handed, Report::NotWritten(N::Closed)) => vec![Moot],
-        (Kind::Answer, Handed, Report::NotWritten(N::RequestEnded | N::HarnessGone)) => vec![Moot],
-        (Kind::Stop, Handed, Report::AlreadyEnded | Report::NotWritten(N::HarnessGone)) => vec![Moot],
-        // Row 14a.
-        (_, Handed, Report::NotWritten(N::CannotRead)) => vec![Moot],
-        (Kind::Message, Handed, Report::NotWritten(N::HarnessGone)) => back,
-        (Kind::Message, Handed, Report::NotWritten(N::InProgress)) => back,
-        (Kind::Answer | Kind::Stop, Handed, Report::NotWritten(N::InProgress)) => vec![Moot],
-        (Kind::Stop, Handed, Report::NotWritten(N::NothingToStop)) => vec![Moot],
-        _ => vec![from],
-    }
-}
-
-/// What the end of a turn gives: a stop of that turn that waits is `moot` (row 9); nothing
-/// else moves.
-fn turn_said(r: &Snap) -> Vec<State> {
-    match (r.kind, r.state) {
-        (Kind::Stop, State::Waiting) => vec![State::Moot],
-        (_, s) => vec![s],
-    }
-}
-
-/// An expectation to hold after the step: these rows in one of these states.
-type Expect = Vec<(String, Vec<State>)>;
 
 struct Sim {
     k: Keeper,
     c: Crew,
     rng: Rng,
-    checked: usize,
-    doc: Vec<DocRow>,
-    rows: Rows,
-    /// The things that may be handed: never handed, or shown not made since (row 14a).
-    handed: HashSet<String>,
-    /// The messages whose take-back was asked.
-    void: HashSet<String>,
-    /// The things that ever ended `no_effect`, `unknown` or `moot`.
-    failed: HashSet<String>,
-    /// What the table says the step gives (invariant 9), and the start it says is gone
-    /// (invariant 10).
-    expect: Expect,
-    swept: Option<(AgentId, u32)>,
+    rows: BTreeMap<String, Row>,
 }
+
+const STATES: [State; 6] = [State::Waiting, State::Begun, State::Effect, State::NotDone, State::Unknown, State::TakenBack];
+const REASONS: [&str; 6] = [reason::REFUSED, reason::NO_OUTPUT, reason::TURN_ENDED, reason::REQUEST_ENDED, reason::CANNOT_READ, reason::NOT_VISIBLE];
 
 impl Sim {
     fn agents(&self) -> [AgentId; 3] {
         [self.c.x.id.clone(), self.c.y.id.clone(), self.c.team.lead.id.clone()]
     }
 
-    fn generation(&self, a: &AgentId) -> u32 {
-        self.k.objects.with(|m| m.present[a])
-    }
-
     fn step(&mut self) {
-        let agents = self.agents();
-        let a = agents[self.rng.below(3)].clone();
-        let g = self.generation(&a);
         match self.rng.below(100) {
-            0..=22 => self.post(&a),
-            23..=29 => self.order(&a, Kind::Answer, g),
-            30..=35 => self.order(&a, Kind::Stop, g),
-            36..=38 => self.order(&a, Kind::Close, g),
-            39..=60 => self.take(&a, g),
-            61..=75 => self.report(&a, g),
-            76..=82 => self.turn_ended(&a, g),
-            83..=87 => self.take_back(),
-            88..=91 => self.request_ended(&a, g),
-            92..=94 => self.reseat(),
-            _ => self.restart(&a, g),
+            0..=24 => self.post(),
+            25..=39 => self.order(),
+            40..=44 => self.take_back(),
+            45..=94 => self.state(),
+            _ => self.sweep(),
         }
     }
 
-    fn post(&mut self, to: &AgentId) {
-        let lead = Who::Agent { id: self.c.team.lead.id.clone(), role: Role::Teamlead };
-        let other = if *to == self.c.x.id { &self.c.y.id } else { &self.c.x.id };
-        let worker = Who::Agent { id: other.clone(), role: Role::Worker };
-        let who = [Who::Human, Who::System, lead, worker][self.rng.below(4)].clone();
-        let recipient = match self.rng.below(100) {
-            0..=11 => Recipient::Teamlead,
-            12..=19 => Recipient::Manager,
-            _ => Recipient::Agent(to.clone()),
+    fn post(&mut self) {
+        let agents = self.agents();
+        let (to, agent) = match self.rng.below(4) {
+            3 => (Recipient::Teamlead, self.c.team.lead.id.clone()),
+            i => (Recipient::Agent(agents[i].clone()), agents[i].clone()),
         };
-        if matches!((&who, &recipient), (Who::Agent { role: Role::Teamlead, .. }, Recipient::Teamlead)) {
-            return;
-        }
-        self.k.post(&self.c, who, recipient, "a message");
-    }
-
-    fn order(&mut self, a: &AgentId, kind: Kind, g: u32) {
-        let generation = if g > 1 && self.rng.chance(10) { g - 1 } else { g };
-        let by = [Sender::User, Sender::System, Sender::Agent(self.c.team.lead.id.clone())][self.rng.below(3)].clone();
-        let order = match kind {
-            Kind::Answer => Order::Answer { request: self.rng.below(3) as u64, card: self.k.post(&self.c, Who::System, Recipient::Human, "approve?") },
-            Kind::Stop => Order::Stop { turn: 1 + self.rng.below(3) as u32 },
-            _ => Order::Close,
+        let (who, told) = match self.rng.below(4) {
+            0 => (Who::System, None),
+            1 => (Who::Agent { id: self.c.y.id.clone(), role: Role::Worker }, Some(self.c.y.id.to_string())),
+            2 => (Who::Agent { id: self.c.team.lead.id.clone(), role: Role::Teamlead }, Some(self.c.team.lead.id.to_string())),
+            _ => (Who::Human, Some("user".to_string())),
         };
-        let new = NewThing {
-            order,
-            thing: ThingId::new(),
-            origin: if matches!(by, Sender::User) { Origin::Row } else { Origin::Local },
-            by,
-            project: self.k.w.project.clone(),
-            intent: Some(self.c.team.intent.clone()),
-            agent: a.clone(),
-            generation,
+        let by_user = who == Who::Human;
+        let m = self.k.post(&self.c, who, to.clone(), "a message");
+        let row = Row { id: id_text(Kind::Message, &thing(&m), Some(&to.code())), agent, kind: Kind::Message, told, state: State::Waiting, reason: None, generation: None, turn: None, void: false, by_user };
+        self.rows.insert(m.to_string(), row);
+    }
+
+    fn order(&mut self) {
+        let agents = self.agents();
+        let agent = agents[self.rng.below(3)].clone();
+        let order = match self.rng.below(3) {
+            0 => Order::Close,
+            1 => Order::Stop { turn: 1 + self.rng.below(4) as u32 },
+            _ => Order::Answer { request: 1 + self.rng.below(4) as u64 },
         };
-        let _ = self.k.on(|d, u| d.arrive(u, &new));
-    }
-
-    fn take(&mut self, a: &AgentId, g: u32) {
-        let s = Situation {
-            free: self.rng.chance(60),
-            turn: self.rng.chance(50).then(|| 1 + self.rng.below(3) as u32),
-            open: (0..3).filter(|_| self.rng.chance(40)).collect(),
+        let (by, told) = match self.rng.below(3) {
+            0 => (Sender::System, None),
+            1 => (Sender::Agent(self.c.team.lead.id.clone()), Some(self.c.team.lead.id.to_string())),
+            _ => (Sender::User, Some("user".to_string())),
         };
-        let mut what: Vec<String> = ["prompt", "stop", "answer", "close"].iter().filter(|_| self.rng.chance(85)).map(|w| w.to_string()).collect();
-        if what.is_empty() {
-            what.push("prompt".into());
-        }
-        let carries = Carries { what, answers: vec!["option".into()] };
-        let want = expected(&self.rows, &self.void, a, g, &s, &carries);
-        let got: Option<Ask> = self.k.on(|d, u| d.take(u, a, g, &s, &carries)).0;
-        assert_eq!(got.as_ref().map(|a| a.action.clone()), want, "5: the first that can be attempted, by the two numbers");
-        if let Some(ask) = got {
-            assert_eq!(ask.generation, g);
-            let now = snapshot(&self.k);
-            let recorded = now.iter().any(|(t, r)| action(t, r) == ask.action && r.state == State::Handed && r.agent.as_deref() == Some(a.as_str()));
-            assert!(recorded, "3: {} is recorded handed to {a} before it is given", ask.action);
-        }
-    }
-
-    /// A report of one of the agent's deliveries that is `handed` or `unknown`: any report.
-    fn report(&mut self, a: &AgentId, g: u32) {
-        let mine: Vec<(String, Snap)> = self
-            .rows
-            .iter()
-            .filter(|(_, r)| r.agent.as_deref() == Some(a.as_str()) && matches!(r.state, State::Handed | State::Unknown))
-            .map(|(t, r)| (t.clone(), r.clone()))
-            .collect();
-        if mine.is_empty() {
-            return;
-        }
-        let (t, r) = &mine[self.rng.below(mine.len())];
-        let reports = [
-            Report::Prompted { turn: 1 + self.rng.below(3) as u32 },
-            Report::Interrupted,
-            Report::AlreadyEnded,
-            Report::Answered,
-            Report::Refused,
-            Report::NotWritten(NotWritten::Closed),
-            Report::NotWritten(NotWritten::HarnessGone),
-            Report::NotWritten(NotWritten::RequestEnded),
-            Report::NotWritten(NotWritten::CannotRead),
-            Report::NotWritten(NotWritten::InProgress),
-            Report::NotWritten(NotWritten::NothingToStop),
-            Report::InDoubt,
-            Report::Used { turn: 1 + self.rng.below(3) as u32 },
-        ];
-        let report = reports[self.rng.below(reports.len())].clone();
-        let mut states = said(r.kind, r.state, &report);
-        let _ = self.k.on(|d, u| d.report(u, a, &action(t, r), report.clone()));
-        // The sidecar's `closed`, a fact of the start, sometimes after it: every close of that
-        // start that has not ended, waiting or handed, is `effect` (rows 6c, 13).
-        if r.kind == Kind::Close && self.rng.chance(30) {
-            let _ = self.k.on(|d, u| d.closed(u, a, g));
-            if r.generation == Some(g) {
-                states = states.into_iter().map(|s| if matches!(s, State::Handed | State::Waiting) { State::Effect } else { s }).collect();
-            }
-        }
-        self.expect.push((t.clone(), states));
-    }
-
-    fn turn_ended(&mut self, a: &AgentId, g: u32) {
-        let turn = 1 + self.rng.below(3) as u32;
-        for (t, r) in &self.rows {
-            if r.agent.as_deref() == Some(a.as_str()) && r.kind == Kind::Stop && r.generation == Some(g) && r.turn == Some(turn) {
-                self.expect.push((t.clone(), turn_said(r)));
-            }
-        }
-        self.k.objects.with(|m| m.turns_ended.insert((a.clone(), g, turn)));
-        let _ = self.k.on(|d, u| d.turn_ended(u, &Turn { agent: a.clone(), generation: g, n: turn }));
+        let generation = 1 + self.rng.below(2) as u32;
+        let new = New { order, thing: ThingId::new(), origin: Origin::Local, by, agent: agent.clone(), generation };
+        let d = self.k.on(|d, u| d.write(u, &new));
+        let row = Row { id: id_text(d.kind, &d.thing, None), agent, kind: d.kind, told, state: State::Waiting, reason: None, generation: d.generation, turn: d.turn, void: false, by_user: false };
+        self.rows.insert(d.thing.to_string(), row);
     }
 
     fn take_back(&mut self) {
-        let mine: Vec<(String, Snap)> = self.rows.iter().map(|(t, r)| (t.clone(), r.clone())).collect();
+        let mine: Vec<String> = self.rows.iter().filter(|(_, r)| r.by_user).map(|(t, _)| t.clone()).collect();
         if mine.is_empty() {
             return;
         }
-        let (t, r) = mine[self.rng.below(mine.len())].clone();
-        let thing = ThingId::parse(&t).unwrap();
-        if r.kind != Kind::Message {
+        let t = mine[self.rng.below(mine.len())].clone();
+        let scope = workriver_chat::Scope { who: Who::Human, read: workriver_chat::Places::All, post: workriver_chat::Places::All };
+        let m = workriver::ids::MessageId::parse(&t).unwrap();
+        let chat = self.k.w.n.chat;
+        self.k.w.n.b.write(|u| chat.request_void(u, &scope, m.clone()).map_err(|e| workriver_unit::Fault::new(workriver_unit::FaultKind::Refused, e.to_string()))).unwrap();
+        self.rows.get_mut(&t).unwrap().void = true;
+    }
+
+    fn state(&mut self) {
+        let agents = self.agents();
+        let agent = agents[self.rng.below(3)].clone();
+        let all: Vec<String> = self.rows.keys().cloned().collect();
+        let own: Vec<String> = self.rows.iter().filter(|(_, r)| r.agent == agent && !r.state.ended()).map(|(t, _)| t.clone()).collect();
+        let id = match self.rng.below(10) {
+            0 => "prompt:nothing".to_string(),
+            1 if !all.is_empty() => self.rows[&all[self.rng.below(all.len())]].id.clone(),
+            _ if !own.is_empty() => self.rows[&own[self.rng.below(own.len())]].id.clone(),
+            _ => id_text(Kind::Close, &ThingId::new(), None),
+        };
+        let state = STATES[self.rng.below(STATES.len())];
+        let reason = (state == State::NotDone).then(|| REASONS[self.rng.below(REASONS.len())].to_string());
+        let s = Statement {
+            id: id.clone(),
+            state,
+            reason: reason.clone(),
+            generation: Some(1 + self.rng.below(2) as u32),
+            turn: self.rng.chance(60).then(|| 1 + self.rng.below(5) as u32),
+        };
+        self.k.on(|d, u| d.stated(u, &agent, &s));
+        if let Some(r) = self.rows.values_mut().find(|r| r.id == id && r.agent == agent && !r.state.ended()) {
+            r.state = state;
+            r.reason = reason;
+            if r.kind == Kind::Message {
+                (r.generation, r.turn) = (s.generation, s.turn);
+            }
+        }
+    }
+
+    fn sweep(&mut self) {
+        let closes: Vec<String> = self.rows.iter().filter(|(_, r)| r.kind == Kind::Close).map(|(t, _)| t.clone()).collect();
+        if closes.is_empty() {
             return;
         }
-        let n = &self.k.w.n;
-        let user = n.user_of();
-        let scope = n.b.read(|v| workriver::access::chat::scope(&user.principal(v)?)).unwrap();
-        let id = workriver::ids::MessageId::parse(&t).unwrap();
-        if n.b.write(|u| n.chat.request_void(u, &scope, id.clone()).map_err(workriver::access::Error::from)).is_err() {
-            return;
-        }
-        self.void.insert(t);
-        let state = self.k.on(|d, u| d.take_back(u, &thing));
-        if self.rng.chance(50) {
-            let _ = self.k.on(|d, u| d.take_backs(u, 50));
-        }
-        assert!(state.is_some());
-    }
-
-    fn request_ended(&mut self, a: &AgentId, g: u32) {
-        let request = self.rng.below(3) as u64;
-        self.k.objects.with(|m| m.ended.insert(request));
-        let _ = self.k.on(|d, u| d.gone(u, &Of::Request { agent: a.clone(), generation: g, request }, Reason::RequestEnded));
-    }
-
-    /// Another agent holds the teamlead role: the one before is closed, by the system, and
-    /// the role's messages go to the new holder.
-    fn reseat(&mut self) {
-        let before = self.k.objects.with(|m| m.teamlead.clone());
-        let next = [self.c.x.id.clone(), self.c.y.id.clone(), self.c.team.lead.id.clone()][self.rng.below(3)].clone();
-        if before.as_ref() == Some(&next) {
-            return;
-        }
-        if let Some(old) = &before {
-            let g = self.generation(old);
-            let close = NewThing {
-                order: Order::Close,
-                thing: ThingId::new(),
-                origin: Origin::Local,
-                by: Sender::System,
-                project: self.k.w.project.clone(),
-                intent: Some(self.c.team.intent.clone()),
-                agent: old.clone(),
-                generation: g,
-            };
-            let _ = self.k.on(|d, u| d.arrive(u, &close));
-        }
-        self.k.objects.with(|m| m.teamlead = Some(next.clone()));
-        let _ = self.k.on(|d, u| d.claim(u, &Recipient::Teamlead, &self.k.w.project, Some(&self.c.team.intent)));
-    }
-
-    /// The start is known dead: what was handed to it is not knowable (row 17), its close is
-    /// the daemon's (row 18) and is swept; the agent comes back at the next start.
-    fn restart(&mut self, a: &AgentId, g: u32) {
-        let mut sweeps = self.k.on(|d, u| d.dead(u, a, g)).into_sweeps();
-        sweeps.extend(self.k.on(|d, u| d.daemon_take(u, a, g)).into_sweeps());
-        for s in &sweeps {
-            let _ = self.k.on(|d, u| d.swept(u, &s.agent, s.generation, &s.action));
-        }
-        self.swept = Some((a.clone(), g));
-        self.k.objects.with(|m| {
-            m.present.insert(a.clone(), g + 1);
-            m.closed.retain(|(x, _)| x != a);
-        });
-        if self.k.objects.with(|m| m.teamlead.as_ref() == Some(a)) {
-            let _ = self.k.on(|d, u| d.claim(u, &Recipient::Teamlead, &self.k.w.project, Some(&self.c.team.intent)));
+        let t = closes[self.rng.below(closes.len())].clone();
+        let r = self.rows.get_mut(&t).unwrap();
+        let changed = self.k.on(|d, u| d.swept(u, &r.agent, &ThingId::parse(&t).unwrap()));
+        assert_eq!(changed, !r.state.ended(), "[R8] a sweep ends a close not ended, and only that");
+        if changed {
+            (r.state, r.reason) = (State::Effect, None);
         }
     }
 
-    /// Checks the invariants against the rows before the step, then keeps the new ones.
     fn check(&mut self) {
-        let now = snapshot(&self.k);
-        let moves = self.k.moves_after(self.checked);
-        for (thing, kind, from, to) in &moves {
-            assert!(self.doc.iter().any(|row| node::doc::arrow(row, *kind, *from, *to)), "[table] {thing} {kind:?}: {from:?} → {to:?}");
-            // 2: handed again only after the attempt before was shown not made.
-            if *to == State::Handed {
-                assert!(!self.handed.contains(thing), "2: {thing} handed again though no attempt was shown not made");
-                self.handed.insert(thing.clone());
-            }
-            if *from == Some(State::Handed) && *to == State::Waiting {
-                self.handed.remove(thing);
+        let store = snapshot(&self.k);
+        // 2: what the store has that the model does not is a notice, written waiting.
+        for (t, s) in &store {
+            if !self.rows.contains_key(t) {
+                assert!(is_notice(&self.k, t), "[2] a row nobody wrote: {t} {s:?}");
+                let agent = AgentId::parse(&s.agent).unwrap();
+                let id = id_text(Kind::Message, &ThingId::parse(t).unwrap(), Some(&Recipient::Agent(agent.clone()).code()));
+                self.rows.insert(t.clone(), Row { id, agent, kind: Kind::Message, told: None, state: s.state, reason: s.reason.clone(), generation: None, turn: None, void: false, by_user: false });
+                assert_eq!(s.state, State::Waiting, "[2] a notice is written waiting");
             }
         }
-        self.checked += moves.len();
-        for (t, r) in &now {
-            let before = self.rows.get(t);
-            if let Some(b) = before {
-                assert_eq!((b.kind, b.order_no, b.no, &b.by), (r.kind, r.order_no, r.no, &r.by), "{t}: the kind and the two numbers never change");
-            }
-            let from = before.map(|b| b.state);
-            if let Some(old) = from.filter(|&old| old != r.state) {
-                // 1: what is known only grows.
-                assert!(!is_end(old) || (old == State::Unknown && r.state == State::Effect), "1: {t} left the end {old:?} for {:?}", r.state);
+        // 1: every row is the model's.
+        assert_eq!(store.len(), self.rows.len(), "[2] every message and order has its row");
+        for (t, r) in &self.rows {
+            let s = &store[t];
+            assert_eq!((s.agent.as_str(), s.state, &s.reason), (r.agent.as_str(), r.state, &r.reason), "[1] {t} {r:?}");
+            if r.kind == Kind::Message {
+                assert_eq!((s.generation, s.turn), (r.generation, r.turn), "[1] the start and turn last stated of {t}");
             }
         }
-        // 4: one attempt of a kind on an object.
-        let mut busy: HashMap<Object, Vec<&String>> = HashMap::new();
-        for (t, r) in &now {
-            if r.state == State::Handed {
-                busy.entry(object(r)).or_default().push(t);
-            }
-        }
-        for (o, ts) in &busy {
-            assert!(ts.len() <= 1, "4: {o:?} has {} attempts in progress: {ts:?}", ts.len());
-        }
-        // 7: the sender of what did not get through is told once; nobody else.
+        // 3: the notices.
         let told = notices(&self.k);
-        for (t, r) in &now {
-            if matches!(r.state, State::NoEffect | State::Unknown | State::Moot) {
-                self.failed.insert(t.clone());
-            }
-            let tell = self.failed.contains(t) && r.by != "workriver";
-            assert_eq!(told.get(t).copied().unwrap_or(0), usize::from(tell), "7: {t} {:?} by {}", r.state, r.by);
+        for (t, r) in &self.rows {
+            let failed = matches!(r.state, State::NotDone | State::Unknown);
+            let want = match (&r.told, failed) {
+                (Some(who), true) => Some((1, Some(who.clone()))),
+                _ => None,
+            };
+            assert_eq!(told.get(t).cloned(), want, "[3] the notice of {t} {r:?}");
         }
-        // 8: every message to an agent or a role has its delivery, the notices of this step
-        // included (a notice to an agent is a message too).
-        let raw = self.k.w.n.raw();
-        let missing: Vec<String> = raw
-            .prepare("SELECT m.id FROM message m WHERE m.recipient IS NOT NULL AND m.recipient <> 'human' AND NOT EXISTS (SELECT 1 FROM delivery d WHERE d.thing_id = m.id)")
-            .unwrap()
-            .query_map([], |r| r.get(0))
-            .unwrap()
-            .map(Result::unwrap)
-            .collect();
-        let shown: Vec<String> = missing
-            .iter()
-            .map(|m| {
-                raw.query_row("SELECT author || ' ' || recipient FROM message WHERE id = ?1", [m], |r| r.get(0)).unwrap()
-            })
-            .collect();
-        assert!(missing.is_empty(), "8: no delivery: {shown:?}");
-        // 9: what the table says.
-        for (key, states) in self.expect.drain(..) {
-            let got = now.get(&key).map(|r| r.state);
-            assert!(got.is_some_and(|s| states.contains(&s)), "9: {key} is {got:?}, the table says one of {states:?}");
+        assert!(told.keys().all(|t| self.rows.contains_key(t)), "[3] a notice of nothing");
+        // 4: what a give carries.
+        for a in self.agents() {
+            let given = self.k.w.n.b.read(|v| self.k.d().given(v, &a)).unwrap();
+            let mut want: Vec<(&String, &Row)> = self.rows.iter().filter(|(_, r)| r.agent == a && !r.state.ended()).collect();
+            want.sort_by_key(|(t, _)| (store[*t].order_no, store[*t].no));
+            let want: Vec<(String, bool, bool)> = want.iter().map(|(_, r)| (r.id.clone(), r.void, r.state == State::Begun)).collect();
+            let got: Vec<(String, bool, bool)> = given.iter().map(|g| (g.id.clone(), g.void, g.begun)).collect();
+            assert_eq!(got, want, "[4] the give of {a}");
         }
-        // 10: nothing of the agent is handed, nothing of a dead start waits, but messages.
-        if let Some((a, g)) = self.swept.take() {
-            let left: Vec<_> = now
-                .iter()
-                .filter(|(_, r)| r.agent.as_deref() == Some(a.as_str()))
-                .filter(|(_, r)| r.state == State::Handed || (r.kind != Kind::Message && r.state == State::Waiting && r.generation == Some(g)))
-                .map(|(t, r)| (t.clone(), r.kind, r.state))
-                .collect();
-            assert!(left.is_empty(), "10: generation {g} of {a} left {left:?}");
-        }
-        self.rows = now;
     }
 }
 
 fn run(seed: u64, steps: usize) {
     let k = Keeper::new();
-    k.watch_moves();
     let c = k.crew();
-    let mut sim = Sim {
-        k,
-        c,
-        rng: Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1),
-        checked: 0,
-        doc: node::doc::rows(),
-        rows: BTreeMap::new(),
-        handed: HashSet::new(),
-        void: HashSet::new(),
-        failed: HashSet::new(),
-        expect: Vec::new(),
-        swept: None,
-    };
+    let mut sim = Sim { k, c, rng: Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1), rows: BTreeMap::new() };
     for i in 0..steps {
-        sim.step();
-        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sim.check()));
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            sim.step();
+            sim.check();
+        }));
         if let Err(e) = r {
             eprintln!("seed {seed}, step {i}");
             std::panic::resume_unwind(e);
@@ -556,33 +300,21 @@ fn random_histories_keep_the_invariants() {
     }
 }
 
+/// The model is the store's rule, not a copy of it: a history that states an ended row and a
+/// row of another agent keeps both as they were.
 #[test]
-fn the_model_hands_by_the_two_numbers_only() {
-    // The model itself: the first by (order number, written number), whatever came first.
-    let a = AgentId::parse("0193a000-0000-7000-8000-0000000000a1").unwrap();
-    let row = |order_no, no| Snap {
-        kind: Kind::Message,
-        state: State::Waiting,
-        by: "human".into(),
-        recipient: Some(format!("agent:{a}")),
-        agent: Some(a.to_string()),
-        generation: None,
-        turn: None,
-        request: None,
-        order_no,
-        no,
-    };
-    let rows: Rows = [("t1".to_string(), row(4000, 1)), ("t2".to_string(), row(1000, 3)), ("t3".to_string(), row(1000, 2))].into_iter().collect();
-    let carries = Carries { what: vec!["prompt".into()], answers: Vec::new() };
-    let free = Situation { free: true, turn: None, open: Vec::new() };
-    assert_eq!(expected(&rows, &HashSet::new(), &a, 1, &free, &carries), Some(format!("prompt:t3/agent:{a}")));
-}
-
-#[test]
-fn the_model_maps_reports_by_kind_and_state() {
-    assert_eq!(said(Kind::Stop, State::Handed, &Report::Interrupted), [State::Effect]);
-    assert_eq!(said(Kind::Close, State::Handed, &Report::NotWritten(NotWritten::HarnessGone)), [State::Handed], "a close has no 'harness gone'");
-    assert_eq!(said(Kind::Answer, State::Handed, &Report::NotWritten(NotWritten::InProgress)), [State::Moot]);
-    assert_eq!(said(Kind::Close, State::Handed, &Report::NotWritten(NotWritten::InProgress)), [State::Handed], "no sidecar reports a close in progress");
-    assert_eq!(said(Kind::Message, State::Effect, &Report::Used { turn: 3 }), [State::Effect], "an end moves only from unknown");
+fn the_model_keeps_an_ended_row_and_another_agent_s_row() {
+    let k = Keeper::new();
+    let c = k.crew();
+    let mut sim = Sim { k, c, rng: Rng(7), rows: BTreeMap::new() };
+    sim.post();
+    let (t, r) = sim.rows.iter().next().map(|(t, r)| (t.clone(), r.clone())).unwrap();
+    for (agent, state) in [(r.agent.clone(), State::Effect), (r.agent.clone(), State::Unknown)] {
+        let s = Statement { id: r.id.clone(), state, reason: None, generation: Some(1), turn: Some(2) };
+        sim.k.on(|d, u| d.stated(u, &agent, &s));
+    }
+    let other = sim.agents().into_iter().find(|a| *a != r.agent).unwrap();
+    let s = Statement { id: r.id.clone(), state: State::NotDone, reason: Some(reason::REFUSED.into()), generation: Some(1), turn: None };
+    sim.k.on(|d, u| d.stated(u, &other, &s));
+    assert_eq!(snapshot(&sim.k)[&t].state, State::Effect);
 }

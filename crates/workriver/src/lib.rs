@@ -13,8 +13,8 @@
 //!
 //! What the two lints hold: the compiler refuses a `#[must_use]` value that is forgotten (a
 //! unit's `Done`: the sweeps to start after the commit), and a value bound to a name and
-//! never used. Whom to tell `more` is no value: the row's write raises it on the unit, and
-//! the store hands it on after the commit (`agents::tell_on_commits`).
+//! never used. Whom to give a delivery to is no value: the row's write raises it on the unit,
+//! and the store hands it on after the commit (`agents::tell_on_commits`).
 #![deny(unused_must_use, unused_variables)]
 
 pub mod access;

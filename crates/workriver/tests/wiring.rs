@@ -3,8 +3,8 @@
 //! card and notice is in its channel or thread, showing its own record, addressed to its
 //! recipient, written with its delivery row, with its author's turn when
 //! that is certain;
-//! `work` reads back what chat holds; and `delivery`, with a free sidecar stood in for each
-//! agent, hands them over in order to the right agent, in chat's one form.
+//! `work` reads back what chat holds; and `delivery` gives them to the right agent, which a
+//! sidecar stood in for each agent takes in the two numbers' order, in chat's one form.
 
 mod node;
 
@@ -17,8 +17,7 @@ use workriver::access::{Action, Error, Facts, Target, authorize};
 use workriver::ids::{AgentId, IntentId, MessageId, TaskId};
 use workriver::merges::Way;
 use workriver::work::{self, Delivery, Kind, Level, NewFinding, NewLine, NewTask, Others, Task, TaskDetail, TeamState};
-use workriver::delivery::{Carries, Report, Situation, State, What};
-use workriver::delivery::Turn;
+use workriver::delivery::{self as wd, State, Statement, What};
 use workriver_chat::{Author, Message, Recipient};
 use workriver_store::View;
 use workriver_unit::Backend;
@@ -93,45 +92,25 @@ fn has_row(w: &World, m: &MessageId) -> bool {
 
 static TURNS: AtomicU32 = AtomicU32::new(1);
 
-/// `delivery` over a new world, every agent of it there at its generation 1, with the manager
-/// role held by the world's manager.
+/// `delivery` over a new world.
 fn keeper() -> Keeper {
-    let k = Keeper::over(World::new());
-    k.objects.with(|m| m.everyone = true);
-    k
+    Keeper::over(World::new())
 }
 
-/// The holder of the teamlead role, as `agents` would answer.
-fn seat(k: &Keeper, lead: &AgentId) {
-    k.objects.with(|m| m.teamlead = Some(lead.clone()));
-}
-
-/// One message handed to `agent`: the agent's free sidecar takes, is handed the
-/// first by the two numbers, writes the prompt and sees the model's first output; its turn
-/// runs. None when nothing waits for it.
-fn start(k: &Keeper, agent: &AgentId) -> Option<(MessageId, String, Turn, String)> {
-    let generation = k.w.n.stand_agent(agent).generation;
-    let free = Situation { free: true, turn: None, open: Vec::new() };
-    let carries = Carries { what: vec!["prompt".into()], answers: Vec::new() };
-    let ask = k.on(|d, u| d.take(u, agent, generation, &free, &carries)).0?;
-    let What::Prompt { text } = ask.what else { panic!("a message is handed as a prompt: {ask:?}") };
-    let n = TURNS.fetch_add(1, Ordering::Relaxed);
-    let _ = k.on(|d, u| d.report(u, agent, &ask.action, Report::Prompted { turn: n }));
-    let _ = k.on(|d, u| d.report(u, agent, &ask.action, Report::Used { turn: n }));
-    let id = ask.action.strip_prefix("prompt:").and_then(|r| r.split('/').next()).expect("a prompt's action names its message");
-    Some((MessageId::parse(id).unwrap(), text, Turn { agent: agent.clone(), generation, n }, ask.action))
-}
-
-/// The turn a prompt started ends.
-fn end_turn(k: &Keeper, turn: &Turn) {
-    let _ = k.on(|d, u| d.turn_ended(u, turn));
-}
-
-/// The next message for `agent`, handed over whole: prompted, and its turn ended.
+/// The next message given to `agent`, carried out: the first of what is given, by the two
+/// numbers, as its sidecar takes it, stated begun and then `effect` in a turn of its own.
+/// None when nothing is given.
 fn hand_over(k: &Keeper, agent: &AgentId) -> Option<(MessageId, String)> {
-    let (id, form, turn, _) = start(k, agent)?;
-    end_turn(k, &turn);
-    Some((id, form))
+    let generation = k.w.n.stand_agent(agent).generation;
+    let g = k.w.n.b.read(|v| k.d().given(v, agent)).unwrap().into_iter().find(|g| !g.void)?;
+    let What::Prompt { text } = g.what.clone() else { panic!("a message is given as a prompt: {g:?}") };
+    let n = TURNS.fetch_add(1, Ordering::Relaxed);
+    for state in [State::Begun, State::Effect] {
+        let st = Statement { id: g.id.clone(), state, reason: None, generation: Some(generation), turn: Some(n) };
+        k.on(|d, u| d.stated(u, agent, &st));
+    }
+    let thing = wd::thing_of(&g.id).expect("a prompt's id names its message");
+    Some((MessageId::parse(thing.as_str()).unwrap(), text))
 }
 
 /// What `agent` is prompted with, in order, until nothing waits for it.
@@ -155,7 +134,6 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
     let intent = w.work().add_intent(&w.user, &w.project, &new_intent("wired")).unwrap();
     w.work().delegate(&w.user, &intent, &me, None, None).unwrap();
     let lead = w.work().start_team(&intent).unwrap().expect("X1 starts the team");
-    seat(&k, &lead);
     w.launched(&intent, Ok(()));
     w.n.set_life(&lead, "running", false);
     let tl = w.n.caller_of(&w.n.stand_agent(&lead));
@@ -282,7 +260,6 @@ fn the_manager_s_answers_reach_a_live_teamlead_in_the_order_they_were_posted() {
     let k = keeper();
     let w = &k.w;
     let t = w.team("live");
-    seat(&k, &t.lead.id);
     // The manager answers a merge request in the channel, twice, to the teamlead, each with
     // its delivery row.
     let line = w.line(&t, Some(&w.remote));
@@ -412,7 +389,7 @@ fn a_blind_reviewer_is_handed_its_thread_and_nothing_out_of_it() {
     assert!(texts[1].ends_with("a reply in the review's thread"), "{}", texts[1]);
     assert_eq!(got[1].0, in_thread);
     let row = w.n.b.read(|v| k.d().delivery(v, &node::deliver::thing(&mention))).unwrap().unwrap();
-    assert_eq!((row.state, row.reason), (workriver::delivery::State::Moot, Some(workriver::delivery::Reason::NotVisible)));
+    assert_eq!((row.state, row.reason.as_deref()), (State::NotDone, Some(wd::reason::NOT_VISIBLE)));
 }
 
 #[test]

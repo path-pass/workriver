@@ -191,44 +191,22 @@ impl Node {
         // A close found nothing: the three lists empty, as a close records it (never `{}`,
         // which is no record a close makes, and which a reader takes for a broken store).
         (a.state, a.closed_generation, a.close_outcome) = (state, closed.then_some(a.generation), closed.then(|| agents::CloseOutcome::default().json()));
-        // A reader never sees a closed row without its close, or the close taken back under a
-        // closed row (X12 would take either for a close of workriver's and start the manager
-        // again): a closed row is written in the unit of its close, any other life before
-        // the earlier closes are taken back.
+        // A reader never sees a closed row without its close (X12 would take it for a close of
+        // workriver's and start the manager again): a closed row is written in the unit of its
+        // close, carried out. The closes of that start before it count no more (withdrawn,
+        // which no command does: rows only grow).
+        super::store::closes_withdrawn(&self.raw(), id.as_str(), a.generation);
         if !closed {
             self.put_row(&a);
+            return;
         }
-        // Who closed it is the close's own row, carried out (there is no other record of a
-        // close); an earlier one counts no more (withdrawn: rows only grow).
         self.b
             .write(|u| {
-                for d in delivery::dev::closes(self.b, Sqlite::view(u), id, a.generation)? {
-                    delivery::dev::put_delivery(self.b, u, &delivery::Delivery { state: delivery::State::TakenBack, ..d })?;
-                }
-                if closed {
-                    let d = delivery::Delivery {
-                        kind: delivery::Kind::Close,
-                        thing: workriver::ids::ThingId::new(),
-                        origin: delivery::Origin::Local,
-                        by: if by_human { delivery::Sender::User } else { delivery::Sender::System },
-                        recipient: None,
-                        project: a.project.clone(),
-                        intent: a.intent.clone(),
-                        agent: Some(a.id.clone()),
-                        generation: Some(a.generation),
-                        turn: None,
-                        request: None,
-                        at: None,
-                        order_no: 0,
-                        no: 0,
-                        state: delivery::State::Effect,
-                        reason: None,
-                    };
-                    delivery::dev::put_delivery(self.b, u, &d)?;
-                    agents::dev::put_agent(self.b, u, &a)?;
-                    if by_human {
-                        agents::user_closes(self.b, u, id).map_err(|e| Fault::new(workriver_unit::FaultKind::Broken, e.to_string()))?;
-                    }
+                let by = if by_human { delivery::Sender::User } else { delivery::Sender::System };
+                delivery::dev::closed(self.b, u, id, a.generation, by)?;
+                agents::dev::put_agent(self.b, u, &a)?;
+                if by_human {
+                    agents::user_closes(self.b, u, id).map_err(|e| Fault::new(workriver_unit::FaultKind::Broken, e.to_string()))?;
                 }
                 Ok::<_, Fault>(())
             })

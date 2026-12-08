@@ -516,11 +516,8 @@ async fn stop(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String
     let id = agent_id(&id)?;
     let x: StopIn = body(&b)?;
     blocking(move || {
-        let stopping = e.parts.agents.stop_turn(&called.caller, &id, x.generation, x.turn)?;
-        let stopping = match stopping {
-            Stopping::Waits(action) => json!({"waits": action.as_str()}),
-            Stopping::Moot(reason) => json!({"moot": reason.code()}),
-        };
+        let Stopping::Waits(action) = e.parts.agents.stop_turn(&called.caller, &id, x.generation, x.turn)?;
+        let stopping = json!({"waits": action.as_str()});
         agent_now(&e, &called, &id, json!({"stopping": stopping}))
     })
     .await
@@ -541,8 +538,6 @@ async fn close(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Strin
         let closing = match accepted {
             CloseAccepted::Waits => "waits",
             CloseAccepted::AlreadyClosed => "already_closed",
-            CloseAccepted::NoTarget => "no_target",
-            CloseAccepted::Restarted => "agent_restarted",
         };
         agent_now(&e, &called, &id, json!({"closing": closing}))
     })

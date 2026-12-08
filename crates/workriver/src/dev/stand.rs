@@ -13,11 +13,11 @@ use workriver_store::rusqlite::{self, OptionalExtension, Result as SqlResult};
 use workriver_store::{Sqlite, Unit, View, fault};
 use workriver_unit::{Backend, Fault, FaultKind, Read};
 
-use crate::access::chat::Scope;
+use crate::access::chat::{Place, Scope};
 use crate::access::{AgentRow, BlindTask, Error, Facts, Row};
 use crate::agents::{self, AccessFacts};
-use crate::delivery::{Answer, Delivery, Reason};
-use crate::ids::{AgentId, IntentId, MachineId, MessageId, ProjectId, TaskId};
+use crate::delivery::Answer;
+use crate::ids::{AgentId, IntentId, MachineId, MessageId, ProjectId, TaskId, ThingId};
 use crate::projects::Model;
 use crate::work::{self, AgentFacts};
 
@@ -85,23 +85,16 @@ impl agents::Others<Sqlite> for Stand {
 
     /// The stand-in `inputs`: an answer is the option a test set (`option:<thing>:<id>`), or
     /// `accept`.
-    fn answer(&self, view: &View<'_>, d: &Delivery) -> Result<Option<Answer>, Fault> {
-        let prefix = format!("option:{}:", d.thing);
+    fn answer(&self, view: &View<'_>, thing: &ThingId) -> Result<Option<Answer>, Fault> {
+        let prefix = format!("option:{thing}:");
         let set: Option<String> = view.conn().query_row("SELECT name FROM stand_flag WHERE substr(name, 1, length(?1)) = ?1", [&prefix], |r| r.get(0)).optional().map_err(fault)?;
-        let option = set.map_or_else(|| "accept".to_string(), |n| n[prefix.len()..].to_string());
-        Ok(d.request.map(|_| Answer::Option(option)))
+        Ok(Some(Answer::Option(set.map_or_else(|| "accept".to_string(), |n| n[prefix.len()..].to_string()))))
     }
 
-    /// The stand-in `inputs`: a request ended (`ended:<n>`) or answered (`answered:<n>`).
-    fn request_gone(&self, view: &View<'_>, d: &Delivery) -> Result<Option<Reason>, Fault> {
-        let Some(r) = d.request else { return Ok(None) };
-        Ok(if self.flag(view, &format!("answered:{r}"))? {
-            Some(Reason::AlreadyAnswered)
-        } else if self.flag(view, &format!("ended:{r}"))? {
-            Some(Reason::RequestEnded)
-        } else {
-            None
-        })
+    /// The stand-in `inputs`: a request is asked where its agent is.
+    fn asked_at(&self, view: &View<'_>, _: &ThingId, agent: &AgentId) -> Result<Option<Place>, Fault> {
+        let Some(a) = agents::agent(self.b, view, agent)? else { return Ok(None) };
+        Ok(Some(agents::place_for(self.b, view, &a)?.0))
     }
 }
 

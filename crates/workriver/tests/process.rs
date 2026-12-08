@@ -28,7 +28,7 @@ use serde_json::json;
 use workriver::access::{self, Bound, Role};
 use workriver::agents::sidecars::{self, Attach, Authenticate, Bounds, Sidecars};
 use workriver::agents::{self, ActionId, AgentState, ChildId, Conn, Detected, Event, Fail, Handle, Killed, Launch, NewWorker, OBSERVE_AGAIN, Observed, Runtime, SweepTarget, Timings};
-use workriver::delivery::{Delivery, NewThing, Order, Origin, Reason, Sender, State};
+use workriver::delivery::{Delivery, Kind, New, Order, Origin, Sender, State, reason};
 use workriver::ids::{AgentId, IntentId, MessageId, ThingId};
 use workriver::node::{self as daemon_node, Opened, Settings, Unbuilt};
 use workriver::projects::Here;
@@ -682,8 +682,8 @@ impl Case {
             .read(|v| {
                 let row = agents::agent(b, v, a)?.expect("the agent's row");
                 let close = agents::claimable(&row, &agents::closes(b, v, &row)?);
-                let unsettled = workriver::delivery::unsettled(b, v, a, row.generation, row.accounted())?;
-                Ok::<_, workriver_unit::Fault>((close, !unsettled))
+                let settled = workriver::delivery::closes_open(b, v, a)?.is_empty();
+                Ok::<_, workriver_unit::Fault>((close, settled))
             })
             .unwrap()
     }
@@ -712,7 +712,7 @@ impl Case {
         until(&format!("the delivery of {t}"), || self.b().read(|v| d.delivery(v, t)).unwrap())
     }
 
-    fn dstate(&self, t: &ThingId) -> (State, Option<Reason>) {
+    fn dstate(&self, t: &ThingId) -> (State, Option<String>) {
         let d = self.delivery(t);
         (d.state, d.reason)
     }
@@ -794,19 +794,9 @@ impl Case {
 
     /// An answer to request `request` of `a`, as `inputs` will arrive it.
     fn answer(&self, a: &AgentId, request: u64) -> ThingId {
-        let card = self.post_as(Who::System, Recipient::Human, "approve?");
-        let new = NewThing {
-            order: Order::Answer { request, card },
-            thing: ThingId::new(),
-            origin: Origin::Row,
-            by: Sender::User,
-            project: self.agent(a).project,
-            intent: Some(self.names.intent.clone()),
-            agent: a.clone(),
-            generation: self.agent(a).generation,
-        };
+        let new = New { order: Order::Answer { request }, thing: ThingId::new(), origin: Origin::Row, by: Sender::User, agent: a.clone(), generation: self.agent(a).generation };
         let d = self.parts().deliveries;
-        self.b().write(|u| d.arrive(u, &new)).unwrap();
+        self.b().write(|u| d.write(u, &new)).unwrap();
         new.thing
     }
 
@@ -1217,12 +1207,22 @@ impl Ws {
 impl Ws {
     /// Binds as a sidecar does: a `hello` naming `agent`'s generation `g` with one notice in
     /// its file, and at the daemon's `events` that notice (its harness up, idle) and the head.
-    fn bind(&mut self, agent: &AgentId, g: u32) {
+    /// Returns the frames read before `events`: the `give` that answers the `hello`.
+    fn bind(&mut self, agent: &AgentId, g: u32) -> Vec<String> {
         assert!(self.send(hello(agent, g)));
-        assert!(self.text_with("\"events\"", BOUND).is_some(), "the daemon's `events`");
+        let end = Instant::now() + BOUND;
+        let mut before = Vec::new();
+        loop {
+            match self.next(end.saturating_duration_since(Instant::now())) {
+                Next::Text(t) if t.contains("\"events\"") => break,
+                Next::Text(t) => before.push(t),
+                Next::Closed | Next::Nothing => panic!("no `events` from the daemon"),
+            }
+        }
         let state = json!({"jsonrpc": "2.0", "method": "state", "params": {"seq": 1, "state": "idle", "turn": 0, "session": "s-by-hand", "runs_model": "fake-1", "runs_version": "0.1"}});
         assert!(self.send(state.to_string()));
         assert!(self.send(json!({"jsonrpc": "2.0", "method": "head", "params": {"head": 1}}).to_string()));
+        before
     }
 }
 
@@ -1231,14 +1231,14 @@ fn hello(agent: &AgentId, g: u32) -> String {
     json!({"jsonrpc": "2.0", "method": "hello", "params": {
         "protocol": PROTOCOL, "agent": agent.as_str(), "generation": g, "harness": "codex", "state": "idle", "turn": 0,
         "session": "s-by-hand", "runs_model": "fake-1", "runs_version": "0.1",
-        "carries": {"what": ["prompt", "stop", "answer", "close"], "answers": ["option", "form"]},
         "pending": [], "head": 1, "file": "by-hand"
     }})
     .to_string()
 }
 
-fn take() -> String {
-    json!({"jsonrpc": "2.0", "method": "take", "params": {"free": true, "open": []}}).to_string()
+/// A frame that is not `hello` and states nothing.
+fn frame() -> String {
+    json!({"jsonrpc": "2.0", "method": "head", "params": {"head": 1}}).to_string()
 }
 
 // ---- processes ---------------------------------------------------------------------------
@@ -1420,7 +1420,7 @@ fn e1() {
     let action = c.delivery(&m).action();
     assert_eq!(c.prompts_of(&x, &action), 1, "{:?}", c.received(&x));
     let moves = c.moves(&m);
-    for s in ["handed", "effect"] {
+    for s in ["begun", "effect"] {
         assert!(moves.iter().any(|m| m == s), "{moves:?}");
     }
     c.until("the worker idle again", || c.state(&x) == AgentState::Idle);
@@ -1442,7 +1442,9 @@ fn e1s() {
     p.work.assign(&c.tl(), &task, &x).unwrap();
     let m: String = c.n.raw().query_row("SELECT id FROM message WHERE text = 'Assigned to you.'", [], |r| r.get(0)).unwrap();
     let m = thing(&MessageId::parse(&m).unwrap());
-    c.until("the assignment's effect", || c.dstate(&m).0 == State::Effect);
+    // The fake harness's turn for "Assigned to you." says nothing: the model gave no output.
+    c.until("the assignment ended", || c.dstate(&m).0 == State::NotDone);
+    assert_eq!(c.dstate(&m).1.as_deref(), Some(reason::NO_OUTPUT));
     assert_eq!(c.prompts_of(&x, &c.delivery(&m).action()), 1, "{:?}", c.received(&x));
 }
 
@@ -1486,7 +1488,7 @@ fn e3() {
     let c = Case::new();
     let x = c.x();
     let m = thing(&c.post(&x, "hold"));
-    c.until("the message in effect at its echo", || c.dstate(&m).0 == State::Effect);
+    c.until("the message begun, its turn running", || c.dstate(&m).0 == State::Begun && c.state(&x) == AgentState::Working);
     let a = c.agent(&x);
     let stopping = c.parts().agents.stop_turn(&c.tl(), &x, a.generation, a.turn).unwrap();
     assert!(matches!(stopping, agents::Stopping::Waits(_)), "{stopping:?}");
@@ -1494,7 +1496,8 @@ fn e3() {
     c.until("the stop's effect", || c.dstate(&s).0 == State::Effect);
     assert_eq!(c.read_of(&x, "stop"), 1, "{:?}", c.received(&x));
     c.until("the worker idle again", || c.state(&x) == AgentState::Idle);
-    assert_eq!(c.dstate(&m), (State::Effect, None), "a stop moves no message: it took effect at its echo");
+    c.until("the message ended", || c.dstate(&m).0 != State::Begun);
+    assert_eq!(c.dstate(&m), (State::NotDone, Some(reason::NO_OUTPUT.to_string())), "its turn ended, stopped, with no output of the model");
 }
 
 /// E3a: a stop given before the harness has named its turn (decision 137).
@@ -1512,13 +1515,14 @@ fn e3a() {
     let s = c.thing_of("stop", &x);
     // Before the release: the stop waits and nothing of it reached the harness.
     c.holds("the stop waits, never handed, the message handed, the row working", || {
-        c.dstate(&s).0 == State::Waiting && !c.moves(&s).iter().any(|m| m == "handed") && c.read_of(&x, "stop") == 0 && c.dstate(&m).0 == State::Handed && c.state(&x) == AgentState::Working
+        c.dstate(&s).0 == State::Waiting && !c.moves(&s).iter().any(|m| m == "begun") && c.read_of(&x, "stop") == 0 && c.dstate(&m).0 == State::Begun && c.state(&x) == AgentState::Working
     });
-    // The harness names its turn: the stop is handed and carried out, once.
+    // The harness names its turn: the stop is begun and carried out, once.
     std::fs::write(c.dir(&x).join("release"), "").unwrap();
     c.until("the stop's effect", || c.dstate(&s).0 == State::Effect);
     assert_eq!(c.read_of(&x, "stop"), 1, "{:?}", c.received(&x));
-    assert_eq!(c.dstate(&m), (State::Effect, None), "a stop moves no message: it took effect at its echo");
+    c.until("the message ended", || c.dstate(&m).0 != State::Begun);
+    assert_eq!(c.dstate(&m), (State::NotDone, Some(reason::NO_OUTPUT.to_string())), "its turn ended, stopped, with no output of the model");
 }
 
 /// E3b: the harness never answers (`silent`), a stop given, then a close.
@@ -1535,7 +1539,7 @@ fn e3b() {
     c.holds("the stop waits and nothing is written", || c.dstate(&s).0 == State::Waiting && c.read_of(&x, "stop") == 0);
     let _ = c.parts().agents.close(&c.tl(), &x, a.generation).unwrap();
     c.until("the row closed", || c.state(&x) == AgentState::Closed);
-    assert_eq!(c.dstate(&s), (State::Moot, Some(Reason::AgentClosed)));
+    assert_eq!(c.dstate(&s), (State::NotDone, Some(reason::TURN_ENDED.to_string())), "a stop of a start that is over");
     assert_eq!(c.dstate(&m).0, State::Unknown);
     assert_eq!(c.read_of(&x, "stop"), 0, "{:?}", c.received(&x));
 }
@@ -1545,7 +1549,7 @@ fn e4() {
     let c = Case::new();
     let x = c.x();
     let first = thing(&c.post(&x, "hold"));
-    c.until("the first in effect at its echo", || c.dstate(&first).0 == State::Effect);
+    c.until("the first begun, its turn running", || c.dstate(&first).0 == State::Begun);
     let second = thing(&c.post(&x, "reply"));
     c.settle();
     assert_eq!(c.dstate(&second).0, State::Waiting, "one message at a time");
@@ -1559,7 +1563,8 @@ fn e4() {
     assert!(c.agent(&x).accounted(), "the close's outcome is recorded");
     let close = c.thing_of("close", &x);
     c.until("the close's effect", || c.dstate(&close).0 == State::Effect);
-    assert_eq!(c.dstate(&second), (State::Moot, Some(Reason::AgentClosed)));
+    assert_eq!(c.dstate(&first), (State::Unknown, None), "begun, its harness ended with no evidence of it");
+    assert_eq!(c.dstate(&second), (State::Waiting, None), "a to-do message stays to do");
     c.until("the sidecar and the harness gone", || !alive(sidecar.0, sidecar.1) && !alive(harness.0, harness.1));
     c.until("the instance lock free", || workriver_sidecar::host::lock::try_once(&dir).is_ok());
     assert_eq!(upgrade_status(c.port_of(), Some(&token)), 401);
@@ -1605,7 +1610,7 @@ fn r1() {
     let xdir = data.join("agents").join(x.as_str());
     let raw = || workriver_store::rusqlite::Connection::open_with_flags(data.join("workriver.sqlite"), workriver_store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
     let state_of = |t: &ThingId| raw().query_row("SELECT state FROM delivery WHERE thing_id = ?1", [t.as_str()], |r| r.get::<_, String>(0)).ok();
-    until("the message in effect at its echo", || (state_of(&m).as_deref() == Some("effect")).then_some(()));
+    until("the message begun", || (state_of(&m).as_deref() == Some("begun")).then_some(()));
     let (sidecar, harness) = (sidecar_of(&xdir).unwrap(), harness_of(&xdir).unwrap());
     let g: u32 = raw().query_row("SELECT generation FROM agent WHERE id = ?1", [x.as_str()], |r| r.get(0)).unwrap();
     d.kill();
@@ -1623,7 +1628,7 @@ fn r1() {
     assert_eq!(sidecar_of(&xdir), Some(sidecar));
     let action = c.delivery(&m).action();
     assert_eq!(c.prompts_of(&x, &action), 1);
-    assert_eq!(c.dstate(&m).0, State::Effect);
+    assert_eq!(c.dstate(&m).0, State::Begun, "its turn runs on");
 }
 
 /// R3: a second daemon on the directory of a running one.
@@ -1706,7 +1711,7 @@ fn k1() {
     let g = c.agent(&lead).generation;
     let from_x = || Who::Agent { id: x.clone(), role: Role::Worker };
     let first = thing(&c.post_as(from_x(), Recipient::Agent(lead.clone()), "hold"));
-    c.until("the first in effect at its echo", || c.dstate(&first).0 == State::Effect);
+    c.until("the first begun", || c.dstate(&first).0 == State::Begun);
     let second = thing(&c.post_as(from_x(), Recipient::Agent(lead.clone()), "reply"));
     c.settle();
     assert_eq!(c.dstate(&second).0, State::Waiting, "one message at a time");
@@ -1718,7 +1723,7 @@ fn k1() {
     c.until("the next generation up", || c.agent(&lead).generation == g + 1 && c.state(&lead) == AgentState::Idle);
     assert_eq!(c.spy.spawns_of(&lead), 2, "generation 2 spawned once");
     assert_eq!(launch_of(&dir)["resume"], session.as_str(), "it resumes the session");
-    assert_eq!(c.dstate(&first).0, State::Effect, "in effect at its echo: nothing is read of the dead start");
+    c.until("the first stated unknown by the next start: begun, with no evidence of it", || c.dstate(&first) == (State::Unknown, None));
     let action = c.delivery(&first).action();
     assert_eq!(c.prompts_of(&lead, &action), 1, "not given again");
     c.until("the one that waited is given to the next", || c.dstate(&second).0 == State::Effect);
@@ -1777,7 +1782,7 @@ fn r2() {
     let m = ThingId::parse(&ready(&data)[0]).unwrap();
     let x = Names::read(&data).x.unwrap();
     let xdir = data.join("agents").join(x.as_str());
-    until("the message in effect at its echo", || (ro_state(&data, &m).as_deref() == Some("effect")).then_some(()));
+    until("the message begun", || (ro_state(&data, &m).as_deref() == Some("begun")).then_some(()));
     d.kill();
     std::fs::write(xdir.join("release"), "").unwrap();
     until("the turn's end in the file", || file_rows(&xdir).iter().any(|r| r.kind == "turn" && r.body["phase"] == "ended").then_some(()));
@@ -1828,7 +1833,7 @@ fn k2() {
     let x = c.x();
     let g = c.agent(&x).generation;
     let first = thing(&c.post(&x, "hold"));
-    c.until("the first in effect at its echo", || c.dstate(&first).0 == State::Effect);
+    c.until("the first begun", || c.dstate(&first).0 == State::Begun);
     let second = thing(&c.post(&x, "reply"));
     c.settle();
     assert_eq!(c.dstate(&second).0, State::Waiting, "one message at a time");
@@ -1839,13 +1844,16 @@ fn k2() {
     c.until("the harness gone with its sidecar", || !alive(harness.0, harness.1) && !alive(sidecar.0, sidecar.1));
     c.until("the row stopped", || c.state(&x) == AgentState::Stopped);
     c.holds("no generation claimed before the resume", || c.agent(&x).generation == g && c.state(&x) == AgentState::Stopped && c.spy.spawns_of(&x) == 1);
-    assert_eq!(c.dstate(&first).0, State::Effect, "in effect at its echo: nothing is read of the dead start");
-    assert_eq!(c.position(&x), Some((g, head_of(&dir))), "the dead generation's file read to its end");
+    assert_eq!(c.dstate(&first), (State::Begun, None), "nothing is written at a death: the next start states it");
+    // Its rows with a notice: the echo is a raw frame's row, which has none and moves no position.
+    let last_notice = file_rows(&dir).iter().filter(|r| workriver_sidecar::notice::notice_of(r).is_some()).map(|r| r.seq).max();
+    assert_eq!(c.position(&x), last_notice.map(|s| (g, s)), "the dead generation's file read to its end");
     let g2 = c.resume(&x);
     assert_eq!(g2, g + 1);
     c.until("the next generation up", || c.agent(&x).generation == g2 && c.state(&x) == AgentState::Idle);
     assert_eq!(c.spy.spawns_of(&x), 2, "generation 2 spawned once");
     assert_eq!(launch_of(&dir)["resume"], session.as_str(), "it resumes the session");
+    c.until("the first stated unknown by the next start: begun, with no evidence of it", || c.dstate(&first) == (State::Unknown, None));
     let action = c.delivery(&first).action();
     assert_eq!(c.prompts_of(&x, &action), 1, "not given again");
     c.until("the one that waited is given to the next", || c.dstate(&second).0 == State::Effect);
@@ -1924,7 +1932,7 @@ fn both(daemon_first: bool) {
     let (first, second) = (ThingId::parse(&r[0]).unwrap(), ThingId::parse(&r[1]).unwrap());
     let lead = Names::read(&data).lead;
     let ldir = data.join("agents").join(lead.as_str());
-    until("the first in effect at its echo", || (ro_state(&data, &first).as_deref() == Some("effect")).then_some(()));
+    until("the first begun", || (ro_state(&data, &first).as_deref() == Some("begun")).then_some(()));
     let g = ro_agent(&data, &lead).unwrap().0;
     let (sidecar, harness) = (sidecar_of(&ldir).unwrap(), harness_of(&ldir).unwrap());
     if daemon_first {
@@ -1941,7 +1949,7 @@ fn both(daemon_first: bool) {
     c.until("the next generation up", || c.agent(&lead).generation == g + 1 && c.state(&lead) == AgentState::Idle);
     assert!(c.spy.observed_of(&lead, Observed::Dead) > 0, "dead by the free lock and the harness that is gone");
     assert_eq!(c.spy.spawns_of(&lead), 1, "generation 2 spawned once");
-    assert_eq!(c.dstate(&first).0, State::Effect, "in effect at its echo: nothing is read of the dead start");
+    c.until("the first stated unknown by the next start: begun, with no evidence of it", || c.dstate(&first) == (State::Unknown, None));
     let action = c.delivery(&first).action();
     assert_eq!(c.prompts_of(&lead, &action), 1, "not given again");
     c.until("the one that waited is given to the next", || c.dstate(&second).0 == State::Effect);
@@ -2091,7 +2099,7 @@ fn a2() {
     let first = c.rt.bounds().first;
     // A first frame that is not `hello`.
     let mut w = Ws::connect(c.port, &token);
-    assert!(w.send(take()));
+    assert!(w.send(frame()));
     assert!(w.closed_within(BOUND), "a first frame not hello: closed");
     c.until("nothing bound", || c.rt.connections() == 1);
     // None within the bound.
@@ -2112,24 +2120,23 @@ fn a2() {
     // for `x`; the connection that took it is `x`'s.
     let m = thing(&c.post(&x, "reply"));
     let mut w = Ws::connect(c.port, &token);
-    w.bind(&lead, g);
+    let given = w.bind(&lead, g);
     c.until("x bound by its token", || c.state(&x) == AgentState::Idle);
-    assert!(w.send(take()));
     let action = c.delivery(&m).action();
-    assert!(w.text_with(&action, BOUND).is_some(), "x's message handed on that connection");
+    assert!(given.iter().any(|t| t.contains(&action)), "x's message given on that connection at its `hello`: {given:?}");
     assert_eq!(c.state(&lead), AgentState::Idle, "the lead's own binding untouched");
     // A frame after its token was ended: the connection ended. Its tokens end the way they
     // do, when its close is accounted for: the lead closes x, the close is handed on this
     // connection, and it reports `closed`.
     let _ = c.parts().agents.close(&c.tl(), &x, g).unwrap();
-    assert!(w.send(take()));
+    assert!(w.send(frame()));
     assert!(w.text_with("\"close\"", BOUND).is_some(), "the close handed on that connection");
     let closed = json!({"jsonrpc": "2.0", "method": "closed", "params": {"seq": 2, "outcome": {"ended": [], "alive": [], "unverifiable": []}}});
     assert!(w.send(closed.to_string()));
     assert!(w.send(json!({"jsonrpc": "2.0", "method": "head", "params": {"head": 2}}).to_string()));
     c.until("the close accounted for", || c.state(&x) == AgentState::Closed);
     assert!(!w.closed_within(LOOK), "the connection is not ended for its `closed` alone");
-    assert!(w.send(take()));
+    assert!(w.send(frame()));
     assert!(w.closed_within(BOUND), "a frame after its token ended: the connection ended");
     std::fs::remove_file(&hold).unwrap();
 }
@@ -2145,18 +2152,18 @@ fn a3() {
     w.bind(&x, c.agent(&x).generation);
     c.until("x bound", || c.state(&x) == AgentState::Idle);
     // Its connection is the last one the runtime numbered: the highest that takes a frame.
-    let conn = (1..64).rev().map(Conn).find(|k| c.rt.publish(*k, FromDaemon::More)).expect("a connection");
+    let conn = (1..64).rev().map(Conn).find(|k| c.rt.publish(*k, FromDaemon::Give { deliveries: Vec::new() })).expect("a connection");
     // From here the test reads nothing on it. The frame that found it is the first one it
     // holds: the count starts at one.
     let end = Instant::now() + BOUND;
     let mut sent = 1u64;
-    while c.rt.publish(conn, FromDaemon::More) {
+    while c.rt.publish(conn, FromDaemon::Give { deliveries: Vec::new() }) {
         sent += 1;
         assert!(Instant::now() < end, "the buffer never filled after {sent} frames");
     }
     assert!(sent >= c.rt.bounds().buffer as u64, "{sent}");
     assert_eq!(c.rt.connections(), 1, "the connection it ended is gone at once");
-    assert!(!c.rt.publish(conn, FromDaemon::More), "that connection is ended");
+    assert!(!c.rt.publish(conn, FromDaemon::Give { deliveries: Vec::new() }), "that connection is ended");
     c.until("that connection gone", || c.rt.connections() == 1);
     // Another agent's frames go on.
     let lead = c.names.lead.clone();
@@ -2531,14 +2538,14 @@ fn ends_under_backpressure() {
     }
     std::thread::sleep(LOOK);
     let end = Instant::now() + BOUND;
-    while c.rt.publish(conn, FromDaemon::More) {
+    while c.rt.publish(conn, FromDaemon::Give { deliveries: Vec::new() }) {
         assert!(Instant::now() < end, "the buffer never filled");
     }
     // The daemon's own end first, while the consumer is still held: the connection takes no
     // more, and its end is in the queue, once.
     let queue = c.spy.queue.get().unwrap();
     until("its end in the queue", || (queue.ends_waiting(conn) > 0).then_some(()));
-    assert!(!c.rt.publish(conn, FromDaemon::More), "the connection is cut");
+    assert!(!c.rt.publish(conn, FromDaemon::Give { deliveries: Vec::new() }), "the connection is cut");
     c.holds("its end is in the queue once", || queue.ends_waiting(conn) == 1);
     // Then the peer, which sees the end once it uses the connection, as a sidecar does.
     assert!(w.closed_when_used(BOUND), "the connection ends while its reader waits for room");
@@ -2988,9 +2995,9 @@ fn g1() {
 fn harness_left() {
     let c = Case::new();
     let x = c.x();
-    let m = thing(&c.post(&x, "chatty"));
+    let _ = c.post(&x, "chatty");
     // Taken, not only handed: as in H1, the harness outlives its input once it said the echo.
-    c.until("the chatty turn runs", || !matches!(c.dstate(&m).0, State::Waiting | State::Handed));
+    c.until("the chatty turn runs", || c.state(&x) == AgentState::Working);
     let dir = c.dir(&x);
     let (sidecar, harness) = (sidecar_of(&dir).unwrap(), harness_of(&dir).unwrap());
     crash(&dir, 1);
@@ -3320,7 +3327,7 @@ fn w5() {
         assert_eq!(taps.swept_of("close:"), vec![true], "{failure}");
         let at = Instant::now();
         assert_eq!(c.state(&x), AgentState::Stopped, "{failure}: no row changes");
-        assert_eq!(c.dstate(&close).0, State::Handed, "{failure}");
+        assert_eq!(c.dstate(&close).0, State::Waiting, "{failure}");
         assert!(machine(&c.data).iter().filter(|a| a.kind == "marker").all(|a| a.state != "done"), "{failure}: {:?}", machine(&c.data));
         let _ = at;
         let failed = guard(&failed_at).expect("the failed Swept's time");
@@ -3742,7 +3749,7 @@ fn w6() {
             c.until("the action asked again", || c.asked_of("close:") >= 2);
             if !lost {
                 c.settle();
-                assert_eq!(c.dstate(&close).0, State::Handed, "nothing applied while it runs");
+                assert_eq!(c.dstate(&close).0, State::Waiting, "nothing applied while it runs");
                 std::fs::write(&go, "").unwrap();
             }
             c.until("the row closed", || c.state(&x) == AgentState::Closed);
@@ -4685,11 +4692,11 @@ fn h1() {
         let x = c.x();
         let (held, taps) = (Arc::new(Held::default()), Arc::new(Taps::default()));
         c.sweeps(&held, &taps, |_, _| {});
-        let m = thing(&c.post(&x, "chatty"));
+        let _ = c.post(&x, "chatty");
         // Taken: the harness said the prompt's echo, so it ignores TERM and outlives its input.
         // Handed is not enough: the sidecar may not have written the prompt yet, and a harness
         // that reads only its input's end exits by itself.
-        c.until("the chatty turn runs", || !matches!(c.dstate(&m).0, State::Waiting | State::Handed));
+        c.until("the chatty turn runs", || c.state(&x) == AgentState::Working);
         let dir = c.dir(&x);
         let (sidecar, harness) = (sidecar_of(&dir).unwrap(), harness_of(&dir).unwrap());
         let mut other = Command::new("/bin/sleep").arg("60").spawn().unwrap();
@@ -4836,4 +4843,18 @@ fn cases(args: &[String]) -> i32 {
     }
     println!("\ntest result: {}. {} failed: {failed:?}", if failed.is_empty() { "ok" } else { "FAILED" }, failed.len());
     i32::from(!failed.is_empty())
+}
+
+/// The id a delivery is given under: a message's names its recipient, here always the agent.
+trait GivenAs {
+    fn action(&self) -> String;
+}
+
+impl GivenAs for Delivery {
+    fn action(&self) -> String {
+        match self.kind {
+            Kind::Message => workriver::delivery::id_text(Kind::Message, &self.thing, Some(&Recipient::Agent(self.agent.clone()).code())),
+            k => workriver::delivery::id_text(k, &self.thing, None),
+        }
+    }
 }
