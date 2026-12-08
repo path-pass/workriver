@@ -9,9 +9,9 @@ mod tally;
 
 use notes::{Note, NotesStore};
 use tally::TallyStore;
-use workriver_unit::{Backend, Fault, FaultKind, Side};
+use workriver_unit::{Backend, Fault, FaultKind};
 
-/// A backend with a shared database of some other kind, which accepts any side.
+/// A backend with a shared database of some other kind.
 struct Elsewhere;
 
 struct Unit {
@@ -24,7 +24,7 @@ impl Backend for Elsewhere {
     type Unit<'a> = Unit;
     type View<'a> = View;
 
-    fn write<T, E: From<Fault>>(&self, _side: &Side, f: impl Fn(&mut Unit) -> Result<T, E>) -> Result<T, E> {
+    fn write<T, E: From<Fault>>(&self, f: impl Fn(&mut Unit) -> Result<T, E>) -> Result<T, E> {
         f(&mut Unit { view: View })
     }
 
@@ -65,10 +65,10 @@ impl TallyStore for Elsewhere {
 fn the_example_owners_propagate_backend_failures() {
     let b = Elsewhere;
     let n = notes::note("n1", "one");
-    assert_eq!(notes::write(&b, &Side::Project, &n), Err(unreachable()));
+    assert_eq!(notes::write(&b, &n), Err(unreachable()));
     assert_eq!(notes::read(&b, "n1"), Err(unreachable()));
     assert_eq!(tally::read(&b, "n1"), Err(unreachable()));
-    let both = b.write(&Side::Project, |u| {
+    let both = b.write(|u| {
         notes::add(&b, u, &n)?;
         b.bump(u, "notes")
     });

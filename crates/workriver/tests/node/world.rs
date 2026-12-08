@@ -7,7 +7,7 @@ use workriver::projects::{self, Approvals, Here, Model, NewProject, Source};
 use workriver::agents::Detected;
 use workriver::work::{self, Delivery, Kind, NewIntent, NewLine, NewTask, NewWorker};
 use workriver_store::Sqlite;
-use workriver_unit::{Backend, Side};
+use workriver_unit::Backend;
 
 use super::{B, Calling, Node};
 
@@ -86,7 +86,7 @@ impl World {
     /// X11's team part, as `agents` will call it.
     pub fn launched(&self, intent: &IntentId, outcome: Result<(), &str>) {
         let me = self.n.me.clone();
-        self.n.b.write(&Side::Machine(me.clone()), |u| work::launched(self.n.b, u, &me, intent, outcome)).unwrap();
+        self.n.b.write(|u| work::launched(self.n.b, u, &me, intent, outcome)).unwrap();
     }
 
     /// An intent delegated here, its team started by X1 and its teamlead's launch complete.
@@ -127,7 +127,7 @@ impl World {
         let place = self.n.dir.path().join("place");
         std::fs::create_dir_all(&place).unwrap();
         let new = NewWorker { name: format!("reviewer-{task}"), harness: m.harness.clone(), model: m.model.clone(), dir: Some(place.display().to_string()) };
-        let id = self.work().assign_new(&t.tl, task, &new).unwrap();
+        let id = self.work().assign_new(&t.tl, task, &new).unwrap().0;
         self.n.set_life(&id, "running", false, None);
         let a = self.n.stand_agent(&id);
         let c = self.n.caller_of(&a);
@@ -149,9 +149,9 @@ impl World {
     /// A task assigned to `agent`, started and delivered by it.
     pub fn delivered(&self, t: &Team, kind: Kind, line: Option<&LineId>, agent: &AgentId, by: &Calling, sha: Option<&str>) -> TaskId {
         let task = self.task(t, kind, line);
-        self.work().assign(&t.tl, &task, agent).unwrap();
-        self.work().start_task(by, &task).unwrap();
-        self.work().deliver(by, &task, &Delivery { note: "done".into(), findings: Vec::new(), reviewed_sha: sha.map(str::to_string) }).unwrap();
+        let _ = self.work().assign(&t.tl, &task, agent).unwrap();
+        let _ = self.work().start_task(by, &task).unwrap();
+        let _ = self.work().deliver(by, &task, &Delivery { note: "done".into(), findings: Vec::new(), reviewed_sha: sha.map(str::to_string) }).unwrap();
         task
     }
 }

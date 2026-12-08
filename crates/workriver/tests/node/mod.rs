@@ -4,22 +4,27 @@
 //! bound inside each operation's unit.
 #![allow(dead_code)]
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use tempfile::TempDir;
 use workriver::access::{self, AgentRef, AgentRow, BlindTask, Bound, Caller, Connection, Error, Facts, Principal, Role, Standing, Who};
+use workriver::agents::AgentObjects;
+use workriver::delivery::{ChatNotices, Deliveries};
 use workriver::ids::{AgentId, Fresh, IntentId, MachineId, MessageId, ProjectId};
 use workriver_chat::Chat;
 use workriver::projects::{self, Here, Machine, ProjectView, Repository, Todo};
 use workriver_store::rusqlite;
-use workriver_store::{Schema, Sqlite, Stream, View};
-use workriver_unit::{Backend, Fault, Read, Side};
+use workriver_store::{Schema, Sqlite, View};
+use workriver_unit::{Backend, Fault, Read};
 
 pub const A: &str = "0193a000-0000-7000-8000-00000000000a";
 pub const B: &str = "0193a000-0000-7000-8000-00000000000b";
 pub const C: &str = "0193a000-0000-7000-8000-00000000000c";
 
+#[path = "../store/mod.rs"]
+pub mod store;
 pub mod stand;
 pub mod world;
 pub mod deliver;
@@ -52,7 +57,6 @@ pub fn schema() -> Schema {
 pub struct TestFacts {
     agents: Mutex<HashMap<AgentId, AgentRow>>,
     blind: Mutex<HashMap<AgentId, BlindTask>>,
-    machines: Mutex<HashSet<MachineId>>,
 }
 
 impl Facts<Sqlite> for TestFacts {
@@ -62,10 +66,6 @@ impl Facts<Sqlite> for TestFacts {
 
     fn blind(&self, v: &View<'_>, agent: &AgentId) -> Result<Read<Option<BlindTask>>, Fault> {
         self.agent(v, agent)?.and_then(|_| Ok(Read::Here(self.blind.lock().unwrap().get(agent).cloned())))
-    }
-
-    fn registered(&self, _: &View<'_>, machine: &MachineId) -> Result<bool, Fault> {
-        Ok(self.machines.lock().unwrap().contains(machine))
     }
 
     /// The token table as the store holds it: the tests make real tokens.
@@ -115,30 +115,53 @@ pub struct Node {
     pub stand: &'static Stand,
     /// Chat over this node's backend, with `work`'s `team_of`, as `node` puts it together.
     pub chat: &'static Chat<Sqlite>,
-    /// `work`'s and `merges`' posts through `chat`, with the inputs' counter stood in.
+    /// `work`'s and `merges`' posts through `chat`, each message's delivery row written by
+    /// `delivery` over the objects as `node` resolves them, or over a test's own model
+    /// ([`Node::deliver_with`]).
     pub posts: &'static workriver::work::ChatPosts<'static, Sqlite>,
     pub merge_posts: &'static workriver::merges::ChatPosts<'static, Sqlite>,
+}
+
+/// `delivery` as `node` puts it together over a store: the agents' objects of machine `me`
+/// and the notices through chat.
+fn deliveries(b: &'static Sqlite, chat: &'static Chat<Sqlite>, stand: &'static Stand, me: &MachineId) -> &'static Deliveries<'static, Sqlite> {
+    let me: &'static MachineId = Box::leak(Box::new(me.clone()));
+    let objects = Box::leak(Box::new(AgentObjects { b, me, others: stand }));
+    let notices = Box::leak(Box::new(ChatNotices { b, chat, facts: stand }));
+    Box::leak(Box::new(Deliveries { b, chat, objects, notices, facts: stand }))
+}
+
+type Posts = (&'static workriver::work::ChatPosts<'static, Sqlite>, &'static workriver::merges::ChatPosts<'static, Sqlite>);
+
+/// `work`'s and `merges`' posts over `deliveries`.
+fn posts(b: &'static Sqlite, chat: &'static Chat<Sqlite>, deliveries: &'static Deliveries<'static, Sqlite>) -> Posts {
+    (Box::leak(Box::new(workriver::work::ChatPosts { b, chat, deliveries })), Box::leak(Box::new(workriver::merges::ChatPosts { b, chat, deliveries })))
 }
 
 impl Node {
     pub fn new(machine: &str) -> Node {
         let dir = TempDir::new().unwrap();
         let me = mid(machine);
-        let shared = Arc::new(Sqlite::open(&dir.path().join("workriver.sqlite"), &me, &schema()).unwrap());
+        let shared = Arc::new(Sqlite::open(&dir.path().join("workriver.sqlite"), &schema()).unwrap());
         let b: &'static Sqlite = Box::leak(Box::new(Arc::clone(&shared)));
         let chat: &'static Chat<Sqlite> = Box::leak(Box::new(Chat::new(shared, |b: &Sqlite, v: &View<'_>, i: &IntentId| workriver::work::team_of(b, v, i).map(|r| r.map(|t| t.map(|(project, _)| project))))));
         let stand: &'static Stand = Box::leak(Box::new(Stand::new(b, chat, dir.path().to_path_buf())));
-        let posts = Box::leak(Box::new(workriver::work::ChatPosts { b, chat, counter: stand }));
-        let merge_posts = Box::leak(Box::new(workriver::merges::ChatPosts { b, chat }));
+        let (posts, merge_posts) = posts(b, chat, deliveries(b, chat, stand, &me));
         Node { dir, b, me, facts: Box::leak(Box::default()), stand, chat, posts, merge_posts }
     }
 
     /// A node over a store another assembly opened (`workriver::node`'s, in the process
-    /// tests): its data directory, its store and chat, and the stand-in it was given.
-    pub fn over(dir: TempDir, me: MachineId, b: &'static Sqlite, chat: &'static Chat<Sqlite>, stand: &'static Stand) -> Node {
-        let posts = Box::leak(Box::new(workriver::work::ChatPosts { b, chat, counter: stand }));
-        let merge_posts = Box::leak(Box::new(workriver::merges::ChatPosts { b, chat }));
+    /// tests): its data directory, its store and chat, the stand-in it was given, and its
+    /// `delivery`.
+    pub fn over(dir: TempDir, me: MachineId, b: &'static Sqlite, chat: &'static Chat<Sqlite>, stand: &'static Stand, deliveries: &'static Deliveries<'static, Sqlite>) -> Node {
+        let (posts, merge_posts) = posts(b, chat, deliveries);
         Node { dir, b, me, facts: Box::leak(Box::default()), stand, chat, posts, merge_posts }
+    }
+
+    /// The posts of `work` and `merges` write their delivery rows through `deliveries`: a
+    /// world whose objects are a model of the test's own, or the consumer's.
+    pub fn deliver_with(&mut self, deliveries: &'static Deliveries<'static, Sqlite>) {
+        (self.posts, self.merge_posts) = posts(self.b, self.chat, deliveries);
     }
 
     /// The stand-in for the modules not built yet, over a store and chat.
@@ -163,14 +186,14 @@ impl Node {
     }
 
     pub fn user_caller(&self) -> Calling {
-        let secret = access::standing(self.b, &self.me, Standing::User).unwrap();
+        let secret = access::standing(self.b, Standing::User).unwrap();
         Caller::new(access::authenticate(self.b, secret.expose()).unwrap(), Connection::default(), self.facts)
     }
 
-    /// An agent's token for `row`'s generation, written on this machine's side.
+    /// An agent's token for `row`'s generation.
     pub fn agent_token(&self, row: &AgentRef) -> String {
         let bound = Bound::Agent { agent: row.id.clone(), generation: row.generation };
-        self.b.write(&Side::Machine(self.me.clone()), |u| access::issue(self.b, u, &bound)).unwrap().expose().to_string()
+        self.b.write(|u| access::issue(self.b, u, &bound)).unwrap().expose().to_string()
     }
 
     /// An agent's caller from a real token; its row and blind review are the facts now.
@@ -184,15 +207,8 @@ impl Node {
     pub fn sidecar_caller(&self, row: &AgentRef) -> Calling {
         self.facts.agents.lock().unwrap().entry(row.id.clone()).or_insert(AgentRow { agent: row.clone(), closed: false });
         let bound = Bound::Sidecar { agent: row.id.clone(), generation: row.generation };
-        let secret = self.b.write(&Side::Machine(self.me.clone()), |u| access::issue(self.b, u, &bound)).unwrap();
-        Caller::new(access::authenticate(self.b, secret.expose()).unwrap(), Connection { on_hello: true, peer: None }, self.facts)
-    }
-
-    /// A peer's caller: registered machine `machine` came in with this machine's peer token.
-    pub fn peer_caller(&self, machine: &str) -> Calling {
-        self.facts.machines.lock().unwrap().insert(mid(machine));
-        let secret = access::standing(self.b, &self.me, Standing::Peer).unwrap();
-        Caller::new(access::authenticate(self.b, secret.expose()).unwrap(), Connection { on_hello: false, peer: Some(mid(machine)) }, self.facts)
+        let secret = self.b.write(|u| access::issue(self.b, u, &bound)).unwrap();
+        Caller::new(access::authenticate(self.b, secret.expose()).unwrap(), Connection { on_hello: true }, self.facts)
     }
 
     /// A second connection that writes behind the store's back: damage, as a test makes it.
@@ -200,19 +216,27 @@ impl Node {
         rusqlite::Connection::open(self.stand.data.join("workriver.sqlite")).unwrap()
     }
 
-    /// How many packets each stream has: (P, this machine's).
-    pub fn packets(&self) -> (usize, usize) {
-        let r = self.b.read_handle();
-        let n = |s: &Stream| r.packets_after(s, 0).unwrap().unwrap().len();
-        (n(&Stream::PROJECT), n(self.b.machine()))
+    /// How many notices `projects` sends from now on.
+    pub fn project_notices(&self) -> Notices {
+        let seen = Notices::default();
+        let s = seen.clone();
+        projects::ProjectsStore::watch(self.b, Box::new(move || s.heard()));
+        seen
+    }
+}
+
+/// A count of an owner's notices.
+#[derive(Clone, Default)]
+pub struct Notices(Arc<AtomicUsize>);
+
+impl Notices {
+    pub fn heard(&self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
     }
 
-    /// Every notice `projects` sends, as they come.
-    pub fn project_notices(&self) -> Arc<Mutex<Vec<projects::ProjectsChanged>>> {
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        let s = Arc::clone(&seen);
-        projects::ProjectsStore::watch(self.b, Box::new(move |n| s.lock().unwrap().push(n)));
-        seen
+    /// How many came since the last `take`.
+    pub fn take(&self) -> usize {
+        self.0.swap(0, Ordering::SeqCst)
     }
 }
 
@@ -254,11 +278,4 @@ pub mod rd {
     pub fn project(n: &Node, id: &ProjectId) -> projects::Project {
         n.b.read(|v| projects::project(n.b, v, id)).unwrap().unwrap()
     }
-}
-
-/// Sends `stream` whole from one node to another, as the exchange will (the connection is
-/// N5's): what a second machine sees once the stream has arrived.
-pub fn copy(from: &Node, to: &Node, stream: &Stream) {
-    let whole = from.b.read_handle().build_whole(stream).unwrap();
-    to.b.apply_whole(&whole, workriver_store::Replace::Ordinary).unwrap();
 }

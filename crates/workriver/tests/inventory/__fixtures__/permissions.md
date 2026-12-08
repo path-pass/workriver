@@ -1,4 +1,4 @@
-Built permissions tables from 58f3f91, still the copy of the built tables: services.md §11.3's U10 took out W19, W20, W21 and W31 and the paragraph on W19-W21, and T13a and R9 are as docs/design/next/permissions.md has them. Step 4 (a) took out W35, L5, the peer calls of 7.2 (P0 to P12), X4, X15, X20 and X21, which no code performs; X7, X8, S6, W33, W34, X9, X13 and X22 say what the code does since step 3. The step that builds the rows that design names and these do not switches the tests back to docs/design/next/permissions.md and deletes this copy.
+Built permissions tables from 58f3f91, still the copy of the built tables: services.md §11.3's U10 took out W19, W20, W21 and W31 and the paragraph on W19-W21, and T13a and R9 are as docs/design/next/permissions.md has them. Step 4 (a) took out W35, L5, the peer calls of 7.2 (P0 to P12), X4, X15, X20 and X21, which no code performs; step 4 (d) took out the peer principal, and with it the words of R11, R13, R16, R17 and R20 that named a peer call; X7, X8, S6, W33, W34, X9, X13 and X22 say what the code does since step 3. The step that builds the rows that design names and these do not switches the tests back to docs/design/next/permissions.md and deletes this copy.
 
 ## 3. Writes on the page machine (project stream)
 
@@ -94,16 +94,16 @@ A read resolves its target in one read snapshot and returns only the columns nam
 | R8 | Its blind task | That task's text, state and thread root; the findings and evidence it wrote itself. **Tasks it depends on, the task it reviews, the finding that caused it, and anything a card refers to: the id only** (the id is returned, never left out). A list returns that one task | blind worker | its blind task |
 | R9 | A merge request and its result | `merge_request`, `merge_result`, each with its repository, and what the request shows | user; manager; teamlead; worker | its project / its intent |
 | R10 | An approval's summary | The `approval` row and its answers' deliveries | user; manager; teamlead; worker; blind worker | manager: an agent of its project; teamlead: an agent of its intent; any agent: an approval it raised |
-| R11 | An approval's full request | The request's text, fetched by P8 | user | — |
+| R11 | An approval's full request | The request's text | user | — |
 | R12 | An agent's state | The `agent` row | user; manager; teamlead; worker | its project / its intent |
-| R13 | An agent's output | Pages of its output file, fetched by P8 when it is elsewhere | user; teamlead | teamlead: a worker of its intent |
+| R13 | An agent's output | Pages of its output file | user; teamlead | teamlead: a worker of its intent |
 | R14 | A channel or thread, one page; one message whole | [chat.md](chat.md) section 4, within the scope of its section 5 | user; manager; teamlead; worker; blind worker | chat.md section 5 |
 | R15 | Unread counts, and which messages those are, in pages; each is then read by R14 | Per channel | user | — |
-| R16 | An attachment: its row, its bytes | The row; the bytes, fetched by P7 when held elsewhere | whoever may read **its message** (R14) | The hash alone is refused; the same bytes under another message need that message's right |
-| R17 | A code diff | For a line or a commit of it, **in that line's repository**, computed by P11 on the line's team's machine | user; teamlead; worker | its intent (blind worker: refused; **a manager: refused, it never touches code**) |
+| R16 | An attachment: its row, its bytes | The row; the bytes | whoever may read **its message** (R14) | The hash alone is refused; the same bytes under another message need that message's right |
+| R17 | A code diff | For a line or a commit of it, **in that line's repository** | user; teamlead; worker | its intent (blind worker: refused; **a manager: refused, it never touches code**) |
 | R18 | `workriver brief` | The caller's own brief ([runtime.md](runtime.md) section 7). **It includes, and this row grants, exactly:** for a teamlead, the handoff message of the intent it supersedes or was split from (that one message, not that channel); for a worker, the delivery notes of the tasks its task comes after (those messages). A blind worker's: its task and its thread only | manager; teamlead; worker; blind worker | itself |
 | R19 | Leftover processes | Per machine: process, start, the agent its marker names, kind | user; teamlead | teamlead: those whose marker names an agent of its intent |
-| R20 | Machine load | Samples and alerts, fetched by P12 | user; manager | — |
+| R20 | Machine load | Samples and alerts | user; manager | — |
 | R21 | To-dos | The project's `open` `todo` rows in rank order, in pages; its `archived` rows, newest first, in pages, and their count (decision 135); one `todo` row in any state | user; manager | its project |
 | R22 | The change stream | What changed, for the page | user | — (agents: refused) |
 | R23 | `workriver guide` | The embedded guides | any authenticated principal | — |

@@ -37,7 +37,7 @@ use workriver_sidecar::launch::HarnessFile;
 use workriver_sidecar::protocol::FromDaemon;
 use workriver_sidecar::testing::program;
 use workriver_store::Sqlite;
-use workriver_unit::{Backend, Side};
+use workriver_unit::Backend;
 
 /// How long a case looks for what must not happen.
 const LOOK: Duration = Duration::from_secs(1);
@@ -461,7 +461,7 @@ fn open(data: &Path, port: u16, o: &Opts) -> anyhow::Result<Up> {
         |b, chat| {
             let st = node::Node::stand(b, chat, data);
             stand = Some(st);
-            Unbuilt { others: st, work: st, counter: st, here: Here { me: me.clone() } }
+            Unbuilt { others: st, work: st, here: Here { me: me.clone() } }
         },
         |h, _| {
             let r = Arc::new(Sidecars::new(settings, h.clone()));
@@ -561,7 +561,7 @@ impl Case {
     /// will not open with again (a case whose daemon is started again has none).
     fn build(up: Up, data: PathBuf, port: u16, owner: Option<Owner>, moves: bool) -> Case {
         let parts = up.opened.parts();
-        let n = node::Node::over(tempfile::tempdir_in(&data).unwrap(), node::mid(node::A), parts.b, parts.chat, up.stand);
+        let n = node::Node::over(tempfile::tempdir_in(&data).unwrap(), node::mid(node::A), parts.b, parts.chat, up.stand, parts.deliveries);
         if moves {
             log_moves(&n);
         }
@@ -597,10 +597,6 @@ impl Case {
 
     fn b(&self) -> &'static Sqlite {
         self.n.b
-    }
-
-    fn side(&self) -> Side {
-        Side::Machine(self.n.me.clone())
     }
 
     fn x(&self) -> AgentId {
@@ -653,7 +649,7 @@ impl Case {
     fn from_up(up: Up, data: &Path, port: u16) -> Case {
         let names = Names::read(data);
         let parts = up.opened.parts();
-        let n = node::Node::over(tempfile::tempdir_in(data).unwrap(), node::mid(node::A), parts.b, parts.chat, up.stand);
+        let n = node::Node::over(tempfile::tempdir_in(data).unwrap(), node::mid(node::A), parts.b, parts.chat, up.stand, parts.deliveries);
         let node = up.opened.start().unwrap();
         Case { data: data.to_path_buf(), port, rt: up.rt, spy: up.spy, node: Some(node), n, names, users: None, _owner: None }
     }
@@ -680,14 +676,14 @@ impl Case {
     }
 
     /// Which part of `agents::may_claim` is false for `a`, read only to say so when a wait runs
-    /// out: [`agents::claimable`], nothing unsettled on its keeper's side.
+    /// out: [`agents::claimable`], nothing unsettled.
     fn claim_parts(&self, a: &AgentId) -> (bool, bool) {
         let b = self.b();
         b
             .read(|v| {
                 let row = agents::agent(b, v, a)?.expect("the agent's row");
                 let close = agents::claimable(&row, &agents::closes(b, v, &row)?);
-                let unsettled = workriver::delivery::unsettled(b, v, &agents::keeper(&row), a, row.generation, row.accounted())?;
+                let unsettled = workriver::delivery::unsettled(b, v, a, row.generation, row.accounted())?;
                 Ok::<_, workriver_unit::Fault>((close, !unsettled))
             })
             .unwrap()
@@ -714,7 +710,7 @@ impl Case {
     /// The delivery of `t`, once it arrived (a message arrives at the consumer's pass).
     fn delivery(&self, t: &ThingId) -> Delivery {
         let d = self.parts().deliveries;
-        until(&format!("the delivery of {t}"), || self.b().read(|v| d.delivery(v, &self.side(), t)).unwrap())
+        until(&format!("the delivery of {t}"), || self.b().read(|v| d.delivery(v, t)).unwrap())
     }
 
     fn dstate(&self, t: &ThingId) -> (State, Option<Reason>) {
@@ -790,9 +786,21 @@ impl Case {
         let n = &self.n;
         let scope = Scope { who, read: Places::All, post: Places::All };
         let place = Place { channel: Channel::Intent(self.names.intent.clone()), root: None };
-        let side = self.side();
-        let routing = Routing { side: (to != Recipient::Human).then(|| side.clone()), recipient: Some(to), ord: None };
-        n.b.write(&side, |u| n.chat.post(u, &scope, place.clone(), text, routing.clone(), None).map_err(access::Error::from)).unwrap()
+        let routing = Routing { recipient: Some(to) };
+        let d = self.parts().deliveries;
+        let (id, done) = n
+            .b
+            .write(|u| {
+                let posted = n.chat.post(u, &scope, place.clone(), text, routing.clone(), None)?;
+                Ok::<_, access::Error>(d.arrive_posted(u, posted)?)
+            })
+            .unwrap();
+        // As a route does after the unit of its post committed.
+        let agents: Vec<_> = done.into_parts().0.into_iter().collect();
+        if !agents.is_empty() {
+            self.more(agents);
+        }
+        id
     }
 
     /// The handle's `More`, as a route puts it after it recorded an order.
@@ -814,8 +822,8 @@ impl Case {
             generation: self.agent(a).generation,
         };
         let d = self.parts().deliveries;
-        let done = self.b().write(&self.side(), |u| d.arrive(u, &new)).unwrap();
-        self.more(done.more);
+        let done = self.b().write(|u| d.arrive(u, &new)).unwrap();
+        self.more(done.into_parts().0);
         new.thing
     }
 
@@ -869,7 +877,7 @@ impl Case {
     /// A sidecar token of `a`'s present generation (as a launch issues one).
     fn sidecar_token(&self, a: &AgentId) -> String {
         let bound = Bound::Sidecar { agent: a.clone(), generation: self.agent(a).generation };
-        self.b().write(&self.side(), |u| access::issue(self.b(), u, &bound)).unwrap().expose().to_string()
+        self.b().write(|u| access::issue(self.b(), u, &bound)).unwrap().expose().to_string()
     }
 
     fn agent_token(&self, a: &AgentId) -> String {

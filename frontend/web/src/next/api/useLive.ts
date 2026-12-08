@@ -1,4 +1,4 @@
-// A view's read, kept live by the hub (live.ts): read when the view opens, again on a notice of a
+// A view's read, kept live by `Live` (live.ts): read when the view opens, again on a notice of a
 // kind it reads or when the stream connects again, never two at once, never while hidden.
 //
 // - **A view shows the answer to its latest read**, and nothing arrives after it closed: an
@@ -10,24 +10,24 @@
 //   its stale actions.
 import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { SignedOut, Unreachable } from './client'
-import { Stopped, type Connection, type Hub, type Life, type Reader } from './live'
+import { Stopped, type Connection, type Life, type Live, type Reader } from './live'
 import type { Kind } from './stream'
 
-export const HubContext = createContext<Hub | null>(null)
+export const LiveContext = createContext<Live | null>(null)
 
-export function useHub(): Hub {
-  const hub = useContext(HubContext)
-  if (!hub) throw new Error('no hub: the page is put together in app/')
-  return hub
+export function useLiveContext(): Live {
+  const live = useContext(LiveContext)
+  if (!live) throw new Error('no Live: the page is put together in app/')
+  return live
 }
 
 /** Whether the stream is connected, and its last change. */
 export function useConnection(): Connection {
-  const hub = useHub()
-  return useSyncExternalStore(hub.subscribe, () => hub.connection)
+  const live = useLiveContext()
+  return useSyncExternalStore(live.subscribe, () => live.connection)
 }
 
-export interface Live<T> {
+export interface LiveRead<T> {
   /** What the last read gave, for this key; undefined before the first. */
   data: T | undefined
   /** The last read's failure, when it has no answer to show instead. */
@@ -40,8 +40,8 @@ export interface Live<T> {
  * The read `read` for the view named `key` (null: no view), of `kinds`. A new key is a new view:
  * what the old one showed is not shown for it.
  */
-export function useLive<T>(key: string | null, kinds: readonly Kind[], read: (life: Life) => Promise<T>): Live<T> {
-  const hub = useHub()
+export function useLive<T>(key: string | null, kinds: readonly Kind[], read: (life: Life) => Promise<T>): LiveRead<T> {
+  const live = useLiveContext()
   const [state, setState] = useState<{ key: string | null; data?: T; error?: unknown }>({ key: null })
   const reader = useRef<Reader | null>(null)
   const latest = useRef(read)
@@ -49,17 +49,17 @@ export function useLive<T>(key: string | null, kinds: readonly Kind[], read: (li
   const kindsKey = kinds.join(',')
   useEffect(() => {
     if (key === null) return
-    let live = true
-    const r = hub.open({
+    let alive = true
+    const r = live.open({
       kinds: kindsKey.split(',') as Kind[],
       read: async life => {
         try {
           const data = await latest.current(life)
-          if (live) setState({ key, data })
+          if (alive) setState({ key, data })
         } catch (e) {
-          // Stopped: the view closed or hid; what it shows stays, and the hub owes it a read.
+          // Stopped: the view closed or hid; what it shows stays, and `Live` owes it a read.
           if (e instanceof Stopped) throw e
-          if (!live || e instanceof SignedOut) return
+          if (!alive || e instanceof SignedOut) return
           // Offline, what was shown stays; a refusal replaces it with its frame.
           setState(s => (s.key === key && s.data !== undefined && e instanceof Unreachable ? s : { key, error: e }))
         }
@@ -67,11 +67,11 @@ export function useLive<T>(key: string | null, kinds: readonly Kind[], read: (li
     })
     reader.current = r
     return () => {
-      live = false
-      hub.closeView(r)
+      alive = false
+      live.closeView(r)
       reader.current = null
     }
-  }, [hub, key, kindsKey])
+  }, [live, key, kindsKey])
   const retry = useCallback(() => reader.current?.poke(), [])
   const mine = state.key === key
   return { data: mine ? state.data : undefined, error: mine ? state.error : undefined, retry }

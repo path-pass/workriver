@@ -4,14 +4,13 @@
 
 mod common;
 
-use std::time::Duration;
 
 use common::*;
 use workriver_chat::*;
-use workriver_unit::{FaultKind, Side};
+use workriver_unit::FaultKind;
 
 fn say(n: &Node, place: Place, text: &str) -> MessageId {
-    n.post(&on(X), &worker(), place, text, Routing::default()).unwrap()
+    n.post(&worker(), place, text, Routing::default()).unwrap()
 }
 
 fn read(n: &Node, scope: &Scope, place: Place, before: Option<Cursor>, limit: u32) -> Page {
@@ -55,7 +54,7 @@ fn a_thread_is_its_root_and_its_replies_and_a_reply_is_no_root() {
 #[test]
 fn a_blind_worker_reads_its_tasks_thread_only() {
     let n = node(X);
-    let root = n.make_task(&on(X), "review", false).unwrap();
+    let root = n.make_task("review", false).unwrap();
     say(&n, in_thread(&root), "in the thread");
     let outside = say(&n, intent_main(), "outside");
     assert_eq!(n.texts(&blind(&root), in_thread(&root)), ["task review", "in the thread"]);
@@ -121,51 +120,28 @@ fn sorted(mut v: Vec<(Place, u32)>) -> Vec<(Place, u32)> {
 fn unread_counts_the_users_messages_after_the_read_position_per_place() {
     let n = node(X);
     assert_eq!(unread(&n), vec![], "zero everywhere");
-    let root = n.post(&on(X), &lead(), intent_main(), "q1", to_user()).unwrap();
-    n.post(&on(X), &lead(), intent_main(), "not for the user", Routing::default()).unwrap();
-    n.post(&on(X), &worker(), in_thread(&root), "q2 in the thread", to_user()).unwrap();
-    n.post(&on(X), &worker(), in_thread(&root), "q3 in the thread", to_user()).unwrap();
-    n.post(&Side::Project, &manager(), project_main(), "m1", to_user()).unwrap();
+    let root = n.post(&lead(), intent_main(), "q1", to_user()).unwrap();
+    n.post(&lead(), intent_main(), "not for the user", Routing::default()).unwrap();
+    n.post(&worker(), in_thread(&root), "q2 in the thread", to_user()).unwrap();
+    n.post(&worker(), in_thread(&root), "q3 in the thread", to_user()).unwrap();
+    n.post(&manager(), project_main(), "m1", to_user()).unwrap();
     assert_eq!(unread(&n), sorted(vec![(intent_main(), 1), (in_thread(&root), 2), (project_main(), 1)]));
-    n.write(&Side::Project, |u| n.chat.mark_read(u, &user(), intent_main(), 4)).unwrap();
+    n.write(|u| n.chat.mark_read(u, &user(), intent_main(), 4)).unwrap();
     assert_eq!(unread(&n), sorted(vec![(in_thread(&root), 2), (project_main(), 1)]));
-    n.write(&Side::Project, |u| n.chat.mark_read(u, &user(), in_thread(&root), 3)).unwrap();
+    n.write(|u| n.chat.mark_read(u, &user(), in_thread(&root), 3)).unwrap();
     assert_eq!(unread(&n), sorted(vec![(in_thread(&root), 1), (project_main(), 1)]));
-    n.write(&Side::Project, |u| n.chat.mark_read(u, &user(), in_thread(&root), 1)).unwrap();
+    n.write(|u| n.chat.mark_read(u, &user(), in_thread(&root), 1)).unwrap();
     assert_eq!(unread(&n), sorted(vec![(in_thread(&root), 1), (project_main(), 1)]), "a position never moves back");
-    n.write(&Side::Project, |u| n.chat.mark_read(u, &user(), project_main(), 1)).unwrap();
-    n.write(&Side::Project, |u| n.chat.mark_read(u, &user(), in_thread(&root), 4)).unwrap();
+    n.write(|u| n.chat.mark_read(u, &user(), project_main(), 1)).unwrap();
+    n.write(|u| n.chat.mark_read(u, &user(), in_thread(&root), 4)).unwrap();
     assert_eq!(unread(&n), vec![]);
 }
 
 #[test]
-fn only_the_user_has_a_read_position_and_it_is_the_projects_sides() {
+fn only_the_user_has_a_read_position() {
     let n = node(X);
-    assert_eq!(refused(n.write(&Side::Project, |u| n.chat.mark_read(u, &lead(), intent_main(), 1))), Refusal::NotTheUser);
+    assert_eq!(refused(n.write(|u| n.chat.mark_read(u, &lead(), intent_main(), 1))), Refusal::NotTheUser);
     assert_eq!(refused(n.read(|v| n.chat.unread(v, &lead()))), Refusal::NotTheUser);
-    assert!(matches!(n.write(&on(X), |u| n.chat.mark_read(u, &user(), intent_main(), 1)), Err(Error::Fault(_))));
-}
-
-#[test]
-fn the_users_page_hears_of_changes_and_a_paused_one_holds_one_notice() {
-    // Robustness P3-1: a page not read for 1,200 commits held 1,200 notices.
-    let n = node(X);
-    assert_eq!(refused(n.chat.subscribe(&lead()).map(|_| ())), Refusal::NotTheUser);
-    let s = n.chat.subscribe(&user()).unwrap();
-    assert_eq!(s.try_next(), None);
-    say(&n, intent_main(), "hello");
-    assert!(s.next_within(Duration::from_secs(5)).unwrap().messages);
-    assert!(n.make_task(&on(X), "t", true).is_err());
-    assert_eq!(s.try_next(), None, "a failed unit tells nothing");
-    for i in 0..1200 {
-        say(&n, intent_main(), &format!("changed {i}"));
-    }
-    n.write(&Side::Project, |u| n.chat.mark_read(u, &user(), intent_main(), 1)).unwrap();
-    let pending = std::iter::from_fn(|| s.try_next()).collect::<Vec<_>>();
-    assert_eq!(pending.len(), 1, "{pending:?}");
-    assert!(pending[0].messages && pending[0].read_positions);
-    drop(s);
-    say(&n, intent_main(), "after the page left");
 }
 
 
@@ -175,12 +151,12 @@ fn the_users_page_hears_of_changes_and_a_paused_one_holds_one_notice() {
 fn a_message_written_between_two_page_reads_is_not_shown_twice() {
     let n = node(X);
     for i in 1..=4 {
-        n.post(&Side::Project, &user(), intent_main(), &format!("msg {i}"), to(WORKER, on(X))).unwrap();
+        n.post(&user(), intent_main(), &format!("msg {i}"), to(WORKER)).unwrap();
     }
     let first = n.read(|v| n.chat.read(v, &user(), intent_main(), None, 2)).unwrap();
     let texts = |p: &Page| p.messages.iter().map(|m| m.text.clone()).collect::<Vec<_>>();
     assert_eq!(texts(&first), ["msg 3", "msg 4"]);
-    n.post(&on(X), &lead(), intent_main(), "newer, by the team", Routing::default()).unwrap();
+    n.post(&lead(), intent_main(), "newer, by the team", Routing::default()).unwrap();
     let second = n.read(|v| n.chat.read(v, &user(), intent_main(), first.older.clone(), 2)).unwrap();
     assert_eq!(texts(&second), ["msg 1", "msg 2"]);
     assert_eq!(second.older, None);
@@ -193,7 +169,7 @@ fn a_message_written_between_two_page_reads_is_not_shown_twice() {
 #[test]
 fn the_largest_stored_position_is_read() {
     let n = node(X);
-    n.post(&on(X), &lead(), intent_main(), "only", Routing::default()).unwrap();
+    n.post(&lead(), intent_main(), "only", Routing::default()).unwrap();
     n.raw().execute("UPDATE message SET pos = ?1", [i64::MAX]).unwrap();
     assert_eq!(n.page(&user(), intent_main()).messages.len(), 1);
 }

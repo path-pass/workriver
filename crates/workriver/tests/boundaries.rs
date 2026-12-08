@@ -208,32 +208,98 @@ fn next_code(root: &Path) -> Vec<(String, String)> {
     files.into_iter().map(|f| (f.strip_prefix(root).unwrap().to_string_lossy().into_owned(), std::fs::read_to_string(&f).unwrap())).collect()
 }
 
-/// Step 4 (c): "page machine" stops being a term (services.md 3), and with it `hub`, its table.
-/// What the line allows: the word `hub` as the owner value of the project stream P, which (d)
-/// deletes with `owner` (this allowance goes in (d)): written `'hub'`, `"hub"` or `` `hub` ``
-/// anywhere, the store's constant `HUB` in `stream.rs` and chat's `hub()` in its `sqlite.rs`
-/// that give it. Nothing else names a page machine or `hub`, in any case or spelling.
+/// The real names that hold "hub" and are not it, each listed.
+const NOT_HUB: &[&str] = &["github"];
+
+/// Step 4 (c): "page machine" stops being a term (services.md 3), and with it `hub`, its table,
+/// and the page's `Hub`. Nothing names a page machine, or holds `hub` in any case (`HubContext`
+/// as much as `hub`), in the next code or the page's sources, but the names of [`NOT_HUB`].
 #[test]
 fn no_page_machine_in_the_next_code() {
+    let root = root();
     let me = "crates/workriver/tests/boundaries.rs";
+    let mut files = next_code(&root);
+    files.extend(sources(&root.join("frontend/web/src"), &["ts", "tsx"]).into_iter().map(|f| (f.strip_prefix(&root).unwrap().to_string_lossy().into_owned(), std::fs::read_to_string(&f).unwrap())));
     let mut found = Vec::new();
-    for (rel, text) in next_code(&root()) {
+    for (rel, text) in files {
         if rel == me {
             continue;
         }
         for (n, line) in text.lines().enumerate() {
-            let mut rest = line.replace("'hub'", "").replace("\"hub\"", "").replace("`hub`", "");
-            if rel == "crates/workriver-store/src/stream.rs" {
-                rest = rest.replace("HUB", "");
-            }
-            if rel == "crates/workriver-chat/src/sqlite.rs" {
-                rest = rest.replace("hub()", "");
-            }
-            let lower = rest.to_lowercase();
-            if ["page machine", "page_machine", "page-machine", "pagemachine"].iter().any(|w| lower.contains(w)) || names(&rest, "hub") {
+            if names_page_machine(line) {
                 found.push(format!("{rel}:{}: {line}", n + 1));
             }
         }
     }
-    assert!(found.is_empty(), "the page machine named in the next code:\n{}", found.join("\n"));
+    assert!(found.is_empty(), "the page machine named:\n{}", found.join("\n"));
+}
+
+fn names_page_machine(line: &str) -> bool {
+    let lower = line.to_lowercase();
+    let held = NOT_HUB.iter().fold(lower.clone(), |l, w| l.replace(w, ""));
+    ["page machine", "page_machine", "page-machine", "pagemachine"].iter().any(|w| lower.contains(w)) || held.contains("hub")
+}
+
+#[test]
+fn hub_is_found_in_any_name_that_holds_it() {
+    for line in ["const hub = new Hub()", "HubContext", "useHub()", "a HUB_TABLE", "the page machine"] {
+        assert!(names_page_machine(line), "{line}");
+    }
+    for line in ["as GitHub does", "https://github.com/x", "a hum and a bus"] {
+        assert!(!names_page_machine(line), "{line}");
+    }
+}
+
+/// The statements by which the next code deletes rows, each whole as it is written: what a
+/// process keeps of its own, not a record.
+const DELETES: &[&str] = &["DELETE FROM agent_stuck WHERE agent_id = ?1", "DELETE FROM stand_flag WHERE name = ?1"];
+
+/// Each `DELETE FROM` in `text`, in any case and spacing, that is not one of [`DELETES`]: its
+/// statement from the verb to the end of its string literal, so that a batch which follows a
+/// listed statement with another is not that statement.
+fn deletes_refused(text: &str) -> Vec<String> {
+    let lower = text.to_ascii_lowercase();
+    let mut out = Vec::new();
+    for (at, _) in lower.match_indices("delete") {
+        if lower[..at].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_') || !lower[at + "delete".len()..].trim_start().starts_with("from") {
+            continue;
+        }
+        let statement = &text[at..at + text[at..].find('"').unwrap_or(text.len() - at)];
+        if !DELETES.contains(&statement) {
+            out.push(statement.to_string());
+        }
+    }
+    out
+}
+
+/// data.md section 1: "A row ends by a state; none is deleted". The next code's SQL (its
+/// sources, not its tests, which make what they test with any statement) deletes only by the
+/// statements of [`DELETES`], each with its `WHERE`: SQLite does not call the update hook for
+/// a `DELETE` without one (the truncate optimization), so its commit would send no notice.
+#[test]
+fn the_next_code_deletes_only_by_its_listed_statements() {
+    let mut found = Vec::new();
+    for (rel, text) in next_code(&root()) {
+        if rel.split('/').any(|d| d == "tests") {
+            continue;
+        }
+        found.extend(deletes_refused(&text).into_iter().map(|d| format!("{rel}: {d}")));
+    }
+    assert!(found.is_empty(), "rows deleted by a statement not listed:\n{}", found.join("\n"));
+}
+
+#[test]
+fn a_delete_is_refused_unless_it_is_a_listed_statement_whole() {
+    assert!(deletes_refused("\"DELETE FROM agent_stuck WHERE agent_id = ?1\"").is_empty());
+    assert!(deletes_refused("if on { \"INSERT\" } else { \"DELETE FROM stand_flag WHERE name = ?1\" }").is_empty());
+    for refused in [
+        "\"DELETE FROM agent_stuck; SELECT 1 WHERE 1\"",
+        "\"DELETE FROM agent_stuck WHERE agent_id = ?1; DELETE FROM agent_stuck\"",
+        "\"DELETE FROM agent_stuck\"",
+        "\"delete\n   from  delivery WHERE thing_id = ?1\"",
+        "format!(\"DELETE FROM {table} WHERE id = ?1\")",
+    ] {
+        assert!(!deletes_refused(refused).is_empty(), "{refused}");
+    }
+    assert!(deletes_refused("the rows a deleted from list, undelete from").is_empty());
 }

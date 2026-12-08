@@ -10,8 +10,8 @@
 //! default runtime); the store's change notice into the handle; the
 //! consumer's thread; then `http` serves (frames that come before the consumer takes them
 //! wait in the queue). A stop closes the listener and joins the thread; no child is
-//! signalled. What `agents` needs of modules not built yet (`inputs`,
-//! `sync`) is its caller's too, until they exist ([`Unbuilt`]).
+//! signalled. What `agents` and `work` need of modules not built yet (`inputs`) is its
+//! caller's too, until they exist ([`Unbuilt`]).
 //!
 //! The process that runs it is not built in this slice: `main.rs` is still the present
 //! system, and only tests start a node. At the cutover the sidecar's executable is a hidden
@@ -35,7 +35,6 @@ use crate::agents::sidecars::Attach;
 use crate::agents::{self, AccessFacts, AgentObjects, Agents, Daemon, Handle, Others, Runtime, Timings};
 use crate::delivery::{self, Deliveries};
 use crate::ids::{IntentId, MachineId};
-use crate::inputs::Counter;
 use crate::projects::{self, Here};
 use crate::merges::Merges;
 use crate::work::{self, Work};
@@ -81,8 +80,6 @@ impl Instance {
 pub struct Unbuilt {
     pub others: &'static dyn Others<Sqlite>,
     pub work: &'static dyn work::Others<Sqlite>,
-    /// `inputs`' counter of `ord`, for the failure notices delivery posts.
-    pub counter: &'static dyn Counter<Sqlite>,
     pub here: Here,
 }
 
@@ -96,7 +93,7 @@ const MODULES: &[(&[Table], workriver_store::Step)] = &[
     (agents::sqlite::V1, agents::sqlite::v1),
 ];
 
-/// The synced tables the modules register at version 1.
+/// The tables the modules register at version 1.
 pub fn tables() -> Vec<Table> {
     MODULES.iter().flat_map(|(t, _)| t.iter().copied()).collect()
 }
@@ -212,7 +209,7 @@ impl Node {
         workriver_sidecar::host::lock::Holder::me(None)
             .and_then(|h| h.write(&lock, &lock_path))
             .context("the daemon's identity cannot be written into its lock")?;
-        let shared = Arc::new(Sqlite::open(&s.data.join("workriver.sqlite"), &s.me, &schema).context("the store cannot be opened")?);
+        let shared = Arc::new(Sqlite::open(&s.data.join("workriver.sqlite"), &schema).context("the store cannot be opened")?);
         let b: &'static Sqlite = leak::<Arc<Sqlite>>(Arc::clone(&shared));
         let instance = Instance::new();
         if let Some(before) = s.before_listening {
@@ -232,12 +229,12 @@ impl Node {
         let here: &'static Here = leak(un.here);
         let facts: &'static AccessFacts<'static, Sqlite> = leak(AccessFacts { b });
         let objects: &'static AgentObjects<'static, Sqlite> = leak(AgentObjects { b, me, others: un.others });
-        let notices: &'static delivery::ChatNotices<'static, Sqlite> = leak(delivery::ChatNotices { b, chat, counter: un.counter, facts });
+        let notices: &'static delivery::ChatNotices<'static, Sqlite> = leak(delivery::ChatNotices { b, chat, facts });
         let deliveries: &'static Deliveries<'static, Sqlite> = leak(Deliveries { b, chat, objects, notices, facts });
         let runtime: &'static dyn Runtime = &**rt;
         let agents = Agents { b, here, data, runtime, chat, others: un.others, delivery: deliveries };
-        let work: &'static Work<'static, Sqlite> = leak(Work { b, here, others: un.work, posts: leak(work::ChatPosts { b, chat, counter: un.counter }) });
-        let merges: &'static Merges<'static, Sqlite> = leak(Merges { b, here, posts: leak(crate::merges::ChatPosts { b, chat }) });
+        let work: &'static Work<'static, Sqlite> = leak(Work { b, here, others: un.work, posts: leak(work::ChatPosts { b, chat, deliveries }) });
+        let merges: &'static Merges<'static, Sqlite> = leak(Merges { b, here, posts: leak(crate::merges::ChatPosts { b, chat, deliveries }) });
         let wake = handle.clone();
         agents::wake_on_commits(b, deliveries, Arc::new(move || wake.changed()));
         Ok(Opened { parts: Parts { b, me, data, here, chat, agents, deliveries, facts, work, merges }, handle, runtime: rt, listener, instance, timings: s.timings, lock })

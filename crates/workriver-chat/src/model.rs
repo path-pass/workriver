@@ -4,14 +4,11 @@
 use std::fmt;
 
 pub use workriver_unit::{AgentId, IntentId, MachineId, MessageId, ProjectId, Read};
-use workriver_unit::{Backend, Fault, Side};
+use workriver_unit::{Backend, Fault};
 
 /// A message's place in its channel (chat.md 3.1), given when it is written: one above the
 /// channel's highest. Counts from 1 within a channel, its threads included.
 pub type Pos = i64;
-
-/// An input's place in the order the user wrote inputs in (inputs.md 1.1).
-pub type Ord = i64;
 
 /// A channel: a project's id names its channel, an intent's id its channel.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -136,7 +133,7 @@ pub enum Recipient {
     Human,
     /// That agent and no other, for ever.
     Agent(AgentId),
-    /// The role: resolved to an agent by the side that answers for it (chat.md 2).
+    /// The role: resolved to the agent that holds it (chat.md 2).
     Manager,
     Teamlead,
 }
@@ -168,12 +165,6 @@ impl Recipient {
 pub struct Routing {
     /// The one @, or none.
     pub recipient: Option<Recipient>,
-    /// The side that answers for the recipient: `Project` for the manager, the agent's or
-    /// the team's machine otherwise; none for the user and for no recipient.
-    pub side: Option<Side>,
-    /// From `inputs`' counter, in the same unit: set exactly when the unit writes for the
-    /// project's side.
-    pub ord: Option<Ord>,
 }
 
 /// The structured record a system message shows (chat.md section 7).
@@ -202,12 +193,9 @@ pub struct Message {
     pub long: bool,
     pub record: Option<RecordRef>,
     pub recipient: Option<Recipient>,
-    pub recipient_side: Option<Side>,
     /// The order number of a message to an agent or a role (chat.md 2): written by `post`
     /// from who wrote it, never changed. None for the user and for nobody.
     pub order_no: Option<u32>,
-    /// Set exactly for a message written in P.
-    pub ord: Option<Ord>,
     pub void_requested: bool,
     pub created_at: String,
     /// Its place in its channel, given when it was written.
@@ -320,35 +308,39 @@ pub struct Unread {
     pub count: u32,
 }
 
-/// Where a message to an agent or a role was written: in P (an input, with its `ord`), or
-/// in a machine stream (chat.md 4, `addressed`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Source {
-    Project,
-    Machine,
-}
-
-/// Where `addressed` goes on from: for [`Source::Project`] the `ord` of the last message
-/// given; for [`Source::Machine`] the backend's own order of arrival on this side (SQLite:
-/// the local rowid). It means nothing after a whole content replaced a stream.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Seen(pub i64);
-
-/// A message that has an agent or a role as its recipient, as `delivery` needs it at
-/// arrival and when it moves it towards an agent (chat.md 4).
+/// A message that has an agent or a role as its recipient, as `delivery` needs it to write
+/// its row in the unit of the post and when it moves it towards an agent (chat.md 4).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Addressed {
     pub message: MessageId,
     pub recipient: Recipient,
-    /// The side that answers for the recipient, as written.
-    pub side: Side,
     pub project: ProjectId,
     pub place: Place,
     pub author: Author,
     pub order_no: u32,
     /// The sender asked to take it back (`void_at` is set).
     pub void: bool,
-    pub mark: Seen,
+}
+
+/// What a post wrote: the message's id and, for a message to an agent or a role, what its
+/// delivery row is written from, in the same unit. It can only be taken apart.
+#[must_use = "a message to an agent or a role has a delivery row to write in this unit"]
+#[derive(Debug)]
+pub struct Posted {
+    id: MessageId,
+    addressed: Option<Addressed>,
+}
+
+impl Posted {
+    pub(crate) fn new(id: MessageId, addressed: Option<Addressed>) -> Posted {
+        Posted { id, addressed }
+    }
+
+    /// The message's id, and what its delivery row is written from (none: a message to the
+    /// user or to nobody).
+    pub fn take(self) -> (MessageId, Option<Addressed>) {
+        (self.id, self.addressed)
+    }
 }
 
 /// Why chat refused a call. Each is the caller's to show or to correct.
@@ -365,7 +357,7 @@ pub enum Refusal {
     /// A reply cannot be a root: no threads within threads.
     RootIsReply,
     EmptyText,
-    /// The recipient and its side do not fit the author, the place or each other.
+    /// The recipient does not fit the author or the place.
     Routing(&'static str),
     /// Only the user has this (a read position, a void, the unread counts, a
     /// subscription).

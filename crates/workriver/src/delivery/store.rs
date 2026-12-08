@@ -1,11 +1,10 @@
-//! The port of `delivery` (code.md 4.5): the `delivery` rows, the written-number counter
-//! and the bound of arrival, in delivery's own terms. A row is written by the side that keeps it and
-//! read only as that side's (`owner`, data.md 6.2). The module is private: outside
-//! `delivery` the port is the bound [`super::DeliveryStore`] and nothing more, and every
-//! method takes [`Own`], which only `delivery` can make (code.md 4.5 item 2).
+//! The port of `delivery` (code.md 4.5): the `delivery` rows and the written-number counter,
+//! in delivery's own terms (data.md 6.2). The module is private: outside `delivery` the port
+//! is the bound [`super::DeliveryStore`] and nothing more, and every method takes [`Own`],
+//! which only `delivery` can make (code.md 4.5 item 2).
 
-use workriver_chat::{Recipient, Source};
-use workriver_unit::{Backend, Fault, Side};
+use workriver_chat::Recipient;
+use workriver_unit::{Backend, Fault};
 
 use super::table::{Kind, Reason, Sender, State};
 use crate::ids::{AgentId, IntentId, MessageId, ProjectId, ThingId};
@@ -27,8 +26,6 @@ pub enum Origin {
 pub struct Delivery {
     pub kind: Kind,
     pub thing: ThingId,
-    /// The side that keeps it: the row's `owner`.
-    pub side: Side,
     pub origin: Origin,
     /// Who sent it (B7).
     pub by: Sender,
@@ -36,7 +33,7 @@ pub struct Delivery {
     pub recipient: Option<Recipient>,
     pub project: ProjectId,
     pub intent: Option<IntentId>,
-    /// Empty while unclaimed, and in a `moot` for which the side found no agent.
+    /// Empty while unclaimed, and in a `moot` for which no agent was found.
     pub agent: Option<AgentId>,
     /// The object as named: an answer's generation and request, a stop's generation and
     /// turn, a close's generation.
@@ -51,7 +48,7 @@ pub struct Delivery {
     /// (a stop, a close), and it was made where its agent is.
     pub at: Option<MessageId>,
     pub order_no: u32,
-    /// The written number, from the side's counter; it never changes.
+    /// The written number, from the counter; it never changes.
     pub no: i64,
     pub state: State,
     pub reason: Option<Reason>,
@@ -73,72 +70,59 @@ pub struct Obj {
     pub request: Option<u64>,
 }
 
-/// Which kinds of `delivery`'s records changed (code.md 4.5; services.md U21). A notice may say more
-/// than changed, never less.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct DeliveryChanged {
-    pub deliveries: bool,
-}
-
 /// `delivery`'s port. Only `delivery` names it. Every read seeks by what it is about and
 /// reads one page at most (code.md 4.6).
 pub trait Port: Backend {
-    /// Writes a new delivery row as the unit's side's. Refused when `d.side` is not the
-    /// unit's side, or the side already has a row for the thing.
+    /// Writes a new delivery row (a message's row is written in the unit of its post).
+    /// Refused when the thing already has a row.
     fn put(&self, own: Own, unit: &mut Self::Unit<'_>, d: &Delivery) -> Result<(), Fault>;
-    /// Writes what may change of a row: its state, reason, agent, and a message's turn. Its
-    /// kind, thing, sender, the rest of its object, two numbers and `closed_try` stay.
+    /// Writes what may change of `d`'s row: its state, reason, agent, and a message's
+    /// turn. Its kind, thing, sender, the rest of its object, two numbers and `closed_try`
+    /// stay.
     fn update(&self, own: Own, unit: &mut Self::Unit<'_>, d: &Delivery) -> Result<(), Fault>;
-    /// The side's row for a thing.
-    fn get(&self, own: Own, view: &Self::View<'_>, side: &Side, thing: &ThingId) -> Result<Option<Delivery>, Fault>;
-    /// The next written number of the unit's side, from its counter.
-    /// Needs: serial with every other write of a delivery of the side.
+    /// The row for a thing.
+    fn get(&self, own: Own, view: &Self::View<'_>, thing: &ThingId) -> Result<Option<Delivery>, Fault>;
+    /// The next written number, from the counter.
+    /// Needs: serial with every other write of a delivery.
     fn next_no(&self, own: Own, unit: &mut Self::Unit<'_>) -> Result<i64, Fault>;
-    /// At most `limit` of the agent's `waiting` rows on the side, by (order number, written
+    /// At most `limit` of the agent's `waiting` rows, by (order number, written
     /// number), after `after`.
-    fn waiting(&self, own: Own, view: &Self::View<'_>, side: &Side, agent: &AgentId, after: Option<(u32, i64)>, limit: u32) -> Result<Vec<Delivery>, Fault>;
+    fn waiting(&self, own: Own, view: &Self::View<'_>, agent: &AgentId, after: Option<(u32, i64)>, limit: u32) -> Result<Vec<Delivery>, Fault>;
     /// At most `limit` rows of one object in one of `states`, by written number after
     /// `after`.
     #[allow(clippy::too_many_arguments)]
-    fn of_object(&self, own: Own, view: &Self::View<'_>, side: &Side, o: &Obj, states: &[State], after: Option<i64>, limit: u32) -> Result<Vec<Delivery>, Fault>;
-    /// At most `limit` of the agent's `handed` rows on the side, by written number after
+    fn of_object(&self, own: Own, view: &Self::View<'_>, o: &Obj, states: &[State], after: Option<i64>, limit: u32) -> Result<Vec<Delivery>, Fault>;
+    /// At most `limit` of the agent's `handed` rows, by written number after
     /// `after`: every one belongs to its present start.
-    fn handed(&self, own: Own, view: &Self::View<'_>, side: &Side, agent: &AgentId, after: Option<i64>, limit: u32) -> Result<Vec<Delivery>, Fault>;
+    fn handed(&self, own: Own, view: &Self::View<'_>, agent: &AgentId, after: Option<i64>, limit: u32) -> Result<Vec<Delivery>, Fault>;
     /// At most `limit` `unclaimed` messages of a role in a channel, by written number after
     /// `after`.
     #[allow(clippy::too_many_arguments)]
-    fn unclaimed(&self, own: Own, view: &Self::View<'_>, side: &Side, role: &Recipient, project: &ProjectId, intent: Option<&IntentId>, after: Option<i64>, limit: u32) -> Result<Vec<Delivery>, Fault>;
-    /// What the rows on the side owe and only the daemon's pass acts on for want of a bound
+    fn unclaimed(&self, own: Own, view: &Self::View<'_>, role: &Recipient, project: &ProjectId, intent: Option<&IntentId>, after: Option<i64>, limit: u32) -> Result<Vec<Delivery>, Fault>;
+    /// What the rows owe and only the daemon's pass acts on for want of a bound
     /// sidecar (runtime.md 12.1 item 4): every agent and generation with a delivery that has
     /// not ended whose object the rows may show gone: a close of it that waits or is handed,
     /// an answer or a stop of it that waits or is handed; and every agent with a message that
     /// waits or is handed (no generation: a message names none). At most `limit`, in (agent,
     /// generation, none first) order after `after`.
-    fn owing(&self, own: Own, view: &Self::View<'_>, side: &Side, after: Option<(&AgentId, Option<u32>)>, limit: u32) -> Result<Vec<(AgentId, Option<u32>)>, Fault>;
-    /// Whether something of `agent` waits on the side: an answer or a stop of `generation`
+    fn owing(&self, own: Own, view: &Self::View<'_>, after: Option<(&AgentId, Option<u32>)>, limit: u32) -> Result<Vec<(AgentId, Option<u32>)>, Fault>;
+    /// Whether something of `agent` waits: an answer or a stop of `generation`
     /// when one is given; anything when none is.
-    fn waits(&self, own: Own, view: &Self::View<'_>, side: &Side, agent: &AgentId, generation: Option<u32>) -> Result<bool, Fault>;
+    fn waits(&self, own: Own, view: &Self::View<'_>, agent: &AgentId, generation: Option<u32>) -> Result<bool, Fault>;
     /// The close of `agent`'s `generation` that governs (runtime.md 12.4): among those that
     /// arrived and were not withdrawn (waiting, handed or carried out), the user's first, then
     /// the first to arrive. One read over all of them.
-    fn governing_close(&self, own: Own, view: &Self::View<'_>, side: &Side, agent: &AgentId, generation: u32) -> Result<Option<Delivery>, Fault>;
-    /// Whether the user closed a manager of `project` on the side (P) by a close that stands
+    fn governing_close(&self, own: Own, view: &Self::View<'_>, agent: &AgentId, generation: u32) -> Result<Option<Delivery>, Fault>;
+    /// Whether the user closed a manager of `project` by a close that stands
     /// (waiting, handed or carried out) and recorded a start counter at or above `start_try`.
-    fn user_closed(&self, own: Own, view: &Self::View<'_>, side: &Side, project: &ProjectId, start_try: i64) -> Result<bool, Fault>;
-    /// The channels (role, project, intent) with an `unclaimed` message on the side: at most
+    fn user_closed(&self, own: Own, view: &Self::View<'_>, project: &ProjectId, start_try: i64) -> Result<bool, Fault>;
+    /// The channels (role, project, intent) with an `unclaimed` message: at most
     /// `limit`, in that order after `after`.
-    fn roles_unclaimed(&self, own: Own, view: &Self::View<'_>, side: &Side, after: Option<&(Recipient, ProjectId, Option<IntentId>)>, limit: u32) -> Result<Vec<(Recipient, ProjectId, Option<IntentId>)>, Fault>;
-    /// At most `limit` message deliveries on the side that can still move (`waiting`,
+    fn roles_unclaimed(&self, own: Own, view: &Self::View<'_>, after: Option<&(Recipient, ProjectId, Option<IntentId>)>, limit: u32) -> Result<Vec<(Recipient, ProjectId, Option<IntentId>)>, Fault>;
+    /// At most `limit` message deliveries that can still move (`waiting`,
     /// `unclaimed`) and whose take-back was asked: what the reaction to take-backs has left to
     /// do, so a bounded pass always makes progress.
-    fn withdrawn(&self, own: Own, view: &Self::View<'_>, side: &Side, after: Option<i64>, limit: u32) -> Result<Vec<Delivery>, Fault>;
-    /// How far arrival on `side` has looked in a source of messages (`delivery_seen`): a
-    /// fact about (side, source).
-    fn seen(&self, own: Own, view: &Self::View<'_>, side: &Side, source: Source) -> Result<Option<i64>, Fault>;
-    /// Moves the bound of arrival on the unit's side in a source; it never moves back.
-    fn put_seen(&self, own: Own, unit: &mut Self::Unit<'_>, source: Source, mark: i64) -> Result<(), Fault>;
-    /// The side the unit writes for: the one that keeps what it writes.
-    fn unit_side(&self, own: Own, unit: &Self::Unit<'_>) -> Side;
-    /// Calls `f` after every committed change to these records, outside the unit.
-    fn watch(&self, own: Own, f: Box<dyn Fn(DeliveryChanged) + Send + Sync>);
+    fn withdrawn(&self, own: Own, view: &Self::View<'_>, after: Option<i64>, limit: u32) -> Result<Vec<Delivery>, Fault>;
+    /// Calls `f` after every commit that changed one of these tables, outside the unit.
+    fn watch(&self, own: Own, f: Box<dyn Fn() + Send + Sync>);
 }

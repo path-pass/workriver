@@ -1,49 +1,46 @@
 //! Chat's port for the SQLite backend: the one file of the crate that names
 //! `workriver-store`, `rusqlite`, SQL, a table or a column (code.md 4.5). It creates and
-//! registers chat's two tables (data.md 6; chat.md 2, 3.1, 3.3) and maps a side to the
-//! `owner` of the rows it writes: `hub` for the project's side, the machine's id for a
-//! machine's.
+//! registers chat's two tables (data.md 6; chat.md 2, 3.1, 3.3).
 //!
 //! A message gets its `pos` in the unit that writes it: one above the highest of its
-//! channel (chat.md 3.1). The read position is in the project stream. `chat_read` stores an
+//! channel (chat.md 3.1). `chat_read` stores an
 //! absent intent or root as empty text, so that a place is one comparable key; `message`
 //! stores them as `NULL`, and its queries compare them with `IS`, which the indexes take as
 //! equality.
 //!
 //! Chat keeps no delivery state: what became of a message sent to an agent is `delivery`'s
-//! (delivery.md). Chat gives it what has arrived on a side ([`Port::addressed`]), in the order
-//! it came there: by `ord` for what was written in P, by the local rowid for the rest.
+//! (delivery.md), which writes its row in the unit of the post from what `post` returns.
 
 use workriver_store::rusqlite::types::Value;
 use workriver_store::rusqlite::{self, Connection, OptionalExtension, Row, params, params_from_iter};
-use workriver_store::{Part, Sqlite, Stream, Streams, Table, Unit, Version, View, fault};
-use workriver_unit::{Fault, FaultKind, Side};
+use workriver_store::{Part, Sqlite, Table, Unit, Version, View, fault};
+use workriver_unit::{Fault, FaultKind};
 
-use crate::model::{Addressed, AgentId, Author, Channel, IntentId, Kind, MachineId, Message, MessageId, Ord, Place, Pos, ProjectId, Recipient, RecordRef, Seen, Source};
+use crate::model::{Addressed, AgentId, Author, Channel, IntentId, Kind, Message, MessageId, Place, Pos, ProjectId, Recipient, RecordRef};
 use crate::store::{ChannelKey, ChatChanged, Cut, MentionFrom, MentionPlace, NewMessage, Own, Port};
 
 const MESSAGE: Table = Table {
     name: "message",
     columns: &[
-        "id", "owner", "created_at", "project_id", "intent_id", "thread_root", "author", "kind", "text", "record_kind", "record_id", "recipient", "recipient_side", "ord", "void_at",
-        "order_no", "pos",
+        "id", "created_at", "project_id", "intent_id", "thread_root", "author", "kind", "text", "record_kind", "record_id", "recipient", "void_at", "order_no", "pos",
     ],
     key: &["id"],
-    streams: Streams::Either,
 };
 
 const READ: Table = Table {
     name: "chat_read",
-    columns: &["project_id", "intent_id", "thread_root", "owner", "created_at", "updated_at", "upto"],
-    key: &["project_id", "intent_id", "thread_root", "owner"],
-    streams: Streams::Project,
+    columns: &["project_id", "intent_id", "thread_root", "created_at", "updated_at", "upto"],
+    key: &["project_id", "intent_id", "thread_root"],
 };
+
+/// Chat's registered tables: what its notice is of.
+const TABLES: &[Table] = &[MESSAGE, READ];
 
 /// Chat's whole share of the store's schema, in one value so that none of it can be left out
 /// ([`workriver_store::Schema::with_part`]): its tables at each version with the step that
 /// makes them (version 1 creates every table and index). Nothing is derived from them.
 pub fn part() -> Part {
-    Part { versions: vec![Version { tables: vec![MESSAGE, READ], step: create }], derived: &[], at_open: None }
+    Part { versions: vec![Version { tables: TABLES.to_vec(), step: create }], at_open: None }
 }
 
 /// Chat's tables and their indexes (the step of schema version 1).
@@ -55,42 +52,20 @@ pub fn part() -> Part {
 fn create(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch(
         "CREATE TABLE message(
-             id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, created_at TEXT NOT NULL,
+             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL,
              project_id TEXT NOT NULL, intent_id TEXT, thread_root TEXT,
              author TEXT NOT NULL,
              kind TEXT NOT NULL, text TEXT NOT NULL, record_kind TEXT, record_id TEXT,
-             recipient TEXT, recipient_side TEXT, ord INTEGER, void_at TEXT,
+             recipient TEXT, void_at TEXT,
              order_no INTEGER, pos INTEGER NOT NULL);
          CREATE INDEX message_place ON message(project_id, intent_id, thread_root, pos);
          CREATE INDEX message_unread ON message(project_id, intent_id, thread_root, pos) WHERE recipient = 'human';
          CREATE INDEX message_channel ON message(project_id, intent_id, pos);
-         CREATE INDEX message_side ON message(recipient_side, ord);
-         CREATE INDEX message_voided ON message(recipient_side, id) WHERE void_at IS NOT NULL;
          CREATE TABLE chat_read(
              project_id TEXT NOT NULL, intent_id TEXT NOT NULL, thread_root TEXT NOT NULL,
-             owner TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-             upto INTEGER NOT NULL,
-             PRIMARY KEY (project_id, intent_id, thread_root, owner));",
+             created_at TEXT NOT NULL, updated_at TEXT NOT NULL, upto INTEGER NOT NULL,
+             PRIMARY KEY (project_id, intent_id, thread_root));",
     )
-}
-
-/// The `owner` of the rows a side writes.
-fn owner(side: &Side) -> String {
-    match side {
-        Side::Project => Stream::PROJECT.owner().to_string(),
-        Side::Machine(id) => Stream::machine(id).owner().to_string(),
-    }
-}
-
-fn hub() -> &'static str {
-    Stream::PROJECT.owner()
-}
-
-fn side_of(owner: &str) -> Result<Side, Fault> {
-    if owner == hub() {
-        return Ok(Side::Project);
-    }
-    MachineId::parse(owner).map(Side::Machine).map_err(|e| broken(&format!("a side that is not one: {}", e.given())))
 }
 
 fn broken(what: &str) -> Fault {
@@ -145,7 +120,7 @@ fn recipient_of(code: &str) -> Result<Recipient, Fault> {
 /// bytes when it is longer than `?2` (bytes, so a NUL in it cuts nothing).
 const COLUMNS: &str = "m.id, m.project_id, m.intent_id, m.thread_root, m.author, m.kind,
      CASE WHEN length(CAST(m.text AS BLOB)) > ?2 THEN substr(CAST(m.text AS BLOB), 1, ?1) ELSE CAST(m.text AS BLOB) END,
-     length(CAST(m.text AS BLOB)) > ?2, m.record_kind, m.record_id, m.recipient, m.recipient_side, m.ord, m.void_at,
+     length(CAST(m.text AS BLOB)) > ?2, m.record_kind, m.record_id, m.recipient, m.void_at,
      m.created_at, m.pos, m.order_no";
 
 /// The values of a message row before its codes are checked.
@@ -160,8 +135,6 @@ struct Raw {
     long: bool,
     record: Option<RecordRef>,
     recipient: Option<String>,
-    side: Option<String>,
-    ord: Option<Ord>,
     void: bool,
     created_at: String,
     pos: Pos,
@@ -184,12 +157,10 @@ fn message_row(r: &Row<'_>) -> rusqlite::Result<Raw> {
         long: r.get(7)?,
         record,
         recipient: r.get(10)?,
-        side: r.get(11)?,
-        ord: r.get(12)?,
-        void: r.get::<_, Option<String>>(13)?.is_some(),
-        created_at: r.get(14)?,
-        pos: r.get(15)?,
-        order_no: r.get(16)?,
+        void: r.get::<_, Option<String>>(11)?.is_some(),
+        created_at: r.get(12)?,
+        pos: r.get(13)?,
+        order_no: r.get(14)?,
     })
 }
 
@@ -220,9 +191,7 @@ fn complete(raw: Raw) -> Result<Message, Fault> {
         long: raw.long,
         record: raw.record,
         recipient: raw.recipient.as_deref().map(recipient_of).transpose()?,
-        recipient_side: raw.side.as_deref().map(side_of).transpose()?,
         order_no: raw.order_no,
-        ord: raw.ord,
         void_requested: raw.void,
         created_at: raw.created_at,
         pos: raw.pos,
@@ -266,22 +235,22 @@ fn id_list(ids: &[MessageId]) -> String {
 /// The cut that reads a text whole.
 const WHOLE: Cut = Cut { whole_up_to: i64::MAX as usize, prefix: 0 };
 
-/// The columns [`addressed`] reads, before the mark.
-const ADDRESSED_COLUMNS: &str = "m.id, m.recipient, m.recipient_side, m.project_id, m.intent_id, m.thread_root, m.author, m.order_no, m.void_at IS NOT NULL";
+/// The columns [`addressed`] reads.
+const ADDRESSED_COLUMNS: &str = "m.id, m.recipient, m.project_id, m.intent_id, m.thread_root, m.author, m.order_no, m.void_at IS NOT NULL";
 
-/// A message to an agent or a role: one with a side that answers for its recipient.
+/// A message to an agent or a role.
 const TO_AGENT: &str = "m.recipient IS NOT NULL AND m.recipient <> 'human'";
 
 fn addressed(conn: &Connection, sql: &str, args: impl rusqlite::Params) -> Result<Vec<Addressed>, Fault> {
-    type Raw = (String, String, String, String, Option<String>, Option<String>, String, Option<u32>, bool, i64);
+    type Raw = (String, String, String, Option<String>, Option<String>, String, Option<u32>, bool);
     let mut st = conn.prepare_cached(sql).map_err(fault)?;
     let raws = st
-        .query_map(args, |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?)))
+        .query_map(args, |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)))
         .map_err(fault)?
         .collect::<rusqlite::Result<Vec<Raw>>>()
         .map_err(fault)?;
     raws.into_iter()
-        .map(|(m, recipient, side, project, intent, root, author, order_no, void, mark)| {
+        .map(|(m, recipient, project, intent, root, author, order_no, void)| {
             let project = id(ProjectId::parse, &project)?;
             let channel = match &intent {
                 Some(i) => Channel::Intent(id(IntentId::parse, i)?),
@@ -290,13 +259,11 @@ fn addressed(conn: &Connection, sql: &str, args: impl rusqlite::Params) -> Resul
             Ok(Addressed {
                 message: id(MessageId::parse, &m)?,
                 recipient: recipient_of(&recipient)?,
-                side: side_of(&side)?,
                 project,
                 place: Place { channel, root: root.as_deref().map(|r| id(MessageId::parse, r)).transpose()? },
                 author: author_of(&author)?,
                 order_no: order_no.ok_or_else(|| broken("a message to an agent with no order number"))?,
                 void,
-                mark: Seen(mark),
             })
         })
         .collect()
@@ -304,9 +271,6 @@ fn addressed(conn: &Connection, sql: &str, args: impl rusqlite::Params) -> Resul
 
 impl Port for Sqlite {
     fn put_message(&self, _: Own, unit: &mut Unit<'_>, m: &NewMessage<'_>) -> Result<MessageId, Fault> {
-        if (*unit.side() == Side::Project) != m.ord.is_some() {
-            return Err(refused("a message written for the project's side has an ord, and no other message has one"));
-        }
         let conn = unit.conn();
         if let Some(root) = m.root {
             let main: bool = conn
@@ -320,15 +284,14 @@ impl Port for Sqlite {
         let id = id(MessageId::parse, &workriver_unit::new_id())?;
         let at = now(conn)?;
         conn.prepare_cached(
-            "INSERT INTO message(id, owner, created_at, project_id, intent_id, thread_root, author,
-                                 kind, text, record_kind, record_id, recipient, recipient_side, ord, void_at, order_no, pos)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, NULL, ?15,
-                     (SELECT coalesce(max(pos), 0) + 1 FROM message INDEXED BY message_channel WHERE project_id = ?4 AND intent_id IS ?5))",
+            "INSERT INTO message(id, created_at, project_id, intent_id, thread_root, author,
+                                 kind, text, record_kind, record_id, recipient, void_at, order_no, pos)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, NULL, ?12,
+                     (SELECT coalesce(max(pos), 0) + 1 FROM message INDEXED BY message_channel WHERE project_id = ?3 AND intent_id IS ?4))",
         )
         .and_then(|mut st| {
             st.execute(params![
                 id.as_str(),
-                unit.owner(),
                 at,
                 m.channel.project.as_str(),
                 m.channel.intent.as_ref().map(|i| i.as_str()),
@@ -339,8 +302,6 @@ impl Port for Sqlite {
                 m.record.map(|r| r.kind.as_str()),
                 m.record.map(|r| r.id.as_str()),
                 m.recipient.map(Recipient::code),
-                m.side.map(owner),
-                m.ord,
                 m.order_no,
             ])
         })
@@ -385,32 +346,14 @@ impl Port for Sqlite {
             opt(place.channel.intent.as_ref().map(|i| i.as_str())),
             opt(place.root.as_ref().map(|r| r.as_str())),
             int(after),
-            text(hub()),
             int(n as i64),
         ];
         messages(view.conn(), &unread_rows_sql(), &args)
     }
 
-    fn addressed(&self, _: Own, view: &View<'_>, side: &Side, source: Source, from: Option<Seen>, limit: u32) -> Result<Vec<Addressed>, Fault> {
-        let sql = match source {
-            Source::Project => format!("SELECT {ADDRESSED_COLUMNS}, m.ord FROM message m INDEXED BY message_side WHERE m.recipient_side = ?1 AND m.ord > ?2 AND {TO_AGENT} ORDER BY m.ord LIMIT ?3"),
-            Source::Machine => format!("SELECT {ADDRESSED_COLUMNS}, m.rowid FROM message m INDEXED BY message_side WHERE m.recipient_side = ?1 AND m.ord IS NULL AND m.rowid > ?2 AND {TO_AGENT} ORDER BY m.rowid LIMIT ?3"),
-        };
-        let from = from.map_or(i64::MIN, |s| s.0);
-        addressed(view.conn(), &sql, params![owner(side), from, limit])
-    }
-
     fn addressed_one(&self, _: Own, view: &View<'_>, id: &MessageId) -> Result<Option<Addressed>, Fault> {
-        let sql = format!("SELECT {ADDRESSED_COLUMNS}, coalesce(m.ord, m.rowid) FROM message m WHERE m.id = ?1 AND {TO_AGENT}");
+        let sql = format!("SELECT {ADDRESSED_COLUMNS} FROM message m WHERE m.id = ?1 AND {TO_AGENT}");
         Ok(addressed(view.conn(), &sql, params![id.as_str()])?.pop())
-    }
-
-    fn voided(&self, _: Own, view: &View<'_>, side: &Side, after: Option<&MessageId>, limit: u32) -> Result<Vec<Addressed>, Fault> {
-        let sql = format!(
-            "SELECT {ADDRESSED_COLUMNS}, coalesce(m.ord, m.rowid) FROM message m INDEXED BY message_voided
-              WHERE m.recipient_side = ?1 AND m.void_at IS NOT NULL AND m.id > ?2 AND {TO_AGENT} ORDER BY m.id LIMIT ?3"
-        );
-        addressed(view.conn(), &sql, params![owner(side), after.map_or("", |a| a.as_str()), limit])
     }
 
     fn void(&self, _: Own, unit: &mut Unit<'_>, id: &MessageId) -> Result<(), Fault> {
@@ -424,12 +367,12 @@ impl Port for Sqlite {
         let conn = unit.conn();
         let at = now(conn)?;
         conn.prepare_cached(
-            "INSERT INTO chat_read(project_id, intent_id, thread_root, owner, created_at, updated_at, upto)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6)
-             ON CONFLICT(project_id, intent_id, thread_root, owner) DO UPDATE SET upto = excluded.upto, updated_at = excluded.updated_at
+            "INSERT INTO chat_read(project_id, intent_id, thread_root, created_at, updated_at, upto)
+             VALUES (?1, ?2, ?3, ?4, ?4, ?5)
+             ON CONFLICT(project_id, intent_id, thread_root) DO UPDATE SET upto = excluded.upto, updated_at = excluded.updated_at
               WHERE excluded.upto > chat_read.upto",
         )
-        .and_then(|mut st| st.execute(params![channel.project.as_str(), intent_text(channel), root.map_or("", |r| r.as_str()), unit.owner(), at, upto]))
+        .and_then(|mut st| st.execute(params![channel.project.as_str(), intent_text(channel), root.map_or("", |r| r.as_str()), at, upto]))
         .map_err(fault)?;
         Ok(())
     }
@@ -457,7 +400,7 @@ impl Port for Sqlite {
             .prepare_cached(UNREAD_IN)
             .and_then(|mut st| {
                 st.query_row(
-                    params![place.channel.project.as_str(), place.channel.intent.as_ref().map(|i| i.as_str()), place.root.as_ref().map(|r| r.as_str()), hub()],
+                    params![place.channel.project.as_str(), place.channel.intent.as_ref().map(|i| i.as_str()), place.root.as_ref().map(|r| r.as_str())],
                     |r| r.get(0),
                 )
             })
@@ -466,9 +409,8 @@ impl Port for Sqlite {
 
     fn watch(&self, _: Own, f: Box<dyn Fn(ChatChanged) + Send + Sync>) {
         self.on_commit(move |tables| {
-            let changed = changed(tables);
-            if changed.any() {
-                f(changed);
+            if Table::any_changed(TABLES, tables) {
+                f(ChatChanged { messages: tables.iter().any(|t| t.eq_ignore_ascii_case(MESSAGE.name)) });
             }
         });
     }
@@ -522,16 +464,15 @@ const UNREAD: &str = "recipient = 'human'";
 /// A place of the unread index, in its order.
 const PLACE: &str = "project_id, intent_id, thread_root";
 
-/// The user's messages of a place (`?3` to `?5`) after their read position there (read by
-/// `?7`, `hub`) and after `?6`, by `pos`, on the unread index: the larger of the two bounds
-/// the search.
+/// The user's messages of a place (`?3` to `?5`) after their read position there and after
+/// `?6`, by `pos`, on the unread index: the larger of the two bounds the search.
 fn unread_rows_sql() -> String {
     format!(
         "SELECT {COLUMNS} FROM message m INDEXED BY message_unread
           WHERE m.{UNREAD} AND m.project_id = ?3 AND m.intent_id IS ?4 AND m.thread_root IS ?5
             AND m.pos > max(?6, coalesce((SELECT r.upto FROM chat_read r
-                                           WHERE r.project_id = ?3 AND r.intent_id = coalesce(?4, '') AND r.thread_root = coalesce(?5, '') AND r.owner = ?7), 0))
-          ORDER BY m.pos LIMIT ?8"
+                                           WHERE r.project_id = ?3 AND r.intent_id = coalesce(?4, '') AND r.thread_root = coalesce(?5, '')), 0))
+          ORDER BY m.pos LIMIT ?7"
     )
 }
 
@@ -571,20 +512,7 @@ fn mention_after_args(at: &MentionPlace) -> Vec<Value> {
 const UNREAD_IN: &str = "SELECT count(*) FROM message m INDEXED BY message_unread
       WHERE m.recipient = 'human' AND m.project_id = ?1 AND m.intent_id IS ?2 AND m.thread_root IS ?3
         AND m.pos > coalesce((SELECT r.upto FROM chat_read r
-                               WHERE r.project_id = ?1 AND r.intent_id = coalesce(?2, '') AND r.thread_root = coalesce(?3, '') AND r.owner = ?4), 0)";
-
-/// The one mapping from the tables a commit changed to chat's notice.
-fn changed(tables: &[&str]) -> ChatChanged {
-    let mut n = ChatChanged::default();
-    for t in tables {
-        match t.to_ascii_lowercase().as_str() {
-            "message" => n.messages = true,
-            "chat_read" => n.read_positions = true,
-            _ => {}
-        }
-    }
-    n
-}
+                               WHERE r.project_id = ?1 AND r.intent_id = coalesce(?2, '') AND r.thread_root = coalesce(?3, '')), 0)";
 
 #[cfg(test)]
 mod tests {
@@ -618,19 +546,17 @@ mod tests {
 
     const P: &str = "0193a000-0000-7000-8000-0000000000d1";
     const I: &str = "0193a000-0000-7000-8000-0000000000e1";
-    const X: &str = "0193a000-0000-7000-8000-0000000000bb";
     const WORKER: &str = "agent:0193a000-0000-7000-8000-0000000000f1";
 
     /// `n` messages of one intent channel's main line, `pos` 1 to `n`. With `mentions`, each
-    /// is the team's, for the user; else each is an input written in P for a worker on X.
+    /// is the team's, for the user; else each is an input written in P for a worker.
     fn channel(c: &Connection, n: i64, mentions: bool) {
         c.execute(
             "WITH RECURSIVE s(k) AS (SELECT 1 UNION ALL SELECT k + 1 FROM s WHERE k < ?1)
-             INSERT INTO message(id, owner, created_at, project_id, intent_id, author, kind, text, recipient, recipient_side, ord, pos)
-             SELECT printf('0193a000-0000-7000-8000-%012x', k), CASE WHEN ?4 THEN ?3 ELSE 'hub' END, '2026-12-01T00:00:00.000Z', ?2, ?5,
-                    'human', 'text', 'hi', CASE WHEN ?4 THEN 'human' ELSE ?6 END,
-                    CASE WHEN ?4 THEN NULL ELSE ?3 END, CASE WHEN ?4 THEN NULL ELSE k END, k FROM s",
-            params![n, P, X, mentions, I, WORKER],
+             INSERT INTO message(id, created_at, project_id, intent_id, author, kind, text, recipient, pos)
+             SELECT printf('0193a000-0000-7000-8000-%012x', k), '2026-12-01T00:00:00.000Z', ?2, ?4,
+                    'human', 'text', 'hi', CASE WHEN ?3 THEN 'human' ELSE ?5 END, k FROM s",
+            params![n, P, mentions, I, WORKER],
         )
         .unwrap();
     }
@@ -673,8 +599,8 @@ mod tests {
         for n in [60, 60_000] {
             let c = db();
             channel(&c, n, true);
-            c.execute("INSERT INTO chat_read VALUES (?1, ?2, '', 'hub', 'then', 'now', ?3)", params![P, I, n]).unwrap();
-            let args = [text(P), text(I), Value::Null, text("hub")];
+            c.execute("INSERT INTO chat_read VALUES (?1, ?2, '', 'then', 'now', ?3)", params![P, I, n]).unwrap();
+            let args = [text(P), text(I), Value::Null];
             let count: u32 = c.query_row(UNREAD_IN, params_from_iter(args.clone()), |r| r.get(0)).unwrap();
             assert_eq!(count, 0);
             let first = steps(&c, &format!("SELECT {PLACE} FROM message INDEXED BY message_unread WHERE {UNREAD} ORDER BY {PLACE} LIMIT 1"), &[]);
@@ -702,8 +628,8 @@ mod tests {
         let root = "0193a000-0000-7000-8000-000000000099";
         for (k, (project, intent, thread)) in [(P, None, None), (P, None, Some(root)), (P, Some(I), None), (P, Some(I), Some(root)), (other, None, None)].into_iter().enumerate() {
             c.execute(
-                "INSERT INTO message(id, owner, created_at, project_id, intent_id, thread_root, author, kind, text, recipient, pos)
-                 VALUES (printf('0193a000-0000-7000-8000-%012x', ?1), 'hub', 'now', ?2, ?3, ?4, 'system', 'text', 'hi', 'human', ?1)",
+                "INSERT INTO message(id, created_at, project_id, intent_id, thread_root, author, kind, text, recipient, pos)
+                 VALUES (printf('0193a000-0000-7000-8000-%012x', ?1), 'now', ?2, ?3, ?4, 'system', 'text', 'hi', 'human', ?1)",
                 params![k as i64 + 1, project, intent, thread],
             )
             .unwrap();
@@ -722,21 +648,6 @@ mod tests {
         assert_eq!(next(Some(I), None, P), Some((P.into(), s(I), s(root))));
         assert_eq!(next(Some(I), Some(root), P), Some((other.into(), None, None)));
         assert_eq!(next(None, None, other), None);
-    }
-
-    #[test]
-    fn what_arrived_on_a_side_is_read_from_its_mark_on_the_side_index() {
-        let mut seen = Vec::new();
-        for n in [60, 60_000] {
-            let c = db();
-            channel(&c, n, false);
-            let sql = format!("SELECT {ADDRESSED_COLUMNS}, m.ord FROM message m INDEXED BY message_side WHERE m.recipient_side = ?1 AND m.ord > ?2 AND {TO_AGENT} ORDER BY m.ord LIMIT ?3");
-            assert!(!plan(&c, &sql).contains("TEMP B-TREE"), "{}", plan(&c, &sql));
-            seen.push(steps(&c, &sql, &[text(X), int(n - 50), int(50)]));
-            let all = steps(&c, &sql, &[text(X), int(i64::MIN), int(50)]);
-            assert!(all < 2_000, "50 messages of the side read in {all} steps");
-        }
-        assert!(seen[1] - seen[0] < 10, "steps from a mark with 60 and 60,000 before it: {seen:?}");
     }
 
     /// A page of a place seeks the place index by `pos`, back and forward, and costs the same
@@ -804,9 +715,9 @@ mod tests {
         for n in [60, 60_000] {
             let c = db();
             channel(&c, n, true);
-            c.execute("INSERT INTO chat_read VALUES (?1, ?2, '', 'hub', 'then', 'now', ?3)", params![P, I, n - 5]).unwrap();
+            c.execute("INSERT INTO chat_read VALUES (?1, ?2, '', 'then', 'now', ?3)", params![P, I, n - 5]).unwrap();
             let [prefix, whole] = cut_args(WHOLE);
-            let args = [prefix, whole, text(P), text(I), Value::Null, int(0), text("hub"), int(50)];
+            let args = [prefix, whole, text(P), text(I), Value::Null, int(0), int(50)];
             let rows: Vec<i64> = c.prepare(&unread_rows_sql()).unwrap().query_map(params_from_iter(args.clone()), |r| r.get("pos")).unwrap().map(Result::unwrap).collect();
             assert_eq!(rows, ((n - 4)..=n).collect::<Vec<_>>());
             seen.push(steps(&c, &unread_rows_sql(), &args));
@@ -853,10 +764,4 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_notice_names_what_changed() {
-        assert_eq!(changed(&["message"]), ChatChanged { messages: true, ..Default::default() });
-        assert_eq!(changed(&["chat_read", "task"]), ChatChanged { read_positions: true, ..Default::default() });
-        assert_eq!(changed(&["task"]), ChatChanged::default());
-    }
 }

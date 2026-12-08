@@ -180,8 +180,8 @@ async fn sign_in(State(e): State<Arc<Entry>>, body: Bytes) -> Answer {
     if !good {
         return Err(Refusal::not_authenticated("http.bad_code", "this code is not one this service gave, is used, or is older than a minute: run `open` again"));
     }
-    let (b, me) = (e.parts.b, e.parts.me);
-    let token = blocking(move || Ok(access::sign_in(b, me)?)).await?;
+    let b = e.parts.b;
+    let token = blocking(move || Ok(access::sign_in(b)?)).await?;
     Ok(axum::Json(json!({"token": token.expose()})))
 }
 
@@ -190,7 +190,7 @@ async fn sign_in(State(e): State<Arc<Entry>>, body: Bytes) -> Answer {
 async fn sign_out(State(e): State<Arc<Entry>>, called: Called) -> Answer {
     blocking(move || {
         the_user(&e, &called)?;
-        let ended = access::sign_out(e.parts.b, e.parts.me, &called.token)?;
+        let ended = access::sign_out(e.parts.b, &called.token)?;
         e.changes.end_session(&called.token);
         Ok(axum::Json(json!({"signed_out": ended})))
     })

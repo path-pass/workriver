@@ -15,12 +15,12 @@ use serde_json::{Value, json};
 use workriver_store::Sqlite;
 use workriver_unit::Backend;
 
-use super::Entry;
+use super::{Entry, tell};
 use super::answer::{Answer, Called, Refusal, blocking, receipt};
 use super::projects::body;
 use super::wire::{self, id, word};
 use crate::access::Error;
-use crate::agents::{CloseAccepted, Event, More, Stopping};
+use crate::agents::{CloseAccepted, Stopping};
 use crate::ids::{AgentId, FindingId, IntentId, LineId, MergeRequestId, RepositoryId, TaskId};
 use crate::merges::{self, Way};
 use crate::views;
@@ -130,13 +130,6 @@ fn agent_now(e: &Entry, called: &Called, agent: &AgentId, more: Value) -> Answer
     now(e, "agent", agent.as_str(), more, |b, v| Ok(wire::agent_parts(&views::agent(b, v, &called.caller, agent)?)))
 }
 
-/// The sidecars a stop or a close is told to, by the queue (delivery.md 1).
-fn tell(e: &Entry, more: More) {
-    if !more.is_empty() {
-        e.handle.put(Event::More { agents: more.into_iter().collect() });
-    }
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct HandoffIn {
@@ -148,7 +141,8 @@ async fn finish(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Stri
     let id = intent_id(&id)?;
     let x: HandoffIn = body(&b)?;
     blocking(move || {
-        let handoff = e.parts.work.finish_team(&called.caller, &id, &x.handoff)?;
+        let (handoff, more) = e.parts.work.finish_team(&called.caller, &id, &x.handoff)?;
+        tell(&e, more);
         team_now(&e, &called, &id, json!({"handoff": handoff.as_str()}))
     })
     .await
@@ -207,7 +201,8 @@ async fn close_line(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<
     let id = line_id(&id)?;
     let x: HandoffIn = body(&b)?;
     blocking(move || {
-        let handoff = e.parts.work.close_line(&called.caller, &id, &x.handoff)?;
+        let (handoff, more) = e.parts.work.close_line(&called.caller, &id, &x.handoff)?;
+        tell(&e, more);
         line_now(&e, &called, &id, json!({"handoff": handoff.as_str()}))
     })
     .await
@@ -303,7 +298,7 @@ async fn assign(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Stri
     let x: AssignIn = body(&b)?;
     let agent = agent_id(&x.agent)?;
     blocking(move || {
-        e.parts.work.assign(&called.caller, &id, &agent)?;
+        tell(&e, e.parts.work.assign(&called.caller, &id, &agent)?);
         task_now(&e, &called, &id, json!({}))
     })
     .await
@@ -331,7 +326,8 @@ async fn assign_new(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<
     let id = task_id(&id)?;
     let new: NewWorker = body::<WorkerIn>(&b)?.into();
     blocking(move || {
-        let made = e.parts.work.assign_new(&called.caller, &id, &new)?;
+        let (made, more) = e.parts.work.assign_new(&called.caller, &id, &new)?;
+        tell(&e, more);
         task_now(&e, &called, &id, json!({"agent": made.as_str()}))
     })
     .await
@@ -351,7 +347,7 @@ async fn drop_task(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<S
 async fn start_task(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer {
     let id = task_id(&id)?;
     blocking(move || {
-        e.parts.work.start_task(&called.caller, &id)?;
+        tell(&e, e.parts.work.start_task(&called.caller, &id)?);
         task_now(&e, &called, &id, json!({}))
     })
     .await
@@ -381,7 +377,8 @@ async fn deliver(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Str
     let findings = x.findings.into_iter().map(|f| Ok(NewFinding { level: one_of(&f.level, &[Level::P1, Level::P2, Level::P3], "finding level")?, text: f.text })).collect::<Result<_, Refusal>>()?;
     let d = Delivery { note: x.note, findings, reviewed_sha: x.reviewed_sha };
     blocking(move || {
-        let found = e.parts.work.deliver(&called.caller, &id, &d)?;
+        let (found, more) = e.parts.work.deliver(&called.caller, &id, &d)?;
+        tell(&e, more);
         task_now(&e, &called, &id, json!({"findings_made": found.iter().map(|f| f.as_str()).collect::<Vec<_>>()}))
     })
     .await
@@ -454,7 +451,8 @@ async fn request_merge(State(e): State<Arc<Entry>>, called: Called, Path(id): Pa
     let id = line_id(&id)?;
     let x: RequestIn = body(&b)?;
     blocking(move || {
-        let made = e.parts.merges.request(&called.caller, &id, &x.branch, &x.head_sha)?;
+        let (made, more) = e.parts.merges.request(&called.caller, &id, &x.branch, &x.head_sha)?;
+        tell(&e, more);
         merge_now(&e, &called, &made)
     })
     .await
@@ -483,7 +481,7 @@ async fn merged(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Stri
     let x: DoneIn = body(&b)?;
     let how = one_of(&x.how, &[Way::FastForward, Way::MergeCommit, Way::Other], "way of merging")?;
     blocking(move || {
-        e.parts.merges.done(&called.caller, &id, &x.sha, how)?;
+        tell(&e, e.parts.merges.done(&called.caller, &id, &x.sha, how)?);
         merge_now(&e, &called, &id)
     })
     .await
@@ -494,7 +492,7 @@ async fn merge_failed(State(e): State<Arc<Entry>>, called: Called, Path(id): Pat
     let id = merge_id(&id)?;
     let x: NoteIn = body(&b)?;
     blocking(move || {
-        e.parts.merges.failed(&called.caller, &id, &x.text)?;
+        tell(&e, e.parts.merges.failed(&called.caller, &id, &x.text)?);
         merge_now(&e, &called, &id)
     })
     .await

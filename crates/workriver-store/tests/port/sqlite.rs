@@ -10,7 +10,7 @@ use super::tally::TallyStore;
 
 impl NotesStore for Sqlite {
     fn put_note(&self, unit: &mut Unit<'_>, note: &Note) -> Result<(), Fault> {
-        unit.conn().execute("INSERT INTO note(id, owner, text) VALUES (?1, ?2, ?3)", params![note.id, unit.owner(), note.text]).map_err(fault)?;
+        unit.conn().execute("INSERT INTO note(id, text) VALUES (?1, ?2)", params![note.id, note.text]).map_err(fault)?;
         Ok(())
     }
 
@@ -26,9 +26,9 @@ impl TallyStore for Sqlite {
     fn bump(&self, unit: &mut Unit<'_>, name: &str) -> Result<i64, Fault> {
         unit.conn()
             .query_row(
-                "INSERT INTO counter(name, owner, next) VALUES (?1, ?2, 1)
-                 ON CONFLICT(name, owner) DO UPDATE SET next = next + 1 RETURNING next",
-                params![name, unit.owner()],
+                "INSERT INTO counter(name, next) VALUES (?1, 1)
+                 ON CONFLICT(name) DO UPDATE SET next = next + 1 RETURNING next",
+                [name],
                 |r| r.get(0),
             )
             .map_err(fault)

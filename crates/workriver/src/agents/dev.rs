@@ -9,8 +9,7 @@ use workriver_unit::Fault;
 use super::store::{Agent, Harness};
 use super::{AgentsStore, O};
 
-/// Writes `a` as its machine's record, made or replaced whole: the unit must be opened for
-/// `a.machine`'s side.
+/// Writes `a` as its machine's record, made or replaced whole.
 pub fn put_agent<B: AgentsStore>(b: &B, unit: &mut B::Unit<'_>, a: &Agent) -> Result<(), Fault> {
     if b.agent(O, B::view(unit), &a.id)?.is_some() { b.update_agent(O, unit, a) } else { b.insert_agent(O, unit, a) }
 }

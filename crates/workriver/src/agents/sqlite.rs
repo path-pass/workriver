@@ -1,48 +1,45 @@
 //! The SQLite adapter of `agents`: the only code of `agents` that names the store, SQL, a
 //! table or a column. It creates and registers `agent`, `machine_harness` and `reminder`,
-//! each a machine stream's (data.md 2 and 6.2). An agent's machine is its `machine_id`, a
-//! harness row's its `machine_id` (services.md 11.3 step 1); `owner` is the stream that
-//! wrote the row and says nothing of a machine.
+//! each about one machine (data.md 2 and 6.2). An agent's machine is its `machine_id`, a
+//! harness row's its `machine_id` (services.md 11.3 step 1).
 
 use std::time::SystemTime;
 
 use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params, params_from_iter, types::Value};
-use workriver_store::{Sqlite, Streams, Table, Unit, View, fault};
-use workriver_unit::{Fault, FaultKind, Side};
+use workriver_store::{Sqlite, Table, Unit, View, fault};
+use workriver_unit::{Fault, FaultKind};
 
-use super::store::{Agent, AgentState, AgentsChanged, By, Harness, Own, Port, Position, Quota, Reminder, Stuck};
+use super::store::{Agent, AgentState, By, Harness, Own, Port, Position, Quota, Reminder, Stuck};
 use crate::access::Role;
 use crate::ids::{AgentId, IntentId, MachineId, ProjectId, TaskId};
 
 const AGENT: Table = Table {
     name: "agent",
     columns: &[
-        "id", "owner", "created_at", "updated_at", "project_id", "intent_id", "role", "machine_id", "name", "harness", "model", "dir", "runs_model", "runs_version", "session",
+        "id", "created_at", "updated_at", "project_id", "intent_id", "role", "machine_id", "name", "harness", "model", "dir", "runs_model", "runs_version", "session",
         "generation", "turn", "state", "state_since", "quota_until", "started_by", "closed_generation", "close_outcome", "start_error",
         "launch_try", "blind_task_id", "ended_turn",
     ],
     key: &["id"],
-    streams: Streams::Machine,
 };
 const MACHINE_HARNESS: Table = Table {
     name: "machine_harness",
     columns: &[
-        "machine_id", "harness", "owner", "created_at", "updated_at", "path", "version", "models", "seen_at", "passed_version", "check_result", "check_summary", "checked_at",
+        "machine_id", "harness", "created_at", "updated_at", "path", "version", "models", "seen_at", "passed_version", "check_result", "check_summary", "checked_at",
         "quota", "quota_until", "quota_seen_at",
     ],
-    key: &["machine_id", "harness", "owner"],
-    streams: Streams::Machine,
+    key: &["machine_id", "harness"],
 };
-const REMINDER: Table = Table { name: "reminder", columns: &["subject_id", "kind", "stage", "idle_since", "owner", "created_at"], key: &["subject_id", "kind", "stage", "idle_since", "owner"], streams: Streams::Machine };
+const REMINDER: Table = Table { name: "reminder", columns: &["subject_id", "kind", "stage", "idle_since", "created_at"], key: &["subject_id", "kind", "stage", "idle_since"] };
 
-/// The synced tables `agents` registers at schema version 1.
+/// The tables `agents` registers at schema version 1.
 pub const V1: &[Table] = &[AGENT, MACHINE_HARNESS, REMINDER];
 
 /// Schema version 1 of `agents`' tables.
 pub fn v1(conn: &Connection) -> SqlResult<()> {
     conn.execute_batch(
         "CREATE TABLE agent(
-            id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             project_id TEXT NOT NULL, intent_id TEXT, role TEXT NOT NULL, machine_id TEXT NOT NULL, name TEXT NOT NULL, harness TEXT NOT NULL, model TEXT,
             dir TEXT NOT NULL, runs_model TEXT, runs_version TEXT, session TEXT, generation INTEGER NOT NULL, turn INTEGER NOT NULL,
             state TEXT NOT NULL, state_since TEXT NOT NULL, quota_until TEXT, started_by TEXT NOT NULL,
@@ -51,14 +48,14 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
          CREATE INDEX agent_project ON agent(project_id, created_at, id);
          CREATE INDEX agent_state ON agent(machine_id, state);
          CREATE TABLE machine_harness(
-            machine_id TEXT NOT NULL, harness TEXT NOT NULL, owner TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            machine_id TEXT NOT NULL, harness TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             path TEXT, version TEXT, models TEXT, seen_at TEXT NOT NULL, passed_version TEXT, check_result TEXT, check_summary TEXT,
             checked_at TEXT, quota TEXT NOT NULL, quota_until TEXT, quota_seen_at TEXT,
-            PRIMARY KEY (machine_id, harness, owner));
+            PRIMARY KEY (machine_id, harness));
          CREATE TABLE reminder(
-            subject_id TEXT NOT NULL, kind TEXT NOT NULL, stage INTEGER NOT NULL, idle_since TEXT NOT NULL, owner TEXT NOT NULL,
-            created_at TEXT NOT NULL, PRIMARY KEY (subject_id, kind, stage, idle_since, owner));
-         CREATE TABLE agent_position(agent_id TEXT NOT NULL, stream TEXT NOT NULL, generation INTEGER NOT NULL, file TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (agent_id, stream));
+            subject_id TEXT NOT NULL, kind TEXT NOT NULL, stage INTEGER NOT NULL, idle_since TEXT NOT NULL,
+            created_at TEXT NOT NULL, PRIMARY KEY (subject_id, kind, stage, idle_since));
+         CREATE TABLE agent_position(agent_id TEXT NOT NULL PRIMARY KEY, generation INTEGER NOT NULL, file TEXT NOT NULL, seq INTEGER NOT NULL);
          CREATE TABLE agent_stuck(agent_id TEXT NOT NULL PRIMARY KEY, file TEXT NOT NULL, generation INTEGER NOT NULL, seq INTEGER NOT NULL, bindings INTEGER NOT NULL, error TEXT NOT NULL);",
     )
 }
@@ -74,14 +71,6 @@ fn one(changed: usize, table: &str) -> Result<(), Fault> {
         1 => Ok(()),
         n => Err(Fault::new(FaultKind::Broken, format!("an update of one {table} row changed {n}"))),
     }
-}
-
-/// The record's machine must be the one the unit writes for.
-fn own(unit: &Unit<'_>, table: &str, machine: &MachineId) -> Result<(), Fault> {
-    if unit.owner() != machine.as_str() {
-        return Err(Fault::new(FaultKind::Refused, format!("a {table} of machine {machine} written in a unit of another side")));
-    }
-    Ok(())
 }
 
 fn id<T, E>(table: &str, s: &str, parse: impl Fn(&str) -> Result<T, E>) -> Result<T, Fault> {
@@ -125,15 +114,6 @@ fn by_text(b: &By) -> String {
         By::Human => "human".into(),
         By::Workriver => "workriver".into(),
         By::Agent(a) => a.to_string(),
-    }
-}
-
-/// The name of a stream in `agent_position`: an agent writes its own machine's stream, and a
-/// manager P's too.
-fn stream_name(s: &Side) -> &'static str {
-    match s {
-        Side::Machine(_) => "machine",
-        Side::Project => "project",
     }
 }
 
@@ -285,14 +265,13 @@ impl Port for Sqlite {
         unit.conn()
             .execute(
                 &format!(
-                    "INSERT INTO agent(id, owner, created_at, updated_at, project_id, intent_id, role, name, harness, model, dir, runs_model, runs_version, session,
+                    "INSERT INTO agent(id, created_at, updated_at, project_id, intent_id, role, name, harness, model, dir, runs_model, runs_version, session,
                         generation, turn, state, state_since, quota_until, started_by, closed_generation, close_outcome, start_error, launch_try, blind_task_id, ended_turn,
                         machine_id)
-                     VALUES (?1, ?2, {NOW}, {NOW}, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)"
+                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)"
                 ),
                 params![
                     a.id.as_str(),
-                    unit.owner(),
                     a.project.as_str(),
                     a.intent.as_ref().map(|i| i.as_str()),
                     role_text(a.role),
@@ -329,8 +308,8 @@ impl Port for Sqlite {
                 &format!(
                     "UPDATE agent SET updated_at = {NOW}, name = ?2, harness = ?3, model = ?4, dir = ?5, runs_model = ?6, runs_version = ?7, session = ?8,
                         generation = ?9, turn = ?10, state = ?11, state_since = ?12, quota_until = ?13, started_by = ?14,
-                        closed_generation = ?15, close_outcome = ?16, start_error = ?17, launch_try = ?19, ended_turn = ?20
-                     WHERE id = ?1 AND owner = ?18"
+                        closed_generation = ?15, close_outcome = ?16, start_error = ?17, launch_try = ?18, ended_turn = ?19
+                     WHERE id = ?1"
                 ),
                 params![
                     a.id.as_str(),
@@ -350,7 +329,6 @@ impl Port for Sqlite {
                     a.closed_generation,
                     a.close_outcome,
                     a.start_error,
-                    unit.owner(),
                     a.launch_try,
                     a.ended_turn,
                 ],
@@ -424,7 +402,6 @@ impl Port for Sqlite {
         let values = params![
             h.machine.as_str(),
             h.harness,
-            unit.owner(),
             h.path,
             h.version,
             h.models,
@@ -441,9 +418,9 @@ impl Port for Sqlite {
             .conn()
             .execute(
                 &format!(
-                    "UPDATE machine_harness SET updated_at = {NOW}, path = ?4, version = ?5, models = ?6, seen_at = ?7, passed_version = ?8, check_result = ?9,
-                        check_summary = ?10, checked_at = ?11, quota = ?12, quota_until = ?13, quota_seen_at = ?14
-                     WHERE machine_id = ?1 AND harness = ?2 AND owner = ?3"
+                    "UPDATE machine_harness SET updated_at = {NOW}, path = ?3, version = ?4, models = ?5, seen_at = ?6, passed_version = ?7, check_result = ?8,
+                        check_summary = ?9, checked_at = ?10, quota = ?11, quota_until = ?12, quota_seen_at = ?13
+                     WHERE machine_id = ?1 AND harness = ?2"
                 ),
                 values,
             )
@@ -452,9 +429,9 @@ impl Port for Sqlite {
             unit.conn()
                 .execute(
                     &format!(
-                        "INSERT INTO machine_harness(machine_id, harness, owner, created_at, updated_at, path, version, models, seen_at, passed_version, check_result,
+                        "INSERT INTO machine_harness(machine_id, harness, created_at, updated_at, path, version, models, seen_at, passed_version, check_result,
                             check_summary, checked_at, quota, quota_until, quota_seen_at)
-                         VALUES (?1, ?2, ?3, {NOW}, {NOW}, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)"
+                         VALUES (?1, ?2, {NOW}, {NOW}, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)"
                     ),
                     values,
                 )
@@ -473,8 +450,8 @@ impl Port for Sqlite {
         let found = view
             .conn()
             .query_row(
-                "SELECT 1 FROM reminder WHERE subject_id = ?1 AND kind = ?2 AND stage = ?3 AND idle_since = ?4 AND owner = ?5",
-                params![r.subject, r.kind, r.stage, time(r.idle_since), r.machine.as_str()],
+                "SELECT 1 FROM reminder WHERE subject_id = ?1 AND kind = ?2 AND stage = ?3 AND idle_since = ?4",
+                params![r.subject, r.kind, r.stage, time(r.idle_since)],
                 |_| Ok(()),
             )
             .optional()
@@ -483,20 +460,19 @@ impl Port for Sqlite {
     }
 
     fn put_reminder(&self, _: Own, unit: &mut Unit<'_>, r: &Reminder) -> Result<(), Fault> {
-        own(unit, "reminder", &r.machine)?;
         unit.conn()
             .execute(
-                &format!("INSERT INTO reminder(subject_id, kind, stage, idle_since, owner, created_at) VALUES (?1, ?2, ?3, ?4, ?5, {NOW})"),
-                params![r.subject, r.kind, r.stage, time(r.idle_since), unit.owner()],
+                &format!("INSERT INTO reminder(subject_id, kind, stage, idle_since, created_at) VALUES (?1, ?2, ?3, ?4, {NOW})"),
+                params![r.subject, r.kind, r.stage, time(r.idle_since)],
             )
             .map_err(fault)?;
         Ok(())
     }
 
-    fn position(&self, _: Own, view: &View<'_>, agent: &AgentId, stream: &Side) -> Result<Option<Position>, Fault> {
+    fn position(&self, _: Own, view: &View<'_>, agent: &AgentId) -> Result<Option<Position>, Fault> {
         view.conn()
-            .prepare_cached("SELECT generation, file, seq FROM agent_position WHERE agent_id = ?1 AND stream = ?2")
-            .and_then(|mut st| st.query_row(params![agent.as_str(), stream_name(stream)], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))).optional())
+            .prepare_cached("SELECT generation, file, seq FROM agent_position WHERE agent_id = ?1")
+            .and_then(|mut st| st.query_row(params![agent.as_str()], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))).optional())
             .map_err(fault)?
             .map(|(g, file, s)| {
                 let bad = |what| broken("agent_position", what);
@@ -505,14 +481,14 @@ impl Port for Sqlite {
             .transpose()
     }
 
-    fn put_position(&self, _: Own, unit: &mut Unit<'_>, agent: &AgentId, stream: &Side, p: &Position) -> Result<(), Fault> {
+    fn put_position(&self, _: Own, unit: &mut Unit<'_>, agent: &AgentId, p: &Position) -> Result<(), Fault> {
         let seq = i64::try_from(p.seq).map_err(|_| Fault::new(FaultKind::Refused, format!("an event position {} past what is stored", p.seq)))?;
         unit.conn()
             .prepare_cached(
-                "INSERT INTO agent_position(agent_id, stream, generation, file, seq) VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT(agent_id, stream) DO UPDATE SET generation = excluded.generation, file = excluded.file, seq = excluded.seq",
+                "INSERT INTO agent_position(agent_id, generation, file, seq) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(agent_id) DO UPDATE SET generation = excluded.generation, file = excluded.file, seq = excluded.seq",
             )
-            .and_then(|mut st| st.execute(params![agent.as_str(), stream_name(stream), p.generation, p.file, seq]))
+            .and_then(|mut st| st.execute(params![agent.as_str(), p.generation, p.file, seq]))
             .map_err(fault)?;
         Ok(())
     }
@@ -546,29 +522,13 @@ impl Port for Sqlite {
         Ok(())
     }
 
-    fn watch(&self, _: Own, f: Box<dyn Fn(AgentsChanged) + Send + Sync>) {
+    fn watch(&self, _: Own, f: Box<dyn Fn() + Send + Sync>) {
         self.on_commit(move |tables| {
-            if let Some(notice) = notice(tables) {
-                f(notice);
+            if Table::any_changed(V1, tables) {
+                f();
             }
         });
     }
-}
-
-/// The one mapping from changed tables to `agents`' notice.
-fn notice(tables: &[&str]) -> Option<AgentsChanged> {
-    let mut n = AgentsChanged::default();
-    let mut any = false;
-    for t in tables {
-        match t.to_ascii_lowercase().as_str() {
-            "agent" => n.agents = true,
-            "machine_harness" => n.harnesses = true,
-            "reminder" => n.reminders = true,
-            _ => continue,
-        }
-        any = true;
-    }
-    any.then_some(n)
 }
 
 #[cfg(test)]
@@ -581,81 +541,6 @@ mod tests {
     fn a_time_comes_back_as_it_was_stored() {
         let t = SystemTime::UNIX_EPOCH + Duration::from_micros(1_764_000_000_123_456);
         assert_eq!(parse_time("agent", &time(t)).unwrap(), t);
-    }
-
-    const A: &str = "0193a000-0000-7000-8000-00000000000a";
-    const B: &str = "0193a000-0000-7000-8000-00000000000b";
-
-    fn mid(s: &str) -> MachineId {
-        MachineId::parse(s).unwrap()
-    }
-
-    /// A store of `agents`' tables alone, for machine A: every unit it opens writes owner A.
-    fn store(dir: &std::path::Path) -> Sqlite {
-        use workriver_store::{Schema, Version};
-        let schema = Schema::new(vec![Version { tables: V1.to_vec(), step: v1 }]).unwrap();
-        Sqlite::open(&dir.join("db.sqlite"), &mid(A), &schema).unwrap()
-    }
-
-    const O: Own = Own(());
-
-    /// services.md 11.3 step 1: an agent's machine is its `machine_id`, not the `owner` of the
-    /// unit that wrote it. A row of machine B written in a unit of machine A is B's for every
-    /// read that names a machine.
-    #[test]
-    fn an_agents_machine_is_its_column_not_its_owner() {
-        use crate::ids::Fresh;
-        use workriver_unit::Backend;
-        let dir = tempfile::TempDir::new().unwrap();
-        let b = store(dir.path());
-        let project = ProjectId::new();
-        let m = crate::projects::Model { harness: "claude".into(), model: None };
-        let a = super::super::new_agent(AgentId::new(), &mid(B), &project, None, Role::Manager, "manager", &m, "d".into(), By::Workriver);
-        b.write(&Side::Machine(mid(A)), |u| b.insert_agent(O, u, &a)).unwrap();
-        b.write(&Side::Machine(mid(A)), |u| b.update_agent(O, u, &Agent { state: AgentState::Idle, ..a.clone() })).unwrap();
-        b.read(|v| {
-            assert_eq!(b.agent(O, v, &a.id)?.unwrap().machine, mid(B));
-            assert_eq!(b.in_states(O, v, &mid(B), &[AgentState::Idle])?.len(), 1);
-            assert!(b.in_states(O, v, &mid(A), &[AgentState::Idle])?.is_empty());
-            assert_eq!(b.open(O, v, &mid(B))?, vec![a.id.clone()]);
-            assert!(b.open(O, v, &mid(A))?.is_empty());
-            assert_eq!(b.managers(O, v, &mid(B))?.len(), 1);
-            assert!(b.managers(O, v, &mid(A))?.is_empty());
-            assert!(b.manager(O, v, &project, &mid(B))?.is_some());
-            assert!(b.manager(O, v, &project, &mid(A))?.is_none());
-            Ok::<_, Fault>(())
-        })
-        .unwrap();
-    }
-
-    /// The same for a harness row: its machine is its `machine_id`, whatever unit wrote it.
-    #[test]
-    fn a_harness_rows_machine_is_its_column_not_its_owner() {
-        use workriver_unit::Backend;
-        let dir = tempfile::TempDir::new().unwrap();
-        let b = store(dir.path());
-        let h = Harness {
-            machine: mid(B),
-            harness: "claude".into(),
-            path: Some("/bin/claude".into()),
-            version: None,
-            models: None,
-            seen_at: SystemTime::UNIX_EPOCH,
-            passed_version: None,
-            check_result: None,
-            check_summary: None,
-            checked_at: None,
-            quota: Quota::Ok,
-            quota_until: None,
-            quota_seen_at: None,
-        };
-        b.write(&Side::Machine(mid(A)), |u| b.put_harness(O, u, &h)).unwrap();
-        b.read(|v| {
-            assert_eq!(b.harnesses(O, v, &mid(B))?, vec![h.clone()]);
-            assert!(b.harnesses(O, v, &mid(A))?.is_empty());
-            Ok::<_, Fault>(())
-        })
-        .unwrap();
     }
 
     #[test]

@@ -236,7 +236,7 @@ async fn mark_read(State(e): State<Arc<Entry>>, called: Called, b: Bytes) -> Ans
     let at = place(Some(&m.place), m.root.as_ref())?;
     blocking(move || {
         let b = e.parts.b;
-        b.write(&e.parts.chat.read_positions_side(), |unit| {
+        b.write(|unit| {
             let p = called.caller.principal(B::view(unit))?;
             access::authorize(&p, access::Action::ChatMarkRead, &access::Target::none())?;
             let scope = chat::scope(&p)?;

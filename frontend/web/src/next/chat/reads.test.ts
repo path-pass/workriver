@@ -55,7 +55,7 @@ function service() {
 
 function reads(s: ReturnType<typeof service>, at?: string) {
   const seen: { held?: Held; error?: unknown }[] = []
-  // The reader's read once more, as the hub's reader does after the one in flight.
+  // The reader's read once more, as `Live`'s reader does after the one in flight.
   const r: Reads = new Reads({ read: s.read, again: () => void r.read(ALWAYS) }, at, (held, error) => seen.push({ held, error }))
   return { r, seen, last: () => seen[seen.length - 1]! }
 }

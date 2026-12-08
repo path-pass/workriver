@@ -2,7 +2,7 @@
 //! workriver-unit alone; workriver-unit's test `second_backend` compiles this file where no
 //! other crate is reachable.
 
-use workriver_unit::{Backend, Fault, Side};
+use workriver_unit::{Backend, Fault};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Note {
@@ -30,9 +30,9 @@ pub fn add<B: NotesStore>(b: &B, unit: &mut B::Unit<'_>, note: &Note) -> Result<
     Ok(true)
 }
 
-/// A command of its own: one unit for the side.
-pub fn write<B: NotesStore>(b: &B, side: &Side, note: &Note) -> Result<bool, Fault> {
-    b.write(side, |unit| add(b, unit, note))
+/// A command of its own: one unit.
+pub fn write<B: NotesStore>(b: &B, note: &Note) -> Result<bool, Fault> {
+    b.write(|unit| add(b, unit, note))
 }
 
 pub fn read<B: NotesStore>(b: &B, id: &str) -> Result<Option<Note>, Fault> {

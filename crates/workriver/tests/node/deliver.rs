@@ -1,10 +1,12 @@
 //! `delivery` over a [`World`]: the facts of its objects as a small model the test sets
 //! (what `agents` and `inputs` will answer: an agent's present generation, the closes that
 //! arrived (the delivery rows themselves), the requests that ended, the take-backs of things that are not messages), and its notices
-//! through chat, as `node` will put them together.
+//! through chat, as `node` will put them together. The world's posts write their delivery
+//! rows through it too.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use workriver::delivery::{self, Answer, Deliveries, Delivery, Kind, Object, Objects, Reason, State};
 use workriver::ids::{AgentId, ThingId};
@@ -18,7 +20,7 @@ use super::world::World;
 /// What the objects' owners would answer, as the test sets it.
 #[derive(Default)]
 pub struct Model {
-    /// Each agent's present generation; an agent not here is not on this side, unless
+    /// Each agent's present generation; an agent not here is not on this machine, unless
     /// `everyone` is set.
     pub present: HashMap<AgentId, u32>,
     /// Every agent not in `present` is there at generation 1 (a world whose agents the test
@@ -36,7 +38,21 @@ pub struct Model {
 }
 
 #[derive(Default)]
-pub struct TestObjects(pub Mutex<Model>);
+pub struct TestObjects(pub Mutex<Model>, pub Panics);
+
+/// While above 0, the next resolution of an object panics (in the unit that resolves it) and
+/// the count goes down by one: a unit that panics every time.
+#[derive(Default)]
+pub struct Panics(pub AtomicU32);
+
+impl Panics {
+    /// Panics while armed, counting down by one.
+    pub fn hit(&self) {
+        if self.0.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok() {
+            panic!("the test objects were told to panic as an object is resolved");
+        }
+    }
+}
 
 impl TestObjects {
     pub fn with<T>(&self, f: impl FnOnce(&mut Model) -> T) -> T {
@@ -70,6 +86,7 @@ fn closed_arrived(view: &View<'_>, agent: &AgentId, generation: u32) -> Result<b
 
 impl Objects<Sqlite> for TestObjects {
     fn object(&self, view: &View<'_>, d: &Delivery) -> Result<Object, Fault> {
+        self.1.hit();
         let m = self.0.lock().unwrap();
         let Some(agent) = agent_of(&m, d) else { return Ok(Object::NoHolder) };
         let Some(present) = m.present.get(&agent).copied().or(m.everyone.then_some(1)) else { return Ok(Object::Gone(vec![Reason::NoTarget])) };
@@ -127,10 +144,11 @@ impl Keeper {
         Keeper::over(World::new())
     }
 
-    /// `delivery` over a world the caller made.
-    pub fn over(w: World) -> Keeper {
+    /// `delivery` over a world the caller made; the world's posts write their rows through it.
+    pub fn over(mut w: World) -> Keeper {
         let objects: &'static TestObjects = Box::leak(Box::default());
-        let notices = Box::leak(Box::new(delivery::ChatNotices { b: w.n.b, chat: w.n.chat, counter: w.n.stand, facts: w.n.stand }));
+        let notices = Box::leak(Box::new(delivery::ChatNotices { b: w.n.b, chat: w.n.chat, facts: w.n.stand }));
+        w.n.deliver_with(Box::leak(Box::new(Deliveries { b: w.n.b, chat: w.n.chat, objects, notices, facts: w.n.stand })));
         objects.with(|m| {
             m.present.insert(w.manager.id.clone(), 1);
             m.manager = Some(w.manager.id.clone());
@@ -190,18 +208,13 @@ impl Keeper {
         Crew { team, x, y }
     }
 
-    pub fn me(&self) -> workriver_unit::Side {
-        workriver_unit::Side::Machine(self.w.n.me.clone())
-    }
-
-    /// Posts `text` in the team's channel as `who`, to `to`, from the side a post of that
-    /// author is written on (the user's and the manager's in P, with an `ord`).
+    /// Posts `text` in the team's channel as `who`, to `to`, with its delivery row.
     pub fn post(&self, crew: &Crew, who: workriver_chat::Who, to: Recipient, text: &str) -> workriver::ids::MessageId {
         self.post_at(&crew.team.intent, None, who, to, text)
     }
 
     /// Posts `text` in an intent's channel, in the thread of `root` if one, as `who`, to
-    /// `to`.
+    /// `to`, with its delivery row.
     pub fn post_at(
         &self,
         intent: &workriver::ids::IntentId,
@@ -210,48 +223,55 @@ impl Keeper {
         to: Recipient,
         text: &str,
     ) -> workriver::ids::MessageId {
-        use workriver_chat::{Channel, Place, Places, Routing, Scope, Who};
-        use workriver_unit::Side;
-        let n = &self.w.n;
-        let side = match &who {
-            Who::Human | Who::Agent { role: workriver::access::Role::Manager, .. } => Side::Project,
-            _ => self.me(),
-        };
-        let at = match &to {
-            Recipient::Manager => Side::Project,
-            Recipient::Agent(a) if *a == self.w.manager.id => Side::Project,
-            Recipient::Human => side.clone(),
-            _ => self.me(),
-        };
-        let scope = Scope { who, read: Places::All, post: Places::All };
-        let place = Place { channel: Channel::Intent(intent.clone()), root: root.cloned() };
-        n.b.write(&side, |u| {
-            let ord = if side == Side::Project { Some(workriver::inputs::Counter::next_ord(n.stand, u)?) } else { None };
-            let routing = Routing { side: (to != Recipient::Human).then(|| at.clone()), recipient: Some(to.clone()), ord };
-            n.chat.post(u, &scope, place.clone(), text, routing, None).map_err(workriver::access::Error::from)
-        })
-        .unwrap()
+        self.post_done(intent, root, who, to, text).0
     }
 
-    /// Runs a delivery entry in one unit of `side`, as the consumer does after checking its
-    /// binding there.
-    pub fn on<T>(&self, side: &workriver_unit::Side, f: impl Fn(&Deliveries<'_, Sqlite>, &mut Unit<'_>) -> Result<T, delivery::Error>) -> T {
-        self.try_on(side, f).unwrap()
+    /// The same, giving what the unit of the post left to do after its commit.
+    pub fn post_done(
+        &self,
+        intent: &workriver::ids::IntentId,
+        root: Option<&workriver::ids::MessageId>,
+        who: workriver_chat::Who,
+        to: Recipient,
+        text: &str,
+    ) -> (workriver::ids::MessageId, delivery::Done) {
+        self.try_post(intent, root, who, to, text).unwrap()
+    }
+
+    /// The same, giving the error that rolled the post's unit back. The row is written by the
+    /// `delivery` the world's posts write through.
+    pub fn try_post(
+        &self,
+        intent: &workriver::ids::IntentId,
+        root: Option<&workriver::ids::MessageId>,
+        who: workriver_chat::Who,
+        to: Recipient,
+        text: &str,
+    ) -> Result<(workriver::ids::MessageId, delivery::Done), workriver::access::Error> {
+        use workriver_chat::{Channel, Place, Places, Routing, Scope};
+        let n = &self.w.n;
+        let scope = Scope { who, read: Places::All, post: Places::All };
+        let place = Place { channel: Channel::Intent(intent.clone()), root: root.cloned() };
+        n.b.write(|u| {
+            let routing = Routing { recipient: Some(to.clone()) };
+            let posted = n.chat.post(u, &scope, place.clone(), text, routing, None)?;
+            Ok(n.posts.deliveries.arrive_posted(u, posted)?)
+        })
+    }
+
+    /// Runs a delivery entry in one unit, as the consumer does after checking its binding.
+    pub fn on<T>(&self, f: impl Fn(&Deliveries<'_, Sqlite>, &mut Unit<'_>) -> Result<T, delivery::Error>) -> T {
+        self.try_on(f).unwrap()
     }
 
     /// The same, giving what the entry answered: a [`delivery::Error::NotYet`] rolls the
     /// unit back.
-    pub fn try_on<T>(&self, side: &workriver_unit::Side, f: impl Fn(&Deliveries<'_, Sqlite>, &mut Unit<'_>) -> Result<T, delivery::Error>) -> Result<T, delivery::Error> {
-        self.w.n.b.write(side, |u| f(&self.d(), u))
+    pub fn try_on<T>(&self, f: impl Fn(&Deliveries<'_, Sqlite>, &mut Unit<'_>) -> Result<T, delivery::Error>) -> Result<T, delivery::Error> {
+        self.w.n.b.write(|u| f(&self.d(), u))
     }
 
-    /// Everything addressed to `side` arrives (P's as current).
-    pub fn arrive(&self, side: &workriver_unit::Side) -> delivery::Done {
-        self.on(side, |d, u| d.arrive_messages(u, true, 500))
-    }
-
-    pub fn row(&self, side: &workriver_unit::Side, thing: &ThingId) -> Delivery {
-        self.w.n.b.read(|v| self.d().delivery(v, side, thing)).unwrap().unwrap_or_else(|| panic!("no delivery of {thing}"))
+    pub fn row(&self, thing: &ThingId) -> Delivery {
+        self.w.n.b.read(|v| self.d().delivery(v, thing)).unwrap().unwrap_or_else(|| panic!("no delivery of {thing}"))
     }
 }
 

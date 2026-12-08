@@ -11,19 +11,19 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use super::deliver::{Crew, Keeper, thing};
+use super::deliver::{Crew, Keeper, Panics, thing};
 use serde_json::{Value, json};
 use workriver::access::Role;
 use workriver::agents::{self, ActionId, AgentObjects, AgentState, Agents, ChildId, Consumer, Conn, Event, Fail, Handled, Killed, Launch, Observed, Runtime, SweepTarget, Swept};
-use workriver::delivery::{Deliveries, Delivery, NewThing, Order, Origin, Reason, Sender, State};
-use workriver::ids::{AgentId, MessageId, ThingId};
+use workriver::delivery::{Answer, Deliveries, Delivery, NewThing, Object, Objects, Order, Origin, Reason, Sender, State};
+use workriver::ids::{AgentId, MachineId, MessageId, ThingId};
 use workriver_chat::{Recipient, Who};
 use workriver_sidecar::core::{Effect, Input};
 use workriver_sidecar::file::Step;
 use workriver_sidecar::protocol::{self as p, Decoded, FromDaemon, ToDaemon};
 use workriver_sidecar::testing::Rig;
 use workriver_store::Sqlite;
-use workriver_unit::{Backend, Side};
+use workriver_unit::Backend;
 
 // ---- the machine: what the runtime does, as the test holds it ----------------------------
 
@@ -112,6 +112,26 @@ pub struct Car {
 
 // ---- the world ---------------------------------------------------------------------------
 
+/// The agents' objects, with the Keeper's panic switch in front of every resolution: a unit
+/// that resolves an object panics while it is armed.
+pub struct Armed {
+    pub objects: AgentObjects<'static, Sqlite>,
+    pub panics: &'static Panics,
+}
+
+impl Objects<Sqlite> for Armed {
+    fn object(&self, view: &workriver_store::View<'_>, d: &Delivery) -> Result<Object, workriver_unit::Fault> {
+        self.panics.hit();
+        self.objects.object(view, d)
+    }
+    fn answer(&self, view: &workriver_store::View<'_>, d: &Delivery) -> Result<Option<Answer>, workriver_unit::Fault> {
+        self.objects.answer(view, d)
+    }
+    fn start_try(&self, view: &workriver_store::View<'_>, close: &Delivery) -> Result<Option<i64>, workriver_unit::Fault> {
+        self.objects.start_try(view, close)
+    }
+}
+
 pub struct T {
     pub k: &'static Keeper,
     pub crew: &'static Crew,
@@ -160,12 +180,17 @@ pub struct T {
 
 impl T {
     pub fn new() -> T {
-        let k: &'static Keeper = Box::leak(Box::new(Keeper::new()));
+        let mut kept = Keeper::new();
+        let n = &kept.w.n;
+        let me: &'static MachineId = Box::leak(Box::new(n.me.clone()));
+        let objects: &'static Armed = Box::leak(Box::new(Armed { objects: AgentObjects { b: n.b, me, others: n.stand }, panics: &kept.objects.1 }));
+        let d: &'static Deliveries<'static, Sqlite> = Box::leak(Box::new(Deliveries { b: n.b, chat: n.chat, objects, notices: kept.notices, facts: n.stand }));
+        // The world's posts write their rows as the consumer's `delivery` resolves them.
+        kept.w.n.deliver_with(d);
+        let k: &'static Keeper = Box::leak(Box::new(kept));
         let crew: &'static Crew = Box::leak(Box::new(k.crew()));
         let m: &'static Machine = Box::leak(Box::default());
         let n = &k.w.n;
-        let objects: &'static AgentObjects<'static, Sqlite> = Box::leak(Box::new(AgentObjects { b: n.b, me: &k.w.n.me, others: n.stand }));
-        let d: &'static Deliveries<'static, Sqlite> = Box::leak(Box::new(Deliveries { b: n.b, chat: n.chat, objects, notices: k.notices, facts: n.stand }));
         let changed = Arc::new(AtomicBool::new(false));
         let c = Arc::clone(&changed);
         agents::wake_on_commits(n.b, d, Arc::new(move || c.store(true, Ordering::SeqCst)));
@@ -208,10 +233,6 @@ impl T {
 
     pub fn x(&self) -> AgentId {
         self.crew.x.id.clone()
-    }
-
-    pub fn me(&self) -> Side {
-        self.k.me()
     }
 
     /// A consumer begun as at the daemon's start: its queue empty.
@@ -494,17 +515,7 @@ impl T {
             .query_row("SELECT state FROM delivery WHERE thing_id = ?1 AND agent_id IS NOT NULL", [thing], |r| r.get(0))
             .unwrap_or_else(|e| panic!("[record] {} given with no delivery row: {e}", request.action));
         assert_eq!(state, "handed", "[record] {} given before handed", request.action);
-        let earlier: Vec<String> = raw
-            .prepare(
-                "SELECT w.thing_id FROM delivery w JOIN delivery h ON h.owner = w.owner AND h.agent_id = w.agent_id
-                 WHERE h.thing_id = ?1 AND h.kind = 'message' AND w.kind = 'message' AND w.state = 'waiting'
-                   AND (w.order_no < h.order_no OR (w.order_no = h.order_no AND w.no < h.no))",
-            )
-            .unwrap()
-            .query_map([thing], |r| r.get(0))
-            .unwrap()
-            .map(Result::unwrap)
-            .collect();
+        let earlier = super::store::waiting_before(&raw, thing);
         assert!(earlier.is_empty(), "[order] {} handed before the earlier {earlier:?}", request.action);
     }
 
@@ -569,9 +580,17 @@ impl T {
     }
 
     pub fn post(&self, who: Who, to: &AgentId, text: &str) -> ThingId {
-        let m = self.k.post(self.crew, who, Recipient::Agent(to.clone()), text);
+        let m = self.send(who, Recipient::Agent(to.clone()), text);
         self.run();
         thing(&m)
+    }
+
+    /// A message posted in the crew's intent channel with its delivery row, and its `more`
+    /// told, as a route tells it after the unit of its post.
+    pub fn send(&self, who: Who, to: Recipient, text: &str) -> MessageId {
+        let (m, done) = self.k.post_done(&self.crew.team.intent, None, who, to, text);
+        self.tell(Event::More { agents: done.into_parts().0.into_iter().collect() });
+        m
     }
 
     pub fn lead(&self) -> Who {
@@ -586,8 +605,8 @@ impl T {
     /// The same, for a thing the test named before.
     pub fn order_of(&self, a: &AgentId, g: u32, order: Order, thing: ThingId) -> ThingId {
         let new = NewThing { order, thing, origin: Origin::Row, by: Sender::User, project: self.k.w.project.clone(), intent: Some(self.crew.team.intent.clone()), agent: a.clone(), generation: g };
-        let done = self.k.w.n.b.write(&self.me(), |u| self.d.arrive(u, &new)).unwrap();
-        self.tell(Event::More { agents: done.more.into_iter().collect() });
+        let done = self.k.w.n.b.write(|u| self.d.arrive(u, &new)).unwrap();
+        self.tell(Event::More { agents: done.into_parts().0.into_iter().collect() });
         self.run();
         new.thing
     }
@@ -597,7 +616,7 @@ impl T {
     }
 
     pub fn row(&self, thing: &ThingId) -> Delivery {
-        self.k.w.n.b.read(|v| self.d.delivery(v, &self.me(), thing)).unwrap().unwrap_or_else(|| panic!("no delivery of {thing}"))
+        self.k.w.n.b.read(|v| self.d.delivery(v, thing)).unwrap().unwrap_or_else(|| panic!("no delivery of {thing}"))
     }
 
     pub fn state(&self, thing: &ThingId) -> (State, Option<Reason>) {

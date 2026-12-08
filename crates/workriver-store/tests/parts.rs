@@ -1,96 +1,79 @@
 //! An owner's whole share of the schema, added in one call: its tables join each version, its
-//! steps run after the version's own, its derived tables are registered, all or nothing.
+//! steps run after the version's own, and its open step runs at every open, all or nothing.
 
 mod common;
 
 use common::*;
 use workriver_store::rusqlite::{self, Connection};
-use workriver_store::{Error, Part, Replace, Schema, Version};
+use workriver_store::{Error, Part, Schema, Sqlite, Version};
 
 fn note_only(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch(NOTE_DDL)
 }
 
-/// The counter's owner: its synced table and a table derived from it.
 fn counter_part(c: &Connection) -> rusqlite::Result<()> {
-    c.execute_batch(&format!("{COUNTER_DDL} CREATE TABLE seen(x INTEGER);"))
+    c.execute_batch(COUNTER_DDL)
 }
 
+/// The counter's owner.
 fn part() -> Part {
-    Part { versions: vec![Version { tables: vec![COUNTER], step: counter_part }], derived: &["seen"], at_open: None }
+    Part { versions: vec![Version { tables: vec![COUNTER], step: counter_part }], at_open: None }
+}
+
+fn base() -> Schema {
+    Schema::new(vec![Version { tables: vec![NOTE], step: note_only }]).unwrap()
 }
 
 #[test]
-fn a_part_brings_its_tables_its_step_and_its_derived_tables_together() {
-    let schema = Schema::new(vec![Version { tables: vec![NOTE], step: note_only }]).unwrap().with_part(part()).unwrap();
-    let a = Machine::with(A, &schema);
-    let b = Machine::with(B, &schema);
-    // Its table is synced like the base's.
-    a.note(&P, "n1", "one").unwrap();
-    a.sql(&P, "INSERT INTO counter VALUES ('c', 'hub', 1)").unwrap();
-    carry(&a, &b, &P).unwrap();
-    let counted: i64 = b.raw().query_row("SELECT count(*) FROM counter", [], |r| r.get(0)).unwrap();
-    assert_eq!(counted, 1);
-    // Its derived table is emptied by a whole content.
-    b.sql(&m(B), "INSERT INTO seen VALUES (1)").unwrap();
-    b.store.apply_whole(&a.whole(&P), Replace::Ordinary).unwrap();
-    let seen: i64 = b.raw().query_row("SELECT count(*) FROM seen", [], |r| r.get(0)).unwrap();
-    assert_eq!(seen, 0);
+fn a_part_brings_its_tables_and_its_step_together() {
+    let a = Db::with(&base().with_part(part()).unwrap());
+    a.sql("INSERT INTO note VALUES ('n1', 'one'); INSERT INTO counter VALUES ('c', 1);").unwrap();
+    assert_eq!(number(&a.b, "SELECT count(*) FROM counter"), 1);
+    // Its table is checked at open like the base's.
+    let (_dir, r) = a.reopen("ALTER TABLE counter ADD COLUMN extra TEXT", &base().with_part(part()).unwrap());
+    assert!(matches!(r, Err(Error::Schema { ref table, .. }) if table == "counter"), "{:?}", r.err());
 }
 
 #[test]
 fn a_later_version_keeps_a_part_s_last_tables_and_runs_only_its_own_step() {
     let v1 = || Version { tables: vec![NOTE], step: note_only };
-    let one = Schema::new(vec![v1()]).unwrap().with_part(part()).unwrap();
-    let a = Machine::with(A, &one);
-    a.sql(&P, "INSERT INTO counter VALUES ('c', 'hub', 1)").unwrap();
-    let Machine { dir, store } = a;
-    drop(store);
+    let a = Db::with(&Schema::new(vec![v1()]).unwrap().with_part(part()).unwrap());
+    a.sql("INSERT INTO counter VALUES ('c', 1)").unwrap();
     // Version 2 changes nothing of the part: its table is still checked there, and kept.
     let two = Schema::new(vec![v1(), Version { tables: vec![NOTE], step: |c| c.execute_batch("CREATE TABLE later(x INTEGER)") }]).unwrap().with_part(part()).unwrap();
-    let store = workriver_store::Store::open(&db(dir.path()), &mid(A), &two).unwrap();
-    assert_eq!(store.schema_version(), 2);
-    let counted: i64 = Connection::open(db(dir.path())).unwrap().query_row("SELECT count(*) FROM counter", [], |r| r.get(0)).unwrap();
-    assert_eq!(counted, 1);
+    let (_dir, b) = a.reopen("", &two);
+    let b = b.unwrap();
+    assert_eq!(b.schema_version(), 2);
+    assert_eq!(number(&b, "SELECT count(*) FROM counter"), 1);
 }
 
 #[test]
 fn a_part_that_does_not_fit_is_refused_whole() {
-    let base = || Schema::new(vec![Version { tables: vec![NOTE], step: note_only }]).unwrap();
-    let two = Part { versions: vec![Version { tables: vec![COUNTER], step: counter_part }, Version { tables: vec![COUNTER], step: counter_part }], derived: &[], at_open: None };
+    let two = Part { versions: vec![Version { tables: vec![COUNTER], step: counter_part }, Version { tables: vec![COUNTER], step: counter_part }], at_open: None };
     assert!(matches!(base().with_part(two), Err(Error::Registry(_))), "more versions than the schema");
-    let none = Part { versions: Vec::new(), derived: &["seen"], at_open: None };
+    let none = Part { versions: Vec::new(), at_open: None };
     assert!(matches!(base().with_part(none), Err(Error::Registry(_))), "no version");
-    let twice = Part { versions: vec![Version { tables: vec![NOTE], step: note_only }], derived: &[], at_open: None };
+    let twice = Part { versions: vec![Version { tables: vec![NOTE], step: note_only }], at_open: None };
     assert!(matches!(base().with_part(twice), Err(Error::Registry(_))), "a table registered twice");
     assert!(matches!(base().with_part(part()).unwrap().with_part(part()), Err(Error::Registry(_))), "a part added twice");
 }
 
-/// What a part makes at every open: a derived table it did not have before.
+/// What a part makes at every open: a table and an index it did not have before.
 fn make_seen(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch("CREATE TABLE IF NOT EXISTS seen(x INTEGER); CREATE INDEX IF NOT EXISTS counter_n ON counter(next);")
 }
 
 #[test]
-fn a_store_made_before_a_part_s_derived_table_is_brought_up_to_it_at_open() {
-    let base = || Schema::new(vec![Version { tables: vec![NOTE], step: note_only }]).unwrap();
-    let before = Part { versions: vec![Version { tables: vec![COUNTER], step: |c| c.execute_batch(COUNTER_DDL) }], derived: &[], at_open: None };
-    let a = Machine::with(A, &base().with_part(before).unwrap());
-    a.sql(&P, "INSERT INTO counter VALUES ('c', 'hub', 1)").unwrap();
-    let Machine { dir, store } = a;
-    drop(store);
-    // Without its step the newer part is refused: its derived table is missing.
-    let refused = Part { versions: vec![Version { tables: vec![COUNTER], step: counter_part }], derived: &["seen"], at_open: None };
-    assert!(workriver_store::Store::open(&db(dir.path()), &mid(A), &base().with_part(refused).unwrap()).is_err());
-    // With it the same store opens at the same version, and what it made is there.
-    let made = Part { versions: vec![Version { tables: vec![COUNTER], step: counter_part }], derived: &["seen"], at_open: Some(make_seen) };
-    let store = workriver_store::Store::open(&db(dir.path()), &mid(A), &base().with_part(made).unwrap()).unwrap();
-    assert_eq!(store.schema_version(), 1);
-    let c = Connection::open(db(dir.path())).unwrap();
-    let objects: i64 = c.query_row("SELECT count(*) FROM sqlite_master WHERE name IN ('seen', 'counter_n')", [], |r| r.get(0)).unwrap();
-    assert_eq!(objects, 2);
-    let counted: i64 = c.query_row("SELECT count(*) FROM counter", [], |r| r.get(0)).unwrap();
-    assert_eq!(counted, 1);
+fn a_store_made_before_a_part_s_open_step_is_brought_up_to_it_at_open() {
+    let a = Db::with(&base().with_part(part()).unwrap());
+    a.sql("INSERT INTO counter VALUES ('c', 1)").unwrap();
+    // With the open step the same store opens at the same version, and what it made is there.
+    let made = Part { versions: vec![Version { tables: vec![COUNTER], step: counter_part }], at_open: Some(make_seen) };
+    let (_dir, b) = a.reopen("", &base().with_part(made).unwrap());
+    let b = b.unwrap();
+    assert_eq!(b.schema_version(), 1);
+    assert_eq!(number(&b, "SELECT count(*) FROM sqlite_master WHERE name IN ('seen', 'counter_n')"), 2);
+    assert_eq!(number(&b, "SELECT count(*) FROM counter"), 1);
 }
 
 /// An open step that fails refuses the open with its reason and leaves the store as it was:
@@ -100,36 +83,40 @@ fn a_failing_open_step_refuses_the_open_and_leaves_the_store_as_it_was() {
     fn fail(c: &Connection) -> rusqlite::Result<()> {
         c.execute_batch("CREATE TABLE attempt(n INTEGER); INSERT INTO missing_table VALUES (1);")
     }
-    let base = || Schema::new(vec![Version { tables: vec![NOTE], step: note_only }]).unwrap();
-    let m = Machine::with(A, &base());
-    m.note(&P, "a", "kept").unwrap();
-    let Machine { dir, store } = m;
-    drop(store);
-    let part = Part { versions: vec![Version { tables: vec![], step: |_| Ok(()) }], derived: &[], at_open: Some(fail) };
-    assert!(workriver_store::Store::open(&db(dir.path()), &mid(A), &base().with_part(part).unwrap()).is_err());
-    let r = Connection::open(db(dir.path())).unwrap();
-    assert_eq!(r.query_row("SELECT count(*) FROM sqlite_master WHERE name = 'attempt'", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
-    assert_eq!(r.query_row("SELECT text FROM note", [], |r| r.get::<_, String>(0)).unwrap(), "kept");
-    drop(r);
-    workriver_store::Store::open(&db(dir.path()), &mid(A), &base()).unwrap();
+    let a = Db::with(&base());
+    a.sql("INSERT INTO note VALUES ('a', 'kept')").unwrap();
+    let part = Part { versions: vec![Version { tables: vec![], step: |_| Ok(()) }], at_open: Some(fail) };
+    let (dir, r) = a.reopen("", &base().with_part(part).unwrap());
+    assert!(r.is_err());
+    let b = Sqlite::open(&db(dir.path()), &base()).unwrap();
+    assert_eq!(number(&b, "SELECT count(*) FROM sqlite_master WHERE name = 'attempt'"), 0);
+    assert_eq!(notes(&b), vec![("a".into(), Some("kept".into()))]);
 }
 
-/// A store of version 1 opened under a version 2 whose part makes a derived table only at
-/// open: the migration that reaches the newest version runs the open steps before it checks
-/// that the derived tables are there.
+/// The open that migrates runs the open steps in its last migration's transaction: one that
+/// fails leaves the store at the version before, one that succeeds is there at the new one.
 #[test]
-fn a_migration_runs_the_open_steps_before_it_checks_the_derived_tables() {
+fn a_migration_runs_the_open_steps_in_its_last_transaction() {
+    fn fail(c: &Connection) -> rusqlite::Result<()> {
+        c.execute_batch("INSERT INTO missing_table VALUES (1)")
+    }
     let v1 = || Version { tables: vec![NOTE], step: note_only };
-    let m = Machine::with(A, &Schema::new(vec![v1()]).unwrap());
-    m.note(&P, "a", "kept").unwrap();
-    let Machine { dir, store } = m;
-    drop(store);
-    let part = Part {
-        versions: vec![Version { tables: vec![], step: |c| c.execute_batch("CREATE TABLE side(n INTEGER)") }],
-        derived: &["side"],
-        at_open: Some(|c| c.execute_batch("CREATE TABLE IF NOT EXISTS side(n INTEGER)")),
+    let two = |at_open: fn(&Connection) -> rusqlite::Result<()>| {
+        let part = Part { versions: vec![Version { tables: vec![], step: |_| Ok(()) }], at_open: Some(at_open) };
+        Schema::new(vec![v1(), Version { tables: vec![NOTE], step: |c| c.execute_batch("CREATE TABLE later(n INTEGER)") }]).unwrap().with_part(part).unwrap()
     };
-    let two = Schema::new(vec![v1(), Version { tables: vec![NOTE], step: |c| c.execute_batch("CREATE TABLE later(n INTEGER)") }]).unwrap().with_part(part).unwrap();
-    let store = workriver_store::Store::open(&db(dir.path()), &mid(A), &two).unwrap();
-    assert_eq!(store.schema_version(), 2);
+    let a = Db::with(&Schema::new(vec![v1()]).unwrap());
+    a.sql("INSERT INTO note VALUES ('a', 'kept')").unwrap();
+
+    let (dir, r) = a.reopen("", &two(fail));
+    assert!(r.is_err());
+    let b = Sqlite::open(&db(dir.path()), &Schema::new(vec![v1()]).unwrap()).unwrap();
+    assert_eq!(b.schema_version(), 1);
+    assert_eq!(number(&b, "SELECT count(*) FROM sqlite_master WHERE name = 'later'"), 0, "version 2's step rolled back");
+    drop(b);
+
+    let b = Sqlite::open(&db(dir.path()), &two(|c| c.execute_batch("CREATE TABLE IF NOT EXISTS side(n INTEGER)"))).unwrap();
+    assert_eq!(b.schema_version(), 2);
+    assert_eq!(number(&b, "SELECT count(*) FROM sqlite_master WHERE name IN ('later', 'side')"), 2);
+    assert_eq!(notes(&b).len(), 1);
 }

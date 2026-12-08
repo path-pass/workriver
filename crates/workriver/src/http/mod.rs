@@ -32,7 +32,7 @@ use hyper_util::service::TowerToHyperService;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot, watch};
 
-use crate::agents::Handle;
+use crate::agents::{Event, Handle, More};
 use crate::agents::sidecars::Attach;
 use crate::node::Parts;
 
@@ -148,6 +148,15 @@ impl AsyncWrite for Admitted {
 
     fn is_write_vectored(&self) -> bool {
         self.io.is_write_vectored()
+    }
+}
+
+/// The sidecars a route's unit left something for, told `more` by the queue after the
+/// commit (the frozen delivery rules, tests/node/__fixtures__/delivery.md section 1): a stop, a close, or a message's delivery row.
+fn tell(e: &Entry, more: More) {
+    let agents: Vec<_> = more.into_iter().collect();
+    if !agents.is_empty() {
+        e.handle.put(Event::More { agents });
     }
 }
 

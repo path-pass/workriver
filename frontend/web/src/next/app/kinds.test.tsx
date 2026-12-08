@@ -7,8 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import '@/i18n'
 import '@/i18n/next'
 import type { Intent } from '../api/types'
-import { Hub } from '../api/live'
-import { HubContext } from '../api/useLive'
+import { Live } from '../api/live'
+import { LiveContext } from '../api/useLive'
 import type { Kind } from '../api/stream'
 import { AddProject } from '../projects/acts'
 import { Middle } from './Middle'
@@ -30,12 +30,12 @@ vi.mock('../api/calls', () => ({
 // The graph is the flow's own (its tests are flow.test.tsx); here only the intent's read.
 vi.mock('../intents/Flow', () => ({ Flow: () => null }))
 
-let root: Root, host: HTMLDivElement, hub: Hub
+let root: Root, host: HTMLDivElement, live: Live
 beforeEach(() => {
   vi.useFakeTimers()
   read.intent = 0
   read.machines = 0
-  hub = new Hub({ hidden: () => false }, () => 0)
+  live = new Live({ hidden: () => false }, () => 0)
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -46,11 +46,11 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-const show = (n: React.ReactNode) => act(() => root.render(<HubContext.Provider value={hub}>{n}</HubContext.Provider>))
+const show = (n: React.ReactNode) => act(() => root.render(<LiveContext.Provider value={live}>{n}</LiveContext.Provider>))
 /** A notice of `kind`, once the interval since the last read has passed. */
 const notice = async (kind: Kind) => {
   await act(() => vi.advanceTimersByTimeAsync(1000))
-  hub.notice({ kinds: [kind] })
+  live.notice({ kinds: [kind] })
   await act(() => vi.advanceTimersByTimeAsync(0))
 }
 

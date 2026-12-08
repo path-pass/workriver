@@ -5,7 +5,7 @@
 //!
 //! The crate knows no task, agent, intent or page. What it cannot look up reaches it as
 //! arguments: [`Scope`] (who acts, what it may read and where it may post, as rules),
-//! [`Routing`] (the recipient, its side, the input's `ord`), the author's turn, and
+//! [`Routing`] (the recipient), the author's turn, and
 //! [`TeamOf`] (an intent channel's project), given once to [`Chat::new`]. A message gets its
 //! `pos` in the unit that posts it (chat.md 3.1); every read, cursor and unread count counts
 //! in `pos`. Its rules are generic over the backend and see only chat's port, which nothing
@@ -27,7 +27,10 @@
 //! ```
 //!
 //! The module [`sqlite`] implements the port for the SQLite backend and is the only one that
-//! names `workriver-store`. State it owns: its two tables and, in memory, the subscribers.
+//! names `workriver-store`. State it owns: its two tables.
+
+// A post's [`Posted`] is never dropped unread: the compiler finds the path that forgets it.
+#![deny(unused_must_use)]
 
 pub mod sqlite;
 
@@ -35,10 +38,9 @@ mod model;
 mod store;
 mod text;
 
-use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
 
-use workriver_unit::{Fault, FaultKind, Side};
+use workriver_unit::{Fault, FaultKind};
 
 pub use model::*;
 pub use store::ChatChanged;
@@ -65,44 +67,10 @@ const OWN: Own = Own(());
 
 const CUT: Cut = Cut { whole_up_to: text::LONG, prefix: text::PREFIX_BYTES };
 
-/// Chat over a backend that implements its port. It holds the backend, `team_of`, and its
-/// subscribers.
+/// Chat over a backend that implements its port. It holds the backend and `team_of`.
 pub struct Chat<B: ChatStore> {
     b: Arc<B>,
     team_of: TeamOf<B>,
-    /// The user's pages listening for changes; one that was dropped is let go at the next
-    /// notice.
-    subscribers: Arc<Mutex<Vec<Weak<Slot>>>>,
-}
-
-/// One subscriber's pending notice: at most one, the changes since it last looked merged in.
-struct Slot {
-    pending: Mutex<Option<ChatChanged>>,
-    ready: Condvar,
-}
-
-/// The changes the user's page hears of, after commits; each says the kinds that changed. While it is
-/// not read it holds one pending notice, not one per commit.
-pub struct Subscription(Arc<Slot>);
-
-impl Subscription {
-    /// What changed since the last look, if anything.
-    pub fn try_next(&self) -> Option<ChatChanged> {
-        self.0.pending.lock().unwrap_or_else(PoisonError::into_inner).take()
-    }
-
-    /// The next change, waiting at most `wait`.
-    pub fn next_within(&self, wait: Duration) -> Option<ChatChanged> {
-        let until = Instant::now() + wait;
-        let mut pending = self.0.pending.lock().unwrap_or_else(PoisonError::into_inner);
-        loop {
-            if let Some(c) = pending.take() {
-                return Some(c);
-            }
-            let left = until.checked_duration_since(Instant::now())?;
-            pending = self.0.ready.wait_timeout(pending, left).unwrap_or_else(PoisonError::into_inner).0;
-        }
-    }
 }
 
 /// What a scope is asked to hold: a place, or a stored message (its id and its place).
@@ -112,30 +80,9 @@ enum Holds<'a> {
 }
 
 impl<B: ChatStore> Chat<B> {
-    /// Chat over `b`, with `work`'s answer to "which project has this intent". It
-    /// watches chat's records for its subscribers; the watcher lives as long as the backend
-    /// (one `Chat` per process).
+    /// Chat over `b`, with `work`'s answer to "which project has this intent".
     pub fn new(b: Arc<B>, team_of: TeamOf<B>) -> Chat<B> {
-        let subscribers: Arc<Mutex<Vec<Weak<Slot>>>> = Arc::new(Mutex::new(Vec::new()));
-        let heard = Arc::clone(&subscribers);
-        b.watch(
-            OWN,
-            Box::new(move |c| {
-                heard.lock().unwrap_or_else(PoisonError::into_inner).retain(|w| match w.upgrade() {
-                    Some(slot) => {
-                        let mut pending = slot.pending.lock().unwrap_or_else(PoisonError::into_inner);
-                        *pending = Some(match pending.take() {
-                            Some(p) => p.with(c.clone()),
-                            None => c.clone(),
-                        });
-                        slot.ready.notify_all();
-                        true
-                    }
-                    None => false,
-                })
-            }),
-        );
-        Chat { b, team_of, subscribers }
+        Chat { b, team_of }
     }
 
     /// The channel of a place, when it is usable: a project's always, an intent's once
@@ -193,9 +140,11 @@ impl<B: ChatStore> Chat<B> {
         }
     }
 
-    /// Posts a message in the caller's unit and returns its id (chat.md sections 2 and 3). The
-    /// message gets its `pos` in this unit: one above its channel's highest.
-    pub fn post(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Place, text: &str, routing: Routing, record: Option<RecordRef>) -> Result<MessageId> {
+    /// Posts a message in the caller's unit (chat.md sections 2 and 3) and returns what it
+    /// wrote: its id and, for a message to an agent or a role, what its delivery row is written
+    /// from in the same unit. The message gets its `pos` in this unit: one above its channel's
+    /// highest.
+    pub fn post(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Place, text: &str, routing: Routing, record: Option<RecordRef>) -> Result<Posted> {
         let key = self.reach(B::view(tx), &scope.post, &place)?;
         self.check_root(B::view(tx), &key, &place)?;
         let text = text::clean(text);
@@ -205,10 +154,10 @@ impl<B: ChatStore> Chat<B> {
         if scope.who == Who::Human && routing.recipient.is_none() {
             return refuse(Refusal::Routing("a post of the user has a recipient"));
         }
-        fits(&key, routing.recipient.as_ref(), routing.side.as_ref())?;
+        fits(&key, routing.recipient.as_ref())?;
         let author = scope.who.author();
         let order_no = order_no(&scope.who, routing.recipient.as_ref());
-        Ok(self.b.put_message(OWN, tx, &NewMessage {
+        let id = self.b.put_message(OWN, tx, &NewMessage {
             channel: &key,
             root: place.root.as_ref(),
             author: &author,
@@ -216,14 +165,18 @@ impl<B: ChatStore> Chat<B> {
             text: &text,
             record: record.as_ref(),
             recipient: routing.recipient.as_ref(),
-            side: routing.side.as_ref(),
-            ord: routing.ord,
             order_no,
-        })?)
+        })?;
+        // `order_no` is given to an agent or a role, never to the user or nobody.
+        let addressed = match (routing.recipient, order_no) {
+            (Some(recipient), Some(order_no)) => Some(Addressed { message: id.clone(), recipient, project: key.project, place, author, order_no, void: false }),
+            _ => None,
+        };
+        Ok(Posted::new(id, addressed))
     }
 
     /// The user asks to take back a message of theirs to an agent or a role (inputs.md 1.5);
-    /// the side that keeps its delivery decides what became of it (delivery.md 4.2).
+    /// delivery decides what became of it (delivery.md 4.2).
     pub fn request_void(&self, tx: &mut B::Unit<'_>, scope: &Scope, message: MessageId) -> Result<()> {
         if scope.who != Who::Human {
             return refuse(Refusal::NotTheUser);
@@ -243,14 +196,7 @@ impl<B: ChatStore> Chat<B> {
         Ok(())
     }
 
-    /// The side [`Chat::mark_read`]'s unit is opened for: the read positions (`chat_read`)
-    /// are the project stream's (P). The caller asks chat, never works it out.
-    pub fn read_positions_side(&self) -> Side {
-        Side::Project
-    }
-
-    /// Moves the user's read position of a place (chat.md 3.3), in a unit opened for
-    /// [`Chat::read_positions_side`].
+    /// Moves the user's read position of a place (chat.md 3.3).
     pub fn mark_read(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Place, upto: Pos) -> Result<()> {
         if scope.who != Who::Human {
             return refuse(Refusal::NotTheUser);
@@ -259,25 +205,11 @@ impl<B: ChatStore> Chat<B> {
         Ok(self.b.put_read(OWN, tx, &key, place.root.as_ref(), upto)?)
     }
 
-    /// For `delivery`, on the recipient's side: up to `limit` messages to an agent or a role
-    /// that name `side`, of `source`, after `from`, in the order they came to this side
-    /// (chat.md 4). It returns messages whose role has no holder too: who holds a role is not
-    /// chat's to know.
-    pub fn addressed(&self, read: &B::View<'_>, side: &Side, source: Source, from: Option<Seen>, limit: u32) -> Result<Vec<Addressed>> {
-        Ok(self.b.addressed(OWN, read, side, source, from, limit.min(MOST_PER_PAGE))?)
-    }
-
-    /// For `delivery`: one message to an agent or a role as `addressed` gives it, by id, so
-    /// that every unit that moves its delivery towards an agent reads its take-back first
-    /// (delivery.md 4.2). None when it is not here.
+    /// For `delivery`: one message to an agent or a role, by id, so that every unit that
+    /// moves its delivery towards an agent reads its take-back first (delivery.md 4.2). None
+    /// when it is not here.
     pub fn addressed_one(&self, read: &B::View<'_>, message: &MessageId) -> Result<Option<Addressed>> {
         Ok(self.b.addressed_one(OWN, read, message)?)
-    }
-
-    /// For `delivery`'s reaction to take-backs: up to `limit` messages to an agent or a role
-    /// that name `side` and whose take-back was asked, by id after `after`.
-    pub fn voided(&self, read: &B::View<'_>, side: &Side, after: Option<&MessageId>, limit: u32) -> Result<Vec<Addressed>> {
-        Ok(self.b.voided(OWN, read, side, after, limit.min(MOST_PER_PAGE))?)
     }
 
     /// The one form a message is handed in (chat.md 3.2): a head workriver writes (who said
@@ -570,15 +502,6 @@ impl<B: ChatStore> Chat<B> {
         Ok(Unreads { messages, next })
     }
 
-    /// The user's page hears of every change to chat's records after it commits.
-    pub fn subscribe(&self, scope: &Scope) -> Result<Subscription> {
-        if scope.who != Who::Human {
-            return refuse(Refusal::NotTheUser);
-        }
-        let slot = Arc::new(Slot { pending: Mutex::new(None), ready: Condvar::new() });
-        self.subscribers.lock().unwrap_or_else(PoisonError::into_inner).push(Arc::downgrade(&slot));
-        Ok(Subscription(slot))
-    }
 }
 
 /// The order number `post` writes (chat.md 2; delivery.md 6): of a message to an agent or a
@@ -596,17 +519,11 @@ fn order_no(who: &Who, recipient: Option<&Recipient>) -> Option<u32> {
     }
 }
 
-/// Whether the recipient and its side fit each other and the channel (chat.md 2).
-fn fits(key: &ChannelKey, recipient: Option<&Recipient>, side: Option<&Side>) -> Result<()> {
-    match (recipient, side) {
-        (None | Some(Recipient::Human), None) => Ok(()),
-        (None | Some(Recipient::Human), Some(_)) => refuse(Refusal::Routing("no side answers for the user or for nobody")),
-        (Some(Recipient::Manager), Some(Side::Project)) => Ok(()),
-        (Some(Recipient::Manager), _) => refuse(Refusal::Routing("the manager answers on the project's side")),
-        (Some(Recipient::Teamlead), Some(Side::Machine(_))) if key.intent.is_some() => Ok(()),
-        (Some(Recipient::Teamlead), _) => refuse(Refusal::Routing("the teamlead is an intent channel's, on a machine's side")),
-        (Some(Recipient::Agent(_)), Some(_)) => Ok(()),
-        (Some(Recipient::Agent(_)), None) => refuse(Refusal::Routing("a recipient agent needs the side that answers for it")),
+/// Whether the recipient fits the channel (chat.md 2): the teamlead is an intent channel's.
+fn fits(key: &ChannelKey, recipient: Option<&Recipient>) -> Result<()> {
+    match recipient {
+        Some(Recipient::Teamlead) if key.intent.is_none() => refuse(Refusal::Routing("the teamlead is an intent channel's")),
+        _ => Ok(()),
     }
 }
 

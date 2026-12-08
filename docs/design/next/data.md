@@ -84,17 +84,17 @@ a unit of work ([code.md](code.md) section 4.5), never through the connection.
    outside, record in another ([inputs.md](inputs.md) section 1).
 3. **Chat joins the caller's transaction** ([chat.md](chat.md) section 4): the caller passes
    its unit of work, an opaque handle ([code.md](code.md) section 4.5). **[one-way]**
-4. **What the store checks when it opens, and after a migration** **[one-way]**: every
-   registered table exists with exactly the registered columns, in order, and its key.
-   Every key column is `NOT NULL`. There are no expression keys, generated or hidden
-   columns, triggers, foreign keys in either direction, or conflict clauses other than
-   `ABORT`. A database that fails is not opened.
+4. **What the store checks when it opens, before a migration and after each step**
+   **[one-way]**: every registered table exists with exactly the registered columns, in
+   order, and its key, in order. No table is `WITHOUT ROWID`: SQLite's update hook, from
+   which the store notes the tables a write changed, is not called for such a table's rows,
+   so their changes would send no notice. A database that fails is not opened.
 
 A write returns the caller's result. After commit, the SQLite backend's `on_commit` hook
-reports the tables the unit changed to the owners' adapters, which turn them into their
-owners' change notices: the kind of what changed, and nothing of where
-([services.md](services.md) U21; [code.md](code.md) section 4.5). Nothing of a write is
-captured for it.
+reports the tables the unit changed (as SQLite's update hook noted them) to the owners'
+adapters, which turn them into their owners' change notices: the kind of what changed, and
+nothing of where ([services.md](services.md) U21; [code.md](code.md) section 4.5). Nothing
+else of a write is captured for it.
 
 ## 5. Schema changes
 

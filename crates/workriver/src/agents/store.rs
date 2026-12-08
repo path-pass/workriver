@@ -1,13 +1,13 @@
 //! The port of `agents` (code.md 4.5): its records and their reads and writes, in its own
 //! terms, and its change notice. `agent`, `machine_harness` and `reminder` are each the
-//! record of the machine they are about (data.md 2): a unit that writes one is opened for
-//! that machine's side. The module is private: outside `agents` the port is the bound
+//! record of the machine they are about (data.md 2). The module is private: outside `agents`
+//! the port is the bound
 //! [`super::AgentsStore`] and nothing more, and every method takes [`Own`], which only
 //! `agents` can make (code.md 4.5 item 2).
 
 use std::time::SystemTime;
 
-use workriver_unit::{Backend, Fault, Side};
+use workriver_unit::{Backend, Fault};
 
 use crate::access::Role;
 use crate::ids::{AgentId, IntentId, MachineId, ProjectId, TaskId};
@@ -151,16 +151,6 @@ pub struct Reminder {
     pub stage: u32,
     /// When that idle period began: one reminder of a kind and stage per idle period.
     pub idle_since: SystemTime,
-    pub machine: MachineId,
-}
-
-/// Which kinds of `agents`' records changed (code.md 4.5; services.md U21). A notice may say more
-/// than changed, never less.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct AgentsChanged {
-    pub agents: bool,
-    pub harnesses: bool,
-    pub reminders: bool,
 }
 
 /// `agents`' port: its reads and writes, in its own terms. Only `agents` names it.
@@ -206,24 +196,23 @@ pub trait Port: Backend {
     fn reminded(&self, own: Own, view: &Self::View<'_>, reminder: &Reminder) -> Result<bool, Fault>;
     fn put_reminder(&self, own: Own, unit: &mut Self::Unit<'_>, reminder: &Reminder) -> Result<(), Fault>;
 
-    /// The event position of an agent's sidecar on one stream it writes (sidecar.md 3.5): the
-    /// generation, the file and the `seq` of the last event row applied to that stream. A
-    /// local table (data.md 6.3), one row per (agent, stream): written in the unit of that
-    /// stream.
-    fn position(&self, own: Own, view: &Self::View<'_>, agent: &AgentId, stream: &Side) -> Result<Option<Position>, Fault>;
-    fn put_position(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &AgentId, stream: &Side, position: &Position) -> Result<(), Fault>;
+    /// The event position of an agent's sidecar (sidecar.md 3.5): the generation, the file
+    /// and the `seq` of the last event row applied. Not registered (data.md 6.1), one row per
+    /// agent: written in the unit that applied the events.
+    fn position(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Option<Position>, Fault>;
+    fn put_position(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &AgentId, position: &Position) -> Result<(), Fault>;
     /// The report of `agent`'s sidecar that its bindings ended on (sidecar.md 3.5), if any.
     fn stuck(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Option<Stuck>, Fault>;
     fn put_stuck(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &AgentId, stuck: &Stuck) -> Result<(), Fault>;
     /// The streak of `agent`'s bindings ends: its row goes.
     fn drop_stuck(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &AgentId) -> Result<(), Fault>;
-    /// Calls `f` after every committed change to these records, outside the unit.
-    fn watch(&self, own: Own, f: Box<dyn Fn(AgentsChanged) + Send + Sync>);
+    /// Calls `f` after every commit that changed one of these tables, outside the unit.
+    fn watch(&self, own: Own, f: Box<dyn Fn() + Send + Sync>);
 }
 
-/// Where a sidecar's events were applied on one stream: a `seq` is a position in one file of
-/// one generation (sidecar.md 3.5). A stream whose position names another generation or
-/// another file is at that one's start.
+/// Where a sidecar's events were applied: a `seq` is a position in one file of one generation
+/// (sidecar.md 3.5). A position that names another generation or another file is at that
+/// one's start.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Position {
     pub generation: u32,

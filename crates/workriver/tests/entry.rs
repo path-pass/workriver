@@ -311,16 +311,16 @@ impl Fx {
         let blind_task = w.work().add_task(&team.tl, &team.intent, &NewTask { blind: true, reviews: Some(implement.clone()), ..new_task(Kind::Review, "blind review") }).unwrap();
         let (worker_row, worker_caller) = w.worker(&team, &model("codex", None));
         let (blind_row, blind_caller) = w.blind_worker(&team, &blind_task, &model("claude", None));
-        w.work().close_line(&team.tl, &line, "the line's handoff").unwrap();
-        let a = w.merges().request(&team.tl, &line, "feat/a", "a1").unwrap();
+        let _ = w.work().close_line(&team.tl, &line, "the line's handoff").unwrap();
+        let a = w.merges().request(&team.tl, &line, "feat/a", "a1").unwrap().0;
         let other_line = w.line(&other, Some(&w.remote));
-        w.work().close_line(&other.tl, &other_line, "handoff").unwrap();
-        let q = w.merges().request(&other.tl, &other_line, "feat/q", "q1").unwrap();
+        let _ = w.work().close_line(&other.tl, &other_line, "handoff").unwrap();
+        let q = w.merges().request(&other.tl, &other_line, "feat/q", "q1").unwrap().0;
         let (other_row, _) = w.worker(&other, &model("codex", None));
         let gate = w.task(&team, Kind::Gate, None);
         assert!(w.work().make_gate_wait(&gate).unwrap(), "the gate waits");
         let finished = w.team("finished");
-        w.work().finish_team(&finished.tl, &finished.intent, "what the team did").unwrap();
+        let _ = w.work().finish_team(&finished.tl, &finished.intent, "what the team did").unwrap();
         w.n.set_life(&finished.lead.id, "closed", false, None);
         let ended_project = projects::add_project(w.n.b, &w.here, &w.user, &NewProject { title: "ended".into(), manager: model("claude", None), lead: model("codex", None), approvals: Approvals::Ask }).unwrap();
         let ended_manager = w.n.put_agent(Role::Manager, &ended_project, None, &w.n.me, &model("claude", None));
@@ -1659,17 +1659,17 @@ fn an_intents_tasks_come_whole_with_every_nested_list() {
     let made = std::cell::RefCell::new(None);
     let fx = Fx::with(|w, team, (worker, wc)| {
         let t = w.task(team, Kind::Implement, None);
-        w.work().assign(&team.tl, &t, &worker.id).unwrap();
-        w.work().start_task(wc, &t).unwrap();
+        let _ = w.work().assign(&team.tl, &t, &worker.id).unwrap();
+        let _ = w.work().start_task(wc, &t).unwrap();
         for n in 0..51 {
             w.work().add_evidence(wc, &t, &format!("check {n}"), "1 passed").unwrap();
             w.work().add_note(wc, &t, &format!("note {n}")).unwrap();
         }
         let r = w.work().add_task(&team.tl, &team.intent, &NewTask { reviews: Some(t.clone()), ..new_task(Kind::Review, "review") }).unwrap();
-        w.work().assign(&team.tl, &r, &worker.id).unwrap();
-        w.work().start_task(wc, &r).unwrap();
+        let _ = w.work().assign(&team.tl, &r, &worker.id).unwrap();
+        let _ = w.work().start_task(wc, &r).unwrap();
         let findings = (0..51).map(|n| NewFinding { level: Level::P3, text: format!("finding {n}") }).collect();
-        w.work().deliver(wc, &r, &Delivery { note: "found".into(), findings, reviewed_sha: Some("abc".into()) }).unwrap();
+        let _ = w.work().deliver(wc, &r, &Delivery { note: "found".into(), findings, reviewed_sha: Some("abc".into()) }).unwrap();
         for _ in 0..500 {
             w.task(team, Kind::Implement, None);
         }
@@ -1714,7 +1714,7 @@ fn w24_marks_the_place_read() {
 fn a_written_row_is_answered_written_when_it_cannot_be_read_back() {
     let (fx, s, user) = served();
     // Another machine's row that cannot be read: the reply of W7 reads only the one written.
-    store(&fx).execute("INSERT INTO machine(id, owner, created_at, updated_at, name, state) SELECT ?1, owner, created_at, updated_at, 'broken', 'no such state' FROM machine LIMIT 1", [workriver_unit::new_id()]).unwrap();
+    node::store::broken_machine(&store(&fx), &workriver_unit::new_id());
     let other = workriver::ids::MachineId::parse(&workriver_unit::new_id()).unwrap();
     let m = ok(post(s.port, "/api/machines", &user, &json!({"id": other.as_str(), "name": "far"})));
     assert_eq!(m["machine"]["id"], json!(other.as_str()));
@@ -1778,15 +1778,15 @@ fn a_head_that_does_not_come_is_not_waited_for() {
 /// the records are copied.
 fn to_the_user(n: usize) -> Fx {
     Fx::with(move |w, team, _| {
-        let side = workriver_unit::Side::Machine(w.n.me.clone());
         w.n.b
-            .write(&side, |u| -> Result<(), workriver::access::Error> {
+            .write(|u| -> Result<(), workriver::access::Error> {
                 let v = <workriver_store::Sqlite as Backend>::view(u);
                 let scope = workriver::access::chat::scope(&team.tl.principal(v)?)?;
                 let place = workriver_chat::Place::main(workriver_chat::Channel::Intent(team.intent.clone()));
                 for k in 1..=n {
-                    let routing = workriver_chat::Routing { recipient: Some(workriver_chat::Recipient::Human), side: None, ord: None };
-                    w.n.chat.post(u, &scope, place.clone(), &format!("for the user {k}"), routing, None)?;
+                    let routing = workriver_chat::Routing { recipient: Some(workriver_chat::Recipient::Human) };
+                    let (_, to_nobody) = w.n.chat.post(u, &scope, place.clone(), &format!("for the user {k}"), routing, None)?.take();
+                    assert!(to_nobody.is_none(), "a message to the user has no delivery row");
                 }
                 Ok(())
             })

@@ -282,14 +282,7 @@ impl World {
         }
         // At most one in progress among the deliveries of one kind on one object.
         let raw = self.t.k.w.n.raw();
-        let busy: i64 = raw
-            .query_row(
-                "SELECT count(*) FROM (SELECT count(*) AS n FROM delivery WHERE state = 'handed'
-                 GROUP BY owner, agent_id, kind, CASE WHEN kind = 'message' THEN 0 ELSE generation END, CASE WHEN kind = 'stop' THEN turn ELSE 0 END, CASE WHEN kind = 'answer' THEN request ELSE 0 END) WHERE n > 1",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
+        let busy = node::store::objects_handed_twice(&raw);
         assert_eq!(busy, 0, "[exclusion] two in progress on one object");
         // Nothing is written to a harness twice, whatever the generation.
         if let Some((a, n)) = self.t.writes.borrow().iter().find(|(_, n)| **n > 1) {

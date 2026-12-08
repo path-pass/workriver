@@ -139,7 +139,7 @@ export interface Connection {
 }
 
 /** The open views and the stream that feeds them. */
-export class Hub {
+export class Live {
   private readers = new Set<Reader>()
   private listeners = new Set<() => void>()
   connection: Connection = { connected: null, lastChange: null }

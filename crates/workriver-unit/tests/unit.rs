@@ -1,7 +1,7 @@
 //! What the crate promises by itself: a machine id has one spelling, and a fault says its
 //! kind and what happened.
 
-use workriver_unit::{AgentId, Fault, FaultKind, IntentId, MachineId, MessageId, ProjectId, Side};
+use workriver_unit::{AgentId, Fault, FaultKind, IntentId, MachineId, MessageId, ProjectId};
 
 const A: &str = "0193a000-0000-7000-8000-00000000000a";
 
@@ -9,7 +9,7 @@ const A: &str = "0193a000-0000-7000-8000-00000000000a";
 fn a_machine_id_is_a_lower_case_uuid_in_one_spelling() {
     let a = MachineId::parse(A).unwrap();
     assert_eq!(a.as_str(), A);
-    for bad in ["", "hub", "P", "0193A000-0000-7000-8000-00000000000A", "0193a000000070008000000000000000000a", "0193a000-0000-7000-8000-00000000000a "] {
+    for bad in ["", "project", "P", "0193A000-0000-7000-8000-00000000000A", "0193a000000070008000000000000000000a", "0193a000-0000-7000-8000-00000000000a "] {
         let e = MachineId::parse(bad).unwrap_err();
         assert_eq!(e.given(), bad, "the error keeps what it was given");
         assert!(e.to_string().contains("machine id"), "{e}");
@@ -23,13 +23,6 @@ fn a_rejected_machine_id_keeps_only_a_bounded_diagnostic() {
     assert!(e.given().chars().count() <= 64);
     assert!(e.given().ends_with('…'));
     assert!(format!("{e:?}").len() < 256);
-}
-
-#[test]
-fn a_side_names_a_machine_by_its_id() {
-    let a = MachineId::parse(A).unwrap();
-    assert_eq!(Side::Machine(a.clone()), Side::Machine(a));
-    assert_ne!(Side::Project, Side::Machine(MachineId::parse(A).unwrap()));
 }
 
 #[test]

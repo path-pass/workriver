@@ -1,6 +1,6 @@
 [package]
 name = "workriver-store"
-description = "The store of the next model: one SQLite per machine, streams of packets captured by the session extension, whole content, migrations."
+description = "The store of the next model: the daemon's one SQLite database, its migrations and the note of what each write changed."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,7 +9,7 @@ license.workspace = true
 [dependencies]
 workriver-unit.workspace = true
 thiserror.workspace = true
-rusqlite = { version = "0.43.0", features = ["bundled", "session"] }
+rusqlite = { version = "0.43.0", features = ["bundled", "hooks"] }
 
 [dev-dependencies]
 tempfile = "3"

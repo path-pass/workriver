@@ -10,16 +10,16 @@ use workriver_store::rusqlite::params;
 
 const N: i64 = 60_000;
 
-/// The store holds `N` inputs to the worker in the intent channel, `ord` and `pos` 1 to `N`.
+/// The store holds `N` inputs to the worker in the intent channel, `pos` 1 to `N`.
 fn backlog() -> Node {
     let x = node(X);
     x.raw()
         .execute(
             "WITH RECURSIVE s(k) AS (SELECT 1 UNION ALL SELECT k + 1 FROM s WHERE k < ?1)
-             INSERT INTO message(id, owner, created_at, project_id, intent_id, author, kind, text, recipient, recipient_side, ord, order_no, pos)
-             SELECT printf('0193a000-0000-7000-8000-%012x', k + 4096), 'hub', '2026-12-01T00:00:00.000Z', ?2, ?3, 'human', 'text',
-                    'input ' || k, 'agent:' || ?4, ?5, k, 1000, k FROM s",
-            params![N, PROJECT, INTENT, WORKER, X],
+             INSERT INTO message(id, created_at, project_id, intent_id, author, kind, text, recipient, order_no, pos)
+             SELECT printf('0193a000-0000-7000-8000-%012x', k + 4096), '2026-12-01T00:00:00.000Z', ?2, ?3, 'human', 'text',
+                    'input ' || k, 'agent:' || ?4, 1000, k FROM s",
+            params![N, PROJECT, INTENT, WORKER],
         )
         .unwrap();
     x.reopen()
@@ -70,16 +70,7 @@ fn a_backlog_is_caught_up_a_bounded_page_at_a_time() {
         }
     }
     assert_eq!((last, pages), (N, (N as usize - 1).div_ceil(MOST_PER_PAGE as usize)));
-    let next = x.post(&on(X), &lead(), intent_main(), "after the backlog", Routing::default()).unwrap();
+    let next = x.post(&lead(), intent_main(), "after the backlog", Routing::default()).unwrap();
     let page = x.read(|v| x.chat.read_after(v, &user(), intent_main(), from.clone(), MOST_PER_PAGE)).unwrap();
     assert_eq!(page.messages.iter().map(|m| (m.id.clone(), m.pos)).collect::<Vec<_>>(), [(next, N + 1)]);
-}
-
-#[test]
-fn the_backlog_arrives_on_its_side_in_ord_order_from_a_mark() {
-    let x = backlog();
-    let first = x.read(|v| x.chat.addressed(v, &on(X), Source::Project, None, 1)).unwrap();
-    assert_eq!(first.iter().map(|a| a.mark).collect::<Vec<_>>(), [Seen(1)]);
-    let w = x.read(|v| x.chat.addressed(v, &on(X), Source::Project, Some(Seen(100)), 3)).unwrap();
-    assert_eq!(w.iter().map(|a| a.mark).collect::<Vec<_>>(), [Seen(101), Seen(102), Seen(103)]);
 }

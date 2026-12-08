@@ -1,13 +1,12 @@
-//! What chat gives `delivery` (chat.md 2 and 4): the order number `post` writes, the
-//! messages that name a side in the order they came there (`addressed`), the one form a
-//! message is handed in (`form`), and a
+//! What chat gives `delivery` (chat.md 2 and 4): the order number `post` writes, what a post
+//! to an agent or a role returns for its delivery row (`Posted`), a message as a delivery
+//! reads it by id (`addressed_one`), the one form a message is handed in (`form`), and a
 //! message's place for a post that names none (`place_of`).
 
 mod common;
 
 use common::*;
 use workriver_chat::*;
-use workriver_unit::Side;
 
 fn order_no(n: &Node, id: &MessageId) -> Option<u32> {
     n.full(id).order_no
@@ -16,64 +15,56 @@ fn order_no(n: &Node, id: &MessageId) -> Option<u32> {
 #[test]
 fn post_writes_the_order_number_from_who_writes_once() {
     let n = node(X);
-    let by_user = n.post(&Side::Project, &user(), project_main(), "to the manager", to_manager()).unwrap();
-    let by_system = n.post(&on(X), &system(), intent_main(), "to the teamlead", to_lead()).unwrap();
-    let by_manager = n.post(&Side::Project, &manager(), intent_main(), "to the teamlead", to_lead()).unwrap();
-    let by_lead = n.post(&on(X), &lead(), intent_main(), "to a worker", to(WORKER, on(X))).unwrap();
-    let by_worker = n.post(&on(X), &worker(), intent_main(), "to the teamlead", to_lead()).unwrap();
+    let by_user = n.post(&user(), project_main(), "to the manager", to_manager()).unwrap();
+    let by_system = n.post(&system(), intent_main(), "to the teamlead", to_lead()).unwrap();
+    let by_manager = n.post(&manager(), intent_main(), "to the teamlead", to_lead()).unwrap();
+    let by_lead = n.post(&lead(), intent_main(), "to a worker", to(WORKER)).unwrap();
+    let by_worker = n.post(&worker(), intent_main(), "to the teamlead", to_lead()).unwrap();
     assert_eq!([by_user, by_system, by_manager, by_lead, by_worker].map(|m| order_no(&n, &m)), [Some(1000), Some(1000), Some(2000), Some(3000), Some(4000)]);
 }
 
 #[test]
 fn a_message_to_the_user_or_to_nobody_has_no_order_number() {
     let n = node(X);
-    let to_nobody = n.post(&on(X), &worker(), intent_main(), "a note", Routing::default()).unwrap();
-    let to_the_user = n.post(&on(X), &worker(), intent_main(), "a question", to_user()).unwrap();
+    let to_nobody = n.post(&worker(), intent_main(), "a note", Routing::default()).unwrap();
+    let to_the_user = n.post(&worker(), intent_main(), "a question", to_user()).unwrap();
     assert_eq!((order_no(&n, &to_nobody), order_no(&n, &to_the_user)), (None, None));
 }
 
-fn addressed(n: &Node, side: &Side, source: Source, from: Option<Seen>) -> Vec<Addressed> {
-    n.read(|v| n.chat.addressed(v, side, source, from, 50)).unwrap()
+#[test]
+fn a_post_to_an_agent_or_a_role_returns_what_its_delivery_row_is_written_from() {
+    let n = node(X);
+    let (to_lead_id, a) = n.posted(&user(), intent_main(), "one", to_lead()).unwrap();
+    let a = a.expect("a message to a role has a delivery row");
+    assert_eq!((a.message, a.recipient, a.order_no, a.void), (to_lead_id, Recipient::Teamlead, 1000, false));
+    assert_eq!((a.place, a.project, a.author), (intent_main(), project(), Author::Human));
+
+    let (spoken, a) = n.posted(&worker(), intent_main(), "two", to(LEAD)).unwrap();
+    let a = a.expect("a message to an agent has a delivery row");
+    assert_eq!((a.message, a.recipient, a.order_no, a.author), (spoken, Recipient::Agent(agent(LEAD)), 4000, Author::Agent(agent(WORKER))));
+
+    let (_, a) = n.posted(&user(), project_main(), "to the manager", to_manager()).unwrap();
+    assert_eq!(a.map(|a| a.recipient), Some(Recipient::Manager));
+    assert_eq!(n.posted(&worker(), intent_main(), "to nobody", Routing::default()).unwrap().1, None);
+    assert_eq!(n.posted(&worker(), intent_main(), "to the user", to_user()).unwrap().1, None);
 }
 
 #[test]
-fn what_names_a_side_comes_in_the_order_it_came_there_from_a_mark() {
+fn a_take_back_shows_on_the_message_read_by_its_id() {
     let n = node(X);
-    let first = n.post(&Side::Project, &user(), intent_main(), "one", to_lead()).unwrap();
-    let spoken = n.post(&on(X), &worker(), intent_main(), "two", to_lead()).unwrap();
-    let second = n.post(&Side::Project, &user(), intent_main(), "three", to(WORKER, on(X))).unwrap();
-    n.post(&Side::Project, &user(), project_main(), "to the manager: another side", to_manager()).unwrap();
-    n.post(&on(X), &worker(), intent_main(), "to nobody", Routing::default()).unwrap();
-
-    let p = addressed(&n, &on(X), Source::Project, None);
-    assert_eq!(p.iter().map(|a| a.message.clone()).collect::<Vec<_>>(), vec![first.clone(), second.clone()]);
-    assert_eq!((p[0].recipient.clone(), p[0].order_no, p[0].void), (Recipient::Teamlead, 1000, false));
-    assert_eq!(p[0].place, intent_main());
-    assert_eq!(p[1].recipient, Recipient::Agent(agent(WORKER)));
-    let after_first = addressed(&n, &on(X), Source::Project, Some(p[0].mark));
-    assert_eq!(after_first.iter().map(|a| a.message.clone()).collect::<Vec<_>>(), vec![second]);
-
-    let m = addressed(&n, &on(X), Source::Machine, None);
-    assert_eq!(m.iter().map(|a| (a.message.clone(), a.order_no, a.author.clone())).collect::<Vec<_>>(), vec![(spoken, 4000, Author::Agent(agent(WORKER)))]);
-    assert!(addressed(&n, &on(X), Source::Machine, Some(m[0].mark)).is_empty());
-    assert_eq!(addressed(&n, &Side::Project, Source::Project, None).len(), 1);
-}
-
-#[test]
-fn a_take_back_shows_on_the_addressed_message_and_by_its_id() {
-    let n = node(X);
-    let id = n.post(&Side::Project, &user(), intent_main(), "never mind", to_lead()).unwrap();
-    n.write(&Side::Project, |u| n.chat.request_void(u, &user(), id.clone())).unwrap();
-    assert!(addressed(&n, &on(X), Source::Project, None)[0].void);
-    assert_eq!(n.read(|v| n.chat.addressed_one(v, &id)).unwrap().map(|a| a.void), Some(true));
-    let voided = n.read(|v| n.chat.voided(v, &on(X), None, 10)).unwrap();
-    assert_eq!(voided.iter().map(|a| a.message.clone()).collect::<Vec<_>>(), vec![id]);
+    let id = n.post(&user(), intent_main(), "never mind", to_lead()).unwrap();
+    let read = || n.read(|v| n.chat.addressed_one(v, &id)).unwrap().map(|a| (a.void, a.order_no));
+    assert_eq!(read(), Some((false, 1000)));
+    n.write(|u| n.chat.request_void(u, &user(), id.clone())).unwrap();
+    assert_eq!(read(), Some((true, 1000)));
+    let none = n.post(&worker(), intent_main(), "to nobody", Routing::default()).unwrap();
+    assert_eq!(n.read(|v| n.chat.addressed_one(v, &none)).unwrap(), None, "a message to nobody has no delivery");
 }
 
 #[test]
 fn a_message_is_handed_in_one_form_with_a_head_workriver_wrote() {
     let n = node(X);
-    let id = n.post(&on(X), &lead(), intent_main(), "line one\nline two", to(WORKER, on(X))).unwrap();
+    let id = n.post(&lead(), intent_main(), "line one\nline two", to(WORKER)).unwrap();
     let form = n.read(|v| n.chat.form(v, &id, Some(Role::Teamlead))).unwrap().unwrap();
     assert!(form.contains(&format!("agent {LEAD}")), "{form}");
     assert!(form.contains("teamlead"), "{form}");
@@ -86,8 +77,8 @@ fn a_message_is_handed_in_one_form_with_a_head_workriver_wrote() {
 #[test]
 fn the_place_of_a_message_is_given_to_who_may_read_it() {
     let n = node(X);
-    let root = n.make_task(&on(X), "t1", false).unwrap();
-    let ask = n.post(&on(X), &lead(), in_thread(&root), "please do it", to(WORKER, on(X))).unwrap();
+    let root = n.make_task("t1", false).unwrap();
+    let ask = n.post(&lead(), in_thread(&root), "please do it", to(WORKER)).unwrap();
     assert_eq!(n.read(|v| n.chat.place_of(v, &worker(), &ask)).unwrap(), Read::Here(Some(in_thread(&root))));
     let other = n.read(|v| n.chat.place_of(v, &blind(&ask), &root));
     assert_eq!(other.unwrap(), Read::Here(None), "a place the scope may not read is not given");
