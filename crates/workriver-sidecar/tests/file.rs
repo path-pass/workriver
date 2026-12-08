@@ -1,13 +1,14 @@
 //! The output file (sidecar.md 4.1, 4.2, section 7): `recorded`'s three answers, the reader
 //! that holds no transaction open, a format this version does not know, bounded pages, the
-//! harness's frames beside the rows (decision 98), what a new generation loads.
+//! harness's frames beside the rows (decision 98), what a new generation loads, the entries
+//! (the agent's, whatever start wrote them).
 
 mod common;
 
 use common::*;
 use serde_json::json;
 use workriver_sidecar::core::Input;
-use workriver_sidecar::file::{Action, Evidence, Item, OpenError, PAGE_BYTES, PAGE_ROWS, Page, Part, Read, Reader, Row, Step, Tx, Writer};
+use workriver_sidecar::file::{Action, Entry, EntryKind, EntryResult, EntryState, EntryWrite, Evidence, Item, NotDone, OpenError, PAGE_BYTES, PAGE_ROWS, Page, Part, Read, Reader, Row, Step, Tx, Writer};
 use workriver_sidecar::protocol::{CloseOutcome, How, Request, ToDaemon, TurnHow, Unwritten, What};
 
 fn row(seq: u64, kind: &str, body: serde_json::Value) -> Row {
@@ -109,13 +110,13 @@ fn a_reader_holds_no_transaction_open() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("output.sqlite");
     let (mut w, _) = Writer::open(&path, 1).unwrap();
-    w.commit(&Tx { rows: (1..=10).map(|s| row(s, "message", json!({"text": "x"}))).collect(), actions: vec![] }).unwrap();
+    w.commit(&Tx { entries: vec![], rows: (1..=10).map(|s| row(s, "message", json!({"text": "x"}))).collect(), actions: vec![] }).unwrap();
     let reader = Reader::open(&path).unwrap();
     assert_eq!(reader.page(Page::After(0), 5).unwrap().len(), 5);
     assert_eq!(reader.evidence(1, "x"), Evidence::NoMark(None));
     // Between reads the reader pins nothing: the writer commits and a full checkpoint
     // truncates the WAL.
-    w.commit(&Tx { rows: (11..=20).map(|s| row(s, "message", json!({"text": "x"}))).collect(), actions: vec![] }).unwrap();
+    w.commit(&Tx { entries: vec![], rows: (11..=20).map(|s| row(s, "message", json!({"text": "x"}))).collect(), actions: vec![] }).unwrap();
     let other = rusqlite::Connection::open(&path).unwrap();
     let (busy, _, _): (i64, i64, i64) = other.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
     assert_eq!(busy, 0, "the checkpoint was blocked by a reader");
@@ -146,7 +147,7 @@ fn pages_are_bounded_and_read_from_either_end() {
     let path = dir.path().join("output.sqlite");
     let (mut w, _) = Writer::open(&path, 1).unwrap();
     let big = "y".repeat(300 * 1024);
-    w.commit(&Tx { rows: (1..=700).map(|s| row(s, "delta", json!({"text": if s > 680 { big.clone() } else { "x".into() }}))).collect(), actions: vec![] }).unwrap();
+    w.commit(&Tx { entries: vec![], rows: (1..=700).map(|s| row(s, "delta", json!({"text": if s > 680 { big.clone() } else { "x".into() }}))).collect(), actions: vec![] }).unwrap();
     let r = Reader::open(&path).unwrap();
     let first = r.page(Page::After(0), 10_000).unwrap();
     assert_eq!(first.len(), PAGE_ROWS);
@@ -163,7 +164,7 @@ fn a_cursor_beyond_every_row_is_read_as_such() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("output.sqlite");
     let (mut w, _) = Writer::open(&path, 1).unwrap();
-    w.commit(&Tx { rows: (1..=5).map(|s| row(s, "message", json!({}))).collect(), actions: vec![] }).unwrap();
+    w.commit(&Tx { entries: vec![], rows: (1..=5).map(|s| row(s, "message", json!({}))).collect(), actions: vec![] }).unwrap();
     let r = Reader::open(&path).unwrap();
     assert!(r.page(Page::After(u64::MAX), 10).unwrap().is_empty());
     assert!(r.page(Page::After(i64::MAX as u64), 10).unwrap().is_empty());
@@ -176,7 +177,7 @@ fn a_row_larger_than_a_page_comes_as_its_size_and_is_read_in_parts() {
     let path = dir.path().join("output.sqlite");
     let (mut w, _) = Writer::open(&path, 1).unwrap();
     let text = "z".repeat(5 * 1024 * 1024);
-    w.commit(&Tx { rows: vec![row(1, "message", json!({"text": "small"})), row(2, "request", json!({"text": text})), row(3, "message", json!({"text": "after"}))], actions: vec![] })
+    w.commit(&Tx { entries: vec![], rows: vec![row(1, "message", json!({"text": "small"})), row(2, "request", json!({"text": text})), row(3, "message", json!({"text": "after"}))], actions: vec![] })
         .unwrap();
     let r = Reader::open(&path).unwrap();
     let page = r.page(Page::After(0), 10).unwrap();
@@ -201,6 +202,7 @@ fn frames_and_frame_rows_are_read_only_when_asked_and_count_toward_the_bound() {
     let (mut w, _) = Writer::open(&path, 1).unwrap();
     let frame = |n: usize| Some(vec![b'f'; n]);
     w.commit(&Tx {
+        entries: vec![],
         rows: vec![
             Row { raw: frame(10), ..row(1, "message", json!({"text": "a"})) },
             Row { raw: frame(3 * 1024 * 1024), ..row(2, "frame", json!({})) },
@@ -247,7 +249,7 @@ fn a_new_generation_loads_no_earlier_request_body() {
     // its first two steps) keeps its body.
     {
         let (mut w, _) = Writer::open(&path, 2).unwrap();
-        w.commit(&Tx { rows: vec![], actions: vec![Action { id: "prompt:held/human".into(), generation: 2, kind: "prompt".into(), target: Some(json!({"prompt": {"text": "keep me"}})), state: Step::Accepted, outcome: None, seq: None, at: "t".into() }] }).unwrap();
+        w.commit(&Tx { entries: vec![], rows: vec![], actions: vec![Action { id: "prompt:held/human".into(), generation: 2, kind: "prompt".into(), target: Some(json!({"prompt": {"text": "keep me"}})), state: Step::Accepted, outcome: None, seq: None, at: "t".into() }] }).unwrap();
     }
     let (_, loaded) = Writer::open(&path, 2).unwrap();
     let held = loaded.actions.iter().find(|a| a.id == "prompt:held/human").unwrap();
@@ -260,7 +262,7 @@ fn positions_beyond_the_signed_range_neither_alias_nor_omit_a_row() {
     let path = dir.path().join("output.sqlite");
     let (mut w, _) = Writer::open(&path, 1).unwrap();
     let top = i64::MAX as u64;
-    w.commit(&Tx { rows: vec![row(1, "message", json!({"n": 1})), row(2, "message", json!({"n": 2})), row(top, "message", json!({"n": 3}))], actions: vec![] }).unwrap();
+    w.commit(&Tx { entries: vec![], rows: vec![row(1, "message", json!({"n": 1})), row(2, "message", json!({"n": 2})), row(top, "message", json!({"n": 3}))], actions: vec![] }).unwrap();
     let r = Reader::open(&path).unwrap();
     assert_eq!(r.page(Page::Before(u64::MAX), 2).unwrap().iter().map(Item::seq).collect::<Vec<_>>(), vec![2, top]);
     assert_eq!(r.page(Page::Before(top), 5).unwrap().iter().map(Item::seq).collect::<Vec<_>>(), vec![1, 2]);
@@ -279,7 +281,7 @@ fn a_recorded_close_that_lacks_its_lists_is_unreadable() {
     let (mut w, _) = Writer::open(&path, 1).unwrap();
     for (id, outcome) in [("close:ca", json!({})), ("close:cb", json!({"other": true})), ("close:cc", json!({"ended": [], "alive": [], "unverifiable": []}))] {
         let a = Action { id: id.into(), generation: 1, kind: "close".into(), target: Some(json!("close")), state: Step::Done, outcome: Some(outcome), seq: Some(1), at: "t".into() };
-        w.commit(&Tx { rows: vec![], actions: vec![a] }).unwrap();
+        w.commit(&Tx { entries: vec![], rows: vec![], actions: vec![a] }).unwrap();
     }
     let r = Reader::open(&path).unwrap();
     assert_eq!(r.evidence(1, "close:ca"), Evidence::Unreadable);
@@ -343,7 +345,7 @@ fn the_notices_of_a_dead_generation_are_read_above_a_position() {
     // A torn last row: it gives no notice, and the position goes past it.
     let mut w = Writer::open(&path, 3).unwrap().0;
     let torn = rd.head().unwrap() + 1;
-    w.commit(&Tx { rows: vec![Row { seq: torn, generation: 2, turn: 1, kind: "outcome".into(), at: "t".into(), body: json!("{\"action\": \"prompt:m"), raw: None }], actions: vec![] }).unwrap();
+    w.commit(&Tx { entries: vec![], rows: vec![Row { seq: torn, generation: 2, turn: 1, kind: "outcome".into(), at: "t".into(), body: json!("{\"action\": \"prompt:m"), raw: None }], actions: vec![] }).unwrap();
     let page = rd.notices(2, torn - 1, 100).unwrap();
     assert_eq!(page.notices, vec![]);
     assert_eq!(page.last, Some(torn));
@@ -377,7 +379,7 @@ fn the_evidence_of_each_action_of_a_dead_generation() {
     assert_eq!(Reader::evidence_at(&path, 2, "prompt:m1/human"), Evidence::NoMark(None));
     // Read and nothing more: a sidecar killed between its first two steps.
     let mut w = Writer::open(&path, 2).unwrap().0;
-    w.commit(&Tx { rows: vec![], actions: vec![Action { id: "order:s1".into(), generation: 1, kind: "stop".into(), target: Some(json!({"stop": {"turn": 1}})), state: Step::Accepted, outcome: None, seq: None, at: "t".into() }] }).unwrap();
+    w.commit(&Tx { entries: vec![], rows: vec![], actions: vec![Action { id: "order:s1".into(), generation: 1, kind: "stop".into(), target: Some(json!({"stop": {"turn": 1}})), state: Step::Accepted, outcome: None, seq: None, at: "t".into() }] }).unwrap();
     assert_eq!(ev("order:s1"), Evidence::NoMark(None));
     // A close carried out.
     let other = dir.path().join("other.sqlite");
@@ -578,7 +580,7 @@ fn the_launch_and_tool_rows_are_read_as_written() {
         next("tool", json!({"item": "c1", "tool": "command", "phase": "completed", "title": "now", "pid": me, "start": live.start, "sid": live.session, "leader": 77})),
         next("tool", json!({"item": "c2", "tool": "command", "phase": "started", "title": "pid alone", "pid": 12})),
     ];
-    w.commit(&Tx { rows, actions: vec![] }).unwrap();
+    w.commit(&Tx { entries: vec![], rows, actions: vec![] }).unwrap();
     drop(w);
     let reader = Reader::open(&path).unwrap();
     let one = reader.launched(1).unwrap().expect("generation 1's launch row");
@@ -665,4 +667,67 @@ fn a_damaged_row_of_an_earlier_generation_says_nothing_of_the_guide() {
     assert_eq!(loaded.guide.as_deref(), Some("g1"));
     assert_eq!(Writer::resuming(&path, 5, Some("s9")).unwrap().1.guide, None);
     assert_eq!(Writer::open(&path, 5).unwrap().1.guide, None);
+}
+
+/// One transaction of entry writes alone.
+fn entries(w: &mut Writer, writes: Vec<EntryWrite>) {
+    w.commit(&Tx { entries: writes, ..Tx::default() }).unwrap();
+}
+
+fn make(id: &str, kind: EntryKind, no: i64) -> EntryWrite {
+    EntryWrite::Make { id: id.into(), kind, what: json!({"text": id}), order_no: 1000, no, void: false, at: "t".into() }
+}
+
+#[test]
+fn an_entry_survives_a_reopen_whatever_start_wrote_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("output.sqlite");
+    // Start 1 makes two entries and begins one; start 2 makes a third and puts the begun one
+    // back to do.
+    {
+        let (mut w, loaded) = Writer::open(&path, 1).unwrap();
+        assert!(loaded.entries.is_empty());
+        entries(&mut w, vec![make("prompt:m1/human", EntryKind::Prompt, 1), make("stop:s1", EntryKind::Stop, 2)]);
+        entries(&mut w, vec![EntryWrite::Begin { id: "prompt:m1/human".into(), generation: 1, turn: 3, at: "t".into() }]);
+    }
+    {
+        let (mut w, loaded) = Writer::open(&path, 2).unwrap();
+        let ids: Vec<&str> = loaded.entries.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(ids, ["prompt:m1/human", "stop:s1"], "start 1's entries, in the order of R4");
+        assert_eq!((loaded.entries[0].state, loaded.entries[0].generation, loaded.entries[0].turn), (EntryState::Begun, Some(1), Some(3)));
+        entries(&mut w, vec![make("answer:r1", EntryKind::Answer, 3), EntryWrite::PutBack { id: "prompt:m1/human".into(), at: "t".into() }, EntryWrite::Void { id: "stop:s1".into(), at: "t".into() }]);
+    }
+    let (_, loaded) = Writer::open(&path, 3).unwrap();
+    assert_eq!(
+        loaded.entries,
+        vec![
+            Entry { id: "prompt:m1/human".into(), kind: EntryKind::Prompt, what: Some(json!({"text": "prompt:m1/human"})), order_no: 1000, no: 1, void: false, state: EntryState::Todo, generation: None, turn: None, at: "t".into() },
+            Entry { id: "stop:s1".into(), kind: EntryKind::Stop, what: Some(json!({"text": "stop:s1"})), order_no: 1000, no: 2, void: true, state: EntryState::Todo, generation: None, turn: None, at: "t".into() },
+            Entry { id: "answer:r1".into(), kind: EntryKind::Answer, what: Some(json!({"text": "answer:r1"})), order_no: 1000, no: 3, void: false, state: EntryState::Todo, generation: None, turn: None, at: "t".into() },
+        ],
+        "every start's entries, read by start 3"
+    );
+}
+
+#[test]
+fn an_ended_entry_has_no_content_and_keeps_its_id_and_result() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("output.sqlite");
+    {
+        let (mut w, _) = Writer::open(&path, 1).unwrap();
+        entries(&mut w, vec![make("prompt:m1/human", EntryKind::Prompt, 1), make("stop:s1", EntryKind::Stop, 2)]);
+        entries(&mut w, vec![EntryWrite::Begin { id: "prompt:m1/human".into(), generation: 1, turn: 2, at: "t".into() }]);
+        // A begun message whose turn gave no output; a stop of a turn that was not running.
+        entries(
+            &mut w,
+            vec![
+                EntryWrite::End { id: "prompt:m1/human".into(), result: EntryResult::NotDone(NotDone::NoOutput), at: "t".into() },
+                EntryWrite::End { id: "stop:s1".into(), result: EntryResult::Effect, at: "t".into() },
+            ],
+        );
+    }
+    let (_, loaded) = Writer::open(&path, 2).unwrap();
+    let [m, s] = &loaded.entries[..] else { panic!("two entries: {:?}", loaded.entries) };
+    assert_eq!((m.id.as_str(), m.state, m.what.as_ref(), m.generation, m.turn), ("prompt:m1/human", EntryState::Ended(EntryResult::NotDone(NotDone::NoOutput)), None, Some(1), Some(2)));
+    assert_eq!((s.id.as_str(), s.state, s.what.as_ref(), s.generation, s.turn), ("stop:s1", EntryState::Ended(EntryResult::Effect), None, None, None));
 }

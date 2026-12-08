@@ -764,26 +764,35 @@ fn earlier_rows(data: &Path) -> BTreeMap<String, String> {
 /// `machine_harness` lost `quota` and `quota_until`. Compared with the generator before it on
 /// the columns both have: every row of every table is the same; the columns gone held
 /// nothing but `ok` and null, the new ones hold null.
+/// Pinned again when the agent's file got its `entry` table (sidecar.md 4.1): each output
+/// file has it, empty (the generator writes no entry yet); every other digest is the same.
 const DEMO_17_BEFORE_TODOS: &[(&str, &str)] = &[
     ("file/019b76df-1027-7001-b7cb-b7b134d86198/action", "5 08b4d5b5bb7d0d6e441dc8eef36b927b52f5c02532ac402f2a888bb67be98e46"),
+    ("file/019b76df-1027-7001-b7cb-b7b134d86198/entry", "0 21d4ea6a861732b7b254bc146a478a68af7738f3d3f94602741a487f3d3fa585"),
     ("file/019b76df-1027-7001-b7cb-b7b134d86198/event", "74 d6d784bb2edb53c911782cb688f51e0a06cf6787e731f503799c48a010f8a03f"),
     ("file/019b76df-1027-7001-b7cb-b7b134d86198/sqlite_sequence", "1 142aef001756e8693a4057a3b2883eaa3ff56d34f1ad0d4feaf968838e11565f"),
     ("file/019b76e3-5ea2-7001-bfb7-059fd7d13107/action", "5 52c244529a872fe8a602b5e44b56c77c97844f35dad00c0a4d34c9959b551712"),
+    ("file/019b76e3-5ea2-7001-bfb7-059fd7d13107/entry", "0 21d4ea6a861732b7b254bc146a478a68af7738f3d3f94602741a487f3d3fa585"),
     ("file/019b76e3-5ea2-7001-bfb7-059fd7d13107/event", "78 a7d0cf113ca4efcd3953931eee6b174d6e99f79595885c508737314bc643b476"),
     ("file/019b76e3-5ea2-7001-bfb7-059fd7d13107/sqlite_sequence", "1 39316f6b0799356f0362ed3b91a12162892cd099cd645ac75e4f337382721785"),
     ("file/019b76e3-5ea2-7006-9c85-649b41efeb30/action", "7 0657a34d6527d4057a60d78c2bff9c2ba695a226008e00f7185caad8a825fe62"),
+    ("file/019b76e3-5ea2-7006-9c85-649b41efeb30/entry", "0 21d4ea6a861732b7b254bc146a478a68af7738f3d3f94602741a487f3d3fa585"),
     ("file/019b76e3-5ea2-7006-9c85-649b41efeb30/event", "91 b544ed9387e0b744aa5ca91cca6b900e33ca24467bfe2cc236547942a0007248"),
     ("file/019b76e3-5ea2-7006-9c85-649b41efeb30/sqlite_sequence", "1 a76b6616087b4e6e3e5a40b890f675fa090290bf82cb44576e6d58ebea248e6c"),
     ("file/019b885f-3322-7001-9662-73a3f88a687f/action", "8 e51e9bf6946e58f7bc6a873716f4f2c906c28640364305d40adbc15dca826d21"),
+    ("file/019b885f-3322-7001-9662-73a3f88a687f/entry", "0 21d4ea6a861732b7b254bc146a478a68af7738f3d3f94602741a487f3d3fa585"),
     ("file/019b885f-3322-7001-9662-73a3f88a687f/event", "118 ffcefd09b28b0aec457cb839ec4bb3abae9801b8afc3685a2338a619c2397455"),
     ("file/019b885f-3322-7001-9662-73a3f88a687f/sqlite_sequence", "1 5eb1bf3c7e2be8a7381095e4512f00c32014e9c7d80470ada69cfa398d8fd1b9"),
     ("file/019b888c-5e60-7001-9e9e-18344e0da358/action", "5 557b32ae94be9f915c9ece3543f713df37c99e78d621955d129346f0824ceaed"),
+    ("file/019b888c-5e60-7001-9e9e-18344e0da358/entry", "0 21d4ea6a861732b7b254bc146a478a68af7738f3d3f94602741a487f3d3fa585"),
     ("file/019b888c-5e60-7001-9e9e-18344e0da358/event", "80 4d726497f4b762a80a7b7c05fc544a101733286bbae70946893ca1a5173297cf"),
     ("file/019b888c-5e60-7001-9e9e-18344e0da358/sqlite_sequence", "1 164ae874403ec54898a3e4632b2437b6fbb607b2605c6c43d13e327a96ca1a0b"),
     ("file/019b911d-1d62-7001-9b41-dabc81b516d4/action", "8 d0246e3b2f0ec84c9c2515c650978d93779879028b112d3e6fd02c800a81cd2b"),
+    ("file/019b911d-1d62-7001-9b41-dabc81b516d4/entry", "0 21d4ea6a861732b7b254bc146a478a68af7738f3d3f94602741a487f3d3fa585"),
     ("file/019b911d-1d62-7001-9b41-dabc81b516d4/event", "121 1c50577d7fcb07f31f7271cf7b692c83094527bae6c66217e35ca56557f542b4"),
     ("file/019b911d-1d62-7001-9b41-dabc81b516d4/sqlite_sequence", "1 0539f31744736ebd8002e61b7ab5318c0b1872ac87d7e308150e8760576279d7"),
     ("file/019b9164-84d9-7001-8925-d25d8ee019a4/action", "5 95238511ec5cb54a4edebd09ebd7f533a567a1f63eac71a0c4e225cd2469ea9b"),
+    ("file/019b9164-84d9-7001-8925-d25d8ee019a4/entry", "0 21d4ea6a861732b7b254bc146a478a68af7738f3d3f94602741a487f3d3fa585"),
     ("file/019b9164-84d9-7001-8925-d25d8ee019a4/event", "78 1ad8a265cf3b6a16a6ecea4ab9a93cfc72f0a325564c6a283ea85f3bb6131f7a"),
     ("file/019b9164-84d9-7001-8925-d25d8ee019a4/sqlite_sequence", "1 39316f6b0799356f0362ed3b91a12162892cd099cd645ac75e4f337382721785"),
     ("store/agent", "34 0aa14e031686254cd2a5fbec9eeb261d118d11065b9b15ae5f794bb0b3b94cb5"),

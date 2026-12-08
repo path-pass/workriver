@@ -2,9 +2,11 @@
 //! **[one-way]**, one per agent across its generations, written by its sidecar alone and read
 //! by anyone through [`Reader`], read-only.
 //!
-//! Two tables. `event`: what the harness did and what the sidecar decided, in `seq` order,
+//! Three tables. `event`: what the harness did and what the sidecar decided, in `seq` order,
 //! which is the order of what the sidecar reports (D9); beside each row's mapped `body`, the
-//! harness's frame as it came (`raw`, decision 98). `action`: the action record, one row per
+//! harness's frame as it came (`raw`, decision 98). `entry`: one row per delivery of the
+//! agent, across its starts, in the three states of 4.2 (written by [`Tx::entries`]; the core
+//! does not use it yet, and goes over to it from `action` with format 3). `action`: the action record, one row per
 //! request and generation in inputs.md 1.3's three states, keyed by both: an attempt and its
 //! record are of one generation (delivery.md B4), and a request an earlier generation read
 //! and did not write is a later one's to write, under its own row. `outcome` is the request's
@@ -49,11 +51,10 @@ CREATE TABLE IF NOT EXISTS event(seq INTEGER PRIMARY KEY AUTOINCREMENT,
     raw TEXT);
 CREATE INDEX IF NOT EXISTS event_turn ON event(turn, seq);
 CREATE INDEX IF NOT EXISTS event_kind ON event(kind, seq);
-";
-
-/// The action record's table (4.2), by its schema text: a file's, and the daemon's own record
-/// of its executions (`machine.sqlite`, sidecar.md 6.4) beside it.
-pub const ACTION_TABLE: &str = "
+CREATE TABLE IF NOT EXISTS entry(id TEXT PRIMARY KEY, kind TEXT NOT NULL, what TEXT,
+    order_no INTEGER NOT NULL, no INTEGER NOT NULL, void INTEGER NOT NULL,
+    state TEXT NOT NULL, result TEXT, reason TEXT, generation INTEGER, turn INTEGER,
+    at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS action(id TEXT NOT NULL, generation INTEGER NOT NULL,
     kind TEXT NOT NULL, target TEXT NOT NULL, state TEXT NOT NULL,
     outcome TEXT, seq INTEGER, at TEXT NOT NULL, PRIMARY KEY(id, generation));
@@ -116,17 +117,143 @@ pub struct Action {
     pub at: String,
 }
 
-/// One transaction: event rows (inserted with the `seq` the core gave them) and action rows
-/// (inserted or brought to their new state).
+/// What a delivery asks of the harness: the kind of its entry (4.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntryKind {
+    Prompt,
+    Stop,
+    Answer,
+    Close,
+}
+
+/// Why an entry ended `not_done` (delivery.md section 4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotDone {
+    Refused,
+    NoOutput,
+    TurnEnded,
+    RequestEnded,
+    CannotRead,
+}
+
+/// What an ended entry came to (delivery.md section 4): only `not_done` has a reason.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntryResult {
+    Effect,
+    NotDone(NotDone),
+    Unknown,
+    TakenBack,
+}
+
+/// An entry's state (4.2): an ended one has its result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntryState {
+    Todo,
+    Begun,
+    Ended(EntryResult),
+}
+
+/// One entry of the file (4.1): one delivery of the agent, whatever start wrote it.
+/// `generation` and `turn` are set when it is begun, kept at its end, emptied when it is put
+/// back to do; `what`, the content as given, is none once it is ended (decision 178).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    /// The delivery's id.
+    pub id: String,
+    pub kind: EntryKind,
+    pub what: Option<Value>,
+    /// The two numbers of the order (delivery.md R4).
+    pub order_no: u32,
+    pub no: i64,
+    /// Taken back.
+    pub void: bool,
+    pub state: EntryState,
+    pub generation: Option<u32>,
+    pub turn: Option<u32>,
+    pub at: String,
+}
+
+/// One write of an entry, in a [`Tx`]. Each changes exactly one row, or the transaction
+/// fails: the core is the file's only writer, so an entry made twice, begun when it is not to
+/// do, put back when it is not begun, ended twice or taken back twice is a bug of ours, and
+/// it stops the sidecar where it happens.
+#[derive(Clone, Debug, PartialEq)]
+pub enum EntryWrite {
+    /// A delivery with no entry: its entry, to do (4.2 step 1).
+    Make { id: String, kind: EntryKind, what: Value, order_no: u32, no: i64, void: bool, at: String },
+    /// To do → begun, in this start and span (step 2).
+    Begin { id: String, generation: u32, turn: u32, at: String },
+    /// Begun → to do again (8.2): `generation` and `turn` emptied.
+    PutBack { id: String, at: String },
+    /// To do or begun → ended with its result (step 4); `what` cleared.
+    End { id: String, result: EntryResult, at: String },
+    /// Taken back.
+    Void { id: String, at: String },
+}
+
+/// One transaction: event rows (inserted with the `seq` the core gave them), entry writes and
+/// action rows (inserted or brought to their new state).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Tx {
     pub rows: Vec<Row>,
+    pub entries: Vec<EntryWrite>,
     pub actions: Vec<Action>,
 }
 
 impl Tx {
     pub fn is_empty(&self) -> bool {
-        self.rows.is_empty() && self.actions.is_empty()
+        self.rows.is_empty() && self.entries.is_empty() && self.actions.is_empty()
+    }
+}
+
+impl EntryKind {
+    fn text(self) -> &'static str {
+        match self {
+            EntryKind::Prompt => "prompt",
+            EntryKind::Stop => "stop",
+            EntryKind::Answer => "answer",
+            EntryKind::Close => "close",
+        }
+    }
+
+    fn parse(s: &str) -> Option<EntryKind> {
+        Some(match s {
+            "prompt" => EntryKind::Prompt,
+            "stop" => EntryKind::Stop,
+            "answer" => EntryKind::Answer,
+            "close" => EntryKind::Close,
+            _ => return None,
+        })
+    }
+}
+
+const NOT_DONE: &[(NotDone, &str)] = &[
+    (NotDone::Refused, "refused"),
+    (NotDone::NoOutput, "no_output"),
+    (NotDone::TurnEnded, "turn_ended"),
+    (NotDone::RequestEnded, "request_ended"),
+    (NotDone::CannotRead, "cannot_read"),
+];
+
+impl EntryResult {
+    /// The `result` and `reason` columns.
+    fn columns(self) -> (&'static str, Option<&'static str>) {
+        match self {
+            EntryResult::Effect => ("effect", None),
+            EntryResult::NotDone(r) => ("not_done", NOT_DONE.iter().find(|(n, _)| *n == r).map(|(_, t)| *t)),
+            EntryResult::Unknown => ("unknown", None),
+            EntryResult::TakenBack => ("taken_back", None),
+        }
+    }
+
+    fn parse(result: &str, reason: Option<&str>) -> Option<EntryResult> {
+        Some(match (result, reason) {
+            ("effect", None) => EntryResult::Effect,
+            ("not_done", Some(r)) => EntryResult::NotDone(NOT_DONE.iter().find(|(_, t)| *t == r)?.0),
+            ("unknown", None) => EntryResult::Unknown,
+            ("taken_back", None) => EntryResult::TakenBack,
+            _ => return None,
+        })
     }
 }
 
@@ -146,6 +273,8 @@ pub struct Loaded {
     /// (4.4); an earlier generation's rows are that generation's. `target` only where it may
     /// still be needed.
     pub actions: Vec<Action>,
+    /// Every entry of the file, whatever start wrote it (4.1), in the order of delivery.md R4.
+    pub entries: Vec<Entry>,
     /// This generation's rows, in `seq` order, without their frames.
     pub rows: Vec<Row>,
     /// The guide (its hash) the session this generation resumes holds, as the file recorded
@@ -241,7 +370,6 @@ impl Writer {
             None => {
                 let tx = conn.unchecked_transaction()?;
                 tx.execute_batch(SCHEMA)?;
-                tx.execute_batch(ACTION_TABLE)?;
                 tx.execute("INSERT OR IGNORE INTO meta(key, value) VALUES ('format', ?1)", [FORMAT])?;
                 tx.commit()?;
             }
@@ -264,6 +392,9 @@ impl Writer {
                 "INSERT INTO action(id, generation, kind, target, state, outcome, seq, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
                  ON CONFLICT(id, generation) DO UPDATE SET state = excluded.state, outcome = excluded.outcome, seq = excluded.seq, at = excluded.at",
             )?;
+            for e in &tx.entries {
+                write_entry(&t, e)?;
+            }
             let mut later = t.prepare_cached("UPDATE action SET state = ?3, outcome = ?4, seq = ?5, at = ?6 WHERE id = ?1 AND generation = ?2")?;
             for a in &tx.actions {
                 let outcome = a.outcome.as_ref().map(Value::to_string);
@@ -283,6 +414,60 @@ impl Writer {
     }
 }
 
+/// One entry write, which changes exactly one row (see [`EntryWrite`]).
+fn write_entry(t: &rusqlite::Transaction<'_>, e: &EntryWrite) -> rusqlite::Result<()> {
+    let changed = match e {
+        EntryWrite::Make { id, kind, what, order_no, no, void, at } => t
+            .prepare_cached("INSERT INTO entry(id, kind, what, order_no, no, void, state, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'todo', ?7)")?
+            .execute(params![id, kind.text(), what.to_string(), order_no, no, void, at])?,
+        EntryWrite::Begin { id, generation, turn, at } => t
+            .prepare_cached("UPDATE entry SET state = 'begun', generation = ?2, turn = ?3, at = ?4 WHERE id = ?1 AND state = 'todo'")?
+            .execute(params![id, generation, turn, at])?,
+        EntryWrite::PutBack { id, at } => t
+            .prepare_cached("UPDATE entry SET state = 'todo', generation = NULL, turn = NULL, at = ?2 WHERE id = ?1 AND state = 'begun'")?
+            .execute(params![id, at])?,
+        EntryWrite::End { id, result, at } => {
+            let (result, reason) = result.columns();
+            t.prepare_cached("UPDATE entry SET state = 'ended', result = ?2, reason = ?3, what = NULL, at = ?4 WHERE id = ?1 AND state IN ('todo', 'begun')")?
+                .execute(params![id, result, reason, at])?
+        }
+        EntryWrite::Void { id, at } => t.prepare_cached("UPDATE entry SET void = 1, at = ?2 WHERE id = ?1 AND void = 0")?.execute(params![id, at])?,
+    };
+    match changed {
+        1 => Ok(()),
+        n => Err(rusqlite::Error::StatementChangedRows(n)),
+    }
+}
+
+/// An entry row (`id, kind, what, order_no, no, void, state, result, reason, generation, turn,
+/// at`). The core is its only writer: a value no write of [`EntryWrite`] makes is a fault.
+fn entry_of(r: &rusqlite::Row) -> rusqlite::Result<Entry> {
+    let bad = |i: usize, what: &str| rusqlite::Error::InvalidColumnType(i, what.into(), rusqlite::types::Type::Text);
+    let kind: String = r.get(1)?;
+    let what: Option<String> = r.get(2)?;
+    let state: String = r.get(6)?;
+    let result: Option<String> = r.get(7)?;
+    let reason: Option<String> = r.get(8)?;
+    let state = match (state.as_str(), result.as_deref()) {
+        ("todo", None) => EntryState::Todo,
+        ("begun", None) => EntryState::Begun,
+        ("ended", Some(result)) => EntryState::Ended(EntryResult::parse(result, reason.as_deref()).ok_or_else(|| bad(7, "result"))?),
+        _ => return Err(bad(6, "state")),
+    };
+    Ok(Entry {
+        id: r.get(0)?,
+        kind: EntryKind::parse(&kind).ok_or_else(|| bad(1, "kind"))?,
+        what: what.map(|w| serde_json::from_str(&w)).transpose().map_err(|_| bad(2, "what"))?,
+        order_no: r.get(3)?,
+        no: r.get(4)?,
+        void: r.get(5)?,
+        state,
+        generation: r.get(9)?,
+        turn: r.get(10)?,
+        at: r.get(11)?,
+    })
+}
+
 fn load(conn: &Connection, generation: u32, resume: Option<&str>) -> rusqlite::Result<Loaded> {
     let file = identity(conn)?;
     let head: i64 = conn.query_row("SELECT COALESCE(MAX(seq), 0) FROM event", [], |r| r.get(0))?;
@@ -293,6 +478,9 @@ fn load(conn: &Connection, generation: u32, resume: Option<&str>) -> rusqlite::R
         "SELECT id, generation, kind, CASE WHEN outcome IS NULL THEN target END, state, outcome, seq, at FROM action WHERE generation = ?1",
     )?;
     let actions = stmt.query_map([generation], action_of)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    // Every entry, whatever start wrote it: an entry is the agent's (4.1).
+    let mut stmt = conn.prepare("SELECT id, kind, what, order_no, no, void, state, result, reason, generation, turn, at FROM entry ORDER BY order_no, no, id")?;
+    let entries = stmt.query_map([], entry_of)?.collect::<rusqlite::Result<Vec<_>>>()?;
     let mut stmt = conn.prepare("SELECT seq, generation, turn, kind, at, body, NULL FROM event WHERE generation = ?1 ORDER BY seq")?;
     // A row that cannot be read is no row to replay (B3).
     let rows = stmt.query_map([generation], row_of)?.filter_map(Result::transpose).collect::<rusqlite::Result<Vec<_>>>()?;
@@ -300,7 +488,7 @@ fn load(conn: &Connection, generation: u32, resume: Option<&str>) -> rusqlite::R
         Some(session) => guide(conn, session)?,
         None => None,
     };
-    Ok(Loaded { head: head as u64, file, first: first.map(|f| f as u64), actions, rows, guide })
+    Ok(Loaded { head: head as u64, file, first: first.map(|f| f as u64), actions, entries, rows, guide })
 }
 
 /// The rows [`guide`] reads, newest first: one arm a kind, each searched on `event_kind` and

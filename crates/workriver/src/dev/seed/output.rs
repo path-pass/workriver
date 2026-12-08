@@ -133,6 +133,6 @@ pub fn write(dir: &Path, r: &mut Rng, mut at: SystemTime, life: &Life<'_>) -> an
         }
     }
     let n = rows.len();
-    w.commit(&Tx { rows, actions })?;
+    w.commit(&Tx { entries: vec![], rows, actions })?;
     Ok(n)
 }

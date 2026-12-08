@@ -952,7 +952,7 @@ fn history(rt: &Sidecars, data: &Path, agent: &AgentId, generations: &[u32], fen
         let (mut writer, loaded) = workriver_sidecar::file::Writer::open(&path, *g).unwrap();
         let body = serde_json::json!({"harness": "codex", "version": "1.0", "session": "s-kept", "resumed": *g > 1, "boot": BOOT});
         let row = workriver_sidecar::file::Row { seq: loaded.head + 1, generation: *g, turn: 0, kind: "launch".into(), at: "2026-12-01T00:00:00.000Z".into(), body, raw: None };
-        writer.commit(&workriver_sidecar::file::Tx { rows: vec![row], actions: Vec::new() }).unwrap();
+        writer.commit(&workriver_sidecar::file::Tx { entries: vec![], rows: vec![row], actions: Vec::new() }).unwrap();
     }
 }
 

@@ -1,6 +1,5 @@
 //! The runtime's record of its executions (sidecar.md 6.0, B4, B5, B8; 6.4):
-//! `<data>/agents/machine.sqlite`. Its `action` table is the sidecar crate's, by its schema
-//! text; beside each row: the agent, the launch's deadline (for the sweep before a spawn,
+//! `<data>/agents/machine.sqlite`. Its `action` table ([`ACTION_TABLE`]); beside each row: the agent, the launch's deadline (for the sweep before a spawn,
 //! written when it is first asked), and the launch's mark `may_have_run` (written after
 //! `launch.json` and before the child). **The mark `possibly_issued` is written once, before
 //! the first signal, with the outcome the execution has if its worker is never heard of
@@ -10,7 +9,6 @@
 use std::path::Path;
 use std::sync::Mutex;
 
-use workriver_sidecar::file::ACTION_TABLE;
 use workriver_store::rusqlite::{Connection, OptionalExtension, params};
 
 use crate::agents::runtime::ActionId;
@@ -19,7 +17,15 @@ use crate::ids::AgentId;
 /// The record's file, in `<data>/agents/`.
 pub(super) const MACHINE_FILE: &str = "machine.sqlite";
 
-/// Beside the sidecar crate's table, keyed as one row per id (B4: an action's record is found
+/// The action record's table (sidecar.md 4.1): one row per request and generation, in the
+/// three states of inputs.md 1.3.
+const ACTION_TABLE: &str = "
+CREATE TABLE IF NOT EXISTS action(id TEXT NOT NULL, generation INTEGER NOT NULL,
+    kind TEXT NOT NULL, target TEXT NOT NULL, state TEXT NOT NULL,
+    outcome TEXT, seq INTEGER, at TEXT NOT NULL, PRIMARY KEY(id, generation));
+";
+
+/// Beside the action table, keyed as one row per id (B4: an action's record is found
 /// by its id alone; a launch's id names its generation).
 const BESIDE: &str = "
 CREATE UNIQUE INDEX IF NOT EXISTS action_id ON action(id);

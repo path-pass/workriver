@@ -43,7 +43,7 @@ fn writer(path: &Path, barrier: &Path) -> i32 {
             })
             .collect::<Vec<_>>()
     };
-    w.commit(&Tx { rows: rows(200), actions: vec![] }).unwrap();
+    w.commit(&Tx { entries: vec![], rows: rows(200), actions: vec![] }).unwrap();
     drop(w);
     // The same pragmas as the writer, and a transaction left open in the middle.
     let c = rusqlite::Connection::open(path).unwrap();
@@ -626,7 +626,7 @@ fn the_file_is_read_after_its_writer_is_killed_mid_write() {
         // The reader stays open; a writer opens the file again, commits, and checkpoints.
         let (mut w, loaded) = Writer::open(&path, 1).unwrap();
         assert_eq!(loaded.head, head);
-        w.commit(&Tx { rows: vec![Row { seq: head + 1, generation: 1, turn: 0, kind: "delta".into(), at: "t".into(), body: json!({}), raw: None }], actions: vec![] }).unwrap();
+        w.commit(&Tx { entries: vec![], rows: vec![Row { seq: head + 1, generation: 1, turn: 0, kind: "delta".into(), at: "t".into(), body: json!({}), raw: None }], actions: vec![] }).unwrap();
         let busy: i64 = rusqlite::Connection::open(&path).unwrap().query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0)).unwrap();
         assert_eq!(busy, 0, "round {round}: a reader held a transaction");
         assert_eq!(reader.head().unwrap(), head + 1);
@@ -819,7 +819,7 @@ fn a_second_sidecar_of_a_closed_generation_starts_nothing() {
             let (mut w, _) = Writer::open(&i.file(), 1).unwrap();
             let outcome = (state == Step::Done).then(|| json!({"ended": [], "alive": [], "unverifiable": []}));
             let close = Action { id: "close:c1".into(), generation: 1, kind: "close".into(), target: Some(json!("close")), state, outcome, seq: None, at: "t".into() };
-            w.commit(&Tx { rows: vec![], actions: vec![close] }).unwrap();
+            w.commit(&Tx { entries: vec![], rows: vec![], actions: vec![close] }).unwrap();
         }
         let before = Reader::open(&i.file()).unwrap().evidence(1, "close:c1");
         let mut child = i.spawn(None);

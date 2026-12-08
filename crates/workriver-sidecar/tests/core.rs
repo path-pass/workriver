@@ -1223,6 +1223,7 @@ fn a_request_an_earlier_generation_has_a_row_for_is_this_generations_to_write() 
                 assert_eq!(r.outcomes("prompt:m1/human"), vec![How::NotWritten(Unwritten::HarnessGone)]);
             } else {
                 let tx = workriver_sidecar::file::Tx {
+                    entries: vec![],
                     rows: vec![],
                     actions: vec![workriver_sidecar::file::Action { id: "prompt:m1/human".into(), generation: 1, kind: "prompt".into(), target: Some(json!({"prompt": {"text": "quick"}})), state: workriver_sidecar::file::Step::Accepted, outcome: None, seq: None, at: "t".into() }],
                 };
