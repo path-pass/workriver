@@ -9,7 +9,8 @@ use common::*;
 use serde_json::json;
 use workriver_sidecar::core::Input;
 use workriver_sidecar::file::{Entry, EntryKind, EntryResult, EntryState, EntryWrite, Item, NotDone, OpenError, PAGE_BYTES, PAGE_ROWS, Page, Part, Read, Reader, Row, Tx, Writer};
-use workriver_sidecar::protocol::{ToDaemon, TurnHow};
+use workriver_sidecar::notice::notice_of;
+use workriver_sidecar::protocol::ToDaemon;
 
 fn row(seq: u64, kind: &str, body: serde_json::Value) -> Row {
     Row { seq, generation: 1, turn: 0, kind: kind.into(), at: "t".into(), body, raw: None }
@@ -223,63 +224,6 @@ fn dead_generation(path: &std::path::Path, generation: u32, f: impl FnOnce(&mut 
     f(&mut r);
 }
 
-#[test]
-fn the_notices_of_a_dead_generation_are_read_above_a_position() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("output.sqlite");
-    // None: an empty file, and a position at its head.
-    let (w, _) = Writer::open(&path, 1).unwrap();
-    let rd = Reader::open(&path).unwrap();
-    assert_eq!(rd.notices(1, 0, 100).unwrap().notices, vec![]);
-    assert_eq!(rd.notices(1, 0, 100).unwrap().last, None);
-    drop(w);
-    // Generation 1 writes and dies with its notices sent; generation 2 writes and dies
-    // with its last notices never sent.
-    let mut sent = Vec::new();
-    dead_generation(&path, 1, |r| {
-        r.give(vec![prompt("prompt:m1/human", 1, "quick")]);
-        r.harness(json!({"t": "started", "turn": "h1"}));
-        r.harness(json!({"t": "echo", "id": "prompt:m1/human", "turn": "h1"}));
-    });
-    let head1 = Reader::open(&path).unwrap().head().unwrap();
-    dead_generation(&path, 2, |r| {
-        r.give(vec![prompt("prompt:m2/human", 2, "quick")]);
-        r.harness(json!({"t": "started", "turn": "h1"}));
-        r.harness(json!({"t": "echo", "id": "prompt:m2/human", "turn": "h1"}));
-        r.step(Input::Disconnected);
-        r.harness(json!({"t": "output", "turn": "h1", "text": "hi"}));
-        r.harness(json!({"t": "ended", "turn": "h1", "how": "completed"}));
-        sent = r.sent.clone();
-    });
-    let rd = Reader::open(&path).unwrap();
-    // Some: generation 2's notices above what it sent, as it would have sent them, and
-    // none of generation 1.
-    let position = sent.iter().filter_map(ToDaemon::seq).max().unwrap();
-    let page = rd.notices(2, position, 100).unwrap();
-    assert!(matches!(&page.notices[..], [ToDaemon::TurnEnded { how: TurnHow::Finished, .. }, ToDaemon::State { .. }]), "{:?}", page.notices);
-    assert!(page.notices.iter().all(|n| n.seq().is_some_and(|s| s > position)));
-    assert_eq!(page.last, Some(rd.head().unwrap()));
-    // Every notice it sent live is the one read back from the file.
-    let all = rd.notices(2, head1, 100).unwrap().notices;
-    let live: Vec<ToDaemon> = sent.iter().filter(|f| f.seq().is_some()).cloned().collect();
-    assert_eq!(&all[..live.len()], &live[..]);
-    // Generation 1 alone, bounded by the limit, and the next read goes on after `last`.
-    let first = rd.notices(1, 0, 2).unwrap();
-    assert!(first.last.unwrap() <= head1);
-    let rest = rd.notices(1, first.last.unwrap(), 100).unwrap();
-    assert!(rest.notices.iter().chain(&first.notices).all(|n| n.seq().unwrap() <= head1));
-    assert_eq!(rest.last, Some(head1));
-    // A torn last row: it gives no notice, and the position goes past it.
-    let mut w = Writer::open(&path, 3).unwrap().0;
-    let torn = rd.head().unwrap() + 1;
-    w.commit(&Tx { entries: vec![], rows: vec![Row { seq: torn, generation: 2, turn: 1, kind: "stopped".into(), at: "t".into(), body: json!("{\"reason\": \"ex"), raw: None }] }).unwrap();
-    let page = rd.notices(2, torn - 1, 100).unwrap();
-    assert_eq!(page.notices, vec![]);
-    assert_eq!(page.last, Some(torn));
-}
-
-/// Commits `rows` of generation 1 straight into the file at `path`, bodies as given, bytes
-/// and all: what a torn or damaged row looks like.
 fn put(path: &std::path::Path, rows: &[(u64, u32, &str, &str)]) {
     let c = rusqlite::Connection::open(path).unwrap();
     for (seq, turn, kind, body) in rows {
@@ -312,44 +256,17 @@ fn a_row_that_cannot_be_decoded_whole_gives_no_notice() {
         (head + 8, 1, "stopped", r#"["exited"]"#),
     ]);
     let rd = Reader::open(&path).unwrap();
-    // No notice of any of them, and the position goes past them all.
-    let page = rd.notices(1, head, 100).unwrap();
-    assert_eq!(page.notices, vec![], "{:?}", page.notices);
-    assert_eq!(page.last, Some(head + 8));
+    // No notice of any of them; each is read, in its place.
+    let notices = |after: u64| -> (Vec<u64>, Vec<ToDaemon>) {
+        let page = rd.page(Page::After(after), 100).unwrap();
+        (page.iter().map(Item::seq).collect(), page.iter().filter_map(Item::row).filter_map(notice_of).collect())
+    };
+    let (seqs, none) = notices(head);
+    assert_eq!(none, vec![], "{none:?}");
+    assert_eq!(seqs, (head + 1..=head + 8).collect::<Vec<_>>());
     // A whole row after them is read.
     put(&path, &[(head + 9, 1, "stopped", r#"{"reason": "exited"}"#)]);
-    assert!(matches!(&rd.notices(1, head + 8, 100).unwrap().notices[..], [ToDaemon::Stopped { reason: Some(r), .. }] if r == "exited"));
-}
-
-#[test]
-fn the_notices_of_a_dead_generation_come_in_pages_bounded_in_bytes() {
-    // The output reader's bounded page (section 7), rows and bytes: requests with long
-    // summaries come a few at a time, and one larger than a page comes alone, whole.
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("output.sqlite");
-    drop(Writer::open(&path, 1).unwrap());
-    let third = PAGE_BYTES / 3;
-    let body = |n: usize| json!({"kind": "command", "summary": "s".repeat(n), "options": [{"id": "accept"}]}).to_string();
-    let (b1, b2, b3, big) = (body(third), body(third), body(third), body(PAGE_BYTES + 10));
-    let out = json!({"text": "o".repeat(PAGE_BYTES + 10)}).to_string();
-    put(&path, &[(1, 1, "request", &b1), (2, 1, "request", &b2), (3, 1, "request", &b3), (4, 1, "message", &out), (5, 1, "request", &big), (6, 1, "compacted", "{}")]);
-    let rd = Reader::open(&path).unwrap();
-    let mut pages = Vec::new();
-    let mut after = 0;
-    loop {
-        let page = rd.notices(1, after, 100).unwrap();
-        let Some(last) = page.last else { break };
-        pages.push(page.notices.iter().map(|n| n.seq().unwrap()).collect::<Vec<_>>());
-        after = last;
-    }
-    // Within the bound: at most two of the three thirds in a page; the large output row
-    // gives nothing and is not read; the large request alone, whole; then the rest.
-    assert!(pages.iter().all(|p| !(p.contains(&1) && p.contains(&2) && p.contains(&3))), "{pages:?}");
-    assert!(pages.iter().any(|p| p == &vec![5]), "{pages:?}");
-    let all: Vec<u64> = pages.concat();
-    assert_eq!(all, vec![1, 2, 3, 5, 6]);
-    let Some(ToDaemon::PendingAdded(a)) = rd.notices(1, 4, 100).unwrap().notices.first().cloned() else { panic!() };
-    assert_eq!(a.pending.summary.len(), PAGE_BYTES + 10);
+    assert!(matches!(&notices(head + 8).1[..], [ToDaemon::Stopped { reason: Some(r), .. }] if r == "exited"));
 }
 
 #[test]
@@ -378,16 +295,17 @@ fn a_row_whose_header_cannot_be_read_gives_nothing_and_the_position_moves_past_i
         ins(head + 5, &1, &"compacted", &"{}");
     }
     let rd = Reader::open(&path).unwrap();
-    let page = rd.notices(1, head, 100).unwrap();
-    assert!(matches!(&page.notices[..], [ToDaemon::Compacted { seq: a }, ToDaemon::Compacted { seq: b }] if *a == head + 1 && *b == head + 5), "{:?}", page.notices);
-    assert_eq!(page.last, Some(head + 5));
-    // The page reader passes them too.
-    assert_eq!(rd.page(Page::After(head), 10).unwrap().iter().map(Item::seq).collect::<Vec<_>>(), vec![head + 1, head + 2, head + 3, head + 4, head + 5]);
+    let page = rd.page(Page::After(head), 10).unwrap();
+    // The page reader passes them, in their places: the readable rows around them are read.
+    assert_eq!(page.iter().map(Item::seq).collect::<Vec<_>>(), vec![head + 1, head + 2, head + 3, head + 4, head + 5]);
+    assert!(matches!(&page[..], [Item::Row(_), Item::Unreadable { .. }, Item::Unreadable { .. }, Item::Unreadable { .. }, Item::Row(_)]), "{page:?}");
+    let notices: Vec<ToDaemon> = page.iter().filter_map(Item::row).filter_map(notice_of).collect();
+    assert!(matches!(&notices[..], [ToDaemon::Compacted { seq: a }, ToDaemon::Compacted { seq: b }] if *a == head + 1 && *b == head + 5), "{notices:?}");
     // A writer of a later generation opens the file whatever its rows are.
     assert!(Writer::open(&path, 1).is_ok());
     // The read itself failing is an error, never a page of nothing.
     rusqlite::Connection::open(&path).unwrap().execute_batch("DROP TABLE event").unwrap();
-    assert!(rd.notices(1, head, 100).is_err());
+    assert!(rd.page(Page::After(head), 10).is_err());
 }
 
 #[test]
@@ -401,7 +319,6 @@ fn a_file_keeps_its_identity_and_a_file_made_again_in_its_place_has_another() {
     assert_eq!(Writer::open(&path, 2).unwrap().1.file, first);
     let reader = Reader::open(&path).unwrap();
     assert_eq!(reader.file().unwrap(), first);
-    assert_eq!(reader.notices(1, 0, 10).unwrap().file, first);
     drop(reader);
     std::fs::remove_file(&path).unwrap();
     let again = Writer::open(&path, 2).unwrap().1.file;

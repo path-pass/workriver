@@ -1224,7 +1224,7 @@ pub mod program {
                             say(json!({"t": "echo", "id": id, "turn": t}));
                             match text {
                                 "hold" => *running.lock().unwrap() = Some(t),
-                                // A turn in which the model says something: the prompt's `used`.
+                                // A turn in which the model says something: the prompt's evidence of effect.
                                 "reply" => {
                                     say(json!({"t": "output", "turn": t, "text": "hi"}));
                                     say(json!({"t": "ended", "turn": t, "how": "completed"}));

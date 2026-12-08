@@ -12,9 +12,6 @@ use serde_json::Value;
 use crate::file::Row;
 use crate::protocol::{Added, Choice, CloseOutcome, Live, Pending, Settled, ToDaemon, TurnHow};
 
-/// The kinds whose rows may have a notice: a row of any other kind is never decoded for one.
-pub const KINDS: &[&str] = &["state", "stopped", "unusable", "usable", "turn", "request", "settled", "notice", "compacted", "closed"];
-
 /// The body of `row` as the record `T`, whole, or nothing. Every record is a JSON object:
 /// a body of any other type is none (serde would read a record from an array).
 fn body<T: DeserializeOwned>(row: &Row) -> Option<T> {

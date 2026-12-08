@@ -7,8 +7,8 @@
 //! harness's frame as it came (`raw`, decision 98). `entry`: one row per delivery of the
 //! agent, across its starts, in the three states of 4.2 (written by [`Tx::entries`]).
 //!
-//! A row is decoded in one place, [`crate::notice`]: what [`Reader::notices`] reads of the
-//! event rows comes through it.
+//! A row is decoded in one place, [`crate::notice`]: what the sidecar sends of the event rows
+//! comes through it.
 //!
 //! Each [`Tx`] is one committed transaction, `synchronous = FULL`: durable before the next
 //! step begins (4.2). Nothing is ever deleted.
@@ -20,8 +20,6 @@ use rusqlite::types::{ToSqlOutput, ValueRef};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde_json::Value;
 
-use crate::notice::{KINDS, notice_of};
-use crate::protocol::ToDaemon;
 
 /// The `format` this version writes and reads (`meta`). What a row means is part of it: 3
 /// holds the entries (4.1). A file of any other format is not opened for writing, and a
@@ -478,18 +476,6 @@ fn header(r: &rusqlite::Row) -> Option<(u32, u32, String, String)> {
     Some((r.get(1).ok()?, r.get(2).ok()?, r.get(3).ok()?, r.get(4).ok()?))
 }
 
-/// A generation's notices read from its file above a position (sidecar.md 4.2 step 1).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Notices {
-    /// The notices of the rows read, in `seq` order: as the sidecar would have sent them.
-    pub notices: Vec<ToDaemon>,
-    /// The `seq` of the last row of that generation read, notice or not; none when none
-    /// was. The next read starts after it.
-    pub last: Option<u64>,
-    /// The identity of the file read: the `seq`s are positions in it.
-    pub file: String,
-}
-
 /// Where a page of rows starts (section 7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
@@ -585,41 +571,6 @@ impl Reader {
     /// The file's identity (`meta.file`); empty for a file that has none.
     pub fn file(&self) -> rusqlite::Result<String> {
         identity(&self.conn)
-    }
-
-    /// The notices of `generation`'s rows above `after`, as the sidecar would have sent them
-    /// (3.3, 4.3), for a generation known dead, whose sidecar can send nothing more (4.2 step
-    /// 1). Read through the bounded page of section 7, rows and bytes: at most `limit` rows
-    /// (and [`PAGE_ROWS`]) are looked at. A row larger than a page whole gives its notice
-    /// alone, read whole, first in its page; one of a kind that has no notice is passed
-    /// unread. A row that cannot be read whole, its header or its body, gives no notice, and
-    /// `last` goes past it. An `Err` is the read itself failing.
-    pub fn notices(&self, generation: u32, after: u64, limit: usize) -> rusqlite::Result<Notices> {
-        let page = self.read(&Read { generation: Some(generation), ..Read::page(Page::After(after), limit) })?;
-        let mut out = Notices { file: self.file()?, ..Notices::default() };
-        for (i, item) in page.into_iter().enumerate() {
-            let row = match item {
-                Item::Row(row) => row,
-                Item::Unreadable { seq } => {
-                    out.last = Some(seq);
-                    continue;
-                }
-                Item::Large { seq, kind, .. } if !KINDS.contains(&kind.as_str()) => {
-                    out.last = Some(seq);
-                    continue;
-                }
-                Item::Large { .. } if i > 0 => break,
-                Item::Large { seq, .. } => {
-                    let row = self.conn.query_row("SELECT seq, generation, turn, kind, at, body, NULL FROM event WHERE seq = ?1", [seq as i64], row_of)?;
-                    out.last = Some(seq);
-                    out.notices.extend(row.as_ref().and_then(notice_of));
-                    break;
-                }
-            };
-            out.last = Some(row.seq);
-            out.notices.extend(notice_of(&row));
-        }
-        Ok(out)
     }
 
     /// A bounded page of the mapped rows: at most `limit` (and [`PAGE_ROWS`]) rows and

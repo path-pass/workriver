@@ -4505,7 +4505,8 @@ fn v8_gates(c: &Case, launch: &str, at: &Arc<Mutex<Option<Instant>>>, swept_hold
 /// - `restart`: the daemon restarted near the deadline, its worker's sidecar alive and not up
 ///   (held before its loop): the deadline is the recorded one, not a new one: it has passed
 ///   when the record says so; nothing is killed that the daemon does not hold (the row stays
-///   `starting`, unclaimed, and once released the sidecar binds and the worker comes up).
+///   `starting`, no new start claimed, and once released the sidecar binds and the worker
+///   comes up).
 /// - `restart` with `machine.sqlite` lost: no time is kept and none is made (the deadline's
 ///   read only reads, and makes no record): no launch timer in the queue, the launch is not
 ///   failed past `T_launch`, the sidecar's late `up` completes it; the sweep before the next
@@ -4615,7 +4616,7 @@ fn v8() {
                 assert!(first + restarted.duration_since(readied) <= launch, "the recorded deadline, not a new one: {first:?} left");
                 let zero = until("the deadline passed", || guard(&c.spy.deadlines).iter().find(|d| d.0 == x && d.2.as_ref().is_ok_and(|l| l.is_some_and(|l| l.is_zero()))).map(|d| d.3));
                 assert!(zero >= before + launch && zero <= readied + launch + Duration::from_secs(2), "when the record says: {:?} after the daemon's start", zero.duration_since(before));
-                c.holds("nothing ends it: starting, unclaimed", || c.state(&x) == AgentState::Starting && c.agent(&x).generation == 1);
+                c.holds("nothing ends it: starting, no new start claimed", || c.state(&x) == AgentState::Starting && c.agent(&x).generation == 1);
                 std::fs::remove_file(data.with_extension("hold")).unwrap();
                 c.until("its hello binds, its up completes the launch", || c.state(&x) == AgentState::Idle && c.agent(&x).generation == 1);
             }
