@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::{Core, Harness, Open};
 use crate::adapter::{Asked, Fact, HarnessEnd};
-use crate::protocol::{Doubt, Done, How, Live, QuotaMark, Settled};
+use crate::protocol::{Doubt, Done, How, Live, Settled};
 
 /// What the answer's table is told (14.1.3).
 #[derive(Clone, Copy, Debug)]
@@ -59,15 +59,17 @@ impl Core {
             Fact::AnswerRefused { instance } => self.word(instance, Word::AnswerRefused),
             Fact::Unproved { instance } => self.word(instance, Word::Unproved),
             Fact::Output(e) => self.batch(&e.kind, e.body),
-            Fact::Quota { until } => {
-                // `quota`, then the turn's end (8.2).
-                let seq = self.row("quota", json!({"until": until}));
-                self.quota = Some(QuotaMark { seq, until });
+            Fact::Unusable { reason, text } => {
+                // `unusable`, then the turn's end (8.2); another reason while the note stands
+                // takes its place and is stated again.
+                self.row("unusable", json!({"reason": reason, "text": text}));
+                self.unusable = Some(reason);
             }
-            Fact::QuotaBack => {
-                if self.quota.take().is_some() {
-                    // The daemon saw the quota used up: the state is said again even if it
-                    // is the one the sidecar last wrote (8.2).
+            Fact::Usable => {
+                if self.unusable.take().is_some() {
+                    self.row("usable", json!({}));
+                    // The daemon saw the note: the state is said again even if it is the one
+                    // the sidecar last wrote (8.2).
                     if !self.under_way() {
                         self.state = None;
                     }

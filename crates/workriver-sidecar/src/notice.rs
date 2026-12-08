@@ -14,7 +14,7 @@ use crate::file::Row;
 use crate::protocol::{Added, Choice, CloseOutcome, How, Live, Pending, Settled, ToDaemon, TurnHow};
 
 /// The kinds whose rows may have a notice: a row of any other kind is never decoded for one.
-pub const KINDS: &[&str] = &["state", "stopped", "quota", "outcome", "turn", "request", "settled", "notice", "compacted", "used", "closed"];
+pub const KINDS: &[&str] = &["state", "stopped", "unusable", "usable", "outcome", "turn", "request", "settled", "notice", "compacted", "used", "closed"];
 
 /// The body of `row` as the record `T`, whole, or nothing. Every record is a JSON object:
 /// a body of any other type is none (serde would read a record from an array).
@@ -39,8 +39,9 @@ struct StoppedBody {
 }
 
 #[derive(Deserialize)]
-struct QuotaBody {
-    until: Option<String>,
+struct UnusableBody {
+    reason: String,
+    text: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -102,7 +103,11 @@ pub fn notice_of(row: &Row) -> Option<ToDaemon> {
             ToDaemon::State { seq, state: b.state, turn: row.turn, session: b.session, runs_model: b.runs_model, runs_version: b.runs_version }
         }
         "stopped" => ToDaemon::Stopped { seq, reason: body::<StoppedBody>(row)?.reason },
-        "quota" => ToDaemon::Quota { seq, until: body::<QuotaBody>(row)?.until },
+        "unusable" => {
+            let b: UnusableBody = body(row)?;
+            ToDaemon::Unusable { seq, reason: b.reason, text: b.text }
+        }
+        "usable" => ToDaemon::Usable { seq },
         "outcome" => {
             let b: OutcomeBody = body(row)?;
             ToDaemon::Outcome { seq, action: b.action, how: b.how, again: false }

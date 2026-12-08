@@ -271,11 +271,10 @@ on a running task is waiting for something. Thresholds: **10 minutes**, then **3
   not reminded.
 - The timer is a deadline set when the agent becomes idle, not a poll. **An agent whose
   `unusable_reason` is cleared while it is `idle`** (the manager's
-  rule): it did not just become idle, so the consumer, applying the unit that clears the
-  fact, sets its deadline, and both thresholds of that idle period count from the
-  clearing, not from `state_since`. The period and the `reminder` row's `idle_since` stay as they are; the
-  clearing is kept only in the timer, like every deadline. One cleared while not `idle`
-  gets its deadline when it next becomes idle, as any agent.
+  rule): it did not just become idle, so the unit that clears the fact moves its
+  `state_since` to the clearing: its idle period counts from then, both thresholds and
+  the `reminder` row's `idle_since` with it (no reminder was sent while the fact stood).
+  One cleared while not `idle` gets its deadline when it next becomes idle, as any agent.
 - **The present "merge" reminder is dropped.** It tells the manager that a unit has been
   ready to merge for 24 hours with no merge seen, or looks squash-merged, and asks it to
   record that. That is the merge workflow and its bookkeeping, not a resource. In the new
@@ -296,7 +295,8 @@ The product records and shows:
 - **Cleared by its own sidecar and by nothing else** (decision 182): by `usable` (its
   read said so, or the model gave output for a message it tried), or by a `hello` that
   does not state `unusable`, since a new start is a new harness that has failed at
-  nothing yet (12.3, S1). Nothing of one agent is concluded from another's turn.
+  nothing yet (12.3, S1); for the same reason the claim of a new start empties it with
+  what the start before's harness said (12.4). Nothing of one agent is concluded from another's turn.
 - **Who is told, by reason.** `quota`: one message when the fact is set, in the task's
   thread to the teamlead (an agent with no task: the intent channel; a blind worker:
   always its review's thread; the teamlead itself: to the manager, in the same place; a
@@ -852,7 +852,7 @@ sidecar states each entry again. Then, per kind:
 | S2 | First `state` reporting the harness up after the first `give`, with session, model and version | X11 settles the launch and records what the harness reports | Still `starting` in that start, no close of it that is not ended | Completes a launch with a close of it written |
 | S2 | `state` `idle` / `working` / `blocked`, with its turn | `state`, `state_since`, `turn` | The row is `idle`, `working`, `blocked` or `lost`. The notice's turn is not below the row's. With the row's own turn: `working` or `blocked` only while the row does not say that turn has ended (it is not `idle`) | Completes a launch (a row `starting` is X11's alone); revives a row `stopped` |
 | S2 | `state` `stopped`: the harness died and the sidecar knows | `state` to `stopped` | The row is `idle`, `working`, `blocked` or `lost`, with no close written for the start. With one, the close follows 12.2's sweep and records its outcome on `Swept`. A row `starting`: X11 fails the launch | |
-| S2 | `unusable`, `usable` | `unusable`: `unusable_reason` and `unusable_since`, kept when already set with that reason; for `quota`, `machine_harness.quota_seen_at` and one message (X9), when the fact is set. `usable`: both emptied on this agent, and its reminder deadline set from then if it is `idle` (section 6) | The row is `idle`, `working` or `blocked` | Changes `state` |
+| S2 | `unusable`, `usable` | `unusable`: `unusable_reason` and `unusable_since`, kept when already set with that reason; for `quota`, `machine_harness.quota_seen_at` and one message (X9), when the fact is set. `usable`: both emptied on this agent, and its `state_since` moved to then if it is `idle`, so its reminders count from then (section 6) | The row is `idle`, `working` or `blocked` | Changes `state` |
 | S2, S8 | `compacted`, `notice`, `head` | Nothing of `agent` | | |
 | S3, S4 | `pending` | Nothing of `agent`: `approval`, by X19 ([inputs.md](inputs.md) section 2.3) | | |
 | S5 | `entry` | Nothing of `agent` but, when an entry says a prompt began a turn above the row's, `turn` and `working` (a begun message's entry carries its start and turn, [sidecar.md](sidecar.md) 4.2). The delivery it names (X7), looked up by the connection's agent and the id: a row that is not ended takes what is stated ([delivery.md](delivery.md) R6); an id that finds no row of that agent changes nothing | — | Changes an ended row |
@@ -893,8 +893,8 @@ order to start name it.
   is. No column says why an agent died. Every claim checks the two
   conditions in the claiming unit: X1, X10, X12, T17, and a launch that replaces a spawn
   known dead.
-- **Claiming** sets `turn` to 0, empties `runs_model`, `runs_version` and
-  `start_error` (they are what that start's harness said), ends the earlier start's
+- **Claiming** sets `turn` to 0, empties `runs_model`, `runs_version`, `start_error`,
+  `unusable_reason` and `unusable_since` (they are what that start's harness said), ends the earlier start's
   tokens for new requests (section 4.1), and keeps `session`, which the launch resumes. The
   record of the last close (`closed_generation`, `close_outcome`) stays in the row until
   the next close is accounted for; it is that start's and says nothing of the new one.

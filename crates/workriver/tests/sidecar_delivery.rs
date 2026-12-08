@@ -735,8 +735,8 @@ impl History {
 
     fn line(&mut self, v: Value) {
         match v["t"].as_str() {
-            Some("quota") => self.h.quota = true,
-            Some("quota_back") => self.h.quota = false,
+            Some("unusable") => self.h.quota = true,
+            Some("usable") => self.h.quota = false,
             _ => {}
         }
         let t = v["t"].as_str().unwrap_or_default().to_owned();
@@ -842,7 +842,7 @@ impl History {
             }
             11 => {
                 let back = self.h.quota;
-                self.line(json!({"t": if back { "quota_back" } else { "quota" }}));
+                self.line(if back { json!({"t": "usable"}) } else { json!({"t": "unusable", "reason": "quota"}) });
             }
             12 => self.line(json!({"t": "delta", "text": "d"})),
             _ => self.line(json!({"t": "compacted"})),

@@ -188,14 +188,6 @@ pub struct Pending {
     pub form: Option<Value>,
 }
 
-/// `hello.quota`: present while the sidecar knows the quota to be used up (8.2).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct QuotaMark {
-    pub seq: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub until: Option<String>,
-}
-
 /// What this binary can carry out (`hello.carries`, 3.2): the kinds of request, as `what`
 /// is spelled, and the shapes of answer. The daemon hands a sidecar only what it stated.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -242,8 +234,10 @@ pub struct Hello {
     /// The file's identity, made with the file (4.1): a `seq` is a position in this file.
     #[serde(default)]
     pub file: String,
+    /// The reason, while the sidecar's note "the harness cannot be used now" stands; what a
+    /// `hello` states of it is what holds (8.2).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub quota: Option<QuotaMark>,
+    pub unusable: Option<String>,
 }
 
 /// `pending_added`'s params: the event's `seq` and the request.
@@ -277,11 +271,15 @@ pub enum ToDaemon {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
     },
-    Quota {
+    /// The note is set: the harness cannot be used now (8.2). `reason`: the adapter's list.
+    Unusable {
         seq: u64,
+        reason: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        until: Option<String>,
+        text: Option<String>,
     },
+    /// The note ended (8.2).
+    Usable { seq: u64 },
     /// The sidecar asks for one delivery and states its situation (delivery.md section 2).
     /// Not an event, never replayed: a lost one is made good by the next.
     Take {
@@ -331,7 +329,8 @@ impl ToDaemon {
             ToDaemon::State { seq, .. }
             | ToDaemon::Used { seq, .. }
             | ToDaemon::Stopped { seq, .. }
-            | ToDaemon::Quota { seq, .. }
+            | ToDaemon::Unusable { seq, .. }
+            | ToDaemon::Usable { seq }
             | ToDaemon::Outcome { seq, .. }
             | ToDaemon::TurnEnded { seq, .. }
             | ToDaemon::PendingSettled { seq, .. }

@@ -9,7 +9,7 @@ import type { Agent } from '../api/types'
 import { RefusalLine } from '../app/frames'
 import { RAIL_ACT, RAIL_TONE } from '../app/roles'
 import { useProjectsText } from './text'
-import { agentLine, managerStartable } from './words'
+import { agentFact, agentLine, managerStartable } from './words'
 
 /** A time on a line: the hour today, else the day. */
 export function shortTime(ms: number, lang: string, now = Date.now()): string {
@@ -23,14 +23,20 @@ export function ManagerLine({ project, manager }: { project: string; manager: Ag
   const w = useAct()
   if (manager === undefined) return null
   const said = agentLine(manager)
-  const values = { ...said.values }
-  if (typeof values.since === 'number') values.since = shortTime(values.since, lang)
+  const fact = agentFact(manager)
+  const timed = (v: Record<string, string | number> | undefined) => {
+    const out = { ...v }
+    if (typeof out.since === 'number') out.since = shortTime(out.since, lang)
+    return out
+  }
+  const values = timed(said.values)
   return (
     <div className="flex flex-col gap-1" data-manager-line="">
       <div className="flex min-w-0 items-center gap-1.5 text-xs">
         <Crown aria-label={t('manager')} size={12} strokeWidth={1.6} className="flex-none text-rail-ink-2" />
         {manager && <span className="flex-none text-rail-ink-2">{manager.name}</span>}
         <span className={cn('min-w-0 truncate', RAIL_TONE[said.tone])}>{t(said.key as never, values)}</span>
+        {fact && <span className={cn('min-w-0 truncate', RAIL_TONE[fact.tone])}>{t('agent.beside', { fact: t(fact.key as never, timed(fact.values)) })}</span>}
         {managerStartable(manager) && (
           <button
             type="button"

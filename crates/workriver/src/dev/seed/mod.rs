@@ -419,8 +419,6 @@ impl Gen {
                         check_result: None,
                         check_summary: None,
                         checked_at: None,
-                        quota: agents::Quota::Ok,
-                        quota_until: None,
                         quota_seen_at: None,
                     };
                     mc.b.write(|u| agents::dev::put_harness(mc.b, u, &row))?;
@@ -490,7 +488,8 @@ impl Gen {
             ended_turn: None,
             state,
             state_since: self.now,
-            quota_until: None,
+            unusable_reason: None,
+            unusable_since: None,
             started_by: Some(By::Workriver),
             closed_generation: None,
             close_outcome: None,

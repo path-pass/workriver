@@ -180,13 +180,13 @@ fn ms(t: &std::time::SystemTime) -> u64 {
 }
 
 /// A harness row of a machine (R3): what was found, its version, the behaviour test's result
-/// and the quota as last seen.
+/// and when its quota was last seen used up.
 fn harness(h: &Harness) -> Value {
     json!({
         "harness": h.harness, "installed": h.installed(), "path": h.path, "version": h.version, "models": h.models,
         "seen_at_ms": ms(&h.seen_at), "passed_version": h.passed_version, "check_result": h.check_result,
-        "check_summary": h.check_summary, "checked_at_ms": h.checked_at.as_ref().map(ms), "quota": word(&h.quota),
-        "quota_until": h.quota_until, "quota_seen_at_ms": h.quota_seen_at.as_ref().map(ms),
+        "check_summary": h.check_summary, "checked_at_ms": h.checked_at.as_ref().map(ms),
+        "quota_seen_at_ms": h.quota_seen_at.as_ref().map(ms),
     })
 }
 
@@ -281,7 +281,8 @@ pub fn agent(a: &Agent) -> Value {
         "id": a.id.as_str(), "machine": opt(&a.machine), "project": a.project.as_str(), "intent": opt(&a.intent),
         "role": word(&a.role), "name": a.name, "harness": a.harness, "model": a.model, "runs_model": a.runs_model,
         "runs_version": a.runs_version, "generation": a.generation, "turn": a.turn, "state": word(&a.state),
-        "state_since_ms": since, "quota_until": a.quota_until, "started_by": by, "closed_generation": a.closed_generation,
+        "state_since_ms": since, "unusable_reason": a.unusable_reason,
+        "unusable_since_ms": a.unusable_since.as_ref().map(ms), "started_by": by, "closed_generation": a.closed_generation,
         "start_error": a.start_error, "blind": opt(&a.blind),
     })
 }

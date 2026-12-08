@@ -462,8 +462,8 @@ impl History {
                 _ => {}
             }
         }
-        if t == "quota_back" {
-            self.check_quota_back();
+        if t == "usable" {
+            self.check_usable();
         }
     }
 
@@ -671,7 +671,10 @@ impl History {
             end.e.leader_exited("ended by a signal".into());
         }
         let killed = |pid: u32| end.sent.get(&pid).is_some_and(|s| s.contains(&libc::SIGKILL));
-        let in_set = |pid: u32| end.set.entries().iter().any(|e| e.id().pid == pid);
+        // An entry the set could not act on (the daemon not named, say) is reported
+        // unverifiable and never signalled again: "group" holds it to being reported.
+        let shown = end.set.outcome(&self.table()).unverifiable;
+        let in_set = |pid: u32| end.set.entries().iter().any(|e| e.id().pid == pid) && !shown.iter().any(|p| p.pid == pid);
         // The forced end is forced: past its deadline, what still runs of the set has been
         // sent KILL.
         for pid in [LEADER, MEMBER] {
@@ -1037,7 +1040,7 @@ impl History {
                 if let Some(t) = self.h.running.take() {
                     let how = ["completed", "interrupted", "failed"][self.rng.usize(..3)];
                     if self.h.quota {
-                        self.line(json!({"t": "quota"}));
+                        self.line(json!({"t": "unusable", "reason": "quota"}));
                     }
                     if how == "interrupted" {
                         self.h.interrupted.insert(t.clone());
@@ -1113,7 +1116,7 @@ impl History {
             }
             13 => {
                 self.h.quota = !self.h.quota;
-                self.line(json!({"t": if self.h.quota { "quota" } else { "quota_back" }}));
+                self.line(if self.h.quota { json!({"t": "unusable", "reason": "quota"}) } else { json!({"t": "usable"}) });
             }
             14 => self.line(json!({"t": "strange", "req": 99, "method": "x"})),
             15 => self.input(Input::Stderr("a warning".into())),
@@ -1216,8 +1219,8 @@ impl History {
         }
     }
 
-    /// After the quota came back with nothing under way, a state follows the quota.
-    fn check_quota_back(&self) {
+    /// After the harness can be used again with nothing under way, a state follows `usable`.
+    fn check_usable(&self) {
         let rows = all_rows(&self.r);
         let mine: Vec<&Row> = rows.iter().filter(|r| r.generation == self.generation).collect();
         let started = mine.iter().filter(|r| r.kind == "turn" && r.body["phase"] == "started").count();
@@ -1225,9 +1228,9 @@ impl History {
         if started > ended.len() || self.close_read {
             return;
         }
-        let last = mine.iter().rev().find(|r| r.kind == "state" || r.kind == "quota");
-        if last.is_some_and(|r| r.kind == "quota") {
-            self.violate("quota", "the quota came back with nothing under way and no state says so");
+        let last = mine.iter().rev().find(|r| r.kind == "state" || r.kind == "usable");
+        if last.is_some_and(|r| r.kind == "usable") {
+            self.violate("usable", "the harness can be used again with nothing under way and no state says so");
         }
     }
 
@@ -1487,7 +1490,7 @@ impl History {
         let turn = span.filter(|_| self.named.as_ref().is_some_and(|h| self.named_in.get(h).copied().flatten() == span));
         let settled: HashSet<u64> = mine.iter().filter(|r| r.kind == "settled").filter_map(|r| r.body["request"].as_u64()).collect();
         let open: Vec<u64> = mine.iter().filter(|r| r.kind == "request" && !settled.contains(&r.seq)).map(|r| r.seq).collect();
-        let quota = mine.iter().rev().find(|r| r.kind == "quota").is_some_and(|_| self.h.quota);
+        let quota = mine.iter().rev().find(|r| r.kind == "unusable").is_some_and(|_| self.h.quota);
         Some((span.is_none() && !quota, turn, open))
     }
 
@@ -1538,7 +1541,8 @@ fn expected_notice(r: &Row) -> Option<Value> {
     Some(match r.kind.as_str() {
         "state" => json!({"method": "state", "seq": r.seq, "state": b["state"], "turn": r.turn}),
         "stopped" => json!({"method": "stopped", "seq": r.seq}),
-        "quota" => json!({"method": "quota", "seq": r.seq}),
+        "unusable" => json!({"method": "unusable", "seq": r.seq}),
+        "usable" => json!({"method": "usable", "seq": r.seq}),
         "outcome" => json!({"method": "outcome", "seq": r.seq, "action": b["action"], "how": b["how"]}),
         "turn" if b["phase"] == "ended" => json!({"method": "turn_ended", "seq": r.seq, "turn": r.turn}),
         "request" => json!({"method": "pending_added", "seq": r.seq, "request": r.seq, "kind": b["kind"]}),

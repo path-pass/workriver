@@ -26,7 +26,8 @@
 //!   dead generation leaves (delivery.md 5.2). [`Daemon`] is the thread and queue around it;
 //!   the tests are the queue and call [`Consumer::handle`] one event at a time.
 //! - **No command and no reaction writes what is so**: state, turn, session, model,
-//!   version, the launch's error, the quota and a close's outcome are the consumer's alone.
+//!   version, the launch's error, whether its harness can be used and a close's outcome are
+//!   the consumer's alone.
 //! - **Liveness has three answers** (12.2): `alive` is the binding the consumer holds; `dead`
 //!   and `not known` are what it observes when there is none.
 //! - **One generation at a time** (12.4): a new one is claimed only when the present one is
@@ -60,7 +61,7 @@ pub use consumer::{Consumer, Handled, PASS_AGAIN};
 pub use daemon::{Daemon, Handle, Queue, SHARE, Timings};
 pub use objects::AgentObjects;
 pub use runtime::{ActionId, ChildId, CloseOutcome, Conn, DirSeen, Entry, Event, Fail, Found, Killed, Launch, ListedAs, Listed, Listing, Observed, Process, ProcessOutcome, Runtime, Seen, SeenBy, SweepTarget, Swept};
-pub use store::{Agent, AgentState, By, Harness, Position, Quota, Reminder, Stuck};
+pub use store::{Agent, AgentState, By, Harness, Position, Reminder, Stuck};
 
 use store::{Own, Port};
 use workriver_chat::{Chat, ChatStore};
@@ -228,7 +229,7 @@ pub fn reference(a: &Agent) -> AgentRef {
 pub fn work_facts(a: &Agent, c: &Closes) -> AgentFacts {
     let life = match a.state {
         AgentState::Starting => Life::Starting,
-        AgentState::Idle | AgentState::Working | AgentState::Blocked | AgentState::WaitingQuota => Life::Running,
+        AgentState::Idle | AgentState::Working | AgentState::Blocked => Life::Running,
         AgentState::Stopped => Life::Stopped,
         AgentState::Lost => Life::Lost,
         AgentState::Closed => Life::Closed,
@@ -258,7 +259,8 @@ fn new_agent(id: AgentId, machine: &MachineId, project: &ProjectId, intent: Opti
         ended_turn: None,
         state: AgentState::Starting,
         state_since: crate::ids::now(),
-        quota_until: None,
+        unusable_reason: None,
+        unusable_since: None,
         started_by: Some(started_by),
         closed_generation: None,
         close_outcome: None,
@@ -284,7 +286,8 @@ fn new_generation<B: AgentsStore + AccessStore + DeliveryStore>(b: &B, unit: &mu
     a.start_error = None;
     a.runs_model = None;
     a.runs_version = None;
-    a.quota_until = None;
+    a.unusable_reason = None;
+    a.unusable_since = None;
     b.update_agent(O, unit, &a)?;
     access::end(b, unit, &a.id, End::NewGeneration(a.generation))?;
     Ok(a)
@@ -426,7 +429,8 @@ pub fn make_role<B: AgentsStore>(b: &B, unit: &mut B::Unit<'_>, project: &Projec
         ended_turn: None,
         state: AgentState::Closed,
         state_since: crate::ids::now(),
-        quota_until: None,
+        unusable_reason: None,
+        unusable_since: None,
         started_by: None,
         closed_generation: None,
         close_outcome: None,
@@ -571,8 +575,8 @@ pub struct Detected {
 }
 
 /// X13, as workriver itself: writes this machine's harness rows from what was detected. A
-/// harness known before and not found now is written as not installed. The quota and the
-/// behaviour test's columns stay, as read in this unit.
+/// harness known before and not found now is written as not installed. When quota was last
+/// seen used up and the behaviour test's columns stay, as read in this unit.
 pub fn record_harnesses<B: AgentsStore>(b: &B, me: &MachineId, detected: &[Detected]) -> Result<(), Error> {
     let now = crate::ids::now();
     b.write(|unit| {
@@ -592,8 +596,6 @@ pub fn record_harnesses<B: AgentsStore>(b: &B, me: &MachineId, detected: &[Detec
                     check_result: None,
                     check_summary: None,
                     checked_at: None,
-                    quota: Quota::Ok,
-                    quota_until: None,
                     quota_seen_at: None,
                 },
             };
@@ -1034,7 +1036,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     }
 
     /// A system message about `a` to the one who decides (chat.md 7: an agent stopped,
-    /// closed, recovered, waiting for quota): in its doing task's thread, else its intent's
+    /// closed, recovered, its harness out of quota): in its doing task's thread, else its intent's
     /// channel, to its teamlead (a teamlead's: to the manager, in the same place); a
     /// manager's, in the project's channel to the user. In the caller's unit, which writes the
     /// record, with the message's delivery row.
@@ -1163,28 +1165,29 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
         Ok(out)
     }
 
-    /// The reminders runtime.md 6's table gives for `a` now. None while it waits on the user,
-    /// a close is accepted for it, or its team is stopped. A task `doing` of it: one for each
-    /// such task, to it in the task's thread, then to its teamlead there (the teamlead's own
-    /// task: in the intent channel to the manager). A teamlead of a working team with none: to
-    /// it, then to the manager. A worker holding no task `todo` or `doing`: to its teamlead,
-    /// to close it. A worker with a task assigned and not started gets none.
+    /// The reminders runtime.md 6's table gives for `a` now. None while its harness cannot be
+    /// used (`unusable_reason`), it waits on the user, a close is accepted for it, or its team
+    /// is stopped. A task that names it, `todo` (assigned, not started) or `doing`: one for
+    /// each such task, to it in the task's thread, then to its teamlead there (the teamlead's
+    /// own task: in the intent channel to the manager). A teamlead of a working team with
+    /// none: to it, then to the manager. A worker holding none: to its teamlead, to close it.
+    /// Read again in the unit that sends one, so all of it is checked there too.
     fn plan(&self, view: &B::View<'_>, a: &Agent) -> Result<Vec<Due>, Error> {
-        if closes(self.b, view, a)?.closed() || self.others.waits_on_user(view, &a.id)? || self.team_stopped(view, a)? {
+        if a.unusable_reason.is_some() || closes(self.b, view, a)?.closed() || self.others.waits_on_user(view, &a.id)? || self.team_stopped(view, a)? {
             return Ok(Vec::new());
         }
         let Some(intent) = &a.intent else { return Ok(Vec::new()) };
         let channel = Channel::Intent(intent.clone());
         let me = Recipient::Agent(a.id.clone());
-        let doing: Vec<WorkTask> = work::doing_of(self.b, view, &a.id)?;
+        let held: Vec<WorkTask> = work::held_by(self.b, view, &a.id)?;
         let mut out = Vec::new();
-        for t in &doing {
+        for t in &held {
             let thread = Place::thread(channel.clone(), t.thread_root.clone());
             out.push(Due { subject: t.id.to_string(), kind: "task", stage: 1, wait: FIRST_REMINDER, place: thread.clone(), to: me.clone() });
             let (place, to) = if a.role == Role::Teamlead { (Place::main(channel.clone()), Recipient::Manager) } else { (thread, Recipient::Teamlead) };
             out.push(Due { subject: t.id.to_string(), kind: "task", stage: 2, wait: SECOND_REMINDER, place, to });
         }
-        if !doing.is_empty() {
+        if !held.is_empty() {
             return Ok(out);
         }
         match a.role {
@@ -1192,7 +1195,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
                 out.push(Due { subject: a.id.to_string(), kind: "lead", stage: 1, wait: FIRST_REMINDER, place: Place::main(channel.clone()), to: me });
                 out.push(Due { subject: a.id.to_string(), kind: "lead", stage: 2, wait: SECOND_REMINDER, place: Place::main(channel), to: Recipient::Manager });
             }
-            Role::Worker if work::held_by(self.b, view, &a.id)?.is_empty() => {
+            Role::Worker => {
                 out.push(Due { subject: a.id.to_string(), kind: "free", stage: 1, wait: FIRST_REMINDER, place: Place::main(channel), to: Recipient::Teamlead });
             }
             _ => {}
@@ -1204,8 +1207,8 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
 /// The words of a reminder. Messages to agents are content, not UI text.
 fn reminder_text(kind: &str, stage: u32, a: &Agent) -> String {
     match (kind, stage) {
-        ("task", 1) => "Your task is still doing and you have been idle for 10 minutes. If you are waiting for something, say what; else go on or deliver.".into(),
-        ("task", _) => format!("Agent {} ({}) has been idle for 30 minutes on a task that is still doing.", a.name, a.id),
+        ("task", 1) => "Your task is still open and you have been idle for 10 minutes. If you are waiting for something, say what; else go on or deliver.".into(),
+        ("task", _) => format!("Agent {} ({}) has been idle for 30 minutes on a task that is still open.", a.name, a.id),
         ("lead", 1) => "Your team is working and you have been idle for 10 minutes. If you are waiting for something, say what.".into(),
         ("lead", _) => format!("Teamlead {} has been idle for 30 minutes while its team is working.", a.id),
         _ => format!("Worker {} ({}) has been idle for 10 minutes with no task. Close it if it is not needed: idle agents hold memory.", a.name, a.id),

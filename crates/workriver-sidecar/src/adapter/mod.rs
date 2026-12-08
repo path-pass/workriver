@@ -172,8 +172,12 @@ pub enum Fact {
     /// the answer, and the adapter knows of nothing to come that would.
     Unproved { instance: u64 },
     Output(Event),
-    Quota { until: Option<String> },
-    QuotaBack,
+    /// The harness cannot be used now (8.2): a turn failed, or a write was answered, with an
+    /// error the adapter recognizes as such. `reason`: the adapter's list (`quota`,
+    /// `sign_in`); `text`: the error's own words, when it has them.
+    Unusable { reason: String, text: Option<String> },
+    /// The harness can be used again: the note ends (8.2).
+    Usable,
     /// A notice event; `show`: the user must see it (a `notice` frame).
     Notice { text: String, level: String, show: bool },
     Compacted,
@@ -205,12 +209,12 @@ pub trait Adapter {
     /// One line of the harness's output, as facts. It may write (a refusal of a request it
     /// does not know, 5.5).
     fn read(&mut self, line: &[u8], out: &mut Out) -> Vec<Fact>;
-    /// A timer the adapter asked for (the quota reads of 8.2).
+    /// A timer the adapter asked for (the reads of 8.2).
     fn timer(&mut self, which: u32, out: &mut Out) -> Vec<Fact>;
-    /// Something waits for this agent and the quota keeps it back: called by the core each
-    /// time it reads `more` while its quota mark is set, and never otherwise (8.2). What it
-    /// reads, and when, is the adapter's; by default nothing (a harness that says by itself
-    /// when the quota is back needs none).
+    /// Something waits for this agent and the harness cannot be used now: called by the core
+    /// each time it reads `more` while its note "cannot be used" is set, and never otherwise
+    /// (8.2). What it reads, and when, is the adapter's; by default nothing (a harness that
+    /// says by itself when it can be used again needs none).
     fn waits(&mut self, out: &mut Out) {
         let _ = out;
     }

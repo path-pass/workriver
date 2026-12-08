@@ -74,7 +74,7 @@ const O: Own = Own(());
 pub enum Life {
     /// Its row is written and the launch is under way.
     Starting,
-    /// Idle, working, blocked or waiting for quota.
+    /// Idle, working or blocked.
     Running,
     /// Known dead.
     Stopped,

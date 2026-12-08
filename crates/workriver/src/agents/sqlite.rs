@@ -9,7 +9,7 @@ use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResu
 use workriver_store::{Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
-use super::store::{Agent, AgentState, By, Harness, Own, Port, Position, Quota, Reminder, Stuck};
+use super::store::{Agent, AgentState, By, Harness, Own, Port, Position, Reminder, Stuck};
 use crate::access::Role;
 use crate::ids::{AgentId, IntentId, MachineId, ProjectId, TaskId};
 
@@ -17,7 +17,7 @@ const AGENT: Table = Table {
     name: "agent",
     columns: &[
         "id", "created_at", "updated_at", "project_id", "intent_id", "role", "machine_id", "name", "harness", "model", "dir", "runs_model", "runs_version", "session",
-        "generation", "turn", "state", "state_since", "quota_until", "started_by", "closed_generation", "close_outcome", "start_error",
+        "generation", "turn", "state", "state_since", "unusable_reason", "unusable_since", "started_by", "closed_generation", "close_outcome", "start_error",
         "launch_try", "blind_task_id", "ended_turn",
     ],
     key: &["id"],
@@ -26,7 +26,7 @@ const MACHINE_HARNESS: Table = Table {
     name: "machine_harness",
     columns: &[
         "machine_id", "harness", "created_at", "updated_at", "path", "version", "models", "seen_at", "passed_version", "check_result", "check_summary", "checked_at",
-        "quota", "quota_until", "quota_seen_at",
+        "quota_seen_at",
     ],
     key: &["machine_id", "harness"],
 };
@@ -42,7 +42,7 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             project_id TEXT NOT NULL, intent_id TEXT, role TEXT NOT NULL, machine_id TEXT, name TEXT NOT NULL, harness TEXT, model TEXT,
             dir TEXT, runs_model TEXT, runs_version TEXT, session TEXT, generation INTEGER NOT NULL, turn INTEGER NOT NULL,
-            state TEXT NOT NULL, state_since TEXT NOT NULL, quota_until TEXT, started_by TEXT,
+            state TEXT NOT NULL, state_since TEXT NOT NULL, unusable_reason TEXT, unusable_since TEXT, started_by TEXT,
             closed_generation INTEGER, close_outcome TEXT, start_error TEXT, launch_try INTEGER, blind_task_id TEXT, ended_turn INTEGER);
          CREATE INDEX agent_intent ON agent(intent_id, created_at, id);
          CREATE INDEX agent_project ON agent(project_id, created_at, id);
@@ -52,7 +52,7 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
          CREATE TABLE machine_harness(
             machine_id TEXT NOT NULL, harness TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             path TEXT, version TEXT, models TEXT, seen_at TEXT NOT NULL, passed_version TEXT, check_result TEXT, check_summary TEXT,
-            checked_at TEXT, quota TEXT NOT NULL, quota_until TEXT, quota_seen_at TEXT,
+            checked_at TEXT, quota_seen_at TEXT,
             PRIMARY KEY (machine_id, harness));
          CREATE TABLE reminder(
             subject_id TEXT NOT NULL, kind TEXT NOT NULL, stage INTEGER NOT NULL, idle_since TEXT NOT NULL,
@@ -93,7 +93,6 @@ const STATES: &[(AgentState, &str)] = &[
     (AgentState::Idle, "idle"),
     (AgentState::Working, "working"),
     (AgentState::Blocked, "blocked"),
-    (AgentState::WaitingQuota, "waiting_quota"),
     (AgentState::Lost, "lost"),
     (AgentState::Stopped, "stopped"),
     (AgentState::Closed, "closed"),
@@ -129,12 +128,12 @@ fn by(table: &str, s: &str) -> Result<By, Fault> {
 
 // --- agent ---
 
-const AGENT_COLUMNS: &str = "id, machine_id, project_id, intent_id, role, name, harness, model, dir, runs_model, runs_version, session, generation, turn, state, state_since, quota_until, started_by, closed_generation, close_outcome, start_error, launch_try, blind_task_id, ended_turn";
+const AGENT_COLUMNS: &str = "id, machine_id, project_id, intent_id, role, name, harness, model, dir, runs_model, runs_version, session, generation, turn, state, state_since, unusable_reason, unusable_since, started_by, closed_generation, close_outcome, start_error, launch_try, blind_task_id, ended_turn";
 
 struct AgentRow(Vec<Value>);
 
 fn agent_row(r: &Row<'_>) -> SqlResult<AgentRow> {
-    (0..24).map(|i| r.get::<_, Value>(i)).collect::<SqlResult<Vec<_>>>().map(AgentRow)
+    (0..25).map(|i| r.get::<_, Value>(i)).collect::<SqlResult<Vec<_>>>().map(AgentRow)
 }
 
 fn text(table: &str, v: &Value) -> Result<String, Fault> {
@@ -197,14 +196,15 @@ fn agent(r: AgentRow) -> Result<Agent, Fault> {
         turn: u32_of(T, int(T, &v[13])?)?,
         state,
         state_since: parse_time(T, &text(T, &v[15])?)?,
-        quota_until: opt_text(T, &v[16])?,
-        started_by: opt_text(T, &v[17])?.map(|s| by(T, &s)).transpose()?,
-        closed_generation: opt_int(T, &v[18])?.map(|g| u32_of(T, g)).transpose()?,
-        close_outcome: opt_text(T, &v[19])?,
-        start_error: opt_text(T, &v[20])?,
-        launch_try: opt_int(T, &v[21])?,
-        blind: opt_text(T, &v[22])?.map(|t| id(T, &t, TaskId::parse)).transpose()?,
-        ended_turn: opt_int(T, &v[23])?.map(|t| u32_of(T, t)).transpose()?,
+        unusable_reason: opt_text(T, &v[16])?,
+        unusable_since: opt_text(T, &v[17])?.map(|t| parse_time(T, &t)).transpose()?,
+        started_by: opt_text(T, &v[18])?.map(|s| by(T, &s)).transpose()?,
+        closed_generation: opt_int(T, &v[19])?.map(|g| u32_of(T, g)).transpose()?,
+        close_outcome: opt_text(T, &v[20])?,
+        start_error: opt_text(T, &v[21])?,
+        launch_try: opt_int(T, &v[22])?,
+        blind: opt_text(T, &v[23])?.map(|t| id(T, &t, TaskId::parse)).transpose()?,
+        ended_turn: opt_int(T, &v[24])?.map(|t| u32_of(T, t)).transpose()?,
     })
 }
 
@@ -220,19 +220,14 @@ fn first_agent(view: &View<'_>, sql: &str, args: impl workriver_store::rusqlite:
 
 // --- machine_harness ---
 
-const HARNESS_COLUMNS: &str = "machine_id, harness, path, version, models, seen_at, passed_version, check_result, check_summary, checked_at, quota, quota_until, quota_seen_at";
+const HARNESS_COLUMNS: &str = "machine_id, harness, path, version, models, seen_at, passed_version, check_result, check_summary, checked_at, quota_seen_at";
 
 fn harness_row(r: &Row<'_>) -> SqlResult<Vec<Value>> {
-    (0..13).map(|i| r.get::<_, Value>(i)).collect()
+    (0..11).map(|i| r.get::<_, Value>(i)).collect()
 }
 
 fn harness(v: Vec<Value>) -> Result<Harness, Fault> {
     const T: &str = "machine_harness";
-    let quota = match text(T, &v[10])?.as_str() {
-        "ok" => Quota::Ok,
-        "exhausted" => Quota::Exhausted,
-        _ => return Err(broken(T, "a quota")),
-    };
     Ok(Harness {
         machine: MachineId::parse(&text(T, &v[0])?).map_err(|_| broken(T, "a machine that is not one"))?,
         harness: text(T, &v[1])?,
@@ -244,17 +239,8 @@ fn harness(v: Vec<Value>) -> Result<Harness, Fault> {
         check_result: opt_text(T, &v[7])?,
         check_summary: opt_text(T, &v[8])?,
         checked_at: opt_text(T, &v[9])?.map(|t| parse_time(T, &t)).transpose()?,
-        quota,
-        quota_until: opt_text(T, &v[11])?,
-        quota_seen_at: opt_text(T, &v[12])?.map(|t| parse_time(T, &t)).transpose()?,
+        quota_seen_at: opt_text(T, &v[10])?.map(|t| parse_time(T, &t)).transpose()?,
     })
-}
-
-fn quota_text(q: Quota) -> &'static str {
-    match q {
-        Quota::Ok => "ok",
-        Quota::Exhausted => "exhausted",
-    }
 }
 
 /// `?` placeholders for `n` values after the first `from - 1`.
@@ -268,9 +254,9 @@ impl Port for Sqlite {
             .execute(
                 &format!(
                     "INSERT INTO agent(id, created_at, updated_at, project_id, intent_id, role, name, harness, model, dir, runs_model, runs_version, session,
-                        generation, turn, state, state_since, quota_until, started_by, closed_generation, close_outcome, start_error, launch_try, blind_task_id, ended_turn,
-                        machine_id)
-                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)"
+                        generation, turn, state, state_since, unusable_reason, unusable_since, started_by, closed_generation, close_outcome, start_error, launch_try,
+                        blind_task_id, ended_turn, machine_id)
+                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)"
                 ),
                 params![
                     a.id.as_str(),
@@ -288,7 +274,8 @@ impl Port for Sqlite {
                     a.turn,
                     state_text(a.state),
                     time(a.state_since),
-                    a.quota_until,
+                    a.unusable_reason,
+                    a.unusable_since.map(time),
                     a.started_by.as_ref().map(by_text),
                     a.closed_generation,
                     a.close_outcome,
@@ -309,9 +296,9 @@ impl Port for Sqlite {
             .execute(
                 &format!(
                     "UPDATE agent SET updated_at = {NOW}, name = ?2, harness = ?3, model = ?4, dir = ?5, runs_model = ?6, runs_version = ?7, session = ?8,
-                        generation = ?9, turn = ?10, state = ?11, state_since = ?12, quota_until = ?13, started_by = ?14,
-                        closed_generation = ?15, close_outcome = ?16, start_error = ?17, launch_try = ?18, ended_turn = ?19,
-                        machine_id = coalesce(machine_id, ?20)
+                        generation = ?9, turn = ?10, state = ?11, state_since = ?12, unusable_reason = ?13, unusable_since = ?14, started_by = ?15,
+                        closed_generation = ?16, close_outcome = ?17, start_error = ?18, launch_try = ?19, ended_turn = ?20,
+                        machine_id = coalesce(machine_id, ?21)
                      WHERE id = ?1"
                 ),
                 params![
@@ -327,7 +314,8 @@ impl Port for Sqlite {
                     a.turn,
                     state_text(a.state),
                     time(a.state_since),
-                    a.quota_until,
+                    a.unusable_reason,
+                    a.unusable_since.map(time),
                     a.started_by.as_ref().map(by_text),
                     a.closed_generation,
                     a.close_outcome,
@@ -413,8 +401,6 @@ impl Port for Sqlite {
             h.check_result,
             h.check_summary,
             h.checked_at.map(time),
-            quota_text(h.quota),
-            h.quota_until,
             h.quota_seen_at.map(time),
         ];
         let n = unit
@@ -422,7 +408,7 @@ impl Port for Sqlite {
             .execute(
                 &format!(
                     "UPDATE machine_harness SET updated_at = {NOW}, path = ?3, version = ?4, models = ?5, seen_at = ?6, passed_version = ?7, check_result = ?8,
-                        check_summary = ?9, checked_at = ?10, quota = ?11, quota_until = ?12, quota_seen_at = ?13
+                        check_summary = ?9, checked_at = ?10, quota_seen_at = ?11
                      WHERE machine_id = ?1 AND harness = ?2"
                 ),
                 values,
@@ -433,8 +419,8 @@ impl Port for Sqlite {
                 .execute(
                     &format!(
                         "INSERT INTO machine_harness(machine_id, harness, created_at, updated_at, path, version, models, seen_at, passed_version, check_result,
-                            check_summary, checked_at, quota, quota_until, quota_seen_at)
-                         VALUES (?1, ?2, {NOW}, {NOW}, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)"
+                            check_summary, checked_at, quota_seen_at)
+                         VALUES (?1, ?2, {NOW}, {NOW}, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"
                     ),
                     values,
                 )

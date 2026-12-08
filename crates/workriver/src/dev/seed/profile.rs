@@ -40,7 +40,8 @@
 //! | both | 20 | `closed` |
 //!
 //! `starting` is seen only in the moment of each start; `blocked` (a request the script
-//! raises) and `waiting_quota` are not seeded before A2 and N2.6.
+//! raises) and a harness that cannot be used now (`unusable_reason`) are not seeded before
+//! A2 and N2.6.
 //!
 //! On `year` (seed 1), measured: the same, larger; a daemon with 21 sidecars and their
 //! harnesses, settled within ten seconds.

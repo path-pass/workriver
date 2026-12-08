@@ -29,7 +29,7 @@ pub enum Entry {
     HarnessGone,
     /// `closed` (rows 13, 6c, then 9 and 10): the generation's processes are gone.
     Closed(CloseOutcome),
-    /// `hello`, `state`, `quota`, `pending_added`, `notice`, `compacted`, `head`: nothing of a
+    /// `hello`, `state`, `unusable`, `usable`, `pending_added`, `notice`, `compacted`, `head`: nothing of a
     /// delivery's.
     Nothing,
 }
@@ -44,7 +44,7 @@ pub fn entry(frame: &ToDaemon) -> Entry {
         ToDaemon::PendingSettled { request, how, .. } => Entry::RequestGone { request: *request, reason: settled(*how) },
         ToDaemon::Stopped { .. } => Entry::HarnessGone,
         ToDaemon::Closed { outcome, .. } => Entry::Closed(close_outcome(outcome)),
-        ToDaemon::Hello(_) | ToDaemon::State { .. } | ToDaemon::Quota { .. } | ToDaemon::PendingAdded(_) | ToDaemon::Notice { .. } | ToDaemon::Compacted { .. } | ToDaemon::Head { .. } => Entry::Nothing,
+        ToDaemon::Hello(_) | ToDaemon::State { .. } | ToDaemon::Unusable { .. } | ToDaemon::Usable { .. } | ToDaemon::PendingAdded(_) | ToDaemon::Notice { .. } | ToDaemon::Compacted { .. } | ToDaemon::Head { .. } => Entry::Nothing,
     }
 }
 

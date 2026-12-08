@@ -98,8 +98,8 @@ impl<B: AgentsStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore> Obj
         }
         match d.kind {
             // A stop's turn is over only by an end the row records (inputs.md 2.4): a later
-            // turn, that turn's end recorded, or the generation known dead. A row lost, starting
-            // or waiting for quota does not say: the stop waits.
+            // turn, that turn's end recorded, or the generation known dead. A row lost or
+            // starting does not say: the stop waits.
             Kind::Stop => {
                 let turn = d.turn.unwrap_or(0);
                 if turn > a.turn {

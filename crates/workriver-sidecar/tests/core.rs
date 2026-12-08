@@ -105,15 +105,15 @@ fn a_take_follows_each_change_of_the_situation() {
     r.clear();
     r.ask(prompt("prompt:m1/human", 1, "quick"));
     assert_eq!(takes(&r), vec![(false, None, vec![])]);
-    // The prompt gets its outcome; the quota is used up, and comes back.
+    // The prompt gets its outcome; the harness cannot be used, then can again.
     r.clear();
     r.harness(json!({"t": "refused", "id": "prompt:m1/human", "error": "no"}));
     assert_eq!(takes(&r).last(), Some(&(true, None, vec![])));
     r.clear();
-    r.harness(json!({"t": "quota"}));
+    r.harness(json!({"t": "unusable", "reason": "quota"}));
     assert_eq!(takes(&r), vec![(false, None, vec![])]);
     r.clear();
-    r.harness(json!({"t": "quota_back"}));
+    r.harness(json!({"t": "usable"}));
     assert_eq!(takes(&r), vec![(true, None, vec![])]);
     // Output alone changes nothing: no take.
     r.clear();
@@ -599,16 +599,16 @@ fn a_harness_that_fails_before_up_is_ended_and_stopped() {
 }
 
 #[test]
-fn quota_comes_before_the_turn_end_and_the_take_is_not_free_until_it_is_back() {
+fn unusable_comes_before_the_turn_end_and_the_take_is_not_free_until_usable() {
     let mut r = Rig::new(1);
     r.up();
     r.owed(vec![prompt("prompt:m1/human", 1, "quick")]);
     r.harness(json!({"t": "started", "turn": "h1"}));
     r.harness(json!({"t": "echo", "id": "prompt:m1/human", "turn": "h1"}));
     r.clear();
-    r.harness(json!({"t": "quota", "until": "2026-12-01T05:00:00Z"}));
+    r.harness(json!({"t": "unusable", "reason": "quota", "text": "usage limit"}));
     r.harness(json!({"t": "ended", "turn": "h1", "how": "failed"}));
-    let q = r.sent.iter().position(|f| matches!(f, ToDaemon::Quota { .. })).unwrap();
+    let q = r.sent.iter().position(|f| matches!(f, ToDaemon::Unusable { .. })).unwrap();
     let e = r.sent.iter().position(|f| matches!(f, ToDaemon::TurnEnded { .. })).unwrap();
     assert!(q < e);
     assert!(!r.sent.iter().any(|f| matches!(f, ToDaemon::State { state: Live::Idle, .. })));
@@ -616,14 +616,14 @@ fn quota_comes_before_the_turn_end_and_the_take_is_not_free_until_it_is_back() {
     // `hello` says it while it holds.
     r.step(Input::Disconnected);
     r.step(Input::Connected);
-    assert!(matches!(r.sent.last(), Some(ToDaemon::Hello(h)) if h.quota.is_some()));
+    assert!(matches!(r.sent.last(), Some(ToDaemon::Hello(h)) if h.unusable.as_deref() == Some("quota")));
     r.owed(vec![]);
     r.frame(FromDaemon::Events { after: 0 });
     r.clear();
-    r.harness(json!({"t": "quota_back"}));
+    r.harness(json!({"t": "usable"}));
     assert!(matches!(r.sent.iter().rev().find(|f| matches!(f, ToDaemon::Take { .. })), Some(ToDaemon::Take { free: true, .. })));
-    // A prompt read while the quota is used up is written all the same (decision 116).
-    r.harness(json!({"t": "quota"}));
+    // A prompt read while the harness cannot be used is written all the same (decision 116).
+    r.harness(json!({"t": "unusable", "reason": "quota"}));
     r.ask(prompt("prompt:m2/human", 1, "quick"));
     assert_eq!(r.prompt_writes("prompt:m2/human"), 1);
 }
@@ -790,13 +790,19 @@ fn a_replay_advances_by_the_connections_window() {
 }
 
 #[test]
-fn the_quota_coming_back_while_idle_says_idle_again() {
+fn usable_while_idle_says_usable_then_idle_again() {
     let mut r = Rig::new(1);
     r.up();
-    r.harness(json!({"t": "quota", "until": "later"}));
+    r.harness(json!({"t": "unusable", "reason": "quota"}));
     r.clear();
-    r.harness(json!({"t": "quota_back"}));
-    assert!(r.sent.iter().any(|f| matches!(f, ToDaemon::State { state: Live::Idle, .. })), "{:?}", r.sent);
+    r.harness(json!({"t": "usable"}));
+    let usable = r.sent.iter().position(|f| matches!(f, ToDaemon::Usable { .. })).expect("usable is stated");
+    let idle = r.sent.iter().position(|f| matches!(f, ToDaemon::State { state: Live::Idle, .. })).expect("idle is said again");
+    assert!(usable < idle, "{:?}", r.sent);
+    // Usable again with no note: nothing is stated.
+    r.clear();
+    r.harness(json!({"t": "usable"}));
+    assert!(!r.sent.iter().any(|f| matches!(f, ToDaemon::Usable { .. })), "{:?}", r.sent);
 }
 
 #[test]
@@ -2048,20 +2054,20 @@ fn g4_a_harness_the_table_does_not_have_makes_no_adapter_and_no_marker() {
 }
 
 #[test]
-fn c2_waits_is_called_for_each_more_read_while_the_quota_holds_and_for_nothing_else() {
+fn c2_waits_is_called_for_each_more_read_while_the_note_holds_and_for_nothing_else() {
     let mut r = Rig::new(1);
     r.up();
     let waits = |r: &Rig| r.written.iter().filter(|(v, _)| v["t"] == "waits").count();
     r.frame(FromDaemon::More);
-    assert_eq!(waits(&r), 0, "no quota known");
-    r.harness(json!({"t": "quota"}));
+    assert_eq!(waits(&r), 0, "no note");
+    r.harness(json!({"t": "unusable", "reason": "quota"}));
     r.frame(FromDaemon::More);
     r.frame(FromDaemon::More);
     assert_eq!(waits(&r), 2);
     r.ask(prompt("prompt:m1/human", 1, "do"));
     r.owed(vec![]);
     assert_eq!(waits(&r), 2, "an ask and an owed are not `more`");
-    r.harness(json!({"t": "quota_back"}));
+    r.harness(json!({"t": "usable"}));
     r.frame(FromDaemon::More);
     assert_eq!(waits(&r), 2);
 }

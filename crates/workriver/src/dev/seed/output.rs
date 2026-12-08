@@ -6,7 +6,7 @@
 //! usage and its whole diff), `state`, `reasoning`, `delta`, `message`, `used`, `tool` (a
 //! command with its process, a file change with its diff), now and then `notice`,
 //! `compacted`, a raw `frame` and an `other`; and the end: `closed` for a closed agent,
-//! `stopped` for one whose harness died. `request`, `settled` and `quota` are not in such a
+//! `stopped` for one whose harness died. `request`, `settled`, `unusable` and `usable` are not in such a
 //! history: approvals and orders are seeded from A2 (page.md 21.3). Times come from the seed's
 //! clock.
 

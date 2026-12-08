@@ -547,7 +547,8 @@ impl Consumer {
     /// S1: a `hello` of a protocol this daemon does not speak is refused first (sidecar.md 3.2:
     /// `refused`, the connection closed, nothing bound, nothing owed, the row left as the
     /// observation says). Otherwise it binds its connection, in one unit with what it says of
-    /// the agent (its quota taken, at the position in this `hello`'s file: sidecar.md 8.2);
+    /// the agent (whether its harness can be used: what a `hello` states is what holds,
+    /// sidecar.md 8.2);
     /// then, in one unit, a close that waits is handed (delivery.md 7: in the unit that binds,
     /// first in `owed`); then `owed` (row 12) and `events` from the position in this file (0
     /// when it names another: no position is written here). A later `hello` of the agent,
@@ -591,19 +592,12 @@ impl Consumer {
                 if let Some(state) = hello.state {
                     s2(&mut a, state, hello.turn);
                 }
-                // sidecar.md 8.2: a quota notice at or below the position was applied, and its
-                // message posted, before: the row is `waiting_quota` with its `until`, nothing
-                // posted. One above it comes in the replay, as a `quota` frame.
-                let at = at(ag, B::view(unit), id, generation, &hello.file)?.min(hello.head);
-                if let Some(q) = hello.quota.as_ref().filter(|q| q.seq <= at) {
-                    if a.state != AgentState::WaitingQuota {
-                        a.state = AgentState::WaitingQuota;
-                        a.state_since = crate::ids::now();
-                    }
-                    a.quota_until = q.until.clone().or(a.quota_until.take());
-                    if let Some(h) = ag.b.harnesses(O, B::view(unit), ag.me())?.into_iter().find(|h| a.harness.as_ref() == Some(&h.harness)) {
-                        ag.b.put_harness(O, unit, &Harness { quota: Quota::Exhausted, quota_until: a.quota_until.clone(), quota_seen_at: Some(crate::ids::now()), ..h })?;
-                    }
+                // sidecar.md 8.2: what a `hello` states of the note is what holds (decision
+                // 182). Stated: the fact is set as `unusable` sets it, kept when already set,
+                // so a lost connection tells nobody twice. Not stated: it is emptied.
+                match &hello.unusable {
+                    Some(reason) => ag.unusable(unit, &mut a, reason)?,
+                    None => usable(&mut a),
                 }
             }
             if a != was {
@@ -1464,6 +1458,21 @@ fn running(a: &Agent) -> bool {
     a.state.running() || a.state == AgentState::Lost
 }
 
+/// The reason `unusable` gives when the harness is out of quota (sidecar.md 8.2).
+const QUOTA: &str = "quota";
+
+/// S2 `usable`, and a `hello` that does not state the fact (runtime.md 6): emptied. An idle
+/// agent's idle period counts from here, so its reminders count from when its harness can be
+/// used again.
+fn usable(a: &mut Agent) {
+    if a.unusable_reason.take().is_some() {
+        a.unusable_since = None;
+        if a.state == AgentState::Idle {
+            a.state_since = crate::ids::now();
+        }
+    }
+}
+
 impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore> Agents<'_, B> {
     /// What a frame of `generation`'s sidecar says of the agent (runtime.md 12.3), in the
     /// caller's unit of the agent's machine, for a row of that generation whose close is not
@@ -1472,7 +1481,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     fn rule_in(&self, unit: &mut B::Unit<'_>, agent: &AgentId, generation: u32, f: &ToDaemon) -> Result<(), Error> {
         use AgentState as S;
         use workriver_sidecar::protocol::{Done as P, How};
-        if !matches!(f, ToDaemon::State { .. } | ToDaemon::Stopped { .. } | ToDaemon::Quota { .. } | ToDaemon::Outcome { .. } | ToDaemon::TurnEnded { .. } | ToDaemon::Closed { .. }) {
+        if !matches!(f, ToDaemon::State { .. } | ToDaemon::Stopped { .. } | ToDaemon::Unusable { .. } | ToDaemon::Usable { .. } | ToDaemon::Outcome { .. } | ToDaemon::TurnEnded { .. } | ToDaemon::Closed { .. }) {
             return Ok(());
         }
         {
@@ -1517,31 +1526,20 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
                         }
                     }
                 }
-                // S2 `quota`: a row idle, working or blocked becomes `waiting_quota` and one
-                // message goes; a row already `waiting_quota` takes `quota_until` from the
-                // later frame and posts nothing.
-                ToDaemon::Quota { until, .. } => {
-                    let entering = matches!(a.state, S::Idle | S::Working | S::Blocked);
-                    if !entering && a.state != S::WaitingQuota {
-                        return Ok(());
+                // S2 `unusable` and `usable`, on a row idle, working or blocked: the fact beside
+                // the state is set or emptied; the state is not touched.
+                ToDaemon::Unusable { reason, .. } if a.state.running() => {
+                    let was = a.clone();
+                    self.unusable(unit, &mut a, reason)?;
+                    if a != was {
+                        self.b.update_agent(O, unit, &a)?;
                     }
-                    if entering {
-                        a.state = S::WaitingQuota;
-                        a.state_since = crate::ids::now();
-                    }
-                    if until.is_some() || entering {
-                        a.quota_until = until.clone().or(a.quota_until.take());
-                    }
-                    self.b.update_agent(O, unit, &a)?;
-                    if let Some(h) = self.b.harnesses(O, B::view(unit), self.me())?.into_iter().find(|h| a.harness.as_ref() == Some(&h.harness)) {
-                        self.b.put_harness(O, unit, &Harness { quota: Quota::Exhausted, quota_until: a.quota_until.clone(), quota_seen_at: Some(crate::ids::now()), ..h })?;
-                    }
-                    if entering {
-                        let text = match &a.quota_until {
-                            Some(t) => format!("Agent {} ({}) is waiting for quota until {t}.", a.name, a.id),
-                            None => format!("Agent {} ({}) is waiting for quota.", a.name, a.id),
-                        };
-                        self.tell(unit, &a, &text)?;
+                }
+                ToDaemon::Usable { .. } if a.state.running() => {
+                    let was = a.clone();
+                    usable(&mut a);
+                    if a != was {
+                        self.b.update_agent(O, unit, &a)?;
                     }
                 }
                 // An echo: the row's `turn` and `working`, only when it names a turn above the
@@ -1579,6 +1577,25 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
             }
             Ok(())
         }
+    }
+
+    /// S2 `unusable`, and a `hello` that states it (runtime.md 6): its harness cannot be used
+    /// now, for `reason`; kept, not moved, when already set with that reason. For `quota`, the
+    /// harness row's `quota_seen_at`, and one message when the quota's fact is set (X9). The
+    /// caller writes the row.
+    fn unusable(&self, unit: &mut B::Unit<'_>, a: &mut Agent, reason: &str) -> Result<(), Error> {
+        let was = a.unusable_reason.replace(reason.to_string());
+        if was.as_deref() == Some(reason) {
+            return Ok(());
+        }
+        a.unusable_since = Some(crate::ids::now());
+        if reason == QUOTA {
+            if let Some(h) = self.b.harnesses(O, B::view(unit), self.me())?.into_iter().find(|h| a.harness.as_ref() == Some(&h.harness)) {
+                self.b.put_harness(O, unit, &Harness { quota_seen_at: Some(crate::ids::now()), ..h })?;
+            }
+            self.tell(unit, a, &format!("Agent {} ({}) cannot be used now: its harness is out of quota.", a.name, a.id))?;
+        }
+        Ok(())
     }
 
     /// X11 in the caller's unit, for a row `starting`: on success the agent is idle with what

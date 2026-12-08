@@ -29,8 +29,6 @@ export function agentLine(a: Agent | null): Said {
       return { key: 'agent.lost', values: { since: a.state_since_ms }, tone: 'hold' }
     case 'stopped':
       return a.start_error ? { key: 'agent.stoppedWhy', values: { why: a.start_error }, tone: 'neutral' } : { key: 'agent.stopped', tone: 'neutral' }
-    case 'waiting_quota':
-      return a.quota_until ? { key: 'agent.quota', values: { until: a.quota_until }, tone: 'neutral' } : { key: 'agent.quotaOpen', tone: 'neutral' }
     case 'blocked':
       return { key: 'agent.blocked', tone: 'you' }
     case 'working':
@@ -38,6 +36,13 @@ export function agentLine(a: Agent | null): Said {
     case 'idle':
       return { key: 'agent.idle', values: { since: a.state_since_ms }, tone: 'neutral' }
   }
+}
+
+/** What is shown beside the state (page.md 5.3 rows 12, 12a): that its harness cannot be used now, why and since when. */
+export function agentFact(a: Agent | null): Said | null {
+  if (!a?.unusable_reason || a.unusable_since_ms === null) return null
+  const values = { since: a.unusable_since_ms }
+  return a.unusable_reason === 'quota' ? { key: 'agent.quota', values, tone: 'neutral' } : { key: 'agent.signIn', values, tone: 'you' }
 }
 
 /** Whether a manager's line offers "start again" (W6): it is closed or stopped, or there is none. */

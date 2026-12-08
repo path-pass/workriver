@@ -25,7 +25,6 @@ pub enum AgentState {
     Working,
     /// An approval waits.
     Blocked,
-    WaitingQuota,
     /// The connection to its sidecar is gone; not known dead.
     Lost,
     /// Known dead; can be recovered.
@@ -35,12 +34,12 @@ pub enum AgentState {
 
 impl AgentState {
     /// Every state, for a read that wants them all.
-    pub const ALL: [AgentState; 8] =
-        [AgentState::Starting, AgentState::Idle, AgentState::Working, AgentState::Blocked, AgentState::WaitingQuota, AgentState::Lost, AgentState::Stopped, AgentState::Closed];
+    pub const ALL: [AgentState; 7] =
+        [AgentState::Starting, AgentState::Idle, AgentState::Working, AgentState::Blocked, AgentState::Lost, AgentState::Stopped, AgentState::Closed];
 
     /// A process of it is believed to run.
     pub fn running(self) -> bool {
-        matches!(self, AgentState::Idle | AgentState::Working | AgentState::Blocked | AgentState::WaitingQuota)
+        matches!(self, AgentState::Idle | AgentState::Working | AgentState::Blocked)
     }
 }
 
@@ -78,7 +77,12 @@ pub struct Agent {
     pub turn: u32,
     pub state: AgentState,
     pub state_since: SystemTime,
-    pub quota_until: Option<String>,
+    /// That its harness cannot be used now (runtime.md 6): why (`quota`, `sign_in`: the
+    /// adapter's list) and since when; a fact beside the state, not a state. Set and emptied
+    /// by its own sidecar alone (decision 182): `unusable`, `usable`, and a `hello`, which
+    /// states what holds.
+    pub unusable_reason: Option<String>,
+    pub unusable_since: Option<SystemTime>,
     /// None for a role's row before its first start.
     pub started_by: Option<By>,
     /// The generation the last close carried out was of, and what it ended and what it left
@@ -111,13 +115,6 @@ impl Agent {
     }
 }
 
-/// A harness's quota as last seen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Quota {
-    Ok,
-    Exhausted,
-}
-
 /// A harness of a machine (data.md 6.2, `machine_harness`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Harness {
@@ -133,8 +130,8 @@ pub struct Harness {
     pub check_result: Option<String>,
     pub check_summary: Option<String>,
     pub checked_at: Option<SystemTime>,
-    pub quota: Quota,
-    pub quota_until: Option<String>,
+    /// When an agent of this machine and harness last reported `unusable` with reason
+    /// `quota` (data.md 6.1). That the harness is out of quota now is not stored.
     pub quota_seen_at: Option<SystemTime>,
 }
 

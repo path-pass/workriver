@@ -22,7 +22,7 @@ use crate::adapter::{Adapter, Command, Offer, Out};
 use crate::file::{Action, FRAME, Loaded, Row, Step, Tx};
 use crate::launch::Launch;
 use crate::protocol::{
-    CloseOutcome, Doubt, Done, FromDaemon, Hello, How, Live, Pending, PROTOCOL, QuotaMark, Request, ToDaemon, TurnHow, Unwritten, What,
+    CloseOutcome, Doubt, Done, FromDaemon, Hello, How, Live, Pending, PROTOCOL, Request, ToDaemon, TurnHow, Unwritten, What,
 };
 
 use crate::notice::{notice_of, pending_of};
@@ -321,7 +321,8 @@ pub struct Core {
     /// Each harness turn seen, and the span it is in.
     harness_turns: HashMap<String, u32>,
     state: Option<Live>,
-    quota: Option<QuotaMark>,
+    /// The note "the harness cannot be used now", with its reason (8.2).
+    unusable: Option<String>,
 
     link: Link,
     refused: bool,
@@ -386,7 +387,7 @@ impl Core {
             running: None,
             harness_turns: HashMap::new(),
             state: None,
-            quota: None,
+            unusable: None,
             link: Link::Down,
             refused: false,
             closing: None,
@@ -741,7 +742,7 @@ impl Core {
             pending: self.open.values().map(|o| o.pending.clone()).collect(),
             head: self.committed,
             file: self.file.clone(),
-            quota: self.quota.clone(),
+            unusable: self.unusable.clone(),
         };
         self.effects.push(Effect::Send(ToDaemon::Hello(hello)));
     }
@@ -781,8 +782,8 @@ impl Core {
             FromDaemon::Events { after } => self.events(after),
             FromDaemon::More => {
                 self.take_due = true;
-                // Something waits and the quota keeps it back: the adapter is told (8.2).
-                if self.quota.is_some() {
+                // Something waits and the harness cannot be used now: the adapter is told (8.2).
+                if self.unusable.is_some() {
                     let mut out = Out::default();
                     self.adapter.waits(&mut out);
                     self.out(out, None);
@@ -873,9 +874,9 @@ impl Core {
         }
     }
 
-    /// Free: the harness up, nothing under way, the quota not known used up, no close read.
+    /// Free: the harness up, nothing under way, no note "cannot be used now", no close read.
     fn free(&self) -> bool {
-        self.harness == Harness::Up && !self.under_way() && self.quota.is_none() && self.closing.is_none()
+        self.harness == Harness::Up && !self.under_way() && self.unusable.is_none() && self.closing.is_none()
     }
 
     /// At the end of each step: a `take`, when one is due or the situation changed since the
@@ -1072,7 +1073,7 @@ impl Core {
     }
 
     /// `blocked` while a request the harness waits on is open; else `working` while anything is under way; else
-    /// `idle`, which is not written while the quota is used up (4.5).
+    /// `idle`, which is not written while the note "cannot be used now" stands (4.5).
     fn update_state(&mut self) {
         if self.harness != Harness::Up {
             return;
@@ -1084,7 +1085,7 @@ impl Core {
         } else {
             Live::Idle
         };
-        if want == Live::Idle && self.quota.is_some() {
+        if want == Live::Idle && self.unusable.is_some() {
             return;
         }
         if self.state != Some(want) {

@@ -759,6 +759,11 @@ fn earlier_rows(data: &Path) -> BTreeMap<String, String> {
 /// generator before it, ids blanked: every table holds the same rows but `agent`, where each
 /// teamlead's row is made when its intent is (an earlier `created_at`), and the four intents
 /// never delegated have their teamlead's row, `closed` at start 0.
+/// Pinned again when "its harness cannot be used now" became a fact beside the state
+/// (runtime.md 6): `agent` lost `quota_until` and has `unusable_reason` and `unusable_since`,
+/// `machine_harness` lost `quota` and `quota_until`. Compared with the generator before it on
+/// the columns both have: every row of every table is the same; the columns gone held
+/// nothing but `ok` and null, the new ones hold null.
 const DEMO_17_BEFORE_TODOS: &[(&str, &str)] = &[
     ("file/019b76df-1027-7001-b7cb-b7b134d86198/action", "5 08b4d5b5bb7d0d6e441dc8eef36b927b52f5c02532ac402f2a888bb67be98e46"),
     ("file/019b76df-1027-7001-b7cb-b7b134d86198/event", "74 d6d784bb2edb53c911782cb688f51e0a06cf6787e731f503799c48a010f8a03f"),
@@ -781,7 +786,7 @@ const DEMO_17_BEFORE_TODOS: &[(&str, &str)] = &[
     ("file/019b9164-84d9-7001-8925-d25d8ee019a4/action", "5 95238511ec5cb54a4edebd09ebd7f533a567a1f63eac71a0c4e225cd2469ea9b"),
     ("file/019b9164-84d9-7001-8925-d25d8ee019a4/event", "78 1ad8a265cf3b6a16a6ecea4ab9a93cfc72f0a325564c6a283ea85f3bb6131f7a"),
     ("file/019b9164-84d9-7001-8925-d25d8ee019a4/sqlite_sequence", "1 39316f6b0799356f0362ed3b91a12162892cd099cd645ac75e4f337382721785"),
-    ("store/agent", "34 183d961aa948a9e70710cbcf05829e2735820d4709ef340d6c169cf2e24f909a"),
+    ("store/agent", "34 0aa14e031686254cd2a5fbec9eeb261d118d11065b9b15ae5f794bb0b3b94cb5"),
     ("store/chat_read", "2 074a1c669a345a5881123336d9751451be4bdd4d8fb841570f31c7bbccccbf94"),
     ("store/counter", "1 7b9cb0daf314bb1ac7a500a459b84eabee818d17d8d0c459f83e6ecdf78beb6d"),
     ("store/delivery", "151 9ef09782ff150cba15afcd3d2269f86567ceb477fd6e6fa121b09bdc8a51f916"),
@@ -790,7 +795,7 @@ const DEMO_17_BEFORE_TODOS: &[(&str, &str)] = &[
     ("store/intent", "8 1ebb614a41c71fe28cd49b6547dd9b2de4d977695acb701834835de5b6769ecc"),
     ("store/line", "14 88a779f356aaece59601d9183341244734a9be0a0b0ff9c3a743b006ee0c54b4"),
     ("store/machine", "2 243a101a4d539176c13178949f8af86aba1cf794e32bc75442c8b75b983c2fd4"),
-    ("store/machine_harness", "0 b569640860515c513db6ffba2ac983d1f584a3cccd790eeb902a5e40a4a49ee6"),
+    ("store/machine_harness", "0 83665d68d527edc24e61a0fa6772ebedd64f81b1b21e3831fa2a7b671c282c76"),
     ("store/merge_request", "4 56205a4f388a339686f87852b7c36943cc97fdaa8a1335eb2f04a7868e0ecc9f"),
     ("store/merge_result", "4 a37cd44b5cd7a6b63460d2ae806f04cf16b09e2b36dd6dceb259c568562b7f7c"),
     ("store/message", "400 0059e4c1319411f5359a3b644bcef1b3ea74da6ee5ee4458d0eb4894a7157ae8"),

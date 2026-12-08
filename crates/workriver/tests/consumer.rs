@@ -1219,7 +1219,7 @@ fn what_waits_for_an_agent_that_closed_by_itself_ends_with_its_notice() {
     assert!(told(&t) > before, "its sender is told");
 }
 
-// ---- hello: the protocol first; its quota taken --------------------------------------------
+// ---- hello: the protocol first; what it states of the harness taken --------------------------------------------
 
 #[test]
 fn a_hello_of_a_protocol_the_daemon_does_not_speak_is_refused_binds_nothing_and_is_owed_nothing() {
@@ -1248,17 +1248,56 @@ fn a_hello_of_a_protocol_the_daemon_does_not_speak_is_refused_binds_nothing_and_
 }
 
 #[test]
-fn a_hello_that_says_the_quota_is_used_up_keeps_the_row_waiting_for_quota_and_posts_nothing() {
+fn a_hello_that_states_the_harness_unusable_keeps_the_fact_beside_the_state_and_posts_nothing_more() {
     let t = up();
     let x = t.x();
-    t.line(&x, json!({"t": "quota", "until": "later"}));
-    assert_eq!(t.agent(&x).state, AgentState::WaitingQuota);
-    let posted = |t: &T| t.k.w.n.raw().query_row("SELECT count(*) FROM message WHERE text LIKE '%waiting for quota%'", [], |r| r.get::<_, i64>(0)).unwrap();
+    t.line(&x, json!({"t": "unusable", "reason": "quota"}));
+    let a = t.agent(&x);
+    assert_eq!((a.state, a.unusable_reason.as_deref()), (AgentState::Idle, Some("quota")), "a fact beside the state");
+    let since = a.unusable_since.expect("since when");
+    let posted = |t: &T| t.k.w.n.raw().query_row("SELECT count(*) FROM message WHERE text LIKE '%out of quota%'", [], |r| r.get::<_, i64>(0)).unwrap();
     assert_eq!(posted(&t), 1);
     t.restart();
-    assert_eq!(t.agent(&x).state, AgentState::WaitingQuota, "a restart does not turn a waiting agent idle");
-    assert_eq!(t.agent(&x).quota_until.as_deref(), Some("later"));
+    let a = t.agent(&x);
+    assert_eq!((a.state, a.unusable_reason.as_deref(), a.unusable_since), (AgentState::Idle, Some("quota"), Some(since)), "a restart keeps the fact, not moved");
     assert_eq!(posted(&t), 1, "nor posts twice");
+}
+
+#[test]
+fn unusable_and_usable_set_and_empty_the_fact_and_leave_the_state() {
+    let t = up();
+    let x = t.x();
+    let conn = t.consumer.borrow().bound(&x).unwrap().0;
+    let before = t.agent(&x);
+    let frame = |f: ToDaemon| t.handle(Event::Frame { conn, frame: Decoded::Known(f) });
+    frame(ToDaemon::Unusable { seq: 100, reason: "sign_in".into(), text: Some("expired".into()) });
+    let a = t.agent(&x);
+    assert_eq!((a.state, a.state_since, a.unusable_reason.as_deref()), (before.state, before.state_since, Some("sign_in")));
+    let posted = |t: &T| t.k.w.n.raw().query_row("SELECT count(*) FROM message WHERE record_kind = 'agent' AND record_id = ?1", [x.as_str()], |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(posted(&t), 0, "an expired sign-in posts nothing");
+    let since = a.unusable_since.unwrap();
+    frame(ToDaemon::Unusable { seq: 101, reason: "sign_in".into(), text: None });
+    assert_eq!(t.agent(&x).unusable_since, Some(since), "kept, not moved, with that reason");
+    frame(ToDaemon::Unusable { seq: 102, reason: "quota".into(), text: None });
+    assert_eq!(t.agent(&x).unusable_reason.as_deref(), Some("quota"), "the later reason");
+    assert_eq!(posted(&t), 1, "the quota's one message");
+    frame(ToDaemon::Usable { seq: 103 });
+    let a = t.agent(&x);
+    assert_eq!((a.state, a.unusable_reason, a.unusable_since), (before.state, None, None));
+    assert!(a.state_since > before.state_since, "an idle agent's period counts from when its harness can be used again");
+}
+
+#[test]
+fn a_hello_that_does_not_state_the_fact_empties_it() {
+    let t = up();
+    let x = t.x();
+    t.line(&x, json!({"t": "unusable", "reason": "quota"}));
+    assert_eq!(t.agent(&x).unusable_reason.as_deref(), Some("quota"));
+    // The first hello this start sent states no fact.
+    let hello = t.rig(&x, |r| r.sent.iter().find_map(|f| match f { ToDaemon::Hello(h) => Some(h.clone()), _ => None })).unwrap();
+    assert_eq!(hello.unusable, None);
+    t.handle(Event::Connected { conn: agents::Conn(9100), agent: x.clone(), generation: t.agent(&x).generation, hello: Box::new(hello) });
+    assert_eq!(t.agent(&x).unusable_reason, None, "what a hello states is what holds");
 }
 
 // ---- a report that cannot be applied -------------------------------------------------------
@@ -1795,20 +1834,20 @@ fn a_replacement_file_s_report_at_the_old_stuck_seq_is_applied() {
     t.k.w.n.raw().execute_batch("DROP TRIGGER permanent").unwrap();
     let conn = agents::Conn(9001);
     hello_again(&t, &a, conn, 0, Some("replacement"));
-    t.handle(Event::Frame { conn, frame: Decoded::Known(ToDaemon::Quota { seq: stuck.seq, until: Some("later".into()) }) });
+    t.handle(Event::Frame { conn, frame: Decoded::Known(ToDaemon::Unusable { seq: stuck.seq, reason: "quota".into(), text: None }) });
     assert_eq!(position(&t, &a), Some(("replacement".to_string(), stuck.seq as i64)));
-    assert_eq!(t.agent(&a).state, AgentState::WaitingQuota, "the replacement's quota, not the old refusal");
+    assert_eq!(t.agent(&a).unusable_reason.as_deref(), Some("quota"), "the replacement's report, not the old refusal");
 }
 
 #[test]
 fn a_failed_unit_leaves_the_position_before_the_frame() {
     let t = up();
     let a = manager_up(&t);
-    let posted = || t.k.w.n.raw().query_row("SELECT count(*) FROM message WHERE text LIKE '%waiting for quota%'", [], |r| r.get::<_, i64>(0)).unwrap();
+    let posted = || t.k.w.n.raw().query_row("SELECT count(*) FROM message WHERE text LIKE '%out of quota%'", [], |r| r.get::<_, i64>(0)).unwrap();
     let before = posted();
     let conn = t.consumer.borrow().bound(&a).unwrap().0;
-    let frame = ToDaemon::Quota { seq: 100, until: Some("later".into()) };
-    fault_on(&t, "agent", "fail_quota", Some("NEW.state='waiting_quota'"));
+    let frame = ToDaemon::Unusable { seq: 100, reason: "quota".into(), text: None };
+    fault_on(&t, "agent", "fail_quota", Some("NEW.unusable_reason='quota'"));
     t.handle(Event::Frame { conn, frame: Decoded::Known(frame.clone()) });
     assert!(position(&t, &a).is_none_or(|p| p.1 < 100));
     assert_eq!(posted(), before);
@@ -2052,8 +2091,8 @@ fn a_unit_that_finds_the_row_moved_on_moves_no_position() {
     let t = up();
     let x = t.x();
     let conn = t.consumer.borrow().bound(&x).unwrap().0;
-    t.k.w.n.raw().execute_batch("CREATE TRIGGER claim_between AFTER UPDATE ON agent WHEN NEW.state = 'waiting_quota' BEGIN UPDATE agent SET generation = generation + 1 WHERE id = NEW.id; END").unwrap();
-    t.handle(Event::Frame { conn, frame: Decoded::Known(ToDaemon::Quota { seq: 100, until: Some("later".into()) }) });
+    t.k.w.n.raw().execute_batch("CREATE TRIGGER claim_between AFTER UPDATE ON agent WHEN NEW.unusable_reason IS NOT NULL BEGIN UPDATE agent SET generation = generation + 1 WHERE id = NEW.id; END").unwrap();
+    t.handle(Event::Frame { conn, frame: Decoded::Known(ToDaemon::Unusable { seq: 100, reason: "quota".into(), text: None }) });
     t.k.w.n.raw().execute_batch("DROP TRIGGER claim_between").unwrap();
     assert!(position(&t, &x).is_none_or(|p| p.1 < 100), "{:?}", position(&t, &x));
     assert!(t.consumer.borrow().bound(&x).is_none());
@@ -2452,4 +2491,43 @@ fn a_route_s_post_raises_more_and_its_handling_tells_the_agent_s_sidecar_more() 
     let h = t.consumer.borrow_mut().handle(&t.ag(), told.into_iter().next().unwrap());
     assert!(h.failures.is_empty(), "{:?}", h.failures);
     assert!(more_published(&t, conn), "x's sidecar is told more");
+}
+
+// ---- X14: idle reminders (runtime.md 6) -----------------------------------------------------
+
+/// What a run of the reminders at `at` sent, as (subject, kind, stage).
+fn reminded(t: &T, at: std::time::SystemTime) -> Vec<(String, &'static str, u32)> {
+    t.ag().remind(at).unwrap().sent.into_iter().map(|s| (s.subject, s.kind, s.stage)).collect()
+}
+
+#[test]
+fn a_task_assigned_and_not_started_is_reminded_as_one_being_done() {
+    let t = up();
+    let x = t.x();
+    let w = &t.k.w;
+    let id = w.task(&t.crew.team, workriver::work::Kind::Implement, None);
+    w.work().assign(&t.crew.team.tl, &id, &x).unwrap();
+    let a = t.agent(&x);
+    assert_eq!(a.state, AgentState::Idle);
+    assert_eq!(reminded(&t, a.state_since + agents::FIRST_REMINDER), vec![(id.to_string(), "task", 1)], "the todo task's first reminder, to it in the task's thread");
+}
+
+#[test]
+fn an_idle_agent_whose_harness_cannot_be_used_is_reminded_of_nothing_until_it_can_and_counts_from_then() {
+    let t = up();
+    let x = t.x();
+    let conn = t.consumer.borrow().bound(&x).unwrap().0;
+    let a = t.agent(&x);
+    assert_eq!(a.state, AgentState::Idle);
+    t.handle(Event::Frame { conn, frame: Decoded::Known(ToDaemon::Unusable { seq: 100, reason: "quota".into(), text: None }) });
+    let late = a.state_since + agents::FIRST_REMINDER * 4;
+    let r = t.ag().remind(late).unwrap();
+    assert!(r.sent.is_empty() && r.next.is_none(), "{r:?}");
+    t.handle(Event::Frame { conn, frame: Decoded::Known(ToDaemon::Usable { seq: 101 }) });
+    let back = t.agent(&x).state_since;
+    assert!(back > a.state_since);
+    let r = t.ag().remind(back + agents::FIRST_REMINDER - std::time::Duration::from_secs(1)).unwrap();
+    assert!(r.sent.is_empty(), "the idle time counts from when the harness can be used again: {r:?}");
+    assert_eq!(r.next, Some(back + agents::FIRST_REMINDER));
+    assert_eq!(reminded(&t, back + agents::FIRST_REMINDER), vec![(x.to_string(), "free", 1)]);
 }

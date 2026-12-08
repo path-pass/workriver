@@ -422,7 +422,7 @@ fn a_row_that_cannot_be_decoded_whole_is_evidence_of_nothing() {
         (head + 4, 1, "stopped", r#"{"reason": "ex"#),
         (head + 5, 1, "stopped", r#""stopped""#),
         (head + 6, 1, "stopped", r#"{"reason": 7}"#),
-        (head + 7, 1, "quota", r#"{"until": ["x"]}"#),
+        (head + 7, 1, "unusable", r#"{"reason": ["quota"]}"#),
         // A record's fields in an array, not an object.
         (head + 8, 1, "stopped", r#"["exited"]"#),
     ]);
