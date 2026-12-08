@@ -40,11 +40,12 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, anyhow, bail};
 use fastrand::Rng;
-use workriver_chat::{Channel, Chat, Place, Recipient, Routing};
+use workriver_chat::{Addressee, Channel, Chat, Place, Quiet, Reader, Recipient};
 use workriver_store::Sqlite;
 use workriver_unit::Backend;
 
 use super::stand::Stand;
+use crate::access::chat::Routed;
 use crate::access::{self, AgentRef, Bound, Caller, Connection, Role, Standing};
 use crate::agents::{self, Agent, AgentObjects, AgentState, By};
 use crate::delivery::{self, ChatNotices, Deliveries, Kind as DKind, Origin, Sender, State as DState};
@@ -111,27 +112,27 @@ impl Mach {
     fn open(shared: &std::sync::Arc<Sqlite>, data: &Path, me: MachineId, name: &'static str, first: bool) -> anyhow::Result<Mach> {
         let shared = std::sync::Arc::clone(shared);
         let b: &'static Sqlite = leak::<std::sync::Arc<Sqlite>>(std::sync::Arc::clone(&shared));
-        let chat: &'static Chat<Sqlite> = leak(Chat::new(shared, |b: &Sqlite, v: &workriver_store::View<'_>, i: &IntentId| work::team_of(b, v, i).map(|r| r.map(|t| t.map(|(project, _)| project)))));
+        let team_of: workriver_chat::TeamOf<Sqlite> = |b, v, i| work::team_of(b, v, i).map(|r| r.map(|t| t.map(|(project, _)| project)));
         // The first machine's agents' places are under its data directory, where `serve` starts
         // them; another machine's are under a made-up one, the same in every run and nobody's
         // path (nothing starts them here).
         let root = if first { data.to_path_buf() } else { Path::new("/srv/workriver").join(name) };
-        let stand: &'static Stand = leak(Stand::new(b, chat, root.clone()));
+        let stand: &'static Stand = leak(Stand::new(b, leak(Reader::<Sqlite>::reader(std::sync::Arc::clone(&shared), team_of)), root.clone()));
         let here: &'static Here = leak(Here { me: me.clone() });
         let me_s: &'static MachineId = leak(me.clone());
         let objects = leak(AgentObjects { b, me: me_s, others: stand });
+        let chat: &'static Chat<Sqlite> = leak(Chat::<Sqlite>::new(shared, team_of, delivery::deliverer(b, objects, stand)));
         let notices = leak(ChatNotices { b, chat, facts: stand });
         let deliveries = leak(Deliveries { b, chat, objects, notices, facts: stand });
-        let posts = leak(work::ChatPosts { b, chat, deliveries });
-        let merge_posts = leak(merges::ChatPosts { b, chat, deliveries });
+        let posts = leak(work::ChatPosts { b, chat });
+        let merge_posts = leak(merges::ChatPosts { b, chat });
         Ok(Mach { me, name, data: data.to_path_buf(), root, b, chat, stand, here, posts, merge_posts, deliveries })
     }
 
-    /// A message posted in the caller's unit with its delivery row, as a route posts one. No
-    /// daemon runs while the generator writes: no sidecar is there to be told `more`.
-    fn post(&self, u: &mut workriver_store::Unit<'_>, scope: &workriver_chat::Scope, place: Place, text: &str, routing: Routing) -> anyhow::Result<()> {
-        let posted = self.chat.post(u, scope, place, text, routing, None).map_err(|e| anyhow!("post: {e}"))?;
-        self.deliveries.arrive_posted(u, posted).map_err(|e| anyhow!("its delivery: {e}"))?;
+    /// A message posted in the caller's unit, as a route posts one; chat writes its delivery
+    /// row. No daemon runs while the generator writes: no sidecar is there to be told `more`.
+    fn post(&self, u: &mut workriver_store::Unit<'_>, scope: &workriver_chat::Scope, place: Place, text: &str, routed: Routed) -> anyhow::Result<()> {
+        routed.post(self.chat, u, scope, place, text, None).map_err(|e| anyhow!("post: {e}"))?;
         Ok(())
     }
 
@@ -892,8 +893,14 @@ impl Gen {
         a.b.write(|u| -> anyhow::Result<()> {
             let scope = access::chat::scope(&who.c.principal(<Sqlite as Backend>::view(u))?)?;
             for (text, to) in texts.iter().zip(&to) {
-                let routing = Routing { recipient: to.clone() };
-                a.post(u, &scope, place.clone(), text, routing)?;
+                let routed = match to {
+                    None => Routed::Quiet(Quiet::Nobody),
+                    Some(Recipient::Human) => Routed::Quiet(Quiet::Human),
+                    Some(Recipient::Agent(id)) => Routed::To(Addressee::Agent(id.clone())),
+                    Some(Recipient::Manager) => Routed::To(Addressee::Manager),
+                    Some(Recipient::Teamlead) => Routed::To(Addressee::Teamlead),
+                };
+                a.post(u, &scope, place.clone(), text, routed)?;
             }
             Ok(())
         })?;
@@ -909,8 +916,7 @@ impl Gen {
         a.b.write(|u| -> anyhow::Result<()> {
             let scope = access::chat::scope(&user.principal(<Sqlite as Backend>::view(u))?)?;
             for (text, agent) in texts.iter().zip(&to) {
-                let routing = Routing { recipient: Some(Recipient::Agent(agent.clone())) };
-                a.post(u, &scope, place.clone(), text, routing)?;
+                a.post(u, &scope, place.clone(), text, Routed::To(Addressee::Agent(agent.clone())))?;
             }
             Ok(())
         })?;
@@ -924,8 +930,7 @@ impl Gen {
         let user = &self.user;
         a.b.write(|u| -> anyhow::Result<()> {
             let scope = access::chat::scope(&user.principal(<Sqlite as Backend>::view(u))?)?;
-            let routing = Routing { recipient: Some(Recipient::Agent(to.a.id.clone())) };
-            a.post(u, &scope, place.clone(), text, routing)
+            a.post(u, &scope, place.clone(), text, Routed::To(Addressee::Agent(to.a.id.clone())))
         })
     }
 
@@ -1093,7 +1098,7 @@ impl Gen {
                 let view = <Sqlite as Backend>::view(u);
                 let scope = access::chat::scope(&mgr.principal(view)?)?;
                 for text in &texts {
-                    a.post(u, &scope, Place { channel: Channel::Project(project.clone()), root: None }, text, Routing::default())?;
+                    a.post(u, &scope, Place { channel: Channel::Project(project.clone()), root: None }, text, Routed::Quiet(Quiet::Nobody))?;
                 }
                 Ok(())
             })?;

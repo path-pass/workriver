@@ -4,7 +4,8 @@
 #![allow(dead_code)]
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use tempfile::TempDir;
 use workriver_chat::*;
@@ -67,12 +68,47 @@ pub fn schema() -> Schema {
     Schema::new(vec![Version { tables: vec![TASK], step }]).unwrap().with_part(workriver_chat::sqlite::part()).unwrap()
 }
 
-/// One machine: its data directory, its backend, and chat over it.
+/// One machine: its data directory, its backend, and chat over it, whose `deliver` records
+/// what it was called with (and fails while `fail` is set).
 pub struct Node {
     pub dir: TempDir,
     pub b: Arc<Sqlite>,
     pub chat: Chat<Sqlite>,
     pub me: &'static str,
+    pub delivered: Arc<Mutex<Vec<Addressed>>>,
+    pub fail: Arc<AtomicBool>,
+}
+
+/// The one @ of a post, or none, as the tests write it: [`Node::post`] picks the entrance.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Routing {
+    pub recipient: Option<Recipient>,
+}
+
+/// Posts through the entrance the recipient asks for.
+pub fn post(chat: &Chat<Sqlite>, u: &mut U<'_>, scope: &Scope, place: Place, text: &str, routing: Routing, record: Option<RecordRef>) -> Result<MessageId> {
+    match routing.recipient {
+        None => chat.post_quiet(u, scope, place, text, Quiet::Nobody, record),
+        Some(Recipient::Human) => chat.post_quiet(u, scope, place, text, Quiet::Human, record),
+        Some(Recipient::Agent(a)) => chat.post_to(u, scope, place, text, Addressee::Agent(a), record),
+        Some(Recipient::Manager) => chat.post_to(u, scope, place, text, Addressee::Manager, record),
+        Some(Recipient::Teamlead) => chat.post_to(u, scope, place, text, Addressee::Teamlead, record),
+    }
+}
+
+fn chat_over(b: &Arc<Sqlite>, delivered: &Arc<Mutex<Vec<Addressed>>>, fail: &Arc<AtomicBool>) -> Chat<Sqlite> {
+    let (d, f) = (Arc::clone(delivered), Arc::clone(fail));
+    Chat::<Sqlite>::new(
+        Arc::clone(b),
+        team_of,
+        Deliver::new(move |_, _, a| {
+            if f.load(Ordering::SeqCst) {
+                return Err(Error::Fault(Fault::new(FaultKind::Refused, "the delivery's write failed")));
+            }
+            d.lock().unwrap().push(a.clone());
+            Ok(())
+        }),
+    )
 }
 
 pub type U<'a> = <Sqlite as Backend>::Unit<'a>;
@@ -80,17 +116,18 @@ pub type U<'a> = <Sqlite as Backend>::Unit<'a>;
 pub fn node(id: &'static str) -> Node {
     let dir = TempDir::new().unwrap();
     let b = Arc::new(Sqlite::open(&dir.path().join("main.sqlite"), &schema()).unwrap());
-    Node { chat: Chat::<Sqlite>::new(Arc::clone(&b), team_of), b, dir, me: id }
+    let (delivered, fail) = (Arc::default(), Arc::default());
+    Node { chat: chat_over(&b, &delivered, &fail), b, dir, me: id, delivered, fail }
 }
 
 impl Node {
     /// The same data directory opened again, as after a restart.
     pub fn reopen(self) -> Node {
-        let Node { dir, b, chat, me } = self;
+        let Node { dir, b, chat, me, delivered, fail } = self;
         drop(chat);
         drop(b);
         let b = Arc::new(Sqlite::open(&dir.path().join("main.sqlite"), &schema()).unwrap());
-        Node { chat: Chat::<Sqlite>::new(Arc::clone(&b), team_of), b, dir, me }
+        Node { chat: chat_over(&b, &delivered, &fail), b, dir, me, delivered, fail }
     }
 
     pub fn path(&self) -> PathBuf {
@@ -115,10 +152,14 @@ impl Node {
         Ok(self.posted(scope, place, text, routing)?.0)
     }
 
-    /// Posts in a unit of its own and gives what the post returned: the id, and what a
-    /// delivery row is written from.
+    /// Posts in a unit of its own and gives the id, and what `deliver` was called with in its
+    /// unit (none: the post has no delivery).
     pub fn posted(&self, scope: &Scope, place: Place, text: &str, routing: Routing) -> Result<(MessageId, Option<Addressed>)> {
-        self.write(|u| Ok(self.chat.post(u, scope, place.clone(), text, routing.clone(), None)?.take()))
+        self.delivered.lock().unwrap().clear();
+        let id = self.write(|u| post(&self.chat, u, scope, place.clone(), text, routing.clone(), None))?;
+        let mut calls = std::mem::take(&mut *self.delivered.lock().unwrap());
+        assert!(calls.len() <= 1, "deliver called once at most: {calls:?}");
+        Ok((id, calls.pop()))
     }
 
     pub fn page(&self, scope: &Scope, place: Place) -> Page {
@@ -137,7 +178,7 @@ impl Node {
     /// both when `fail`.
     pub fn make_task(&self, id: &str, fail: bool) -> Result<MessageId> {
         self.write(|u| {
-            let (root, _) = self.chat.post(u, &system(), intent_main(), &format!("task {id}"), Routing::default(), Some(RecordRef { kind: "task".into(), id: id.into() }))?.take();
+            let root = self.chat.post_quiet(u, &system(), intent_main(), &format!("task {id}"), Quiet::Nobody, Some(RecordRef { kind: "task".into(), id: id.into() }))?;
             u.conn().execute("INSERT INTO task(id, thread_root) VALUES (?1, ?2)", params![id, root.as_str()]).map_err(fault)?;
             if fail {
                 return Err(Error::Fault(Fault::new(FaultKind::Refused, "the rule refused after both")));

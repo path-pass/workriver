@@ -46,7 +46,7 @@ order number, and gives the form it is given to the agent in.
 | `record_kind?`, `record_id?` | A system message's record (section 7) |
 | `recipient?` | **At most one**: `human`, `agent:<id>`, `manager`, `teamlead`; or none |
 | `pos` INTEGER | Its place in its channel, given when it is written (section 3.1) |
-| `order_no?` INTEGER | The order number of a message that has an agent or a role as its recipient: 1000 when the author is the user or the system, 2000 a manager, 3000 a teamlead, 4000 a worker ([delivery.md](delivery.md) section 5). **`post` computes it from the scope's `who`, once; nobody passes it and nothing changes it** |
+| `order_no?` INTEGER | The order number of a message that has an agent or a role as its recipient: 1000 when the author is the user or the system, 2000 a manager, 3000 a teamlead, 4000 a worker ([delivery.md](delivery.md) section 5). **A post computes it from the scope's `who`, once; nobody passes it and nothing changes it** |
 | `void_at?` | The user's request to take it back ([inputs.md](inputs.md) section 1.5). The one column that says so: a `give` reads its `void` here, and the delivery row has none |
 
 - Insert only. No edit, no delete. `void_at` is the one column that changes; the
@@ -182,20 +182,30 @@ pub enum Places {
 pub type TeamOf<B> = fn(&B, &<B as Backend>::View<'_>, &IntentId)
     -> Result<Option<ProjectId>, Fault>;
 
-/// Facts the caller has authorized and resolved; chat does not look them up.
-pub struct Routing { recipient: Option<Recipient> }
+/// The recipient, as facts the caller has authorized and resolved; chat does not look them
+/// up. A post to an agent or a role has a delivery; one to the user or to nobody has none.
+pub enum Addressee { Agent(AgentId), Manager, Teamlead }
+pub enum Quiet { Human, Nobody }
 
 /// A message that has an agent or a role as its recipient, as `delivery` needs it to
 /// write the message's delivery row in the same unit.
-pub struct Addressed { message: MessageId, recipient: Recipient, place: Place, order_no: u32 }
+pub struct Addressed { message: MessageId, recipient: Recipient, place: Place, order_no: u32, void: bool }
+
+/// What writes a post's delivery, called by chat in the unit of the post with the chat it
+/// is called from. It may hold state, and it may post (the notice to a sender), which calls
+/// it again. `node` supplies it (`delivery::deliverer`).
+pub struct Deliver<B>(Arc<dyn Fn(&Chat<B>, &mut B::Unit<'_>, &Addressed) -> Result<()>>);
 
 impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
-    pub fn new(backend: Arc<B>, team_of: TeamOf<B>) -> Chat<B>;
+    pub fn new(backend: Arc<B>, team_of: TeamOf<B>, deliver: Deliver<B>) -> Chat<B>;
+    /// A chat that only reads: it has no `Deliver` and no function that posts.
+    pub fn reader(backend: Arc<B>, team_of: TeamOf<B>) -> Reader<B>;
 
     // Writes take the caller's open unit of work.
-    pub fn post(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Place, text: &str,
-                routing: Routing, record: Option<RecordRef>)
-        -> Result<(MessageId, Option<Addressed>)>;
+    pub fn post_to(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Place, text: &str,
+                   to: Addressee, record: Option<RecordRef>) -> Result<MessageId>;
+    pub fn post_quiet(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Place, text: &str,
+                      to: Quiet, record: Option<RecordRef>) -> Result<MessageId>;
     pub fn request_void(&self, tx: &mut B::Unit<'_>, scope: &Scope, message: MessageId) -> Result<()>;
     pub fn mark_read(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Place, upto: Pos) -> Result<()>;
 
@@ -232,7 +242,8 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
   usable channel (3.1). A stored message whose project is not the one `team_of` gives its
   intent is a fault: rows that contradict each other are wrong, not out of scope.
 - **The types here are chat's, and `access` builds them**: `Scope`, `Who`, `Role`, `Places`,
-  `Place`, `Recipient`, `Routing`. `access` keeps no types of its own for them; it keeps
+  `Place`, `Recipient`, `Addressee`, `Quiet`. `access` keeps no types of its own for them
+  but `Routed`, which of the two a routing is; it keeps
   the rules (who may reach whom, the owner of a channel). The ids (`AgentId`, `MessageId`,
   `ProjectId`, `IntentId`) are one type each for chat and the binary, in `workriver-unit`
   beside `MachineId` ([code.md](code.md) section 4.2).
@@ -247,18 +258,22 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
   ([services.md](services.md) U6). The functions above are the whole interface.
 - A caller's unit may be rolled back whole ([code.md](code.md) section 4.5 item 3), so
   nothing here has an effect outside the unit: the page hears of a post from the
-  backend's change notice after the commit, not from `post`.
-- `post` looks nothing up but `team_of` and the channel's highest `pos`: the caller passes
-  the place and the one recipient. `access` builds `Scope` and the recipient of `Routing`
-  in the same unit.
-- **`post` gives the message its `pos`** (3.1) **and writes the order number.** The order
+  backend's change notice after the commit, not from the post.
+- A post looks nothing up but `team_of` and the channel's highest `pos`: the caller passes
+  the place and the one recipient. `access` builds `Scope` and the routing in the same
+  unit.
+- **A post gives the message its `pos`** (3.1) **and writes the order number.** The order
   number is from `scope.who`: the user and the system 1000, a manager 2000, a teamlead
   3000, a worker 4000; none when the recipient is the user or nobody. It is the writer's
   role at that moment and is never computed again.
-- **`post` returns `Addressed`** for a message with an agent or a role as its recipient,
-  also for a role (which agent a role is, is not chat's to know). The
-  caller passes it to `delivery`, which writes the message's delivery row in the same unit
-  ([delivery.md](delivery.md) R1).
+- **`post_to` calls `Deliver` with `Addressed`**, in the unit of the post, for a message
+  with an agent or a role as its recipient, also for a role (which agent a role is, is not
+  chat's to know): chat calls what it was given, and `delivery` writes the message's
+  delivery row in the same unit ([delivery.md](delivery.md) R1). A post returns the
+  message's id. `post_quiet` cannot be given an agent or a role, nor `post_to` the user or
+  nobody. `request_void` sets `void_at` and calls `Deliver` with `void` in the same unit.
+  `TeamOf` is a function and holds no state; `Deliver` holds what `delivery` needs (the
+  agents' objects and rows) and is not a function of the backend alone.
 - `form` works on a message by id and is `delivery`'s alone.
 - **A position is a place and a `pos`** ([services.md](services.md) 4.3). `Cursor` is
   opaque and comes from the `Page` before. With one writer `pos` only grows and is never
@@ -313,19 +328,19 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
 The delivery row is `delivery`'s ([data.md](data.md) section 6.1). The crate exports no
 table name and holds no SQL: the SQLite implementation of its port is in the store package
 (`impl ChatStore for Sqlite`; [code.md](code.md) section 4.5). The caller names the
-backend when it supplies `team_of` (`Chat::<Sqlite>::new(b, work::team_of::<Sqlite>)`).
+backend when it supplies `team_of` (`Chat::<Sqlite>::new(b, work::team_of::<Sqlite>, deliver)`).
 
 | Caller | Uses | For |
 |---|---|---|
-| Page service | `read`, `read_around`, `read_after`, `full`, `post`, `mark_read`, `request_void`, `unread`, `unread_messages` | The user reads and speaks. A message's state it reads from `delivery` |
-| An agent's command line, through its machine service | `post`, `read`, `full` | An agent speaks and looks back |
-| Work rules, merges | `post` with a record, inside their own transaction | Every notice (section 7); they store the returned id in their own row |
+| Page service | `read`, `read_around`, `read_after`, `full`, `post_to`, `post_quiet`, `mark_read`, `request_void`, `unread`, `unread_messages` | The user reads and speaks. A message's state it reads from `delivery` |
+| An agent's command line, through its machine service | `post_to`, `post_quiet`, `read`, `full` | An agent speaks and looks back |
+| Work rules, merges | `post_to` or `post_quiet` with a record, inside their own transaction | Every notice (section 7); they store the returned id in their own row |
 | Work rules, for a list of tasks | `beginnings`, with the reader's scope | The texts of the messages their rows name |
-| Input handlers | `post` with a record, inside their own transaction | A gate answered, an approval settled |
-| `delivery`, recording an end | `post` with a record, in the unit that records it | An agent stopped or closed: the message a stop or a close that took effect leaves in the agent's place (for a close the machine service ended, in the unit that records its report); the notice to the sender of what ended `not_done` or `unknown` |
-| `delivery` | `Addressed` from `post`; `form`; `Places::holds` for the recipient's scope | A message's delivery row, in its unit; the prompt's text when it is given |
-| `node` | `new` with `work`'s `team_of` | Assemble |
-| `access` | builds `Scope` (the caller's, or an agent's from its row) and `Routing` | Section 5 |
+| Input handlers | `post_to` or `post_quiet` with a record, inside their own transaction | A gate answered, an approval settled |
+| `delivery`, recording an end | `post_to` or `post_quiet` with a record, in the unit that records it | An agent stopped or closed: the message a stop or a close that took effect leaves in the agent's place (for a close the machine service ended, in the unit that records its report); the notice to the sender of what ended `not_done` or `unknown` |
+| `delivery` | `Addressed`, through the `Deliver` it built; `form`; `Places::holds` for the recipient's scope | A message's delivery row, in its unit; the prompt's text when it is given |
+| `node` | `new` with `work`'s `team_of` and `delivery::deliverer`; `reader` for the modules not built yet | Assemble |
+| `access` | builds `Scope` (the caller's, or an agent's from its row) and the routing (`Routed`) | Section 5 |
 
 ## 5. Who reads, who posts **[one-way]**
 

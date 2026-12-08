@@ -1778,9 +1778,7 @@ fn to_the_user(n: usize) -> Fx {
                 let scope = workriver::access::chat::scope(&team.tl.principal(v)?)?;
                 let place = workriver_chat::Place::main(workriver_chat::Channel::Intent(team.intent.clone()));
                 for k in 1..=n {
-                    let routing = workriver_chat::Routing { recipient: Some(workriver_chat::Recipient::Human) };
-                    let (_, to_nobody) = w.n.chat.post(u, &scope, place.clone(), &format!("for the user {k}"), routing, None)?.take();
-                    assert!(to_nobody.is_none(), "a message to the user has no delivery row");
+                    w.n.chat.post_quiet(u, &scope, place.clone(), &format!("for the user {k}"), workriver_chat::Quiet::Human, None)?;
                 }
                 Ok(())
             })

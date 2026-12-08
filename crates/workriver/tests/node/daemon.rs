@@ -183,13 +183,13 @@ pub struct T {
 
 impl T {
     pub fn new() -> T {
-        let mut kept = Keeper::new();
+        let kept = Keeper::new();
         let n = &kept.w.n;
         let me: &'static MachineId = Box::leak(Box::new(n.me.clone()));
         let objects: &'static Armed = Box::leak(Box::new(Armed { objects: AgentObjects { b: n.b, me, others: n.stand }, panics: &kept.objects.1 }));
         let d: &'static Deliveries<'static, Sqlite> = Box::leak(Box::new(Deliveries { b: n.b, chat: n.chat, objects, notices: kept.notices, facts: n.stand }));
-        // The world's posts write their rows as the consumer's `delivery` resolves them.
-        kept.w.n.deliver_with(d);
+        // The world's chat writes its posts' rows as the consumer's `delivery` resolves them.
+        kept.w.n.deliver_with(objects);
         let k: &'static Keeper = Box::leak(Box::new(kept));
         let crew: &'static Crew = Box::leak(Box::new(k.crew()));
         let m: &'static Machine = Box::leak(Box::default());

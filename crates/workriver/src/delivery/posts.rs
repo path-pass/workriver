@@ -1,7 +1,7 @@
 //! Row 24 through chat (delivery.md section 10): one system message to whoever sent a
 //! delivery that did not get through, posted in the unit that writes its end. Its recipient
 //! is the sender (the user: it @s the user; an agent: a message to it, which is a delivery of
-//! its own, written by the caller in the same unit from what the post returns), its record
+//! its own, which chat writes in the same unit), its record
 //! the failed thing (`delivery_failed`).
 //!
 //! It is posted where the sender did it (decision 127): at the place of the message the act
@@ -13,7 +13,7 @@
 //! delivery is not applied at all; or here and wrong (a message the system may not read, a
 //! routing the rows refuse), which is a fault, as a storage error is.
 
-use workriver_chat::{Channel, Chat, ChatStore, Place, Posted, RecordRef, Recipient};
+use workriver_chat::{self as wc, Channel, Chat, ChatStore, Place, RecordRef, Recipient, Refusal};
 use workriver_unit::{Fault, FaultKind};
 
 use super::{Delivery, Error, Kind, Notices, Sender, State};
@@ -56,7 +56,7 @@ fn text(d: &Delivery) -> String {
 }
 
 impl<B: ChatStore + WorkStore + ProjectsStore> Notices<B> for ChatNotices<'_, B> {
-    fn failed(&self, unit: &mut B::Unit<'_>, d: &Delivery) -> Result<Posted, Error> {
+    fn failed(&self, unit: &mut B::Unit<'_>, d: &Delivery) -> Result<(), Error> {
         let view = B::view(unit);
         let (to, agent) = match &d.by {
             // Row 24 tells nobody of what the system sent (B7); that is `step`'s to decide.
@@ -82,8 +82,13 @@ impl<B: ChatStore + WorkStore + ProjectsStore> Notices<B> for ChatNotices<'_, B>
             Channel::Project(_) => None,
         };
         // Every row routing reads is here: what it refuses is wrong.
-        let routing = chat::routing(&scope, &place, Some(&to), &PlaceFacts { team }, agent.as_ref()).map_err(fault)?;
+        let routed = chat::routing(&scope, &place, Some(&to), &PlaceFacts { team }, agent.as_ref()).map_err(fault)?;
         let record = RecordRef { kind: "delivery_failed".into(), id: d.thing.to_string() };
-        Ok(self.chat.post(unit, &scope, place, &text(d), routing, Some(record)).map_err(|e| fault(e.into()))?)
+        match routed.post(self.chat, unit, &scope, place, &text(d), Some(record)) {
+            Ok(_) => Ok(()),
+            // The notice's own delivery could not resolve its place in this copy yet.
+            Err(wc::Error::Refused(Refusal::NotHere)) => Err(Error::NotYet(format!("the place of the notice of {}", d.thing))),
+            Err(e) => Err(fault(e.into()).into()),
+        }
     }
 }

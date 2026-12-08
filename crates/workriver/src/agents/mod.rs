@@ -997,8 +997,8 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
         })
     }
 
-    /// A system message about `a` in `place` to `to`, in the caller's unit, with its delivery
-    /// row.
+    /// A system message about `a` in `place` to `to`, in the caller's unit; chat writes its
+    /// delivery.
     fn post(&self, unit: &mut B::Unit<'_>, place: &Place, to: Recipient, text: &str, a: &Agent) -> Result<(), Error> {
         let view = B::view(unit);
         let by: Scope = access_chat::scope(&Principal::workriver())?;
@@ -1010,10 +1010,9 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
             Recipient::Agent(id) => Some(reference(&self.row(view, id)?)),
             _ => None,
         };
-        let routing = access_chat::routing(&by, place, Some(&to), &PlaceFacts { team }, named.as_ref())?;
+        let routed = access_chat::routing(&by, place, Some(&to), &PlaceFacts { team }, named.as_ref())?;
         let record = workriver_chat::RecordRef { kind: "agent".into(), id: a.id.to_string() };
-        let posted = self.chat.post(unit, &by, place.clone(), text, routing, Some(record))?;
-        self.delivery.arrive_posted(unit, posted)?;
+        routed.post(self.chat, unit, &by, place.clone(), text, Some(record))?;
         Ok(())
     }
 

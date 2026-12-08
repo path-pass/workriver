@@ -87,7 +87,8 @@ fn card<'m>(w: &World, m: &'m Message) -> (&'m str, &'m str, Author, Option<Reci
 
 /// Whether a message has a delivery row.
 fn has_row(w: &World, m: &MessageId) -> bool {
-    w.n.b.read(|v| w.n.posts.deliveries.delivery(v, &node::deliver::thing(m))).unwrap().is_some()
+    let thing = node::deliver::thing(m);
+    w.n.raw().query_row("SELECT count(*) FROM delivery WHERE thing_id = ?1", [thing.as_str()], |r| r.get::<_, i64>(0)).unwrap() == 1
 }
 
 static TURNS: AtomicU32 = AtomicU32::new(1);

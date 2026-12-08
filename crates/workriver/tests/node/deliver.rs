@@ -146,12 +146,13 @@ impl Keeper {
         Keeper::over(World::new())
     }
 
-    /// `delivery` over a world the caller made; the world's posts write their rows through it.
-    pub fn over(mut w: World) -> Keeper {
+    /// `delivery` over a world the caller made; the world's chat writes its posts' rows over
+    /// its objects.
+    pub fn over(w: World) -> Keeper {
         let objects: &'static TestObjects = Box::leak(Box::default());
         let notices = Box::leak(Box::new(delivery::ChatNotices { b: w.n.b, chat: w.n.chat, facts: w.n.stand }));
         let d: &'static Deliveries<'static, Sqlite> = Box::leak(Box::new(Deliveries { b: w.n.b, chat: w.n.chat, objects, notices, facts: w.n.stand }));
-        w.n.deliver_with(d);
+        w.n.deliver_with(objects);
         let told = Arc::new(Mutex::new(BTreeSet::new()));
         let t = Arc::clone(&told);
         d.on_told(Box::new(move |agents| t.lock().unwrap().extend(agents)));
@@ -261,14 +262,12 @@ impl Keeper {
         to: Recipient,
         text: &str,
     ) -> Result<workriver::ids::MessageId, workriver::access::Error> {
-        use workriver_chat::{Channel, Place, Places, Routing, Scope};
+        use workriver_chat::{Channel, Place, Places, Scope};
         let n = &self.w.n;
         let scope = Scope { who, read: Places::All, post: Places::All };
         let place = Place { channel: Channel::Intent(intent.clone()), root: root.cloned() };
         n.b.write(|u| {
-            let routing = Routing { recipient: Some(to.clone()) };
-            let posted = n.chat.post(u, &scope, place.clone(), text, routing, None)?;
-            Ok(n.posts.deliveries.arrive_posted(u, posted)?)
+            Ok(super::post_to(n.chat, u, &scope, place.clone(), text, to.clone())?)
         })
     }
 

@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use workriver_chat::{self as wc, Chat};
+use workriver_chat::{self as wc, Reader};
 use workriver_store::rusqlite::{self, OptionalExtension, Result as SqlResult};
 use workriver_store::{Sqlite, Unit, View, fault};
 use workriver_unit::{Backend, Fault, FaultKind, Read};
@@ -28,7 +28,8 @@ pub fn v1(conn: &rusqlite::Connection) -> SqlResult<()> {
 
 pub struct Stand {
     pub b: &'static Sqlite,
-    pub chat: &'static Chat<Sqlite>,
+    /// Chat for reading: the stand-in posts nothing.
+    pub chat: &'static Reader<Sqlite>,
     /// The data directory the node's agents work under.
     pub data: PathBuf,
     /// While set, the next `agents::Others::waits_on_user` panics (in the view or unit that
@@ -38,7 +39,7 @@ pub struct Stand {
 }
 
 impl Stand {
-    pub fn new(b: &'static Sqlite, chat: &'static Chat<Sqlite>, data: PathBuf) -> Stand {
+    pub fn new(b: &'static Sqlite, chat: &'static Reader<Sqlite>, data: PathBuf) -> Stand {
         Stand { b, chat, data, panic_once: AtomicBool::new(false) }
     }
 

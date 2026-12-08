@@ -32,8 +32,8 @@
 //! close's start counter, the take-back and the content of a thing that is not a message) and
 //! [`Notices`] (row 24's message, [`ChatNotices`] through chat). Messages are chat's.
 //!
-//! A message to an agent or a role has its row written in the unit of its post
-//! ([`Deliveries::arrive_posted`], from what chat's `post` returned); an answer, a stop or a
+//! A message to an agent or a role has its row written in the unit of its post: chat calls
+//! the [`deliverer`] it was given (chat.md 4); an answer, a stop or a
 //! close in the unit that writes it ([`Deliveries::arrive`]). The consumer calls, in its
 //! unit: [`Deliveries::take`] on a `take`, and sends the
 //! `ask` it returns after the commit; [`Deliveries::owed`] after a `hello`;
@@ -59,7 +59,7 @@ pub use posts::ChatNotices;
 pub use store::{Delivery, Obj, Origin};
 pub use table::{Arrow, Change, Event, Evidence, Kind, Left, NotWritten, Object, ROWS, Reason, Report, Row, Sender, State, evidence, step};
 
-use workriver_chat::{Chat, ChatStore, Posted, Recipient};
+use workriver_chat::{Addressed, Chat, ChatStore, Deliver, Recipient, Refusal};
 use workriver_unit::{Backend, Fault, FaultKind};
 
 use crate::access::Facts;
@@ -137,12 +137,12 @@ pub fn answered<B: DeliveryStore>(b: &B, view: &B::View<'_>, agent: &AgentId, ge
 }
 
 /// Row 24: one system message to whoever sent a delivery that ended `no_effect`, `unknown`
-/// or `moot`, posted in the unit that writes the end; what the post returned, whose own
-/// delivery row the caller writes in the same unit ([`Deliveries::arrive_posted`]).
+/// or `moot`, posted in the unit that writes the end; chat writes its own delivery row in the
+/// same unit.
 /// [`Error::NotYet`] when this copy cannot resolve its place (data.md 5.5: a stream it needs
 /// is not here as it will be).
 pub trait Notices<B: Backend>: Send + Sync {
-    fn failed(&self, unit: &mut B::Unit<'_>, d: &Delivery) -> Result<Posted, Error>;
+    fn failed(&self, unit: &mut B::Unit<'_>, d: &Delivery) -> Result<(), Error>;
 }
 
 /// Why an entry wrote nothing.
@@ -425,6 +425,21 @@ pub struct Deliveries<'a, B: ChatStore> {
     pub facts: &'a dyn Facts<B>,
 }
 
+/// What chat calls to write the delivery of a post to an agent or a role, in the unit of
+/// the post (chat.md 4): `delivery` around the chat it is called from, with the agents'
+/// objects and rows. `node` and the tests' world build it once, by this function.
+pub fn deliverer<B: DeliveryStore + ChatStore + ProjectsStore + crate::work::WorkStore + 'static>(b: &'static B, objects: &'static dyn Objects<B>, facts: &'static dyn Facts<B>) -> Deliver<B> {
+    Deliver::new(move |chat: &Chat<B>, unit: &mut B::Unit<'_>, a: &Addressed| {
+        let notices = ChatNotices { b, chat, facts };
+        Deliveries { b, chat, objects, notices: &notices, facts }.arrive_addressed(unit, a).map_err(|e| match e {
+            // The place is not here yet: chat's own word for it, which `access` answers as
+            // missing, as it answered this error.
+            Error::NotYet(_) => workriver_chat::Error::Refused(Refusal::NotHere),
+            Error::Fault(f) => workriver_chat::Error::Fault(f),
+        })
+    })
+}
+
 impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
     /// Applies `event` to `d` by [`step`] and carries out what the row writes besides, in the
     /// unit; nothing when the table has no such arrow. A change into `waiting` goes the one
@@ -446,8 +461,7 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
             }
         }
         if c.notify {
-            let posted = self.notices.failed(unit, &next)?;
-            self.arrive_posted(unit, posted)?;
+            self.notices.failed(unit, &next)?;
         }
         if c.to.is_some() {
             self.b.update(O, unit, &next)?;
@@ -574,8 +588,7 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
             d.closed_try = self.objects.start_try(B::view(unit), &d)?;
         }
         if c.notify {
-            let posted = self.notices.failed(unit, &d)?;
-            self.arrive_posted(unit, posted)?;
+            self.notices.failed(unit, &d)?;
         }
         d.no = self.b.next_no(O, unit)?;
         self.b.put(O, unit, &d)?;
@@ -588,13 +601,11 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
         Ok(())
     }
 
-    /// The row of a message just posted (rows 1, 2, 6a), in the unit of its post: for a
-    /// message to an agent or a role, built from what the post returned and written
-    /// ([`Deliveries::arrive_row`]); for one to the user
-    /// or to nobody, nothing. Returns the message's id.
-    pub fn arrive_posted(&self, unit: &mut B::Unit<'_>, posted: Posted) -> Result<MessageId, Error> {
-        let (id, addressed) = posted.take();
-        let Some(a) = addressed else { return Ok(id) };
+    /// The row of a message to an agent or a role (rows 1, 2, 6a), in the unit of its post,
+    /// built from what chat gave [`deliverer`] and written ([`Deliveries::arrive_row`]); a
+    /// take-back of one whose row is written leaves it to the walk (section 4.2).
+    fn arrive_addressed(&self, unit: &mut B::Unit<'_>, a: &Addressed) -> Result<(), Error> {
+        let a = a.clone();
         let d = Delivery {
             kind: Kind::Message,
             thing: message_thing(&a.message)?,
@@ -621,8 +632,7 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
             reason: None,
             closed_try: None,
         };
-        self.arrive_row(unit, d, false)?;
-        Ok(id)
+        self.arrive_row(unit, d, a.void)
     }
 
     /// The deliveries whose take-back the reaction has left to do (section 4.2):

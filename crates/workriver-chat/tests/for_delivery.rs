@@ -1,5 +1,5 @@
 //! What chat gives `delivery` (chat.md 2 and 4): the order number `post` writes, what a post
-//! to an agent or a role returns for its delivery row (`Posted`), a message as a delivery
+//! to an agent or a role gives `Deliver` for its delivery row (`Addressed`), in its unit, a message as a delivery
 //! reads it by id (`addressed_one`), the one form a message is handed in (`form`), and a
 //! message's place for a post that names none (`place_of`).
 
@@ -32,7 +32,7 @@ fn a_message_to_the_user_or_to_nobody_has_no_order_number() {
 }
 
 #[test]
-fn a_post_to_an_agent_or_a_role_returns_what_its_delivery_row_is_written_from() {
+fn a_post_to_an_agent_or_a_role_calls_deliver_in_its_unit_and_one_to_the_user_or_nobody_does_not() {
     let n = node(X);
     let (to_lead_id, a) = n.posted(&user(), intent_main(), "one", to_lead()).unwrap();
     let a = a.expect("a message to a role has a delivery row");
@@ -55,8 +55,11 @@ fn a_take_back_shows_on_the_message_read_by_its_id() {
     let id = n.post(&user(), intent_main(), "never mind", to_lead()).unwrap();
     let read = || n.read(|v| n.chat.addressed_one(v, &id)).unwrap().map(|a| (a.void, a.order_no));
     assert_eq!(read(), Some((false, 1000)));
+    n.delivered.lock().unwrap().clear();
     n.write(|u| n.chat.request_void(u, &user(), id.clone())).unwrap();
     assert_eq!(read(), Some((true, 1000)));
+    let called: Vec<_> = n.delivered.lock().unwrap().iter().map(|a| (a.message.clone(), a.void)).collect();
+    assert_eq!(called, [(id.clone(), true)], "the take-back calls deliver with void, in its unit");
     let none = n.post(&worker(), intent_main(), "to nobody", Routing::default()).unwrap();
     assert_eq!(n.read(|v| n.chat.addressed_one(v, &none)).unwrap(), None, "a message to nobody has no delivery");
 }
@@ -84,4 +87,13 @@ fn the_place_of_a_message_is_given_to_who_may_read_it() {
     assert_eq!(other.unwrap(), Read::Here(None), "a place the scope may not read is not given");
     let absent = MessageId::parse(&workriver_unit::new_id()).unwrap();
     assert!(matches!(n.read(|v| n.chat.place_of(v, &worker(), &absent)).unwrap(), Read::NotHere(_)), "a message not here is not one it may not read");
+}
+
+#[test]
+fn a_post_whose_deliver_fails_writes_no_message() {
+    let n = node(X);
+    n.fail.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(n.post(&lead(), intent_main(), "lost with its unit", to(WORKER)).is_err());
+    n.fail.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert!(n.texts(&user(), intent_main()).is_empty(), "the unit rolled back: no message");
 }
