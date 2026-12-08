@@ -34,7 +34,7 @@ use workriver::node::{self as daemon_node, Opened, Settings, Unbuilt};
 use workriver::projects::Here;
 use workriver_chat::{Channel, Place, Places, Recipient, Scope, Who};
 use workriver_sidecar::launch::HarnessFile;
-use workriver_sidecar::protocol::FromDaemon;
+use workriver_sidecar::protocol::{FromDaemon, PROTOCOL};
 use workriver_sidecar::testing::program;
 use workriver_store::Sqlite;
 use workriver_unit::Backend;
@@ -1229,7 +1229,7 @@ impl Ws {
 /// A `hello` for `agent`'s generation `g`, one notice in its file.
 fn hello(agent: &AgentId, g: u32) -> String {
     json!({"jsonrpc": "2.0", "method": "hello", "params": {
-        "protocol": 1, "agent": agent.as_str(), "generation": g, "harness": "codex", "state": "idle", "turn": 0,
+        "protocol": PROTOCOL, "agent": agent.as_str(), "generation": g, "harness": "codex", "state": "idle", "turn": 0,
         "session": "s-by-hand", "runs_model": "fake-1", "runs_version": "0.1",
         "carries": {"what": ["prompt", "stop", "answer", "close"], "answers": ["option", "form"]},
         "pending": [], "head": 1, "file": "by-hand"

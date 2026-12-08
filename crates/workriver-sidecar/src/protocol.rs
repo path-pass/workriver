@@ -1,4 +1,4 @@
-//! The frames between a sidecar and its daemon (sidecar.md 3.2 to 3.4), version 1.
+//! The frames between a sidecar and its daemon (sidecar.md 3.2 to 3.4), version 2.
 //!
 //! Every frame is one JSON-RPC 2.0 notification in a text frame: `{"jsonrpc":"2.0",
 //! "method":…,"params":…}`. No frame has an id and none is answered. **[one-way]**: a sidecar
@@ -15,12 +15,19 @@
 //! cannot read". The daemon hands a sidecar only what its `hello` states it carries
 //! ([`Carries`]), so that is a defect of one of the two programs, not a way to say "not
 //! supported" (decision 122).
+//!
+//! **The rule of reading the delivery frames** (sidecar.md 3.2 and 3.4): no frame's struct
+//! refuses a field it does not know (none has `deny_unknown_fields`). A delivery of a `give`
+//! ([`Given`]) has its `kind` read as text and its `what` as raw JSON: the core turns them into
+//! what it can do, and what it cannot is its entry ended `not_done`, `cannot_read`, never a
+//! frame refused. An entry's `reason` ([`Entry`]) and `unusable`'s `reason` are text to the
+//! data service. This is the one forward compatibility of the frames.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// The protocol version this sidecar speaks, sent in `hello`.
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 
 /// A state of a running agent, as the sidecar reports it (runtime.md 12.8, `Live`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -248,6 +255,65 @@ pub struct Added {
     pub pending: Pending,
 }
 
+/// One delivery of a `give` (sidecar.md 3.4; delivery.md section 6): `what` is spelled
+/// `{"prompt":{"text":…}}`, `{"stop":{"generation":…,"turn":…}}`,
+/// `{"answer":{"generation":…,"request":…,"answer":…}}` or `{"close":{"generation":…}}`
+/// **[one-way]**. `kind` and `what` are read as they came (the rule of reading, above).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Given {
+    /// The data service's text: `prompt:<thing>/<recipient>`, `order:<thing>`,
+    /// `close:<thing>`. Compared whole; nothing in it is read.
+    pub id: String,
+    pub kind: String,
+    #[serde(default)]
+    pub what: Value,
+    /// The two numbers of the order (delivery.md R4).
+    pub order_no: u32,
+    pub no: i64,
+    /// Taken back.
+    #[serde(default)]
+    pub void: bool,
+    /// The data service has it begun: a start that is over had it.
+    #[serde(default)]
+    pub begun: bool,
+}
+
+/// An entry's state as the `entry` notice states it (sidecar.md 3.3) **[one-way]**.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EntryState {
+    Todo,
+    Begun,
+    Ended,
+}
+
+/// What an ended entry came to (delivery.md section 4) **[one-way]**.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EntryResult {
+    Effect,
+    NotDone,
+    Unknown,
+    TakenBack,
+}
+
+/// `entry`'s params: one entry of the file as it is after its commit (sidecar.md 3.3). Not an
+/// event: no `seq`. `reason` is text (the rule of reading, above): `refused`, `no_output`,
+/// `turn_ended`, `request_ended`, `cannot_read` now.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Entry {
+    pub id: String,
+    pub state: EntryState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<EntryResult>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<u32>,
+}
+
 /// What a sidecar sends (3.3). Every one but `hello`, `take` and `head` is an event row of
 /// its file first and carries that row's `seq`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -315,6 +381,8 @@ pub enum ToDaemon {
     /// "The output grew". Not an event, never replayed.
     Head { head: u64 },
     Closed { seq: u64, outcome: CloseOutcome },
+    /// One entry as it is after its commit. Not an event, never replayed.
+    Entry(Entry),
 }
 
 fn is_false(b: &bool) -> bool {
@@ -325,7 +393,7 @@ impl ToDaemon {
     /// The event row this notice is, if it is one.
     pub fn seq(&self) -> Option<u64> {
         match self {
-            ToDaemon::Hello(_) | ToDaemon::Take { .. } | ToDaemon::Head { .. } => None,
+            ToDaemon::Hello(_) | ToDaemon::Take { .. } | ToDaemon::Head { .. } | ToDaemon::Entry(_) => None,
             ToDaemon::State { seq, .. }
             | ToDaemon::Used { seq, .. }
             | ToDaemon::Stopped { seq, .. }
@@ -444,6 +512,10 @@ impl<'de> Deserialize<'de> for What {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "method", content = "params", rename_all = "snake_case")]
 pub enum FromDaemon {
+    /// After each `hello`, first, once per binding: every delivery of the agent that is not
+    /// ended, which may be none; after the commit that wrote or voided a delivery: that one
+    /// (delivery.md R2). The sidecar orders them itself (R4).
+    Give { deliveries: Vec<Given> },
     /// Once per binding, after its `hello`, first: every delivery handed to this generation
     /// that has not ended, close first. Nothing that only waits is in it, and it is never
     /// sent to withdraw anything. A request the sidecar has no row for is acted on as an
@@ -469,7 +541,8 @@ impl FromDaemon {
         FromDaemon::decode_counting(text).0
     }
 
-    /// As [`FromDaemon::decode`], with how many requests of an `owed` could not be read
+    /// As [`FromDaemon::decode`], with how many deliveries of a `give` (or requests of an
+    /// `owed`) could not be read
     /// (no `action` or `generation` this version can read): they are left out of the set,
     /// so that one does not hide the rest, and the caller logs them (3.2).
     ///
@@ -481,6 +554,15 @@ impl FromDaemon {
         };
         let mut dropped = 0;
         match v.get("method").and_then(Value::as_str) {
+            // A delivery whose outer part cannot be read has no id to end: left out, so that
+            // one does not hide the rest, and counted for the log.
+            Some("give") => {
+                if let Some(list) = v.pointer_mut("/params/deliveries").and_then(Value::as_array_mut) {
+                    let before = list.len();
+                    list.retain(|d| serde_json::from_value::<Given>(d.clone()).is_ok());
+                    dropped = before - list.len();
+                }
+            }
             Some("owed") => {
                 if let Some(list) = v.pointer_mut("/params/requests").and_then(Value::as_array_mut) {
                     let before = list.len();

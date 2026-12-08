@@ -1,0 +1,5 @@
+{"jsonrpc": "2.0", "method": "give", "params": {"deliveries": [
+  {"kind": "prompt", "what": {"prompt": {"text": "no id"}}, "order_no": 1000, "no": 60, "void": false, "begun": false},
+  {"id": "order:o23", "kind": "stop", "what": {"stop": {"generation": 2, "turn": 1}}, "order_no": 1000, "no": "sixty-one", "void": false, "begun": false},
+  {"id": "close:c24", "kind": "close", "what": {"close": {"generation": 2}}, "order_no": 1000, "no": 62, "void": false, "begun": false}
+]}}

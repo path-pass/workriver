@@ -551,7 +551,9 @@ every expiry above ends at most a binding; `dead` comes only from section 2.6.
 
 ### 3.2 The protocol's version
 
-`hello.protocol` is an integer, **1** in N2. A sidecar is started by its machine service
+`hello.protocol` is an integer, **2** since the delivery frames became `give` and `entry`
+(1 was the frames of `take` and `ask`, which a sidecar built before them cannot read: it is
+refused at `hello`). A sidecar is started by its machine service
 from that service's own executable and is never served by another start of it (2.1), so
 **between a sidecar and its machine service there is nothing between versions**
 ([services.md](services.md) section 2, U15): the two always speak one version, and a new
@@ -634,6 +636,13 @@ is over is settled by [delivery.md](delivery.md) section 5 (a stop and an answer
 ([data.md](data.md) `delivery`). The sidecar
 compares it whole and reads nothing in it. Two closes of one start are two entries; the
 sidecar carries out the first, and both end `effect` with it.
+
+**The rule of reading these frames.** No frame refuses a field it does not know. A
+delivery's `kind` is read as text and its `what` as JSON as it came: the sidecar turns them
+into what it can do, and what it cannot is the delivery's entry ended `not_done`,
+`cannot_read`, stated as any entry, never a frame refused. A delivery whose outer part
+(`id`, `kind`, `order_no`, `no`) cannot be read has no entry to end: it is left out of the
+`give` and logged. An entry's `reason`, and `unusable`'s, is text to the data service.
 
 ### 3.5 The event position: nothing lost, nothing twice
 

@@ -1,0 +1,3 @@
+{"jsonrpc": "2.0", "method": "give", "params": {"deliveries": [
+  {"id": "order:o20", "kind": "rewind", "what": {"rewind": {"generation": 2, "to": 5}}, "order_no": 1000, "no": 50, "void": false, "begun": false}
+]}}

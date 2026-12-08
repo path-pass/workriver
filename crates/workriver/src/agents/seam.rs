@@ -45,6 +45,9 @@ pub fn entry(frame: &ToDaemon) -> Entry {
         ToDaemon::Stopped { .. } => Entry::HarnessGone,
         ToDaemon::Closed { outcome, .. } => Entry::Closed(close_outcome(outcome)),
         ToDaemon::Hello(_) | ToDaemon::State { .. } | ToDaemon::Unusable { .. } | ToDaemon::Usable { .. } | ToDaemon::PendingAdded(_) | ToDaemon::Notice { .. } | ToDaemon::Compacted { .. } | ToDaemon::Head { .. } => Entry::Nothing,
+        // Commit 8's step A: the frame is defined and no sidecar sends it before step B;
+        // step D's data side states it (`Deliveries::stated`), and this arm goes with the table.
+        ToDaemon::Entry(_) => Entry::Nothing,
     }
 }
 

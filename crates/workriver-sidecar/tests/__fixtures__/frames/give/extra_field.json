@@ -1,0 +1,3 @@
+{"jsonrpc": "2.0", "method": "give", "params": {"batch": 3, "deliveries": [
+  {"id": "prompt:m21/manager", "kind": "prompt", "what": {"prompt": {"text": "hi", "lang": "en"}}, "order_no": 1000, "no": 51, "void": false, "begun": false, "priority": "high"}
+]}}

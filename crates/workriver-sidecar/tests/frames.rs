@@ -1,6 +1,6 @@
 //! The frames as JSON fixtures (sidecar.md 14.1, N2.1): every fixture decodes as its side
-//! reads it and encodes back to the same JSON; what a version-1 side does not know is handled
-//! by 3.2's table.
+//! reads it and encodes back to the same JSON; what a side does not know is handled by 3.2's
+//! table, and a delivery frame by the rule of reading (3.4; `protocol`'s module comment).
 
 mod common;
 
@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use common::*;
 use serde_json::Value;
-use workriver_sidecar::protocol::{Decoded, FromDaemon, How, ToDaemon, Unwritten, What};
+use workriver_sidecar::protocol::{Decoded, Entry, EntryResult, EntryState, FromDaemon, Given, How, ToDaemon, Unwritten, What};
 
 fn dir(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/__fixtures__/frames").join(name)
@@ -138,4 +138,41 @@ fn the_core_sends_frames_of_the_fixtures_shape() {
         let m = serde_json::from_str::<Value>(&f.encode()).unwrap()["method"].as_str().unwrap().to_owned();
         assert!(methods.contains(&m), "{m} has no fixture");
     }
+}
+
+/// The rule of reading (sidecar.md 3.2, 3.4): a delivery of a kind this build does not have
+/// is read, its `kind` as text and its `what` as it came; the core ends its entry
+/// `cannot_read`, never the frame.
+#[test]
+fn a_give_of_a_kind_this_build_does_not_have_is_read_as_it_came() {
+    let Decoded::Known(FromDaemon::Give { deliveries }) = FromDaemon::decode(&fixture("give", "unknown_kind")) else { panic!() };
+    assert_eq!(deliveries, vec![Given { id: "order:o20".into(), kind: "rewind".into(), what: serde_json::json!({"rewind": {"generation": 2, "to": 5}}), order_no: 1000, no: 50, void: false, begun: false }]);
+}
+
+/// A field this build does not have, of the frame or of a delivery or inside its `what`, is
+/// ignored by the struct and kept in the raw `what`.
+#[test]
+fn a_give_with_a_field_this_build_does_not_have_is_read_without_it() {
+    let Decoded::Known(FromDaemon::Give { deliveries }) = FromDaemon::decode(&fixture("give", "extra_field")) else { panic!() };
+    assert_eq!(deliveries.len(), 1);
+    assert_eq!((deliveries[0].id.as_str(), deliveries[0].kind.as_str()), ("prompt:m21/manager", "prompt"));
+    assert_eq!(deliveries[0].what, serde_json::json!({"prompt": {"text": "hi", "lang": "en"}}));
+}
+
+/// An entry's `reason` is text to the data service: one it does not know is read.
+#[test]
+fn an_entry_with_a_reason_this_build_does_not_have_is_read_with_it() {
+    let Decoded::Known(ToDaemon::Entry(e)) = ToDaemon::decode(&fixture("entry", "unknown_reason")) else { panic!() };
+    assert_eq!(e, Entry { id: "order:o22".into(), state: EntryState::Ended, result: Some(EntryResult::NotDone), reason: Some("sandboxed".into()), generation: Some(3), turn: Some(1) });
+    assert_eq!(ToDaemon::Entry(e).seq(), None, "an entry is not an event");
+}
+
+/// A delivery whose outer part cannot be read has no id to end: it is left out of the `give`
+/// and counted, so that one does not hide the rest.
+#[test]
+fn the_deliveries_of_a_give_that_cannot_be_read_are_counted() {
+    let (decoded, dropped) = FromDaemon::decode_counting(&fixture("unknown", "from_daemon_give_unreadable_delivery"));
+    assert_eq!(dropped, 2);
+    let Decoded::Known(FromDaemon::Give { deliveries }) = decoded else { panic!() };
+    assert_eq!(deliveries.iter().map(|d| d.id.as_str()).collect::<Vec<_>>(), vec!["close:c24"]);
 }

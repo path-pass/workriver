@@ -772,6 +772,9 @@ impl Core {
     fn frame(&mut self, f: FromDaemon) {
         match f {
             FromDaemon::Owed { requests } => self.owed(requests),
+            // Commit 8's step A: the frame is defined and nothing sends it; the entries' core
+            // of step B reads it, and this arm goes with `owed`.
+            FromDaemon::Give { .. } => {}
             FromDaemon::Ask { request } => {
                 // A `take` follows each `ask`, whatever came of it (4.4).
                 self.take_due = true;
