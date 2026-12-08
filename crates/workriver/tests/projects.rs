@@ -1,5 +1,5 @@
 //! `projects` through its outward functions over the real SQLite backend: permissions.md
-//! W1-W7, W18, and the reads R1, R2, R2a, R3, R21, each
+//! W1-W3, W5-W7, W18, and the reads R1, R2, R2a, R3, R21, each
 //! allowed in its state, refused for other principals, outside its scope and outside its
 //! state; and data.md 2's writer of each record (README 9.1 items 7, 8, 25, 31).
 
@@ -20,7 +20,7 @@ fn model(h: &str) -> Model {
 }
 
 fn new_project(title: &str) -> NewProject {
-    NewProject { title: title.into(), manager: model("claude"), lead: model("codex"), approvals: Approvals::Ask }
+    NewProject { title: title.into(), manager: model("claude"), lead: model("codex") }
 }
 
 fn remote(url: &str) -> Source {
@@ -131,10 +131,10 @@ fn w1_validates_what_it_is_given() {
 #[test]
 fn w2_edits_a_project_that_is_not_archived() {
     let w = world();
-    let edit = ProjectEdit { title: Some("renamed".into()), lead: Some(Model { harness: "claude".into(), model: Some("opus".into()) }), approvals: Some(Approvals::Auto), ..ProjectEdit::default() };
+    let edit = ProjectEdit { title: Some("renamed".into()), lead: Some(Model { harness: "claude".into(), model: Some("opus".into()) }), ..ProjectEdit::default() };
     projects::edit_project(w.n.b, &w.user, &w.project, &edit).unwrap();
     let p = rd::show_project(&w.n, &w.user, &w.project).unwrap();
-    assert_eq!((p.title.as_str(), p.lead.model.as_deref(), p.approvals, p.manager.harness.as_str()), ("renamed", Some("opus"), Approvals::Auto, "claude"));
+    assert_eq!((p.title.as_str(), p.lead.model.as_deref(), p.manager.harness.as_str()), ("renamed", Some("opus"), "claude"));
     for p in w.others() {
         not_allowed(projects::edit_project(w.n.b, &p, &w.project, &edit));
     }
@@ -294,23 +294,6 @@ fn r3_machines_are_read_by_the_user_and_agents_but_not_a_blind_worker() {
     for p in [&w.blind, &Caller::workriver()] {
         not_allowed(rd::machines(&w.n, p));
     }
-}
-
-#[test]
-fn w4_the_approval_mode_is_the_project_s_or_that_machine_s() {
-    let w = world();
-    let mode = || w.n.b.read(|v| projects::approvals_for(w.n.b, v, &w.project, &mid(B))).unwrap();
-    invalid(projects::set_machine_approvals(w.n.b, &w.user, &w.project, &mid(B), Some(Approvals::Auto)), "not registered");
-    projects::add_machine(w.n.b, &w.user, &mid(B), "b").unwrap();
-    assert_eq!(mode(), Approvals::Ask);
-    for p in w.others() {
-        not_allowed(projects::set_machine_approvals(w.n.b, &p, &w.project, &mid(B), Some(Approvals::Auto)));
-    }
-    projects::set_machine_approvals(w.n.b, &w.user, &w.project, &mid(B), Some(Approvals::Auto)).unwrap();
-    assert_eq!(mode(), Approvals::Auto);
-    assert_eq!(w.n.b.read(|v| projects::approvals_for(w.n.b, v, &w.project, &mid(A))).unwrap(), Approvals::Ask);
-    projects::set_machine_approvals(w.n.b, &w.user, &w.project, &mid(B), None).unwrap();
-    assert_eq!(mode(), Approvals::Ask);
 }
 
 #[test]
@@ -536,7 +519,7 @@ fn every_change_reaches_the_watchers_after_commit() {
     projects::add_machine(w.n.b, &w.user, &mid(B), "b").unwrap();
     projects::add_repository(w.n.b, &w.user, &w.project, "app", &remote("https://example.org/u.git")).unwrap();
     add_todo(&w, &w.user, "t").unwrap();
-    projects::set_machine_approvals(w.n.b, &w.user, &w.project, &mid(B), None).unwrap();
+    projects::edit_project(w.n.b, &w.user, &w.project, &ProjectEdit { title: Some("t".into()), ..ProjectEdit::default() }).unwrap();
     let _ = add_todo(&w, &w.teamlead, "refused");
     // One for each committed change; the refused one commits nothing.
     assert_eq!(notices.take(), 4);

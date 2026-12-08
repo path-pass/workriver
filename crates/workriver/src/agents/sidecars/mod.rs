@@ -817,7 +817,6 @@ mod tests {
     use super::*;
     use crate::access::Role;
     use crate::ids::{Fresh, ProjectId};
-    use crate::projects::Approvals;
 
     fn runtime(data: &Path, command: Vec<OsString>) -> (Sidecars, Handle) {
         let h = Handle::new();
@@ -867,7 +866,6 @@ mod tests {
             harness_path: Some("/bin/echo".into()),
             model: None,
             dir: "/".into(),
-            approvals: Approvals::Ask,
             resume: None,
             agent_token: "a".into(),
             sidecar_token: "s".into(),

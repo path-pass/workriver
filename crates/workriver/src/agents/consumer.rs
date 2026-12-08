@@ -1293,7 +1293,6 @@ impl Consumer {
             if now.state != AgentState::Starting || now.generation != g || closes(ag.b, view, &now)?.closed() || ag.team_stopped(view, &now)? {
                 return Ok(None);
             }
-            let approvals = projects::approvals_for(ag.b, view, &now.project, ag.me())?;
             let harness_path = ag.b.harnesses(O, view, ag.me())?.into_iter().find(|h| h.harness == now.harness).and_then(|h| h.path);
             if !before.is_empty() {
                 let mut found = now.clone();
@@ -1314,7 +1313,6 @@ impl Consumer {
                 harness_path,
                 model: now.model.clone(),
                 dir: now.dir.clone(),
-                approvals,
                 resume: now.session.clone(),
                 agent_token: agent_token.expose().to_string(),
                 sidecar_token: sidecar_token.expose().to_string(),

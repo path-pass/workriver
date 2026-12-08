@@ -22,7 +22,6 @@ const CASES: &[(&str, &[Action], &str)] = &[
     ("W1", &[A::ProjectMake], "user"),
     ("W2", &[A::ProjectEdit], "user"),
     ("W3", &[A::ProjectRepository], "user"),
-    ("W4", &[A::ProjectMachineApprovals], "user"),
     ("W5", &[A::ProjectArchive], "user"),
     ("W6", &[A::ProjectStartManager], "user"),
     ("W7", &[A::MachineRegister], "user"),

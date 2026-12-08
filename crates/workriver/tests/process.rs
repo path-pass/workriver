@@ -159,7 +159,6 @@ fn auto_reap(args: &[String]) -> i32 {
         harness_path: Some("/bin/echo".into()),
         model: None,
         dir: "/".into(),
-        approvals: workriver::projects::Approvals::Ask,
         resume: None,
         agent_token: "a".into(),
         sidecar_token: "s".into(),

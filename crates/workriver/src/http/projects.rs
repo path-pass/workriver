@@ -1,6 +1,6 @@
 //! Projects, their repositories and machines (page.md 14.1 and 21.2's A1 row): reads R1,
-//! R2 with R2a, R2a, R3, R4's two lists, R9's merges; writes W1 to W7, each answering the
-//! row it wrote ([`receipt`]: after the commit, never a failure).
+//! R2 with R2a, R2a, R3, R4's two lists, R9's merges; writes W1 to W3 and W5 to W7, each
+//! answering the row it wrote ([`receipt`]: after the commit, never a failure).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -21,7 +21,7 @@ use crate::agents::{self, AgentState};
 use crate::ids::{MachineId, ProjectId, RepositoryId};
 use crate::access::Role;
 use crate::merges;
-use crate::projects::{self, Approvals, Model, NewProject, ProjectEdit, Source};
+use crate::projects::{self, Model, NewProject, ProjectEdit, Source};
 use crate::views;
 use crate::work::{self, Phase};
 
@@ -36,7 +36,6 @@ pub(super) fn routes() -> Router<Arc<Entry>> {
         .route("/api/projects/{id}/edit", post(edit))
         .route("/api/projects/{id}/archive", post(archive))
         .route("/api/projects/{id}/start-again", post(start_again))
-        .route("/api/projects/{id}/machines/{machine}/approvals", post(machine_approvals))
         .route("/api/repositories/{id}/edit", post(edit_repository))
         .route("/api/repositories/{id}/remove", post(remove_repository))
         .route("/api/machines", get(machines).post(add_machine))
@@ -164,7 +163,7 @@ async fn machines(State(e): State<Arc<Entry>>, called: Called) -> Answer {
     .await
 }
 
-// --- writes (W1 to W7): one POST per act, each answering the row it wrote ---
+// --- writes (W1 to W3, W5 to W7): one POST per act, each answering the row it wrote ---
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -177,14 +176,6 @@ pub struct ModelIn {
 impl From<ModelIn> for Model {
     fn from(m: ModelIn) -> Model {
         Model { harness: m.harness, model: m.model }
-    }
-}
-
-fn approvals(s: &str) -> Result<Approvals, Refusal> {
-    match s {
-        "ask" => Ok(Approvals::Ask),
-        "auto" => Ok(Approvals::Auto),
-        _ => Err(Refusal::invalid("http.bad_approvals", format!("{s:?} is not ask or auto"))),
     }
 }
 
@@ -206,13 +197,12 @@ struct ProjectIn {
     title: String,
     manager: ModelIn,
     lead: ModelIn,
-    approvals: String,
 }
 
 /// W1 `project add`.
 async fn add(State(e): State<Arc<Entry>>, called: Called, b: Bytes) -> Answer {
     let p: ProjectIn = body(&b)?;
-    let new = NewProject { title: p.title, manager: p.manager.into(), lead: p.lead.into(), approvals: approvals(&p.approvals)? };
+    let new = NewProject { title: p.title, manager: p.manager.into(), lead: p.lead.into() };
     blocking(move || {
         let id = projects::add_project(e.parts.b, e.parts.here, &called.caller, &new)?;
         project_receipt(&e, &called, &id)
@@ -226,14 +216,13 @@ struct ProjectEditIn {
     title: Option<String>,
     manager: Option<ModelIn>,
     lead: Option<ModelIn>,
-    approvals: Option<String>,
 }
 
 /// W2 `project edit`.
 async fn edit(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer {
     let id = project_id(&id)?;
     let p: ProjectEditIn = body(&b)?;
-    let edit = ProjectEdit { title: p.title, manager: p.manager.map(Into::into), lead: p.lead.map(Into::into), approvals: p.approvals.as_deref().map(approvals).transpose()? };
+    let edit = ProjectEdit { title: p.title, manager: p.manager.map(Into::into), lead: p.lead.map(Into::into) };
     blocking(move || {
         projects::edit_project(e.parts.b, &called.caller, &id, &edit)?;
         project_receipt(&e, &called, &id)
@@ -272,31 +261,6 @@ async fn start_again(State(e): State<Arc<Entry>>, called: Called, Path(id): Path
             out
         });
         receipt(json!({"project": id.as_str(), "start_try": tried}), read)
-    })
-    .await
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ApprovalsIn {
-    approvals: Option<String>,
-}
-
-/// W4 `project machine --approvals`: the mode for this project on that machine, or none for
-/// the project's own. It answers the override as stored (`approvals`, null when the machine
-/// follows the project) and, apart, the mode that comes to (`effective`).
-async fn machine_approvals(State(e): State<Arc<Entry>>, called: Called, Path((id, machine)): Path<(String, String)>, b: Bytes) -> Answer {
-    let (id, machine) = (project_id(&id)?, machine_id(&machine)?);
-    let a: ApprovalsIn = body(&b)?;
-    let mode = a.approvals.as_deref().map(approvals).transpose()?;
-    blocking(move || {
-        let b = e.parts.b;
-        projects::set_machine_approvals(b, &called.caller, &id, &machine, mode)?;
-        let written = json!({"project": id.as_str(), "machine": machine.as_str()});
-        let read = b.read(|v| projects::machine_approvals(b, v, &called.caller, &id, &machine)).map_err(Refusal::from).map(|(set, effective)| {
-            json!({"project": id.as_str(), "machine": machine.as_str(), "approvals": set.as_ref().map(wire::word), "effective": wire::word(&effective)})
-        });
-        receipt(written, read)
     })
     .await
 }

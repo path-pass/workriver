@@ -1,7 +1,7 @@
-// A project's settings (page.md 4, level two's "⋯"; W2 to W5): its title, its manager's and
-// teamleads' default harness and model, ask or auto; its repositories (add, edit the source,
-// remove: asks once); its approval mode on each machine; archive (asks once). Each is its own
-// write, one at a time, its refusal in place (api/act.ts). Starting the manager again is not
+// A project's settings (page.md 4, level two's "⋯"; W2, W3, W5): its title, its manager's and
+// teamleads' default harness and model; its repositories (add, edit the source, remove: asks
+// once); archive (asks once). Each is its own write, one at a time, its refusal in place
+// (api/act.ts). Starting the manager again is not
 // here: it is the manager's line's. The repositories are an addition of the project's read
 // (R2a): when the answer leaves them out, nothing of them is drawn (rule 1).
 import { useState } from 'react'
@@ -9,7 +9,6 @@ import { Button } from '@/ui/primitives/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/ui/primitives/dialog'
 import { useAct } from '../api/act'
 import * as calls from '../api/calls'
-import { notRead } from '../api/client'
 import type { Machine, Model, Project, Repository, Source } from '../api/types'
 import { useLive } from '../api/useLive'
 import { FailedRead, Placeholder, RefusalLine } from '../app/frames'
@@ -28,7 +27,6 @@ export function ProjectSettings({ project, machines, open, onOpenChange }: { pro
           <div className="flex flex-col gap-5">
             <General project={project} machines={machines} />
             <Repositories project={project} machines={machines} />
-            <MachineModes project={project} machines={machines} />
             <Archive project={project} onDone={() => onOpenChange(false)} />
           </div>
         )}
@@ -37,13 +35,12 @@ export function ProjectSettings({ project, machines, open, onOpenChange }: { pro
   )
 }
 
-/** W2: title, the defaults of manager and teamleads, ask or auto. */
+/** W2: title, the defaults of manager and teamleads. */
 function General({ project, machines }: { project: Project; machines: Machine[] }) {
   const { t } = useProjectsText()
   const [title, setTitle] = useState(project.title)
   const [manager, setManager] = useState<Model>(project.manager)
   const [lead, setLead] = useState<Model>(project.lead)
-  const [approvals, setApprovals] = useState(project.approvals)
   const w = useAct()
   const hs = harnessNames(machines)
   return (
@@ -52,10 +49,9 @@ function General({ project, machines }: { project: Project; machines: Machine[] 
       <Field label={t('form.title')} value={title} onChange={setTitle} required />
       <ModelField label={t('form.manager')} value={manager} onChange={setManager} harnesses={hs} />
       <ModelField label={t('form.lead')} value={lead} onChange={setLead} harnesses={hs} />
-      <Choice label={t('form.approvals')} value={approvals} onChange={setApprovals} options={[{ value: 'ask', label: t('form.ask') }, { value: 'auto', label: t('form.auto') }]} />
       {w.error !== null && <RefusalLine error={w.error} />}
       <div>
-        <Button size="sm" disabled={w.busy || !title.trim()} onClick={() => void w.run(() => calls.editProject(project.id, { title: title.trim(), manager, lead, approvals }))}>
+        <Button size="sm" disabled={w.busy || !title.trim()} onClick={() => void w.run(() => calls.editProject(project.id, { title: title.trim(), manager, lead }))}>
           {t('form.save')}
         </Button>
       </div>
@@ -155,69 +151,6 @@ function RepositoryForm({ project, machines, repository, onClose }: { project: P
         </>
       )}
     </ActDialog>
-  )
-}
-
-/** W4: the project's approval mode on each machine, or the project's own. */
-function MachineModes({ project, machines }: { project: Project; machines: Machine[] }) {
-  const { t } = useProjectsText()
-  return (
-    <section className="flex flex-col gap-2" aria-label={t('settings.machines')}>
-      <h3 className="text-sm font-[650]">{t('settings.machines')}</h3>
-      {/* absent-part: the approval mode a project has on each machine, as stored (GET /api/projects/{id}, R2; the write answers it, no read carries it) */}
-      <p className="text-xs text-ink-2">{t('settings.machinesLead')}</p>
-      {machines
-        .filter(m => m.state === 'active')
-        .map(m => (
-          <MachineMode key={m.id} project={project} machine={m} />
-        ))}
-    </section>
-  )
-}
-
-/**
- * One machine's mode. One change at a time (the select is disabled while one is on its way),
- * and the select and "now: …" are both the answer the service gave; a refused change goes
- * back to the last one it confirmed.
- */
-function MachineMode({ project, machine }: { project: Project; machine: Machine }) {
-  const { t } = useProjectsText()
-  type Mode = 'project' | 'ask' | 'auto'
-  const [confirmed, setConfirmed] = useState<{ mode: Mode; effective: string | null } | null>(null)
-  const [asked, setAsked] = useState<Mode | null>(null)
-  const w = useAct()
-  const choose = async (v: Mode) => {
-    if (w.busy) return
-    setAsked(v)
-    const r = await w.run(() => calls.setMachineApprovals(project.id, machine.id, v === 'project' ? null : v))
-    setAsked(null)
-    if (!r) return
-    const a = r.value
-    if (notRead(a)) setConfirmed({ mode: v, effective: null })
-    else setConfirmed({ mode: a.approvals === 'ask' || a.approvals === 'auto' ? a.approvals : 'project', effective: a.effective })
-  }
-  const effective = confirmed?.effective
-  return (
-    <div className="flex flex-col gap-1" data-machine-mode={machine.name}>
-      <div className="flex items-end gap-2">
-        <div className="min-w-0 flex-1">
-          <Choice
-            label={machine.name}
-            value={asked ?? confirmed?.mode ?? ''}
-            placeholder={t('settings.modeUnread')}
-            disabled={w.busy}
-            onChange={v => void choose(v)}
-            options={[
-              { value: 'project', label: t('settings.modeProject') },
-              { value: 'ask', label: t('form.ask') },
-              { value: 'auto', label: t('form.auto') },
-            ]}
-          />
-        </div>
-        {effective && <span className="pb-2 text-xs text-ink-2">{t('settings.effective', { mode: effective === 'ask' ? t('form.ask') : t('form.auto') })}</span>}
-      </div>
-      {w.error !== null && <RefusalLine error={w.error} />}
-    </div>
   )
 }
 

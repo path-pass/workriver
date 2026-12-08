@@ -844,7 +844,7 @@ fn the_page_service_stop_closes_its_manager() {
 fn a_manager_is_claimed_only_on_its_projects_machine() {
     let t = up();
     let w = &t.k.w;
-    let new = workriver::projects::NewProject { title: "two".into(), manager: node::world::model("claude", None), lead: node::world::model("codex", None), approvals: workriver::projects::Approvals::Ask };
+    let new = workriver::projects::NewProject { title: "two".into(), manager: node::world::model("claude", None), lead: node::world::model("codex", None) };
     let p = workriver::projects::add_project(w.n.b, &w.here, &w.user, &new).unwrap();
     let elsewhere = "0193a000-0000-7000-8000-0000000000ee";
     w.n.raw().execute("UPDATE project SET machine_id = ?1 WHERE id = ?2", [elsewhere, p.as_str()]).unwrap();

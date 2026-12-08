@@ -12,13 +12,6 @@ pub struct Model {
     pub model: Option<String>,
 }
 
-/// The approval mode agents are started with (runtime.md 9).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Approvals {
-    Ask,
-    Auto,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProjectState {
     Open,
@@ -34,7 +27,6 @@ pub struct Project {
     pub manager: Model,
     /// The default for an intent's teamlead.
     pub lead: Model,
-    pub approvals: Approvals,
     /// Raised when the user starts the manager again.
     pub start_try: i64,
     /// The machine its manager runs on (data.md 2), written when the project is made: the
@@ -173,12 +165,6 @@ pub trait ProjectsStore: Backend {
     /// Every machine, removed ones included, by name, then id: no order of registration is
     /// promised (a machine's id is its own, not one the writer makes).
     fn machines(&self, view: &Self::View<'_>) -> Result<Vec<Machine>, Fault>;
-
-    /// Sets the approval mode of `project` on `machine`; none clears it (the project's
-    /// holds there).
-    fn put_machine_approvals(&self, unit: &mut Self::Unit<'_>, project: &ProjectId, machine: &MachineId, approvals: Option<Approvals>) -> Result<(), Fault>;
-    /// The approval mode set for `project` on `machine`, if one is.
-    fn machine_approvals(&self, view: &Self::View<'_>, project: &ProjectId, machine: &MachineId) -> Result<Option<Approvals>, Fault>;
 
     /// Writes a new to-do; its times are the store's.
     fn insert_todo(&self, unit: &mut Self::Unit<'_>, todo: &Todo) -> Result<(), Fault>;

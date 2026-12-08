@@ -50,15 +50,6 @@ test('W3: add, edit and remove a repository', async ({ page, d }) => {
   await expect(docs).toHaveCount(0)
 })
 
-test("W4: a project's approvals on one machine", async ({ page, d }) => {
-  await enter(page, d, 'harbor')
-  await page.getByRole('button', { name: 'Project settings' }).click()
-  const modes = page.getByRole('region', { name: 'Approvals on each machine' })
-  const desk = modes.locator('[data-machine-mode="desk"]')
-  await choose(desk, page, 'desk', 'Automatic')
-  await expect(desk).toContainText('now: Automatic')
-})
-
 test('W5: archive a project', async ({ page, d }) => {
   await enter(page, d, 'harbor')
   await page.getByRole('button', { name: 'Project settings' }).click()

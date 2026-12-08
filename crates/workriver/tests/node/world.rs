@@ -3,7 +3,7 @@
 
 use workriver::access::{AgentRef, Role};
 use workriver::ids::{AgentId, IntentId, LineId, ProjectId, RepositoryId, TaskId};
-use workriver::projects::{self, Approvals, Here, Model, NewProject, Source};
+use workriver::projects::{self, Here, Model, NewProject, Source};
 use workriver::agents::Detected;
 use workriver::work::{self, Delivery, Kind, NewIntent, NewLine, NewTask, NewWorker};
 use workriver_store::Sqlite;
@@ -58,7 +58,7 @@ impl World {
     pub fn on(n: Node) -> World {
         let here = n.here();
         let user = n.user_of();
-        let new = NewProject { title: "one".into(), manager: model("claude", None), lead: model("codex", Some("gpt-lead")), approvals: Approvals::Ask };
+        let new = NewProject { title: "one".into(), manager: model("claude", None), lead: model("codex", Some("gpt-lead")) };
         let project = projects::add_project(n.b, &here, &user, &new).unwrap();
         projects::add_machine(n.b, &user, &n.me, "here").unwrap();
         projects::add_machine(n.b, &user, &super::mid(B), "b").unwrap();

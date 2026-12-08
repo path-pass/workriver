@@ -211,7 +211,7 @@ fn a_unit_that_matches_no_row_brings_no_notice() {
     w.n.b
         .write(|u| {
             u.conn().execute("UPDATE repository SET name = name WHERE id = 'none'", []).map_err(workriver_store::fault)?;
-            u.conn().execute("DELETE FROM project_machine WHERE project_id = 'none'", []).map_err(workriver_store::fault)
+            u.conn().execute("DELETE FROM machine WHERE id = 'none'", []).map_err(workriver_store::fault)
         })
         .unwrap();
     assert_eq!(notices.take(), 0);

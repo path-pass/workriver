@@ -1,12 +1,12 @@
 //! The SQLite adapter of `projects`: the only code of `projects` that names the store, SQL,
 //! a table or a column. It creates and registers the project stream's tables `machine`,
-//! `project`, `project_machine`, `repository` and `todo` (data.md 6.1).
+//! `project`, `repository` and `todo` (data.md 6.1).
 
 use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
 use workriver_store::{Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
-use super::store::{AddedBy, Approvals, Machine, MachineState, Model, Project, ProjectState, ProjectsStore, Repository, RepositoryState, Size, Source, Todo, TodoState};
+use super::store::{AddedBy, Machine, MachineState, Model, Project, ProjectState, ProjectsStore, Repository, RepositoryState, Size, Source, Todo, TodoState};
 use crate::ids::{AgentId, IntentId, MachineId, ProjectId, RepositoryId, TodoId};
 
 const MACHINE: Table = Table { name: "machine", columns: &["id", "created_at", "updated_at", "name", "state"], key: &["id"] };
@@ -22,16 +22,10 @@ const PROJECT: Table = Table {
         "manager_model",
         "lead_harness",
         "lead_model",
-        "approvals",
         "start_try",
         "machine_id",
     ],
     key: &["id"],
-};
-const PROJECT_MACHINE: Table = Table {
-    name: "project_machine",
-    columns: &["project_id", "machine_id", "created_at", "updated_at", "approvals"],
-    key: &["project_id", "machine_id"],
 };
 const REPOSITORY: Table = Table {
     name: "repository",
@@ -45,7 +39,7 @@ const TODO: Table = Table {
 };
 
 /// The tables `projects` registers at schema version 1.
-pub const V1: &[Table] = &[MACHINE, PROJECT, PROJECT_MACHINE, REPOSITORY, TODO];
+pub const V1: &[Table] = &[MACHINE, PROJECT, REPOSITORY, TODO];
 
 /// Schema version 1 of `projects`' tables.
 pub fn v1(conn: &Connection) -> SqlResult<()> {
@@ -57,11 +51,7 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             title TEXT NOT NULL, state TEXT NOT NULL,
             manager_harness TEXT NOT NULL, manager_model TEXT, lead_harness TEXT NOT NULL, lead_model TEXT,
-            approvals TEXT NOT NULL, start_try INTEGER NOT NULL, machine_id TEXT NOT NULL);
-         CREATE TABLE project_machine(
-            project_id TEXT NOT NULL, machine_id TEXT NOT NULL,
-            created_at TEXT NOT NULL, updated_at TEXT NOT NULL, approvals TEXT,
-            PRIMARY KEY (project_id, machine_id));
+            start_try INTEGER NOT NULL, machine_id TEXT NOT NULL);
          CREATE TABLE repository(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             project_id TEXT NOT NULL, name TEXT NOT NULL,
@@ -99,33 +89,18 @@ fn machine_id(table: &str, s: String) -> Result<MachineId, Fault> {
     MachineId::parse(&s).map_err(|_| broken(table, "a machine id not in its canonical spelling"))
 }
 
-fn approvals_text(a: Approvals) -> &'static str {
-    match a {
-        Approvals::Ask => "ask",
-        Approvals::Auto => "auto",
-    }
-}
-
-fn approvals(table: &str, s: &str) -> Result<Approvals, Fault> {
-    match s {
-        "ask" => Ok(Approvals::Ask),
-        "auto" => Ok(Approvals::Auto),
-        _ => Err(broken(table, "an approval mode")),
-    }
-}
-
 // --- project ---
 
-const PROJECT_COLUMNS: &str = "id, title, state, manager_harness, manager_model, lead_harness, lead_model, approvals, start_try, machine_id";
+const PROJECT_COLUMNS: &str = "id, title, state, manager_harness, manager_model, lead_harness, lead_model, start_try, machine_id";
 
-type ProjectRow = (String, String, String, String, Option<String>, String, Option<String>, String, i64, String);
+type ProjectRow = (String, String, String, String, Option<String>, String, Option<String>, i64, String);
 
 fn project_row(r: &Row<'_>) -> SqlResult<ProjectRow> {
-    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?))
+    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?))
 }
 
 fn project(row: ProjectRow) -> Result<Project, Fault> {
-    let (id_, title, state, manager_harness, manager_model, lead_harness, lead_model, approvals_, start_try, machine) = row;
+    let (id_, title, state, manager_harness, manager_model, lead_harness, lead_model, start_try, machine) = row;
     let state = match state.as_str() {
         "open" => ProjectState::Open,
         "archived" => ProjectState::Archived,
@@ -137,7 +112,6 @@ fn project(row: ProjectRow) -> Result<Project, Fault> {
         state,
         manager: Model { harness: manager_harness, model: manager_model },
         lead: Model { harness: lead_harness, model: lead_model },
-        approvals: approvals("project", &approvals_)?,
         start_try,
         machine: machine_id("project", machine)?,
     })
@@ -276,8 +250,8 @@ impl ProjectsStore for Sqlite {
             .execute(
                 &format!(
                     "INSERT INTO project(id, created_at, updated_at, title, state, manager_harness, manager_model,
-                                         lead_harness, lead_model, approvals, start_try, machine_id)
-                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"
+                                         lead_harness, lead_model, start_try, machine_id)
+                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"
                 ),
                 params![
                     p.id.as_str(),
@@ -287,7 +261,6 @@ impl ProjectsStore for Sqlite {
                     p.manager.model,
                     p.lead.harness,
                     p.lead.model,
-                    approvals_text(p.approvals),
                     p.start_try,
                     p.machine.as_str()
                 ],
@@ -302,7 +275,7 @@ impl ProjectsStore for Sqlite {
             .execute(
                 &format!(
                     "UPDATE project SET updated_at = {NOW}, title = ?2, state = ?3, manager_harness = ?4, manager_model = ?5,
-                            lead_harness = ?6, lead_model = ?7, approvals = ?8, start_try = ?9
+                            lead_harness = ?6, lead_model = ?7, start_try = ?8
                      WHERE id = ?1"
                 ),
                 params![
@@ -313,7 +286,6 @@ impl ProjectsStore for Sqlite {
                     p.manager.model,
                     p.lead.harness,
                     p.lead.model,
-                    approvals_text(p.approvals),
                     p.start_try
                 ],
             )
@@ -396,29 +368,6 @@ impl ProjectsStore for Sqlite {
         let mut st = view.conn().prepare_cached("SELECT id, name, state FROM machine ORDER BY name, id").map_err(fault)?;
         let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
         rows.into_iter().map(machine).collect()
-    }
-
-    fn put_machine_approvals(&self, unit: &mut Unit<'_>, project: &ProjectId, machine: &MachineId, a: Option<Approvals>) -> Result<(), Fault> {
-        unit.conn()
-            .execute(
-                &format!(
-                    "INSERT INTO project_machine(project_id, machine_id, created_at, updated_at, approvals)
-                     VALUES (?1, ?2, {NOW}, {NOW}, ?3)
-                     ON CONFLICT(project_id, machine_id) DO UPDATE SET updated_at = excluded.updated_at, approvals = excluded.approvals"
-                ),
-                params![project.as_str(), machine.as_str(), a.map(approvals_text)],
-            )
-            .map_err(fault)?;
-        Ok(())
-    }
-
-    fn machine_approvals(&self, view: &View<'_>, project: &ProjectId, machine: &MachineId) -> Result<Option<Approvals>, Fault> {
-        let a: Option<Option<String>> = view
-            .conn()
-            .query_row("SELECT approvals FROM project_machine WHERE project_id = ?1 AND machine_id = ?2", params![project.as_str(), machine.as_str()], |r| r.get(0))
-            .optional()
-            .map_err(fault)?;
-        a.flatten().map(|a| approvals("project_machine", &a)).transpose()
     }
 
     fn insert_todo(&self, unit: &mut Unit<'_>, t: &Todo) -> Result<(), Fault> {
@@ -510,7 +459,6 @@ mod tests {
             state: ProjectState::Open,
             manager: Model { harness: "claude".into(), model: None },
             lead: Model { harness: "claude".into(), model: None },
-            approvals: Approvals::Auto,
             start_try: 0,
             machine: other.clone(),
         };

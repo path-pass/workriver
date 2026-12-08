@@ -1229,7 +1229,7 @@ Each answers at once with the row written or the refusal with its code.
   their dependencies, evidence and notes, findings), `merges` (merge requests and their
   results), `agents` (agents, the harnesses found on each machine, reminders), `chat`
   (messages, read positions), `deliveries` (the deliveries of messages) and `projects`
-  (projects with their per-machine settings, repositories, machines, to-dos). An agent's
+  (projects, repositories, machines, to-dos). An agent's
   output has no kind yet: it comes with the output's slice. **A view names every kind of what
   it draws and reads again on a notice of one**: what only grows (a conversation, an output)
   after the last position it has; a bounded list whole. **A view reads at most once per

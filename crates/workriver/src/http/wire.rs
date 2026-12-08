@@ -164,7 +164,7 @@ fn opt<T: ToString>(t: &Option<T>) -> Value {
 }
 
 pub fn project(p: &ProjectView) -> Value {
-    json!({"id": p.id.as_str(), "title": p.title, "state": word(&p.state), "approvals": word(&p.approvals), "manager": model(&p.manager), "lead": model(&p.lead)})
+    json!({"id": p.id.as_str(), "title": p.title, "state": word(&p.state), "manager": model(&p.manager), "lead": model(&p.lead)})
 }
 
 pub fn repository(r: &Repository) -> Value {

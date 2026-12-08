@@ -12,7 +12,6 @@ use workriver_sidecar::protocol::{Decoded, FromDaemon, Hello, ToDaemon};
 
 use crate::access::Role;
 use crate::ids::{AgentId, IntentId, ProjectId};
-use crate::projects::Approvals;
 
 /// An action id (sidecar.md 3.4): what a sidecar keeps its record by. Its text is the
 /// delivery's ([`crate::delivery::Delivery::action`]) or, for a user's sweep, `order:<id>`;
@@ -69,7 +68,6 @@ pub struct Launch {
     pub harness_path: Option<String>,
     pub model: Option<String>,
     pub dir: String,
-    pub approvals: Approvals,
     /// The harness's own session to resume, when the agent has one (runtime.md 7).
     pub resume: Option<String>,
     /// For the agent's environment (`WORKRIVER_TOKEN`).
