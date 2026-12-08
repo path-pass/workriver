@@ -23,6 +23,9 @@ pub(super) struct Turns {
     tip: Option<String>,
     /// The turns in which the model began an item of output.
     spoke: HashSet<String>,
+    /// The turns given `ModelOutput` since the last prompt's write: once per turn and prompt
+    /// (5.2, 5.3).
+    told: HashSet<String>,
     /// The turn an error of the list was read for (8.2).
     unusable: Option<String>,
     /// A revert is written and its reply not read: no `turn/start` is written meanwhile.
@@ -49,9 +52,12 @@ impl Turns {
         self.named(turn).then(|| Fact::TurnStarted { turn: turn.to_owned() })
     }
 
-    /// The model began an item of output in `turn`.
-    pub(super) fn output_in(&mut self, turn: &str) {
+    /// The model began an item of output in `turn`: whether it is that turn's first since the
+    /// last prompt's write, which is evidence (5.2; a prompt that joins a turn, 5.3, gets it at
+    /// the turn's next item).
+    pub(super) fn output_in(&mut self, turn: &str) -> bool {
         self.spoke.insert(turn.to_owned());
+        self.told.insert(turn.to_owned())
     }
 }
 
@@ -64,6 +70,7 @@ impl Codex {
             None => text.to_owned(),
         };
         let params = json!({"threadId": self.session.thread(), "input": [{"type": "text", "text": text}], "clientUserMessageId": entry});
+        self.turns.told.clear();
         if self.turns.reverting {
             self.turns.held = Some((entry.to_owned(), params));
         } else {

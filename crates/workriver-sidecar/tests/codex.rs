@@ -9,7 +9,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use workriver_sidecar::adapter::Environment;
+use workriver_sidecar::adapter::{Adapter, Environment, Fact, Out};
 use workriver_sidecar::adapter::codex::Codex;
 use workriver_sidecar::core::{Effect, Input, Timer};
 use workriver_sidecar::file::{FRAME, Row};
@@ -583,6 +583,54 @@ fn t12_what_ends_a_message() {
         assert_eq!(l.state("p1"), "effect", "{kind}: at the item's start");
         assert_eq!(l.r.last("p1").unwrap().turn, Some(1));
     }
+}
+
+/// T12 (Lines; the adapter alone, its facts counted): `ModelOutput` is given once per harness
+/// turn and prompt, at the first item of the model in that turn after the prompt's write (5.2).
+/// Two items of one turn give one. A prompt that joins a turn which gave one before the write
+/// (5.3) gets one at that turn's next item. Evidence of the adapter's rule, never of Codex. Red:
+/// a fact at every item; none for a prompt that joined a turn that spoke before it.
+#[test]
+fn t12_model_output_is_given_once_per_turn_and_prompt() {
+    /// The adapter alone: the calls it wrote, and the facts of each line.
+    struct Bare {
+        c: Codex,
+        out: Out,
+    }
+    impl Bare {
+        fn reply(&mut self, method: &str, result: Value) -> usize {
+            let id = self.out.writes.iter().rev().map(|w| serde_json::from_slice::<Value>(w).unwrap()).find(|v| v["method"] == method).unwrap()["id"].clone();
+            self.line(json!({"id": id, "result": result}))
+        }
+        /// How many `ModelOutput` the line gives.
+        fn line(&mut self, v: Value) -> usize {
+            self.c.read(v.to_string().as_bytes(), &mut self.out).iter().filter(|f| matches!(f, Fact::ModelOutput { .. })).count()
+        }
+    }
+    let mut b = Bare { c: Codex::new(&launch(None, None), &environment()), out: Out::default() };
+    b.c.begin(&mut b.out);
+    b.reply("initialize", json!({"userAgent": format!("workriver/{VERSION} (Mac OS 26.0.0; arm64)")}));
+    b.reply("thread/start", thread("th1"));
+    let turn = |id: &str| json!({"turn": {"id": id, "items": [], "status": "inProgress"}});
+    let reasoning = |t: &str| item("started", t, json!({"type": "reasoning", "id": format!("rs-{t}"), "summary": []}));
+
+    // Two items of one turn.
+    b.c.prompt("p1", "hello", None, &mut b.out);
+    b.reply("turn/start", turn("t1"));
+    b.line(echo("started", "p1", "t1"));
+    assert_eq!(b.line(spoke("t1")), 1, "t1's first item");
+    assert_eq!(b.line(reasoning("t1")), 0, "t1's second item");
+    b.line(completed("t1", "completed"));
+
+    // A turn Codex started by itself speaks; a prompt then joins it.
+    b.line(started("t2"));
+    assert_eq!(b.line(spoke("t2")), 1, "t2's first item");
+    assert_eq!(b.line(reasoning("t2")), 0, "t2's second item");
+    b.c.prompt("p2", "join", None, &mut b.out);
+    b.reply("turn/start", turn("t2"));
+    b.line(echo("completed", "p2", "t2"));
+    assert_eq!(b.line(item("started", "t2", json!({"type": "plan", "id": "pl", "text": ""}))), 1, "t2's first item after p2's write");
+    assert_eq!(b.line(reasoning("t2")), 0, "t2's next item after it");
 }
 
 // ---- "cannot be used now", and the revert (8.2; section 10) ------------------------------
