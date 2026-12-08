@@ -4,6 +4,8 @@
 //! and nowhere else. An adapter does no I/O: what it writes goes into [`Out`], which the core
 //! hands to the loop in order with the record's steps.
 
+pub mod codex;
+
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::time::Duration;

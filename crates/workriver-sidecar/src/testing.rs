@@ -372,11 +372,16 @@ impl Rig {
 
     /// The same, with this launch.
     pub fn launched(path: &Path, l: Launch, adapter: fake::Fake) -> Rig {
+        Rig::adapted(path, l, Box::new(adapter))
+    }
+
+    /// The same, with any adapter (a harness's own, made directly).
+    pub fn adapted(path: &Path, l: Launch, adapter: Box<dyn crate::adapter::Adapter>) -> Rig {
         let generation = l.generation;
         let (writer, loaded): (Writer, Loaded) = Writer::resuming(path, generation, l.resume.as_deref()).unwrap();
         let loaded_head = loaded.head;
         Rig {
-            core: Core::new(l, Box::new(adapter), loaded),
+            core: Core::new(l, adapter, loaded),
             writer,
             path: path.to_path_buf(),
             _dir: None,
@@ -561,6 +566,14 @@ impl Rig {
 
     pub fn turn_ends(&self) -> Vec<ToDaemon> {
         self.sent.iter().filter(|f| matches!(f, ToDaemon::TurnEnded { .. })).cloned().collect()
+    }
+
+    /// Every row committed so far, in order.
+    pub fn rows(&self) -> Vec<crate::file::Row> {
+        self.effects.iter().filter_map(|e| match e {
+            Effect::Commit(tx) => Some(tx.rows.clone()),
+            _ => None,
+        }).flatten().collect()
     }
 
     pub fn clear(&mut self) {

@@ -10,7 +10,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::file::Row;
-use crate::protocol::{Added, Choice, CloseOutcome, Live, Pending, Settled, ToDaemon, TurnHow};
+use crate::protocol::{Added, Choice, CloseOutcome, Live, Pending, Settled, ToDaemon, TurnHow, Why};
 
 /// The body of `row` as the record `T`, whole, or nothing. Every record is a JSON object:
 /// a body of any other type is none (serde would read a record from an array).
@@ -44,6 +44,7 @@ struct UnusableBody {
 struct TurnBody {
     phase: String,
     how: Option<TurnHow>,
+    why: Option<Why>,
 }
 
 #[derive(Deserialize)]
@@ -97,7 +98,7 @@ pub fn notice_of(row: &Row) -> Option<ToDaemon> {
             if b.phase != "ended" {
                 return None;
             }
-            ToDaemon::TurnEnded { seq, turn: row.turn, how: b.how? }
+            ToDaemon::TurnEnded { seq, turn: row.turn, how: b.how?, why: b.why }
         }
         "request" => ToDaemon::PendingAdded(Added { seq, pending: pending_of(row)? }),
         "settled" => {

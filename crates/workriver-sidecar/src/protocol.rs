@@ -46,6 +46,14 @@ pub enum TurnHow {
     Unknown,
 }
 
+/// Why a turn ended other than normally (3.3): it failed, whatever its error (one that says
+/// the harness cannot be used now is stated by `unusable` before it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Why {
+    Failed,
+}
+
 /// How an open request of the harness ended (X19).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -255,7 +263,14 @@ pub enum ToDaemon {
     /// A span's end. It names no prompt: it is evidence for every delivery taken in that
     /// turn, a message by the turn its echo named, a stop by the turn it stops (delivery.md
     /// B3). `how` is `unknown` when the harness died or was closed while the span ran.
-    TurnEnded { seq: u64, turn: u32, how: TurnHow },
+    TurnEnded {
+        seq: u64,
+        turn: u32,
+        how: TurnHow,
+        /// A turn that failed: `how` is `finished`, and this says so (3.3).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        why: Option<Why>,
+    },
     PendingAdded(Added),
     PendingSettled { seq: u64, request: u64, how: Settled },
     Notice { seq: u64, text: String, level: String },

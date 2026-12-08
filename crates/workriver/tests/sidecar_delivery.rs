@@ -92,6 +92,13 @@ impl World {
         self.check();
     }
 
+    /// The sidecar's minute (sidecar.md 8.2).
+    fn minute(&self) {
+        self.t.cars.borrow_mut().get_mut(&self.t.x()).unwrap().r.step(Input::Timer(workriver_sidecar::core::Timer::Minute));
+        self.t.run();
+        self.check();
+    }
+
     /// A harness line while no connection carries what the sidecar says.
     fn offline_line(&self, v: Value) {
         self.t.cars.borrow_mut().get_mut(&self.t.x()).unwrap().r.harness(v);
@@ -421,5 +428,32 @@ fn a_turn_that_fails_because_the_sign_in_expired_puts_its_message_back_and_it_go
     assert_eq!(w.t.agent(&w.t.x()).unusable_reason.as_deref(), Some("sign_in"));
     w.line(json!({"t": "usable"}));
     assert_eq!((w.state("m"), w.writes("m")), (Begun, 2), "the same message, by itself");
+    assert_eq!(w.told(), 0);
+}
+
+/// Delivery.md section 8, line 22, with reason `sign_in` (no read): each minute the message is
+/// tried; a try that fails the same way leaves it to do; the try the model answers is its
+/// `effect`, and the note ends.
+#[test]
+fn an_agent_whose_sign_in_expired_is_tried_each_minute_and_goes_on_when_it_works() {
+    let w = World::idle();
+    w.message("m", 3);
+    started(&w, "h1");
+    w.line(json!({"t": "unusable", "reason": "sign_in"}));
+    ended(&w, "h1", "failed");
+    assert_eq!((w.state("m"), w.writes("m")), (Waiting, 1));
+    w.minute();
+    assert_eq!((w.state("m"), w.writes("m")), (Begun, 2), "tried at the minute");
+    started(&w, "h2");
+    w.line(json!({"t": "unusable", "reason": "sign_in"}));
+    ended(&w, "h2", "failed");
+    assert_eq!((w.state("m"), w.writes("m")), (Waiting, 2), "a try that fails the same way leaves it to do");
+    assert_eq!(w.t.agent(&w.t.x()).unusable_reason.as_deref(), Some("sign_in"));
+    w.minute();
+    assert_eq!((w.state("m"), w.writes("m")), (Begun, 3));
+    started(&w, "h3");
+    output(&w, "h3");
+    assert_eq!(w.state("m"), Effect);
+    assert_eq!(w.t.agent(&w.t.x()).unusable_reason, None, "the note ended");
     assert_eq!(w.told(), 0);
 }

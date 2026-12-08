@@ -776,16 +776,21 @@ impl Core {
         }
         let end = span.last_end();
         let how = if end.is_some_and(|e| e.how == crate::adapter::HarnessEnd::Interrupted) { TurnHow::Interrupted } else { TurnHow::Finished };
-        self.report_end(span.turn, how, end.and_then(|e| e.usage.clone()), end.and_then(|e| e.diff.clone()));
+        // A failed turn is `finished`, and says why (3.3).
+        let why = end.is_some_and(|e| e.how == crate::adapter::HarnessEnd::Failed).then_some(crate::protocol::Why::Failed);
+        self.report_end(span.turn, how, why, end.and_then(|e| e.usage.clone()), end.and_then(|e| e.diff.clone()));
     }
 
     /// A span's end, reported once. It names no delivery (3.3).
-    fn report_end(&mut self, turn: u32, how: TurnHow, usage: Option<Value>, diff: Option<Value>) {
+    fn report_end(&mut self, turn: u32, how: TurnHow, why: Option<crate::protocol::Why>, usage: Option<Value>, diff: Option<Value>) {
         let saved = self.turn;
         self.turn = turn;
         let mut body = json!({"phase": "ended", "how": how, "usage": usage});
         if diff.is_some() {
             body["diff"] = json!(diff);
+        }
+        if why.is_some() {
+            body["why"] = json!(why);
         }
         self.row("turn", body);
         self.turn = saved;
@@ -804,7 +809,7 @@ impl Core {
         self.running = None;
         if let Some(span) = self.span.take() {
             let end = span.last_end();
-            self.report_end(span.turn, TurnHow::Unknown, end.and_then(|e| e.usage.clone()), end.and_then(|e| e.diff.clone()));
+            self.report_end(span.turn, TurnHow::Unknown, None, end.and_then(|e| e.usage.clone()), end.and_then(|e| e.diff.clone()));
         }
         self.commit();
     }
