@@ -77,15 +77,16 @@ impl Codex {
     pub(super) fn prompted(&mut self, entry: &str, result: Result<&Value, &Value>) -> Vec<Fact> {
         match result {
             Ok(r) => self.turns.name(r.pointer("/turn/id").and_then(Value::as_str).unwrap_or_default()).into_iter().collect(),
-            Err(e) => vec![quota::unusable(e).unwrap_or_else(|| Fact::Refused { entry: entry.to_owned(), error: wire::words(e) })],
+            Err(e) => vec![quota::unusable(e, None).unwrap_or_else(|| Fact::Refused { entry: entry.to_owned(), error: wire::words(e) })],
         }
     }
 
     /// The `error` notification: one of the list is `Unusable` at once, before its turn's end
     /// (8.2); any other is the failed turn's, which its end gives.
     pub(super) fn error(&mut self, params: &Value) -> Vec<Fact> {
-        let Some(fact) = params.get("error").and_then(quota::unusable) else { return Vec::new() };
-        self.turns.unusable = params.get("turnId").and_then(Value::as_str).map(str::to_owned);
+        let turn = params.get("turnId").and_then(Value::as_str).unwrap_or_default().to_owned();
+        let Some(fact) = params.get("error").and_then(|e| quota::unusable(e, Some(turn.clone()))) else { return Vec::new() };
+        self.turns.unusable = Some(turn);
         vec![fact]
     }
 

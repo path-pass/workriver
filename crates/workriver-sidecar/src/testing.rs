@@ -23,7 +23,8 @@ pub mod fake {
     //! {req, method}` (a request of a kind the adapter does not know); `resolved {req}` (read
     //! through [`Requests`]: it names the request when exactly one of that id is owed one);
     //! `answer_refused {instance}` (a word about the answer written to the request of that
-    //! number; never read by `req`); `say {text}`; `unusable {reason, text?}`; `usable`;
+    //! number; never read by `req`); `say {text}`; `unusable {reason, text?, turn?}` (`turn`:
+    //! the harness turn that failed so; without, the write was answered so); `usable`;
     //! `delta {text}`; `compacted`; `mixed` (two facts of one line: `compacted`, then output);
     //! `tool {item, phase, title, pid?}` (a command's item).
 
@@ -216,7 +217,7 @@ pub mod fake {
                 "delta" => return vec![Fact::Streamed, Fact::Output(Event { kind: "delta".into(), body: json!({"item": "m", "text": s("text")}) })],
                 // A command's item, with the process the harness gives for it (4.3, 97).
                 "tool" => Fact::Output(Event { kind: "tool".into(), body: json!({"item": s("item"), "tool": "command", "phase": s("phase"), "title": s("title"), "pid": v.get("pid")}) }),
-                "unusable" => Fact::Unusable { reason: s("reason"), text: o("text") },
+                "unusable" => Fact::Unusable { reason: s("reason"), text: o("text"), turn: o("turn") },
                 "usable" => Fact::Usable,
                 "compacted" => Fact::Compacted,
                 // Two facts of one line: a row with a notice, then output.

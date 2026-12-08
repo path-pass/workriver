@@ -510,6 +510,36 @@ fn a_turn_that_ends_without_output_ends_its_message_no_output() {
     assert_eq!(last_state(&r), Some(Live::Idle));
 }
 
+/// 5.2: what ends a message is of the harness turn its prompt is in, the first one named after
+/// its write. The output, the end and the "cannot be used now" of another harness turn of the
+/// span leave it begun; the same of its own turn end it. Red: any of the three of another
+/// harness turn taken for the message's.
+#[test]
+fn only_the_message_s_own_harness_turn_ends_it() {
+    for what in ["output", "ended", "unusable"] {
+        let of = |h: &str| match what {
+            "output" => json!({"t": "output", "turn": h, "text": "hi"}),
+            "ended" => json!({"t": "ended", "turn": h, "how": "completed"}),
+            _ => json!({"t": "unusable", "reason": "quota", "turn": h}),
+        };
+        let mut r = Rig::new(1);
+        r.up();
+        r.give(vec![prompt(M1, 1, "quick")]);
+        r.harness(json!({"t": "started", "turn": "h1"}));
+        r.harness(json!({"t": "echo", "id": M1, "turn": "h1"}));
+        r.harness(json!({"t": "started", "turn": "h2"}));
+        r.harness(of("h2"));
+        assert_eq!(r.states(M1), vec!["begun"], "{what} of h2");
+        r.harness(of("h1"));
+        let end = match what {
+            "output" => "effect",
+            "ended" => "not_done:no_output",
+            _ => "todo",
+        };
+        assert_eq!(r.states(M1), vec!["begun", end], "{what} of h1");
+    }
+}
+
 #[test]
 fn an_error_to_the_write_is_refused() {
     let mut r = Rig::new(1);

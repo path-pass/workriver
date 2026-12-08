@@ -48,7 +48,7 @@ impl Core {
             Fact::Resolved { instance } => self.resolved(instance),
             Fact::AnswerRefused { instance } => self.answer_refused(instance),
             Fact::Output(e) => self.batch(&e.kind, e.body),
-            Fact::Unusable { reason, text } => self.unusable(reason, text),
+            Fact::Unusable { reason, text, turn } => self.unusable(reason, text, turn),
             Fact::Usable => self.usable(),
             Fact::Notice { text, level, show } => {
                 self.row("notice", json!({"text": text, "level": level, "show": show}));
@@ -108,6 +108,15 @@ impl Core {
         let turn = span.turn;
         self.harness_turns.insert(h.to_owned(), turn);
         self.running = Some(h.to_owned());
+        // The message begun is in the first harness turn named after its write (5.2, 5.3).
+        if let Some(m) = self.message.as_mut().filter(|m| m.turn.is_none()) {
+            m.turn = Some(h.to_owned());
+        }
+    }
+
+    /// The message begun, when it is in harness turn `h` (5.2).
+    fn message_in(&self, h: &str) -> Option<super::Message> {
+        self.message.clone().filter(|m| m.turn.as_deref() == Some(h))
     }
 
     /// The end of a harness turn. It names no request and no answer (rule E).
@@ -132,8 +141,8 @@ impl Core {
         if let Some(i) = stop {
             self.end_if_begun(&i, EntryResult::Effect);
         }
-        // The turn the message began ended and the model gave no output for it (4.4).
-        if let Some(m) = self.message.clone() {
+        // The turn the message is in ended and the model gave no output for it (4.4).
+        if let Some(m) = self.message_in(h) {
             self.end(&m.id, EntryResult::NotDone(NotDone::NoOutput));
         }
         self.settled_something();
@@ -149,11 +158,12 @@ impl Core {
         }
     }
 
-    /// The model began an item of output: the message begun without a result takes effect
-    /// (decision 180), in the transaction of the output, and a guide it carried is the
-    /// session's from now on; the model's first output in a try ends the note (8.2).
-    fn model_output(&mut self, _h: &str) {
-        let Some(m) = self.message.clone() else { return };
+    /// The model began an item of output in harness turn `h`: the message begun without a
+    /// result in that turn takes effect (5.2, decision 180), in the transaction of the output,
+    /// and a guide it carried is the session's from now on; the model's first output in a try
+    /// ends the note (8.2). Output of another harness turn is no message's evidence.
+    fn model_output(&mut self, h: &str) {
+        let Some(m) = self.message_in(h) else { return };
         if m.guided {
             self.guide = self.launch.guide.as_ref().map(|g| g.hash.clone());
         }
@@ -162,16 +172,21 @@ impl Core {
         self.settled_something();
     }
 
-    /// The note "the harness cannot be used now" (8.2): `unusable`, before the turn's end; a
-    /// message begun without output is to do again (the harness said it did not run it);
-    /// the minute is set while the note stands. The same reason again while it stands is no
-    /// news; another takes its place and is stated.
-    fn unusable(&mut self, reason: String, text: Option<String>) {
+    /// The note "the harness cannot be used now" (8.2): `unusable`, before the turn's end; the
+    /// message begun without output whose write was answered so, or whose harness turn `turn`
+    /// failed so, is to do again (the harness said it did not run it); the minute is set while
+    /// the note stands. The same reason again while it stands is no news; another takes its
+    /// place and is stated.
+    fn unusable(&mut self, reason: String, text: Option<String>, turn: Option<String>) {
         if self.unusable.as_deref() != Some(reason.as_str()) {
             self.row("unusable", json!({"reason": reason, "text": text}));
         }
         self.unusable = Some(reason);
-        if let Some(m) = self.message.clone() {
+        let ours = match turn.as_deref() {
+            Some(h) => self.message_in(h),
+            None => self.message.clone(),
+        };
+        if let Some(m) = ours {
             self.put_back(&m.id);
         }
         self.set_minute();

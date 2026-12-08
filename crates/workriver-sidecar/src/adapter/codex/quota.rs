@@ -24,9 +24,10 @@ pub(super) fn reason_of(error: &Value) -> Option<&'static str> {
     }
 }
 
-/// `Unusable` of an error on the list, with its own words.
-pub(super) fn unusable(error: &Value) -> Option<Fact> {
-    reason_of(error).map(|reason| Fact::Unusable { reason: reason.into(), text: Some(wire::words(error)) })
+/// `Unusable` of an error on the list, with its own words: of the harness turn `turn` that
+/// failed so, or, none, of the write the error answered.
+pub(super) fn unusable(error: &Value, turn: Option<String>) -> Option<Fact> {
+    reason_of(error).map(|reason| Fact::Unusable { reason: reason.into(), text: Some(wire::words(error)), turn })
 }
 
 impl Codex {

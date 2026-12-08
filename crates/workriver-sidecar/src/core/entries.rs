@@ -352,7 +352,7 @@ impl Core {
             body["guide"] = json!(g.hash);
         }
         self.row("prompt", body);
-        self.message = Some(Message { id: id.to_owned(), guided: guide.is_some() });
+        self.message = Some(Message { id: id.to_owned(), guided: guide.is_some(), turn: None });
         self.update_state();
         let turn = self.span.as_ref().expect("the span").turn;
         let generation = self.launch.generation;

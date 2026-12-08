@@ -151,8 +151,8 @@ pub enum Fact {
     /// turn the prompt is in, and ends nothing.
     Echo { entry: String, turn: String },
     /// The model began an item of output in that harness turn (a message, reasoning, a tool
-    /// call; not the user's own item and not a request of the harness). The first one while
-    /// a message is begun is that message's `effect` (5.2, decision 180).
+    /// call; not the user's own item and not a request of the harness). The first one in the
+    /// harness turn a begun message is in is that message's `effect` (5.2, decision 180).
     ModelOutput { turn: String },
     /// An error reply to a prompt's write.
     Refused { entry: String, error: String },
@@ -164,8 +164,9 @@ pub enum Fact {
     Output(Event),
     /// The harness cannot be used now (8.2): a turn failed, or a write was answered, with an
     /// error the adapter recognizes as such. `reason`: the adapter's list (`quota`,
-    /// `sign_in`); `text`: the error's own words, when it has them.
-    Unusable { reason: String, text: Option<String> },
+    /// `sign_in`); `text`: the error's own words, when it has them; `turn`: the harness turn
+    /// that failed so, none when the write itself was answered so (in `Refused`'s place).
+    Unusable { reason: String, text: Option<String>, turn: Option<String> },
     /// The harness can be used again: the note ends (8.2).
     Usable,
     /// A notice event; `show`: the user must see it (a `notice` frame).

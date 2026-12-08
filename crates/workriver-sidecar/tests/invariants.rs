@@ -1061,7 +1061,8 @@ impl History {
                 if let Some(t) = self.h.running.take() {
                     let how = ["completed", "interrupted", "failed"][self.rng.usize(..3)];
                     if self.h.quota {
-                        self.line(json!({"t": "unusable", "reason": "quota"}));
+                        // Of the turn that fails so, before its end (8.2).
+                        self.line(json!({"t": "unusable", "reason": "quota", "turn": t}));
                     }
                     self.line(json!({"t": "ended", "turn": t, "how": how}));
                 }

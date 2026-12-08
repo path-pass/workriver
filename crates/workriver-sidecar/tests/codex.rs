@@ -351,6 +351,29 @@ fn t4_a_prompt_that_joins_a_turn_codex_started_takes_effect_at_its_next_item() {
     }
 }
 
+/// 5.2 (Lines; the order chosen here): the evidence is of the harness turn the message is in.
+/// The reply and the echo name `t1` for `p1`; Codex then starts `t2` (5.4). `t2`'s first item,
+/// its error of the list and its failed end leave `p1` begun; `t1`'s first item is `p1`'s
+/// `effect`. Evidence of the adapter's and the core's rule, never of Codex. Red: another turn's
+/// output, error or end taken for the message's.
+#[test]
+fn another_turn_s_output_error_and_end_are_not_the_message_s() {
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    l.prompt("p1", "hello");
+    l.started_as("t1");
+    l.line(echo("started", "p1", "t1"));
+    l.line(started("t2"));
+    l.line(spoke("t2"));
+    assert_eq!(l.state("p1"), "begun", "t2's first item");
+    l.line(error_of("t2", usage_limit()));
+    assert_eq!(l.state("p1"), "begun", "t2's error of the list");
+    l.line(failed_with("t2", usage_limit()));
+    assert_eq!(l.state("p1"), "begun", "t2's end");
+    l.line(spoke("t1"));
+    assert_eq!(l.r.states("p1"), vec!["begun", "effect"], "t1's first item");
+}
+
 // ---- T5 ---------------------------------------------------------------------------------
 
 /// T5 (Lines; the replies' shapes as M2 and M18 gave them, the order chosen here). A stop: its
