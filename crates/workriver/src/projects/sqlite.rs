@@ -44,7 +44,7 @@ const TODO: Table = Table {
     key: &["id"],
 };
 
-/// The synced tables `projects` registers at schema version 1.
+/// The tables `projects` registers at schema version 1.
 pub const V1: &[Table] = &[MACHINE, PROJECT, PROJECT_MACHINE, REPOSITORY, TODO];
 
 /// Schema version 1 of `projects`' tables.

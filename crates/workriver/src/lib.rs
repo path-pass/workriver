@@ -11,9 +11,15 @@
 //! there: the slice that builds it removes the old folder first, or builds it elsewhere
 //! until the last slice.
 //!
-//! A value marked `#[must_use]` is never dropped unseen here: a post's delivery row to write,
-//! a unit's `more` to tell (delivery.md 1). Nor bound to a name and left there: that is how a
-//! returned `(T, More)` would lose its `more` without the first lint seeing it.
+//! What the two lints hold: the compiler refuses a `#[must_use]` value that is forgotten (a
+//! post's delivery row to write, a unit's `More` or `Done`: whom to tell `more` after the
+//! commit, by the frozen delivery rules, tests/node/__fixtures__/delivery.md section 1), and a
+//! value bound to a name and never used, which is how a returned `(T, More)` would lose its
+//! `More` unseen by the first. `More` and `Done` cannot be read without being taken whole, so
+//! a look into one is no use of it. What they do not hold: a value thrown away on purpose
+//! (`let _ =`, a `_` or `_name` in a pattern, `.ok()`) compiles. Such a discard stays visible
+//! in the source; the code writes one only for the sweeps of an arrival, which has none
+//! (`Done::into_parts`), and the seed and the tests for what they do not tell.
 #![deny(unused_must_use, unused_variables)]
 
 pub mod access;

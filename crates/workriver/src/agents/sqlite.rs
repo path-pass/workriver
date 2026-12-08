@@ -32,7 +32,7 @@ const MACHINE_HARNESS: Table = Table {
 };
 const REMINDER: Table = Table { name: "reminder", columns: &["subject_id", "kind", "stage", "idle_since", "created_at"], key: &["subject_id", "kind", "stage", "idle_since"] };
 
-/// The synced tables `agents` registers at schema version 1.
+/// The tables `agents` registers at schema version 1.
 pub const V1: &[Table] = &[AGENT, MACHINE_HARNESS, REMINDER];
 
 /// Schema version 1 of `agents`' tables.

@@ -68,7 +68,7 @@ use workriver_sidecar::protocol::{Decoded, ToDaemon};
 use workriver_unit::{Backend, Fault, FaultKind, Read};
 
 use crate::access::chat::{self as access_chat, Channel, Place, PlaceFacts, Recipient, Scope};
-use crate::delivery::{self, Deliveries, Delivery, DeliveryStore, Done, NewThing, Order, Origin, Reason, Sender, State};
+use crate::delivery::{self, Deliveries, Delivery, DeliveryStore, NewThing, Order, Origin, Reason, Sender, State};
 use crate::access::{self, AccessStore, Action, AgentRef, AgentRow, BlindTask, Caller, End, Error, Principal, Role, Target, authorize};
 use crate::ids::{AgentId, Fresh, IntentId, MachineId, ProjectId, TaskId, ThingId};
 use crate::projects::{self, Here, Model, Project, ProjectState, ProjectsStore};
@@ -594,7 +594,7 @@ pub fn watch<B: AgentsStore>(b: &B, f: Box<dyn Fn() + Send + Sync>) {
 /// whose records a pass reads or an entry waits for (runtime.md 12.1 item 4, "rows changed";
 /// code.md 2): `agents`' own, chat's messages, `delivery`'s rows, `work`'s and `projects`'.
 /// `node` calls it once when it assembles; `inputs`' notice joins it when `inputs` has its
-/// port. The event position is a local table whose writes notify nobody.
+/// port. The event position is a table no module registers, whose writes notify nobody.
 pub fn wake_on_commits<B>(b: &B, deliveries: &Deliveries<'_, B>, wake: std::sync::Arc<dyn Fn() + Send + Sync>)
 where
     B: AgentsStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
@@ -638,7 +638,7 @@ pub enum CloseAccepted {
 }
 
 /// What a write of the agents' own that arrived a delivery leaves for the consumer: the
-/// agents whose sidecars are told `more` (delivery.md 1), as [`Event::More`].
+/// agents whose sidecars are told `more` (the frozen delivery rules, tests/node/__fixtures__/delivery.md section 1), as [`Event::More`].
 pub use crate::delivery::More;
 
 /// One reminder sent.
@@ -788,9 +788,11 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     fn arrive_local(&self, unit: &mut B::Unit<'_>, a: &Agent, generation: u32, order: Order, by: Sender) -> Result<(Delivery, More), Error> {
         let thing = ThingId::new();
         let t = NewThing { order, thing: thing.clone(), origin: Origin::Local, by, project: a.project.clone(), intent: a.intent.clone(), agent: a.id.clone(), generation };
-        let done = self.delivery.arrive(unit, &t)?;
+        // An arrival has no sweep (`Done::into_parts`): a stop or a close handed to a dead
+        // generation is the consumer's, at that generation's death or the daemon's attempt.
+        let (more, _) = self.delivery.arrive(unit, &t)?.into_parts();
         let d = self.delivery.delivery(B::view(unit), &thing)?.ok_or_else(|| broken(format!("the delivery {thing} it arrived is not there")))?;
-        Ok((d, done.more))
+        Ok((d, more))
     }
 
     /// X6 for a sweep: the processes named, each checked again at the signal by the runtime.
@@ -859,7 +861,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
                     self.b.update_agent(O, unit, &claimed)?;
                 }
                 let told = self.tell(unit, &claimed, &format!("Agent {} ({}) stopped and is being started again (generation {}).", claimed.name, claimed.id, claimed.generation))?;
-                Ok::<_, Error>(Some(told.more))
+                Ok::<_, Error>(Some(told))
             })
         };
         Ok(dead.into_iter().filter(|a| a.role != Role::Worker).map(|a| each("recover", a.id.clone(), one(&a.id))).collect())
@@ -979,8 +981,9 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     /// closed, recovered, waiting for quota): in its doing task's thread, else its intent's
     /// channel, to its teamlead (a teamlead's: to the manager, in the same place); a
     /// manager's, in the project's channel to the user. In the caller's unit, which writes the
-    /// record, with the message's delivery row; returns what that row asks after the commit.
-    fn tell(&self, unit: &mut B::Unit<'_>, a: &Agent, text: &str) -> Result<Done, Error> {
+    /// record, with the message's delivery row; returns whose sidecars to tell `more` after the
+    /// commit.
+    fn tell(&self, unit: &mut B::Unit<'_>, a: &Agent, text: &str) -> Result<More, Error> {
         let (place, to) = self.place_for(B::view(unit), a)?;
         self.post(unit, &place, to, text, a)
     }
@@ -996,8 +999,9 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     }
 
     /// A system message about `a` in `place` to `to`, in the caller's unit, with its delivery
-    /// row; returns what that row asks after the commit.
-    fn post(&self, unit: &mut B::Unit<'_>, place: &Place, to: Recipient, text: &str, a: &Agent) -> Result<Done, Error> {
+    /// row; returns whose sidecars to tell `more` after the commit (an arrival has no sweep:
+    /// [`delivery::Done::into_parts`]).
+    fn post(&self, unit: &mut B::Unit<'_>, place: &Place, to: Recipient, text: &str, a: &Agent) -> Result<More, Error> {
         let view = B::view(unit);
         let by: Scope = access_chat::scope(&Principal::workriver())?;
         let team = match &place.channel {
@@ -1012,7 +1016,8 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
         let record = workriver_chat::RecordRef { kind: "agent".into(), id: a.id.to_string() };
         let posted = self.chat.post(unit, &by, place.clone(), text, routing, Some(record))?;
         let (_, done) = self.delivery.arrive_posted(unit, posted)?;
-        Ok(done)
+        let (more, _) = done.into_parts();
+        Ok(more)
     }
 
     /// "A report of its sidecar cannot be applied" (sidecar.md 3.5): the report three bindings
@@ -1091,7 +1096,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
                     }
                     self.b.put_reminder(O, unit, &reminder)?;
                     let told = self.post(unit, &d.place, d.to.clone(), &reminder_text(d.kind, d.stage, &row), &row)?;
-                    Ok::<_, Error>(Some(told.more))
+                    Ok::<_, Error>(Some(told))
                 });
                 match sent {
                     Ok(Some(told)) => {

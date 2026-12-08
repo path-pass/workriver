@@ -21,7 +21,7 @@ const MERGE_RESULT: Table = Table {
     key: &["request_id"],
 };
 
-/// The synced tables `merges` registers at schema version 1.
+/// The tables `merges` registers at schema version 1.
 pub const V1: &[Table] = &[MERGE_REQUEST, MERGE_RESULT];
 
 /// Schema version 1 of `merges`' tables.

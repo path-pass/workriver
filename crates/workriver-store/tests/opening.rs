@@ -59,31 +59,6 @@ fn a_without_rowid_table_is_not_opened() {
 }
 
 #[test]
-fn a_conflict_clause_other_than_abort_is_not_opened() {
-    for (clause, policy) in [
-        ("id TEXT NOT NULL PRIMARY KEY ON CONFLICT IGNORE, text TEXT", "IGNORE"),
-        ("id TEXT NOT NULL PRIMARY KEY, text TEXT, UNIQUE (text) ON CONFLICT REPLACE", "REPLACE"),
-        ("id TEXT NOT NULL PRIMARY KEY, text TEXT NOT NULL ON /* hidden */ CONFLICT -- here\n fail", "FAIL"),
-    ] {
-        assert_eq!(fault(&format!("{NEW_NOTE}({clause})")).1, SchemaFault::ConflictPolicy(policy.into()), "{clause}");
-    }
-    Db::new().reopen(&format!("{NEW_NOTE}(id TEXT NOT NULL PRIMARY KEY ON CONFLICT ABORT, text TEXT)"), &schema()).1.unwrap();
-}
-
-#[test]
-fn quoted_words_in_a_default_or_constraint_name_are_not_conflict_clauses() {
-    for declaration in [
-        "text TEXT DEFAULT 'it''s ON CONFLICT IGNORE here'",
-        r#"text TEXT CONSTRAINT "quoted "" ON CONFLICT FAIL here" CHECK (1)"#,
-        "text TEXT CONSTRAINT `quoted `` ON CONFLICT FAIL here` CHECK (1)",
-        "text TEXT CONSTRAINT [quoted ON CONFLICT FAIL here] CHECK (1)",
-    ] {
-        let sql = format!("{NEW_NOTE}(id TEXT NOT NULL PRIMARY KEY, {declaration})");
-        Db::new().reopen(&sql, &schema()).1.unwrap();
-    }
-}
-
-#[test]
 fn what_the_rules_allow_opens() {
     Db::new()
         .reopen(

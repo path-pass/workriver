@@ -274,7 +274,7 @@ pub fn run(data: &Path, p: Profile, seed: u64) -> anyhow::Result<Report> {
     Ok(Report { profile: p.name, seed, seconds: began.elapsed().as_secs_f64(), rows: counted, bytes, output_files: files, output_rows: rows, spent })
 }
 
-/// Rows per synced and local table of a store, by name.
+/// Rows per table of a store, by name.
 fn count(b: &Sqlite) -> anyhow::Result<Vec<(String, i64)>> {
     Ok(b.read(|v| -> Result<Vec<(String, i64)>, workriver_unit::Fault> {
         let names: Vec<String> = {

@@ -2,7 +2,7 @@
 //! data.md), and the SQLite backend of the owners' storage ports over it
 //! (docs/design/next/code.md section 4.5).
 //!
-//! What it owns: the database file and its one write connection; its own local table `meta`
+//! What it owns: the database file and its one write connection; its own table `meta`
 //! (the schema version); running the migrations and refusing a database whose real tables
 //! are not the registered ones; the note of the tables each write changed.
 //!

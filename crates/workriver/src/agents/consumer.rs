@@ -57,8 +57,8 @@ struct Binding {
 #[derive(Debug, Default)]
 struct Entry {
     bound: Option<Binding>,
-    /// Frames of the bound connection whose entry waits for a stream (the first) and those
-    /// that came after it, in order.
+    /// Frames of the bound connection whose entry waits for a record that is not there (the
+    /// first) and those that came after it, in order.
     held: VecDeque<Decoded<ToDaemon>>,
     /// The sidecar child it holds, and its generation.
     child: Option<(ChildId, u32)>,
@@ -121,8 +121,8 @@ enum Due {
 /// Why a step wrote nothing.
 #[derive(Debug)]
 enum Step {
-    /// A stream the entry needs is not here as it will be (data.md 5.5): its unit rolled back;
-    /// it is tried again when the store changes.
+    /// A record the entry needs is not there ([`delivery::Error::NotYet`], which names it):
+    /// its unit rolled back; it is tried again when the store changes.
     NotYet(String),
     Failed(Error),
 }
@@ -274,7 +274,7 @@ impl Consumer {
             c.failed(ag, id, r, &mut out);
         }
         c.pass(ag, true, &mut out, &mut more);
-        c.tell_more(ag, &more);
+        c.tell_more(ag, more);
         Ok((c, out))
     }
 
@@ -423,7 +423,7 @@ impl Consumer {
                     let r = self.launch_swept(ag, &agent, generation, &s);
                     self.failed(ag, &agent, r, &mut out);
                     self.retire(ag, &agent);
-                    self.tell_more(ag, &more);
+                    self.tell_more(ag, more);
                     return out;
                 }
                 let Some((agent, generation)) = s.of.clone() else {
@@ -435,21 +435,21 @@ impl Consumer {
                 self.failed(ag, &agent, r, &mut out);
                 self.retire(ag, &agent);
             }
-            // `more` is for bound sidecars only (delivery.md 1): what an unbound agent's dead
+            // `more` is for bound sidecars only (the frozen delivery rules, section 1): what an unbound agent's dead
             // generation is owed, the pass reads from the rows.
             Event::More { agents } => more.extend(agents),
         }
-        self.tell_more(ag, &more);
+        self.tell_more(ag, more);
         out
     }
 
-    /// `more` to the bound sidecar of each agent named (delivery.md 1: "there is something").
-    fn tell_more<B>(&self, ag: &Agents<'_, B>, more: &More)
+    /// `more` to the bound sidecar of each agent named (the frozen delivery rules, tests/node/__fixtures__/delivery.md section 1: "there is something").
+    fn tell_more<B>(&self, ag: &Agents<'_, B>, more: More)
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         for a in more {
-            if let Some((conn, _)) = self.bound(a) {
+            if let Some((conn, _)) = self.bound(&a) {
                 ag.runtime.publish(conn, FromDaemon::More);
             }
         }
@@ -487,7 +487,7 @@ impl Consumer {
         let e = match r {
             Ok(()) => return,
             Err(Step::NotYet(what)) => {
-                tracing::info!(agent = %agent, what, "an entry waits for a stream");
+                tracing::info!(agent = %agent, what, "an entry waits for a record that is not there");
                 return;
             }
             Err(Step::Failed(e)) => e,
@@ -677,7 +677,7 @@ impl Consumer {
         let e = self.entry(id);
         let waiting = !e.held.is_empty();
         if e.held.len() >= SHARE {
-            return Err(Step::Failed(Error::Invalid(format!("{SHARE} frames held behind one that waits for a stream").into())));
+            return Err(Step::Failed(Error::Invalid(format!("{SHARE} frames held behind one that waits for a record that is not there").into())));
         }
         e.held.push_back(frame);
         if waiting {
@@ -780,7 +780,7 @@ impl Consumer {
                     None => More::new(),
                 };
                 let (ask, mut done) = seam::apply(ag.delivery, unit, id, generation, carries, &entry)?;
-                done.more.extend(told);
+                done.tell(told);
                 after = After { ask, done };
             }
             moved(unit)?;
@@ -794,8 +794,9 @@ impl Consumer {
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
-        more.extend(done.more);
-        for s in done.sweep {
+        let (told, sweeps) = done.into_parts();
+        more.extend(told);
+        for s in sweeps {
             self.sweep(ag, s);
         }
     }
@@ -898,8 +899,9 @@ impl Consumer {
 
     /// The walk over what this machine keeps (runtime.md 12.1 item 4): each read goes on from where it stands, a bounded number of pages a pass, until it reaches
     /// its end; each read says where the next page starts ([`delivery::Paged`]), and nothing
-    /// infers an end from a count. A read that fails or waits for a stream ends for this walk
-    /// (the failure asks for a pass after a pause; the stream's arrival is a change). A change that came while the walk was under way may be
+    /// infers an end from a count. A read that fails or waits for a record that is not there ends
+    /// for this walk (the failure asks for a pass after a pause; the record's write is a
+    /// change). A change that came while the walk was under way may be
     /// behind a read's cursor: once every read reached its end, one more whole walk follows.
     /// On rows that did not change, a walk that ended is not continued.
     fn walk<B>(&mut self, ag: &Agents<'_, B>, changed: bool, out: &mut Handled, more: &mut More)
@@ -955,7 +957,7 @@ impl Consumer {
         for thing in &page.items {
             match ag.b.write(|unit| ag.delivery.take_back(unit, thing)) {
                 Ok((_, done)) => self.effects(ag, done, more),
-                Err(delivery::Error::NotYet(what)) => tracing::info!(%thing, what, "a take-back waits for a stream"),
+                Err(delivery::Error::NotYet(what)) => tracing::info!(%thing, what, "a take-back waits for a record that is not there"),
                 Err(delivery::Error::Fault(f)) => out.failures.push(format!("the take-back of {thing}: {f}")),
             }
         }
@@ -1038,7 +1040,7 @@ impl Consumer {
             for d in &things.items {
                 match ag.b.write(|unit| ag.delivery.claim_one(unit, &d.thing)) {
                     Ok(done) => self.effects(ag, done, more),
-                    Err(delivery::Error::NotYet(what)) => tracing::info!(thing = %d.thing, what, "a role's message waits for a stream"),
+                    Err(delivery::Error::NotYet(what)) => tracing::info!(thing = %d.thing, what, "a role's message waits for a record that is not there"),
                     Err(delivery::Error::Fault(f)) => out.failures.push(format!("the claim of {}: {f}", d.thing)),
                 }
             }
@@ -1240,7 +1242,7 @@ impl Consumer {
             let a = ag.row(B::view(unit), id)?;
             let told = if a.generation != g || !ag.delivery.sweeping(B::view(unit), id, g, action)? { More::new() } else { ag.closed_in(unit, a, g, &outcome)? };
             let mut done = ag.delivery.swept(unit, id, g, action)?;
-            done.more.extend(told);
+            done.tell(told);
             Ok::<_, Step>(done)
         })?;
         self.effects(ag, done, more);
@@ -1413,7 +1415,7 @@ impl Consumer {
         let Some(f) = self.entry(id).failed_launch.clone() else { return Ok(()) };
         let told = ag.fail_launch(id, f.generation, &f.why, f.missing)?;
         self.entry(id).failed_launch = None;
-        self.tell_more(ag, &told);
+        self.tell_more(ag, told);
         Ok(())
     }
 
@@ -1547,7 +1549,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
                         stopped(&mut a);
                         self.b.update_agent(O, unit, &a)?;
                         if !owed {
-                            told.extend(self.tell(unit, &a, &format!("Agent {} ({}) stopped: its harness exited.", a.name, a.id))?.more);
+                            told.extend(self.tell(unit, &a, &format!("Agent {} ({}) stopped: its harness exited.", a.name, a.id))?);
                         }
                     }
                 }
@@ -1575,7 +1577,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
                             Some(t) => format!("Agent {} ({}) is waiting for quota until {t}.", a.name, a.id),
                             None => format!("Agent {} ({}) is waiting for quota.", a.name, a.id),
                         };
-                        told.extend(self.tell(unit, &a, &text)?.more);
+                        told.extend(self.tell(unit, &a, &text)?);
                     }
                 }
                 // An echo: the row's `turn` and `working`, only when it names a turn above the
@@ -1633,7 +1635,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
                 stopped(&mut a);
                 a.start_error = Some(why.clone());
                 self.b.update_agent(O, unit, &a)?;
-                told = self.tell(unit, &a, &format!("Agent {} ({}) could not start: {why}", a.name, a.id))?.more;
+                told = self.tell(unit, &a, &format!("Agent {} ({}) could not start: {why}", a.name, a.id))?;
             }
         }
         if a.role == Role::Teamlead
@@ -1695,7 +1697,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
             if closed.owed() {
                 return Ok(More::new());
             }
-            Ok::<_, Error>(self.tell(unit, &a, &format!("Agent {} ({}) stopped: its process is gone.", a.name, a.id))?.more)
+            self.tell(unit, &a, &format!("Agent {} ({}) stopped: its process is gone.", a.name, a.id))
         })
     }
 
@@ -1744,7 +1746,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
         access::end(self.b, unit, &a.id, End::Closed)?;
         let left = outcome.alive.iter().chain(&outcome.unverifiable).map(|p| p.pid.to_string()).collect::<Vec<_>>();
         let text = if left.is_empty() { format!("Agent {} ({}) was closed.", a.name, a.id) } else { format!("Agent {} ({}) was closed; still there: {}.", a.name, a.id, left.join(", ")) };
-        Ok(self.tell(unit, &a, &text)?.more)
+        self.tell(unit, &a, &text)
     }
 
     /// The closes of `a`'s present generation, read now.

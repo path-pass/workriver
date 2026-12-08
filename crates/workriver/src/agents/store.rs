@@ -197,7 +197,7 @@ pub trait Port: Backend {
     fn put_reminder(&self, own: Own, unit: &mut Self::Unit<'_>, reminder: &Reminder) -> Result<(), Fault>;
 
     /// The event position of an agent's sidecar (sidecar.md 3.5): the generation, the file
-    /// and the `seq` of the last event row applied. A local table (data.md 6.3), one row per
+    /// and the `seq` of the last event row applied. Not registered (data.md 6.1), one row per
     /// agent: written in the unit that applied the events.
     fn position(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Option<Position>, Fault>;
     fn put_position(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &AgentId, position: &Position) -> Result<(), Fault>;

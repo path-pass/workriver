@@ -44,7 +44,7 @@
 //! [`Deliveries::left_start`] for a start the agent's row has left;
 //! [`Deliveries::claim_one`], [`Deliveries::gone`], [`Deliveries::take_back`] and
 //! [`Deliveries::take_backs`] when objects and things change. After each it tells the agents
-//! of [`Done::more`] `more` and starts the sweeps of [`Done::sweep`].
+//! its [`Done`] names `more` and starts its sweeps.
 
 #[cfg(feature = "dev")]
 pub mod dev;
@@ -316,10 +316,12 @@ fn message_thing(m: &MessageId) -> Result<ThingId, Fault> {
     ThingId::parse(m.as_str()).map_err(|_| broken(format!("message {m} is no thing id")))
 }
 
-/// The agents whose sidecars are told `more` (delivery.md 1) after a unit commits. Every
-/// path that posts to an agent or a role, or ends what one waits for, returns one, up to the
-/// queue's `Event::More` or the consumer's effects: dropping it would leave a row whose
-/// sidecar is never told, so it is `must_use` and the crates deny `unused_must_use`.
+/// The agents whose sidecars are told `more` (the frozen delivery rules,
+/// tests/node/__fixtures__/delivery.md section 1) after a unit commits. Every path that posts
+/// to an agent or a role, or ends what one waits for, returns one, up to the queue's
+/// `Event::More` or the consumer's effects. It is `must_use`, and it is not a set to look
+/// into: its one way out is to be taken whole ([`IntoIterator`]), so a read of it is not a
+/// use of it.
 #[must_use = "the sidecars it names are told `more` after the unit commits; dropped, a row's sidecar is never told"]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct More(BTreeSet<AgentId>);
@@ -330,32 +332,11 @@ impl More {
     }
 }
 
-impl std::ops::Deref for More {
-    type Target = BTreeSet<AgentId>;
-    fn deref(&self) -> &BTreeSet<AgentId> {
-        &self.0
-    }
-}
-
-impl std::ops::DerefMut for More {
-    fn deref_mut(&mut self) -> &mut BTreeSet<AgentId> {
-        &mut self.0
-    }
-}
-
 impl IntoIterator for More {
     type Item = AgentId;
     type IntoIter = std::collections::btree_set::IntoIter<AgentId>;
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()
-    }
-}
-
-impl<'a> IntoIterator for &'a More {
-    type Item = &'a AgentId;
-    type IntoIter = std::collections::btree_set::Iter<'a, AgentId>;
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.iter()
     }
 }
 
@@ -378,13 +359,14 @@ impl FromIterator<AgentId> for More {
 }
 
 /// What the caller does after the unit commits: tell these agents' sidecars `more`, and
-/// start these sweeps (section 9). A path that drops it does not compile: it goes to the
-/// consumer's effects, or its `more` is handed on to them.
+/// start these sweeps (section 9). Its parts are its own: it is joined with another, given
+/// more agents to tell, or taken apart whole ([`Done::into_parts`]), so a sweep is never
+/// left behind unseen.
 #[must_use = "the sidecars it names are told `more` after the unit commits, and its sweeps started"]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Done {
-    pub more: More,
-    pub sweep: Vec<Sweep>,
+    more: More,
+    sweep: Vec<Sweep>,
 }
 
 impl Done {
@@ -396,6 +378,19 @@ impl Done {
                 self.sweep.push(s);
             }
         }
+    }
+
+    /// Adds agents to tell `more`.
+    pub fn tell(&mut self, more: More) {
+        self.more.extend(more);
+    }
+
+    /// The one way out: the agents to tell `more` and the sweeps to start. A caller that is
+    /// not the consumer leaves the sweeps with a `_` it writes: such a caller only arrives
+    /// things (a post, a stop, a close), and an arrival hands no close to a sweep (only
+    /// [`Deliveries::dead`] and [`Deliveries::daemon_take`] do, row 18).
+    pub fn into_parts(self) -> (More, Vec<Sweep>) {
+        (self.more, self.sweep)
     }
 }
 
@@ -541,7 +536,7 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
     /// What a row writes besides the state, in the same unit.
     fn carry_out(&self, unit: &mut B::Unit<'_>, d: &Delivery, c: &Change, done: &mut Done) -> Result<(), Error> {
         if let (true, Some(a)) = (c.more, &d.agent) {
-            done.more.insert(a.clone());
+            done.more.0.insert(a.clone());
         }
         if let (true, Some(a), Some(g)) = (c.sweep, &d.agent, d.generation) {
             let s = Sweep { agent: a.clone(), generation: g, action: d.action() };
@@ -1091,8 +1086,8 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
 
     /// Rows 9, 10, 17, 18: `agent`'s `generation`, its present start, is known dead, in the
     /// caller's unit: nothing is read of what it left. The start is gone
-    /// ([`Deliveries::harness_gone`]), and a close handed to it is its sweep's (row 18,
-    /// [`Done::sweep`]). The daemon's attempt at a close that waits is its own entry
+    /// ([`Deliveries::harness_gone`]), and a close handed to it is its sweep's (row 18, in the
+    /// [`Done`]'s sweeps). The daemon's attempt at a close that waits is its own entry
     /// ([`Deliveries::daemon_take`]).
     pub fn dead(&self, unit: &mut B::Unit<'_>, agent: &AgentId, generation: u32) -> Result<Done, Error> {
         let mut done = self.harness_gone(unit, agent, generation)?;
@@ -1103,7 +1098,7 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
 
     /// Row 18: the daemon makes the attempt at what `agent`'s `generation`, known dead and with
     /// no sidecar bound, left for it (a close that waits) by the one hand, in the caller's
-    /// unit. Its sweep is in [`Done::sweep`]. Nothing when one is in progress (B5): a close
+    /// unit. Its sweep is in the [`Done`]'s sweeps. Nothing when one is in progress (B5): a close
     /// handed to a dead generation is its sweep in progress.
     pub fn daemon_take(&self, unit: &mut B::Unit<'_>, agent: &AgentId, generation: u32) -> Result<Done, Error> {
         let mut done = Done::default();

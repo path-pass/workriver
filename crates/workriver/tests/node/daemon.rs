@@ -589,7 +589,7 @@ impl T {
     /// told, as a route tells it after the unit of its post.
     pub fn send(&self, who: Who, to: Recipient, text: &str) -> MessageId {
         let (m, done) = self.k.post_done(&self.crew.team.intent, None, who, to, text);
-        self.tell(Event::More { agents: done.more.into_iter().collect() });
+        self.tell(Event::More { agents: done.into_parts().0.into_iter().collect() });
         m
     }
 
@@ -606,7 +606,7 @@ impl T {
     pub fn order_of(&self, a: &AgentId, g: u32, order: Order, thing: ThingId) -> ThingId {
         let new = NewThing { order, thing, origin: Origin::Row, by: Sender::User, project: self.k.w.project.clone(), intent: Some(self.crew.team.intent.clone()), agent: a.clone(), generation: g };
         let done = self.k.w.n.b.write(|u| self.d.arrive(u, &new)).unwrap();
-        self.tell(Event::More { agents: done.more.into_iter().collect() });
+        self.tell(Event::More { agents: done.into_parts().0.into_iter().collect() });
         self.run();
         new.thing
     }

@@ -208,9 +208,12 @@ fn next_code(root: &Path) -> Vec<(String, String)> {
     files.into_iter().map(|f| (f.strip_prefix(root).unwrap().to_string_lossy().into_owned(), std::fs::read_to_string(&f).unwrap())).collect()
 }
 
-/// Step 4 (c): "page machine" stops being a term (services.md 3), and with it `hub`, its table.
-/// Nothing names a page machine or `hub`, in any case or spelling, in the next code or the
-/// page's sources; `hub` is a word, so a name that only holds it (GitHub) is not one.
+/// The real names that hold "hub" and are not it, each listed.
+const NOT_HUB: &[&str] = &["github"];
+
+/// Step 4 (c): "page machine" stops being a term (services.md 3), and with it `hub`, its table,
+/// and the page's `Hub`. Nothing names a page machine, or holds `hub` in any case (`HubContext`
+/// as much as `hub`), in the next code or the page's sources, but the names of [`NOT_HUB`].
 #[test]
 fn no_page_machine_in_the_next_code() {
     let root = root();
@@ -223,8 +226,7 @@ fn no_page_machine_in_the_next_code() {
             continue;
         }
         for (n, line) in text.lines().enumerate() {
-            let lower = line.to_lowercase();
-            if ["page machine", "page_machine", "page-machine", "pagemachine"].iter().any(|w| lower.contains(w)) || names(line, "hub") {
+            if names_page_machine(line) {
                 found.push(format!("{rel}:{}: {line}", n + 1));
             }
         }
@@ -232,50 +234,72 @@ fn no_page_machine_in_the_next_code() {
     assert!(found.is_empty(), "the page machine named:\n{}", found.join("\n"));
 }
 
-/// The tables whose rows the next code deletes: what a process keeps of its own, not a record.
-const DELETED_FROM: &[&str] = &["agent_stuck", "stand_flag"];
+fn names_page_machine(line: &str) -> bool {
+    let lower = line.to_lowercase();
+    let held = NOT_HUB.iter().fold(lower.clone(), |l, w| l.replace(w, ""));
+    ["page machine", "page_machine", "page-machine", "pagemachine"].iter().any(|w| lower.contains(w)) || held.contains("hub")
+}
 
-/// Each `DELETE FROM` in `text`: its table and whether its statement (to the end of its string
-/// literal) has a `WHERE`.
-fn deletes(text: &str) -> Vec<(String, bool)> {
-    let lower = text.to_lowercase();
+#[test]
+fn hub_is_found_in_any_name_that_holds_it() {
+    for line in ["const hub = new Hub()", "HubContext", "useHub()", "a HUB_TABLE", "the page machine"] {
+        assert!(names_page_machine(line), "{line}");
+    }
+    for line in ["as GitHub does", "https://github.com/x", "a hum and a bus"] {
+        assert!(!names_page_machine(line), "{line}");
+    }
+}
+
+/// The statements by which the next code deletes rows, each whole as it is written: what a
+/// process keeps of its own, not a record.
+const DELETES: &[&str] = &["DELETE FROM agent_stuck WHERE agent_id = ?1", "DELETE FROM stand_flag WHERE name = ?1"];
+
+/// Each `DELETE FROM` in `text`, in any case and spacing, that is not one of [`DELETES`]: its
+/// statement from the verb to the end of its string literal, so that a batch which follows a
+/// listed statement with another is not that statement.
+fn deletes_refused(text: &str) -> Vec<String> {
+    let lower = text.to_ascii_lowercase();
     let mut out = Vec::new();
     for (at, _) in lower.match_indices("delete") {
-        let rest = lower[at + "delete".len()..].trim_start();
-        let Some(rest) = rest.strip_prefix("from") else { continue };
-        let rest = rest.trim_start();
-        let table: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
-        let statement = &rest[..rest.find('"').unwrap_or(rest.len())];
-        out.push((table, names(statement, "where")));
+        if lower[..at].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_') || !lower[at + "delete".len()..].trim_start().starts_with("from") {
+            continue;
+        }
+        let statement = &text[at..at + text[at..].find('"').unwrap_or(text.len() - at)];
+        if !DELETES.contains(&statement) {
+            out.push(statement.to_string());
+        }
     }
     out
 }
 
 /// data.md section 1: "A row ends by a state; none is deleted". The next code's SQL (its
-/// sources, not its tests, which make what they test with any statement) deletes from the
-/// tables of [`DELETED_FROM`] and no other, and every such statement has a `WHERE`: SQLite does
-/// not call the update hook for a `DELETE` without one (the truncate optimization), so its
-/// commit would send no notice.
+/// sources, not its tests, which make what they test with any statement) deletes only by the
+/// statements of [`DELETES`], each with its `WHERE`: SQLite does not call the update hook for
+/// a `DELETE` without one (the truncate optimization), so its commit would send no notice.
 #[test]
-fn the_next_code_deletes_only_from_its_listed_tables_and_with_a_where() {
+fn the_next_code_deletes_only_by_its_listed_statements() {
     let mut found = Vec::new();
     for (rel, text) in next_code(&root()) {
         if rel.split('/').any(|d| d == "tests") {
             continue;
         }
-        for (table, with_where) in deletes(&text) {
-            if !DELETED_FROM.contains(&table.as_str()) || !with_where {
-                found.push(format!("{rel}: DELETE FROM {table}{}", if with_where { "" } else { " without a WHERE" }));
-            }
-        }
+        found.extend(deletes_refused(&text).into_iter().map(|d| format!("{rel}: {d}")));
     }
-    assert!(found.is_empty(), "rows deleted where none may be:\n{}", found.join("\n"));
+    assert!(found.is_empty(), "rows deleted by a statement not listed:\n{}", found.join("\n"));
 }
 
 #[test]
-fn a_delete_is_found_with_its_table_and_its_where() {
-    assert_eq!(deletes("\"DELETE FROM agent_stuck WHERE agent_id = ?1\""), vec![("agent_stuck".to_string(), true)]);
-    assert_eq!(deletes("\"delete\n   from  delivery\""), vec![("delivery".to_string(), false)]);
-    assert_eq!(deletes("\"DELETE FROM t\"; \"SELECT 1 WHERE x\""), vec![("t".to_string(), false)]);
-    assert!(deletes("the rows a deleted from list").is_empty());
+fn a_delete_is_refused_unless_it_is_a_listed_statement_whole() {
+    assert!(deletes_refused("\"DELETE FROM agent_stuck WHERE agent_id = ?1\"").is_empty());
+    assert!(deletes_refused("if on { \"INSERT\" } else { \"DELETE FROM stand_flag WHERE name = ?1\" }").is_empty());
+    for refused in [
+        "\"DELETE FROM agent_stuck; SELECT 1 WHERE 1\"",
+        "\"DELETE FROM agent_stuck WHERE agent_id = ?1; DELETE FROM agent_stuck\"",
+        "\"DELETE FROM agent_stuck\"",
+        "\"delete\n   from  delivery WHERE thing_id = ?1\"",
+        "format!(\"DELETE FROM {table} WHERE id = ?1\")",
+    ] {
+        assert!(!deletes_refused(refused).is_empty(), "{refused}");
+    }
+    assert!(deletes_refused("the rows a deleted from list, undelete from").is_empty());
 }

@@ -4,7 +4,7 @@
 //!
 //! A table with one case per row of delivery.md 5.1 that a frame drives (frame → entry →
 //! row); one test per kind from its post to its end; the daemon's restart and a sidecar's
-//! death in the middle; a held frame that waits for a stream; a superseded connection.
+//! death in the middle; a held frame that waits for a record that is not there; a superseded connection.
 
 mod node;
 
@@ -872,6 +872,33 @@ fn a_dead_manager_is_recovered_only_on_its_projects_machine() {
     assert_eq!((t.agent(&m).generation, t.agent(&m).machine), (2, w.n.me.clone()));
 }
 
+/// X1 after X10, by order in time on one store: the user's start again of a working team's
+/// stopped teamlead is accepted (W13); X10's recovery claims the teamlead's next generation in
+/// its own unit; X1 comes after and meets the teamlead starting with `start_try` above
+/// `tried`. It takes `tried` up and claims nothing again: one generation for the one request,
+/// and the team is off the start list.
+#[test]
+fn x1_after_x10_claimed_the_teamlead_takes_tried_up_and_claims_nothing_again() {
+    let t = up();
+    let w = &t.k.w;
+    let (intent, lead) = (t.crew.team.intent.clone(), t.crew.team.lead.id.clone());
+    w.n.set_life(&lead, "stopped", false, None);
+    assert_eq!(w.work().start_team_again(&w.user, &intent).unwrap(), 1);
+    let recovered = t.ag().recover().unwrap().into_iter().find(|(id, _)| id == &lead).map(|(_, r)| r.unwrap().is_some());
+    assert_eq!(recovered, Some(true), "X10 claims the teamlead's next generation");
+    assert_eq!(w.n.teamleads(&intent), vec![(lead.clone(), 2, workriver::work::Life::Starting)]);
+    let team = |w: &node::world::World| {
+        let user = w.n.user_of();
+        w.n.b.read(|v| workriver::work::show_team(w.n.b, v, &user, &intent)).unwrap().unwrap()
+    };
+    assert_eq!(team(w).tried, 0, "the request is not taken up yet");
+    assert_eq!(w.work().start_team(&intent).unwrap(), None, "no second claim");
+    assert_eq!(w.n.teamleads(&intent), vec![(lead.clone(), 2, workriver::work::Life::Starting)], "one generation for the one request");
+    assert_eq!((team(w).state, team(w).tried), (workriver::work::TeamState::Working, 1), "the request is taken up");
+    assert_eq!(w.work().start_team(&intent).unwrap(), None, "off the start list");
+    assert_eq!(w.n.teamleads(&intent), vec![(lead, 2, workriver::work::Life::Starting)]);
+}
+
 #[test]
 fn a_pass_closes_the_manager_of_an_archived_project() {
     let t = up();
@@ -1365,7 +1392,7 @@ fn a_waiting_stop_of_a_generation_known_dead_ends_once_its_sender_is_here() {
 fn user_close(t: &T, a: &AgentId, g: u32) -> ThingId {
     let new = delivery::NewThing { order: Order::Close, thing: ThingId::new(), origin: delivery::Origin::Row, by: delivery::Sender::User, project: t.k.w.project.clone(), intent: t.agent(a).intent, agent: a.clone(), generation: g };
     let done = t.k.w.n.b.write(|u| t.d.arrive(u, &new)).unwrap();
-    t.tell(Event::More { agents: done.more.into_iter().collect() });
+    t.tell(Event::More { agents: done.into_parts().0.into_iter().collect() });
     t.run();
     new.thing
 }
@@ -2342,7 +2369,7 @@ fn a_dead_generation_with_no_file_does_not_hold_the_next() {
 }
 
 /// The consumer's claim of one channel goes past a page: a full page of the role's messages
-/// that wait for a stream (nothing of them is written, so no change wakes another walk) does
+/// that wait for a record that is not there (nothing of them is written, so no change wakes another walk) does
 /// not hold the 65th, which ends at once.
 #[test]
 fn every_unclaimed_message_of_a_channel_is_claimed_past_a_page() {

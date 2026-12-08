@@ -19,7 +19,7 @@ use workriver_unit::{Backend, Fault};
 
 use crate::access::chat::{self, Place, Poster};
 use crate::access::{Action, Caller, Error, Row, Target, Why, authorize};
-use crate::delivery::{Done, More};
+use crate::delivery::More;
 use crate::ids::{IntentId, LineId, MergeRequestId, MessageId, ProjectId, TaskId};
 use crate::projects::{Here, Model, ProjectsStore};
 use crate::work::{self, FindingState, Intent, LineState, WorkStore};
@@ -56,9 +56,9 @@ const O: Own = Own(());
 /// the commit. A post chat refuses refuses the command.
 pub trait Posts<B: Backend>: Send + Sync {
     /// A request, to the manager; it shows the request.
-    fn requested(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, request: &MergeRequest) -> Result<(MessageId, Done), Error>;
+    fn requested(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, request: &MergeRequest) -> Result<(MessageId, More), Error>;
     /// A result, to the manager; it shows the result, which the request's id keys.
-    fn result(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, request: &MergeRequest, result: &MergeResult) -> Result<(MessageId, Done), Error>;
+    fn result(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, request: &MergeRequest, result: &MergeResult) -> Result<(MessageId, More), Error>;
 }
 
 /// `merges` over one backend, with where it runs and what it posts through.
@@ -145,8 +145,8 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
                 machine: self.here.me.clone(),
             };
             self.b.insert_request(O, unit, &request)?;
-            let (_, done) = self.posts.requested(unit, &by?, &work::channel(&intent), &request)?;
-            Ok((request.id, done.more))
+            let (_, more) = self.posts.requested(unit, &by?, &work::channel(&intent), &request)?;
+            Ok((request.id, more))
         })
     }
 
@@ -192,8 +192,8 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
             }
             let result = MergeResult { request: id.clone(), machine: request.machine.clone(), repository: request.repository.clone(), request_sha: request.head_sha.clone(), outcome: outcome.clone() };
             self.b.insert_result(O, unit, &result)?;
-            let (_, done) = self.posts.result(unit, &by?, &work::channel(&intent), &request, &result)?;
-            Ok(done.more)
+            let (_, more) = self.posts.result(unit, &by?, &work::channel(&intent), &request, &result)?;
+            Ok(more)
         })
     }
 
@@ -348,8 +348,7 @@ pub fn of_project<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Cal
     Ok(views(b, view, b.project_requests(O, view, project)?)?)
 }
 
-/// Whether an intent has a merge request with no result and not withdrawn, as synced here
-/// (`team finish`, README 5.2 condition 5).
+/// Whether an intent has a merge request with no result and not withdrawn (`team finish`, README 5.2 condition 5).
 pub fn unsettled<B: MergesStore>(b: &B, view: &B::View<'_>, intent: &IntentId) -> Result<bool, Fault> {
     b.unsettled(O, view, intent)
 }

@@ -233,7 +233,7 @@ pub fn add_repository<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, project: 
     })
 }
 
-/// A repository active and with no open line in it, as synced here (`open_line`: the
+/// A repository active and with no open line in it (`open_line`: the
 /// `work` module's read, in this unit's view).
 fn closable<B: ProjectsStore>(view: &B::View<'_>, r: &Repository, open_line: &impl Fn(&B::View<'_>, &RepositoryId) -> Result<bool, Fault>) -> Result<(), Error> {
     if r.state != RepositoryState::Active {

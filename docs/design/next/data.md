@@ -86,9 +86,8 @@ a unit of work ([code.md](code.md) section 4.5), never through the connection.
    its unit of work, an opaque handle ([code.md](code.md) section 4.5). **[one-way]**
 4. **What the store checks when it opens, before a migration and after each step**
    **[one-way]**: every registered table exists with exactly the registered columns, in
-   order, and its key, in order. No table is `WITHOUT ROWID`, and no table has a conflict
-   clause other than `ABORT`: SQLite's update hook, from which the store notes the tables a
-   write changed, is not called for such a table's rows nor for a row a `REPLACE` deletes,
+   order, and its key, in order. No table is `WITHOUT ROWID`: SQLite's update hook, from
+   which the store notes the tables a write changed, is not called for such a table's rows,
    so their changes would send no notice. A database that fails is not opened.
 
 A write returns the caller's result. After commit, the SQLite backend's `on_commit` hook

@@ -1,4 +1,4 @@
-//! The store's own local table (data.md 6.3): `meta`, which holds the schema version. Every
+//! The store's own table (data.md 6.1): `meta`, which holds the schema version. Every
 //! statement on it is here.
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};

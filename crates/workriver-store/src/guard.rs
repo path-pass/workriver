@@ -5,9 +5,8 @@
 //!   4.5). The note is emptied when a write begins, handed on at its commit, and dropped with
 //!   a rollback. It may say more than changed, never less: an `UPDATE` that writes the values
 //!   a row has is noted, and so is a row changed under a savepoint that is rolled back. SQLite
-//!   does not call the hook for a `WITHOUT ROWID` table nor for a row a `REPLACE` conflict
-//!   deletes (the check at open refuses both in a registered table), nor for a `DELETE` with
-//!   no `WHERE`, which SQLite may carry out by truncating the table (the statements of the
+//!   does not call the hook for a `WITHOUT ROWID` table (the check at open refuses one in a
+//!   registered table), nor for a `DELETE` with no `WHERE`, which SQLite may carry out by truncating the table (the statements of the
 //!   next code are held to a `WHERE` by a source test).
 //! - A commit hook turns any commit while the closure runs into a rollback, and a rollback
 //!   hook remembers a rollback even if later statements start another transaction. Both are

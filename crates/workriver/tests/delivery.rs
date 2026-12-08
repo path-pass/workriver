@@ -69,9 +69,9 @@ fn a_message_arrives_in_the_unit_of_its_post_with_its_order_number_and_a_written
     let c = k.crew();
     let x = Recipient::Agent(c.x.id.clone());
     let (by_worker, done) = k.post_done(&c.team.intent, None, worker(&c), x.clone(), "from a worker");
-    assert_eq!(done.more, [c.x.id.clone()].into(), "the agent is told that something waits");
+    assert_eq!(done.clone().into_parts().0, [c.x.id.clone()].into(), "the agent is told that something waits");
     let (by_user, done) = k.post_done(&c.team.intent, None, Who::Human, x, "from the user");
-    assert_eq!(done.more, [c.x.id.clone()].into());
+    assert_eq!(done.clone().into_parts().0, [c.x.id.clone()].into());
     let (w, u) = (k.row(&thing(&by_worker)), k.row(&thing(&by_user)));
     assert_eq!((w.kind, w.state, w.order_no, w.agent.clone()), (Kind::Message, State::Waiting, 4000, Some(c.x.id.clone())));
     assert_eq!((u.order_no, u.by.clone()), (1000, Sender::User));
@@ -240,7 +240,7 @@ fn a_dead_start_s_handed_things_are_unknown_and_its_close_the_daemon_s() {
     let handed_answer = take(&k, &c.x.id, 1, &Situation { free: false, turn: Some(1), open: vec![9] }).unwrap();
     assert_eq!(handed_answer.action, format!("order:{answer}"));
     let done = k.on(|d, u| d.dead(u, &c.x.id, 1));
-    assert!(done.sweep.is_empty());
+    assert!(done.clone().into_parts().1.is_empty());
     for t in [thing(&m), answer.clone()] {
         let row = k.row(&t);
         assert_eq!((row.state, row.reason), (State::Unknown, None));
@@ -249,9 +249,9 @@ fn a_dead_start_s_handed_things_are_unknown_and_its_close_the_daemon_s() {
 
     let close = order(&k, &c, Kind::Close, 1, None, None);
     let done = k.on(|d, u| d.dead(u, &c.x.id, 1));
-    assert!(done.sweep.is_empty(), "a close that waits is not the dead start's: the daemon's attempt is its own entry");
+    assert!(done.clone().into_parts().1.is_empty(), "a close that waits is not the dead start's: the daemon's attempt is its own entry");
     let done = k.on(|d, u| d.daemon_take(u, &c.x.id, 1));
-    assert_eq!(done.sweep, [workriver::delivery::Sweep { agent: c.x.id.clone(), generation: 1, action: format!("close:{close}") }], "the daemon makes the close's attempt, swept under its action id");
+    assert_eq!(done.clone().into_parts().1, [workriver::delivery::Sweep { agent: c.x.id.clone(), generation: 1, action: format!("close:{close}") }], "the daemon makes the close's attempt, swept under its action id");
     assert_eq!(k.row(&close).state, State::Handed);
     let _ = k.on(|d, u| d.swept(u, &c.x.id, 1, &format!("close:{close}")));
     assert_eq!(k.row(&close).state, State::Effect);
@@ -266,7 +266,7 @@ fn a_close_handed_to_a_start_that_died_is_its_sweep_s() {
     let a = take(&k, &c.x.id, 1, &free()).unwrap();
     assert_eq!(a.action, format!("close:{close}"));
     let done = k.on(|d, u| d.dead(u, &c.x.id, 1));
-    assert_eq!(done.sweep, [workriver::delivery::Sweep { agent: c.x.id.clone(), generation: 1, action: a.action.clone() }]);
+    assert_eq!(done.clone().into_parts().1, [workriver::delivery::Sweep { agent: c.x.id.clone(), generation: 1, action: a.action.clone() }]);
     assert_eq!(k.row(&close).state, State::Handed);
     assert!(failed_notices(&k).is_empty());
 }
@@ -427,7 +427,7 @@ fn a_dead_generation_ends_what_waits_of_it_in_the_same_call() {
     assert_eq!(k.row(&thing(&m)).state, State::Moot, "the close's arrival ended it");
     assert_eq!(k.row(&close).state, State::Handed, "the daemon's attempt");
     assert_eq!(k.row(&again).state, State::Waiting, "one close of a generation at a time");
-    assert_eq!(done.sweep, [workriver::delivery::Sweep { agent: c.x.id.clone(), generation: 1, action: format!("close:{close}") }]);
+    assert_eq!(done.clone().into_parts().1, [workriver::delivery::Sweep { agent: c.x.id.clone(), generation: 1, action: format!("close:{close}") }]);
 }
 
 #[test]
@@ -441,7 +441,7 @@ fn what_waits_of_a_dead_generation_goes_with_it_without_a_close() {
     assert_eq!((k.row(&answer).state, k.row(&answer).reason), (State::Moot, Some(Reason::RequestEnded)));
     assert_eq!((k.row(&stop).state, k.row(&stop).reason), (State::Moot, Some(Reason::TurnEnded)));
     assert_eq!(k.row(&thing(&m)).state, State::Waiting, "a message waits for the agent, not a generation");
-    assert!(done.sweep.is_empty());
+    assert!(done.clone().into_parts().1.is_empty());
 }
 
 #[test]
@@ -838,20 +838,32 @@ fn written(k: &Keeper) -> (i64, i64) {
     (count("message"), count("delivery"))
 }
 
+/// The one change of behaviour of step 4 (d): a post and its delivery row are one unit. A
+/// worker's delivery note posts to its teamlead; the message is written, then its delivery
+/// row's insert fails (a trigger of this test's own, with an error no other code raises).
+/// The command fails with that error, and neither the message nor any row is left: had the
+/// row been written in a unit of its own, the message would stay.
 #[test]
-fn a_post_whose_recipient_cannot_be_resolved_fails_whole_and_writes_nothing() {
-    // The place's intent is not here: whether the worker may read the message cannot be
-    // known, so the post and its delivery row, one unit, fail together.
+fn a_post_whose_delivery_row_fails_after_the_message_is_written_fails_whole() {
+    use workriver::work::Kind as TaskKind;
     let k = Keeper::new();
     let c = k.crew();
-    set_row(&k, "intent", c.team.intent.as_str(), false);
+    let w = &k.w;
+    let x = w.n.caller_of(&c.x);
+    let task = w.task(&c.team, TaskKind::Implement, None);
+    let _ = w.work().assign(&c.team.tl, &task, &c.x.id).unwrap();
+    let _ = w.work().start_task(&x, &task).unwrap();
+    let state = |k: &Keeper| k.w.n.raw().query_row("SELECT state FROM task WHERE id = ?1", [task.as_str()], |r| r.get::<_, String>(0)).unwrap();
     let before = written(&k);
-    let r = k.try_post(&c.team.intent, None, Who::System, Recipient::Agent(c.x.id.clone()), "from workriver");
-    assert!(r.is_err(), "{r:?}");
+    w.n.raw().execute_batch("CREATE TRIGGER no_row BEFORE INSERT ON delivery BEGIN SELECT RAISE(ABORT, 'no delivery row, by this test'); END;").unwrap();
+    let r = w.work().deliver(&x, &task, &node::world::note("done"));
+    assert!(r.as_ref().is_err_and(|e| e.to_string().contains("no delivery row, by this test")), "{r:?}");
     assert_eq!(written(&k), before, "no message and no delivery row");
-    set_row(&k, "intent", c.team.intent.as_str(), true);
-    let m = k.post(&c, Who::System, Recipient::Agent(c.x.id.clone()), "from workriver");
-    assert_eq!(k.row(&thing(&m)).state, State::Waiting);
+    assert_eq!(state(&k), "doing", "nor the task's delivery");
+    w.n.raw().execute_batch("DROP TRIGGER no_row;").unwrap();
+    let _ = w.work().deliver(&x, &task, &node::world::note("done")).unwrap();
+    assert_eq!(written(&k), (before.0 + 1, before.1 + 1), "the message and its row");
+    assert_eq!(state(&k), "delivered");
 }
 
 /// A blind review of the crew's team, its task made by the teamlead, and a worker made for

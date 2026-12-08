@@ -1,6 +1,6 @@
 //! The SQLite adapter of `access`: the only code of `access` that names the store, SQL, a
-//! table or a column. Its one table, `token`, is local and unsynced (data.md 6.3), so it is
-//! created here and registered as no synced table.
+//! table or a column. Its one table, `token` (data.md 6.1), is created here and is not
+//! registered.
 
 use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, params};
 use workriver_store::{Sqlite, Table, Unit, View, fault};
@@ -9,7 +9,7 @@ use workriver_unit::{Fault, FaultKind};
 use super::store::{AccessChanged, AccessStore, Bound, Standing, Token};
 use crate::ids::AgentId;
 
-/// The synced tables `access` registers at schema version 1: none.
+/// The tables `access` registers at schema version 1: none.
 pub const V1: &[Table] = &[];
 
 /// Schema version 1 of `access`'s tables.

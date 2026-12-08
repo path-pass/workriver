@@ -376,7 +376,7 @@ impl InputsStore for Sqlite { … }
 - **Under the backend, the store is one database file and its one write connection.** It
   runs the migrations of the registered schema, and when it opens it refuses a database
   whose tables are not the registered shapes: their columns and key, no `WITHOUT ROWID`
-  table, no conflict clause but `ABORT` ([data.md](data.md) section 4 item 4). What a unit
+  table ([data.md](data.md) section 4 item 4). What a unit
   changed is noted, table by table, from SQLite's update hook. Nothing else of a write is
   captured or checked: there are no streams, no packets and no changesets.
 - An owner's logic can do nothing with a `B::Unit` or a `B::View` but hand it to a port's

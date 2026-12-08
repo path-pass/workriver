@@ -421,8 +421,8 @@ impl Sim {
     /// the daemon's (row 18) and is swept; the agent comes back at the next start.
     fn restart(&mut self, a: &AgentId, g: u32) {
         let mut done = self.k.on(|d, u| d.dead(u, a, g));
-        done.sweep.extend(self.k.on(|d, u| d.daemon_take(u, a, g)).sweep);
-        for s in &done.sweep {
+        done.join(self.k.on(|d, u| d.daemon_take(u, a, g)));
+        for s in &done.into_parts().1 {
             let _ = self.k.on(|d, u| d.swept(u, &s.agent, s.generation, &s.action));
         }
         self.swept = Some((a.clone(), g));

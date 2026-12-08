@@ -41,9 +41,6 @@ pub enum SchemaFault {
     Key { registered: Vec<String>, real: Vec<String> },
     /// A `WITHOUT ROWID` table, whose changes SQLite's update hook does not see.
     WithoutRowid,
-    /// A conflict clause other than ABORT: a row a `REPLACE` deletes is not seen by the
-    /// update hook.
-    ConflictPolicy(String),
 }
 
 impl fmt::Display for SchemaFault {
@@ -53,7 +50,6 @@ impl fmt::Display for SchemaFault {
             SchemaFault::Columns { registered, real } => write!(f, "columns {real:?}, registered {registered:?}"),
             SchemaFault::Key { registered, real } => write!(f, "key {real:?}, registered {registered:?}"),
             SchemaFault::WithoutRowid => write!(f, "a WITHOUT ROWID table"),
-            SchemaFault::ConflictPolicy(p) => write!(f, "a conflict clause ON CONFLICT {p}"),
         }
     }
 }

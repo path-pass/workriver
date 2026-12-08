@@ -796,8 +796,9 @@ impl Case {
             })
             .unwrap();
         // As a route does after the unit of its post committed.
-        if !done.more.is_empty() {
-            self.more(done.more);
+        let agents: Vec<_> = done.into_parts().0.into_iter().collect();
+        if !agents.is_empty() {
+            self.more(agents);
         }
         id
     }
@@ -822,7 +823,7 @@ impl Case {
         };
         let d = self.parts().deliveries;
         let done = self.b().write(|u| d.arrive(u, &new)).unwrap();
-        self.more(done.more);
+        self.more(done.into_parts().0);
         new.thing
     }
 

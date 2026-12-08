@@ -85,7 +85,7 @@ const FINDING: Table = Table {
 };
 const NOTE: Table = Table { name: "note", columns: &["id", "created_at", "intent_id", "task_id", "agent_id", "text"], key: &["id"] };
 
-/// The synced tables `work` registers at schema version 1.
+/// The tables `work` registers at schema version 1.
 pub const V1: &[Table] = &[INTENT, TEAM, LINE, TASK, TASK_DEP, EVIDENCE, FINDING, NOTE];
 
 /// Schema version 1 of `work`'s tables.

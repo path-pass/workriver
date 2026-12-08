@@ -41,7 +41,6 @@ use workriver_unit::{Backend, Fault, FaultKind, Read};
 
 use crate::access::chat::{self, Channel, Place, Poster, Scope};
 use crate::access::{Action, AgentRef, BlindTask, Caller, Error, Principal, Role, Row, Sight, Target, TaskRef, Thing, Who, Why, authorize, sight};
-use crate::delivery::Done;
 pub use crate::delivery::More;
 use crate::ids::{AgentId, EvidenceId, FindingId, Fresh, InputId, IntentId, LineId, MachineId, MessageId, NoteId, ProjectId, RepositoryId, TaskId, TeamId, TodoId};
 use crate::merges::{self, MergesStore};
@@ -167,31 +166,32 @@ pub struct NewWorker {
 
 /// The messages `work` posts, each in the unit that writes its record (X9, chat.md 6 and 7),
 /// one method per kind. Each takes who posts ([`Poster`]: the author's chat scope as
-/// `access` builds it, its turn when the entry knows it for certain), the place, and the records the message is about. Each returns the message's
-/// id and what its delivery row, written in the same unit, asks after the commit (nothing
-/// for a post to the user or to nobody). A post chat refuses refuses the command.
+/// `access` builds it, its turn when the entry knows it for certain), the place, and the records the message is about. A post to an
+/// agent or a role returns the message's id and what its delivery row, written in the same
+/// unit, asks after the commit; one to the user or to nobody has no row and returns the id
+/// alone. A post chat refuses refuses the command.
 pub trait Posts<B: Backend>: Send + Sync {
     /// The record card announcing a task in its intent's channel; its thread is the task's.
     /// No recipient.
-    fn task_made(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, task: &TaskId, title: &str) -> Result<(MessageId, Done), Error>;
+    fn task_made(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, task: &TaskId, title: &str) -> Result<MessageId, Error>;
     /// "Assigned to you", in the task's thread, to `agent` (chat.md 6).
-    fn assigned(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, agent: &AgentRef) -> Result<(MessageId, Done), Error>;
+    fn assigned(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, agent: &AgentRef) -> Result<(MessageId, More), Error>;
     /// A delivery note, in the task's thread, to the teamlead.
-    fn delivered(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, note: &str) -> Result<(MessageId, Done), Error>;
+    fn delivered(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, note: &str) -> Result<(MessageId, More), Error>;
     /// The record card of one finding of a review's delivery, in its thread. No recipient.
-    fn finding(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, finding: &Finding) -> Result<(MessageId, Done), Error>;
+    fn finding(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, finding: &Finding) -> Result<MessageId, Error>;
     /// A line's handoff, in the intent's channel, to the manager.
-    fn line_closed(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, line: &LineId, handoff: &str) -> Result<(MessageId, Done), Error>;
+    fn line_closed(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, line: &LineId, handoff: &str) -> Result<(MessageId, More), Error>;
     /// A team's handoff, in the intent's channel, to the manager.
-    fn team_finished(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, team: &TeamId, handoff: &str) -> Result<(MessageId, Done), Error>;
+    fn team_finished(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, team: &TeamId, handoff: &str) -> Result<(MessageId, More), Error>;
     /// A gate that waits, in its thread, to the user.
-    fn gate_waits(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId) -> Result<(MessageId, Done), Error>;
+    fn gate_waits(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId) -> Result<MessageId, Error>;
     /// A delegated intent abandoned, or superseded by `superseded_by`, in its channel, to
     /// the teamlead (W14, W15).
-    fn intent_ended(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, intent: &IntentId, superseded_by: Option<&IntentId>) -> Result<(MessageId, Done), Error>;
+    fn intent_ended(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, intent: &IntentId, superseded_by: Option<&IntentId>) -> Result<(MessageId, More), Error>;
     /// The record card of a started to-do, in the project's channel (decision 134). No
     /// recipient (W18a).
-    fn todo_started(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, todo: &TodoId, text: &str) -> Result<(MessageId, Done), Error>;
+    fn todo_started(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, todo: &TodoId, text: &str) -> Result<MessageId, Error>;
 }
 
 /// `work` over one backend, with what `node` gives it: where it runs and the other modules'
@@ -432,8 +432,8 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         if !delegated {
             return Ok(More::new());
         }
-        let (_, done) = self.posts.intent_ended(unit, by.poster()?, &channel(&intent), &intent.id, superseded_by)?;
-        Ok(done.more)
+        let (_, more) = self.posts.intent_ended(unit, by.poster()?, &channel(&intent), &intent.id, superseded_by)?;
+        Ok(more)
     }
 
     // --- intents (W8-W17) ---
@@ -523,8 +523,8 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         })
     }
 
-    /// W13 `intent start-again`: delegated; the team written by the intent's machine, as
-    /// synced here, is neither `finished` nor `stopped` (nothing starts such a team); it is
+    /// W13 `intent start-again`: delegated; the team written by the intent's machine is
+    /// neither `finished` nor `stopped` (nothing starts such a team); it is
     /// `failed`, or its teamlead is closed or stopped. A teamlead the user closed is the
     /// user's alone to start again, whatever the team's state. Raises `start_try`, which X1
     /// acts on; the user's start also raises `human_try` to it, which a later start by the
@@ -794,11 +794,11 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             if merges::unsettled(self.b, view, id)? {
                 return Err(Error::Invalid(format!("{row}: a merge request of the intent has no result and is not withdrawn").into()));
             }
-            let (message, done) = self.posts.team_finished(unit, by.poster()?, &channel(&intent), &team.id, handoff)?;
+            let (message, more) = self.posts.team_finished(unit, by.poster()?, &channel(&intent), &team.id, handoff)?;
             team.handoff = Some(message.clone());
             team.state = TeamState::Finished;
             self.b.update_team(O, unit, &team)?;
-            Ok((message, done.more))
+            Ok((message, more))
         })
     }
 
@@ -922,11 +922,11 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 return Err(Error::Invalid(format!("{row}: line {} is {:?}, not open", line.no, line.state).into()));
             }
             nonempty("the handoff", handoff)?;
-            let (message, done) = self.posts.line_closed(unit, by.poster()?, &channel(&intent), &line.id, handoff)?;
+            let (message, more) = self.posts.line_closed(unit, by.poster()?, &channel(&intent), &line.id, handoff)?;
             line.handoff = Some(message.clone());
             line.state = LineState::Closed;
             self.b.update_line(O, unit, &line)?;
-            Ok((message, done.more))
+            Ok((message, more))
         })
     }
 
@@ -998,7 +998,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let id = TaskId::new();
             let no = next(self.b.last_task_no(O, view, intent)?, "the intent's task number")?;
             let sys = system()?;
-            let (thread_root, _) = self.posts.task_made(unit, &sys, &channel(&i), &id, &new.title)?;
+            let thread_root = self.posts.task_made(unit, &sys, &channel(&i), &id, &new.title)?;
             let task = Task {
                 id: id.clone(),
                 intent: intent.clone(),
@@ -1111,8 +1111,8 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             }
             task.agent = Some(agent.clone());
             self.b.update_task(O, unit, &task)?;
-            let (_, done) = self.posts.assigned(unit, by.poster()?, &thread(&intent, &task), &task.id, &a.agent)?;
-            Ok(done.more)
+            let (_, more) = self.posts.assigned(unit, by.poster()?, &thread(&intent, &task), &task.id, &a.agent)?;
+            Ok(more)
         })
     }
 
@@ -1133,8 +1133,8 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let a = found("agent", &made, self.others.agent(B::view(unit), &made)?)?;
             task.agent = Some(made.clone());
             self.b.update_task(O, unit, &task)?;
-            let (_, done) = self.posts.assigned(unit, by.poster()?, &thread(&intent, &task), &task.id, &a.agent)?;
-            Ok((made, done.more))
+            let (_, more) = self.posts.assigned(unit, by.poster()?, &thread(&intent, &task), &task.id, &a.agent)?;
+            Ok((made, more))
         })
     }
 
@@ -1173,8 +1173,8 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             task.state = TaskState::Doing;
             self.b.update_task(O, unit, &task)?;
             let Some(to) = &to else { return Ok(More::new()) };
-            let (_, done) = self.posts.assigned(unit, by.poster()?, &thread(&intent, &task), &task.id, to)?;
-            Ok(done.more)
+            let (_, more) = self.posts.assigned(unit, by.poster()?, &thread(&intent, &task), &task.id, to)?;
+            Ok(more)
         })
     }
 
@@ -1204,13 +1204,13 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let agent = task.agent.clone().ok_or_else(|| broken(format!("task {id} is doing with no agent")))?;
             let a = self.others.agent(view, &agent)?.ok_or_else(|| broken(format!("the agent {agent} of task {id} is not here")))?;
             let place = thread(&intent, &task);
-            let (message, done) = self.posts.delivered(unit, by.poster()?, &place, id, &d.note)?;
+            let (message, more) = self.posts.delivered(unit, by.poster()?, &place, id, &d.note)?;
             let mut ids = Vec::new();
             for (n, f) in d.findings.iter().enumerate() {
                 let no = i64::try_from(n).ok().and_then(|n| n.checked_add(1)).ok_or_else(|| broken("too many findings to number".into()))?;
                 let finding = Finding { id: FindingId::new(), task: id.clone(), no, level: f.level, text: f.text.clone(), state: FindingState::Open, decided_note: None, fix_task: None };
                 self.b.insert_finding(O, unit, &finding)?;
-                let (_, _) = self.posts.finding(unit, by.poster()?, &place, id, &finding)?;
+                self.posts.finding(unit, by.poster()?, &place, id, &finding)?;
                 ids.push(finding.id);
             }
             task.state = TaskState::Delivered;
@@ -1219,7 +1219,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             task.asked = Some(a.asked);
             task.ran_model = a.runs_model;
             self.b.update_task(O, unit, &task)?;
-            Ok((ids, done.more))
+            Ok((ids, more))
         })
     }
 
@@ -1309,7 +1309,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 return Ok(false);
             }
             let sys = system()?;
-            let (_, _) = self.posts.gate_waits(unit, &sys, &thread(&intent, &task), id)?;
+            self.posts.gate_waits(unit, &sys, &thread(&intent, &task), id)?;
             task.state = TaskState::Waiting;
             self.b.update_task(O, unit, &task)?;
             Ok(true)
@@ -1393,8 +1393,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> TodoStarts<B> for Work<'_, B> {
 
     fn card(&self, unit: &mut B::Unit<'_>, project: &ProjectId, todo: &TodoId, text: &str) -> Result<MessageId, Error> {
         let sys = system()?;
-        let (card, _) = self.posts.todo_started(unit, &sys, &Place::main(Channel::Project(project.clone())), todo, text)?;
-        Ok(card)
+        self.posts.todo_started(unit, &sys, &Place::main(Channel::Project(project.clone())), todo, text)
     }
 }
 
@@ -1625,7 +1624,7 @@ pub fn team_of<B: WorkStore>(b: &B, view: &B::View<'_>, intent: &IntentId) -> Re
     })
 }
 
-/// Whether a line in `repository` is open, as synced here, for `projects`' W3.
+/// Whether a line in `repository` is open, for `projects`' W3.
 pub fn open_line_in<B: WorkStore>(b: &B, view: &B::View<'_>, repository: &RepositoryId) -> Result<bool, Fault> {
     b.open_line_in(O, view, repository)
 }

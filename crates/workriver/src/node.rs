@@ -93,7 +93,7 @@ const MODULES: &[(&[Table], workriver_store::Step)] = &[
     (agents::sqlite::V1, agents::sqlite::v1),
 ];
 
-/// The synced tables the modules register at version 1.
+/// The tables the modules register at version 1.
 pub fn tables() -> Vec<Table> {
     MODULES.iter().flat_map(|(t, _)| t.iter().copied()).collect()
 }
