@@ -118,7 +118,8 @@ impl Codex {
                     let error = params.pointer("/turn/error").map(wire::words).unwrap_or_else(|| "the turn failed and Codex gave no error".into());
                     facts.push(Fact::Notice { text: error, level: "error".into(), show: true });
                 }
-                let unusable = self.turns.unusable.take().is_some_and(|u| u == turn);
+                // The error of the list is its own turn's: another turn's end leaves it.
+                let unusable = self.turns.unusable.take_if(|u| *u == turn).is_some();
                 if how == HarnessEnd::Failed && unusable && !self.turns.spoke.contains(&turn) && self.turns.tip.as_deref() == Some(turn.as_str()) {
                     self.turns.reverting = true;
                     self.calls.call("thread/revert", json!({"threadId": self.session.thread(), "beforeTurnId": turn}), Call::Revert, out);

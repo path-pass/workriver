@@ -769,6 +769,25 @@ fn a_failed_turn_that_is_not_the_tip_is_not_reverted() {
     assert!(l.calls("thread/revert").is_empty());
 }
 
+/// The error of the list is its own turn's (section 10; the order chosen here): an error read
+/// for the tip `t2`, then the late end of `t1`, which leaves `t2`'s error; `t2`'s failed end
+/// then reverts `t2`. Red: another turn's end taking the error, so the tip that failed with no
+/// output stays in the thread.
+#[test]
+fn the_error_of_the_list_is_taken_by_its_own_turn_s_end_alone() {
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    l.prompt("p1", "hello");
+    l.started_as("t1");
+    l.line(echo("started", "p1", "t1"));
+    l.line(started("t2"));
+    l.line(error_of("t2", usage_limit()));
+    l.line(completed("t1", "completed"));
+    assert!(l.calls("thread/revert").is_empty(), "t1 is no failed turn of the list");
+    l.line(failed_with("t2", usage_limit()));
+    assert_eq!(l.calls("thread/revert").pop().map(|c| c["params"].clone()), Some(json!({"threadId": "th1", "beforeTurnId": "t2"})));
+}
+
 /// While a revert has no reply the adapter writes no `turn/start`: the try's write is held, and
 /// written when the reply comes. Red: the retry written into the revert's round trip.
 #[test]

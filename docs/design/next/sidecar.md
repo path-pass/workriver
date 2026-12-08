@@ -2633,8 +2633,9 @@ measured with 0.174.0 on a local stand-in of the model). A failed prompt stays i
 thread, so each try after it would put one more copy of the message before the model. The
 Codex adapter removes it, and nothing of the core, the frames or the trait knows:
 
-- **When.** A turn ended failed with an error of the list (8.2), the adapter gave no
-  `ModelOutput` for it, and it is still the tip: the adapter named no turn after it. Then
+- **When.** A turn ended failed with an error of the list (8.2) read for that turn (the
+  end of another turn leaves it), the adapter gave no `ModelOutput` for it, and it is still
+  the tip: the adapter named no turn after it. Then
   it writes `thread/revert {threadId, beforeTurnId: that turn}`. `beforeTurnId` removes
   that turn and every later one, and Codex can start a turn by itself (5.4): a turn that is
   no longer the tip is not reverted, and the try after it adds one copy.
