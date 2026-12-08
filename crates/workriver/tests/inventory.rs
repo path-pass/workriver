@@ -115,7 +115,6 @@ const REACTIONS: &[(&str, Reaction)] = &[
     ("X5", R::AcceptInput),
     ("X6", R::Dispatch),
     ("X7", R::Reconcile),
-    ("X8", R::HandMessage),
     ("X9", R::PostForRecord),
     ("X10", R::RecoverAgent),
     ("X11", R::CompleteLaunch),
