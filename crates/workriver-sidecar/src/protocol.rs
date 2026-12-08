@@ -56,8 +56,7 @@ pub enum Done {
     /// The echo was read: the harness took the prompt, in this turn (the sidecar's span,
     /// 4.5). "Taken", not "took effect": that is [`ToDaemon::Used`].
     Prompted { turn: u32 },
-    /// The interrupt of that turn was written. Whether it stopped it is the turn's end
-    /// (`turn_ended`'s `stopped_by`).
+    /// The interrupt of that turn was written. Whether it stopped it is the turn's end.
     Interrupted { turn: u32 },
     /// Nothing was written for the stop: its turn was not running when the stop was read
     /// (its object went first). A reply "nothing to interrupt" to an interrupt that was
@@ -110,14 +109,6 @@ pub enum TurnHow {
     Interrupted,
     /// The harness died or was closed while the span ran: how its last turn ended is not
     /// known (delivery.md 5.1, row 23).
-    Unknown,
-}
-
-/// Whether the sidecar saw every post of a turn (chat.md 3.2).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Posts {
-    Complete,
     Unknown,
 }
 
@@ -313,16 +304,8 @@ pub enum ToDaemon {
     },
     /// A span's end. It names no prompt: it is evidence for every delivery taken in that
     /// turn, a message by the turn its echo named, a stop by the turn it stops (delivery.md
-    /// B3). `stopped_by` names the stop whose interrupt ended it, if one did; `how` is
-    /// `unknown` when the harness died or was closed while the span ran.
-    TurnEnded {
-        seq: u64,
-        turn: u32,
-        how: TurnHow,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        stopped_by: Option<String>,
-        posts: Posts,
-    },
+    /// B3). `how` is `unknown` when the harness died or was closed while the span ran.
+    TurnEnded { seq: u64, turn: u32, how: TurnHow },
     /// The model's first output after that prompt's echo, in the harness turn of the echo
     /// (5.2): the message took effect (decision 107). At most one per prompt; `turn` is the
     /// span.
@@ -473,34 +456,8 @@ pub enum FromDaemon {
     Ask { request: Request },
     /// Once per binding, after its first `owed`: send what follows this position (3.5).
     Events { after: u64 },
-    /// Then the daemon closes the connection (3.2).
-    Refused {
-        reason: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        speaks: Option<Vec<u32>>,
-        /// `close`, `after_turn` or `stay`; read with [`FromDaemon::then`].
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        then: Option<String>,
-    },
-}
-
-/// What a refused sidecar does next (3.2, D10).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Then {
-    /// Also: absent, or a value this version does not know.
-    Close,
-    AfterTurn,
-    Stay,
-}
-
-impl Then {
-    pub fn read(then: Option<&str>) -> Then {
-        match then {
-            Some("after_turn") => Then::AfterTurn,
-            Some("stay") => Then::Stay,
-            _ => Then::Close,
-        }
-    }
+    /// Then the daemon closes the connection, and the sidecar closes too (3.2).
+    Refused { reason: String },
 }
 
 impl FromDaemon {
@@ -517,9 +474,8 @@ impl FromDaemon {
     /// (no `action` or `generation` this version can read): they are left out of the set,
     /// so that one does not hide the rest, and the caller logs them (3.2).
     ///
-    /// `refused` is read leniently: whatever its `reason` and `speaks` are, the frame is a
-    /// refusal, and a `then` that is not exactly `after_turn` or `stay` is `close` (3.2,
-    /// D10): a refusal this version cannot read whole is still carried out.
+    /// `refused` is read leniently: whatever its `reason` is, the frame is a refusal (3.2):
+    /// a refusal this version cannot read whole is still carried out.
     pub fn decode_counting(text: &str) -> (Decoded<FromDaemon>, usize) {
         let Ok(mut v) = serde_json::from_str::<Value>(text) else {
             return (Decoded::Unknown { method: None, seq: None }, 0);
@@ -540,21 +496,11 @@ impl FromDaemon {
                     Some(other) => other.to_string(),
                     None => String::new(),
                 };
-                let speaks = p.get("speaks").and_then(|s| serde_json::from_value::<Vec<u32>>(s.clone()).ok());
-                let then = p.get("then").and_then(Value::as_str).map(str::to_owned);
-                return (Decoded::Known(FromDaemon::Refused { reason, speaks, then }), 0);
+                return (Decoded::Known(FromDaemon::Refused { reason }), 0);
             }
             _ => {}
         }
         (decode_value(v), dropped)
-    }
-
-    /// For a `refused`: what to do next.
-    pub fn then(&self) -> Option<Then> {
-        match self {
-            FromDaemon::Refused { then, .. } => Some(Then::read(then.as_deref())),
-            _ => None,
-        }
     }
 }
 

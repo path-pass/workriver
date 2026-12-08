@@ -132,8 +132,6 @@ impl Sidecars {
             harness_path,
             model: l.model.clone(),
             dir: PathBuf::from(&l.dir),
-            // Every agent starts under `auto`, no setting's (sidecar.md 5.1).
-            approvals: "auto".into(),
             resume: l.resume.clone(),
             daemon: format!("ws://127.0.0.1:{}/api/sidecar", self.s.port),
             home: self.s.data.clone(),

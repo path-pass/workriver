@@ -41,7 +41,7 @@ fn launched(rt: &Sidecars, agent: &AgentId, generation: u32) {
     for d in [dir.parent().unwrap(), dir.as_path()] {
         std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
-    let l = wl::Launch { protocol: 1, agent: agent.as_str().into(), generation, role: "worker".into(), name: "w".into(), harness: "codex".into(), harness_path: "/bin/echo".into(), model: None, dir: "/".into(), approvals: "ask".into(), resume: None, daemon: "ws://127.0.0.1:0/api/sidecar".into(), home: "/".into(), port: 0, path: String::new(), marker: String::new(), guide: None };
+    let l = wl::Launch { protocol: 1, agent: agent.as_str().into(), generation, role: "worker".into(), name: "w".into(), harness: "codex".into(), harness_path: "/bin/echo".into(), model: None, dir: "/".into(), resume: None, daemon: "ws://127.0.0.1:0/api/sidecar".into(), home: "/".into(), port: 0, path: String::new(), marker: String::new(), guide: None };
     std::fs::write(dir.join(wl::LAUNCH_FILE), serde_json::to_vec(&l).unwrap()).unwrap();
 }
 

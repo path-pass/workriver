@@ -282,7 +282,6 @@ pub fn launch(generation: u32, harness: &Path, daemon: &str, dir: &Path) -> Laun
         harness_path: harness.to_path_buf(),
         model: None,
         dir: dir.to_path_buf(),
-        approvals: "ask".into(),
         resume: None,
         daemon: daemon.into(),
         home: dir.to_path_buf(),

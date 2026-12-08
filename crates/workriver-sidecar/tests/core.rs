@@ -152,12 +152,7 @@ fn a_stop_acts_when_read() {
     r.harness(json!({"t": "interrupted", "turn": "h1"}));
     assert_eq!(r.outcomes("order:o1"), vec![How::Done(Done::Interrupted { turn: 1 })]);
     r.harness(json!({"t": "ended", "turn": "h1", "how": "interrupted"}));
-    match &r.turn_ends()[..] {
-        [ToDaemon::TurnEnded { turn: 1, how: TurnHow::Interrupted, stopped_by, .. }] => {
-            assert_eq!(stopped_by.as_deref(), Some("order:o1"));
-        }
-        other => panic!("{other:?}"),
-    }
+    assert!(matches!(&r.turn_ends()[..], [ToDaemon::TurnEnded { turn: 1, how: TurnHow::Interrupted, .. }]), "{:?}", r.turn_ends());
     // A second stop of a span that ended: nothing written, already ended.
     r.clear();
     r.ask(stop("order:o2", 1, 1));
@@ -183,16 +178,16 @@ fn a_second_stop_of_a_span_writes_nothing_and_is_not_held() {
 }
 
 #[test]
-fn a_stop_written_is_interrupted_whatever_ends_its_turn_and_the_end_says_by_whom() {
+fn a_stop_written_is_interrupted_whatever_ends_its_turn() {
     // Decision 120: the interrupt went out and the turn ended another way. The outcome says
-    // it was written; the turn's end, with no `stopped_by`, says it did not end the turn.
+    // it was written; the turn's end says how the turn ended.
     let mut r = Rig::new(1);
     r.up();
     r.harness(json!({"t": "started", "turn": "h1"}));
     r.ask(stop("order:o1", 1, 1));
     r.harness(json!({"t": "ended", "turn": "h1", "how": "completed"}));
     assert_eq!(r.outcomes("order:o1"), vec![How::Done(Done::Interrupted { turn: 1 })]);
-    assert!(matches!(&r.turn_ends()[..], [ToDaemon::TurnEnded { how: TurnHow::Finished, stopped_by: None, .. }]));
+    assert!(matches!(&r.turn_ends()[..], [ToDaemon::TurnEnded { how: TurnHow::Finished, .. }]));
     // And a stop written when the harness dies is in doubt (decision 121).
     let mut r = Rig::new(1);
     r.up();
@@ -317,7 +312,7 @@ fn a_stop_given_before_the_harness_named_its_turn_is_handed_once_it_does() {
     r.harness(json!({"t": "interrupted", "turn": "h1"}));
     assert_eq!(r.outcomes("order:o1"), vec![How::Done(Done::Interrupted { turn: 1 })]);
     r.harness(json!({"t": "ended", "turn": "h1", "how": "interrupted"}));
-    assert!(matches!(&r.turn_ends()[..], [ToDaemon::TurnEnded { turn: 1, how: TurnHow::Interrupted, stopped_by: Some(s), .. }] if s == "order:o1"), "{:?}", r.turn_ends());
+    assert!(matches!(&r.turn_ends()[..], [ToDaemon::TurnEnded { turn: 1, how: TurnHow::Interrupted, .. }]), "{:?}", r.turn_ends());
     assert_eq!(last_take(&r), Some((true, None)));
 }
 
@@ -533,69 +528,18 @@ fn an_owed_withdraws_nothing_and_acts_on_what_it_has_no_row_for() {
 }
 
 #[test]
-fn refused_then_close_closes_at_once() {
-    for then in [Some("close"), None, Some("later")] {
-        let mut r = Rig::new(1);
-        r.up();
-        r.owed(vec![prompt("prompt:m1/human", 1, "hold")]);
-        r.frame(FromDaemon::Refused { reason: "protocol".into(), speaks: Some(vec![2]), then: then.map(str::to_owned) });
-        assert!(r.effects.iter().any(|e| matches!(e, Effect::EndHarness { .. })), "{then:?}");
-        r.step(Input::Disconnected);
-        assert!(r.effects.iter().any(|e| matches!(e, Effect::Reconnect(Retry::Never))));
-        r.step(Input::Ended { reason: None, group: CloseOutcome::default(), unlisted: false, left: std::time::Duration::from_secs(5) });
-        assert_eq!(r.exited, Some(0));
-        let rd = Reader::open(&r.path).unwrap();
-        assert!(rd.page(workriver_sidecar::file::Page::End, 10).unwrap().iter().any(|i| i.row().is_some_and(|row| row.kind == "closed")));
-    }
-}
-
-#[test]
-fn refused_then_after_turn_closes_when_nothing_is_under_way() {
-    let mut r = Rig::new(1);
-    r.up();
-    r.owed(vec![prompt("prompt:m1/human", 1, "slow")]);
-    r.harness(json!({"t": "started", "turn": "h1"}));
-    r.harness(json!({"t": "echo", "id": "prompt:m1/human", "turn": "h1"}));
-    r.frame(FromDaemon::Refused { reason: "protocol".into(), speaks: None, then: Some("after_turn".into()) });
-    r.step(Input::Disconnected);
-    assert!(!r.effects.iter().any(|e| matches!(e, Effect::EndHarness { .. })));
-    // Goes on without a daemon: records everything, takes nothing.
-    r.clear();
-    r.harness(json!({"t": "say", "text": "working"}));
-    r.harness(json!({"t": "ended", "turn": "h1", "how": "completed"}));
-    assert!(r.effects.iter().any(|e| matches!(e, Effect::EndHarness { .. })));
-    assert!(!r.sent.iter().any(|f| matches!(f, ToDaemon::Take { .. })));
-
-    // A request that opens while it waits: it closes at once.
-    let mut r = Rig::new(1);
-    r.up();
-    r.owed(vec![prompt("prompt:m1/human", 1, "slow")]);
-    r.harness(json!({"t": "started", "turn": "h1"}));
-    r.frame(FromDaemon::Refused { reason: "protocol".into(), speaks: None, then: Some("after_turn".into()) });
-    assert!(!r.effects.iter().any(|e| matches!(e, Effect::EndHarness { .. })));
-    r.harness(json!({"t": "request", "req": 1, "turn": "h1", "kind": "command", "options": ["accept"]}));
-    assert!(r.effects.iter().any(|e| matches!(e, Effect::EndHarness { .. })));
-
-    // Nothing under way when refused: at once.
-    let mut r = Rig::new(1);
-    r.up();
-    r.frame(FromDaemon::Refused { reason: "protocol".into(), speaks: None, then: Some("after_turn".into()) });
-    assert!(r.effects.iter().any(|e| matches!(e, Effect::EndHarness { .. })));
-}
-
-#[test]
-fn refused_then_stay_changes_nothing_and_tries_again_slowly() {
+fn a_refusal_closes_at_once() {
     let mut r = Rig::new(1);
     r.up();
     r.owed(vec![prompt("prompt:m1/human", 1, "hold")]);
-    r.harness(json!({"t": "started", "turn": "h1"}));
-    r.clear();
-    r.frame(FromDaemon::Refused { reason: "protocol".into(), speaks: Some(vec![2]), then: Some("stay".into()) });
+    r.frame(FromDaemon::Refused { reason: "protocol".into() });
+    assert!(r.effects.iter().any(|e| matches!(e, Effect::EndHarness { .. })));
     r.step(Input::Disconnected);
-    assert!(!r.effects.iter().any(|e| matches!(e, Effect::EndHarness { .. } | Effect::Exit(_))));
-    assert!(r.effects.iter().any(|e| matches!(e, Effect::Reconnect(Retry::Slowly))));
-    r.harness(json!({"t": "ended", "turn": "h1", "how": "completed"}));
-    assert!(!r.effects.iter().any(|e| matches!(e, Effect::EndHarness { .. } | Effect::Exit(_))));
+    assert!(r.effects.iter().any(|e| matches!(e, Effect::Reconnect(Retry::Never))));
+    r.step(Input::Ended { reason: None, group: CloseOutcome::default(), unlisted: false, left: std::time::Duration::from_secs(5) });
+    assert_eq!(r.exited, Some(0));
+    let rd = Reader::open(&r.path).unwrap();
+    assert!(rd.page(workriver_sidecar::file::Page::End, 10).unwrap().iter().any(|i| i.row().is_some_and(|row| row.kind == "closed")));
 }
 
 #[test]
@@ -771,22 +715,6 @@ fn a_reply_to_an_older_interrupt_settles_no_later_stop() {
     assert!(r.outcomes("prompt:m2/human").is_empty(), "a stale reply cleared the prompt");
     r.harness(json!({"t": "interrupted", "turn": "h2"}));
     assert_eq!(r.outcomes("order:s2"), vec![How::Done(Done::Interrupted { turn: 2 })]);
-}
-
-#[test]
-fn a_sidecar_refused_with_stay_takes_nothing_until_a_compatible_daemon_binds() {
-    let mut r = Rig::new(1);
-    r.up();
-    r.frame(FromDaemon::Refused { reason: "protocol".into(), speaks: Some(vec![2]), then: Some("stay".into()) });
-    r.step(Input::Disconnected);
-    r.clear();
-    r.harness(json!({"t": "started", "turn": "h1"}));
-    r.harness(json!({"t": "ended", "turn": "h1", "how": "completed"}));
-    r.step(Input::Connected);
-    assert!(!r.sent.iter().any(|f| matches!(f, ToDaemon::Take { .. })));
-    r.owed(vec![]);
-    r.frame(FromDaemon::Events { after: 0 });
-    assert!(matches!(r.sent.last(), Some(ToDaemon::Take { free: true, .. })), "{:?}", r.sent.last());
 }
 
 #[test]
@@ -992,7 +920,7 @@ fn a_close_fences_the_harness_before_anything_of_it_is_committed() {
                 r.step(Input::Signal);
             }
             _ => {
-                r.frame(FromDaemon::Refused { reason: "protocol".into(), speaks: None, then: None });
+                r.frame(FromDaemon::Refused { reason: "protocol".into() });
             }
         }
         let fence = r.effects.iter().position(|e| matches!(e, Effect::Fence)).unwrap_or_else(|| panic!("{by}: no fence: {:?}", r.effects));
@@ -1311,7 +1239,7 @@ fn a_sidecar_that_is_not_bound_acts_on_no_request() {
     // an `ask` and an `owed` alike.
     let mut r = Rig::new(1);
     r.up();
-    r.frame(FromDaemon::Refused { reason: "older".into(), speaks: None, then: Some("stay".into()) });
+    r.frame(FromDaemon::Refused { reason: "older".into() });
     r.clear();
     r.ask(prompt("prompt:m1/human", 1, "quick"));
     r.ask(stop("order:s1", 1, 1));
@@ -1320,11 +1248,6 @@ fn a_sidecar_that_is_not_bound_acts_on_no_request() {
     assert!(r.written.is_empty(), "{:?}", r.written);
     assert!(r.sent.is_empty(), "{:?}", r.sent);
     assert_eq!(Reader::evidence_at(&r.path, 1, "prompt:m1/human"), Evidence::NoMark(None));
-    // A new binding is admitted by its `owed`, which is acted on like any request.
-    r.step(Input::Disconnected);
-    r.step(Input::Connected);
-    r.owed(vec![prompt("prompt:m1/human", 1, "quick")]);
-    assert_eq!(r.prompt_writes("prompt:m1/human"), 1);
 }
 
 #[test]
@@ -1777,25 +1700,6 @@ fn h1_a_request_that_holds_nothing_changes_nothing_under_way() {
     offers(&mut r, 6, Some("h9"), None);
     assert!(rows_of(&r, false).iter().filter(|x| x.kind == "turn" && x.body["phase"] == "started").count() == 1);
     assert_eq!(take_free(&r), Some(true));
-
-    // `after_turn`: the refusal read while such a request is open and a turn runs; the
-    // close comes when the turn ends, not for the request.
-    for order in ["request first", "refusal first"] {
-        let mut r = Rig::new(1);
-        r.up();
-        r.harness(json!({"t": "started", "turn": "h1"}));
-        let offer = json!({"t": "request", "req": 5, "turn": "h1", "kind": "denied", "options": ["approve_retry"], "holds": false});
-        if order == "request first" {
-            r.harness(offer.clone());
-        }
-        r.frame(FromDaemon::Refused { reason: "protocol".into(), speaks: None, then: Some("after_turn".into()) });
-        if order == "refusal first" {
-            r.harness(offer);
-        }
-        assert!(!r.effects.iter().any(|e| matches!(e, Effect::EndHarness { .. })), "{order}");
-        r.harness(json!({"t": "ended", "turn": "h1", "how": "completed"}));
-        assert!(r.effects.iter().any(|e| matches!(e, Effect::EndHarness { .. })), "{order}");
-    }
 }
 
 #[test]
@@ -1987,58 +1891,6 @@ fn h7_a_resolved_request_with_an_answer_written_holds_nothing() {
     r.harness(json!({"t": "resolved", "req": 8}));
     assert_eq!(settled_of(&r, other), vec![Settled::Withdrawn]);
     assert_eq!(r.turn_ends().len(), 1);
-}
-
-#[test]
-fn h8_a_refusal_with_after_turn_and_an_answer_written() {
-    // A refused sidecar sends nothing: the outcomes are read from its file.
-    let outcomes = |r: &Rig, action: &str| -> Vec<How> {
-        rows_of(r, false).into_iter().filter(|x| x.kind == "outcome" && x.body["action"] == action).map(|x| serde_json::from_value(x.body["how"].clone()).unwrap()).collect()
-    };
-    let refuse = |r: &mut Rig| r.frame(FromDaemon::Refused { reason: "protocol".into(), speaks: None, then: Some("after_turn".into()) });
-    let closes = |r: &Rig| r.effects.iter().any(|e| matches!(e, Effect::EndHarness { .. }));
-    // (a) A request that holds, an answer written, a turn runs: the close at once.
-    let mut r = Rig::new(1);
-    r.up();
-    r.harness(json!({"t": "started", "turn": "h1"}));
-    let seq = asks(&mut r, 7, Some("h1"));
-    r.ask(answer("order:a1", 1, seq, "accept"));
-    r.clear();
-    refuse(&mut r);
-    assert!(closes(&r));
-    assert_eq!(settled_of(&r, seq), vec![Settled::Gone]);
-    assert_eq!(outcomes(&r, "order:a1"), vec![How::InDoubt(Doubt::Gone)]);
-    assert!(!r.sent.iter().any(|f| matches!(f, ToDaemon::Take { .. })));
-    // (b) Its `resolved` read while the turn runs: the refusal does not close; the turn's
-    // end does; a late `unproved` does nothing.
-    let mut r = Rig::new(1);
-    r.up();
-    r.harness(json!({"t": "started", "turn": "h1"}));
-    let seq = asks(&mut r, 7, Some("h1"));
-    r.ask(answer("order:a1", 1, seq, "accept"));
-    r.harness(json!({"t": "resolved", "req": 7}));
-    r.clear();
-    refuse(&mut r);
-    assert!(!closes(&r));
-    r.harness(json!({"t": "ended", "turn": "h1", "how": "completed"}));
-    assert!(closes(&r));
-    assert_eq!(settled_of(&r, seq), vec![Settled::Gone]);
-    assert_eq!(outcomes(&r, "order:a1"), vec![How::InDoubt(Doubt::Gone)]);
-    r.harness(json!({"t": "unproved", "instance": 1}));
-    assert_eq!(outcomes(&r, "order:a1"), vec![How::InDoubt(Doubt::Gone)]);
-    assert!(!r.sent.iter().any(|f| matches!(f, ToDaemon::Take { .. })));
-    // (c) The refusal while a turn runs and nothing is open; then a request that holds: the
-    // close at once.
-    let mut r = Rig::new(1);
-    r.up();
-    r.harness(json!({"t": "started", "turn": "h1"}));
-    refuse(&mut r);
-    r.clear();
-    r.harness(json!({"t": "request", "req": 7, "turn": "h1", "kind": "command", "options": ["accept"]}));
-    let seq = rows_of(&r, false).into_iter().find(|x| x.kind == "request").unwrap().seq;
-    assert!(closes(&r));
-    assert_eq!(settled_of(&r, seq), vec![Settled::Gone]);
-    assert!(!r.sent.iter().any(|f| matches!(f, ToDaemon::Take { .. })));
 }
 
 /// A rig of `generation` on `path` whose launch has the guide `hash`, and resumes `resume`.

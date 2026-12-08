@@ -4,10 +4,6 @@
   "params": {
     "reason": {
       "code": "protocol"
-    },
-    "speaks": [
-      "2.1"
-    ],
-    "then": "close"
+    }
   }
 }

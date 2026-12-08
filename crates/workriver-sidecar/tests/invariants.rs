@@ -199,7 +199,7 @@ struct History {
     /// The input being given came from `owed`, or delivered a prompt in flight: a prompt it
     /// writes may join a running turn (sidecar.md 15.6).
     late_ask: bool,
-    /// Refused with a `then` other than `stay`: it takes nothing again.
+    /// Refused: it takes nothing again.
     no_take: bool,
     /// The present connection was refused: it binds nothing, and carries nothing more.
     refused_here: bool,
@@ -891,12 +891,9 @@ impl History {
             28 if self.rng.u8(..8) == 0 => self.harness_dies(),
             29 if self.rng.u8(..10) == 0 => self.input(Input::Signal),
             30 if self.rng.u8(..4) == 0 && self.connected && self.events_sent => {
-                let then = ["close", "after_turn", "stay", "unknown"][self.rng.usize(..4)];
-                self.input(Input::Frame(FromDaemon::Refused { reason: "protocol".into(), speaks: Some(vec![2]), then: Some(then.into()) }));
+                self.input(Input::Frame(FromDaemon::Refused { reason: "protocol".into() }));
                 self.refused_here = true;
-                if then != "stay" {
-                    self.no_take = true;
-                }
+                self.no_take = true;
                 self.disconnect();
             }
             31 if self.rng.u8(..12) == 0 && self.h.leader && !self.h.closed_its_input && self.fence.is_none() => {
@@ -1543,7 +1540,7 @@ fn expected_notice(r: &Row) -> Option<Value> {
         "stopped" => json!({"method": "stopped", "seq": r.seq}),
         "quota" => json!({"method": "quota", "seq": r.seq}),
         "outcome" => json!({"method": "outcome", "seq": r.seq, "action": b["action"], "how": b["how"]}),
-        "turn" if b["phase"] == "ended" => json!({"method": "turn_ended", "seq": r.seq, "turn": r.turn, "stopped_by": b["stopped_by"]}),
+        "turn" if b["phase"] == "ended" => json!({"method": "turn_ended", "seq": r.seq, "turn": r.turn}),
         "request" => json!({"method": "pending_added", "seq": r.seq, "request": r.seq, "kind": b["kind"]}),
         "settled" => json!({"method": "pending_settled", "seq": r.seq, "request": b["request"], "how": b["how"]}),
         "notice" if b["show"] == true => json!({"method": "notice", "seq": r.seq}),
@@ -1561,7 +1558,7 @@ fn shape(f: &Value) -> Value {
     match method {
         "state" => json!({"method": method, "seq": p["seq"], "state": p["state"], "turn": p["turn"]}),
         "outcome" => json!({"method": method, "seq": p["seq"], "action": p["action"], "how": p["how"]}),
-        "turn_ended" => json!({"method": method, "seq": p["seq"], "turn": p["turn"], "stopped_by": p["stopped_by"]}),
+        "turn_ended" => json!({"method": method, "seq": p["seq"], "turn": p["turn"]}),
         "pending_added" => json!({"method": method, "seq": p["seq"], "request": p["request"], "kind": p["kind"]}),
         "pending_settled" => json!({"method": method, "seq": p["seq"], "request": p["request"], "how": p["how"]}),
         "used" => json!({"method": method, "seq": p["seq"], "action": p["action"], "turn": p["turn"]}),

@@ -83,8 +83,6 @@ pub struct Limits {
     /// The harness deduplicates prompts by their action id. With no sidecar restart no path
     /// of N2 uses it.
     pub deduplicates: bool,
-    /// A post's turn is certain, so a turn's end can say its posts are complete (5.7).
-    pub posts_certain: bool,
 }
 
 /// How a harness turn ended, as the harness says.

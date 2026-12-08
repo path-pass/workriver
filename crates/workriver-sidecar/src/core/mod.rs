@@ -18,11 +18,11 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::adapter::{Adapter, Command, Limits, Offer, Out};
+use crate::adapter::{Adapter, Command, Offer, Out};
 use crate::file::{Action, FRAME, Loaded, Row, Step, Tx};
 use crate::launch::Launch;
 use crate::protocol::{
-    CloseOutcome, Doubt, Done, FromDaemon, Hello, How, Live, Pending, Posts, PROTOCOL, QuotaMark, Request, Then, ToDaemon, TurnHow, Unwritten, What,
+    CloseOutcome, Doubt, Done, FromDaemon, Hello, How, Live, Pending, PROTOCOL, QuotaMark, Request, ToDaemon, TurnHow, Unwritten, What,
 };
 
 use crate::notice::{notice_of, pending_of};
@@ -109,9 +109,9 @@ pub enum Timer {
 pub enum Retry {
     /// 250 ms doubling to 5 s, with jitter, without limit (2.5).
     Soon,
-    /// Every 60 s (2.5: a token ended with a harness running; `refused` with `stay`).
+    /// Every 60 s (2.5: a token ended with a harness running).
     Slowly,
-    /// Not again (`refused` with `close` or `after_turn`).
+    /// Not again (`refused`).
     Never,
 }
 
@@ -244,7 +244,6 @@ struct Closing {
 pub struct Core {
     launch: Launch,
     adapter: Box<dyn Adapter>,
-    limits: Limits,
     /// The time of the input being handled.
     at: String,
     effects: Vec<Effect>,
@@ -325,7 +324,7 @@ pub struct Core {
     quota: Option<QuotaMark>,
 
     link: Link,
-    refused: Option<Then>,
+    refused: bool,
     closing: Option<Closing>,
     /// An exit that waits for the connection to take every notice up to the head.
     exit_pending: Option<i32>,
@@ -342,12 +341,10 @@ pub struct Core {
 impl Core {
     /// The core of `launch`'s generation over what its file holds.
     pub fn new(launch: Launch, adapter: Box<dyn Adapter>, loaded: Loaded) -> Core {
-        let limits = adapter.limits();
         let generation = launch.generation;
         let mut core = Core {
             launch,
             adapter,
-            limits,
             at: String::new(),
             effects: Vec::new(),
             seq: loaded.head,
@@ -391,7 +388,7 @@ impl Core {
             state: None,
             quota: None,
             link: Link::Down,
-            refused: None,
+            refused: false,
             closing: None,
             exit_pending: None,
             budget: None,
@@ -755,11 +752,7 @@ impl Core {
         if self.exit_pending.is_some() {
             return self.exit_now();
         }
-        let retry = match self.refused {
-            Some(Then::Stay) => Retry::Slowly,
-            Some(_) => Retry::Never,
-            None => Retry::Soon,
-        };
+        let retry = if self.refused { Retry::Never } else { Retry::Soon };
         self.effects.push(Effect::Reconnect(retry));
     }
 
@@ -795,22 +788,13 @@ impl Core {
                     self.out(out, None);
                 }
             }
-            FromDaemon::Refused { reason, then, .. } => {
-                let then = Then::read(then.as_deref());
-                self.log(format!("refused by the daemon ({reason}); then {then:?}"));
-                self.refused = Some(then);
+            FromDaemon::Refused { reason } => {
+                self.log(format!("refused by the daemon ({reason}): closing"));
+                self.refused = true;
                 if !matches!(self.link, Link::Down) {
                     self.link = Link::Refused;
                 }
-                match then {
-                    Then::Close => self.close(None),
-                    Then::AfterTurn => {
-                        if self.waited_on() || !self.under_way() {
-                            self.close(None);
-                        }
-                    }
-                    Then::Stay => {}
-                }
+                self.close(None);
             }
         }
     }
@@ -832,15 +816,11 @@ impl Core {
 
     fn owed(&mut self, requests: Vec<Request>) {
         // An `owed` is the daemon's word that this connection is a binding: it binds a
-        // connection that sent its `hello` and was not refused, and a refusal to stay was for
-        // the one before.
+        // connection that sent its `hello` and was not refused.
         match self.link {
             Link::Hello => self.link = Link::Bound { cursor: None },
             Link::Bound { .. } => {}
             Link::Down | Link::Refused => return self.log("an owed on a connection that is not to be bound: nothing is done".into()),
-        }
-        if self.refused == Some(Then::Stay) {
-            self.refused = None;
         }
         // What was handed to this generation and has not ended, once per binding, in the
         // keeper's order (B6; the sidecar does not order): one it has a row for is never acted
@@ -904,7 +884,7 @@ impl Core {
     /// handed, so that the daemon reads the situation after what led to it.
     fn take(&mut self) {
         let Link::Bound { cursor: Some(cursor) } = self.link else { return };
-        if self.refused.is_some() || self.exit_status.is_some() || self.exit_pending.is_some() || self.unacked() >= WINDOW {
+        if self.refused || self.exit_status.is_some() || self.exit_pending.is_some() || self.unacked() >= WINDOW {
             return;
         }
         if self.notices.partition_point(|(s, _)| *s <= cursor) != self.notices.partition_point(|(s, _)| *s <= self.committed) {
@@ -1117,9 +1097,6 @@ impl Core {
     fn settled_something(&mut self) {
         self.end_span();
         self.update_state();
-        if self.refused == Some(Then::AfterTurn) && self.closing.is_none() && !self.under_way() {
-            self.close(None);
-        }
     }
 
     fn end_span(&mut self) {
@@ -1131,8 +1108,7 @@ impl Core {
         self.interrupt_written(&span);
         let end = span.last_end();
         let how = if end.is_some_and(|e| e.how == crate::adapter::HarnessEnd::Interrupted) { TurnHow::Interrupted } else { TurnHow::Finished };
-        let stopped_by = if how == TurnHow::Interrupted { span.interrupt.clone() } else { None };
-        self.report_end(span.turn, how, stopped_by, end.and_then(|e| e.usage.clone()), end.and_then(|e| e.diff.clone()));
+        self.report_end(span.turn, how, end.and_then(|e| e.usage.clone()), end.and_then(|e| e.diff.clone()));
     }
 
     /// The span's interrupt, if one was written and has no outcome yet, gets "interrupted":
@@ -1147,11 +1123,10 @@ impl Core {
 
     /// A span's end, reported once. It names no prompt: the keeper joins it to what was
     /// taken in that turn (delivery.md B3).
-    fn report_end(&mut self, turn: u32, how: TurnHow, stopped_by: Option<String>, usage: Option<Value>, diff: Option<Value>) {
-        let posts = if self.limits.posts_certain { Posts::Complete } else { Posts::Unknown };
+    fn report_end(&mut self, turn: u32, how: TurnHow, usage: Option<Value>, diff: Option<Value>) {
         let saved = self.turn;
         self.turn = turn;
-        let mut body = json!({"phase": "ended", "how": how, "stopped_by": stopped_by, "usage": usage, "posts": posts});
+        let mut body = json!({"phase": "ended", "how": how, "usage": usage});
         if diff.is_some() {
             body["diff"] = json!(diff);
         }
@@ -1187,7 +1162,7 @@ impl Core {
         self.running = None;
         if let Some(span) = self.span.take() {
             let end = span.last_end();
-            self.report_end(span.turn, TurnHow::Unknown, None, end.and_then(|e| e.usage.clone()), end.and_then(|e| e.diff.clone()));
+            self.report_end(span.turn, TurnHow::Unknown, end.and_then(|e| e.usage.clone()), end.and_then(|e| e.diff.clone()));
         }
         self.commit();
     }

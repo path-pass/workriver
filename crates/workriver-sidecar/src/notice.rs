@@ -11,7 +11,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::file::Row;
-use crate::protocol::{Added, Choice, CloseOutcome, How, Live, Pending, Posts, Settled, ToDaemon, TurnHow};
+use crate::protocol::{Added, Choice, CloseOutcome, How, Live, Pending, Settled, ToDaemon, TurnHow};
 
 /// The kinds whose rows may have a notice: a row of any other kind is never decoded for one.
 pub const KINDS: &[&str] = &["state", "stopped", "quota", "outcome", "turn", "request", "settled", "notice", "compacted", "used", "closed"];
@@ -53,8 +53,6 @@ struct OutcomeBody {
 struct TurnBody {
     phase: String,
     how: Option<TurnHow>,
-    stopped_by: Option<String>,
-    posts: Option<Posts>,
 }
 
 #[derive(Deserialize)]
@@ -114,7 +112,7 @@ pub fn notice_of(row: &Row) -> Option<ToDaemon> {
             if b.phase != "ended" {
                 return None;
             }
-            ToDaemon::TurnEnded { seq, turn: row.turn, how: b.how?, stopped_by: b.stopped_by, posts: b.posts? }
+            ToDaemon::TurnEnded { seq, turn: row.turn, how: b.how? }
         }
         "request" => ToDaemon::PendingAdded(Added { seq, pending: pending_of(row)? }),
         "settled" => {

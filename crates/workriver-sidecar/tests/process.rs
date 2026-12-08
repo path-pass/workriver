@@ -1,6 +1,6 @@
 //! The sidecar as a real process (sidecar.md 14.1, N2.1): kills at each step of the record
-//! with a fail point named in the environment, a stop and a close acting when read, each
-//! `then`, the instance lock, and the file read after its writer was killed mid-write.
+//! with a fail point named in the environment, a stop and a close acting when read,
+//! the instance lock, and the file read after its writer was killed mid-write.
 //!
 //! This binary has a main of its own (`harness = false`): it re-executes itself as the fake
 //! harness (`--fake-harness`), as the sidecar (`--host <dir>`, the loop of
@@ -390,9 +390,7 @@ fn a_stop_and_a_close_act_when_read() {
     d.send(&FromDaemon::Ask { request: stop("order:o1", 1, 1) });
     assert_eq!(outcome(&mut d, "order:o1"), How::Done(Done::Interrupted { turn: 1 }));
     match d.frame(WAIT, |f| matches!(f, ToDaemon::TurnEnded { .. })) {
-        Some(ToDaemon::TurnEnded { how: TurnHow::Interrupted, stopped_by: Some(s), .. }) => {
-            assert_eq!(s, "order:o1");
-        }
+        Some(ToDaemon::TurnEnded { how: TurnHow::Interrupted, .. }) => {}
         other => panic!("{other:?}"),
     }
     // A close in the middle of a turn, with a prompt behind it in the same set.
@@ -438,62 +436,6 @@ fn the_fixture_frames_drive_a_real_sidecar() {
     d.send_text(&fixture("from_daemon", "ask_close"));
     d.frame(WAIT, |f| matches!(f, ToDaemon::Closed { .. })).expect("closed");
     assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
-}
-
-fn each_then_is_carried_out() {
-    // `close`, absent, or unknown: at once.
-    for then in [Some("close"), None, Some("wait_for_me")] {
-        let mut d = Daemon::start(TOKEN);
-        let i = Instance::new(1, &d.url);
-        let mut child = i.spawn(None);
-        bind(&mut d, vec![]);
-        up(&mut d);
-        d.send(&FromDaemon::Refused { reason: "protocol".into(), speaks: Some(vec![2]), then: then.map(str::to_owned) });
-        d.close();
-        assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0), "{then:?}");
-        assert!(i.rows().iter().any(|r| r.kind == "closed"), "{then:?}");
-        assert_eq!(d.connections(), 1, "{then:?}: it connected again");
-    }
-    // `after_turn`: the turn goes on without a daemon, then it closes.
-    {
-        let mut d = Daemon::start(TOKEN);
-        let i = Instance::new(1, &d.url);
-        let mut child = i.spawn(None);
-        bind(&mut d, vec![]);
-        up(&mut d);
-        d.send(&FromDaemon::Ask { request: prompt("prompt:m1/human", 1, "slow") });
-        assert_eq!(outcome(&mut d, "prompt:m1/human"), How::Done(Done::Prompted { turn: 1 }));
-        d.send(&FromDaemon::Refused { reason: "protocol".into(), speaks: None, then: Some("after_turn".into()) });
-        d.close();
-        assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
-        let rows = i.rows();
-        let end = rows.iter().position(|r| r.kind == "turn" && r.body["phase"] == "ended").expect("the turn ended");
-        let closed = rows.iter().position(|r| r.kind == "closed").expect("closed");
-        assert!(end < closed);
-        assert!(rows.iter().any(|r| r.kind == "message" && r.body["text"] == "slow work done"));
-        d.drain();
-        assert_eq!(d.connections(), 1);
-    }
-    // `stay`: nothing changes; it tries again only after 60 s.
-    {
-        let mut d = Daemon::start(TOKEN);
-        let i = Instance::new(1, &d.url);
-        let mut child = i.spawn(None);
-        bind(&mut d, vec![]);
-        up(&mut d);
-        let harness = i.harness_pid().unwrap();
-        d.send(&FromDaemon::Refused { reason: "protocol".into(), speaks: Some(vec![2]), then: Some("stay".into()) });
-        d.close();
-        assert!(exits(&mut child, Duration::from_millis(1500)).is_none(), "a staying sidecar exited");
-        assert!(alive(harness));
-        d.drain();
-        assert_eq!(d.connections(), 1);
-        // A signal is a close by hand.
-        kill(&mut child, libc::SIGTERM);
-        assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
-        assert!(i.rows().iter().any(|r| r.kind == "closed"));
-        assert!(gone_soon(harness));
-    }
 }
 
 fn a_refused_token_with_no_harness_exits() {
@@ -827,9 +769,9 @@ fn a_tool_row_holds_its_process_as_the_loop_read_it() {
     assert!(!d.frames().iter().any(|f| f.encode().contains("\"sid\"")));
 }
 
-/// A refusal this version cannot read whole is carried out as `close` (3.2, D10).
+/// A refusal this version cannot read whole is still a refusal: the sidecar closes (3.2).
 fn a_refusal_it_cannot_read_whole_closes_the_real_sidecar() {
-    let fixture = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/__fixtures__/frames/unknown/from_daemon_refused_then_object.json")).unwrap();
+    let fixture = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/__fixtures__/frames/unknown/from_daemon_refused_unreadable.json")).unwrap();
     let mut d = Daemon::start(TOKEN);
     let i = Instance::new(1, &d.url);
     let mut child = i.spawn(None);
@@ -1487,7 +1429,6 @@ fn main() {
         ("a_stop_and_a_close_act_when_read", a_stop_and_a_close_act_when_read),
         ("a_close_in_the_first_owed_starts_no_harness", a_close_in_the_first_owed_starts_no_harness),
         ("the_fixture_frames_drive_a_real_sidecar", the_fixture_frames_drive_a_real_sidecar),
-        ("each_then_is_carried_out", each_then_is_carried_out),
         ("a_refused_token_with_no_harness_exits", a_refused_token_with_no_harness_exits),
         ("a_sidecar_takes_its_lock_once_and_only_its_own", a_sidecar_takes_its_lock_once_and_only_its_own),
         ("a_new_generation_of_a_real_sidecar_sends_no_row_of_an_earlier_one", a_new_generation_of_a_real_sidecar_sends_no_row_of_an_earlier_one),

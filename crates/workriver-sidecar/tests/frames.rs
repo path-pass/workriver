@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use common::*;
 use serde_json::Value;
-use workriver_sidecar::protocol::{Decoded, FromDaemon, How, Then, ToDaemon, Unwritten, What};
+use workriver_sidecar::protocol::{Decoded, FromDaemon, How, ToDaemon, Unwritten, What};
 
 fn dir(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/__fixtures__/frames").join(name)
@@ -65,10 +65,6 @@ fn the_daemon_moves_past_what_it_does_not_know_by_its_seq() {
 fn the_sidecar_handles_what_it_does_not_know_by_the_table() {
     assert!(matches!(FromDaemon::decode(&fixture("unknown", "from_daemon_unknown_method")), Decoded::Unknown { .. }));
     let Decoded::Known(FromDaemon::Events { after: 44 }) = FromDaemon::decode(&fixture("unknown", "from_daemon_unknown_field")) else { panic!() };
-    let Decoded::Known(f) = FromDaemon::decode(&fixture("unknown", "from_daemon_unknown_then")) else { panic!() };
-    assert_eq!(f.then(), Some(Then::Close));
-    let Decoded::Known(f) = FromDaemon::decode(&fixture("from_daemon", "refused_no_then")) else { panic!() };
-    assert_eq!(f.then(), Some(Then::Close));
     let Decoded::Known(FromDaemon::Ask { request }) = FromDaemon::decode(&fixture("unknown", "from_daemon_unknown_what")) else { panic!() };
     assert!(matches!(request.what, What::Unsupported(_)));
     assert_eq!(request.what.kind(), "unsupported:rewind");
@@ -93,12 +89,9 @@ fn the_sidecar_handles_what_it_does_not_know_by_the_table() {
 }
 
 #[test]
-fn a_refusal_this_version_cannot_read_whole_is_still_a_refusal_read_as_close() {
-    for name in ["from_daemon_refused_then_object", "from_daemon_refused_speaks_unreadable"] {
-        let Decoded::Known(f) = FromDaemon::decode(&fixture("unknown", name)) else { panic!("{name}") };
-        assert!(matches!(f, FromDaemon::Refused { .. }), "{name}");
-        assert_eq!(f.then(), Some(Then::Close), "{name}");
-    }
+fn a_refusal_this_version_cannot_read_whole_is_still_a_refusal() {
+    let Decoded::Known(f) = FromDaemon::decode(&fixture("unknown", "from_daemon_refused_unreadable")) else { panic!() };
+    assert_eq!(f, FromDaemon::Refused { reason: r#"{"code":"protocol"}"#.into() });
 }
 
 #[test]

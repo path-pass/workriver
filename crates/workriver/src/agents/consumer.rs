@@ -565,7 +565,7 @@ impl Consumer {
     {
         if !SPEAKS.contains(&hello.protocol) {
             tracing::info!(agent = %id, generation, protocol = hello.protocol, "a hello of a protocol this daemon does not speak is refused");
-            ag.runtime.publish(conn, FromDaemon::Refused { reason: "protocol".into(), speaks: Some(SPEAKS.to_vec()), then: Some(REFUSED_THEN.into()) });
+            ag.runtime.publish(conn, FromDaemon::Refused { reason: "protocol".into() });
             ag.runtime.hang_up(conn);
             return Ok(());
         }
@@ -1473,10 +1473,6 @@ pub const PASS_AGAIN: Duration = Duration::from_secs(1);
 /// A process of it is believed to run, or its connection is gone and it is not known dead.
 /// The protocol versions this daemon speaks (sidecar.md 3.2).
 const SPEAKS: &[u32] = &[workriver_sidecar::protocol::PROTOCOL];
-
-/// What a sidecar refused for its protocol does next: `close`, sidecar.md 3.2's recommended
-/// value for OPEN 4 (its generation becomes known dead and is recovered on this version).
-const REFUSED_THEN: &str = "close";
 
 /// `id`'s position in `file` of `generation`: 0 when the row names another generation or
 /// another file (that one's start; sidecar.md 3.5).

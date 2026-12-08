@@ -1247,7 +1247,7 @@ fn a_hello_of_a_protocol_the_daemon_does_not_speak_is_refused_binds_nothing_and_
     let to = |o: &&Out| matches!(o, Out::Publish(c, _) if *c == conn);
     let published: Vec<_> = out.iter().filter(to).collect();
     assert!(
-        matches!(published.as_slice(), [Out::Publish(_, p::FromDaemon::Refused { reason, speaks: Some(s), .. })] if reason == "protocol" && *s == vec![p::PROTOCOL]),
+        matches!(published.as_slice(), [Out::Publish(_, p::FromDaemon::Refused { reason })] if reason == "protocol"),
         "one refusal and nothing else: {published:?}"
     );
     assert!(out.iter().any(|o| matches!(o, Out::HangUp(c) if *c == conn)), "then the connection is closed");

@@ -117,7 +117,7 @@ pub fn write(dir: &Path, r: &mut Rng, mut at: SystemTime, life: &Life<'_>) -> an
             push(&mut rows, t, "notice", json!({"text": "the model's context was summarized", "level": "info", "show": true}), None, &mut at);
         }
         let usage = json!({"input_tokens": r.u32(500..50_000), "output_tokens": r.u32(50..5000)});
-        push(&mut rows, t, "turn", json!({"phase": "ended", "how": "finished", "stopped_by": null, "usage": usage, "posts": "complete", "diff": diff}), None, &mut at);
+        push(&mut rows, t, "turn", json!({"phase": "ended", "how": "finished", "usage": usage, "diff": diff}), None, &mut at);
         push(&mut rows, t, "state", json!({"state": "idle"}), None, &mut at);
     }
     match life.last {

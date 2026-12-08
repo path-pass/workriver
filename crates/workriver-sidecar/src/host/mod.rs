@@ -772,7 +772,7 @@ mod tests {
     fn host(dir: &Path) -> Host {
         let launch: Launch = serde_json::from_value(serde_json::json!({
             "protocol": 1, "agent": "a1", "generation": 1, "role": "worker", "name": "a", "harness": "fake",
-            "harness_path": "unused", "dir": dir, "approvals": "", "daemon": "ws://127.0.0.1:9/api/sidecar",
+            "harness_path": "unused", "dir": dir, "daemon": "ws://127.0.0.1:9/api/sidecar",
             "home": dir, "port": 9, "path": "", "marker": "a1/1/host-test"
         }))
         .unwrap();

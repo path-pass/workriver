@@ -2506,7 +2506,7 @@ fn refused_then_closed() {
     for _ in 0..20 {
         let mut w = Ws::connect(c.port, &token);
         assert!(w.send(hello_of(&x, g, 0)));
-        if w.text_with("\"refused\"", BOUND).is_some_and(|t| t.contains("\"then\":\"close\"")) {
+        if w.text_with("\"refused\"", BOUND).is_some() {
             got += 1;
         }
         assert!(w.closed_within(BOUND), "closed after its refusal");
@@ -2653,7 +2653,7 @@ fn hang_up_writes_out_within_its_bound() {
     // More than the system's buffers hold, to a peer that reads nothing: the writer waits.
     let big = "r".repeat(1 << 20);
     for _ in 0..48 {
-        assert!(c.rt.publish(conn, FromDaemon::Refused { reason: big.clone(), speaks: None, then: None }));
+        assert!(c.rt.publish(conn, FromDaemon::Refused { reason: big.clone() }));
     }
     std::thread::sleep(LOOK);
     let t = Instant::now();
@@ -2679,7 +2679,7 @@ fn hang_up_bound_while_a_frame_is_read() {
     // A writer that cannot write out (the peer reads nothing) ...
     let big = "r".repeat(1 << 20);
     for _ in 0..48 {
-        assert!(c.rt.publish(conn, FromDaemon::Refused { reason: big.clone(), speaks: None, then: None }));
+        assert!(c.rt.publish(conn, FromDaemon::Refused { reason: big.clone() }));
     }
     // ... and a frame whose authentication is still reading when the hang-up comes.
     c.spy.slow_frame.store(4000, Ordering::SeqCst);

@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::{Core, Harness, Open};
 use crate::adapter::{Asked, Fact, HarnessEnd};
-use crate::protocol::{Doubt, Done, How, Live, QuotaMark, Settled, Then};
+use crate::protocol::{Doubt, Done, How, Live, QuotaMark, Settled};
 
 /// What the answer's table is told (14.1.3).
 #[derive(Clone, Copy, Debug)]
@@ -153,8 +153,7 @@ impl Core {
             span.awaiting.retain(|(_, t)| t != h);
             // A stop written for this span is settled by the end of the harness turn its
             // interrupt named (4.4), never by another turn's of the same span. Its interrupt
-            // was written, whatever ended the turn: the span's end says whether the stop
-            // ended it (`stopped_by`, decision 120).
+            // was written, whatever ended the turn (decision 120).
             if span.interrupt_turn.as_deref().is_none_or(|t| t == h) {
                 let span = span.clone();
                 self.interrupt_written(&span);
@@ -281,11 +280,6 @@ impl Core {
             self.effects.push(super::Effect::SetTimer(super::Timer::Request(seq), d));
         }
         self.update_state();
-        if asked.holds && self.refused == Some(Then::AfterTurn) {
-            // A request the harness waits on opens while it waits to close after the turn: it
-            // closes at once (3.2).
-            self.close(None);
-        }
     }
 
     /// The limits (4.5): the limit is the instant the request's row records, and each input

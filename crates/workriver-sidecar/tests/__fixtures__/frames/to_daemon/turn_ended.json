@@ -4,8 +4,6 @@
   "params": {
     "seq": 56,
     "turn": 1,
-    "how": "interrupted",
-    "stopped_by": "order:o3",
-    "posts": "unknown"
+    "how": "interrupted"
   }
 }
