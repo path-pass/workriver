@@ -478,3 +478,23 @@ Every implementation task's review goes through this. It looks at ownership and 
 | 15 | UI text through the i18n dictionaries; three languages in step |
 | 16 | The storage boundary (section 4.5). An owner's logic names no backend and nothing a backend is made of. A port's signature is in its owner's terms: nothing of item 4 in it (a machine is a named field), and no general query (no SQL fragment, no filter built by the caller, no row type shared by two owners). A closure uses only the unit or view it was given and has no effect outside it. A watcher only hands on the notice, after commit and outside the lock. No port method is `async`. A method that leans on the backend says so in a `Needs:` line. A port method takes its owner's witness, so a call from outside the owner does not compile (4.5 item 2). No backend written as a stand-in for tests |
 | 17 | Dependencies (section 4.1). Nothing is written by hand that a maintained crate with a fine licence does without notably adding size or memory; each new dependency is named in the delivery with its licence, its maintenance and why it is needed. Ids come from the `uuid` crate, through one function |
+
+## 6. Verification in CI
+
+An implementer runs the suite on its own machine as before. A push to `next` runs it again on
+GitHub Actions (`.github/workflows/suite.yml`, Linux only: GitHub's macOS runners allow 2048
+threads a process and run with SIP off, and the suite needs neither); that run replaces the
+manager's own rerun. Two jobs, two results: `suite` (`cargo check --workspace --all-targets
+--features dev`, `cargo test --workspace --no-fail-fast`, the page's typecheck and vitest) and
+`e2e` (the Playwright specs, chromium and webkit). The perf suite (`perf/perf.config.ts`) is not
+in CI.
+
+Reading a run with `gh`:
+
+- `gh run list --workflow suite --branch next` gives the runs and their ids.
+- `gh run view <id>` gives each job's result and its summary as a notice: the totals (each
+  test's own line counted: passed, failed, ignored), each failed test and failed target by
+  name, and Playwright's closing block. `gh run view <id> --log-failed` gives the failed steps'
+  output.
+- The whole output is an artifact: `gh run download <id> -n suite-output` (or `-n e2e-output`,
+  with the failed tests' traces).
