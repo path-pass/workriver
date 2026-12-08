@@ -14,7 +14,6 @@ use workriver_sidecar::protocol::PROTOCOL;
 use super::Sidecars;
 use crate::access::Role;
 use crate::agents::runtime::Launch;
-use crate::projects::Approvals;
 
 /// The file in a data directory that keeps its tag (6.2).
 const TAG: &str = "tag";
@@ -121,13 +120,6 @@ fn role(r: Role) -> &'static str {
     }
 }
 
-fn approvals(a: Approvals) -> &'static str {
-    match a {
-        Approvals::Ask => "ask",
-        Approvals::Auto => "auto",
-    }
-}
-
 impl Sidecars {
     pub(super) fn launch_file(&self, l: &Launch, harness_path: PathBuf, dir: &File) -> Result<(), String> {
         let file = wl::Launch {
@@ -140,7 +132,8 @@ impl Sidecars {
             harness_path,
             model: l.model.clone(),
             dir: PathBuf::from(&l.dir),
-            approvals: approvals(l.approvals).into(),
+            // Every agent starts under `auto`, no setting's (sidecar.md 5.1).
+            approvals: "auto".into(),
             resume: l.resume.clone(),
             daemon: format!("ws://127.0.0.1:{}/api/sidecar", self.s.port),
             home: self.s.data.clone(),

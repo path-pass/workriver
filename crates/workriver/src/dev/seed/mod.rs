@@ -50,7 +50,7 @@ use crate::agents::{self, Agent, AgentObjects, AgentState, By};
 use crate::delivery::{self, ChatNotices, Deliveries, Kind as DKind, Origin, Sender, State as DState};
 use crate::ids::{AgentId, IntentId, LineId, MachineId, ProjectId, RepositoryId, TaskId, ThingId};
 use crate::merges::{self, Merges, Way};
-use crate::projects::{self, Approvals, Here, Model, NewProject, NewTodo, Size, Source};
+use crate::projects::{self, Here, Model, NewProject, NewTodo, Size, Source};
 use crate::work::{self, FindingState, Kind, Level, NewFinding, NewIntent, NewLine, NewTask, Work};
 pub use profile::Profile;
 
@@ -433,7 +433,6 @@ impl Gen {
                 title: words::PROJECTS[i % words::PROJECTS.len()].to_string(),
                 manager: Model { harness: "claude".into(), model: None },
                 lead: Model { harness: "codex".into(), model: Some("made-up-lead".into()) },
-                approvals: if i % 2 == 0 { Approvals::Ask } else { Approvals::Auto },
             };
             let project = m("project add", projects::add_project(a.b, a.here, &self.user, &new))?;
             // Its agents' places on the first machine, as `serve` makes them.

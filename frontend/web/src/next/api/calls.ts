@@ -61,21 +61,18 @@ export const beginnings = async (ids: string[]): Promise<Message[]> => {
   return (await Promise.all(reads)).flat()
 }
 
-// --- writes: W1 to W6 (a project), W8 to W17 (an intent) ---
+// --- writes: W1 to W3, W5, W6 (a project), W8 to W17 (an intent) ---
 
 export interface NewProject {
   title: string
   manager: Model
   lead: Model
-  approvals: 'ask' | 'auto'
 }
 
 export const addProject = (p: NewProject) => http().post<{ project: Project }>('/api/projects', p)
 export const editProject = (id: string, p: Partial<NewProject>) => http().post<{ project: Project }>(`/api/projects/${enc(id)}/edit`, p)
 export const archiveProject = (id: string) => http().post<{ project: Project }>(`/api/projects/${enc(id)}/archive`)
 export const startManagerAgain = (id: string) => http().post<{ project: Project; start_try: number }>(`/api/projects/${enc(id)}/start-again`)
-export const setMachineApprovals = (project: string, machine: string, approvals: 'ask' | 'auto' | null) =>
-  http().post<{ approvals: string | null; effective: string }>(`/api/projects/${enc(project)}/machines/${enc(machine)}/approvals`, { approvals })
 export const addRepository = (project: string, name: string, source: Source) =>
   http().post<{ repository: Repository }>(`/api/projects/${enc(project)}/repositories`, { name, source })
 export const editRepository = (id: string, source: Source) => http().post<{ repository: Repository }>(`/api/repositories/${enc(id)}/edit`, { source })

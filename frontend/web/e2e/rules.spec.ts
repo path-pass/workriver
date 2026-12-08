@@ -5,43 +5,10 @@
 // (A) every action is one at a time and shows its refusal in place;
 // (N) absent is drawn as nothing (rule 1);
 // (S) the session; (H) history; (C) picked is ink on every switch.
-import { choose, enter, expect, pick, rewrite, row, settled, test } from './fixtures'
+import { enter, expect, pick, rewrite, row, settled, test } from './fixtures'
 import { project, signIn } from './daemon'
 
 // --- (L) the latest answer wins ---
-
-test('W4: one change at a time per machine, and the select and the mode say the same', async ({ page, d }) => {
-  await enter(page, d, 'harbor')
-  await page.getByRole('button', { name: 'Project settings' }).click()
-  const desk = page.locator('[data-machine-mode="desk"]')
-  let release!: () => void
-  const hold = new Promise<void>(ok => (release = ok))
-  let posts = 0
-  await page.route('**/machines/*/approvals', async r => {
-    posts++
-    if (r.request().postDataJSON().approvals !== 'auto') return r.continue()
-    const res = await r.fetch()
-    await hold
-    await r.fulfill({ response: res })
-  })
-  try {
-    await choose(desk, page, 'desk', 'Automatic')
-    // While the first is on its way, the choice cannot be changed: no second request.
-    await expect(desk.getByRole('combobox')).toBeDisabled()
-    expect(posts).toBe(1)
-  } finally {
-    release()
-  }
-  await expect(desk).toContainText('now: Automatic')
-  await expect(desk.getByRole('combobox')).toHaveText('Automatic')
-  // A refused change goes back to the last one the service confirmed.
-  await page.unroute('**/machines/*/approvals')
-  await page.route('**/machines/*/approvals', r => r.fulfill({ status: 422, json: { refused: { kind: 'invalid', code: 'test.refused', params: {}, message: 'fixture refusal' } } }))
-  await choose(desk, page, 'desk', 'Ask me')
-  await expect(desk.getByRole('alert')).toContainText('fixture refusal')
-  await expect(desk.getByRole('combobox')).toHaveText('Automatic')
-  await expect(desk).toContainText('now: Automatic')
-})
 
 test('go to shows the answer of its present opening, never an older one', async ({ page, d }) => {
   await signIn(page, d)

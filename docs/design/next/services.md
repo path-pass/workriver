@@ -620,8 +620,10 @@ that is released, and the cases that need (h)'s core are run at the merge
 **Not in any step yet (designer).** [permissions.md](permissions.md) and
 [data.md](data.md) no longer have a project's approval mode (W2's part, W4,
 `project_machine`), a machine's route (L1, `route`), L5, L6, P0, P7 and P9 to P12; section
-11.1 names none of them. The code has the first two as commands of the user. Whose they
-are is open (the manager's; the approval mode is on the page, so the user's).
+11.1 names none of them. The approval mode is gone from the code and the page as well:
+every agent starts under `auto`, a constant of the launch, not read from anything
+([sidecar.md](sidecar.md) 5.1). The code has the route as a command of the user; whose it
+is is open (the manager's or the user's).
 
 Segment N5 (the connection and the exchange) is replaced by steps 5 to 8. Of N6, offline
 is section 9; supersede and split stay as they are; changing the page machine and the

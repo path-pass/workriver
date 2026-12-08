@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use workriver::access::Role;
 use workriver::ids::{AgentId, Fresh, IntentId, LineId, MergeRequestId, ProjectId, TaskId, TodoId};
-use workriver::projects::{self, Approvals, NewProject};
+use workriver::projects::{self, NewProject};
 use workriver::views;
 use workriver::work::{Delivery, Kind, Level, NewFinding, NewTask};
 use workriver_unit::Backend;
@@ -322,7 +322,7 @@ impl Fx {
         let finished = w.team("finished");
         let _ = w.work().finish_team(&finished.tl, &finished.intent, "what the team did").unwrap();
         w.n.set_life(&finished.lead.id, "closed", false, None);
-        let ended_project = projects::add_project(w.n.b, &w.here, &w.user, &NewProject { title: "ended".into(), manager: model("claude", None), lead: model("codex", None), approvals: Approvals::Ask }).unwrap();
+        let ended_project = projects::add_project(w.n.b, &w.here, &w.user, &NewProject { title: "ended".into(), manager: model("claude", None), lead: model("codex", None) }).unwrap();
         let ended_manager = w.n.put_agent(Role::Manager, &ended_project, None, &w.n.me, &model("claude", None));
         // Closed by the user at the project's try (0): X12 starts it no more until W6 raises
         // the try. A close of workriver's would be started again at the daemon's start.
@@ -636,7 +636,6 @@ fn every_route(fx: &Fx) -> Vec<(&'static str, String)> {
         ("POST", format!("/api/projects/{p}/edit")),
         ("POST", format!("/api/projects/{p}/archive")),
         ("POST", format!("/api/projects/{p}/start-again")),
-        ("POST", format!("/api/projects/{p}/machines/{m}/approvals")),
         ("POST", format!("/api/repositories/{r}/edit")),
         ("POST", format!("/api/repositories/{r}/remove")),
         ("GET", "/api/machines".into()),
@@ -1067,11 +1066,11 @@ fn each_write_of_w1_to_w17_answers_the_row_written() {
     let (fx, s, user) = served();
     let me = fx.w.n.me.as_str();
     // W1, W2, W5.
-    let made = ok(post(s.port, "/api/projects", &user, &json!({"title": "two", "manager": {"harness": "claude"}, "lead": {"harness": "codex", "model": "m"}, "approvals": "ask"})));
+    let made = ok(post(s.port, "/api/projects", &user, &json!({"title": "two", "manager": {"harness": "claude"}, "lead": {"harness": "codex", "model": "m"}})));
     let p2 = made["project"]["id"].as_str().unwrap().to_string();
-    assert_eq!((made["project"]["title"].clone(), made["project"]["approvals"].clone(), made["project"]["lead"]["model"].clone()), (json!("two"), json!("ask"), json!("m")));
-    let edited = ok(post(s.port, &format!("/api/projects/{p2}/edit"), &user, &json!({"title": "2", "approvals": "auto"})));
-    assert_eq!((edited["project"]["title"].clone(), edited["project"]["approvals"].clone()), (json!("2"), json!("auto")));
+    assert_eq!((made["project"]["title"].clone(), made["project"]["lead"]["model"].clone()), (json!("two"), json!("m")));
+    let edited = ok(post(s.port, &format!("/api/projects/{p2}/edit"), &user, &json!({"title": "2"})));
+    assert_eq!(edited["project"]["title"], json!("2"));
     // W3: add, edit, remove.
     let r = ok(post(s.port, &format!("/api/projects/{p2}/repositories"), &user, &json!({"name": "web", "source": {"kind": "remote", "url": "https://example.org/web.git"}})));
     let rid = r["repository"]["id"].as_str().unwrap().to_string();
@@ -1080,11 +1079,6 @@ fn each_write_of_w1_to_w17_answers_the_row_written() {
     assert_eq!((r["repository"]["source"]["kind"].clone(), r["repository"]["source"]["path"].clone()), (json!("local"), json!("/srv/web")));
     let r = ok(post(s.port, &format!("/api/repositories/{rid}/remove"), &user, &json!({})));
     assert_eq!(r["repository"]["state"], json!("removed"));
-    // W4: the override as stored, and apart what it comes to.
-    let a = ok(post(s.port, &format!("/api/projects/{p2}/machines/{me}/approvals"), &user, &json!({"approvals": "ask"})));
-    assert_eq!((a["approvals"].clone(), a["effective"].clone()), (json!("ask"), json!("ask")));
-    let a = ok(post(s.port, &format!("/api/projects/{p2}/machines/{me}/approvals"), &user, &json!({"approvals": null})));
-    assert_eq!((a["approvals"].clone(), a["effective"].clone()), (Value::Null, json!("auto")), "cleared: the project's own, not a value of the machine's");
     // W7.
     let other = workriver::ids::MachineId::parse(&workriver_unit::new_id()).unwrap();
     let m = ok(post(s.port, "/api/machines", &user, &json!({"id": other.as_str(), "name": "far"})));
@@ -1140,7 +1134,7 @@ fn each_write_of_w1_to_w17_answers_the_row_written() {
     let archived = ok(post(s.port, &format!("/api/projects/{p2}/archive"), &user, &json!({})));
     assert_eq!(archived["project"]["state"], json!("archived"));
     // A write a manager has no row for is refused with its row: W1 is the user's.
-    let a = post(s.port, "/api/projects", mc, &json!({"title": "t", "manager": {"harness": "c"}, "lead": {"harness": "c"}, "approvals": "ask"}));
+    let a = post(s.port, "/api/projects", mc, &json!({"title": "t", "manager": {"harness": "c"}, "lead": {"harness": "c"}}));
     assert_eq!(a.status, 403);
 }
 

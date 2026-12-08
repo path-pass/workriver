@@ -9,7 +9,7 @@ use node::world::*;
 use node::*;
 use workriver::access::{Caller, Error, Role};
 use workriver::ids::{Fresh, InputId, IntentId, TaskId};
-use workriver::projects::{self, Approvals, Here, NewProject};
+use workriver::projects::{self, Here, NewProject};
 use workriver::work::{self, *};
 use workriver_unit::{Backend, Read};
 
@@ -41,7 +41,7 @@ fn wr() -> Calling {
 }
 
 fn other_project(w: &World) -> workriver::ids::ProjectId {
-    let new = NewProject { title: "two".into(), manager: model("claude", None), lead: model("codex", None), approvals: Approvals::Auto };
+    let new = NewProject { title: "two".into(), manager: model("claude", None), lead: model("codex", None) };
     projects::add_project(w.n.b, &w.here, &w.user, &new).unwrap()
 }
 

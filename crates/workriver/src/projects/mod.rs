@@ -1,9 +1,9 @@
 //! `projects` (code.md 4.3): the project-level records and commands.
 //!
-//! It owns `machine`, `project`, `repository`, `project_machine` and `todo`, all the project
-//! stream's (data.md 2 and 6.1). Its commands are permissions.md W1-W7, W18 and W18a. Its reads
-//! are R1's open projects, R2, R2a, R3's machines and R21, and the reads other modules
-//! call with their own unit or view.
+//! It owns `machine`, `project`, `repository` and `todo`, all the project stream's (data.md 2
+//! and 6.1). Its commands are permissions.md W1-W3, W5-W7, W18 and W18a. Its reads are R1's
+//! open projects, R2, R2a, R3's machines and R21, and the reads other modules call with their
+//! own unit or view.
 //!
 //! Every command resolves its target, authorizes it, then checks the state, in its one
 //! unit; a refusal says which it was. Facts of records `projects` does not own (an open
@@ -13,7 +13,7 @@
 pub mod sqlite;
 mod store;
 
-pub use store::{AddedBy, Approvals, Machine, MachineState, Model, Project, ProjectState, ProjectsStore, Repository, RepositoryState, Size, Source, Todo, TodoState};
+pub use store::{AddedBy, Machine, MachineState, Model, Project, ProjectState, ProjectsStore, Repository, RepositoryState, Size, Source, Todo, TodoState};
 
 use std::path::{Path, PathBuf};
 
@@ -51,7 +51,6 @@ pub struct NewProject {
     pub title: String,
     pub manager: Model,
     pub lead: Model,
-    pub approvals: Approvals,
 }
 
 /// W1 `project add`: the user, on this machine. The project has no repository yet;
@@ -69,7 +68,6 @@ pub fn add_project<B: ProjectsStore>(b: &B, here: &Here, caller: &Caller<'_, B>,
             state: ProjectState::Open,
             manager: new.manager.clone(),
             lead: new.lead.clone(),
-            approvals: new.approvals,
             start_try: 0,
             machine: here.me.clone(),
         };
@@ -84,10 +82,9 @@ pub struct ProjectEdit {
     pub title: Option<String>,
     pub manager: Option<Model>,
     pub lead: Option<Model>,
-    pub approvals: Option<Approvals>,
 }
 
-/// W2 `project edit` (title, models, approvals): the user; the project not archived.
+/// W2 `project edit` (title, models): the user; the project not archived.
 pub fn edit_project<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &ProjectId, edit: &ProjectEdit) -> Result<(), Error> {
     b.write(|unit| {
         let p = &caller.principal(B::view(unit))?;
@@ -107,9 +104,6 @@ pub fn edit_project<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &Projec
         if let Some(m) = &edit.lead {
             model("the teamlead", m)?;
             project.lead = m.clone();
-        }
-        if let Some(a) = edit.approvals {
-            project.approvals = a;
         }
         b.update_project(unit, &project)?;
         Ok(())
@@ -319,7 +313,7 @@ pub fn manager_dir(data: &Path, project: &ProjectId) -> PathBuf {
     data.join("projects").join(project.as_str())
 }
 
-// --- machines (W4, W7) ---
+// --- machines (W7) ---
 
 /// W7 `machine add`: the user registers a machine by its id. A machine that was removed is
 /// registered again.
@@ -351,39 +345,6 @@ pub fn remove_machine<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &Mach
         b.update_machine(unit, &m)?;
         Ok(())
     })
-}
-
-/// W4 `project machine --approvals`: the user sets the approval mode of a project on one
-/// machine, or clears it with none; the machine registered.
-pub fn set_machine_approvals<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, project: &ProjectId, machine: &MachineId, approvals: Option<Approvals>) -> Result<(), Error> {
-    b.write(|unit| {
-        let p = &caller.principal(B::view(unit))?;
-        let view = B::view(unit);
-        found("project", project, b.project(view, project)?)?;
-        authorize(p, Action::ProjectMachineApprovals, &Target::project(project))?;
-        registered(b, view, machine)?;
-        b.put_machine_approvals(unit, project, machine, approvals)?;
-        Ok(())
-    })
-}
-
-/// The approval mode an agent of `project` is started with on `machine`: that machine's for
-/// the project when set, else the project's (runtime.md 9).
-pub fn approvals_for<B: ProjectsStore>(b: &B, view: &B::View<'_>, project: &ProjectId, machine: &MachineId) -> Result<Approvals, Error> {
-    let p = found("project", project, b.project(view, project)?)?;
-    Ok(b.machine_approvals(view, project, machine)?.unwrap_or(p.approvals))
-}
-
-/// R2 a project's approval mode on `machine`, as the project's page shows it: the override
-/// stored for that machine (none when the machine follows the project's own), and the mode it
-/// comes to. W4's receipt: a later change of the project's mode reaches the machine exactly
-/// when `set` is none.
-pub fn machine_approvals<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Caller<'_, B>, project: &ProjectId, machine: &MachineId) -> Result<(Option<Approvals>, Approvals), Error> {
-    let p = caller.principal(view)?;
-    let proj = found("project", project, b.project(view, project)?)?;
-    authorize(&p, Action::ReadProject, &Target::project(project))?;
-    let set = b.machine_approvals(view, project, machine)?;
-    Ok((set, set.unwrap_or(proj.approvals)))
 }
 
 // --- to-dos (W18, W18a) ---
@@ -607,20 +568,19 @@ pub fn start_todo<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &TodoId, 
 // Each takes the caller's view, so that a read across owners (the brief) is one snapshot,
 // and binds the caller in it.
 
-/// What R1 and R2 return of a project: title, state, approvals, model settings.
+/// What R1 and R2 return of a project: title, state, model settings.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProjectView {
     pub id: ProjectId,
     pub title: String,
     pub state: ProjectState,
-    pub approvals: Approvals,
     pub manager: Model,
     pub lead: Model,
 }
 
 impl From<Project> for ProjectView {
     fn from(p: Project) -> ProjectView {
-        ProjectView { id: p.id, title: p.title, state: p.state, approvals: p.approvals, manager: p.manager, lead: p.lead }
+        ProjectView { id: p.id, title: p.title, state: p.state, manager: p.manager, lead: p.lead }
     }
 }
 

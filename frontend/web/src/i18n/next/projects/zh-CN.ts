@@ -75,9 +75,6 @@ const zhCN: OneForm<typeof en> = {
     modelDefault: 'harness 的默认模型',
     manager: 'Manager',
     lead: 'Teamlead',
-    approvals: '审批',
-    ask: '问我',
-    auto: '自动',
     machine: '机器',
     pickMachine: '选择机器',
   },
@@ -116,11 +113,6 @@ const zhCN: OneForm<typeof en> = {
     general: '常规',
     repositories: '仓库',
     noRepositories: '还没有仓库。',
-    machines: '各机器上的审批',
-    machinesLead: '在某台机器上设置这个项目的审批方式；当前的设置暂不显示。',
-    modeUnread: '未在此更改',
-    modeProject: '跟随项目',
-    effective: '现在：{{mode}}',
   },
 }
 export default zhCN

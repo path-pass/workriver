@@ -419,7 +419,6 @@ fn a_spawn_without_the_kept_lock_ends_no_turn_it_does_not_hold() {
         harness_path: Some("/bin/echo".into()),
         model: None,
         dir: "/".into(),
-        approvals: crate::projects::Approvals::Ask,
         resume: None,
         agent_token: "a".into(),
         sidecar_token: "s".into(),

@@ -11,7 +11,6 @@ use workriver::agents::sidecars::{Bounds, Settings, Sidecars};
 use workriver::agents::{ActionId, Fail, Handle, Killed, Launch, Observed, Runtime, SweepTarget};
 use workriver::ids::{AgentId, Fresh, ProjectId};
 use workriver::node::login_path_of;
-use workriver::projects::Approvals;
 
 /// Taken by every test here: they fork, and a child forked by one test's thread keeps a copy
 /// of every descriptor until its exec, an instance lock another test just let go among them
@@ -57,7 +56,6 @@ fn launch(agent: &AgentId) -> Launch {
         harness_path: Some("/bin/echo".into()),
         model: None,
         dir: "/".into(),
-        approvals: Approvals::Ask,
         resume: None,
         agent_token: "agent-token".into(),
         sidecar_token: "sidecar-token".into(),

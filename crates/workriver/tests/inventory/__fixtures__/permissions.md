@@ -1,4 +1,4 @@
-Built permissions tables from 58f3f91, still the copy of the built tables: services.md §11.3's U10 took out W19, W20, W21 and W31 and the paragraph on W19-W21, and T13a and R9 are as docs/design/next/permissions.md has them. Step 4 (a) took out W35, L5, the peer calls of 7.2 (P0 to P12), X4, X15, X20 and X21, which no code performs; step 4 (d) took out the peer principal, and with it the words of R11, R13, R16, R17 and R20 that named a peer call; X7, X8, S6, W33, W34, X9, X13 and X22 say what the code does since step 3. The step that builds the rows that design names and these do not switches the tests back to docs/design/next/permissions.md and deletes this copy.
+Built permissions tables from 58f3f91, still the copy of the built tables: services.md §11.3's U10 took out W19, W20, W21 and W31 and the paragraph on W19-W21, and T13a and R9 are as docs/design/next/permissions.md has them. Step 4 (a) took out W35, L5, the peer calls of 7.2 (P0 to P12), X4, X15, X20 and X21, which no code performs; step 4 (d) took out the peer principal, and with it the words of R11, R13, R16, R17 and R20 that named a peer call; X7, X8, S6, W33, W34, X9, X13 and X22 say what the code does since step 3. A project's approval mode stopped being a setting (every agent starts under `auto`): W4 is gone, and W2 and R2 no longer name approvals. The step that builds the rows that design names and these do not switches the tests back to docs/design/next/permissions.md and deletes this copy.
 
 ## 3. Writes on the page machine (project stream)
 
@@ -7,9 +7,8 @@ All require the state "page machine, serving". Agents here are managers.
 | # | Operation | Action · canonical target | Allowed | Scope | State required |
 |---|---|---|---|---|---|
 | W1 | `project add` | project.make · the new project | user | — | — |
-| W2 | `project edit` (title, models, approvals) | project.edit · the project | user | — | not archived |
+| W2 | `project edit` (title, models) | project.edit · the project | user | — | not archived |
 | W3 | `project repo add`, `project repo edit`, `project repo remove` | project.repository · the repository (its project) | user | — | add: the name is free in that project, **is not `.local` and does not end in `.worktrees`**; a remote URL, or a local path with its machine. **The name is not changed afterwards** (the places follow from it). edit of the source, and remove: no line in that repository is open, **as synced here** (a line made on a team's machine while the change was on its way is shown as a crossing, not refused after the fact) |
-| W4 | `project machine --approvals` | project.machine_approvals · the project and the machine | user | — | the machine registered |
 | W5 | `project archive` | project.archive · the project | user | — | open |
 | W6 | `project start-again` | project.start_manager · the project | user | — | its manager is closed or stopped |
 | W7 | `machine add`, `machine remove` | machine.register · the machine | user | — | — |
@@ -84,7 +83,7 @@ A read resolves its target in one read snapshot and returns only the columns nam
 | # | Read | Target · what is returned | Allowed | Scope |
 |---|---|---|---|---|
 | R1 | The sidebar | Open projects; intents under way (drafts too) with state, machine, size, needs-you and unread counts | user | — |
-| R2 | A project | Title, state, approvals, model settings | user; manager | its project |
+| R2 | A project | Title, state, model settings | user; manager | its project |
 | R2a | A project's repositories | Each one's name, source kind, source, its machine for a local path, state | user; manager; teamlead; worker | its project / the project of its intent (blind worker: refused) |
 | R3 | Machines, harnesses and quota | Name, state, version, `machine_harness` rows | user; manager; teamlead; worker | — (blind worker: refused) |
 | R4 | An intent | The `intent` row. A teamlead also: the row of the intent it supersedes or was split from | user; manager; teamlead; worker | its project / its intent |

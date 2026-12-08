@@ -19,7 +19,7 @@ use tempfile::TempDir;
 use workriver::access::{self, Caller, Connection, Standing};
 use workriver::ids::IntentId;
 use workriver::dev::seed::profile::{self, Profile};
-use workriver::projects::{self, Approvals, Here, Model, NewProject};
+use workriver::projects::{self, Here, Model, NewProject};
 use workriver_chat::{Channel, Chat, Place};
 use workriver_store::Sqlite;
 use workriver_store::rusqlite::{self, OpenFlags};
@@ -331,7 +331,7 @@ fn add_project(data: &Path) {
     let facts = TestFacts::default();
     let user = user(&b, &facts);
     let here = Here { me };
-    let new = NewProject { title: "harbor".into(), manager: Model { harness: "claude".into(), model: None }, lead: Model { harness: "codex".into(), model: None }, approvals: Approvals::Ask };
+    let new = NewProject { title: "harbor".into(), manager: Model { harness: "claude".into(), model: None }, lead: Model { harness: "codex".into(), model: None } };
     projects::add_project(&b, &here, &user, &new).unwrap();
 }
 
@@ -745,6 +745,10 @@ fn earlier_rows(data: &Path) -> BTreeMap<String, String> {
 /// every row is the same but `delivery.no`, now numbered by one counter (whose three rows, one
 /// a side, are one), with each agent's rows in the same order. The proof of the whole step
 /// compares the generator before it with the one after, ids blanked.
+/// Pinned again when a project's approval mode stopped being a setting (every agent starts
+/// under `auto`): `project` lost `approvals` and the empty `project_machine` is gone. The
+/// project rows written now, with that column put back as the generator gave it (`ask`, then
+/// `auto`), give the digest pinned before.
 const DEMO_17_BEFORE_TODOS: &[(&str, &str)] = &[
     ("file/019b76df-1027-7003-9e2d-990293127cf3/action", "5 08b4d5b5bb7d0d6e441dc8eef36b927b52f5c02532ac402f2a888bb67be98e46"),
     ("file/019b76df-1027-7003-9e2d-990293127cf3/event", "74 e461307c3f2226f23566fe23195d1aec952b7c287885b497084b0d3c73698d1b"),
@@ -781,8 +785,7 @@ const DEMO_17_BEFORE_TODOS: &[(&str, &str)] = &[
     ("store/merge_result", "4 eceab1afba2818e9d5254c6ea8f2c6e28e9b045d9af0e2dc2694b4d3bb21b647"),
     ("store/message", "400 ecff4922b8159945c0e8e5142312f980c62a9410bef7df155b43a8adeffad20b"),
     ("store/note", "0 0bb5e864c14bf4ffc6f9ffb1bb1a3c672732fb22ac12c0954709b72b698befd6"),
-    ("store/project", "2 998eedd7e1b257fa889322182503dc0fbb961bd5223883d0420e994e38bd361b"),
-    ("store/project_machine", "0 dc6a4955a26c3050392be6a22ab2a8d0baf8bbf5698cbac95f04c7d02f76437d"),
+    ("store/project", "2 e295245d16c85166723c800cb3ec844adf29fda1ea7a09eef28fcf666e648ef0"),
     ("store/reminder", "0 dc290a8e49d711500b631084284873d9854e05e3083d0ae09cb34eec1c0ca6ff"),
     ("store/repository", "5 955856dd8961c902b2bfa1cb2165f52e8c7583d2b47948ebfed2d6987b17f9fa"),
     ("store/task", "60 4bb9a1ca8a1f1462cec56d2006e909ec729971365d27feaeb916fb53c08767e9"),

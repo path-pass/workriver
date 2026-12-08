@@ -76,9 +76,6 @@ const en = {
     modelDefault: 'The harness’s default',
     manager: 'Manager',
     lead: 'Teamlead',
-    approvals: 'Approvals',
-    ask: 'Ask me',
-    auto: 'Automatic',
     machine: 'Machine',
     pickMachine: 'Pick a machine',
   },
@@ -117,11 +114,6 @@ const en = {
     general: 'General',
     repositories: 'Repositories',
     noRepositories: 'No repository yet.',
-    machines: 'Approvals on each machine',
-    machinesLead: 'Choose to set this project’s approvals on a machine; what is set now is not shown yet.',
-    modeUnread: 'Not changed here',
-    modeProject: 'As the project',
-    effective: 'now: {{mode}}',
   },
 }
 export default en

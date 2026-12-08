@@ -11,7 +11,6 @@ export interface Project {
   id: string
   title: string
   state: 'open' | 'archived'
-  approvals: 'ask' | 'auto'
   manager: Model
   lead: Model
 }

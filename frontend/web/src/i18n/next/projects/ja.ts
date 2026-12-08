@@ -75,9 +75,6 @@ const ja: OneForm<typeof en> = {
     modelDefault: 'harness の既定',
     manager: 'Manager',
     lead: 'Teamlead',
-    approvals: '承認',
-    ask: '確認する',
-    auto: '自動',
     machine: 'マシン',
     pickMachine: 'マシンを選択',
   },
@@ -116,11 +113,6 @@ const ja: OneForm<typeof en> = {
     general: '一般',
     repositories: 'リポジトリ',
     noRepositories: 'リポジトリはまだありません。',
-    machines: 'マシンごとの承認',
-    machinesLead: 'マシンごとにこのプロジェクトの承認方法を設定します。現在の設定はまだ表示されません。',
-    modeUnread: 'ここでは未変更',
-    modeProject: 'プロジェクトに合わせる',
-    effective: '現在：{{mode}}',
   },
 }
 export default ja

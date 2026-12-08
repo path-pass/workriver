@@ -20,7 +20,7 @@ function intentOf(r: Receipt<{ intent: Intent }>): string | null {
 }
 
 /**
- * W1: add a project (its title, its manager's and teamleads' harness and model, ask or auto).
+ * W1: add a project (its title, its manager's and teamleads' harness and model).
  * The harnesses are the machines' (R3), read here: until they are read, or when the read
  * failed, the dialog says so in their place, never "no harness".
  */
@@ -31,7 +31,6 @@ export function AddProject({ open, onOpenChange }: { open: boolean; onOpenChange
   const [title, setTitle] = useState('')
   const [manager, setManager] = useState<Model>({ harness: '', model: null })
   const [lead, setLead] = useState<Model>({ harness: '', model: null })
-  const [approvals, setApprovals] = useState<'ask' | 'auto'>('ask')
   // The first harness found, once the machines are read.
   const first = hs[0] ?? ''
   useEffect(() => {
@@ -47,7 +46,7 @@ export function AddProject({ open, onOpenChange }: { open: boolean; onOpenChange
       submit={t('w1.submit')}
       disabled={!title.trim() || !manager.harness || !lead.harness}
       onSubmit={async () => {
-        const r = await calls.addProject({ title: title.trim(), manager, lead, approvals })
+        const r = await calls.addProject({ title: title.trim(), manager, lead })
         const id = notRead(r) ? (r.written.project as string) : r.project.id
         go({ kind: 'project', project: id })
       }}
@@ -61,7 +60,6 @@ export function AddProject({ open, onOpenChange }: { open: boolean; onOpenChange
           <ModelField label={t('form.lead')} value={lead} onChange={setLead} harnesses={hs} />
         </>
       )}
-      <Choice label={t('form.approvals')} value={approvals} onChange={setApprovals} options={[{ value: 'ask', label: t('form.ask') }, { value: 'auto', label: t('form.auto') }]} />
     </ActDialog>
   )
 }
