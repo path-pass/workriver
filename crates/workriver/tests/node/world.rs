@@ -59,7 +59,7 @@ impl World {
         let here = n.here();
         let user = n.user_of();
         let new = NewProject { title: "one".into(), manager: model("claude", None), lead: model("codex", Some("gpt-lead")) };
-        let project = projects::add_project(n.b, &here, &user, &new).unwrap();
+        let project = projects::add_project(n.b, &here, &user, &workriver::agents::RoleRows(n.b), &new).unwrap();
         projects::add_machine(n.b, &user, &n.me, "here").unwrap();
         projects::add_machine(n.b, &user, &super::mid(B), "b").unwrap();
         let remote = projects::add_repository(n.b, &user, &project, "app", &Source::Remote { url: "https://example.org/app.git".into() }).unwrap();

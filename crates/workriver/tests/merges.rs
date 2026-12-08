@@ -84,7 +84,7 @@ fn who_may_do_what_of_a_merge() {
     not_allowed(w.merges().failed(&w.mc, &id, "x"));
     not_allowed(w.merges().withdraw(&w.mc, &id));
     // Another project's manager: outside its scope.
-    let other = projects::add_project(w.n.b, &w.here, &w.user, &projects::NewProject { title: "two".into(), manager: model("claude", None), lead: model("codex", None) }).unwrap();
+    let other = projects::add_project(w.n.b, &w.here, &w.user, &workriver::agents::RoleRows(w.n.b), &projects::NewProject { title: "two".into(), manager: model("claude", None), lead: model("codex", None) }).unwrap();
     let om = w.n.put_agent(Role::Manager, &other, None, &w.n.me, &model("claude", None));
     let omc = w.n.caller_of(&om);
     not_allowed(w.n.b.read(|v| merges::show(w.n.b, v, &omc, &id)));

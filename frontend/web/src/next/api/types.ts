@@ -91,19 +91,22 @@ export type Role = 'manager' | 'teamlead' | 'worker'
 
 export interface Agent {
   id: string
-  machine: string
+  /** None for a teamlead never started (data.md 6.1). */
+  machine: string | null
   project: string
   intent: string | null
   role: Role
   name: string
-  harness: string
+  /** None for a role never started. */
+  harness: string | null
   model: string | null
   generation: number
   turn: number | null
   state: AgentState
   state_since_ms: number
   quota_until: string | null
-  started_by: { kind: 'user' } | { kind: 'agent'; agent: string } | { kind: 'workriver' }
+  /** None for a role never started. */
+  started_by: { kind: 'user' } | { kind: 'agent'; agent: string } | { kind: 'workriver' } | null
   start_error: string | null
 }
 

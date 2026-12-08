@@ -20,6 +20,9 @@ describe('a line from its row (page.md 5.3)', () => {
     expect(agentLine(agent('stopped', { start_error: 'no binary' }))).toEqual({ key: 'agent.stoppedWhy', values: { why: 'no binary' }, tone: 'neutral' })
     expect(agentLine(agent('idle')).tone).toBe('neutral')
     expect(agentLine(null).key).toBe('agent.none')
+    // A role's row never started: closed at start 0, and no state word, only the 0.
+    expect(agentLine(agent('closed', { generation: 0, harness: null, machine: null, started_by: null }))).toEqual({ key: 'agent.starts', values: { n: 0 }, tone: 'neutral' })
+    expect(agentLine(agent('closed')).key).toBe('agent.closed')
   })
 
   it('a manager is started again when closed or stopped, or when there is none (W6)', () => {

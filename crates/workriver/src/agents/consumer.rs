@@ -601,7 +601,7 @@ impl Consumer {
                         a.state_since = crate::ids::now();
                     }
                     a.quota_until = q.until.clone().or(a.quota_until.take());
-                    if let Some(h) = ag.b.harnesses(O, B::view(unit), ag.me())?.into_iter().find(|h| h.harness == a.harness) {
+                    if let Some(h) = ag.b.harnesses(O, B::view(unit), ag.me())?.into_iter().find(|h| a.harness.as_ref() == Some(&h.harness)) {
                         ag.b.put_harness(O, unit, &Harness { quota: Quota::Exhausted, quota_until: a.quota_until.clone(), quota_seen_at: Some(crate::ids::now()), ..h })?;
                     }
                 }
@@ -1055,7 +1055,7 @@ impl Consumer {
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         let Some(a) = self.read(ag, id)? else { return Ok(()) };
-        if &a.machine != ag.me() {
+        if a.machine.as_ref() != Some(ag.me()) {
             return Ok(());
         }
         let g = g.unwrap_or(a.generation);
@@ -1092,7 +1092,7 @@ impl Consumer {
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         let Some(a) = self.read(ag, id)? else { return Ok(()) };
-        if &a.machine != ag.me() || self.bound(id).is_some_and(|(_, g)| g == a.generation) {
+        if a.machine.as_ref() != Some(ag.me()) || self.bound(id).is_some_and(|(_, g)| g == a.generation) {
             return Ok(());
         }
         let g = a.generation;
@@ -1129,7 +1129,7 @@ impl Consumer {
             return Ok(());
         }
         let Some(a) = self.read(ag, id)? else { return Ok(()) };
-        if &a.machine != ag.me() {
+        if a.machine.as_ref() != Some(ag.me()) {
             return Ok(());
         }
         let g = a.generation;
@@ -1250,7 +1250,7 @@ impl Consumer {
         }
         let a = self.read(ag, id)?;
         let failed = self.agents.get(id).and_then(|e| e.failed_launch.as_ref()).is_some_and(|f| f.generation == g);
-        let Some(a) = a.filter(|a| a.state == AgentState::Starting && a.generation == g && !a.accounted() && &a.machine == ag.me() && !failed) else {
+        let Some(a) = a.filter(|a| a.state == AgentState::Starting && a.generation == g && !a.accounted() && a.machine.as_ref() == Some(ag.me()) && !failed) else {
             ag.runtime.kill(id, g);
             return Ok(());
         };
@@ -1281,7 +1281,12 @@ impl Consumer {
             if now.state != AgentState::Starting || now.generation != g || closes(ag.b, view, &now)?.closed() || ag.team_stopped(view, &now)? {
                 return Ok(None);
             }
-            let harness_path = ag.b.harnesses(O, view, ag.me())?.into_iter().find(|h| h.harness == now.harness).and_then(|h| h.path);
+            // A claimed start has what it runs with (data.md 6.1: only a role's row never
+            // started has none, and it is not `starting`).
+            let (Some(harness), Some(dir)) = (now.harness.clone(), now.dir.clone()) else {
+                return Err(Error::Fault(Fault::new(FaultKind::Broken, format!("agent {id} is starting with no harness or directory"))));
+            };
+            let harness_path = ag.b.harnesses(O, view, ag.me())?.into_iter().find(|h| h.harness == harness).and_then(|h| h.path);
             if !before.is_empty() {
                 let mut found = now.clone();
                 found.close_outcome = Some(before.json());
@@ -1297,10 +1302,10 @@ impl Consumer {
                 project: now.project.clone(),
                 intent: now.intent.clone(),
                 name: now.name.clone(),
-                harness: now.harness.clone(),
+                harness,
                 harness_path,
                 model: now.model.clone(),
-                dir: now.dir.clone(),
+                dir,
                 resume: now.session.clone(),
                 agent_token: agent_token.expose().to_string(),
                 sidecar_token: sidecar_token.expose().to_string(),
@@ -1528,7 +1533,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
                         a.quota_until = until.clone().or(a.quota_until.take());
                     }
                     self.b.update_agent(O, unit, &a)?;
-                    if let Some(h) = self.b.harnesses(O, B::view(unit), self.me())?.into_iter().find(|h| h.harness == a.harness) {
+                    if let Some(h) = self.b.harnesses(O, B::view(unit), self.me())?.into_iter().find(|h| a.harness.as_ref() == Some(&h.harness)) {
                         self.b.put_harness(O, unit, &Harness { quota: Quota::Exhausted, quota_until: a.quota_until.clone(), quota_seen_at: Some(crate::ids::now()), ..h })?;
                     }
                     if entering {
@@ -1612,7 +1617,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
             if a.state != AgentState::Starting || a.generation != generation || closes(self.b, B::view(unit), &a)?.closed() {
                 return Ok(());
             }
-            if missing && let Some(h) = self.b.harnesses(O, B::view(unit), self.me())?.into_iter().find(|h| h.harness == a.harness) {
+            if missing && let Some(h) = self.b.harnesses(O, B::view(unit), self.me())?.into_iter().find(|h| a.harness.as_ref() == Some(&h.harness)) {
                 self.b.put_harness(O, unit, &Harness { path: None, version: None, seen_at: crate::ids::now(), ..h })?;
             }
             self.settle_launch(unit, a, Err(why.to_string()))

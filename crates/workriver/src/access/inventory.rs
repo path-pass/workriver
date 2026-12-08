@@ -347,8 +347,8 @@ pub struct AgentRef {
     pub project: ProjectId,
     pub intent: Option<IntentId>,
     pub generation: u32,
-    /// The machine it runs on.
-    pub machine: MachineId,
+    /// The machine it runs on; none for a teamlead never started (data.md 6.1).
+    pub machine: Option<MachineId>,
 }
 
 /// The canonical target, resolved by the owning module inside the operation's transaction

@@ -42,7 +42,7 @@ fn wr() -> Calling {
 
 fn other_project(w: &World) -> workriver::ids::ProjectId {
     let new = NewProject { title: "two".into(), manager: model("claude", None), lead: model("codex", None) };
-    projects::add_project(w.n.b, &w.here, &w.user, &new).unwrap()
+    projects::add_project(w.n.b, &w.here, &w.user, &workriver::agents::RoleRows(w.n.b), &new).unwrap()
 }
 
 // --- intents (W8-W17) ---
@@ -565,7 +565,7 @@ fn t6a_makes_a_blind_reviews_worker_and_gives_it_the_review_in_one_unit() {
     let made = w.work().assign_new(&t.tl, &blind, &new).unwrap();
     let row = w.n.row_of(&made);
     assert_eq!((row.role, row.intent.as_ref(), row.blind.as_ref(), row.state), (Role::Worker, Some(&t.intent), Some(&blind), workriver::agents::AgentState::Starting));
-    assert_eq!((row.harness.as_str(), row.model.as_deref(), row.started_by.clone()), ("claude", Some("opus"), workriver::agents::By::Agent(t.lead.id.clone())));
+    assert_eq!((row.harness.as_deref(), row.model.as_deref(), row.started_by.clone()), (Some("claude"), Some("opus"), Some(workriver::agents::By::Agent(t.lead.id.clone()))));
     let d = task_of(&w, &t.tl, &blind).unwrap();
     assert_eq!(d.task.agent.as_ref(), Some(&made));
     let assigned = w.n.posted("assigned");
@@ -594,12 +594,15 @@ fn the_stands_claims_take_the_agents_machine_from_the_intent() {
     // Claude installed on B alone, as B would have synced it.
     w.installed(&["claude"]);
     node::store::move_harness(&w.n.raw(), "claude", w.n.me.as_str(), there.as_str());
-    let lead = w.n.b.write(|u| w.n.stand.claim_teamlead(u, &w.project, &t.intent, &model("codex", None), None)).unwrap();
-    assert_eq!(w.n.row_of(&lead).machine, there, "the teamlead runs where its intent is delegated");
+    // A teamlead never started, of an intent delegated to B: its first start writes B.
+    let other = w.intent("two");
+    w.n.raw().execute("UPDATE intent SET machine_id = ?1 WHERE id = ?2", [there.as_str(), other.as_str()]).unwrap();
+    let lead = w.n.b.write(|u| w.n.stand.claim_teamlead(u, &w.project, &other, &model("codex", None))).unwrap();
+    assert_eq!(w.n.row_of(&lead).machine, Some(there.clone()), "the teamlead runs where its intent is delegated");
     let row = workriver::access::rows().iter().find(|r| r.id == "T6a").unwrap();
     let new = NewWorker { name: "reviewer".into(), harness: "claude".into(), model: None, dir: None };
     let made = w.n.b.write(|u| w.n.stand.claim_worker(u, row, &w.project, &t.intent, &new, &t.lead.id, &blind)).unwrap();
-    assert_eq!(w.n.row_of(&made).machine, there, "the blind worker runs where its intent is delegated");
+    assert_eq!(w.n.row_of(&made).machine, Some(there), "the blind worker runs where its intent is delegated");
 }
 
 // --- gates (X17, X5's part) ---
@@ -1245,4 +1248,88 @@ fn the_intents_under_way_and_the_ended_are_two_lists() {
     // R4: a worker of another project's intent is refused either list.
     let (_, wc) = w.worker(&t, &model("codex", None));
     assert!(matches!(w.n.b.read(|v| work::intents_of(w.n.b, v, &wc, &w.project, Some(Phase::Ended))), Err(Error::NotAllowed(_))));
+}
+
+// --- a role's row, made with its intent (data.md 6.1) ---
+
+/// The teamlead's row of `intent`, as `agents` holds it.
+fn lead_row(w: &World, intent: &IntentId) -> Option<workriver::agents::Agent> {
+    w.n.b.read(|v| workriver::agents::role(w.n.b, v, &w.project, Some(intent))).unwrap()
+}
+
+fn intents(w: &World) -> i64 {
+    w.n.raw().query_row("SELECT COUNT(*) FROM intent", [], |r| r.get(0)).unwrap()
+}
+
+/// Each of the four that make an intent (W8, W15, W16, W18a's draft) makes its teamlead's row
+/// in the same unit: `closed` at start 0, with no machine, harness, directory or starter; and
+/// a row that cannot be written fails the intent with it.
+#[test]
+fn each_maker_of_an_intent_makes_its_teamleads_row_in_its_unit() {
+    let w = World::new();
+    let source = w.intent("source");
+    w.work().delegate(&w.mc, &source, &w.n.me, None, None).unwrap();
+    let old = w.intent("old");
+    let todo = projects::add_todo(w.n.b, &w.mc, &w.project, &projects::NewTodo { title: "a to-do".into(), text: "its text".into(), size: None }).unwrap();
+    let makers: Vec<(&str, Box<dyn Fn() -> Result<IntentId, Error> + '_>)> = vec![
+        ("add", Box::new(|| w.work().add_intent(&w.mc, &w.project, &node::world::new_intent("added")))),
+        ("supersede", Box::new(|| w.work().supersede(&w.mc, &old, &node::world::new_intent("after"), None))),
+        ("split", Box::new(|| w.work().split(&w.mc, &source, &node::world::new_intent("split")))),
+        ("draft", Box::new(|| projects::start_todo(w.n.b, &w.mc, &todo, &w.work()).map(|s| s.intent))),
+    ];
+    for (name, make) in &makers {
+        // The row cannot be written: the intent is not made either.
+        w.n.raw().execute_batch("CREATE TRIGGER no_lead BEFORE INSERT ON agent WHEN NEW.role = 'teamlead' BEGIN SELECT RAISE(ABORT, 'no teamlead row here'); END;").unwrap();
+        let before = intents(&w);
+        let e = make().expect_err(name);
+        assert!(e.to_string().contains("no teamlead row here"), "{name}: {e}");
+        assert_eq!(intents(&w), before, "{name}: no intent without its teamlead's row");
+        w.n.raw().execute_batch("DROP TRIGGER no_lead;").unwrap();
+        let id = make().unwrap_or_else(|e| panic!("{name}: {e}"));
+        let r = lead_row(&w, &id).unwrap_or_else(|| panic!("{name}: the teamlead's row"));
+        assert_eq!(
+            (r.role, r.state, r.generation, r.machine, r.harness, r.dir, r.started_by, r.session),
+            (Role::Teamlead, workriver::agents::AgentState::Closed, 0, None, None, None, None, None),
+            "{name}"
+        );
+    }
+}
+
+/// runtime.md 12.4: a role's row never started has no close and is claimed as one closed: X1
+/// claims the very row made with the intent, at start 1, with what it is started with.
+#[test]
+fn a_role_never_started_is_claimed_as_a_closed_agent() {
+    let w = World::new();
+    let id = w.intent("one");
+    let made = lead_row(&w, &id).unwrap();
+    w.work().delegate(&w.mc, &id, &w.n.me, None, None).unwrap();
+    let lead = w.work().start_team(&id).unwrap().expect("X1 claims the teamlead");
+    assert_eq!(lead, made.id, "the row made with the intent");
+    let r = w.n.row_of(&lead);
+    assert_eq!((r.state, r.generation, r.machine.as_ref(), r.started_by), (workriver::agents::AgentState::Starting, 1, Some(&w.n.me), Some(workriver::agents::By::Workriver)));
+    assert_eq!(r.harness.as_deref(), Some(intent_of(&w, &id).lead.harness.as_str()));
+    assert!(r.dir.is_some());
+    assert_eq!(w.n.teamleads(&id).len(), 1, "one teamlead's row for the intent");
+}
+
+/// `start_team`'s branch for a teamlead starting, or running because a launch claimed for an
+/// earlier `start_try` completed since: it only takes `tried` up, and claims nothing.
+#[test]
+fn x1_a_teamlead_starting_or_running_only_takes_tried_up() {
+    let w = World::new();
+    let id = w.intent("one");
+    w.work().delegate(&w.mc, &id, &w.n.me, None, None).unwrap();
+    let lead = w.work().start_team(&id).unwrap().unwrap();
+    let raise = || w.n.raw().execute("UPDATE intent SET start_try = start_try + 1 WHERE id = ?1", [id.as_str()]).unwrap();
+    // Starting: a newer request is taken as answered by the launch under way.
+    raise();
+    assert_eq!(w.work().start_team(&id).unwrap(), None);
+    assert_eq!(team_of(&w, &id).unwrap().tried, intent_of(&w, &id).start_try);
+    // Running: the same.
+    w.launched(&id, Ok(()));
+    w.n.set_life(&lead, "running", false, None);
+    raise();
+    assert_eq!(w.work().start_team(&id).unwrap(), None);
+    assert_eq!(team_of(&w, &id).unwrap().tried, intent_of(&w, &id).start_try);
+    assert_eq!(w.n.teamleads(&id), vec![(lead, 1, Life::Running)], "no new start was claimed");
 }

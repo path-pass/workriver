@@ -132,6 +132,19 @@ pub fn agent_elsewhere(c: &Connection, id: &str, machine: &str, project: &str, i
     .unwrap();
 }
 
+/// The row of a role the product made, as another machine's start leaves it: idle at start
+/// 1 on `machine`.
+pub fn role_elsewhere(c: &Connection, id: &str, machine: &str, harness: &str, model: Option<&str>) {
+    let n = c
+        .execute(
+            "UPDATE agent SET machine_id = ?2, name = ?1, harness = ?3, model = ?4, dir = '/srv', generation = 1, turn = 0, state = 'idle',
+                state_since = '2026-01-01T00:00:00.000000Z', started_by = 'workriver' WHERE id = ?1",
+            params![id, machine, harness, model],
+        )
+        .unwrap();
+    assert_eq!(n, 1, "the role's row is there");
+}
+
 /// A `working` worker row for each waiting delivery whose agent id starts with `prefix`,
 /// copied from the row of `from`. How many were made.
 pub fn workers_for_waiting(c: &Connection, from: &str, prefix: &str) -> usize {

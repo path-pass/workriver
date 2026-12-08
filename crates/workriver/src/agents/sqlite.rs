@@ -40,13 +40,15 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
     conn.execute_batch(
         "CREATE TABLE agent(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-            project_id TEXT NOT NULL, intent_id TEXT, role TEXT NOT NULL, machine_id TEXT NOT NULL, name TEXT NOT NULL, harness TEXT NOT NULL, model TEXT,
-            dir TEXT NOT NULL, runs_model TEXT, runs_version TEXT, session TEXT, generation INTEGER NOT NULL, turn INTEGER NOT NULL,
-            state TEXT NOT NULL, state_since TEXT NOT NULL, quota_until TEXT, started_by TEXT NOT NULL,
+            project_id TEXT NOT NULL, intent_id TEXT, role TEXT NOT NULL, machine_id TEXT, name TEXT NOT NULL, harness TEXT, model TEXT,
+            dir TEXT, runs_model TEXT, runs_version TEXT, session TEXT, generation INTEGER NOT NULL, turn INTEGER NOT NULL,
+            state TEXT NOT NULL, state_since TEXT NOT NULL, quota_until TEXT, started_by TEXT,
             closed_generation INTEGER, close_outcome TEXT, start_error TEXT, launch_try INTEGER, blind_task_id TEXT, ended_turn INTEGER);
          CREATE INDEX agent_intent ON agent(intent_id, created_at, id);
          CREATE INDEX agent_project ON agent(project_id, created_at, id);
          CREATE INDEX agent_state ON agent(machine_id, state);
+         CREATE UNIQUE INDEX agent_manager ON agent(project_id) WHERE role = 'manager';
+         CREATE UNIQUE INDEX agent_teamlead ON agent(intent_id) WHERE role = 'teamlead';
          CREATE TABLE machine_harness(
             machine_id TEXT NOT NULL, harness TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             path TEXT, version TEXT, models TEXT, seen_at TEXT NOT NULL, passed_version TEXT, check_result TEXT, check_summary TEXT,
@@ -180,14 +182,14 @@ fn agent(r: AgentRow) -> Result<Agent, Fault> {
     };
     Ok(Agent {
         id: id(T, &text(T, &v[0])?, AgentId::parse)?,
-        machine: MachineId::parse(&text(T, &v[1])?).map_err(|_| broken(T, "a machine that is not one"))?,
+        machine: opt_text(T, &v[1])?.map(|m| MachineId::parse(&m).map_err(|_| broken(T, "a machine that is not one"))).transpose()?,
         project: id(T, &text(T, &v[2])?, ProjectId::parse)?,
         intent: opt_text(T, &v[3])?.map(|i| id(T, &i, IntentId::parse)).transpose()?,
         role,
         name: text(T, &v[5])?,
-        harness: text(T, &v[6])?,
+        harness: opt_text(T, &v[6])?,
         model: opt_text(T, &v[7])?,
-        dir: text(T, &v[8])?,
+        dir: opt_text(T, &v[8])?,
         runs_model: opt_text(T, &v[9])?,
         runs_version: opt_text(T, &v[10])?,
         session: opt_text(T, &v[11])?,
@@ -196,7 +198,7 @@ fn agent(r: AgentRow) -> Result<Agent, Fault> {
         state,
         state_since: parse_time(T, &text(T, &v[15])?)?,
         quota_until: opt_text(T, &v[16])?,
-        started_by: by(T, &text(T, &v[17])?)?,
+        started_by: opt_text(T, &v[17])?.map(|s| by(T, &s)).transpose()?,
         closed_generation: opt_int(T, &v[18])?.map(|g| u32_of(T, g)).transpose()?,
         close_outcome: opt_text(T, &v[19])?,
         start_error: opt_text(T, &v[20])?,
@@ -287,14 +289,14 @@ impl Port for Sqlite {
                     state_text(a.state),
                     time(a.state_since),
                     a.quota_until,
-                    by_text(&a.started_by),
+                    a.started_by.as_ref().map(by_text),
                     a.closed_generation,
                     a.close_outcome,
                     a.start_error,
                     a.launch_try,
                     a.blind.as_ref().map(|t| t.as_str()),
                     a.ended_turn,
-                    a.machine.as_str(),
+                    a.machine.as_ref().map(|m| m.as_str()),
                 ],
             )
             .map_err(fault)?;
@@ -308,7 +310,8 @@ impl Port for Sqlite {
                 &format!(
                     "UPDATE agent SET updated_at = {NOW}, name = ?2, harness = ?3, model = ?4, dir = ?5, runs_model = ?6, runs_version = ?7, session = ?8,
                         generation = ?9, turn = ?10, state = ?11, state_since = ?12, quota_until = ?13, started_by = ?14,
-                        closed_generation = ?15, close_outcome = ?16, start_error = ?17, launch_try = ?18, ended_turn = ?19
+                        closed_generation = ?15, close_outcome = ?16, start_error = ?17, launch_try = ?18, ended_turn = ?19,
+                        machine_id = coalesce(machine_id, ?20)
                      WHERE id = ?1"
                 ),
                 params![
@@ -325,12 +328,13 @@ impl Port for Sqlite {
                     state_text(a.state),
                     time(a.state_since),
                     a.quota_until,
-                    by_text(&a.started_by),
+                    a.started_by.as_ref().map(by_text),
                     a.closed_generation,
                     a.close_outcome,
                     a.start_error,
                     a.launch_try,
                     a.ended_turn,
+                    a.machine.as_ref().map(|m| m.as_str()),
                 ],
             )
             .map_err(fault)?;
@@ -378,12 +382,11 @@ impl Port for Sqlite {
         agents(view, &format!("SELECT {AGENT_COLUMNS} FROM agent WHERE machine_id = ?1 AND role = 'manager' ORDER BY created_at, id"), [machine.as_str()])
     }
 
-    fn manager(&self, _: Own, view: &View<'_>, project: &ProjectId, machine: &MachineId) -> Result<Option<Agent>, Fault> {
-        first_agent(
-            view,
-            &format!("SELECT {AGENT_COLUMNS} FROM agent WHERE project_id = ?1 AND role = 'manager' AND machine_id = ?2 ORDER BY created_at, id LIMIT 1"),
-            params![project.as_str(), machine.as_str()],
-        )
+    fn role(&self, _: Own, view: &View<'_>, project: &ProjectId, intent: Option<&IntentId>) -> Result<Option<Agent>, Fault> {
+        match intent {
+            None => first_agent(view, &format!("SELECT {AGENT_COLUMNS} FROM agent WHERE project_id = ?1 AND role = 'manager'"), [project.as_str()]),
+            Some(i) => first_agent(view, &format!("SELECT {AGENT_COLUMNS} FROM agent WHERE intent_id = ?1 AND role = 'teamlead'"), [i.as_str()]),
+        }
     }
 
     fn agents(&self, _: Own, view: &View<'_>, project: &ProjectId, intent: Option<&IntentId>, closed: bool) -> Result<Vec<Agent>, Fault> {

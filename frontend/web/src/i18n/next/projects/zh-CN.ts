@@ -27,6 +27,7 @@ const zhCN: OneForm<typeof en> = {
   agent: {
     none: '没有运行中的 manager',
     closed: '已关闭',
+    starts: '启动 {{n}} 次',
     starting: '正在启动',
     lost: '自 {{since}} 起没有消息',
     stopped: '已停止',

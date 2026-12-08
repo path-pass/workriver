@@ -18,6 +18,9 @@ export function agentLine(a: Agent | null): Said {
   if (!a) return { key: 'agent.none', tone: 'neutral' }
   switch (a.state) {
     case 'closed':
+      // Start 0, a role's row never started: no state word, only its count of starts
+      // (page.md 5.3 row 6; decision 186).
+      if (a.generation === 0) return { key: 'agent.starts', values: { n: 0 }, tone: 'neutral' }
       // absent-part: who closed it, "closed by you / by its teamlead / by workriver" (GET /api/agents, R12; A4)
       return { key: 'agent.closed', tone: 'neutral' }
     case 'starting':

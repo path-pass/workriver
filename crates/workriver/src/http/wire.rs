@@ -270,14 +270,15 @@ pub fn merge_request(v: &MergeView) -> Value {
 /// Never what its close found: the processes it ended, left alive or could not tell are
 /// R19's part ([`agent_parts`]), present only for a principal R19 allows.
 pub fn agent(a: &Agent) -> Value {
-    let by = match &a.started_by {
+    // A role's row never started has no starter (data.md 6.1).
+    let by = a.started_by.as_ref().map(|b| match b {
         By::Human => json!({"kind": "user"}),
         By::Agent(id) => json!({"kind": "agent", "agent": id.as_str()}),
         By::Workriver => json!({"kind": "workriver"}),
-    };
+    });
     let since = a.state_since.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
     json!({
-        "id": a.id.as_str(), "machine": a.machine.as_str(), "project": a.project.as_str(), "intent": opt(&a.intent),
+        "id": a.id.as_str(), "machine": opt(&a.machine), "project": a.project.as_str(), "intent": opt(&a.intent),
         "role": word(&a.role), "name": a.name, "harness": a.harness, "model": a.model, "runs_model": a.runs_model,
         "runs_version": a.runs_version, "generation": a.generation, "turn": a.turn, "state": word(&a.state),
         "state_since_ms": since, "quota_until": a.quota_until, "started_by": by, "closed_generation": a.closed_generation,

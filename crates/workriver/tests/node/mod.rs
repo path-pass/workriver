@@ -275,7 +275,7 @@ impl Notices {
 }
 
 pub fn agent(role: Role, project: &ProjectId, intent: Option<&IntentId>, machine: &MachineId) -> AgentRef {
-    AgentRef { id: AgentId::new(), role, project: project.clone(), intent: intent.cloned(), generation: 1, machine: machine.clone() }
+    AgentRef { id: AgentId::new(), role, project: project.clone(), intent: intent.cloned(), generation: 1, machine: Some(machine.clone()) }
 }
 
 /// projects' reads, each in a view of its own.

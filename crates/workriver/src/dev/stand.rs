@@ -130,9 +130,13 @@ impl work::Others<Sqlite> for Stand {
         Ok(out)
     }
 
-    fn claim_teamlead(&self, unit: &mut Unit<'_>, project: &ProjectId, intent: &IntentId, lead: &Model, agent: Option<&AgentId>) -> Result<AgentId, Fault> {
+    fn claim_teamlead(&self, unit: &mut Unit<'_>, project: &ProjectId, intent: &IntentId, lead: &Model) -> Result<AgentId, Fault> {
         let machine = self.delegated_to(unit, intent)?;
-        agents::claim_teamlead(self.b, unit, &machine, &self.data, project, intent, lead, agent)
+        agents::claim_teamlead(self.b, unit, &machine, &self.data, project, intent, lead)
+    }
+
+    fn make_teamlead(&self, unit: &mut Unit<'_>, project: &ProjectId, intent: &IntentId) -> Result<AgentId, Fault> {
+        agents::make_role(self.b, unit, project, Some(intent), None)
     }
 
     fn claim_worker(&self, unit: &mut Unit<'_>, row: &Row, project: &ProjectId, intent: &IntentId, new: &work::NewWorker, by: &AgentId, blind: &TaskId) -> Result<AgentId, Error> {

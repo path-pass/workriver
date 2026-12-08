@@ -234,21 +234,22 @@ pub fn work_facts(a: &Agent, c: &Closes) -> AgentFacts {
         AgentState::Closed => Life::Closed,
     };
     let close = c.closed().then(|| CloseArrived { by_human: c.by() == By::Human, at_try: c.at_try(), accounted: c.accounted });
-    AgentFacts { agent: reference(a), life, close, asked: Model { harness: a.harness.clone(), model: a.model.clone() }, runs_model: a.runs_model.clone(), blind: a.blind.clone() }
+    let asked = a.harness.as_ref().map(|h| Model { harness: h.clone(), model: a.model.clone() });
+    AgentFacts { agent: reference(a), life, close, asked, runs_model: a.runs_model.clone(), blind: a.blind.clone() }
 }
 
 #[allow(clippy::too_many_arguments)]
 fn new_agent(id: AgentId, machine: &MachineId, project: &ProjectId, intent: Option<&IntentId>, role: Role, name: &str, m: &Model, dir: String, started_by: By) -> Agent {
     Agent {
         id,
-        machine: machine.clone(),
+        machine: Some(machine.clone()),
         project: project.clone(),
         intent: intent.cloned(),
         role,
         name: name.to_string(),
-        harness: m.harness.clone(),
+        harness: Some(m.harness.clone()),
         model: m.model.clone(),
-        dir,
+        dir: Some(dir),
         runs_model: None,
         runs_version: None,
         session: None,
@@ -258,7 +259,7 @@ fn new_agent(id: AgentId, machine: &MachineId, project: &ProjectId, intent: Opti
         state: AgentState::Starting,
         state_since: crate::ids::now(),
         quota_until: None,
-        started_by,
+        started_by: Some(started_by),
         closed_generation: None,
         close_outcome: None,
         start_error: None,
@@ -353,9 +354,10 @@ pub fn closes_of<B: AgentsStore + DeliveryStore>(b: &B, view: &B::View<'_>, a: &
 }
 
 /// The present generation is known dead with no close owed, or closed with its close
-/// accounted for (runtime.md 12.4).
+/// accounted for; a role's row never started (`closed`, start 0) has no close and is claimed
+/// as one closed (runtime.md 12.4).
 pub fn claimable(a: &Agent, c: &Closes) -> bool {
-    (a.state == AgentState::Stopped && !c.owed()) || (a.state == AgentState::Closed && c.accounted)
+    (a.state == AgentState::Stopped && !c.owed()) || (a.state == AgentState::Closed && (c.accounted || a.generation == 0))
 }
 
 /// A new generation of `a` may be claimed: its present one is [`claimable`] and the delivery
@@ -382,6 +384,11 @@ pub fn agent<B: AgentsStore>(b: &B, view: &B::View<'_>, id: &AgentId) -> Result<
     b.agent(O, view, id)
 }
 
+/// The row of a role: a project's manager (`intent` none) or an intent's teamlead.
+pub fn role<B: AgentsStore>(b: &B, view: &B::View<'_>, project: &ProjectId, intent: Option<&IntentId>) -> Result<Option<Agent>, Fault> {
+    b.role(O, view, project, intent)
+}
+
 /// `work`'s `Others::agent`: the agent's row as `work` needs it, if it is here.
 pub fn facts<B: AgentsStore + DeliveryStore>(b: &B, view: &B::View<'_>, id: &AgentId) -> Result<Option<AgentFacts>, Fault> {
     b.agent(O, view, id)?.map(|a| Ok(work_facts(&a, &closes(b, view, &a)?))).transpose()
@@ -392,26 +399,77 @@ pub fn facts_of<B: AgentsStore + DeliveryStore>(b: &B, view: &B::View<'_>, inten
     b.agents_of(O, view, intent)?.iter().map(|a| Ok(work_facts(a, &closes(b, view, a)?))).collect()
 }
 
-/// `work`'s `Others::claim_teamlead` (X1): the launch's claim of an intent's teamlead, in
-/// the caller's unit, opened for this machine `me`: a new row `starting`, or a new
-/// generation of `agent`, only when it may be claimed (runtime.md 12.4). Spawns nothing: X25
-/// finds the claim. Returns its id.
-#[allow(clippy::too_many_arguments)]
-pub fn claim_teamlead<B: AgentsStore + AccessStore + DeliveryStore>(b: &B, unit: &mut B::Unit<'_>, me: &MachineId, data: &Path, project: &ProjectId, intent: &IntentId, lead: &Model, agent: Option<&AgentId>) -> Result<AgentId, Fault> {
-    let claimed = match agent.map(|a| b.agent(O, B::view(unit), a)).transpose()?.flatten() {
-        Some(mut a) => {
-            a.harness = lead.harness.clone();
-            a.model = lead.model.clone();
-            new_generation(b, unit, a).map_err(fault_of)?
-        }
-        None => {
-            let dir = projects::project_dir(data, project).display().to_string();
-            let a = new_agent(AgentId::new(), me, project, Some(intent), Role::Teamlead, "teamlead", lead, dir, By::Workriver);
-            b.insert_agent(O, unit, &a)?;
-            a
-        }
+/// The row of a role, made in the unit that makes its project (`intent` none: the manager)
+/// or its intent (the teamlead), through `agents`' own function (data.md 6.1): `closed`,
+/// start 0, with no harness, directory, session or starter; a manager's on its project's
+/// machine `machine`, a teamlead's on none until its first start. Its id.
+pub fn make_role<B: AgentsStore>(b: &B, unit: &mut B::Unit<'_>, project: &ProjectId, intent: Option<&IntentId>, machine: Option<&MachineId>) -> Result<AgentId, Fault> {
+    let (role, name) = match intent {
+        None => (Role::Manager, "manager"),
+        Some(_) => (Role::Teamlead, "teamlead"),
     };
-    Ok(claimed.id)
+    let a = Agent {
+        id: AgentId::new(),
+        machine: machine.cloned(),
+        project: project.clone(),
+        intent: intent.cloned(),
+        role,
+        name: name.to_string(),
+        harness: None,
+        model: None,
+        dir: None,
+        runs_model: None,
+        runs_version: None,
+        session: None,
+        generation: 0,
+        turn: 0,
+        ended_turn: None,
+        state: AgentState::Closed,
+        state_since: crate::ids::now(),
+        quota_until: None,
+        started_by: None,
+        closed_generation: None,
+        close_outcome: None,
+        start_error: None,
+        launch_try: None,
+        blind: None,
+    };
+    b.insert_agent(O, unit, &a)?;
+    Ok(a.id)
+}
+
+/// `projects`' port to the rows of `agents`: a project's manager's row, made in the unit
+/// that makes the project.
+pub struct RoleRows<'a, B>(pub &'a B);
+
+impl<B: AgentsStore> projects::Roles<B> for RoleRows<'_, B> {
+    fn project_made(&self, unit: &mut B::Unit<'_>, project: &ProjectId, machine: &MachineId) -> Result<(), Fault> {
+        make_role(self.0, unit, project, None, Some(machine)).map(drop)
+    }
+}
+
+/// The row of a role, made with its project or intent: a fault when it is not there.
+fn role_row<B: AgentsStore>(b: &B, view: &B::View<'_>, project: &ProjectId, intent: Option<&IntentId>) -> Result<Agent, Fault> {
+    b.role(O, view, project, intent)?.ok_or_else(|| match intent {
+        None => Fault::new(FaultKind::Broken, format!("project {project} has no manager's row")),
+        Some(i) => Fault::new(FaultKind::Broken, format!("intent {i} has no teamlead's row")),
+    })
+}
+
+/// `work`'s `Others::claim_teamlead` (X1): the launch's claim of an intent's teamlead, in
+/// the caller's unit, opened for this machine `me`: a new generation of the row made with the
+/// intent, only when it may be claimed (runtime.md 12.4), with what it is started with.
+/// Spawns nothing: X25 finds the claim. Returns its id.
+pub fn claim_teamlead<B: AgentsStore + AccessStore + DeliveryStore>(b: &B, unit: &mut B::Unit<'_>, me: &MachineId, data: &Path, project: &ProjectId, intent: &IntentId, lead: &Model) -> Result<AgentId, Fault> {
+    let mut a = role_row(b, B::view(unit), project, Some(intent))?;
+    // The first start writes its machine, where it works and who started it; later ones keep
+    // them (the machine is not changed after, data.md 2).
+    a.machine.get_or_insert_with(|| me.clone());
+    a.dir.get_or_insert_with(|| projects::project_dir(data, project).display().to_string());
+    a.started_by.get_or_insert(By::Workriver);
+    a.harness = Some(lead.harness.clone());
+    a.model = lead.model.clone();
+    Ok(new_generation(b, unit, a).map_err(fault_of)?.id)
 }
 
 /// The claim of a worker in the caller's unit, opened for this machine `me`, after the caller
@@ -720,7 +778,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
             let a = self.row(view, id)?;
             let row = authorize(&p, Action::AgentResume, &Target::agent(reference(&a)))?;
             work::require_on_machine(&p, me, row)?;
-            if &a.machine != me {
+            if a.machine.as_ref() != Some(me) {
                 return Err(Error::Invalid(format!("{row}: agent {id} is not on this machine").into()));
             }
             let intent = a.intent.clone().ok_or_else(|| broken(format!("worker {id} has no intent")))?;
@@ -748,7 +806,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
             let a = self.row(view, id)?;
             let row = authorize(&p, Action::AgentStop, &Target::agent(reference(&a)))?;
             work::require_on_machine(&p, me, row)?;
-            if &a.machine != me {
+            if a.machine.as_ref() != Some(me) {
                 return Err(Error::Invalid(format!("{row}: agent {id} is not on this machine").into()));
             }
             let by = p.agent_id().cloned().ok_or_else(|| broken(format!("{row} allowed a principal that is no agent")))?;
@@ -814,7 +872,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
             self.b.write(|unit| {
                 let view = B::view(unit);
                 let a = self.row(view, id)?;
-                if a.state == AgentState::Closed || &a.machine != self.me() || closes(self.b, view, &a)?.closed() || !self.team_stopped(view, &a)? {
+                if a.state == AgentState::Closed || a.machine.as_ref() != Some(self.me()) || closes(self.b, view, &a)?.closed() || !self.team_stopped(view, &a)? {
                     return Ok(false);
                 }
                 let g = a.generation;
@@ -869,8 +927,9 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     /// X12, the start: each open project of this machine
     /// (its `machine_id`, data.md 2) has its manager
     /// claimed unless the user closed it and has not started it again (a close of the user's
-    /// on P that stands, its `closed_try` not below `start_try`: [`manager_wanted`]): a new manager row, or
-    /// a new generation of a closed one once its close is accounted for, or of one whose
+    /// on P that stands, its `closed_try` not below `start_try`: [`manager_wanted`]): a new generation of the row
+    /// made with the project, when it was never started or is closed with its close accounted
+    /// for, or of one whose
     /// launch failed once `project start-again` raised the try past that launch's. One that
     /// runs, starts, is lost, owes a close or died, or whose last generation has deliveries
     /// not settled, is left to itself and to X10.
@@ -886,31 +945,28 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
                     return Ok(None);
                 }
                 let again = |m: Agent, unit: &mut B::Unit<'_>| -> Result<Option<AgentId>, Error> {
-                    let m = Agent { harness: pr.manager.harness.clone(), model: pr.manager.model.clone(), ..m };
+                    // The first start writes where it works and who started it; later ones keep them.
+                    let dir = m.dir.clone().unwrap_or_else(|| projects::manager_dir(self.data, &pr.id).display().to_string());
+                    let started_by = m.started_by.clone().unwrap_or(By::Workriver);
+                    let m = Agent { harness: Some(pr.manager.harness.clone()), model: pr.manager.model.clone(), dir: Some(dir), started_by: Some(started_by), ..m };
                     let mut claimed = new_generation(self.b, unit, m)?;
                     claimed.launch_try = Some(pr.start_try);
                     self.b.update_agent(O, unit, &claimed)?;
                     Ok(Some(claimed.id))
                 };
-                // "Taken at each claim" and finding the manager by project alone are built with project edit (W2), with the test "the same row after the project moves".
-                match self.b.manager(O, view, &pr.id, &pr.machine)? {
-                    None => {
-                        let dir = projects::manager_dir(self.data, &pr.id).display().to_string();
-                        let a = Agent { launch_try: Some(pr.start_try), ..new_agent(AgentId::new(), &pr.machine, &pr.id, None, Role::Manager, "manager", &pr.manager, dir, By::Workriver) };
-                        self.b.insert_agent(O, unit, &a)?;
-                        Ok(Some(a.id))
-                    }
+                // The row made with the project (data.md 6.1), found by the project alone.
+                match role_row(self.b, view, &pr.id, None)? {
                     // What its last generation was handed is settled first (12.4).
-                    Some(m) if !may_claim(self.b, view, &m)? => Ok(None),
-                    Some(m) if m.state == AgentState::Closed && m.accounted() => {
+                    m if !may_claim(self.b, view, &m)? => Ok(None),
+                    m if m.state == AgentState::Closed => {
                         let c = closes(self.b, view, &m)?;
                         if c.by() == By::Human && c.at_try().is_some_and(|t| t >= pr.start_try) {
                             return Ok(None);
                         }
                         again(m, unit)
                     }
-                    Some(m) if m.state == AgentState::Stopped && !closes(self.b, view, &m)?.closed() && m.start_error.is_some() && m.launch_try.is_none_or(|t| t < pr.start_try) => again(m, unit),
-                    Some(_) => Ok(None),
+                    m if m.state == AgentState::Stopped && !closes(self.b, view, &m)?.closed() && m.start_error.is_some() && m.launch_try.is_none_or(|t| t < pr.start_try) => again(m, unit),
+                    _ => Ok(None),
                 }
             })
         };

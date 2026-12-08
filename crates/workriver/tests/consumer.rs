@@ -839,14 +839,14 @@ fn a_manager_is_claimed_only_on_its_projects_machine() {
     let t = up();
     let w = &t.k.w;
     let new = workriver::projects::NewProject { title: "two".into(), manager: node::world::model("claude", None), lead: node::world::model("codex", None) };
-    let p = workriver::projects::add_project(w.n.b, &w.here, &w.user, &new).unwrap();
+    let p = workriver::projects::add_project(w.n.b, &w.here, &w.user, &workriver::agents::RoleRows(w.n.b), &new).unwrap();
     let elsewhere = "0193a000-0000-7000-8000-0000000000ee";
     w.n.raw().execute("UPDATE project SET machine_id = ?1 WHERE id = ?2", [elsewhere, p.as_str()]).unwrap();
     let claimed = |r: agents::Each<workriver::ids::ProjectId, Option<AgentId>>| r.into_iter().find(|(id, _)| id == &p).and_then(|(_, r)| r.unwrap());
     assert_eq!(claimed(t.ag().start_managers().unwrap()), None, "another machine's project: no manager here");
     w.n.raw().execute("UPDATE project SET machine_id = ?1 WHERE id = ?2", [w.n.me.as_str(), p.as_str()]).unwrap();
     let m = claimed(t.ag().start_managers().unwrap()).expect("this machine's project: its manager is claimed");
-    assert_eq!(t.agent(&m).machine, w.n.me);
+    assert_eq!(t.agent(&m).machine, Some(w.n.me.clone()));
 }
 
 /// X10 with data.md 2: a manager whose process died is started again only on its project's
@@ -863,7 +863,7 @@ fn a_dead_manager_is_recovered_only_on_its_projects_machine() {
     assert_eq!(recovered(t.ag().recover().unwrap()), Some(false), "another machine's project: not here");
     raw.execute("UPDATE project SET machine_id = ?1 WHERE id = ?2", [w.n.me.as_str(), w.project.as_str()]).unwrap();
     assert_eq!(recovered(t.ag().recover().unwrap()), Some(true), "its project's machine: started again");
-    assert_eq!((t.agent(&m).generation, t.agent(&m).machine), (2, w.n.me.clone()));
+    assert_eq!((t.agent(&m).generation, t.agent(&m).machine), (2, Some(w.n.me.clone())));
 }
 
 /// X1 after X10, by order in time on one store: the user's start again of a working team's

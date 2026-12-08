@@ -331,7 +331,8 @@ fn met(b: &Sqlite, p: &Profile) -> anyhow::Result<()> {
         ("tasks", "SELECT COUNT(*) FROM task", p.tasks),
         ("findings", "SELECT COUNT(*) FROM finding", p.findings),
         ("messages", "SELECT COUNT(*) FROM message WHERE record_kind IS NOT 'todo'", p.messages),
-        ("agents", "SELECT COUNT(*) FROM agent", p.agents),
+        // The agents ever started: a role's row never started (start 0) is not one.
+        ("agents", "SELECT COUNT(*) FROM agent WHERE generation > 0", p.agents),
         ("live agents", "SELECT COUNT(*) FROM agent WHERE state <> 'closed'", p.live_agents),
         ("open to-dos", "SELECT COUNT(*) FROM todo WHERE state = 'open'", p.open_todos),
         ("archived to-dos", "SELECT COUNT(*) FROM todo WHERE state = 'archived'", p.archived_todos),
@@ -435,7 +436,7 @@ impl Gen {
                 manager: Model { harness: "claude".into(), model: None },
                 lead: Model { harness: "codex".into(), model: Some("made-up-lead".into()) },
             };
-            let project = m("project add", projects::add_project(a.b, a.here, &self.user, &new))?;
+            let project = m("project add", projects::add_project(a.b, a.here, &self.user, &agents::RoleRows(a.b), &new))?;
             // Its agents' places on the first machine, as `serve` makes them.
             super::places(&a.data, &project)?;
             let mut repos = Vec::new();
@@ -447,7 +448,9 @@ impl Gen {
                 };
                 repos.push(m("repo add", projects::add_repository(a.b, &self.user, &project, repo, &source))?);
             }
-            let manager = self.new_agent(0, &project, None, Role::Manager, "manager", AgentState::Idle, None)?;
+            // The manager's row the project was made with, started.
+            let row = m("the manager's row", a.b.read(|v| agents::role(a.b, v, &project, None)))?.ok_or_else(|| anyhow!("project {project} has no manager's row"))?;
+            let manager = self.put_new_agent(0, row.id, &project, None, Role::Manager, "manager", "claude", AgentState::Idle, None)?;
             self.projects.push((project, repos, manager));
         }
         Ok(())
@@ -471,14 +474,14 @@ impl Gen {
         };
         let a = Agent {
             id,
-            machine: mc.me.clone(),
+            machine: Some(mc.me.clone()),
             project: project.clone(),
             intent: intent.cloned(),
             role,
             name: name.to_string(),
-            harness: harness.into(),
+            harness: Some(harness.into()),
             model: None,
-            dir: dir.display().to_string(),
+            dir: Some(dir.display().to_string()),
             runs_model: Some("made-up-model-2".into()),
             runs_version: Some("0.9.1".into()),
             session: Some(format!("session-{}", self.r.u32(..))),
@@ -488,7 +491,7 @@ impl Gen {
             state,
             state_since: self.now,
             quota_until: None,
-            started_by: By::Workriver,
+            started_by: Some(By::Workriver),
             closed_generation: None,
             close_outcome: None,
             start_error: None,
@@ -509,7 +512,7 @@ impl Gen {
         let mut mi = None;
         for (i, x) in self.machines.iter().enumerate() {
             let row = x.b.read(|v| agents::agent(x.b, v, id)).with_context(|| format!("agent {id} on {}", x.name))?;
-            if row.is_some_and(|a| a.machine == x.me) {
+            if row.is_some_and(|a| a.machine.as_ref() == Some(&x.me)) {
                 mi = Some(i);
                 break;
             }
@@ -559,9 +562,10 @@ impl Gen {
     fn lived(&mut self, mi: usize, id: &AgentId, ended: u32, last: output::Last, close: Option<String>) -> anyhow::Result<()> {
         let mut a = self.machines[mi].agent(id)?;
         let session = a.session.clone().ok_or_else(|| anyhow!("agent {id} has no session"))?;
+        let harness = a.harness.clone().ok_or_else(|| anyhow!("agent {id} was never started"))?;
         let life = output::Life {
             generation: a.generation,
-            harness: &a.harness,
+            harness: &harness,
             session: &session,
             runs_model: a.runs_model.as_deref().unwrap_or("made-up-model-2"),
             runs_version: a.runs_version.as_deref().unwrap_or("0.9.1"),

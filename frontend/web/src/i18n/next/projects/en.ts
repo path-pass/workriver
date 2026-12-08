@@ -28,6 +28,7 @@ const en = {
   agent: {
     none: 'no manager running',
     closed: 'closed',
+    starts: '{{n}} starts',
     starting: 'starting',
     lost: 'not heard from since {{since}}',
     stopped: 'stopped',

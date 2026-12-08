@@ -27,6 +27,7 @@ const ja: OneForm<typeof en> = {
   agent: {
     none: '動いている manager はありません',
     closed: '終了済み',
+    starts: '起動 {{n}} 回',
     starting: '起動中',
     lost: '{{since}} から応答なし',
     stopped: '停止',

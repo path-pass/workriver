@@ -75,9 +75,33 @@ impl Node {
     }
 
     /// Writes an agent's row, idle, through `agents::dev` (on another machine: as that
-    /// machine's record would arrive), and returns it.
+    /// machine's record would arrive), and returns it. A role whose row the product made with
+    /// its project or intent is that row, started ([`Node::started_role`]).
     pub fn put_agent(&self, role: Role, project: &ProjectId, intent: Option<&IntentId>, machine: &MachineId, model: &Model) -> AgentRef {
+        if role != Role::Worker && let Some(r) = self.b.read(|v| agents::role(self.b, v, project, intent)).unwrap() {
+            return self.started_role(&r.id, project, intent, machine, model);
+        }
         let a = super::agent(role, project, intent, machine);
+        self.write_started(&a, model);
+        a
+    }
+
+    /// The row of a role the product made (closed, start 0), started: running at start 1 on
+    /// `machine`, as a claim and its launch would leave it.
+    pub fn started_role(&self, id: &AgentId, project: &ProjectId, intent: Option<&IntentId>, machine: &MachineId, model: &Model) -> AgentRef {
+        let role = if intent.is_some() { Role::Teamlead } else { Role::Manager };
+        let a = AgentRef { id: id.clone(), role, project: project.clone(), intent: intent.cloned(), generation: 1, machine: Some(machine.clone()) };
+        if machine == &self.me {
+            self.write_started(&a, model);
+        } else {
+            super::store::role_elsewhere(&self.raw(), a.id.as_str(), machine.as_str(), &model.harness, model.model.as_deref());
+        }
+        a
+    }
+
+    /// Writes `a`'s row idle at its start, made or put over the row there.
+    fn write_started(&self, a: &AgentRef, model: &Model) {
+        let machine = a.machine.as_ref().expect("a started agent has a machine");
         if machine == &self.me {
             // Its working directory, made here, so that a daemon that starts it again finds it
             // on every system (a fixed path such as `/srv` is there on one system and not on
@@ -86,14 +110,14 @@ impl Node {
             std::fs::create_dir_all(&place).unwrap();
             let row = Agent {
                 id: a.id.clone(),
-                machine: machine.clone(),
-                project: project.clone(),
-                intent: intent.cloned(),
-                role,
+                machine: Some(machine.clone()),
+                project: a.project.clone(),
+                intent: a.intent.clone(),
+                role: a.role,
                 name: a.id.to_string(),
-                harness: model.harness.clone(),
+                harness: Some(model.harness.clone()),
                 model: model.model.clone(),
-                dir: place.display().to_string(),
+                dir: Some(place.display().to_string()),
                 runs_model: None,
                 runs_version: None,
                 session: None,
@@ -103,7 +127,7 @@ impl Node {
                 state: AgentState::Idle,
                 state_since: UNIX_EPOCH + Duration::from_secs(1_767_225_600),
                 quota_until: None,
-                started_by: By::Workriver,
+                started_by: Some(By::Workriver),
                 closed_generation: None,
                 close_outcome: None,
                 start_error: None,
@@ -113,14 +137,13 @@ impl Node {
             self.put_row(&row);
         } else {
             // Another machine's record, as that machine writes it; no place is made for it here.
-            let role = match role {
+            let role = match a.role {
                 Role::Manager => "manager",
                 Role::Teamlead => "teamlead",
                 Role::Worker => "worker",
             };
-            super::store::agent_elsewhere(&self.raw(), a.id.as_str(), machine.as_str(), project.as_str(), intent.map(|i| i.as_str()), role, &model.harness, model.model.as_deref());
+            super::store::agent_elsewhere(&self.raw(), a.id.as_str(), machine.as_str(), a.project.as_str(), a.intent.as_ref().map(|i| i.as_str()), role, &model.harness, model.model.as_deref());
         }
-        a
     }
 
     /// The agent's whole row as `agents` holds it.

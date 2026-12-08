@@ -57,17 +57,18 @@ pub enum By {
 pub struct Agent {
     pub id: AgentId,
     /// The machine it runs on, its `machine_id` (data.md 2): its project's for a manager;
-    /// its intent's for a teamlead and a worker. Written with the row, not changed after.
-    pub machine: MachineId,
+    /// its intent's for a teamlead and a worker. A teamlead's row has none before its first
+    /// start (data.md 6.1), which writes it; not changed after.
+    pub machine: Option<MachineId>,
     pub project: ProjectId,
     /// A manager has none.
     pub intent: Option<IntentId>,
     pub role: Role,
     pub name: String,
-    /// What it was started with.
-    pub harness: String,
+    /// What it was started with: a role's row has none before its first start (data.md 6.1).
+    pub harness: Option<String>,
     pub model: Option<String>,
-    pub dir: String,
+    pub dir: Option<String>,
     /// What the harness reports it really runs; none when not reported.
     pub runs_model: Option<String>,
     pub runs_version: Option<String>,
@@ -78,7 +79,8 @@ pub struct Agent {
     pub state: AgentState,
     pub state_since: SystemTime,
     pub quota_until: Option<String>,
-    pub started_by: By,
+    /// None for a role's row before its first start.
+    pub started_by: Option<By>,
     /// The generation the last close carried out was of, and what it ended and what it left
     /// (JSON): written together when that close is accounted for (S7, or the sweep's
     /// outcome), never at a close's arrival. Who closed it and at which try are the close's
@@ -157,7 +159,8 @@ pub struct Reminder {
 pub trait Port: Backend {
     /// Writes a new agent, its machine as `agent.machine` says.
     fn insert_agent(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &Agent) -> Result<(), Fault>;
-    /// Writes an agent's row as it now is; its id, machine, project, intent and role stay.
+    /// Writes an agent's row as it now is; its id, project, intent and role stay, and its
+    /// machine once it has one.
     fn update_agent(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &Agent) -> Result<(), Fault>;
     /// Needs: read in a unit, it cannot change before that unit commits (every check of an
     /// agent's state, then write).
@@ -177,9 +180,9 @@ pub trait Port: Backend {
     fn open(&self, own: Own, view: &Self::View<'_>, machine: &MachineId) -> Result<Vec<AgentId>, Fault>;
     /// The managers that run on `machine`, whatever their state, in the order they were made.
     fn managers(&self, own: Own, view: &Self::View<'_>, machine: &MachineId) -> Result<Vec<Agent>, Fault>;
-    /// The manager of `project` that runs on `machine`, if one was ever made there.
-    /// Needs: read in a unit, no other unit makes one before it commits.
-    fn manager(&self, own: Own, view: &Self::View<'_>, project: &ProjectId, machine: &MachineId) -> Result<Option<Agent>, Fault>;
+    /// The row of a role (data.md 6.1): the manager of `project` (`intent` none), or the
+    /// teamlead of `intent`; one by a unique index, made with the project or the intent.
+    fn role(&self, own: Own, view: &Self::View<'_>, project: &ProjectId, intent: Option<&IntentId>) -> Result<Option<Agent>, Fault>;
     /// The live agents (not closed) of a project (`intent` none) or of an intent, or the
     /// closed ones (`closed`), in the order they were made (when made, then id).
     fn agents(&self, own: Own, view: &Self::View<'_>, project: &ProjectId, intent: Option<&IntentId>, closed: bool) -> Result<Vec<Agent>, Fault>;

@@ -322,7 +322,7 @@ impl Fx {
         let finished = w.team("finished");
         let _ = w.work().finish_team(&finished.tl, &finished.intent, "what the team did").unwrap();
         w.n.set_life(&finished.lead.id, "closed", false, None);
-        let ended_project = projects::add_project(w.n.b, &w.here, &w.user, &NewProject { title: "ended".into(), manager: model("claude", None), lead: model("codex", None) }).unwrap();
+        let ended_project = projects::add_project(w.n.b, &w.here, &w.user, &workriver::agents::RoleRows(w.n.b), &NewProject { title: "ended".into(), manager: model("claude", None), lead: model("codex", None) }).unwrap();
         let ended_manager = w.n.put_agent(Role::Manager, &ended_project, None, &w.n.me, &model("claude", None));
         // Closed by the user at the project's try (0): X12 starts it no more until W6 raises
         // the try. A close of workriver's would be started again at the daemon's start.

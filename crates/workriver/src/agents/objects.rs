@@ -9,7 +9,7 @@ use workriver_chat::{ChatStore, Recipient};
 use workriver_unit::{Fault, FaultKind};
 
 use super::store::Own;
-use super::{Agent, AgentState, AgentsStore, Others, Role, closes, start_try};
+use super::{Agent, AgentState, AgentsStore, Others, closes, start_try};
 use crate::delivery::{Answer, Delivery, DeliveryStore, Kind, Object, Objects, Reason};
 use crate::ids::{AgentId, MachineId};
 use crate::projects::ProjectsStore;
@@ -26,16 +26,13 @@ pub struct AgentObjects<'a, B: workriver_unit::Backend> {
 }
 
 impl<B: AgentsStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore> AgentObjects<'_, B> {
-    /// The holder of a role (delivery.md 4.1): the agent with that role on this machine whose
-    /// present generation has no close arrived; none otherwise.
+    /// The holder of a role (delivery.md 4.1): the row of that role, made with its project or
+    /// intent, whose present generation is not closed and has no close arrived; none otherwise.
     fn holder(&self, view: &B::View<'_>, d: &Delivery, role: &Recipient) -> Result<Option<Agent>, Fault> {
         let a = match role {
-            Recipient::Manager => self.b.manager(O, view, &d.project, self.me)?,
+            Recipient::Manager => self.b.role(O, view, &d.project, None)?,
             Recipient::Teamlead => match &d.intent {
-                Some(i) => match work::team(self.b, view, i, self.me)?.and_then(|t| t.lead) {
-                    Some(lead) => self.b.agent(O, view, &lead)?.filter(|a| a.role == Role::Teamlead),
-                    None => None,
-                },
+                Some(i) => self.b.role(O, view, &d.project, Some(i))?,
                 None => None,
             },
             _ => None,
@@ -56,7 +53,10 @@ impl<B: AgentsStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore> Age
 
     fn team_stopped(&self, view: &B::View<'_>, a: &Agent) -> Result<bool, Fault> {
         Ok(match &a.intent {
-            Some(i) => work::team(self.b, view, i, &a.machine)?.is_some_and(|t| t.state == TeamState::Stopped),
+            Some(i) => match &a.machine {
+                Some(m) => work::team(self.b, view, i, m)?.is_some_and(|t| t.state == TeamState::Stopped),
+                None => false,
+            },
             None => false,
         })
     }
