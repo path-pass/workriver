@@ -791,6 +791,18 @@ fn a_failed_turn_that_is_not_the_tip_is_not_reverted() {
     assert!(l.calls("thread/revert").is_empty());
 }
 
+/// Lines of the harness before the thread's reply (the harness is the trust boundary): an
+/// error of the list and a failed end of a turn read before "up" revert nothing, as there is
+/// no thread to revert, and the sidecar goes on. Red: a panic on a thread not given yet.
+#[test]
+fn a_failed_turn_before_up_reverts_nothing() {
+    let mut l = rig(launch(None, None));
+    l.hello(VERSION);
+    l.line(error_of("t1", usage_limit()));
+    l.line(failed_with("t1", usage_limit()));
+    assert!(l.calls("thread/revert").is_empty());
+}
+
 /// The error of the list is its own turn's (section 10; the order chosen here): an error read
 /// for the tip `t2`, then the late end of `t1`, which leaves `t2`'s error; `t2`'s failed end
 /// then reverts `t2`. Red: another turn's end taking the error, so the tip that failed with no

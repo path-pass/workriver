@@ -19,7 +19,13 @@ pub(super) struct Session {
 impl Session {
     /// The thread: a prompt or a stop is written only after "up" (4.4).
     pub(super) fn thread(&self) -> &str {
-        self.thread.as_deref().expect("a thread before up")
+        self.given().expect("a thread before up")
+    }
+
+    /// The thread, once a start or a resume gave it: what a line of the harness reaches may
+    /// come before "up".
+    pub(super) fn given(&self) -> Option<&str> {
+        self.thread.as_deref()
     }
 }
 

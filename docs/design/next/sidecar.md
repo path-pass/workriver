@@ -2635,7 +2635,9 @@ Codex adapter removes it, and nothing of the core, the frames or the trait knows
 
 - **When.** A turn ended failed with an error of the list (8.2) read for that turn (the
   end of another turn leaves it), no item but the user's own (`userMessage`) started or
-  completed in it, and it is still the tip: the adapter named no turn after it. Then
+  completed in it, and it is still the tip: the adapter named no turn after it; and a
+  thread was given (lines of the harness read before the reply to `thread/start` or
+  `thread/resume` revert nothing: there is no thread to name). Then
   it writes `thread/revert {threadId, beforeTurnId: that turn}`. `beforeTurnId` removes
   that turn and every later one, and Codex can start a turn by itself (5.4): a turn that is
   no longer the tip is not reverted, and the try after it adds one copy.

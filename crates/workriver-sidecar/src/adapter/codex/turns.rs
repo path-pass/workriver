@@ -125,9 +125,15 @@ impl Codex {
                 }
                 // The error of the list is its own turn's: another turn's end leaves it.
                 let unusable = self.turns.unusable.take_if(|u| *u == turn).is_some();
-                if how == HarnessEnd::Failed && unusable && !self.turns.spoke.contains(&turn) && self.turns.tip.as_deref() == Some(turn.as_str()) {
+                // A line read before "up" has no thread to revert.
+                if how == HarnessEnd::Failed
+                    && unusable
+                    && !self.turns.spoke.contains(&turn)
+                    && self.turns.tip.as_deref() == Some(turn.as_str())
+                    && let Some(thread) = self.session.given()
+                {
                     self.turns.reverting = true;
-                    self.calls.call("thread/revert", json!({"threadId": self.session.thread(), "beforeTurnId": turn}), Call::Revert, out);
+                    self.calls.call("thread/revert", json!({"threadId": thread, "beforeTurnId": turn}), Call::Revert, out);
                 }
                 facts.push(Fact::TurnEnded { turn, how, usage, diff });
                 facts
