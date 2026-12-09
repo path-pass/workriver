@@ -954,8 +954,9 @@ struct Spy {
     /// The next kills the runtime cannot do now: refused as an owned child whose identity
     /// cannot be shown would be.
     kills_not_now: std::sync::atomic::AtomicU32,
-    /// The next frame's authentication panics.
-    panic_frame: AtomicBool,
+    /// The authentication of the next frame on this connection panics; another connection's
+    /// frames (the lead's own sidecar's among them) are judged as ever.
+    panic_frame: Mutex<Option<Conn>>,
     /// The next frame's authentication takes this long (ms), as a slow store read would.
     slow_frame: AtomicU64,
     /// Set while such a slow authentication runs.
@@ -1106,7 +1107,7 @@ impl Attach for Spied {
     fn attach(&self, socket: axum::extract::ws::WebSocket, authenticate: Authenticate) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> {
         let spy = Arc::clone(&self.spy);
         let counted: Authenticate = Box::new(move |conn, frame| {
-            if spy.panic_frame.swap(false, Ordering::SeqCst) {
+            if guard(&spy.panic_frame).take_if(|c| *c == conn).is_some() {
                 panic!("the test's authentication panics");
             }
             let slow = spy.slow_frame.swap(0, Ordering::SeqCst);
@@ -2152,13 +2153,15 @@ fn a2() {
     assert_eq!(c.state(&lead), AgentState::Idle, "the lead's own binding untouched");
     // A frame after its token was ended: the connection ended. Its tokens end the way they
     // do, when its close is accounted for: the lead closes x, the close is handed on this
-    // connection, and it reports `closed`.
+    // connection, and it reports `closed`. Nothing follows `closed` until the close is
+    // accounted for: a frame read after that is one after the token ended, whatever the case
+    // meant it to be (each frame is judged when it is read, not after the one before it is
+    // applied).
     let _ = c.parts().agents.close(&c.tl(), &x, g).unwrap();
     assert!(w.send(frame()));
     assert!(w.text_with("\"close\"", BOUND).is_some(), "the close handed on that connection");
     let closed = json!({"jsonrpc": "2.0", "method": "closed", "params": {"seq": 2, "outcome": {"ended": [], "alive": [], "unverifiable": []}}});
     assert!(w.send(closed.to_string()));
-    assert!(w.send(json!({"jsonrpc": "2.0", "method": "head", "params": {"head": 2}}).to_string()));
     c.until("the close accounted for", || c.state(&x) == AgentState::Closed);
     assert!(!w.closed_within(LOOK), "the connection is not ended for its `closed` alone");
     assert!(w.send(frame()));
@@ -2654,7 +2657,8 @@ fn frame_panic_ends_the_connection() {
     let mut w = Ws::connect(c.port, &c.sidecar_token(&x));
     w.bind(&x, c.agent(&x).generation);
     c.until("x bound", || c.state(&x) == AgentState::Idle);
-    c.spy.panic_frame.store(true, Ordering::SeqCst);
+    let conn = guard(&c.spy.hellos).iter().rev().find(|(a, _)| *a == x).map(|(_, k)| *k).expect("x's connection");
+    *guard(&c.spy.panic_frame) = Some(conn);
     assert!(w.send(json!({"jsonrpc": "2.0", "method": "head", "params": {"head": 2}}).to_string()));
     assert!(w.closed_within(BOUND), "the socket closes");
     c.until("its line gone", || c.rt.connections() == 1);
@@ -3155,11 +3159,24 @@ struct Held {
     sent_at: Mutex<Vec<(u32, i32, Instant)>>,
     /// Each send refused.
     refused: Mutex<Vec<(u32, i32)>>,
+    /// Each send, by the thread it was made on: each sweep runs on a worker of its own
+    /// ([`Taps::thread`] names its action).
+    sent_on: Mutex<Vec<(std::thread::ThreadId, u32, i32)>>,
 }
 
 impl Held {
     fn sends_to(&self, pid: u32) -> Vec<i32> {
         guard(&self.sends).iter().filter(|s| s.0 == pid).map(|s| s.1).collect()
+    }
+
+    /// The sends to `pid` that the sweep `action` made, not another sweep running beside it.
+    fn sends_of(&self, taps: &Taps, action: &str, pid: u32) -> Vec<i32> {
+        guard(&self.sent_on).iter().filter(|s| s.1 == pid && taps.thread(s.0).as_deref() == Some(action)).map(|s| s.2).collect()
+    }
+
+    fn sent(&self, pid: u32, sig: i32) {
+        guard(&self.sends).push((pid, sig));
+        guard(&self.sent_on).push((std::thread::current().id(), pid, sig));
     }
 }
 
@@ -3196,12 +3213,12 @@ impl workriver_sidecar::process::Table for Held {
             guard(&self.refused).push((hold.pid, sig));
             return Err(std::io::Error::other("the test's table refuses this send"));
         }
-        guard(&self.sends).push((hold.pid, sig));
+        self.sent(hold.pid, sig);
         guard(&self.sent_at).push((hold.pid, sig, Instant::now()));
         workriver_sidecar::process::System.signal(hold, sig)
     }
     fn signal_child(&self, pid: u32, sig: i32) -> std::io::Result<bool> {
-        guard(&self.sends).push((pid, sig));
+        self.sent(pid, sig);
         workriver_sidecar::process::System.signal_child(pid, sig)
     }
 }
@@ -3217,6 +3234,11 @@ fn gate_sweeps(rt: &Sidecars, held: &Arc<Held>, taps: &Arc<Taps>, hold: impl Fn(
             match point.strip_prefix("swept:") {
                 Some(failed) => guard(&t.swept).push((action.0.clone(), failed == "failed")),
                 None => guard(&t.at).push((point.to_string(), action.0.clone())),
+            }
+            // A sweep's worker comes to `lock` before its first send; the point is never
+            // reached on the thread that asked for the sweep.
+            if point == "lock" {
+                guard(&t.threads).insert(std::thread::current().id(), action.0.clone());
             }
             hold(point, action);
         })),
@@ -3264,12 +3286,19 @@ fn pids(outcome: &serde_json::Value, key: &str) -> Vec<u32> {
 struct Taps {
     swept: Mutex<Vec<(String, bool)>>,
     at: Mutex<Vec<(String, String)>>,
+    /// Each sweep's worker thread, and its action.
+    threads: Mutex<std::collections::HashMap<std::thread::ThreadId, String>>,
 }
 
 impl Taps {
     fn swept_of(&self, prefix: &str) -> Vec<bool> {
         guard(&self.swept).iter().filter(|s| s.0.starts_with(prefix)).map(|s| s.1).collect()
     }
+    /// The action of the sweep whose worker `thread` is.
+    fn thread(&self, thread: std::thread::ThreadId) -> Option<String> {
+        guard(&self.threads).get(&thread).cloned()
+    }
+
     fn at_of(&self, point: &str, prefix: &str) -> usize {
         guard(&self.at).iter().filter(|a| a.0 == point && a.1.starts_with(prefix)).count()
     }
@@ -3948,11 +3977,13 @@ fn u1() {
             let outcome = rec.outcome.clone().unwrap();
             if case == "sweep" {
                 let late = until("what the spawner started at its TERM", || late_of(&xdir, 1));
+                // The close's own sweep (below) may already have ended `late-marked`, on a
+                // worker of its own: only this sweep's sends are its.
                 for p in late.values() {
-                    assert!(held.sends_to(p.0).is_empty(), "{p:?}: nothing under the sweep: {:?}", guard(&held.sends));
+                    assert!(held.sends_of(&taps, &action.0, p.0).is_empty(), "{p:?}: nothing under the sweep: {:?}", guard(&held.sends));
                     assert!(!outcome.to_string().contains(&format!("\"pid\":{}", p.0)), "{p:?}: not in the receipt: {outcome}");
                 }
-                assert_eq!(held.sends_to(sidecar.0), vec![libc::SIGTERM, libc::SIGKILL], "TERM, then KILL, to the sidecar");
+                assert_eq!(held.sends_of(&taps, &action.0, sidecar.0), vec![libc::SIGTERM, libc::SIGKILL], "TERM, then KILL, to the sidecar, by this sweep");
                 let first_other = guard(&held.sends).iter().position(|s| s.0 != sidecar.0);
                 let kill = guard(&held.sends).iter().position(|s| *s == (sidecar.0, libc::SIGKILL));
                 assert!(first_other.is_none_or(|o| kill.is_some_and(|k| o > k)), "the others only with the lock: {:?}", guard(&held.sends));

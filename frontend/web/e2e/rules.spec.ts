@@ -81,15 +81,23 @@ test('a damaged saved layout is ignored: the shell opens with its defaults', asy
 
 test('the picked intent row shows its failed read with a way to try again', async ({ page, d }) => {
   await enter(page, d, 'harbor')
-  let refuse = true
-  await page.route('**/api/agents/*', r => (refuse ? r.fulfill({ status: 503, json: { refused: { kind: 'fault', code: 'test.fault', params: {}, message: 'fixture fault' } } }) : r.continue()))
+  // The agent's reads are refused until Try again is clicked, the click marked where the page
+  // sees it first: a read a notice asks for before it (the daemon starts its agents again as it
+  // starts) is refused too, so the alert stays until the click lands, and what reads after it
+  // is answered.
+  await page.evaluate(() => document.addEventListener('click', e => (e.target as Element).closest('[role="alert"]') && ((window as { tried?: boolean }).tried = true), true))
+  await page.route('**/api/agents/*', async r =>
+    (await page.evaluate(() => (window as { tried?: boolean }).tried === true))
+      ? r.continue()
+      : r.fulfill({ status: 503, json: { refused: { kind: 'fault', code: 'test.fault', params: {}, message: 'fixture fault' } } }),
+  )
   await pick(page, 'i13')
   const alert = row(page, 'i13').getByRole('alert')
   await expect(alert).toContainText('fixture fault')
-  refuse = false
   await alert.getByRole('button', { name: 'Try again' }).click()
   await expect(row(page, 'i13').getByRole('alert')).toHaveCount(0)
   await expect(row(page, 'i13')).toContainText('teamlead')
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
 // --- (A) one action at a time, its refusal in place ---

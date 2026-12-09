@@ -101,6 +101,12 @@ impl Daemon {
         Daemon { stall: d, ..self }
     }
 
+    /// Whether a read is under way (a test's: it waits for a read to have ended).
+    #[cfg(test)]
+    pub(crate) fn reading(&self) -> bool {
+        self.busy.load(Ordering::SeqCst)
+    }
+
     /// The daemon as it is named now, with no bound on the read.
     pub fn now(&self) -> Result<Identity, String> {
         (self.read)()

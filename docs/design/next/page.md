@@ -804,7 +804,9 @@ conversation stays the one that was open.
 - **System messages** are cards (section 8). A notice of a record whose one place is
   elsewhere is one line with a link: "feat/offline-core asks to merge a91e3b4 → merges".
 - **New messages** arrive at the bottom; at the bottom the list follows; otherwise "N new"
-  jumps down.
+  jumps down. A page read on below a list that does not reach the newest is not new
+  messages: the list does not follow it (following would draw its last rows and read on
+  again, down to the newest, without the reader).
 - **The input box** at the bottom: Markdown; Enter sends, Shift+Enter a new line;
   "attach" (W32). **The recipient is chosen in one place: the chip before the box**
   (chat.md section 2: a name in the text is not an @). A click on the chip, or "@" typed

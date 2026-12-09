@@ -83,6 +83,10 @@ test('a_jump_lands_on_the_message_wherever_it_is', async ({ page, d }) => {
       return Number(await list(page).getAttribute('data-count'))
     })
     .toBeGreaterThan(above)
+  // A page read on is not a new message: the list, at its bottom, does not follow it down and
+  // read on again by itself.
+  await settled(page)
+  await expect(list(page)).not.toHaveAttribute('data-end', '')
   // A message of another channel is not here.
   const other = (await whole(d, `project:${harbor.id}`))[0]!
   await page.goto(`${new URL(page.url()).origin}${at}#m-${other.id}`)
