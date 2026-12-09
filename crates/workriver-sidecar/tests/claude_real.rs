@@ -2364,7 +2364,9 @@ fn judge_r8(
             .part("/api/hello asked", Seen::is(Some(noisy.iter().any(|(p, _)| p == "/api/hello")), format!("{noisy:?}")))
             .part("no main-loop request", Seen::is(Some(!noisy.iter().any(|(_, m)| *m)), ""))
             .part("no result", Seen::is(Some(!turned), ""))
-            .part("killed (SIGKILL)", Seen::eq(exit.signal, libc::SIGKILL)),
+            .part("killed (SIGKILL)", Seen::eq(exit.signal, libc::SIGKILL))
+            // The test's own SIGKILL at its deadline is no kill of the rule.
+            .part("not by the test", Seen::is(Some(!exit.by_test), "")),
     ]
 }
 
@@ -2416,6 +2418,12 @@ fn counter_r8() -> Vec<Counter> {
                         by_test: false,
                     };
                 },
+            ),
+            ch(
+                "without CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: /api/hello on the base URL, then killed by the rule before the turn",
+                "hung, killed by the test at its deadline",
+                NotFound,
+                |b: &mut B| b.3.by_test = true,
             ),
         ],
     )
