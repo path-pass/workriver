@@ -88,9 +88,9 @@ pub use crate::work::NewWorker;
 /// struct Elsewhere;
 /// impl workriver::agents::store::Port for Elsewhere {}
 /// ```
-pub trait AgentsStore: Port + InputsStore {}
+pub trait AgentsStore: Port {}
 
-impl<B: Port + InputsStore> AgentsStore for B {}
+impl<B: Port> AgentsStore for B {}
 
 /// The witness every port call carries.
 const O: Own = Own(());
@@ -118,7 +118,7 @@ pub struct WorkFacts<'a, B: ChatStore> {
     pub data: &'a Path,
 }
 
-impl<B: AgentsStore + AccessStore + WorkStore + DeliveryStore + ChatStore> work::Others<B> for WorkFacts<'_, B> {
+impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + DeliveryStore + ChatStore> work::Others<B> for WorkFacts<'_, B> {
     fn agent(&self, view: &B::View<'_>, id: &AgentId) -> Result<Option<AgentFacts>, Fault> {
         facts(self.b, view, id)
     }
@@ -177,7 +177,7 @@ pub struct AgentThings<'a, B: Backend> {
     pub b: &'a B,
 }
 
-impl<B: AgentsStore + WorkStore> Things<B> for AgentThings<'_, B> {
+impl<B: AgentsStore + InputsStore + WorkStore> Things<B> for AgentThings<'_, B> {
     fn answer(&self, view: &B::View<'_>, thing: &ThingId) -> Result<delivery::Answer, Fault> {
         inputs::answer_of(self.b, view, thing)
     }
@@ -382,7 +382,7 @@ fn new_worker(machine: &MachineId, project: &ProjectId, intent: &IntentId, name:
 /// present one is known dead with no close owed, or closed with its close accounted for; the
 /// row `starting` at turn 0, what the earlier generation's harness said emptied, its session
 /// kept for the resume, and the earlier generations' tokens ended. The spawn is X25's.
-fn new_generation<B: AgentsStore + AccessStore + DeliveryStore>(b: &B, unit: &mut B::Unit<'_>, mut a: Agent) -> Result<Agent, Error> {
+fn new_generation<B: AgentsStore + InputsStore + AccessStore + DeliveryStore>(b: &B, unit: &mut B::Unit<'_>, mut a: Agent) -> Result<Agent, Error> {
     if !may_claim(b, B::view(unit), &a)? {
         return Err(Error::Fault(Fault::new(FaultKind::Refused, format!("agent {} generation {} may still run: no new generation beside it", a.id, a.generation))));
     }
@@ -620,7 +620,7 @@ fn role_row<B: AgentsStore>(b: &B, view: &B::View<'_>, project: &ProjectId, inte
 /// the caller's unit, opened for this machine `me`: a new generation of the row made with the
 /// intent, only when it may be claimed (runtime.md 12.4), with what it is started with.
 /// Spawns nothing: X25 finds the claim. Returns its id.
-pub fn claim_teamlead<B: AgentsStore + AccessStore + DeliveryStore>(b: &B, unit: &mut B::Unit<'_>, me: &MachineId, data: &Path, project: &ProjectId, intent: &IntentId, lead: &Model) -> Result<AgentId, Fault> {
+pub fn claim_teamlead<B: AgentsStore + InputsStore + AccessStore + DeliveryStore>(b: &B, unit: &mut B::Unit<'_>, me: &MachineId, data: &Path, project: &ProjectId, intent: &IntentId, lead: &Model) -> Result<AgentId, Fault> {
     let mut a = role_row(b, B::view(unit), project, Some(intent))?;
     // It runs on the machine that claims it, its intent's (data.md 2), and works where that
     // machine's data puts the project.
@@ -851,7 +851,7 @@ pub fn tell_on_commits<B: DeliveryStore + ChatStore + AgentsStore>(deliveries: &
 /// assembles. The event position is a table no module registers, whose writes notify nobody.
 pub fn wake_on_commits<B>(b: &B, deliveries: &Deliveries<'_, B>, wake: std::sync::Arc<dyn Fn() + Send + Sync>)
 where
-    B: AgentsStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+    B: AgentsStore + InputsStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
 {
     let w = std::sync::Arc::clone(&wake);
     watch(b, Box::new(move || w()));
@@ -907,7 +907,7 @@ struct Due {
     to: Recipient,
 }
 
-impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore> Agents<'_, B> {
+impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore> Agents<'_, B> {
     fn me(&self) -> &MachineId {
         &self.here.me
     }

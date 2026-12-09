@@ -173,7 +173,7 @@ impl Consumer {
     /// observe before any spawn, observes each, and runs a pass.
     pub fn begin<B>(ag: &Agents<'_, B>) -> Result<(Consumer, Handled), Error>
     where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+        B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         let ids = ag.b.read(|view| Ok::<_, Error>(ag.b.open(O, view, ag.me())?))?;
         let mut c = Consumer::default();
@@ -221,7 +221,7 @@ impl Consumer {
     /// read when it began.
     fn read<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId) -> Result<Option<Agent>, Error>
     where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+        B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         let a = ag.b.read(|view| Ok::<_, Error>(ag.b.agent(O, view, id)?))?;
         if let Some(a) = &a
@@ -237,7 +237,7 @@ impl Consumer {
     /// is logged, the agent's binding is ended (runtime.md 12.3) and its deadline set.
     pub fn handle<B>(&mut self, ag: &Agents<'_, B>, event: Event) -> Handled
     where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+        B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         let mut out = self.handle_one(ag, event);
         if std::mem::take(&mut self.held_back) {
@@ -248,7 +248,7 @@ impl Consumer {
 
     fn handle_one<B>(&mut self, ag: &Agents<'_, B>, event: Event) -> Handled
     where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+        B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         let mut out = Handled::default();
         match event {
@@ -360,7 +360,7 @@ impl Consumer {
     /// ends the binding, so the `hello` that follows gives it.
     fn give<B>(&mut self, ag: &Agents<'_, B>, thing: &ThingId, out: &mut Handled)
     where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+        B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         let agent = match ag.b.read(|view| ag.delivery.delivery(view, thing)) {
             Ok(Some(d)) => d.agent,
@@ -385,7 +385,7 @@ impl Consumer {
     /// close is accounted for (or its row is gone).
     fn retire<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId)
     where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+        B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         if !self.agents.get(id).is_none_or(Entry::idle) {
             return;
@@ -408,7 +408,7 @@ impl Consumer {
     /// failure: what waits is tried again when the store changes.
     fn failed<B>(&mut self, ag: &Agents<'_, B>, agent: &AgentId, r: Result<(), Step>, out: &mut Handled)
     where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+        B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         let e = match r {
             Ok(()) => return,
@@ -440,7 +440,7 @@ impl Consumer {
     #[allow(clippy::too_many_arguments)]
     fn connected<B>(&mut self, ag: &Agents<'_, B>, conn: Conn, id: &AgentId, generation: u32, hello: &Hello, out: &mut Handled) -> Result<(), Step>
     where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+        B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         let taken = ag.b.write(|unit| {
             let Some(mut a) = ag.b.agent(O, B::view(unit), id)? else { return Ok(Err(format!("no agent {id} here"))) };
@@ -530,7 +530,7 @@ impl Consumer {
     /// One frame of `id`'s bound connection, in order behind any held.
     fn frame<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, frame: ToDaemon) -> Result<(), Step>
     where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+        B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         let e = self.entry(id);
         let waiting = !e.held.is_empty();
@@ -547,7 +547,7 @@ impl Consumer {
     /// Applies the held frames of `id`'s bound connection, in order, until one waits.
     fn release<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId) -> Result<(), Step>
     where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+        B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         while let Some(frame) = self.entry(id).held.front().cloned() {
             let Some(b) = self.agents.get(id).and_then(|e| e.bound.clone()) else { return Ok(()) };
@@ -567,7 +567,7 @@ impl Consumer {
     /// other (R6).
     fn apply<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, generation: u32, file: &str, frame: &ToDaemon) -> Result<(), Step>
     where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+        B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         // sidecar.md 3.5: the position a frame that is an event row moves; none for `hello`,
         // `head` and `entry`.
@@ -624,7 +624,7 @@ impl Consumer {
     /// since, and a pass comes again for it.
     fn ask<B>(&mut self, ag: &Agents<'_, B>, action: ActionId, target: SweepTarget)
     where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+        B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         if self.asked.contains(&action.0) {
             return;
@@ -642,7 +642,7 @@ impl Consumer {
     /// and its spawn comes at the `Swept` whose action names it.
     fn before<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, g: u32)
     where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+        B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         self.ask(ag, ActionId::launch(id, g), SweepTarget::Before { agent: id.clone(), generation: g });
     }
@@ -652,7 +652,7 @@ impl Consumer {
     /// each agent's step.
     fn pass<B>(&mut self, ag: &Agents<'_, B>, out: &mut Handled)
     where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+        B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         let waiting: Vec<AgentId> = self.agents.iter().filter(|(_, e)| !e.held.is_empty()).map(|(a, _)| a.clone()).collect();
         for id in waiting {
@@ -705,7 +705,7 @@ impl Consumer {
     /// spawned never ran: it is known dead at once (12.2).
     fn step<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, out: &mut Handled) -> Result<(), Step>
     where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+        B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         let Some(a) = self.read(ag, id)? else { return Ok(()) };
         if a.machine.as_ref() != Some(ag.me()) || self.bound(id).is_some_and(|(_, g)| g == a.generation) {
@@ -744,7 +744,7 @@ impl Consumer {
     /// what follows. A death writes nothing of a delivery (runtime.md 12.4).
     fn observe<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, out: &mut Handled) -> Result<(), Step>
     where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+        B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         if self.bound(id).is_some() {
             return Ok(());
@@ -814,7 +814,7 @@ impl Consumer {
     /// one among them, ended `effect`. A sweep for a close already ended changes nothing.
     fn swept<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, g: u32, s: &Swept) -> Result<(), Step>
     where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+        B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         let Some(thing) = delivery::thing_of(&s.action.0) else { return Ok(()) };
         if ag.b.read(|view| Ok::<_, Error>(ag.b.agent(O, view, id)?))?.is_none() {
@@ -836,7 +836,7 @@ impl Consumer {
     /// runtime is told (`kill`), and lets go the lock it keeps.
     fn launch_swept<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, g: u32, s: &Swept) -> Result<(), Step>
     where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+        B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         if s.superseded {
             return Ok(());
@@ -865,7 +865,7 @@ impl Consumer {
     /// before it found is the row's last outcome (sidecar.md 6.3, section 9).
     fn spawn<B>(&mut self, ag: &Agents<'_, B>, a: &Agent, before: &CloseOutcome) -> Result<(), Step>
     where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+        B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         let (id, g) = (&a.id, a.generation);
         let launch = ag.b.write(|unit| {
@@ -923,7 +923,7 @@ impl Consumer {
     /// cannot be read is read again after the pause. Met only once a time was read.
     fn meet<B>(&mut self, ag: &Agents<'_, B>, a: &Agent, out: &mut Handled)
     where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+        B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         let key = (a.id.clone(), a.generation);
         if self.met.contains(&key) {
@@ -950,7 +950,7 @@ impl Consumer {
     /// 88).
     fn launch_due<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, g: u32, out: &mut Handled) -> Result<Due, Step>
     where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+        B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         let Some(a) = self.read(ag, id)? else { return Ok(Due::Settled) };
         if a.state == AgentState::Starting && a.generation == g {
@@ -990,7 +990,7 @@ impl Consumer {
     /// X11's failure the consumer keeps for `id`, written; let go once its unit commits.
     fn fail_launch<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId) -> Result<(), Step>
     where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+        B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         let Some(f) = self.entry(id).failed_launch.clone() else { return Ok(()) };
         ag.fail_launch(id, f.generation, &f.why, f.missing)?;
@@ -1003,7 +1003,7 @@ impl Consumer {
     /// observed, unless a sidecar is still bound.
     fn exited<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, generation: u32, error: Option<String>, out: &mut Handled) -> Result<(), Step>
     where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+        B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         let a = self.read(ag, id)?;
         if let Some(a) = a
@@ -1033,7 +1033,7 @@ pub const PASS_AGAIN: Duration = Duration::from_secs(1);
 
 /// `id`'s position in `file` of `generation`: 0 when the row names another generation or
 /// another file (that one's start; sidecar.md 3.5).
-fn at<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore>(ag: &Agents<'_, B>, view: &B::View<'_>, id: &AgentId, generation: u32, file: &str) -> Result<u64, Fault> {
+fn at<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore>(ag: &Agents<'_, B>, view: &B::View<'_>, id: &AgentId, generation: u32, file: &str) -> Result<u64, Fault> {
     Ok(ag.b.position(O, view, id)?.map_or(0, |p| p.in_file(generation, file)))
 }
 
@@ -1064,7 +1064,7 @@ fn usable(a: &mut Agent) {
     }
 }
 
-impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore> Agents<'_, B> {
+impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore> Agents<'_, B> {
     /// What a frame of `generation`'s sidecar says of the agent (runtime.md 12.3), in the
     /// caller's unit of the agent's machine, for a row of that generation whose close is not
     /// accounted for. Every frame is named: one that says nothing of the agent's row has its
@@ -1355,7 +1355,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
 /// and runs the pass again after a pause.
 fn pass_agents<B>(ag: &Agents<'_, B>, out: &mut Handled) -> Option<Vec<AgentId>>
 where
-    B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+    B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
 {
     ag.pass_agents()
         .inspect_err(|e| {
