@@ -67,8 +67,9 @@ impl Stored {
 }
 
 /// Writes `bytes` into `dir` as `<sha256 hex>`, unless that file is there: written whole
-/// under a temporary name of its own in `dir` and renamed into place, so a reader never sees
-/// a part of it and two posts of the same bytes at once each land the same file.
+/// under a temporary name of its own in `dir`, synced, renamed into place and the directory
+/// synced, so a reader never sees a part of it, two posts of the same bytes at once each land
+/// the same file, and the name outlives a power loss before the post's row is written.
 pub fn store(dir: &Path, bytes: &[u8]) -> std::io::Result<Stored> {
     let sha256 = crate::ids::hex(&Sha256::digest(bytes));
     let target = dir.join(&sha256);
@@ -78,6 +79,9 @@ pub fn store(dir: &Path, bytes: &[u8]) -> std::io::Result<Stored> {
         f.write_all(bytes)?;
         f.as_file().sync_all()?;
         f.persist(&target).map_err(|e| e.error)?;
+        // The new name lasts once its directory is synced: a row is never committed for bytes
+        // a power loss could take back.
+        std::fs::File::open(dir)?.sync_all()?;
     }
     Ok(Stored { sha256, size: bytes.len() as u64 })
 }
