@@ -131,11 +131,11 @@ impl Changes {
         projects::ProjectsStore::watch(b, Box::new(to("projects")));
     }
 
-    /// The kind `output`: an agent's output grew, as the daemon's consumer hears it from a
-    /// sidecar (no record changes: no owner's `watch` says it).
-    pub fn on_output(self: &Arc<Changes>, handle: &crate::agents::Handle) {
+    /// What the daemon's consumer raises with no record changed (no owner's `watch` says
+    /// it): the kind `output`, an agent's output grew; `agents`, a look moved an agent's line.
+    pub fn on_consumer(self: &Arc<Changes>, handle: &crate::agents::Handle) {
         let c = Arc::clone(self);
-        handle.on_output(Box::new(move || c.publish("output")));
+        handle.on_notice(Box::new(move |kind| c.publish(kind)));
     }
 }
 

@@ -261,7 +261,7 @@ impl Opened {
         let load = Arc::new(crate::metrics::Load::default());
         server.spawn(crate::metrics::sample(Arc::clone(&load)));
         let entry = Arc::new(crate::http::Entry::new(parts, Arc::clone(rt), instance.0, addr.port(), load));
-        entry.changes.on_output(&handle);
+        entry.changes.on_consumer(&handle);
         let (tx, rx) = tokio::sync::oneshot::channel::<()>();
         server.spawn(crate::http::serve(listener, entry, rx));
         Ok(Node { parts, handle, daemon, server: Some(server), shutdown: Some(tx), addr, _lock: lock })

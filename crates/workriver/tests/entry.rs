@@ -3730,6 +3730,51 @@ fn an_output_file_that_is_a_link_or_a_pipe_is_unreadable_and_answered_at_once() 
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A look that moves an agent's line, with no record changing, reaches the page's reader as a
+/// notice of `agents` (P2-1). Its sidecar killed while its folder cannot be read: the line
+/// reads row 10 (lost, the looks unsure). The folder readable again, the next look finds its
+/// harness running (stopped first, so that it neither reads its input's end nor takes the
+/// TERM until the KILL): the first notice after it finds the line at row 9.
+#[test]
+fn a_look_that_moves_an_agents_line_reaches_the_reader() {
+    use std::os::unix::fs::PermissionsExt;
+    let (fx, s, user) = served_up();
+    let lead = fx.team.lead.id.as_str();
+    let dir = fx.data.join("agents").join(lead);
+    let until = Instant::now() + Duration::from_secs(60);
+    let (sidecar, harness) = loop {
+        let got = ok(get(s.port, &format!("/api/agents/{lead}/processes"), &user));
+        let items = got["items"].as_array().unwrap();
+        let pid = |car: bool| items.iter().find(|e| e["sidecar"] == json!(car)).map(|e| e["pid"].as_u64().unwrap() as i32);
+        if let (Some(car), Some(harness)) = (pid(true), pid(false)) {
+            break (car, harness);
+        }
+        assert!(Instant::now() < until, "its sidecar and harness never listed: {got}");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let row = || ok(get(s.port, &format!("/api/agents/{lead}"), &user))["agent"]["situation"]["row"].clone();
+    let mut stream = Stream::open(s.port, &user).ok().unwrap();
+    stream.next();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+    // SAFETY: processes of this test's own daemon, by their pids just listed.
+    assert_eq!(unsafe { libc::kill(harness, libc::SIGSTOP) }, 0);
+    assert_eq!(unsafe { libc::kill(sidecar, libc::SIGKILL) }, 0);
+    while row() != json!(10) {
+        assert!(Instant::now() < until, "never lost: row {}", row());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    drain(&mut stream, Duration::from_millis(1000));
+    assert_eq!(row(), json!(10), "the looks stay unsure while its folder cannot be read");
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    loop {
+        if drain(&mut stream, Duration::from_millis(100)).iter().any(|n| n["kinds"].as_array().unwrap().contains(&json!("agents"))) {
+            break;
+        }
+        assert!(Instant::now() < until, "no notice of the look; row {}", row());
+    }
+    assert_eq!(row(), json!(9), "the notice is the look's");
+}
+
 // --- A4: what waits for an agent (R24 widened) ---
 
 #[test]

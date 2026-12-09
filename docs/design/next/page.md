@@ -1248,7 +1248,9 @@ Each answers at once with the row written or the refusal with its code.
 - **A notice carries only the kind of what changed** ([services.md](services.md) 4.3,
   U21). The kinds are the eight the stream sends: `work` (intents, teams, lines, tasks with
   their dependencies, evidence and notes, findings), `merges` (merge requests and their
-  results), `agents` (agents, the harnesses found on each machine, reminders), `chat`
+  results), `agents` (agents, the harnesses found on each machine, reminders, and a look of the agent's
+  machine that moves its line, 5.3 rows 1 to 3, 8 and 9, the silence bound's passing among
+  them: the consumer asks a look at it), `chat`
   (messages, read positions), `deliveries` (every delivery row: messages, answers, stops,
   closes), `inputs` (approvals, gate answers, sweeps) and `projects` (projects,
   repositories, machines, to-dos) and `output` (an agent's output grew: a sidecar's `head`

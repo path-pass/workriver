@@ -221,12 +221,12 @@ mod tests {
         let now = Instant::now();
         let none = Closes { arrived: None, accounted: false };
         let owed = Closes { arrived: Some(By::Human), accounted: false };
-        let seen = |u: Unknown, ago: Duration| Look { seen: Some((u, now - ago)), cannot_end: false };
+        let seen = |u: Unknown, ago: Duration| Look { seen: Some((u, now - ago)), last: Some(now), cannot_end: false };
         let held = seen(Unknown::Held, SILENCE);
         let young = seen(Unknown::Held, SILENCE - Duration::from_secs(1));
         let runs = seen(Unknown::Runs, Duration::ZERO);
         let unsure = seen(Unknown::Unsure, SILENCE);
-        let not_up = Look { seen: None, cannot_end: true };
+        let not_up = Look { cannot_end: true, ..Look::default() };
         let nothing = Look::default();
         let ran = outcome(1, 1);
         let none_left = outcome(0, 0);

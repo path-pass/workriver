@@ -106,6 +106,12 @@ pub struct Handled {
     /// A bound sidecar said its output grew (its `head`, in a frame or at its `hello`): the
     /// page is told (page.md 14.3, the kind `output`).
     pub output: bool,
+    /// A look moved what an agent's line reads (page.md 5.3 rows 1 to 3, 8 and 9): the page is
+    /// told (the kind `agents`).
+    pub agents: bool,
+    /// The looks asked of the queue's look timer, each after its wait: an agent whose lock is
+    /// held, looked at again when its silence bound passes ([`looks::Saw::silent_in`]).
+    pub looks: Vec<(AgentId, std::time::Duration)>,
 }
 
 /// What a launch deadline came to.
@@ -779,7 +785,9 @@ impl Consumer {
                 Ok(())
             }
             Observed::NotKnown(u) => {
-                ag.looks.saw(id, g, u, now);
+                let saw = ag.looks.saw(id, g, u, now);
+                out.agents |= saw.moved;
+                out.looks.extend(saw.silent_in.map(|wait| (id.clone(), wait)));
                 // The runtime arranged the next look (sidecar.md 2.6): no timer here.
                 if a.state.running() {
                     ag.lost(id, g)?;
@@ -986,7 +994,7 @@ impl Consumer {
             tracing::info!(agent = %id, generation = g, "the launch deadline: its sidecar child is ended");
             if let Killed::NotNow(why) = ag.runtime.kill(id, g) {
                 // The child is held and could not be signalled now: the kill stays owed.
-                ag.looks.cannot_end(id, g);
+                out.agents |= ag.looks.cannot_end(id, g);
                 tracing::warn!(agent = %id, generation = g, why, "the launch deadline's kill cannot be done now; asked again after the pause");
                 return Ok(Due::Again);
             }

@@ -142,6 +142,10 @@ pub struct T {
     /// Every handling's failures.
     pub failures: RefCell<Vec<String>>,
     pub deadlines: RefCell<Vec<AgentId>>,
+    /// How many handlings said a look moved an agent's line (the kind `agents`).
+    pub agents_told: Cell<usize>,
+    /// The looks the handlings asked of the queue's look timer, with their waits.
+    pub looks_asked: RefCell<Vec<(AgentId, std::time::Duration)>>,
     /// Every frame the consumer published, by agent.
     pub published: RefCell<Vec<(AgentId, FromDaemon)>>,
     /// Every write to a harness that carried an entry, over all generations.
@@ -200,6 +204,8 @@ impl T {
             told,
             dir: tempfile::tempdir().unwrap(),
             failures: RefCell::default(),
+            agents_told: Cell::new(0),
+            looks_asked: RefCell::default(),
             deadlines: RefCell::default(),
             published: RefCell::default(),
             writes: RefCell::default(),
@@ -243,6 +249,8 @@ impl T {
     pub fn after(&self, h: Handled) {
         self.failures.borrow_mut().extend(h.failures);
         self.deadlines.borrow_mut().extend(h.deadlines);
+        self.agents_told.set(self.agents_told.get() + usize::from(h.agents));
+        self.looks_asked.borrow_mut().extend(h.looks);
         if h.pass_again {
             self.changed.store(true, Ordering::SeqCst);
         }
