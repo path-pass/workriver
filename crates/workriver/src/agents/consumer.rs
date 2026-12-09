@@ -219,14 +219,15 @@ impl Consumer {
                 self.failed(ag, &agent, r, &mut out);
             }
             Event::Frame { conn, frame } => {
-                let Some(agent) = self.conns.get(&conn).cloned().filter(|a| self.bound(a).map(|(c, _)| c) == Some(conn)) else {
+                let bound = self.conns.get(&conn).and_then(|a| Some((a.clone(), self.agents.get(a)?.bound.clone().filter(|b| b.conn == conn)?)));
+                let Some((agent, b)) = bound else {
                     // Not the connection bound now: it changes nothing, and it is hung up.
                     tracing::info!(?conn, "a frame of a connection that is not bound now is dropped");
                     self.conns.remove(&conn);
                     ag.runtime.hang_up(conn);
                     return out;
                 };
-                let r = self.frame(ag, &agent, frame);
+                let r = self.apply(ag, &agent, b.generation, &b.file, &frame);
                 self.failed(ag, &agent, r, &mut out);
             }
             Event::Disconnected { conn } => {
@@ -469,15 +470,6 @@ impl Consumer {
         // sidecar.md 3.5: the cursor is always given, from its position.
         ag.runtime.publish(conn, FromDaemon::Events { after });
         Ok(())
-    }
-
-    /// One frame of `id`'s bound connection.
-    fn frame<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, frame: ToDaemon) -> Result<(), Error>
-    where
-        B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
-    {
-        let Some(b) = self.agents.get(id).and_then(|e| e.bound.clone()) else { return Ok(()) };
-        self.apply(ag, id, b.generation, &b.file, &frame)
     }
 
     /// One frame of `id`'s `generation` in `file`, from its bound sidecar: what it says of

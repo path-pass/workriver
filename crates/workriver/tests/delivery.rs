@@ -489,8 +489,8 @@ fn the_closes_of_a_start_are_the_user_s_first_then_by_written_number() {
 
 // What a post writes is one unit; blind reviewers.
 
-/// Takes a row of `table` away behind the store's back (a copy during a whole-content
-/// replace), or puts it back.
+/// Takes a row of `table` away behind the store's back: a broken store, since no code of
+/// ours deletes one.
 fn remove_row(k: &Keeper, table: &str, id: &str) {
     assert_eq!(k.w.n.raw().execute(&format!("DELETE FROM {table} WHERE id = ?1"), [id]).unwrap(), 1);
 }
