@@ -145,11 +145,15 @@ impl Home {
 /// The rule every run of the binary is under (macOS, `sandbox-exec`): the process is **killed
 /// at its first connection to anything but this machine and at its first name lookup**
 /// through the system's resolver; reading the user's own Claude and Codex directories, the
-/// keychains and any `.env` is denied. `c0_the_rule_kills` shows the rule kills. Built from
-/// this machine's `HOME` at run time; never written to a dump.
+/// keychains and any `.env` is denied. `c0_the_rule_kills` shows the kill and the read
+/// denial. The home is the account's, from the password database ([`super::account`]),
+/// never `HOME`, which a run sets to a temporary one; the text is never written to a dump.
 pub fn rule() -> String {
-    let home = std::env::var("HOME")
-        .unwrap_or_else(|_| super::point::broken("no HOME to deny the user's directories of"));
+    rule_of(&super::account().1)
+}
+
+/// [`rule`] with its read denials under `home`.
+pub fn rule_of(home: &str) -> String {
     format!(
         r#"(version 1)
 (allow default)

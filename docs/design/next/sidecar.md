@@ -1686,8 +1686,15 @@ version has its own reviewed list (rule M, as 14.1.3 for Codex).
 - **Every run of the binary is under a rule that ends it at its first outside contact.**
   Scripted: a `sandbox-exec` profile kills the process (SIGKILL) at a connection to any
   address but 127.0.0.1 and at a name lookup, and denies reads of the user's own Claude
-  and Codex configuration, the keychains and `.env` files. Case `c0` is the control: it
-  shows the kill, so a case that passed did not reach outside. Live: the same profile
+  and Codex configuration, the keychains and `.env` files, under the home the password
+  database gives for the account (never `HOME`, which every run sets to a temporary
+  directory). Case `c0` is the control: it shows the kill, so a case that passed did not
+  reach outside; a made-up file under a made-up home's `.claude` refused under the rule
+  built for that home and read under another's; and the rule's denials naming the
+  account's home. **The runs whose verdicts 5A.3 gives were made before that**: their
+  denials were built from `HOME`, the temporary one, so the user's own configuration was
+  not denied; what kept the binary from it was its own `HOME` and `CLAUDE_CONFIG_DIR` and
+  the made-up key (the two points of every scripted case). Live: the same profile
   without the `.env` line, and a local CONNECT proxy that lets only
   `api.anthropic.com:443` through and refuses every other host; case `l0` is the
   control (another host refused by the proxy, a direct connection killed, the API

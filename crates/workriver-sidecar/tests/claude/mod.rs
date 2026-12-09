@@ -2,7 +2,7 @@
 //! adapter"): the binary and its version, the frames a case keeps in memory, the findings, the
 //! rule every run of the binary is under. No adapter and nothing of the product: a case drives
 //! the real binary with the client of [`client`] against the scripted Messages stream of
-//! [`stream`], in the temporary directories of [`home`], under the rule of [`home::RULE`].
+//! [`stream`], in the temporary directories of [`home`], under the rule of [`home::rule`].
 //! Nothing is written to the repository; a failed case's frames are written out only as a dump
 //! for debugging ([`Case::finish`]), scrubbed and scanned.
 //!
@@ -127,15 +127,33 @@ impl Hidden {
     }
 }
 
-/// This machine's names and their placeholders: its home directory, its user, and its host.
+/// The account this process runs as, from the password database (`getpwuid_r` of `getuid`):
+/// its user name and its home. Never `USER` or `HOME`: a run sets `HOME` to a temporary
+/// directory, and the rule, the scrub and the private words are about the user's real one.
+pub fn account() -> (String, String) {
+    let mut pw: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut out: *mut libc::passwd = std::ptr::null_mut();
+    let mut buf = vec![0 as libc::c_char; 16384];
+    // SAFETY: `pw`, `buf` and `out` are ours and live past the call; the buffer's length is
+    // passed.
+    let rc = unsafe { libc::getpwuid_r(libc::getuid(), &mut pw, buf.as_mut_ptr(), buf.len(), &mut out) };
+    if rc != 0 || out.is_null() {
+        point::broken(format!("this user is not in the password database (getpwuid_r: {rc})"));
+    }
+    // SAFETY: on success both fields point into `buf`, NUL-terminated.
+    let field = |p: *const libc::c_char| unsafe { std::ffi::CStr::from_ptr(p) }.to_string_lossy().into_owned();
+    let (name, dir) = (field(pw.pw_name), field(pw.pw_dir));
+    if name.is_empty() || !dir.starts_with('/') {
+        point::broken("the password database gives this user no name or no home");
+    }
+    (name, dir)
+}
+
+/// This machine's names and their placeholders: the account's home and user
+/// ([`account`]), and its host.
 pub fn machine_names() -> Vec<(String, &'static str, bool)> {
-    let mut v = Vec::new();
-    if let Some(home) = std::env::var_os("HOME") {
-        v.push((home.to_string_lossy().into_owned(), "<home>", false));
-    }
-    if let Ok(user) = std::env::var("USER") {
-        v.push((user, "<user>", true));
-    }
+    let (user, home) = account();
+    let mut v = vec![(home, "<home>", false), (user, "<user>", true)];
     let mut hosts = Vec::new();
     let mut buf = [0u8; 256];
     // SAFETY: the buffer is ours and its length is passed.

@@ -71,6 +71,18 @@ const V2_1_340: &[Entry] = &[
         Checked,
     ),
     (
+        "c0_the_rule_kills",
+        "cat of a file under a home's .claude, under the rule built for that home: refused",
+        Found,
+        Checked,
+    ),
+    (
+        "c0_the_rule_kills",
+        "the rule's read denials name the account's home from the password database",
+        Found,
+        Checked,
+    ),
+    (
         "f1_handshake_and_idle",
         "the handshake is answered before any input",
         Found,

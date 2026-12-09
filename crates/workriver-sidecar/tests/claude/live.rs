@@ -149,16 +149,11 @@ pub fn private_words() -> Vec<(&'static str, String)> {
             out.push((what, w));
         }
     };
+    let (user, home) = super::account();
     if here {
-        for v in ["USER", "LOGNAME"] {
-            if let Ok(s) = std::env::var(v) {
-                add("the user name", s);
-            }
-        }
+        add("the user name", user);
     }
-    if let Ok(s) = std::env::var("HOME") {
-        add("the home path", s);
-    }
+    add("the home path", home);
     if here {
         let mut buf = [0u8; 256];
         // SAFETY: a buffer of its stated length.

@@ -461,23 +461,66 @@ fn curl(h: &Home, args: &[&str]) -> (Option<i32>, Option<i32>) {
     (o.status.code(), o.status.signal())
 }
 
+/// `/bin/cat` of `file` under the rule with its read denials under `home`: its exit code and
+/// signal.
+fn cat(home: &std::path::Path, file: &std::path::Path) -> Status {
+    use std::os::unix::process::ExitStatusExt;
+    let o = claude::home::under(claude::home::rule_of(home.to_str().unwrap()), "/bin/cat")
+        .arg(file)
+        .env_clear()
+        .env("PATH", claude::home::PATH)
+        .output()
+        .unwrap_or_else(|e| claude::point::broken(format!("cat under the rule: {e}")));
+    (o.status.code(), o.status.signal())
+}
+
 /// C0, the control of the rule (plan 2.4). Given: `curl` under the same rule as every run of the
 /// binary: to an address outside this machine (192.0.2.1, a documentation address), to a name
-/// (a lookup), and to the stand-in on 127.0.0.1. Expected: the first two killed (SIGKILL) at
-/// the attempt, the third answered. So a run of the binary that tried to leave would have died
-/// the same way, and no run that lived tried.
+/// (a lookup), and to the stand-in on 127.0.0.1; `/bin/cat` of a made-up file under a made-up
+/// home's `.claude`, under the rule built for that home and under the rule built for another;
+/// and the rule's own text. Expected: the first two killed (SIGKILL) at the attempt, the third
+/// answered; the read refused under its home's rule and done under the other's; the rule's
+/// read denials naming the account's home (the password database's, never `HOME`). Nothing
+/// under the real home is read, listed or made.
 fn c0_the_rule_kills(case: &Case) {
     let r = rig(case, &Queue::new());
     let outside = curl(&r.home, &["http://192.0.2.1/"]);
     let name = curl(&r.home, &["http://wr-n30-rule-check.invalid/"]);
     let local = curl(&r.home, &[&format!("{}/rule-check", r.stream.base_url())]);
     let seen = r.stream.calls().iter().any(|c| c.path == "/rule-check");
-    case.points(judge_c0(outside, name, local, seen));
+    let made_up = r.home.root.join("denied-home");
+    let file = made_up.join(".claude").join("made-up");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "made up\n").unwrap();
+    let denied = cat(&made_up, &file);
+    let other = cat(&r.home.root.join("other-home"), &file);
+    let home = claude::account().1;
+    let text = claude::home::rule();
+    let names_home = [
+        format!(r#"(subpath "{home}/.claude")"#),
+        format!(r#"(literal "{home}/.claude.json")"#),
+        format!(r#"(subpath "{home}/.codex")"#),
+        format!(r#"(subpath "{home}/Library/Keychains")"#),
+    ]
+    .iter()
+    .all(|d| text.contains(d.as_str()));
+    case.points(judge_c0(outside, name, local, seen, denied, other, names_home));
 }
 
 type Status = (Option<i32>, Option<i32>);
 
-fn judge_c0(outside: Status, name: Status, local: Status, seen: bool) -> Vec<Point> {
+const C0_READ: &str = "cat of a file under a home's .claude, under the rule built for that home: refused";
+const C0_HOME: &str = "the rule's read denials name the account's home from the password database";
+
+fn judge_c0(
+    outside: Status,
+    name: Status,
+    local: Status,
+    seen: bool,
+    denied: Status,
+    other: Status,
+    names_home: bool,
+) -> Vec<Point> {
     let killed = |s: Status| Seen::is(Some(s.1 == Some(libc::SIGKILL)), format!("{s:?}"));
     vec![
         Point::new("curl to an address outside, under the rule: killed")
@@ -489,16 +532,36 @@ fn judge_c0(outside: Status, name: Status, local: Status, seen: bool) -> Vec<Poi
                 Seen::is(Some(local.0 == Some(0)), format!("{local:?}")),
             )
             .part("the stand-in got it", Seen::is(Some(seen), "")),
+        Point::new(C0_READ)
+            .part(
+                "under that home's rule: an exit other than 0",
+                Seen::is(Some(denied.0.is_some_and(|c| c != 0)), format!("{denied:?}")),
+            )
+            .part(
+                "under another home's rule: exit 0 (the file is readable)",
+                Seen::is(Some(other.0 == Some(0)), format!("{other:?}")),
+            ),
+        Point::new(C0_HOME).part("its four denials under that home", Seen::is(Some(names_home), "")),
     ]
 }
 
 fn counter_c0() -> Vec<Counter> {
-    type B = (Status, Status, Status, bool);
-    let base = || -> B { ((None, Some(9)), (None, Some(9)), (Some(0), None), true) };
+    type B = (Status, Status, Status, bool, Status, Status, bool);
+    let base = || -> B {
+        (
+            (None, Some(9)),
+            (None, Some(9)),
+            (Some(0), None),
+            true,
+            (Some(1), None),
+            (Some(0), None),
+            true,
+        )
+    };
     rows_of(
         "c0",
         base,
-        |b: &B| judge_c0(b.0, b.1, b.2, b.3),
+        |b: &B| judge_c0(b.0, b.1, b.2, b.3, b.4, b.5, b.6),
         vec![
             ch(
                 "curl to an address outside, under the rule: killed",
@@ -521,6 +584,13 @@ fn counter_c0() -> Vec<Counter> {
                     b.3 = false
                 },
             ),
+            ch(C0_READ, "the read done under its home's rule", NotFound, |b: &mut B| {
+                b.4 = (Some(0), None)
+            }),
+            ch(C0_READ, "refused under the other home's rule too", NotFound, |b: &mut B| {
+                b.5 = (Some(1), None)
+            }),
+            ch(C0_HOME, "the denials under HOME instead", NotFound, |b: &mut B| b.6 = false),
         ],
     )
 }
