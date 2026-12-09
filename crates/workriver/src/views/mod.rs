@@ -223,19 +223,20 @@ pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, 
     let items = messages
         .into_iter()
         .map(|message| {
-            let task = match message.record.as_ref().filter(|r| r.kind == "task").map(|r| TaskId::parse(&r.id)) {
-                Some(Ok(id)) => card(&message.id, task(b, view, others, c, &id))?,
-                _ => None,
+            // The record a card's message names, by kind: an id that does not parse is a broken
+            // store, as one that names no record is (`card`).
+            let of = |kind: &str| message.record.as_ref().filter(|r| r.kind == kind);
+            let bad = |id: &str| Fault::new(FaultKind::Broken, format!("message {}: the record it shows is named {id:?}", message.id));
+            let task = match of("task") {
+                Some(r) => card(&message.id, task(b, view, others, c, &TaskId::parse(&r.id).map_err(|_| bad(&r.id))?))?,
+                None => None,
             };
-            let todo = match message.record.as_ref().filter(|r| r.kind == "todo").map(|r| TodoId::parse(&r.id)) {
-                Some(Ok(id)) => card(&message.id, projects::show_todo(b, view, c, &id))?,
-                _ => None,
+            let todo = match of("todo") {
+                Some(r) => card(&message.id, projects::show_todo(b, view, c, &TodoId::parse(&r.id).map_err(|_| bad(&r.id))?))?,
+                None => None,
             };
-            let approval = match message.record.as_ref().filter(|r| r.kind == "approval") {
-                Some(r) => {
-                    let id = ApprovalId::parse(&r.id).map_err(|_| Fault::new(FaultKind::Broken, format!("message {}: the request it shows is named {:?}", message.id, r.id)))?;
-                    card(&message.id, inputs::show_approval(b, view, c, &id))?
-                }
+            let approval = match of("approval") {
+                Some(r) => card(&message.id, inputs::show_approval(b, view, c, &ApprovalId::parse(&r.id).map_err(|_| bad(&r.id))?))?,
                 None => None,
             };
             // A message named twice is answered twice, each whole.

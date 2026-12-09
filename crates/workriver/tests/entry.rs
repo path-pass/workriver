@@ -1431,6 +1431,20 @@ fn a_card_that_names_no_task_is_a_broken_store() {
     assert_eq!(a.status, 500, "{}", a.body);
 }
 
+/// A card whose record id does not parse is a broken store (500), for a task and for a to-do:
+/// never the message with no card.
+#[test]
+fn a_card_whose_record_id_does_not_parse_is_a_broken_store() {
+    let (fx, s, user) = served();
+    let card = card_of(&fx, &fx.gate);
+    let path = format!("/api/messages/{card}");
+    for kind in ["task", "todo"] {
+        assert_eq!(store(&fx).execute("UPDATE message SET record_kind = ?1, record_id = 'bad' WHERE id = ?2", [kind, card.as_str()]).unwrap(), 1);
+        let a = get(s.port, &path, &user);
+        assert_eq!(a.status, 500, "{kind}: {}", a.body);
+    }
+}
+
 /// The card of task `t` in its thread, as chat holds it.
 fn card_of(fx: &Fx, t: &TaskId) -> String {
     store(fx).query_row("SELECT id FROM message WHERE record_kind = 'task' AND record_id = ?1 ORDER BY created_at LIMIT 1", [t.as_str()], |r| r.get(0)).unwrap_or_else(|e| panic!("no card of task {}: {e}", t.as_str()))
