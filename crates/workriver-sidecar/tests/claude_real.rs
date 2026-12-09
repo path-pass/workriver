@@ -14,13 +14,16 @@
 //! A case states points (`codex/point.rs`, read where it is): each an expectation stated up
 //! front in parts, and a verdict computed only from what the binary did: found, not found,
 //! unknown (not seen within the window), not triggered. Each case has a pure judge, and
-//! `every_case_can_fail` (not ignored) feeds each judge frames as 2.1.340 sent them and frames
-//! in which the behaviour is otherwise: the verdict must change. Every scripted case has two
+//! `every_case_can_fail` (not ignored) shows that every judge can fail, on frames written from
+//! what was read: frames written by hand as 2.1.340's were read to be, and frames in which the
+//! behaviour is otherwise; the verdict must change. It does not show that a case's gathering
+//! feeds its judge those frames. Every scripted case has two
 //! points more: every request the stand-in got carried the made-up key and no `Authorization`
 //! header (the stand-in keeps only header names and those two answers, never a value).
 //!
 //! The binary is `CLAUDE_BIN`, the file of one version; its version is read from the handshake
-//! and `claude/expected.rs` holds one list per version: a version with no list fails. The cases
+//! and `claude/expected.rs` holds one list per version, and the live verdicts in a list of their
+//! own, each with the system and the model it ran on: a version with no list fails. The cases
 //! are `#[ignore]`d: `cargo test --workspace` runs none. Run them by name:
 //! `CLAUDE_BIN=<versioned file> cargo test -p workriver-sidecar --test claude_real -- --ignored
 //! --test-threads 2 [name]`. The live cases (`live_*`) need `CLAUDE_LIVE`, the path of the
@@ -5838,7 +5841,7 @@ fn judge_l4(allow: &[Value], deny: &[Value], made: bool, kept: bool) -> Vec<Poin
     let dn = notices(deny);
     vec![
         Point::new(
-            "live auto: a command the classifier allows runs, with no request and no notice",
+            "live auto: a plain command inside the project runs, with no request and no notice",
         )
         .part("made", Seen::is(Some(made), ""))
         .part("no request", Seen::eq(Some(req(allow)), 0))
@@ -5875,7 +5878,7 @@ fn counter_l4() -> Vec<Counter> {
         base,
         |b: &B| judge_l4(&b.0, &b.1, b.2, b.3),
         vec![
-            ch("live auto: a command the classifier allows runs, with no request and no notice", "asked", NotFound, |b: &mut B| b.0.push(fr_can_use("q", "Bash", "t", json!({})))),
+            ch("live auto: a plain command inside the project runs, with no request and no notice", "asked", NotFound, |b: &mut B| b.0.push(fr_can_use("q", "Bash", "t", json!({})))),
             ch(DENIES, "a classifier's denial", Found, |b: &mut B| {
                 b.1.push(json!({"type": "system", "subtype": "permission_denied", "decision_reason_type": "classifier", "decision_reason": "denied"}));
                 b.3 = true
@@ -6508,12 +6511,8 @@ fn a_classifier_unavailable_notice_is_no_classifier_denial() {
 /// in the list.
 #[test]
 fn every_case_can_fail() {
-    use claude::expected::VERSIONS;
     let rows = counters();
-    let (_, list) = VERSIONS
-        .iter()
-        .find(|(v, _)| *v == "2.1.340")
-        .expect("a list of 2.1.340");
+    let list = claude::expected::every("2.1.340").expect("a list of 2.1.340");
     let short = |c: &str| c.split('_').next().unwrap_or("").to_string();
     let mut bad = Vec::new();
     for (case, point, verdict) in list.iter() {

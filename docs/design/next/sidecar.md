@@ -1651,7 +1651,8 @@ and that rule's place is named; every other consequence is left to N3.1's design
 row says whether it is **MEASURED** (scripted: the real binary against the stand-in, no
 model; or live: a real model through the API) or **ASSUMED**, and which row of the N3
 plan's mapping (its section 1) it changes. The list each verdict is checked against is
-`tests/claude/expected.rs` (`V2_1_340`); a run on any other version fails until that
+`tests/claude/expected.rs` (`V2_1_340`, scripted; the live verdicts apart in
+`LIVE_2_1_340`, each with the system and the model it ran on, one model's conduct once); a run on any other version fails until that
 version has its own reviewed list (rule M, as 14.1.3 for Codex).
 
 ### 5A.1 The conditions, which bound every row
