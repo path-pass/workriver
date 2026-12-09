@@ -591,7 +591,7 @@ ends the connection as a lost one, which it makes again as after any.
 Every notice but `hello`, `entry` and `head` **is an event row of the sidecar's file first**
 and carries that row's `seq` (section 3.5). Those three report the state, and **what they
 report was made durable first**: in one input every commit comes before them, so a
-`hello`'s `pending` and `head` describe the file after the commit of everything that
+`hello`'s `head` describes the file after the commit of everything that
 input settled (a limit passed while the connection was down, 4.5). Fields beyond N1's
 `Notice` are marked +.
 
@@ -2960,7 +2960,7 @@ Additive only:
 
 | Where | Added |
 |---|---|
-| `Hello` | `protocol`, `harness`, `pending`, `head` (the build left them out); `unusable` |
+| `Hello` | `protocol`, `harness`, `head` (the build left them out); `unusable` |
 | `Notice` | `seq` on each; `PendingAdded`, `PendingSettled`, `Notice`, `Compacted`, `Head` |
 | `Publish` | `EventsAfter(seq)`; `Give`; `Refused` (3.2) |
 | `Notice` | `Entry`, `Unusable`, `Usable` (3.3) |
