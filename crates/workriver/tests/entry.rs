@@ -3625,3 +3625,26 @@ fn an_agents_output_is_r13s_the_user_and_its_intents_teamlead() {
         assert_eq!((r.status, r.json()["refused"]["params"]["row"].clone()), (403, json!("R13")), "{who}: {}", r.body);
     }
 }
+
+/// An agent's output that grew is a notice of its own kind (page.md 14.3), and a read after
+/// the position the page held gives the new rows.
+#[test]
+fn an_agents_output_that_grew_reaches_the_stream_and_is_read_after_the_position_held() {
+    let (fx, s, user) = served_up();
+    let lead = fx.team.lead.id.as_str();
+    let held = ok(get(s.port, &format!("/api/agents/{lead}/output"), &user))["newer"].as_str().unwrap().to_string();
+    let mut stream = Stream::open(s.port, &user).ok().unwrap();
+    stream.next();
+    drain(&mut stream, Duration::from_millis(1500));
+    tell_the_teamlead(&fx, &s, &[]);
+    let until = Instant::now() + Duration::from_secs(60);
+    loop {
+        let got = drain(&mut stream, Duration::from_millis(500));
+        if got.iter().any(|n| n["kinds"].as_array().unwrap().contains(&json!("output"))) {
+            break;
+        }
+        assert!(Instant::now() < until, "no output notice: {got:?}");
+    }
+    let after = ok(get(s.port, &format!("/api/agents/{lead}/output?after={held}"), &user));
+    assert!(after["items"].as_array().unwrap().iter().any(|r| r["kind"] == json!("prompt")), "{after}");
+}

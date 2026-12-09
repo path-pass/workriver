@@ -130,6 +130,13 @@ impl Changes {
         parts.deliveries.watch(Box::new(to("deliveries")));
         projects::ProjectsStore::watch(b, Box::new(to("projects")));
     }
+
+    /// The kind `output`: an agent's output grew, as the daemon's consumer hears it from a
+    /// sidecar (no record changes: no owner's `watch` says it).
+    pub fn on_output(self: &Arc<Changes>, handle: &crate::agents::Handle) {
+        let c = Arc::clone(self);
+        handle.on_output(Box::new(move || c.publish("output")));
+    }
 }
 
 pub(super) fn routes() -> Router<Arc<Entry>> {

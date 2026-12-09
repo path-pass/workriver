@@ -238,6 +238,8 @@ struct Shared {
     ready: Condvar,
     passes: AtomicU64,
     begun: AtomicU64,
+    /// Told when a sidecar's output grew ([`Handled::output`]).
+    output: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
 }
 
 impl Shared {
@@ -276,6 +278,11 @@ impl Shared {
     fn after(&self, h: Handled, t: &Timings, pass: bool) {
         self.lock().after(&h, t, pass, Instant::now());
         self.ready.notify_one();
+        if h.output {
+            if let Some(f) = &*self.output.lock().unwrap_or_else(PoisonError::into_inner) {
+                f();
+            }
+        }
     }
 
     /// A consumer that panicked: its queue goes whole.
@@ -299,7 +306,13 @@ impl Default for Handle {
 
 impl Handle {
     pub fn new() -> Handle {
-        Handle { shared: Arc::new(Shared { state: Mutex::new(Queue::default()), ready: Condvar::new(), passes: AtomicU64::new(0), begun: AtomicU64::new(0) }) }
+        Handle { shared: Arc::new(Shared { state: Mutex::new(Queue::default()), ready: Condvar::new(), passes: AtomicU64::new(0), begun: AtomicU64::new(0), output: Mutex::new(None) }) }
+    }
+
+    /// Calls `f` each time a handling says a sidecar's output grew: `node` connects the change
+    /// stream once.
+    pub fn on_output(&self, f: Box<dyn Fn() + Send + Sync>) {
+        *self.shared.output.lock().unwrap_or_else(PoisonError::into_inner) = Some(f);
     }
 
     /// The runtime owes a look at `agent` after `after` (sidecar.md 2.6): a timer of the
@@ -600,7 +613,7 @@ mod tests {
     use super::*;
     #[test]
     fn a_failed_pass_and_a_commit_during_it_leave_one_rows_changed() {
-        let shared=Shared{state:Mutex::default(), ready:Condvar::new(),passes:AtomicU64::new(0),begun:AtomicU64::new(0)};
+        let shared=Shared{state:Mutex::default(), ready:Condvar::new(),passes:AtomicU64::new(0),begun:AtomicU64::new(0),output:Mutex::new(None)};
         let shared=Arc::new(shared); let daemon=Daemon{handle:Handle{shared:Arc::clone(&shared)}, shared, thread:None};
         daemon.changed(); assert_eq!(daemon.shared.next(),Some(Event::Changed));
         daemon.changed();
@@ -612,7 +625,7 @@ mod tests {
 
     #[test]
     fn a_pass_that_keeps_failing_runs_again_after_a_pause_that_doubles_until_one_does_not() {
-        let shared = Shared { state: Mutex::default(), ready: Condvar::new(), passes: AtomicU64::new(0), begun: AtomicU64::new(0) };
+        let shared = Shared { state: Mutex::default(), ready: Condvar::new(), passes: AtomicU64::new(0), begun: AtomicU64::new(0), output: Mutex::new(None) };
         let t = Timings { pass_again: Duration::from_secs(1), ..Timings::default() };
         let failed = || Handled { pass_again: true, ..Handled::default() };
         let delay = |shared: &Shared| match std::mem::take(&mut shared.lock().wake) {
