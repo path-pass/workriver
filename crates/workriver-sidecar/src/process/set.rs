@@ -37,8 +37,6 @@ pub enum Tie {
     Group,
     /// Our marker, one of the exact values looked for.
     Marker(String),
-    /// The second marker (6.2).
-    Second,
     /// The session of a recorded command, its leader the same process at the read.
     Command(u32),
     /// Its maker's record (`harness.json`, the harness a dead sidecar left, 6.3): checked
@@ -47,16 +45,16 @@ pub enum Tie {
 }
 
 impl Tie {
-    /// A fact of the process's own, which it shows whoever holds what: its marker, the second
-    /// marker, its recorded command's session. Not the held child, nor what the held leader's
-    /// pid gave (its tree, session, group), which are facts only while it is held.
+    /// A fact of the process's own, which it shows whoever holds what: its marker, its
+    /// recorded command's session. Not the held child, nor what the held leader's pid gave
+    /// (its tree, session, group), which are facts only while it is held.
     fn own(&self) -> bool {
-        matches!(self, Tie::Marker(_) | Tie::Second | Tie::Command(_) | Tie::Record)
+        matches!(self, Tie::Marker(_) | Tie::Command(_) | Tie::Record)
     }
 
-    /// A fact an environment showed: the only ties for which one is read (R2).
+    /// A fact an environment showed: the only tie for which one is read (R2).
     fn shown(&self) -> bool {
-        matches!(self, Tie::Marker(_) | Tie::Second)
+        matches!(self, Tie::Marker(_))
     }
 }
 
@@ -200,11 +198,9 @@ pub struct Look {
     pub held: Option<Held>,
     /// The exact values of [`MARKER`] that are this set's.
     pub markers: Vec<String>,
-    /// Whether the markers (and the second marker) take a process nothing structural ties,
-    /// here and at each later moment. Not in 2.8, which runs no marker sweep.
+    /// Whether the markers take a process nothing structural ties, here and at each later
+    /// moment. Not in 2.8, which runs no marker sweep.
     pub by_marker: bool,
-    /// The second marker, `(name, value)` (6.2).
-    pub second: Option<(String, String)>,
     pub sessions: Vec<Recorded>,
     /// The close's one deadline (6.1: the forced end): what is not checked by then is
     /// `unverifiable`, and the outcome says the time ran out. None: no deadline (a test's).
@@ -323,37 +319,18 @@ pub enum Sent {
     Refused(String),
 }
 
-/// The variables one read of an environment is asked for: the marker, and the second
-/// marker's name when there is one (both from one read).
-fn names(look: &Look) -> Vec<&str> {
-    std::iter::once(MARKER).chain(look.second.as_ref().map(|(n, _)| n.as_str())).collect()
-}
-
 /// What one read of an environment admits (6.0, A1's table; R2), and how it is then listed:
 /// nothing but from a complete, unambiguous read ([`Env::Values`]); there our marker, one of
-/// the exact values looked for; and the second marker when the same read shows no other
-/// value of our marker (the one place another start still counts).
+/// the exact values looked for.
 fn admits(look: &Look, env: &Env) -> (Vec<Tie>, String) {
     let Env::Values(v) = env else { return (Vec::new(), String::new()) };
     if !look.by_marker {
         return (Vec::new(), String::new());
     }
-    let marker = v.first().cloned().flatten();
-    let (mut ties, mut listed) = (Vec::new(), String::new());
-    if let Some(m) = marker.as_ref().filter(|m| look.markers.contains(m)) {
-        listed = format!("{MARKER}={m}");
-        ties.push(Tie::Marker(m.clone()));
+    match v.first().cloned().flatten().filter(|m| look.markers.contains(m)) {
+        Some(m) => (vec![Tie::Marker(m.clone())], format!("{MARKER}={m}")),
+        None => (Vec::new(), String::new()),
     }
-    if let Some((name, value)) = &look.second
-        && v.get(1).cloned().flatten().as_ref() == Some(value)
-        && marker.as_ref().is_none_or(|m| look.markers.contains(m))
-    {
-        if listed.is_empty() {
-            listed = format!("{name}={value}");
-        }
-        ties.push(Tie::Second);
-    }
-    (ties, listed)
 }
 
 /// Whether row `r` is the daemon `d`, or stands under it, in the rows of one listing
@@ -467,7 +444,7 @@ fn shows(look: &Look, ties: &[Tie], row: &Row, env: Option<&Env>) -> Result<(), 
             Tie::Session => Some(row.session) == held,
             Tie::Group => Some(row.group) == held,
             Tie::Command(s) => row.session == *s,
-            Tie::Marker(_) | Tie::Second => shown.contains(t),
+            Tie::Marker(_) => shown.contains(t),
         };
         if holds {
             return Ok(());
@@ -476,7 +453,6 @@ fn shows(look: &Look, ties: &[Tie], row: &Row, env: Option<&Env>) -> Result<(), 
             Tie::Session | Tie::Command(_) => "its session",
             Tie::Group => "its group",
             Tie::Marker(_) => "its marker",
-            Tie::Second => "its second marker",
             Tie::Held | Tie::Parent | Tie::Record => "",
         });
     }
@@ -555,7 +531,7 @@ pub(super) fn send(table: &dyn Table, look: &Look, boot: &str, named: Option<&Id
         if look.late() {
             return Sent::Unverifiable(LATE.into());
         }
-        Some(table.env(id.pid, &names(look)))
+        Some(table.env(id.pid, &[MARKER]))
     } else {
         None
     };
@@ -1125,12 +1101,12 @@ fn admit(look: &Look, boot: &str, named: &Result<Identity, String>, table: &dyn 
     let mut listed = String::new();
     if ties.is_empty() {
         // Nothing structural ties it: only a complete read of its environment that shows our
-        // marker, or the second marker, admits it (R2).
+        // marker admits it (R2).
         if look.by_marker {
             if look.late() {
                 notes.push(format!("{LATE}: what nothing structural ties was not looked at for a marker"));
             } else {
-                let env = table.env(r.pid, &names(look));
+                let env = table.env(r.pid, &[MARKER]);
                 if let Env::Failed(e) = &env {
                     notes.push(format!("process {} could not be looked at for a marker: {e}", r.pid));
                 }

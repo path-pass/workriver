@@ -59,7 +59,6 @@ pub fn look_for(me: u32, daemon: Daemon, marker: &str, leader: Option<(ChildHold
         held,
         markers: vec![marker.to_string()],
         by_marker: close,
-        second: None,
         sessions: Vec::new(),
         by: None,
     }

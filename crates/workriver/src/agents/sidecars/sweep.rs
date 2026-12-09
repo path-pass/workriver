@@ -148,7 +148,7 @@ pub(super) fn left(d: &Deadline) -> Result<Duration, String> {
 pub(super) fn look(s: &Settings, markers: Vec<String>) -> Look {
     let lock = s.data.join("lock");
     let daemon = Daemon::read(move || Holder::read(&lock).map(|h| h.identity()));
-    Look { me: std::process::id(), daemon, within: Vec::new(), held: None, markers, by_marker: true, second: None, sessions: Vec::new(), by: None }
+    Look { me: std::process::id(), daemon, within: Vec::new(), held: None, markers, by_marker: true, sessions: Vec::new(), by: None }
 }
 
 impl Exec {

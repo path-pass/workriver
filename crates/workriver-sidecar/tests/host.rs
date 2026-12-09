@@ -141,7 +141,6 @@ fn the_end_is_decided_after_the_signals() {
         held: None,
         markers: vec!["ours".into()],
         by_marker: true,
-        second: None,
         sessions: vec![],
         by: None,
     };
@@ -361,7 +360,6 @@ fn probe_look() -> workriver_sidecar::process::set::Look {
         held: None,
         markers: vec!["ours".into()],
         by_marker: true,
-        second: None,
         sessions: vec![],
         by: None,
     }
