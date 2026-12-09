@@ -24,9 +24,6 @@ pub(super) struct Turns {
     /// The turns in which an item but the user's own started or completed, of any kind:
     /// never reverted (section 10).
     spoke: HashSet<String>,
-    /// The turns given `ModelOutput` since the last prompt's write: once per turn and prompt
-    /// (5.2, 5.3).
-    told: HashSet<String>,
     /// The turn an error of the list was read for (8.2).
     unusable: Option<String>,
     /// A revert is written and its reply not read: no `turn/start` is written meanwhile.
@@ -57,13 +54,6 @@ impl Turns {
     pub(super) fn spoke_in(&mut self, turn: &str) {
         self.spoke.insert(turn.to_owned());
     }
-
-    /// The model began an item of `ModelOutput`'s list in `turn`: whether it is that turn's
-    /// first since the last prompt's write, which is evidence (5.2; a prompt that joins a turn,
-    /// 5.3, gets it at the turn's next item).
-    pub(super) fn output_in(&mut self, turn: &str) -> bool {
-        self.told.insert(turn.to_owned())
-    }
 }
 
 impl Codex {
@@ -75,7 +65,6 @@ impl Codex {
             None => text.to_owned(),
         };
         let params = json!({"threadId": self.session.thread(), "input": [{"type": "text", "text": text}], "clientUserMessageId": entry});
-        self.turns.told.clear();
         if self.turns.reverting {
             self.turns.held = Some((entry.to_owned(), params));
         } else {

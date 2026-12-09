@@ -8,9 +8,9 @@ use serde_json::{Value, json};
 use super::{Codex, other};
 use crate::adapter::{Event, Fact};
 
-/// The item kinds the model begins: the first that starts in a harness turn after a prompt's
-/// write is `ModelOutput`, the evidence of the message in that turn (5.2, decision 180). Not the
-/// user's own item.
+/// The item kinds the model begins: each that starts is `ModelOutput` of its harness turn; the
+/// core takes the first in a message's turn as its evidence (5.2, decision 180). Not the user's
+/// own item.
 const MODEL: &[&str] = &["agentMessage", "plan", "reasoning", "commandExecution", "fileChange", "mcpToolCall", "dynamicToolCall"];
 
 /// The streamed deltas, each a piece of the text of the item it names.
@@ -86,7 +86,7 @@ impl Codex {
         // (section 10): what no point showed takes the cautious branch.
         self.turns.spoke_in(&turn);
         let mut facts: Vec<Fact> = made.into_iter().collect();
-        if started && MODEL.contains(&kind) && self.turns.output_in(&turn) {
+        if started && MODEL.contains(&kind) {
             facts.push(Fact::ModelOutput { turn });
         }
         facts
