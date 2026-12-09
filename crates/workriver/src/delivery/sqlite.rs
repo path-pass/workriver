@@ -47,7 +47,6 @@ fn create(c: &Connection) -> rusqlite::Result<()> {
              order_no INTEGER NOT NULL, no INTEGER NOT NULL,
              state TEXT NOT NULL, reason TEXT, begun_at TEXT);
          CREATE INDEX delivery_open ON delivery(agent_id) WHERE state IN ('waiting', 'begun');
-         CREATE INDEX delivery_waiting ON delivery(agent_id, order_no, no) WHERE kind = 'message' AND state = 'waiting';
          CREATE INDEX delivery_closes ON delivery(agent_id, generation) WHERE kind = 'close';
          CREATE TABLE counter(name TEXT NOT NULL PRIMARY KEY, next INTEGER NOT NULL);",
     )
@@ -188,14 +187,6 @@ impl Port for Sqlite {
         )
     }
 
-    fn waiting(&self, _: Own, view: &View<'_>, agent: &AgentId) -> Result<Vec<Delivery>, Fault> {
-        rows(
-            view.conn(),
-            &format!("SELECT {COLUMNS} FROM delivery INDEXED BY delivery_waiting WHERE agent_id = ?1 AND kind = 'message' AND state = 'waiting' ORDER BY order_no, no"),
-            params![agent.as_str()],
-        )
-    }
-
     fn closes_of(&self, _: Own, view: &View<'_>, agent: &AgentId, generation: u32) -> Result<Vec<Delivery>, Fault> {
         rows(
             view.conn(),
@@ -244,8 +235,6 @@ mod tests {
     fn the_reads_search_their_indexes() {
         let p = plan(&format!("SELECT {COLUMNS} FROM delivery INDEXED BY delivery_open WHERE agent_id = ?1 AND state IN ('waiting', 'begun') ORDER BY order_no, no"));
         assert!(p.contains("SEARCH delivery USING INDEX delivery_open (agent_id=?)"), "{p}");
-        let p = plan(&format!("SELECT {COLUMNS} FROM delivery INDEXED BY delivery_waiting WHERE agent_id = ?1 AND kind = 'message' AND state = 'waiting' ORDER BY order_no, no"));
-        assert!(p.contains("SEARCH delivery USING INDEX delivery_waiting (agent_id=?)") && !p.contains("TEMP B-TREE"), "{p}");
         let p = plan(&format!("SELECT {COLUMNS} FROM delivery INDEXED BY delivery_closes WHERE agent_id = ?1 AND generation = ?2 AND kind = 'close' ORDER BY by = 'human' DESC, no"));
         assert!(p.contains("SEARCH delivery USING INDEX delivery_closes (agent_id=? AND generation=?)"), "{p}");
     }

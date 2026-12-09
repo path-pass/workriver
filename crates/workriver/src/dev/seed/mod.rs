@@ -555,8 +555,9 @@ impl Gen {
         let generation = mc.agent(id)?.generation;
         // Each under the id its sidecar was given it by: a message's names its recipient.
         let waiting: Vec<String> = mc.b.read(|v| {
-            delivery::dev::waiting(mc.b, v, id)?
+            delivery::dev::not_ended(mc.b, v, id)?
                 .iter()
+                .filter(|d| d.kind == delivery::Kind::Message && d.state == DState::Waiting)
                 .map(|d| Ok(mc.deliveries.given_one(v, &d.thing).map_err(|e| anyhow!("{e}"))?.expect("a waiting delivery is given").1.id))
                 .collect::<anyhow::Result<_>>()
         })?;

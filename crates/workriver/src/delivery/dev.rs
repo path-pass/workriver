@@ -9,11 +9,6 @@ use super::store::{Change, Delivery, Origin};
 use super::{DeliveryStore, O, Order};
 use crate::ids::{AgentId, ThingId};
 
-/// The `waiting` messages of `agent`, in the order they are taken.
-pub fn waiting<B: DeliveryStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Result<Vec<Delivery>, Fault> {
-    b.waiting(O, view, agent)
-}
-
 /// Every delivery of `agent` not ended, in the order a `give` carries them.
 pub fn not_ended<B: DeliveryStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Result<Vec<Delivery>, Fault> {
     b.not_ended(O, view, agent)
