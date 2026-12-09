@@ -1322,9 +1322,9 @@ fn a_route_s_post_raises_its_thing_and_its_handling_gives_it_to_the_agent_s_side
 
 // ---- X14: idle reminders (runtime.md 6) -----------------------------------------------------
 
-/// What a run of the reminders at `at` sent, as (subject, kind, stage).
-fn reminded(t: &T, at: std::time::SystemTime) -> Vec<(String, &'static str, u32)> {
-    t.ag().remind(at).unwrap().sent.into_iter().map(|s| (s.subject, s.kind, s.stage)).collect()
+/// What a run of the reminders at `at` sent, as (subject, kind with its stage).
+fn reminded(t: &T, at: std::time::SystemTime) -> Vec<(String, agents::ReminderKind)> {
+    t.ag().remind(at).unwrap().sent.into_iter().map(|s| (s.subject, s.kind)).collect()
 }
 
 #[test]
@@ -1336,7 +1336,7 @@ fn a_task_assigned_and_not_started_is_reminded_as_one_being_done() {
     w.work().assign(&t.crew.team.tl, &id, &x).unwrap();
     let a = t.agent(&x);
     assert_eq!(a.state, AgentState::Idle);
-    assert_eq!(reminded(&t, a.state_since + agents::FIRST_REMINDER), vec![(id.to_string(), "task", 1)], "the todo task's first reminder, to it in the task's thread");
+    assert_eq!(reminded(&t, a.state_since + agents::FIRST_REMINDER), vec![(id.to_string(), agents::ReminderKind::Task(agents::Stage::First))], "the todo task's first reminder, to it in the task's thread");
 }
 
 #[test]
@@ -1356,7 +1356,7 @@ fn an_idle_agent_whose_harness_cannot_be_used_is_reminded_of_nothing_until_it_ca
     let r = t.ag().remind(back + agents::FIRST_REMINDER - std::time::Duration::from_secs(1)).unwrap();
     assert!(r.sent.is_empty(), "the idle time counts from when the harness can be used again: {r:?}");
     assert_eq!(r.next, Some(back + agents::FIRST_REMINDER));
-    assert_eq!(reminded(&t, back + agents::FIRST_REMINDER), vec![(x.to_string(), "free", 1)]);
+    assert_eq!(reminded(&t, back + agents::FIRST_REMINDER), vec![(x.to_string(), agents::ReminderKind::Free)]);
 }
 
 // ---- delivery.md R2, R6 and R8 through the consumer ------------------------------------------

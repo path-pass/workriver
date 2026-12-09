@@ -510,7 +510,13 @@ impl Drop for Daemon {
 fn conn_of(e: &Event) -> Option<Conn> {
     match e {
         Event::Connected { conn, .. } | Event::Frame { conn, .. } => Some(*conn),
-        _ => None,
+        Event::Disconnected { .. }
+        | Event::ChildExited { .. }
+        | Event::Changed
+        | Event::Look { .. }
+        | Event::LaunchDue { .. }
+        | Event::Swept(_)
+        | Event::Give { .. } => None,
     }
 }
 

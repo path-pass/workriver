@@ -411,18 +411,23 @@ impl Host {
         for e in &tx.entries {
             if let EntryWrite::Make { id, kind, .. } = e {
                 match kind {
-                    EntryKind::Prompt if self.target.is_none() => self.target = Some(id.clone()),
+                    EntryKind::Prompt => {
+                        if self.target.is_none() {
+                            self.target = Some(id.clone());
+                        }
+                    }
                     EntryKind::Close => self.closes.push(id.clone()),
-                    _ => {}
+                    EntryKind::Stop | EntryKind::Answer => {}
                 }
             }
         }
         let target = self.target.as_deref()?;
         tx.entries.iter().rev().find_map(|e| match e {
-            EntryWrite::Make { id, .. } if id == target => Some("todo"),
-            EntryWrite::Begin { id, .. } if id == target => Some("begun"),
-            EntryWrite::End { id, .. } if id == target => Some("ended"),
-            _ => None,
+            EntryWrite::Make { id, .. } => (id == target).then_some("todo"),
+            EntryWrite::Begin { id, .. } => (id == target).then_some("begun"),
+            EntryWrite::End { id, .. } => (id == target).then_some("ended"),
+            // No fail point is at a put back or a take back.
+            EntryWrite::PutBack { .. } | EntryWrite::Void { .. } => None,
         })
     }
 

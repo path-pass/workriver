@@ -176,13 +176,30 @@ impl Harness {
     }
 }
 
+/// A reminder's kind with its stage (runtime.md 6's table): an open task held, to the agent
+/// and then to the one above it; a teamlead of a working team, likewise; a worker with no
+/// task, once, to its teamlead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReminderKind {
+    Task(Stage),
+    Lead(Stage),
+    Free,
+}
+
+/// A reminder's stage: the first, at [`super::FIRST_REMINDER`], the second at
+/// [`super::SECOND_REMINDER`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    First,
+    Second,
+}
+
 /// One reminder sent (runtime.md 6): its key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reminder {
     /// What it is about: the task for a task's reminder, the idle agent for the others.
     pub subject: String,
-    pub kind: String,
-    pub stage: u32,
+    pub kind: ReminderKind,
     /// When that idle period began: one reminder of a kind and stage per idle period.
     pub idle_since: SystemTime,
 }

@@ -58,7 +58,7 @@ use std::time::{Duration, SystemTime};
 pub use consumer::{Consumer, Handled, PASS_AGAIN};
 pub use daemon::{Daemon, Handle, Queue, SHARE, Timings};
 pub use runtime::{ActionId, ChildId, CloseOutcome, Conn, DirSeen, Entry, Event, Fail, Found, Killed, Launch, ListedAs, Listed, Listing, Observed, Process, ProcessOutcome, Runtime, Seen, SeenBy, SweepTarget, Swept};
-pub use store::{Agent, AgentState, By, Harness, Position, Reminder, RoleScope, Start};
+pub use store::{Agent, AgentState, By, Harness, Position, Reminder, ReminderKind, RoleScope, Stage, Start};
 
 use store::{Own, Port};
 use workriver_chat::{Chat, ChatStore};
@@ -753,8 +753,7 @@ pub struct Sent {
     /// The task for a task's reminder, the agent for the others.
     pub subject: String,
     pub agent: AgentId,
-    pub kind: &'static str,
-    pub stage: u32,
+    pub kind: ReminderKind,
 }
 
 /// What a run of X14 did, and when it is to run again: the deadline of the earliest reminder
@@ -768,8 +767,7 @@ pub struct Reminding {
 /// A reminder runtime.md 6's table gives for an idle agent now.
 struct Due {
     subject: String,
-    kind: &'static str,
-    stage: u32,
+    kind: ReminderKind,
     wait: Duration,
     place: Place,
     to: Recipient,
@@ -1158,7 +1156,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
                     out.next = Some(out.next.map_or(due, |n| n.min(due)));
                     continue;
                 }
-                let reminder = Reminder { subject: d.subject.clone(), kind: d.kind.to_string(), stage: d.stage, idle_since: a.state_since };
+                let reminder = Reminder { subject: d.subject.clone(), kind: d.kind, idle_since: a.state_since };
                 let sent = self.b.write(|unit| {
                     let view = B::view(unit);
                     let row = self.row(view, &a.id)?;
@@ -1166,16 +1164,16 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
                         return Ok(false);
                     }
                     // Everything the plan looked at, again in this unit.
-                    if !self.plan(view, &row)?.iter().any(|n| n.subject == d.subject && n.kind == d.kind && n.stage == d.stage) {
+                    if !self.plan(view, &row)?.iter().any(|n| n.subject == d.subject && n.kind == d.kind) {
                         return Ok(false);
                     }
                     self.b.put_reminder(O, unit, &reminder)?;
-                    self.post(unit, &d.place, d.to.clone(), &reminder_text(d.kind, d.stage, &row), &row)?;
+                    self.post(unit, &d.place, d.to.clone(), &reminder_text(d.kind, &row), &row)?;
                     Ok::<_, Error>(true)
                 });
                 match sent {
                     Ok(true) => {
-                        out.sent.push(Sent { subject: d.subject, agent: a.id.clone(), kind: d.kind, stage: d.stage });
+                        out.sent.push(Sent { subject: d.subject, agent: a.id.clone(), kind: d.kind });
                     }
                     Ok(false) => {}
                     Err(e) => {
@@ -1205,35 +1203,38 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
         let mut out = Vec::new();
         for t in &held {
             let thread = Place::thread(channel.clone(), t.thread_root.clone());
-            out.push(Due { subject: t.id.to_string(), kind: "task", stage: 1, wait: FIRST_REMINDER, place: thread.clone(), to: me.clone() });
+            out.push(Due { subject: t.id.to_string(), kind: ReminderKind::Task(Stage::First), wait: FIRST_REMINDER, place: thread.clone(), to: me.clone() });
             let (place, to) = if a.role() == Role::Teamlead { (Place::main(channel.clone()), Recipient::Manager) } else { (thread, Recipient::Teamlead) };
-            out.push(Due { subject: t.id.to_string(), kind: "task", stage: 2, wait: SECOND_REMINDER, place, to });
+            out.push(Due { subject: t.id.to_string(), kind: ReminderKind::Task(Stage::Second), wait: SECOND_REMINDER, place, to });
         }
         if !held.is_empty() {
             return Ok(out);
         }
-        match a.role() {
-            Role::Teamlead if work::team(self.b, view, intent, self.me())?.is_some_and(|t| t.state == TeamState::Working) => {
-                out.push(Due { subject: a.id.to_string(), kind: "lead", stage: 1, wait: FIRST_REMINDER, place: Place::main(channel.clone()), to: me });
-                out.push(Due { subject: a.id.to_string(), kind: "lead", stage: 2, wait: SECOND_REMINDER, place: Place::main(channel), to: Recipient::Manager });
+        match &a.scope {
+            RoleScope::Teamlead(_) if work::team(self.b, view, intent, self.me())?.is_some_and(|t| t.state == TeamState::Working) => {
+                out.push(Due { subject: a.id.to_string(), kind: ReminderKind::Lead(Stage::First), wait: FIRST_REMINDER, place: Place::main(channel.clone()), to: me });
+                out.push(Due { subject: a.id.to_string(), kind: ReminderKind::Lead(Stage::Second), wait: SECOND_REMINDER, place: Place::main(channel), to: Recipient::Manager });
             }
-            Role::Worker => {
-                out.push(Due { subject: a.id.to_string(), kind: "free", stage: 1, wait: FIRST_REMINDER, place: Place::main(channel), to: Recipient::Teamlead });
+            // A teamlead whose team is not working is reminded of nothing.
+            RoleScope::Teamlead(_) => {}
+            RoleScope::Worker(_) => {
+                out.push(Due { subject: a.id.to_string(), kind: ReminderKind::Free, wait: FIRST_REMINDER, place: Place::main(channel), to: Recipient::Teamlead });
             }
-            _ => {}
+            // A manager serves no intent: its plan ended above.
+            RoleScope::Manager => {}
         }
         Ok(out)
     }
 }
 
 /// The words of a reminder. Messages to agents are content, not UI text.
-fn reminder_text(kind: &str, stage: u32, a: &Agent) -> String {
-    match (kind, stage) {
-        ("task", 1) => "Your task is still open and you have been idle for 10 minutes. If you are waiting for something, say what; else go on or deliver.".into(),
-        ("task", _) => format!("Agent {} ({}) has been idle for 30 minutes on a task that is still open.", a.name, a.id),
-        ("lead", 1) => "Your team is working and you have been idle for 10 minutes. If you are waiting for something, say what.".into(),
-        ("lead", _) => format!("Teamlead {} has been idle for 30 minutes while its team is working.", a.id),
-        _ => format!("Worker {} ({}) has been idle for 10 minutes with no task. Close it if it is not needed: idle agents hold memory.", a.name, a.id),
+fn reminder_text(kind: ReminderKind, a: &Agent) -> String {
+    match kind {
+        ReminderKind::Task(Stage::First) => "Your task is still open and you have been idle for 10 minutes. If you are waiting for something, say what; else go on or deliver.".into(),
+        ReminderKind::Task(Stage::Second) => format!("Agent {} ({}) has been idle for 30 minutes on a task that is still open.", a.name, a.id),
+        ReminderKind::Lead(Stage::First) => "Your team is working and you have been idle for 10 minutes. If you are waiting for something, say what.".into(),
+        ReminderKind::Lead(Stage::Second) => format!("Teamlead {} has been idle for 30 minutes while its team is working.", a.id),
+        ReminderKind::Free => format!("Worker {} ({}) has been idle for 10 minutes with no task. Close it if it is not needed: idle agents hold memory.", a.name, a.id),
     }
 }
 

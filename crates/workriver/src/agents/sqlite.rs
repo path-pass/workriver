@@ -9,7 +9,7 @@ use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResu
 use workriver_store::{Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
-use super::store::{Agent, AgentState, By, Harness, Own, Port, Position, Reminder, RoleScope, Start};
+use super::store::{Agent, AgentState, By, Harness, Own, Port, Position, Reminder, ReminderKind, RoleScope, Stage, Start};
 use crate::access::Role;
 use crate::ids::{AgentId, IntentId, MachineId, ProjectId, TaskId};
 
@@ -111,6 +111,23 @@ fn state_of(t: &str) -> Option<AgentState> {
         "closed" => AgentState::Closed,
         _ => return None,
     })
+}
+
+/// A reminder's `kind` column.
+fn kind_text(k: ReminderKind) -> &'static str {
+    match k {
+        ReminderKind::Task(_) => "task",
+        ReminderKind::Lead(_) => "lead",
+        ReminderKind::Free => "free",
+    }
+}
+
+/// A reminder's `stage` column: 1 or 2; a free worker's one reminder is its first.
+fn stage_no(k: ReminderKind) -> u32 {
+    match k {
+        ReminderKind::Task(Stage::First) | ReminderKind::Lead(Stage::First) | ReminderKind::Free => 1,
+        ReminderKind::Task(Stage::Second) | ReminderKind::Lead(Stage::Second) => 2,
+    }
 }
 
 fn role_text(r: Role) -> &'static str {
@@ -470,7 +487,7 @@ impl Port for Sqlite {
             .conn()
             .query_row(
                 "SELECT 1 FROM reminder WHERE subject_id = ?1 AND kind = ?2 AND stage = ?3 AND idle_since = ?4",
-                params![r.subject, r.kind, r.stage, time(r.idle_since)],
+                params![r.subject, kind_text(r.kind), stage_no(r.kind), time(r.idle_since)],
                 |_| Ok(()),
             )
             .optional()
@@ -482,7 +499,7 @@ impl Port for Sqlite {
         unit.conn()
             .execute(
                 &format!("INSERT INTO reminder(subject_id, kind, stage, idle_since, created_at) VALUES (?1, ?2, ?3, ?4, {NOW})"),
-                params![r.subject, r.kind, r.stage, time(r.idle_since)],
+                params![r.subject, kind_text(r.kind), stage_no(r.kind), time(r.idle_since)],
             )
             .map_err(fault)?;
         Ok(())
