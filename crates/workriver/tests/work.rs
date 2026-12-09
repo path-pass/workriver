@@ -698,10 +698,13 @@ fn t1_team_finish_is_refused_until_everything_is_settled() {
     let line = w.line(&t, None);
     invalid(w.work().finish_team(&t.tl, &t.intent, "h"), "is open");
     w.work().drop_line(&t.tl, &line).unwrap();
-    // A pending approval.
-    w.n.flag(&format!("pending:{}", t.intent), true);
+    // Two pending requests of the teamlead: the finish waits until both are settled.
+    w.n.ask(&t.lead.id, 1);
+    w.n.ask(&t.lead.id, 2);
     invalid(w.work().finish_team(&t.tl, &t.intent, "h"), "pending");
-    w.n.flag(&format!("pending:{}", t.intent), false);
+    w.n.settle(&t.lead.id, 1);
+    invalid(w.work().finish_team(&t.tl, &t.intent, "h"), "pending");
+    w.n.settle(&t.lead.id, 2);
     // A live worker; a launch under way.
     let (worker, _) = w.worker(&t, &model("codex", None));
     invalid(w.work().finish_team(&t.tl, &t.intent, "h"), "not closed");
@@ -778,14 +781,13 @@ fn w17_intent_done_needs_the_finished_team_every_agent_closed_and_no_approval() 
     not_allowed(w.work().done(&t.tl, &t.intent, None));
     invalid(w.work().done(&w.mc, &t.intent, None), "has not finished");
     let _ = w.work().finish_team(&t.tl, &t.intent, "done").unwrap();
-    // An agent not closed.
+    // An agent not closed; a request it asked after the finish, by a turn still running.
     w.n.set_life(&t.lead.id, "running", false);
     invalid(w.work().done(&w.mc, &t.intent, None), "not closed");
+    w.n.ask(&t.lead.id, 1);
     w.n.set_life(&t.lead.id, "closed", false);
-    // A pending approval.
-    w.n.flag(&format!("pending:{}", t.intent), true);
     invalid(w.work().done(&w.mc, &t.intent, None), "pending");
-    w.n.flag(&format!("pending:{}", t.intent), false);
+    w.n.settle(&t.lead.id, 1);
     w.work().done(&w.mc, &t.intent, Some("shipped")).unwrap();
     assert_eq!(intent_of(&w, &t.intent).state, IntentState::Done);
     invalid(w.work().done(&w.mc, &t.intent, None), "not delegated");

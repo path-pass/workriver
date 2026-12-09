@@ -1,9 +1,8 @@
 //! Stand-ins for the modules not built yet (moved here from the tests, page.md 21.3, A0):
-//! `inputs` (a pending approval, whether an agent waits on the user, an answer, a request
-//! gone). The tests and the development daemon (`workriver-next serve`) give them to `node`
-//! alike; A2 deletes them. They keep their records in a local table of the node's own
-//! database (`stand_flag`), written in the caller's unit, so a unit that rolls back takes them
-//! with it. What `work` asks of chat ([`work::Others::texts`]) the real chat answers.
+//! `inputs`' answers to `agents` (an answer's option, where its request was asked); whether a
+//! request is pending is `inputs`' own now. The tests and the development daemon
+//! (`workriver-next serve`) give them to `node` alike; A2 deletes them. An answer's option is
+//! a row of a local table of the node's own database (`stand_flag`). What `work` asks of chat ([`work::Others::texts`]) the real chat answers.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -42,18 +41,6 @@ impl Stand {
     pub fn new(b: &'static Sqlite, chat: &'static Reader<Sqlite>, data: PathBuf) -> Stand {
         Stand { b, chat, data, panic_once: AtomicBool::new(false) }
     }
-
-    /// Whether a flag is set: `pending:<intent>`, `waits:<agent>`,
-    /// `void:<thing>`, `answered:<n>`, `ended:<n>`.
-    pub fn flag(&self, view: &View<'_>, name: &str) -> Result<bool, Fault> {
-        Ok(view.conn().query_row("SELECT 1 FROM stand_flag WHERE name = ?1", [name], |_| Ok(())).optional().map_err(fault)?.is_some())
-    }
-
-    /// Sets or clears a flag, in the caller's unit.
-    pub fn set_flag(&self, unit: &mut Unit<'_>, name: &str, on: bool) -> Result<(), Fault> {
-        let sql = if on { "INSERT OR IGNORE INTO stand_flag(name) VALUES (?1)" } else { "DELETE FROM stand_flag WHERE name = ?1" };
-        unit.conn().execute(sql, [name]).map(|_| ()).map_err(fault)
-    }
 }
 
 /// A refusal of chat, or an error of `access`, as the fault `Others` answers with.
@@ -80,7 +67,7 @@ impl agents::Others<Sqlite> for Stand {
         if self.panic_once.swap(false, Ordering::SeqCst) {
             panic!("the stand was told to panic in the consumer");
         }
-        self.flag(view, &format!("waits:{agent}"))
+        crate::inputs::pending_of(self.b, view, agent)
     }
 
     /// The stand-in `inputs`: an answer is the option a test set (`option:<thing>:<id>`), or
@@ -112,7 +99,7 @@ impl work::Others<Sqlite> for Stand {
     }
 
     fn pending_approval(&self, view: &View<'_>, intent: &IntentId) -> Result<bool, Fault> {
-        self.flag(view, &format!("pending:{intent}"))
+        crate::inputs::pending_in(self.b, view, intent)
     }
 
     fn texts(&self, view: &View<'_>, scope: &Scope, messages: &[MessageId]) -> Result<Vec<(MessageId, String)>, Fault> {

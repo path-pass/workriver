@@ -475,6 +475,11 @@ impl Consumer {
             if a != was {
                 ag.b.update_agent(O, unit, &a)?;
             }
+            // S1: X19 for the pending set: each open request the start states that has no
+            // row gets one, with its card; what was settled meanwhile comes with the replay.
+            for p in &hello.pending {
+                inputs::raise(ag.b, unit, &a.id, generation, seam::request(p)?, |unit, id, text| card(ag.b, ag.chat, unit, &a.id, id, text))?;
+            }
             Ok::<_, Error>(Ok(a))
         });
         let a = match taken {
@@ -1135,11 +1140,20 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
                 let g = a.generation;
                 self.closed_in(unit, a, g, &seam::close_outcome(outcome))?;
             }
-            // Nothing of the agent's row: a request is read from the output at the data
-            // service (sidecar.md 3.3, section 7); a notice, a compaction and the output's
-            // head are the output's; an entry is a delivery's (delivery.md R6, beside this
-            // rule).
-            ToDaemon::PendingAdded(_) | ToDaemon::PendingSettled { .. } | ToDaemon::Notice { .. } | ToDaemon::Compacted { .. } | ToDaemon::Head { .. } | ToDaemon::Entry(_) => {}
+            // S3: X19 opens the request, with its card (X9). A request of a turn that ran
+            // on after its team ended is a request too (inputs.md 2.3).
+            ToDaemon::PendingAdded(x) => {
+                let Some((a, _)) = self.live(unit, agent, generation)? else { return Ok(()) };
+                inputs::raise(self.b, unit, &a.id, a.generation, seam::request(&x.pending)?, |unit, id, text| card(self.b, self.chat, unit, &a.id, id, text))?;
+            }
+            // S4: X19 settles it.
+            ToDaemon::PendingSettled { request, how, .. } => {
+                let Some((a, _)) = self.live(unit, agent, generation)? else { return Ok(()) };
+                inputs::settle(self.b, unit, &a.id, a.generation, *request, seam::settled(*how))?;
+            }
+            // Nothing of the agent's row: a notice, a compaction and the output's head are
+            // the output's; an entry is a delivery's (delivery.md R6, beside this rule).
+            ToDaemon::Notice { .. } | ToDaemon::Compacted { .. } | ToDaemon::Head { .. } | ToDaemon::Entry(_) => {}
             // A `hello` is the connection's `Connected` event, never a frame applied here.
             ToDaemon::Hello(_) => unreachable!("a hello is made a Connected event where frames are read, never a Frame"),
         }
@@ -1305,6 +1319,8 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
         a.close_outcome = Some(outcome.json());
         self.b.update_agent(O, unit, &a)?;
         self.delivery.start_over(unit, &a.id, generation)?;
+        // X16: the requests of the start that closed are gone with it.
+        inputs::gone(self.b, unit, &a.id, generation)?;
         access::end(self.b, unit, &a.id, End::Closed)?;
         let left = outcome.alive.iter().chain(&outcome.unverifiable).map(|p| p.pid.to_string()).collect::<Vec<_>>();
         let text = if left.is_empty() { format!("Agent {} ({}) was closed.", a.name, a.id) } else { format!("Agent {} ({}) was closed; still there: {}.", a.name, a.id, left.join(", ")) };

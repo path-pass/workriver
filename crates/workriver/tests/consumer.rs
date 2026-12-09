@@ -1541,6 +1541,12 @@ fn an_entry_is_taken_from_the_bound_connection_whatever_start_made_it() {
 /// consumer to the store of a world whose worker `x` is bound, idle: each in a world of its
 /// own, its `seq` above the position, and what the store holds after it asserted by a match
 /// with no wildcard, so a report kind added does not compile until it is asserted here.
+/// The state of `x`'s request `request` as `approval` holds it, and how it settled.
+fn approval(t: &T, request: u64) -> Option<(String, Option<String>)> {
+    use workriver_store::rusqlite::OptionalExtension;
+    t.k.w.n.raw().query_row("SELECT state, settled_how FROM approval WHERE agent_id = ?1 AND request = ?2", workriver_store::rusqlite::params![t.x().as_str(), request as i64], |r| Ok((r.get(0)?, r.get(1)?))).optional().unwrap()
+}
+
 #[test]
 fn every_report_a_sidecar_states_is_applied_to_the_store() {
     use workriver_sidecar::protocol::{Entry, EntryResult, EntryState, Live};
@@ -1598,17 +1604,25 @@ fn every_report_a_sidecar_states_is_applied_to_the_store() {
                 let a = t.agent(&x);
                 assert_eq!((a.state, a.turn, a.ended_turn), (AgentState::Idle, turn, Some(turn)), "{what}");
             }
-            // What the data service takes of these is their position: their content is the
-            // output file's rows, read from it (sidecar.md section 7).
+            // X19: a request stated opens its row; settled, it takes how it ended. A request is
+            // stated before it is settled: the settling of one never stated is a fault.
             ToDaemon::PendingAdded(mut added) => {
                 added.seq = at + 1;
+                let request = added.pending.request;
                 frame(ToDaemon::PendingAdded(added));
                 assert_eq!(t.position(&x).map(|p| p.1), Some(at + 1), "{what}");
+                assert_eq!(approval(&t, request), Some(("pending".into(), None)), "{what}");
             }
             ToDaemon::PendingSettled { request, how, .. } => {
-                frame(ToDaemon::PendingSettled { seq: at + 1, request, how });
-                assert_eq!(t.position(&x).map(|p| p.1), Some(at + 1), "{what}");
+                let pending = p::Pending { request, turn, kind: "command".into(), summary: "s".into(), why: None, why_kind: None, source: None, options: Some(vec![p::Choice { id: "accept".into(), label: None }]), form: None };
+                frame(ToDaemon::PendingAdded(p::Added { seq: at + 1, pending }));
+                frame(ToDaemon::PendingSettled { seq: at + 2, request, how });
+                assert_eq!(t.position(&x).map(|p| p.1), Some(at + 2), "{what}");
+                let how = serde_json::to_value(how).unwrap().as_str().unwrap().to_string();
+                assert_eq!(approval(&t, request), Some(("settled".into(), Some(how))), "{what}");
             }
+            // What the data service takes of these is their position: their content is the
+            // output file's rows, read from it (sidecar.md section 7).
             ToDaemon::Notice { text, level, .. } => {
                 frame(ToDaemon::Notice { seq: at + 1, text, level });
                 assert_eq!(t.position(&x).map(|p| p.1), Some(at + 1), "{what}");

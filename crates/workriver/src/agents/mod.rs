@@ -68,7 +68,8 @@ use workriver_unit::{Backend, Fault, FaultKind, Read};
 use crate::access::chat::{self as access_chat, Channel, Place, PlaceFacts, Recipient, Scope};
 use crate::delivery::{self, Deliveries, DeliveryStore, New, Order, Origin, Sender, Things};
 use crate::access::{self, AccessStore, Action, AgentRef, AgentRow, BlindTask, Caller, End, Error, Principal, Role, Target, authorize};
-use crate::ids::{AgentId, Fresh, IntentId, MachineId, ProjectId, TaskId, ThingId};
+use crate::ids::{AgentId, ApprovalId, Fresh, IntentId, MachineId, MessageId, ProjectId, TaskId, ThingId};
+use crate::inputs::{self, InputsStore};
 use crate::projects::{self, Here, Model, Project, ProjectState, ProjectsStore};
 use crate::work::{self, AgentFacts, CloseArrived, Life, Task as WorkTask, TeamState, WorkStore};
 pub use crate::work::NewWorker;
@@ -88,9 +89,9 @@ pub use crate::work::NewWorker;
 /// struct Elsewhere;
 /// impl workriver::agents::store::Port for Elsewhere {}
 /// ```
-pub trait AgentsStore: Port {}
+pub trait AgentsStore: Port + InputsStore {}
 
-impl<B: Port> AgentsStore for B {}
+impl<B: Port + InputsStore> AgentsStore for B {}
 
 /// The witness every port call carries.
 const O: Own = Own(());
@@ -152,6 +153,33 @@ pub fn place_for<B: WorkStore>(b: &B, view: &B::View<'_>, a: &Agent) -> Result<(
         Some(t) => (Place::thread(channel, t.thread_root), to),
         None => (Place::main(channel), to),
     })
+}
+
+/// A system message in `place` to `to` showing `record`, in the caller's unit; chat writes
+/// its delivery. Returns its id.
+fn post<B: AgentsStore + WorkStore + ChatStore>(b: &B, chat: &Chat<B>, unit: &mut B::Unit<'_>, place: &Place, to: Recipient, text: &str, record: workriver_chat::RecordRef) -> Result<MessageId, Error> {
+    let view = B::view(unit);
+    let by: Scope = access_chat::scope(&Principal::workriver())?;
+    let team = match &place.channel {
+        Channel::Intent(i) => work::team_of(b, view, i)?.here_or(|what| Error::Missing(format!("not here yet: {what}").into()))?,
+        Channel::Project(_) => None,
+    };
+    let named = match &to {
+        Recipient::Agent(id) => Some(reference(&b.agent(O, view, id)?.ok_or_else(|| broken(format!("agent {id} is not here")))?)),
+        _ => None,
+    };
+    let routed = access_chat::routing(&by, place, Some(&to), &PlaceFacts { team }, named.as_ref())?;
+    Ok(routed.post(chat, unit, &by, place.clone(), text, Some(record))?)
+}
+
+/// X9 for a request of agent `agent` (S3, S1): its card, to the user, where the agent is (a
+/// blind worker: its review's thread, the task it does), showing the request `approval`, in
+/// the caller's unit, which writes the request. Returns the card's id.
+pub fn card<B: AgentsStore + WorkStore + ChatStore>(b: &B, chat: &Chat<B>, unit: &mut B::Unit<'_>, agent: &AgentId, approval: &ApprovalId, text: &str) -> Result<MessageId, Error> {
+    let a = b.agent(O, B::view(unit), agent)?.ok_or_else(|| broken(format!("agent {agent} is not here")))?;
+    let (place, _) = place_for(b, B::view(unit), &a)?;
+    let record = workriver_chat::RecordRef { kind: "approval".into(), id: approval.to_string() };
+    post(b, chat, unit, &place, Recipient::Human, text, record)
 }
 
 /// `agents` over one backend, with what `node` gives it.
@@ -306,6 +334,8 @@ fn new_generation<B: AgentsStore + AccessStore + DeliveryStore>(b: &B, unit: &mu
     if !may_claim(b, B::view(unit), &a)? {
         return Err(Error::Fault(Fault::new(FaultKind::Refused, format!("agent {} generation {} may still run: no new generation beside it", a.id, a.generation))));
     }
+    // X16: the requests of the start it leaves are gone with it.
+    inputs::gone(b, unit, &a.id, a.generation)?;
     a.generation = after(a.generation, "the agent's generation")?;
     a.turn = 0;
     a.ended_turn = None;
@@ -713,7 +743,7 @@ pub fn list_agents<B: AgentsStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Ca
 /// Calls `f` after every committed change to `agents`' records, outside the unit: `node`
 /// connects the reactions and the page service once.
 pub fn watch<B: AgentsStore>(b: &B, f: Box<dyn Fn() + Send + Sync>) {
-    b.watch(O, f)
+    Port::watch(b, O, f)
 }
 
 /// Connects to `put` (the daemon's queue) the deliveries a committed unit wrote or voided,
@@ -725,9 +755,9 @@ pub fn tell_on_commits<B: DeliveryStore + ChatStore + AgentsStore>(deliveries: &
 
 /// Connects to `wake` (the daemon's [`Daemon::changed`]) the commit notice of every owner
 /// whose records a pass reads or an entry waits for (runtime.md 12.1 item 4, "rows changed";
-/// code.md 2): `agents`' own, chat's messages, `delivery`'s rows, `work`'s and `projects`'.
-/// `node` calls it once when it assembles; `inputs`' notice joins it when `inputs` has its
-/// port. The event position is a table no module registers, whose writes notify nobody.
+/// code.md 2): `agents`' own, chat's messages, `delivery`'s rows, `work`'s, `projects`' and
+/// `inputs`' (a pending request holds a reminder back). `node` calls it once when it
+/// assembles. The event position is a table no module registers, whose writes notify nobody.
 pub fn wake_on_commits<B>(b: &B, deliveries: &Deliveries<'_, B>, wake: std::sync::Arc<dyn Fn() + Send + Sync>)
 where
     B: AgentsStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
@@ -740,6 +770,8 @@ where
     deliveries.watch(Box::new(move || w()));
     let w = std::sync::Arc::clone(&wake);
     work::watch(b, Box::new(move || w()));
+    let w = std::sync::Arc::clone(&wake);
+    inputs::watch(b, Box::new(move || w()));
     ProjectsStore::watch(b, Box::new(move || wake()));
 }
 
@@ -1096,23 +1128,13 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     }
 
 
+
+
     /// A system message about `a` in `place` to `to`, in the caller's unit; chat writes its
     /// delivery.
     fn post(&self, unit: &mut B::Unit<'_>, place: &Place, to: Recipient, text: &str, a: &Agent) -> Result<(), Error> {
-        let view = B::view(unit);
-        let by: Scope = access_chat::scope(&Principal::workriver())?;
-        let team = match &place.channel {
-            Channel::Intent(i) => work::team_of(self.b, view, i)?.here_or(|what| Error::Missing(format!("not here yet: {what}").into()))?,
-            Channel::Project(_) => None,
-        };
-        let named = match &to {
-            Recipient::Agent(id) => Some(reference(&self.row(view, id)?)),
-            _ => None,
-        };
-        let routed = access_chat::routing(&by, place, Some(&to), &PlaceFacts { team }, named.as_ref())?;
         let record = workriver_chat::RecordRef { kind: "agent".into(), id: a.id.to_string() };
-        routed.post(self.chat, unit, &by, place.clone(), text, Some(record))?;
-        Ok(())
+        post(self.b, self.chat, unit, place, to, text, record).map(drop)
     }
 
     // --- the list (sidecar.md 6.3) ---

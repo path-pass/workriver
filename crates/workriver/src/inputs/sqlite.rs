@@ -4,10 +4,13 @@
 //! own columns (inputs.md 1.1); an answer's order number, start and request are its
 //! delivery's, and no row but a sweep names a machine.
 
-use workriver_store::rusqlite::{Connection, Result as SqlResult};
-use workriver_store::{Sqlite, Table};
+use serde_json::{Value, json};
+use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
+use workriver_store::{Sqlite, Table, Unit, View, fault};
+use workriver_unit::{Fault, FaultKind};
 
-use super::store::{Own, Port};
+use super::store::{Approval, ApprovalState, Choice, Offer, Own, Port, Settled};
+use crate::ids::{AgentId, ApprovalId, IntentId, MessageId};
 
 const APPROVAL: Table = Table {
     name: "approval",
@@ -34,7 +37,7 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
             source TEXT, kind TEXT NOT NULL, summary TEXT NOT NULL, why TEXT, why_kind TEXT,
             shape TEXT NOT NULL, offer TEXT NOT NULL, state TEXT NOT NULL, settled_how TEXT, card TEXT NOT NULL);
          CREATE UNIQUE INDEX approval_request ON approval(agent_id, generation, request);
-         CREATE INDEX approval_pending ON approval(agent_id) WHERE state = 'pending';
+         CREATE INDEX approval_pending ON approval(agent_id, id) WHERE state = 'pending';
          CREATE TABLE approval_answer(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             approval_id TEXT NOT NULL, option TEXT, answer TEXT);
@@ -50,12 +53,201 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
     )
 }
 
+const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+
+fn broken(table: &str, what: &str) -> Fault {
+    Fault::new(FaultKind::Broken, format!("a {table} row with {what} that inputs does not write"))
+}
+
+fn one(changed: usize, table: &str) -> Result<(), Fault> {
+    match changed {
+        1 => Ok(()),
+        n => Err(Fault::new(FaultKind::Broken, format!("a write of one {table} row changed {n}"))),
+    }
+}
+
+fn id<T, E>(table: &str, s: &str, parse: impl Fn(&str) -> Result<T, E>) -> Result<T, Fault> {
+    parse(s).map_err(|_| broken(table, "an id not in its canonical spelling"))
+}
+
+fn settled(s: Settled) -> &'static str {
+    match s {
+        Settled::Answered => "answered",
+        Settled::Withdrawn => "withdrawn",
+        Settled::Gone => "gone",
+    }
+}
+
+// --- approval ---
+
+const APPROVAL_COLUMNS: &str = "id, agent_id, generation, request, turn, source, kind, summary, why, why_kind, shape, offer, state, settled_how, card";
+
+/// An approval's columns as read, before they are checked.
+type ApprovalRow = (String, String, u32, i64, u32, Option<String>, String, String, Option<String>, Option<String>, String, String, String, Option<String>, String);
+
+fn approval_row(r: &Row<'_>) -> SqlResult<ApprovalRow> {
+    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?, r.get(12)?, r.get(13)?, r.get(14)?))
+}
+
+fn approval((i, agent, generation, request, turn, source, kind, summary, why, why_kind, shape, offer, state, how, card): ApprovalRow) -> Result<Approval, Fault> {
+    const T: &str = "approval";
+    let offer: Value = serde_json::from_str(&offer).map_err(|_| broken(T, "an offer that is not JSON"))?;
+    let offer = match shape.as_str() {
+        "options" => Offer::Options(
+            offer
+                .as_array()
+                .ok_or_else(|| broken(T, "options that are not a list"))?
+                .iter()
+                .map(|c| {
+                    let id = c["id"].as_str().ok_or_else(|| broken(T, "an option with no id"))?.to_string();
+                    let label = c.get("label").map(|l| l.as_str().map(str::to_string).ok_or_else(|| broken(T, "a label that is not text"))).transpose()?;
+                    Ok(Choice { id, label })
+                })
+                .collect::<Result<_, Fault>>()?,
+        ),
+        "form" => Offer::Form(offer),
+        _ => return Err(broken(T, "a shape")),
+    };
+    let state = match (state.as_str(), how.as_deref()) {
+        ("pending", None) => ApprovalState::Pending,
+        ("settled", Some("answered")) => ApprovalState::Settled(Settled::Answered),
+        ("settled", Some("withdrawn")) => ApprovalState::Settled(Settled::Withdrawn),
+        ("settled", Some("gone")) => ApprovalState::Settled(Settled::Gone),
+        _ => return Err(broken(T, "a state")),
+    };
+    Ok(Approval {
+        id: id(T, &i, ApprovalId::parse)?,
+        agent: id(T, &agent, AgentId::parse)?,
+        generation,
+        request: u64::try_from(request).map_err(|_| broken(T, "a negative request"))?,
+        turn,
+        source,
+        kind,
+        summary,
+        why,
+        why_kind,
+        offer,
+        state,
+        card: id(T, &card, MessageId::parse)?,
+    })
+}
+
+fn offer_columns(o: &Offer) -> (&'static str, String) {
+    match o {
+        Offer::Options(cs) => (
+            "options",
+            Value::Array(cs.iter().map(|c| match &c.label {
+                Some(l) => json!({"id": c.id, "label": l}),
+                None => json!({"id": c.id}),
+            }).collect()).to_string(),
+        ),
+        Offer::Form(f) => ("form", f.to_string()),
+    }
+}
+
+const PENDING_OF: &str = "SELECT id, agent_id, generation, request, turn, source, kind, summary, why, why_kind, shape, offer, state, settled_how, card
+                            FROM approval WHERE agent_id = ?1 AND state = 'pending' ORDER BY id";
+const PENDING_IN: &str = "SELECT 1 FROM agent g JOIN approval a ON a.agent_id = g.id AND a.state = 'pending' WHERE g.intent_id = ?1 LIMIT 1";
+
 impl Port for Sqlite {
+    fn insert_approval(&self, _: Own, unit: &mut Unit<'_>, a: &Approval) -> Result<(), Fault> {
+        let (shape, offer) = offer_columns(&a.offer);
+        let (state, how) = match a.state {
+            ApprovalState::Pending => ("pending", None),
+            ApprovalState::Settled(s) => ("settled", Some(settled(s))),
+        };
+        let request = i64::try_from(a.request).map_err(|_| Fault::new(FaultKind::Broken, format!("request {} of agent {} is past what a row holds", a.request, a.agent)))?;
+        unit.conn()
+            .execute(
+                &format!(
+                    "INSERT INTO approval({APPROVAL_COLUMNS}, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, {NOW}, {NOW})"
+                ),
+                params![
+                    a.id.as_str(),
+                    a.agent.as_str(),
+                    a.generation,
+                    request,
+                    a.turn,
+                    a.source,
+                    a.kind,
+                    a.summary,
+                    a.why,
+                    a.why_kind,
+                    shape,
+                    offer,
+                    state,
+                    how,
+                    a.card.as_str()
+                ],
+            )
+            .map_err(fault)?;
+        Ok(())
+    }
+
+    fn approval_of(&self, _: Own, view: &View<'_>, agent: &AgentId, generation: u32, request: u64) -> Result<Option<Approval>, Fault> {
+        let Ok(request) = i64::try_from(request) else { return Ok(None) };
+        view.conn()
+            .query_row(
+                &format!("SELECT {APPROVAL_COLUMNS} FROM approval WHERE agent_id = ?1 AND generation = ?2 AND request = ?3"),
+                params![agent.as_str(), generation, request],
+                approval_row,
+            )
+            .optional()
+            .map_err(fault)?
+            .map(approval)
+            .transpose()
+    }
+
+    fn settle(&self, _: Own, unit: &mut Unit<'_>, id: &ApprovalId, how: Settled) -> Result<bool, Fault> {
+        let n = unit
+            .conn()
+            .execute(
+                &format!("UPDATE approval SET state = 'settled', settled_how = ?2, updated_at = {NOW} WHERE id = ?1 AND state = 'pending'"),
+                params![id.as_str(), settled(how)],
+            )
+            .map_err(fault)?;
+        match n {
+            0 => Ok(false),
+            n => one(n, "approval").map(|()| true),
+        }
+    }
+
+    fn pending_of(&self, _: Own, view: &View<'_>, agent: &AgentId) -> Result<Vec<Approval>, Fault> {
+        let mut st = view.conn().prepare_cached(PENDING_OF).map_err(fault)?;
+        let rows = st.query_map(params![agent.as_str()], approval_row).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
+        rows.into_iter().map(approval).collect()
+    }
+
+    fn pending_in(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<bool, Fault> {
+        Ok(view.conn().query_row(PENDING_IN, params![intent.as_str()], |_| Ok(())).optional().map_err(fault)?.is_some())
+    }
+
     fn watch(&self, _: Own, f: Box<dyn Fn() + Send + Sync>) {
         self.on_commit(move |tables, _| {
             if Table::any_changed(V1, tables) {
                 f();
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The reads of pending requests seek by an index and never scan a table (README 9.1
+    /// item 34: query plans asserted).
+    #[test]
+    fn the_reads_of_pending_requests_seek_and_never_scan_a_table() {
+        let conn = Connection::open_in_memory().unwrap();
+        v1(&conn).unwrap();
+        crate::agents::sqlite::v1(&conn).unwrap();
+        for (name, sql) in [("pending_of", PENDING_OF), ("pending_in", PENDING_IN)] {
+            let mut st = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+            let plan = st.query_map(["x"], |r| r.get::<_, String>(3)).unwrap().collect::<SqlResult<Vec<_>>>().unwrap();
+            let bad: Vec<&String> = plan.iter().filter(|l| l.starts_with("SCAN") || l.contains("TEMP B-TREE")).collect();
+            assert!(bad.is_empty(), "{name}: {plan:?}");
+        }
     }
 }

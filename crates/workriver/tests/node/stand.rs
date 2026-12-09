@@ -8,6 +8,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use workriver::access::{AgentRef, Caller, Connection, Role};
 use workriver::agents::{self, Agent, AgentState, By, RoleScope, Start};
 use workriver::delivery;
+use workriver::inputs;
 use workriver::ids::{AgentId, IntentId, MachineId, MessageId, ProjectId};
 use workriver::merges::Merges;
 use workriver::projects::{Here, Model};
@@ -24,7 +25,7 @@ pub struct Msg {
     pub id: MessageId,
     /// Which of the posts of `work` and `merges` wrote it: `task_made`, `assigned`,
     /// `delivered`, `gate_waits`, `finding`, `line_closed`, `team_finished`,
-    /// `intent_ended`, `merge_requested`, `merge_result`; read from its record's kind and its
+    /// `intent_ended`, `merge_requested`, `merge_result`, and `inputs`' `approval` (a request's card); read from its record's kind and its
     /// recipient; `text` for a message with no record.
     pub kind: String,
     pub intent: Option<IntentId>,
@@ -52,6 +53,7 @@ fn post_kind(record: Option<&str>, recipient: Option<&str>) -> &'static str {
         (Some("merge_request"), _) => "merge_requested",
         (Some("merge_result"), _) => "merge_result",
         (Some("delivery_failed"), _) => "delivery_failed",
+        (Some("approval"), _) => "approval",
         (Some(other), _) => panic!("a record kind no post writes: {other}"),
         (None, _) => "text",
     }
@@ -221,13 +223,27 @@ impl Node {
         self.put_row(&Agent { runs_model: runs.map(str::to_string), ..self.row_of(id) });
     }
 
-    /// Sets or clears a stand-in flag: `pending:<intent>`.
-    pub fn flag(&self, name: &str, on: bool) {
-        if on {
-            self.local("INSERT OR IGNORE INTO stand_flag(name) VALUES (?1)", &[&name]);
-        } else {
-            self.local("DELETE FROM stand_flag WHERE name = ?1", &[&name]);
-        }
+    /// Request `request` of `agent`'s present start, stated as S3 states one: X19 opens it,
+    /// with its card (X9).
+    pub fn ask(&self, agent: &AgentId, request: u64) {
+        let g = self.row_of(agent).generation;
+        let r = inputs::Request {
+            request,
+            turn: 1,
+            source: None,
+            kind: "command".into(),
+            summary: format!("run request {request}"),
+            why: None,
+            why_kind: None,
+            offer: inputs::Offer::Options(vec![inputs::Choice { id: "accept".into(), label: None }, inputs::Choice { id: "decline".into(), label: None }]),
+        };
+        self.b.write(|u| inputs::raise(self.b, u, agent, g, r.clone(), |u, id, text| agents::card(self.b, self.chat, u, agent, id, text))).unwrap();
+    }
+
+    /// The same request settled, as S4 settles it.
+    pub fn settle(&self, agent: &AgentId, request: u64) {
+        let g = self.row_of(agent).generation;
+        self.b.write(|u| inputs::settle(self.b, u, agent, g, request, inputs::Settled::Answered)).unwrap();
     }
 
     /// Every message chat holds, in the order written.
