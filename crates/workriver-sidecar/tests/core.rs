@@ -1281,6 +1281,19 @@ fn the_minute_asks_only_while_a_message_is_to_do() {
     assert_eq!((asked(&r), minutes(&r)), (2, set), "no note: nothing, and no next minute");
 }
 
+/// 2.3, 4.1: the launch row records the harness's process as the host spawned it; the host
+/// gives the spawn before any line of the harness, so a harness up with no spawn observed is
+/// a fault of ours, never a launch of pid 0. Red: `up` committed with made-up ids.
+#[test]
+#[should_panic(expected = "the harness's spawn is observed before it is up")]
+fn up_before_the_spawn_is_observed_is_a_fault() {
+    let mut r = Rig::new(1);
+    r.step(Input::Connected);
+    r.give(vec![]);
+    r.frame(FromDaemon::Events { after: 0 });
+    r.harness(json!({"t": "up", "session": "s1", "model": "m", "version": "v"}));
+}
+
 /// N8.
 #[test]
 fn where_the_adapter_has_no_read_the_first_message_is_tried() {
