@@ -9,7 +9,7 @@ use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResu
 use workriver_store::{Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
-use super::store::{Agent, AgentState, By, Harness, Own, Port, Position, Quota, Reminder, Stuck};
+use super::store::{Agent, AgentState, By, Harness, Own, Port, Position, Reminder, ReminderKind, RoleScope, Stage, Start};
 use crate::access::Role;
 use crate::ids::{AgentId, IntentId, MachineId, ProjectId, TaskId};
 
@@ -17,7 +17,7 @@ const AGENT: Table = Table {
     name: "agent",
     columns: &[
         "id", "created_at", "updated_at", "project_id", "intent_id", "role", "machine_id", "name", "harness", "model", "dir", "runs_model", "runs_version", "session",
-        "generation", "turn", "state", "state_since", "quota_until", "started_by", "closed_generation", "close_outcome", "start_error",
+        "generation", "turn", "state", "state_since", "unusable_reason", "unusable_since", "started_by", "closed_generation", "close_outcome", "start_error",
         "launch_try", "blind_task_id", "ended_turn",
     ],
     key: &["id"],
@@ -26,7 +26,7 @@ const MACHINE_HARNESS: Table = Table {
     name: "machine_harness",
     columns: &[
         "machine_id", "harness", "created_at", "updated_at", "path", "version", "models", "seen_at", "passed_version", "check_result", "check_summary", "checked_at",
-        "quota", "quota_until", "quota_seen_at",
+        "quota_seen_at",
     ],
     key: &["machine_id", "harness"],
 };
@@ -40,23 +40,24 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
     conn.execute_batch(
         "CREATE TABLE agent(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-            project_id TEXT NOT NULL, intent_id TEXT, role TEXT NOT NULL, machine_id TEXT NOT NULL, name TEXT NOT NULL, harness TEXT NOT NULL, model TEXT,
-            dir TEXT NOT NULL, runs_model TEXT, runs_version TEXT, session TEXT, generation INTEGER NOT NULL, turn INTEGER NOT NULL,
-            state TEXT NOT NULL, state_since TEXT NOT NULL, quota_until TEXT, started_by TEXT NOT NULL,
+            project_id TEXT NOT NULL, intent_id TEXT, role TEXT NOT NULL, machine_id TEXT, name TEXT NOT NULL, harness TEXT, model TEXT,
+            dir TEXT, runs_model TEXT, runs_version TEXT, session TEXT, generation INTEGER NOT NULL, turn INTEGER NOT NULL,
+            state TEXT NOT NULL, state_since TEXT NOT NULL, unusable_reason TEXT, unusable_since TEXT, started_by TEXT,
             closed_generation INTEGER, close_outcome TEXT, start_error TEXT, launch_try INTEGER, blind_task_id TEXT, ended_turn INTEGER);
          CREATE INDEX agent_intent ON agent(intent_id, created_at, id);
          CREATE INDEX agent_project ON agent(project_id, created_at, id);
          CREATE INDEX agent_state ON agent(machine_id, state);
+         CREATE UNIQUE INDEX agent_manager ON agent(project_id) WHERE role = 'manager';
+         CREATE UNIQUE INDEX agent_teamlead ON agent(intent_id) WHERE role = 'teamlead';
          CREATE TABLE machine_harness(
             machine_id TEXT NOT NULL, harness TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             path TEXT, version TEXT, models TEXT, seen_at TEXT NOT NULL, passed_version TEXT, check_result TEXT, check_summary TEXT,
-            checked_at TEXT, quota TEXT NOT NULL, quota_until TEXT, quota_seen_at TEXT,
+            checked_at TEXT, quota_seen_at TEXT,
             PRIMARY KEY (machine_id, harness));
          CREATE TABLE reminder(
             subject_id TEXT NOT NULL, kind TEXT NOT NULL, stage INTEGER NOT NULL, idle_since TEXT NOT NULL,
             created_at TEXT NOT NULL, PRIMARY KEY (subject_id, kind, stage, idle_since));
-         CREATE TABLE agent_position(agent_id TEXT NOT NULL PRIMARY KEY, generation INTEGER NOT NULL, file TEXT NOT NULL, seq INTEGER NOT NULL);
-         CREATE TABLE agent_stuck(agent_id TEXT NOT NULL PRIMARY KEY, file TEXT NOT NULL, generation INTEGER NOT NULL, seq INTEGER NOT NULL, bindings INTEGER NOT NULL, error TEXT NOT NULL);",
+         CREATE TABLE agent_position(agent_id TEXT NOT NULL PRIMARY KEY, generation INTEGER NOT NULL, file TEXT NOT NULL, seq INTEGER NOT NULL);",
     )
 }
 
@@ -86,19 +87,47 @@ fn parse_time(table: &str, s: &str) -> Result<SystemTime, Fault> {
     humantime::parse_rfc3339(s).map_err(|_| broken(table, "a time that is not RFC 3339"))
 }
 
-const STATES: &[(AgentState, &str)] = &[
-    (AgentState::Starting, "starting"),
-    (AgentState::Idle, "idle"),
-    (AgentState::Working, "working"),
-    (AgentState::Blocked, "blocked"),
-    (AgentState::WaitingQuota, "waiting_quota"),
-    (AgentState::Lost, "lost"),
-    (AgentState::Stopped, "stopped"),
-    (AgentState::Closed, "closed"),
-];
-
 fn state_text(s: AgentState) -> &'static str {
-    STATES.iter().find(|(k, _)| *k == s).map(|(_, t)| *t).unwrap_or("closed")
+    match s {
+        AgentState::Starting => "starting",
+        AgentState::Idle => "idle",
+        AgentState::Working => "working",
+        AgentState::Blocked => "blocked",
+        AgentState::Lost => "lost",
+        AgentState::Stopped => "stopped",
+        AgentState::Closed => "closed",
+    }
+}
+
+/// The state `t` spells; none for a spelling no state has.
+fn state_of(t: &str) -> Option<AgentState> {
+    Some(match t {
+        "starting" => AgentState::Starting,
+        "idle" => AgentState::Idle,
+        "working" => AgentState::Working,
+        "blocked" => AgentState::Blocked,
+        "lost" => AgentState::Lost,
+        "stopped" => AgentState::Stopped,
+        "closed" => AgentState::Closed,
+        _ => return None,
+    })
+}
+
+/// A reminder's `kind` column.
+fn kind_text(k: ReminderKind) -> &'static str {
+    match k {
+        ReminderKind::Task(_) => "task",
+        ReminderKind::Lead(_) => "lead",
+        ReminderKind::Free => "free",
+    }
+}
+
+/// A reminder's `stage` column: 1 or 2; a free worker's one reminder is its first.
+fn stage_no(k: ReminderKind) -> u32 {
+    match k {
+        ReminderKind::Task(Stage::First) | ReminderKind::Lead(Stage::First) | ReminderKind::Free => 1,
+        ReminderKind::Task(Stage::Second) | ReminderKind::Lead(Stage::Second) => 2,
+    }
 }
 
 fn role_text(r: Role) -> &'static str {
@@ -127,12 +156,12 @@ fn by(table: &str, s: &str) -> Result<By, Fault> {
 
 // --- agent ---
 
-const AGENT_COLUMNS: &str = "id, machine_id, project_id, intent_id, role, name, harness, model, dir, runs_model, runs_version, session, generation, turn, state, state_since, quota_until, started_by, closed_generation, close_outcome, start_error, launch_try, blind_task_id, ended_turn";
+const AGENT_COLUMNS: &str = "id, machine_id, project_id, intent_id, role, name, harness, model, dir, runs_model, runs_version, session, generation, turn, state, state_since, unusable_reason, unusable_since, started_by, closed_generation, close_outcome, start_error, launch_try, blind_task_id, ended_turn";
 
 struct AgentRow(Vec<Value>);
 
 fn agent_row(r: &Row<'_>) -> SqlResult<AgentRow> {
-    (0..24).map(|i| r.get::<_, Value>(i)).collect::<SqlResult<Vec<_>>>().map(AgentRow)
+    (0..25).map(|i| r.get::<_, Value>(i)).collect::<SqlResult<Vec<_>>>().map(AgentRow)
 }
 
 fn text(table: &str, v: &Value) -> Result<String, Fault> {
@@ -171,38 +200,58 @@ fn agent(r: AgentRow) -> Result<Agent, Fault> {
     const T: &str = "agent";
     let v = &r.0;
     let state = text(T, &v[14])?;
-    let state = STATES.iter().find(|(_, t)| *t == state).map(|(s, _)| *s).ok_or_else(|| broken(T, "a state"))?;
-    let role = match text(T, &v[4])?.as_str() {
-        "manager" => Role::Manager,
-        "teamlead" => Role::Teamlead,
-        "worker" => Role::Worker,
+    let state = state_of(&state).ok_or_else(|| broken(T, "a state"))?;
+    // A role and what it serves are one fact (data.md 6.1).
+    let intent = opt_text(T, &v[3])?.map(|i| id(T, &i, IntentId::parse)).transpose()?;
+    let scope = match (text(T, &v[4])?.as_str(), intent) {
+        ("manager", None) => RoleScope::Manager,
+        ("teamlead", Some(i)) => RoleScope::Teamlead(i),
+        ("worker", Some(i)) => RoleScope::Worker(i),
+        ("manager" | "teamlead" | "worker", _) => return Err(broken(T, "a role with another's scope")),
         _ => return Err(broken(T, "a role")),
     };
+    let machine = opt_text(T, &v[1])?.map(|m| MachineId::parse(&m).map_err(|_| broken(T, "a machine that is not one"))).transpose()?;
+    let generation = u32_of(T, int(T, &v[12])?)?;
+    // The start is one fact: its columns are all there or none (data.md 6.1), none only at
+    // generation 0; a role's machine as `Agent::machine` says.
+    let start = match (opt_text(T, &v[6])?, opt_text(T, &v[7])?, opt_text(T, &v[8])?, opt_text(T, &v[18])?) {
+        (Some(harness), model, Some(dir), Some(started_by)) => Some(Start { harness, model, dir, started_by: by(T, &started_by)? }),
+        (None, None, None, None) => None,
+        _ => return Err(broken(T, "a start with some of its columns")),
+    };
+    if (generation == 0) != start.is_none() {
+        return Err(broken(T, "a start that does not match its generation"));
+    }
+    let machine_ok = match scope {
+        RoleScope::Manager => machine.is_some(),
+        RoleScope::Teamlead(_) => machine.is_some() == start.is_some(),
+        RoleScope::Worker(_) => machine.is_some() && start.is_some(),
+    };
+    if !machine_ok {
+        return Err(broken(T, "a machine its role does not have"));
+    }
     Ok(Agent {
         id: id(T, &text(T, &v[0])?, AgentId::parse)?,
-        machine: MachineId::parse(&text(T, &v[1])?).map_err(|_| broken(T, "a machine that is not one"))?,
+        machine,
         project: id(T, &text(T, &v[2])?, ProjectId::parse)?,
-        intent: opt_text(T, &v[3])?.map(|i| id(T, &i, IntentId::parse)).transpose()?,
-        role,
+        scope,
         name: text(T, &v[5])?,
-        harness: text(T, &v[6])?,
-        model: opt_text(T, &v[7])?,
-        dir: text(T, &v[8])?,
+        start,
         runs_model: opt_text(T, &v[9])?,
         runs_version: opt_text(T, &v[10])?,
         session: opt_text(T, &v[11])?,
-        generation: u32_of(T, int(T, &v[12])?)?,
+        generation,
         turn: u32_of(T, int(T, &v[13])?)?,
         state,
         state_since: parse_time(T, &text(T, &v[15])?)?,
-        quota_until: opt_text(T, &v[16])?,
-        started_by: by(T, &text(T, &v[17])?)?,
-        closed_generation: opt_int(T, &v[18])?.map(|g| u32_of(T, g)).transpose()?,
-        close_outcome: opt_text(T, &v[19])?,
-        start_error: opt_text(T, &v[20])?,
-        launch_try: opt_int(T, &v[21])?,
-        blind: opt_text(T, &v[22])?.map(|t| id(T, &t, TaskId::parse)).transpose()?,
-        ended_turn: opt_int(T, &v[23])?.map(|t| u32_of(T, t)).transpose()?,
+        unusable_reason: opt_text(T, &v[16])?,
+        unusable_since: opt_text(T, &v[17])?.map(|t| parse_time(T, &t)).transpose()?,
+        closed_generation: opt_int(T, &v[19])?.map(|g| u32_of(T, g)).transpose()?,
+        close_outcome: opt_text(T, &v[20])?,
+        start_error: opt_text(T, &v[21])?,
+        launch_try: opt_int(T, &v[22])?,
+        blind: opt_text(T, &v[23])?.map(|t| id(T, &t, TaskId::parse)).transpose()?,
+        ended_turn: opt_int(T, &v[24])?.map(|t| u32_of(T, t)).transpose()?,
     })
 }
 
@@ -218,19 +267,14 @@ fn first_agent(view: &View<'_>, sql: &str, args: impl workriver_store::rusqlite:
 
 // --- machine_harness ---
 
-const HARNESS_COLUMNS: &str = "machine_id, harness, path, version, models, seen_at, passed_version, check_result, check_summary, checked_at, quota, quota_until, quota_seen_at";
+const HARNESS_COLUMNS: &str = "machine_id, harness, path, version, models, seen_at, passed_version, check_result, check_summary, checked_at, quota_seen_at";
 
 fn harness_row(r: &Row<'_>) -> SqlResult<Vec<Value>> {
-    (0..13).map(|i| r.get::<_, Value>(i)).collect()
+    (0..11).map(|i| r.get::<_, Value>(i)).collect()
 }
 
 fn harness(v: Vec<Value>) -> Result<Harness, Fault> {
     const T: &str = "machine_harness";
-    let quota = match text(T, &v[10])?.as_str() {
-        "ok" => Quota::Ok,
-        "exhausted" => Quota::Exhausted,
-        _ => return Err(broken(T, "a quota")),
-    };
     Ok(Harness {
         machine: MachineId::parse(&text(T, &v[0])?).map_err(|_| broken(T, "a machine that is not one"))?,
         harness: text(T, &v[1])?,
@@ -242,17 +286,8 @@ fn harness(v: Vec<Value>) -> Result<Harness, Fault> {
         check_result: opt_text(T, &v[7])?,
         check_summary: opt_text(T, &v[8])?,
         checked_at: opt_text(T, &v[9])?.map(|t| parse_time(T, &t)).transpose()?,
-        quota,
-        quota_until: opt_text(T, &v[11])?,
-        quota_seen_at: opt_text(T, &v[12])?.map(|t| parse_time(T, &t)).transpose()?,
+        quota_seen_at: opt_text(T, &v[10])?.map(|t| parse_time(T, &t)).transpose()?,
     })
-}
-
-fn quota_text(q: Quota) -> &'static str {
-    match q {
-        Quota::Ok => "ok",
-        Quota::Exhausted => "exhausted",
-    }
 }
 
 /// `?` placeholders for `n` values after the first `from - 1`.
@@ -266,19 +301,19 @@ impl Port for Sqlite {
             .execute(
                 &format!(
                     "INSERT INTO agent(id, created_at, updated_at, project_id, intent_id, role, name, harness, model, dir, runs_model, runs_version, session,
-                        generation, turn, state, state_since, quota_until, started_by, closed_generation, close_outcome, start_error, launch_try, blind_task_id, ended_turn,
-                        machine_id)
-                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)"
+                        generation, turn, state, state_since, unusable_reason, unusable_since, started_by, closed_generation, close_outcome, start_error, launch_try,
+                        blind_task_id, ended_turn, machine_id)
+                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)"
                 ),
                 params![
                     a.id.as_str(),
                     a.project.as_str(),
-                    a.intent.as_ref().map(|i| i.as_str()),
-                    role_text(a.role),
+                    a.intent().map(|i| i.as_str()),
+                    role_text(a.role()),
                     a.name,
-                    a.harness,
-                    a.model,
-                    a.dir,
+                    a.start.as_ref().map(|s| s.harness.as_str()),
+                    a.start.as_ref().and_then(|s| s.model.as_deref()),
+                    a.start.as_ref().map(|s| s.dir.as_str()),
                     a.runs_model,
                     a.runs_version,
                     a.session,
@@ -286,15 +321,16 @@ impl Port for Sqlite {
                     a.turn,
                     state_text(a.state),
                     time(a.state_since),
-                    a.quota_until,
-                    by_text(&a.started_by),
+                    a.unusable_reason,
+                    a.unusable_since.map(time),
+                    a.start.as_ref().map(|s| by_text(&s.started_by)),
                     a.closed_generation,
                     a.close_outcome,
                     a.start_error,
                     a.launch_try,
                     a.blind.as_ref().map(|t| t.as_str()),
                     a.ended_turn,
-                    a.machine.as_str(),
+                    a.machine.as_ref().map(|m| m.as_str()),
                 ],
             )
             .map_err(fault)?;
@@ -307,16 +343,17 @@ impl Port for Sqlite {
             .execute(
                 &format!(
                     "UPDATE agent SET updated_at = {NOW}, name = ?2, harness = ?3, model = ?4, dir = ?5, runs_model = ?6, runs_version = ?7, session = ?8,
-                        generation = ?9, turn = ?10, state = ?11, state_since = ?12, quota_until = ?13, started_by = ?14,
-                        closed_generation = ?15, close_outcome = ?16, start_error = ?17, launch_try = ?18, ended_turn = ?19
+                        generation = ?9, turn = ?10, state = ?11, state_since = ?12, unusable_reason = ?13, unusable_since = ?14, started_by = ?15,
+                        closed_generation = ?16, close_outcome = ?17, start_error = ?18, launch_try = ?19, ended_turn = ?20,
+                        machine_id = coalesce(machine_id, ?21)
                      WHERE id = ?1"
                 ),
                 params![
                     a.id.as_str(),
                     a.name,
-                    a.harness,
-                    a.model,
-                    a.dir,
+                    a.start.as_ref().map(|s| s.harness.as_str()),
+                    a.start.as_ref().and_then(|s| s.model.as_deref()),
+                    a.start.as_ref().map(|s| s.dir.as_str()),
                     a.runs_model,
                     a.runs_version,
                     a.session,
@@ -324,13 +361,15 @@ impl Port for Sqlite {
                     a.turn,
                     state_text(a.state),
                     time(a.state_since),
-                    a.quota_until,
-                    by_text(&a.started_by),
+                    a.unusable_reason,
+                    a.unusable_since.map(time),
+                    a.start.as_ref().map(|s| by_text(&s.started_by)),
                     a.closed_generation,
                     a.close_outcome,
                     a.start_error,
                     a.launch_try,
                     a.ended_turn,
+                    a.machine.as_ref().map(|m| m.as_str()),
                 ],
             )
             .map_err(fault)?;
@@ -378,12 +417,11 @@ impl Port for Sqlite {
         agents(view, &format!("SELECT {AGENT_COLUMNS} FROM agent WHERE machine_id = ?1 AND role = 'manager' ORDER BY created_at, id"), [machine.as_str()])
     }
 
-    fn manager(&self, _: Own, view: &View<'_>, project: &ProjectId, machine: &MachineId) -> Result<Option<Agent>, Fault> {
-        first_agent(
-            view,
-            &format!("SELECT {AGENT_COLUMNS} FROM agent WHERE project_id = ?1 AND role = 'manager' AND machine_id = ?2 ORDER BY created_at, id LIMIT 1"),
-            params![project.as_str(), machine.as_str()],
-        )
+    fn role(&self, _: Own, view: &View<'_>, project: &ProjectId, intent: Option<&IntentId>) -> Result<Option<Agent>, Fault> {
+        match intent {
+            None => first_agent(view, &format!("SELECT {AGENT_COLUMNS} FROM agent WHERE project_id = ?1 AND role = 'manager'"), [project.as_str()]),
+            Some(i) => first_agent(view, &format!("SELECT {AGENT_COLUMNS} FROM agent WHERE intent_id = ?1 AND role = 'teamlead'"), [i.as_str()]),
+        }
     }
 
     fn agents(&self, _: Own, view: &View<'_>, project: &ProjectId, intent: Option<&IntentId>, closed: bool) -> Result<Vec<Agent>, Fault> {
@@ -410,8 +448,6 @@ impl Port for Sqlite {
             h.check_result,
             h.check_summary,
             h.checked_at.map(time),
-            quota_text(h.quota),
-            h.quota_until,
             h.quota_seen_at.map(time),
         ];
         let n = unit
@@ -419,7 +455,7 @@ impl Port for Sqlite {
             .execute(
                 &format!(
                     "UPDATE machine_harness SET updated_at = {NOW}, path = ?3, version = ?4, models = ?5, seen_at = ?6, passed_version = ?7, check_result = ?8,
-                        check_summary = ?9, checked_at = ?10, quota = ?11, quota_until = ?12, quota_seen_at = ?13
+                        check_summary = ?9, checked_at = ?10, quota_seen_at = ?11
                      WHERE machine_id = ?1 AND harness = ?2"
                 ),
                 values,
@@ -430,8 +466,8 @@ impl Port for Sqlite {
                 .execute(
                     &format!(
                         "INSERT INTO machine_harness(machine_id, harness, created_at, updated_at, path, version, models, seen_at, passed_version, check_result,
-                            check_summary, checked_at, quota, quota_until, quota_seen_at)
-                         VALUES (?1, ?2, {NOW}, {NOW}, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)"
+                            check_summary, checked_at, quota_seen_at)
+                         VALUES (?1, ?2, {NOW}, {NOW}, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"
                     ),
                     values,
                 )
@@ -451,7 +487,7 @@ impl Port for Sqlite {
             .conn()
             .query_row(
                 "SELECT 1 FROM reminder WHERE subject_id = ?1 AND kind = ?2 AND stage = ?3 AND idle_since = ?4",
-                params![r.subject, r.kind, r.stage, time(r.idle_since)],
+                params![r.subject, kind_text(r.kind), stage_no(r.kind), time(r.idle_since)],
                 |_| Ok(()),
             )
             .optional()
@@ -463,7 +499,7 @@ impl Port for Sqlite {
         unit.conn()
             .execute(
                 &format!("INSERT INTO reminder(subject_id, kind, stage, idle_since, created_at) VALUES (?1, ?2, ?3, ?4, {NOW})"),
-                params![r.subject, r.kind, r.stage, time(r.idle_since)],
+                params![r.subject, kind_text(r.kind), stage_no(r.kind), time(r.idle_since)],
             )
             .map_err(fault)?;
         Ok(())
@@ -493,37 +529,8 @@ impl Port for Sqlite {
         Ok(())
     }
 
-    fn stuck(&self, _: Own, view: &View<'_>, agent: &AgentId) -> Result<Option<Stuck>, Fault> {
-        view.conn()
-            .prepare_cached("SELECT file, generation, seq, bindings, error FROM agent_stuck WHERE agent_id = ?1")
-            .and_then(|mut st| st.query_row(params![agent.as_str()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?, r.get::<_, String>(4)?))).optional())
-            .map_err(fault)?
-            .map(|(file, g, s, b, error)| {
-                let bad = |what| broken("agent_stuck", what);
-                Ok(Stuck { file, generation: u32::try_from(g).map_err(|_| bad("a generation"))?, seq: u64::try_from(s).map_err(|_| bad("a seq"))?, bindings: u32::try_from(b).map_err(|_| bad("a count"))?, error })
-            })
-            .transpose()
-    }
-
-    fn put_stuck(&self, _: Own, unit: &mut Unit<'_>, agent: &AgentId, s: &Stuck) -> Result<(), Fault> {
-        let seq = i64::try_from(s.seq).map_err(|_| Fault::new(FaultKind::Refused, format!("an event position {} past what is stored", s.seq)))?;
-        unit.conn()
-            .prepare_cached(
-                "INSERT INTO agent_stuck(agent_id, file, generation, seq, bindings, error) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-                 ON CONFLICT(agent_id) DO UPDATE SET file = excluded.file, generation = excluded.generation, seq = excluded.seq, bindings = excluded.bindings, error = excluded.error",
-            )
-            .and_then(|mut st| st.execute(params![agent.as_str(), s.file, s.generation, seq, s.bindings, s.error]))
-            .map_err(fault)?;
-        Ok(())
-    }
-
-    fn drop_stuck(&self, _: Own, unit: &mut Unit<'_>, agent: &AgentId) -> Result<(), Fault> {
-        unit.conn().prepare_cached("DELETE FROM agent_stuck WHERE agent_id = ?1").and_then(|mut st| st.execute(params![agent.as_str()])).map_err(fault)?;
-        Ok(())
-    }
-
     fn watch(&self, _: Own, f: Box<dyn Fn() + Send + Sync>) {
-        self.on_commit(move |tables| {
+        self.on_commit(move |tables, _| {
             if Table::any_changed(V1, tables) {
                 f();
             }
@@ -536,6 +543,14 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    #[test]
+    fn every_state_reads_back_as_it_is_spelled() {
+        for s in AgentState::ALL {
+            assert_eq!(state_of(state_text(s)), Some(s));
+        }
+        assert_eq!(state_of("dreaming"), None, "a spelling no state has is a read error");
+    }
 
     #[test]
     fn a_time_comes_back_as_it_was_stored() {

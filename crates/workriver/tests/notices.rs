@@ -36,7 +36,7 @@ impl Commits {
     fn new(b: &Sqlite) -> Commits {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let s = Arc::clone(&seen);
-        b.on_commit(move |tables| s.lock().unwrap().push(tables.iter().map(|t| t.to_string()).collect()));
+        b.on_commit(move |tables, _| s.lock().unwrap().push(tables.iter().map(|t| t.to_string()).collect()));
         Commits(seen)
     }
 
@@ -130,7 +130,7 @@ fn merges_are_told_of_a_request_and_a_result_and_not_of_others() {
         &commits,
         workriver::merges::sqlite::V1,
         || {
-            let id = w.merges().request(&t.tl, &line, "feat/x", "aaa111").unwrap().0;
+            let id = w.merges().request(&t.tl, &line, "feat/x", "aaa111").unwrap();
             let _ = w.merges().done(&t.tl, &id, "bbb222", Way::MergeCommit).unwrap();
         },
         || {
@@ -180,13 +180,16 @@ fn projects_are_told_of_a_repository_and_a_machine_and_not_of_others() {
     );
 }
 
-/// The real delivery watcher: taking back a message in its queue is a notice of the
+/// The real delivery watcher: a statement that ends a message's row is a notice of the
 /// deliveries.
 #[test]
-fn deliveries_are_told_of_a_message_taken_back_and_not_of_others() {
+fn deliveries_are_told_of_a_message_s_end_and_not_of_others() {
     let k = Keeper::new();
     let t = k.w.team("one");
-    let sent = k.post_at(&t.intent, None, Who::Human, Recipient::Agent(k.w.manager.id.clone()), "first");
+    let manager = k.w.manager.id.clone();
+    let sent = k.post_at(&t.intent, None, Who::Human, Recipient::Agent(manager.clone()), "first");
+    let id = workriver::delivery::prompt_id(&thing(&sent), &Recipient::Agent(manager.clone()).code());
+    let end = workriver::delivery::Statement { id, state: workriver::delivery::State::Effect, reason: None, generation: Some(1), turn: Some(1) };
     let commits = Commits::new(k.w.n.b);
     let notices = heard(|f| k.d().watch(f));
     holds(
@@ -194,7 +197,7 @@ fn deliveries_are_told_of_a_message_taken_back_and_not_of_others() {
         &commits,
         &workriver::delivery::sqlite::part().versions[0].tables,
         || {
-            let _ = k.on(|d, u| d.take_back(u, &thing(&sent)));
+            k.on(|d, u| d.stated(u, &manager, &end));
         },
         || {
             projects::add_repository(k.w.n.b, &k.w.user, &k.w.project, "docs", &Source::Remote { url: "https://example.org/docs.git".into() }).unwrap();

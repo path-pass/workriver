@@ -349,7 +349,6 @@ fn look() -> Look {
         held: Some(Held { child: ChildHold::new(HARNESS), start: Some(20), tree: true, session: true, group: false }),
         markers: vec![M.into()],
         by_marker: true,
-        second: Some(("FAKE_SESSION".into(), "s1".into())),
         sessions: Vec::new(),
         by: None,
     }
@@ -375,10 +374,10 @@ fn the_acting_process_is_never_signalled() {
 }
 
 /// The daemon's identity among the candidates, by each tie: by its parent, its session, our
-/// marker, the second marker; and a process under it. None is in the set or gets a send.
+/// marker; and a process under it. None is in the set or gets a send.
 #[test]
 fn the_daemon_is_in_no_set_by_any_tie() {
-    for tie in ["parent", "session", "marker", "second"] {
+    for tie in ["parent", "session", "marker"] {
         let t = world();
         // The daemon process as the test makes it stand: its identity is the one named.
         t.remove(DAEMON);
@@ -389,7 +388,6 @@ fn the_daemon_is_in_no_set_by_any_tie() {
         };
         let env: Vec<(&str, &str)> = match tie {
             "marker" => vec![("WORKRIVER_AGENT", M)],
-            "second" => vec![("FAKE_SESSION", "s1")],
             _ => vec![("HOME", "/h")],
         };
         t.add(DAEMON, parent, 400, session, 5, Some(&env));
@@ -503,7 +501,7 @@ fn a_table_that_cannot_be_listed_gives_no_set() {
 #[test]
 fn a_recorded_session_is_taken_only_with_its_leader() {
     let rec = |sid, leader, boot: &str| Recorded { sid, leader, boot: boot.into() };
-    let crash = |sessions| Look { held: None, within: Vec::new(), second: None, sessions, ..look() };
+    let crash = |sessions| Look { held: None, within: Vec::new(), sessions, ..look() };
     let t = Scripted::new(BOOT);
     t.add(DAEMON, 1, DAEMON, DAEMON, 5, Some(&[("HOME", "/h")]));
     t.add(500, 1, 500, 500, 50, None);
@@ -690,25 +688,6 @@ fn the_held_harness_is_ended_whatever_its_environment_shows() {
     assert!(!t.trace().iter().any(|c| c == &format!("env {HARNESS}")), "{:?}", t.trace());
 }
 
-/// Both markers come from one read of the environment. A process taken by the second
-/// marker whose environment, between two reads of it, went from neither marker to both (an
-/// exec) has no image in which a send was allowed: nothing is sent.
-#[test]
-fn both_markers_come_from_one_image() {
-    let t = world();
-    t.add(210, 1, 210, 210, 30, Some(&[("FAKE_SESSION", "s1")]));
-    let mut set = Set::read(&t, look()).unwrap();
-    assert!(set.entries.iter().any(|e| e.id().pid == 210), "taken by the second marker");
-    t.edit(210, |p| p.env = Some([("HOME".to_string(), "/h".to_string())].into()));
-    t.at(
-        "env 210",
-        Box::new(|procs, _| {
-            procs.get_mut(&210).unwrap().env = Some([("WORKRIVER_AGENT".to_string(), "a9/1/abc".to_string()), ("FAKE_SESSION".to_string(), "s1".to_string())].into());
-        }),
-    );
-    set.signal(&t, libc::SIGTERM);
-    assert!(t.sends_to(210).is_empty(), "{:?}", t.sends());
-}
 
 /// A Linux `stat` whose name holds spaces, brackets, a state's letter, numbers and bytes that
 /// are not UTF-8 is read (the fields after its last closing bracket), the count of threads
@@ -732,7 +711,7 @@ fn a_stat_line_is_read_whatever_the_name_holds() {
 /// there; a leader's pid with another start is still neither.
 #[test]
 fn an_exited_recorded_leader_does_not_hide_its_members() {
-    let crash = |sessions| Look { held: None, within: Vec::new(), second: None, sessions, ..look() };
+    let crash = |sessions| Look { held: None, within: Vec::new(), sessions, ..look() };
     let rec = |leader| vec![Recorded { sid: 500, leader, boot: BOOT.into() }];
     let t = Scripted::new(BOOT);
     t.add(DAEMON, 1, DAEMON, DAEMON, 5, Some(&[("HOME", "/h")]));
@@ -750,7 +729,7 @@ fn an_exited_recorded_leader_does_not_hide_its_members() {
 
 /// The look a close takes of the harness `child` (its start 20), as the host takes it.
 fn close_look(child: &ChildHold, moment: crate::host::tied::Moment) -> Look {
-    crate::host::tied::look_for(ME, Daemon::fixed(Ok(daemon_id())), M, Some((child.clone(), Some(20))), moment, None)
+    crate::host::tied::look_for(ME, Daemon::fixed(Ok(daemon_id())), M, Some((child.clone(), Some(20))), moment)
 }
 
 /// The harness was reaped and its number came round: a new session and group of that number,
@@ -1859,7 +1838,7 @@ fn an_unreadable_row_of_another_account_is_a_hole() {
 #[test]
 fn w3_the_recorded_sessions() {
     let rec = |sid, leader| Recorded { sid, leader, boot: BOOT.into() };
-    let crash = |sessions| Look { held: None, within: Vec::new(), second: None, sessions, ..look() };
+    let crash = |sessions| Look { held: None, within: Vec::new(), sessions, ..look() };
     let base = || {
         let t = Scripted::new(BOOT);
         t.add(DAEMON, 1, DAEMON, DAEMON, 5, Some(&[("HOME", "/h")]));

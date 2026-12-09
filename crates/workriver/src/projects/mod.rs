@@ -54,8 +54,9 @@ pub struct NewProject {
 }
 
 /// W1 `project add`: the user, on this machine. The project has no repository yet;
-/// `project repo add` gives it its list.
-pub fn add_project<B: ProjectsStore>(b: &B, here: &Here, caller: &Caller<'_, B>, new: &NewProject) -> Result<ProjectId, Error> {
+/// `project repo add` gives it its list. Its manager's row is made in the same unit (`roles`,
+/// data.md 6.1).
+pub fn add_project<B: ProjectsStore>(b: &B, here: &Here, caller: &Caller<'_, B>, roles: &dyn Roles<B>, new: &NewProject) -> Result<ProjectId, Error> {
     b.write(|unit| {
         let p = &caller.principal(B::view(unit))?;
         authorize(p, Action::ProjectMake, &Target::none())?;
@@ -72,6 +73,7 @@ pub fn add_project<B: ProjectsStore>(b: &B, here: &Here, caller: &Caller<'_, B>,
             machine: here.me.clone(),
         };
         b.insert_project(unit, &project)?;
+        roles.project_made(unit, &project.id, &project.machine)?;
         Ok(project.id)
     })
 }
@@ -513,6 +515,12 @@ pub fn restore_todo<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &TodoId
         todo.state = TodoState::Open;
         Ok(())
     })
+}
+
+/// `agents`' part of W1, in `projects`' unit: the row of the project's manager, on the
+/// project's machine (data.md 6.1). `agents` implements it.
+pub trait Roles<B: Backend>: Send + Sync {
+    fn project_made(&self, unit: &mut B::Unit<'_>, project: &ProjectId, machine: &MachineId) -> Result<(), Fault>;
 }
 
 /// What W18a writes of the records `projects` does not own, in its own unit: `node` gives it

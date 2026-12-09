@@ -4,7 +4,7 @@
 //! owner of a channel. Chat filters with the scope and looks up nothing but `team_of`.
 
 use workriver_chat::{self as wc, Refusal};
-pub use workriver_chat::{Channel, Place, Places, Recipient, Routing, Scope};
+pub use workriver_chat::{Addressee, Channel, Place, Places, Quiet, Recipient, Scope};
 
 use super::inventory::AgentRef;
 use super::{BlindTask, Error, Principal, Role, Who, Why, consistent};
@@ -122,12 +122,31 @@ pub struct PlaceFacts {
     pub team: Option<(ProjectId, MachineId)>,
 }
 
+/// Where a post goes: to an agent or a role, with a delivery; or to the user or nobody,
+/// without.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Routed {
+    To(Addressee),
+    Quiet(Quiet),
+}
+
+impl Routed {
+    /// Posts through the entrance the routing is for: chat writes the delivery of a post
+    /// to an agent or a role itself, in the same unit.
+    pub fn post<B: wc::ChatStore>(self, chat: &wc::Chat<B>, unit: &mut B::Unit<'_>, scope: &Scope, place: Place, text: &str, record: Option<wc::RecordRef>) -> wc::Result<MessageId> {
+        match self {
+            Routed::To(to) => chat.post_to(unit, scope, place, text, to, record),
+            Routed::Quiet(to) => chat.post_quiet(unit, scope, place, text, to, record),
+        }
+    }
+}
+
 /// The routing of a post by `by` to `place`, naming `asked` (or none): the recipient.
 /// `agent` is the row of the agent `asked` names, when it names one. The user's
 /// post without an @ goes to the channel's owner; a recipient the author may not reach
 /// refuses the post, with the reason. Authorizing the post itself is `authorize`'s (W22,
 /// W23, T18, T19); this assumes it passed.
-pub fn routing(by: &Scope, place: &Place, asked: Option<&Recipient>, facts: &PlaceFacts, agent: Option<&AgentRef>) -> Result<Routing, Error> {
+pub fn routing(by: &Scope, place: &Place, asked: Option<&Recipient>, facts: &PlaceFacts, agent: Option<&AgentRef>) -> Result<Routed, Error> {
     let (project, team) = match &place.channel {
         Channel::Project(p) => (p, None),
         Channel::Intent(_) => match &facts.team {
@@ -141,7 +160,7 @@ pub fn routing(by: &Scope, place: &Place, asked: Option<&Recipient>, facts: &Pla
         (None, _) => None,
         (Some(r), _) => Some(r.clone()),
     };
-    let Some(recipient) = asked else { return Ok(Routing::default()) };
+    let Some(recipient) = asked else { return Ok(Routed::Quiet(Quiet::Nobody)) };
     let named = match &recipient {
         Recipient::Agent(id) => match agent {
             Some(a) if &a.id == id => Some(a),
@@ -153,7 +172,12 @@ pub fn routing(by: &Scope, place: &Place, asked: Option<&Recipient>, facts: &Pla
     if recipient == Recipient::Teamlead && team.is_none() {
         return Err(Error::Invalid(Why::new("chat.no_teamlead_in_project_channel", "the project's channel has no teamlead")));
     }
-    Ok(Routing { recipient: Some(recipient) })
+    Ok(match recipient {
+        Recipient::Human => Routed::Quiet(Quiet::Human),
+        Recipient::Agent(id) => Routed::To(Addressee::Agent(id)),
+        Recipient::Manager => Routed::To(Addressee::Manager),
+        Recipient::Teamlead => Routed::To(Addressee::Teamlead),
+    })
 }
 
 /// Whether the author may reach the recipient in this place (chat.md sections 2 and 5;

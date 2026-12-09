@@ -12,14 +12,9 @@
 //! until the last slice.
 //!
 //! What the two lints hold: the compiler refuses a `#[must_use]` value that is forgotten (a
-//! post's delivery row to write, a unit's `More` or `Done`: whom to tell `more` after the
-//! commit, by the frozen delivery rules, tests/node/__fixtures__/delivery.md section 1), and a
-//! value bound to a name and never used, which is how a returned `(T, More)` would lose its
-//! `More` unseen by the first. `More` and `Done` cannot be read without being taken whole, so
-//! a look into one is no use of it. What they do not hold: a value thrown away on purpose
-//! (`let _ =`, a `_` or `_name` in a pattern, `.ok()`) compiles. Such a discard stays visible
-//! in the source; the code writes one only for the sweeps of an arrival, which has none
-//! (`Done::into_parts`), and the seed and the tests for what they do not tell.
+//! unit's `Done`: the sweeps to start after the commit), and a value bound to a name and
+//! never used. Whom to give a delivery to is no value: the row's write raises it on the unit,
+//! and the store hands it on after the commit (`agents::tell_on_commits`).
 #![deny(unused_must_use, unused_variables)]
 
 pub mod access;

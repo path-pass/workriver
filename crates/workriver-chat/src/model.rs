@@ -160,11 +160,40 @@ impl Recipient {
     }
 }
 
-/// Facts the caller has authorized and resolved; chat does not look them up.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Routing {
-    /// The one @, or none.
-    pub recipient: Option<Recipient>,
+/// The recipient of a post that has a delivery: an agent or a role (chat.md 2). Facts the
+/// caller has authorized and resolved; chat does not look them up.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Addressee {
+    Agent(AgentId),
+    Manager,
+    Teamlead,
+}
+
+/// The recipient of a post that has no delivery: the user, or nobody (no @).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Quiet {
+    Human,
+    Nobody,
+}
+
+impl From<Addressee> for Recipient {
+    fn from(a: Addressee) -> Recipient {
+        match a {
+            Addressee::Agent(id) => Recipient::Agent(id),
+            Addressee::Manager => Recipient::Manager,
+            Addressee::Teamlead => Recipient::Teamlead,
+        }
+    }
+}
+
+impl Quiet {
+    /// As the message's one @: the user, or none.
+    pub fn recipient(self) -> Option<Recipient> {
+        match self {
+            Quiet::Human => Some(Recipient::Human),
+            Quiet::Nobody => None,
+        }
+    }
 }
 
 /// The structured record a system message shows (chat.md section 7).
@@ -322,26 +351,6 @@ pub struct Addressed {
     pub void: bool,
 }
 
-/// What a post wrote: the message's id and, for a message to an agent or a role, what its
-/// delivery row is written from, in the same unit. It can only be taken apart.
-#[must_use = "a message to an agent or a role has a delivery row to write in this unit"]
-#[derive(Debug)]
-pub struct Posted {
-    id: MessageId,
-    addressed: Option<Addressed>,
-}
-
-impl Posted {
-    pub(crate) fn new(id: MessageId, addressed: Option<Addressed>) -> Posted {
-        Posted { id, addressed }
-    }
-
-    /// The message's id, and what its delivery row is written from (none: a message to the
-    /// user or to nobody).
-    pub fn take(self) -> (MessageId, Option<Addressed>) {
-        (self.id, self.addressed)
-    }
-}
 
 /// Why chat refused a call. Each is the caller's to show or to correct.
 #[derive(Clone, Debug, PartialEq, Eq)]

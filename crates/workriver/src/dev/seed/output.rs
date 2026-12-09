@@ -2,11 +2,11 @@
 //! file's one writer), from the same history as the agent's row: its generation, its session,
 //! its model, its turns, and how the generation ended. The rows are the kinds sidecar.md 4.3
 //! fixes that such a history has: the generation's `launch` and first `state`; each turn's
-//! `prompt` (with its action and that action's `outcome`), `turn` started and ended (with its
-//! usage and its whole diff), `state`, `reasoning`, `delta`, `message`, `used`, `tool` (a
-//! command with its process, a file change with its diff), now and then `notice`,
+//! `prompt` (with its entry, which took effect at the model's first output), `turn` started
+//! and ended (with its usage and its whole diff), `state`, `reasoning`, `delta`, `message`,
+//! `tool` (a command with its process, a file change with its diff), now and then `notice`,
 //! `compacted`, a raw `frame` and an `other`; and the end: `closed` for a closed agent,
-//! `stopped` for one whose harness died. `request`, `settled` and `quota` are not in such a
+//! `stopped` for one whose harness died, with the close's entry. `request`, `settled`, `unusable` and `usable` are not in such a
 //! history: approvals and orders are seeded from A2 (page.md 21.3). Times come from the seed's
 //! clock.
 
@@ -15,8 +15,8 @@ use std::time::{Duration, SystemTime};
 
 use fastrand::Rng;
 use serde_json::{Value, json};
-use workriver_sidecar::file::{Action, FRAME, Row, Step, Tx, Writer};
-use workriver_sidecar::protocol::{CloseOutcome, Done, How, What};
+use workriver_sidecar::file::{EntryKind, EntryResult, EntryWrite, FRAME, Row, Tx, Writer};
+use workriver_sidecar::protocol::CloseOutcome;
 
 use super::words;
 use crate::dev::clock;
@@ -30,7 +30,7 @@ pub enum Last {
     Working,
     /// Its harness died.
     Stopped,
-    /// It was closed, by the close `action`'s delivery.
+    /// It was closed, by the close of [`Life::close`].
     Closed,
 }
 
@@ -44,7 +44,7 @@ pub struct Life<'a> {
     /// Turns 1 to `ended` ended.
     pub ended: u32,
     pub last: Last,
-    /// The close's action id (`close:<thing>`), for [`Last::Closed`].
+    /// The close's id (`close:<thing>`), for [`Last::Closed`].
     pub close: Option<String>,
 }
 
@@ -62,7 +62,7 @@ pub fn write(dir: &Path, r: &mut Rng, mut at: SystemTime, life: &Life<'_>) -> an
     let (mut w, loaded) = Writer::open(&path, g).map_err(|e| anyhow::anyhow!("{}: {e:?}", path.display()))?;
     let mut seq = loaded.head;
     let mut rows: Vec<Row> = Vec::new();
-    let mut actions: Vec<Action> = Vec::new();
+    let mut entries: Vec<EntryWrite> = Vec::new();
     let mut push = |rows: &mut Vec<Row>, turn: u32, kind: &str, body: Value, raw: Option<Vec<u8>>, at: &mut SystemTime| -> u64 {
         seq += 1;
         *at += Duration::from_millis(400);
@@ -74,21 +74,20 @@ pub fn write(dir: &Path, r: &mut Rng, mut at: SystemTime, life: &Life<'_>) -> an
     push(&mut rows, 0, "state", json!({"state": "idle", "session": life.session, "runs_model": life.runs_model, "runs_version": life.runs_version}), None, &mut at);
     for t in 1..=life.turn() {
         let running = t > life.ended;
-        let action = format!("prompt:seeded-{g}-{t}");
+        let id = format!("prompt:seeded-{g}-{t}");
         let text = words::sentence(r, 12);
-        push(&mut rows, t, "prompt", json!({"action": action, "text": text}), None, &mut at);
+        entries.push(EntryWrite::Make { id: id.clone(), kind: EntryKind::Prompt, what: json!({"prompt": {"text": text}}), order_no: 1000, no: i64::from(t), void: false, at: clock::text(at) });
+        push(&mut rows, t, "prompt", json!({"id": id, "text": text}), None, &mut at);
+        entries.push(EntryWrite::Begin { id: id.clone(), generation: g, turn: t, at: clock::text(at) });
         push(&mut rows, t, "turn", json!({"phase": "started"}), None, &mut at);
-        let how = How::Done(Done::Prompted { turn: t });
-        let outcome = push(&mut rows, t, "outcome", json!({"action": action, "how": how}), None, &mut at);
-        actions.push(Action { id: action.clone(), generation: g, kind: "prompt".into(), target: Some(serde_json::to_value(What::Prompt { text })?), state: Step::Done, outcome: Some(serde_json::to_value(how)?), seq: Some(outcome), at: clock::text(at) });
         push(&mut rows, t, "state", json!({"state": "working"}), None, &mut at);
         push(&mut rows, t, "reasoning", json!({"item": format!("r{t}"), "text": words::sentence(r, 10)}), None, &mut at);
         let item = format!("m{t}");
         for k in 0..r.usize(1..4) {
             push(&mut rows, t, "delta", json!({"item": item, "text": words::sentence(r, 5)}), None, &mut at);
             if k == 0 {
-                // The model's first output after the prompt's echo: the prompt was used.
-                push(&mut rows, t, "used", json!({"action": action, "turn": t}), None, &mut at);
+                // The model's first output: the message took effect.
+                entries.push(EntryWrite::End { id: id.clone(), result: EntryResult::Effect, at: clock::text(at) });
             }
         }
         if running {
@@ -117,7 +116,7 @@ pub fn write(dir: &Path, r: &mut Rng, mut at: SystemTime, life: &Life<'_>) -> an
             push(&mut rows, t, "notice", json!({"text": "the model's context was summarized", "level": "info", "show": true}), None, &mut at);
         }
         let usage = json!({"input_tokens": r.u32(500..50_000), "output_tokens": r.u32(50..5000)});
-        push(&mut rows, t, "turn", json!({"phase": "ended", "how": "finished", "stopped_by": null, "usage": usage, "posts": "complete", "diff": diff}), None, &mut at);
+        push(&mut rows, t, "turn", json!({"phase": "ended", "how": "finished", "usage": usage, "diff": diff}), None, &mut at);
         push(&mut rows, t, "state", json!({"state": "idle"}), None, &mut at);
     }
     match life.last {
@@ -128,11 +127,13 @@ pub fn write(dir: &Path, r: &mut Rng, mut at: SystemTime, life: &Life<'_>) -> an
         Last::Closed => {
             let id = life.close.clone().ok_or_else(|| anyhow::anyhow!("a closed generation's file needs its close"))?;
             let outcome = serde_json::to_value(CloseOutcome::default())?;
-            let s = push(&mut rows, life.turn(), "closed", json!({"outcome": outcome}), None, &mut at);
-            actions.push(Action { id, generation: g, kind: "close".into(), target: Some(serde_json::to_value(What::Close)?), state: Step::Done, outcome: Some(outcome), seq: Some(s), at: clock::text(at) });
+            entries.push(EntryWrite::Make { id: id.clone(), kind: EntryKind::Close, what: json!({"close": {"generation": g}}), order_no: 100, no: 0, void: false, at: clock::text(at) });
+            entries.push(EntryWrite::Begin { id: id.clone(), generation: g, turn: life.turn(), at: clock::text(at) });
+            entries.push(EntryWrite::End { id, result: EntryResult::Effect, at: clock::text(at) });
+            push(&mut rows, life.turn(), "closed", json!({"outcome": outcome}), None, &mut at);
         }
     }
     let n = rows.len();
-    w.commit(&Tx { rows, actions })?;
+    w.commit(&Tx { rows, entries })?;
     Ok(n)
 }

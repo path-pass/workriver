@@ -15,6 +15,8 @@ pub enum Observation {
     Read { bytes: usize, eof: bool, matched: bool },
     Written(u64),
     Broken(bool),
+    /// The entries whose writes the pipe reported done whole since the last look.
+    Done(Vec<String>),
 }
 
 #[derive(Default, Serialize, Deserialize)]

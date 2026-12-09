@@ -20,7 +20,7 @@ use workriver::access::{self, Caller, Connection, Standing};
 use workriver::ids::IntentId;
 use workriver::dev::seed::profile::{self, Profile};
 use workriver::projects::{self, Here, Model, NewProject};
-use workriver_chat::{Channel, Chat, Place};
+use workriver_chat::{Channel, Place, Reader};
 use workriver_store::Sqlite;
 use workriver_store::rusqlite::{self, OpenFlags};
 use workriver_unit::Backend;
@@ -332,7 +332,7 @@ fn add_project(data: &Path) {
     let user = user(&b, &facts);
     let here = Here { me };
     let new = NewProject { title: "harbor".into(), manager: Model { harness: "claude".into(), model: None }, lead: Model { harness: "codex".into(), model: None } };
-    projects::add_project(&b, &here, &user, &new).unwrap();
+    projects::add_project(&b, &here, &user, &workriver::agents::RoleRows(&b), &new).unwrap();
 }
 
 /// The manager's id, once its row is `idle`.
@@ -605,9 +605,9 @@ fn records(c: &rusqlite::Connection) -> Vec<String> {
 }
 
 /// The tables that are not the records the generator makes, and never were among those
-/// digested: the store's own (`meta`), a process's memory of its sidecars (positions and
-/// streaks), the tokens (secrets drawn at random) and the test stand's flags.
-const NOT_RECORDS: &[&str] = &["agent_position", "agent_stuck", "meta", "stand_flag", "token"];
+/// digested: the store's own (`meta`), a process's memory of its sidecars (positions), the
+/// tokens (secrets drawn at random) and the test stand's flags.
+const NOT_RECORDS: &[&str] = &["agent_position", "meta", "stand_flag", "token"];
 
 /// What [`earlier_rows`] leaves out: the kinds of records the generator came to write after
 /// the rows it pins were made, and the columns added since. A slice that adds a kind adds
@@ -749,48 +749,80 @@ fn earlier_rows(data: &Path) -> BTreeMap<String, String> {
 /// under `auto`): `project` lost `approvals` and the empty `project_machine` is gone. The
 /// project rows written now, with that column put back as the generator gave it (`ask`, then
 /// `auto`), give the digest pinned before.
+/// Pinned again when a turn's end lost the two fields nobody read (services.md 11.3 step 4
+/// (h)): the output files' `turn` rows lost `stopped_by` and `posts`. Compared with the
+/// generator before it, row by row: those two keys of the ended turns' bodies are the only
+/// difference.
+/// Pinned again when a role's row came to be made with its project or its intent (data.md
+/// 6.1): each made row draws an id from the run's stream, so every later id moved (and the
+/// output files' keys, made of agent ids; their digests are the same). Compared with the
+/// generator before it, ids blanked: every table holds the same rows but `agent`, where each
+/// teamlead's row is made when its intent is (an earlier `created_at`), and the four intents
+/// never delegated have their teamlead's row, `closed` at start 0.
+/// Pinned again when "its harness cannot be used now" became a fact beside the state
+/// (runtime.md 6): `agent` lost `quota_until` and has `unusable_reason` and `unusable_since`,
+/// `machine_harness` lost `quota` and `quota_until`. Compared with the generator before it on
+/// the columns both have: every row of every table is the same; the columns gone held
+/// nothing but `ok` and null, the new ones hold null.
+/// Pinned again when the agent's file got its `entry` table (sidecar.md 4.1): each output
+/// file has it, empty (the generator writes no entry yet); every other digest is the same.
+/// Pinned again when "closed by the user" came to be read from the start counters (data.md
+/// 6.1): `delivery` lost `closed_try` and `intent` lost `human_try`. Compared with the
+/// generator before it on the columns both have, ids blanked: every row of every table is
+/// the same; the columns gone held 0 (each of the 20 closes, all workriver's, and every
+/// intent) and null. The generator writes no close of the user's, so no mark moved.
+/// Pinned again when delivery came to be given and stated by the entries (delivery.md R2, R6):
+/// `delivery` lost `recipient`, `project_id`, `intent_id` and `at_message` and has
+/// `begun_at`; the output files lost `action`, the `outcome` and `used` rows, and have their
+/// entries. Compared with the generator before it, column by column on the columns both
+/// have: the same 151 rows by their ids; `handed` is `begun` (5), the 145 in effect and the
+/// one waiting are as they were; a message's `by` is empty (its sender is its author) and
+/// its `generation` is the one its entry states (1, for the 130 begun or in effect); the 20
+/// closes have the order number of their kind (100, not 0). Each file's events are the same
+/// rows in the same order without the 84 `outcome` and `used` rows (a prompt's row names its
+/// `id`, not its `action`), and each action is an entry of the same id, ended `effect`.
 const DEMO_17_BEFORE_TODOS: &[(&str, &str)] = &[
-    ("file/019b76df-1027-7003-9e2d-990293127cf3/action", "5 08b4d5b5bb7d0d6e441dc8eef36b927b52f5c02532ac402f2a888bb67be98e46"),
-    ("file/019b76df-1027-7003-9e2d-990293127cf3/event", "74 e461307c3f2226f23566fe23195d1aec952b7c287885b497084b0d3c73698d1b"),
-    ("file/019b76df-1027-7003-9e2d-990293127cf3/sqlite_sequence", "1 142aef001756e8693a4057a3b2883eaa3ff56d34f1ad0d4feaf968838e11565f"),
-    ("file/019b76e3-5ea2-7004-9f6d-7c613c2f1e06/action", "5 52c244529a872fe8a602b5e44b56c77c97844f35dad00c0a4d34c9959b551712"),
-    ("file/019b76e3-5ea2-7004-9f6d-7c613c2f1e06/event", "78 ed62b9dcf7a96dad0f73cdddbe0eff58d2d82bf782eaf770a41350179e19657d"),
-    ("file/019b76e3-5ea2-7004-9f6d-7c613c2f1e06/sqlite_sequence", "1 39316f6b0799356f0362ed3b91a12162892cd099cd645ac75e4f337382721785"),
-    ("file/019b7724-5759-7001-b068-479f9f999863/action", "7 0657a34d6527d4057a60d78c2bff9c2ba695a226008e00f7185caad8a825fe62"),
-    ("file/019b7724-5759-7001-b068-479f9f999863/event", "91 9f3af0751f17dd0f7e8d733766f305d011f26c3345fc9d2099b4a9f79941985f"),
-    ("file/019b7724-5759-7001-b068-479f9f999863/sqlite_sequence", "1 a76b6616087b4e6e3e5a40b890f675fa090290bf82cb44576e6d58ebea248e6c"),
-    ("file/019b888c-5e60-7001-921f-e60eb34a52f8/action", "8 e51e9bf6946e58f7bc6a873716f4f2c906c28640364305d40adbc15dca826d21"),
-    ("file/019b888c-5e60-7001-921f-e60eb34a52f8/event", "118 27c4aae16913358d3596a558044e3e018f65e69341a2a3a76ba4057e3f0350fc"),
-    ("file/019b888c-5e60-7001-921f-e60eb34a52f8/sqlite_sequence", "1 5eb1bf3c7e2be8a7381095e4512f00c32014e9c7d80470ada69cfa398d8fd1b9"),
-    ("file/019b888c-5e60-7002-9662-73a3f88a687f/action", "5 557b32ae94be9f915c9ece3543f713df37c99e78d621955d129346f0824ceaed"),
-    ("file/019b888c-5e60-7002-9662-73a3f88a687f/event", "80 fe87dc22674789c7c57470804623ff9c635838fe0d5a9846ea33f37eb1fd4135"),
-    ("file/019b888c-5e60-7002-9662-73a3f88a687f/sqlite_sequence", "1 164ae874403ec54898a3e4632b2437b6fbb607b2605c6c43d13e327a96ca1a0b"),
-    ("file/019b9164-84d9-7001-954c-465de9112e38/action", "8 d0246e3b2f0ec84c9c2515c650978d93779879028b112d3e6fd02c800a81cd2b"),
-    ("file/019b9164-84d9-7001-954c-465de9112e38/event", "121 d1e83ac52169c1acf4f29f103aaa35c670a987d6e328ca2bc3161910043682eb"),
-    ("file/019b9164-84d9-7001-954c-465de9112e38/sqlite_sequence", "1 0539f31744736ebd8002e61b7ab5318c0b1872ac87d7e308150e8760576279d7"),
-    ("file/019b9164-84d9-7002-9b41-dabc81b516d4/action", "5 95238511ec5cb54a4edebd09ebd7f533a567a1f63eac71a0c4e225cd2469ea9b"),
-    ("file/019b9164-84d9-7002-9b41-dabc81b516d4/event", "78 0e042a27726bb057bb46a450b7531077da6470f49c5c0da4468159ead531ca04"),
-    ("file/019b9164-84d9-7002-9b41-dabc81b516d4/sqlite_sequence", "1 39316f6b0799356f0362ed3b91a12162892cd099cd645ac75e4f337382721785"),
-    ("store/agent", "30 7d4e493dce1123ae17c92e1fd6c9a753681df32af5b40eb65eeb35ca486c9936"),
+    ("file/019b76df-1027-7001-b7cb-b7b134d86198/entry", "5 7c2bfc8c86a47c205ec1e96235eeb193e50c921e466691a17c647961681ed68e"),
+    ("file/019b76df-1027-7001-b7cb-b7b134d86198/event", "64 439796618d58640f7c90cb29f24f8ce3c3221371a786d3904c2298f89cfc5c1a"),
+    ("file/019b76df-1027-7001-b7cb-b7b134d86198/sqlite_sequence", "1 6ec1dc720207b01b7ed69cbae3fb2a81bad2fa8ad7bf69f2de43273beb5fa05d"),
+    ("file/019b76e3-5ea2-7001-bfb7-059fd7d13107/entry", "5 cf41bf7fa113c5becd11685544236a0d1171df2ac113a06cac6b85236ece3731"),
+    ("file/019b76e3-5ea2-7001-bfb7-059fd7d13107/event", "68 b117d5aff998c4f398eed72b4ae78b03c3511b299998d54d7ac177e891d3efc9"),
+    ("file/019b76e3-5ea2-7001-bfb7-059fd7d13107/sqlite_sequence", "1 69620e62e3ef506f4aa90f782f903d69bd6c3e6a98d810bf82de025974ff8596"),
+    ("file/019b76e3-5ea2-7006-9c85-649b41efeb30/entry", "7 43b2ca00ff3302b4ab861412397d37e1957872ffc5a62e9d9f5e898ba059c258"),
+    ("file/019b76e3-5ea2-7006-9c85-649b41efeb30/event", "79 4f041a3892925f31b095e2a065567a2b1f1f9cbb53dbf093d13eb2dca2f2796a"),
+    ("file/019b76e3-5ea2-7006-9c85-649b41efeb30/sqlite_sequence", "1 e58f3f74a0ca7e68b6e570953bcc4dc83825450547c26059d44fa3c961327a15"),
+    ("file/019b885f-3322-7001-9662-73a3f88a687f/entry", "8 6ba214c7300c70328f968062d0f832a463c9a4697e14e4f720aac70f1f1ff66f"),
+    ("file/019b885f-3322-7001-9662-73a3f88a687f/event", "102 7da9f76fb9efc32ad04da8f4f077aac361f49ad4488a20d9e7eea118936840c0"),
+    ("file/019b885f-3322-7001-9662-73a3f88a687f/sqlite_sequence", "1 322d5462c1dfebedfdd9a406ca6f403cf5b283c81d46a185d85928a7bb61a572"),
+    ("file/019b888c-5e60-7001-9e9e-18344e0da358/entry", "5 d7a5cb3cb03b5489110063abd58635d63feb9b01ff775cd5cf92598e0240a11b"),
+    ("file/019b888c-5e60-7001-9e9e-18344e0da358/event", "70 21fb0d813882229d55a47c0228a2aacc4307207dc2fad4bdff713328ea15edb5"),
+    ("file/019b888c-5e60-7001-9e9e-18344e0da358/sqlite_sequence", "1 482dd2337f2a329d4062c452fad9a5fa548ef6de41539649bcde90065d70530b"),
+    ("file/019b911d-1d62-7001-9b41-dabc81b516d4/entry", "8 62c948faf26f8192d5e35de4ec99399c8e23e11f7500dd462c6d526976060e7e"),
+    ("file/019b911d-1d62-7001-9b41-dabc81b516d4/event", "105 cb405e52c499558eec1aa460f603701a4ec2bc0f4ba8dafc4aac788e137c1d39"),
+    ("file/019b911d-1d62-7001-9b41-dabc81b516d4/sqlite_sequence", "1 2ae430d9afcfd05a9f098e6a5eb2c54863c81c90c97c374ad067b655d120a021"),
+    ("file/019b9164-84d9-7001-8925-d25d8ee019a4/entry", "5 d3979545aec333f175aae41b41fc45b90c9cf99e3cfe4298db0891b2369bc380"),
+    ("file/019b9164-84d9-7001-8925-d25d8ee019a4/event", "68 64377dc455b5a1194148475eb4130108930429871bbda25995163cf629f6ca99"),
+    ("file/019b9164-84d9-7001-8925-d25d8ee019a4/sqlite_sequence", "1 69620e62e3ef506f4aa90f782f903d69bd6c3e6a98d810bf82de025974ff8596"),
+    ("store/agent", "34 0aa14e031686254cd2a5fbec9eeb261d118d11065b9b15ae5f794bb0b3b94cb5"),
     ("store/chat_read", "2 074a1c669a345a5881123336d9751451be4bdd4d8fb841570f31c7bbccccbf94"),
     ("store/counter", "1 7b9cb0daf314bb1ac7a500a459b84eabee818d17d8d0c459f83e6ecdf78beb6d"),
-    ("store/delivery", "151 d5ed18a66fea8770b7cf1a309d3adc34c07081d3a6232458b51acd4234260201"),
-    ("store/evidence", "16 5812c11058f63df2ebeffac9c824facc5fd5fd2c3846d8d77b72ea14e3240cbb"),
-    ("store/finding", "50 6aa40f9563c6d1c1e00c64dc417f7686722dcf9fe9630f84d827e1883a65c114"),
-    ("store/intent", "8 77edb04abfd71aba8239b8e8df28d98205ed69e0eda0664633454d8e7be0ef17"),
-    ("store/line", "14 3d82adcc885746da04ea8c0cda6ef9c31ad788c08f0409fbff00b81436360687"),
+    ("store/delivery", "151 38689b027d1bef30ac339489ac721ba662c9423116eecbba3d983664d26ba9bf"),
+    ("store/evidence", "16 8c3834da9da116d3005608bcbcc21c9a4db8df69540e2d7fef188c73bb5f7d42"),
+    ("store/finding", "50 a6d546454da037499493f00e93701edb860325d673cd986785ce9e6cd4f2230c"),
+    ("store/intent", "8 ce567c93a24144e2ba4f33342606eacb5a92ecd044d8356ecc20a93be3e37caf"),
+    ("store/line", "14 88a779f356aaece59601d9183341244734a9be0a0b0ff9c3a743b006ee0c54b4"),
     ("store/machine", "2 243a101a4d539176c13178949f8af86aba1cf794e32bc75442c8b75b983c2fd4"),
-    ("store/machine_harness", "0 b569640860515c513db6ffba2ac983d1f584a3cccd790eeb902a5e40a4a49ee6"),
-    ("store/merge_request", "4 cf1581962af847922b310e611d07a5edfc75b3d289bdf512e9cf6841e3b06b35"),
-    ("store/merge_result", "4 eceab1afba2818e9d5254c6ea8f2c6e28e9b045d9af0e2dc2694b4d3bb21b647"),
-    ("store/message", "400 ecff4922b8159945c0e8e5142312f980c62a9410bef7df155b43a8adeffad20b"),
+    ("store/machine_harness", "0 83665d68d527edc24e61a0fa6772ebedd64f81b1b21e3831fa2a7b671c282c76"),
+    ("store/merge_request", "4 56205a4f388a339686f87852b7c36943cc97fdaa8a1335eb2f04a7868e0ecc9f"),
+    ("store/merge_result", "4 a37cd44b5cd7a6b63460d2ae806f04cf16b09e2b36dd6dceb259c568562b7f7c"),
+    ("store/message", "400 0059e4c1319411f5359a3b644bcef1b3ea74da6ee5ee4458d0eb4894a7157ae8"),
     ("store/note", "0 0bb5e864c14bf4ffc6f9ffb1bb1a3c672732fb22ac12c0954709b72b698befd6"),
     ("store/project", "2 e295245d16c85166723c800cb3ec844adf29fda1ea7a09eef28fcf666e648ef0"),
     ("store/reminder", "0 dc290a8e49d711500b631084284873d9854e05e3083d0ae09cb34eec1c0ca6ff"),
-    ("store/repository", "5 955856dd8961c902b2bfa1cb2165f52e8c7583d2b47948ebfed2d6987b17f9fa"),
-    ("store/task", "60 4bb9a1ca8a1f1462cec56d2006e909ec729971365d27feaeb916fb53c08767e9"),
-    ("store/task_dep", "28 53523b5d8e4da72c2143f908af743ee326f9994563b3f5c7a1f8eb4f95976a4c"),
-    ("store/team", "6 57cbff7a335ea457397c45c183dd2128af367023b7f14fcb482723ed57673363"),
+    ("store/repository", "5 e7e3fa34c3a2d2323f577c19f7bffcfaa33d4abe2a7e6530381eec41e082b5fe"),
+    ("store/task", "60 2dff191a2d611bf176ea12af56fe2a01c77df115946592157f17620dfa265dca"),
+    ("store/task_dep", "28 062ccf900a0df14eec22ff672419dcfc96032e6a4b9467ed381b4d2400ae7713"),
+    ("store/team", "6 af3ca97c7e75fb75f98899e21f91f25d211e6369edda449fca4ae0caf268b837"),
 ];
 
 /// A kind added to the generator moves no row of the kinds before it (the module's rule):
@@ -911,7 +943,8 @@ fn has_shape(data: &Path, want: &Shape) {
     assert_eq!(n("SELECT COUNT(*) FROM finding"), want.findings);
     assert_eq!(n("SELECT COUNT(*) FROM message"), want.messages + want.todos.2);
     assert_eq!(n("SELECT COUNT(*) FROM message WHERE record_kind IS NOT 'todo'"), want.messages);
-    assert_eq!(n("SELECT COUNT(*) FROM agent"), want.agents);
+    // The agents ever started: a role's row never started (start 0) is not one.
+    assert_eq!(n("SELECT COUNT(*) FROM agent WHERE generation > 0"), want.agents);
     // Long channels and threads, the longest first.
     let (more, over) = want.channels_over;
     let channels = list(&format!("SELECT COUNT(*) AS k FROM message WHERE intent_id IS NOT NULL AND thread_root IS NULL GROUP BY intent_id ORDER BY k DESC LIMIT {}", more + 1));
@@ -1030,7 +1063,7 @@ fn the_store_opens_what_seed_wrote() {
         let shown = b.read(|v| workriver::work::intent(&b, v, &intent)).unwrap().expect("its intent");
         assert_eq!(shown.id, intent);
         let b = Arc::new(b);
-        let chat = Chat::new(Arc::clone(&b), |b: &Sqlite, v: &workriver_store::View<'_>, i: &IntentId| workriver::work::team_of(b, v, i).map(|r| r.map(|t| t.map(|(project, _)| project))));
+        let chat = Reader::<Sqlite>::reader(Arc::clone(&b), |b: &Sqlite, v: &workriver_store::View<'_>, i: &IntentId| workriver::work::team_of(b, v, i).map(|r| r.map(|t| t.map(|(project, _)| project))));
         let page = b
             .read(|v| {
                 let scope = access::chat::scope(&user.principal(v).unwrap()).unwrap();
@@ -1140,7 +1173,9 @@ fn serve_on_a_seeded_demo_starts_its_agents_again_and_settles() {
             rows = now;
             assert!(Instant::now() < deadline, "mask {mask:o}: {:?}\n{}", agents_now(&data), serve.log());
         }
-        assert_eq!(one::<i64>(&peek(&data), "SELECT COUNT(*) FROM agent WHERE state = 'closed'"), 20);
+        assert_eq!(one::<i64>(&peek(&data), "SELECT COUNT(*) FROM agent WHERE state = 'closed' AND generation > 0"), 20);
+        // The teamleads of the intents never delegated: their rows, never started, stay so.
+        assert_eq!(one::<i64>(&peek(&data), "SELECT COUNT(*) FROM agent WHERE generation = 0"), 4);
         // Settled: no agent row changes for five seconds more, nothing is refused or retried.
         std::thread::sleep(Duration::from_secs(5));
         assert!(rows == agent_rows(&data), "mask {mask:o}: an agent row changed\n{}", serve.log());
@@ -1242,28 +1277,27 @@ fn an_agents_row_and_its_output_file_tell_one_history() {
         assert_eq!((last, last_ended), (turn, ended), "agent {id}");
         // The kinds of such a history.
         let kinds = q("SELECT DISTINCT kind FROM event ORDER BY kind");
-        for k in ["launch", "state", "prompt", "outcome", "turn", "reasoning", "delta", "message", "used", "tool", "notice", "compacted", "frame", "other"] {
+        for k in ["launch", "state", "prompt", "turn", "reasoning", "delta", "message", "tool", "notice", "compacted", "frame", "other"] {
             assert!(kinds.iter().any(|x| x == k), "agent {id}: no {k} in {kinds:?}");
         }
         // Each ended turn with its usage and whole diff; a file's change with its diff.
         assert_eq!(one::<i64>(&f, "SELECT COUNT(*) FROM event WHERE kind = 'turn' AND json_extract(body, '$.phase') = 'ended' AND (json_extract(body, '$.diff') IS NULL OR json_extract(body, '$.usage') IS NULL)"), 0);
         assert!(one::<i64>(&f, "SELECT COUNT(*) FROM event WHERE kind = 'tool' AND json_extract(body, '$.tool') = 'file' AND json_extract(body, '$.diff') IS NOT NULL") > 0);
-        // Each prompt's action has its outcome's row.
-        assert_eq!(one::<i64>(&f, "SELECT COUNT(*) FROM action a WHERE a.kind = 'prompt' AND NOT EXISTS (SELECT 1 FROM event e WHERE e.seq = a.seq AND e.kind = 'outcome')"), 0);
+        // Each prompt has its entry, ended in effect: the model's first output came.
+        assert_eq!(one::<i64>(&f, "SELECT COUNT(*) FROM event e WHERE e.kind = 'prompt' AND NOT EXISTS (SELECT 1 FROM entry n WHERE n.id = json_extract(e.body, '$.id') AND n.state = 'ended' AND n.result = 'effect')"), 0);
         // How it ended.
         let end = q("SELECT kind FROM event ORDER BY seq DESC LIMIT 1").remove(0);
         match state.as_str() {
             "closed" => {
                 closed_files += 1;
                 assert_eq!(end, "closed", "agent {id}");
-                // Its close: the action's outcome is the closed row, and the close's delivery
-                // is carried out on the side that keeps it.
-                let action: String = f.query_row("SELECT a.id FROM action a JOIN event e ON e.seq = a.seq WHERE a.kind = 'close' AND e.kind = 'closed'", [], |r| r.get(0)).unwrap();
-                let thing = action.strip_prefix("close:").unwrap();
+                // Its close: the entry ended in effect, and the close's delivery row says so.
+                let entry: String = f.query_row("SELECT id FROM entry WHERE kind = 'close' AND state = 'ended' AND result = 'effect'", [], |r| r.get(0)).unwrap();
+                let thing = entry.strip_prefix("close:").unwrap();
                 assert_eq!(one::<String>(&c, &format!("SELECT state FROM delivery WHERE thing_id = '{thing}' AND agent_id = '{id}' AND kind = 'close'")), "effect");
             }
             "stopped" => assert_eq!(end, "stopped", "agent {id}"),
-            _ => assert!(end == "state" || end == "used" || end == "delta", "agent {id} {state}: ends with {end}"),
+            _ => assert!(end == "state" || end == "delta", "agent {id} {state}: ends with {end}"),
         }
         files += 1;
     }
@@ -1361,7 +1395,7 @@ fn chats_reads_on_the_longest_channel() {
     let facts = TestFacts::default();
     let user = user(&b, &facts);
     let b = Arc::new(b);
-    let chat = Chat::new(Arc::clone(&b), |b: &Sqlite, v: &workriver_store::View<'_>, i: &IntentId| workriver::work::team_of(b, v, i).map(|r| r.map(|t| t.map(|(project, _)| project))));
+    let chat = Reader::<Sqlite>::reader(Arc::clone(&b), |b: &Sqlite, v: &workriver_store::View<'_>, i: &IntentId| workriver::work::team_of(b, v, i).map(|r| r.map(|t| t.map(|(project, _)| project))));
     let scope: Scope = b.read(|v| Ok::<_, workriver_unit::Fault>(access::chat::scope(&user.principal(v).unwrap()).unwrap())).unwrap();
     let place = Place { channel: Channel::Intent(IntentId::parse(&longest).unwrap()), root: None };
     let median = |f: &dyn Fn() -> usize| -> (Duration, usize) {
@@ -1452,7 +1486,7 @@ fn chats_reads_on_the_longest_channel() {
     long_threads_beside(&data, &thread_root, 20, 320);
     let b = open(&data);
     let b = Arc::new(b);
-    let chat = Chat::new(Arc::clone(&b), |b: &Sqlite, v: &workriver_store::View<'_>, i: &IntentId| workriver::work::team_of(b, v, i).map(|r| r.map(|t| t.map(|(project, _)| project))));
+    let chat = Reader::<Sqlite>::reader(Arc::clone(&b), |b: &Sqlite, v: &workriver_store::View<'_>, i: &IntentId| workriver::work::team_of(b, v, i).map(|r| r.map(|t| t.map(|(project, _)| project))));
     let thread_place = Place { channel: Channel::Intent(IntentId::parse(&thread_intent).unwrap()), root: None };
     let page = median(&|| {
         b.read(|v| {

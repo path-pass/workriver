@@ -180,13 +180,13 @@ fn ms(t: &std::time::SystemTime) -> u64 {
 }
 
 /// A harness row of a machine (R3): what was found, its version, the behaviour test's result
-/// and the quota as last seen.
+/// and when its quota was last seen used up.
 fn harness(h: &Harness) -> Value {
     json!({
         "harness": h.harness, "installed": h.installed(), "path": h.path, "version": h.version, "models": h.models,
         "seen_at_ms": ms(&h.seen_at), "passed_version": h.passed_version, "check_result": h.check_result,
-        "check_summary": h.check_summary, "checked_at_ms": h.checked_at.as_ref().map(ms), "quota": word(&h.quota),
-        "quota_until": h.quota_until, "quota_seen_at_ms": h.quota_seen_at.as_ref().map(ms),
+        "check_summary": h.check_summary, "checked_at_ms": h.checked_at.as_ref().map(ms),
+        "quota_seen_at_ms": h.quota_seen_at.as_ref().map(ms),
     })
 }
 
@@ -204,8 +204,9 @@ pub fn intent(i: &Intent) -> Value {
     })
 }
 
-pub fn team(t: &Team) -> Value {
-    json!({"id": t.id.as_str(), "intent": t.intent.as_str(), "machine": t.machine.as_str(), "state": word(&t.state), "lead": opt(&t.lead), "tried": t.tried, "fail_reason": t.fail_reason, "handoff": opt(&t.handoff)})
+/// A team, with `lead`, its intent's teamlead: the role's row, read by its role ([`super::team::lead_of`]).
+pub fn team(t: &Team, lead: &ids::AgentId) -> Value {
+    json!({"id": t.id.as_str(), "intent": t.intent.as_str(), "machine": t.machine.as_str(), "state": word(&t.state), "lead": lead.as_str(), "tried": t.tried, "fail_reason": t.fail_reason, "handoff": opt(&t.handoff)})
 }
 
 pub fn line(l: &Line) -> Value {
@@ -270,17 +271,19 @@ pub fn merge_request(v: &MergeView) -> Value {
 /// Never what its close found: the processes it ended, left alive or could not tell are
 /// R19's part ([`agent_parts`]), present only for a principal R19 allows.
 pub fn agent(a: &Agent) -> Value {
-    let by = match &a.started_by {
+    // A role's row never started has no starter (data.md 6.1).
+    let by = a.start.as_ref().map(|s| match &s.started_by {
         By::Human => json!({"kind": "user"}),
         By::Agent(id) => json!({"kind": "agent", "agent": id.as_str()}),
         By::Workriver => json!({"kind": "workriver"}),
-    };
+    });
     let since = a.state_since.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
     json!({
-        "id": a.id.as_str(), "machine": a.machine.as_str(), "project": a.project.as_str(), "intent": opt(&a.intent),
-        "role": word(&a.role), "name": a.name, "harness": a.harness, "model": a.model, "runs_model": a.runs_model,
+        "id": a.id.as_str(), "machine": opt(&a.machine), "project": a.project.as_str(), "intent": opt(&a.intent().cloned()),
+        "role": word(&a.role()), "name": a.name, "harness": a.start.as_ref().map(|s| &s.harness), "model": a.start.as_ref().and_then(|s| s.model.as_ref()), "runs_model": a.runs_model,
         "runs_version": a.runs_version, "generation": a.generation, "turn": a.turn, "state": word(&a.state),
-        "state_since_ms": since, "quota_until": a.quota_until, "started_by": by, "closed_generation": a.closed_generation,
+        "state_since_ms": since, "unusable_reason": a.unusable_reason,
+        "unusable_since_ms": a.unusable_since.as_ref().map(ms), "started_by": by, "closed_generation": a.closed_generation,
         "start_error": a.start_error, "blind": opt(&a.blind),
     })
 }

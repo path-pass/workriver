@@ -10,10 +10,10 @@ use std::sync::{Arc, Mutex};
 
 use tempfile::TempDir;
 use workriver::access::{self, AgentRef, AgentRow, BlindTask, Bound, Caller, Connection, Error, Facts, Principal, Role, Standing, Who};
-use workriver::agents::AgentObjects;
-use workriver::delivery::{ChatNotices, Deliveries};
+use workriver::agents::AgentThings;
+use workriver::delivery;
 use workriver::ids::{AgentId, Fresh, IntentId, MachineId, MessageId, ProjectId};
-use workriver_chat::Chat;
+use workriver_chat::{Chat, Reader, TeamOf};
 use workriver::projects::{self, Here, Machine, ProjectView, Repository, Todo};
 use workriver_store::rusqlite;
 use workriver_store::{Schema, Sqlite, View};
@@ -29,7 +29,6 @@ pub mod stand;
 pub mod world;
 pub mod deliver;
 pub mod daemon;
-pub mod doc;
 pub mod procs;
 
 pub use workriver::dev::stand::Stand;
@@ -113,29 +112,34 @@ pub struct Node {
     pub facts: &'static TestFacts,
     /// The stand-ins for the modules not built yet, over this node's database.
     pub stand: &'static Stand,
-    /// Chat over this node's backend, with `work`'s `team_of`, as `node` puts it together.
+    /// Chat over this node's backend, with `work`'s `team_of`, as `node` puts it together: it
+    /// writes each post's delivery row through `delivery`.
     pub chat: &'static Chat<Sqlite>,
-    /// `work`'s and `merges`' posts through `chat`, each message's delivery row written by
-    /// `delivery` over the objects as `node` resolves them, or over a test's own model
-    /// ([`Node::deliver_with`]).
+    /// `work`'s and `merges`' posts through `chat`.
     pub posts: &'static workriver::work::ChatPosts<'static, Sqlite>,
     pub merge_posts: &'static workriver::merges::ChatPosts<'static, Sqlite>,
 }
 
-/// `delivery` as `node` puts it together over a store: the agents' objects of machine `me`
-/// and the notices through chat.
-fn deliveries(b: &'static Sqlite, chat: &'static Chat<Sqlite>, stand: &'static Stand, me: &MachineId) -> &'static Deliveries<'static, Sqlite> {
-    let me: &'static MachineId = Box::leak(Box::new(me.clone()));
-    let objects = Box::leak(Box::new(AgentObjects { b, me, others: stand }));
-    let notices = Box::leak(Box::new(ChatNotices { b, chat, facts: stand }));
-    Box::leak(Box::new(Deliveries { b, chat, objects, notices, facts: stand }))
+/// Posts `text` to `to` through the entrance chat has for it, as a route does: chat writes
+/// the delivery of one to an agent or a role.
+pub fn post_to(chat: &Chat<Sqlite>, u: &mut <Sqlite as Backend>::Unit<'_>, scope: &workriver_chat::Scope, place: workriver_chat::Place, text: &str, to: workriver_chat::Recipient) -> workriver_chat::Result<MessageId> {
+    use workriver_chat::{Addressee, Quiet, Recipient};
+    match to {
+        Recipient::Human => chat.post_quiet(u, scope, place, text, Quiet::Human, None),
+        Recipient::Agent(a) => chat.post_to(u, scope, place, text, Addressee::Agent(a), None),
+        Recipient::Manager => chat.post_to(u, scope, place, text, Addressee::Manager, None),
+        Recipient::Teamlead => chat.post_to(u, scope, place, text, Addressee::Teamlead, None),
+    }
 }
+
+/// `work`'s answer to "which project has this intent", as `node` gives it to chat.
+pub const TEAM_OF: TeamOf<Sqlite> = |b, v, i| workriver::work::team_of(b, v, i).map(|r| r.map(|t| t.map(|(project, _)| project)));
 
 type Posts = (&'static workriver::work::ChatPosts<'static, Sqlite>, &'static workriver::merges::ChatPosts<'static, Sqlite>);
 
-/// `work`'s and `merges`' posts over `deliveries`.
-fn posts(b: &'static Sqlite, chat: &'static Chat<Sqlite>, deliveries: &'static Deliveries<'static, Sqlite>) -> Posts {
-    (Box::leak(Box::new(workriver::work::ChatPosts { b, chat, deliveries })), Box::leak(Box::new(workriver::merges::ChatPosts { b, chat, deliveries })))
+/// `work`'s and `merges`' posts through `chat`.
+fn posts(b: &'static Sqlite, chat: &'static Chat<Sqlite>) -> Posts {
+    (Box::leak(Box::new(workriver::work::ChatPosts { b, chat })), Box::leak(Box::new(workriver::merges::ChatPosts { b, chat })))
 }
 
 impl Node {
@@ -144,28 +148,23 @@ impl Node {
         let me = mid(machine);
         let shared = Arc::new(Sqlite::open(&dir.path().join("workriver.sqlite"), &schema()).unwrap());
         let b: &'static Sqlite = Box::leak(Box::new(Arc::clone(&shared)));
-        let chat: &'static Chat<Sqlite> = Box::leak(Box::new(Chat::new(shared, |b: &Sqlite, v: &View<'_>, i: &IntentId| workriver::work::team_of(b, v, i).map(|r| r.map(|t| t.map(|(project, _)| project))))));
-        let stand: &'static Stand = Box::leak(Box::new(Stand::new(b, chat, dir.path().to_path_buf())));
-        let (posts, merge_posts) = posts(b, chat, deliveries(b, chat, stand, &me));
+        let stand = Node::stand(b, Box::leak(Box::new(Reader::<Sqlite>::reader(Arc::clone(&shared), TEAM_OF))), dir.path());
+        // `delivery` as `node` puts it together.
+        let things: &'static AgentThings<'static, Sqlite> = Box::leak(Box::new(AgentThings { b, others: stand }));
+        let chat: &'static Chat<Sqlite> = Box::leak(Box::new(Chat::<Sqlite>::new(shared, TEAM_OF, delivery::deliverer(b, things, stand))));
+        let (posts, merge_posts) = posts(b, chat);
         Node { dir, b, me, facts: Box::leak(Box::default()), stand, chat, posts, merge_posts }
     }
 
     /// A node over a store another assembly opened (`workriver::node`'s, in the process
-    /// tests): its data directory, its store and chat, the stand-in it was given, and its
-    /// `delivery`.
-    pub fn over(dir: TempDir, me: MachineId, b: &'static Sqlite, chat: &'static Chat<Sqlite>, stand: &'static Stand, deliveries: &'static Deliveries<'static, Sqlite>) -> Node {
-        let (posts, merge_posts) = posts(b, chat, deliveries);
+    /// tests): its data directory, its store and chat, and the stand-in it was given.
+    pub fn over(dir: TempDir, me: MachineId, b: &'static Sqlite, chat: &'static Chat<Sqlite>, stand: &'static Stand) -> Node {
+        let (posts, merge_posts) = posts(b, chat);
         Node { dir, b, me, facts: Box::leak(Box::default()), stand, chat, posts, merge_posts }
     }
 
-    /// The posts of `work` and `merges` write their delivery rows through `deliveries`: a
-    /// world whose objects are a model of the test's own, or the consumer's.
-    pub fn deliver_with(&mut self, deliveries: &'static Deliveries<'static, Sqlite>) {
-        (self.posts, self.merge_posts) = posts(self.b, self.chat, deliveries);
-    }
-
-    /// The stand-in for the modules not built yet, over a store and chat.
-    pub fn stand(b: &'static Sqlite, chat: &'static Chat<Sqlite>, data: &std::path::Path) -> &'static Stand {
+    /// The stand-in for the modules not built yet, over a store, reading chat.
+    pub fn stand(b: &'static Sqlite, chat: &'static Reader<Sqlite>, data: &std::path::Path) -> &'static Stand {
         Box::leak(Box::new(Stand::new(b, chat, data.to_path_buf())))
     }
 
@@ -241,7 +240,7 @@ impl Notices {
 }
 
 pub fn agent(role: Role, project: &ProjectId, intent: Option<&IntentId>, machine: &MachineId) -> AgentRef {
-    AgentRef { id: AgentId::new(), role, project: project.clone(), intent: intent.cloned(), generation: 1, machine: machine.clone() }
+    AgentRef { id: AgentId::new(), role, project: project.clone(), intent: intent.cloned(), generation: 1, machine: Some(machine.clone()) }
 }
 
 /// projects' reads, each in a view of its own.

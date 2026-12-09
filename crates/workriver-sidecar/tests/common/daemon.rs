@@ -12,15 +12,15 @@ use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::http::StatusCode;
-use workriver_sidecar::protocol::{Decoded, FromDaemon, ToDaemon};
+use workriver_sidecar::protocol::{FromDaemon, ToDaemon};
 
 /// What the endpoint saw.
 #[derive(Clone, Debug)]
 pub enum Got {
     Connected(u64),
     Frame(u64, Box<ToDaemon>),
-    /// A frame it could not read, as it came.
-    Unknown(u64, String),
+    /// A frame that does not decode, as it came.
+    Undecodable(u64, String),
     Closed(u64),
     /// An upgrade refused with 401.
     Refused,
@@ -153,8 +153,8 @@ impl Daemon {
                             match m {
                                 Message::Text(t) => {
                                     let _ = got.send(match ToDaemon::decode(&t) {
-                                        Decoded::Known(f) => Got::Frame(conn, Box::new(f)),
-                                        Decoded::Unknown { .. } => Got::Unknown(conn, t.to_string()),
+                                        Ok(f) => Got::Frame(conn, Box::new(f)),
+                                        Err(_) => Got::Undecodable(conn, t.to_string()),
                                     });
                                 }
                                 Message::Close(_) => break,

@@ -8,10 +8,10 @@
 
 use std::fmt;
 
-use workriver_sidecar::protocol::{Decoded, FromDaemon, Hello, ToDaemon};
+use workriver_sidecar::protocol::{FromDaemon, Hello, ToDaemon};
 
 use crate::access::Role;
-use crate::ids::{AgentId, IntentId, ProjectId};
+use crate::ids::{AgentId, IntentId, ProjectId, ThingId};
 
 /// An action id (sidecar.md 3.4): what a sidecar keeps its record by. Its text is the
 /// delivery's ([`crate::delivery::Delivery::action`]) or, for a user's sweep, `order:<id>`;
@@ -335,24 +335,20 @@ impl Swept {
 
 /// What goes into the daemon's one queue (runtime.md 12.1 item 4, 12.8). The entry makes
 /// `Connected` and `Frame` from an authenticated connection, and `Disconnected`; the runtime
-/// sends a child's exit, a sweep's completion and `Look`; `Changed`, `WalkOn` and `LaunchDue`
+/// sends a child's exit, a sweep's completion and `Look`; `Changed`, `Give` and `LaunchDue`
 /// are the daemon's own, and so is `Look` from the shell's timer. `Changed` names no agent: the consumer's pass reads the rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
     /// A sidecar said `hello` on `conn`; its agent and generation are its token's, as the
     /// entry authenticated it, never the frame's word.
     Connected { conn: Conn, agent: AgentId, generation: u32, hello: Box<Hello> },
-    /// A frame that came on `conn` after its `hello`, as the daemon decodes it (sidecar.md
-    /// 3.2). Whose it is, is the binding's.
-    Frame { conn: Conn, frame: Decoded<ToDaemon> },
+    /// A frame that came on `conn` after its `hello`. Whose it is, is the binding's.
+    Frame { conn: Conn, frame: ToDaemon },
     Disconnected { conn: Conn },
     /// A sidecar child this daemon spawned exited.
     ChildExited { agent: AgentId, child: ChildId, generation: u32, error: Option<String> },
     /// Rows were committed: the store's change notice.
     Changed,
-    /// The consumer's walk over what this machine keeps is not at its end: it goes on from
-    /// where it stands (no rows need have changed).
-    WalkOn,
     /// Look at this agent again: the shell's timer after a step of the consumer's own that did
     /// not complete, or the runtime's word after `NotKnown` (sidecar.md 2.6: whatever answered
     /// `NotKnown` owes the next look).
@@ -360,9 +356,9 @@ pub enum Event {
     /// The launch timer of that generation ran out (sidecar.md 2.7).
     LaunchDue { agent: AgentId, generation: u32 },
     Swept(Swept),
-    /// Things arrived for these agents outside the consumer (a command's stop or close): their
-    /// bound sidecars are told `more`.
-    More { agents: Vec<AgentId> },
+    /// A committed unit wrote or voided the delivery of this thing (`tell_on_commits`): it is
+    /// given to its agent's bound sidecar (delivery.md R2).
+    Give { thing: ThingId },
 }
 
 /// The agent runtime (runtime.md 12.8). The daemon's consumer calls it after its unit

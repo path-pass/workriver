@@ -11,8 +11,9 @@ handed over and which turn a message took effect in are the
 is the only writer of a delivery's state. Chat keeps the messages, their places and their
 `pos` in a channel, and answers `delivery`'s questions about a message (`addressed_one`,
 `form`, `place_of`). Chat has no receipt, no delivery table and no hand-over bounds. A post
-to an agent or a role returns what its delivery row is written from (`Posted`), and
-`delivery` writes that row in the post's own unit.
+to an agent or a role (`post_to`) calls the `Deliver` chat was made with, in the post's own
+unit, with what its delivery row is written from (`Addressed`); a post to the user or to
+nobody (`post_quiet`) has none. A `Reader` is a chat made with no `Deliver`, which cannot post.
 
 ## The interface
 

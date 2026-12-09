@@ -1,47 +1,22 @@
-//! `delivery` over a [`World`]: the facts of its objects as a small model the test sets
-//! (what `agents` and `inputs` will answer: an agent's present generation, the closes that
-//! arrived (the delivery rows themselves), the requests that ended, the take-backs of things that are not messages), and its notices
-//! through chat, as `node` will put them together. The world's posts write their delivery
-//! rows through it too.
+//! `delivery` over a [`World`], with its seams as `node` puts them together (`agents`' rows
+//! and the stand-in `inputs`) and its notices through chat. The world's posts write their
+//! delivery rows through it too. A switch makes a unit that reads a thing's place panic.
 
-use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 
-use workriver::delivery::{self, Answer, Deliveries, Delivery, Kind, Object, Objects, Reason, State};
+use workriver::agents::AgentThings;
+use workriver::delivery::{self, Answer, Deliveries, Delivery, State, Things};
 use workriver::ids::{AgentId, ThingId};
-use workriver_chat::Recipient;
-use workriver_store::rusqlite::{self, OptionalExtension};
-use workriver_store::{Sqlite, Unit, View, fault};
+use workriver_chat::{Place, Recipient};
+use workriver_store::{Sqlite, Unit, View};
 use workriver_unit::{Backend, Fault};
 
 use super::world::World;
 
-/// What the objects' owners would answer, as the test sets it.
-#[derive(Default)]
-pub struct Model {
-    /// Each agent's present generation; an agent not here is not on this machine, unless
-    /// `everyone` is set.
-    pub present: HashMap<AgentId, u32>,
-    /// Every agent not in `present` is there at generation 1 (a world whose agents the test
-    /// does not list one by one).
-    pub everyone: bool,
-    /// The generations known closed: a close of one of them is known true at once.
-    pub closed: HashSet<(AgentId, u32)>,
-    /// Requests that ended or were answered.
-    pub ended: HashSet<u64>,
-    /// Turns that ended, of (agent, generation).
-    pub turns_ended: HashSet<(AgentId, u32, u32)>,
-    /// The holder of the teamlead role of the team, and of the manager role, if any.
-    pub teamlead: Option<AgentId>,
-    pub manager: Option<AgentId>,
-}
-
-#[derive(Default)]
-pub struct TestObjects(pub Mutex<Model>, pub Panics);
-
-/// While above 0, the next resolution of an object panics (in the unit that resolves it) and
-/// the count goes down by one: a unit that panics every time.
+/// While above 0, the next read of where a thing is told (a failure's notice) panics, in the
+/// unit that reads it, and the count goes down by one: a unit that panics every time.
 #[derive(Default)]
 pub struct Panics(pub AtomicU32);
 
@@ -49,94 +24,40 @@ impl Panics {
     /// Panics while armed, counting down by one.
     pub fn hit(&self) {
         if self.0.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok() {
-            panic!("the test objects were told to panic as an object is resolved");
+            panic!("the test's things were told to panic as a place is read");
         }
     }
 }
 
-impl TestObjects {
-    pub fn with<T>(&self, f: impl FnOnce(&mut Model) -> T) -> T {
-        f(&mut self.0.lock().unwrap())
-    }
+/// `agents`' things, with the panic switch in front of every place read.
+pub struct Armed {
+    pub things: AgentThings<'static, Sqlite>,
+    pub panics: Panics,
 }
 
-fn agent_of(m: &Model, d: &Delivery) -> Option<AgentId> {
-    match (&d.recipient, &d.agent) {
-        (_, Some(a)) => Some(a.clone()),
-        (Some(Recipient::Agent(a)), _) => Some(a.clone()),
-        (Some(Recipient::Teamlead), None) => m.teamlead.clone(),
-        (Some(Recipient::Manager), None) => m.manager.clone(),
-        _ => None,
-    }
-}
-
-/// Whether a close of that generation arrived and was not withdrawn: its own delivery row,
-/// waiting, handed or carried out (there is no other record of it).
-fn closed_arrived(view: &View<'_>, agent: &AgentId, generation: u32) -> Result<bool, Fault> {
-    view.conn()
-        .query_row(
-            "SELECT 1 FROM delivery WHERE kind = 'close' AND agent_id = ?1 AND generation = ?2 AND state IN ('waiting', 'handed', 'effect') LIMIT 1",
-            rusqlite::params![agent.as_str(), generation],
-            |_| Ok(()),
-        )
-        .optional()
-        .map(|r| r.is_some())
-        .map_err(fault)
-}
-
-impl Objects<Sqlite> for TestObjects {
-    fn object(&self, view: &View<'_>, d: &Delivery) -> Result<Object, Fault> {
-        self.1.hit();
-        let m = self.0.lock().unwrap();
-        let Some(agent) = agent_of(&m, d) else { return Ok(Object::NoHolder) };
-        let Some(present) = m.present.get(&agent).copied().or(m.everyone.then_some(1)) else { return Ok(Object::Gone(vec![Reason::NoTarget])) };
-        let named = d.generation.unwrap_or(present);
-        if d.kind == Kind::Close {
-            return Ok(if m.closed.contains(&(agent.clone(), named)) {
-                Object::Done
-            } else if named != present {
-                Object::Gone(vec![Reason::AgentRestarted])
-            } else {
-                Object::There(agent)
-            });
-        }
-        let mut gone = Vec::new();
-        if closed_arrived(view, &agent, present)? || m.closed.contains(&(agent.clone(), present)) {
-            gone.push(Reason::AgentClosed);
-        }
-        if named != present {
-            gone.push(Reason::AgentRestarted);
-        }
-        if d.request.as_ref().is_some_and(|r| m.ended.contains(r)) {
-            gone.push(Reason::RequestEnded);
-        }
-        if d.kind == Kind::Stop && m.turns_ended.contains(&(agent.clone(), named, d.turn.unwrap_or(0))) {
-            gone.push(Reason::TurnEnded);
-        }
-        if !gone.is_empty() {
-            // A role whose holder is closed has no holder: the message waits unclaimed.
-            if matches!(d.recipient, Some(Recipient::Teamlead | Recipient::Manager)) && gone == [Reason::AgentClosed] {
-                return Ok(Object::NoHolder);
-            }
-            return Ok(Object::Gone(gone));
-        }
-        Ok(Object::There(agent))
+impl Things<Sqlite> for Armed {
+    fn answer(&self, view: &View<'_>, thing: &ThingId) -> Result<Option<Answer>, Fault> {
+        self.things.answer(view, thing)
     }
 
-    fn answer(&self, _: &View<'_>, d: &Delivery) -> Result<Option<Answer>, Fault> {
-        Ok(d.request.as_ref().map(|_| Answer::Option("accept".into())))
+    fn asked_at(&self, view: &View<'_>, thing: &ThingId, agent: &AgentId) -> Result<Place, delivery::Error> {
+        self.panics.hit();
+        self.things.asked_at(view, thing, agent)
     }
 
-    fn start_try(&self, _: &View<'_>, _: &Delivery) -> Result<Option<i64>, Fault> {
-        Ok(None)
+    fn place_for(&self, view: &View<'_>, agent: &AgentId) -> Result<Place, delivery::Error> {
+        self.panics.hit();
+        self.things.place_for(view, agent)
     }
 }
 
 /// A world with `delivery` over it: the objects the test sets and the notices through chat.
 pub struct Keeper {
     pub w: World,
-    pub objects: &'static TestObjects,
+    pub things: &'static Armed,
     pub notices: &'static delivery::ChatNotices<'static, Sqlite>,
+    /// The things the committed units raised to be given, as the store handed them on.
+    pub told: Arc<Mutex<BTreeSet<ThingId>>>,
 }
 
 impl Keeper {
@@ -144,16 +65,15 @@ impl Keeper {
         Keeper::over(World::new())
     }
 
-    /// `delivery` over a world the caller made; the world's posts write their rows through it.
-    pub fn over(mut w: World) -> Keeper {
-        let objects: &'static TestObjects = Box::leak(Box::default());
-        let notices = Box::leak(Box::new(delivery::ChatNotices { b: w.n.b, chat: w.n.chat, facts: w.n.stand }));
-        w.n.deliver_with(Box::leak(Box::new(Deliveries { b: w.n.b, chat: w.n.chat, objects, notices, facts: w.n.stand })));
-        objects.with(|m| {
-            m.present.insert(w.manager.id.clone(), 1);
-            m.manager = Some(w.manager.id.clone());
-        });
-        Keeper { w, objects, notices }
+    /// `delivery` over a world the caller made.
+    pub fn over(w: World) -> Keeper {
+        let things: &'static Armed = Box::leak(Box::new(Armed { things: AgentThings { b: w.n.b, others: w.n.stand }, panics: Panics::default() }));
+        let notices = Box::leak(Box::new(delivery::ChatNotices { b: w.n.b, chat: w.n.chat, facts: w.n.stand, things }));
+        let d: &'static Deliveries<'static, Sqlite> = Box::leak(Box::new(Deliveries { b: w.n.b, chat: w.n.chat, things, notices, facts: w.n.stand }));
+        let told = Arc::new(Mutex::new(BTreeSet::new()));
+        let t = Arc::clone(&told);
+        d.on_given(Box::new(move |things| t.lock().unwrap().extend(things)));
+        Keeper { w, things, notices, told }
     }
 
     /// Record each inserted state and each subsequent change, including intermediate states in one transaction.
@@ -182,7 +102,7 @@ impl Keeper {
     }
 
     pub fn d(&self) -> Deliveries<'_, Sqlite> {
-        Deliveries { b: self.w.n.b, chat: self.w.n.chat, objects: self.objects, notices: self.notices, facts: self.w.n.stand }
+        Deliveries { b: self.w.n.b, chat: self.w.n.chat, things: self.things, notices: self.notices, facts: self.w.n.stand }
     }
 }
 
@@ -194,17 +114,11 @@ pub struct Crew {
 }
 
 impl Keeper {
-    /// A team of this machine with two workers, each at generation 1 in the model.
+    /// A team of this machine with two workers, each at generation 1.
     pub fn crew(&self) -> Crew {
         let team = self.w.team("delivered");
         let (x, _) = self.w.worker(&team, &super::world::model("codex", None));
         let (y, _) = self.w.worker(&team, &super::world::model("codex", None));
-        self.objects.with(|m| {
-            for a in [&x.id, &y.id, &team.lead.id] {
-                m.present.insert(a.clone(), 1);
-            }
-            m.teamlead = Some(team.lead.id.clone());
-        });
         Crew { team, x, y }
     }
 
@@ -226,7 +140,12 @@ impl Keeper {
         self.post_done(intent, root, who, to, text).0
     }
 
-    /// The same, giving what the unit of the post left to do after its commit.
+    /// The things raised since the last look, as the store handed them on after their commits.
+    pub fn told(&self) -> BTreeSet<ThingId> {
+        std::mem::take(&mut *self.told.lock().unwrap())
+    }
+
+    /// The same, giving the things its commit raised.
     pub fn post_done(
         &self,
         intent: &workriver::ids::IntentId,
@@ -234,8 +153,10 @@ impl Keeper {
         who: workriver_chat::Who,
         to: Recipient,
         text: &str,
-    ) -> (workriver::ids::MessageId, delivery::Done) {
-        self.try_post(intent, root, who, to, text).unwrap()
+    ) -> (workriver::ids::MessageId, BTreeSet<ThingId>) {
+        self.told();
+        let m = self.try_post(intent, root, who, to, text).unwrap();
+        (m, self.told())
     }
 
     /// The same, giving the error that rolled the post's unit back. The row is written by the
@@ -247,15 +168,13 @@ impl Keeper {
         who: workriver_chat::Who,
         to: Recipient,
         text: &str,
-    ) -> Result<(workriver::ids::MessageId, delivery::Done), workriver::access::Error> {
-        use workriver_chat::{Channel, Place, Places, Routing, Scope};
+    ) -> Result<workriver::ids::MessageId, workriver::access::Error> {
+        use workriver_chat::{Channel, Place, Places, Scope};
         let n = &self.w.n;
         let scope = Scope { who, read: Places::All, post: Places::All };
         let place = Place { channel: Channel::Intent(intent.clone()), root: root.cloned() };
         n.b.write(|u| {
-            let routing = Routing { recipient: Some(to.clone()) };
-            let posted = n.chat.post(u, &scope, place.clone(), text, routing, None)?;
-            Ok(n.posts.deliveries.arrive_posted(u, posted)?)
+            Ok(super::post_to(n.chat, u, &scope, place.clone(), text, to.clone())?)
         })
     }
 

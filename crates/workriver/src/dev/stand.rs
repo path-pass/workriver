@@ -8,16 +8,16 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use workriver_chat::{self as wc, Chat};
+use workriver_chat::{self as wc, Reader};
 use workriver_store::rusqlite::{self, OptionalExtension, Result as SqlResult};
 use workriver_store::{Sqlite, Unit, View, fault};
 use workriver_unit::{Backend, Fault, FaultKind, Read};
 
-use crate::access::chat::Scope;
+use crate::access::chat::{Place, Scope};
 use crate::access::{AgentRow, BlindTask, Error, Facts, Row};
 use crate::agents::{self, AccessFacts};
-use crate::delivery::{Answer, Delivery, Reason};
-use crate::ids::{AgentId, IntentId, MachineId, MessageId, ProjectId, TaskId};
+use crate::delivery::Answer;
+use crate::ids::{AgentId, IntentId, MachineId, MessageId, ProjectId, TaskId, ThingId};
 use crate::projects::Model;
 use crate::work::{self, AgentFacts};
 
@@ -28,7 +28,8 @@ pub fn v1(conn: &rusqlite::Connection) -> SqlResult<()> {
 
 pub struct Stand {
     pub b: &'static Sqlite,
-    pub chat: &'static Chat<Sqlite>,
+    /// Chat for reading: the stand-in posts nothing.
+    pub chat: &'static Reader<Sqlite>,
     /// The data directory the node's agents work under.
     pub data: PathBuf,
     /// While set, the next `agents::Others::waits_on_user` panics (in the view or unit that
@@ -38,7 +39,7 @@ pub struct Stand {
 }
 
 impl Stand {
-    pub fn new(b: &'static Sqlite, chat: &'static Chat<Sqlite>, data: PathBuf) -> Stand {
+    pub fn new(b: &'static Sqlite, chat: &'static Reader<Sqlite>, data: PathBuf) -> Stand {
         Stand { b, chat, data, panic_once: AtomicBool::new(false) }
     }
 
@@ -84,23 +85,16 @@ impl agents::Others<Sqlite> for Stand {
 
     /// The stand-in `inputs`: an answer is the option a test set (`option:<thing>:<id>`), or
     /// `accept`.
-    fn answer(&self, view: &View<'_>, d: &Delivery) -> Result<Option<Answer>, Fault> {
-        let prefix = format!("option:{}:", d.thing);
+    fn answer(&self, view: &View<'_>, thing: &ThingId) -> Result<Option<Answer>, Fault> {
+        let prefix = format!("option:{thing}:");
         let set: Option<String> = view.conn().query_row("SELECT name FROM stand_flag WHERE substr(name, 1, length(?1)) = ?1", [&prefix], |r| r.get(0)).optional().map_err(fault)?;
-        let option = set.map_or_else(|| "accept".to_string(), |n| n[prefix.len()..].to_string());
-        Ok(d.request.map(|_| Answer::Option(option)))
+        Ok(Some(Answer::Option(set.map_or_else(|| "accept".to_string(), |n| n[prefix.len()..].to_string()))))
     }
 
-    /// The stand-in `inputs`: a request ended (`ended:<n>`) or answered (`answered:<n>`).
-    fn request_gone(&self, view: &View<'_>, d: &Delivery) -> Result<Option<Reason>, Fault> {
-        let Some(r) = d.request else { return Ok(None) };
-        Ok(if self.flag(view, &format!("answered:{r}"))? {
-            Some(Reason::AlreadyAnswered)
-        } else if self.flag(view, &format!("ended:{r}"))? {
-            Some(Reason::RequestEnded)
-        } else {
-            None
-        })
+    /// The stand-in `inputs`: a request is asked where its agent is.
+    fn asked_at(&self, view: &View<'_>, _: &ThingId, agent: &AgentId) -> Result<Option<Place>, Fault> {
+        let Some(a) = agents::agent(self.b, view, agent)? else { return Ok(None) };
+        Ok(Some(agents::place_for(self.b, view, &a)?.0))
     }
 }
 
@@ -111,6 +105,10 @@ impl work::Others<Sqlite> for Stand {
 
     fn agents_of(&self, view: &View<'_>, intent: &IntentId) -> Result<Vec<AgentFacts>, Fault> {
         agents::facts_of(self.b, view, intent)
+    }
+
+    fn teamlead(&self, view: &View<'_>, project: &ProjectId, intent: &IntentId) -> Result<AgentFacts, Fault> {
+        agents::role_facts(self.b, view, project, Some(intent))
     }
 
     fn pending_approval(&self, view: &View<'_>, intent: &IntentId) -> Result<bool, Fault> {
@@ -129,9 +127,13 @@ impl work::Others<Sqlite> for Stand {
         Ok(out)
     }
 
-    fn claim_teamlead(&self, unit: &mut Unit<'_>, project: &ProjectId, intent: &IntentId, lead: &Model, agent: Option<&AgentId>) -> Result<AgentId, Fault> {
+    fn claim_teamlead(&self, unit: &mut Unit<'_>, project: &ProjectId, intent: &IntentId, lead: &Model) -> Result<AgentId, Fault> {
         let machine = self.delegated_to(unit, intent)?;
-        agents::claim_teamlead(self.b, unit, &machine, &self.data, project, intent, lead, agent)
+        agents::claim_teamlead(self.b, unit, &machine, &self.data, project, intent, lead)
+    }
+
+    fn make_teamlead(&self, unit: &mut Unit<'_>, project: &ProjectId, intent: &IntentId) -> Result<AgentId, Fault> {
+        agents::make_role(self.b, unit, project, agents::NewRole::Teamlead(intent))
     }
 
     fn claim_worker(&self, unit: &mut Unit<'_>, row: &Row, project: &ProjectId, intent: &IntentId, new: &work::NewWorker, by: &AgentId, blind: &TaskId) -> Result<AgentId, Error> {

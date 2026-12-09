@@ -86,24 +86,29 @@ export interface Line {
   handoff: string | null
 }
 
-export type AgentState = 'starting' | 'idle' | 'working' | 'blocked' | 'waiting_quota' | 'lost' | 'stopped' | 'closed'
+export type AgentState = 'starting' | 'idle' | 'working' | 'blocked' | 'lost' | 'stopped' | 'closed'
 export type Role = 'manager' | 'teamlead' | 'worker'
 
 export interface Agent {
   id: string
-  machine: string
+  /** None for a teamlead never started (data.md 6.1). */
+  machine: string | null
   project: string
   intent: string | null
   role: Role
   name: string
-  harness: string
+  /** None for a role never started. */
+  harness: string | null
   model: string | null
   generation: number
   turn: number | null
   state: AgentState
   state_since_ms: number
-  quota_until: string | null
-  started_by: { kind: 'user' } | { kind: 'agent'; agent: string } | { kind: 'workriver' }
+  /** That its harness cannot be used now, why and since when: a fact beside the state (runtime.md 6). */
+  unusable_reason: 'quota' | 'sign_in' | null
+  unusable_since_ms: number | null
+  /** None for a role never started. */
+  started_by: { kind: 'user' } | { kind: 'agent'; agent: string } | { kind: 'workriver' } | null
   start_error: string | null
 }
 

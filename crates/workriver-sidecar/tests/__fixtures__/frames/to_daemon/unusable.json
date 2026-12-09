@@ -1,0 +1,9 @@
+{
+  "jsonrpc": "2.0",
+  "method": "unusable",
+  "params": {
+    "seq": 58,
+    "reason": "quota",
+    "text": "You've hit your usage limit."
+  }
+}

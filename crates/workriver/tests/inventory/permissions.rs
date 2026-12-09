@@ -96,8 +96,8 @@ fn row_ids_and_allowed_principals_match_the_permission_tables() {
     }
     let document_ids: BTreeSet<_> = documented.keys().copied().collect();
     let inventory_ids: BTreeSet<_> = access::rows().iter().map(|r| r.id).collect();
-    // The two S5 notices share one inventory row. Aliases have no inventory row.
-    assert_eq!(inventory_rows_read, access::rows().len() + 1, "number of documented inventory rows");
+    // One documented row per inventory row. Aliases have no inventory row.
+    assert_eq!(inventory_rows_read, access::rows().len(), "number of documented inventory rows");
     assert_eq!(document_ids, inventory_ids);
     assert!(differences.is_empty(), "{}", differences.join("\n"));
 }

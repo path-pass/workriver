@@ -5,9 +5,9 @@
 //! **How.** One store, in `<dir>`; every machine of the profile is a set of the modules over
 //! it with its own id. A record is written by the machine's modules that write it, by the
 //! principal that writes it (the user and the managers on the first machine, a team on its
-//! machine), through the module's command. What only the consumer writes (an agent's state, a delivery's state past
-//! its arrival) is written by `agents::dev` and `delivery::dev`, the owners' own writers of
-//! those rows. The agents' output files are written by the sidecar crate's writer, for the
+//! machine), through the module's command. What only the consumer writes is written by its
+//! owner's own functions: an agent's state by `agents::dev`, a delivery's state by what its
+//! sidecar would state (`Deliveries::stated`). The agents' output files are written by the sidecar crate's writer, for the
 //! agents of the first machine.
 //!
 //! **The same seed, the same rows.** The ids and every time come from the seed
@@ -40,14 +40,15 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, anyhow, bail};
 use fastrand::Rng;
-use workriver_chat::{Channel, Chat, Place, Recipient, Routing};
+use workriver_chat::{Addressee, Channel, Chat, Place, Quiet, Reader, Recipient};
 use workriver_store::Sqlite;
 use workriver_unit::Backend;
 
 use super::stand::Stand;
-use crate::access::{self, AgentRef, Bound, Caller, Connection, Role, Standing};
-use crate::agents::{self, Agent, AgentObjects, AgentState, By};
-use crate::delivery::{self, ChatNotices, Deliveries, Kind as DKind, Origin, Sender, State as DState};
+use crate::access::chat::Routed;
+use crate::access::{self, AgentRef, Bound, Caller, Connection, Standing};
+use crate::agents::{self, Agent, AgentState, AgentThings, By, RoleScope, Start};
+use crate::delivery::{self, ChatNotices, Deliveries, New, Order, Origin, Sender, State as DState, Statement};
 use crate::ids::{AgentId, IntentId, LineId, MachineId, ProjectId, RepositoryId, TaskId, ThingId};
 use crate::merges::{self, Merges, Way};
 use crate::projects::{self, Here, Model, NewProject, NewTodo, Size, Source};
@@ -111,27 +112,26 @@ impl Mach {
     fn open(shared: &std::sync::Arc<Sqlite>, data: &Path, me: MachineId, name: &'static str, first: bool) -> anyhow::Result<Mach> {
         let shared = std::sync::Arc::clone(shared);
         let b: &'static Sqlite = leak::<std::sync::Arc<Sqlite>>(std::sync::Arc::clone(&shared));
-        let chat: &'static Chat<Sqlite> = leak(Chat::new(shared, |b: &Sqlite, v: &workriver_store::View<'_>, i: &IntentId| work::team_of(b, v, i).map(|r| r.map(|t| t.map(|(project, _)| project)))));
+        let team_of: workriver_chat::TeamOf<Sqlite> = |b, v, i| work::team_of(b, v, i).map(|r| r.map(|t| t.map(|(project, _)| project)));
         // The first machine's agents' places are under its data directory, where `serve` starts
         // them; another machine's are under a made-up one, the same in every run and nobody's
         // path (nothing starts them here).
         let root = if first { data.to_path_buf() } else { Path::new("/srv/workriver").join(name) };
-        let stand: &'static Stand = leak(Stand::new(b, chat, root.clone()));
+        let stand: &'static Stand = leak(Stand::new(b, leak(Reader::<Sqlite>::reader(std::sync::Arc::clone(&shared), team_of)), root.clone()));
         let here: &'static Here = leak(Here { me: me.clone() });
-        let me_s: &'static MachineId = leak(me.clone());
-        let objects = leak(AgentObjects { b, me: me_s, others: stand });
-        let notices = leak(ChatNotices { b, chat, facts: stand });
-        let deliveries = leak(Deliveries { b, chat, objects, notices, facts: stand });
-        let posts = leak(work::ChatPosts { b, chat, deliveries });
-        let merge_posts = leak(merges::ChatPosts { b, chat, deliveries });
+        let things: &'static AgentThings<'static, Sqlite> = leak(AgentThings { b, others: stand });
+        let chat: &'static Chat<Sqlite> = leak(Chat::<Sqlite>::new(shared, team_of, delivery::deliverer(b, things, stand)));
+        let notices = leak(ChatNotices { b, chat, facts: stand, things });
+        let deliveries = leak(Deliveries { b, chat, things, notices, facts: stand });
+        let posts = leak(work::ChatPosts { b, chat });
+        let merge_posts = leak(merges::ChatPosts { b, chat });
         Ok(Mach { me, name, data: data.to_path_buf(), root, b, chat, stand, here, posts, merge_posts, deliveries })
     }
 
-    /// A message posted in the caller's unit with its delivery row, as a route posts one. No
-    /// daemon runs while the generator writes: no sidecar is there to be told `more`.
-    fn post(&self, u: &mut workriver_store::Unit<'_>, scope: &workriver_chat::Scope, place: Place, text: &str, routing: Routing) -> anyhow::Result<()> {
-        let posted = self.chat.post(u, scope, place, text, routing, None).map_err(|e| anyhow!("post: {e}"))?;
-        let (_, _no_sidecar) = self.deliveries.arrive_posted(u, posted).map_err(|e| anyhow!("its delivery: {e}"))?;
+    /// A message posted in the caller's unit, as a route posts one; chat writes its delivery
+    /// row. No daemon runs while the generator writes: no sidecar is there to be told `more`.
+    fn post(&self, u: &mut workriver_store::Unit<'_>, scope: &workriver_chat::Scope, place: Place, text: &str, routed: Routed) -> anyhow::Result<()> {
+        routed.post(self.chat, u, scope, place, text, None).map_err(|e| anyhow!("post: {e}"))?;
         Ok(())
     }
 
@@ -301,7 +301,6 @@ fn generate(data: &Path, me: MachineId, p: Profile, seed: u64, at: SystemTime) -
     g.setup()?;
     g.intents()?;
     g.top_up()?;
-    g.claim_roles()?;
     // The managers have taken in all but their newest message.
     let managers: Vec<AgentId> = g.projects.iter().map(|p| p.2.a.id.clone()).collect();
     for id in &managers {
@@ -330,7 +329,8 @@ fn met(b: &Sqlite, p: &Profile) -> anyhow::Result<()> {
         ("tasks", "SELECT COUNT(*) FROM task", p.tasks),
         ("findings", "SELECT COUNT(*) FROM finding", p.findings),
         ("messages", "SELECT COUNT(*) FROM message WHERE record_kind IS NOT 'todo'", p.messages),
-        ("agents", "SELECT COUNT(*) FROM agent", p.agents),
+        // The agents ever started: a role's row never started (start 0) is not one.
+        ("agents", "SELECT COUNT(*) FROM agent WHERE generation > 0", p.agents),
         ("live agents", "SELECT COUNT(*) FROM agent WHERE state <> 'closed'", p.live_agents),
         ("open to-dos", "SELECT COUNT(*) FROM todo WHERE state = 'open'", p.open_todos),
         ("archived to-dos", "SELECT COUNT(*) FROM todo WHERE state = 'archived'", p.archived_todos),
@@ -351,27 +351,6 @@ fn met(b: &Sqlite, p: &Profile) -> anyhow::Result<()> {
 impl Gen {
     fn page(&self) -> &Mach {
         &self.machines[0]
-    }
-
-    /// The first machine claims the messages to a role that no holder took at their post (a
-    /// team's posts to its manager from another machine find no manager there), as its
-    /// consumer's reading of the roles does in the daemon: every such channel, in one unit.
-    fn claim_roles(&self) -> anyhow::Result<()> {
-        let a = self.page();
-        a.b.write(|u| {
-            let mut after = None;
-            loop {
-                let page = a.deliveries.roles_unclaimed(<Sqlite as Backend>::view(u), after.as_ref(), 100)?;
-                for (role, project, intent) in &page.items {
-                    // No sidecar runs here: what the claim would tell is nobody's to hear.
-                    let _told = a.deliveries.claim(u, role, project, intent.as_ref()).map_err(|e| anyhow!("{e}"))?;
-                }
-                match page.next {
-                    Some(n) => after = Some(n),
-                    None => return Ok::<_, anyhow::Error>(()),
-                }
-            }
-        })
     }
 
     /// The clock moves on by `d`.
@@ -417,8 +396,6 @@ impl Gen {
                         check_result: None,
                         check_summary: None,
                         checked_at: None,
-                        quota: agents::Quota::Ok,
-                        quota_until: None,
                         quota_seen_at: None,
                     };
                     mc.b.write(|u| agents::dev::put_harness(mc.b, u, &row))?;
@@ -434,7 +411,7 @@ impl Gen {
                 manager: Model { harness: "claude".into(), model: None },
                 lead: Model { harness: "codex".into(), model: Some("made-up-lead".into()) },
             };
-            let project = m("project add", projects::add_project(a.b, a.here, &self.user, &new))?;
+            let project = m("project add", projects::add_project(a.b, a.here, &self.user, &agents::RoleRows(a.b), &new))?;
             // Its agents' places on the first machine, as `serve` makes them.
             super::places(&a.data, &project)?;
             let mut repos = Vec::new();
@@ -446,38 +423,37 @@ impl Gen {
                 };
                 repos.push(m("repo add", projects::add_repository(a.b, &self.user, &project, repo, &source))?);
             }
-            let manager = self.new_agent(0, &project, None, Role::Manager, "manager", AgentState::Idle, None)?;
+            // The manager's row the project was made with, started.
+            let row = m("the manager's row", a.b.read(|v| agents::role(a.b, v, &project, None)))?.ok_or_else(|| anyhow!("project {project} has no manager's row"))?;
+            let manager = self.put_new_agent(0, row.id, &project, RoleScope::Manager, "manager", "claude", AgentState::Idle, None)?;
             self.projects.push((project, repos, manager));
         }
         Ok(())
     }
 
     /// A new agent's row on machine `mi`, written by `agents` itself, and its caller.
-    fn new_agent(&mut self, mi: usize, project: &ProjectId, intent: Option<&IntentId>, role: Role, name: &str, state: AgentState, blind: Option<&TaskId>) -> anyhow::Result<Member> {
-        let harness = if role == Role::Manager { "claude" } else { ["codex", "claude"][self.r.usize(..2)] };
-        self.put_new_agent(mi, <AgentId as crate::ids::Fresh>::new(), project, intent, role, name, harness, state, blind)
+    fn new_agent(&mut self, mi: usize, project: &ProjectId, scope: RoleScope, name: &str, state: AgentState, blind: Option<&TaskId>) -> anyhow::Result<Member> {
+        let harness = if scope == RoleScope::Manager { "claude" } else { ["codex", "claude"][self.r.usize(..2)] };
+        self.put_new_agent(mi, <AgentId as crate::ids::Fresh>::new(), project, scope, name, harness, state, blind)
     }
 
     /// The row of a new agent `id` on machine `mi` as the generator has every agent (started by
     /// workriver, a made-up model, version and session), written by `agents` itself whole
     /// (made, or put over the row a claim made), and its caller.
     #[allow(clippy::too_many_arguments)]
-    fn put_new_agent(&mut self, mi: usize, id: AgentId, project: &ProjectId, intent: Option<&IntentId>, role: Role, name: &str, harness: &str, state: AgentState, blind: Option<&TaskId>) -> anyhow::Result<Member> {
+    fn put_new_agent(&mut self, mi: usize, id: AgentId, project: &ProjectId, scope: RoleScope, name: &str, harness: &str, state: AgentState, blind: Option<&TaskId>) -> anyhow::Result<Member> {
         let mc = &self.machines[mi];
-        let dir = match role {
-            Role::Manager => projects::manager_dir(&mc.root, project),
-            _ => projects::project_dir(&mc.root, project),
+        let dir = match scope {
+            RoleScope::Manager => projects::manager_dir(&mc.root, project),
+            RoleScope::Teamlead(_) | RoleScope::Worker(_) => projects::project_dir(&mc.root, project),
         };
         let a = Agent {
             id,
-            machine: mc.me.clone(),
+            machine: Some(mc.me.clone()),
             project: project.clone(),
-            intent: intent.cloned(),
-            role,
+            scope,
             name: name.to_string(),
-            harness: harness.into(),
-            model: None,
-            dir: dir.display().to_string(),
+            start: Some(Start { harness: harness.into(), model: None, dir: dir.display().to_string(), started_by: By::Workriver }),
             runs_model: Some("made-up-model-2".into()),
             runs_version: Some("0.9.1".into()),
             session: Some(format!("session-{}", self.r.u32(..))),
@@ -486,8 +462,8 @@ impl Gen {
             ended_turn: None,
             state,
             state_since: self.now,
-            quota_until: None,
-            started_by: By::Workriver,
+            unusable_reason: None,
+            unusable_since: None,
             closed_generation: None,
             close_outcome: None,
             start_error: None,
@@ -503,12 +479,12 @@ impl Gen {
     /// An agent's end: its row `closed` by workriver at its generation, accounted for, its
     /// tokens ended with it (runtime.md 4.1), and the close's own row, carried out. With `turns`, its output file first: that
     /// many turns ended, then the close.
-    fn close_agent(&mut self, id: &AgentId, by_user: bool, closed_try: Option<i64>, turns: Option<u32>) -> anyhow::Result<()> {
+    fn close_agent(&mut self, id: &AgentId, turns: Option<u32>) -> anyhow::Result<()> {
         // The agent's own machine: its row is that machine's record (others hold copies).
         let mut mi = None;
         for (i, x) in self.machines.iter().enumerate() {
             let row = x.b.read(|v| agents::agent(x.b, v, id)).with_context(|| format!("agent {id} on {}", x.name))?;
-            if row.is_some_and(|a| a.machine == x.me) {
+            if row.is_some_and(|a| a.machine.as_ref() == Some(&x.me)) {
                 mi = Some(i);
                 break;
             }
@@ -516,28 +492,16 @@ impl Gen {
         let mi = mi.ok_or_else(|| anyhow!("agent {id} is on none of the machines"))?;
         let mc = &self.machines[mi];
         let a = mc.agent(id)?;
-        let d = delivery::Delivery {
-            kind: DKind::Close,
-            thing: ThingId::new(),
-            origin: Origin::Local,
-            by: if by_user { Sender::User } else { Sender::System },
-            recipient: None,
-            project: a.project.clone(),
-            intent: a.intent.clone(),
-            agent: Some(a.id.clone()),
-            generation: Some(a.generation),
-            turn: None,
-            request: None,
-            at: None,
-            order_no: 0,
-            no: 0,
-            state: DState::Effect,
-            reason: None,
-            closed_try,
-        };
-        mc.b.write(|u| delivery::dev::put_delivery(mc.b, u, &d))?;
+        // Workriver's close, written as a command writes it, and ended as its sidecar states it.
+        let close = New { order: Order::Close, thing: ThingId::new(), origin: Origin::Local, by: Sender::System, agent: a.id.clone(), generation: a.generation };
+        let id_text = delivery::close_id(&close.thing);
+        mc.b.write(|u| -> anyhow::Result<()> {
+            mc.deliveries.write(u, &close).map_err(|e| anyhow!("{e}"))?;
+            let ended = Statement { id: id_text.clone(), state: DState::Effect, reason: None, generation: None, turn: None };
+            mc.deliveries.stated(u, &a.id, &ended).map_err(|e| anyhow!("{e}"))
+        })?;
         if let Some(turns) = turns {
-            self.lived(mi, id, turns, output::Last::Closed, Some(d.action()))?;
+            self.lived(mi, id, turns, output::Last::Closed, Some(id_text))?;
         }
         let mc = &self.machines[mi];
         let mut a = mc.agent(id)?;
@@ -558,9 +522,10 @@ impl Gen {
     fn lived(&mut self, mi: usize, id: &AgentId, ended: u32, last: output::Last, close: Option<String>) -> anyhow::Result<()> {
         let mut a = self.machines[mi].agent(id)?;
         let session = a.session.clone().ok_or_else(|| anyhow!("agent {id} has no session"))?;
+        let harness = a.start.as_ref().map(|s| s.harness.clone()).ok_or_else(|| anyhow!("agent {id} was never started"))?;
         let life = output::Life {
             generation: a.generation,
-            harness: &a.harness,
+            harness: &harness,
             session: &session,
             runs_model: a.runs_model.as_deref().unwrap_or("made-up-model-2"),
             runs_version: a.runs_version.as_deref().unwrap_or("0.9.1"),
@@ -581,24 +546,33 @@ impl Gen {
         self.machines[mi].put_agent(&a)
     }
 
-    /// The waiting deliveries of `id` carried out, all but the newest `keep` (handed, then
-    /// waiting): what its sidecar took and the harness confirmed.
+    /// The waiting messages of `id` carried out, all but the newest `keep` (begun, then
+    /// waiting): what its sidecar stated of them, the model having answered each in its
+    /// first turn.
     fn settle(&mut self, mi: usize, id: &AgentId, keep: usize) -> anyhow::Result<()> {
         let mc = &self.machines[mi];
-        let waiting = mc.b.read(|v| delivery::dev::waiting(mc.b, v, id))?;
+        let generation = mc.agent(id)?.generation;
+        // Each under the id its sidecar was given it by: a message's names its recipient.
+        let waiting: Vec<String> = mc.b.read(|v| {
+            delivery::dev::not_ended(mc.b, v, id)?
+                .iter()
+                .filter(|d| d.kind == delivery::Kind::Message && d.state == DState::Waiting)
+                .map(|d| Ok(mc.deliveries.given_one(v, &d.thing).map_err(|e| anyhow!("{e}"))?.expect("a waiting delivery is given").1.id))
+                .collect::<anyhow::Result<_>>()
+        })?;
         let n = waiting.len();
-        let done: Vec<delivery::Delivery> = waiting
+        let stated: Vec<Statement> = waiting
             .into_iter()
             .enumerate()
-            .filter_map(|(i, d)| {
+            .filter_map(|(i, given)| {
                 let left = n - i;
-                let state = if left > keep { DState::Effect } else if left == keep && keep > 0 { DState::Handed } else { return None };
-                Some(delivery::Delivery { state, turn: (state == DState::Effect && d.kind == delivery::Kind::Message).then_some(1).or(d.turn), ..d })
+                let (state, turn) = if left > keep { (DState::Effect, Some(1)) } else if left == keep && keep > 0 { (DState::Begun, None) } else { return None };
+                Some(Statement { id: given, state, reason: None, generation: Some(generation), turn })
             })
             .collect();
-        // In units of a few hundred, as the consumer settles them a batch at a time.
-        for batch in done.chunks(BATCH) {
-            mc.b.write(|u| batch.iter().try_for_each(|d| delivery::dev::put_delivery(mc.b, u, d)))?;
+        // In units of a few hundred, as the consumer applies a connection's frames one by one.
+        for batch in stated.chunks(BATCH) {
+            mc.b.write(|u| batch.iter().try_for_each(|st| mc.deliveries.stated(u, id, st)).map_err(|e| anyhow!("{e}")))?;
         }
         Ok(())
     }
@@ -721,7 +695,7 @@ impl Gen {
         let tl = Member { c: mx.caller(&lr)?, a: lr };
         let mut workers = Vec::new();
         for w in 0..plan.workers {
-            workers.push(self.new_agent(x, &project, Some(&intent), Role::Worker, &format!("worker-{}", w + 1), AgentState::Idle, None)?);
+            workers.push(self.new_agent(x, &project, RoleScope::Worker(intent.clone()), &format!("worker-{}", w + 1), AgentState::Idle, None)?);
         }
         // Lines, in the project's repositories (a local one only on its machine).
         let mut lines: Vec<(LineId, Option<RepositoryId>)> = Vec::new();
@@ -740,7 +714,7 @@ impl Gen {
             End::Live => self.live(x, &tl, &workers),
             End::Abandoned => {
                 self.end_team(x, &tl, &workers, &intent, &lines, false)?;
-                let _ = m("abandon", self.machines[0].work().abandon(&mc_c, &intent, Some("superseded by a later plan")))?;
+                m("abandon", self.machines[0].work().abandon(&mc_c, &intent, Some("superseded by a later plan")))?;
                 Ok(())
             }
             _ => {
@@ -775,17 +749,17 @@ impl Gen {
             let mx = &self.machines[x];
             let new = NewTask { kind: Kind::Implement, title: words::title(&mut self.r), text: words::sentence(&mut self.r, 30), line: line.clone(), blind: false, after: Vec::new(), reviews: None, cause: None };
             let task = m("task add", mx.work().add_task(&tl.c, intent, &new))?;
-            let _ = m("assign", mx.work().assign(&tl.c, &task, &w.a.id))?;
+            m("assign", mx.work().assign(&tl.c, &task, &w.a.id))?;
             if k >= open_from {
                 // Still open: the first ones started, a follow-up waiting after each.
                 if k < open_from + 2 {
-                    let _ = m("task start", mx.work().start_task(&w.c, &task))?;
+                    m("task start", mx.work().start_task(&w.c, &task))?;
                 }
                 let next = NewTask { kind: Kind::Implement, title: words::title(&mut self.r), text: words::sentence(&mut self.r, 12), line, blind: false, after: vec![task], reviews: None, cause: None };
                 m("follow-up add", self.machines[x].work().add_task(&tl.c, intent, &next))?;
                 continue;
             }
-            let _ = m("task start", mx.work().start_task(&w.c, &task))?;
+            m("task start", mx.work().start_task(&w.c, &task))?;
             self.minutes(30);
             let mx = &self.machines[x];
             m("evidence", mx.work().add_evidence(&w.c, &task, "cargo test --workspace", &format!("{} passed", self.r.u32(10..900))))?;
@@ -802,18 +776,18 @@ impl Gen {
                 let name = format!("reviewer-{}", k + 1);
                 let harness = ["codex", "claude"][self.r.usize(..2)];
                 let new = work::NewWorker { name: name.clone(), harness: harness.into(), model: None, dir: None };
-                let (id, _) = m("review assign", self.machines[x].work().assign_new(&tl.c, &review, &new))?;
-                made_for = self.put_new_agent(x, id, &project, Some(intent), Role::Worker, &name, harness, AgentState::Idle, Some(&review))?;
+                let id = m("review assign", self.machines[x].work().assign_new(&tl.c, &review, &new))?;
+                made_for = self.put_new_agent(x, id, &project, RoleScope::Worker(intent.clone()), &name, harness, AgentState::Idle, Some(&review))?;
                 &made_for
             } else {
-                let _ = m("review assign", self.machines[x].work().assign(&tl.c, &review, &reviewer.a.id))?;
+                m("review assign", self.machines[x].work().assign(&tl.c, &review, &reviewer.a.id))?;
                 reviewer
             };
             let mx = &self.machines[x];
-            let _ = m("review start", mx.work().start_task(&reviewer.c, &review))?;
+            m("review start", mx.work().start_task(&reviewer.c, &review))?;
             let findings: Vec<NewFinding> = (0..reviews[k.min(reviews.len() - 1)]).map(|_| NewFinding { level: [Level::P1, Level::P2, Level::P3][self.r.usize(..3)], text: words::sentence(&mut self.r, 16) }).collect();
             let sha = words::sha(&mut self.r);
-            let (found, _) = m("review deliver", mx.work().deliver(&reviewer.c, &review, &work::Delivery { note: words::sentence(&mut self.r, 20), findings, reviewed_sha: Some(sha) }))?;
+            let found = m("review deliver", mx.work().deliver(&reviewer.c, &review, &work::Delivery { note: words::sentence(&mut self.r, 20), findings, reviewed_sha: Some(sha) }))?;
             for f in found {
                 let d = [FindingState::Accepted, FindingState::Rejected, FindingState::Deferred][self.r.usize(..3)];
                 m("decide", mx.work().decide(&tl.c, &f, d, Some("decided in the review round")))?;
@@ -830,8 +804,8 @@ impl Gen {
             let research = m("research add", mx.work().add_task(&tl.c, intent, &new))?;
             if plan.end != End::Live {
                 let w = &workers[0];
-                let _ = m("research assign", mx.work().assign(&tl.c, &research, &w.a.id))?;
-                let _ = m("research start", mx.work().start_task(&w.c, &research))?;
+                m("research assign", mx.work().assign(&tl.c, &research, &w.a.id))?;
+                m("research start", mx.work().start_task(&w.c, &research))?;
                 let _ = m("research deliver", mx.work().deliver(&w.c, &research, &work::Delivery { note: words::message(&mut self.r, 50), findings: Vec::new(), reviewed_sha: None }))?;
             }
         }
@@ -892,8 +866,14 @@ impl Gen {
         a.b.write(|u| -> anyhow::Result<()> {
             let scope = access::chat::scope(&who.c.principal(<Sqlite as Backend>::view(u))?)?;
             for (text, to) in texts.iter().zip(&to) {
-                let routing = Routing { recipient: to.clone() };
-                a.post(u, &scope, place.clone(), text, routing)?;
+                let routed = match to {
+                    None => Routed::Quiet(Quiet::Nobody),
+                    Some(Recipient::Human) => Routed::Quiet(Quiet::Human),
+                    Some(Recipient::Agent(id)) => Routed::To(Addressee::Agent(id.clone())),
+                    Some(Recipient::Manager) => Routed::To(Addressee::Manager),
+                    Some(Recipient::Teamlead) => Routed::To(Addressee::Teamlead),
+                };
+                a.post(u, &scope, place.clone(), text, routed)?;
             }
             Ok(())
         })?;
@@ -909,8 +889,7 @@ impl Gen {
         a.b.write(|u| -> anyhow::Result<()> {
             let scope = access::chat::scope(&user.principal(<Sqlite as Backend>::view(u))?)?;
             for (text, agent) in texts.iter().zip(&to) {
-                let routing = Routing { recipient: Some(Recipient::Agent(agent.clone())) };
-                a.post(u, &scope, place.clone(), text, routing)?;
+                a.post(u, &scope, place.clone(), text, Routed::To(Addressee::Agent(agent.clone())))?;
             }
             Ok(())
         })?;
@@ -924,8 +903,7 @@ impl Gen {
         let user = &self.user;
         a.b.write(|u| -> anyhow::Result<()> {
             let scope = access::chat::scope(&user.principal(<Sqlite as Backend>::view(u))?)?;
-            let routing = Routing { recipient: Some(Recipient::Agent(to.a.id.clone())) };
-            a.post(u, &scope, place.clone(), text, routing)
+            a.post(u, &scope, place.clone(), text, Routed::To(Addressee::Agent(to.a.id.clone())))
         })
     }
 
@@ -936,12 +914,10 @@ impl Gen {
             self.settle(x, &w.a.id, 0)?;
         }
         self.settle(x, &tl.a.id, 0)?;
-        let a = &self.machines[0];
-        let start_try = Some(a.b.read(|v| work::intent(a.b, v, intent)).with_context(|| format!("intent {intent}"))?.ok_or_else(|| anyhow!("intent {intent} is not there"))?.start_try);
         let blind = std::mem::take(&mut self.blind_done);
         for w in workers.iter().map(|w| &w.a.id).chain(&blind) {
             self.settle(x, w, 0)?;
-            self.close_agent(w, false, start_try, None)?;
+            self.close_agent(w, None)?;
         }
         let mut requests = Vec::new();
         for (line, repo) in lines {
@@ -951,14 +927,14 @@ impl Gen {
             if merge && repo.is_some() {
                 let sha = words::sha(&mut self.r);
                 let branch = format!("feat/{}", line.as_str().get(30..).unwrap_or("x"));
-                requests.push(m("merge request", self.machines[x].merges().request(&tl.c, line, &branch, &sha))?.0);
+                requests.push(m("merge request", self.machines[x].merges().request(&tl.c, line, &branch, &sha))?);
             }
         }
         if !requests.is_empty() {
             for id in &requests {
                 self.minutes(15);
                 let sha = words::sha(&mut self.r);
-                let _ = m("merge done", self.machines[x].merges().done(&tl.c, id, &sha, if self.r.bool() { Way::FastForward } else { Way::MergeCommit }))?;
+                m("merge done", self.machines[x].merges().done(&tl.c, id, &sha, if self.r.bool() { Way::FastForward } else { Way::MergeCommit }))?;
             }
         }
         if merge {
@@ -967,7 +943,7 @@ impl Gen {
         // What was sent to the teamlead up to here is taken in before it ends.
         self.settle(x, &tl.a.id, 0)?;
         let turns = self.turns().max(6);
-        self.close_agent(&tl.a.id, false, start_try, Some(turns))?;
+        self.close_agent(&tl.a.id, Some(turns))?;
         Ok(())
     }
 
@@ -1093,7 +1069,7 @@ impl Gen {
                 let view = <Sqlite as Backend>::view(u);
                 let scope = access::chat::scope(&mgr.principal(view)?)?;
                 for text in &texts {
-                    a.post(u, &scope, Place { channel: Channel::Project(project.clone()), root: None }, text, Routing::default())?;
+                    a.post(u, &scope, Place { channel: Channel::Project(project.clone()), root: None }, text, Routed::Quiet(Quiet::Nobody))?;
                 }
                 Ok(())
             })?;

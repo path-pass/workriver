@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use workriver_unit::Backend;
 
-use super::{Entry, tell};
+use super::Entry;
 use super::answer::{Answer, Called, Refusal, blocking, receipt};
 use super::projects::{ModelIn, body};
 use super::wire::{self, id};
@@ -49,10 +49,18 @@ async fn one(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>
     let id = intent_id(&id)?;
     blocking(move || {
         let b = e.parts.b;
-        let parts = b.read(|v| views::intent(b, v, &called.caller, &id))?;
+        let (parts, team) = b.read(|v| {
+            let parts = views::intent(b, v, &called.caller, &id)?;
+            let team = match &parts.team {
+                Some(Some(t)) => Some(wire::team(t, &super::team::lead_of(b, v, t)?)),
+                Some(None) => Some(Value::Null),
+                None => None,
+            };
+            Ok::<_, crate::access::Error>((parts, team))
+        })?;
         let mut out = json!({"intent": wire::intent(&parts.intent)});
-        if let Some(team) = parts.team {
-            out["team"] = team.as_ref().map_or(Value::Null, wire::team);
+        if let Some(team) = team {
+            out["team"] = team;
         }
         if let Some(lines) = parts.lines {
             out["lines"] = Value::Array(lines.iter().map(wire::line).collect());
@@ -247,7 +255,7 @@ async fn abandon(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Str
     let id = intent_id(&id)?;
     let n = note(&b)?;
     blocking(move || {
-        tell(&e, e.parts.work.abandon(&called.caller, &id, n.note.as_deref())?);
+        e.parts.work.abandon(&called.caller, &id, n.note.as_deref())?;
         intent_now(&e, &called, &id, json!({}))
     })
     .await
@@ -258,8 +266,7 @@ async fn supersede(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<S
     let id = intent_id(&id)?;
     let (new, note) = body::<IntentIn>(&b)?.into_parts()?;
     blocking(move || {
-        let (made, more) = e.parts.work.supersede(&called.caller, &id, &new, note.as_deref())?;
-        tell(&e, more);
+        let made = e.parts.work.supersede(&called.caller, &id, &new, note.as_deref())?;
         intent_now(&e, &called, &made, json!({"superseded": id.as_str()}))
     })
     .await

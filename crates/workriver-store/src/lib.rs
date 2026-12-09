@@ -14,7 +14,8 @@
 //! [`Sqlite`] is the backend: it implements workriver-unit's `Backend` with its [`Unit`] (a
 //! connection inside the write transaction) and its [`View`] (a connection inside a write's
 //! or a reader's transaction); it maps an [`Error`] to a port's `Fault`. Every commit
-//! reaches its [`Sqlite::on_commit`] hook with the names of the tables it changed.
+//! reaches its [`Sqlite::on_commit`] hook with the names of the tables it changed and what its
+//! unit raised ([`Unit::raise`]).
 //!
 //! The adapters use SQLite through [`rusqlite`], re-exported here, so that all use the same
 //! one.
@@ -33,4 +34,4 @@ pub use rusqlite;
 pub use error::{Error, Result, SchemaFault, fault};
 pub use read::ReadHandle;
 pub use registry::{Part, Schema, Step, Table, Version};
-pub use sqlite::{Sqlite, Unit, View};
+pub use sqlite::{Raised, Sqlite, Unit, View};

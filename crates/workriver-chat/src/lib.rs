@@ -5,8 +5,10 @@
 //!
 //! The crate knows no task, agent, intent or page. What it cannot look up reaches it as
 //! arguments: [`Scope`] (who acts, what it may read and where it may post, as rules),
-//! [`Routing`] (the recipient), the author's turn, and
-//! [`TeamOf`] (an intent channel's project), given once to [`Chat::new`]. A message gets its
+//! the recipient ([`Addressee`] for a post that has a delivery, [`Quiet`] for one that has
+//! none), the author's turn, [`TeamOf`] (an intent channel's project) and [`Deliver`] (what
+//! writes a post's delivery, in the unit of the post), given once to [`Chat::new`]. A
+//! [`Reader`] has no `Deliver` and cannot post. A message gets its
 //! `pos` in the unit that posts it (chat.md 3.1); every read, cursor and unread count counts
 //! in `pos`. Its rules are generic over the backend and see only chat's port, which nothing
 //! outside the crate can call or implement: outside, [`ChatStore`] is a bound and nothing
@@ -29,7 +31,6 @@
 //! The module [`sqlite`] implements the port for the SQLite backend and is the only one that
 //! names `workriver-store`. State it owns: its two tables.
 
-// A post's [`Posted`] is never dropped unread: the compiler finds the path that forgets it.
 #![deny(unused_must_use)]
 
 pub mod sqlite;
@@ -67,10 +68,31 @@ const OWN: Own = Own(());
 
 const CUT: Cut = Cut { whole_up_to: text::LONG, prefix: text::PREFIX_BYTES };
 
-/// Chat over a backend that implements its port. It holds the backend and `team_of`.
-pub struct Chat<B: ChatStore> {
+/// What writes the delivery of a post to an agent or a role, called by chat in the unit of
+/// the post with the chat it is called from (chat.md 4). It may hold state; it may post (a
+/// notice to the sender), which calls it again.
+pub struct Deliver<B: ChatStore>(Arc<DeliverFn<B>>);
+
+type DeliverFn<B> = dyn Fn(&Chat<B>, &mut <B as workriver_unit::Backend>::Unit<'_>, &Addressed) -> Result<()> + Send + Sync;
+
+impl<B: ChatStore> Deliver<B> {
+    pub fn new(f: impl Fn(&Chat<B>, &mut B::Unit<'_>, &Addressed) -> Result<()> + Send + Sync + 'static) -> Deliver<B> {
+        Deliver(Arc::new(f))
+    }
+}
+
+/// A chat that only reads: it has no [`Deliver`], so it has no way to post.
+pub struct Reads;
+
+/// Chat for reading only ([`Chat::reader`]).
+pub type Reader<B> = Chat<B, Reads>;
+
+/// Chat over a backend that implements its port. It holds the backend, `team_of` and, for a
+/// chat that posts, what writes a post's delivery.
+pub struct Chat<B: ChatStore, P = Deliver<B>> {
     b: Arc<B>,
     team_of: TeamOf<B>,
+    deliver: P,
 }
 
 /// What a scope is asked to hold: a place, or a stored message (its id and its place).
@@ -80,10 +102,84 @@ enum Holds<'a> {
 }
 
 impl<B: ChatStore> Chat<B> {
-    /// Chat over `b`, with `work`'s answer to "which project has this intent".
-    pub fn new(b: Arc<B>, team_of: TeamOf<B>) -> Chat<B> {
-        Chat { b, team_of }
+    /// Chat over `b`, with `work`'s answer to "which project has this intent" and what writes
+    /// a post's delivery.
+    pub fn new(b: Arc<B>, team_of: TeamOf<B>, deliver: Deliver<B>) -> Chat<B> {
+        Chat { b, team_of, deliver }
     }
+
+    /// Posts a message to an agent or a role in the caller's unit (chat.md sections 2 and 3)
+    /// and writes its delivery in the same unit through [`Deliver`]. Returns its id.
+    pub fn post_to(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Place, text: &str, to: Addressee, record: Option<RecordRef>) -> Result<MessageId> {
+        let recipient = Recipient::from(to);
+        let (id, key, author) = self.write(tx, scope, &place, text, Some(&recipient), record)?;
+        let order_no = order_no(&scope.who);
+        (self.deliver.0)(self, tx, &Addressed { message: id.clone(), recipient, project: key.project, place, author, order_no, void: false })?;
+        Ok(id)
+    }
+
+    /// Posts a message to the user or to nobody in the caller's unit: it has no delivery.
+    pub fn post_quiet(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Place, text: &str, to: Quiet, record: Option<RecordRef>) -> Result<MessageId> {
+        if scope.who == Who::Human && to == Quiet::Nobody {
+            return refuse(Refusal::Routing("a post of the user has a recipient"));
+        }
+        Ok(self.write(tx, scope, &place, text, to.recipient().as_ref(), record)?.0)
+    }
+
+    /// Writes a message: one above its channel's highest `pos`, in this unit.
+    fn write(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: &Place, text: &str, recipient: Option<&Recipient>, record: Option<RecordRef>) -> Result<(MessageId, ChannelKey, Author)> {
+        let key = self.reach(B::view(tx), &scope.post, place)?;
+        self.check_root(B::view(tx), &key, place)?;
+        let text = text::clean(text);
+        if text.trim().is_empty() {
+            return refuse(Refusal::EmptyText);
+        }
+        fits(&key, recipient)?;
+        let author = scope.who.author();
+        let id = self.b.put_message(OWN, tx, &NewMessage {
+            channel: &key,
+            root: place.root.as_ref(),
+            author: &author,
+            kind: if record.is_some() { Kind::System } else { Kind::Text },
+            text: &text,
+            record: record.as_ref(),
+            recipient,
+            order_no: recipient.filter(|r| **r != Recipient::Human).map(|_| order_no(&scope.who)),
+        })?;
+        Ok((id, key, author))
+    }
+
+    /// The user asks to take back a message of theirs to an agent or a role (inputs.md 1.5):
+    /// `void_at` is set, and its delivery is told in the same unit (delivery.md section 7, a take-back).
+    pub fn request_void(&self, tx: &mut B::Unit<'_>, scope: &Scope, message: MessageId) -> Result<()> {
+        if scope.who != Who::Human {
+            return refuse(Refusal::NotTheUser);
+        }
+        let Some(m) = self.b.message(OWN, B::view(tx), &message)? else { return refuse(Refusal::NoSuchMessage) };
+        match self.may_read(B::view(tx), scope, &m)? {
+            Read::NotHere(_) => return refuse(Refusal::NotHere),
+            Read::Here(false) => return refuse(Refusal::OutOfScope),
+            Read::Here(true) => {}
+        }
+        if m.author != Author::Human || m.recipient.is_none() || m.recipient == Some(Recipient::Human) {
+            return refuse(Refusal::NotVoidable);
+        }
+        if !m.void_requested {
+            self.b.void(OWN, tx, &message)?;
+        }
+        let a = self.b.addressed_one(OWN, B::view(tx), &message)?.ok_or_else(|| Fault::new(FaultKind::Broken, format!("message {message}: to an agent or a role and not addressed")))?;
+        (self.deliver.0)(self, tx, &a)
+    }
+}
+
+impl<B: ChatStore> Reader<B> {
+    /// Chat over `b` that only reads.
+    pub fn reader(b: Arc<B>, team_of: TeamOf<B>) -> Reader<B> {
+        Chat { b, team_of, deliver: Reads }
+    }
+}
+
+impl<B: ChatStore, P> Chat<B, P> {
 
     /// The channel of a place, when it is usable: a project's always, an intent's once
     /// `team_of` answers.
@@ -140,62 +236,6 @@ impl<B: ChatStore> Chat<B> {
         }
     }
 
-    /// Posts a message in the caller's unit (chat.md sections 2 and 3) and returns what it
-    /// wrote: its id and, for a message to an agent or a role, what its delivery row is written
-    /// from in the same unit. The message gets its `pos` in this unit: one above its channel's
-    /// highest.
-    pub fn post(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Place, text: &str, routing: Routing, record: Option<RecordRef>) -> Result<Posted> {
-        let key = self.reach(B::view(tx), &scope.post, &place)?;
-        self.check_root(B::view(tx), &key, &place)?;
-        let text = text::clean(text);
-        if text.trim().is_empty() {
-            return refuse(Refusal::EmptyText);
-        }
-        if scope.who == Who::Human && routing.recipient.is_none() {
-            return refuse(Refusal::Routing("a post of the user has a recipient"));
-        }
-        fits(&key, routing.recipient.as_ref())?;
-        let author = scope.who.author();
-        let order_no = order_no(&scope.who, routing.recipient.as_ref());
-        let id = self.b.put_message(OWN, tx, &NewMessage {
-            channel: &key,
-            root: place.root.as_ref(),
-            author: &author,
-            kind: if record.is_some() { Kind::System } else { Kind::Text },
-            text: &text,
-            record: record.as_ref(),
-            recipient: routing.recipient.as_ref(),
-            order_no,
-        })?;
-        // `order_no` is given to an agent or a role, never to the user or nobody.
-        let addressed = match (routing.recipient, order_no) {
-            (Some(recipient), Some(order_no)) => Some(Addressed { message: id.clone(), recipient, project: key.project, place, author, order_no, void: false }),
-            _ => None,
-        };
-        Ok(Posted::new(id, addressed))
-    }
-
-    /// The user asks to take back a message of theirs to an agent or a role (inputs.md 1.5);
-    /// delivery decides what became of it (delivery.md 4.2).
-    pub fn request_void(&self, tx: &mut B::Unit<'_>, scope: &Scope, message: MessageId) -> Result<()> {
-        if scope.who != Who::Human {
-            return refuse(Refusal::NotTheUser);
-        }
-        let Some(m) = self.b.message(OWN, B::view(tx), &message)? else { return refuse(Refusal::NoSuchMessage) };
-        match self.may_read(B::view(tx), scope, &m)? {
-            Read::NotHere(_) => return refuse(Refusal::NotHere),
-            Read::Here(false) => return refuse(Refusal::OutOfScope),
-            Read::Here(true) => {}
-        }
-        if m.author != Author::Human || m.recipient.is_none() || m.recipient == Some(Recipient::Human) {
-            return refuse(Refusal::NotVoidable);
-        }
-        if !m.void_requested {
-            self.b.void(OWN, tx, &message)?;
-        }
-        Ok(())
-    }
-
     /// Moves the user's read position of a place (chat.md 3.3).
     pub fn mark_read(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Place, upto: Pos) -> Result<()> {
         if scope.who != Who::Human {
@@ -206,7 +246,7 @@ impl<B: ChatStore> Chat<B> {
     }
 
     /// For `delivery`: one message to an agent or a role, by id, so that every unit that
-    /// moves its delivery towards an agent reads its take-back first (delivery.md 4.2). None
+    /// moves its delivery towards an agent reads its take-back first (delivery.md section 7). None
     /// when it is not here.
     pub fn addressed_one(&self, read: &B::View<'_>, message: &MessageId) -> Result<Option<Addressed>> {
         Ok(self.b.addressed_one(OWN, read, message)?)
@@ -507,15 +547,12 @@ impl<B: ChatStore> Chat<B> {
 /// The order number `post` writes (chat.md 2; delivery.md 6): of a message to an agent or a
 /// role, from who writes it: the user and the system 1000, a manager 2000, a teamlead 3000, a
 /// worker 4000. None for the user as recipient and for no recipient.
-fn order_no(who: &Who, recipient: Option<&Recipient>) -> Option<u32> {
-    match recipient {
-        None | Some(Recipient::Human) => None,
-        Some(_) => Some(match who {
-            Who::Human | Who::System => 1000,
-            Who::Agent { role: Role::Manager, .. } => 2000,
-            Who::Agent { role: Role::Teamlead, .. } => 3000,
-            Who::Agent { role: Role::Worker, .. } => 4000,
-        }),
+fn order_no(who: &Who) -> u32 {
+    match who {
+        Who::Human | Who::System => 1000,
+        Who::Agent { role: Role::Manager, .. } => 2000,
+        Who::Agent { role: Role::Teamlead, .. } => 3000,
+        Who::Agent { role: Role::Worker, .. } => 4000,
     }
 }
 

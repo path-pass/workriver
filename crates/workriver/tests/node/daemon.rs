@@ -11,16 +11,16 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use super::deliver::{Crew, Keeper, Panics, thing};
+use super::deliver::{Crew, Keeper, thing};
 use serde_json::{Value, json};
 use workriver::access::Role;
-use workriver::agents::{self, ActionId, AgentObjects, AgentState, Agents, ChildId, Consumer, Conn, Event, Fail, Handled, Killed, Launch, Observed, Runtime, SweepTarget, Swept};
-use workriver::delivery::{Answer, Deliveries, Delivery, NewThing, Object, Objects, Order, Origin, Reason, Sender, State};
-use workriver::ids::{AgentId, MachineId, MessageId, ThingId};
+use workriver::agents::{self, ActionId, AgentState, Agents, ChildId, Consumer, Conn, Event, Fail, Handled, Killed, Launch, Observed, Runtime, SweepTarget, Swept};
+use workriver::delivery::{self, Deliveries, Delivery, Kind, New, Order, Origin, Sender, State};
+use workriver::ids::{AgentId, MessageId, ThingId};
 use workriver_chat::{Recipient, Who};
 use workriver_sidecar::core::{Effect, Input};
-use workriver_sidecar::file::Step;
-use workriver_sidecar::protocol::{self as p, Decoded, FromDaemon, ToDaemon};
+use workriver_sidecar::file::EntryWrite;
+use workriver_sidecar::protocol::{self as p, FromDaemon, ToDaemon};
 use workriver_sidecar::testing::Rig;
 use workriver_store::Sqlite;
 use workriver_unit::Backend;
@@ -112,26 +112,6 @@ pub struct Car {
 
 // ---- the world ---------------------------------------------------------------------------
 
-/// The agents' objects, with the Keeper's panic switch in front of every resolution: a unit
-/// that resolves an object panics while it is armed.
-pub struct Armed {
-    pub objects: AgentObjects<'static, Sqlite>,
-    pub panics: &'static Panics,
-}
-
-impl Objects<Sqlite> for Armed {
-    fn object(&self, view: &workriver_store::View<'_>, d: &Delivery) -> Result<Object, workriver_unit::Fault> {
-        self.panics.hit();
-        self.objects.object(view, d)
-    }
-    fn answer(&self, view: &workriver_store::View<'_>, d: &Delivery) -> Result<Option<Answer>, workriver_unit::Fault> {
-        self.objects.answer(view, d)
-    }
-    fn start_try(&self, view: &workriver_store::View<'_>, close: &Delivery) -> Result<Option<i64>, workriver_unit::Fault> {
-        self.objects.start_try(view, close)
-    }
-}
-
 pub struct T {
     pub k: &'static Keeper,
     pub crew: &'static Crew,
@@ -144,22 +124,25 @@ pub struct T {
     pub conns: AtomicU64,
     /// The store said "rows changed" since the last look.
     pub changed: Arc<AtomicBool>,
+    /// What the committed units raised, as the product's one listener puts it on the queue
+    /// (`agents::tell_on_commits`), not yet moved onto [`T::queue`].
+    pub told: Arc<std::sync::Mutex<VecDeque<Event>>>,
     pub dir: tempfile::TempDir,
     /// Every handling's failures.
     pub failures: RefCell<Vec<String>>,
     pub deadlines: RefCell<Vec<AgentId>>,
     /// Every frame the consumer published, by agent.
     pub published: RefCell<Vec<(AgentId, FromDaemon)>>,
-    /// Every write to a harness that carried an action, over all generations.
+    /// Every write to a harness that carried an entry, over all generations.
     pub writes: RefCell<HashMap<String, usize>>,
-    /// While set, an `ask` the consumer publishes is kept instead of given (a frame on its
+    /// While set, a `give` the consumer publishes is kept instead of given (a frame on its
     /// way, or lost): [`T::deliver`] gives what was kept.
     pub hold: Cell<bool>,
-    pub held: RefCell<Vec<(AgentId, p::Request)>>,
+    pub held: RefCell<Vec<(AgentId, FromDaemon)>>,
     /// The harness ends at once when its sidecar ends it; off, the test says when
     /// ([`T::harness_ends`]).
     pub auto_end: Cell<bool>,
-    /// The actions whose mark (`possibly_issued`) a sidecar committed.
+    /// The entries a sidecar committed `begun`.
     pub marked: RefCell<HashSet<String>>,
     /// Every sweep the consumer started: under which action id, of what.
     pub sweeps: RefCell<Vec<(ActionId, SweepTarget)>>,
@@ -167,8 +150,6 @@ pub struct T {
     pub befores: RefCell<Vec<ActionId>>,
     /// How many handlings panicked (each caught as the daemon's loop catches it).
     pub panics: Cell<usize>,
-    /// The page the consumer is begun with.
-    pub page: Cell<u32>,
     /// The version each agent's harness reports when it comes up (none: no version); not
     /// named, `v`.
     pub versions: RefCell<HashMap<AgentId, Option<String>>>,
@@ -180,13 +161,9 @@ pub struct T {
 
 impl T {
     pub fn new() -> T {
-        let mut kept = Keeper::new();
+        let kept = Keeper::new();
         let n = &kept.w.n;
-        let me: &'static MachineId = Box::leak(Box::new(n.me.clone()));
-        let objects: &'static Armed = Box::leak(Box::new(Armed { objects: AgentObjects { b: n.b, me, others: n.stand }, panics: &kept.objects.1 }));
-        let d: &'static Deliveries<'static, Sqlite> = Box::leak(Box::new(Deliveries { b: n.b, chat: n.chat, objects, notices: kept.notices, facts: n.stand }));
-        // The world's posts write their rows as the consumer's `delivery` resolves them.
-        kept.w.n.deliver_with(d);
+        let d: &'static Deliveries<'static, Sqlite> = Box::leak(Box::new(Deliveries { b: n.b, chat: n.chat, things: kept.things, notices: kept.notices, facts: n.stand }));
         let k: &'static Keeper = Box::leak(Box::new(kept));
         let crew: &'static Crew = Box::leak(Box::new(k.crew()));
         let m: &'static Machine = Box::leak(Box::default());
@@ -194,6 +171,9 @@ impl T {
         let changed = Arc::new(AtomicBool::new(false));
         let c = Arc::clone(&changed);
         agents::wake_on_commits(n.b, d, Arc::new(move || c.store(true, Ordering::SeqCst)));
+        let told = Arc::new(std::sync::Mutex::new(VecDeque::new()));
+        let tl = Arc::clone(&told);
+        agents::tell_on_commits(d, Arc::new(move |e| tl.lock().unwrap().push_back(e)));
         let t = T {
             k,
             crew,
@@ -204,6 +184,7 @@ impl T {
             cars: RefCell::default(),
             conns: AtomicU64::new(1),
             changed,
+            told,
             dir: tempfile::tempdir().unwrap(),
             failures: RefCell::default(),
             deadlines: RefCell::default(),
@@ -216,11 +197,13 @@ impl T {
             sweeps: RefCell::default(),
             befores: RefCell::default(),
             panics: Cell::new(0),
-            page: Cell::new(agents::MOST_PER_PAGE),
             versions: RefCell::default(),
             sessions: RefCell::default(),
             defer_up: Cell::new(false),
         };
+        // The harnesses its agents run with are installed here, as X13 records them: a launch
+        // reads its harness's path from that row, so a running agent's harness has one.
+        k.w.installed(&["claude", "codex"]);
         k.watch_moves();
         t.begin();
         t
@@ -237,9 +220,10 @@ impl T {
 
     /// A consumer begun as at the daemon's start: its queue empty.
     pub fn begin(&self) {
-        let (c, h) = Consumer::begin_paged(&self.ag(), self.page.get()).unwrap();
+        let (c, h) = Consumer::begin(&self.ag()).unwrap();
         *self.consumer.borrow_mut() = c;
         self.queue.borrow_mut().clear();
+        self.told.lock().unwrap().clear();
         self.after(h);
     }
 
@@ -249,21 +233,16 @@ impl T {
         if h.pass_again {
             self.changed.store(true, Ordering::SeqCst);
         }
-        if h.walk_on && !self.queue.borrow().contains(&Event::WalkOn) {
-            self.queue.borrow_mut().push_back(Event::WalkOn);
-        }
     }
 
-    /// One event handled as the daemon's loop handles it: a panic is caught, the consumer
-    /// told what it was doing (`Consumer::panicked`), every connection hung up and a new
-    /// consumer begun (runtime.md 12.7).
+    /// One event handled as the daemon's loop handles it: a panic is caught, every connection
+    /// hung up and a new consumer begun (runtime.md 12.7).
     pub fn handle(&self, e: Event) {
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.consumer.borrow_mut().handle(&self.ag(), e)));
         match r {
             Ok(h) => self.after(h),
             Err(_) => {
                 self.panics.set(self.panics.get() + 1);
-                self.consumer.borrow().panicked(&self.ag());
                 self.restart_quiet();
             }
         }
@@ -281,6 +260,12 @@ impl T {
 
     pub fn tell(&self, e: Event) {
         self.queue.borrow_mut().push_back(e);
+    }
+
+    /// What the committed units raised, onto the queue in the order it came.
+    pub fn told(&self) {
+        let told: Vec<Event> = self.told.lock().unwrap().drain(..).collect();
+        self.queue.borrow_mut().extend(told);
     }
 
     /// The agent's sidecar of generation `g` comes up: a fresh core over its file, which
@@ -307,6 +292,7 @@ impl T {
         for _ in 0..5000 {
             self.carry_out();
             self.collect();
+            self.told();
             if self.changed.swap(false, Ordering::SeqCst) && !self.queue.borrow().contains(&Event::Changed) {
                 self.tell(Event::Changed);
             }
@@ -322,12 +308,33 @@ impl T {
         for _ in 0..n {
             self.carry_out();
             self.collect();
+            self.told();
             if self.changed.swap(false, Ordering::SeqCst) && !self.queue.borrow().contains(&Event::Changed) {
                 self.tell(Event::Changed);
             }
             let Some(e) = self.queue.borrow_mut().pop_front() else { return };
             self.handle(e);
         }
+    }
+
+    /// As [`T::run`], up to the first event `p` takes, which is taken off the queue and
+    /// returned unhandled: what the units before it left, looked at before it is handled.
+    pub fn run_to(&self, p: impl Fn(&Event) -> bool) -> Event {
+        for _ in 0..5000 {
+            self.carry_out();
+            self.collect();
+            self.told();
+            if self.changed.swap(false, Ordering::SeqCst) && !self.queue.borrow().contains(&Event::Changed) {
+                self.tell(Event::Changed);
+            }
+            let at = self.queue.borrow().iter().position(&p);
+            if let Some(at) = at {
+                return self.queue.borrow_mut().remove(at).unwrap();
+            }
+            let Some(e) = self.queue.borrow_mut().pop_front() else { panic!("the daemon settled before the event looked for") };
+            self.handle(e);
+        }
+        panic!("the daemon does not settle");
     }
 
     /// What the consumer asked of the runtime, carried out.
@@ -339,15 +346,11 @@ impl T {
                     let mut cars = self.cars.borrow_mut();
                     if let Some((a, car)) = cars.iter_mut().find(|(_, c)| c.conn == Some(conn) && !c.gone) {
                         self.published.borrow_mut().push((a.clone(), f.clone()));
-                        if let FromDaemon::Ask { request } = &f {
-                            self.handed(request);
+                        if let FromDaemon::Give { deliveries } = &f {
+                            self.given(a, deliveries);
                         }
                         match f {
-                            FromDaemon::Ask { request } if self.hold.get() => self.held.borrow_mut().push((a.clone(), request)),
-                            FromDaemon::Ask { request } => {
-                                car.r.ask(request.clone());
-                                asked(car, &request);
-                            }
+                            f @ FromDaemon::Give { .. } if self.hold.get() => self.held.borrow_mut().push((a.clone(), f)),
                             f => {
                                 car.r.frame(f);
                             }
@@ -413,11 +416,16 @@ impl T {
                     match e {
                         Effect::Commit(tx) => {
                             let mut marked = self.marked.borrow_mut();
-                            marked.extend(tx.actions.iter().filter(|x| x.state == Step::PossiblyIssued).map(|x| x.id.clone()));
+                            marked.extend(tx.entries.iter().filter_map(|x| match x {
+                                EntryWrite::Begin { id, .. } => Some(id.clone()),
+                                _ => None,
+                            }));
                         }
-                        Effect::Write { action: Some(action), .. } => {
-                            assert!(self.marked.borrow().contains(&action), "[record] {action} written before its mark was committed");
-                            *self.writes.borrow_mut().entry(action).or_default() += 1;
+                        Effect::Write { entry: Some(id), .. } => {
+                            assert!(self.marked.borrow().contains(&id), "[record] {id} written before its `begun` was committed");
+                            *self.writes.borrow_mut().entry(id.clone()).or_default() += 1;
+                            // The writer writes it whole at once.
+                            car.r.step(Input::Written { entry: id });
                         }
                         Effect::StartHarness(_) => {
                             car.r.step(Input::Spawned { pid: 1, start: Some(1), pgid: 1, sid: 1, boot: Some("b".into()) });
@@ -439,7 +447,7 @@ impl T {
             for f in &car.r.sent[car.seen..] {
                 let e = match f {
                     ToDaemon::Hello(h) => Event::Connected { conn, agent: a.clone(), generation: car.g, hello: Box::new(h.clone()) },
-                    f => Event::Frame { conn, frame: Decoded::Known(f.clone()) },
+                    f => Event::Frame { conn, frame: f.clone() },
                 };
                 self.queue.borrow_mut().push_back(e);
             }
@@ -505,29 +513,28 @@ impl T {
         self.run();
     }
 
-    /// What must hold of a request the consumer published, when it published it: its
-    /// delivery is recorded handed before it is given, and a message is the first by (order
-    /// number, written number) among the agent's messages that wait (delivery.md 6).
-    fn handed(&self, request: &p::Request) {
-        let thing = request.action.split_once(':').map(|(_, rest)| rest.split('/').next().unwrap_or(rest)).unwrap();
+    /// What must hold of a `give` the consumer published, when it published it: each delivery
+    /// in it has its row, not ended, of that agent (delivery.md R2).
+    fn given(&self, a: &AgentId, deliveries: &[p::Given]) {
         let raw = self.k.w.n.raw();
-        let state: String = raw
-            .query_row("SELECT state FROM delivery WHERE thing_id = ?1 AND agent_id IS NOT NULL", [thing], |r| r.get(0))
-            .unwrap_or_else(|e| panic!("[record] {} given with no delivery row: {e}", request.action));
-        assert_eq!(state, "handed", "[record] {} given before handed", request.action);
-        let earlier = super::store::waiting_before(&raw, thing);
-        assert!(earlier.is_empty(), "[order] {} handed before the earlier {earlier:?}", request.action);
+        for g in deliveries {
+            let thing = delivery::thing_of(&g.id).unwrap_or_else(|| panic!("[record] {} names no thing", g.id));
+            let (state, agent): (String, String) = raw
+                .query_row("SELECT state, agent_id FROM delivery WHERE thing_id = ?1", [thing.as_str()], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap_or_else(|e| panic!("[record] {} given with no delivery row: {e}", g.id));
+            assert!(state == "waiting" || state == "begun", "[record] {} given {state}", g.id);
+            assert_eq!(agent, a.as_str(), "[record] {} given to another agent", g.id);
+        }
     }
 
-    /// Gives the `ask`s that were kept, to the sidecars that still live.
+    /// Gives the `give`s that were kept, to the sidecars that still live.
     pub fn deliver(&self) {
         let held = std::mem::take(&mut *self.held.borrow_mut());
-        for (a, request) in held {
+        for (a, f) in held {
             let mut cars = self.cars.borrow_mut();
             let car = cars.get_mut(&a).unwrap();
             if !car.gone && car.r.exited.is_none() && car.conn.is_some() {
-                car.r.ask(request.clone());
-                asked(car, &request);
+                car.r.frame(f);
             }
         }
         self.run();
@@ -585,28 +592,25 @@ impl T {
         thing(&m)
     }
 
-    /// A message posted in the crew's intent channel with its delivery row, and its `more`
-    /// told, as a route tells it after the unit of its post.
+    /// A message posted in the crew's intent channel with its delivery row; its `give` is
+    /// raised by the row's write and comes onto the queue after the commit.
     pub fn send(&self, who: Who, to: Recipient, text: &str) -> MessageId {
-        let (m, done) = self.k.post_done(&self.crew.team.intent, None, who, to, text);
-        self.tell(Event::More { agents: done.into_parts().0.into_iter().collect() });
-        m
+        self.k.post_at(&self.crew.team.intent, None, who, to, text)
     }
 
     pub fn lead(&self) -> Who {
         Who::Agent { id: self.crew.team.lead.id.clone(), role: Role::Teamlead }
     }
 
-    /// An order arrives as its owner (`inputs`) would arrive it, and the agent is told.
+    /// An order is written as its owner (`inputs`) would write it, and given.
     pub fn order(&self, a: &AgentId, g: u32, order: Order) -> ThingId {
         self.order_of(a, g, order, ThingId::new())
     }
 
     /// The same, for a thing the test named before.
     pub fn order_of(&self, a: &AgentId, g: u32, order: Order, thing: ThingId) -> ThingId {
-        let new = NewThing { order, thing, origin: Origin::Row, by: Sender::User, project: self.k.w.project.clone(), intent: Some(self.crew.team.intent.clone()), agent: a.clone(), generation: g };
-        let done = self.k.w.n.b.write(|u| self.d.arrive(u, &new)).unwrap();
-        self.tell(Event::More { agents: done.into_parts().0.into_iter().collect() });
+        let new = New { order, thing, origin: Origin::Row, by: Sender::User, agent: a.clone(), generation: g };
+        self.k.w.n.b.write(|u| self.d.write(u, &new)).unwrap();
         self.run();
         new.thing
     }
@@ -619,7 +623,7 @@ impl T {
         self.k.w.n.b.read(|v| self.d.delivery(v, thing)).unwrap().unwrap_or_else(|| panic!("no delivery of {thing}"))
     }
 
-    pub fn state(&self, thing: &ThingId) -> (State, Option<Reason>) {
+    pub fn state(&self, thing: &ThingId) -> (State, Option<String>) {
         let d = self.row(thing);
         (d.state, d.reason)
     }
@@ -657,27 +661,41 @@ pub fn up() -> T {
     t
 }
 
-/// A message from the teamlead to `x`, handed and written.
+/// The id of the frames of a message to `x`.
+pub fn prompt_id(t: &T, m: &ThingId) -> String {
+    delivery::prompt_id(m, &Recipient::Agent(t.x()).code())
+}
+
+/// A message from the teamlead to `x`, begun and written.
 pub fn message(t: &T, text: &str) -> ThingId {
     let m = t.post(t.lead(), &t.x(), text);
-    assert_eq!(t.state(&m).0, State::Handed, "a message to an idle agent is handed at once");
-    assert_eq!(t.rig(&t.x(), |r| r.prompt_writes(&t.row(&m).action())), 1);
+    assert_eq!(t.state(&m).0, State::Begun, "a message to an idle agent is begun at once");
+    assert_eq!(t.rig(&t.x(), |r| r.prompt_writes(&prompt_id(t, &m))), 1);
     m
 }
 
+/// The harness runs turn `h` for the prompt written last, which its echo names (5.2).
 pub fn started(t: &T, h: &str) {
-    t.line(&t.x(), json!({"t": "started", "turn": h}));
+    t.cars.borrow_mut().get_mut(&t.x()).unwrap().r.runs(h);
+    t.run();
 }
 
-/// An `ask` given to a sidecar that lives ends in an outcome or a recorded mark of the
-/// generation asked: never in a row that waits, and never in another generation's row.
-fn asked(car: &Car, request: &p::Request) {
-    if car.r.exited.is_some() {
-        return;
+/// The id a delivery is given under: a message's names its recipient, here always the agent.
+pub trait Action {
+    fn action(&self) -> String;
+}
+
+impl Action for Delivery {
+    fn action(&self) -> String {
+        match self.kind {
+            Kind::Message => delivery::prompt_id(&self.thing, &Recipient::Agent(self.agent.clone()).code()),
+            Kind::Answer | Kind::Stop => delivery::order_id(&self.thing),
+            Kind::Close => delivery::close_id(&self.thing),
+        }
     }
-    let conn = workriver_store::rusqlite::Connection::open(&car.r.path).unwrap();
-    let (state, outcome): (String, Option<String>) = conn
-        .query_row("SELECT state, outcome FROM action WHERE id = ?1 AND generation = ?2", workriver_store::rusqlite::params![request.action, car.g], |r| Ok((r.get(0)?, r.get(1)?)))
-        .unwrap_or_else(|e| panic!("[ask] {} has no row of generation {}: {e}", request.action, car.g));
-    assert!(state != "accepted" || outcome.is_some(), "[ask] {} was read and is held: no outcome, no mark", request.action);
+}
+
+/// An `entry` frame that ends `id` with `result`.
+pub fn ended(id: String, result: p::EntryResult, reason: Option<&str>, turn: Option<u32>) -> ToDaemon {
+    ToDaemon::Entry(p::Entry { id, state: p::EntryState::Ended { result, reason: reason.map(str::to_string) }, generation: Some(1), turn })
 }

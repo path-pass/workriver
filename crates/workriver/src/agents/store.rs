@@ -25,7 +25,6 @@ pub enum AgentState {
     Working,
     /// An approval waits.
     Blocked,
-    WaitingQuota,
     /// The connection to its sidecar is gone; not known dead.
     Lost,
     /// Known dead; can be recovered.
@@ -35,12 +34,12 @@ pub enum AgentState {
 
 impl AgentState {
     /// Every state, for a read that wants them all.
-    pub const ALL: [AgentState; 8] =
-        [AgentState::Starting, AgentState::Idle, AgentState::Working, AgentState::Blocked, AgentState::WaitingQuota, AgentState::Lost, AgentState::Stopped, AgentState::Closed];
+    pub const ALL: [AgentState; 7] =
+        [AgentState::Starting, AgentState::Idle, AgentState::Working, AgentState::Blocked, AgentState::Lost, AgentState::Stopped, AgentState::Closed];
 
     /// A process of it is believed to run.
     pub fn running(self) -> bool {
-        matches!(self, AgentState::Idle | AgentState::Working | AgentState::Blocked | AgentState::WaitingQuota)
+        matches!(self, AgentState::Idle | AgentState::Working | AgentState::Blocked)
     }
 }
 
@@ -56,18 +55,19 @@ pub enum By {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Agent {
     pub id: AgentId,
-    /// The machine it runs on, its `machine_id` (data.md 2): its project's for a manager;
-    /// its intent's for a teamlead and a worker. Written with the row, not changed after.
-    pub machine: MachineId,
+    /// The machine it runs on, its `machine_id` (data.md 2), which decides the machine that
+    /// starts it: a manager's is its role's, set when its row is made and moved by the user
+    /// (W2a); a teamlead's and a worker's is its intent's, a teamlead's written by its claims
+    /// (none before its first start, data.md 6.1). Read: a manager and a worker have one, a
+    /// teamlead has one exactly when it has a start.
+    pub machine: Option<MachineId>,
     pub project: ProjectId,
-    /// A manager has none.
-    pub intent: Option<IntentId>,
-    pub role: Role,
+    /// Its role with what it serves, one fact (data.md 6.1).
+    pub scope: RoleScope,
     pub name: String,
-    /// What it was started with.
-    pub harness: String,
-    pub model: Option<String>,
-    pub dir: String,
+    /// What its present start was claimed with; none only for a role's row never started
+    /// (data.md 6.1: `generation` 0). Read whole or not at all.
+    pub start: Option<Start>,
     /// What the harness reports it really runs; none when not reported.
     pub runs_model: Option<String>,
     pub runs_version: Option<String>,
@@ -77,8 +77,12 @@ pub struct Agent {
     pub turn: u32,
     pub state: AgentState,
     pub state_since: SystemTime,
-    pub quota_until: Option<String>,
-    pub started_by: By,
+    /// That its harness cannot be used now (runtime.md 6): why (`quota`, `sign_in`: the
+    /// adapter's list) and since when; a fact beside the state, not a state. Set and emptied
+    /// by its own sidecar alone (decision 182): `unusable`, `usable`, and a `hello`, which
+    /// states what holds.
+    pub unusable_reason: Option<String>,
+    pub unusable_since: Option<SystemTime>,
     /// The generation the last close carried out was of, and what it ended and what it left
     /// (JSON): written together when that close is accounted for (S7, or the sweep's
     /// outcome), never at a close's arrival. Who closed it and at which try are the close's
@@ -102,18 +106,48 @@ pub struct Agent {
     pub ended_turn: Option<u32>,
 }
 
+/// What a start of an agent is claimed with, written whole by every claim (runtime.md 12.4):
+/// the harness and model it runs, where it works and who started it. The directory is the
+/// claiming machine's: a role's is derived there from that machine's data and the project at
+/// each claim, never carried from a start on another machine.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Start {
+    pub harness: String,
+    pub model: Option<String>,
+    pub dir: String,
+    pub started_by: By,
+}
+
+/// An agent's role with what it serves: a manager its project alone, a teamlead and a worker
+/// an intent (data.md 6.1). Read and written as one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RoleScope {
+    Manager,
+    Teamlead(IntentId),
+    Worker(IntentId),
+}
+
 impl Agent {
+    pub fn role(&self) -> Role {
+        match self.scope {
+            RoleScope::Manager => Role::Manager,
+            RoleScope::Teamlead(_) => Role::Teamlead,
+            RoleScope::Worker(_) => Role::Worker,
+        }
+    }
+
+    /// The intent it serves; a manager serves none.
+    pub fn intent(&self) -> Option<&IntentId> {
+        match &self.scope {
+            RoleScope::Manager => None,
+            RoleScope::Teamlead(i) | RoleScope::Worker(i) => Some(i),
+        }
+    }
+
     /// The close of this generation is accounted for: its outcome is recorded.
     pub fn accounted(&self) -> bool {
         self.closed_generation == Some(self.generation) && self.close_outcome.is_some()
     }
-}
-
-/// A harness's quota as last seen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Quota {
-    Ok,
-    Exhausted,
 }
 
 /// A harness of a machine (data.md 6.2, `machine_harness`).
@@ -131,8 +165,8 @@ pub struct Harness {
     pub check_result: Option<String>,
     pub check_summary: Option<String>,
     pub checked_at: Option<SystemTime>,
-    pub quota: Quota,
-    pub quota_until: Option<String>,
+    /// When an agent of this machine and harness last reported `unusable` with reason
+    /// `quota` (data.md 6.1). That the harness is out of quota now is not stored.
     pub quota_seen_at: Option<SystemTime>,
 }
 
@@ -142,13 +176,30 @@ impl Harness {
     }
 }
 
+/// A reminder's kind with its stage (runtime.md 6's table): an open task held, to the agent
+/// and then to the one above it; a teamlead of a working team, likewise; a worker with no
+/// task, once, to its teamlead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReminderKind {
+    Task(Stage),
+    Lead(Stage),
+    Free,
+}
+
+/// A reminder's stage: the first, at [`super::FIRST_REMINDER`], the second at
+/// [`super::SECOND_REMINDER`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    First,
+    Second,
+}
+
 /// One reminder sent (runtime.md 6): its key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reminder {
     /// What it is about: the task for a task's reminder, the idle agent for the others.
     pub subject: String,
-    pub kind: String,
-    pub stage: u32,
+    pub kind: ReminderKind,
     /// When that idle period began: one reminder of a kind and stage per idle period.
     pub idle_since: SystemTime,
 }
@@ -157,7 +208,8 @@ pub struct Reminder {
 pub trait Port: Backend {
     /// Writes a new agent, its machine as `agent.machine` says.
     fn insert_agent(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &Agent) -> Result<(), Fault>;
-    /// Writes an agent's row as it now is; its id, machine, project, intent and role stay.
+    /// Writes an agent's row as it now is; its id, project, intent and role stay, and its
+    /// machine once it has one.
     fn update_agent(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &Agent) -> Result<(), Fault>;
     /// Needs: read in a unit, it cannot change before that unit commits (every check of an
     /// agent's state, then write).
@@ -177,9 +229,9 @@ pub trait Port: Backend {
     fn open(&self, own: Own, view: &Self::View<'_>, machine: &MachineId) -> Result<Vec<AgentId>, Fault>;
     /// The managers that run on `machine`, whatever their state, in the order they were made.
     fn managers(&self, own: Own, view: &Self::View<'_>, machine: &MachineId) -> Result<Vec<Agent>, Fault>;
-    /// The manager of `project` that runs on `machine`, if one was ever made there.
-    /// Needs: read in a unit, no other unit makes one before it commits.
-    fn manager(&self, own: Own, view: &Self::View<'_>, project: &ProjectId, machine: &MachineId) -> Result<Option<Agent>, Fault>;
+    /// The row of a role (data.md 6.1): the manager of `project` (`intent` none), or the
+    /// teamlead of `intent`; one by a unique index, made with the project or the intent.
+    fn role(&self, own: Own, view: &Self::View<'_>, project: &ProjectId, intent: Option<&IntentId>) -> Result<Option<Agent>, Fault>;
     /// The live agents (not closed) of a project (`intent` none) or of an intent, or the
     /// closed ones (`closed`), in the order they were made (when made, then id).
     fn agents(&self, own: Own, view: &Self::View<'_>, project: &ProjectId, intent: Option<&IntentId>, closed: bool) -> Result<Vec<Agent>, Fault>;
@@ -201,11 +253,6 @@ pub trait Port: Backend {
     /// agent: written in the unit that applied the events.
     fn position(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Option<Position>, Fault>;
     fn put_position(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &AgentId, position: &Position) -> Result<(), Fault>;
-    /// The report of `agent`'s sidecar that its bindings ended on (sidecar.md 3.5), if any.
-    fn stuck(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Option<Stuck>, Fault>;
-    fn put_stuck(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &AgentId, stuck: &Stuck) -> Result<(), Fault>;
-    /// The streak of `agent`'s bindings ends: its row goes.
-    fn drop_stuck(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &AgentId) -> Result<(), Fault>;
     /// Calls `f` after every commit that changed one of these tables, outside the unit.
     fn watch(&self, own: Own, f: Box<dyn Fn() + Send + Sync>);
 }
@@ -224,35 +271,5 @@ impl Position {
     /// The `seq` this position gives in `file` of `generation`: 0 when it is of another.
     pub fn in_file(&self, generation: u32, file: &str) -> u64 {
         if self.generation == generation && self.file == file { self.seq } else { 0 }
-    }
-}
-
-/// A report of a sidecar that could not be applied, by its identity (its file, its
-/// generation and its `seq`, also when it is an outcome given again), and how many bindings
-/// in a row ended on it (sidecar.md 3.5). A local row, `agents`' own, beside the positions; a
-/// daemon's start keeps it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Stuck {
-    pub file: String,
-    pub generation: u32,
-    pub seq: u64,
-    pub bindings: u32,
-    pub error: String,
-}
-
-impl Stuck {
-    /// Bindings in a row that ended on one report before it is passed over.
-    pub const BINDINGS: u32 = 3;
-
-    /// Whether it is the report `seq` of `generation` in `file`.
-    pub fn is(&self, file: &str, generation: u32, seq: u64) -> bool {
-        self.file == file && self.generation == generation && self.seq == seq
-    }
-
-    /// Whether the report `seq` of `generation` in `file` is passed over when it comes: it is
-    /// the one three bindings in a row ended on. Another file's report at that `seq` is
-    /// another report.
-    pub fn holds(&self, file: &str, generation: u32, seq: u64) -> bool {
-        self.is(file, generation, seq) && self.bindings >= Stuck::BINDINGS
     }
 }

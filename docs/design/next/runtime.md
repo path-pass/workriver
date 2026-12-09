@@ -65,7 +65,7 @@ its machine service, which passes the frames to and from the data service as the
 | Sidecar → data service, at each connect | `hello`, with the fields of [sidecar.md](sidecar.md) section 3.3 |
 | Data service → sidecar (fixed now, section 12.1) | `give {deliveries}`: after each `hello`, every delivery of this agent that is not ended; and one when it is written ([delivery.md](delivery.md) section 6). A delivery's outer part is fixed, so the sidecar always reads its id: a `what` of a kind it does not know ends `not_done`, `cannot_read` |
 | Data service → sidecar, reads (N2) | `read {…}` · `request {request}` · `events {after}` |
-| Sidecar → data service | `entry {id, state, result?, reason?, generation?, turn?}`: what the file's entry is now · `state` · `pending {added, settled}` · `turn_ended {turn, how, why?}` (it names no delivery and moves none; a turn that failed is `how: finished` with `why: failed`) · `unusable {reason, text?}` and `usable` (section 6) · `head` · `notice` · `compacted` · `closed {outcome}` |
+| Sidecar → data service | `entry {id, state, result?, reason?, generation?, turn?}`: what the file's entry is now (`result` and `reason` an ended one's, its `result` always named) · `state` · `pending {added, settled}` · `turn_ended {turn, how, why?}` (it names no delivery and moves none; a turn that failed is `how: finished` with `why: failed`) · `unusable {reason, text?}` and `usable` (section 6) · `head` · `notice` · `compacted` · `closed {outcome}` |
 
 **The data service sends and does not wait.** Nothing it sends has a reply it waits for, except
 the reads, which answer the page's reader and write no row. What became of a delivery
@@ -271,11 +271,10 @@ on a running task is waiting for something. Thresholds: **10 minutes**, then **3
   not reminded.
 - The timer is a deadline set when the agent becomes idle, not a poll. **An agent whose
   `unusable_reason` is cleared while it is `idle`** (the manager's
-  rule): it did not just become idle, so the consumer, applying the unit that clears the
-  fact, sets its deadline, and both thresholds of that idle period count from the
-  clearing, not from `state_since`. The period and the `reminder` row's `idle_since` stay as they are; the
-  clearing is kept only in the timer, like every deadline. One cleared while not `idle`
-  gets its deadline when it next becomes idle, as any agent.
+  rule): it did not just become idle, so the unit that clears the fact moves its
+  `state_since` to the clearing: its idle period counts from then, both thresholds and
+  the `reminder` row's `idle_since` with it (no reminder was sent while the fact stood).
+  One cleared while not `idle` gets its deadline when it next becomes idle, as any agent.
 - **The present "merge" reminder is dropped.** It tells the manager that a unit has been
   ready to merge for 24 hours with no merge seen, or looks squash-merged, and asks it to
   record that. That is the merge workflow and its bookkeeping, not a resource. In the new
@@ -296,7 +295,8 @@ The product records and shows:
 - **Cleared by its own sidecar and by nothing else** (decision 182): by `usable` (its
   read said so, or the model gave output for a message it tried), or by a `hello` that
   does not state `unusable`, since a new start is a new harness that has failed at
-  nothing yet (12.3, S1). Nothing of one agent is concluded from another's turn.
+  nothing yet (12.3, S1); for the same reason the claim of a new start empties it with
+  what the start before's harness said (12.4). Nothing of one agent is concluded from another's turn.
 - **Who is told, by reason.** `quota`: one message when the fact is set, in the task's
   thread to the teamlead (an agent with no task: the intent channel; a blind worker:
   always its review's thread; the teamlead itself: to the manager, in the same place; a
@@ -358,7 +358,9 @@ is told then; the messages still to do go on ([delivery.md](delivery.md) R7).
   same `<repository name>.worktrees/` place.
   **A manager has no code**: it works in `<data>/projects/<project id>/`, an empty
   directory, on the machine its row names, the always-on machine by default
-  ([services.md](services.md) section 10).
+  ([services.md](services.md) section 10). A role's directory is the claiming machine's: it is
+  derived there at each claim from that machine's data directory and the project (12.4), so
+  a manager the user moved (W2a) works in the new machine's folder.
   workriver runs no git; the brief says each repository's base and its worktrees place, and
   mentions `.local/` at the project's level (`<data>/repos/<project id>/.local/`, with
   `.local/<repository name>/` for one repository's own files), the convention for
@@ -711,13 +713,9 @@ between them.
 
    **A handling that fails** (a store fault) is logged; the consumer ends that agent's
    binding, sets its deadline and goes on with the next event, so the others are still
-   handled. A binding that ended on a report is counted by that report's `seq` in a row (`agent_stuck`, [data.md](data.md) 6.1); a panic while it
-   is applied counts too, and a binding that ends normally breaks the streak. From the third
-   in a row on the same `seq`, that one report is passed over (not applied, the notices'
-   position moved past it), live or replayed, and the agent shows it; everything else of
-   that sidecar is applied, its entries included, and a close's outcome is recorded. The data
-   service's start keeps the row (sidecar.md 3.5). **A consumer that panics** is 12.7's
-   row: the same path as a restart of the data service, after the panic is counted.
+   handled. A report that cannot be applied is a fault of ours: so logged, its binding
+   ended, its position not moved; nothing counts or skips it (sidecar.md 3.5). **A consumer
+   that panics** is 12.7's row: the same path as a restart of the data service.
 
    An agent's row has two kinds of columns:
 
@@ -852,7 +850,7 @@ sidecar states each entry again. Then, per kind:
 | S2 | First `state` reporting the harness up after the first `give`, with session, model and version | X11 settles the launch and records what the harness reports | Still `starting` in that start, no close of it that is not ended | Completes a launch with a close of it written |
 | S2 | `state` `idle` / `working` / `blocked`, with its turn | `state`, `state_since`, `turn` | The row is `idle`, `working`, `blocked` or `lost`. The notice's turn is not below the row's. With the row's own turn: `working` or `blocked` only while the row does not say that turn has ended (it is not `idle`) | Completes a launch (a row `starting` is X11's alone); revives a row `stopped` |
 | S2 | `state` `stopped`: the harness died and the sidecar knows | `state` to `stopped` | The row is `idle`, `working`, `blocked` or `lost`, with no close written for the start. With one, the close follows 12.2's sweep and records its outcome on `Swept`. A row `starting`: X11 fails the launch | |
-| S2 | `unusable`, `usable` | `unusable`: `unusable_reason` and `unusable_since`, kept when already set with that reason; for `quota`, `machine_harness.quota_seen_at` and one message (X9), when the fact is set. `usable`: both emptied on this agent, and its reminder deadline set from then if it is `idle` (section 6) | The row is `idle`, `working` or `blocked` | Changes `state` |
+| S2 | `unusable`, `usable` | `unusable`: `unusable_reason` and `unusable_since`, kept when already set with that reason; for `quota`, `machine_harness.quota_seen_at` and one message (X9), when the fact is set. `usable`: both emptied on this agent, and its `state_since` moved to then if it is `idle`, so its reminders count from then (section 6) | The row is `idle`, `working` or `blocked` | Changes `state` |
 | S2, S8 | `compacted`, `notice`, `head` | Nothing of `agent` | | |
 | S3, S4 | `pending` | Nothing of `agent`: `approval`, by X19 ([inputs.md](inputs.md) section 2.3) | | |
 | S5 | `entry` | Nothing of `agent` but, when an entry says a prompt began a turn above the row's, `turn` and `working` (a begun message's entry carries its start and turn, [sidecar.md](sidecar.md) 4.2). The delivery it names (X7), looked up by the connection's agent and the id: a row that is not ended takes what is stated ([delivery.md](delivery.md) R6); an id that finds no row of that agent changes nothing | — | Changes an ended row |
@@ -881,7 +879,7 @@ start of it** ([services.md](services.md) section 2; [delivery.md](delivery.md) 
 and has no rules of its own: its tokens, the marker on its processes and the once of its
 order to start name it.
 
-- **A new start is claimed only when the present one is known dead with no close of it that is not ended, or closed with its close accounted for; a role's row never started ([data.md](data.md) 6.1: `closed`, start 0) has no close and is claimed as one closed.** Known dead: the row is `stopped`, or it
+- **A new start is claimed only when the present one is known dead with no close of it that is not ended, or closed with its close accounted for; a role's row never started ([data.md](data.md) 6.1: `closed`, start 0) has no close and is claimed as one closed.** A start accounted for has no close left that is not ended: the unit that accounts for it ends every close of it `effect` ([delivery.md](delivery.md) R8). Known dead: the row is `stopped`, or it
   is `starting` and the observation answers `dead` for its spawn. Accounted for:
   `closed_generation` is the present start and `close_outcome` is set. One function
   records a death, on every path (an observation from any state; a launch that failed; the
@@ -893,8 +891,11 @@ order to start name it.
   is. No column says why an agent died. Every claim checks the two
   conditions in the claiming unit: X1, X10, X12, T17, and a launch that replaces a spawn
   known dead.
-- **Claiming** sets `turn` to 0, empties `runs_model`, `runs_version` and
-  `start_error` (they are what that start's harness said), ends the earlier start's
+- **Claiming** writes the start whole (`harness`, `model`, `dir`, `started_by`; [data.md](data.md)
+  6.1), on the machine the row names, which is the one that claims it: a role's `dir` is
+  derived there from that machine's data directory and the project (section 7), never kept
+  from a start on another machine. It sets `turn` to 0, empties `runs_model`, `runs_version`, `start_error`,
+  `unusable_reason` and `unusable_since` (they are what that start's harness said), ends the earlier start's
   tokens for new requests (section 4.1), and keeps `session`, which the launch resumes. The
   record of the last close (`closed_generation`, `close_outcome`) stays in the row until
   the next close is accounted for; it is that start's and says nothing of the new one.
@@ -981,7 +982,7 @@ every `hello` brings a `give` with all that is not ended.
 | The harness, while its sidecar lives | The file, the connection and the lock | The sidecar settles what was tied to that process and states it, then `state stopped` (12.3), releases its lock and exits |
 | The sidecar alone | The agent's file | It does not come back: a dead sidecar is a dead start ([sidecar.md](sidecar.md) section 1). As the row above |
 | The sidecar, between beginning a close and reporting `closed` | The close not ended; the instance lock free | On `dead` the pass reads a close that is not ended of a dead start and orders the marker sweep under the close's id, again at every connection while owed. Its `Swept` ends the close and accounts for it by 12.2, in one unit |
-| The consumer, by a panic while it handles an event | The rows; the machine services, their sidecars and connections | **A restart of the data service without the process ending.** The panic is caught at the loop. The queue and the consumer's memory are dropped whole, every machine's connection is ended, which ends every binding ([services.md](services.md) 5.3), and a new consumer begins as at the data service's start: it reads the rows, each machine's connection begins with a look, and each sidecar's `hello` binds anew and gets its `give`. The events that were in the queue are in the agents' files. `Needs:` the store lock remains usable after the panic. Otherwise the data service ends. A panic that comes again is a fault to show: the consumer begins again after a growing pause (N2 sets it). A panic while a report is applied counts, before the consumer is dropped, as a binding that ended on that report (`agent_stuck`, 12.1): the third in a row on it is passed over |
+| The consumer, by a panic while it handles an event | The rows; the machine services, their sidecars and connections | **A restart of the data service without the process ending.** The panic is caught at the loop. The queue and the consumer's memory are dropped whole, every machine's connection is ended, which ends every binding ([services.md](services.md) 5.3), and a new consumer begins as at the data service's start: it reads the rows, each machine's connection begins with a look, and each sidecar's `hello` binds anew and gets its `give`. The events that were in the queue are in the agents' files. `Needs:` the store lock remains usable after the panic. Otherwise the data service ends. A panic that comes again is a fault to show: the consumer begins again after a growing pause (N2 sets it) |
 | The connection only | Both sides live | A later `hello` takes the binding (12.3) and gets its `give`; meanwhile the sidecar goes on with what its file has |
 | A machine's connection only | The machine service, its sidecars and harnesses | The bindings it carried are gone; nothing else changes ([services.md](services.md) 6.3). When it is back: a look, what is owed, kept commands in order, output from its position (5.3) |
 
@@ -1006,7 +1007,7 @@ a value is an order and a report** ([services.md](services.md) 6.2); `sweep` and
 
 | An event of the one queue (12.1 item 4) | From |
 |---|---|
-| `Connected`, `Frame` | A sidecar's frames, passed up by its machine service; the entry makes them from an authenticated connection. The frames are the sidecar crate's protocol types (sidecar.md 3.3, 3.4). **As the data service has them they are under `/api/v1/` and follow its rule: additions only, what is not known is ignored** ([services.md](services.md) section 2) |
+| `Connected`, `Frame` | A sidecar's frames, passed up by its machine service; the entry makes them from an authenticated connection. The frames are the sidecar crate's protocol types (sidecar.md 3.3, 3.4). **As the data service has them they are under `/api/v1/` and follow its rule: a field that is not known is ignored, another protocol is refused at `hello`, and a frame that does not decode ends its connection** ([services.md](services.md) section 2; [sidecar.md](sidecar.md) 3.2) |
 | `Disconnected` | The machine service: that a sidecar's connection to it ended (a snapshot) |
 | `ChildExited`, and a look's answer | The machine service's observation of a start |
 | `Swept`, and every other order's outcome | The machine service's report, by the order's id |

@@ -16,10 +16,13 @@
 //! processes got, and what the process table shows. None of them names a scenario: each says
 //! what must always hold.
 //!
-//! The daemon here hands a new prompt only in answer to a `take` that said `free`, as the
-//! keeper does (delivery.md, B4); some of those it delivers late, after the situation may
-//! have changed. Every other request it sends when it likes: a stop, an answer, a close, one
-//! asked again, a set of `owed`.
+//! The daemon here gives deliveries when it likes, as the data service does (delivery.md
+//! R3, R6): a new one of any kind, one again, a message taken back, a close, and at every
+//! binding all it has that are not ended, each `begun` as the sidecar last stated it. It
+//! keeps what the sidecar states of each. The outcome invariants are the entries' own: an
+//! entry is made once and ends once, and nothing moves it after; `begun` is in the file
+//! before any byte of it; an answer is `effect` only in a step of its write or of its
+//! request's `resolved` (K6).
 
 mod common;
 #[path = "common/history_trace.rs"]
@@ -37,7 +40,7 @@ use std::time::{Duration, Instant};
 use common::*;
 use serde_json::{Value, json};
 use workriver_sidecar::core::{Effect, Input, Timer};
-use workriver_sidecar::file::{Item, Page, Read as Query, Reader, Row, Step, Tx};
+use workriver_sidecar::file::{EntryKind, EntryResult, EntryWrite, Item, Page, Read as Query, Reader, Row, Tx};
 use workriver_sidecar::host::ending::{CLOSE_ALL, CLOSE_TERM, Ending, TICK};
 use workriver_sidecar::host::tied::{self, Moment};
 use workriver_sidecar::process::Identity;
@@ -45,7 +48,7 @@ use workriver_sidecar::process::scripted::Scripted;
 use workriver_sidecar::process::ChildHold;
 use workriver_sidecar::process::set::{Daemon, Set};
 use workriver_sidecar::host::input::Pipe;
-use workriver_sidecar::protocol::{CloseOutcome, Done, FromDaemon, How, Request, ToDaemon, What};
+use workriver_sidecar::protocol::{self, CloseOutcome, EntryState, FromDaemon, Given, ToDaemon};
 use workriver_sidecar::testing::fake::Fake;
 
 const LEADER: u32 = 100;
@@ -95,11 +98,10 @@ struct Harness {
     /// numbers (they start at 101), so a word read by the wrong one names nothing.
     requests: Vec<(u64, Option<String>, bool)>,
     next_request: u64,
-    /// Answered requests it resolved and has said no word of the answer about yet: the
-    /// adapter's number of each.
+    /// Answered requests it resolved: the adapter's number of each, for a word said late.
     awaiting_word: Vec<u64>,
-    /// Answers it said `unproved` of, by number: it may still prove one late.
-    doubted: Vec<u64>,
+    /// The `ask` lines it read and has not answered.
+    asks: usize,
     /// Stops it has read, by harness turn.
     interrupts: Vec<String>,
     /// Told used up and not yet told back.
@@ -109,8 +111,6 @@ struct Harness {
     answered: HashMap<u64, (u64, usize)>,
     /// Everything it said, in order: (what, the line).
     said: Vec<(String, Value)>,
-    /// The turns it reported interrupted (by a reply or by their end).
-    interrupted: HashSet<String>,
     // Its input.
     rd: Option<File>,
     issued: VecDeque<Vec<u8>>,
@@ -143,6 +143,14 @@ struct End {
     /// What the group's processes were sent.
     term: bool,
     kill: bool,
+    /// The history's own account of the daemon (sidecar.md 6): the last read of the table
+    /// that named it for this end (its first, or the latest that joined it) could not list
+    /// the table, so the set names no daemon, and nothing but the held child may be sent to.
+    unnamed: bool,
+    /// The processes that were due a signal at a moment the set named no daemon, and that no
+    /// later read of the table proved since: the history's only reason in this table for a
+    /// process of the set to go unsignalled (`unverifiable`, the daemon not named).
+    doubt: HashSet<u32>,
 }
 
 struct History {
@@ -193,27 +201,33 @@ struct History {
     /// The highest `seq` the present connection carried, from its `events` on.
     cursor: Option<u64>,
     next_id: u32,
-    asked: Vec<Request>,
-    /// Prompts handed in answer to a free `take` and not yet delivered.
-    in_flight: Vec<Request>,
-    /// The input being given came from `owed`, or delivered a prompt in flight: a prompt it
-    /// writes may join a running turn (sidecar.md 15.6).
-    late_ask: bool,
-    /// Refused with a `then` other than `stay`: it takes nothing again.
-    no_take: bool,
+    /// The data service's deliveries, each as it last gave it, in the order made.
+    given: Vec<Given>,
+    /// What the sidecar stated of each, the latest.
+    stated: HashMap<String, protocol::Entry>,
+    /// The data service's written numbers.
+    no: i64,
     /// The present connection was refused: it binds nothing, and carries nothing more.
     refused_here: bool,
-    /// The `ask` being given answered a `take` that said `free`.
-    ask_free: bool,
+    /// The ids the present binding was given at its start: the final check compares what
+    /// was stated of them with the file.
+    bound_with: Vec<String>,
     // What was checked.
     close_read: bool,
-    prompt_writes: HashMap<String, usize>,
+    /// Each entry's kind, as made.
+    kinds: HashMap<String, EntryKind>,
+    /// The entries ended, with their result.
+    ended: HashMap<String, EntryResult>,
+    /// Entries begun and not yet written since.
+    unwritten: HashSet<String>,
     /// The stops whose interrupt was written.
     stop_writes: HashSet<String>,
-    possibly: HashSet<String>,
-    /// The harness turns the stops written in each span named.
-    stop_turn: HashMap<String, Vec<String>>,
-    outcomes_seen: usize,
+    /// The message begun and not ended or put back.
+    message: Option<String>,
+    /// The input being given: its write of an entry, or a request's `resolved` (K6).
+    word: Word,
+    /// The pipe's reports of writes done whole, from its thread.
+    done: Option<std::sync::mpsc::Receiver<String>>,
     told_broken: bool,
     /// Every line the harness said and the core was given, in order.
     lines: Vec<Vec<u8>>,
@@ -229,18 +243,21 @@ struct History {
     handed: u64,
     taken: u64,
     early: Option<u64>,
-    /// The harness turn the harness has named and that runs, by the test's own reading of
-    /// 4.5 (decision 137): a `take` states the span only while there is one; and the span
-    /// each harness turn was first named in.
-    named: Option<String>,
-    named_in: HashMap<String, Option<u32>>,
 }
 
-/// Whether a committed transaction says a close is under way (6.1 steps 1 and 2).
-fn says_close(tx: &Tx) -> bool {
-    tx.actions.iter().any(|a| a.kind == "close")
+/// What the input being given says of an answer (K6).
+#[derive(Clone, PartialEq)]
+enum Word {
+    Written(String),
+    Resolved,
+    Other,
+}
+
+/// Whether a committed transaction says a close is under way (6.1 steps 1 and 2): a close's
+/// entry begun, a request gone, `closed`.
+fn says_close(tx: &Tx, kinds: &HashMap<String, EntryKind>) -> bool {
+    tx.entries.iter().any(|w| matches!(w, EntryWrite::Begin { id, .. } if kinds.get(id) == Some(&EntryKind::Close)))
         || tx.rows.iter().any(|r| match r.kind.as_str() {
-            "outcome" => r.body["how"] == json!({"not_written": "closed"}) || r.body["how"] == json!({"in_doubt": "gone"}),
             "settled" => r.body["how"] == "gone",
             "closed" => true,
             _ => false,
@@ -256,7 +273,7 @@ impl History {
         let generation = if rng.u8(..3) == 0 {
             let mut old = Rig::on(&path, 1);
             old.up();
-            old.owed(vec![prompt("prompt:old/human", 1, "x")]);
+            old.give(vec![prompt("prompt:old/human", 1, "x")]);
             old.step(Input::Ended { reason: Some("gone".into()), group: CloseOutcome::default(), unlisted: false, left: CLOSE_ALL });
             2
         } else {
@@ -264,7 +281,21 @@ impl History {
         };
         let before = Reader::open(&path).map(|r| r.head().unwrap()).unwrap_or(0);
         let join = rng.u8(..3) == 0;
-        let mut r = Rig::with(&path, generation, if join { Fake::joining() } else { Fake::default() });
+        // The file's entries as an earlier start left them.
+        let (mut kinds, mut ended) = (HashMap::new(), HashMap::new());
+        if let Ok((_, loaded)) = workriver_sidecar::file::Writer::open(&path, generation) {
+            for e in loaded.entries {
+                if let workriver_sidecar::file::EntryState::Ended(r) = e.state {
+                    ended.insert(e.id.clone(), r);
+                }
+                kinds.insert(e.id, e.kind);
+            }
+        }
+        let mut adapter = if join { Fake::joining() } else { Fake::default() };
+        // Half answer with a reply to come (rule E); half have a read of "cannot be used now".
+        adapter.replies = rng.bool();
+        adapter.reads = rng.bool();
+        let mut r = Rig::with(&path, generation, adapter);
         // Half the histories play the connection's pace themselves.
         r.drains = rng.bool();
         let h = Harness {
@@ -311,18 +342,19 @@ impl History {
             since: 0,
             cursor: None,
             next_id: 0,
-            asked: Vec::new(),
-            in_flight: Vec::new(),
-            late_ask: false,
-            no_take: false,
+            given: Vec::new(),
+            stated: HashMap::new(),
+            no: 0,
             refused_here: false,
-            ask_free: false,
+            bound_with: Vec::new(),
             close_read: false,
-            prompt_writes: HashMap::new(),
+            kinds,
+            ended,
+            unwritten: HashSet::new(),
             stop_writes: HashSet::new(),
-            possibly: HashSet::new(),
-            stop_turn: HashMap::new(),
-            outcomes_seen: 0,
+            message: None,
+            word: Word::Other,
+            done: None,
             told_broken: false,
             lines: Vec::new(),
             join,
@@ -331,8 +363,6 @@ impl History {
             handed: 0,
             taken: 0,
             early: None,
-            named: None,
-            named_in: HashMap::new(),
         }
     }
 
@@ -367,6 +397,11 @@ impl History {
     /// the loop does; between two of them the harness may read. Whether a frame was sent.
     fn one(&mut self, i: Input) -> bool {
         let flush = matches!(i, Input::Timer(Timer::Flush));
+        self.word = match &i {
+            Input::Written { entry } => Word::Written(entry.clone()),
+            Input::Line(l) if serde_json::from_slice::<Value>(l).is_ok_and(|v| v["t"] == "resolved") => Word::Resolved,
+            _ => Word::Other,
+        };
         if i == Input::Connected {
             (self.handed, self.taken, self.early) = (0, 0, None);
         }
@@ -380,7 +415,7 @@ impl History {
             if let Effect::Commit(tx) = e
                 && !flush
                 && !exiting
-                && tx.actions.is_empty()
+                && tx.entries.is_empty()
                 && !tx.rows.is_empty()
                 && tx.rows.iter().all(|r| matches!(r.kind.as_str(), "message" | "delta" | "reasoning" | "tool" | "other" | "frame") || (r.kind == "notice" && r.body["level"] == "stderr"))
             {
@@ -444,26 +479,9 @@ impl History {
             _ => {}
         }
         self.durable = false;
-        let known = v["turn"].as_str().map(|h| (h.to_owned(), self.named_in.get(h).copied()));
         self.input(Input::Line(line));
-        // What names a harness turn (4.5): `started` of a turn that is not of an ended span;
-        // the echo or a request of a turn not seen before. Its `ended` ends it.
-        if let Some((h, seen)) = known {
-            let open = self.open_span();
-            match (t.as_str(), seen) {
-                ("started", Some(span)) if span != open => {}
-                // A request that holds nothing names no harness turn (4.5).
-                ("request", None) if v["holds"] == false => {}
-                ("started", _) | ("echo" | "request", None) => {
-                    self.named_in.entry(h.clone()).or_insert(open);
-                    self.named = Some(h);
-                }
-                ("ended", _) if self.named.as_deref() == Some(h.as_str()) => self.named = None,
-                _ => {}
-            }
-        }
-        if t == "quota_back" {
-            self.check_quota_back();
+        if t == "usable" {
+            self.check_usable();
         }
     }
 
@@ -478,7 +496,9 @@ impl History {
                 self.started_harness = true;
                 let (rd, wr) = os_pipe();
                 let failed = self.pipe_failed.clone();
-                self.pipe = Some(Pipe::new(wr, Box::new(move |_| failed.store(true, Ordering::SeqCst))).unwrap());
+                let (tx, done) = std::sync::mpsc::channel();
+                self.done = Some(done);
+                self.pipe = Some(Pipe::new(wr, Box::new(move |_| failed.store(true, Ordering::SeqCst)), Box::new(move |e| drop(tx.send(e)))).unwrap());
                 self.h.rd = Some(rd);
                 self.h.leader = true;
                 self.h.up = true;
@@ -487,12 +507,12 @@ impl History {
             }
             Effect::Commit(tx) => {
                 // Durable now. The first word of a close in the file is the fence.
-                if self.fence.is_none() && says_close(tx) {
+                if self.fence.is_none() && says_close(tx, &self.kinds) {
                     self.fence_now();
                     self.fenced_now = true;
                 }
             }
-            Effect::Write { bytes, .. } => {
+            Effect::Write { bytes, entry } => {
                 if let Some(p) = &self.pipe
                     && !self.pipe_closed
                 {
@@ -500,7 +520,7 @@ impl History {
                         self.h.written_after_closing = true;
                     }
                     self.h.issued.push_back(bytes.clone());
-                    p.write(bytes.clone());
+                    p.write(bytes.clone(), entry.clone());
                 }
             }
             Effect::Fence => {
@@ -522,8 +542,17 @@ impl History {
                 let leader_lives = self.ending.as_ref().is_none_or(|e| !e.e.leader_gone());
                 let held = self.started_harness && !self.reaped;
                 let snap = self.snapshot(Moment::Close { leader_lives });
+                let unnamed = self.last_look_failed;
                 match &mut self.ending {
-                    Some(end) => end.set.join(snap),
+                    Some(end) => {
+                        // The later read names the daemon, or none; one that listed the table
+                        // proves again what it took.
+                        end.set.join(snap);
+                        end.unnamed = unnamed;
+                        if !unnamed {
+                            end.doubt.clear();
+                        }
+                    }
                     None => self.begin_end(if held { Ending::new(self.now, CLOSE_TERM) } else { Ending::without_leader(self.now) }, snap),
                 }
             }
@@ -537,9 +566,11 @@ impl History {
         self.budget.get_or_insert(self.now + CLOSE_ALL);
     }
 
+    /// The end begins with the set of the read just made ([`History::snapshot`]).
     fn begin_end(&mut self, e: Ending, set: Set) {
         self.budget.get_or_insert(self.now + CLOSE_ALL);
-        self.ending = Some(End { e, set, sent: HashMap::new(), started: self.now, looks: 0, past: 0, term: false, kill: false });
+        let unnamed = self.last_look_failed;
+        self.ending = Some(End { e, set, sent: HashMap::new(), started: self.now, looks: 0, past: 0, term: false, kill: false, unnamed, doubt: HashSet::new() });
     }
 
     /// The table as it is now: the sidecar, the daemon, the leader while it is not reaped
@@ -577,7 +608,7 @@ impl History {
     fn snapshot(&mut self, moment: Moment) -> Set {
         let t = self.table();
         let leader = (self.started_harness && !self.reaped).then(|| (ChildHold::new(LEADER), Some(1)));
-        let look = tied::look_for(SIDECAR, Daemon::fixed(Ok(Identity { pid: DAEMON, start: 1, boot: "b".into() })), MARK, leader, moment, None);
+        let look = tied::look_for(SIDECAR, Daemon::fixed(Ok(Identity { pid: DAEMON, start: 1, boot: "b".into() })), MARK, leader, moment);
         Set::read(&t, look.clone()).unwrap_or_else(|why| Set::held_only(look, why))
     }
 
@@ -591,7 +622,7 @@ impl History {
         due.sort_by_key(|t| match t {
             Timer::Flush => (0, 0),
             Timer::Head => (1, 0),
-            Timer::Adapter(n) => (2, u64::from(*n)),
+            Timer::Minute => (2, 0),
             Timer::Exit => (3, 0),
             Timer::Request(n) => (4, *n),
         });
@@ -631,6 +662,14 @@ impl History {
             self.told_broken = true;
             self.input(Input::InputBroken { reason: "a write failed".into() });
         }
+        // The writes the pipe did whole, as the loop is told them (`Input::Written`).
+        let Observation::Done(done) = self.trace.observe(|| Observation::Done(self.done.as_ref().map(|d| d.try_iter().collect()).unwrap_or_default())) else { panic!("expected the pipe's writes done") };
+        for entry in done {
+            if self.r.exited.is_some() {
+                break;
+            }
+            self.input(Input::Written { entry });
+        }
     }
 
     /// One look at the end, as the loop takes it: the set read for what is gone, the
@@ -653,6 +692,12 @@ impl History {
                 end.term = true;
             }
             end.set.rescan(&t);
+            // The member, in the set and not yet sent this signal, is due it: with no daemon
+            // named it is not sent (sidecar.md 6).
+            let due = self.h.member && end.set.entries().iter().any(|e| e.id().pid == MEMBER) && !end.sent.get(&MEMBER).is_some_and(|s| s.contains(&sig));
+            if end.unnamed && due {
+                end.doubt.insert(MEMBER);
+            }
             end.set.signal(&t, sig);
         }
         // Decided on what is read after the signals.
@@ -671,7 +716,10 @@ impl History {
             end.e.leader_exited("ended by a signal".into());
         }
         let killed = |pid: u32| end.sent.get(&pid).is_some_and(|s| s.contains(&libc::SIGKILL));
-        let in_set = |pid: u32| end.set.entries().iter().any(|e| e.id().pid == pid);
+        // KILL is owed to every process of the set but one the history says could not be sent
+        // to: due a signal while the set named no daemon ([`End::doubt`]). Never the set's own
+        // verdict: what it reports is checked against this below.
+        let in_set = |pid: u32| end.set.entries().iter().any(|e| e.id().pid == pid) && !end.doubt.contains(&pid);
         // The forced end is forced: past its deadline, what still runs of the set has been
         // sent KILL.
         for pid in [LEADER, MEMBER] {
@@ -703,6 +751,14 @@ impl History {
         let t = self.table();
         let group = end.set.outcome(&t);
         let has = |l: &[workriver_sidecar::protocol::Process], pid| l.iter().any(|p| p.pid == pid);
+        // What was left unsignalled for want of the daemon is reported so, with that reason.
+        for &pid in &end.doubt {
+            let runs = if pid == LEADER { self.h.leader } else { self.h.member };
+            let said = group.unverifiable.iter().any(|p| p.pid == pid && p.why.as_deref().is_some_and(|w| w.contains("the daemon is not named")));
+            if runs && !killed(pid) && !said {
+                self.violate("kill", &format!("the end left {pid} unsignalled while no daemon was named, and does not report it unverifiable for that: {:?}", group.unverifiable));
+            }
+        }
         if self.h.member && !has(&group.alive, MEMBER) && !has(&group.unverifiable, MEMBER) && group.incomplete.is_empty() {
             self.violate("group", "the end reported its processes without one that still ran, and nothing it could not read");
         }
@@ -750,14 +806,16 @@ impl History {
 
     // ---- the daemon --------------------------------------------------------------
 
-    fn new_request(&mut self) -> Request {
+    /// A new delivery of the data service, of any kind; its written number the next.
+    fn new_delivery(&mut self) -> Given {
         self.next_id += 1;
+        self.no += 1;
         let g = self.generation;
         let id = self.next_id;
-        match self.rng.u8(..20) {
+        let d = match self.rng.u8(..20) {
             0..=9 => {
                 let text = if self.focus || self.rng.bool() { "p".repeat(self.rng.usize(70_000..200_000)) } else { "p".into() };
-                prompt(&format!("prompt:m{id}/human"), g, &text)
+                prompt(&format!("prompt:m{id}/human"), self.no, &text)
             }
             10..=13 => {
                 let turn = self.rng.u32(0..=self.h.turns.max(1) + 1);
@@ -773,39 +831,44 @@ impl History {
                 let target = if reqs.is_empty() { 1 } else { reqs[self.rng.usize(..reqs.len())] };
                 answer(&format!("order:a{id}"), g, target, if self.rng.bool() { "accept" } else { "decline" })
             }
-            17 => Request { action: format!("order:u{id}"), generation: g, what: What::Unsupported(json!({"rewind": {}})) },
-            18 => prompt(&format!("prompt:m{id}/human"), g + 1, "other generation"),
+            // A kind this build does not have.
+            17 => given(&format!("order:u{id}"), "rewind", json!({"rewind": {}}), 200, 0),
+            // A stop or an answer of another start.
+            18 => {
+                let other = if g > 1 { g - 1 } else { g + 1 };
+                if self.rng.bool() { stop(&format!("order:s{id}"), other, 1) } else { answer(&format!("order:a{id}"), other, 1, "accept") }
+            }
             _ => close(g),
+        };
+        Given { no: self.no, ..d }
+    }
+
+    /// One `give`: the data service keeps each as it gave it, and says `begun` of one the
+    /// sidecar last stated begun (R6).
+    fn give(&mut self, deliveries: Vec<Given>) {
+        let deliveries: Vec<Given> = deliveries.into_iter().map(|d| Given { begun: self.stated.get(&d.id).is_some_and(|e| e.state == EntryState::Begun), ..d }).collect();
+        for d in &deliveries {
+            match self.given.iter_mut().find(|x| x.id == d.id) {
+                Some(x) => *x = d.clone(),
+                None => self.given.push(d.clone()),
+            }
         }
+        self.input(Input::Frame(FromDaemon::Give { deliveries }));
     }
 
-    /// The latest `take` of the present connection said `free`.
-    fn free(&self) -> bool {
-        self.r.sent[self.since.min(self.r.sent.len())..].iter().rev().find_map(|f| match f {
-            ToDaemon::Take { free, .. } => Some(*free),
-            _ => None,
-        }) == Some(true)
+    /// What the data service gives at a binding: every delivery not stated ended.
+    fn not_ended(&self) -> Vec<Given> {
+        self.given.iter().filter(|d| self.stated.get(&d.id).is_none_or(|e| !matches!(e.state, EntryState::Ended { .. }))).cloned().collect()
     }
 
-    fn ask(&mut self, req: Request, late: bool) {
-        if !self.asked.iter().any(|q| q.action == req.action) {
-            self.asked.push(req.clone());
-        }
-        self.late_ask = late;
-        self.ask_free = late || self.free();
-        self.input(Input::Frame(FromDaemon::Ask { request: req }));
-        self.late_ask = false;
-        self.ask_free = false;
-    }
-
-    fn connect(&mut self, owed: Vec<Request>) {
+    fn connect(&mut self) {
         self.input(Input::Connected);
         self.check_hello();
         self.connected = true;
         self.since = self.r.sent.len();
-        self.late_ask = true;
-        self.input(Input::Frame(FromDaemon::Owed { requests: owed }));
-        self.late_ask = false;
+        let set = self.not_ended();
+        self.bound_with = set.iter().map(|d| d.id.clone()).collect();
+        self.give(set);
         let head = Reader::open(&self.r.path).map(|r| r.head().unwrap()).unwrap_or(0);
         let after = if head == 0 { 0 } else { self.rng.u64(0..=head) };
         self.after = Some(after);
@@ -816,6 +879,8 @@ impl History {
 
     fn disconnect(&mut self) {
         self.end_connection();
+        // What is stated on a binding that went is stated again at the next one's `give` (R6).
+        self.bound_with.clear();
         self.input(Input::Disconnected);
         self.connected = false;
         self.events_sent = false;
@@ -854,49 +919,37 @@ impl History {
                 if self.connected {
                     self.disconnect();
                 } else {
-                    let owed: Vec<Request> = self.asked.iter().filter(|_| self.rng.bool()).cloned().collect();
-                    self.connect(owed);
+                    self.connect();
                 }
             }
             5..=24 if self.connected && self.events_sent => {
                 // Aimed at the fence: a close while a large write is under way.
                 let pending = self.h.issued.iter().any(|w| w.len() > 65_536);
-                let req = if self.focus && pending && self.rng.u8(..3) == 0 {
+                let d = if self.focus && pending && self.rng.u8(..3) == 0 {
                     close(self.generation)
-                } else if !self.asked.is_empty() && self.rng.u8(..5) == 0 { self.asked[self.rng.usize(..self.asked.len())].clone() } else { self.new_request() };
-                let new = !self.asked.iter().any(|q| q.action == req.action);
-                if new && matches!(req.what, What::Prompt { .. }) && req.generation == self.generation {
-                    // A new prompt is handed only to a free `take`; now, or delivered later.
-                    if self.free() {
-                        if self.rng.u8(..4) == 0 {
-                            self.in_flight.push(req);
-                        } else {
-                            self.ask(req, false);
-                        }
-                    }
+                } else if !self.given.is_empty() && self.rng.u8(..5) == 0 {
+                    self.given[self.rng.usize(..self.given.len())].clone()
                 } else {
-                    self.ask(req, false);
+                    self.new_delivery()
+                };
+                self.give(vec![d]);
+            }
+            25..=27 if self.connected && !self.given.is_empty() => {
+                // A message taken back: given again, void; or a few given again as they are.
+                let messages: Vec<Given> = self.given.iter().filter(|d| d.kind == "prompt").cloned().collect();
+                if !messages.is_empty() && self.rng.bool() {
+                    let d = messages[self.rng.usize(..messages.len())].clone();
+                    self.give(vec![Given { void: true, ..d }]);
+                } else {
+                    let again: Vec<Given> = self.given.iter().filter(|_| self.rng.u8(..3) == 0).cloned().collect();
+                    self.give(again);
                 }
-            }
-            25..=27 if self.connected => {
-                let owed: Vec<Request> = self.asked.iter().filter(|_| self.rng.bool()).cloned().collect();
-                self.late_ask = true;
-                self.input(Input::Frame(FromDaemon::Owed { requests: owed }));
-                self.late_ask = false;
-            }
-            52..=54 if self.connected && self.events_sent && !self.in_flight.is_empty() => {
-                let req = self.in_flight.remove(0);
-                self.ask(req, true);
             }
             28 if self.rng.u8(..8) == 0 => self.harness_dies(),
             29 if self.rng.u8(..10) == 0 => self.input(Input::Signal),
             30 if self.rng.u8(..4) == 0 && self.connected && self.events_sent => {
-                let then = ["close", "after_turn", "stay", "unknown"][self.rng.usize(..4)];
-                self.input(Input::Frame(FromDaemon::Refused { reason: "protocol".into(), speaks: Some(vec![2]), then: Some(then.into()) }));
+                self.input(Input::Frame(FromDaemon::Refused { reason: "protocol".into() }));
                 self.refused_here = true;
-                if then != "stay" {
-                    self.no_take = true;
-                }
                 self.disconnect();
             }
             31 if self.rng.u8(..12) == 0 && self.h.leader && !self.h.closed_its_input && self.fence.is_none() => {
@@ -917,11 +970,11 @@ impl History {
                     self.drain(taken);
                 }
             }
-            50 if self.connected && self.events_sent && !self.asked.is_empty() && self.rng.u8(..3) == 0 => {
-                // The daemon publishes again what it knows, many at once.
+            50 if self.connected && self.events_sent && !self.given.is_empty() && self.rng.u8(..3) == 0 => {
+                // The daemon gives again what it has, many times over.
                 for _ in 0..self.rng.usize(50..300) {
-                    let req = self.asked[self.rng.usize(..self.asked.len())].clone();
-                    self.ask(req, false);
+                    let d = self.given[self.rng.usize(..self.given.len())].clone();
+                    self.give(vec![d]);
                 }
             }
             51 if self.rng.u8(..4) == 0 && self.h.up && self.h.leader => {
@@ -985,6 +1038,7 @@ impl History {
                 Some("answer") => {
                     self.h.answered.insert(v["req"].as_u64().unwrap(), (v["instance"].as_u64().unwrap(), self.h.said.len()));
                 }
+                Some("ask") => self.h.asks += 1,
                 _ => {}
             }
         }
@@ -1040,29 +1094,20 @@ impl History {
                 if let Some(t) = self.h.running.take() {
                     let how = ["completed", "interrupted", "failed"][self.rng.usize(..3)];
                     if self.h.quota {
-                        self.line(json!({"t": "quota"}));
-                    }
-                    if how == "interrupted" {
-                        self.h.interrupted.insert(t.clone());
+                        // Of the turn that fails so, before its end (8.2).
+                        self.line(json!({"t": "unusable", "reason": "quota", "turn": t}));
                     }
                     self.line(json!({"t": "ended", "turn": t, "how": how}));
                 }
             }
             7 => {
-                // A reply to one of the interrupts it read: not always the latest.
+                // One of the interrupts it read, not always the latest: a turn that runs ends
+                // interrupted; of another, nothing is said.
                 if !self.h.interrupts.is_empty() {
                     let t = self.h.interrupts.remove(self.rng.usize(..self.h.interrupts.len()));
                     if self.h.running.as_ref() == Some(&t) {
-                        self.h.interrupted.insert(t.clone());
-                        self.line(json!({"t": "interrupted", "turn": t}));
                         self.h.running = None;
                         self.line(json!({"t": "ended", "turn": t, "how": "interrupted"}));
-                    } else {
-                        let reply = if self.rng.bool() { "interrupted" } else { "nothing" };
-                        if reply == "interrupted" {
-                            self.h.interrupted.insert(t.clone());
-                        }
-                        self.line(json!({"t": reply, "turn": t}));
                     }
                 }
             }
@@ -1080,32 +1125,28 @@ impl History {
                 }
             }
             10 => {
-                // A word about an answer it read, before the request's `resolved`: the request
+                // It refuses an answer it read, before the request's `resolved`: the request
                 // is over for it.
                 if let Some(i) = self.h.requests.iter().position(|(id, ..)| self.h.answered.contains_key(id)) {
                     let (id, ..) = self.h.requests.remove(i);
                     let n = self.h.answered[&id].0;
-                    let t = ["proved", "answer_refused"][self.rng.usize(..2)];
-                    self.line(json!({"t": t, "instance": n}));
+                    self.line(json!({"t": "answer_refused", "instance": n}));
                 }
             }
             11 => {
-                // A word about an answer after its request's `resolved`; or a late proof of
-                // one it said `unproved` of.
-                if !self.h.awaiting_word.is_empty() && (self.h.doubted.is_empty() || self.rng.bool()) {
+                // A refusal of an answer after its request's `resolved`: late, it moves nothing.
+                if !self.h.awaiting_word.is_empty() {
                     let n = self.h.awaiting_word.remove(self.rng.usize(..self.h.awaiting_word.len()));
-                    let t = ["proved", "answer_refused", "unproved"][self.rng.usize(..3)];
-                    if t == "unproved" {
-                        self.h.doubted.push(n);
-                    }
-                    self.line(json!({"t": t, "instance": n}));
-                } else if !self.h.doubted.is_empty() {
-                    let n = self.h.doubted.remove(self.rng.usize(..self.h.doubted.len()));
-                    self.line(json!({"t": "proved", "instance": n}));
+                    self.line(json!({"t": "answer_refused", "instance": n}));
                 }
             }
             12 => {
-                if self.rng.bool() {
+                if let Some(t) = self.h.running.clone()
+                    && self.rng.bool()
+                {
+                    // The model says something in the turn that runs.
+                    self.line(json!({"t": "output", "turn": t, "text": "hi"}));
+                } else if self.rng.bool() {
                     self.line(json!({"t": "say", "text": "hello"}))
                 } else {
                     for _ in 0..self.rng.usize(1..4) {
@@ -1116,9 +1157,23 @@ impl History {
             }
             13 => {
                 self.h.quota = !self.h.quota;
-                self.line(json!({"t": if self.h.quota { "quota" } else { "quota_back" }}));
+                let line = if !self.h.quota {
+                    json!({"t": "usable"})
+                } else if !self.h.unconfirmed.is_empty() {
+                    // The write of a prompt it has not confirmed, answered so (8.2).
+                    json!({"t": "unusable", "reason": "quota", "id": self.h.unconfirmed.remove(0)})
+                } else {
+                    // Of the turn that runs, or of one of its own.
+                    json!({"t": "unusable", "reason": "quota", "turn": self.h.running.clone().unwrap_or_else(|| "h0".into())})
+                };
+                self.line(line);
             }
             14 => self.line(json!({"t": "strange", "req": 99, "method": "x"})),
+            18 if self.h.asks > 0 => {
+                // Its answer to the sidecar's `ask`: as it is now.
+                self.h.asks -= 1;
+                self.line(if self.h.quota { json!({"t": "unusable", "reason": "quota", "turn": "h0"}) } else { json!({"t": "usable"}) });
+            }
             15 => self.input(Input::Stderr("a warning".into())),
             16 => self.line(json!({"t": "mixed"})),
             17 if self.h.turns > 1 => {
@@ -1138,49 +1193,84 @@ impl History {
     fn check_effect(&mut self, e: &Effect) {
         match e {
             Effect::Commit(tx) => {
-                for a in &tx.actions {
-                    if a.kind == "close" {
-                        self.close_read = true;
-                    }
-                    if a.state == Step::PossiblyIssued && a.kind == "prompt" && a.outcome.is_none() {
-                        self.possibly.insert(a.id.clone());
-                    }
-                    if a.outcome.is_some() {
-                        self.possibly.remove(&a.id);
+                for w in &tx.entries {
+                    match w {
+                        EntryWrite::Make { id, kind, .. } => {
+                            if self.kinds.insert(id.clone(), *kind).is_some() {
+                                self.violate("once", &format!("{id} made twice"));
+                            }
+                        }
+                        EntryWrite::Begin { id, .. } => {
+                            if self.ended.contains_key(id) {
+                                self.violate("once", &format!("{id} begun after it ended"));
+                            }
+                            match self.kinds.get(id) {
+                                Some(EntryKind::Close) => self.close_read = true,
+                                Some(EntryKind::Prompt) => {
+                                    // Free (delivery.md section 5): one message at a time.
+                                    if let Some(m) = self.message.replace(id.clone())
+                                        && m != *id
+                                    {
+                                        self.violate("busy", &format!("{id} begun while {m} is begun"));
+                                    }
+                                }
+                                _ => {}
+                            }
+                            self.unwritten.insert(id.clone());
+                        }
+                        EntryWrite::PutBack { id, .. } => {
+                            if self.ended.contains_key(id) {
+                                self.violate("once", &format!("{id} put back after it ended"));
+                            }
+                            if self.message.as_ref() == Some(id) {
+                                self.message = None;
+                            }
+                        }
+                        EntryWrite::End { id, result, .. } => {
+                            if let Some(r) = self.ended.insert(id.clone(), *result) {
+                                self.violate("once", &format!("{id} ended {result:?} after it ended {r:?}"));
+                            }
+                            if self.message.as_ref() == Some(id) {
+                                self.message = None;
+                            }
+                            // A stop whose interrupt was written is never "not done".
+                            if matches!(result, EntryResult::NotDone(_)) && self.stop_writes.contains(id) {
+                                self.violate("stop", &format!("{id} ended {result:?}, and its interrupt was written"));
+                            }
+                            // K6: an answer takes effect in a step of its write or of its
+                            // request's `resolved`, and in no other.
+                            if *result == EntryResult::Effect && self.kinds.get(id) == Some(&EntryKind::Answer) && self.word != Word::Written(id.clone()) && self.word != Word::Resolved {
+                                self.violate("k6", &format!("{id} took effect in a step of neither its write nor a `resolved`"));
+                            }
+                        }
+                        // `void` is taken from a repeat whatever the entry's state (R3); it
+                        // moves no state.
+                        EntryWrite::Void { .. } => {}
                     }
                 }
             }
             Effect::EndHarness { .. } => self.close_read = true,
-            Effect::Write { action, bytes } => {
+            Effect::Write { entry, bytes } => {
                 // Nothing is written to a harness after a close was read.
                 if self.close_read {
-                    self.violate("fence", &format!("a write after a close was read: {action:?}"));
+                    self.violate("fence", &format!("a write after a close was read: {entry:?}"));
                 }
                 let v: Value = serde_json::from_slice(bytes).unwrap();
-                if let Some(a) = action {
+                if let Some(id) = entry {
+                    // R5: the entry's `begun` is committed before its bytes, once per write.
+                    if !self.unwritten.remove(id) {
+                        self.violate("begun", &format!("{id} written with no `begun` committed since its last write"));
+                    }
                     if v["t"] == "prompt" {
-                        let n = self.prompt_writes.entry(a.clone()).or_default();
-                        *n += 1;
-                        if *n > 1 {
-                            self.violate("once", &format!("{a} written twice"));
-                        }
-                        if !self.possibly.contains(a) {
-                            self.violate("record", &format!("{a} written without its possibly_issued committed"));
-                        }
-                        // A prompt joins a running turn, or comes while a request is open, only
-                        // when it was handed before the situation changed or `owed` gave it
-                        // (sidecar.md 15.6): never on an `ask` that answered a `take` saying
-                        // `free` while the core knew it was not.
-                        // A request that holds nothing is not under way (rule C's predicate).
-                        if (self.h.running.is_some() || self.h.requests.iter().any(|r| r.2)) && !self.late_ask && !self.ask_free {
-                            self.violate("busy", &format!("a prompt written while {:?} runs and {:?} are open, on an ask that answered no free take", self.h.running, self.h.requests));
+                        // Free (delivery.md section 5): no turn runs and no request the
+                        // harness waits on is open.
+                        let holding = self.holding();
+                        if self.h.running.is_some() || !holding.is_empty() {
+                            self.violate("busy", &format!("{id} written while {:?} runs and {holding:?} are open", self.h.running));
                         }
                     }
                     if v["t"] == "stop" {
-                        self.stop_writes.insert(a.clone());
-                        // The span this stop's write is in: the last one begun.
-                        let span = all_rows(&self.r).iter().filter(|r| r.generation == self.generation && r.kind == "turn" && r.body["phase"] == "started").map(|r| r.turn).max().unwrap_or(0);
-                        self.stop_turn.entry(span.to_string()).or_default().push(v["turn"].as_str().unwrap().to_owned());
+                        self.stop_writes.insert(id.clone());
                     }
                 }
             }
@@ -1188,21 +1278,31 @@ impl History {
         }
     }
 
-    /// Every frame handed to the connection counts toward its window, whatever it is; an
-    /// outcome given again is at or below what the connection already carried (3.5).
+    /// The requests of this start the harness waits on that the file has open.
+    fn holding(&self) -> Vec<u64> {
+        let rows = all_rows(&self.r);
+        let settled: HashSet<u64> = rows.iter().filter(|r| r.kind == "settled").filter_map(|r| r.body["request"].as_u64()).collect();
+        rows.iter().filter(|r| r.generation == self.generation && r.kind == "request" && r.body["native"]["holds"] != false && !settled.contains(&r.seq)).map(|r| r.seq).collect()
+    }
+
+    /// Every frame handed to the connection counts toward its window, whatever it is. What
+    /// is stated of an entry ended never changes after (R6).
     fn on_sent(&mut self, f: &ToDaemon) {
         self.handed += 1;
         let unacked = self.handed - self.taken;
         if !self.r.drains && unacked > workriver_sidecar::core::WINDOW as u64 {
             self.violate("window", &format!("{unacked} frames handed to the connection beyond what it said it sent"));
         }
-        if let ToDaemon::Outcome { seq, again: true, .. } = f
-            && self.cursor.is_some_and(|c| *seq > c)
-        {
-            self.violate("again", &format!("an outcome given again at {seq}, above what the connection carried ({:?})", self.cursor));
+        if let ToDaemon::Entry(e) = f {
+            if let Some(was) = self.stated.get(&e.id)
+                && matches!(was.state, EntryState::Ended { .. })
+                && was != e
+            {
+                self.violate("stated", &format!("{} stated {} after it was stated {}", e.id, word(e), word(was)));
+            }
+            self.stated.insert(e.id.clone(), e.clone());
         }
         if let Some(s) = f.seq()
-            && !matches!(f, ToDaemon::Outcome { again: true, .. })
             && let Some(c) = &mut self.cursor
         {
             *c = (*c).max(s);
@@ -1219,8 +1319,8 @@ impl History {
         }
     }
 
-    /// After the quota came back with nothing under way, a state follows the quota.
-    fn check_quota_back(&self) {
+    /// After the harness can be used again with nothing under way, a state follows `usable`.
+    fn check_usable(&self) {
         let rows = all_rows(&self.r);
         let mine: Vec<&Row> = rows.iter().filter(|r| r.generation == self.generation).collect();
         let started = mine.iter().filter(|r| r.kind == "turn" && r.body["phase"] == "started").count();
@@ -1228,9 +1328,9 @@ impl History {
         if started > ended.len() || self.close_read {
             return;
         }
-        let last = mine.iter().rev().find(|r| r.kind == "state" || r.kind == "quota");
-        if last.is_some_and(|r| r.kind == "quota") {
-            self.violate("quota", "the quota came back with nothing under way and no state says so");
+        let last = mine.iter().rev().find(|r| r.kind == "state" || r.kind == "usable");
+        if last.is_some_and(|r| r.kind == "usable") {
+            self.violate("usable", "the harness can be used again with nothing under way and no state says so");
         }
     }
 
@@ -1262,7 +1362,7 @@ impl History {
         let want: Vec<Value> = rows.iter().filter(|r| r.generation == self.generation && r.seq > from && r.seq <= head).filter_map(expected_notice).collect();
         let sent: Vec<Value> = self.r.sent[self.since..]
             .iter()
-            .filter(|f| !matches!(f, ToDaemon::Outcome { again: true, .. } | ToDaemon::Hello(_) | ToDaemon::Take { .. } | ToDaemon::Head { .. }))
+            .filter(|f| !matches!(f, ToDaemon::Hello(_) | ToDaemon::Entry(_) | ToDaemon::Head { .. }))
             .map(|f| shape(&serde_json::from_str::<Value>(&f.encode()).unwrap()))
             .collect();
         // A refused connection is no binding: it carries nothing after its refusal, and the
@@ -1294,40 +1394,6 @@ impl History {
                 }
                 ("turn", Some("ended")) if r.turn == last_turn => open_span = false,
                 ("prompt", _) if r.turn != last_turn => self.violate("span", &format!("a prompt outside the span it began at {}", r.seq)),
-                _ => {}
-            }
-        }
-        // One outcome per action, a promotion from "in doubt" to done aside.
-        let mut outcomes: HashMap<String, Vec<How>> = HashMap::new();
-        for r in &mine {
-            if r.kind == "outcome" {
-                outcomes.entry(r.body["action"].as_str().unwrap().to_owned()).or_default().push(serde_json::from_value(r.body["how"].clone()).unwrap());
-            }
-        }
-        for (a, list) in &outcomes {
-            if !matches!(&list[..], [_] | [How::InDoubt(_), How::Done(_)]) {
-                self.violate("outcomes", &format!("{a} has outcomes {list:?}"));
-            }
-        }
-        // An outcome claims only what the harness gave evidence of.
-        let new: Vec<Row> = mine.iter().filter(|r| r.kind == "outcome").skip(self.outcomes_seen).map(|r| (*r).clone()).collect();
-        self.outcomes_seen += new.len();
-        for r in new {
-            let action = r.body["action"].as_str().unwrap().to_owned();
-            match serde_json::from_value::<How>(r.body["how"].clone()).unwrap() {
-                How::Done(Done::Answered) => self.check_answer_evidence(&action, &rows),
-                How::Done(Done::Interrupted { turn }) => {
-                    // "The interrupt was written" (delivery.md 5.1): this stop's own, in that
-                    // span.
-                    let named = self.stop_turn.get(&turn.to_string()).cloned().unwrap_or_default();
-                    if !self.stop_writes.contains(&action) || named.is_empty() {
-                        self.violate("interrupt", &format!("{action} claims its interrupt of span {turn} was written; the stops written there named {named:?}"));
-                    }
-                }
-                How::Done(Done::AlreadyEnded) if self.stop_writes.contains(&action) => {
-                    // "Nothing was written": not for a stop whose interrupt was.
-                    self.violate("stop", &format!("{action} says nothing was written, and its interrupt was"));
-                }
                 _ => {}
             }
         }
@@ -1378,45 +1444,23 @@ impl History {
             }
         }
         if let Some((req, n)) = settled.iter().find(|(_, n)| **n > 1) {
-            self.violate("evidence", &format!("request {req} has {n} settled rows"));
+            self.violate("settled", &format!("request {req} has {n} settled rows"));
         }
-        self.check_holds();
-        self.check_take();
     }
 
-    /// An answer is taken as given only on the harness's word (14.1.3, rule E): a `proved`
-    /// of the answer's number, said after the harness read that answer, before the
-    /// request's `settled` row or after it.
-    fn check_answer_evidence(&self, action: &str, rows: &[Row]) {
-        let Some(seq) = self.asked.iter().find(|r| r.action == action).and_then(|r| match &r.what {
-            What::Answer { request, .. } => Some(*request),
-            _ => None,
-        }) else {
-            self.fail(&format!("{action} answered but never asked as an answer"))
-        };
-        let Some(req_row) = rows.iter().find(|r| r.seq == seq && r.kind == "request") else { self.fail(&format!("{action} answered {seq}, which is not a request")) };
-        let hid = req_row.body["native"]["req"].as_u64().unwrap();
-        let Some((n, read_at)) = self.h.answered.get(&hid).copied() else {
-            return self.violate("evidence", &format!("{action} recorded as answered, and the harness never read an answer to {hid}"));
-        };
-        if self.h.said[read_at..].iter().any(|(k, v)| k == "proved" && v["instance"].as_u64() == Some(n)) {
-            return;
-        }
-        self.violate("evidence", &format!("{action} recorded as answered with no proof from the harness"));
-    }
-
-    /// Both sides quiet: a compatible daemon comes back with what it still owes; then a
-    /// close, on a connection that takes what it is handed; then every request has its
-    /// outcome and every request of the harness is settled.
+    /// Both sides quiet: a compatible daemon comes back and gives what is not ended; then a
+    /// close, on a connection that takes what it is handed; then no entry is begun, what was
+    /// last stated of each delivery of that binding is what the file holds, and every
+    /// request of the harness is settled.
     fn finish(&mut self) {
         if self.r.exited.is_none() && self.connected {
             // An exit that waited for the connection completes as it ends.
             self.disconnect();
         }
         if self.r.exited.is_none() {
-            let owed: Vec<Request> = self.asked.iter().filter(|r| r.what != What::Close).cloned().collect();
-            self.connect(owed);
-            self.input(Input::Frame(FromDaemon::Owed { requests: vec![close(self.generation)] }));
+            self.connect();
+            let c = close(self.generation);
+            self.give(vec![c]);
             for _ in 0..400 {
                 if self.r.exited.is_some() {
                     break;
@@ -1448,10 +1492,21 @@ impl History {
             }
         }
         let conn = rusqlite::Connection::open(&self.r.path).unwrap();
-        let mut stmt = conn.prepare("SELECT id, outcome FROM action WHERE generation = ?1").unwrap();
-        let open: Vec<String> = stmt.query_map([self.generation], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))).unwrap().filter_map(Result::ok).filter(|(_, o)| o.is_none()).map(|(i, _)| i).collect();
-        if !open.is_empty() {
-            self.violate("outcomes", &format!("requests without an outcome once both sides are quiet: {open:?}"));
+        let begun: Vec<String> = conn.prepare("SELECT id FROM entry WHERE state = 'begun'").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+        if !begun.is_empty() {
+            self.violate("settled", &format!("entries still begun once both sides are quiet: {begun:?}"));
+        }
+        // What was stated last of each delivery of the last binding is the file's, unless the
+        // exit was forced by its time with frames not yet carried.
+        let cut = matches!((self.exit_at, self.budget), (Some(x), Some(b)) if x >= b);
+        if !cut {
+            for id in &self.bound_with {
+                let file = self.r.kept(id).map(|k| k.0).unwrap_or_else(|| "not_done:cannot_read".into());
+                let said = self.stated.get(id).map(word);
+                if said.as_deref() != Some(file.as_str()) {
+                    self.violate("stated", &format!("{id} last stated {said:?}, the file has {file}"));
+                }
+            }
         }
         let rows = all_rows(&self.r);
         let settled: HashSet<u64> = rows.iter().filter(|r| r.kind == "settled").filter_map(|r| r.body["request"].as_u64()).collect();
@@ -1460,78 +1515,6 @@ impl History {
         }
     }
 
-    /// The sidecar holds nothing that waits (decision 104): after every step, each request
-    /// of this generation it read has an outcome or its mark. So every `ask` ends in exactly
-    /// one report or in a recorded mark.
-    fn check_holds(&self) {
-        let Ok(conn) = rusqlite::Connection::open(&self.r.path) else { return };
-        let held: Vec<String> = conn
-            .prepare("SELECT id FROM action WHERE generation = ?1 AND state = 'accepted' AND outcome IS NULL")
-            .and_then(|mut s| s.query_map([self.generation], |r| r.get(0)).map(|rows| rows.filter_map(Result::ok).collect()))
-            .unwrap_or_default();
-        if !held.is_empty() {
-            self.violate("holds", &format!("requests read and held: {held:?}"));
-        }
-    }
-
-    /// The situation as the file and the harness show it: free, the open span, the open
-    /// requests. None when the harness is not up for the core.
-    fn situation(&self) -> Option<(bool, Option<u32>, Vec<u64>)> {
-        let rows = all_rows(&self.r);
-        let mine: Vec<&Row> = rows.iter().filter(|r| r.generation == self.generation).collect();
-        // Up as the core knows it: it said up, and no close was read and no end begun by the
-        // core (a harness that died is up for it until it hears so).
-        let up = mine.iter().any(|r| r.kind == "launch") && !mine.iter().any(|r| r.kind == "stopped" || r.kind == "closed") && !self.close_read;
-        if !up {
-            return None;
-        }
-        let span = self.open_span();
-        // The span is stated only while a harness turn named in it runs (decision 137).
-        let turn = span.filter(|_| self.named.as_ref().is_some_and(|h| self.named_in.get(h).copied().flatten() == span));
-        let settled: HashSet<u64> = mine.iter().filter(|r| r.kind == "settled").filter_map(|r| r.body["request"].as_u64()).collect();
-        let open: Vec<u64> = mine.iter().filter(|r| r.kind == "request" && !settled.contains(&r.seq)).map(|r| r.seq).collect();
-        let quota = mine.iter().rev().find(|r| r.kind == "quota").is_some_and(|_| self.h.quota);
-        Some((span.is_none() && !quota, turn, open))
-    }
-
-    /// The span that runs, by the rows: the last begun and not ended.
-    fn open_span(&self) -> Option<u32> {
-        let mut turn = None;
-        for r in all_rows(&self.r).iter().filter(|r| r.generation == self.generation) {
-            match (r.kind.as_str(), r.body["phase"].as_str()) {
-                ("turn", Some("started")) => turn = Some(r.turn),
-                ("turn", Some("ended")) if Some(r.turn) == turn => turn = None,
-                _ => {}
-            }
-        }
-        turn
-    }
-
-    /// A take follows every change of situation: bound, with room in the window, the latest
-    /// `take` of the connection says the situation as it is.
-    fn check_take(&self) {
-        if !self.connected || !self.events_sent || self.no_take || self.r.exited.is_some() || (!self.r.drains && self.handed - self.taken >= workriver_sidecar::core::WINDOW as u64) {
-            return;
-        }
-        // A sidecar that said its last word (`stopped`, `closed`) takes nothing more.
-        if all_rows(&self.r).iter().any(|r| r.generation == self.generation && (r.kind == "stopped" || r.kind == "closed")) {
-            return;
-        }
-        let want = self.situation().unwrap_or((false, None, Vec::new()));
-        let last = self.r.sent[self.since.min(self.r.sent.len())..].iter().rev().find_map(|f| match f {
-            ToDaemon::Take { free, turn, open } => Some((*free, *turn, open.clone())),
-            _ => None,
-        });
-        if last.as_ref() != Some(&want) {
-            if std::env::var("SIDECAR_SEED").is_ok() {
-                for f in &self.r.sent[self.r.sent.len().saturating_sub(12)..] {
-                    eprintln!("sent {f:?}");
-                }
-                eprintln!("handed {} taken {} close_read {} ending {}", self.handed, self.taken, self.close_read, self.ending.is_some());
-            }
-            self.violate("take", &format!("the latest take is {last:?} where the situation is {want:?}"));
-        }
-    }
 }
 
 /// The notice a row must have, by the test's own reading of 4.3: the method and the fields
@@ -1541,15 +1524,14 @@ fn expected_notice(r: &Row) -> Option<Value> {
     Some(match r.kind.as_str() {
         "state" => json!({"method": "state", "seq": r.seq, "state": b["state"], "turn": r.turn}),
         "stopped" => json!({"method": "stopped", "seq": r.seq}),
-        "quota" => json!({"method": "quota", "seq": r.seq}),
-        "outcome" => json!({"method": "outcome", "seq": r.seq, "action": b["action"], "how": b["how"]}),
-        "turn" if b["phase"] == "ended" => json!({"method": "turn_ended", "seq": r.seq, "turn": r.turn, "stopped_by": b["stopped_by"]}),
+        "unusable" => json!({"method": "unusable", "seq": r.seq}),
+        "usable" => json!({"method": "usable", "seq": r.seq}),
+        "turn" if b["phase"] == "ended" => json!({"method": "turn_ended", "seq": r.seq, "turn": r.turn}),
         "request" => json!({"method": "pending_added", "seq": r.seq, "request": r.seq, "kind": b["kind"]}),
         "settled" => json!({"method": "pending_settled", "seq": r.seq, "request": b["request"], "how": b["how"]}),
         "notice" if b["show"] == true => json!({"method": "notice", "seq": r.seq}),
         "compacted" => json!({"method": "compacted", "seq": r.seq}),
         "closed" => json!({"method": "closed", "seq": r.seq}),
-        "used" => json!({"method": "used", "seq": r.seq, "action": b["action"], "turn": b["turn"]}),
         _ => return None,
     })
 }
@@ -1560,11 +1542,9 @@ fn shape(f: &Value) -> Value {
     let method = f["method"].as_str().unwrap_or_default();
     match method {
         "state" => json!({"method": method, "seq": p["seq"], "state": p["state"], "turn": p["turn"]}),
-        "outcome" => json!({"method": method, "seq": p["seq"], "action": p["action"], "how": p["how"]}),
-        "turn_ended" => json!({"method": method, "seq": p["seq"], "turn": p["turn"], "stopped_by": p["stopped_by"]}),
+        "turn_ended" => json!({"method": method, "seq": p["seq"], "turn": p["turn"]}),
         "pending_added" => json!({"method": method, "seq": p["seq"], "request": p["request"], "kind": p["kind"]}),
         "pending_settled" => json!({"method": method, "seq": p["seq"], "request": p["request"], "how": p["how"]}),
-        "used" => json!({"method": method, "seq": p["seq"], "action": p["action"], "turn": p["turn"]}),
         _ => json!({"method": method, "seq": p["seq"]}),
     }
 }

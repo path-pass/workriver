@@ -312,21 +312,21 @@ impl Fx {
         let (worker_row, worker_caller) = w.worker(&team, &model("codex", None));
         let (blind_row, blind_caller) = w.blind_worker(&team, &blind_task, &model("claude", None));
         let _ = w.work().close_line(&team.tl, &line, "the line's handoff").unwrap();
-        let a = w.merges().request(&team.tl, &line, "feat/a", "a1").unwrap().0;
+        let a = w.merges().request(&team.tl, &line, "feat/a", "a1").unwrap();
         let other_line = w.line(&other, Some(&w.remote));
         let _ = w.work().close_line(&other.tl, &other_line, "handoff").unwrap();
-        let q = w.merges().request(&other.tl, &other_line, "feat/q", "q1").unwrap().0;
+        let q = w.merges().request(&other.tl, &other_line, "feat/q", "q1").unwrap();
         let (other_row, _) = w.worker(&other, &model("codex", None));
         let gate = w.task(&team, Kind::Gate, None);
         assert!(w.work().make_gate_wait(&gate).unwrap(), "the gate waits");
         let finished = w.team("finished");
         let _ = w.work().finish_team(&finished.tl, &finished.intent, "what the team did").unwrap();
-        w.n.set_life(&finished.lead.id, "closed", false, None);
-        let ended_project = projects::add_project(w.n.b, &w.here, &w.user, &NewProject { title: "ended".into(), manager: model("claude", None), lead: model("codex", None) }).unwrap();
+        w.n.set_life(&finished.lead.id, "closed", false);
+        let ended_project = projects::add_project(w.n.b, &w.here, &w.user, &workriver::agents::RoleRows(w.n.b), &NewProject { title: "ended".into(), manager: model("claude", None), lead: model("codex", None) }).unwrap();
         let ended_manager = w.n.put_agent(Role::Manager, &ended_project, None, &w.n.me, &model("claude", None));
         // Closed by the user at the project's try (0): X12 starts it no more until W6 raises
         // the try. A close of workriver's would be started again at the daemon's start.
-        w.n.set_life(&ended_manager.id, "closed", true, Some(0));
+        w.n.set_life(&ended_manager.id, "closed", true);
         w.n.raw().execute("UPDATE agent SET close_outcome = ?1 WHERE id = ?2", workriver_store::rusqlite::params![CLOSE_OUTCOME, worker_row.id.as_str()]).unwrap();
         let worker = (worker_row, worker_caller);
         extra(&w, &team, &worker);
@@ -553,6 +553,10 @@ fn the_code_is_in_no_request_line_and_no_log() {
     assert_eq!(before, format!("http://127.0.0.1:{}/", s.port));
     let token = ok(request(s.port, "POST", "/api/sign-in", &[], Some(&json!({"code": code}).to_string())))["token"].as_str().unwrap().to_string();
     ok(get(s.port, "/api/session", &token));
+    // A request the daemon logs, carrying the token: the sidecar's route refuses the user's
+    // token and says so in the log. (The daemon's start logs nothing when every agent starts.)
+    let refused = get(s.port, "/api/sidecar", &token);
+    assert_ne!(refused.status, 200, "{}", refused.body);
     let log = s.log();
     assert!(!log.is_empty(), "the daemon logs at debug");
     for secret in [code, token.as_str(), s.standing().as_str()] {
@@ -1063,7 +1067,9 @@ fn nothing_is_written_into_the_html() {
 
 #[test]
 fn each_write_of_w1_to_w17_answers_the_row_written() {
-    let (fx, s, user) = served();
+    // W13 asks the teamlead closed or stopped, or the team failed: the first team's teamlead
+    // is closed by workriver, its close carried out, and nothing starts it before W13's request.
+    let (fx, s, user) = serve_fx(Fx::with(|w, team, _| w.n.set_life(&team.lead.id, "closed", false)));
     let me = fx.w.n.me.as_str();
     // W1, W2, W5.
     let made = ok(post(s.port, "/api/projects", &user, &json!({"title": "two", "manager": {"harness": "claude"}, "lead": {"harness": "codex", "model": "m"}})));
@@ -1632,7 +1638,7 @@ fn live_and_closed_agents_are_read_apart_and_whole() {
     let fx = Fx::with(|w, team, _| {
         for _ in 0..60 {
             let a = w.n.put_agent(Role::Worker, &w.project, Some(&team.intent), &w.n.me, &model("codex", None));
-            w.n.set_life(&a.id, "closed", false, None);
+            w.n.set_life(&a.id, "closed", false);
         }
     });
     let (fx, s, user) = serve_fx(fx);
@@ -1778,9 +1784,7 @@ fn to_the_user(n: usize) -> Fx {
                 let scope = workriver::access::chat::scope(&team.tl.principal(v)?)?;
                 let place = workriver_chat::Place::main(workriver_chat::Channel::Intent(team.intent.clone()));
                 for k in 1..=n {
-                    let routing = workriver_chat::Routing { recipient: Some(workriver_chat::Recipient::Human) };
-                    let (_, to_nobody) = w.n.chat.post(u, &scope, place.clone(), &format!("for the user {k}"), routing, None)?.take();
-                    assert!(to_nobody.is_none(), "a message to the user has no delivery row");
+                    w.n.chat.post_quiet(u, &scope, place.clone(), &format!("for the user {k}"), workriver_chat::Quiet::Human, None)?;
                 }
                 Ok(())
             })
@@ -2057,7 +2061,7 @@ fn the_card_has_no_recipient_and_no_delivery() {
     assert_eq!(m["record"]["todo"]["intent"], started["intent"]["id"]);
     let chat = ok(get(s.port, &format!("/api/chat?place=project:{p}&limit=200"), &user));
     assert!(ids(chat["messages"].as_array().unwrap()).contains(&card), "in the project channel");
-    let deliveries: i64 = store(&fx).query_row("SELECT count(*) FROM delivery WHERE thing_id = ?1 OR at_message = ?1", [card.as_str()], |r| r.get(0)).unwrap();
+    let deliveries: i64 = store(&fx).query_row("SELECT count(*) FROM delivery WHERE thing_id = ?1", [card.as_str()], |r| r.get(0)).unwrap();
     assert_eq!(deliveries, 0, "no delivery of the card");
     let manager = ok(get(s.port, &format!("/api/messages/{card}"), &fx.manager))["message"].clone();
     assert_eq!(manager, m, "the manager reads the same, its to-do part included");
@@ -2675,7 +2679,7 @@ fn t14_to_t17_and_t1_a_teamleads_agents_and_its_finish_through_http() {
     let mut stopped = None;
     let fx = Fx::with(|w, team, _| {
         let (a, _) = w.worker(team, &model("claude", None));
-        w.n.set_life(&a.id, "stopped", false, None);
+        w.n.set_life(&a.id, "stopped", false);
         stopped = Some(a.id);
     });
     let stopped = stopped.unwrap().as_str().to_string();

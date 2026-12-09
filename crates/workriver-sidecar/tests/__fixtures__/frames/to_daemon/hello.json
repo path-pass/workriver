@@ -2,7 +2,7 @@
   "jsonrpc": "2.0",
   "method": "hello",
   "params": {
-    "protocol": 1,
+    "protocol": 2,
     "agent": "a7",
     "generation": 2,
     "harness": "codex",
@@ -11,18 +11,6 @@
     "session": "019a-thread",
     "runs_model": "gpt-5.5",
     "runs_version": "0.172.0",
-    "carries": {
-      "what": [
-        "prompt",
-        "stop",
-        "answer",
-        "close"
-      ],
-      "answers": [
-        "option",
-        "form"
-      ]
-    },
     "pending": [
       {
         "request": 57,
@@ -46,9 +34,6 @@
     ],
     "head": 60,
     "file": "9f2c0b7e4d1a6c83b5e0f4a2d7c91e36",
-    "quota": {
-      "seq": 58,
-      "until": "2026-12-01T05:00:00Z"
-    }
+    "unusable": "quota"
   }
 }

@@ -1,6 +1,5 @@
 //! The runtime's record of its executions (sidecar.md 6.0, B4, B5, B8; 6.4):
-//! `<data>/agents/machine.sqlite`. Its `action` table is the sidecar crate's, by its schema
-//! text; beside each row: the agent, the launch's deadline (for the sweep before a spawn,
+//! `<data>/agents/machine.sqlite`. Its `action` table ([`ACTION_TABLE`]); beside each row: the agent, the launch's deadline (for the sweep before a spawn,
 //! written when it is first asked), and the launch's mark `may_have_run` (written after
 //! `launch.json` and before the child). **The mark `possibly_issued` is written once, before
 //! the first signal, with the outcome the execution has if its worker is never heard of
@@ -10,7 +9,6 @@
 use std::path::Path;
 use std::sync::Mutex;
 
-use workriver_sidecar::file::ACTION_TABLE;
 use workriver_store::rusqlite::{Connection, OptionalExtension, params};
 
 use crate::agents::runtime::ActionId;
@@ -19,7 +17,15 @@ use crate::ids::AgentId;
 /// The record's file, in `<data>/agents/`.
 pub(super) const MACHINE_FILE: &str = "machine.sqlite";
 
-/// Beside the sidecar crate's table, keyed as one row per id (B4: an action's record is found
+/// The action record's table (sidecar.md 4.1): one row per request and generation, in the
+/// three states of inputs.md 1.3.
+const ACTION_TABLE: &str = "
+CREATE TABLE IF NOT EXISTS action(id TEXT NOT NULL, generation INTEGER NOT NULL,
+    kind TEXT NOT NULL, target TEXT NOT NULL, state TEXT NOT NULL,
+    outcome TEXT, seq INTEGER, at TEXT NOT NULL, PRIMARY KEY(id, generation));
+";
+
+/// Beside the action table, keyed as one row per id (B4: an action's record is found
 /// by its id alone; a launch's id names its generation).
 const BESIDE: &str = "
 CREATE UNIQUE INDEX IF NOT EXISTS action_id ON action(id);
@@ -189,16 +195,45 @@ impl Record {
         self.with(|c| c.query_row("SELECT EXISTS(SELECT 1 FROM beside WHERE agent = ?1 AND may_have_run = 1)", params![agent.as_str()], |r| r.get::<_, bool>(0)))
     }
 
-    /// The deadline kept with the launch of `agent`'s `generation`; none when its record has
-    /// none.
+    /// The deadline kept with the launch of `agent`'s `generation`; none when there is no
+    /// record or it has none. Its two halves are written from one value: a record with one of
+    /// them is broken.
     pub fn deadline(&self, agent: &AgentId, generation: u32) -> Result<Option<Deadline>, String> {
         let id = ActionId::launch(agent, generation).0;
         let row = self.with(|c| {
             c.query_row("SELECT boot, deadline FROM beside WHERE id = ?1", params![id], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<i64>>(1)?))).optional()
         })?;
-        Ok(match row {
-            Some((Some(boot), Some(at))) => Some(Deadline { boot, at: at as u64 }),
-            _ => None,
-        })
+        match row {
+            None | Some((None, None)) => Ok(None),
+            Some((Some(boot), Some(at))) => Ok(Some(Deadline { boot, at: at as u64 })),
+            Some(_) => Err(format!("{}: the record of {id} keeps half a deadline", MACHINE_FILE)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ids::Fresh;
+
+    /// A deadline is kept whole or not at all: its writer gives both halves from one value, so
+    /// a record with one half is broken and reads as an error, never as a launch with none.
+    #[test]
+    fn a_deadline_is_both_halves_or_neither() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("agents")).unwrap();
+        let r = Record::open(dir.path()).unwrap();
+        let a = AgentId::new();
+        assert_eq!(r.deadline(&a, 1).unwrap(), None, "no record");
+        let id = ActionId::launch(&a, 1).0;
+        r.accept(&id, "launch", 1, a.as_str(), Some(&a), Some(&Deadline { boot: "b".into(), at: 7 })).unwrap();
+        assert_eq!(r.deadline(&a, 1).unwrap(), Some(Deadline { boot: "b".into(), at: 7 }));
+        let set = |boot: Option<&str>, at: Option<i64>| r.with(|c| c.execute("UPDATE beside SET boot = ?1, deadline = ?2 WHERE id = ?3", params![boot, at, id])).unwrap();
+        set(None, None);
+        assert_eq!(r.deadline(&a, 1).unwrap(), None, "a launch with none");
+        set(Some("b"), None);
+        assert!(r.deadline(&a, 1).is_err(), "the boot alone");
+        set(None, Some(7));
+        assert!(r.deadline(&a, 1).is_err(), "the time alone");
     }
 }

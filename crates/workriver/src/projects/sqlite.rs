@@ -426,7 +426,7 @@ impl ProjectsStore for Sqlite {
     }
 
     fn watch(&self, f: Box<dyn Fn() + Send + Sync>) {
-        self.on_commit(move |tables| {
+        self.on_commit(move |tables, _| {
             if Table::any_changed(V1, tables) {
                 f();
             }

@@ -6,7 +6,7 @@
 use std::time::{Duration, UNIX_EPOCH};
 
 use workriver::access::{AgentRef, Caller, Connection, Role};
-use workriver::agents::{self, Agent, AgentState, By};
+use workriver::agents::{self, Agent, AgentState, By, RoleScope, Start};
 use workriver::delivery;
 use workriver::ids::{AgentId, IntentId, MachineId, MessageId, ProjectId};
 use workriver::merges::Merges;
@@ -75,9 +75,33 @@ impl Node {
     }
 
     /// Writes an agent's row, idle, through `agents::dev` (on another machine: as that
-    /// machine's record would arrive), and returns it.
+    /// machine's record would arrive), and returns it. A role whose row the product made with
+    /// its project or intent is that row, started ([`Node::started_role`]).
     pub fn put_agent(&self, role: Role, project: &ProjectId, intent: Option<&IntentId>, machine: &MachineId, model: &Model) -> AgentRef {
+        if role != Role::Worker && let Some(r) = self.b.read(|v| agents::role(self.b, v, project, intent)).unwrap() {
+            return self.started_role(&r.id, project, intent, machine, model);
+        }
         let a = super::agent(role, project, intent, machine);
+        self.write_started(&a, model);
+        a
+    }
+
+    /// The row of a role the product made (closed, start 0), started: running at start 1 on
+    /// `machine`, as a claim and its launch would leave it.
+    pub fn started_role(&self, id: &AgentId, project: &ProjectId, intent: Option<&IntentId>, machine: &MachineId, model: &Model) -> AgentRef {
+        let role = if intent.is_some() { Role::Teamlead } else { Role::Manager };
+        let a = AgentRef { id: id.clone(), role, project: project.clone(), intent: intent.cloned(), generation: 1, machine: Some(machine.clone()) };
+        if machine == &self.me {
+            self.write_started(&a, model);
+        } else {
+            super::store::role_elsewhere(&self.raw(), a.id.as_str(), machine.as_str(), &model.harness, model.model.as_deref());
+        }
+        a
+    }
+
+    /// Writes `a`'s row idle at its start, made or put over the row there.
+    fn write_started(&self, a: &AgentRef, model: &Model) {
+        let machine = a.machine.as_ref().expect("a started agent has a machine");
         if machine == &self.me {
             // Its working directory, made here, so that a daemon that starts it again finds it
             // on every system (a fixed path such as `/srv` is there on one system and not on
@@ -86,14 +110,16 @@ impl Node {
             std::fs::create_dir_all(&place).unwrap();
             let row = Agent {
                 id: a.id.clone(),
-                machine: machine.clone(),
-                project: project.clone(),
-                intent: intent.cloned(),
-                role,
+                machine: Some(machine.clone()),
+                project: a.project.clone(),
+                scope: match (a.role, a.intent.clone()) {
+                    (Role::Manager, None) => RoleScope::Manager,
+                    (Role::Teamlead, Some(i)) => RoleScope::Teamlead(i),
+                    (Role::Worker, Some(i)) => RoleScope::Worker(i),
+                    other => panic!("an agent of the stand with another's scope: {other:?}"),
+                },
                 name: a.id.to_string(),
-                harness: model.harness.clone(),
-                model: model.model.clone(),
-                dir: place.display().to_string(),
+                start: Some(Start { harness: model.harness.clone(), model: model.model.clone(), dir: place.display().to_string(), started_by: By::Workriver }),
                 runs_model: None,
                 runs_version: None,
                 session: None,
@@ -102,8 +128,8 @@ impl Node {
                 ended_turn: None,
                 state: AgentState::Idle,
                 state_since: UNIX_EPOCH + Duration::from_secs(1_767_225_600),
-                quota_until: None,
-                started_by: By::Workriver,
+                unusable_reason: None,
+                unusable_since: None,
                 closed_generation: None,
                 close_outcome: None,
                 start_error: None,
@@ -113,14 +139,13 @@ impl Node {
             self.put_row(&row);
         } else {
             // Another machine's record, as that machine writes it; no place is made for it here.
-            let role = match role {
+            let role = match a.role {
                 Role::Manager => "manager",
                 Role::Teamlead => "teamlead",
                 Role::Worker => "worker",
             };
-            super::store::agent_elsewhere(&self.raw(), a.id.as_str(), machine.as_str(), project.as_str(), intent.map(|i| i.as_str()), role, &model.harness, model.model.as_deref());
+            super::store::agent_elsewhere(&self.raw(), a.id.as_str(), machine.as_str(), a.project.as_str(), a.intent.as_ref().map(|i| i.as_str()), role, &model.harness, model.model.as_deref());
         }
-        a
     }
 
     /// The agent's whole row as `agents` holds it.
@@ -150,9 +175,10 @@ impl Node {
     }
 
     /// Sets an agent's life through `agents::dev`: `running` (idle), `starting`, `stopped`,
-    /// `lost`, or `closed` (by the user or by workriver, at a try), with the close's own row
-    /// through `delivery::dev`.
-    pub fn set_life(&self, id: &AgentId, life: &str, by_human: bool, closed_try: Option<i64>) {
+    /// `lost`, or `closed` (by the user or by workriver), with the close's own row through
+    /// `delivery::dev`. The user's close takes the mark up to the request, as the unit that
+    /// writes it does (`agents::close_by_user`).
+    pub fn set_life(&self, id: &AgentId, life: &str, by_human: bool) {
         let state = match life {
             "running" => AgentState::Idle,
             "starting" => AgentState::Starting,
@@ -166,48 +192,29 @@ impl Node {
         // A close found nothing: the three lists empty, as a close records it (never `{}`,
         // which is no record a close makes, and which a reader takes for a broken store).
         (a.state, a.closed_generation, a.close_outcome) = (state, closed.then_some(a.generation), closed.then(|| agents::CloseOutcome::default().json()));
-        // The row and the close are two units. A reader never sees a closed row
-        // without its close, or the close taken back under a closed row (X12 would take either
-        // for a close of workriver's and start the manager again): a close is written before its
-        // row, any other life after its row.
+        // A reader never sees a closed row without its close (X12 would take it for a close of
+        // workriver's and start the manager again): a closed row is written in the unit of its
+        // close, carried out. The stand forgets the closes of that start written before: the
+        // life it sets is the start's whole story (no command removes a close: rows only grow,
+        // and a close is never taken back).
+        super::store::closes_forgotten(&self.raw(), id.as_str(), a.generation);
         if !closed {
             self.put_row(&a);
+            return;
         }
-        // Who closed it and at which try are the close's own row, carried out (there is no
-        // other record of a close); an earlier one counts no more (withdrawn: rows only grow).
         self.b
             .write(|u| {
-                for d in delivery::dev::closes(self.b, Sqlite::view(u), id, a.generation)? {
-                    delivery::dev::put_delivery(self.b, u, &delivery::Delivery { state: delivery::State::TakenBack, ..d })?;
-                }
-                if closed {
-                    let d = delivery::Delivery {
-                        kind: delivery::Kind::Close,
-                        thing: workriver::ids::ThingId::new(),
-                        origin: delivery::Origin::Local,
-                        by: if by_human { delivery::Sender::User } else { delivery::Sender::System },
-                        recipient: None,
-                        project: a.project.clone(),
-                        intent: a.intent.clone(),
-                        agent: Some(a.id.clone()),
-                        generation: Some(a.generation),
-                        turn: None,
-                        request: None,
-                        at: None,
-                        order_no: 0,
-                        no: 0,
-                        state: delivery::State::Effect,
-                        reason: None,
-                        closed_try,
-                    };
-                    delivery::dev::put_delivery(self.b, u, &d)?;
+                agents::dev::put_agent(self.b, u, &a)?;
+                if by_human {
+                    // The one writer of a user's close, its mark with it: of a start already
+                    // accounted for, it ends it `effect` itself (delivery.md R8).
+                    agents::close_by_user(self.b, u, workriver::ids::ThingId::new(), id, a.generation).map_err(|e| Fault::new(workriver_unit::FaultKind::Broken, e.to_string()))?;
+                } else {
+                    delivery::dev::closed(self.b, u, id, a.generation, delivery::Sender::System)?;
                 }
                 Ok::<_, Fault>(())
             })
             .unwrap();
-        if closed {
-            self.put_row(&a);
-        }
     }
 
     pub fn set_runs_model(&self, id: &AgentId, runs: Option<&str>) {

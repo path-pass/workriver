@@ -6,6 +6,7 @@
 //! transaction; a view is a connection inside a transaction: a write's or a reader's. Writes
 //! are serial, so a closure runs once.
 
+use std::any::{Any, TypeId};
 use std::cell::Cell;
 use std::io::Write;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -20,7 +21,25 @@ use crate::read::ReadHandle;
 use crate::registry::Schema;
 use crate::store::Store;
 
-type Listener = dyn Fn(&[&str]) + Send + Sync;
+type Listener = dyn Fn(&[&str], &Raised) + Send + Sync;
+
+/// What a unit raised for after its commit ([`Unit::raise`]): values of any type, in the order
+/// raised. The type is the kind: a listener takes the values raised as its own type
+/// ([`Raised::of`]) and gets them as they were raised, with no text between. It promises no
+/// row: what reads it afterwards finds the row or finds none.
+#[derive(Default)]
+pub struct Raised(Vec<(TypeId, Box<dyn Any + Send + Sync>)>);
+
+impl Raised {
+    /// The values raised as `T`, in the order raised.
+    pub fn of<T: Any>(&self) -> impl Iterator<Item = &T> {
+        self.0.iter().filter(|(t, _)| *t == TypeId::of::<T>()).map(|(_, v)| v.downcast_ref::<T>().expect("a value raised as T is a T"))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
 
 thread_local! {
     static IN_CALLBACK: Cell<bool> = const { Cell::new(false) };
@@ -60,12 +79,21 @@ pub struct Sqlite {
 /// a view of the same connection, so the unit reads its own writes.
 pub struct Unit<'a> {
     view: View<'a>,
+    /// What this unit raised, handed to the listeners after its commit; dropped with the unit
+    /// when it rolls back or panics.
+    raised: Raised,
 }
 
 impl<'a> Unit<'a> {
     /// The write connection, inside the store's transaction.
     pub fn conn(&self) -> &'a Connection {
         self.view.conn
+    }
+
+    /// Names `what` for the listeners of this unit's commit, in the order raised, as its own
+    /// type. A unit that does not commit raises nothing.
+    pub fn raise<T: Any + Send + Sync>(&mut self, what: T) {
+        self.raised.0.push((TypeId::of::<T>(), Box::new(what)));
     }
 }
 
@@ -99,18 +127,22 @@ impl Backend for Sqlite {
     /// Runs `f` once, in one write transaction.
     fn write<T, E: From<Fault>>(&self, f: impl Fn(&mut Unit<'_>) -> Result<T, E>) -> Result<T, E> {
         Callback::check()?;
+        let mut raised = Raised::default();
         let (out, tables) = {
             let store = self.store();
             match store.write(|conn| {
                 let _callback = Callback::enter();
-                f(&mut Unit { view: View { conn } }).map_err(Carried::Caller)
+                let mut unit = Unit { view: View { conn }, raised: Raised::default() };
+                let out = f(&mut unit).map_err(Carried::Caller)?;
+                raised = unit.raised;
+                Ok(out)
             }) {
                 Ok(done) => done,
                 Err(Carried::Store(e)) => return Err(Fault::from(e).into()),
                 Err(Carried::Caller(e)) => return Err(e),
             }
         };
-        self.tell(&tables);
+        self.tell(&tables, &raised);
         Ok(out)
     }
 
@@ -143,8 +175,9 @@ impl Sqlite {
     }
 
     /// Calls `f` after each commit, outside the lock and on the committing thread, with the
-    /// names of the tables whose rows it changed. A listener only passes the notice on.
-    pub fn on_commit(&self, f: impl Fn(&[&str]) + Send + Sync + 'static) {
+    /// names of the tables whose rows it changed and what its unit raised, in that order. A
+    /// listener only passes the notice on.
+    pub fn on_commit(&self, f: impl Fn(&[&str], &Raised) + Send + Sync + 'static) {
         self.listeners.write().unwrap_or_else(PoisonError::into_inner).push(Arc::new(f));
     }
 
@@ -162,16 +195,16 @@ impl Sqlite {
         self.store.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Calls every listener with `tables`, unless nothing changed. The listeners are taken
-    /// out first, so one may register another.
-    fn tell(&self, tables: &[String]) {
-        if tables.is_empty() {
+    /// Calls every listener with `tables` and `raised`, unless nothing changed and nothing was
+    /// raised. The listeners are taken out first, so one may register another.
+    fn tell(&self, tables: &[String], raised: &Raised) {
+        if tables.is_empty() && raised.is_empty() {
             return;
         }
         let listeners: Vec<Arc<Listener>> = self.listeners.read().unwrap_or_else(PoisonError::into_inner).clone();
         let tables: Vec<&str> = tables.iter().map(String::as_str).collect();
         for listener in listeners {
-            if let Err(payload) = catch_unwind(AssertUnwindSafe(|| listener(&tables))) {
+            if let Err(payload) = catch_unwind(AssertUnwindSafe(|| listener(&tables, raised))) {
                 let _ = writeln!(std::io::stderr().lock(), "workriver-store: a post-commit listener panicked");
                 // A listener can panic with its own type. Its destructor is listener code too.
                 if let Err(second) = catch_unwind(AssertUnwindSafe(|| drop(payload))) {

@@ -78,11 +78,15 @@ sidecar that died is replaced by a new start, and an old one that appears is ref
 entry belongs to the agent** ([delivery.md](delivery.md) R7).
 
 **A sidecar's frame that travels on to the data service is under `/api/v1/` and belongs
-to that API** (U13): additions only, and what is not known is ignored. A machine and the
+to that API** (U13): a field that is not known is ignored, and every other difference of
+builds is a new protocol number, refused at `hello` (its number is read before the rest of
+it, so the refusal holds whatever else of `hello` changed); a frame that does not decode is a
+program error that ends its connection ([sidecar.md](sidecar.md) 3.2). A machine and the
 data service can be of different versions, and these frames are what they exchange. A
 delivery's outer part, `{id, kind, what, order_no, no, void, begun}`, is fixed, so a
-sidecar can always make its entry: when `what` is of a kind it does not know, the entry
-ends `not_done`, `cannot_read`, and is stated as any other.
+sidecar can always read its id and state it: when `what` does not read, or is of a kind it
+does not know, it is stated ended `not_done`, `cannot_read`, as any other (a kind it knows
+has its entry made and ended so; one it does not know makes no entry).
 
 ## 3. The parts
 
@@ -609,12 +613,9 @@ for a prompt, an interrupt, an answer and a close stays. Its seam changes in one
 "cannot be used now" ([sidecar.md](sidecar.md) 8.2, section 10): its schedule of quota
 reads (`adapter/codex/quota.rs`: the `waiting` argument, the 30-minute timer, the reset
 time) and `Adapter::waits` go; it names the reason of a turn that failed so, and makes
-the rate-limit read for the reason `quota` when the core asks. The branch makes that
-change now and **is merged with part (h)'s core, not on the present core**. Until then
-it is built and tested against the present core, changed in the same commit as the seam
-by the least that compiles: it takes `Unusable` and `Usable` as it took the quota's two
-facts (its mark set and ended), never calls `ask`, and has no look of its own. None of
-that is released, and the cases that need (h)'s core are run at the merge
+the rate-limit read for the reason `quota` when the core asks. The branch made that
+change and was merged with part (h)'s core; before the merge it was built and tested
+against the core of its time, and the cases that need (h)'s core run since the merge
 ([sidecar.md](sidecar.md) 14.1.3, "whose part is whose").
 
 **Not in any step yet (designer).** [permissions.md](permissions.md) and

@@ -28,13 +28,13 @@ use serde_json::json;
 use workriver::access::{self, Bound, Role};
 use workriver::agents::sidecars::{self, Attach, Authenticate, Bounds, Sidecars};
 use workriver::agents::{self, ActionId, AgentState, ChildId, Conn, Detected, Event, Fail, Handle, Killed, Launch, NewWorker, OBSERVE_AGAIN, Observed, Runtime, SweepTarget, Timings};
-use workriver::delivery::{Delivery, NewThing, Order, Origin, Reason, Sender, State};
+use workriver::delivery::{Delivery, Kind, New, Order, Origin, Sender, State, reason};
 use workriver::ids::{AgentId, IntentId, MessageId, ThingId};
 use workriver::node::{self as daemon_node, Opened, Settings, Unbuilt};
 use workriver::projects::Here;
-use workriver_chat::{Channel, Place, Places, Recipient, Routing, Scope, Who};
+use workriver_chat::{Channel, Place, Places, Recipient, Scope, Who};
 use workriver_sidecar::launch::HarnessFile;
-use workriver_sidecar::protocol::FromDaemon;
+use workriver_sidecar::protocol::{FromDaemon, PROTOCOL};
 use workriver_sidecar::testing::program;
 use workriver_store::Sqlite;
 use workriver_unit::Backend;
@@ -43,9 +43,42 @@ use workriver_unit::Backend;
 const LOOK: Duration = Duration::from_secs(1);
 const BOUND: Duration = Duration::from_secs(10);
 
+/// What this process's daemon logged of its sidecars' connections, at info and above: a case
+/// reads the line a path of the entry is to write.
+static CONNECTION_LOG: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+
+/// The writer of [`CONNECTION_LOG`].
+struct ConnectionLog;
+
+impl std::io::Write for ConnectionLog {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        CONNECTION_LOG.lock().unwrap_or_else(PoisonError::into_inner).extend_from_slice(b);
+        Ok(b.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// [`CONNECTION_LOG`] as text.
+fn connection_log() -> String {
+    String::from_utf8_lossy(&CONNECTION_LOG.lock().unwrap_or_else(PoisonError::into_inner)).into_owned()
+}
+
 fn main() {
-    // `RUST_LOG` shows what the daemon logs (its failures among it), on standard error.
-    let _ = tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env()).with_writer(std::io::stderr).try_init();
+    // `RUST_LOG` shows what the daemon logs (its failures among it), on standard error; what
+    // it logs of its sidecars' connections is kept too (`CONNECTION_LOG`).
+    {
+        use tracing_subscriber::Layer as _;
+        use tracing_subscriber::layer::SubscriberExt as _;
+        use tracing_subscriber::util::SubscriberInitExt as _;
+        let connections = tracing_subscriber::filter::Targets::new().with_target("workriver::agents::sidecars::connection", tracing_subscriber::filter::LevelFilter::INFO);
+        let _ = tracing_subscriber::registry()
+            .with(tracing_subscriber::fmt::layer().with_writer(std::io::stderr).with_filter(tracing_subscriber::EnvFilter::from_default_env()))
+            .with(tracing_subscriber::fmt::layer().with_ansi(false).with_writer(|| ConnectionLog).with_filter(connections))
+            .try_init();
+    }
     let args: Vec<String> = std::env::args().collect();
     let code = match args.get(1).map(String::as_str) {
         Some("--fake-harness") => {
@@ -560,7 +593,7 @@ impl Case {
     /// will not open with again (a case whose daemon is started again has none).
     fn build(up: Up, data: PathBuf, port: u16, owner: Option<Owner>, moves: bool) -> Case {
         let parts = up.opened.parts();
-        let n = node::Node::over(tempfile::tempdir_in(&data).unwrap(), node::mid(node::A), parts.b, parts.chat, up.stand, parts.deliveries);
+        let n = node::Node::over(tempfile::tempdir_in(&data).unwrap(), node::mid(node::A), parts.b, parts.chat, up.stand);
         if moves {
             log_moves(&n);
         }
@@ -571,11 +604,13 @@ impl Case {
         let intent = w.intent("process");
         w.work().delegate(&w.mc, &intent, &w.n.me, None, None).unwrap();
         let lead = w.work().start_team(&intent).unwrap().expect("X1 starts the team");
-        // The project's place on this machine, where its agents work.
+        // The project's places on this machine, where its agents work: the teamlead's and the
+        // manager's, which a start derives from this machine's data (runtime.md 7).
         std::fs::create_dir_all(workriver::projects::project_dir(&data, &w.project)).unwrap();
-        // Only the team runs here: the manager was closed by the user, at a try no start
-        // since has passed.
-        w.n.set_life(&w.manager.id, "closed", true, Some(i64::from(u32::MAX)));
+        std::fs::create_dir_all(workriver::projects::manager_dir(&data, &w.project)).unwrap();
+        // Only the team runs here: the manager was closed by the user, and no request since
+        // is newer than its close.
+        w.n.set_life(&w.manager.id, "closed", true);
         let manager = w.manager.id.clone();
         let World { n, user, project, .. } = w;
         let users = Some(Users { user, project, manager: manager.clone() });
@@ -648,7 +683,7 @@ impl Case {
     fn from_up(up: Up, data: &Path, port: u16) -> Case {
         let names = Names::read(data);
         let parts = up.opened.parts();
-        let n = node::Node::over(tempfile::tempdir_in(data).unwrap(), node::mid(node::A), parts.b, parts.chat, up.stand, parts.deliveries);
+        let n = node::Node::over(tempfile::tempdir_in(data).unwrap(), node::mid(node::A), parts.b, parts.chat, up.stand);
         let node = up.opened.start().unwrap();
         Case { data: data.to_path_buf(), port, rt: up.rt, spy: up.spy, node: Some(node), n, names, users: None, _owner: None }
     }
@@ -659,33 +694,23 @@ impl Case {
     }
 
     /// The lead's resume of `a`, once the claim's own predicate holds (`agents::may_claim`, read
-    /// as the claim reads it: its close, nothing of it unsettled),
-    /// never guessed from signs of it. A wait that runs out says which part was false.
+    /// as the claim reads it), never guessed from signs of it. A wait that runs out shows the row.
     fn resume(&self, a: &AgentId) -> u32 {
         let b = self.b();
         let end = Instant::now() + BOUND;
         while !b.read(|v| agents::may_claim(b, v, &agents::agent(b, v, a)?.expect("the agent's row"))).unwrap() {
             if Instant::now() > end {
-                let (close, settled) = self.claim_parts(a);
-                panic!("waited {BOUND:?} for a claim of {a}: its close settled {close}, nothing unsettled {settled}\n{}", self.dump());
+                panic!("waited {BOUND:?} for a claim of {a}: its row {:?}\n{}", self.agent_row(a), self.dump());
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        self.parts().agents.resume(&self.tl(), a).unwrap_or_else(|e| panic!("the resume of {a}: {e:?}, the claim's parts now {:?}", self.claim_parts(a)))
+        self.parts().agents.resume(&self.tl(), a).unwrap_or_else(|e| panic!("the resume of {a}: {e:?}, its row now {:?}", self.agent_row(a)))
     }
 
-    /// Which part of `agents::may_claim` is false for `a`, read only to say so when a wait runs
-    /// out: [`agents::claimable`], nothing unsettled.
-    fn claim_parts(&self, a: &AgentId) -> (bool, bool) {
+    /// `a`'s row, read only to show it when a wait runs out.
+    fn agent_row(&self, a: &AgentId) -> agents::Agent {
         let b = self.b();
-        b
-            .read(|v| {
-                let row = agents::agent(b, v, a)?.expect("the agent's row");
-                let close = agents::claimable(&row, &agents::closes(b, v, &row)?);
-                let unsettled = workriver::delivery::unsettled(b, v, a, row.generation, row.accounted())?;
-                Ok::<_, workriver_unit::Fault>((close, !unsettled))
-            })
-            .unwrap()
+        b.read(|v| agents::agent(b, v, a)).unwrap().expect("the agent's row")
     }
 
     /// The lead's caller, for its present generation.
@@ -712,7 +737,7 @@ impl Case {
         until(&format!("the delivery of {t}"), || self.b().read(|v| d.delivery(v, t)).unwrap())
     }
 
-    fn dstate(&self, t: &ThingId) -> (State, Option<Reason>) {
+    fn dstate(&self, t: &ThingId) -> (State, Option<String>) {
         let d = self.delivery(t);
         (d.state, d.reason)
     }
@@ -785,44 +810,18 @@ impl Case {
         let n = &self.n;
         let scope = Scope { who, read: Places::All, post: Places::All };
         let place = Place { channel: Channel::Intent(self.names.intent.clone()), root: None };
-        let routing = Routing { recipient: Some(to) };
-        let d = self.parts().deliveries;
-        let (id, done) = n
-            .b
-            .write(|u| {
-                let posted = n.chat.post(u, &scope, place.clone(), text, routing.clone(), None)?;
-                Ok::<_, access::Error>(d.arrive_posted(u, posted)?)
-            })
-            .unwrap();
-        // As a route does after the unit of its post committed.
-        let agents: Vec<_> = done.into_parts().0.into_iter().collect();
-        if !agents.is_empty() {
-            self.more(agents);
-        }
-        id
-    }
-
-    /// The handle's `More`, as a route puts it after it recorded an order.
-    fn more(&self, agents: impl IntoIterator<Item = AgentId>) {
-        self.node.as_ref().unwrap().handle().put(Event::More { agents: agents.into_iter().collect() });
+        // The row's write raises the agent; the node's listener puts its `more` after the commit.
+        n.b.write(|u| {
+            Ok::<_, access::Error>(node::post_to(n.chat, u, &scope, place.clone(), text, to.clone())?)
+        })
+        .unwrap()
     }
 
     /// An answer to request `request` of `a`, as `inputs` will arrive it.
     fn answer(&self, a: &AgentId, request: u64) -> ThingId {
-        let card = self.post_as(Who::System, Recipient::Human, "approve?");
-        let new = NewThing {
-            order: Order::Answer { request, card },
-            thing: ThingId::new(),
-            origin: Origin::Row,
-            by: Sender::User,
-            project: self.agent(a).project,
-            intent: Some(self.names.intent.clone()),
-            agent: a.clone(),
-            generation: self.agent(a).generation,
-        };
+        let new = New { order: Order::Answer { request }, thing: ThingId::new(), origin: Origin::Row, by: Sender::User, agent: a.clone(), generation: self.agent(a).generation };
         let d = self.parts().deliveries;
-        let done = self.b().write(|u| d.arrive(u, &new)).unwrap();
-        self.more(done.into_parts().0);
+        self.b().write(|u| d.write(u, &new)).unwrap();
         new.thing
     }
 
@@ -1233,28 +1232,38 @@ impl Ws {
 impl Ws {
     /// Binds as a sidecar does: a `hello` naming `agent`'s generation `g` with one notice in
     /// its file, and at the daemon's `events` that notice (its harness up, idle) and the head.
-    fn bind(&mut self, agent: &AgentId, g: u32) {
+    /// Returns the frames read before `events`: the `give` that answers the `hello`.
+    fn bind(&mut self, agent: &AgentId, g: u32) -> Vec<String> {
         assert!(self.send(hello(agent, g)));
-        assert!(self.text_with("\"events\"", BOUND).is_some(), "the daemon's `events`");
+        let end = Instant::now() + BOUND;
+        let mut before = Vec::new();
+        loop {
+            match self.next(end.saturating_duration_since(Instant::now())) {
+                Next::Text(t) if t.contains("\"events\"") => break,
+                Next::Text(t) => before.push(t),
+                Next::Closed | Next::Nothing => panic!("no `events` from the daemon"),
+            }
+        }
         let state = json!({"jsonrpc": "2.0", "method": "state", "params": {"seq": 1, "state": "idle", "turn": 0, "session": "s-by-hand", "runs_model": "fake-1", "runs_version": "0.1"}});
         assert!(self.send(state.to_string()));
         assert!(self.send(json!({"jsonrpc": "2.0", "method": "head", "params": {"head": 1}}).to_string()));
+        before
     }
 }
 
 /// A `hello` for `agent`'s generation `g`, one notice in its file.
 fn hello(agent: &AgentId, g: u32) -> String {
     json!({"jsonrpc": "2.0", "method": "hello", "params": {
-        "protocol": 1, "agent": agent.as_str(), "generation": g, "harness": "codex", "state": "idle", "turn": 0,
+        "protocol": PROTOCOL, "agent": agent.as_str(), "generation": g, "harness": "codex", "state": "idle", "turn": 0,
         "session": "s-by-hand", "runs_model": "fake-1", "runs_version": "0.1",
-        "carries": {"what": ["prompt", "stop", "answer", "close"], "answers": ["option", "form"]},
         "pending": [], "head": 1, "file": "by-hand"
     }})
     .to_string()
 }
 
-fn take() -> String {
-    json!({"jsonrpc": "2.0", "method": "take", "params": {"free": true, "open": []}}).to_string()
+/// A frame that is not `hello` and states nothing.
+fn frame() -> String {
+    json!({"jsonrpc": "2.0", "method": "head", "params": {"head": 1}}).to_string()
 }
 
 // ---- processes ---------------------------------------------------------------------------
@@ -1436,7 +1445,7 @@ fn e1() {
     let action = c.delivery(&m).action();
     assert_eq!(c.prompts_of(&x, &action), 1, "{:?}", c.received(&x));
     let moves = c.moves(&m);
-    for s in ["handed", "effect"] {
+    for s in ["begun", "effect"] {
         assert!(moves.iter().any(|m| m == s), "{moves:?}");
     }
     c.until("the worker idle again", || c.state(&x) == AgentState::Idle);
@@ -1444,6 +1453,24 @@ fn e1() {
     // The positions are at the file's head.
     let head = workriver_sidecar::file::Reader::open(&c.dir(&x).join("output.sqlite")).unwrap().head().unwrap();
     c.until("the position at the file's head", || c.position(&x) == Some((1, head)));
+}
+
+/// R2, the product's wiring (services.md 11.3 step 4 (h)): a message the product's own
+/// service posts, the lead's assignment, reaches the real sidecar. Nothing in this case puts
+/// `more` on the queue: the node's listener does it after the commit, or the bound sidecar
+/// is never told and never takes it.
+fn e1s() {
+    let c = Case::new();
+    let x = c.x();
+    let p = c.parts();
+    let task = p.work.add_task(&c.tl(), &c.names.intent, &node::world::new_task(workriver::work::Kind::Implement, "wired")).unwrap();
+    p.work.assign(&c.tl(), &task, &x).unwrap();
+    let m: String = c.n.raw().query_row("SELECT id FROM message WHERE text = 'Assigned to you.'", [], |r| r.get(0)).unwrap();
+    let m = thing(&MessageId::parse(&m).unwrap());
+    // The fake harness's turn for "Assigned to you." says nothing: the model gave no output.
+    c.until("the assignment ended", || c.dstate(&m).0 == State::NotDone);
+    assert_eq!(c.dstate(&m).1.as_deref(), Some(reason::NO_OUTPUT));
+    assert_eq!(c.prompts_of(&x, &c.delivery(&m).action()), 1, "{:?}", c.received(&x));
 }
 
 /// E2: an answer to a request the fake harness opened.
@@ -1486,16 +1513,16 @@ fn e3() {
     let c = Case::new();
     let x = c.x();
     let m = thing(&c.post(&x, "hold"));
-    c.until("the message in effect at its echo", || c.dstate(&m).0 == State::Effect);
+    c.until("the message begun, its turn running", || c.dstate(&m).0 == State::Begun && c.state(&x) == AgentState::Working);
     let a = c.agent(&x);
-    let (stopping, more) = c.parts().agents.stop_turn(&c.tl(), &x, a.generation, a.turn).unwrap();
-    assert!(matches!(stopping, agents::Stopping::Waits(_)), "{stopping:?}");
-    c.more(more);
+    let stopping = c.parts().agents.stop_turn(&c.tl(), &x, a.generation, a.turn).unwrap();
     let s = c.thing_of("stop", &x);
+    assert_eq!(stopping.0, c.delivery(&s).action(), "the stop waits under its row's id");
     c.until("the stop's effect", || c.dstate(&s).0 == State::Effect);
     assert_eq!(c.read_of(&x, "stop"), 1, "{:?}", c.received(&x));
     c.until("the worker idle again", || c.state(&x) == AgentState::Idle);
-    assert_eq!(c.dstate(&m), (State::Effect, None), "a stop moves no message: it took effect at its echo");
+    c.until("the message ended", || c.dstate(&m).0 != State::Begun);
+    assert_eq!(c.dstate(&m), (State::NotDone, Some(reason::NO_OUTPUT.to_string())), "its turn ended, stopped, with no output of the model");
 }
 
 /// E3a: a stop given before the harness has named its turn (decision 137).
@@ -1508,19 +1535,19 @@ fn e3a() {
     c.until("the worker is working", || c.state(&x) == AgentState::Working);
     let a = c.agent(&x);
     assert_eq!(a.turn, 1, "the span began at the write");
-    let (stopping, more) = c.parts().agents.stop_turn(&c.tl(), &x, a.generation, a.turn).unwrap();
-    assert!(matches!(stopping, agents::Stopping::Waits(_)), "{stopping:?}");
-    c.more(more);
+    let stopping = c.parts().agents.stop_turn(&c.tl(), &x, a.generation, a.turn).unwrap();
     let s = c.thing_of("stop", &x);
+    assert_eq!(stopping.0, c.delivery(&s).action(), "the stop waits under its row's id");
     // Before the release: the stop waits and nothing of it reached the harness.
     c.holds("the stop waits, never handed, the message handed, the row working", || {
-        c.dstate(&s).0 == State::Waiting && !c.moves(&s).iter().any(|m| m == "handed") && c.read_of(&x, "stop") == 0 && c.dstate(&m).0 == State::Handed && c.state(&x) == AgentState::Working
+        c.dstate(&s).0 == State::Waiting && !c.moves(&s).iter().any(|m| m == "begun") && c.read_of(&x, "stop") == 0 && c.dstate(&m).0 == State::Begun && c.state(&x) == AgentState::Working
     });
-    // The harness names its turn: the stop is handed and carried out, once.
+    // The harness names its turn: the stop is begun and carried out, once.
     std::fs::write(c.dir(&x).join("release"), "").unwrap();
     c.until("the stop's effect", || c.dstate(&s).0 == State::Effect);
     assert_eq!(c.read_of(&x, "stop"), 1, "{:?}", c.received(&x));
-    assert_eq!(c.dstate(&m), (State::Effect, None), "a stop moves no message: it took effect at its echo");
+    c.until("the message ended", || c.dstate(&m).0 != State::Begun);
+    assert_eq!(c.dstate(&m), (State::NotDone, Some(reason::NO_OUTPUT.to_string())), "its turn ended, stopped, with no output of the model");
 }
 
 /// E3b: the harness never answers (`silent`), a stop given, then a close.
@@ -1532,14 +1559,12 @@ fn e3b() {
     c.until("the prompt is read", || c.prompts_of(&x, &action) == 1);
     c.until("the worker is working", || c.state(&x) == AgentState::Working);
     let a = c.agent(&x);
-    let (_, more) = c.parts().agents.stop_turn(&c.tl(), &x, a.generation, a.turn).unwrap();
-    c.more(more);
+    let _ = c.parts().agents.stop_turn(&c.tl(), &x, a.generation, a.turn).unwrap();
     let s = c.thing_of("stop", &x);
     c.holds("the stop waits and nothing is written", || c.dstate(&s).0 == State::Waiting && c.read_of(&x, "stop") == 0);
-    let (_, more) = c.parts().agents.close(&c.tl(), &x, a.generation).unwrap();
-    c.more(more);
+    let _ = c.parts().agents.close(&c.tl(), &x, a.generation).unwrap();
     c.until("the row closed", || c.state(&x) == AgentState::Closed);
-    assert_eq!(c.dstate(&s), (State::Moot, Some(Reason::AgentClosed)));
+    assert_eq!(c.dstate(&s), (State::NotDone, Some(reason::TURN_ENDED.to_string())), "a stop of a start that is over");
     assert_eq!(c.dstate(&m).0, State::Unknown);
     assert_eq!(c.read_of(&x, "stop"), 0, "{:?}", c.received(&x));
 }
@@ -1549,7 +1574,7 @@ fn e4() {
     let c = Case::new();
     let x = c.x();
     let first = thing(&c.post(&x, "hold"));
-    c.until("the first in effect at its echo", || c.dstate(&first).0 == State::Effect);
+    c.until("the first begun, its turn running", || c.dstate(&first).0 == State::Begun);
     let second = thing(&c.post(&x, "reply"));
     c.settle();
     assert_eq!(c.dstate(&second).0, State::Waiting, "one message at a time");
@@ -1558,13 +1583,13 @@ fn e4() {
     let token = c.sidecar_token(&x);
     assert_eq!(upgrade_status(c.port_of(), Some(&token)), 101, "the token's own generation is let in before the close");
     let g = c.agent(&x).generation;
-    let (_, more) = c.parts().agents.close(&c.tl(), &x, g).unwrap();
-    c.more(more);
+    let _ = c.parts().agents.close(&c.tl(), &x, g).unwrap();
     c.until("the row closed", || c.state(&x) == AgentState::Closed);
     assert!(c.agent(&x).accounted(), "the close's outcome is recorded");
     let close = c.thing_of("close", &x);
     c.until("the close's effect", || c.dstate(&close).0 == State::Effect);
-    assert_eq!(c.dstate(&second), (State::Moot, Some(Reason::AgentClosed)));
+    assert_eq!(c.dstate(&first), (State::Unknown, None), "begun, its harness ended with no evidence of it");
+    assert_eq!(c.dstate(&second), (State::Waiting, None), "a to-do message stays to do");
     c.until("the sidecar and the harness gone", || !alive(sidecar.0, sidecar.1) && !alive(harness.0, harness.1));
     c.until("the instance lock free", || workriver_sidecar::host::lock::try_once(&dir).is_ok());
     assert_eq!(upgrade_status(c.port_of(), Some(&token)), 401);
@@ -1583,9 +1608,8 @@ fn e5() {
     c.names.x = Some(x.clone());
     c.until("its sidecar is started and holds", || sidecar_of(&c.dir(&x)).is_some());
     assert_eq!(c.state(&x), AgentState::Starting);
-    let (accepted, more) = c.parts().agents.close(&c.tl(), &x, c.agent(&x).generation).unwrap();
+    let accepted = c.parts().agents.close(&c.tl(), &x, c.agent(&x).generation).unwrap();
     assert_eq!(accepted, agents::CloseAccepted::Waits);
-    c.more(more);
     std::fs::remove_file(&hold).unwrap();
     c.until("the row closed", || c.state(&x) == AgentState::Closed);
     assert!(harness_of(&c.dir(&x)).is_none(), "no harness was started");
@@ -1611,7 +1635,7 @@ fn r1() {
     let xdir = data.join("agents").join(x.as_str());
     let raw = || workriver_store::rusqlite::Connection::open_with_flags(data.join("workriver.sqlite"), workriver_store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
     let state_of = |t: &ThingId| raw().query_row("SELECT state FROM delivery WHERE thing_id = ?1", [t.as_str()], |r| r.get::<_, String>(0)).ok();
-    until("the message in effect at its echo", || (state_of(&m).as_deref() == Some("effect")).then_some(()));
+    until("the message begun", || (state_of(&m).as_deref() == Some("begun")).then_some(()));
     let (sidecar, harness) = (sidecar_of(&xdir).unwrap(), harness_of(&xdir).unwrap());
     let g: u32 = raw().query_row("SELECT generation FROM agent WHERE id = ?1", [x.as_str()], |r| r.get(0)).unwrap();
     d.kill();
@@ -1629,7 +1653,7 @@ fn r1() {
     assert_eq!(sidecar_of(&xdir), Some(sidecar));
     let action = c.delivery(&m).action();
     assert_eq!(c.prompts_of(&x, &action), 1);
-    assert_eq!(c.dstate(&m).0, State::Effect);
+    assert_eq!(c.dstate(&m).0, State::Begun, "its turn runs on");
 }
 
 /// R3: a second daemon on the directory of a running one.
@@ -1712,7 +1736,7 @@ fn k1() {
     let g = c.agent(&lead).generation;
     let from_x = || Who::Agent { id: x.clone(), role: Role::Worker };
     let first = thing(&c.post_as(from_x(), Recipient::Agent(lead.clone()), "hold"));
-    c.until("the first in effect at its echo", || c.dstate(&first).0 == State::Effect);
+    c.until("the first begun", || c.dstate(&first).0 == State::Begun);
     let second = thing(&c.post_as(from_x(), Recipient::Agent(lead.clone()), "reply"));
     c.settle();
     assert_eq!(c.dstate(&second).0, State::Waiting, "one message at a time");
@@ -1724,7 +1748,7 @@ fn k1() {
     c.until("the next generation up", || c.agent(&lead).generation == g + 1 && c.state(&lead) == AgentState::Idle);
     assert_eq!(c.spy.spawns_of(&lead), 2, "generation 2 spawned once");
     assert_eq!(launch_of(&dir)["resume"], session.as_str(), "it resumes the session");
-    assert_eq!(c.dstate(&first).0, State::Effect, "in effect at its echo: nothing is read of the dead start");
+    c.until("the first stated unknown by the next start: begun, with no evidence of it", || c.dstate(&first) == (State::Unknown, None));
     let action = c.delivery(&first).action();
     assert_eq!(c.prompts_of(&lead, &action), 1, "not given again");
     c.until("the one that waited is given to the next", || c.dstate(&second).0 == State::Effect);
@@ -1783,7 +1807,7 @@ fn r2() {
     let m = ThingId::parse(&ready(&data)[0]).unwrap();
     let x = Names::read(&data).x.unwrap();
     let xdir = data.join("agents").join(x.as_str());
-    until("the message in effect at its echo", || (ro_state(&data, &m).as_deref() == Some("effect")).then_some(()));
+    until("the message begun", || (ro_state(&data, &m).as_deref() == Some("begun")).then_some(()));
     d.kill();
     std::fs::write(xdir.join("release"), "").unwrap();
     until("the turn's end in the file", || file_rows(&xdir).iter().any(|r| r.kind == "turn" && r.body["phase"] == "ended").then_some(()));
@@ -1834,7 +1858,7 @@ fn k2() {
     let x = c.x();
     let g = c.agent(&x).generation;
     let first = thing(&c.post(&x, "hold"));
-    c.until("the first in effect at its echo", || c.dstate(&first).0 == State::Effect);
+    c.until("the first begun", || c.dstate(&first).0 == State::Begun);
     let second = thing(&c.post(&x, "reply"));
     c.settle();
     assert_eq!(c.dstate(&second).0, State::Waiting, "one message at a time");
@@ -1845,13 +1869,16 @@ fn k2() {
     c.until("the harness gone with its sidecar", || !alive(harness.0, harness.1) && !alive(sidecar.0, sidecar.1));
     c.until("the row stopped", || c.state(&x) == AgentState::Stopped);
     c.holds("no generation claimed before the resume", || c.agent(&x).generation == g && c.state(&x) == AgentState::Stopped && c.spy.spawns_of(&x) == 1);
-    assert_eq!(c.dstate(&first).0, State::Effect, "in effect at its echo: nothing is read of the dead start");
-    assert_eq!(c.position(&x), Some((g, head_of(&dir))), "the dead generation's file read to its end");
+    assert_eq!(c.dstate(&first), (State::Begun, None), "nothing is written at a death: the next start states it");
+    // Its rows with a notice: the echo is a raw frame's row, which has none and moves no position.
+    let last_notice = file_rows(&dir).iter().filter(|r| workriver_sidecar::notice::notice_of(r).is_some()).map(|r| r.seq).max();
+    assert_eq!(c.position(&x), last_notice.map(|s| (g, s)), "the dead generation's file read to its end");
     let g2 = c.resume(&x);
     assert_eq!(g2, g + 1);
     c.until("the next generation up", || c.agent(&x).generation == g2 && c.state(&x) == AgentState::Idle);
     assert_eq!(c.spy.spawns_of(&x), 2, "generation 2 spawned once");
     assert_eq!(launch_of(&dir)["resume"], session.as_str(), "it resumes the session");
+    c.until("the first stated unknown by the next start: begun, with no evidence of it", || c.dstate(&first) == (State::Unknown, None));
     let action = c.delivery(&first).action();
     assert_eq!(c.prompts_of(&x, &action), 1, "not given again");
     c.until("the one that waited is given to the next", || c.dstate(&second).0 == State::Effect);
@@ -1930,7 +1957,7 @@ fn both(daemon_first: bool) {
     let (first, second) = (ThingId::parse(&r[0]).unwrap(), ThingId::parse(&r[1]).unwrap());
     let lead = Names::read(&data).lead;
     let ldir = data.join("agents").join(lead.as_str());
-    until("the first in effect at its echo", || (ro_state(&data, &first).as_deref() == Some("effect")).then_some(()));
+    until("the first begun", || (ro_state(&data, &first).as_deref() == Some("begun")).then_some(()));
     let g = ro_agent(&data, &lead).unwrap().0;
     let (sidecar, harness) = (sidecar_of(&ldir).unwrap(), harness_of(&ldir).unwrap());
     if daemon_first {
@@ -1947,7 +1974,7 @@ fn both(daemon_first: bool) {
     c.until("the next generation up", || c.agent(&lead).generation == g + 1 && c.state(&lead) == AgentState::Idle);
     assert!(c.spy.observed_of(&lead, Observed::Dead) > 0, "dead by the free lock and the harness that is gone");
     assert_eq!(c.spy.spawns_of(&lead), 1, "generation 2 spawned once");
-    assert_eq!(c.dstate(&first).0, State::Effect, "in effect at its echo: nothing is read of the dead start");
+    c.until("the first stated unknown by the next start: begun, with no evidence of it", || c.dstate(&first) == (State::Unknown, None));
     let action = c.delivery(&first).action();
     assert_eq!(c.prompts_of(&lead, &action), 1, "not given again");
     c.until("the one that waited is given to the next", || c.dstate(&second).0 == State::Effect);
@@ -2070,9 +2097,8 @@ fn l4() {
     let mut c = Case::lead(Opts { hold: Some(hold.clone()), launch: Duration::from_secs(2), ..Opts::default() });
     std::fs::write(&hold, "").unwrap();
     let x = c.start_x_held();
-    let (accepted, more) = c.parts().agents.close(&c.tl(), &x, 1).unwrap();
+    let accepted = c.parts().agents.close(&c.tl(), &x, 1).unwrap();
     assert_eq!(accepted, agents::CloseAccepted::Waits);
-    c.more(more);
     let close = c.thing_of("close", &x);
     c.until("the row closed", || c.state(&x) == AgentState::Closed);
     c.settle();
@@ -2098,7 +2124,7 @@ fn a2() {
     let first = c.rt.bounds().first;
     // A first frame that is not `hello`.
     let mut w = Ws::connect(c.port, &token);
-    assert!(w.send(take()));
+    assert!(w.send(frame()));
     assert!(w.closed_within(BOUND), "a first frame not hello: closed");
     c.until("nothing bound", || c.rt.connections() == 1);
     // None within the bound.
@@ -2119,25 +2145,23 @@ fn a2() {
     // for `x`; the connection that took it is `x`'s.
     let m = thing(&c.post(&x, "reply"));
     let mut w = Ws::connect(c.port, &token);
-    w.bind(&lead, g);
+    let given = w.bind(&lead, g);
     c.until("x bound by its token", || c.state(&x) == AgentState::Idle);
-    assert!(w.send(take()));
     let action = c.delivery(&m).action();
-    assert!(w.text_with(&action, BOUND).is_some(), "x's message handed on that connection");
+    assert!(given.iter().any(|t| t.contains(&action)), "x's message given on that connection at its `hello`: {given:?}");
     assert_eq!(c.state(&lead), AgentState::Idle, "the lead's own binding untouched");
     // A frame after its token was ended: the connection ended. Its tokens end the way they
     // do, when its close is accounted for: the lead closes x, the close is handed on this
     // connection, and it reports `closed`.
-    let (_, more) = c.parts().agents.close(&c.tl(), &x, g).unwrap();
-    c.more(more);
-    assert!(w.send(take()));
+    let _ = c.parts().agents.close(&c.tl(), &x, g).unwrap();
+    assert!(w.send(frame()));
     assert!(w.text_with("\"close\"", BOUND).is_some(), "the close handed on that connection");
     let closed = json!({"jsonrpc": "2.0", "method": "closed", "params": {"seq": 2, "outcome": {"ended": [], "alive": [], "unverifiable": []}}});
     assert!(w.send(closed.to_string()));
     assert!(w.send(json!({"jsonrpc": "2.0", "method": "head", "params": {"head": 2}}).to_string()));
     c.until("the close accounted for", || c.state(&x) == AgentState::Closed);
     assert!(!w.closed_within(LOOK), "the connection is not ended for its `closed` alone");
-    assert!(w.send(take()));
+    assert!(w.send(frame()));
     assert!(w.closed_within(BOUND), "a frame after its token ended: the connection ended");
     std::fs::remove_file(&hold).unwrap();
 }
@@ -2153,18 +2177,18 @@ fn a3() {
     w.bind(&x, c.agent(&x).generation);
     c.until("x bound", || c.state(&x) == AgentState::Idle);
     // Its connection is the last one the runtime numbered: the highest that takes a frame.
-    let conn = (1..64).rev().map(Conn).find(|k| c.rt.publish(*k, FromDaemon::More)).expect("a connection");
+    let conn = (1..64).rev().map(Conn).find(|k| c.rt.publish(*k, FromDaemon::Give { deliveries: Vec::new() })).expect("a connection");
     // From here the test reads nothing on it. The frame that found it is the first one it
     // holds: the count starts at one.
     let end = Instant::now() + BOUND;
     let mut sent = 1u64;
-    while c.rt.publish(conn, FromDaemon::More) {
+    while c.rt.publish(conn, FromDaemon::Give { deliveries: Vec::new() }) {
         sent += 1;
         assert!(Instant::now() < end, "the buffer never filled after {sent} frames");
     }
     assert!(sent >= c.rt.bounds().buffer as u64, "{sent}");
     assert_eq!(c.rt.connections(), 1, "the connection it ended is gone at once");
-    assert!(!c.rt.publish(conn, FromDaemon::More), "that connection is ended");
+    assert!(!c.rt.publish(conn, FromDaemon::Give { deliveries: Vec::new() }), "that connection is ended");
     c.until("that connection gone", || c.rt.connections() == 1);
     // Another agent's frames go on.
     let lead = c.names.lead.clone();
@@ -2506,7 +2530,7 @@ fn refused_then_closed() {
     for _ in 0..20 {
         let mut w = Ws::connect(c.port, &token);
         assert!(w.send(hello_of(&x, g, 0)));
-        if w.text_with("\"refused\"", BOUND).is_some_and(|t| t.contains("\"then\":\"close\"")) {
+        if w.text_with("\"refused\"", BOUND).is_some() {
             got += 1;
         }
         assert!(w.closed_within(BOUND), "closed after its refusal");
@@ -2539,14 +2563,14 @@ fn ends_under_backpressure() {
     }
     std::thread::sleep(LOOK);
     let end = Instant::now() + BOUND;
-    while c.rt.publish(conn, FromDaemon::More) {
+    while c.rt.publish(conn, FromDaemon::Give { deliveries: Vec::new() }) {
         assert!(Instant::now() < end, "the buffer never filled");
     }
     // The daemon's own end first, while the consumer is still held: the connection takes no
     // more, and its end is in the queue, once.
     let queue = c.spy.queue.get().unwrap();
     until("its end in the queue", || (queue.ends_waiting(conn) > 0).then_some(()));
-    assert!(!c.rt.publish(conn, FromDaemon::More), "the connection is cut");
+    assert!(!c.rt.publish(conn, FromDaemon::Give { deliveries: Vec::new() }), "the connection is cut");
     c.holds("its end is in the queue once", || queue.ends_waiting(conn) == 1);
     // Then the peer, which sees the end once it uses the connection, as a sidecar does.
     assert!(w.closed_when_used(BOUND), "the connection ends while its reader waits for room");
@@ -2638,6 +2662,65 @@ fn frame_panic_ends_the_connection() {
     std::fs::remove_file(&hold).unwrap();
 }
 
+/// A sidecar's frame that does not decode is a program error (sidecar.md 3.2): the entry logs
+/// one line and closes the connection, and nothing of it, nor of what came after it, is
+/// applied: the binding ends as any connection's end does (the row lost), the `stopped` sent
+/// behind it is not read, and the position does not move.
+fn a_frame_that_does_not_decode_ends_the_connection() {
+    let fixture = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../workriver-sidecar/tests/__fixtures__/frames/undecodable/to_daemon_unknown_state.json")).unwrap();
+    let hold_dir = tempfile::tempdir().unwrap();
+    let hold = hold_dir.path().join("hold");
+    let mut c = Case::lead(Opts { hold: Some(hold.clone()), ..Opts::default() });
+    std::fs::write(&hold, "").unwrap();
+    let x = c.start_x_held();
+    let mut w = Ws::connect(c.port, &c.sidecar_token(&x));
+    w.bind(&x, c.agent(&x).generation);
+    c.until("x bound", || c.state(&x) == AgentState::Idle);
+    let line = "a sidecar's frame does not decode: its connection is closed";
+    let logged = connection_log().matches(line).count();
+    assert!(w.send(fixture));
+    assert!(w.send(json!({"jsonrpc": "2.0", "method": "stopped", "params": {"seq": 82, "reason": "after it"}}).to_string()));
+    assert!(w.closed_within(BOUND), "the socket closes");
+    c.until("its end told: the row lost", || c.state(&x) == AgentState::Lost);
+    c.holds("the frame after it not read", || c.state(&x) == AgentState::Lost);
+    assert_eq!(c.count(&format!("SELECT count(*) FROM agent_position WHERE agent_id = '{x}' AND seq > 1")), 0, "no position moved past the bound one");
+    assert_eq!(connection_log().matches(line).count(), logged + 1, "one line: {}", connection_log());
+    std::fs::remove_file(&hold).unwrap();
+}
+
+/// A first `hello` of another protocol is refused readably whatever the rest of it is
+/// (sidecar.md 3.2): its protocol is read before the frame is decoded as this build's. The
+/// fixture is a hello of protocol 999 that does not decode here (a state this build has not,
+/// `generation` renamed, a pending without its fields). The peer reads one frame, `refused`
+/// `protocol`, then the close; no hello reaches the consumer, so nothing is bound or given and
+/// the row stays as the observation says. Red: the reader's decode first (a closed connection
+/// and no refusal, which a sidecar takes for a lost one and makes again).
+fn a_hello_of_another_protocol_is_refused_whatever_its_shape() {
+    let fixture = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../workriver-sidecar/tests/__fixtures__/frames/other_protocol/to_daemon_hello.json")).unwrap();
+    let hold_dir = tempfile::tempdir().unwrap();
+    let hold = hold_dir.path().join("hold");
+    let mut c = Case::lead(Opts { hold: Some(hold.clone()), ..Opts::default() });
+    std::fs::write(&hold, "").unwrap();
+    let x = c.start_x_held();
+    let before = c.agent(&x);
+    let mut w = Ws::connect(c.port, &c.sidecar_token(&x));
+    assert!(w.send(fixture.trim().to_owned()));
+    let mut read = Vec::new();
+    let closed = loop {
+        match w.next(BOUND) {
+            Next::Text(t) => read.push(serde_json::from_str::<serde_json::Value>(&t).unwrap()),
+            Next::Closed => break true,
+            Next::Nothing => break false,
+        }
+    };
+    assert_eq!(read, vec![json!({"jsonrpc": "2.0", "method": "refused", "params": {"reason": "protocol"}})], "one refusal and nothing else");
+    assert!(closed, "then the connection is closed");
+    assert!(c.spy.hellos_of(&x).is_empty(), "no hello reached the consumer: nothing bound, nothing given");
+    let after = c.agent(&x);
+    assert_eq!((after.state, after.generation), (before.state, before.generation), "the row is what the observation says");
+    std::fs::remove_file(&hold).unwrap();
+}
+
 /// Y3: at a hang-up the writer has 2 s from that moment to write what was published, then it
 /// is cut: a peer that reads nothing does not hold the end up.
 fn hang_up_writes_out_within_its_bound() {
@@ -2653,7 +2736,7 @@ fn hang_up_writes_out_within_its_bound() {
     // More than the system's buffers hold, to a peer that reads nothing: the writer waits.
     let big = "r".repeat(1 << 20);
     for _ in 0..48 {
-        assert!(c.rt.publish(conn, FromDaemon::Refused { reason: big.clone(), speaks: None, then: None }));
+        assert!(c.rt.publish(conn, FromDaemon::Refused { reason: big.clone() }));
     }
     std::thread::sleep(LOOK);
     let t = Instant::now();
@@ -2679,7 +2762,7 @@ fn hang_up_bound_while_a_frame_is_read() {
     // A writer that cannot write out (the peer reads nothing) ...
     let big = "r".repeat(1 << 20);
     for _ in 0..48 {
-        assert!(c.rt.publish(conn, FromDaemon::Refused { reason: big.clone(), speaks: None, then: None }));
+        assert!(c.rt.publish(conn, FromDaemon::Refused { reason: big.clone() }));
     }
     // ... and a frame whose authentication is still reading when the hang-up comes.
     c.spy.slow_frame.store(4000, Ordering::SeqCst);
@@ -2907,11 +2990,6 @@ impl Case {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("shapes"), shapes.join("\n")).unwrap();
         std::fs::write(dir.join("shapes.now"), "").unwrap();
-        if self.state(m) == AgentState::Closed {
-            // The build's close stands at a try no start passes: the user's close is at the
-            // present one.
-            self.close_manager();
-        }
         workriver::projects::start_manager_again(self.n.b, &u.user, &u.project, |_| Ok(true)).unwrap();
         self.until("the manager claimed", || self.agent(m).generation > before);
         let g = self.agent(m).generation;
@@ -2925,11 +3003,10 @@ impl Case {
     }
 
     /// The user's close of the manager, as the stand-in records it (the page's close is not
-    /// built in this slice): closed by the human at the project's present try.
+    /// built in this slice): closed by the human, the mark taken up to the present request.
     fn close_manager(&self) {
         let u = self.users.as_ref().expect("a case built here");
-        let at = self.b().read(|v| workriver::projects::project(self.b(), v, &u.project)).unwrap().unwrap().start_try;
-        self.n.set_life(&u.manager, "closed", true, Some(at));
+        self.n.set_life(&u.manager, "closed", true);
     }
 }
 
@@ -3002,9 +3079,9 @@ fn g1() {
 fn harness_left() {
     let c = Case::new();
     let x = c.x();
-    let m = thing(&c.post(&x, "chatty"));
+    let _ = c.post(&x, "chatty");
     // Taken, not only handed: as in H1, the harness outlives its input once it said the echo.
-    c.until("the chatty turn runs", || !matches!(c.dstate(&m).0, State::Waiting | State::Handed));
+    c.until("the chatty turn runs", || c.state(&x) == AgentState::Working);
     let dir = c.dir(&x);
     let (sidecar, harness) = (sidecar_of(&dir).unwrap(), harness_of(&dir).unwrap());
     crash(&dir, 1);
@@ -3211,8 +3288,7 @@ impl Case {
 
     /// The lead's close of `a`'s generation `g`, put in the queue as the route does.
     fn close(&self, a: &AgentId, g: u32) {
-        let (_, more) = self.parts().agents.close(&self.tl(), a, g).unwrap();
-        self.more(more);
+        let _ = self.parts().agents.close(&self.tl(), a, g).unwrap();
     }
 }
 
@@ -3335,7 +3411,7 @@ fn w5() {
         assert_eq!(taps.swept_of("close:"), vec![true], "{failure}");
         let at = Instant::now();
         assert_eq!(c.state(&x), AgentState::Stopped, "{failure}: no row changes");
-        assert_eq!(c.dstate(&close).0, State::Handed, "{failure}");
+        assert_eq!(c.dstate(&close).0, State::Waiting, "{failure}");
         assert!(machine(&c.data).iter().filter(|a| a.kind == "marker").all(|a| a.state != "done"), "{failure}: {:?}", machine(&c.data));
         let _ = at;
         let failed = guard(&failed_at).expect("the failed Swept's time");
@@ -3757,7 +3833,7 @@ fn w6() {
             c.until("the action asked again", || c.asked_of("close:") >= 2);
             if !lost {
                 c.settle();
-                assert_eq!(c.dstate(&close).0, State::Handed, "nothing applied while it runs");
+                assert_eq!(c.dstate(&close).0, State::Waiting, "nothing applied while it runs");
                 std::fs::write(&go, "").unwrap();
             }
             c.until("the row closed", || c.state(&x) == AgentState::Closed);
@@ -4513,7 +4589,8 @@ fn v8_gates(c: &Case, launch: &str, at: &Arc<Mutex<Option<Instant>>>, swept_hold
 /// - `restart`: the daemon restarted near the deadline, its worker's sidecar alive and not up
 ///   (held before its loop): the deadline is the recorded one, not a new one: it has passed
 ///   when the record says so; nothing is killed that the daemon does not hold (the row stays
-///   `starting`, unclaimed, and once released the sidecar binds and the worker comes up).
+///   `starting`, no new start claimed, and once released the sidecar binds and the worker
+///   comes up).
 /// - `restart` with `machine.sqlite` lost: no time is kept and none is made (the deadline's
 ///   read only reads, and makes no record): no launch timer in the queue, the launch is not
 ///   failed past `T_launch`, the sidecar's late `up` completes it; the sweep before the next
@@ -4623,7 +4700,7 @@ fn v8() {
                 assert!(first + restarted.duration_since(readied) <= launch, "the recorded deadline, not a new one: {first:?} left");
                 let zero = until("the deadline passed", || guard(&c.spy.deadlines).iter().find(|d| d.0 == x && d.2.as_ref().is_ok_and(|l| l.is_some_and(|l| l.is_zero()))).map(|d| d.3));
                 assert!(zero >= before + launch && zero <= readied + launch + Duration::from_secs(2), "when the record says: {:?} after the daemon's start", zero.duration_since(before));
-                c.holds("nothing ends it: starting, unclaimed", || c.state(&x) == AgentState::Starting && c.agent(&x).generation == 1);
+                c.holds("nothing ends it: starting, no new start claimed", || c.state(&x) == AgentState::Starting && c.agent(&x).generation == 1);
                 std::fs::remove_file(data.with_extension("hold")).unwrap();
                 c.until("its hello binds, its up completes the launch", || c.state(&x) == AgentState::Idle && c.agent(&x).generation == 1);
             }
@@ -4700,11 +4777,11 @@ fn h1() {
         let x = c.x();
         let (held, taps) = (Arc::new(Held::default()), Arc::new(Taps::default()));
         c.sweeps(&held, &taps, |_, _| {});
-        let m = thing(&c.post(&x, "chatty"));
+        let _ = c.post(&x, "chatty");
         // Taken: the harness said the prompt's echo, so it ignores TERM and outlives its input.
         // Handed is not enough: the sidecar may not have written the prompt yet, and a harness
         // that reads only its input's end exits by itself.
-        c.until("the chatty turn runs", || !matches!(c.dstate(&m).0, State::Waiting | State::Handed));
+        c.until("the chatty turn runs", || c.state(&x) == AgentState::Working);
         let dir = c.dir(&x);
         let (sidecar, harness) = (sidecar_of(&dir).unwrap(), harness_of(&dir).unwrap());
         let mut other = Command::new("/bin/sleep").arg("60").spawn().unwrap();
@@ -4834,7 +4911,7 @@ fn h3() {
     none_left();
 }
 
-const CASES: &[(&str, fn())] = &[("e1", e1), ("e2", e2), ("e3", e3), ("e3a", e3a), ("e3b", e3b), ("e4", e4), ("e5", e5), ("r1", r1), ("r3", r3), ("a1", a1), ("c1", c1), ("c2", c2), ("k1", k1), ("l1", l1), ("r2", r2), ("k1x", k1x), ("k2", k2), ("k3", k3), ("k4", k4), ("b1", b1), ("b2", b2), ("s1", s1), ("s2", s2), ("l2", l2), ("l3", l3), ("w1", l4), ("a2", a2), ("a3", a3), ("a4", a4), ("private_data", private_data), ("auto_reaping", auto_reaping), ("sentinel_fd", sentinel_fd), ("refused_then_closed", refused_then_closed), ("ends_under_backpressure", ends_under_backpressure), ("store_fault_is_not_refused", store_fault_is_not_refused), ("taken_port", taken_port), ("frame_panic_ends_the_connection", frame_panic_ends_the_connection), ("hang_up_writes_out_within_its_bound", hang_up_writes_out_within_its_bound), ("deadline_kill_not_now", deadline_kill_not_now), ("harness_keeps_the_callers_mask", harness_keeps_the_callers_mask), ("hang_up_bound_while_a_frame_is_read", hang_up_bound_while_a_frame_is_read), ("sentinel_above_the_limit", sentinel_above_the_limit), ("cleanup_without_identities", cleanup_without_identities), ("w8", daemon_hands_no_marker_on), ("n1", n1), ("t7", t7), ("lock_link", lock_link), ("lock_hardlink", lock_hardlink), ("g1", g1), ("g2", g2), ("harness_left", harness_left), ("w2", w2), ("w4", w4), ("w5", w5), ("v1", v1), ("v2", v2), ("v4", v4), ("v6", v6), ("v7", v7), ("v10", v10), ("w6", w6), ("w7", w7), ("v3", v3), ("u1", u1), ("u2", u2), ("u3", u3), ("v5", v5), ("v9", v9), ("u4", u4), ("v8", v8), ("v5b", v5b), ("h1", h1), ("h2", h2), ("h3", h3)];
+const CASES: &[(&str, fn())] = &[("e1", e1), ("e1s", e1s), ("e2", e2), ("e3", e3), ("e3a", e3a), ("e3b", e3b), ("e4", e4), ("e5", e5), ("r1", r1), ("r3", r3), ("a1", a1), ("c1", c1), ("c2", c2), ("k1", k1), ("l1", l1), ("r2", r2), ("k1x", k1x), ("k2", k2), ("k3", k3), ("k4", k4), ("b1", b1), ("b2", b2), ("s1", s1), ("s2", s2), ("l2", l2), ("l3", l3), ("w1", l4), ("a2", a2), ("a3", a3), ("a4", a4), ("private_data", private_data), ("auto_reaping", auto_reaping), ("sentinel_fd", sentinel_fd), ("refused_then_closed", refused_then_closed), ("ends_under_backpressure", ends_under_backpressure), ("store_fault_is_not_refused", store_fault_is_not_refused), ("taken_port", taken_port), ("frame_panic_ends_the_connection", frame_panic_ends_the_connection), ("a_frame_that_does_not_decode_ends_the_connection", a_frame_that_does_not_decode_ends_the_connection), ("a_hello_of_another_protocol_is_refused_whatever_its_shape", a_hello_of_another_protocol_is_refused_whatever_its_shape), ("hang_up_writes_out_within_its_bound", hang_up_writes_out_within_its_bound), ("deadline_kill_not_now", deadline_kill_not_now), ("harness_keeps_the_callers_mask", harness_keeps_the_callers_mask), ("hang_up_bound_while_a_frame_is_read", hang_up_bound_while_a_frame_is_read), ("sentinel_above_the_limit", sentinel_above_the_limit), ("cleanup_without_identities", cleanup_without_identities), ("w8", daemon_hands_no_marker_on), ("n1", n1), ("t7", t7), ("lock_link", lock_link), ("lock_hardlink", lock_hardlink), ("g1", g1), ("g2", g2), ("harness_left", harness_left), ("w2", w2), ("w4", w4), ("w5", w5), ("v1", v1), ("v2", v2), ("v4", v4), ("v6", v6), ("v7", v7), ("v10", v10), ("w6", w6), ("w7", w7), ("v3", v3), ("u1", u1), ("u2", u2), ("u3", u3), ("v5", v5), ("v9", v9), ("u4", u4), ("v8", v8), ("v5b", v5b), ("h1", h1), ("h2", h2), ("h3", h3)];
 
 fn cases(args: &[String]) -> i32 {
     let filters: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();
@@ -4851,4 +4928,19 @@ fn cases(args: &[String]) -> i32 {
     }
     println!("\ntest result: {}. {} failed: {failed:?}", if failed.is_empty() { "ok" } else { "FAILED" }, failed.len());
     i32::from(!failed.is_empty())
+}
+
+/// The id a delivery is given under: a message's names its recipient, here always the agent.
+trait GivenAs {
+    fn action(&self) -> String;
+}
+
+impl GivenAs for Delivery {
+    fn action(&self) -> String {
+        match self.kind {
+            Kind::Message => workriver::delivery::prompt_id(&self.thing, &Recipient::Agent(self.agent.clone()).code()),
+            Kind::Answer | Kind::Stop => workriver::delivery::order_id(&self.thing),
+            Kind::Close => workriver::delivery::close_id(&self.thing),
+        }
+    }
 }

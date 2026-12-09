@@ -32,7 +32,6 @@ use hyper_util::service::TowerToHyperService;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot, watch};
 
-use crate::agents::{Event, Handle, More};
 use crate::agents::sidecars::Attach;
 use crate::node::Parts;
 
@@ -46,17 +45,15 @@ pub struct Entry {
     pub changes: Arc<changes::Changes>,
     pub instance: String,
     pub port: u16,
-    /// The daemon's queue: a write that leaves sidecars to tell puts `More` in it.
-    pub handle: Handle,
 }
 
 impl Entry {
     /// The entry over what `node` put together, made once per daemon; the change stream is
     /// fed by the owners' `watch` from here on.
-    pub fn new(parts: Parts, runtime: Arc<dyn Attach>, handle: Handle, instance: String, port: u16) -> Entry {
+    pub fn new(parts: Parts, runtime: Arc<dyn Attach>, instance: String, port: u16) -> Entry {
         let changes = Arc::new(changes::Changes::default());
         changes.connect(&parts);
-        Entry { parts, runtime, codes: session::Codes::default(), changes, instance, port, handle }
+        Entry { parts, runtime, codes: session::Codes::default(), changes, instance, port }
     }
 }
 
@@ -148,15 +145,6 @@ impl AsyncWrite for Admitted {
 
     fn is_write_vectored(&self) -> bool {
         self.io.is_write_vectored()
-    }
-}
-
-/// The sidecars a route's unit left something for, told `more` by the queue after the
-/// commit (the frozen delivery rules, tests/node/__fixtures__/delivery.md section 1): a stop, a close, or a message's delivery row.
-fn tell(e: &Entry, more: More) {
-    let agents: Vec<_> = more.into_iter().collect();
-    if !agents.is_empty() {
-        e.handle.put(Event::More { agents });
     }
 }
 

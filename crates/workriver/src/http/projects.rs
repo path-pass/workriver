@@ -204,7 +204,7 @@ async fn add(State(e): State<Arc<Entry>>, called: Called, b: Bytes) -> Answer {
     let p: ProjectIn = body(&b)?;
     let new = NewProject { title: p.title, manager: p.manager.into(), lead: p.lead.into() };
     blocking(move || {
-        let id = projects::add_project(e.parts.b, e.parts.here, &called.caller, &new)?;
+        let id = projects::add_project(e.parts.b, e.parts.here, &called.caller, &agents::RoleRows(e.parts.b), &new)?;
         project_receipt(&e, &called, &id)
     })
     .await
@@ -253,7 +253,7 @@ async fn start_again(State(e): State<Arc<Entry>>, called: Called, Path(id): Path
                 crate::access::Error::Fault(f) => f,
                 other => Fault::new(workriver_unit::FaultKind::Refused, other.to_string()),
             })?;
-            Ok(!live.iter().any(|a| a.role == Role::Manager && &a.machine == me && !matches!(a.state, AgentState::Closed | AgentState::Stopped)))
+            Ok(!live.iter().any(|a| a.role() == Role::Manager && a.machine.as_ref() == Some(me) && !matches!(a.state, AgentState::Closed | AgentState::Stopped)))
         };
         let tried = projects::start_manager_again(b, caller, &id, ended)?;
         let read = project_now(&e, &called, &id).map(|mut out| {

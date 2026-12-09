@@ -1,32 +1,17 @@
-//! `delivery` over the real SQLite backend and chat: a message's row written in the unit of
-//! its post, the hand of one delivery to a sidecar's `take`, the reports, a dead generation,
-//! take-backs, and the one notice to a sender (delivery.md sections 2 to 10).
+//! `delivery` over the real SQLite backend and chat (delivery.md 3 to 9): a row from the
+//! unit that writes it (R1), what a `give` carries (R2), a row not ended takes what its agent's
+//! sidecar states and an ended one nothing (R6), the sweep of a dead start's close (R8), and the
+//! one notice to the sender of what did not get through (section 9).
 
 mod node;
 
 use node::deliver::{Crew, Keeper, thing};
 use workriver::access::Role;
-use workriver::delivery::{Ask, Carries, Error, Kind, NewThing, NotWritten, Order, Origin, Reason, Report, Sender, Situation, State, What};
-use workriver::ids::{AgentId, ThingId};
-use workriver::delivery::Turn;
+use workriver::delivery::{Answer, Delivery, Error, Kind, New, Order, Origin, Sender, State, Statement, What, close_id, order_id, prompt_id, reason};
+use workriver::ids::{AgentId, MessageId, ThingId};
 use workriver_chat::{Recipient, Who};
-use workriver_unit::Backend;
-
-fn all() -> Carries {
-    Carries { what: ["prompt", "stop", "answer", "close"].map(String::from).to_vec(), answers: ["option", "form"].map(String::from).to_vec() }
-}
-
-fn free() -> Situation {
-    Situation { free: true, turn: None, open: Vec::new() }
-}
-
-fn busy(turn: u32) -> Situation {
-    Situation { free: false, turn: Some(turn), open: Vec::new() }
-}
-
-fn take(k: &Keeper, agent: &AgentId, generation: u32, s: &Situation) -> Option<Ask> {
-    k.on(|d, u| d.take(u, agent, generation, s, &all())).0
-}
+use workriver_store::Sqlite;
+use workriver_unit::{Backend, Fault, FaultKind};
 
 fn lead(c: &Crew) -> Who {
     Who::Agent { id: c.team.lead.id.clone(), role: Role::Teamlead }
@@ -36,555 +21,316 @@ fn worker(c: &Crew) -> Who {
     Who::Agent { id: c.y.id.clone(), role: Role::Worker }
 }
 
-fn prompt_of(a: &Ask) -> String {
-    match &a.what {
-        What::Prompt { text } => text.clone(),
-        other => panic!("not a prompt: {other:?}"),
+/// The id a message to `to` is given under.
+fn msg_id(m: &MessageId, to: &Recipient) -> String {
+    prompt_id(&thing(m), &to.code())
+}
+
+/// The id an order is given under.
+fn id_of(d: &Delivery) -> String {
+    match d.kind {
+        Kind::Answer | Kind::Stop => order_id(&d.thing),
+        Kind::Close => close_id(&d.thing),
+        Kind::Message => panic!("a message's id names its recipient: msg_id"),
     }
 }
 
-fn report(k: &Keeper, agent: &AgentId, a: &Ask, r: Report) {
-    let _ = k.on(|d, u| d.report(u, agent, &a.action, r.clone()));
+/// An order for `agent`'s start 1, written by `by`.
+fn new(agent: &AgentId, order: Order, by: Sender) -> New {
+    New { order, thing: ThingId::new(), origin: Origin::Local, by, agent: agent.clone(), generation: 1 }
 }
 
-/// The approval card a request of the agent shows in its intent's channel.
-fn card(k: &Keeper, c: &Crew) -> workriver::ids::MessageId {
-    k.post(c, Who::System, Recipient::Human, "approve?")
+fn order(k: &Keeper, n: &New) -> Delivery {
+    k.on(|d, u| d.write(u, n))
 }
 
-fn order(k: &Keeper, c: &Crew, kind: Kind, generation: u32, turn: Option<u32>, request: Option<u64>) -> ThingId {
-    let order = match kind {
-        Kind::Answer => Order::Answer { request: request.unwrap(), card: card(k, c) },
-        Kind::Stop => Order::Stop { turn: turn.unwrap() },
-        _ => Order::Close,
-    };
-    let new = NewThing { order, by: Sender::User, origin: Origin::Row, generation, ..new_close(k, c) };
-    let _ = k.on(|d, u| d.arrive(u, &new));
-    new.thing
+/// `agent`'s sidecar states `state` of `id`.
+fn state(k: &Keeper, agent: &AgentId, id: &str, state: State, reason: Option<&str>, turn: Option<u32>) {
+    let s = Statement { id: id.to_string(), state, reason: reason.map(str::to_string), generation: Some(1), turn };
+    k.on(|d, u| d.stated(u, agent, &s));
 }
-
-#[test]
-fn a_message_arrives_in_the_unit_of_its_post_with_its_order_number_and_a_written_number() {
-    let k = Keeper::new();
-    let c = k.crew();
-    let x = Recipient::Agent(c.x.id.clone());
-    let (by_worker, done) = k.post_done(&c.team.intent, None, worker(&c), x.clone(), "from a worker");
-    assert_eq!(done.clone().into_parts().0, [c.x.id.clone()].into(), "the agent is told that something waits");
-    let (by_user, done) = k.post_done(&c.team.intent, None, Who::Human, x, "from the user");
-    assert_eq!(done.clone().into_parts().0, [c.x.id.clone()].into());
-    let (w, u) = (k.row(&thing(&by_worker)), k.row(&thing(&by_user)));
-    assert_eq!((w.kind, w.state, w.order_no, w.agent.clone()), (Kind::Message, State::Waiting, 4000, Some(c.x.id.clone())));
-    assert_eq!((u.order_no, u.by.clone()), (1000, Sender::User));
-    assert_ne!(w.no, u.no);
-    let (_, done) = k.post_done(&c.team.intent, None, worker(&c), Recipient::Human, "to the user");
-    assert_eq!(done, workriver::delivery::Done::default(), "a message to the user has no row");
-}
-
-#[test]
-fn a_take_hands_the_first_by_order_number_then_arrival_and_one_message_at_a_time() {
-    let k = Keeper::new();
-    let c = k.crew();
-    let x = Recipient::Agent(c.x.id.clone());
-    k.post(&c, worker(&c), x.clone(), "fourth level");
-    k.post(&c, lead(&c), x.clone(), "third level, first");
-    k.post(&c, lead(&c), x.clone(), "third level, second");
-    k.post(&c, Who::Human, x.clone(), "the user's");
-    let first = take(&k, &c.x.id, 1, &free()).unwrap();
-    assert!(prompt_of(&first).ends_with("the user's"), "{}", prompt_of(&first));
-    assert!(prompt_of(&first).contains("the user"), "the head says who wrote it");
-    assert_eq!(take(&k, &c.x.id, 1, &free()), None, "one message is attempted at a time");
-    report(&k, &c.x.id, &first, Report::Prompted { turn: 1 });
-    assert_eq!(take(&k, &c.x.id, 1, &busy(1)), None, "a message waits while the turn its echo began runs");
-    let second = take(&k, &c.x.id, 1, &free()).unwrap();
-    assert!(prompt_of(&second).ends_with("third level, first"));
-    assert!(prompt_of(&second).contains("(teamlead)"), "{}", prompt_of(&second));
-    assert_eq!(take(&k, &c.y.id, 1, &free()), None, "nothing waits for another agent");
-}
-
-#[test]
-fn a_message_waits_while_a_turn_runs_and_a_stop_of_that_turn_is_handed() {
-    let k = Keeper::new();
-    let c = k.crew();
-    k.post(&c, Who::Human, Recipient::Agent(c.x.id.clone()), "next");
-    let stop = order(&k, &c, Kind::Stop, 1, Some(7), None);
-    let other = order(&k, &c, Kind::Stop, 1, Some(7), None);
-    let handed = take(&k, &c.x.id, 1, &busy(7)).unwrap();
-    assert_eq!((handed.what.clone(), handed.action.clone()), (What::Stop { turn: 7 }, format!("order:{stop}")));
-    assert_eq!(take(&k, &c.x.id, 1, &busy(7)), None, "a second stop of the turn waits; the message's condition is not met");
-    report(&k, &c.x.id, &handed, Report::Interrupted);
-    let _ = k.on(|d, u| d.turn_ended(u, &Turn { agent: c.x.id.clone(), generation: 1, n: 7 }));
-    assert_eq!(k.row(&stop).state, State::Effect);
-    assert_eq!((k.row(&other).state, k.row(&other).reason), (State::Moot, Some(Reason::TurnEnded)));
-    assert!(prompt_of(&take(&k, &c.x.id, 1, &free()).unwrap()).ends_with("next"));
-}
-
-#[test]
-fn an_attempt_not_made_waits_again_in_its_place() {
-    // Row 14a: nothing was tried, so it is waiting again with its numbers and the next take
-    // hands it first.
-    let k = Keeper::new();
-    let c = k.crew();
-    let m = k.post(&c, Who::Human, Recipient::Agent(c.x.id.clone()), "again");
-    k.post(&c, lead(&c), Recipient::Agent(c.x.id.clone()), "behind it");
-    let a = take(&k, &c.x.id, 1, &free()).unwrap();
-    let no = k.row(&thing(&m)).no;
-    report(&k, &c.x.id, &a, Report::NotWritten(NotWritten::HarnessGone));
-    let row = k.row(&thing(&m));
-    assert_eq!((row.state, row.no), (State::Waiting, no), "its numbers kept");
-    assert!(failed_notices(&k).is_empty(), "nobody is told: nothing ended");
-    let again = take(&k, &c.x.id, 1, &free()).unwrap();
-    assert_eq!(again.action, a.action, "the next take hands it again, in its place");
-}
-
-#[test]
-fn a_close_ends_what_waits_and_a_role_message_goes_back_unclaimed() {
-    let k = Keeper::new();
-    let c = k.crew();
-    let to_x = k.post(&c, Who::Human, Recipient::Agent(c.x.id.clone()), "to x");
-    let to_lead = k.post(&c, worker(&c), Recipient::Teamlead, "to the teamlead");
-    assert_eq!(k.row(&thing(&to_lead)).agent, Some(c.team.lead.id.clone()), "the role's holder is claimed at arrival");
-    let answer = order(&k, &c, Kind::Answer, 1, None, Some(1));
-    let close_x = order(&k, &c, Kind::Close, 1, None, None);
-    assert_eq!(k.row(&close_x).state, State::Waiting);
-    assert_eq!((k.row(&thing(&to_x)).state, k.row(&thing(&to_x)).reason), (State::Moot, Some(Reason::AgentClosed)));
-    assert_eq!(k.row(&answer).reason, Some(Reason::AgentClosed));
-    let late = k.post(&c, Who::Human, Recipient::Agent(c.x.id.clone()), "too late");
-    assert_eq!(k.row(&thing(&late)).reason, Some(Reason::AgentClosed), "later arrivals for the agent are moot");
-
-    let lead_close = NewThing { agent: c.team.lead.id.clone(), ..new_close(&k, &c) };
-    let _ = k.w.n.b.write(|u| k.d().arrive(u, &lead_close)).unwrap();
-    let back = k.row(&thing(&to_lead));
-    assert_eq!((back.state, back.agent), (State::Unclaimed, None), "not fixed again");
-    let a = take(&k, &c.x.id, 1, &busy(3)).unwrap();
-    assert_eq!(a.what, What::Close, "a close is handed whatever the situation");
-}
-
-fn new_close(k: &Keeper, c: &Crew) -> NewThing {
-    NewThing {
-        order: Order::Close,
-        thing: ThingId::new(),
-        origin: Origin::Local,
-        by: Sender::System,
-        project: k.w.project.clone(),
-        intent: Some(c.team.intent.clone()),
-        agent: c.x.id.clone(),
-        generation: 1,
-    }
-}
-
-#[test]
-fn whoever_sent_it_is_told_once_in_its_place_and_the_system_is_nobody() {
-    let k = Keeper::new();
-    let c = k.crew();
-    let by_user = k.post(&c, Who::Human, Recipient::Agent(c.x.id.clone()), "from the user");
-    let by_lead = k.post(&c, lead(&c), Recipient::Agent(c.x.id.clone()), "from the teamlead");
-    let by_system = k.post(&c, Who::System, Recipient::Agent(c.x.id.clone()), "from workriver");
-    let before = k.w.n.messages().len();
-    let _ = k.w.n.b.write(|u| k.d().arrive(u, &new_close(&k, &c))).unwrap();
-    let notices: Vec<_> = k.w.n.messages().into_iter().skip(before).collect();
-    assert_eq!(notices.len(), 2, "{notices:?}");
-    assert!(notices.iter().all(|m| m.author == "system" && m.record.is_some()), "{notices:?}");
-    let to = |r: &str| notices.iter().filter(|m| m.recipient.as_deref() == Some(r)).count();
-    assert_eq!((to("user"), to(c.team.lead.id.as_str())), (1, 1));
-    assert!(notices.iter().all(|m| m.intent.as_ref() == Some(&c.team.intent) && m.root.is_none()), "in the message's own place");
-    let records: Vec<_> = notices.iter().map(|m| m.record.clone().unwrap()).collect();
-    assert!(records.contains(&by_user.to_string()) && records.contains(&by_lead.to_string()) && !records.contains(&by_system.to_string()));
-    let kinds: Vec<_> = k.w.n.raw().prepare("SELECT record_kind FROM message WHERE record_kind IS NOT NULL").unwrap().query_map([], |r| r.get::<_, String>(0)).unwrap().map(Result::unwrap).collect();
-    assert_eq!(kinds, ["delivery_failed", "delivery_failed"]);
-}
-
-#[test]
-fn a_take_back_ends_what_waits_and_not_what_was_handed() {
-    let k = Keeper::new();
-    let c = k.crew();
-    let handed = k.post(&c, Who::Human, Recipient::Agent(c.x.id.clone()), "handed");
-    let waiting = k.post(&c, Who::Human, Recipient::Agent(c.x.id.clone()), "waiting");
-    let unseen = k.post(&c, Who::Human, Recipient::Agent(c.x.id.clone()), "taken back before the hand reads it");
-    take(&k, &c.x.id, 1, &free()).unwrap();
-    let user = k.w.n.user_of();
-    let scope = k.w.n.b.read(|v| workriver::access::chat::scope(&user.principal(v)?)).unwrap();
-    for m in [&handed, &waiting, &unseen] {
-        k.w.n.b.write(|u| k.w.n.chat.request_void(u, &scope, m.clone()).map_err(workriver::access::Error::from)).unwrap();
-    }
-    assert_eq!(k.on(|d, u| d.take_back(u, &thing(&handed))).0, Some(State::Handed), "the answer is the real state");
-    assert_eq!(k.on(|d, u| d.take_back(u, &thing(&waiting))).0, Some(State::TakenBack));
-    let first = k.w.n.b.read(|v| k.d().owed(v, &c.x.id, 1)).unwrap().remove(0);
-    report(&k, &c.x.id, &first, Report::Prompted { turn: 1 });
-    report(&k, &c.x.id, &first, Report::Used { turn: 1 });
-    assert_eq!(k.row(&thing(&handed)).state, State::Effect);
-    let a = take(&k, &c.x.id, 1, &free());
-    assert_eq!(a, None, "the hand reads the take-back first");
-    assert_eq!(k.row(&thing(&unseen)).state, State::TakenBack);
-}
-
-#[test]
-fn the_reaction_to_take_backs_ends_what_waits() {
-    let k = Keeper::new();
-    let c = k.crew();
-    let m = k.post(&c, Who::Human, Recipient::Agent(c.x.id.clone()), "never mind");
-    let user = k.w.n.user_of();
-    let scope = k.w.n.b.read(|v| workriver::access::chat::scope(&user.principal(v)?)).unwrap();
-    k.w.n.b.write(|u| k.w.n.chat.request_void(u, &scope, m.clone()).map_err(workriver::access::Error::from)).unwrap();
-    let _ = k.on(|d, u| d.take_backs(u, 50));
-    assert_eq!(k.row(&thing(&m)).state, State::TakenBack);
-}
-
-#[test]
-fn a_dead_start_s_handed_things_are_unknown_and_its_close_the_daemon_s() {
-    // Row 17: nothing is read of what a dead start left; its senders are told.
-    let k = Keeper::new();
-    let c = k.crew();
-    let m = k.post(&c, Who::Human, Recipient::Agent(c.x.id.clone()), "written?");
-    take(&k, &c.x.id, 1, &free()).unwrap();
-    let answer = order(&k, &c, Kind::Answer, 1, None, Some(9));
-    let handed_answer = take(&k, &c.x.id, 1, &Situation { free: false, turn: Some(1), open: vec![9] }).unwrap();
-    assert_eq!(handed_answer.action, format!("order:{answer}"));
-    let done = k.on(|d, u| d.dead(u, &c.x.id, 1));
-    assert!(done.clone().into_parts().1.is_empty());
-    for t in [thing(&m), answer.clone()] {
-        let row = k.row(&t);
-        assert_eq!((row.state, row.reason), (State::Unknown, None));
-    }
-    assert_eq!(failed_notices(&k).len(), 2, "each sender told once");
-
-    let close = order(&k, &c, Kind::Close, 1, None, None);
-    let done = k.on(|d, u| d.dead(u, &c.x.id, 1));
-    assert!(done.clone().into_parts().1.is_empty(), "a close that waits is not the dead start's: the daemon's attempt is its own entry");
-    let done = k.on(|d, u| d.daemon_take(u, &c.x.id, 1));
-    assert_eq!(done.clone().into_parts().1, [workriver::delivery::Sweep { agent: c.x.id.clone(), generation: 1, action: format!("close:{close}") }], "the daemon makes the close's attempt, swept under its action id");
-    assert_eq!(k.row(&close).state, State::Handed);
-    let _ = k.on(|d, u| d.swept(u, &c.x.id, 1, &format!("close:{close}")));
-    assert_eq!(k.row(&close).state, State::Effect);
-}
-
-#[test]
-fn a_close_handed_to_a_start_that_died_is_its_sweep_s() {
-    // Row 18 from handed: the close stays handed, and its sweep is started.
-    let k = Keeper::new();
-    let c = k.crew();
-    let close = order(&k, &c, Kind::Close, 1, None, None);
-    let a = take(&k, &c.x.id, 1, &free()).unwrap();
-    assert_eq!(a.action, format!("close:{close}"));
-    let done = k.on(|d, u| d.dead(u, &c.x.id, 1));
-    assert_eq!(done.clone().into_parts().1, [workriver::delivery::Sweep { agent: c.x.id.clone(), generation: 1, action: a.action.clone() }]);
-    assert_eq!(k.row(&close).state, State::Handed);
-    assert!(failed_notices(&k).is_empty());
-}
-
-#[test]
-fn owed_gives_what_was_handed_to_the_generation_close_first() {
-    let k = Keeper::new();
-    let c = k.crew();
-    k.post(&c, Who::Human, Recipient::Agent(c.x.id.clone()), "in progress");
-    let m = take(&k, &c.x.id, 1, &free()).unwrap();
-    let close = order(&k, &c, Kind::Close, 1, None, None);
-    let cl = take(&k, &c.x.id, 1, &free()).unwrap();
-    assert_eq!(cl.action, format!("close:{close}"), "a close's action id names its delivery");
-    let owed = k.w.n.b.read(|v| k.d().owed(v, &c.x.id, 1)).unwrap();
-    assert_eq!(owed, vec![cl.clone(), m.clone()]);
-    let _ = k.on(|d, u| d.closed(u, &c.x.id, 1));
-    assert_eq!(k.row(&close).state, State::Effect);
-}
-
-#[test]
-fn a_waiting_answer_or_stop_goes_with_the_harness_and_a_message_stays() {
-    // One entry for "the harness of this generation is gone", whichever way it is known: the
-    // sidecar's `stopped`, its `closed`, or the generation known dead. A message waits for the
-    // agent, unless the agent is closed (`closed`).
-    type Gone = fn(&Keeper, &AgentId);
-    let ways: [(&str, Gone); 3] = [
-        ("stopped", |k, a| drop(k.on(|d, u| d.harness_gone(u, a, 1)))),
-        ("closed", |k, a| drop(k.on(|d, u| d.closed(u, a, 1)))),
-        ("dead", |k, a| drop(k.on(|d, u| d.dead(u, a, 1)))),
-    ];
-    for (how, gone) in ways {
-        let k = Keeper::new();
-        let c = k.crew();
-        let m = k.post(&c, Who::Human, Recipient::Agent(c.x.id.clone()), "stays");
-        let answer = order(&k, &c, Kind::Answer, 1, None, Some(1));
-        let stop = order(&k, &c, Kind::Stop, 1, Some(2), None);
-        gone(&k, &c.x.id);
-        assert_eq!(k.row(&answer).reason, Some(Reason::RequestEnded), "{how}");
-        assert_eq!(k.row(&stop).reason, Some(Reason::TurnEnded), "{how}");
-        let message = k.row(&thing(&m));
-        if how == "closed" {
-            // The agent is closed, as for a close that arrived: what waits for it is `moot`.
-            assert_eq!((message.state, message.reason), (State::Moot, Some(Reason::AgentClosed)), "{how}");
-        } else {
-            assert_eq!(message.state, State::Waiting, "{how}: a message waits for the agent, not a generation");
-        }
-    }
-}
-
-#[test]
-fn the_start_s_end_makes_what_is_handed_to_it_unknown_and_a_start_left_does_not() {
-    // 5.1, the start: one entry for `stopped`, `closed` and a death; what is handed there and
-    // not a close is `unknown` (row 17), its sender told once. A start the row has left has
-    // nothing handed to it: its end does not touch the present start's.
-    let k = Keeper::new();
-    let c = k.crew();
-    k.objects.with(|m| m.present.insert(c.x.id.clone(), 2));
-    let m = thing(&k.post(&c, Who::Human, Recipient::Agent(c.x.id.clone()), "handed"));
-    take(&k, &c.x.id, 2, &free()).unwrap();
-    let close = order(&k, &c, Kind::Close, 2, None, None);
-    take(&k, &c.x.id, 2, &free()).unwrap();
-    assert_eq!((k.row(&m).state, k.row(&close).state), (State::Handed, State::Handed));
-    let _ = k.on(|d, u| d.left_start(u, &c.x.id, 1));
-    assert_eq!(k.row(&m).state, State::Handed, "the present start's is not touched");
-    let _ = k.on(|d, u| d.harness_gone(u, &c.x.id, 2));
-    assert_eq!(k.row(&m).state, State::Unknown, "row 17");
-    assert_eq!(k.row(&close).state, State::Handed, "a close: its own evidence or the data service");
-    assert_eq!(failed_notices(&k).len(), 1, "its sender is told");
-    let _ = k.on(|d, u| d.harness_gone(u, &c.x.id, 2));
-    assert_eq!(failed_notices(&k).len(), 1, "an end does not move: nobody is told again");
-}
-
-#[test]
-fn a_stopped_harness_leaves_its_close_to_its_own_evidence() {
-    // The harness stopped; the close is about its processes, which may outlive it: the
-    // sidecar's `closed`, or the daemon's sweep of a dead generation, decides.
-    let k = Keeper::new();
-    let c = k.crew();
-    let close = order(&k, &c, Kind::Close, 1, None, None);
-    let _ = k.on(|d, u| d.harness_gone(u, &c.x.id, 1));
-    assert_eq!(k.row(&close).state, State::Waiting);
-    let _ = k.on(|d, u| d.closed(u, &c.x.id, 1));
-    assert_eq!(k.row(&close).state, State::Effect);
-}
-
-// The histories of the architecture review, one case each.
-
-#[test]
-fn a_role_message_that_came_back_is_handed_to_the_next_holder_at_any_generation() {
-    let k = Keeper::new();
-    let c = k.crew();
-    let lead = c.team.lead.id.clone();
-    k.objects.with(|m| m.present.insert(lead.clone(), 5));
-    let m = k.post(&c, worker(&c), Recipient::Teamlead, "for whoever leads");
-    let a = take(&k, &lead, 5, &free()).unwrap();
-    report(&k, &lead, &a, Report::NotWritten(NotWritten::HarnessGone));
-    assert_eq!(k.row(&thing(&m)).state, State::Waiting);
-    // The holder is closed: the message goes back, its object not fixed again.
-    let close = NewThing { agent: lead.clone(), generation: 5, ..new_close(&k, &c) };
-    let _ = k.w.n.b.write(|u| k.d().arrive(u, &close)).unwrap();
-    let back = k.row(&thing(&m));
-    assert_eq!((back.state, back.agent), (State::Unclaimed, None), "its object not fixed again");
-    // Another agent holds the role, at its first generation.
-    k.objects.with(|m| m.teamlead = Some(c.y.id.clone()));
-    let _ = k.on(|d, u| d.claim(u, &Recipient::Teamlead, &k.w.project, Some(&c.team.intent)));
-    let got = take(&k, &c.y.id, 1, &free()).expect("the next holder is handed it");
-    assert!(prompt_of(&got).ends_with("for whoever leads"));
-}
-
-#[test]
-fn a_handed_stop_is_not_ended_by_the_end_of_its_turn() {
-    // The turn ended before the interrupt was written; its end names no stop.
-    let k = Keeper::new();
-    let c = k.crew();
-    let stop = order(&k, &c, Kind::Stop, 1, Some(3), None);
-    let a = take(&k, &c.x.id, 1, &busy(3)).unwrap();
-    k.objects.with(|m| m.turns_ended.insert((c.x.id.clone(), 1, 3)));
-    let _ = k.on(|d, u| d.turn_ended(u, &Turn { agent: c.x.id.clone(), generation: 1, n: 3 }));
-    assert_eq!(k.row(&stop).state, State::Handed);
-    report(&k, &c.x.id, &a, Report::AlreadyEnded);
-    let row = k.row(&stop);
-    assert_eq!((row.state, row.reason), (State::Moot, Some(Reason::TurnEnded)));
-}
-
-#[test]
-fn a_stop_takes_effect_at_its_interrupt_and_settles_the_other_stops_of_its_turn() {
-    let k = Keeper::new();
-    let c = k.crew();
-    let first = order(&k, &c, Kind::Stop, 1, Some(3), None);
-    let second = order(&k, &c, Kind::Stop, 1, Some(3), None);
-    let a = take(&k, &c.x.id, 1, &busy(3)).unwrap();
-    report(&k, &c.x.id, &a, Report::Interrupted);
-    assert_eq!(k.row(&first).state, State::Effect, "row 21: the interrupt is its evidence");
-    let row = k.row(&second);
-    assert_eq!((row.state, row.reason), (State::Moot, Some(Reason::TurnEnded)), "section 7, in the same unit");
-    // A stop handed whose turn ends is ended by its own report, not by the turn's end.
-    let late = order(&k, &c, Kind::Stop, 1, Some(4), None);
-    let a = take(&k, &c.x.id, 1, &busy(4)).unwrap();
-    let _ = k.on(|d, u| d.turn_ended(u, &Turn { agent: c.x.id.clone(), generation: 1, n: 4 }));
-    assert_eq!(k.row(&late).state, State::Handed);
-    report(&k, &c.x.id, &a, Report::Interrupted);
-    assert_eq!(k.row(&late).state, State::Effect);
-}
-
-#[test]
-fn a_dead_generation_ends_what_waits_of_it_in_the_same_call() {
-    let k = Keeper::new();
-    let c = k.crew();
-    let m = k.post(&c, Who::Human, Recipient::Agent(c.x.id.clone()), "waits for the agent");
-    let answer = order(&k, &c, Kind::Answer, 1, None, Some(1));
-    let stop = order(&k, &c, Kind::Stop, 1, Some(2), None);
-    let close = order(&k, &c, Kind::Close, 1, None, None);
-    let again = order(&k, &c, Kind::Close, 1, None, None);
-    let _ = k.on(|d, u| d.dead(u, &c.x.id, 1));
-    let done = k.on(|d, u| d.daemon_take(u, &c.x.id, 1));
-    assert_eq!((k.row(&answer).state, k.row(&answer).reason), (State::Moot, Some(Reason::AgentClosed)), "the first reason of 4.1: its close had arrived");
-    assert_eq!(k.row(&stop).state, State::Moot);
-    assert_eq!(k.row(&thing(&m)).state, State::Moot, "the close's arrival ended it");
-    assert_eq!(k.row(&close).state, State::Handed, "the daemon's attempt");
-    assert_eq!(k.row(&again).state, State::Waiting, "one close of a generation at a time");
-    assert_eq!(done.clone().into_parts().1, [workriver::delivery::Sweep { agent: c.x.id.clone(), generation: 1, action: format!("close:{close}") }]);
-}
-
-#[test]
-fn what_waits_of_a_dead_generation_goes_with_it_without_a_close() {
-    let k = Keeper::new();
-    let c = k.crew();
-    let m = k.post(&c, Who::Human, Recipient::Agent(c.x.id.clone()), "waits for the agent");
-    let answer = order(&k, &c, Kind::Answer, 1, None, Some(1));
-    let stop = order(&k, &c, Kind::Stop, 1, Some(2), None);
-    let done = k.on(|d, u| d.dead(u, &c.x.id, 1));
-    assert_eq!((k.row(&answer).state, k.row(&answer).reason), (State::Moot, Some(Reason::RequestEnded)));
-    assert_eq!((k.row(&stop).state, k.row(&stop).reason), (State::Moot, Some(Reason::TurnEnded)));
-    assert_eq!(k.row(&thing(&m)).state, State::Waiting, "a message waits for the agent, not a generation");
-    assert!(done.clone().into_parts().1.is_empty());
-}
-
-#[test]
-fn already_ended_after_a_close_was_read_first_is_the_close() {
-    let k = Keeper::new();
-    let c = k.crew();
-    let stop = order(&k, &c, Kind::Stop, 1, Some(3), None);
-    let a = take(&k, &c.x.id, 1, &busy(3)).unwrap();
-    order(&k, &c, Kind::Close, 1, None, None);
-    report(&k, &c.x.id, &a, Report::AlreadyEnded);
-    let row = k.row(&stop);
-    assert_eq!((row.state, row.reason), (State::Moot, Some(Reason::AgentClosed)));
-}
-
-#[test]
-fn a_report_a_kind_cannot_have_changes_nothing() {
-    let k = Keeper::new();
-    let c = k.crew();
-    let close = order(&k, &c, Kind::Close, 1, None, None);
-    let a = take(&k, &c.x.id, 1, &free()).unwrap();
-    report(&k, &c.x.id, &a, Report::NotWritten(NotWritten::HarnessGone));
-    assert_eq!(k.row(&close).state, State::Handed, "a close has no 'harness gone': with the harness gone it reports closed");
-    let _ = k.on(|d, u| d.closed(u, &c.x.id, 1));
-    assert_eq!(k.row(&close).state, State::Effect);
-}
-
-#[test]
-fn a_return_into_waiting_finds_its_object_first() {
-    let k = Keeper::new();
-    let c = k.crew();
-    let m = k.post(&c, worker(&c), Recipient::Agent(c.x.id.clone()), "handed, then the agent closed");
-    let a = take(&k, &c.x.id, 1, &free()).unwrap();
-    order(&k, &c, Kind::Close, 1, None, None);
-    let before = k.w.n.messages().len();
-    report(&k, &c.x.id, &a, Report::NotWritten(NotWritten::CannotRead));
-    let row = k.row(&thing(&m));
-    assert_eq!((row.state, row.reason), (State::Moot, Some(Reason::AgentClosed)));
-    assert_eq!(k.w.n.messages().len(), before + 1, "its sender is told");
-}
-
-#[test]
-fn every_bounded_pass_of_the_take_back_reaction_makes_progress() {
-    let k = Keeper::new();
-    let c = k.crew();
-    k.objects.with(|m| m.teamlead = None);
-    let ms: Vec<_> = (0..2).map(|i| k.post(&c, Who::Human, Recipient::Teamlead, &format!("withdrawn {i}"))).collect();
-    let n = &k.w.n;
-    let user = n.user_of();
-    let scope = n.b.read(|v| workriver::access::chat::scope(&user.principal(v)?)).unwrap();
-    for m in &ms {
-        n.b.write(|u| n.chat.request_void(u, &scope, m.clone()).map_err(workriver::access::Error::from)).unwrap();
-    }
-    for _ in 0..3 {
-        let _ = k.on(|d, u| d.take_backs(u, 1));
-    }
-    for m in &ms {
-        assert_eq!(k.row(&thing(m)).state, State::TakenBack);
-    }
-}
-
-#[test]
-fn a_report_that_is_not_the_evidence_of_a_row_from_that_state_changes_nothing() {
-    let k = Keeper::new();
-    let c = k.crew();
-    let m = k.post(&c, Who::Human, Recipient::Agent(c.x.id.clone()), "echoed");
-    let a = take(&k, &c.x.id, 1, &free()).unwrap();
-    report(&k, &c.x.id, &a, Report::Prompted { turn: 2 });
-    let row = k.row(&thing(&m));
-    assert_eq!((row.state, row.turn), (State::Effect, Some(2)), "row 21: the echo is its evidence");
-    report(&k, &c.x.id, &a, Report::Refused);
-    report(&k, &c.x.id, &a, Report::Used { turn: 3 });
-    let row = k.row(&thing(&m));
-    assert_eq!((row.state, row.turn), (State::Effect, Some(2)), "an end moves only from unknown");
-    assert!(failed_notices(&k).is_empty());
-}
-
-#[test]
-fn an_end_whose_notice_has_no_place_in_this_copy_is_not_yet_and_writes_nothing() {
-    // A copy of P that lacks the intent's row for a while (a whole-content replace): the
-    // notice's place cannot be resolved here, so the event answers 'not yet', not a fault,
-    // and writes nothing; when the row is back, the same event writes the end and its notice
-    // in one unit.
-    let k = Keeper::new();
-    let c = k.crew();
-    k.objects.with(|m| m.teamlead = None);
-    let m = k.post(&c, Who::Human, Recipient::Teamlead, "for a team whose row goes for a while");
-    assert_eq!(k.row(&thing(&m)).state, State::Unclaimed);
-    let raw = k.w.n.raw();
-    raw.execute("CREATE TABLE intent_kept AS SELECT * FROM intent WHERE id = ?1", [c.team.intent.as_str()]).unwrap();
-    raw.execute("DELETE FROM intent WHERE id = ?1", [c.team.intent.as_str()]).unwrap();
-    let of = workriver::delivery::Of::Role { role: Recipient::Teamlead, project: k.w.project.clone(), intent: Some(c.team.intent.clone()) };
-    let failed = |k: &Keeper| k.w.n.messages().into_iter().filter(|n| n.kind == "delivery_failed").count();
-    assert!(matches!(k.try_on(|d, u| d.gone(u, &of, Reason::IntentAbandoned)), Err(Error::NotYet(_))), "not yet, not a fault");
-    assert_eq!(k.row(&thing(&m)).state, State::Unclaimed, "the end is not written");
-    assert_eq!(failed(&k), 0);
-    raw.execute_batch("INSERT INTO intent SELECT * FROM intent_kept; DROP TABLE intent_kept;").unwrap();
-    let _ = k.w.n.b.write(|u| k.d().gone(u, &of, Reason::IntentAbandoned)).unwrap();
-    let row = k.row(&thing(&m));
-    assert_eq!((row.state, row.reason), (State::Moot, Some(Reason::IntentAbandoned)));
-    assert_eq!(failed(&k), 1);
-}
-
-// The security review's histories, and decision 127.
 
 fn failed_notices(k: &Keeper) -> Vec<node::stand::Msg> {
     k.w.n.messages().into_iter().filter(|m| m.kind == "delivery_failed").collect()
+}
+
+/// A rollback of the test's own.
+fn rollback() -> Fault {
+    Fault::new(FaultKind::Refused, "rolled back by this test")
+}
+
+// R1: a row from the moment it is written.
+
+#[test]
+fn a_delivery_has_its_row_in_the_unit_that_writes_it() {
+    let k = Keeper::new();
+    let c = k.crew();
+    let n = &k.w.n;
+    let x = Recipient::Agent(c.x.id.clone());
+    // A message, in the unit of its post; and each kind of order, in the unit that writes it.
+    let scope = workriver_chat::Scope { who: Who::Human, read: workriver_chat::Places::All, post: workriver_chat::Places::All };
+    let place = workriver_chat::Place { channel: workriver_chat::Channel::Intent(c.team.intent.clone()), root: None };
+    let seen = std::cell::RefCell::new(Vec::new());
+    let r = n.b.write(|u| {
+        let m = node::post_to(n.chat, u, &scope, place.clone(), "in a unit that fails", x.clone()).map_err(|_| rollback())?;
+        seen.borrow_mut().push(k.d().delivery(Sqlite::view(u), &thing(&m))?.map(|d| (d.kind, d.state)));
+        for o in [Order::Close, Order::Stop { turn: 2 }, Order::Answer { request: 5 }] {
+            let d = k.d().write(u, &new(&c.x.id, o, Sender::User)).map_err(|_| rollback())?;
+            seen.borrow_mut().push(k.d().delivery(Sqlite::view(u), &d.thing)?.map(|d| (d.kind, d.state)));
+        }
+        Err::<(), _>(rollback())
+    });
+    assert!(r.is_err());
+    assert_eq!(seen.into_inner(), [Kind::Message, Kind::Close, Kind::Stop, Kind::Answer].map(|kind| Some((kind, State::Waiting))).to_vec(), "each row is there in its own unit");
+    assert!(k.told().is_empty(), "a unit rolled back raises nothing to give");
+    assert_eq!(n.raw().query_row("SELECT count(*) FROM delivery", [], |r| r.get::<_, i64>(0)).unwrap(), 0, "nor leaves a row");
+}
+
+#[test]
+fn a_message_s_row_has_its_order_number_and_a_written_number_and_its_thing_is_raised() {
+    let k = Keeper::new();
+    let c = k.crew();
+    let x = Recipient::Agent(c.x.id.clone());
+    let (by_worker, raised) = k.post_done(&c.team.intent, None, worker(&c), x.clone(), "from a worker");
+    assert_eq!(raised, [thing(&by_worker)].into(), "its thing is raised to be given after the commit");
+    let (by_user, _) = k.post_done(&c.team.intent, None, Who::Human, x, "from the user");
+    let (w, u) = (k.row(&thing(&by_worker)), k.row(&thing(&by_user)));
+    assert_eq!((w.kind, w.state, w.order_no, w.agent.clone(), w.by.clone()), (Kind::Message, State::Waiting, 4000, c.x.id.clone(), None));
+    assert_eq!(u.order_no, 1000);
+    assert!(w.no < u.no, "written numbers grow");
+    let (_, raised) = k.post_done(&c.team.intent, None, worker(&c), Recipient::Human, "to the user");
+    assert!(raised.is_empty(), "a message to the user has no row");
+}
+
+#[test]
+fn a_message_to_a_role_is_the_delivery_of_the_agent_that_holds_it() {
+    let k = Keeper::new();
+    let c = k.crew();
+    let m = k.post(&c, Who::Human, Recipient::Teamlead, "to the role");
+    assert_eq!(k.row(&thing(&m)).agent, c.team.lead.id);
+    let to_manager = k.post(&c, worker(&c), Recipient::Manager, "to the manager");
+    assert_eq!(k.row(&thing(&to_manager)).agent, k.w.manager.id);
+}
+
+#[test]
+fn a_message_its_recipient_may_not_read_is_written_not_visible_and_its_sender_told() {
+    let k = Keeper::new();
+    let c = k.crew();
+    let (reviewer, _) = blind_reviewer(&k, &c);
+    let m = k.post(&c, lead(&c), Recipient::Agent(reviewer.clone()), "out of its thread");
+    let row = k.row(&thing(&m));
+    assert_eq!((row.state, row.reason.as_deref()), (State::NotDone, Some(reason::NOT_VISIBLE)));
+    let n = failed_notices(&k);
+    assert_eq!(n.len(), 1, "{n:?}");
+    assert_eq!(n[0].text, format!("Your message {} was not delivered: not visible.", thing(&m)));
+    let given = k.w.n.b.read(|v| k.d().given(v, &reviewer)).unwrap();
+    assert!(given.iter().all(|g| g.id != msg_id(&m, &Recipient::Agent(reviewer.clone()))), "an ended row is given to nobody: {given:?}");
+    assert_eq!(given.len(), 1, "its assignment, in its thread: {given:?}");
+}
+
+// R2: what a `give` carries.
+
+#[test]
+fn a_give_carries_every_delivery_not_ended_by_order_number_then_written_number() {
+    let k = Keeper::new();
+    let c = k.crew();
+    let x = Recipient::Agent(c.x.id.clone());
+    let from_worker = k.post(&c, worker(&c), x.clone(), "from a worker");
+    let from_user = k.post(&c, Who::Human, x.clone(), "from the user");
+    let done = k.post(&c, Who::Human, x.clone(), "carried out");
+    state(&k, &c.x.id, &msg_id(&done, &x), State::Effect, None, Some(1));
+    let answer = order(&k, &new(&c.x.id, Order::Answer { request: 9 }, Sender::User));
+    let stop = order(&k, &new(&c.x.id, Order::Stop { turn: 4 }, Sender::User));
+    let close = order(&k, &new(&c.x.id, Order::Close, Sender::User));
+    state(&k, &c.x.id, &msg_id(&from_worker, &x), State::Begun, None, None);
+    let given = k.w.n.b.read(|v| k.d().given(v, &c.x.id)).unwrap();
+    let ids: Vec<_> = given.iter().map(|g| g.id.clone()).collect();
+    assert_eq!(ids, vec![id_of(&close), id_of(&stop), id_of(&answer), msg_id(&from_user, &x), msg_id(&from_worker, &x)]);
+    assert_eq!(given[0].what, What::Close { generation: 1 });
+    assert_eq!(given[1].what, What::Stop { generation: 1, turn: 4 });
+    assert_eq!(given[2].what, What::Answer { generation: 1, request: 9, answer: Answer::Option("accept".into()) });
+    assert!(matches!(&given[3].what, What::Prompt { text } if text.ends_with("from the user")), "{:?}", given[3].what);
+    assert_eq!(given.iter().map(|g| (g.order_no, g.begun, g.void)).collect::<Vec<_>>(), vec![(100, false, false), (200, false, false), (300, false, false), (1000, false, false), (4000, true, false)]);
+    assert!(given.windows(2).all(|w| (w[0].order_no, w[0].no) < (w[1].order_no, w[1].no)));
+    // One thing, as the give after its commit carries it; an ended one gives nothing.
+    let one = k.w.n.b.read(|v| k.d().given_one(v, &stop.thing)).unwrap();
+    assert_eq!(one.map(|(a, g)| (a, g.id)), Some((c.x.id.clone(), id_of(&stop))));
+    assert!(k.w.n.b.read(|v| k.d().given_one(v, &thing(&done))).unwrap().is_none());
+    assert!(k.w.n.b.read(|v| k.d().given_one(v, &ThingId::new())).unwrap().is_none());
+}
+
+#[test]
+fn a_take_back_gives_the_message_again_void_and_its_end_tells_nobody() {
+    let k = Keeper::new();
+    let c = k.crew();
+    let x = Recipient::Agent(c.x.id.clone());
+    let m = k.post(&c, Who::Human, x.clone(), "taken back");
+    k.told();
+    let scope = workriver_chat::Scope { who: Who::Human, read: workriver_chat::Places::All, post: workriver_chat::Places::All };
+    k.w.n.b.write(|u| k.w.n.chat.request_void(u, &scope, m.clone()).map_err(|_| rollback())).unwrap();
+    assert_eq!(k.told(), [thing(&m)].into(), "raised again");
+    let given = k.w.n.b.read(|v| k.d().given(v, &c.x.id)).unwrap();
+    assert_eq!(given.iter().map(|g| (g.id.clone(), g.void)).collect::<Vec<_>>(), vec![(msg_id(&m, &x), true)]);
+    assert_eq!(k.row(&thing(&m)).state, State::Waiting, "a take-back is the sidecar's to end");
+    state(&k, &c.x.id, &msg_id(&m, &x), State::TakenBack, None, None);
+    assert_eq!(k.row(&thing(&m)).state, State::TakenBack);
+    assert!(failed_notices(&k).is_empty(), "taken back tells nobody");
+}
+
+// R6: a row not ended takes what is stated; an ended row never changes.
+
+#[test]
+fn a_row_not_ended_takes_what_is_stated() {
+    let k = Keeper::new();
+    let c = k.crew();
+    let x = Recipient::Agent(c.x.id.clone());
+    let m = k.post(&c, Who::Human, x.clone(), "stated");
+    let id = msg_id(&m, &x);
+    state(&k, &c.x.id, &id, State::Begun, None, None);
+    let row = k.row(&thing(&m));
+    assert_eq!((row.state, row.generation, row.turn), (State::Begun, Some(1), None));
+    // Put back (a turn that failed while the harness cannot be used), then begun again.
+    state(&k, &c.x.id, &id, State::Waiting, None, None);
+    assert_eq!(k.row(&thing(&m)).state, State::Waiting);
+    state(&k, &c.x.id, &id, State::Begun, None, None);
+    state(&k, &c.x.id, &id, State::Effect, None, Some(3));
+    let row = k.row(&thing(&m));
+    assert_eq!((row.state, row.generation, row.turn, row.reason), (State::Effect, Some(1), Some(3), None));
+    // An order keeps what it was written with: its start and its turn.
+    let stop = order(&k, &new(&c.x.id, Order::Stop { turn: 4 }, Sender::User));
+    let s = Statement { id: id_of(&stop), state: State::NotDone, reason: Some(reason::TURN_ENDED.into()), generation: Some(2), turn: Some(7) };
+    k.on(|d, u| d.stated(u, &c.x.id, &s));
+    let row = k.row(&stop.thing);
+    assert_eq!((row.state, row.reason.as_deref(), row.generation, row.turn), (State::NotDone, Some(reason::TURN_ENDED), Some(1), Some(4)));
+}
+
+#[test]
+fn an_ended_row_takes_nothing() {
+    let k = Keeper::new();
+    let c = k.crew();
+    let x = Recipient::Agent(c.x.id.clone());
+    let m = k.post(&c, Who::Human, x.clone(), "ended once");
+    let id = msg_id(&m, &x);
+    state(&k, &c.x.id, &id, State::Effect, None, Some(2));
+    for (s, r) in [(State::NotDone, Some(reason::NO_OUTPUT)), (State::Unknown, None), (State::Begun, None), (State::Waiting, None), (State::TakenBack, None)] {
+        state(&k, &c.x.id, &id, s, r, Some(5));
+    }
+    let row = k.row(&thing(&m));
+    assert_eq!((row.state, row.turn, row.reason), (State::Effect, Some(2), None));
+    assert!(failed_notices(&k).is_empty(), "nothing changed, nobody told");
+}
+
+#[test]
+fn a_statement_of_an_id_the_agent_has_no_row_for_changes_nothing() {
+    let k = Keeper::new();
+    let c = k.crew();
+    let x = Recipient::Agent(c.x.id.clone());
+    let m = k.post(&c, Who::Human, x.clone(), "x's");
+    // Another agent's sidecar states x's id; a thing with no row.
+    state(&k, &c.y.id, &msg_id(&m, &x), State::Unknown, None, None);
+    state(&k, &c.x.id, &prompt_id(&ThingId::new(), &x.code()), State::Unknown, None, None);
+    assert_eq!(k.row(&thing(&m)).state, State::Waiting);
+    assert!(failed_notices(&k).is_empty());
+}
+
+/// Every id a sidecar states came from a `give` of this data service: one that names no
+/// thing at all is a fault of ours (broken), never recorded as nothing. Red: Ok.
+#[test]
+fn a_statement_of_an_id_that_names_no_delivery_is_a_fault() {
+    let k = Keeper::new();
+    let c = k.crew();
+    let s = Statement { id: "prompt:nothing".into(), state: State::Unknown, reason: None, generation: Some(1), turn: None };
+    let r = k.try_on(|d, u| d.stated(u, &c.x.id, &s));
+    assert!(matches!(&r, Err(Error::Fault(f)) if f.kind == FaultKind::Broken), "{r:?}");
+}
+
+// Section 9: the one notice.
+
+#[test]
+fn the_sender_of_what_ended_not_done_or_unknown_is_told_once_in_that_unit() {
+    let k = Keeper::new();
+    let c = k.crew();
+    let x = Recipient::Agent(c.x.id.clone());
+    let m = k.post(&c, Who::Human, x.clone(), "in doubt");
+    let id = msg_id(&m, &x);
+    let s = Statement { id: id.clone(), state: State::Unknown, reason: None, generation: Some(1), turn: None };
+    // The unit that records the end fails: no end, no notice.
+    let r = k.w.n.b.write(|u| {
+        k.d().stated(u, &c.x.id, &s).map_err(|_| rollback())?;
+        Err::<(), _>(rollback())
+    });
+    assert!(r.is_err());
+    assert_eq!((k.row(&thing(&m)).state, failed_notices(&k).len()), (State::Waiting, 0), "the notice is of the unit of the end");
+    state(&k, &c.x.id, &id, State::Unknown, None, None);
+    state(&k, &c.x.id, &id, State::Unknown, None, None);
+    let n = failed_notices(&k);
+    assert_eq!(n.len(), 1, "once: {n:?}");
+    assert_eq!(n[0].text, format!("Your message {} cannot be confirmed.", thing(&m)));
+    // A stop that did not take effect: its sender, an agent, is told with the reason.
+    let stop = order(&k, &new(&c.x.id, Order::Stop { turn: 4 }, Sender::Agent(c.team.lead.id.clone())));
+    state(&k, &c.x.id, &id_of(&stop), State::NotDone, Some(reason::REFUSED), None);
+    let n = failed_notices(&k);
+    assert_eq!(n.len(), 2, "{n:?}");
+    assert_eq!((n[1].text.clone(), n[1].recipient.clone()), (format!("Your stop {} did not take effect: refused.", stop.thing), Some(c.team.lead.id.to_string())));
+}
+
+#[test]
+fn what_ended_effect_or_taken_back_tells_nobody() {
+    let k = Keeper::new();
+    let c = k.crew();
+    let x = Recipient::Agent(c.x.id.clone());
+    let m = k.post(&c, Who::Human, x.clone(), "done");
+    state(&k, &c.x.id, &msg_id(&m, &x), State::Effect, None, Some(1));
+    let close = order(&k, &new(&c.x.id, Order::Close, Sender::User));
+    state(&k, &c.x.id, &id_of(&close), State::TakenBack, None, None);
+    assert!(failed_notices(&k).is_empty());
+}
+
+#[test]
+fn what_the_system_sent_tells_nobody() {
+    let k = Keeper::new();
+    let c = k.crew();
+    let x = Recipient::Agent(c.x.id.clone());
+    let m = k.post(&c, Who::System, x.clone(), "from workriver");
+    state(&k, &c.x.id, &msg_id(&m, &x), State::NotDone, Some(reason::NO_OUTPUT), None);
+    let close = order(&k, &new(&c.x.id, Order::Close, Sender::System));
+    state(&k, &c.x.id, &id_of(&close), State::Unknown, None, None);
+    assert_eq!((k.row(&thing(&m)).state, k.row(&close.thing).state), (State::NotDone, State::Unknown));
+    assert!(failed_notices(&k).is_empty());
 }
 
 #[test]
 fn a_message_s_notice_is_in_its_own_thread() {
     let k = Keeper::new();
     let c = k.crew();
+    let x = Recipient::Agent(c.x.id.clone());
     let root = k.post(&c, Who::Human, Recipient::Teamlead, "a thread");
-    let m = k.post_at(&c.team.intent, Some(&root), Who::Human, Recipient::Agent(c.x.id.clone()), "in it");
-    let _ = k.w.n.b.write(|u| k.d().arrive(u, &new_close(&k, &c))).unwrap();
-    assert_eq!(k.row(&thing(&m)).state, State::Moot);
+    let m = k.post_at(&c.team.intent, Some(&root), Who::Human, x.clone(), "in it");
+    state(&k, &c.x.id, &msg_id(&m, &x), State::Unknown, None, None);
     let n = failed_notices(&k);
     assert_eq!(n.len(), 1, "{n:?}");
-    assert_eq!((n[0].intent.as_ref(), n[0].root.as_ref(), n[0].record.as_deref()), (Some(&c.team.intent), Some(&root), Some(m.as_str())));
+    assert_eq!((n[0].intent.as_ref(), n[0].root.as_ref(), n[0].record.as_deref(), n[0].recipient.clone()), (Some(&c.team.intent), Some(&root), Some(m.as_str()), Some("user".to_string())));
 }
 
 #[test]
-fn an_answer_s_notice_is_in_the_thread_of_the_card_it_answers() {
+fn an_answer_s_notice_is_where_its_request_was_asked() {
+    // The stand-in `inputs` asks a request where its agent is: the intent's channel.
     let k = Keeper::new();
     let c = k.crew();
-    let root = k.post(&c, Who::Human, Recipient::Teamlead, "a thread");
-    let card = k.post_at(&c.team.intent, Some(&root), Who::System, Recipient::Human, "approve?");
-    let answer = NewThing { order: Order::Answer { request: 3, card: card.clone() }, by: Sender::User, origin: Origin::Row, ..new_close(&k, &c) };
-    let _ = k.w.n.b.write(|u| k.d().arrive(u, &answer)).unwrap();
-    let _ = k.on(|d, u| d.gone(u, &workriver::delivery::Of::Request { agent: c.x.id.clone(), generation: 1, request: 3 }, Reason::RequestEnded));
-    assert_eq!(k.row(&answer.thing).state, State::Moot);
+    let answer = order(&k, &new(&c.x.id, Order::Answer { request: 3 }, Sender::User));
+    state(&k, &c.x.id, &id_of(&answer), State::NotDone, Some(reason::REQUEST_ENDED), None);
     let n = failed_notices(&k);
     assert_eq!(n.len(), 1, "{n:?}");
-    assert_eq!((n[0].intent.as_ref(), n[0].root.as_ref()), (Some(&c.team.intent), Some(&root)), "where the card is, not the intent's channel");
+    assert_eq!((n[0].intent.as_ref(), n[0].root.as_ref()), (Some(&c.team.intent), None));
+    assert_eq!(n[0].text, format!("Your answer {} was not delivered: request ended.", answer.thing));
 }
 
 #[test]
 fn a_stop_s_notice_is_in_the_channel_where_its_agent_is() {
     let k = Keeper::new();
     let c = k.crew();
-    let stop = order(&k, &c, Kind::Stop, 1, Some(4), None);
-    let _ = k.on(|d, u| d.gone(u, &workriver::delivery::Of::Turn { agent: c.x.id.clone(), generation: 1, turn: 4 }, Reason::TurnEnded));
-    assert_eq!(k.row(&stop).state, State::Moot);
+    let stop = order(&k, &new(&c.x.id, Order::Stop { turn: 4 }, Sender::User));
+    state(&k, &c.x.id, &id_of(&stop), State::NotDone, Some(reason::TURN_ENDED), None);
     let n = failed_notices(&k);
     assert_eq!(n.len(), 1, "{n:?}");
     assert_eq!((n[0].intent.as_ref(), n[0].root.as_ref()), (Some(&c.team.intent), None), "the agent's intent's channel, in no thread");
@@ -593,232 +339,106 @@ fn a_stop_s_notice_is_in_the_channel_where_its_agent_is() {
 #[test]
 fn a_close_of_a_manager_has_its_notice_in_the_project_s_channel() {
     let k = Keeper::new();
-    let c = k.crew();
-    // A close of a generation the manager no longer runs: moot at arrival.
-    let close = NewThing { by: Sender::User, intent: None, agent: k.w.manager.id.clone(), generation: 2, ..new_close(&k, &c) };
-    let _ = k.w.n.b.write(|u| k.d().arrive(u, &close)).unwrap();
-    assert_eq!((k.row(&close.thing).state, k.row(&close.thing).reason), (State::Moot, Some(Reason::AgentRestarted)));
+    let manager = k.w.manager.id.clone();
+    let close = order(&k, &new(&manager, Order::Close, Sender::User));
+    state(&k, &manager, &id_of(&close), State::Unknown, None, None);
     let n = failed_notices(&k);
     assert_eq!(n.len(), 1, "{n:?}");
     assert_eq!((n[0].intent.as_ref(), n[0].root.as_ref()), (None, None), "the project's channel, in no thread");
 }
 
-#[test]
-fn every_entry_writes_in_the_caller_s_unit() {
-    // The consumer checks its binding in the unit; when that check fails after the entry,
-    // nothing the entry wrote stays.
-    let k = Keeper::new();
-    let c = k.crew();
-    let refused = || workriver_unit::Fault::new(workriver_unit::FaultKind::Refused, "the binding changed");
-    // A close's arrival writes its row in the unit, and its row is all there is of it: it goes
-    // with a roll back, and what waits for its agent with it.
-    let closes = |k: &Keeper| k.w.n.raw().query_row("SELECT count(*) FROM delivery WHERE kind = 'close'", [], |r| r.get::<_, i64>(0)).unwrap();
-    let first = new_close(&k, &c);
-    let r = k.w.n.b.write(|u| {
-        let _ = k.d().arrive(u, &first)?;
-        Err::<(), Error>(refused().into())
-    });
-    assert!(r.is_err());
-    assert!(k.w.n.b.read(|v| k.d().delivery(v, &first.thing)).unwrap().is_none(), "the close's row is gone");
-    assert_eq!(closes(&k), 0, "and nothing of the close stays");
-    let close = order(&k, &c, Kind::Close, 1, None, None);
-    assert_eq!(closes(&k), 1, "committed, the close is there");
-    let r = k.w.n.b.write(|u| {
-        let (ask, _) = k.d().take(u, &c.x.id, 1, &free(), &all())?;
-        assert!(ask.is_some());
-        Err::<(), Error>(refused().into())
-    });
-    assert!(r.is_err());
-    assert_eq!(k.row(&close).state, State::Waiting, "the hand was not committed");
-    let a = take(&k, &c.x.id, 1, &free()).unwrap();
-    let r = k.w.n.b.write(|u| {
-        let _ = k.d().closed(u, &c.x.id, 1)?;
-        Err::<(), Error>(refused().into())
-    });
-    assert!(r.is_err());
-    assert_eq!(k.row(&close).state, State::Handed);
-    let _ = a;
-    let _ = k.on(|d, u| d.closed(u, &c.x.id, 1));
-    assert_eq!(k.row(&close).state, State::Effect);
-}
-
-#[test]
-fn a_close_s_report_is_of_its_own_delivery_and_closed_settles_every_close_of_the_generation() {
-    let k = Keeper::new();
-    let c = k.crew();
-    let first = order(&k, &c, Kind::Close, 1, None, None);
-    let second = order(&k, &c, Kind::Close, 1, None, None);
-    let third = order(&k, &c, Kind::Close, 1, None, None);
-    let a = take(&k, &c.x.id, 1, &free()).unwrap();
-    assert_eq!(a.action, format!("close:{first}"));
-    report(&k, &c.x.id, &a, Report::NotWritten(NotWritten::CannotRead));
-    let row = k.row(&first);
-    assert_eq!((row.state, row.reason), (State::Moot, Some(Reason::CannotRead)), "row 14a: that sidecar would not read it again");
-    let b = take(&k, &c.x.id, 1, &free()).unwrap();
-    assert_eq!(b.action, format!("close:{second}"));
-    // The first's outcome given again: evidence about the first only.
-    report(&k, &c.x.id, &a, Report::NotWritten(NotWritten::CannotRead));
-    assert_eq!(k.row(&second).state, State::Handed, "another close's attempt is not touched");
-    let _ = k.on(|d, u| d.closed(u, &c.x.id, 1));
-    for t in [&second, &third] {
-        assert_eq!(k.row(t).state, State::Effect);
-    }
-    assert_eq!(k.row(&first).state, State::Moot, "an end does not move");
-}
-
-#[test]
-fn a_stop_given_while_another_is_in_progress_is_moot() {
-    let k = Keeper::new();
-    let c = k.crew();
-    let stop = order(&k, &c, Kind::Stop, 1, Some(3), None);
-    let a = take(&k, &c.x.id, 1, &busy(3)).unwrap();
-    report(&k, &c.x.id, &a, Report::NotWritten(NotWritten::InProgress));
-    let row = k.row(&stop);
-    assert_eq!((row.state, row.reason), (State::Moot, Some(Reason::InProgress)), "row 14a: nothing would hand it again");
-    assert_eq!(failed_notices(&k).len(), 1);
-}
-
-#[test]
-fn a_stop_read_after_a_close_is_moot_by_the_close() {
-    let k = Keeper::new();
-    let c = k.crew();
-    let stop = order(&k, &c, Kind::Stop, 1, Some(3), None);
-    let a = take(&k, &c.x.id, 1, &busy(3)).unwrap();
-    report(&k, &c.x.id, &a, Report::NotWritten(NotWritten::Closed));
-    let row = k.row(&stop);
-    assert_eq!((row.state, row.reason), (State::Moot, Some(Reason::AgentClosed)));
-}
-
-#[test]
-fn the_end_of_a_turn_is_evidence_about_that_turn_only() {
-    // A read seeks by what its evidence is about: a stop of another turn is not touched.
-    let k = Keeper::new();
-    let c = k.crew();
-    let this = order(&k, &c, Kind::Stop, 1, Some(3), None);
-    let other = order(&k, &c, Kind::Stop, 1, Some(9), None);
-    let _ = k.on(|d, u| d.turn_ended(u, &Turn { agent: c.x.id.clone(), generation: 1, n: 3 }));
-    assert_eq!(k.row(&this).state, State::Moot);
-    assert_eq!(k.row(&other).state, State::Waiting);
-}
-
-// Fix round 2: whole or not at all; the generation closed.
-
-/// Takes a message's row away behind the store's back (a copy of P during a whole-content
-/// replace), or puts it back.
-fn set_present(k: &Keeper, m: &workriver::ids::MessageId, present: bool) {
-    let raw = k.w.n.raw();
-    raw.execute("CREATE TABLE IF NOT EXISTS message_away AS SELECT * FROM message WHERE 0", []).unwrap();
-    let (from, to) = if present { ("message_away", "message") } else { ("message", "message_away") };
-    raw.execute(&format!("INSERT INTO {to} SELECT * FROM {from} WHERE id = ?1"), [m.as_str()]).unwrap();
-    raw.execute(&format!("DELETE FROM {from} WHERE id = ?1"), [m.as_str()]).unwrap();
-}
-
-#[test]
-fn an_event_that_ends_another_delivery_whose_notice_cannot_be_placed_is_not_applied_at_all() {
-    // Two answers to one request; the first is answered while the card of the request is not
-    // in this copy: the second, settled by it, has no place for its notice. The report is not
-    // applied at all (the first stays handed); given again once the card is back, both end.
-    let k = Keeper::new();
-    let c = k.crew();
-    let card = card(&k, &c);
-    let first = NewThing { order: Order::Answer { request: 4, card: card.clone() }, by: Sender::User, origin: Origin::Row, ..new_close(&k, &c) };
-    let second = NewThing { thing: ThingId::new(), ..first.clone() };
-    let _ = k.on(|d, u| d.arrive(u, &first));
-    let _ = k.on(|d, u| d.arrive(u, &second));
-    let a = take(&k, &c.x.id, 1, &Situation { free: false, turn: None, open: vec![4] }).unwrap();
-    set_present(&k, &card, false);
-    let r = k.try_on(|d, u| d.report(u, &c.x.id, &a.action, Report::Answered));
+/// A statement whose notice cannot be placed in this copy yet writes nothing: the end waits
+/// with it (the sidecar states it again at its next `hello`).
+fn not_yet_then_told(k: &Keeper, agent: &AgentId, id: &str, row: &ThingId, table: &str, away: &str) {
+    let s = Statement { id: id.to_string(), state: State::Unknown, reason: None, generation: Some(1), turn: None };
+    set_row(k, table, away, false);
+    let r = k.try_on(|d, u| d.stated(u, agent, &s));
     assert!(matches!(r, Err(Error::NotYet(_))), "{r:?}");
-    assert_eq!((k.row(&first.thing).state, k.row(&second.thing).state), (State::Handed, State::Waiting), "nothing of it was written");
-    set_present(&k, &card, true);
-    report(&k, &c.x.id, &a, Report::Answered);
-    assert_eq!(k.row(&first.thing).state, State::Effect);
-    assert_eq!((k.row(&second.thing).state, k.row(&second.thing).reason), (State::Moot, Some(Reason::AlreadyAnswered)));
-    assert_eq!(failed_notices(&k).len(), 1);
+    assert_eq!(k.row(row).state, State::Waiting, "nothing of the end was written");
+    set_row(k, table, away, true);
+    k.on(|d, u| d.stated(u, agent, &s));
+    assert_eq!(k.row(row).state, State::Unknown);
+    assert_eq!(failed_notices(k).len(), 1);
 }
 
 #[test]
-fn a_notice_whose_thread_root_is_not_here_yet_is_not_yet_and_a_fault_is_none() {
-    // The message is here, the root of its thread not: its notice's whole place is resolved
-    // before anything is written.
+fn a_notice_whose_thread_root_is_not_here_yet_is_not_yet_and_writes_nothing() {
     let k = Keeper::new();
     let c = k.crew();
+    let x = Recipient::Agent(c.x.id.clone());
     let root = k.post(&c, Who::Human, Recipient::Teamlead, "a thread");
-    let m = k.post_at(&c.team.intent, Some(&root), Who::Human, Recipient::Agent(c.x.id.clone()), "in it");
-    set_present(&k, &root, false);
-    let r = k.try_on(|d, u| d.arrive(u, &new_close(&k, &c)));
-    assert!(matches!(r, Err(Error::NotYet(_))), "{r:?}");
-    assert_eq!(k.row(&thing(&m)).state, State::Waiting);
-    set_present(&k, &root, true);
-    let _ = k.on(|d, u| d.arrive(u, &new_close(&k, &c)));
-    assert_eq!(k.row(&thing(&m)).state, State::Moot);
+    let m = k.post_at(&c.team.intent, Some(&root), Who::Human, x.clone(), "in it");
+    not_yet_then_told(&k, &c.x.id, &msg_id(&m, &x), &thing(&m), "message", root.as_str());
     assert_eq!(failed_notices(&k)[0].root.as_ref(), Some(&root));
 }
 
 #[test]
 fn a_notice_to_an_agent_whose_row_is_not_here_yet_is_not_yet() {
-    // The teamlead's stop of a worker is ended by a close; the notice goes to the teamlead,
-    // whose row this copy does not hold for a while: its routing cannot be resolved here.
     let k = Keeper::new();
     let c = k.crew();
     let lead = c.team.lead.id.clone();
-    let stop = NewThing { order: Order::Stop { turn: 3 }, by: Sender::Agent(lead.clone()), ..new_close(&k, &c) };
-    let _ = k.on(|d, u| d.arrive(u, &stop));
-    let raw = k.w.n.raw();
-    raw.execute("CREATE TABLE agent_away AS SELECT * FROM agent WHERE id = ?1", [lead.as_str()]).unwrap();
-    raw.execute("DELETE FROM agent WHERE id = ?1", [lead.as_str()]).unwrap();
-    let close = new_close(&k, &c);
-    assert!(matches!(k.try_on(|d, u| d.arrive(u, &close)), Err(Error::NotYet(_))));
-    assert_eq!(k.row(&stop.thing).state, State::Waiting, "nothing of the close was written");
-    raw.execute_batch("INSERT INTO agent SELECT * FROM agent_away; DROP TABLE agent_away;").unwrap();
-    let _ = k.on(|d, u| d.arrive(u, &close));
-    assert_eq!(k.row(&stop.thing).state, State::Moot);
-    assert_eq!(failed_notices(&k).len(), 1);
+    let stop = order(&k, &new(&c.x.id, Order::Stop { turn: 3 }, Sender::Agent(lead.clone())));
+    not_yet_then_told(&k, &c.x.id, &id_of(&stop), &stop.thing, "agent", lead.as_str());
 }
 
 #[test]
-fn owed_is_every_request_whole_or_not_yet() {
+fn a_notice_placed_where_its_agent_is_whose_intent_is_not_here_yet_is_not_yet() {
     let k = Keeper::new();
     let c = k.crew();
-    let m = k.post(&c, Who::Human, Recipient::Agent(c.x.id.clone()), "handed, then its row goes for a while");
-    let a = take(&k, &c.x.id, 1, &free()).unwrap();
-    set_present(&k, &m, false);
-    let r = k.w.n.b.read(|v| k.d().owed(v, &c.x.id, 1));
-    assert!(matches!(r, Err(Error::NotYet(_))), "never a shorter list: {r:?}");
-    set_present(&k, &m, true);
-    assert_eq!(k.w.n.b.read(|v| k.d().owed(v, &c.x.id, 1)).unwrap(), vec![a]);
+    let stop = order(&k, &new(&c.x.id, Order::Stop { turn: 3 }, Sender::Agent(c.team.lead.id.clone())));
+    not_yet_then_told(&k, &c.x.id, &id_of(&stop), &stop.thing, "intent", c.team.intent.as_str());
 }
 
 #[test]
-fn closed_settles_every_close_of_the_generation_that_waits_too() {
-    // The sidecar closed its harness on its own path: no close was handed.
+fn a_notice_to_a_sender_of_another_intent_than_its_channel_is_a_fault_not_not_yet() {
+    // Both rows are here and do not fit: the stop's sender is the lead of another team, its
+    // notice goes in this team's channel; routing refuses it, which is wrong, not 'not yet'.
     let k = Keeper::new();
     let c = k.crew();
-    let first = order(&k, &c, Kind::Close, 1, None, None);
-    let second = order(&k, &c, Kind::Close, 1, None, None);
-    let _ = k.on(|d, u| d.closed(u, &c.x.id, 1));
-    for t in [&first, &second] {
-        assert_eq!(k.row(t).state, State::Effect);
-    }
+    let other = k.crew();
+    let stop = order(&k, &new(&c.x.id, Order::Stop { turn: 3 }, Sender::Agent(other.team.lead.id.clone())));
+    let s = Statement { id: id_of(&stop), state: State::Unknown, reason: None, generation: Some(1), turn: None };
+    let r = k.try_on(|d, u| d.stated(u, &c.x.id, &s));
+    assert!(matches!(r, Err(Error::Fault(_))), "{r:?}");
+    assert_eq!(k.row(&stop.thing).state, State::Waiting, "nothing of it was written");
+}
+
+// R8 and the closes of a start.
+
+/// A sweep's close is read, not written: the unit that accounts for its start ends it with
+/// every other close of that start (`start_over`), and then the sweep finds it ended.
+#[test]
+fn a_sweep_finds_its_close_open_until_its_start_is_accounted_for() {
+    let k = Keeper::new();
+    let c = k.crew();
+    let close = order(&k, &new(&c.x.id, Order::Close, Sender::System));
+    let swept = |agent: &AgentId, thing: &ThingId| k.w.n.b.read(|v| k.d().swept(v, agent, thing)).unwrap();
+    assert!(swept(&c.x.id, &close.thing));
+    assert_eq!(k.row(&close.thing).state, State::Waiting, "a read");
+    k.on(|d, u| d.start_over(u, &c.x.id, 1));
+    assert_eq!(k.row(&close.thing).state, State::Effect);
+    assert!(!swept(&c.x.id, &close.thing), "ended");
+    let other = order(&k, &new(&c.x.id, Order::Close, Sender::System));
+    assert!(!swept(&c.y.id, &other.thing), "nor a row of another agent");
+    assert!(failed_notices(&k).is_empty());
 }
 
 #[test]
-fn a_late_echo_after_in_doubt_is_effect_in_its_turn() {
+fn the_closes_of_a_start_are_the_user_s_first_then_by_written_number() {
     let k = Keeper::new();
     let c = k.crew();
-    let m = k.post(&c, Who::Human, Recipient::Agent(c.x.id.clone()), "in doubt");
-    let a = take(&k, &c.x.id, 1, &free()).unwrap();
-    report(&k, &c.x.id, &a, Report::InDoubt);
-    assert_eq!(k.row(&thing(&m)).state, State::Unknown);
-    report(&k, &c.x.id, &a, Report::Prompted { turn: 7 });
-    let row = k.row(&thing(&m));
-    assert_eq!((row.state, row.turn), (State::Effect, Some(7)), "row 25");
-    report(&k, &c.x.id, &a, Report::Used { turn: 8 });
-    assert_eq!(k.row(&thing(&m)).turn, Some(7), "later evidence changes nothing");
+    let system = order(&k, &new(&c.x.id, Order::Close, Sender::System));
+    let user = order(&k, &new(&c.x.id, Order::Close, Sender::User));
+    let later = New { generation: 2, ..new(&c.x.id, Order::Close, Sender::User) };
+    let _ = order(&k, &later);
+    let closes = k.w.n.b.read(|v| workriver::delivery::closes_of(k.w.n.b, v, &c.x.id, 1)).unwrap();
+    assert_eq!(closes.iter().map(|d| d.thing.clone()).collect::<Vec<_>>(), vec![user.thing.clone(), system.thing.clone()]);
+    state(&k, &c.x.id, &id_of(&user), State::Effect, None, None);
+    let open = k.w.n.b.read(|v| workriver::delivery::closes_open(k.w.n.b, v, &c.x.id)).unwrap();
+    assert_eq!(open.iter().map(|d| d.thing.clone()).collect::<Vec<_>>(), vec![system.thing, later.thing]);
 }
 
-// Fix round 3: a read of a record another stream writes has three answers; one entry for "the
-// harness of this generation is gone".
+// What a post writes is one unit; blind reviewers.
 
 /// Takes a row of `table` away behind the store's back (a copy during a whole-content
 /// replace), or puts it back.
@@ -876,7 +496,6 @@ fn blind_reviewer(k: &Keeper, c: &Crew) -> (AgentId, workriver::ids::TaskId) {
     let new = NewTask { blind: true, reviews: Some(implement), ..node::world::new_task(TaskKind::Review, "review it") };
     let review = w.work().add_task(&c.team.tl, &c.team.intent, &new).unwrap();
     let (reviewer, _) = w.blind_worker(&c.team, &review, &node::world::model("codex", None));
-    k.objects.with(|m| m.present.insert(reviewer.id.clone(), 1));
     (reviewer.id, review)
 }
 
@@ -899,7 +518,7 @@ fn a_blind_worker_whose_task_is_not_here_yet_is_not_yet_never_an_ordinary_worker
     set_row(&k, "task", review.as_str(), true);
     let m = k.post(&c, Who::System, Recipient::Agent(reviewer.clone()), "out of its thread");
     let row = k.row(&thing(&m));
-    assert_eq!((row.state, row.reason), (State::Moot, Some(Reason::NotVisible)), "here, and not in its thread: no");
+    assert_eq!((row.state, row.reason.as_deref()), (State::NotDone, Some(reason::NOT_VISIBLE)), "here, and not in its thread: no");
 }
 
 #[test]
@@ -914,60 +533,6 @@ fn a_blind_task_an_agent_s_row_names_that_is_here_and_not_blind_is_a_fault() {
     let r = k.try_post(&c.team.intent, None, Who::System, Recipient::Agent(reviewer.clone()), "to it");
     assert!(matches!(r, Err(workriver::access::Error::Fault(_))), "{r:?}");
 }
-
-#[test]
-fn a_notice_to_a_sender_of_another_intent_than_its_channel_is_a_fault_not_not_yet() {
-    // Both rows are here and do not fit: the stop's sender is the lead of another team, its
-    // notice goes in this team's channel; routing refuses it, which is wrong, not 'not yet'.
-    let k = Keeper::new();
-    let c = k.crew();
-    let other = k.crew();
-    let lead = other.team.lead.id.clone();
-    let stop = NewThing { order: Order::Stop { turn: 3 }, by: Sender::Agent(lead), ..new_close(&k, &c) };
-    let _ = k.on(|d, u| d.arrive(u, &stop));
-    let r = k.try_on(|d, u| d.arrive(u, &new_close(&k, &c)));
-    assert!(matches!(r, Err(Error::Fault(_))), "{r:?}");
-    assert_eq!(k.row(&stop.thing).state, State::Waiting, "nothing of it was written");
-}
-
-#[test]
-fn a_used_after_in_doubt_is_effect_and_an_echo_reported_of_a_stop_is_nothing() {
-    let k = Keeper::new();
-    let c = k.crew();
-    let m = k.post(&c, Who::Human, Recipient::Agent(c.x.id.clone()), "in doubt");
-    let a = take(&k, &c.x.id, 1, &free()).unwrap();
-    report(&k, &c.x.id, &a, Report::InDoubt);
-    report(&k, &c.x.id, &a, Report::Used { turn: 5 });
-    let row = k.row(&thing(&m));
-    assert_eq!((row.state, row.turn), (State::Effect, Some(5)), "row 25: the first output is evidence of its own");
-    // An echo reported of a stop is no evidence about it.
-    let stop = order(&k, &c, Kind::Stop, 1, Some(3), None);
-    let s = take(&k, &c.x.id, 1, &busy(3)).unwrap();
-    report(&k, &c.x.id, &s, Report::Prompted { turn: 3 });
-    let row = k.row(&stop);
-    assert_eq!((row.state, row.turn), (State::Handed, Some(3)));
-}
-
-#[test]
-fn a_notice_placed_where_its_agent_is_whose_intent_is_not_here_yet_is_not_yet() {
-    // A stop made at no message: its notice goes where its sender is, the intent's channel,
-    // whose team this copy cannot read while the intent's row is away: not yet, never "no team".
-    let k = Keeper::new();
-    let c = k.crew();
-    let stop = NewThing { order: Order::Stop { turn: 3 }, by: Sender::Agent(c.team.lead.id.clone()), ..new_close(&k, &c) };
-    let _ = k.on(|d, u| d.arrive(u, &stop));
-    set_row(&k, "intent", c.team.intent.as_str(), false);
-    let close = new_close(&k, &c);
-    let r = k.try_on(|d, u| d.arrive(u, &close));
-    assert!(matches!(r, Err(Error::NotYet(_))), "{r:?}");
-    assert_eq!(k.row(&stop.thing).state, State::Waiting, "nothing of the close was written");
-    set_row(&k, "intent", c.team.intent.as_str(), true);
-    let _ = k.on(|d, u| d.arrive(u, &close));
-    assert_eq!(k.row(&stop.thing).state, State::Moot);
-    assert_eq!(failed_notices(&k).len(), 1);
-}
-
-// Fix round 4: rows that are here and contradict each other are a fault.
 
 #[test]
 fn a_task_marked_blind_that_is_not_a_review_is_a_fault() {

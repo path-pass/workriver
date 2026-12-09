@@ -6,26 +6,27 @@
 //! it the time of each input and performs what it returns, in that order. So a test drives
 //! the real core one step at a time, in any order it chooses.
 //!
-//! What it owns: the action record (4.2), turns as spans (4.5), the requests of the harness
-//! that are open, and the cursor of what it has sent (3.5). It holds nothing that waits
-//! (sidecar.md 15, decision 104): it asks the daemon for one thing at a time with a `take`
-//! that states its situation, and acts on what it is given at once.
+//! What it owns: the agent's entries (4.1, 4.2), and alone decides when each is carried out
+//! and which first (delivery.md R4, section 5); turns as spans (4.5); the requests of the
+//! harness that are open; and the cursor of what it has sent (3.5). What a `give` brings it
+//! keeps as entries, and at the end of every step it looks at them once ([`Core::look`]).
 
+mod entries;
 mod facts;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::adapter::{Adapter, Command, Limits, Offer, Out};
-use crate::file::{Action, FRAME, Loaded, Row, Step, Tx};
+use crate::adapter::{Adapter, Command, Offer, Out};
+use crate::file::{Entry as Kept, FRAME, Loaded, Row, Tx};
 use crate::launch::Launch;
-use crate::protocol::{
-    CloseOutcome, Doubt, Done, FromDaemon, Hello, How, Live, Pending, Posts, PROTOCOL, QuotaMark, Request, Then, ToDaemon, TurnHow, Unwritten, What,
-};
+use crate::protocol::{self, CloseOutcome, FromDaemon, Hello, Live, PROTOCOL, Pending, ToDaemon, TurnHow};
 
 use crate::notice::{notice_of, pending_of};
+
+pub use entries::a_close_of;
 
 /// Output rows are committed at most this often (4.3).
 pub const FLUSH: Duration = Duration::from_millis(100);
@@ -34,6 +35,8 @@ pub const HEAD: Duration = Duration::from_millis(200);
 /// An exit on a connection that has not yet had its `events` waits for it this long at most,
 /// so that what was written is reported (the forced end of a close, 6.1).
 pub const EXIT_WAIT: Duration = Duration::from_secs(5);
+/// While the harness cannot be used now, the sidecar looks once a minute (8.2, decision 177).
+pub const MINUTE: Duration = Duration::from_secs(60);
 
 /// The exit status of a sidecar whose connection was refused for good with no harness
 /// started (2.5): it holds nothing.
@@ -74,6 +77,11 @@ pub enum Input {
     SpawnFailed { reason: String, group: CloseOutcome },
     /// A write to the harness's input failed: its input is unusable.
     InputBroken { reason: String },
+    /// A write that names this entry went into the harness's input whole (14.1.3, "The
+    /// removal", *Added*): written, which says nothing of what the harness did with it. A
+    /// write dropped before it was whole (the fence, a failed pipe, the harness's end) gives
+    /// none.
+    Written { entry: String },
     /// The connection has sent the first `taken` frames handed to it since it was made,
     /// `hello` included. It names what it acknowledges, so an acknowledgment that comes late
     /// releases only its own frames, never ones handed after it.
@@ -96,8 +104,8 @@ pub enum Timer {
     Flush,
     /// Send `head` if the file grew.
     Head,
-    /// One the adapter asked for.
-    Adapter(u32),
+    /// The minute's look while the harness cannot be used now ([`MINUTE`], 8.2).
+    Minute,
     /// The longest an exit waits for `events` ([`EXIT_WAIT`]).
     Exit,
     /// The time limit of the request of this `seq` (4.5).
@@ -109,9 +117,9 @@ pub enum Timer {
 pub enum Retry {
     /// 250 ms doubling to 5 s, with jitter, without limit (2.5).
     Soon,
-    /// Every 60 s (2.5: a token ended with a harness running; `refused` with `stay`).
+    /// Every 60 s (2.5: a token ended with a harness running).
     Slowly,
-    /// Not again (`refused` with `close` or `after_turn`).
+    /// Not again (`refused`).
     Never,
 }
 
@@ -120,15 +128,16 @@ pub enum Retry {
 pub enum Effect {
     /// One transaction, durable before anything after it is performed.
     Commit(Tx),
-    /// Bytes to the harness's input; `action` is the request they carry, if any.
-    Write { bytes: Vec<u8>, action: Option<String> },
+    /// Bytes to the harness's input; `entry`: the entry they carry out, if any, whose
+    /// [`Input::Written`] follows when they are written whole.
+    Write { bytes: Vec<u8>, entry: Option<String> },
     Send(ToDaemon),
     SetTimer(Timer, Duration),
     StartHarness(Command),
     /// The fence (6.1 step 1): nothing more is written to the harness. What is queued for it
     /// and a write under way are dropped, and its input stays open. **It is performed before
-    /// anything of a close is committed**, the close's own row included, so no write can be
-    /// completing while the file already says the close was read.
+    /// anything of a close is committed**, the close's own entry included, so no write can be
+    /// completing while the file already says the close was begun.
     Fence,
     /// The end of the harness's processes (6.1): the snapshot, the harness's input closed (the
     /// fence first if it was not performed yet), its two moments; [`Input::Ended`] follows,
@@ -151,15 +160,13 @@ enum Harness {
     Gone,
 }
 
-/// An action of this generation as the core keeps it.
+/// An answer begun to an open request: its entry, and whether a reply to its write is to
+/// come (rule E: with none, the write done is its `effect`; with one, the request's
+/// `Resolved`).
 #[derive(Clone, Debug)]
-struct Act {
-    kind: String,
-    /// The request as asked, while it may still be needed (a prompt not yet written).
-    target: Option<Value>,
-    state: Step,
-    outcome: Option<Value>,
-    seq: Option<u64>,
+struct Answering {
+    entry: String,
+    reply: bool,
 }
 
 /// A request of the harness that is open.
@@ -171,14 +178,72 @@ struct Open {
     kind: String,
     options: Vec<Offer>,
     pending: Pending,
-    /// The answer written to it, if one was.
-    answer: Option<String>,
-    /// The harness waits on it (rule C's one predicate): until the harness says it resolved
-    /// it, with an answer written whose word is still to come (14.1.3, the request's table).
+    /// The answer begun to it, if one was.
+    answer: Option<Answering>,
+    /// The harness waits on it (rule C's one predicate, 14.1.3).
     holds: bool,
     /// Its limit: the instant its row records (`expires`, 4.5), which every input's time is
     /// compared with.
     expires: Option<std::time::SystemTime>,
+}
+
+/// The message that is begun and has no result yet: at most one, as "free" allows one.
+#[derive(Clone, Debug)]
+struct Message {
+    id: String,
+    /// Its prompt carried the binary's guide: its `effect` makes it the session's (5.1).
+    guided: bool,
+    /// The harness turn its prompt is in: the one the first of its own frames names, the
+    /// harness's answer to its write or its echo (5.2); a turn the harness announced
+    /// meanwhile is not it. Its evidence, its turn's end and a "cannot be used now" of its
+    /// turn are of this one alone. None until one names it: then only the write's error, the
+    /// harness's death or a close ends it.
+    turn: Option<String>,
+}
+
+/// The statements waiting for room in the window, in the order they were made: one per id,
+/// the latest, which takes the place of the one of its id that waits, at the end (3.3).
+/// Ordered by the number each is made with and found by its id, so that stating many ids (a
+/// `give` after `hello`) scans no backlog.
+#[derive(Debug, Default)]
+struct Statements {
+    next: u64,
+    order: BTreeMap<u64, protocol::Entry>,
+    by_id: HashMap<String, u64>,
+}
+
+impl Statements {
+    fn put(&mut self, s: protocol::Entry) {
+        if let Some(waiting) = self.by_id.insert(s.id.clone(), self.next) {
+            self.order.remove(&waiting);
+        }
+        self.order.insert(self.next, s);
+        self.next += 1;
+    }
+
+    /// The first `n`, in order; `n` is at most [`Statements::len`].
+    fn take(&mut self, n: usize) -> Vec<protocol::Entry> {
+        (0..n)
+            .map(|_| {
+                let (_, s) = self.order.pop_first().expect("n is at most the statements waiting");
+                self.by_id.remove(&s.id);
+                s
+            })
+            .collect()
+    }
+
+    fn len(&self) -> usize {
+        self.order.len()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.order.is_empty()
+    }
+
+    fn clear(&mut self) {
+        self.order.clear();
+        self.by_id.clear();
+    }
 }
 
 /// The running span (4.5). What waits for its evidence belongs to it, and goes with it: an
@@ -186,19 +251,21 @@ struct Open {
 #[derive(Clone, Debug, Default)]
 struct SpanState {
     turn: u32,
-    /// The stop whose interrupt this sidecar wrote for it, and the harness turn it named:
-    /// at most one, as a span is one stop's object. Its outcome is the one record of whether
-    /// it still waits.
-    interrupt: Option<String>,
-    interrupt_turn: Option<String>,
-    /// The prompts echoed in it whose `used` is not yet written, with the harness turn of the
-    /// echo (decision 107). Several only when a delivery joined a turn that ran (decision
-    /// 116); none is "the" prompt of the span.
-    awaiting: Vec<(String, String)>,
+    /// The interrupt this sidecar wrote for it: the stop's entry and the harness turn it
+    /// named. At most one, as a span is one stop's object. A stop that comes later joins it
+    /// (its entry begun in this span, no second write).
+    interrupt: Option<Interrupt>,
     /// The latest harness turn that ran in it.
     latest: Option<String>,
     /// The end a harness turn of it reported last, and of which (rule C).
     ended: Option<Ended>,
+}
+
+/// The interrupt written for a span: the stop's entry, and the harness turn it named.
+#[derive(Clone, Debug)]
+struct Interrupt {
+    stop: String,
+    turn: String,
 }
 
 /// What the harness said of one harness turn's end: how it ended, its usage and its diff.
@@ -219,32 +286,23 @@ impl SpanState {
 }
 
 /// The connection, in the phases of the protocol (3.2, 3.4). Admission reads this one value:
-/// a request is acted on only on a binding.
+/// a `give` is acted on only on a binding.
 #[derive(Clone, Debug)]
 enum Link {
     /// No connection (being made, or none).
     Down,
-    /// Connected, `hello` sent, its own first `owed` not read yet: not bound.
+    /// Connected, `hello` sent, its own first `give` not read yet: not bound.
     Hello,
-    /// Bound: this connection's first `owed` was read. `cursor`: none until `events`
+    /// Bound: this connection's first `give` was read. `cursor`: none until `events`
     /// arrives; then the `seq` of the last notice sent.
     Bound { cursor: Option<u64> },
     /// This connection was refused: it binds nothing, whatever comes on it next.
     Refused,
 }
 
-/// Why the core closes (6.1).
-#[derive(Clone, Debug)]
-struct Closing {
-    /// The close's action, when the daemon asked for it; none for a close by hand or a
-    /// refusal.
-    action: Option<String>,
-}
-
 pub struct Core {
     launch: Launch,
     adapter: Box<dyn Adapter>,
-    limits: Limits,
     /// The time of the input being handled.
     at: String,
     effects: Vec<Effect>,
@@ -271,49 +329,39 @@ pub struct Core {
     /// many of them it said it sent: the window is the difference.
     handed: u64,
     taken: u64,
-    /// Frames that answer the daemon and are no row's notice (an outcome given again),
-    /// waiting for room in the window: one per action, the latest.
-    replies: Vec<ToDaemon>,
-    /// A `take` is due though the situation did not change: after the binding's `events`,
-    /// a `more`, and each `ask` (sidecar.md 4.4).
-    take_due: bool,
-    /// The situation the last `take` of this connection stated.
-    stated: Option<Situation>,
+    /// The entries to state (`entry`, 3.3) on this binding, each as it is now: one per id,
+    /// the latest, waiting for room in the window.
+    statements: Statements,
     /// `head` is due when there is room.
     head_due: bool,
     /// The connection was made: its `hello` goes at the end of the step.
     hello_due: bool,
 
-    /// This generation's actions: an attempt and its record are of one generation (B4).
-    actions: HashMap<String, Act>,
-    /// The prompts written and without their echo or refusal, in the order written.
-    prompts_out: Vec<String>,
+    /// Every entry of the file, whatever start wrote it (4.1), by id.
+    entries: HashMap<String, Kept>,
+    /// The entries not ended, in the order of delivery.md R4: `(order_no, no, id)`.
+    live: BTreeSet<(u32, i64, String)>,
+    /// The settling function for the processes of the starts before ran (section 5).
+    settled_before: bool,
+    /// The message begun and without its result.
+    message: Option<Message>,
+    /// While the note stands, an ask or a try is due (the minute, or a message's arrival).
+    asking: bool,
+    minute_set: bool,
     open: BTreeMap<u64, Open>,
-    /// The requests settled with their answer "in doubt", by the adapter's number: the
-    /// request's `seq` and the answer's action. A later `Proved` of that number finds its
-    /// answer here, and no other (14.1.3, the answer's table).
-    doubted: BTreeMap<u64, (u64, String)>,
 
     harness: Harness,
     spawned: Option<(u32, Option<u64>, u32, u32, Option<String>)>,
-    /// The session this generation's `launch` row recorded, read back when the file was
-    /// opened: what a close looks for by the second marker after the harness was reaped and
-    /// the sidecar started again. None for a generation that never launched.
-    recorded_session: Option<String>,
-    /// The version this generation's `launch` row recorded, read back the same way.
-    recorded_version: Option<String>,
     /// The guide the session holds (its hash), and the one the file recorded of the session
     /// this generation resumes (14.1.3).
     guide: Option<String>,
     resumed_guide: Option<String>,
-    /// The prompts written with the guide before them: an echo of one makes it the
-    /// session's.
-    guided: Vec<String>,
     session: Option<String>,
     model: Option<String>,
     version: Option<String>,
     stop_reason: Option<String>,
-    got_owed: bool,
+    /// The first `give` was read: the harness may be started (2.3).
+    given: bool,
 
     turn: u32,
     span: Option<SpanState>,
@@ -322,11 +370,13 @@ pub struct Core {
     /// Each harness turn seen, and the span it is in.
     harness_turns: HashMap<String, u32>,
     state: Option<Live>,
-    quota: Option<QuotaMark>,
+    /// The note "the harness cannot be used now", with its reason (8.2).
+    unusable: Option<String>,
 
     link: Link,
-    refused: Option<Then>,
-    closing: Option<Closing>,
+    refused: bool,
+    /// A close is under way: by an entry, by hand or by a refusal (6.1).
+    closing: bool,
     /// An exit that waits for the connection to take every notice up to the head.
     exit_pending: Option<i32>,
     /// What is left of the forced end's time when the harness's end finished: all an exit
@@ -334,20 +384,18 @@ pub struct Core {
     budget: Option<Duration>,
     /// The fence was performed.
     fenced: bool,
-    /// The `closed` row, once written.
-    closed_row: Option<(u64, CloseOutcome)>,
+    /// The `closed` row is written: this start is closed.
+    closed: bool,
     exit_status: Option<i32>,
 }
 
 impl Core {
     /// The core of `launch`'s generation over what its file holds.
     pub fn new(launch: Launch, adapter: Box<dyn Adapter>, loaded: Loaded) -> Core {
-        let limits = adapter.limits();
         let generation = launch.generation;
         let mut core = Core {
             launch,
             adapter,
-            limits,
             at: String::new(),
             effects: Vec::new(),
             seq: loaded.head,
@@ -363,66 +411,53 @@ impl Core {
             raw: None,
             handed: 0,
             taken: 0,
-            replies: Vec::new(),
-            take_due: false,
-            stated: None,
+            statements: Statements::default(),
             head_due: false,
             hello_due: false,
-            actions: HashMap::new(),
-            prompts_out: Vec::new(),
+            entries: HashMap::new(),
+            live: BTreeSet::new(),
+            settled_before: false,
+            message: None,
+            asking: false,
+            minute_set: false,
             open: BTreeMap::new(),
-            doubted: BTreeMap::new(),
             harness: Harness::NotStarted,
             spawned: None,
             session: None,
-            recorded_session: None,
-            recorded_version: None,
             guide: None,
             resumed_guide: loaded.guide,
-            guided: Vec::new(),
             model: None,
             version: None,
             stop_reason: None,
-            got_owed: false,
+            given: false,
             turn: 0,
             span: None,
             running: None,
             harness_turns: HashMap::new(),
             state: None,
-            quota: None,
+            unusable: None,
             link: Link::Down,
-            refused: None,
-            closing: None,
+            refused: false,
+            closing: false,
             exit_pending: None,
             budget: None,
             fenced: false,
-            closed_row: None,
+            closed: false,
             exit_status: None,
         };
-        for a in loaded.actions {
-            core.actions.insert(a.id, Act { kind: a.kind, target: a.target, state: a.state, outcome: a.outcome, seq: a.seq });
+        for e in loaded.entries {
+            if !matches!(e.state, crate::file::EntryState::Ended(_)) {
+                core.live.insert((e.order_no, e.no, e.id.clone()));
+            }
+            core.entries.insert(e.id.clone(), e);
         }
         for r in loaded.rows.iter().filter(|r| r.generation == generation) {
             core.turn = core.turn.max(r.turn);
-            if r.kind == "launch"
-                && core.recorded_session.is_none()
-            {
-                core.recorded_session = r.body.get("session").and_then(serde_json::Value::as_str).map(str::to_owned);
-                core.recorded_version = r.body.get("version").and_then(serde_json::Value::as_str).map(str::to_owned);
-            }
             if let Some(n) = notice_of(r) {
                 core.notices.push((r.seq, n));
             }
         }
         core
-    }
-
-    /// The second marker of the session the harness said it is up on (6.2): what the end of
-    /// its processes looks for beside the marker (6.1 step 3); after a start again, the one
-    /// this generation's `launch` row recorded. None when it never was up.
-    pub fn second_marker(&self) -> Option<(String, String)> {
-        let version = if self.session.is_some() { self.version.as_deref() } else { self.recorded_version.as_deref() };
-        self.session.as_deref().or(self.recorded_session.as_deref()).and_then(|s| self.adapter.second_marker(version, s))
     }
 
     /// Handles one input at time `at` (RFC 3339) and returns what follows, in order.
@@ -431,6 +466,11 @@ impl Core {
             return Vec::new();
         }
         self.at = at.to_owned();
+        // Before anything else, once: what the starts before left begun is settled (section 5).
+        if !std::mem::replace(&mut self.settled_before, true) {
+            self.settle_entries();
+            self.commit();
+        }
         // A limit that passed is settled before the input is handled, whatever it is (4.5).
         self.expire();
         match input {
@@ -466,6 +506,7 @@ impl Core {
                 self.gone(Some(reason), group);
             }
             Input::InputBroken { reason } => self.fact(crate::adapter::Fact::Failed { reason: format!("the harness's input is broken: {reason}") }),
+            Input::Written { entry } => self.written(&entry),
             Input::Drained { taken } => {
                 self.taken = self.taken.max(taken.min(self.handed));
             }
@@ -485,12 +526,13 @@ impl Core {
             Input::Timer(t) => self.timer(t),
             Input::Signal => self.close(None),
         }
+        // Whatever happened, the entries are looked at, once (delivery.md section 5).
+        self.look();
         // What is reported was made durable first: the frames that report the state go
         // after the commit of everything this input settled, whatever the input (3.3).
         self.commit();
         self.hello();
         self.pump();
-        self.take();
         if self.exit_pending.is_some() && self.caught_up() {
             self.exit_now();
         }
@@ -553,35 +595,6 @@ impl Core {
         Row { seq: self.seq, generation: self.launch.generation, turn: self.turn, kind: kind.to_owned(), at: self.at.clone(), body, raw }
     }
 
-    /// Brings `id`'s action to `state`, with its outcome and the outcome's row.
-    fn set_action(&mut self, id: &str, state: Step, outcome: Option<Value>, seq: Option<u64>) {
-        let Some(a) = self.actions.get_mut(id) else { return };
-        a.state = state;
-        if outcome.is_some() {
-            a.outcome = outcome;
-            a.seq = seq;
-            // A request with its outcome needs its body no more: the file keeps it.
-            a.target = None;
-        }
-        let a = a.clone();
-        // A row first written in this transaction keeps its request; else only its state.
-        let target = self.tx.actions.iter().find(|x| x.id == id).and_then(|x| x.target.clone());
-        self.tx.actions.retain(|x| x.id != id);
-        self.tx.actions.push(Action { id: id.to_owned(), generation: self.launch.generation, kind: a.kind, target, state: a.state, outcome: a.outcome, seq: a.seq, at: self.at.clone() });
-    }
-
-    /// Step 1: the request is read, its row `accepted`, committed before anything is decided.
-    fn accept(&mut self, r: &Request) {
-        let target = serde_json::to_value(&r.what).unwrap_or(Value::Null);
-        let kind = r.what.kind();
-        // Only a prompt needs its request again (its text, when it is written).
-        let keep = matches!(r.what, What::Prompt { .. }).then(|| target.clone());
-        self.actions.insert(r.action.clone(), Act { kind: kind.clone(), target: keep, state: Step::Accepted, outcome: None, seq: None });
-        self.tx.actions.retain(|x| x.id != r.action);
-        self.tx.actions.push(Action { id: r.action.clone(), generation: r.generation, kind, target: Some(target), state: Step::Accepted, outcome: None, seq: None, at: self.at.clone() });
-        self.commit();
-    }
-
     /// Commits the transaction under way, with the batched output rows before it, in `seq`
     /// order. Output rows alone wait for [`Core::flush`]: they are committed at most every
     /// [`FLUSH`] (4.3).
@@ -612,72 +625,36 @@ impl Core {
         }
     }
 
-    /// One outcome of `id`, as a row, its notice, and the record.
-    fn outcome(&mut self, id: &str, how: How) {
-        let promotion = self.outcome_of(id).is_some();
-        let seq = self.row("outcome", json!({"action": id, "how": how}));
-        let step = match how {
-            How::Done(_) | How::Refused => Step::Done,
-            How::NotWritten(_) => Step::Accepted,
-            How::InDoubt(_) => Step::PossiblyIssued,
-        };
-        let step = if promotion { Step::Done } else { step };
-        self.set_action(id, step, Some(serde_json::to_value(how).unwrap_or(Value::Null)), Some(seq));
-    }
-
-    fn outcome_of(&self, id: &str) -> Option<How> {
-        self.actions.get(id).and_then(|a| a.outcome.clone()).and_then(|o| serde_json::from_value(o).ok())
-    }
-
-    fn out(&mut self, out: Out, action: Option<&str>) {
-        for (which, after) in out.timers {
-            self.effects.push(Effect::SetTimer(Timer::Adapter(which), after));
-        }
-        if (self.closing.is_some() || matches!(self.harness, Harness::Ending | Harness::Gone)) && !out.writes.is_empty() {
+    /// What the adapter wrote, for `entry` when it carries one out.
+    fn out(&mut self, out: Out, entry: Option<&str>) {
+        if (self.closing || matches!(self.harness, Harness::Ending | Harness::Gone)) && !out.writes.is_empty() {
             // After a close was read nothing is written to the harness (6.1 step 1); nor to a
             // harness that is being ended or is gone.
             self.log(format!("{} write(s) of the adapter dropped: the harness is closing or gone", out.writes.len()));
             return;
         }
         for bytes in out.writes {
-            self.effects.push(Effect::Write { bytes, action: action.map(str::to_owned) });
+            self.effects.push(Effect::Write { bytes, entry: entry.map(str::to_owned) });
         }
     }
 
     // ---- the connection -----------------------------------------------------------------
 
-    /// A frame that answers the daemon and is no row's notice (an outcome given again):
-    /// it waits for room in the connection's window as a notice does, one per action (the
-    /// latest), and [`Core::pump`] sends it. Before `events` nothing but `hello` is sent (3.5).
-    fn reply(&mut self, frame: ToDaemon) {
-        if !matches!(self.link, Link::Bound { .. }) {
-            return;
-        }
-        let key = reply_key(&frame);
-        self.replies.retain(|r| reply_key(r) != key);
-        self.replies.push(frame);
-    }
-
     /// Hands the connection what its window has room for: every frame counts, whatever it is.
-    /// First the replies, each checked as it is sent (an outcome given again only at or below
-    /// the cursor, 3.5), then `head`, then, in `seq` order, the notices of committed rows
-    /// above the cursor. [`Input::Drained`] makes room again. A `take` goes after all of
-    /// them, at the end of a step ([`Core::take`]).
+    /// First the statements, then `head`, then, in `seq` order, the notices of committed rows
+    /// above the cursor. [`Input::Drained`] makes room again. Before `events` nothing but
+    /// `hello` and the statements is sent (3.5).
     fn pump(&mut self) {
-        let Link::Bound { cursor: Some(cursor) } = self.link else { return };
+        let Link::Bound { cursor } = self.link else { return };
         let mut room = WINDOW.saturating_sub(self.unacked());
-        while room > 0 && !self.replies.is_empty() {
-            let f = self.replies.remove(0);
-            let current = match &f {
-                ToDaemon::Outcome { seq, .. } => *seq <= cursor,
-                _ => true,
-            };
-            if current {
-                room -= 1;
-                self.handed += 1;
-                self.effects.push(Effect::Send(f));
-            }
+        let n = room.min(self.statements.len());
+        if n > 0 {
+            room -= n;
+            self.handed += n as u64;
+            let sent = self.statements.take(n);
+            self.effects.extend(sent.into_iter().map(|e| Effect::Send(ToDaemon::Entry(e))));
         }
+        let Some(cursor) = cursor else { return };
         if room > 0 && self.head_due {
             self.head_due = false;
             if self.committed > self.head_sent {
@@ -703,20 +680,18 @@ impl Core {
         (self.handed - self.taken) as usize
     }
 
-    /// The connection sent every frame handed to it, and every notice up to the head was
-    /// handed to it.
+    /// The connection sent every frame handed to it, every statement was handed to it, and
+    /// every notice up to the head.
     fn caught_up(&self) -> bool {
         let Link::Bound { cursor: Some(c) } = self.link else { return false };
-        self.unacked() == 0 && self.notices.partition_point(|(s, _)| *s <= c) == self.notices.partition_point(|(s, _)| *s <= self.committed)
+        self.unacked() == 0 && self.statements.is_empty() && self.notices.partition_point(|(s, _)| *s <= c) == self.notices.partition_point(|(s, _)| *s <= self.committed)
     }
 
     /// A connection is made: its `hello` is the first frame handed to it, sent at the end of
     /// the step ([`Core::hello`]).
     fn connected(&mut self) {
         self.link = Link::Hello;
-        self.replies.clear();
-        self.take_due = false;
-        self.stated = None;
+        self.statements.clear();
         self.head_due = false;
         self.handed = 1;
         self.taken = 0;
@@ -740,26 +715,22 @@ impl Core {
             session: self.session.clone(),
             runs_model: self.model.clone(),
             runs_version: self.version.clone(),
-            carries: crate::protocol::Carries::this_binary(),
             pending: self.open.values().map(|o| o.pending.clone()).collect(),
             head: self.committed,
             file: self.file.clone(),
-            quota: self.quota.clone(),
+            unusable: self.unusable.clone(),
         };
         self.effects.push(Effect::Send(ToDaemon::Hello(hello)));
     }
 
     fn disconnected(&mut self) {
         self.link = Link::Down;
-        self.replies.clear();
+        // What was not stated is stated when the next `give` names its delivery (R6).
+        self.statements.clear();
         if self.exit_pending.is_some() {
             return self.exit_now();
         }
-        let retry = match self.refused {
-            Some(Then::Stay) => Retry::Slowly,
-            Some(_) => Retry::Never,
-            None => Retry::Soon,
-        };
+        let retry = if self.refused { Retry::Never } else { Retry::Soon };
         self.effects.push(Effect::Reconnect(retry));
     }
 
@@ -777,89 +748,15 @@ impl Core {
 
     fn frame(&mut self, f: FromDaemon) {
         match f {
-            FromDaemon::Owed { requests } => self.owed(requests),
-            FromDaemon::Ask { request } => {
-                // A `take` follows each `ask`, whatever came of it (4.4).
-                self.take_due = true;
-                if let Some(r) = self.admit(request) {
-                    self.handle(r);
-                }
-            }
+            FromDaemon::Give { deliveries } => self.give(deliveries),
             FromDaemon::Events { after } => self.events(after),
-            FromDaemon::More => {
-                self.take_due = true;
-                // Something waits and the quota keeps it back: the adapter is told (8.2).
-                if self.quota.is_some() {
-                    let mut out = Out::default();
-                    self.adapter.waits(&mut out);
-                    self.out(out, None);
-                }
-            }
-            FromDaemon::Refused { reason, then, .. } => {
-                let then = Then::read(then.as_deref());
-                self.log(format!("refused by the daemon ({reason}); then {then:?}"));
-                self.refused = Some(then);
+            FromDaemon::Refused { reason } => {
+                self.log(format!("refused by the daemon ({reason}): closing"));
+                self.refused = true;
                 if !matches!(self.link, Link::Down) {
                     self.link = Link::Refused;
                 }
-                match then {
-                    Then::Close => self.close(None),
-                    Then::AfterTurn => {
-                        if self.waited_on() || !self.under_way() {
-                            self.close(None);
-                        }
-                    }
-                    Then::Stay => {}
-                }
-            }
-        }
-    }
-
-    /// Where every request is admitted, an `ask`'s and an `owed`'s alike: only on a binding
-    /// (a connection whose own first `owed` was read, and that was not refused, 3.2), and
-    /// only of this generation (3.4). Anything else is dropped and logged.
-    fn admit(&mut self, r: Request) -> Option<Request> {
-        if !matches!(self.link, Link::Bound { .. }) {
-            self.log(format!("request {} dropped: this sidecar is not bound", r.action));
-            None
-        } else if r.generation != self.launch.generation {
-            self.log(format!("request {} of generation {} dropped: this is generation {}", r.action, r.generation, self.launch.generation));
-            None
-        } else {
-            Some(r)
-        }
-    }
-
-    fn owed(&mut self, requests: Vec<Request>) {
-        // An `owed` is the daemon's word that this connection is a binding: it binds a
-        // connection that sent its `hello` and was not refused, and a refusal to stay was for
-        // the one before.
-        match self.link {
-            Link::Hello => self.link = Link::Bound { cursor: None },
-            Link::Bound { .. } => {}
-            Link::Down | Link::Refused => return self.log("an owed on a connection that is not to be bound: nothing is done".into()),
-        }
-        if self.refused == Some(Then::Stay) {
-            self.refused = None;
-        }
-        // What was handed to this generation and has not ended, once per binding, in the
-        // keeper's order (B6; the sidecar does not order): one it has a row for is never acted
-        // on again; one it has none for is an `ask` that was lost, and is acted on as one. It
-        // withdraws nothing (sidecar.md 15.3). A close's completion comes with its `Ended`,
-        // an input after this one, so each of the set gets its outcome before `closed` (6.1
-        // step 2).
-        for r in requests {
-            if let Some(r) = self.admit(r) {
-                self.handle(r);
-            }
-        }
-        if !self.got_owed {
-            self.got_owed = true;
-            // It starts no harness before it has read its first `owed` (2.3).
-            if self.closing.is_none() && self.harness == Harness::NotStarted {
-                self.harness = Harness::Starting;
-                let command = self.adapter.command(&self.launch);
-                self.effects.push(Effect::StartHarness(command));
+                self.close(None);
             }
         }
     }
@@ -876,214 +773,21 @@ impl Core {
             return self.log("events on a connection not bound: nothing is sent".into());
         }
         self.link = Link::Bound { cursor: Some(cursor) };
-        // The binding's first `take` follows its `owed` and `events` (sidecar.md 15.5).
-        self.take_due = true;
-    }
-
-    /// The situation a `take` states (delivery.md 3): free; the turn a stop can be carried out
-    /// on now, the running span while a harness turn the harness has named runs in it
-    /// (decision 137; sidecar.md 4.5); the requests open, which an answer may answer. With the
-    /// harness not up, or a close read, none of them.
-    fn situation(&self) -> Situation {
-        let up = self.harness == Harness::Up && self.closing.is_none();
-        Situation {
-            free: self.free(),
-            turn: if up && self.running.is_some() { self.span.as_ref().map(|s| s.turn) } else { None },
-            open: if up { self.open.keys().copied().collect() } else { Vec::new() },
-        }
-    }
-
-    /// Free: the harness up, nothing under way, the quota not known used up, no close read.
-    fn free(&self) -> bool {
-        self.harness == Harness::Up && !self.under_way() && self.quota.is_none() && self.closing.is_none()
-    }
-
-    /// At the end of each step: a `take`, when one is due or the situation changed since the
-    /// last one this connection stated (4.4). Only on a binding that had its `events`, never
-    /// by a sidecar that was refused or is exiting, and after every notice up to the head was
-    /// handed, so that the daemon reads the situation after what led to it.
-    fn take(&mut self) {
-        let Link::Bound { cursor: Some(cursor) } = self.link else { return };
-        if self.refused.is_some() || self.exit_status.is_some() || self.exit_pending.is_some() || self.unacked() >= WINDOW {
-            return;
-        }
-        if self.notices.partition_point(|(s, _)| *s <= cursor) != self.notices.partition_point(|(s, _)| *s <= self.committed) {
-            return;
-        }
-        let now = self.situation();
-        if !self.take_due && self.stated.as_ref() == Some(&now) {
-            return;
-        }
-        self.take_due = false;
-        self.stated = Some(now.clone());
-        self.handed += 1;
-        self.effects.push(Effect::Send(ToDaemon::Take { free: now.free, turn: now.turn, open: now.open }));
-    }
-
-    // ---- requests -----------------------------------------------------------------------
-
-    fn handle(&mut self, r: Request) {
-        if let Some(a) = self.actions.get(&r.action).cloned() {
-            // A request it has a row for is never written again (4.4): its outcome, if it has
-            // one, is given again.
-            if let (Some(o), Some(seq)) = (&a.outcome, a.seq)
-                && a.kind != "close"
-                && let Ok(how) = serde_json::from_value::<How>(o.clone())
-            {
-                self.reply(ToDaemon::Outcome { seq, action: r.action.clone(), how, again: true });
-            }
-            return;
-        }
-        if r.what == What::Close {
-            // Before the close's row: nothing of a close is durable while a write may still be
-            // completing (6.1 step 1).
-            self.fence();
-        }
-        self.accept(&r);
-        let id = r.action.clone();
-        match r.what {
-            What::Unsupported(_) => self.outcome(&id, How::NotWritten(Unwritten::CannotRead)),
-            What::Prompt { .. } if self.closing.is_some() => self.outcome(&id, How::NotWritten(Unwritten::Closed)),
-            // The harness is not up (2.8; the exit may still wait for the connection): nothing
-            // will write it now, and nothing is held for later.
-            What::Prompt { .. } if self.harness != Harness::Up => self.outcome(&id, How::NotWritten(Unwritten::HarnessGone)),
-            // Written when read, free or not: it joins a turn that runs (decision 116).
-            What::Prompt { .. } => self.write_prompt(&id),
-            What::Stop { turn } => self.stop(&id, turn),
-            What::Answer { request, answer } => self.answer(&id, request, &answer),
-            What::Close => self.close(Some(id)),
-        }
-    }
-
-    /// Something is under way: a harness turn runs, a request it waits on is open, or a prompt is
-    /// written and without its echo (4.5).
-    fn under_way(&self) -> bool {
-        self.running.is_some() || self.waited_on() || !self.prompts_out.is_empty()
-    }
-
-    /// A request the harness waits on is open (rule C's one predicate, 14.1.3): what is under
-    /// way, `blocked`, a span and `after_turn`'s close read this, and nothing else does.
-    fn waited_on(&self) -> bool {
-        self.open.values().any(|o| o.holds)
-    }
-
-    fn write_prompt(&mut self, id: &str) {
-        let text = self.actions.get_mut(id).and_then(|a| a.target.take()).and_then(|t| t.pointer("/prompt/text").and_then(Value::as_str).map(str::to_owned)).unwrap_or_default();
-        // A span begins at the write (4.5), unless one is open: the prompt joins it.
-        if self.span.is_none() {
-            self.begin_span();
-        }
-        self.prompts_out.push(id.to_owned());
-        // The binary's guide goes first while the session holds another (5.1): its write is
-        // not its confirmation; the echo is.
-        let guide = self.launch.guide.clone().filter(|g| self.guide.as_deref() != Some(g.hash.as_str()));
-        let mut body = json!({"action": id, "text": text});
-        if let Some(g) = &guide {
-            body["guide"] = json!(g.hash);
-            self.guided.push(id.to_owned());
-        }
-        self.row("prompt", body);
-        self.update_state();
-        // Step 2: `possibly_issued`, durable before the first byte is written (4.2).
-        self.set_action(id, Step::PossiblyIssued, None, None);
-        self.commit();
-        let mut out = Out::default();
-        self.adapter.prompt(id, &text, guide.as_ref(), &mut out);
-        self.out(out, Some(id));
-    }
-
-    fn stop(&mut self, id: &str, turn: u32) {
-        // Not written, as for any kind: a close was read first; the harness is not up.
-        if self.closing.is_some() {
-            return self.outcome(id, How::NotWritten(Unwritten::Closed));
-        }
-        if self.harness != Harness::Up {
-            return self.outcome(id, How::NotWritten(Unwritten::HarnessGone));
-        }
-        // Its object went first: the turn is not running.
-        let Some(span) = self.span.clone().filter(|s| s.turn == turn) else {
-            return self.outcome(id, How::Done(Done::AlreadyEnded));
-        };
-        if span.interrupt.is_some() {
-            // Another stop of this turn is in progress (a keeper that broke B5): no attempt is
-            // made, and the object is not gone (B4).
-            return self.outcome(id, How::NotWritten(Unwritten::InProgress));
-        }
-        // The span runs and no harness turn the harness has named runs in it: there is
-        // nothing to interrupt now (decision 137). No attempt is made, the object is not gone,
-        // and nothing of the span is settled by it (4.4).
-        let Some(running) = self.running.clone() else {
-            return self.outcome(id, How::NotWritten(Unwritten::NothingToStop));
-        };
-        let mut out = Out::default();
-        self.adapter.stop(&crate::adapter::Span { turn, harness_turn: Some(running.clone()) }, &mut out);
-        if !out.writes.is_empty() {
-            let s = self.span.as_mut().expect("span");
-            s.interrupt = Some(id.to_owned());
-            s.interrupt_turn = Some(running);
-            self.set_action(id, Step::PossiblyIssued, None, None);
-            self.commit();
-            self.out(out, Some(id));
-        } else {
-            // An adapter that wrote nothing for a named harness turn breaks section 10: no
-            // attempt was made, the same "not written", and it is logged.
-            self.log(format!("the adapter wrote nothing to stop harness turn {running}: an adapter's breach"));
-            self.out(out, None);
-            self.outcome(id, How::NotWritten(Unwritten::NothingToStop));
-        }
-    }
-
-    fn answer(&mut self, id: &str, request: u64, answer: &Value) {
-        if self.closing.is_some() {
-            return self.outcome(id, How::NotWritten(Unwritten::Closed));
-        }
-        if self.harness != Harness::Up {
-            return self.outcome(id, How::NotWritten(Unwritten::HarnessGone));
-        }
-        // The request decides first: one that is not open has ended, whatever the answer's
-        // shape (5.5).
-        let Some(open) = self.open.get(&request).cloned() else {
-            return self.outcome(id, How::NotWritten(Unwritten::RequestEnded));
-        };
-        if open.answer.is_some() {
-            // Another answer to it is in progress (a keeper that broke B5): no attempt is
-            // made, and the object is not gone (B4).
-            return self.outcome(id, How::NotWritten(Unwritten::InProgress));
-        }
-        // A request with a form takes its answer whole, unparsed: the core reads nothing of
-        // it. A request with options takes `{"option": <id>}`; any other shape is one this
-        // version cannot read (3.2).
-        let form = open.pending.form.is_some();
-        let option = answer.get("option").and_then(Value::as_str);
-        if !form && option.is_none() {
-            return self.outcome(id, How::NotWritten(Unwritten::CannotRead));
-        }
-        let payload = if form {
-            answer.clone()
-        } else {
-            match open.options.iter().find(|x| Some(x.id.as_str()) == option) {
-                Some(offer) => offer.payload.clone(),
-                // An option the request does not offer.
-                None => return self.outcome(id, How::NotWritten(Unwritten::CannotRead)),
-            }
-        };
-        // The adapter is asked for the write before the mark, in the order a stop has: nothing
-        // of `out` has reached the harness. No write is no attempt (a reply that cannot name
-        // one call, 14.1.3): "not written", never marked, the request not noted answered.
-        let mut out = Out::default();
-        self.adapter.answer(&crate::adapter::HarnessRequest { instance: open.instance, id: open.harness_id.clone(), kind: open.kind.clone() }, &payload, &mut out);
-        if out.writes.is_empty() {
-            self.log(format!("the adapter wrote nothing for answer {id} to request {request}: a reply of its id cannot name one call"));
-            self.out(out, None);
-            return self.outcome(id, How::NotWritten(Unwritten::CannotRead));
-        }
-        self.open.get_mut(&request).expect("open").answer = Some(id.to_owned());
-        self.set_action(id, Step::PossiblyIssued, None, None);
-        self.commit();
-        self.out(out, Some(id));
     }
 
     // ---- spans and state ----------------------------------------------------------------
+
+    /// Something is under way: a harness turn runs, a request it waits on is open, or a
+    /// message is begun and without its result (4.5).
+    fn under_way(&self) -> bool {
+        self.running.is_some() || self.waited_on() || self.message.is_some()
+    }
+
+    /// A request the harness waits on is open (rule C's one predicate, 14.1.3): what is under
+    /// way, `blocked` and a span read this, and nothing else does.
+    fn waited_on(&self) -> bool {
+        self.open.values().any(|o| o.holds)
+    }
 
     fn begin_span(&mut self) {
         self.turn += 1;
@@ -1092,7 +796,7 @@ impl Core {
     }
 
     /// `blocked` while a request the harness waits on is open; else `working` while anything is under way; else
-    /// `idle`, which is not written while the quota is used up (4.5).
+    /// `idle`, which is not written while the note "cannot be used now" stands (4.5).
     fn update_state(&mut self) {
         if self.harness != Harness::Up {
             return;
@@ -1104,7 +808,7 @@ impl Core {
         } else {
             Live::Idle
         };
-        if want == Live::Idle && self.quota.is_some() {
+        if want == Live::Idle && self.unusable.is_some() {
             return;
         }
         if self.state != Some(want) {
@@ -1117,9 +821,6 @@ impl Core {
     fn settled_something(&mut self) {
         self.end_span();
         self.update_state();
-        if self.refused == Some(Then::AfterTurn) && self.closing.is_none() && !self.under_way() {
-            self.close(None);
-        }
     }
 
     fn end_span(&mut self) {
@@ -1127,33 +828,23 @@ impl Core {
             return;
         }
         let Some(span) = self.span.take() else { return };
-        // A stop still without its outcome had its interrupt written (decision 120).
-        self.interrupt_written(&span);
         let end = span.last_end();
         let how = if end.is_some_and(|e| e.how == crate::adapter::HarnessEnd::Interrupted) { TurnHow::Interrupted } else { TurnHow::Finished };
-        let stopped_by = if how == TurnHow::Interrupted { span.interrupt.clone() } else { None };
-        self.report_end(span.turn, how, stopped_by, end.and_then(|e| e.usage.clone()), end.and_then(|e| e.diff.clone()));
+        // A failed turn is `finished`, and says why (3.3).
+        let why = end.is_some_and(|e| e.how == crate::adapter::HarnessEnd::Failed).then_some(crate::protocol::Why::Failed);
+        self.report_end(span.turn, how, why, end.and_then(|e| e.usage.clone()), end.and_then(|e| e.diff.clone()));
     }
 
-    /// The span's interrupt, if one was written and has no outcome yet, gets "interrupted":
-    /// written. Whether it ended the turn is the turn's end (decision 120).
-    fn interrupt_written(&mut self, span: &SpanState) {
-        if let Some(i) = &span.interrupt
-            && self.outcome_of(i).is_none()
-        {
-            self.outcome(i, How::Done(Done::Interrupted { turn: span.turn }));
-        }
-    }
-
-    /// A span's end, reported once. It names no prompt: the keeper joins it to what was
-    /// taken in that turn (delivery.md B3).
-    fn report_end(&mut self, turn: u32, how: TurnHow, stopped_by: Option<String>, usage: Option<Value>, diff: Option<Value>) {
-        let posts = if self.limits.posts_certain { Posts::Complete } else { Posts::Unknown };
+    /// A span's end, reported once. It names no delivery (3.3).
+    fn report_end(&mut self, turn: u32, how: TurnHow, why: Option<crate::protocol::Why>, usage: Option<Value>, diff: Option<Value>) {
         let saved = self.turn;
         self.turn = turn;
-        let mut body = json!({"phase": "ended", "how": how, "stopped_by": stopped_by, "usage": usage, "posts": posts});
+        let mut body = json!({"phase": "ended", "how": how, "usage": usage});
         if diff.is_some() {
             body["diff"] = json!(diff);
+        }
+        if why.is_some() {
+            body["why"] = json!(why);
         }
         self.row("turn", body);
         self.turn = saved;
@@ -1161,27 +852,12 @@ impl Core {
 
     // ---- close and death ----------------------------------------------------------------
 
-    /// Every unfinished request gets its outcome (runtime.md 12.3, 12.5; 2.8, 6.1 step 2).
-    /// What was written and has no outcome is in doubt: a prompt with no echo, a stop whose
-    /// interrupt went out (decision 121), an answer not proved. Then the open span ends
-    /// `unknown`, so that what was taken in it and has no evidence of done ends unknown too
-    /// (delivery.md 5.1, row 23).
-    fn settle_all(&mut self, doubt: Doubt) {
-        for p in std::mem::take(&mut self.prompts_out) {
-            self.outcome(&p, How::InDoubt(doubt));
-        }
-        if let Some(i) = self.span.as_ref().and_then(|s| s.interrupt.clone())
-            && self.outcome_of(&i).is_none()
-        {
-            self.outcome(&i, How::InDoubt(doubt));
-        }
-        for (seq, o) in std::mem::take(&mut self.open) {
-            if let Some(a) = &o.answer
-                && self.outcome_of(a).is_none()
-            {
-                self.outcome(a, How::InDoubt(doubt));
-                self.doubted.insert(o.instance, (seq, a.clone()));
-            }
+    /// The harness process of this start is gone, or a close ends it (section 5; 2.8, 6.1
+    /// step 2): the settling function, every open request `gone`, and the open span ends
+    /// `unknown` (4.5).
+    fn settle_all(&mut self) {
+        self.settle_entries();
+        for (seq, _) in std::mem::take(&mut self.open) {
             self.row("settled", json!({"request": seq, "how": crate::protocol::Settled::Gone}));
         }
         self.running = None;
@@ -1192,37 +868,27 @@ impl Core {
         self.commit();
     }
 
-    /// A close: by the daemon (`action`), by hand or by a refusal (6.1).
-    fn close(&mut self, action: Option<String>) {
-        if let Some(c) = &mut self.closing {
-            // A close asked while one by hand or by a refusal is under way: it is that close,
-            // and gets its outcome (a generation is closed once; its `closed` ends every
-            // close of it, each its own action `close:<thing>`).
-            if let Some(id) = action
-                && c.action.is_none()
-            {
-                c.action = Some(id.clone());
-                match self.closed_row.clone() {
-                    Some((seq, outcome)) => self.set_action(&id, Step::Done, Some(serde_json::to_value(&outcome).unwrap_or(Value::Null)), Some(seq)),
-                    None => self.set_action(&id, Step::PossiblyIssued, None, None),
-                }
-                self.commit();
-            }
-            return;
+    /// A close: by a close entry of this start (`entry`), by hand or by a refusal (6.1). A
+    /// generation is closed once: a close that comes while one is under way joins it, and
+    /// every close entry of this start ends `effect` with the `closed` row.
+    fn close(&mut self, entry: Option<&str>) {
+        let first = !self.closing;
+        if first {
+            self.closing = true;
+            // The fence comes before anything of the close is committed (6.1 step 1).
+            self.fence();
         }
-        self.closing = Some(Closing { action: action.clone() });
-        // The fence comes before anything of the close is committed (6.1 step 1).
-        self.fence();
-        if let Some(id) = &action {
-            // A close is idempotent on its generation: its row is `possibly_issued` (6.1
-            // step 1); from here nothing is written to the harness.
-            self.set_action(id, Step::PossiblyIssued, None, None);
+        if let Some(id) = entry {
+            let generation = self.launch.generation;
+            self.begin(id, generation, self.turn);
             self.commit();
         }
-        self.settle_all(Doubt::Gone);
+        if !first {
+            return;
+        }
+        self.settle_all();
         // One path for every close, whatever became of the harness (6.1): never started,
-        // running, exited and held, or reaped (2.8). What the end finds differs, not the path;
-        // its `Ended` comes as an input of its own, after the rest of an `owed` it was in.
+        // running, exited and held, or reaped (2.8). What the end finds differs, not the path.
         if self.harness != Harness::Ending {
             // A harness that is up is asked to exit in its own way (6.1 step 4); a close that
             // joins an end already under way (2.8) asks nothing, there is nobody left to ask.
@@ -1230,30 +896,25 @@ impl Core {
             if self.harness == Harness::Up {
                 self.adapter.leave(&mut out);
             }
-            for (which, after) in out.timers {
-                self.effects.push(Effect::SetTimer(Timer::Adapter(which), after));
-            }
             self.harness = Harness::Ending;
             self.effects.push(Effect::EndHarness { leave: out.writes.concat() });
         }
     }
 
     fn closed(&mut self, outcome: CloseOutcome) {
-        let seq = self.row("closed", json!({"outcome": outcome}));
-        self.closed_row = Some((seq, outcome.clone()));
-        if let Some(Some(id)) = self.closing.as_ref().map(|c| c.action.clone()) {
-            self.set_action(&id, Step::Done, Some(serde_json::to_value(&outcome).unwrap_or(Value::Null)), Some(seq));
-        }
+        self.row("closed", json!({"outcome": outcome}));
+        self.closed = true;
+        self.end_closes();
         self.commit();
         self.exit(0);
     }
 
     /// The harness is gone (2.8), or never started.
     fn gone(&mut self, reason: Option<String>, group: CloseOutcome) {
-        if self.closing.is_some() {
+        if self.closing {
             return self.closed(group);
         }
-        self.settle_all(Doubt::Gone);
+        self.settle_all();
         self.row("stopped", json!({"reason": reason, "group": group}));
         self.commit();
         self.exit(0);
@@ -1269,11 +930,11 @@ impl Core {
     }
 
     /// Exits once what was written is reported: with a connection, when it has taken every
-    /// notice up to the head, the last (`closed` or `stopped`) included. Nothing but `hello`
-    /// goes before `events` (3.5), and the daemon sends it right after the first `owed`, so
-    /// that is waited for too. The wait is within what is left of the forced end (2.8 step 4;
-    /// [`EXIT_WAIT`] when no harness was ended); with nothing left, or no connection, it
-    /// exits at once and the daemon reads the file.
+    /// statement and every notice up to the head, the last (`closed` or `stopped`) included.
+    /// Nothing but `hello` goes before `events` (3.5), and the daemon sends it right after
+    /// the first `give`, so that is waited for too. The wait is within what is left of the
+    /// forced end (2.8 step 4; [`EXIT_WAIT`] when no harness was ended); with nothing left,
+    /// or no connection, it exits at once and the daemon reads the file.
     fn exit(&mut self, status: i32) {
         self.flush();
         let wait = self.budget.unwrap_or(EXIT_WAIT);
@@ -1304,34 +965,11 @@ impl Core {
                 self.head_set = false;
                 self.head_due = matches!(self.link, Link::Bound { cursor: Some(_) });
             }
+            Timer::Minute => self.minute(),
             Timer::Exit => self.exit_now(),
             Timer::Request(seq) => self.limit(seq),
-            Timer::Adapter(which) => {
-                let mut out = Out::default();
-                let facts = self.adapter.timer(which, &mut out);
-                self.out(out, None);
-                for f in facts {
-                    self.fact(f);
-                }
-            }
         }
     }
-}
-
-/// Which reply a later one of the same action replaces.
-fn reply_key(f: &ToDaemon) -> (u8, &str) {
-    match f {
-        ToDaemon::Outcome { action, .. } => (1, action),
-        _ => (2, ""),
-    }
-}
-
-/// What a `take` states (delivery.md 3).
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Situation {
-    free: bool,
-    turn: Option<u32>,
-    open: Vec<u64>,
 }
 
 impl std::fmt::Debug for Core {
@@ -1339,3 +977,4 @@ impl std::fmt::Debug for Core {
         f.debug_struct("Core").field("agent", &self.launch.agent).field("generation", &self.launch.generation).field("turn", &self.turn).finish_non_exhaustive()
     }
 }
+

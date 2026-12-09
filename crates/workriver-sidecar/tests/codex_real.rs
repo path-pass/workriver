@@ -33,6 +33,8 @@
 //! not ignored, guards what a dump may hold. This binary has a main of its own because it is
 //! also the stdio MCP server Codex starts (`--mcp-server <report>`).
 
+// `tests/codex.rs` is the Lines cases' own test target: this one names its support by path.
+#[path = "codex/mod.rs"]
 mod codex;
 
 use std::path::Path;
@@ -2926,6 +2928,13 @@ fn cases() -> Vec<(&'static str, Test)> {
         ("q3_question_answered", q3_question_answered),
         ("q4_question_answered_late", q4_question_answered_late),
         ("f0_question_feature_readable", f0_question_feature_readable),
+        // The product's own (sidecar.md 14.1.3, commit 5): the adapter and the core on the binary.
+        ("t1_start_and_resume", codex::product::t1_start_and_resume),
+        ("t1_refused_start", codex::product::t1_refused_start),
+        ("t2_prompt_confirmed_at_the_first", codex::product::t2_prompt_confirmed_at_the_first),
+        ("t7_usage_limit", codex::product::t7_usage_limit),
+        ("t8_guide_before_a_prompt", codex::product::t8_guide_before_a_prompt),
+        ("t9_items_as_rows", codex::product::t9_items_as_rows),
         // Last: it reports the largest frame of the run.
         ("m11_largest_frame", m11_largest_frame),
     ]
@@ -2986,6 +2995,7 @@ fn counters() -> Vec<Counter> {
         counter_m1(), counter_m2(), counter_m3(), counter_m4(), counter_m5(), counter_m6(), counter_m7(), counter_m8(), counter_m9(), counter_m10(), counter_m11(), counter_m12(),
         counter_answered(), counter_m16(), counter_m17(), counter_m18(), counter_m19(), counter_m20(), counter_m21(),
         counter_q0(), counter_q1(), counter_q2(), counter_q3(), counter_q4(), counter_f0(),
+        codex::product::counters(),
     ]
     .into_iter()
     .flatten()

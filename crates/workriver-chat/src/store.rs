@@ -105,7 +105,7 @@ pub trait Port: Backend {
     fn addressed_one(&self, own: Own, view: &Self::View<'_>, id: &MessageId) -> Result<Option<Addressed>, Fault>;
 
     /// Sets the user's request to void the message. Delivery decides what became of it
-    /// (delivery.md 4.2).
+    /// (delivery.md section 7, a take-back).
     fn void(&self, own: Own, unit: &mut Self::Unit<'_>, id: &MessageId) -> Result<(), Fault>;
 
     /// Moves the user's read position of a place up to `upto`; it never moves back.

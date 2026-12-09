@@ -27,14 +27,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow};
-use workriver_chat::Chat;
+use workriver_chat::{Chat, Reader, TeamOf};
 use workriver_store::{Schema, Sqlite, Table, Version};
 
 use crate::access;
 use crate::agents::sidecars::Attach;
-use crate::agents::{self, AccessFacts, AgentObjects, Agents, Daemon, Handle, Others, Runtime, Timings};
+use crate::agents::{self, AccessFacts, AgentThings, Agents, Daemon, Handle, Others, Runtime, Timings};
 use crate::delivery::{self, Deliveries};
-use crate::ids::{IntentId, MachineId};
+use crate::ids::MachineId;
 use crate::projects::{self, Here};
 use crate::merges::Merges;
 use crate::work::{self, Work};
@@ -190,14 +190,14 @@ fn leak<T>(t: T) -> &'static T {
 
 impl Node {
     /// Puts the daemon together and starts it: [`Node::open`], then [`Opened::start`].
-    pub fn start(s: Settings, schema: Schema, unbuilt: impl FnOnce(&'static Sqlite, &'static Chat<Sqlite>) -> Unbuilt, runtime: impl FnOnce(&Handle, u16) -> Arc<dyn Attach>) -> anyhow::Result<Node> {
+    pub fn start(s: Settings, schema: Schema, unbuilt: impl FnOnce(&'static Sqlite, &'static Reader<Sqlite>) -> Unbuilt, runtime: impl FnOnce(&Handle, u16) -> Arc<dyn Attach>) -> anyhow::Result<Node> {
         Node::open(s, schema, unbuilt, runtime)?.start()
     }
 
     /// Puts the daemon together, up to the store's change notice: the data directory's lock,
     /// the store, the queue's handle, the runtime made by `runtime` from it and the port the
     /// listener was bound to, the modules. `unbuilt` is given the store and chat.
-    pub fn open(s: Settings, schema: Schema, unbuilt: impl FnOnce(&'static Sqlite, &'static Chat<Sqlite>) -> Unbuilt, runtime: impl FnOnce(&Handle, u16) -> Arc<dyn Attach>) -> anyhow::Result<Opened> {
+    pub fn open(s: Settings, schema: Schema, unbuilt: impl FnOnce(&'static Sqlite, &'static Reader<Sqlite>) -> Unbuilt, runtime: impl FnOnce(&Handle, u16) -> Arc<dyn Attach>) -> anyhow::Result<Opened> {
         // The directory keeps others out of everything in it, whatever each file's own mode:
         // no process-wide mask is set, which the harness would inherit in the user's project.
         private_data(&s.data)?;
@@ -220,23 +220,28 @@ impl Node {
         let listener = std::net::TcpListener::bind(("127.0.0.1", s.port)).with_context(|| format!("127.0.0.1:{} cannot be listened on", s.port))?;
         listener.set_nonblocking(true).context("the listener cannot be made non-blocking")?;
         let port = listener.local_addr().context("the listener's address cannot be read")?.port();
-        let chat: &'static Chat<Sqlite> = leak(Chat::new(shared, |b: &Sqlite, v: &workriver_store::View<'_>, i: &IntentId| work::team_of(b, v, i).map(|r| r.map(|t| t.map(|(project, _)| project)))));
+        let team_of: TeamOf<Sqlite> = |b, v, i| work::team_of(b, v, i).map(|r| r.map(|t| t.map(|(project, _)| project)));
         let handle = Handle::new();
         let rt: &'static Arc<dyn Attach> = leak(runtime(&handle, port));
-        let un = unbuilt(b, chat);
+        // The modules not built yet read chat; the chat that posts writes deliveries through
+        // their objects.
+        let un = unbuilt(b, leak(Reader::<Sqlite>::reader(Arc::clone(&shared), team_of)));
         let me: &'static MachineId = leak(s.me.clone());
         let data: &'static Path = leak(s.data.clone());
         let here: &'static Here = leak(un.here);
         let facts: &'static AccessFacts<'static, Sqlite> = leak(AccessFacts { b });
-        let objects: &'static AgentObjects<'static, Sqlite> = leak(AgentObjects { b, me, others: un.others });
-        let notices: &'static delivery::ChatNotices<'static, Sqlite> = leak(delivery::ChatNotices { b, chat, facts });
-        let deliveries: &'static Deliveries<'static, Sqlite> = leak(Deliveries { b, chat, objects, notices, facts });
+        let things: &'static AgentThings<'static, Sqlite> = leak(AgentThings { b, others: un.others });
+        let chat: &'static Chat<Sqlite> = leak(Chat::<Sqlite>::new(shared, team_of, delivery::deliverer(b, things, facts)));
+        let notices: &'static delivery::ChatNotices<'static, Sqlite> = leak(delivery::ChatNotices { b, chat, facts, things });
+        let deliveries: &'static Deliveries<'static, Sqlite> = leak(Deliveries { b, chat, things, notices, facts });
         let runtime: &'static dyn Runtime = &**rt;
         let agents = Agents { b, here, data, runtime, chat, others: un.others, delivery: deliveries };
-        let work: &'static Work<'static, Sqlite> = leak(Work { b, here, others: un.work, posts: leak(work::ChatPosts { b, chat, deliveries }) });
-        let merges: &'static Merges<'static, Sqlite> = leak(Merges { b, here, posts: leak(crate::merges::ChatPosts { b, chat, deliveries }) });
+        let work: &'static Work<'static, Sqlite> = leak(Work { b, here, others: un.work, posts: leak(work::ChatPosts { b, chat }) });
+        let merges: &'static Merges<'static, Sqlite> = leak(Merges { b, here, posts: leak(crate::merges::ChatPosts { b, chat }) });
         let wake = handle.clone();
         agents::wake_on_commits(b, deliveries, Arc::new(move || wake.changed()));
+        let put = handle.clone();
+        agents::tell_on_commits(deliveries, Arc::new(move |e| put.put(e)));
         Ok(Opened { parts: Parts { b, me, data, here, chat, agents, deliveries, facts, work, merges }, handle, runtime: rt, listener, instance, timings: s.timings, lock })
     }
 
@@ -262,7 +267,7 @@ impl Opened {
         };
         let addr = listener.local_addr()?;
         let daemon = Daemon::start_on(handle.clone(), parts.agents, timings);
-        let entry = Arc::new(crate::http::Entry::new(parts, Arc::clone(rt), handle.clone(), instance.0, addr.port()));
+        let entry = Arc::new(crate::http::Entry::new(parts, Arc::clone(rt), instance.0, addr.port()));
         let (tx, rx) = tokio::sync::oneshot::channel::<()>();
         server.spawn(crate::http::serve(listener, entry, rx));
         Ok(Node { parts, handle, daemon, server: Some(server), shutdown: Some(tx), addr, _lock: lock })
@@ -274,7 +279,7 @@ impl Node {
         self.addr
     }
 
-    /// The queue's handle: the tests put `More` in it after a stop or a close, as a route will.
+    /// The queue's handle.
     pub fn handle(&self) -> &Handle {
         &self.handle
     }

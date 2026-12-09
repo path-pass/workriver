@@ -32,7 +32,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, TryAcquireError};
 
 use super::*;
 
@@ -53,13 +53,11 @@ pub struct Timings {
     pub pass_again: Duration,
     /// The first pause before a consumer is begun again; it doubles while it keeps failing.
     pub begin_again: Duration,
-    /// How many waiting inputs one pass examines at most ([`MOST_PER_PAGE`]).
-    pub page: u32,
 }
 
 impl Default for Timings {
     fn default() -> Timings {
-        Timings { observe_again: OBSERVE_AGAIN, pass_again: PASS_AGAIN, begin_again: Duration::from_millis(200), page: MOST_PER_PAGE }
+        Timings { observe_again: OBSERVE_AGAIN, pass_again: PASS_AGAIN, begin_again: Duration::from_millis(200) }
     }
 }
 
@@ -88,8 +86,6 @@ pub struct Queue {
     events: VecDeque<Queued>,
     /// The one "rows changed" pending, if any.
     wake: Wake,
-    /// The walk's continuation is in the queue (at most one).
-    walking: bool,
     /// Each connection's share of the queue.
     shares: HashMap<Conn, Arc<Semaphore>>,
     deadlines: HashMap<AgentId, Instant>,
@@ -170,9 +166,6 @@ impl Queue {
             // Cleared before the pass reads: a commit during it queues the next one.
             self.wake = Wake::None;
         }
-        if q.event == Event::WalkOn {
-            self.walking = false;
-        }
         Some(q.event)
     }
 
@@ -212,11 +205,6 @@ impl Queue {
         }
         for key in &h.launches_again {
             self.launches.insert(key.clone(), now + t.observe_again);
-        }
-        if h.walk_on && !self.walking {
-            // The walk goes on: not a change of rows, which the store's notice alone says.
-            self.walking = true;
-            self.events.push_back(Queued { event: Event::WalkOn, _share: None });
         }
         if h.pass_again {
             if self.wake == Wake::None {
@@ -373,8 +361,9 @@ impl Handle {
     pub async fn tell(&self, event: Event) {
         match conn_of(&event) {
             Some(conn) => {
-                let share = self.shared.share(conn).acquire_owned().await.ok();
-                self.shared.push(event, share);
+                // A share is this daemon's own and is never closed.
+                let share = self.shared.share(conn).acquire_owned().await.expect("a connection's share is never closed");
+                self.shared.push(event, Some(share));
             }
             None => self.put(event),
         }
@@ -389,7 +378,8 @@ impl Handle {
                     self.shared.push(event, Some(share));
                     Ok(())
                 }
-                Err(_) => Err(Box::new(event)),
+                Err(TryAcquireError::NoPermits) => Err(Box::new(event)),
+                Err(TryAcquireError::Closed) => unreachable!("a connection's share is never closed"),
             },
             None => {
                 self.put(event);
@@ -520,7 +510,13 @@ impl Drop for Daemon {
 fn conn_of(e: &Event) -> Option<Conn> {
     match e {
         Event::Connected { conn, .. } | Event::Frame { conn, .. } => Some(*conn),
-        _ => None,
+        Event::Disconnected { .. }
+        | Event::ChildExited { .. }
+        | Event::Changed
+        | Event::Look { .. }
+        | Event::LaunchDue { .. }
+        | Event::Swept(_)
+        | Event::Give { .. } => None,
     }
 }
 
@@ -537,7 +533,7 @@ where
             if shared.lock().stop {
                 return;
             }
-            match catch_unwind(AssertUnwindSafe(|| Consumer::begin_paged(&agents, t.page))) {
+            match catch_unwind(AssertUnwindSafe(|| Consumer::begin(&agents))) {
                 Ok(Ok((c, h))) => {
                     consumer = Some(c);
                     shared.begun.fetch_add(1, Ordering::SeqCst);
@@ -557,7 +553,7 @@ where
             }
         }
         let Some(event) = shared.next() else { return };
-        let pass = matches!(event, Event::Changed | Event::WalkOn);
+        let pass = matches!(event, Event::Changed);
         let c = consumer.as_mut().expect("a consumer has begun");
         match catch_unwind(AssertUnwindSafe(|| c.handle(&agents, event))) {
             Ok(h) => {
@@ -569,10 +565,6 @@ where
             }
             Err(_) => {
                 tracing::error!("the agents' consumer panicked; its queue and memory are dropped and it begins again");
-                // sidecar.md 3.5: a report whose unit panicked is counted like one that failed.
-                if catch_unwind(AssertUnwindSafe(|| c.panicked(&agents))).is_err() {
-                    tracing::error!("the count of the report the consumer panicked on is not written");
-                }
                 consumer = None;
                 restart(shared, &agents, &mut pause);
             }
@@ -583,7 +575,7 @@ where
 /// runtime.md 12.7: a daemon restart without the process ending, after a consumer's panic as
 /// it began or as it handled an event. The queue and its timers go whole and every
 /// connection is hung up, bound or not (each sidecar says `hello` again to the next
-/// consumer, which publishes what is owed from the rows); then a pause.
+/// consumer, which gives it every delivery not ended); then a pause.
 fn restart<B>(shared: &Shared, agents: &Agents<'static, B>, pause: &mut Duration)
 where
     B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore + 'static,
@@ -649,22 +641,5 @@ mod tests {
         q.after(&Handled { launches_again: vec![(a.clone(), 1)], ..Handled::default() }, &t, false, now);
         assert_eq!(q.take(now), None, "not before the pause");
         assert_eq!(q.take(now + t.observe_again), Some(Event::LaunchDue { agent: a, generation: 1 }));
-    }
-
-    #[test]
-    fn a_walk_goes_on_by_its_own_continuation_which_is_no_change_of_rows() {
-        let shared = Shared { state: Mutex::default(), ready: Condvar::new(), passes: AtomicU64::new(0), begun: AtomicU64::new(0) };
-        let t = Timings::default();
-        let walking = || Handled { walk_on: true, ..Handled::default() };
-        shared.after(walking(), &t, true);
-        shared.after(walking(), &t, true);
-        assert_eq!(shared.next(), Some(Event::WalkOn));
-        assert_eq!(shared.lock().events.len(), 0, "one continuation at most");
-        assert_eq!(shared.lock().wake, Wake::None, "no rows-changed pending");
-        // A commit meanwhile is a change of its own.
-        shared.after(walking(), &t, true);
-        shared.lock().changed();
-        assert_eq!(shared.next(), Some(Event::WalkOn));
-        assert_eq!(shared.next(), Some(Event::Changed));
     }
 }

@@ -2,70 +2,34 @@
 //! real sidecar core over a real file (the fake harness) in each sidecar's place: the frames
 //! go both ways as the daemon's queue and its connections would carry them.
 //!
-//! A table with one case per row of delivery.md 5.1 that a frame drives (frame → entry →
-//! row); one test per kind from its post to its end; the daemon's restart and a sidecar's
+//! A table with one case per line of delivery.md sections 5 and 8 that a frame drives
+//! (frame → entry → row); one test per kind from its post to its end; the daemon's restart and a sidecar's
 //! death in the middle; a held frame that waits for a record that is not there; a superseded connection.
 
 mod node;
 
 use node::daemon::*;
 
-use std::collections::HashMap;
 
 use node::deliver::thing;
-use serde_json::{Value, json};
+use serde_json::json;
 use workriver::access::Role;
 use workriver::agents::{self, AgentState, Event};
-use workriver::delivery::{self, Order, Reason, State};
+use workriver::delivery::{self, Order, State, reason};
 use workriver::ids::{AgentId, ThingId};
 use workriver_chat::{Recipient, Who};
 use workriver_sidecar::core::Input;
-use workriver_sidecar::protocol::{self as p, Decoded, ToDaemon};
+use workriver_sidecar::protocol::{self as p, ToDaemon};
 use workriver_unit::Backend;
 
-// ---- frame → entry → row: one case per row of delivery.md 5.1 ------------------------------
-
-#[test]
-fn row_21_an_echo_makes_a_message_effect_in_its_turn() {
-    let t = up();
-    let m = message(&t, "one");
-    started(&t, "h1");
-    t.line(&t.x(), json!({"t": "echo", "id": t.row(&m).action(), "turn": "h1"}));
-    assert_eq!(t.state(&m).0, State::Effect);
-    assert_eq!(t.row(&m).turn, Some(1));
-    assert_eq!(t.agent(&t.x()).state, AgentState::Working, "the same frame says the agent works");
-    t.no_failures();
-}
-
-#[test]
-fn row_21_used_after_the_echo_moves_nothing() {
-    let t = up();
-    let m = message(&t, "one");
-    started(&t, "h1");
-    t.line(&t.x(), json!({"t": "echo", "id": t.row(&m).action(), "turn": "h1"}));
-    t.line(&t.x(), json!({"t": "output", "turn": "h1", "text": "ok"}));
-    assert_eq!(t.state(&m).0, State::Effect);
-    t.no_failures();
-}
-
-#[test]
-fn a_turn_that_finished_without_output_judges_nothing_of_its_message() {
-    let t = up();
-    let m = message(&t, "one");
-    started(&t, "h1");
-    t.line(&t.x(), json!({"t": "echo", "id": t.row(&m).action(), "turn": "h1"}));
-    t.line(&t.x(), json!({"t": "ended", "turn": "h1", "how": "completed"}));
-    assert_eq!(t.state(&m), (State::Effect, None));
-    assert_eq!(t.agent(&t.x()).state, AgentState::Idle, "the turn's end makes the agent idle");
-    t.no_failures();
-}
+// ---- frame → entry → row: one case per line of delivery.md sections 5 and 8 ----------------
 
 #[test]
 fn row_14_a_refused_message_is_no_effect_refused() {
     let t = up();
     let m = message(&t, "one");
     t.line(&t.x(), json!({"t": "refused", "id": t.row(&m).action(), "error": "no"}));
-    assert_eq!(t.state(&m), (State::NoEffect, Some(Reason::Refused)));
+    assert_eq!(t.state(&m), (State::NotDone, Some(reason::REFUSED.to_string())));
     t.no_failures();
 }
 
@@ -77,51 +41,8 @@ fn row_13_an_answer_the_harness_took_is_effect() {
     // the number.
     t.line(&t.x(), json!({"t": "request", "req": 7, "turn": "h1", "kind": "command", "options": ["accept", "decline"]}));
     let seq = t.request(&t.x());
-    let a = t.order(&t.x(), 1, Order::Answer { request: seq, card: t.card() });
-    assert_eq!(t.state(&a).0, State::Handed);
-    t.line(&t.x(), json!({"t": "proved", "instance": 1}));
-    assert_eq!(t.state(&a).0, State::Effect);
-    t.no_failures();
-}
-
-#[test]
-fn row_9_a_request_that_settled_makes_the_answer_that_waits_for_it_moot() {
-    let t = up();
-    started(&t, "h1");
-    t.line(&t.x(), json!({"t": "request", "req": 1, "turn": "h1", "kind": "command", "options": ["accept", "decline"]}));
-    let seq = t.request(&t.x());
-    // The connection is gone: the answer arrives and waits.
-    let conn = t.consumer.borrow().bound(&t.x()).unwrap().0;
-    {
-        let mut cars = t.cars.borrow_mut();
-        let car = cars.get_mut(&t.x()).unwrap();
-        car.conn = None;
-        car.reconnects = false;
-        car.r.step(Input::Disconnected);
-        // The harness settles the request by itself meanwhile.
-        car.r.harness(json!({"t": "resolved", "req": 1}));
-    }
-    t.tell(Event::Disconnected { conn });
-    let a = t.order(&t.x(), 1, Order::Answer { request: seq, card: t.card() });
-    assert_eq!(t.state(&a).0, State::Waiting);
-    // It says `hello` again; its `pending_settled` comes from the position.
-    t.cars.borrow_mut().get_mut(&t.x()).unwrap().reconnects = true;
-    t.run();
-    assert_eq!(t.state(&a), (State::Moot, Some(Reason::RequestEnded)));
-    t.no_failures();
-}
-
-#[test]
-fn row_9_an_answer_to_a_request_not_open_waits_until_its_generation_ends() {
-    let t = up();
-    started(&t, "h1");
-    t.line(&t.x(), json!({"t": "request", "req": 1, "turn": "h1", "kind": "command", "options": ["accept", "decline"]}));
-    let seq = t.request(&t.x());
-    t.line(&t.x(), json!({"t": "resolved", "req": 1}));
-    let a = t.order(&t.x(), 1, Order::Answer { request: seq, card: t.card() });
-    assert_eq!(t.state(&a).0, State::Waiting, "its request is not open: no take hands it (B1)");
-    t.kill(&t.x());
-    assert_eq!(t.state(&a), (State::Moot, Some(Reason::RequestEnded)), "the harness of its generation is gone");
+    let a = t.order(&t.x(), 1, Order::Answer { request: seq });
+    assert_eq!(t.state(&a).0, State::Effect, "written whole, with no reply to come");
     t.no_failures();
 }
 
@@ -131,9 +52,7 @@ fn row_21_a_stop_interrupts_its_turn_and_is_effect() {
     started(&t, "h1");
     assert_eq!(t.agent(&t.x()).turn, 1);
     let tl = &t.crew.team.tl;
-    let (stopping, more) = t.ag().stop_turn(tl, &t.x(), 1, 1).unwrap();
-    assert!(matches!(stopping, agents::Stopping::Waits(_)), "{stopping:?}");
-    t.tell(Event::More { agents: more.into_iter().collect() });
+    let stopping = t.ag().stop_turn(tl, &t.x(), 1, 1).unwrap();
     t.run();
     let s = t.k.w.n.b.read(|v| {
         let mut st = v.conn().prepare("SELECT thing_id FROM delivery WHERE kind = 'stop'").unwrap();
@@ -141,6 +60,7 @@ fn row_21_a_stop_interrupts_its_turn_and_is_effect() {
         Ok::<_, workriver_unit::Fault>(s)
     });
     let s = ThingId::parse(&s.unwrap()[0]).unwrap();
+    assert_eq!(stopping.0, t.row(&s).action(), "the stop waits under its row's id");
     t.line(&t.x(), json!({"t": "interrupted", "turn": "h1"}));
     assert_eq!(t.state(&s).0, State::Effect, "the interrupt was written");
     t.line(&t.x(), json!({"t": "ended", "turn": "h1", "how": "interrupted"}));
@@ -151,9 +71,8 @@ fn row_21_a_stop_interrupts_its_turn_and_is_effect() {
 #[test]
 fn row_13_a_close_ends_by_closed_and_closes_the_row() {
     let t = up();
-    let (accepted, more) = t.ag().close(&t.crew.team.tl, &t.x(), 1).unwrap();
+    let accepted = t.ag().close(&t.crew.team.tl, &t.x(), 1).unwrap();
     assert_eq!(accepted, agents::CloseAccepted::Waits);
-    t.tell(Event::More { agents: more.into_iter().collect() });
     t.run();
     let raw = t.k.w.n.raw();
     let c: String = raw.query_row("SELECT thing_id FROM delivery WHERE kind = 'close'", [], |r| r.get(0)).unwrap();
@@ -165,34 +84,21 @@ fn row_13_a_close_ends_by_closed_and_closes_the_row() {
 }
 
 #[test]
-fn row_16_and_9_a_message_waiting_when_a_close_arrives_is_moot_agent_closed() {
-    let t = up();
-    let first = message(&t, "one");
-    let second = t.post(t.lead(), &t.x(), "two");
-    assert_eq!(t.state(&second).0, State::Waiting, "one message at a time");
-    let (_, more) = t.ag().close(&t.crew.team.tl, &t.x(), 1).unwrap();
-    t.tell(Event::More { agents: more.into_iter().collect() });
-    t.run();
-    assert_eq!(t.state(&second), (State::Moot, Some(Reason::AgentClosed)));
-    assert!(matches!(t.state(&first).0, State::Unknown | State::NoEffect | State::Moot), "{:?}", t.state(&first));
-    t.no_failures();
-}
-
-#[test]
 fn a_frame_below_the_position_changes_nothing_and_the_position_moves_with_each_entry() {
     let t = up();
     let m = message(&t, "one");
     started(&t, "h1");
     let (g, at) = t.position(&t.x()).expect("a position");
     assert_eq!(g, 1);
-    t.line(&t.x(), json!({"t": "echo", "id": t.row(&m).action(), "turn": "h1"}));
+    t.line(&t.x(), json!({"t": "output", "turn": "h1", "text": "ok"}));
+    t.line(&t.x(), json!({"t": "ended", "turn": "h1", "how": "completed"}));
     let (_, after) = t.position(&t.x()).unwrap();
-    assert!(after > at, "the echo's event moved the position: {at} → {after}");
+    assert!(after > at, "the turn's end moved the position: {at} → {after}");
     // The same frames again (a sidecar that sends from an earlier position): nothing moves.
     let conn = t.consumer.borrow().bound(&t.x()).unwrap().0;
     let again: Vec<ToDaemon> = t.rig(&t.x(), |r| r.sent.iter().filter(|f| f.seq().is_some()).cloned().collect());
     for f in again {
-        t.tell(Event::Frame { conn, frame: Decoded::Known(f) });
+        t.tell(Event::Frame { conn, frame: f });
     }
     t.run();
     assert_eq!(t.state(&m).0, State::Effect);
@@ -212,21 +118,10 @@ fn a_frame_of_a_superseded_connection_changes_nothing() {
     assert_ne!(old, new);
     let m = message(&t, "one");
     let action = t.row(&m).action();
-    t.tell(Event::Frame { conn: old, frame: Decoded::Known(ToDaemon::Outcome { seq: 10_000, action, how: p::How::Refused, again: false }) });
+    t.tell(Event::Frame { conn: old, frame: ended(action, p::EntryResult::NotDone, Some(reason::REFUSED), None) });
     t.run();
-    assert_eq!(t.state(&m).0, State::Handed, "a frame of the old connection is no report");
+    assert_eq!(t.state(&m).0, State::Begun, "a frame of the old connection is no report");
     assert_eq!(t.consumer.borrow().bound(&t.x()).unwrap().0, new);
-}
-
-#[test]
-fn an_unknown_frame_moves_the_position_only() {
-    let t = up();
-    let conn = t.consumer.borrow().bound(&t.x()).unwrap().0;
-    let at = t.position(&t.x()).map_or(0, |p| p.1);
-    t.tell(Event::Frame { conn, frame: Decoded::Unknown { method: Some("later".into()), seq: Some(at + 1) } });
-    t.run();
-    assert_eq!(t.position(&t.x()), Some((1, at + 1)));
-    t.no_failures();
 }
 
 // ---- one test per kind, from its post to its end -----------------------------------------
@@ -244,7 +139,7 @@ fn a_message_from_its_post_to_effect() {
     assert_eq!(t.state(&m).0, State::Effect);
     // The next message goes once the first is taken.
     let n = message(&t, "and the next");
-    assert_eq!(t.state(&n).0, State::Handed);
+    assert_eq!(t.state(&n).0, State::Begun);
     t.no_failures();
 }
 
@@ -259,7 +154,7 @@ fn messages_wait_while_one_is_in_progress_and_more_hands_the_next() {
     t.line(&t.x(), json!({"t": "output", "turn": "h1", "text": "ok"}));
     t.line(&t.x(), json!({"t": "ended", "turn": "h1", "how": "completed"}));
     assert_eq!(t.state(&first).0, State::Effect);
-    assert_eq!(t.state(&second).0, State::Handed, "the sidecar's next take hands the second");
+    assert_eq!(t.state(&second).0, State::Begun, "the sidecar's next take hands the second");
     t.no_failures();
 }
 
@@ -299,45 +194,10 @@ fn frames_sent_while_the_daemon_was_down_are_applied_from_the_position() {
     t.m.out.lock().unwrap().clear();
     t.begin();
     t.run();
-    assert_eq!(t.state(&m).0, State::Handed, "nothing is known before the sidecar binds");
+    assert_eq!(t.state(&m).0, State::Begun, "nothing is known before the sidecar binds");
     t.cars.borrow_mut().get_mut(&t.x()).unwrap().reconnects = true;
     t.run();
     assert_eq!(t.state(&m).0, State::Effect, "the events above the position are sent and applied");
-    t.no_failures();
-}
-
-#[test]
-fn the_sidecar_dies_with_a_message_handed_and_it_is_unknown() {
-    let t = up();
-    let m = message(&t, "one");
-    t.kill(&t.x());
-    assert_eq!(t.agent(&t.x()).state, AgentState::Stopped);
-    assert_eq!(t.state(&m).0, State::Unknown, "row 17: not knowable");
-    t.no_failures();
-}
-
-#[test]
-fn a_stopped_harness_ends_what_was_handed_to_its_start_unknown_and_its_sender_is_told_once() {
-    // delivery.md 5.1, the start: the sidecar's own `stopped` is the start's end, one entry
-    // with a death. The keeper handed a message, the sidecar has not read the ask, and the
-    // harness exits: in the unit that applies `stopped` the message is `unknown` (row 17) and
-    // its sender told (row 24), once; then a new start may be claimed.
-    let t = up();
-    let x = t.x();
-    let told = || t.k.w.n.raw().query_row("SELECT count(*) FROM message WHERE record_kind = 'delivery_failed'", [], |r| r.get::<_, i64>(0)).unwrap();
-    t.hold.set(true);
-    let m = t.post(t.lead(), &x, "one");
-    assert_eq!(t.state(&m).0, State::Handed);
-    assert_eq!(t.rig(&x, |r| r.prompt_writes(&t.row(&m).action())), 0, "the ask is not read");
-    t.harness_ends(&x);
-    assert_eq!(t.agent(&x).state, AgentState::Stopped);
-    assert!(t.consumer.borrow().bound(&x).is_some(), "its sidecar is still bound: no death is observed");
-    assert_eq!(t.state(&m).0, State::Unknown, "row 17, at `stopped`");
-    assert_eq!(told(), 1, "row 24");
-    t.tell(Event::Changed);
-    t.run();
-    assert_eq!(told(), 1, "told once");
-    assert_eq!(t.ag().resume(&t.crew.team.tl, &x).unwrap(), 2, "nothing handed holds the start");
     t.no_failures();
 }
 
@@ -357,7 +217,7 @@ fn the_sidecar_dies_with_frames_it_never_sent_and_nothing_is_judged_from_them() 
         car.r.harness(json!({"t": "output", "turn": "h1", "text": "ok"}));
     }
     t.kill(&t.x());
-    assert_eq!(t.state(&m).0, State::Unknown, "row 17: the echo and the output in its file are not read");
+    assert_eq!(t.state(&m).0, State::Begun, "nobody ends what a dead start began: its next start does (R7)");
     t.no_failures();
 }
 
@@ -375,32 +235,12 @@ fn a_message_not_yet_handed_waits_for_the_next_start_when_its_start_dies() {
 }
 
 #[test]
-fn both_die_the_daemon_and_the_sidecar_and_the_new_daemon_settles_the_dead_generation() {
-    let t = up();
-    let m = message(&t, "one");
-    {
-        let mut cars = t.cars.borrow_mut();
-        let car = cars.get_mut(&t.x()).unwrap();
-        car.gone = true;
-        car.conn = None;
-    }
-    t.m.dead.lock().unwrap().insert((t.x(), 1));
-    t.m.out.lock().unwrap().clear();
-    t.begin();
-    t.run();
-    assert_eq!(t.agent(&t.x()).state, AgentState::Stopped);
-    assert_eq!(t.state(&m).0, State::Unknown);
-    t.no_failures();
-}
-
-#[test]
 fn a_close_of_a_generation_that_died_is_the_daemons_and_ends_when_swept() {
     let t = up();
     t.cars.borrow_mut().get_mut(&t.x()).unwrap().reconnects = false;
     t.kill(&t.x());
-    let (accepted, more) = t.ag().close(&t.crew.team.tl, &t.x(), 1).unwrap();
+    let accepted = t.ag().close(&t.crew.team.tl, &t.x(), 1).unwrap();
     assert_eq!(accepted, agents::CloseAccepted::Waits);
-    t.tell(Event::More { agents: more.into_iter().collect() });
     t.tell(Event::Look { agent: t.x() });
     t.run();
     let raw = t.k.w.n.raw();
@@ -427,12 +267,52 @@ fn a_deadline_of_an_agent_with_no_sidecar_observes_it() {
     t.no_failures();
 }
 
+/// The pass reads its rows again after its reactions; a failure of that read is the first
+/// read's failure (logged, the pass again), never the rows from before the reactions. Here
+/// the manager's recovery (a reaction) brings in a row whose id does not read. Red: no
+/// failure, the stale rows taken.
+#[test]
+fn a_failed_read_of_the_pass_s_rows_after_its_reactions_runs_the_pass_again() {
+    let t = up();
+    let m = t.k.w.manager.id.clone();
+    let raw = t.k.w.n.raw();
+    raw.execute("UPDATE agent SET state = 'stopped' WHERE id = ?1", [m.as_str()]).unwrap();
+    raw.execute_batch(&format!(
+        "CREATE TRIGGER unreadable AFTER UPDATE ON agent WHEN NEW.id = '{m}' AND NEW.generation = 2 BEGIN
+            INSERT OR IGNORE INTO agent SELECT 'not an id', created_at, updated_at, project_id, intent_id, 'worker', machine_id, name, harness, model, dir,
+                runs_model, runs_version, session, generation, turn, state, state_since, unusable_reason, unusable_since, started_by,
+                closed_generation, close_outcome, start_error, launch_try, blind_task_id, ended_turn FROM agent WHERE id = NEW.id;
+         END"
+    ))
+    .unwrap();
+    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::Changed);
+    assert_eq!(t.agent(&m).generation, 2, "recovered: the reaction ran after the first read");
+    assert!(h.failures.iter().any(|f| f.starts_with("the pass's rows")), "{:?}", h.failures);
+    assert!(h.pass_again);
+}
+
+/// A report of a bound agent whose row is not there cannot be applied: a fault, logged, and
+/// the binding ends (sidecar.md 3.5), never applied as nothing with the binding left up. Red:
+/// the frame passed over and the binding kept.
+#[test]
+fn a_report_of_a_bound_agent_whose_row_is_gone_is_a_fault_and_ends_the_binding() {
+    let t = up();
+    let x = t.x();
+    assert!(t.consumer.borrow().bound(&x).is_some());
+    let raw = t.k.w.n.raw();
+    raw.execute("DELETE FROM agent WHERE id = ?1", [x.as_str()]).unwrap();
+    let conn = t.consumer.borrow().bound(&x).unwrap().0;
+    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::Frame { conn, frame: ToDaemon::Compacted { seq: 100 } });
+    assert!(h.failures.iter().any(|f| f.contains(x.as_str())), "a fault that names the agent: {:?}", h.failures);
+    assert!(t.consumer.borrow().bound(&x).is_none(), "the binding ends");
+}
+
 #[test]
 fn a_frame_whose_entry_waits_for_a_stream_is_held_with_those_after_it_until_the_store_changes() {
     let t = up();
     let y = t.crew.y.id.clone();
     let m = t.post(Who::Agent { id: y.clone(), role: Role::Worker }, &t.x(), "from y");
-    assert_eq!(t.state(&m).0, State::Handed);
+    assert_eq!(t.state(&m).0, State::Begun);
     // The sender's row is not here: the stream that brings it is behind (data.md 5.5).
     let raw = t.k.w.n.raw();
     raw.execute_batch("CREATE TABLE IF NOT EXISTS stand_away AS SELECT * FROM agent WHERE 0").unwrap();
@@ -444,7 +324,7 @@ fn a_frame_whose_entry_waits_for_a_stream_is_held_with_those_after_it_until_the_
     t.line(&t.x(), json!({"t": "refused", "id": t.row(&m).action(), "error": "no"}));
     let held = t.consumer.borrow().held(&t.x());
     assert!(held >= 1);
-    assert_eq!(t.state(&m).0, State::Handed);
+    assert_eq!(t.state(&m).0, State::Begun);
     assert_eq!(t.position(&t.x()), at, "the position did not move");
     // A frame after it waits behind it, what it says of the agent too.
     started(&t, "h1");
@@ -456,370 +336,20 @@ fn a_frame_whose_entry_waits_for_a_stream_is_held_with_those_after_it_until_the_
     t.tell(Event::Changed);
     t.run();
     assert_eq!(t.consumer.borrow().held(&t.x()), 0);
-    assert_eq!(t.state(&m), (State::NoEffect, Some(Reason::Refused)));
+    assert_eq!(t.state(&m), (State::NotDone, Some(reason::REFUSED.to_string())));
     let after = t.agent(&t.x());
     assert_eq!((after.state, after.turn), (AgentState::Working, before.turn + 1), "the turn's end, then the next turn, in order");
     assert!(t.position(&t.x()).unwrap().1 > at.unwrap().1);
     t.no_failures();
 }
 
-// ---- random histories through the consumer -----------------------------------------------
-
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-    fn below(&mut self, n: usize) -> usize {
-        (self.next() % n as u64) as usize
-    }
-    fn chance(&mut self, percent: u64) -> bool {
-        self.next() % 100 < percent
-    }
-}
-
-/// One delivery row as the store holds it, read behind the module's back.
-#[derive(Clone, Debug, PartialEq)]
-struct Snap {
-    kind: delivery::Kind,
-    state: State,
-    agent: Option<String>,
-    generation: Option<u32>,
-    turn: Option<u32>,
-    request: Option<i64>,
-}
-
-fn snapshot(t: &T) -> std::collections::BTreeMap<String, Snap> {
-    node::store::deliveries(&t.k.w.n.raw())
-        .into_iter()
-        .map(|r| {
-            (r.thing, Snap {
-                kind: delivery::Kind::from_code(&r.kind).unwrap(),
-                state: State::from_code(&r.state).unwrap(),
-                agent: r.agent,
-                generation: r.generation,
-                turn: r.turn,
-                request: r.request,
-            })
-        })
-        .collect()
-}
-
-/// The object a delivery's exclusion is about (B1): a message's agent; an answer's request,
-/// a stop's turn, a close's generation, each of its agent.
-type Object = (Option<String>, delivery::Kind, Option<u32>, Option<u32>, Option<i64>);
-
-fn is_end(s: State) -> bool {
-    matches!(s, State::Effect | State::NoEffect | State::Unknown | State::TakenBack | State::Moot)
-}
-
-fn in_progress(s: State) -> bool {
-    s == State::Handed
-}
-
-/// What the test plays of one agent's harness.
-#[derive(Default)]
-struct Play {
-    /// The harness turn running, by its name's number.
-    turn: u32,
-    running: bool,
-    /// Requests the harness opened and did not settle: (its id, the sidecar's `seq`).
-    open: Vec<(u64, u64)>,
-    req: u64,
-}
-
-struct History {
-    t: T,
-    rng: Rng,
-    checked: usize,
-    doc: Vec<node::doc::DocRow>,
-    play: HashMap<(AgentId, u32), Play>,
-    before: std::collections::BTreeMap<String, Snap>,
-    log: Vec<String>,
-}
-
-impl History {
-    fn agents(&self) -> Vec<AgentId> {
-        vec![self.t.crew.x.id.clone(), self.t.crew.y.id.clone()]
-    }
-
-    fn live(&self, a: &AgentId) -> Option<u32> {
-        self.t.cars.borrow().get(a).filter(|c| !c.gone && c.r.exited.is_none()).map(|c| c.g)
-    }
-
-    fn line(&mut self, a: &AgentId, v: Value) {
-        self.log.push(format!("{a}: {v}"));
-        self.t.line(a, v);
-    }
-
-    fn step(&mut self) {
-        let agents = self.agents();
-        let a = agents[self.rng.below(agents.len())].clone();
-        let t = &self.t;
-        match self.rng.below(18) {
-            0..=2 => {
-                self.log.push(format!("post to {a}"));
-                t.post(t.lead(), &a, "work");
-            }
-            3..=10 => {
-                let Some(g) = self.live(&a) else { return };
-                let p = self.play.entry((a.clone(), g)).or_default();
-                let unechoed: Vec<String> = t.rig(&a, |r| {
-                    r.written.iter().filter(|(v, _)| v["t"] == "prompt").map(|(v, _)| v["id"].as_str().unwrap().to_string()).filter(|id| !r.sent.iter().any(|f| matches!(f, ToDaemon::Outcome { action, .. } if action == id))).collect()
-                });
-                let turn = |p: &Play| format!("h{}", p.turn);
-                let v = match self.rng.below(8) {
-                    // The harness takes the first prompt written: a turn, then its echo.
-                    0 | 1 if !unechoed.is_empty() => {
-                        if !p.running {
-                            p.turn += 1;
-                            p.running = true;
-                            let v = json!({"t": "started", "turn": turn(p)});
-                            self.line(&a, v);
-                        }
-                        let p = self.play.get_mut(&(a.clone(), g)).unwrap();
-                        json!({"t": "echo", "id": unechoed[0], "turn": turn(p)})
-                    }
-                    0 if !p.running => {
-                        p.turn += 1;
-                        p.running = true;
-                        json!({"t": "started", "turn": turn(p)})
-                    }
-                    2 if p.running => json!({"t": "output", "turn": turn(p), "text": "ok"}),
-                    3 | 4 if p.running => {
-                        p.running = false;
-                        p.open.clear();
-                        let how = if self.rng.chance(70) { "completed" } else { "interrupted" };
-                        json!({"t": "ended", "turn": turn(p), "how": how})
-                    }
-                    5 if !unechoed.is_empty() => json!({"t": "refused", "id": unechoed[0], "error": "no"}),
-                    6 if p.running => {
-                        p.req += 1;
-                        // Its ids are not the adapter's numbers, which are the place among
-                        // the request lines of the generation (`p.req`).
-                        let (req, h) = (p.req + 100, turn(p));
-                        let v = json!({"t": "request", "req": req, "turn": h, "kind": "command", "options": ["accept", "decline"]});
-                        self.line(&a, v);
-                        let seq = self.t.request(&a);
-                        self.play.get_mut(&(a.clone(), g)).unwrap().open.push((req, seq));
-                        return;
-                    }
-                    7 if !p.open.is_empty() => {
-                        // A proof also of a request no answer was written to: the request's
-                        // number is its place among the request lines given (`req - 100`).
-                        let (req, _) = p.open.remove(0);
-                        if self.rng.chance(50) { json!({"t": "proved", "instance": req - 100}) } else { json!({"t": "resolved", "req": req}) }
-                    }
-                    _ => return,
-                };
-                self.line(&a, v);
-            }
-            11 => {
-                // An answer to an open request, as `inputs` arrives it.
-                let Some(g) = self.live(&a) else { return };
-                let Some(&(_, seq)) = self.play.get(&(a.clone(), g)).and_then(|p| p.open.first()) else { return };
-                self.log.push(format!("answer {a} {seq}"));
-                let card = t.card();
-                t.order(&a, g, Order::Answer { request: seq, card });
-            }
-            12 => {
-                let row = t.agent(&a);
-                if !matches!(row.state, AgentState::Working | AgentState::Blocked) {
-                    return;
-                }
-                self.log.push(format!("stop {a} turn {}", row.turn));
-                if let Ok((_, more)) = t.ag().stop_turn(&t.crew.team.tl, &a, row.generation, row.turn) {
-                    t.tell(Event::More { agents: more.into_iter().collect() });
-                    t.run();
-                }
-            }
-            13 if self.rng.chance(30) => {
-                let row = t.agent(&a);
-                self.log.push(format!("close {a} g{}", row.generation));
-                if let Ok((_, more)) = t.ag().close(&t.crew.team.tl, &a, row.generation) {
-                    t.tell(Event::More { agents: more.into_iter().collect() });
-                    t.run();
-                }
-            }
-            14 => {
-                if self.live(&a).is_some() && self.rng.chance(40) {
-                    self.log.push(format!("kill {a}"));
-                    t.kill(&a);
-                } else if t.agent(&a).state == AgentState::Stopped {
-                    self.log.push(format!("resume {a}"));
-                    if t.ag().resume(&t.crew.team.tl, &a).is_ok() {
-                        t.tell(Event::Changed);
-                        t.run();
-                    }
-                }
-            }
-            15 => {
-                // The connection drops; the sidecar says `hello` again.
-                let conn = t.consumer.borrow().bound(&a).map(|b| b.0);
-                let Some(conn) = conn else { return };
-                self.log.push(format!("drop {a}"));
-                {
-                    let mut cars = t.cars.borrow_mut();
-                    let car = cars.get_mut(&a).unwrap();
-                    car.conn = None;
-                    car.r.step(Input::Disconnected);
-                }
-                t.tell(Event::Disconnected { conn });
-                t.run();
-            }
-            16 if self.rng.chance(40) => {
-                self.log.push("restart".into());
-                t.restart();
-            }
-            _ => {
-                self.log.push(format!("deadline {a}"));
-                t.deadline(&a);
-            }
-        }
-    }
-
-    fn check(&mut self) {
-        let t = &self.t;
-        let now = snapshot(t);
-        let fail = |what: String| -> ! {
-            for l in &self.log {
-                eprintln!("{l}");
-            }
-            panic!("{what}");
-        };
-        let moves = self.t.k.moves_after(self.checked);
-        for (thing, kind, from, to) in &moves {
-            if !self.doc.iter().any(|row| node::doc::arrow(row, *kind, *from, *to)) {
-                fail(format!("[table] {thing} {kind:?}: {from:?} → {to:?}"));
-            }
-        }
-        self.checked += moves.len();
-        for (key, row) in &now {
-            let was = self.before.get(key);
-            let from = was.map(|w| w.state);
-            if from != Some(row.state) {
-                // 1: what is known only grows.
-                if let Some(f) = from.filter(|f| is_end(*f))
-                    && !(f == State::Unknown && row.state == State::Effect)
-                {
-                    fail(format!("[grows] {key:?}: {f:?} → {:?}", row.state));
-                }
-            }
-        }
-        // 4: among the deliveries of one kind on one object at most one is in progress.
-        let mut busy: HashMap<Object, usize> = HashMap::new();
-        for r in now.values().filter(|r| in_progress(r.state)) {
-            let o = match r.kind {
-                delivery::Kind::Message => (r.agent.clone(), r.kind, None, None, None),
-                delivery::Kind::Answer => (r.agent.clone(), r.kind, r.generation, None, r.request),
-                delivery::Kind::Stop => (r.agent.clone(), r.kind, r.generation, r.turn, None),
-                delivery::Kind::Close => (r.agent.clone(), r.kind, r.generation, None, None),
-            };
-            *busy.entry(o.clone()).or_default() += 1;
-            if busy[&o] > 1 {
-                fail(format!("[exclusion] {o:?}"));
-            }
-        }
-        // 2: nothing is written to a harness twice, whatever the generation.
-        if let Some((a, n)) = t.writes.borrow().iter().find(|(_, n)| **n > 1) {
-            fail(format!("[once] {a} written {n} times"));
-        }
-        // No handling failed.
-        if !t.failures.borrow().is_empty() {
-            fail(format!("[failures] {:?}", t.failures.borrow()));
-        }
-        // 10: a start known dead and settled holds nothing handed: every handed row is the
-        // present start's.
-        for a in self.agents() {
-            let row = t.agent(&a);
-            if t.consumer.borrow().bound(&a).is_none()
-                && matches!(row.state, AgentState::Stopped | AgentState::Closed)
-                && let Some((k, r)) = now.iter().find(|(_, r)| r.agent.as_deref() == Some(a.as_str()) && in_progress(r.state))
-            {
-                fail(format!("[dead] {k:?} {r:?} in progress for the dead generation {} of {a}", row.generation));
-            }
-            // Liveness: a bound, idle agent with nothing in progress takes the first message
-            // that waits for it.
-            if t.consumer.borrow().bound(&a).is_some_and(|(_, g)| g == row.generation) && row.state == AgentState::Idle {
-                let mine = |r: &&Snap| r.agent.as_deref() == Some(a.as_str()) && r.kind == delivery::Kind::Message;
-                if !now.values().filter(mine).any(|r| in_progress(r.state)) && now.values().filter(mine).any(|r| r.state == State::Waiting) {
-                    fail(format!("[live] a message waits for the idle agent {a}"));
-                }
-            }
-        }
-        self.before = now;
-    }
-}
-
-fn history(seed: u64, steps: usize) {
-    let t = up();
-    t.sidecar(&t.crew.y.id, 1);
-    t.run();
-    let mut h = History { t, rng: Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1), checked: 0, doc: node::doc::rows(), play: HashMap::new(), before: Default::default(), log: Vec::new() };
-    h.log.push(format!("seed {seed}"));
-    h.check();
-    for _ in 0..steps {
-        h.step();
-        h.check();
-    }
-    if std::env::var("CONSUMER_TALLY").is_ok() {
-        let mut tally: std::collections::BTreeMap<String, usize> = Default::default();
-        for r in h.before.values() {
-            *tally.entry(format!("{:?} {:?}", r.kind, r.state)).or_default() += 1;
-        }
-        let kinds: std::collections::BTreeMap<String, usize> = h.log.iter().fold(Default::default(), |mut m, l| {
-            *m.entry(l.split_whitespace().next().unwrap_or("").to_string()).or_default() += 1;
-            m
-        });
-        eprintln!("seed {seed}: {tally:?}\n  steps {kinds:?}\n  generations x={} y={}", h.t.agent(&h.t.crew.x.id).generation, h.t.agent(&h.t.crew.y.id).generation);
-    }
-}
-
-fn env(name: &str, default: usize) -> usize {
-    std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
-}
-
-#[test]
-fn the_history_reconnects_and_collects_agents_in_a_stable_order() {
-    let t = up();
-    let x = t.x();
-    let y = t.crew.y.id.clone();
-    t.sidecar(&y, 1);
-    t.run();
-    t.restart_quiet();
-    t.carry_out();
-    t.collect();
-    let connections: Vec<_> = t.queue.borrow().iter().filter_map(|e| match e {
-        Event::Connected { conn, agent, .. } => Some((agent.clone(), conn.0)),
-        _ => None,
-    }).collect();
-    assert_eq!(connections.iter().map(|(agent, _)| agent).collect::<Vec<_>>(), [&x, &y]);
-    assert!(connections[0].1 < connections[1].1);
-}
-
-/// `CONSUMER_SEED=<n>` replays one history; `CONSUMER_SEEDS`, `CONSUMER_STEPS` set how many
-/// and how long.
-#[test]
-fn random_histories_through_the_consumer_keep_the_invariants() {
-    if let Some(seed) = std::env::var("CONSUMER_SEED").ok().and_then(|v| v.parse().ok()) {
-        return history(seed, env("CONSUMER_STEPS", 80));
-    }
-    for seed in 1..=env("CONSUMER_SEEDS", 8) as u64 {
-        history(seed, env("CONSUMER_STEPS", 80));
-    }
-}
-
 // ---- no fence: a close arrived and not withdrawn is the keeper's own rows -------------------
 
-/// The close deliveries of `a`: (state, the start counter its arrival recorded).
-fn closes(t: &T, a: &AgentId) -> Vec<(State, Option<i64>)> {
+/// The states of the close deliveries of `a`, in the order they arrived.
+fn closes(t: &T, a: &AgentId) -> Vec<State> {
     let raw = t.k.w.n.raw();
-    let mut st = raw.prepare("SELECT state, closed_try FROM delivery WHERE kind = 'close' AND agent_id = ?1 ORDER BY no").unwrap();
-    st.query_map([a.as_str()], |r| Ok((State::from_code(&r.get::<_, String>(0)?).unwrap(), r.get(1)?))).unwrap().map(Result::unwrap).collect()
+    let mut st = raw.prepare("SELECT state FROM delivery WHERE kind = 'close' AND agent_id = ?1 ORDER BY no").unwrap();
+    st.query_map([a.as_str()], |r| Ok(State::from_code(&r.get::<_, String>(0)?).unwrap())).unwrap().map(Result::unwrap).collect()
 }
 
 #[test]
@@ -833,43 +363,78 @@ fn the_page_service_stop_closes_its_manager() {
     assert_eq!(t.agent(&manager).closed_generation, None, "no fence is written at arrival");
     // Run again, it closes none twice.
     let r = t.ag().stop_managers(true).unwrap();
-    assert!(r.iter().all(|(_, r)| r.as_ref().is_ok_and(Option::is_none)), "{r:?}");
+    assert!(r.iter().all(|(_, r)| r.as_ref().is_ok_and(|closed| !closed)), "{r:?}");
     assert_eq!(closes(&t, &manager).len(), 1);
 }
 
-/// X12 with data.md 2 (services.md 11.3 step 1): a project's manager is claimed only on the
-/// machine the project's `machine_id` names, and the claim takes the agent's machine from the
-/// project.
+/// The machine the user moves a manager to (W2a), with its own data directory, over the one
+/// store: `agents` as that machine runs it.
+struct There {
+    here: workriver::projects::Here,
+    data: tempfile::TempDir,
+}
+
+impl There {
+    fn new() -> There {
+        let me = workriver::ids::MachineId::parse("0193a000-0000-7000-8000-0000000000ee").unwrap();
+        There { here: workriver::projects::Here { me }, data: tempfile::TempDir::new().unwrap() }
+    }
+
+    fn ag<'a>(&'a self, t: &'a T) -> agents::Agents<'a, workriver_store::Sqlite> {
+        agents::Agents { here: &self.here, data: self.data.path(), ..t.ag() }
+    }
+
+    /// W2a, as its unit writes it: the manager's `machine_id` this machine, its `session`
+    /// emptied (data.md 2; decision 185).
+    fn moved(&self, t: &T, manager: &AgentId) {
+        t.k.w.n.raw().execute("UPDATE agent SET machine_id = ?1, session = NULL WHERE id = ?2", [self.here.me.as_str(), manager.as_str()]).unwrap();
+    }
+}
+
+fn manager_dir(data: &std::path::Path, project: &workriver::ids::ProjectId) -> String {
+    workriver::projects::manager_dir(data, project).display().to_string()
+}
+
+/// X12 with data.md 2 and permissions.md W2a: a manager is claimed by the machine its row
+/// names, which the user moves, not by its project's; and its start works where the claiming
+/// machine's data puts it, never at the path of a start on another machine.
 #[test]
-fn a_manager_is_claimed_only_on_its_projects_machine() {
+fn a_manager_moved_to_another_machine_is_started_there_in_that_machines_folder() {
     let t = up();
     let w = &t.k.w;
     let new = workriver::projects::NewProject { title: "two".into(), manager: node::world::model("claude", None), lead: node::world::model("codex", None) };
-    let p = workriver::projects::add_project(w.n.b, &w.here, &w.user, &new).unwrap();
-    let elsewhere = "0193a000-0000-7000-8000-0000000000ee";
-    w.n.raw().execute("UPDATE project SET machine_id = ?1 WHERE id = ?2", [elsewhere, p.as_str()]).unwrap();
+    let p = workriver::projects::add_project(w.n.b, &w.here, &w.user, &workriver::agents::RoleRows(w.n.b), &new).unwrap();
     let claimed = |r: agents::Each<workriver::ids::ProjectId, Option<AgentId>>| r.into_iter().find(|(id, _)| id == &p).and_then(|(_, r)| r.unwrap());
-    assert_eq!(claimed(t.ag().start_managers().unwrap()), None, "another machine's project: no manager here");
-    w.n.raw().execute("UPDATE project SET machine_id = ?1 WHERE id = ?2", [w.n.me.as_str(), p.as_str()]).unwrap();
-    let m = claimed(t.ag().start_managers().unwrap()).expect("this machine's project: its manager is claimed");
-    assert_eq!(t.agent(&m).machine, w.n.me);
+    let m = claimed(t.ag().start_managers().unwrap()).expect("its row names this machine: its manager is claimed");
+    assert_eq!(t.agent(&m).start.unwrap().dir, manager_dir(w.n.dir.path(), &p));
+    // Closed by workriver, its close accounted for; then the user moves it.
+    w.n.set_life(&m, "closed", false);
+    let there = There::new();
+    there.moved(&t, &m);
+    assert_eq!(claimed(t.ag().start_managers().unwrap()), None, "the machine it left does not claim it");
+    assert_eq!(t.agent(&m).generation, 1);
+    assert_eq!(claimed(there.ag(&t).start_managers().unwrap()), Some(m.clone()), "the machine its row names claims it");
+    let row = t.agent(&m);
+    assert_eq!((row.generation, row.machine.as_ref(), row.state), (2, Some(&there.here.me), AgentState::Starting));
+    assert_eq!(row.start.unwrap().dir, manager_dir(there.data.path(), &p), "derived on the machine that starts it");
 }
 
-/// X10 with data.md 2: a manager whose process died is started again only on its project's
-/// machine, and the new start takes its machine from the project.
+/// X10 with data.md 2 and W2a: a manager whose process died is started again by the machine
+/// its row names, in that machine's folder for it, not by its project's machine.
 #[test]
-fn a_dead_manager_is_recovered_only_on_its_projects_machine() {
+fn a_dead_manager_moved_to_another_machine_is_recovered_there_in_that_machines_folder() {
     let t = up();
     let w = &t.k.w;
     let m = w.manager.id.clone();
-    let raw = w.n.raw();
-    raw.execute("UPDATE agent SET state = 'stopped' WHERE id = ?1", [m.as_str()]).unwrap();
-    raw.execute("UPDATE project SET machine_id = '0193a000-0000-7000-8000-0000000000ee' WHERE id = ?1", [w.project.as_str()]).unwrap();
-    let recovered = |r: agents::Each<AgentId, Option<agents::More>>| r.into_iter().find(|(id, _)| id == &m).map(|(_, r)| r.unwrap().is_some());
-    assert_eq!(recovered(t.ag().recover().unwrap()), Some(false), "another machine's project: not here");
-    raw.execute("UPDATE project SET machine_id = ?1 WHERE id = ?2", [w.n.me.as_str(), w.project.as_str()]).unwrap();
-    assert_eq!(recovered(t.ag().recover().unwrap()), Some(true), "its project's machine: started again");
-    assert_eq!((t.agent(&m).generation, t.agent(&m).machine), (2, w.n.me.clone()));
+    w.n.raw().execute("UPDATE agent SET state = 'stopped' WHERE id = ?1", [m.as_str()]).unwrap();
+    let there = There::new();
+    there.moved(&t, &m);
+    let recovered = |r: agents::Each<AgentId, bool>| r.into_iter().find(|(id, _)| id == &m).map(|(_, r)| r.unwrap());
+    assert_eq!(recovered(t.ag().recover().unwrap()), None, "the machine it left does not hold it");
+    assert_eq!(recovered(there.ag(&t).recover().unwrap()), Some(true), "the machine its row names starts it again");
+    let row = t.agent(&m);
+    assert_eq!((row.generation, row.machine.as_ref()), (2, Some(&there.here.me)));
+    assert_eq!(row.start.unwrap().dir, manager_dir(there.data.path(), &w.project), "derived on the machine that starts it");
 }
 
 /// X1 after X10, by order in time on one store: the user's start again of a working team's
@@ -882,9 +447,9 @@ fn x1_after_x10_claimed_the_teamlead_takes_tried_up_and_claims_nothing_again() {
     let t = up();
     let w = &t.k.w;
     let (intent, lead) = (t.crew.team.intent.clone(), t.crew.team.lead.id.clone());
-    w.n.set_life(&lead, "stopped", false, None);
+    w.n.set_life(&lead, "stopped", false);
     assert_eq!(w.work().start_team_again(&w.user, &intent).unwrap(), 1);
-    let recovered = t.ag().recover().unwrap().into_iter().find(|(id, _)| id == &lead).map(|(_, r)| r.unwrap().is_some());
+    let recovered = t.ag().recover().unwrap().into_iter().find(|(id, _)| id == &lead).map(|(_, r)| r.unwrap());
     assert_eq!(recovered, Some(true), "X10 claims the teamlead's next generation");
     assert_eq!(w.n.teamleads(&intent), vec![(lead.clone(), 2, workriver::work::Life::Starting)]);
     let team = |w: &node::world::World| {
@@ -910,25 +475,23 @@ fn a_pass_closes_the_manager_of_an_archived_project() {
 }
 
 #[test]
-fn a_close_records_its_try_on_its_row_and_the_agent_row_only_what_is_so() {
+fn a_close_is_its_row_and_the_agent_row_holds_only_what_is_so() {
     let t = up();
     let x = t.x();
+    let mark = t.agent(&x).launch_try;
     t.hold.set(true);
-    let (_, more) = t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
-    t.tell(Event::More { agents: more.into_iter().collect() });
+    let _ = t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
     t.run();
-    let c = closes(&t, &x);
-    assert_eq!(c.len(), 1);
-    assert_eq!(c[0].0, State::Handed);
-    assert!(c[0].1.is_some(), "the start counter as it stood at the arrival");
+    assert_eq!(closes(&t, &x), [State::Waiting], "given and not stated yet");
     let a = t.agent(&x);
     assert_eq!((a.closed_generation, a.close_outcome.as_deref()), (None, None), "nothing of the close is in the agent's row before it is carried out");
+    assert_eq!(a.launch_try, mark, "a close that is not the user's takes no mark up");
     t.hold.set(false);
     t.deliver();
     let a = t.agent(&x);
     assert_eq!((a.state, a.closed_generation), (AgentState::Closed, Some(1)));
     assert!(a.close_outcome.is_some());
-    assert_eq!(closes(&t, &x)[0].0, State::Effect);
+    assert_eq!(closes(&t, &x), [State::Effect]);
 }
 
 // ---- what the daemon owes deliveries is read in the pass, from the keeper's own rows --------
@@ -938,19 +501,6 @@ fn close_of(t: &T, a: &AgentId) -> ThingId {
     let raw = t.k.w.n.raw();
     let c: String = raw.query_row("SELECT thing_id FROM delivery WHERE kind = 'close' AND agent_id = ?1 ORDER BY no DESC LIMIT 1", [a.as_str()], |r| r.get(0)).unwrap();
     ThingId::parse(&c).unwrap()
-}
-
-/// Takes `a`'s row away behind the store's back (its stream is not here yet), or gives it back.
-fn away(t: &T, a: &AgentId, gone: bool) {
-    let raw = t.k.w.n.raw();
-    raw.execute_batch("CREATE TABLE IF NOT EXISTS stand_away AS SELECT * FROM agent WHERE 0").unwrap();
-    if gone {
-        raw.execute("INSERT INTO stand_away SELECT * FROM agent WHERE id = ?1", [a.as_str()]).unwrap();
-        raw.execute("DELETE FROM agent WHERE id = ?1", [a.as_str()]).unwrap();
-    } else {
-        raw.execute("INSERT INTO agent SELECT * FROM stand_away WHERE id = ?1", [a.as_str()]).unwrap();
-        raw.execute("DELETE FROM stand_away WHERE id = ?1", [a.as_str()]).unwrap();
-    }
 }
 
 /// A store fault on writes of the delivery table that match `when`, or its end.
@@ -968,28 +518,6 @@ fn fault_on(t: &T, table: &str, name: &str, when: Option<&str>) {
 }
 
 #[test]
-fn a_new_generation_is_claimed_only_once_what_the_dead_one_was_handed_is_settled() {
-    let t = up();
-    let x = t.x();
-    let y = t.crew.y.id.clone();
-    let m = t.post(Who::Agent { id: y.clone(), role: Role::Worker }, &x, "from y");
-    assert_eq!(t.state(&m).0, State::Handed);
-    // Its end tells y, whose row is not here yet: it waits.
-    away(&t, &y, true);
-    t.cars.borrow_mut().get_mut(&x).unwrap().reconnects = false;
-    t.kill(&x);
-    assert_eq!(t.agent(&x).state, AgentState::Stopped);
-    assert_eq!(t.state(&m).0, State::Handed);
-    assert!(t.ag().resume(&t.crew.team.tl, &x).is_err(), "something handed to generation 1 is not settled: no generation 2");
-    assert_eq!(t.agent(&x).generation, 1);
-    away(&t, &y, false);
-    t.tell(Event::Changed);
-    t.run();
-    assert_eq!(t.state(&m).0, State::Unknown, "the pass settles it from the rows");
-    assert_eq!(t.ag().resume(&t.crew.team.tl, &x).unwrap(), 2);
-}
-
-#[test]
 fn a_manager_s_failed_closed_frame_leaves_neither_its_row_nor_its_close() {
     let t = up();
     let manager = t.k.w.manager.id.clone();
@@ -999,11 +527,10 @@ fn a_manager_s_failed_closed_frame_leaves_neither_its_row_nor_its_close() {
     assert!(t.consumer.borrow().bound(&manager).is_some(), "the manager's sidecar is bound");
     // The manager's `closed` is one unit, its row and its close: the close's write fails.
     fault(&t, "close_effect", Some("NEW.kind = 'close' AND NEW.state = 'effect'"));
-    let more: Vec<AgentId> = t.ag().stop_managers(true).unwrap().into_iter().filter_map(|(_, r)| r.unwrap()).flatten().collect();
-    t.tell(Event::More { agents: more });
+    let _ = t.ag().stop_managers(true).unwrap();
     t.run_for(200);
     assert!(!t.agent(&manager).accounted(), "the row does not show generation {g} closed");
-    assert_eq!(closes(&t, &manager)[0].0, State::Handed, "and the close is not taken");
+    assert_eq!(closes(&t, &manager)[0], State::Begun, "and the close is not taken");
 }
 
 #[test]
@@ -1037,7 +564,7 @@ fn a_daemon_s_attempt_that_failed_is_made_again_by_a_later_pass() {
     let x = t.x();
     t.cars.borrow_mut().get_mut(&x).unwrap().reconnects = false;
     t.kill(&x);
-    fault(&t, "close_hand", Some("NEW.kind = 'close' AND NEW.state = 'handed'"));
+    fault(&t, "close_hand", Some("NEW.kind = 'close' AND NEW.state = 'effect'"));
     let _ = t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
     t.run_for(50);
     assert!(!t.failures.borrow().is_empty(), "the attempt failed");
@@ -1060,45 +587,13 @@ fn a_close_handed_to_a_dead_generation_has_its_sweep_started_again_after_a_resta
     let h = t.consumer.borrow_mut().handle(&t.ag(), Event::Changed);
     t.after(h);
     let c = close_of(&t, &x);
-    assert_eq!(t.state(&c).0, State::Handed);
+    assert_eq!(t.state(&c).0, State::Waiting, "its sweep is asked; the daemon writes nothing before its end");
     // The daemon dies before the sweep's end comes back.
     t.sweeps.borrow_mut().clear();
     t.restart();
     assert_eq!(t.sweeps.borrow().iter().map(|(a, _)| a.0.clone()).collect::<Vec<_>>(), vec![t.row(&c).action()], "the same action id again");
     assert_eq!(t.state(&c).0, State::Effect);
     assert!(t.agent(&x).accounted());
-}
-
-#[test]
-fn a_role_s_unclaimed_message_is_claimed_when_the_role_has_a_holder_again() {
-    let t = up();
-    let lead = t.crew.team.lead.id.clone();
-    t.k.w.n.set_life(&lead, "closed", true, Some(1));
-    let m = thing(&t.send(Who::Human, Recipient::Teamlead, "for the role"));
-    t.run();
-    assert_eq!(t.state(&m).0, State::Unclaimed);
-    t.k.w.n.set_life(&lead, "running", false, None);
-    t.tell(Event::Changed);
-    t.run();
-    let d = t.row(&m);
-    assert_ne!(d.state, State::Unclaimed, "row 3: a holder is there later");
-    assert_eq!(d.agent, Some(lead));
-}
-
-#[test]
-fn a_role_s_unclaimed_message_ends_when_its_intent_is_abandoned() {
-    let t = up();
-    let w = &t.k.w;
-    let lead = t.crew.team.lead.id.clone();
-    w.n.set_life(&lead, "closed", true, Some(1));
-    let m = thing(&t.send(Who::Human, Recipient::Teamlead, "for the role"));
-    t.run();
-    assert_eq!(t.state(&m).0, State::Unclaimed);
-    let _ = w.work().abandon(&w.mc, &t.crew.team.intent, None).unwrap();
-    w.work().stop_team(&t.crew.team.intent).unwrap();
-    t.tell(Event::Changed);
-    t.run();
-    assert_eq!(t.state(&m), (State::Moot, Some(Reason::IntentAbandoned)), "row 9: the role's intent is abandoned");
 }
 
 // ---- on the agent's own side a frame is one unit -------------------------------------------
@@ -1109,11 +604,10 @@ fn a_closed_frame_is_one_unit_with_its_delivery_entry_and_its_position() {
     let x = t.x();
     t.cars.borrow_mut().get_mut(&x).unwrap().reconnects = false;
     fault(&t, "close_effect", Some("NEW.kind = 'close' AND NEW.state = 'effect'"));
-    let (_, more) = t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
-    t.tell(Event::More { agents: more.into_iter().collect() });
+    let _ = t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
     t.run_for(200);
     let c = close_of(&t, &x);
-    assert_eq!(t.state(&c).0, State::Handed);
+    assert_eq!(t.state(&c).0, State::Begun);
     assert!(!t.agent(&x).accounted(), "the agent's part went with the delivery entry that failed");
     fault(&t, "close_effect", None);
     // The sidecar is gone; the new daemon reads `closed` from its file, in one unit again.
@@ -1134,9 +628,9 @@ fn a_live_frame_of_a_generation_the_row_has_left_changes_nothing() {
     // The store's row moves on to generation 2 while the frame of generation 1 is on its way.
     t.k.w.n.raw().execute("UPDATE agent SET generation = 2, state = 'starting' WHERE id = ?1", [x.as_str()]).unwrap();
     let conn = t.consumer.borrow().bound(&x).unwrap().0;
-    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::Frame { conn, frame: Decoded::Known(ToDaemon::Take { free: true, turn: None, open: vec![] }) });
+    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::Frame { conn, frame: ended(t.row(&m).action(), p::EntryResult::Effect, None, Some(1)) });
     assert!(!h.failures.is_empty(), "refused in its unit");
-    assert_eq!(t.state(&m).0, State::Waiting, "nothing is handed to a generation the row has left");
+    assert_eq!(t.state(&m).0, State::Waiting, "nothing is stated by a generation the row has left");
     assert_eq!(t.position(&x), at);
     assert!(t.consumer.borrow().bound(&x).is_none(), "its binding is ended");
 }
@@ -1151,7 +645,7 @@ fn a_sweep_s_end_and_the_close_s_outcome_are_one_unit() {
     let _ = t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
     t.run_for(200);
     let c = close_of(&t, &x);
-    assert_eq!(t.state(&c).0, State::Handed, "the sweep's end went with the outcome that failed");
+    assert_eq!(t.state(&c).0, State::Waiting, "the sweep's end went with the outcome that failed");
     assert!(!t.agent(&x).accounted());
     fault_on(&t, "agent", "outcome", None);
     t.tell(Event::Changed);
@@ -1183,17 +677,14 @@ fn a_stop_of_the_turn_of_a_lost_agent_waits_and_is_carried_out_when_it_binds_aga
     let x = t.x();
     started(&t, "h1");
     lose(&t, &x);
-    let (stopping, _) = t.ag().stop_turn(&t.crew.team.tl, &x, 1, 1).unwrap();
-    assert!(matches!(stopping, agents::Stopping::Waits(_)), "a lost connection is no end of the turn: {stopping:?}");
+    // A lost connection is no end of the turn: the stop is written and waits.
+    let _ = t.ag().stop_turn(&t.crew.team.tl, &x, 1, 1).unwrap();
     t.cars.borrow_mut().get_mut(&x).unwrap().reconnects = true;
     t.run();
     assert_eq!(t.agent(&x).state, AgentState::Working, "the turn still runs");
     let s: String = t.k.w.n.raw().query_row("SELECT thing_id FROM delivery WHERE kind = 'stop'", [], |r| r.get(0)).unwrap();
     let s = ThingId::parse(&s).unwrap();
-    assert_eq!(t.state(&s).0, State::Handed, "its binding's take hands it");
-    t.line(&x, json!({"t": "interrupted", "turn": "h1"}));
-    t.line(&x, json!({"t": "ended", "turn": "h1", "how": "interrupted"}));
-    assert_eq!(t.state(&s).0, State::Effect, "the stop is carried out");
+    assert_eq!(t.state(&s).0, State::Effect, "given at its binding's hello, its interrupt written");
 }
 
 #[test]
@@ -1204,157 +695,71 @@ fn a_lost_connection_does_not_erase_that_the_turn_had_ended() {
     t.line(&x, json!({"t": "ended", "turn": "h1", "how": "completed"}));
     assert_eq!((t.agent(&x).state, t.agent(&x).turn), (AgentState::Idle, 1));
     lose(&t, &x);
-    let (stopping, _) = t.ag().stop_turn(&t.crew.team.tl, &x, 1, 1).unwrap();
-    assert_eq!(stopping, agents::Stopping::Moot(Reason::TurnEnded), "the row recorded that turn's end");
+    // A stop is written and the sidecar ends it.
+    let _ = t.ag().stop_turn(&t.crew.team.tl, &x, 1, 1).unwrap();
+    assert_eq!(t.agent(&x).ended_turn, Some(1), "the row keeps that turn's end");
 }
 
 // ---- the agent closed is one event however it came about ----------------------------------
 
-#[test]
-fn what_waits_for_an_agent_that_closed_by_itself_ends_with_its_notice() {
-    let t = up();
-    let x = t.x();
-    started(&t, "h1");
-    let y = t.crew.y.id.clone();
-    let m = t.post(Who::Agent { id: y.clone(), role: Role::Worker }, &x, "still queued");
-    assert_eq!(t.state(&m).0, State::Waiting);
-    let told = |t: &T| t.k.w.n.raw().query_row("SELECT count(*) FROM message WHERE text LIKE '%was not delivered: agent closed%'", [], |r| r.get::<_, i64>(0)).unwrap();
-    let before = told(&t);
-    // The sidecar closes on its own (a signal), with no close delivery.
-    t.cars.borrow_mut().get_mut(&x).unwrap().r.step(Input::Signal);
-    t.run();
-    assert!(t.agent(&x).accounted());
-    assert_eq!(t.state(&m), (State::Moot, Some(Reason::AgentClosed)), "row 9, as for a close that arrived");
-    assert!(told(&t) > before, "its sender is told");
-}
-
-// ---- hello: the protocol first; its quota taken --------------------------------------------
+// ---- hello: what it states of the harness taken --------------------------------------------
 
 #[test]
-fn a_hello_of_a_protocol_the_daemon_does_not_speak_is_refused_binds_nothing_and_is_owed_nothing() {
+fn a_hello_that_states_the_harness_unusable_keeps_the_fact_beside_the_state_and_posts_nothing_more() {
     let t = up();
     let x = t.x();
-    started(&t, "h1");
-    lose(&t, &x);
-    let m = t.post(Who::Human, &x, "waits");
-    let mut hello = t.rig(&x, |r| r.sent.iter().find_map(|f| match f { ToDaemon::Hello(h) => Some(h.clone()), _ => None })).unwrap();
-    hello.protocol = p::PROTOCOL + 1;
-    hello.state = Some(p::Live::Idle);
-    let conn = agents::Conn(9_999);
-    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::Connected { conn, agent: x.clone(), generation: 1, hello: Box::new(hello) });
-    assert!(h.failures.is_empty(), "{:?}", h.failures);
-    let out = std::mem::take(&mut *t.m.out.lock().unwrap());
-    let to = |o: &&Out| matches!(o, Out::Publish(c, _) if *c == conn);
-    let published: Vec<_> = out.iter().filter(to).collect();
-    assert!(
-        matches!(published.as_slice(), [Out::Publish(_, p::FromDaemon::Refused { reason, speaks: Some(s), .. })] if reason == "protocol" && *s == vec![p::PROTOCOL]),
-        "one refusal and nothing else: {published:?}"
-    );
-    assert!(out.iter().any(|o| matches!(o, Out::HangUp(c) if *c == conn)), "then the connection is closed");
-    assert!(t.consumer.borrow().bound(&x).is_none(), "nothing is bound");
-    assert_eq!(t.agent(&x).state, AgentState::Lost, "the row is what the observation says, not what the hello says");
-    assert_eq!(t.state(&m).0, State::Waiting, "nothing is handed");
-}
-
-#[test]
-fn a_hello_that_says_the_quota_is_used_up_keeps_the_row_waiting_for_quota_and_posts_nothing() {
-    let t = up();
-    let x = t.x();
-    t.line(&x, json!({"t": "quota", "until": "later"}));
-    assert_eq!(t.agent(&x).state, AgentState::WaitingQuota);
-    let posted = |t: &T| t.k.w.n.raw().query_row("SELECT count(*) FROM message WHERE text LIKE '%waiting for quota%'", [], |r| r.get::<_, i64>(0)).unwrap();
+    t.line(&x, json!({"t": "unusable", "reason": "quota", "turn": "h0"}));
+    let a = t.agent(&x);
+    assert_eq!((a.state, a.unusable_reason.as_deref()), (AgentState::Idle, Some("quota")), "a fact beside the state");
+    let since = a.unusable_since.expect("since when");
+    let posted = |t: &T| t.k.w.n.raw().query_row("SELECT count(*) FROM message WHERE text LIKE '%out of quota%'", [], |r| r.get::<_, i64>(0)).unwrap();
     assert_eq!(posted(&t), 1);
     t.restart();
-    assert_eq!(t.agent(&x).state, AgentState::WaitingQuota, "a restart does not turn a waiting agent idle");
-    assert_eq!(t.agent(&x).quota_until.as_deref(), Some("later"));
+    let a = t.agent(&x);
+    assert_eq!((a.state, a.unusable_reason.as_deref(), a.unusable_since), (AgentState::Idle, Some("quota"), Some(since)), "a restart keeps the fact, not moved");
     assert_eq!(posted(&t), 1, "nor posts twice");
 }
 
-// ---- a report that cannot be applied -------------------------------------------------------
-
 #[test]
-fn after_three_bindings_end_on_one_seq_the_report_is_passed_over_and_shown_also_after_a_restart() {
+fn unusable_and_usable_set_and_empty_the_fact_and_leave_the_state() {
     let t = up();
     let x = t.x();
-    let m = message(&t, "one");
-    let at = t.position(&x);
-    refusal_that_fails(&t, &m);
-    assert_eq!(t.position(&x), at);
-    for _ in 0..2 {
-        t.connect(&x);
-        t.run();
-    }
-    assert_eq!(t.failures.borrow().len(), 3, "three bindings ended on that seq");
-    let stuck: (i64, i64, String) = t.k.w.n.raw().query_row("SELECT seq, bindings, error FROM agent_stuck WHERE agent_id = ?1", [x.as_str()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
-    assert!(stuck.0 as u64 > at.map_or(0, |(_, s)| s) && stuck.1 == 3, "the count is a row: {stuck:?}");
-    let events = |t: &T| t.published.borrow().iter().filter(|(a, f)| *a == x && matches!(f, p::FromDaemon::Events { .. })).count();
-    let asked = events(&t);
-    t.connect(&x);
-    t.run();
-    assert_eq!(events(&t), asked + 1, "the cursor is given on a fourth binding");
-    assert!(t.consumer.borrow().bound(&x).is_some(), "the binding stands");
-    assert_eq!(t.failures.borrow().len(), 3, "and the one report is not applied");
-    assert_eq!(t.state(&m).0, State::Handed, "what it reported is not made up");
-    let report = t.ag().stuck(&x).unwrap().expect("the agent shows the report");
-    assert!(report.error.contains("a write that fails every time"), "{report:?}");
-    // The row is kept across a daemon's start: nothing is tried again.
-    t.restart();
-    t.connect(&x);
-    t.run();
-    assert_eq!(t.failures.borrow().len(), 3);
-    assert!(t.ag().stuck(&x).unwrap().is_some(), "still shown");
-}
-
-// ---- delivery.md 4.1's reasons at arrival --------------------------------------------------
-
-#[test]
-fn a_second_answer_of_a_request_whose_first_took_effect_is_moot_already_answered() {
-    let t = up();
-    started(&t, "h1");
-    t.line(&t.x(), json!({"t": "request", "req": 1, "turn": "h1", "kind": "command", "options": ["accept", "decline"]}));
-    let seq = t.request(&t.x());
-    let first = t.order(&t.x(), 1, Order::Answer { request: seq, card: t.card() });
-    t.line(&t.x(), json!({"t": "proved", "instance": 1}));
-    assert_eq!(t.state(&first).0, State::Effect);
-    let second = t.order(&t.x(), 1, Order::Answer { request: seq, card: t.card() });
-    assert_eq!(t.state(&second), (State::Moot, Some(Reason::AlreadyAnswered)));
-    t.no_failures();
+    let conn = t.consumer.borrow().bound(&x).unwrap().0;
+    let before = t.agent(&x);
+    let frame = |f: ToDaemon| t.handle(Event::Frame { conn, frame: f });
+    frame(ToDaemon::Unusable { seq: 100, reason: "sign_in".into(), text: Some("expired".into()) });
+    let a = t.agent(&x);
+    assert_eq!((a.state, a.state_since, a.unusable_reason.as_deref()), (before.state, before.state_since, Some("sign_in")));
+    let posted = |t: &T| t.k.w.n.raw().query_row("SELECT count(*) FROM message WHERE record_kind = 'agent' AND record_id = ?1", [x.as_str()], |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(posted(&t), 0, "an expired sign-in posts nothing");
+    let since = a.unusable_since.unwrap();
+    frame(ToDaemon::Unusable { seq: 101, reason: "sign_in".into(), text: None });
+    assert_eq!(t.agent(&x).unusable_since, Some(since), "kept, not moved, with that reason");
+    frame(ToDaemon::Unusable { seq: 102, reason: "quota".into(), text: None });
+    assert_eq!(t.agent(&x).unusable_reason.as_deref(), Some("quota"), "the later reason");
+    assert_eq!(posted(&t), 1, "the quota's one message");
+    frame(ToDaemon::Usable { seq: 103 });
+    let a = t.agent(&x);
+    assert_eq!((a.state, a.unusable_reason, a.unusable_since), (before.state, None, None));
+    assert!(a.state_since > before.state_since, "an idle agent's period counts from when its harness can be used again");
 }
 
 #[test]
-fn a_stop_read_after_a_close_arrived_is_moot_agent_closed() {
+fn a_hello_that_does_not_state_the_fact_empties_it() {
     let t = up();
     let x = t.x();
-    started(&t, "h1");
-    t.hold.set(true);
-    let _ = t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
-    let (stopping, _) = t.ag().stop_turn(&t.crew.team.tl, &x, 1, 1).unwrap();
-    assert_eq!(stopping, agents::Stopping::Moot(Reason::AgentClosed), "the first reason of 4.1");
+    t.line(&x, json!({"t": "unusable", "reason": "quota", "turn": "h0"}));
+    assert_eq!(t.agent(&x).unusable_reason.as_deref(), Some("quota"));
+    // The first hello this start sent states no fact.
+    let hello = t.rig(&x, |r| r.sent.iter().find_map(|f| match f { ToDaemon::Hello(h) => Some(h.clone()), _ => None })).unwrap();
+    assert_eq!(hello.unusable, None);
+    t.handle(Event::Connected { conn: agents::Conn(9100), agent: x.clone(), generation: t.agent(&x).generation, hello: Box::new(hello) });
+    assert_eq!(t.agent(&x).unusable_reason, None, "what a hello states is what holds");
 }
+
+// ---- the reasons at arrival (delivery.md section 4) -----------------------------------------
 
 // ---- round 2: what is owed is every delivery whose object the rows show gone ----------------
-
-/// The manager's sidecar bound and its harness up; its id.
-#[test]
-fn a_manager_that_closed_by_itself_has_what_waits_for_it_ended_and_never_handed() {
-    let t = up();
-    let manager = manager_up(&t);
-    let g = t.agent(&manager).generation;
-    t.line(&manager, json!({"t": "started", "turn": "h1"}));
-    let m = t.post(Who::Human, &manager, "waits for the manager");
-    assert_eq!(t.state(&m).0, State::Waiting);
-    // Its sidecar closes by itself (no close delivery): the close and row 9 in one unit.
-    t.cars.borrow_mut().get_mut(&manager).unwrap().r.step(Input::Signal);
-    t.run_for(200);
-    assert_eq!(t.agent(&manager).closed_generation, Some(g), "the close is recorded");
-    assert_eq!(t.state(&m), (State::Moot, Some(Reason::AgentClosed)), "row 9");
-    assert!(!entered(&t, &m).contains(&State::Handed), "never handed to the next generation: {:?}", entered(&t, &m));
-}
-
-/// Every state a thing's delivery entered, in order.
-fn entered(t: &T, thing: &ThingId) -> Vec<State> {
-    t.k.moves_after(0).into_iter().filter(|(th, ..)| th == thing.as_str()).map(|(.., to)| to).collect()
-}
 
 fn manager_up(t: &T) -> AgentId {
     let manager = t.k.w.manager.id.clone();
@@ -1365,34 +770,21 @@ fn manager_up(t: &T) -> AgentId {
     manager
 }
 
-#[test]
-fn a_waiting_stop_of_a_generation_known_dead_ends_once_its_sender_is_here() {
-    let t = up();
-    let x = t.x();
-    started(&t, "h1");
-    lose(&t, &x);
-    let (stopping, _) = t.ag().stop_turn(&t.crew.team.tl, &x, 1, 1).unwrap();
-    assert!(matches!(stopping, agents::Stopping::Waits(_)), "{stopping:?}");
-    let s: String = t.k.w.n.raw().query_row("SELECT thing_id FROM delivery WHERE kind = 'stop'", [], |r| r.get(0)).unwrap();
-    let s = ThingId::parse(&s).unwrap();
-    // Its end tells the teamlead, whose row is not here yet.
-    let lead = t.crew.team.lead.id.clone();
-    away(&t, &lead, true);
-    t.m.dead.lock().unwrap().insert((x.clone(), 1));
-    t.deadline(&x);
-    assert_eq!(t.agent(&x).state, AgentState::Stopped, "its death is recorded");
-    assert_eq!(t.state(&s).0, State::Waiting, "its end waits for its sender's stream");
-    away(&t, &lead, false);
-    t.tell(Event::Changed);
-    t.run();
-    assert_eq!(t.state(&s).0, State::Moot, "the pass ends it from the rows");
-}
-
-/// The user's close of `a`'s `g`, arrived as `inputs` arrives it.
-fn user_close(t: &T, a: &AgentId, g: u32) -> ThingId {
-    let new = delivery::NewThing { order: Order::Close, thing: ThingId::new(), origin: delivery::Origin::Row, by: delivery::Sender::User, project: t.k.w.project.clone(), intent: t.agent(a).intent, agent: a.clone(), generation: g };
-    let done = t.k.w.n.b.write(|u| t.d.arrive(u, &new)).unwrap();
-    t.tell(Event::More { agents: done.into_parts().0.into_iter().collect() });
+/// A close of `a`'s generation `g` by `by`, arrived; the user's takes the mark up in its unit.
+fn close_by(t: &T, a: &AgentId, g: u32, by: delivery::Sender) -> ThingId {
+    let user = by == delivery::Sender::User;
+    let new = delivery::New { order: Order::Close, thing: ThingId::new(), origin: delivery::Origin::Row, by, agent: a.clone(), generation: g };
+    let b = t.k.w.n.b;
+    let broken = |e: String| workriver_unit::Fault::new(workriver_unit::FaultKind::Broken, e);
+    b.write(|u| {
+        if user {
+            agents::close_by_user(b, u, new.thing.clone(), a, g).map_err(|e| broken(e.to_string()))?;
+        } else {
+            t.d.write(u, &new).map_err(|e| broken(format!("{e:?}")))?;
+        }
+        Ok::<_, workriver_unit::Fault>(())
+    })
+    .unwrap();
     t.run();
     new.thing
 }
@@ -1404,8 +796,8 @@ fn the_user_s_close_governs_however_many_closes_came_before_it() {
     lose(&t, &x);
     let lead = t.crew.team.lead.id.clone();
     let arrive = |by: delivery::Sender| {
-        let new = delivery::NewThing { order: Order::Close, thing: ThingId::new(), origin: delivery::Origin::Row, by, project: t.k.w.project.clone(), intent: Some(t.crew.team.intent.clone()), agent: x.clone(), generation: 1 };
-        let _ = t.k.w.n.b.write(|u| t.d.arrive(u, &new)).unwrap();
+        let new = delivery::New { order: Order::Close, thing: ThingId::new(), origin: delivery::Origin::Row, by, agent: x.clone(), generation: 1 };
+        let _ = t.k.w.n.b.write(|u| t.d.write(u, &new)).unwrap();
     };
     for _ in 0..70 {
         arrive(delivery::Sender::Agent(lead.clone()));
@@ -1468,240 +860,162 @@ fn a_sweep_s_end_that_matches_no_close_handed_changes_nothing() {
 }
 
 #[test]
-fn a_live_frame_after_its_generation_s_close_is_accounted_changes_no_delivery() {
+fn an_entry_after_its_start_s_close_is_accounted_is_taken_and_an_ended_row_takes_nothing() {
     let t = up();
     let x = t.x();
     let m = message(&t, "one");
-    assert_eq!(t.state(&m).0, State::Handed);
+    assert_eq!(t.state(&m).0, State::Begun);
     t.cars.borrow_mut().get_mut(&x).unwrap().reconnects = false;
-    let (_, more) = t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
-    t.tell(Event::More { agents: more.into_iter().collect() });
+    let _ = t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
     t.run();
     assert!(t.agent(&x).accounted());
     let conn = t.consumer.borrow().bound(&x).expect("the binding stands until its connection's end is consumed").0;
     let before = t.state(&m);
-    t.handle(Event::Frame { conn, frame: Decoded::Known(ToDaemon::Used { seq: 1_000_000, action: t.row(&m).action(), turn: 1 }) });
-    assert_eq!(t.state(&m), before, "a frame after the close is accounted is evidence of nothing");
+    assert!(before.0.ended(), "the close ended what was begun with no evidence");
+    t.handle(Event::Frame { conn, frame: ended(t.row(&m).action(), p::EntryResult::Effect, None, Some(1)) });
+    assert_eq!(t.state(&m), before, "an ended row takes nothing (R6)");
+    t.no_failures();
+}
+
+/// Two closes of one start whose sidecar is dead are swept one by one under each close's id;
+/// the first sweep's end accounts for the start and ends the second close `effect` in the same
+/// unit, so the second's own end finds nothing to do and X12 claims the next start (delivery.md
+/// R8: a close of a start that is over is `effect`).
+#[test]
+fn the_unit_that_accounts_for_a_start_ends_every_close_of_it_effect() {
+    let t = up();
+    let manager = manager_up(&t);
+    let g = t.agent(&manager).generation;
+    lose(&t, &manager);
+    let first = close_by(&t, &manager, g, delivery::Sender::System);
+    let second = close_by(&t, &manager, g, delivery::Sender::System);
+    t.m.dead.lock().unwrap().insert((manager.clone(), g));
+    // Its deadline (`T::deadline`), run up to the first close's sweep's end, handled alone.
+    t.deadlines.borrow_mut().retain(|d| d != &manager);
+    t.tell(Event::Look { agent: manager.clone() });
+    let action = t.row(&first).action();
+    let end = t.run_to(|e| matches!(e, Event::Swept(s) if s.action.0 == action));
+    assert_eq!(t.state(&second).0, State::Waiting, "the second close waits for the start's account");
+    t.handle(end);
+    assert_eq!(t.state(&first).0, State::Effect, "its sweep ended the first close");
+    assert!(t.agent(&manager).accounted(), "the first sweep's end accounts for the start");
+    assert_eq!(t.state(&second).0, State::Effect, "the unit that accounts for the start ends its second close");
+    assert_eq!(t.agent(&manager).generation, g);
+    t.run();
+    assert_eq!((t.state(&first).0, t.state(&second).0), (State::Effect, State::Effect));
+    let a = t.agent(&manager);
+    assert_eq!(a.closed_generation, Some(g), "the start's account stays in the row");
+    assert_eq!(a.generation, g + 1, "with every close ended, X12 starts it again");
+    t.no_failures();
+}
+
+/// The other half of R8: a close written of a start already over is ended `effect` by the unit
+/// that writes it. The reviewer's probe: generation `g` accounted for, `g + 1` claimed, then
+/// the user's close of `g`: `effect` at its write, no sweep asked for it, and the newer row as
+/// it was. Red: the close left `waiting` at its write, for a sweep whose end changes nothing.
+#[test]
+fn a_close_written_of_a_start_that_is_over_is_effect_in_the_unit_that_writes_it() {
+    let t = up();
+    let manager = manager_up(&t);
+    let g = t.agent(&manager).generation;
+    lose(&t, &manager);
+    close_by(&t, &manager, g, delivery::Sender::System);
+    t.m.dead.lock().unwrap().insert((manager.clone(), g));
+    t.deadline(&manager);
+    t.tell(Event::Changed);
+    t.run();
+    let before = t.agent(&manager);
+    assert_eq!((before.closed_generation, before.generation), (Some(g), g + 1), "g accounted for, g + 1 claimed");
+    t.sweeps.borrow_mut().clear();
+    // Looked at as its unit commits, before any step of the consumer: a live sidecar of `g + 1`
+    // given the close would state it `effect` too, and hide what the write left.
+    let late = ThingId::new();
+    let b = t.k.w.n.b;
+    b.write(|u| agents::close_by_user(b, u, late.clone(), &manager, g).map_err(|e| workriver_unit::Fault::new(workriver_unit::FaultKind::Broken, e.to_string()))).unwrap();
+    assert_eq!(t.state(&late).0, State::Effect, "a close of a start that is over is effect at its write");
+    t.run();
+    assert!(t.sweeps.borrow().iter().all(|(a, _)| a.0 != t.row(&late).action()), "no sweep is asked for it");
+    let after = t.agent(&manager);
+    assert_eq!((after.generation, after.state, after.closed_generation), (before.generation, before.state, before.closed_generation), "the newer start's row as it was");
+    t.no_failures();
+}
+
+/// The same for the present start accounted for: the user closed a manager, its close carried
+/// out, and the user closes that start again.
+#[test]
+fn a_second_close_of_the_present_start_accounted_for_is_effect_at_its_write() {
+    let t = up();
+    let (manager, g) = manager_closed_to_effect(&t, delivery::Sender::User);
+    assert!(t.agent(&manager).accounted());
+    t.sweeps.borrow_mut().clear();
+    let again = ThingId::new();
+    let b = t.k.w.n.b;
+    b.write(|u| agents::close_by_user(b, u, again.clone(), &manager, g).map_err(|e| workriver_unit::Fault::new(workriver_unit::FaultKind::Broken, e.to_string()))).unwrap();
+    assert_eq!(t.state(&again).0, State::Effect, "effect at its write");
+    t.run();
+    assert!(t.sweeps.borrow().is_empty(), "no sweep is asked");
+    assert_eq!(t.agent(&manager).generation, g);
+    t.no_failures();
 }
 
 // ---- round 2: one position per stream -------------------------------------------------------
 
 // ---- round 2: one unit per thing, bounded ---------------------------------------------------
 
+/// An `entry` has no position: one whose unit panics ends its binding, and the sidecar states
+/// it again at its next `hello` (delivery.md R6), until it is recorded.
 #[test]
-fn a_role_s_message_ends_in_its_own_unit_whatever_another_s_sender_lacks() {
-    let t = up();
-    let w = &t.k.w;
-    let lead = t.crew.team.lead.id.clone();
-    w.n.set_life(&lead, "closed", true, Some(1));
-    let y = t.crew.y.id.clone();
-    let from_y = thing(&t.send(Who::Agent { id: y.clone(), role: Role::Worker }, Recipient::Teamlead, "from y"));
-    let from_user = thing(&t.send(Who::Human, Recipient::Teamlead, "from the user"));
-    t.run();
-    assert_eq!(t.state(&from_y).0, State::Unclaimed);
-    assert_eq!(t.state(&from_user).0, State::Unclaimed);
-    away(&t, &y, true);
-    let _ = w.work().abandon(&w.mc, &t.crew.team.intent, None).unwrap();
-    w.work().stop_team(&t.crew.team.intent).unwrap();
-    t.tell(Event::Changed);
-    t.run();
-    assert_eq!(t.state(&from_user), (State::Moot, Some(Reason::IntentAbandoned)), "another's 'not yet' holds only itself");
-    assert_eq!(t.state(&from_y).0, State::Unclaimed, "y's notice waits for y's stream");
-    away(&t, &y, false);
-    t.tell(Event::Changed);
-    t.run();
-    assert_eq!(t.state(&from_y), (State::Moot, Some(Reason::IntentAbandoned)));
-}
-
-// ---- round 2: the stuck report --------------------------------------------------------------
-
-/// `x`'s refusal of `m` cannot be applied (a write that fails every time), and the sidecar
-/// does not connect again by itself.
-fn refusal_that_fails(t: &T, m: &ThingId) {
-    let x = t.x();
-    t.cars.borrow_mut().get_mut(&x).unwrap().reconnects = false;
-    t.k.w.n.raw().execute_batch("CREATE TRIGGER permanent BEFORE UPDATE ON delivery WHEN NEW.state = 'no_effect' BEGIN SELECT RAISE(ABORT, 'a write that fails every time'); END").unwrap();
-    t.line(&x, json!({"t": "refused", "id": t.row(m).action(), "error": "no"}));
-}
-
-/// `x`'s binding ends normally: bound, and its connection gone before anything is sent.
-fn binding_ends_normally(t: &T) {
-    let x = t.x();
-    t.connect(&x);
-    t.collect();
-    let e = t.queue.borrow_mut().pop_front().expect("its hello");
-    t.handle(e);
-    t.m.out.lock().unwrap().clear();
-    let conn = t.consumer.borrow().bound(&x).expect("bound").0;
-    {
-        let mut cars = t.cars.borrow_mut();
-        let car = cars.get_mut(&x).unwrap();
-        car.conn = None;
-        car.r.step(Input::Disconnected);
-    }
-    t.tell(Event::Disconnected { conn });
-    t.run();
-}
-
-#[test]
-fn a_binding_that_ends_normally_breaks_the_streak() {
-    let t = up();
-    let x = t.x();
-    let m = message(&t, "one");
-    refusal_that_fails(&t, &m);
-    for _ in 0..2 {
-        binding_ends_normally(&t);
-        t.connect(&x);
-        t.run();
-    }
-    assert_eq!(t.failures.borrow().len(), 3);
-    assert!(t.ag().stuck(&x).unwrap().is_none(), "three, but not in a row");
-    t.connect(&x);
-    t.run();
-    assert_eq!(t.failures.borrow().len(), 4, "the report is tried again");
-}
-
-#[test]
-fn an_outcome_given_again_that_cannot_be_applied_is_counted_by_its_seq() {
-    let t = up();
-    let x = t.x();
-    let m = message(&t, "one");
-    refusal_that_fails(&t, &m);
-    assert_eq!(t.failures.borrow().len(), 1);
-    // The position passes the refusal while its delivery stays in progress: the outcome is
-    // given again from the record, below the cursor.
-    t.k.w.n.raw().execute("UPDATE agent_position SET seq = 1000000 WHERE agent_id = ?1", [x.as_str()]).unwrap();
-    for _ in 0..5 {
-        t.connect(&x);
-        t.run();
-    }
-    assert_eq!(t.failures.borrow().len(), 3, "three bindings in a row ended on it; then it is passed over: {:?}", t.failures.borrow());
-    assert!(t.ag().stuck(&x).unwrap().is_some(), "and shown");
-}
-
-#[test]
-fn a_report_passed_over_does_not_close_the_way_of_a_close() {
-    let t = up();
-    let x = t.x();
-    let m = message(&t, "one");
-    refusal_that_fails(&t, &m);
-    for _ in 0..3 {
-        t.connect(&x);
-        t.run();
-    }
-    assert_eq!(t.failures.borrow().len(), 3);
-    assert!(t.consumer.borrow().bound(&x).is_some(), "the fourth binding stands");
-    let (_, more) = t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
-    t.tell(Event::More { agents: more.into_iter().collect() });
-    t.run();
-    assert_eq!(t.state(&close_of(&t, &x)).0, State::Effect, "the close is taken and carried out");
-    assert!(t.agent(&x).accounted(), "and its outcome recorded");
-}
-
-#[test]
-fn a_report_whose_unit_panics_is_counted() {
-    let t = up();
-    let manager = manager_up(&t);
-    let m = t.post(t.lead(), &manager, "one");
-    let d = t.k.w.n.b.read(|v| t.d.delivery(v, &m)).unwrap().unwrap();
-    assert_eq!(d.state, State::Handed);
-    // The refusal tells its sender, the teamlead, with a row; that unit panics, every time.
-    t.k.objects.1.0.store(10, std::sync::atomic::Ordering::SeqCst);
-    t.line(&manager, json!({"t": "refused", "id": d.action(), "error": "no"}));
-    assert_eq!(t.panics.get(), 3, "three bindings ended on it by a panic; the fourth passes it over");
-    assert!(t.ag().stuck(&manager).unwrap().is_some());
-    t.k.objects.1.0.store(0, std::sync::atomic::Ordering::SeqCst);
-}
-
-/// How many SQLite virtual machine steps `f` takes on the view's connection (a counter of this
-/// measurement alone, held by the connection only while `f` runs).
-fn steps<R>(t: &T, f: impl Fn(&workriver_store::View<'_>) -> R) -> (R, u64) {
-    use std::ffi::{c_int, c_void};
-    use std::sync::atomic::{AtomicU64, Ordering};
-    use workriver_store::rusqlite;
-    unsafe extern "C" fn tick(count: *mut c_void) -> c_int {
-        // SAFETY: the pointer is the `AtomicU64` below, registered only while it lives.
-        unsafe { &*(count as *const AtomicU64) }.fetch_add(1, Ordering::Relaxed);
-        0
-    }
-    struct Registered(*mut rusqlite::ffi::sqlite3);
-    impl Drop for Registered {
-        fn drop(&mut self) {
-            // SAFETY: the connection outlives this guard, which lives inside the read.
-            unsafe { rusqlite::ffi::sqlite3_progress_handler(self.0, 0, None, std::ptr::null_mut()) };
-        }
-    }
-    t.k.w.n
-        .b
-        .read(|v| {
-            let count = AtomicU64::new(0);
-            // SAFETY: the handle is the view's own connection, used on this thread only.
-            let db = unsafe { v.conn().handle() };
-            unsafe { rusqlite::ffi::sqlite3_progress_handler(db, 1, Some(tick), &count as *const AtomicU64 as *mut c_void) };
-            let registered = Registered(db);
-            let out = f(v);
-            drop(registered);
-            Ok::<_, workriver_unit::Fault>((out, count.load(Ordering::Relaxed)))
-        })
-        .unwrap()
-}
-
-#[test]
-fn a_page_of_the_roles_cursor_costs_the_same_however_deep_in_one_project() {
-    let t = up();
-    let lead = t.crew.team.lead.id.clone();
-    t.k.w.n.set_life(&lead, "closed", true, Some(1));
-    let first = thing(&t.send(Who::Human, Recipient::Teamlead, "for the role"));
-    t.run();
-    assert_eq!(t.state(&first).0, State::Unclaimed);
-    // One unclaimed teamlead message per intent of one project, written straight into the
-    // store as copies of the first with another thing and intent.
-    let raw = t.k.w.n.raw();
-    for _ in 0..640 {
-        node::store::copy_delivery_to_intent(&raw, first.as_str(), ThingId::new().as_str(), <workriver::ids::IntentId as workriver::ids::Fresh>::new().as_str());
-    }
-    drop(raw);
-    let mut after = None;
-    let mut costs = Vec::new();
-    loop {
-        let (page, cost) = steps(&t, |v| t.d.roles_unclaimed(v, after.as_ref(), 64).unwrap());
-        costs.push(cost);
-        match page.next {
-            Some(n) => after = Some(n),
-            None => break,
-        }
-    }
-    assert!(costs.len() >= 10, "{} pages", costs.len());
-    let (low, high) = (costs[..costs.len() - 1].iter().min().unwrap(), costs[..costs.len() - 1].iter().max().unwrap());
-    assert!(*high <= low * 2, "a page seeks; its cost does not grow with the pages before it: {costs:?}");
-}
-
-#[test]
-fn a_manager_the_user_closed_is_not_started_again_once_its_close_is_accounted() {
+fn an_entry_whose_unit_panics_ends_its_binding_and_is_stated_again_at_the_next_hello() {
     let t = up();
     let manager = manager_up(&t);
     let g = t.agent(&manager).generation;
-    lose(&t, &manager);
-    user_close(&t, &manager, g);
+    // An answer to a request the harness never asked ends `not_done`; its notice to the user
+    // goes where the request was asked, and that read panics twice.
+    t.k.things.panics.0.store(2, std::sync::atomic::Ordering::SeqCst);
+    let a = t.order(&manager, g, Order::Answer { request: 99 });
+    assert_eq!(t.panics.get(), 2, "two bindings ended on it by a panic");
+    assert_eq!(t.state(&a).0, State::NotDone, "a later hello's statement is recorded");
+}
+
+/// A manager closed by `by` at its present start, its close carried out to `effect` (the
+/// daemon carries it out for a generation known dead): the generation it was closed at.
+fn manager_closed_to_effect(t: &T, by: delivery::Sender) -> (AgentId, u32) {
+    let manager = manager_up(t);
+    let g = t.agent(&manager).generation;
+    lose(t, &manager);
+    close_by(t, &manager, g, by);
     t.m.dead.lock().unwrap().insert((manager.clone(), g));
     t.deadline(&manager);
     t.tell(Event::Changed);
     t.run();
-    let a = t.agent(&manager);
-    assert!(a.accounted(), "the daemon carried the close out: {a:?}");
+    (manager, g)
+}
+
+#[test]
+fn a_manager_the_user_closed_is_not_started_again_when_its_close_has_ended_effect_and_a_newer_request_starts_it() {
+    let t = up();
+    let (manager, g) = manager_closed_to_effect(&t, delivery::Sender::User);
+    assert!(t.agent(&manager).accounted(), "the daemon carried the close out");
+    assert_eq!(closes(&t, &manager).last(), Some(&State::Effect), "the close has ended: no read of the closes not ended sees it");
     for _ in 0..3 {
         t.tell(Event::Changed);
         t.run();
     }
-    assert_eq!(t.agent(&manager).generation, g, "read from P's rows: the user closed it and did not start it again");
-    // A store with no row of that manager reads the same rows.
-    let raw = t.k.w.n.raw();
-    raw.execute("DELETE FROM agent WHERE id = ?1", [manager.as_str()]).unwrap();
-    drop(raw);
+    assert_eq!(t.agent(&manager).generation, g, "the mark: the user closed it and no request is newer than the close");
+    // The user's start of the manager, newer than the close, starts it.
+    let w = &t.k.w;
+    workriver::projects::start_manager_again(w.n.b, &w.user, &w.project, |_| Ok(true)).unwrap();
     t.tell(Event::Changed);
     t.run();
-    let managers: i64 = t.k.w.n.raw().query_row("SELECT count(*) FROM agent WHERE role = 'manager'", [], |r| r.get(0)).unwrap();
-    assert_eq!(managers, 0, "no manager is made where the user's close stands");
+    assert_eq!(t.agent(&manager).generation, g + 1, "a start request newer than the close starts it");
+}
+
+#[test]
+fn a_manager_workriver_closed_is_started_again_without_a_request() {
+    let t = up();
+    let (manager, g) = manager_closed_to_effect(&t, delivery::Sender::System);
+    assert_eq!(closes(&t, &manager).last(), Some(&State::Effect), "the close has ended");
+    assert_eq!(t.agent(&manager).generation, g + 1, "no mark was taken up: X12 starts it again once the close is carried out");
 }
 
 #[test]
@@ -1742,15 +1056,6 @@ fn position(t: &T, a: &AgentId) -> Option<(String, i64)> {
     node::store::position(&t.k.w.n.raw(), a.as_str())
 }
 
-/// The file identity `a`'s sidecar gave in its first `hello`.
-fn file_of(t: &T, a: &AgentId) -> String {
-    t.rig(a, |r| r.sent.iter().find_map(|f| match f {
-        ToDaemon::Hello(h) => Some(h.file.clone()),
-        _ => None,
-    }))
-    .expect("a hello was sent")
-}
-
 // T1: a dead generation whose file was not read to its end is owed.
 
 /// Not a cancellation: a stopped worker's file read to its end, its waiting message goes on
@@ -1771,7 +1076,7 @@ fn a_stopped_worker_s_waiting_message_goes_on_to_its_resume() {
     assert_eq!(t.ag().resume(&t.crew.team.tl, &x).unwrap(), 2);
     t.tell(Event::Changed);
     t.run();
-    assert_ne!(t.state(&m).0, State::Moot);
+    assert_ne!(t.state(&m).0, State::NotDone);
     t.no_failures();
 }
 
@@ -1784,178 +1089,54 @@ fn a_hello_of_the_same_file_writes_no_position() {
     let t = up();
     let x = t.x();
     let conn = t.consumer.borrow().bound(&x).unwrap().0;
-    t.handle(Event::Frame { conn, frame: Decoded::Unknown { method: Some("later".into()), seq: Some(100) } });
+    t.handle(Event::Frame { conn, frame: ToDaemon::Compacted { seq: 100 } });
     let before = position(&t, &x);
     hello_again(&t, &x, agents::Conn(8010), 5, None);
     assert_eq!(position(&t, &x), before);
-}
-
-/// The report passed over is a report of one file: another file's report at the same `seq` is
-/// another report, and applied.
-#[test]
-fn a_replacement_file_s_report_at_the_old_stuck_seq_is_applied() {
-    let t = up();
-    let a = t.x();
-    let m = message(&t, "one");
-    refusal_that_fails(&t, &m);
-    for _ in 0..3 {
-        t.connect(&a);
-        t.run();
-    }
-    let stuck = t.ag().stuck(&a).unwrap().unwrap();
-    assert!(stuck.seq > 1);
-    t.k.w.n.raw().execute_batch("DROP TRIGGER permanent").unwrap();
-    let conn = agents::Conn(9001);
-    hello_again(&t, &a, conn, 0, Some("replacement"));
-    t.handle(Event::Frame { conn, frame: Decoded::Known(ToDaemon::Quota { seq: stuck.seq, until: Some("later".into()) }) });
-    assert_eq!(position(&t, &a), Some(("replacement".to_string(), stuck.seq as i64)));
-    assert_eq!(t.agent(&a).state, AgentState::WaitingQuota, "the replacement's quota, not the old refusal");
 }
 
 #[test]
 fn a_failed_unit_leaves_the_position_before_the_frame() {
     let t = up();
     let a = manager_up(&t);
-    let posted = || t.k.w.n.raw().query_row("SELECT count(*) FROM message WHERE text LIKE '%waiting for quota%'", [], |r| r.get::<_, i64>(0)).unwrap();
+    let posted = || t.k.w.n.raw().query_row("SELECT count(*) FROM message WHERE text LIKE '%out of quota%'", [], |r| r.get::<_, i64>(0)).unwrap();
     let before = posted();
     let conn = t.consumer.borrow().bound(&a).unwrap().0;
-    let frame = ToDaemon::Quota { seq: 100, until: Some("later".into()) };
-    fault_on(&t, "agent", "fail_quota", Some("NEW.state='waiting_quota'"));
-    t.handle(Event::Frame { conn, frame: Decoded::Known(frame.clone()) });
+    let frame = ToDaemon::Unusable { seq: 100, reason: "quota".into(), text: None };
+    fault_on(&t, "agent", "fail_quota", Some("NEW.unusable_reason='quota'"));
+    t.handle(Event::Frame { conn, frame: frame.clone() });
     assert!(position(&t, &a).is_none_or(|p| p.1 < 100));
     assert_eq!(posted(), before);
     fault_on(&t, "agent", "fail_quota", None);
     let conn = agents::Conn(8400);
     hello_again(&t, &a, conn, 100, None);
     for _ in 0..2 {
-        t.handle(Event::Frame { conn, frame: Decoded::Known(frame.clone()) });
+        t.handle(Event::Frame { conn, frame: frame.clone() });
     }
     assert_eq!(posted(), before + 1);
     assert_eq!(position(&t, &a).map(|p| p.1), Some(100));
 }
 
-// T3: every binding ends once, under its cause.
-
+/// A quota report of an agent whose harness has no row on its machine is a fault: its launch
+/// read the harness's path from that row and rows are never removed, so the store is not what
+/// the code holds it to be. Nothing of the report is recorded.
 #[test]
-fn a_clean_binding_a_new_hello_replaces_breaks_the_streak() {
+fn a_quota_report_of_a_harness_with_no_row_here_is_a_fault() {
     let t = up();
-    let a = t.x();
-    let m = message(&t, "one");
-    refusal_that_fails(&t, &m);
-    t.connect(&a);
-    t.run();
-    assert_eq!(t.failures.borrow().len(), 2);
-    // A healthy binding between the failures, replaced by the next hello before it replays.
-    hello_again(&t, &a, agents::Conn(8120), 100, None);
-    assert!(t.consumer.borrow().bound(&a).is_some());
-    let conn = agents::Conn(8121);
-    hello_again(&t, &a, conn, 100, None);
-    t.handle(Event::Disconnected { conn: agents::Conn(8120) });
-    let frame = t.rig(&a, |r| r.sent.iter().rev().find(|f| matches!(f, ToDaemon::Outcome { .. })).unwrap().clone());
-    t.handle(Event::Frame { conn, frame: Decoded::Known(frame.clone()) });
-    assert_eq!(t.failures.borrow().len(), 3);
-    t.k.w.n.raw().execute_batch("DROP TRIGGER permanent").unwrap();
-    let conn = agents::Conn(8122);
-    hello_again(&t, &a, conn, 100, None);
-    t.handle(Event::Frame { conn, frame: Decoded::Known(frame) });
-    assert_eq!(t.state(&m).0, State::NoEffect, "two failures, a clean binding, one failure: the report is applied");
+    let x = t.x();
+    let posted = || t.k.w.n.raw().query_row("SELECT count(*) FROM message WHERE text LIKE '%out of quota%'", [], |r| r.get::<_, i64>(0)).unwrap();
+    let rows = |t: &T| t.k.w.n.raw().query_row("SELECT count(*) FROM machine_harness", [], |r| r.get::<_, i64>(0)).unwrap();
+    assert!(rows(&t) > 0, "the world records its harnesses");
+    t.k.w.n.raw().execute("DELETE FROM machine_harness", []).unwrap();
+    let conn = t.consumer.borrow().bound(&x).unwrap().0;
+    t.handle(Event::Frame { conn, frame: ToDaemon::Unusable { seq: 100, reason: "quota".into(), text: None } });
+    assert_eq!(t.agent(&x).unusable_reason, None, "the report is not recorded");
+    assert_eq!(posted(), 0, "nor posted");
+    assert_eq!(rows(&t), 0, "no row is made up");
+    assert!(position(&t, &x).is_none_or(|p| p.1 < 100), "the position stays before the frame");
 }
 
 // T4: a pass runs again only while something can advance; what is owed is read by seeks.
-
-/// `n` messages waiting for 20 agents, written straight into the store.
-fn waiting_for_twenty(t: &T, n: usize) -> Vec<AgentId> {
-    use workriver::ids::Fresh;
-    let seed = message(t, "seed");
-    let raw = t.k.w.n.raw();
-    let tx = raw.unchecked_transaction().unwrap();
-    tx.execute("DELETE FROM delivery WHERE thing_id <> ?1", [seed.as_str()]).unwrap();
-    let ids: Vec<_> = (0..20).map(|_| AgentId::new()).collect();
-    for i in 0..n {
-        node::store::copy_delivery(&tx, seed.as_str(), &node::store::Copy { thing: ThingId::new().as_str(), kind: "message", state: "waiting", no: Some((i + 100) as i64), agent: ids[i % 20].as_str(), generation: None });
-    }
-    tx.execute("DELETE FROM delivery WHERE thing_id = ?1", [seed.as_str()]).unwrap();
-    tx.commit().unwrap();
-    ids
-}
-
-#[test]
-fn what_is_owed_costs_the_same_however_many_messages_wait_for_the_same_agents() {
-    let mut totals = Vec::new();
-    for n in [100, 1000, 10000] {
-        let t = up();
-        let ids = waiting_for_twenty(&t, n);
-        let mut cursor = None;
-        let mut seen = Vec::new();
-        let mut cost = 0;
-        loop {
-            let (page, c) = steps(&t, |v| t.d.owing(v, cursor.as_ref().map(|(a, g)| (a, *g)), 64).unwrap());
-            cost += c;
-            seen.extend(page.items);
-            match page.next {
-                Some(n) => cursor = Some(n),
-                None => break,
-            }
-        }
-        let mut expected: Vec<_> = ids.into_iter().map(|a| (a, None)).collect();
-        expected.sort();
-        assert_eq!(seen, expected);
-        totals.push(cost);
-    }
-    eprintln!("what is owed, VM steps for 100 / 1000 / 10000 waiting: {totals:?}");
-    assert!(totals[2] <= totals[0] * 2, "the read of what is owed grows with the messages: {totals:?}");
-}
-
-#[test]
-fn what_is_owed_is_every_key_once_in_order_across_pages() {
-    let t = up();
-    let seed = message(&t, "seed");
-    let raw = t.k.w.n.raw();
-    let tx = raw.unchecked_transaction().unwrap();
-    tx.execute("DELETE FROM delivery WHERE thing_id <> ?1", [seed.as_str()]).unwrap();
-    let mut expected = std::collections::BTreeSet::new();
-    for _ in 0..45 {
-        let a = <AgentId as workriver::ids::Fresh>::new();
-        for (kind, state, g) in [
-            ("message", "waiting", None),
-            ("answer", "waiting", Some(1)),
-            ("close", "handed", Some(2)),
-            ("message", "handed", None),
-            ("stop", "waiting", Some(3)),
-        ] {
-            node::store::copy_delivery(&tx, seed.as_str(), &node::store::Copy { thing: ThingId::new().as_str(), kind, state, no: None, agent: a.as_str(), generation: g });
-            expected.insert((a.clone(), g));
-        }
-    }
-    tx.execute("DELETE FROM delivery WHERE thing_id = ?1", [seed.as_str()]).unwrap();
-    tx.commit().unwrap();
-    drop(raw);
-    let mut actual = Vec::new();
-    let mut cursor = None;
-    loop {
-        let page = t.k.w.n.b.read(|v| t.d.owing(v, cursor.as_ref().map(|(a, g)| (a, *g)), 7)).unwrap();
-        actual.extend(page.items);
-        match page.next {
-            Some(n) => cursor = Some(n),
-            None => break,
-        }
-    }
-    assert_eq!(actual, expected.into_iter().collect::<Vec<_>>());
-}
-
-/// What is owed is read a few pages per pass: a pass over many agents asks to be run again,
-/// and the walk ends.
-#[test]
-fn a_pass_reads_a_bounded_number_of_pages_of_what_is_owed() {
-    let t = up();
-    waiting_for_twenty(&t, 4000);
-    t.page.set(2);
-    t.restart_quiet();
-    // One change, then the walk's own continuations (as the daemon's queue gives them).
-    let walks: Vec<_> = (0..40).map(|i| t.consumer.borrow_mut().handle(&t.ag(), if i == 0 { Event::Changed } else { Event::WalkOn }).walk_on).collect();
-    assert!(walks[0], "twenty agents at two a page are more than one pass reads");
-    assert!(walks.contains(&false), "the walk ends: {walks:?}");
-}
 
 // Controls the reviewer ran (passing at the review): kept as guards.
 
@@ -1987,60 +1168,11 @@ fn an_applied_frame_of_a_generation_the_row_has_left_ends_its_binding() {
     let t = up();
     let x = t.x();
     let conn = t.consumer.borrow().bound(&x).unwrap().0;
-    let frame = Decoded::Unknown { method: Some("later".into()), seq: Some(100) };
+    let frame = ToDaemon::Compacted { seq: 100 };
     t.handle(Event::Frame { conn, frame: frame.clone() });
     t.k.w.n.raw().execute("UPDATE agent SET generation = 2, state = 'starting' WHERE id = ?1", [x.as_str()]).unwrap();
     t.handle(Event::Frame { conn, frame });
     assert!(t.consumer.borrow().bound(&x).is_none(), "the binding of generation 1 is ended");
-}
-
-/// The report passed over, on a binding of a generation the row has left: the binding ends
-/// and no position is written.
-#[test]
-fn a_report_passed_over_of_a_generation_the_row_has_left_ends_its_binding_and_moves_nothing() {
-    let t = up();
-    let a = t.x();
-    let m = message(&t, "one");
-    refusal_that_fails(&t, &m);
-    for _ in 0..3 {
-        t.connect(&a);
-        t.run();
-    }
-    let stuck = t.ag().stuck(&a).unwrap().unwrap();
-    let frame = t.rig(&a, |r| r.sent.iter().rev().find(|f| matches!(f, ToDaemon::Outcome { .. })).unwrap().clone());
-    let conn = agents::Conn(9100);
-    hello_again(&t, &a, conn, 100, None);
-    let before = position(&t, &a);
-    t.k.w.n.raw().execute("UPDATE agent SET generation = 2, state = 'starting' WHERE id = ?1", [a.as_str()]).unwrap();
-    assert_eq!(frame.seq(), Some(stuck.seq));
-    t.handle(Event::Frame { conn, frame: Decoded::Known(frame) });
-    assert!(t.consumer.borrow().bound(&a).is_none());
-    assert_eq!(position(&t, &a), before);
-}
-
-/// A `hello` taken by the rules ends the binding it replaces, normally, before its own units
-/// run: when the next of them fails, that binding is not ended again, nor counted on a report.
-#[test]
-fn a_hello_that_fails_after_it_was_taken_has_ended_the_binding_it_replaced_normally() {
-    let t = up();
-    let x = t.x();
-    let g = t.agent(&x).generation;
-    let old = t.consumer.borrow().bound(&x).unwrap().0;
-    // No sidecar of the test comes back on its own: only the `hello` below ends a binding.
-    t.cars.borrow_mut().get_mut(&x).unwrap().reconnects = false;
-    t.k.w.n.raw().execute("INSERT INTO agent_stuck(agent_id, file, generation, seq, bindings, error) VALUES (?1, ?2, ?3, 7, 2, 'two before')", workriver_store::rusqlite::params![x.as_str(), file_of(&t, &x), g]).unwrap();
-    let _ = t.ag().close(&t.crew.team.tl, &x, g).unwrap();
-    t.k.w.n.raw().execute_batch("CREATE TRIGGER fail_take BEFORE UPDATE ON delivery BEGIN SELECT RAISE(ABORT, 'a take that fails'); END").unwrap();
-    let streak = || t.k.w.n.raw().query_row("SELECT count(*) FROM agent_stuck WHERE agent_id = ?1", [x.as_str()], |r| r.get::<_, i64>(0)).unwrap();
-    assert_eq!(streak(), 1);
-    let before = t.failures.borrow().len();
-    hello_again(&t, &x, agents::Conn(8300), 100, None);
-    t.k.w.n.raw().execute_batch("DROP TRIGGER fail_take").unwrap();
-    assert!(t.failures.borrow().len() > before, "the take failed");
-    assert!(t.consumer.borrow().bound(&x).is_none());
-    assert_eq!(streak(), 0, "the replaced binding ended normally: the streak is broken");
-    t.handle(Event::Disconnected { conn: old });
-    assert_eq!(streak(), 0);
 }
 
 /// A launch that failed is a generation known dead like any other: nothing is read of its
@@ -2051,7 +1183,7 @@ fn a_failed_launch_may_be_claimed_again_at_once() {
     let x = t.x();
     let conn = t.consumer.borrow().bound(&x).unwrap().0;
     t.k.w.n.raw().execute("UPDATE agent SET state = 'starting' WHERE id = ?1", [x.as_str()]).unwrap();
-    t.handle(Event::Frame { conn, frame: Decoded::Known(ToDaemon::Stopped { seq: 100, reason: Some("no harness".into()) }) });
+    t.handle(Event::Frame { conn, frame: ToDaemon::Stopped { seq: 100, reason: Some("no harness".into()) } });
     assert_eq!(t.agent(&x).state, AgentState::Stopped);
     assert_eq!(t.agent(&x).start_error.as_deref(), Some("no harness"));
     assert_eq!(t.ag().resume(&t.crew.team.tl, &x).unwrap(), 2);
@@ -2064,8 +1196,8 @@ fn a_unit_that_finds_the_row_moved_on_moves_no_position() {
     let t = up();
     let x = t.x();
     let conn = t.consumer.borrow().bound(&x).unwrap().0;
-    t.k.w.n.raw().execute_batch("CREATE TRIGGER claim_between AFTER UPDATE ON agent WHEN NEW.state = 'waiting_quota' BEGIN UPDATE agent SET generation = generation + 1 WHERE id = NEW.id; END").unwrap();
-    t.handle(Event::Frame { conn, frame: Decoded::Known(ToDaemon::Quota { seq: 100, until: Some("later".into()) }) });
+    t.k.w.n.raw().execute_batch("CREATE TRIGGER claim_between AFTER UPDATE ON agent WHEN NEW.unusable_reason IS NOT NULL BEGIN UPDATE agent SET generation = generation + 1 WHERE id = NEW.id; END").unwrap();
+    t.handle(Event::Frame { conn, frame: ToDaemon::Unusable { seq: 100, reason: "quota".into(), text: None } });
     t.k.w.n.raw().execute_batch("DROP TRIGGER claim_between").unwrap();
     assert!(position(&t, &x).is_none_or(|p| p.1 < 100), "{:?}", position(&t, &x));
     assert!(t.consumer.borrow().bound(&x).is_none());
@@ -2073,175 +1205,9 @@ fn a_unit_that_finds_the_row_moved_on_moves_no_position() {
 
 // ---- round 4 ---------------------------------------------------------------------------------
 
-/// Every page of a paged read from the start, by its continuation alone: the sizes of the pages.
-fn pages<T, C: Clone>(read: impl Fn(Option<C>) -> delivery::Paged<T, C>) -> (Vec<usize>, Vec<T>) {
-    let mut sizes = Vec::new();
-    let mut all = Vec::new();
-    let mut next = None;
-    for _ in 0..100 {
-        let page = read(next.take());
-        sizes.push(page.items.len());
-        all.extend(page.items);
-        match page.next {
-            Some(n) => next = Some(n),
-            None => return (sizes, all),
-        }
-    }
-    panic!("a paged read that does not end: {sizes:?}");
-}
-
-/// `n` waiting messages, one for each of `n` agents named in order, written straight into
-/// the store: `n` keys of what is owed, and nothing else waits.
-fn owed_keys(t: &T, n: usize) {
-    let seed = message(t, "seed");
-    let raw = t.k.w.n.raw();
-    let tx = raw.unchecked_transaction().unwrap();
-    tx.execute("DELETE FROM delivery WHERE thing_id <> ?1", [seed.as_str()]).unwrap();
-    for i in 0..n {
-        let agent = format!("00000000-0000-7000-8000-{:012x}", i + 1);
-        node::store::copy_delivery(&tx, seed.as_str(), &node::store::Copy { thing: ThingId::new().as_str(), kind: "message", state: "waiting", no: Some((i + 1) as i64), agent: &agent, generation: None });
-    }
-    tx.execute("DELETE FROM delivery WHERE thing_id = ?1", [seed.as_str()]).unwrap();
-    tx.commit().unwrap();
-}
-
 // V1: a paged read returns its continuation; nothing infers the end from a count.
 
-#[test]
-fn what_is_owed_is_read_to_its_65th_key_at_the_consumer_s_page() {
-    for (n, expected) in [(64, vec![64]), (65, vec![64, 1])] {
-        let t = up();
-        assert_eq!(t.page.get(), 200, "the consumer's default page");
-        owed_keys(&t, n);
-        let (sizes, keys) = pages(|after: Option<(AgentId, Option<u32>)>| t.k.w.n.b.read(|v| t.d.owing(v, after.as_ref().map(|(a, g)| (a, *g)), t.page.get())).unwrap());
-        assert_eq!(sizes, expected, "{n} keys");
-        assert_eq!(keys.len(), n);
-    }
-}
-
-#[test]
-fn the_roles_channels_are_read_to_the_65th_at_the_consumer_s_page() {
-    for (n, expected) in [(64, vec![64]), (65, vec![64, 1])] {
-        let t = up();
-        let lead = t.crew.team.lead.id.clone();
-        t.k.w.n.set_life(&lead, "closed", true, Some(1));
-        let first = thing(&t.send(Who::Human, Recipient::Teamlead, "for the role"));
-        t.run();
-        assert_eq!(t.state(&first).0, State::Unclaimed);
-        let raw = t.k.w.n.raw();
-        for _ in 0..n - 1 {
-            node::store::copy_delivery_to_intent(&raw, first.as_str(), ThingId::new().as_str(), <workriver::ids::IntentId as workriver::ids::Fresh>::new().as_str());
-        }
-        drop(raw);
-        let (sizes, _) = pages(|after| t.k.w.n.b.read(|v| t.d.roles_unclaimed(v, after.as_ref(), t.page.get())).unwrap());
-        assert_eq!(sizes, expected, "{n} channels");
-    }
-}
-
-#[test]
-fn a_channel_s_unclaimed_messages_are_read_to_the_65th_at_the_consumer_s_page() {
-    for (n, expected) in [(64, vec![64]), (65, vec![64, 1])] {
-        let t = up();
-        let lead = t.crew.team.lead.id.clone();
-        t.k.w.n.set_life(&lead, "closed", true, Some(1));
-        let first = thing(&t.send(Who::Human, Recipient::Teamlead, "for the role"));
-        t.run();
-        let raw = t.k.w.n.raw();
-        for i in 1..n {
-            node::store::copy_delivery_after(&raw, first.as_str(), ThingId::new().as_str(), (i * 1000) as i64);
-        }
-        drop(raw);
-        let d = t.row(&first);
-        let (sizes, _) = pages(|after| t.k.w.n.b.read(|v| t.d.unclaimed(v, &Recipient::Teamlead, &d.project, d.intent.as_ref(), after, t.page.get())).unwrap());
-        assert_eq!(sizes, expected, "{n} messages");
-    }
-}
-
-#[test]
-fn the_take_backs_are_read_to_the_65th_at_the_consumer_s_page() {
-    for (n, expected) in [(64, vec![64]), (65, vec![64, 1])] {
-        let t = up();
-        let x = t.x();
-        started(&t, "h1");
-        let posted: Vec<ThingId> = (0..n).map(|i| t.post(t.lead(), &x, &format!("to take back {i}"))).collect();
-        assert!(posted.iter().all(|m| t.state(m).0 == State::Waiting));
-        let raw = t.k.w.n.raw();
-        for m in &posted {
-            raw.execute("UPDATE message SET void_at = '2026-12-03T00:00:00Z' WHERE id = ?1", [m.as_str()]).unwrap();
-        }
-        let (sizes, _) = pages(|after| t.k.w.n.b.read(|v| t.d.withdrawn(v, after, t.page.get())).unwrap());
-        assert_eq!(sizes, expected, "{n} take-backs");
-    }
-}
-
-/// The reviewer's case: a dead worker's user close behind 64 waiting messages of busy workers,
-/// on the consumer's default page, ends in its own wake.
-#[test]
-fn a_user_s_close_behind_64_duties_is_served_at_the_default_page() {
-    let t = up();
-    let x = t.x();
-    owed_keys(&t, 64);
-    t.cars.borrow_mut().get_mut(&x).unwrap().reconnects = false;
-    t.kill(&x);
-    assert_eq!(t.agent(&x).state, AgentState::Stopped);
-    let workers = node::store::workers_for_waiting(&t.k.w.n.raw(), x.as_str(), "00000000-");
-    assert_eq!(workers, 64);
-    let close = user_close(&t, &x, 1);
-    assert_eq!(t.state(&close).0, State::Effect, "the 65th key is read on its own wake");
-}
-
 // V3: one walk; a change during it starts one more whole walk; nothing more on unchanged rows.
-
-/// `n` waiting messages for agents that do not exist, copied from the row of `seed`.
-fn keys_of(t: &T, seed: &ThingId, from: usize, n: usize) {
-    let raw = t.k.w.n.raw();
-    for i in from..from + n {
-        let agent = format!("ffffffff-0000-7000-8000-{:012x}", i + 1);
-        node::store::copy_delivery(&raw, seed.as_str(), &node::store::Copy { thing: ThingId::new().as_str(), kind: "message", state: "waiting", no: Some((i + 1) as i64), agent: &agent, generation: None });
-    }
-    raw.execute("UPDATE delivery SET state = 'effect' WHERE thing_id = ?1", [seed.as_str()]).unwrap();
-}
-
-#[test]
-fn a_walk_over_unchanged_rows_ends() {
-    let t = up();
-    let seed = message(&t, "seed");
-    t.page.set(1);
-    t.restart();
-    keys_of(&t, &seed, 0, 10);
-    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::Changed);
-    assert!(h.walk_on, "ten keys at one a page are more than a pass reads");
-    keys_of(&t, &seed, 100, 10);
-    // Only the walk's own continuations come now: the rows do not change.
-    let mut walks = Vec::new();
-    for _ in 0..20 {
-        let h = t.consumer.borrow_mut().handle(&t.ag(), Event::WalkOn);
-        assert!(h.failures.is_empty(), "{:?}", h.failures);
-        walks.push(h.walk_on);
-        if !h.walk_on {
-            break;
-        }
-    }
-    assert_eq!(walks.last(), Some(&false), "the walk ends: {walks:?}");
-    assert!(!t.consumer.borrow_mut().handle(&t.ag(), Event::WalkOn).walk_on, "an ended walk is not continued");
-}
-
-#[test]
-fn a_close_behind_the_walk_s_cursor_is_served_on_its_own_wake() {
-    let t = up();
-    let x = t.x();
-    t.cars.borrow_mut().get_mut(&x).unwrap().reconnects = false;
-    t.kill(&x);
-    assert_eq!(t.agent(&x).state, AgentState::Stopped);
-    let seed = thing(&t.send(Who::Human, Recipient::Agent(t.crew.y.id.clone()), "seed"));
-    t.run();
-    t.page.set(1);
-    t.restart();
-    keys_of(&t, &seed, 0, 10);
-    assert!(t.consumer.borrow_mut().handle(&t.ag(), Event::Changed).walk_on, "the walk is under way, past x");
-    let close = user_close(&t, &x, 1);
-    assert_eq!(t.state(&close).0, State::Effect, "the change came while the walk was past it: one more whole walk");
-}
 
 // V2: a death is recorded on every path, and nothing is read of the dead generation's file.
 
@@ -2250,7 +1216,7 @@ fn the_sidecar_s_own_live_stopped_may_be_claimed_again_at_once() {
     let t = up();
     let x = t.x();
     let conn = t.consumer.borrow().bound(&x).unwrap().0;
-    t.handle(Event::Frame { conn, frame: Decoded::Known(ToDaemon::Stopped { seq: 100, reason: Some("the harness ended".into()) }) });
+    t.handle(Event::Frame { conn, frame: ToDaemon::Stopped { seq: 100, reason: Some("the harness ended".into()) } });
     assert_eq!(t.agent(&x).state, AgentState::Stopped);
     assert_eq!(t.ag().resume(&t.crew.team.tl, &x).unwrap(), 2);
 }
@@ -2295,14 +1261,9 @@ fn a_launch_observed_dead_is_claimed_again() {
 // V4: a hello that fails before it is taken ends nothing of the binding there.
 
 #[test]
-fn a_hello_that_fails_before_it_is_taken_leaves_the_bound_one_and_its_streak_alone() {
+fn a_hello_that_fails_before_it_is_taken_leaves_the_bound_one_alone() {
     let t = up();
     let x = t.x();
-    let m = message(&t, "one");
-    refusal_that_fails(&t, &m);
-    t.connect(&x);
-    t.run();
-    assert_eq!(t.failures.borrow().len(), 2);
     hello_again(&t, &x, agents::Conn(9130), 100, None);
     let healthy = t.consumer.borrow().bound(&x);
     let mut hello = t.rig(&x, |r| r.sent.iter().find_map(|f| match f {
@@ -2312,48 +1273,14 @@ fn a_hello_that_fails_before_it_is_taken_leaves_the_bound_one_and_its_streak_alo
     .unwrap();
     hello.session = Some("fresh session value".into());
     t.k.w.n.raw().execute_batch("CREATE TRIGGER fail_hello BEFORE UPDATE OF session ON agent BEGIN SELECT RAISE(ABORT, 'temporary'); END").unwrap();
+    let before = t.failures.borrow().len();
     t.handle(Event::Connected { conn: agents::Conn(9131), agent: x.clone(), generation: 1, hello: Box::new(hello) });
     t.k.w.n.raw().execute_batch("DROP TRIGGER fail_hello").unwrap();
-    assert_eq!(t.failures.borrow().len(), 3);
+    assert_eq!(t.failures.borrow().len(), before + 1, "the hello failed");
     assert_eq!(t.consumer.borrow().bound(&x), healthy, "the bound connection is not the failed hello's to end");
-    // Its own end, normal, breaks the streak.
-    t.handle(Event::Disconnected { conn: agents::Conn(9130) });
-    let refusal = t.rig(&x, |r| r.sent.iter().rev().find(|f| matches!(f, ToDaemon::Outcome { .. })).unwrap().clone());
-    let conn = agents::Conn(9132);
-    hello_again(&t, &x, conn, 100, None);
-    t.handle(Event::Frame { conn, frame: Decoded::Known(refusal.clone()) });
-    t.k.w.n.raw().execute_batch("DROP TRIGGER permanent").unwrap();
-    let conn = agents::Conn(9133);
-    hello_again(&t, &x, conn, 100, None);
-    t.handle(Event::Frame { conn, frame: Decoded::Known(refusal) });
-    assert_eq!(t.state(&m).0, State::NoEffect, "two failures, a clean end, one failure: not passed over");
 }
 
 // V5: the in-progress arm's index holds only that arm's rows.
-
-#[test]
-fn one_key_of_what_is_owed_costs_the_same_however_many_closes_are_handed() {
-    let mut costs = Vec::new();
-    for n in [100, 1000, 10000] {
-        let t = up();
-        let seed = message(&t, "seed");
-        let raw = t.k.w.n.raw();
-        raw.execute("DELETE FROM delivery WHERE thing_id <> ?1", [seed.as_str()]).unwrap();
-        raw.execute("UPDATE delivery SET state = 'effect' WHERE thing_id = ?1", [seed.as_str()]).unwrap();
-        let tx = raw.unchecked_transaction().unwrap();
-        for i in 0..n {
-            let agent = <AgentId as workriver::ids::Fresh>::new();
-            node::store::copy_delivery(&tx, seed.as_str(), &node::store::Copy { thing: ThingId::new().as_str(), kind: "close", state: "handed", no: Some((1000 + i) as i64), agent: agent.as_str(), generation: Some(1) });
-        }
-        tx.commit().unwrap();
-        drop(raw);
-        let (page, cost) = steps(&t, |v| t.d.owing(v, None, 1).unwrap());
-        assert_eq!(page.items.len(), 1);
-        costs.push(cost);
-    }
-    eprintln!("one key amid 100 / 1000 / 10000 handed closes, VM steps: {costs:?}");
-    assert!(costs[2] <= costs[0] * 2, "one key examines every later close: {costs:?}");
-}
 
 // Guards the reviewer ran (passing at the review).
 
@@ -2366,33 +1293,6 @@ fn a_dead_generation_with_no_file_does_not_hold_the_next() {
     t.kill(&x);
     assert_eq!(t.agent(&x).state, AgentState::Stopped);
     assert_eq!(t.ag().resume(&t.crew.team.tl, &x).unwrap(), 2);
-}
-
-/// The consumer's claim of one channel goes past a page: a full page of the role's messages
-/// that wait for a record that is not there (nothing of them is written, so no change wakes another walk) does
-/// not hold the 65th, which ends at once.
-#[test]
-fn every_unclaimed_message_of_a_channel_is_claimed_past_a_page() {
-    let t = up();
-    let w = &t.k.w;
-    let lead = t.crew.team.lead.id.clone();
-    w.n.set_life(&lead, "closed", true, Some(1));
-    let y = t.crew.y.id.clone();
-    let from_y: Vec<ThingId> = (0..64).map(|i| thing(&t.send(Who::Agent { id: y.clone(), role: Role::Worker }, Recipient::Teamlead, &format!("from y {i}")))).collect();
-    t.run();
-    // Arrived after the 64: the channel's 65th.
-    let from_user = thing(&t.send(Who::Human, Recipient::Teamlead, "from the user"));
-    t.run();
-    let arrival = |m: &ThingId| t.row(m).no;
-    assert!(from_y.iter().all(|m| arrival(m) < arrival(&from_user)));
-    assert!(from_y.iter().all(|m| t.state(m).0 == State::Unclaimed));
-    assert_eq!(t.state(&from_user).0, State::Unclaimed);
-    away(&t, &y, true);
-    let _ = w.work().abandon(&w.mc, &t.crew.team.intent, None).unwrap();
-    w.work().stop_team(&t.crew.team.intent).unwrap();
-    t.tell(Event::Changed);
-    t.run();
-    assert_eq!(t.state(&from_user), (State::Moot, Some(Reason::IntentAbandoned)), "the 65th, behind a page that waits");
 }
 
 // ---- the launch deadline (sidecar.md 2.7) -----------------------------------------------
@@ -2415,15 +1315,15 @@ fn a_launch_deadline_whose_read_fails_is_kept_until_a_read_settles_it() {
 }
 
 
-// ---- a post's `more` reaches the sidecar (services.md 11.3 step 4 (d)) ----------------------
+// ---- a post's delivery is given to the sidecar after its commit (delivery.md R2) ------------
 
-/// Whether the runtime was asked to publish `more` on `conn`.
-fn more_published(t: &T, conn: agents::Conn) -> bool {
-    t.m.out.lock().unwrap().iter().any(|o| matches!(o, Out::Publish(c, p::FromDaemon::More) if *c == conn))
+/// Whether the runtime was asked to publish a `give` of `thing` on `conn`.
+fn given_on(t: &T, conn: agents::Conn, thing: &ThingId) -> bool {
+    t.m.out.lock().unwrap().iter().any(|o| matches!(o, Out::Publish(c, p::FromDaemon::Give { deliveries }) if *c == conn && deliveries.iter().any(|g| delivery::thing_of(&g.id).as_ref() == Some(thing))))
 }
 
 #[test]
-fn a_system_post_to_a_bound_teamlead_tells_its_sidecar_more_in_the_same_handle() {
+fn a_system_post_to_a_bound_teamlead_is_given_to_its_sidecar_on_the_queue_s_next_turn() {
     let t = up();
     let x = t.x();
     let lead = t.crew.team.lead.id.clone();
@@ -2432,28 +1332,318 @@ fn a_system_post_to_a_bound_teamlead_tells_its_sidecar_more_in_the_same_handle()
     t.run();
     let lead_conn = t.consumer.borrow().bound(&lead).expect("the teamlead's sidecar is bound").0;
     // x's harness exits: in the frame's unit workriver posts to the teamlead and writes its
-    // row; the same handle tells the teamlead's sidecar.
+    // row, which raises its thing; the commit puts `Event::Give` on the queue, and its
+    // handling gives it to the teamlead's sidecar.
     let conn = t.consumer.borrow().bound(&x).unwrap().0;
-    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::Frame { conn, frame: Decoded::Known(ToDaemon::Stopped { seq: 100, reason: Some("the harness ended".into()) }) });
+    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::Frame { conn, frame: ToDaemon::Stopped { seq: 100, reason: Some("the harness ended".into()) } });
     assert!(h.failures.is_empty(), "{:?}", h.failures);
     assert_eq!(t.agent(&x).state, AgentState::Stopped);
     let told: i64 = t.k.w.n.raw().query_row("SELECT count(*) FROM message WHERE recipient = 'teamlead' AND text LIKE '%stopped: its harness exited.'", [], |r| r.get(0)).unwrap();
     assert_eq!(told, 1, "one system post to the teamlead");
-    assert!(more_published(&t, lead_conn), "the teamlead's sidecar is told more in the same handle");
+    let told: Vec<Event> = t.told.lock().unwrap().drain(..).collect();
+    let post: String = t.k.w.n.raw().query_row("SELECT id FROM message WHERE recipient = 'teamlead' AND text LIKE '%stopped: its harness exited.'", [], |r| r.get(0)).unwrap();
+    let post = ThingId::parse(&post).unwrap();
+    assert!(told.iter().any(|e| matches!(e, Event::Give { thing } if *thing == post)), "the commit handed on the post: {told:?}");
+    for e in told {
+        let h = t.consumer.borrow_mut().handle(&t.ag(), e);
+        assert!(h.failures.is_empty(), "{:?}", h.failures);
+    }
+    assert!(given_on(&t, lead_conn, &post), "the teamlead's sidecar is given the post");
 }
 
 #[test]
-fn a_route_s_more_handled_tells_the_agent_s_sidecar_more() {
+fn a_route_s_post_raises_its_thing_and_its_handling_gives_it_to_the_agent_s_sidecar() {
     let t = up();
     let x = t.x();
     let w = &t.k.w;
     let id = w.task(&t.crew.team, workriver::work::Kind::Implement, None);
-    // The route's unit: the assignment is posted to x with its row; the command returns what
-    // the route puts as `Event::More`.
-    let more = w.work().assign(&t.crew.team.tl, &id, &x).unwrap();
-    assert_eq!(more, [x.clone()].into_iter().collect());
+    // The route's unit: the assignment is posted to x with its row, which raises its thing on
+    // the unit; the commit hands it on, as the daemon's listener puts it: `Event::Give`.
+    w.work().assign(&t.crew.team.tl, &id, &x).unwrap();
+    let told: Vec<Event> = t.told.lock().unwrap().drain(..).collect();
+    let [Event::Give { thing }] = &told[..] else { panic!("the commit handed on the post, once: {told:?}") };
+    let thing = thing.clone();
     let conn = t.consumer.borrow().bound(&x).unwrap().0;
-    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::More { agents: more.into_iter().collect() });
+    let h = t.consumer.borrow_mut().handle(&t.ag(), told.into_iter().next().unwrap());
     assert!(h.failures.is_empty(), "{:?}", h.failures);
-    assert!(more_published(&t, conn), "x's sidecar is told more");
+    assert!(given_on(&t, conn, &thing), "x's sidecar is given the assignment");
+}
+
+// ---- X14: idle reminders (runtime.md 6) -----------------------------------------------------
+
+/// What a run of the reminders at `at` sent, as (subject, kind with its stage).
+fn reminded(t: &T, at: std::time::SystemTime) -> Vec<(String, agents::ReminderKind)> {
+    t.ag().remind(at).unwrap().sent.into_iter().map(|s| (s.subject, s.kind)).collect()
+}
+
+#[test]
+fn a_task_assigned_and_not_started_is_reminded_as_one_being_done() {
+    let t = up();
+    let x = t.x();
+    let w = &t.k.w;
+    let id = w.task(&t.crew.team, workriver::work::Kind::Implement, None);
+    w.work().assign(&t.crew.team.tl, &id, &x).unwrap();
+    let a = t.agent(&x);
+    assert_eq!(a.state, AgentState::Idle);
+    assert_eq!(reminded(&t, a.state_since + agents::FIRST_REMINDER), vec![(id.to_string(), agents::ReminderKind::Task(agents::Stage::First))], "the todo task's first reminder, to it in the task's thread");
+}
+
+#[test]
+fn an_idle_agent_whose_harness_cannot_be_used_is_reminded_of_nothing_until_it_can_and_counts_from_then() {
+    let t = up();
+    let x = t.x();
+    let conn = t.consumer.borrow().bound(&x).unwrap().0;
+    let a = t.agent(&x);
+    assert_eq!(a.state, AgentState::Idle);
+    t.handle(Event::Frame { conn, frame: ToDaemon::Unusable { seq: 100, reason: "quota".into(), text: None } });
+    let late = a.state_since + agents::FIRST_REMINDER * 4;
+    let r = t.ag().remind(late).unwrap();
+    assert!(r.sent.is_empty() && r.next.is_none(), "{r:?}");
+    t.handle(Event::Frame { conn, frame: ToDaemon::Usable { seq: 101 } });
+    let back = t.agent(&x).state_since;
+    assert!(back > a.state_since);
+    let r = t.ag().remind(back + agents::FIRST_REMINDER - std::time::Duration::from_secs(1)).unwrap();
+    assert!(r.sent.is_empty(), "the idle time counts from when the harness can be used again: {r:?}");
+    assert_eq!(r.next, Some(back + agents::FIRST_REMINDER));
+    assert_eq!(reminded(&t, back + agents::FIRST_REMINDER), vec![(x.to_string(), agents::ReminderKind::Free)]);
+}
+
+// ---- delivery.md R2, R6 and R8 through the consumer ------------------------------------------
+
+/// The ids of the `give`s published to `a`, each as one list, from the `from`th publish on.
+fn gives(t: &T, a: &AgentId, from: usize) -> Vec<Vec<String>> {
+    t.published.borrow()[from..]
+        .iter()
+        .filter_map(|(to, f)| match f {
+            p::FromDaemon::Give { deliveries } if to == a => Some(deliveries.iter().map(|g| g.id.clone()).collect()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_delivery_written_is_given_to_the_bound_sidecar() {
+    let t = up();
+    let x = t.x();
+    t.hold.set(true);
+    let from = t.published.borrow().len();
+    let m = t.post(t.lead(), &x, "one");
+    let stop = t.order(&x, 1, Order::Stop { turn: 3 });
+    let answer = t.order(&x, 1, Order::Answer { request: 4 });
+    let close = t.order(&x, 1, Order::Close);
+    let ids: Vec<String> = [&m, &stop, &answer, &close].iter().map(|th| t.row(th).action()).collect();
+    assert_eq!(gives(&t, &x, from), ids.iter().map(|id| vec![id.clone()]).collect::<Vec<_>>(), "each after its commit, alone");
+    for th in [&m, &stop, &answer, &close] {
+        assert_eq!(t.state(th).0, State::Waiting, "a give records nothing");
+    }
+    t.no_failures();
+}
+
+#[test]
+fn a_unit_that_fails_gives_nothing() {
+    let t = up();
+    let x = t.x();
+    let from = t.published.borrow().len();
+    let new = delivery::New { order: Order::Close, thing: ThingId::new(), origin: delivery::Origin::Local, by: delivery::Sender::User, agent: x.clone(), generation: 1 };
+    let r = t.k.w.n.b.write(|u| {
+        t.d.write(u, &new).map_err(|e| workriver_unit::Fault::new(workriver_unit::FaultKind::Refused, e.to_string()))?;
+        Err::<(), _>(workriver_unit::Fault::new(workriver_unit::FaultKind::Refused, "rolled back by this test"))
+    });
+    assert!(r.is_err());
+    t.run();
+    assert!(gives(&t, &x, from).is_empty(), "the raise went with its unit");
+    assert!(t.k.w.n.b.read(|v| t.d.delivery(v, &new.thing)).unwrap().is_none());
+}
+
+#[test]
+fn a_hello_is_answered_by_every_delivery_not_ended_and_by_an_empty_give_when_none() {
+    let t = up();
+    let x = t.x();
+    // What the runtime was asked to publish on `conn`: the gives' ids, and whether the cursor
+    // came after them.
+    let on = |conn: agents::Conn| -> (Vec<Vec<String>>, bool) {
+        let out = t.m.out.lock().unwrap();
+        let mine: Vec<&p::FromDaemon> = out.iter().filter_map(|o| match o {
+            Out::Publish(c, f) if *c == conn => Some(f),
+            _ => None,
+        }).collect();
+        let gives = mine.iter().filter_map(|f| match f {
+            p::FromDaemon::Give { deliveries } => Some(deliveries.iter().map(|g| g.id.clone()).collect()),
+            _ => None,
+        }).collect();
+        (gives, matches!(mine.last(), Some(p::FromDaemon::Events { .. })))
+    };
+    hello_again(&t, &x, agents::Conn(8700), 100, None);
+    assert_eq!(on(agents::Conn(8700)), (vec![Vec::<String>::new()], true), "an empty give, then the cursor");
+    t.hold.set(true);
+    let first = t.post(t.lead(), &x, "one");
+    let second = t.post(Who::Human, &x, "two");
+    let close = t.order(&x, 1, Order::Close);
+    hello_again(&t, &x, agents::Conn(8701), 100, None);
+    // The close first, then the user's message, then the teamlead's (the two numbers).
+    assert_eq!(on(agents::Conn(8701)), (vec![vec![t.row(&close).action(), t.row(&second).action(), t.row(&first).action()]], true));
+}
+
+#[test]
+fn a_give_to_no_bound_sidecar_changes_nothing() {
+    let t = up();
+    let x = t.x();
+    lose(&t, &x);
+    let from = t.published.borrow().len();
+    let m = t.post(t.lead(), &x, "while it is not bound");
+    assert!(gives(&t, &x, from).is_empty());
+    assert_eq!(t.state(&m).0, State::Waiting);
+    t.no_failures();
+}
+
+#[test]
+fn a_close_waits_while_the_sidecar_is_neither_bound_nor_known_dead() {
+    let t = up();
+    let x = t.x();
+    lose(&t, &x);
+    let _ = t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
+    t.tell(Event::Changed);
+    t.run();
+    let c = close_of(&t, &x);
+    assert!(t.sweeps.borrow().is_empty(), "no sweep of a start not known dead");
+    assert_eq!(t.state(&c).0, State::Waiting);
+    // It connects again: the close is given at its hello and carried out.
+    t.cars.borrow_mut().get_mut(&x).unwrap().reconnects = true;
+    t.connect(&x);
+    t.run();
+    assert_eq!(t.state(&c).0, State::Effect);
+    assert!(t.agent(&x).accounted());
+}
+
+#[test]
+fn an_entry_is_taken_from_the_bound_connection_whatever_start_made_it() {
+    let t = up();
+    let x = t.x();
+    t.hold.set(true);
+    let m = t.post(t.lead(), &x, "one");
+    let conn = t.consumer.borrow().bound(&x).unwrap().0;
+    // The statement names another start (the file's earlier one, R7): the row takes it.
+    let e = ToDaemon::Entry(p::Entry { id: t.row(&m).action(), state: p::EntryState::Ended { result: p::EntryResult::Effect, reason: None }, generation: Some(7), turn: Some(2) });
+    t.handle(Event::Frame { conn, frame: e.clone() });
+    let row = t.row(&m);
+    assert_eq!((row.state, row.generation, row.turn), (State::Effect, Some(7), Some(2)));
+    // Of another connection, not bound: nothing.
+    let n = t.post(t.lead(), &x, "two");
+    let other = ToDaemon::Entry(p::Entry { id: t.row(&n).action(), ..match e { ToDaemon::Entry(e) => e, _ => unreachable!() } });
+    t.handle(Event::Frame { conn: agents::Conn(9999), frame: other });
+    assert_eq!(t.state(&n).0, State::Waiting);
+}
+
+// ---- every report a sidecar states, applied against the store ----------------------------------
+
+/// Every frame a sidecar can send (`testing::every_report`: one of each method and of each
+/// value of each enumeration it carries, walked by matches with no wildcard), applied by the
+/// consumer to the store of a world whose worker `x` is bound, idle: each in a world of its
+/// own, its `seq` above the position, and what the store holds after it asserted by a match
+/// with no wildcard, so a report kind added does not compile until it is asserted here.
+#[test]
+fn every_report_a_sidecar_states_is_applied_to_the_store() {
+    use workriver_sidecar::protocol::{Entry, EntryResult, EntryState, Live};
+    let live = |l: Live| match l {
+        Live::Idle => AgentState::Idle,
+        Live::Working => AgentState::Working,
+        Live::Blocked => AgentState::Blocked,
+    };
+    for sample in workriver_sidecar::testing::every_report() {
+        let t = up();
+        let x = t.x();
+        let conn = t.consumer.borrow().bound(&x).unwrap().0;
+        let at = t.position(&x).map_or(0, |p| p.1);
+        let before = t.agent(&x);
+        let turn = before.turn + 1;
+        let frame = |f: ToDaemon| t.handle(Event::Frame { conn, frame: f });
+        let what = format!("{sample:?}");
+        match sample {
+            ToDaemon::Hello(h) => {
+                let mut hello = t.rig(&x, |r| r.sent.iter().find_map(|f| match f {
+                    ToDaemon::Hello(h) => Some(h.clone()),
+                    _ => None,
+                }))
+                .unwrap();
+                hello.state = h.state;
+                hello.turn = turn;
+                hello.unusable = h.unusable.clone();
+                t.handle(Event::Connected { conn: agents::Conn(9300), agent: x.clone(), generation: before.generation, hello: Box::new(hello) });
+                let a = t.agent(&x);
+                assert_eq!(t.consumer.borrow().bound(&x).map(|b| b.0), Some(agents::Conn(9300)), "{what}: bound");
+                assert_eq!(a.state, h.state.map_or(before.state, live), "{what}: the state a hello states holds");
+                assert_eq!(a.unusable_reason, h.unusable, "{what}: what a hello states of the harness holds");
+            }
+            ToDaemon::State { state, session, runs_model, runs_version, .. } => {
+                frame(ToDaemon::State { seq: at + 1, state, turn, session, runs_model, runs_version });
+                let a = t.agent(&x);
+                assert_eq!((a.state, a.turn), (live(state), turn), "{what}");
+            }
+            ToDaemon::Stopped { reason, .. } => {
+                frame(ToDaemon::Stopped { seq: at + 1, reason });
+                assert_eq!(t.agent(&x).state, AgentState::Stopped, "{what}");
+            }
+            ToDaemon::Unusable { reason, text, .. } => {
+                frame(ToDaemon::Unusable { seq: at + 1, reason: reason.clone(), text });
+                assert_eq!(t.agent(&x).unusable_reason, Some(reason), "{what}");
+            }
+            ToDaemon::Usable { .. } => {
+                frame(ToDaemon::Unusable { seq: at + 1, reason: "sign_in".into(), text: None });
+                frame(ToDaemon::Usable { seq: at + 2 });
+                assert_eq!(t.agent(&x).unusable_reason, None, "{what}");
+            }
+            ToDaemon::TurnEnded { how, why, .. } => {
+                frame(ToDaemon::State { seq: at + 1, state: Live::Working, turn, session: None, runs_model: None, runs_version: None });
+                frame(ToDaemon::TurnEnded { seq: at + 2, turn, how, why });
+                let a = t.agent(&x);
+                assert_eq!((a.state, a.turn, a.ended_turn), (AgentState::Idle, turn, Some(turn)), "{what}");
+            }
+            // What the data service takes of these is their position: their content is the
+            // output file's rows, read from it (sidecar.md section 7).
+            ToDaemon::PendingAdded(mut added) => {
+                added.seq = at + 1;
+                frame(ToDaemon::PendingAdded(added));
+                assert_eq!(t.position(&x).map(|p| p.1), Some(at + 1), "{what}");
+            }
+            ToDaemon::PendingSettled { request, how, .. } => {
+                frame(ToDaemon::PendingSettled { seq: at + 1, request, how });
+                assert_eq!(t.position(&x).map(|p| p.1), Some(at + 1), "{what}");
+            }
+            ToDaemon::Notice { text, level, .. } => {
+                frame(ToDaemon::Notice { seq: at + 1, text, level });
+                assert_eq!(t.position(&x).map(|p| p.1), Some(at + 1), "{what}");
+            }
+            ToDaemon::Compacted { .. } => {
+                frame(ToDaemon::Compacted { seq: at + 1 });
+                assert_eq!(t.position(&x).map(|p| p.1), Some(at + 1), "{what}");
+            }
+            // "The output grew": no event row, nothing recorded.
+            ToDaemon::Head { .. } => {
+                frame(ToDaemon::Head { head: at + 1 });
+                assert_eq!((t.position(&x).map(|p| p.1).unwrap_or(0), t.agent(&x)), (at, before.clone()), "{what}");
+            }
+            ToDaemon::Closed { outcome, .. } => {
+                frame(ToDaemon::Closed { seq: at + 1, outcome });
+                let a = t.agent(&x);
+                assert!(a.accounted() && a.state == AgentState::Closed, "{what}: {a:?}");
+            }
+            ToDaemon::Entry(e) => {
+                let m = message(&t, "one");
+                frame(ToDaemon::Entry(Entry { id: t.row(&m).action(), ..e.clone() }));
+                let state = match e.state {
+                    EntryState::Todo => (State::Waiting, None),
+                    EntryState::Begun => (State::Begun, None),
+                    EntryState::Ended { result: EntryResult::Effect, reason } => (State::Effect, reason),
+                    EntryState::Ended { result: EntryResult::NotDone, reason } => (State::NotDone, reason),
+                    EntryState::Ended { result: EntryResult::Unknown, reason } => (State::Unknown, reason),
+                    EntryState::Ended { result: EntryResult::TakenBack, reason } => (State::TakenBack, reason),
+                };
+                assert_eq!(t.state(&m), state, "{what}");
+            }
+        }
+        t.no_failures();
+        if before.state != AgentState::Closed && t.agent(&x).state != AgentState::Closed {
+            assert!(t.consumer.borrow().bound(&x).is_some(), "{what}: the binding stands");
+        }
+    }
 }

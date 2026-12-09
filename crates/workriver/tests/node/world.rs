@@ -59,7 +59,7 @@ impl World {
         let here = n.here();
         let user = n.user_of();
         let new = NewProject { title: "one".into(), manager: model("claude", None), lead: model("codex", Some("gpt-lead")) };
-        let project = projects::add_project(n.b, &here, &user, &new).unwrap();
+        let project = projects::add_project(n.b, &here, &user, &workriver::agents::RoleRows(n.b), &new).unwrap();
         projects::add_machine(n.b, &user, &n.me, "here").unwrap();
         projects::add_machine(n.b, &user, &super::mid(B), "b").unwrap();
         let remote = projects::add_repository(n.b, &user, &project, "app", &Source::Remote { url: "https://example.org/app.git".into() }).unwrap();
@@ -95,7 +95,7 @@ impl World {
         self.work().delegate(&self.mc, &intent, &self.n.me, None, None).unwrap();
         let lead = self.work().start_team(&intent).unwrap().expect("X1 starts the team");
         self.launched(&intent, Ok(()));
-        self.n.set_life(&lead, "running", false, None);
+        self.n.set_life(&lead, "running", false);
         let lead = self.n.stand_agent(&lead);
         let tl = self.n.caller_of(&lead);
         Team { intent, lead, tl }
@@ -127,8 +127,8 @@ impl World {
         let place = self.n.dir.path().join("place");
         std::fs::create_dir_all(&place).unwrap();
         let new = NewWorker { name: format!("reviewer-{task}"), harness: m.harness.clone(), model: m.model.clone(), dir: Some(place.display().to_string()) };
-        let id = self.work().assign_new(&t.tl, task, &new).unwrap().0;
-        self.n.set_life(&id, "running", false, None);
+        let id = self.work().assign_new(&t.tl, task, &new).unwrap();
+        self.n.set_life(&id, "running", false);
         let a = self.n.stand_agent(&id);
         let c = self.n.caller_of(&a);
         (a, c)

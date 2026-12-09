@@ -37,7 +37,7 @@ use axum::extract::ws::WebSocket;
 use workriver_sidecar::dir::{self, Policy};
 use workriver_sidecar::host::lock;
 use workriver_sidecar::launch::{self as wl, HarnessFile};
-use workriver_sidecar::protocol::{Decoded, FromDaemon, ToDaemon};
+use workriver_sidecar::protocol::{FromDaemon, ToDaemon};
 
 use super::runtime::{ActionId, ChildId, Conn, Event, Fail, Killed, Launch, Observed, Runtime, Seen, SweepTarget};
 use super::daemon::Handle;
@@ -125,7 +125,7 @@ pub struct Settings {
 
 /// How a frame of a connection becomes an event of the queue: the entry's authentication
 /// (`Agents::frame`, permissions.md 7.1), with why when it refuses.
-pub type Authenticate = Box<dyn Fn(Conn, Decoded<ToDaemon>) -> Result<Event, String> + Send + Sync>;
+pub type Authenticate = Box<dyn Fn(Conn, ToDaemon) -> Result<Event, String> + Send + Sync>;
 
 /// A runtime the entry can hand a sidecar's socket to: the real one, or one of a test that
 /// stands on it.
@@ -920,7 +920,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
         // `launch.json` of that generation (the fence, 6.5), and its record before the start.
-        let l = wl::Launch { protocol: 1, agent: agent.as_str().into(), generation: 1, role: "worker".into(), name: "w".into(), harness: "codex".into(), harness_path: "/bin/echo".into(), model: None, dir: "/".into(), approvals: "ask".into(), resume: None, daemon: "ws://127.0.0.1:0/api/sidecar".into(), home: "/".into(), port: 0, path: String::new(), marker: String::new(), guide: None };
+        let l = wl::Launch { protocol: 1, agent: agent.as_str().into(), generation: 1, role: "worker".into(), name: "w".into(), harness: "codex".into(), harness_path: "/bin/echo".into(), model: None, dir: "/".into(), resume: None, daemon: "ws://127.0.0.1:0/api/sidecar".into(), home: "/".into(), port: 0, path: String::new(), marker: String::new(), guide: None };
         std::fs::write(dir.join(wl::LAUNCH_FILE), serde_json::to_vec(&l).unwrap()).unwrap();
         std::fs::write(dir.join(wl::HARNESS_FILE), r#"{"generation":1}"#).unwrap();
         assert_eq!(rt.observe(&agent, 1), Observed::NotKnown, "a young record before the start");

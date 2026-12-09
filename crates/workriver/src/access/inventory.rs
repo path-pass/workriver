@@ -97,7 +97,7 @@ pub enum Action {
     SidecarState,
     SidecarPendingAdded,
     SidecarPendingSettled,
-    SidecarOutcome,
+    SidecarEntry,
     SidecarTurnEnded,
     SidecarClosed,
     SidecarNotice,
@@ -184,7 +184,7 @@ impl Action {
             SidecarState => "sidecar state",
             SidecarPendingAdded => "sidecar pending added",
             SidecarPendingSettled => "sidecar pending settled",
-            SidecarOutcome => "sidecar outcome",
+            SidecarEntry => "sidecar entry",
             SidecarTurnEnded => "sidecar turn_ended",
             SidecarClosed => "sidecar closed",
             SidecarNotice => "sidecar notice",
@@ -209,7 +209,6 @@ pub enum Reaction {
     AcceptInput,
     Dispatch,
     Reconcile,
-    HandMessage,
     PostForRecord,
     RecoverAgent,
     CompleteLaunch,
@@ -236,7 +235,6 @@ impl Reaction {
             AcceptInput => "accept an input",
             Dispatch => "dispatch an accepted action",
             Reconcile => "record or reconcile",
-            HandMessage => "hand a message to an idle agent",
             PostForRecord => "post a message for a record",
             RecoverAgent => "recover an agent",
             CompleteLaunch => "complete or fail a launch",
@@ -347,8 +345,8 @@ pub struct AgentRef {
     pub project: ProjectId,
     pub intent: Option<IntentId>,
     pub generation: u32,
-    /// The machine it runs on.
-    pub machine: MachineId,
+    /// The machine it runs on; none for a teamlead never started (data.md 6.1).
+    pub machine: Option<MachineId>,
 }
 
 /// The canonical target, resolved by the owning module inside the operation's transaction
@@ -589,7 +587,7 @@ static INVENTORY: &[Row] = &[
     row("S2", Section::Sidecar, &[A::SidecarState], SIDECAR),
     row("S3", Section::Sidecar, &[A::SidecarPendingAdded], SIDECAR),
     row("S4", Section::Sidecar, &[A::SidecarPendingSettled], SIDECAR),
-    row("S5", Section::Sidecar, &[A::SidecarOutcome], SIDECAR),
+    row("S5", Section::Sidecar, &[A::SidecarEntry], SIDECAR),
     row("S6", Section::Sidecar, &[A::SidecarTurnEnded], SIDECAR),
     row("S7", Section::Sidecar, &[A::SidecarClosed], SIDECAR),
     row("S8", Section::Sidecar, &[A::SidecarNotice], SIDECAR),
@@ -600,7 +598,6 @@ static INVENTORY: &[Row] = &[
     reaction("X5", R::AcceptInput),
     reaction("X6", R::Dispatch),
     reaction("X7", R::Reconcile),
-    reaction("X8", R::HandMessage),
     reaction("X9", R::PostForRecord),
     reaction("X10", R::RecoverAgent),
     reaction("X11", R::CompleteLaunch),

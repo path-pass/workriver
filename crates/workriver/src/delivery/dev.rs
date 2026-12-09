@@ -1,51 +1,23 @@
-//! The development build's one writer of delivery rows in any state (page.md 21.3, A0): the
-//! generator's seeded deliveries and the test stand's fixtures write through it, so the rows
-//! are written by `delivery` itself, through its own port. A new row takes the next written
-//! number, as a write does; nothing checks a state's history.
+//! The development build's reads of delivery rows (page.md 21.3, A0): the generator's and the
+//! test stand's. Rows are written and ended only through [`super::Deliveries`], as in the
+//! product.
 
 use workriver_unit::Fault;
 
-use super::store::{Delivery, Obj};
-use super::table::{Kind, State};
-use super::{DeliveryStore, O};
-use crate::ids::AgentId;
+use super::row::{Kind, Sender, State};
+use super::store::{Delivery, Origin};
+use super::{DeliveryStore, O, Order};
+use crate::ids::{AgentId, ThingId};
 
-/// Writes `d`: a new row with the next written number (the one given is not used), or what
-/// may change of the row for the same thing.
-pub fn put_delivery<B: DeliveryStore>(b: &B, unit: &mut B::Unit<'_>, d: &Delivery) -> Result<(), Fault> {
-    if b.get(O, B::view(unit), &d.thing)?.is_some() {
-        return b.update(O, unit, d);
-    }
-    let no = b.next_no(O, unit)?;
-    b.put(O, unit, &Delivery { no, ..d.clone() })
+/// Every delivery of `agent` not ended, in the order a `give` carries them.
+pub fn not_ended<B: DeliveryStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Result<Vec<Delivery>, Fault> {
+    b.not_ended(O, view, agent)
 }
 
-/// The close rows of `agent`, of generations 1 to `generation`, in any state.
-pub fn closes<B: DeliveryStore>(b: &B, view: &B::View<'_>, agent: &AgentId, generation: u32) -> Result<Vec<Delivery>, Fault> {
-    let states = [State::Unclaimed, State::Waiting, State::Handed, State::Effect, State::NoEffect, State::Unknown, State::TakenBack, State::Moot];
-    let mut all = Vec::new();
-    for g in 1..=generation {
-        let o = Obj { kind: Kind::Close, agent: agent.clone(), generation: Some(g), turn: None, request: None };
-        let mut after = None;
-        loop {
-            let page = b.of_object(O, view, &o, &states, after, 200)?;
-            let Some(last) = page.last() else { break };
-            after = Some(last.no);
-            all.extend(page);
-        }
-    }
-    Ok(all)
-}
-
-/// The `waiting` rows of `agent`, in the order they are taken.
-pub fn waiting<B: DeliveryStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Result<Vec<Delivery>, Fault> {
-    let mut all: Vec<Delivery> = Vec::new();
-    loop {
-        let after = all.last().map(|d| (d.order_no, d.no));
-        let page = b.waiting(O, view, agent, after, 200)?;
-        if page.is_empty() {
-            return Ok(all);
-        }
-        all.extend(page);
-    }
+/// A close of `agent`'s start `generation` by `by`, written carried out: the test stand's
+/// fixture of a start closed (data.md 6.1: who closed a start is its closes).
+pub fn closed<B: DeliveryStore>(b: &B, unit: &mut B::Unit<'_>, agent: &AgentId, generation: u32, by: Sender) -> Result<ThingId, Fault> {
+    let thing = ThingId::new();
+    b.put(O, unit, &Delivery { kind: Kind::Close, thing: thing.clone(), origin: Origin::Local, by: Some(by), agent: agent.clone(), generation: Some(generation), turn: None, request: None, order_no: Order::Close.order_no(), no: 0, state: State::Effect, reason: None })?;
+    Ok(thing)
 }

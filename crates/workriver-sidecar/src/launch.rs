@@ -32,7 +32,6 @@ pub struct Launch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     pub dir: PathBuf,
-    pub approvals: String,
     /// The harness's session to resume (`agent.session`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume: Option<String>,

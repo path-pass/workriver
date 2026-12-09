@@ -1,0 +1,1062 @@
+//! The Codex adapter and the real core, a step at a time, fed lines written here (sidecar.md
+//! 14.1.3, the kind "Lines"). Each line is in a shape a checked point of `tests/codex_real.rs`
+//! showed, or a measurement of delivery.md section 10, named in the case's doc. **A Lines case
+//! is evidence of the adapter's rule, never of Codex**: for what the binary gives only by chance
+//! or cannot be made to give (an order of two frames, a reply that never comes, an error of our
+//! choosing). Each case's doc says the break in the adapter that turns it red.
+
+use std::path::Path;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use workriver_sidecar::adapter::Environment;
+use workriver_sidecar::adapter::codex::Codex;
+use workriver_sidecar::core::{Effect, Input, Timer};
+use workriver_sidecar::file::{FRAME, Row};
+use workriver_sidecar::launch::{Guide, Launch};
+use workriver_sidecar::protocol::{CloseOutcome, FromDaemon, ToDaemon, Why};
+use workriver_sidecar::testing::Rig;
+
+/// The version the handshake gives: recorded and read by no rule (14.1.3, "The version").
+const VERSION: &str = "0.174.0";
+
+/// The words of an expired sign-in, as the measurement captured them with codex-cli 0.174.0
+/// (delivery.md section 10): with `codexErrorInfo: "unauthorized"`, the pair of 8.2.
+const EXPIRED: &str = "Your access token could not be refreshed because your refresh token has expired. Please log out and sign in again.";
+
+fn environment() -> Environment {
+    Environment::new(vec![
+        ("WORKRIVER_TOKEN".into(), "made-up-token".into()),
+        ("WORKRIVER_AGENT".into(), "a7/1/000000000000".into()),
+        ("WORKRIVER_HOME".into(), "/nonexistent/home".into()),
+        ("WORKRIVER_PORT".into(), "1".into()),
+        ("PATH".into(), "/sidecar/dir:/usr/bin:/bin".into()),
+    ])
+}
+
+fn guide(hash: &str) -> Guide {
+    Guide { hash: hash.into(), text: format!("GUIDE {hash}") }
+}
+
+struct Lines {
+    r: Rig,
+    _dir: Option<tempfile::TempDir>,
+}
+
+fn launch(resume: Option<&str>, guide: Option<Guide>) -> Launch {
+    let mut l = workriver_sidecar::testing::launch(1, Path::new("/codex"), "ws://127.0.0.1:1/api/sidecar", Path::new("/work"));
+    l.harness = "codex".into();
+    l.resume = resume.map(str::to_owned);
+    l.guide = guide;
+    l
+}
+
+/// A rig of the Codex adapter, made directly, connected and with the harness started: the
+/// adapter has written `initialize`.
+fn rig(l: Launch) -> Lines {
+    let dir = tempfile::tempdir().unwrap();
+    let mut l = rig_on(&dir.path().join("output.sqlite"), l);
+    l._dir = Some(dir);
+    l
+}
+
+/// The same, on the file at `path`, which may hold earlier starts.
+fn rig_on(path: &Path, l: Launch) -> Lines {
+    let adapter = Box::new(Codex::new(&l, &environment()));
+    let mut r = Rig::adapted(path, l, adapter);
+    r.step(Input::Connected);
+    r.give(vec![]);
+    r.frame(FromDaemon::Events { after: 0 });
+    r.step(Input::Spawned { pid: 1, start: Some(1), pgid: 1, sid: 1, boot: Some("b".into()) });
+    Lines { r, _dir: None }
+}
+
+impl Lines {
+    /// The calls written of `method`, in order.
+    fn calls(&self, method: &str) -> Vec<Value> {
+        self.r.written.iter().map(|(v, _)| v.clone()).filter(|v| v["method"] == method).collect()
+    }
+
+    /// The methods written, in order.
+    fn methods(&self) -> Vec<String> {
+        self.r.written.iter().map(|(v, _)| v["method"].as_str().unwrap_or_default().to_owned()).collect()
+    }
+
+    fn id(&self, method: &str) -> Value {
+        self.calls(method).last().unwrap_or_else(|| panic!("no {method} written")).get("id").cloned().unwrap()
+    }
+
+    fn line(&mut self, v: Value) -> Vec<Effect> {
+        self.r.harness(v)
+    }
+
+    fn reply(&mut self, method: &str, result: Value) -> Vec<Effect> {
+        let id = self.id(method);
+        self.line(json!({"id": id, "result": result}))
+    }
+
+    fn error(&mut self, method: &str, message: &str) -> Vec<Effect> {
+        let id = self.id(method);
+        self.line(json!({"id": id, "error": {"code": -32600, "message": message}}))
+    }
+
+    /// The handshake's reply, as M1 showed it: `userAgent` `<client>/<version> (...)`.
+    fn hello(&mut self, version: &str) {
+        self.reply("initialize", json!({"userAgent": format!("workriver/{version} (Mac OS 26.0.0; arm64)"), "codexHome": "/c", "platformFamily": "unix", "platformOs": "macos"}));
+    }
+
+    /// Up on a new thread `th1`, of `version`.
+    fn up(&mut self, version: &str) {
+        self.hello(version);
+        self.reply("thread/start", thread("th1"));
+    }
+
+    fn flush(&mut self) {
+        self.r.step(Input::Timer(Timer::Flush));
+    }
+
+    /// The core's minute (8.2).
+    fn minute(&mut self) {
+        self.r.step(Input::Timer(Timer::Minute));
+    }
+
+    fn rows(&self, kind: &str) -> Vec<Row> {
+        self.r.rows().into_iter().filter(|r| r.kind == kind).collect()
+    }
+
+    fn notices(&self) -> Vec<Value> {
+        self.rows("notice").into_iter().map(|r| r.body).collect()
+    }
+
+    /// A message from the user, given.
+    fn prompt(&mut self, id: &str, text: &str) {
+        self.r.give(vec![workriver_sidecar::testing::prompt(id, 1, text)]);
+    }
+
+    /// The last word stated of entry `id`.
+    fn state(&self, id: &str) -> String {
+        self.r.states(id).pop().unwrap_or_default()
+    }
+
+    /// The reply to the last `turn/start`, naming `turn`.
+    fn started_as(&mut self, turn: &str) {
+        self.reply("turn/start", json!({"turn": {"id": turn, "items": [], "status": "inProgress"}}));
+    }
+
+    /// The harness's death, as the host reports it.
+    fn dies(&mut self) {
+        self.r.step(Input::Ended { reason: Some("exited".into()), group: CloseOutcome::default(), unlisted: false, left: Duration::ZERO });
+    }
+}
+
+/// A reply to `thread/start` or `thread/resume` (M1's shape: the thread, its model, the mode).
+fn thread(id: &str) -> Value {
+    json!({"thread": {"id": id}, "model": "gpt-6.2-sol", "approvalPolicy": "on-request", "approvalsReviewer": "user", "sandbox": {"type": "workspaceWrite"}, "cwd": "/work", "modelProvider": "scripted"})
+}
+
+fn nf(method: &str, params: Value) -> Value {
+    json!({"method": method, "params": params})
+}
+
+/// The echo (M2's shape): the user's item with the entry's id, in `turn`.
+fn echo(stage: &str, entry: &str, turn: &str) -> Value {
+    nf(&format!("item/{stage}"), json!({"threadId": "th1", "turnId": turn, "item": {"type": "userMessage", "id": format!("u-{entry}"), "clientId": entry, "content": []}}))
+}
+
+fn started(turn: &str) -> Value {
+    nf("turn/started", json!({"threadId": "th1", "turn": {"id": turn, "items": [], "status": "inProgress"}}))
+}
+
+fn completed(turn: &str, status: &str) -> Value {
+    nf("turn/completed", json!({"threadId": "th1", "turn": {"id": turn, "items": [], "status": status, "error": if status == "failed" { json!({"message": "the scripted failure"}) } else { Value::Null }}}))
+}
+
+fn item(stage: &str, turn: &str, item: Value) -> Value {
+    nf(&format!("item/{stage}"), json!({"threadId": "th1", "turnId": turn, "item": item}))
+}
+
+/// An item of the model starting in `turn`.
+fn spoke(turn: &str) -> Value {
+    item("started", turn, json!({"type": "agentMessage", "id": format!("msg-{turn}"), "text": ""}))
+}
+
+fn state_rows(l: &Lines) -> Vec<String> {
+    l.rows("state").into_iter().map(|r| r.body["state"].as_str().unwrap_or_default().to_owned()).collect()
+}
+
+/// The error of `turn`, `error` as Codex's `error` notification carries it (M12's shape; the
+/// expiry's as delivery.md section 10 captured it).
+fn error_of(turn: &str, error: Value) -> Value {
+    nf("error", json!({"threadId": "th1", "turnId": turn, "willRetry": false, "error": error}))
+}
+
+/// That turn's end, failed with the same error.
+fn failed_with(turn: &str, error: Value) -> Value {
+    nf("turn/completed", json!({"threadId": "th1", "turn": {"id": turn, "items": [], "status": "failed", "error": error}}))
+}
+
+fn expired() -> Value {
+    json!({"message": EXPIRED, "codexErrorInfo": "unauthorized", "additionalDetails": null})
+}
+
+fn usage_limit() -> Value {
+    json!({"message": "scripted quota", "codexErrorInfo": "usageLimitExceeded"})
+}
+
+/// The prompt last written runs in `turn`: the reply, the echo, the error of the list, and
+/// the turn's end, failed with it, before any item of the model.
+fn fails(l: &mut Lines, entry: &str, turn: &str, error: Value) {
+    l.started_as(turn);
+    l.line(echo("started", entry, turn));
+    l.line(error_of(turn, error.clone()));
+    l.line(failed_with(turn, error));
+}
+
+// ---- T1 ---------------------------------------------------------------------------------
+
+/// T1 (Lines; M1's and M19's shapes). A resume, then a start: both calls carry the folder,
+/// the mode's three parameters and the five of the value the adapter was made with; the resume
+/// `excludeTurns`; the start the guide as developer instructions, and `Up` names it. A resume
+/// Codex refuses falls back to a new thread, `resumed: false`. Red: the resume's failure taken
+/// for a failed start; the environment set at the start and not at the resume.
+#[test]
+fn t1_a_failed_resume_falls_back_to_a_new_thread() {
+    let mut l = rig(launch(Some("th-old"), Some(guide("g1"))));
+    assert_eq!(l.calls("initialize").len(), 1);
+    l.hello(VERSION);
+    assert_eq!(l.r.written.iter().filter(|(v, _)| v["method"] == "initialized" && v.get("id").is_none()).count(), 1);
+    let resume = l.calls("thread/resume").pop().unwrap();
+    assert_eq!(resume["params"]["threadId"], "th-old");
+    assert_eq!(resume["params"]["excludeTurns"], true);
+    assert!(resume["params"].get("developerInstructions").is_none());
+    l.error("thread/resume", "no rollout found for thread id th-old");
+    assert!(l.rows("launch").is_empty(), "a failed resume is not up");
+    assert!(!l.r.effects.iter().any(|e| matches!(e, Effect::EndHarness { .. })), "nor a failed launch");
+    let start = l.calls("thread/start").pop().unwrap();
+    assert_eq!(start["params"]["developerInstructions"], "GUIDE g1");
+    for call in [&resume, &start] {
+        let p = &call["params"];
+        assert_eq!((p["cwd"].as_str(), p["sandbox"].as_str(), p["approvalPolicy"].as_str(), p["approvalsReviewer"].as_str()), (Some("/work"), Some("workspace-write"), Some("on-request"), Some("auto_review")));
+        let set = &p["config"]["shell_environment_policy.set"];
+        for (n, v) in environment().vars() {
+            assert_eq!(set[n], json!(v), "{n} in {}", call["method"]);
+        }
+    }
+    l.reply("thread/start", thread("th-new"));
+    let launch = &l.rows("launch")[0].body;
+    assert_eq!((launch["session"].as_str(), launch["resumed"].as_bool(), launch["guide"].as_str(), launch["version"].as_str(), launch["model"].as_str()), (Some("th-new"), Some(false), Some("g1"), Some(VERSION), Some("gpt-6.2-sol")));
+}
+
+/// T1 (Lines). A resume Codex takes is up on that thread, `resumed: true`, and gives no guide.
+/// Every agent runs under `auto`, the reviewer `auto_review` (5.1). Red: a resumed session
+/// given a guide of its own; another reviewer at the resume.
+#[test]
+fn t1_a_resume_is_up_on_its_thread_with_no_guide() {
+    let mut l = rig(launch(Some("th-old"), Some(guide("g1"))));
+    l.hello(VERSION);
+    assert_eq!(l.calls("thread/resume")[0]["params"]["approvalsReviewer"], "auto_review");
+    l.reply("thread/resume", thread("th-old"));
+    let launch = &l.rows("launch")[0].body;
+    assert_eq!((launch["session"].as_str(), launch["resumed"].as_bool()), (Some("th-old"), Some(true)));
+    assert!(launch.get("guide").is_none());
+    assert!(l.calls("thread/start").is_empty());
+}
+
+/// T1 (Lines; the error's shape is the one F0 runs 6 and 7 saw, baseline only). An error reply
+/// to `thread/start` is the launch's failure, its reason Codex's message, whole, whatever it
+/// says. Red: a reason of workriver's own in the place of Codex's; a start not ended.
+#[test]
+fn t1_a_refused_start_is_the_launchs_failure_in_codexs_words() {
+    let mut l = rig(launch(None, None));
+    l.hello(VERSION);
+    let words = "failed to load configuration: legacy profile = \"x\" config is no longer supported; use --profile x with x.config.toml instead";
+    let effects = l.error("thread/start", words);
+    assert!(effects.iter().any(|e| matches!(e, Effect::EndHarness { .. })));
+    assert!(l.rows("launch").is_empty());
+    assert_eq!(l.notices(), vec![json!({"text": words, "level": "error"})]);
+}
+
+// ---- T2, T3 -----------------------------------------------------------------------------
+
+/// T2 (Lines; M2's shapes: the reply to `turn/start`, the echo at `item/started` and at
+/// `item/completed`). A message ends at the model's first output, never at what confirms its
+/// write (5.2, decision 180): the reply and no echo; the echo first, then the reply; the reply
+/// first, then the echo. Each names the harness turn (a stop can be begun), and the message is
+/// still `begun` after both; the first item of the model makes it `effect`, once. Evidence of
+/// the adapter's rule, never of Codex. Red: a result at the echo or at the reply; no turn named
+/// when no echo comes.
+#[test]
+fn t2_the_echo_and_the_reply_name_the_turn_and_end_nothing() {
+    let reply = json!({"turn": {"id": "t1", "items": [], "status": "inProgress"}});
+    for order in ["reply alone", "echo first, at item/started", "echo first, at item/completed", "reply first"] {
+        let mut l = rig(launch(None, None));
+        l.up(VERSION);
+        l.prompt("p1", "hello");
+        let sent = l.calls("turn/start").pop().unwrap();
+        assert_eq!(sent["params"], json!({"threadId": "th1", "input": [{"type": "text", "text": "hello"}], "clientUserMessageId": "p1"}));
+        let (first, second): (Value, Option<Value>) = match order {
+            "reply alone" => (json!({"id": l.id("turn/start"), "result": reply.clone()}), None),
+            "echo first, at item/started" => (echo("started", "p1", "t1"), Some(json!({"id": l.id("turn/start"), "result": reply.clone()}))),
+            "echo first, at item/completed" => (echo("completed", "p1", "t1"), Some(json!({"id": l.id("turn/start"), "result": reply.clone()}))),
+            _ => (json!({"id": l.id("turn/start"), "result": reply.clone()}), Some(echo("started", "p1", "t1"))),
+        };
+        l.line(first);
+        if let Some(second) = second {
+            l.line(second);
+        }
+        assert_eq!(l.state("p1"), "begun", "{order}: no result at the echo or the reply");
+        l.line(spoke("t1"));
+        l.line(item("started", "t1", json!({"type": "reasoning", "id": "rs2", "summary": []})));
+        assert_eq!(l.r.states("p1"), vec!["begun", "effect"], "{order}: effect at the model's first output, once");
+        l.r.give(vec![workriver_sidecar::testing::stop("s1", 1, 1)]);
+        assert_eq!(l.calls("turn/interrupt").pop().unwrap()["params"], json!({"threadId": "th1", "turnId": "t1"}), "{order}");
+    }
+}
+
+/// T3 (Lines). A delivery given twice is written once: the core asks the adapter once, and the
+/// adapter writes one call for it. Red: an adapter that writes a prompt's call more than once.
+#[test]
+fn t3_a_delivery_given_twice_is_written_once() {
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    l.prompt("p1", "hello");
+    l.prompt("p1", "hello");
+    assert_eq!(l.calls("turn/start").len(), 1);
+}
+
+// ---- T4 ---------------------------------------------------------------------------------
+
+/// T4 (Lines; M2's join: the reply to a `turn/start` written while a turn runs names that
+/// turn). The race of 5.3: the message is written while the agent is free, and Codex has
+/// started a turn of its own meanwhile; the reply and the echo name that turn, and the first
+/// item of the model begun in it after the write is the message's `effect`. Evidence of the
+/// adapter's rule (the order of the frames is chosen here), never of Codex. Red: the join
+/// named in another turn than the running one; no result for a message that joined.
+#[test]
+fn t4_a_prompt_that_joins_a_turn_codex_started_takes_effect_at_its_next_item() {
+    for first in ["reply", "echo"] {
+        let mut l = rig(launch(None, None));
+        l.up(VERSION);
+        l.prompt("p1", "join");
+        l.line(started("t9"));
+        let reply = json!({"id": l.id("turn/start"), "result": {"turn": {"id": "t9", "items": [], "status": "inProgress"}}});
+        let lines = if first == "reply" { [reply, echo("completed", "p1", "t9")] } else { [echo("completed", "p1", "t9"), reply] };
+        for line in lines {
+            l.line(line);
+        }
+        assert_eq!(l.state("p1"), "begun", "{first}");
+        l.line(spoke("t9"));
+        assert_eq!(l.state("p1"), "effect", "{first}");
+        assert_eq!(l.r.last("p1").unwrap().turn, Some(1), "{first}: in the running turn's span");
+    }
+}
+
+/// 5.2 (Lines; the order chosen here): the evidence is of the harness turn the message is in.
+/// The reply and the echo name `t1` for `p1`; Codex then starts `t2` (5.4). `t2`'s first item,
+/// its error of the list and its failed end leave `p1` begun; `t1`'s first item is `p1`'s
+/// `effect`. Evidence of the adapter's and the core's rule, never of Codex. Red: another turn's
+/// output, error or end taken for the message's.
+#[test]
+fn another_turn_s_output_error_and_end_are_not_the_message_s() {
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    l.prompt("p1", "hello");
+    l.started_as("t1");
+    l.line(echo("started", "p1", "t1"));
+    l.line(started("t2"));
+    l.line(spoke("t2"));
+    assert_eq!(l.state("p1"), "begun", "t2's first item");
+    l.line(error_of("t2", usage_limit()));
+    assert_eq!(l.state("p1"), "begun", "t2's error of the list");
+    l.line(failed_with("t2", usage_limit()));
+    assert_eq!(l.state("p1"), "begun", "t2's end");
+    l.line(spoke("t1"));
+    assert_eq!(l.r.states("p1"), vec!["begun", "effect"], "t1's first item");
+}
+
+/// 5.2 (Lines; the orders chosen here): the message's harness turn is the one its own frames
+/// name, the reply to its write or its echo, never a turn the harness announced in between.
+/// After `p1`'s write Codex announces `t9`; the reply and the echo name `t1` for `p1`. Both
+/// interleavings: `t9` announced before `p1`'s reply, and after it. `t9`'s first item leaves
+/// `p1` begun; `t1`'s is its `effect`. And a write nothing ever names: `t9` announced, its item
+/// and its end leave `p1` begun, and what ends it is the harness's death (`unknown`), as every
+/// begun entry without its evidence. Evidence of the adapter's and the core's rule, never of
+/// Codex. Red: the first turn announced after the write taken for the message's.
+#[test]
+fn the_message_s_turn_is_the_one_its_reply_or_echo_names() {
+    for t9_first in [true, false] {
+        let mut l = rig(launch(None, None));
+        l.up(VERSION);
+        l.prompt("p1", "hello");
+        if t9_first {
+            l.line(started("t9"));
+        }
+        l.started_as("t1");
+        if !t9_first {
+            l.line(started("t9"));
+        }
+        l.line(echo("started", "p1", "t1"));
+        l.line(spoke("t9"));
+        assert_eq!(l.state("p1"), "begun", "t9 first: {t9_first}: t9's first item");
+        l.line(spoke("t1"));
+        assert_eq!(l.r.states("p1"), vec!["begun", "effect"], "t9 first: {t9_first}: t1's first item");
+    }
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    l.prompt("p1", "hello");
+    l.line(started("t9"));
+    l.line(spoke("t9"));
+    l.line(completed("t9", "completed"));
+    assert_eq!(l.state("p1"), "begun", "named by no frame of its own: t9 ends nothing of it");
+    l.dies();
+    assert_eq!(l.r.states("p1"), vec!["begun", "unknown"]);
+}
+
+// ---- T5 ---------------------------------------------------------------------------------
+
+/// T5 (Lines; the replies' shapes as M2 and M18 gave them, the order chosen here). A stop: its
+/// result is `effect` at the interrupt's write, and its replies, `{}` and "no active turn to
+/// interrupt", settle nothing (5.2). The interrupt's reply after the turn's end, and a
+/// `turn/start` reply after its turn ended, run nothing again: the turn is named once per id.
+/// Evidence of the adapter's rule, never of Codex. Red: a result given at the reply to the
+/// interrupt; the late reply naming the turn again.
+#[test]
+fn t5_a_stop_and_late_replies() {
+    for reply in [json!({"result": {}}), json!({"error": {"code": -32600, "message": "no active turn to interrupt"}})] {
+        let mut l = rig(launch(None, None));
+        l.up(VERSION);
+        l.prompt("p1", "hello");
+        l.started_as("t1");
+        l.r.give(vec![workriver_sidecar::testing::stop("s1", 1, 1)]);
+        assert_eq!(l.calls("turn/interrupt").len(), 1);
+        let mut r = reply.clone();
+        r["id"] = l.id("turn/interrupt");
+        l.line(r);
+        assert_eq!(l.state("s1"), "begun", "{reply}: no result at the reply");
+        l.r.wrote("s1");
+        assert_eq!(l.state("s1"), "effect", "{reply}: at the interrupt's write");
+        l.line(completed("t1", "interrupted"));
+        assert_eq!(l.r.states("s1").iter().filter(|s| *s == "effect").count(), 1);
+    }
+    // The interrupt's reply after the turn's end.
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    l.prompt("p1", "hello");
+    l.started_as("t1");
+    l.r.give(vec![workriver_sidecar::testing::stop("s1", 1, 1)]);
+    l.line(completed("t1", "interrupted"));
+    let before = state_rows(&l);
+    l.reply("turn/interrupt", json!({}));
+    assert_eq!(state_rows(&l), before, "nothing runs again");
+    // The prompt's reply after its turn ended.
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    l.prompt("p1", "hello");
+    l.line(started("t1"));
+    l.line(echo("started", "p1", "t1"));
+    l.line(completed("t1", "completed"));
+    let before = state_rows(&l);
+    assert_eq!(before.last().map(String::as_str), Some("idle"));
+    l.started_as("t1");
+    l.line(started("t1"));
+    assert_eq!(state_rows(&l), before, "nothing runs again");
+    assert_eq!(l.rows("turn").iter().filter(|r| r.body["phase"] == "started").count(), 1);
+    assert_eq!(l.r.states("p1"), vec!["begun", "not_done:no_output"]);
+}
+
+// ---- T6 ---------------------------------------------------------------------------------
+
+/// T6 (Lines; the notifications' shapes as Codex's schema has them: no point measured usage).
+/// A turn with three usage notifications and two diffs: the last of each in the `turn` row;
+/// an interrupted end; a failed one, `finished` with `why: failed` and its error a notice. Red:
+/// usage read from `turn/completed`, or an earlier one kept; a failed turn without its `why`.
+#[test]
+fn t6_the_end_has_the_last_usage_and_diff() {
+    for (status, how) in [("completed", "finished"), ("interrupted", "interrupted"), ("failed", "finished")] {
+        let mut l = rig(launch(None, None));
+        l.up(VERSION);
+        l.prompt("p1", "hello");
+        l.line(started("t1"));
+        l.line(echo("started", "p1", "t1"));
+        for n in 1..=3 {
+            l.line(nf("thread/tokenUsage/updated", json!({"threadId": "th1", "turnId": "t1", "tokenUsage": {"total": {"totalTokens": n}}})));
+        }
+        for d in ["diff one", "diff two"] {
+            l.line(nf("turn/diff/updated", json!({"threadId": "th1", "turnId": "t1", "diff": d})));
+        }
+        l.line(completed("t1", status));
+        let end = l.rows("turn").into_iter().find(|r| r.body["phase"] == "ended").unwrap().body;
+        assert_eq!(end["usage"], json!({"total": {"totalTokens": 3}}), "{status}");
+        assert_eq!(end["diff"], "diff two");
+        assert_eq!(end["how"].as_str(), Some(how), "{status}: a failed turn counts as finished");
+        assert_eq!(end["why"].as_str(), (status == "failed").then_some("failed"), "{status}: a failed turn says why");
+        let why = l.r.turn_ends().iter().find_map(|f| match f {
+            ToDaemon::TurnEnded { why, .. } => Some(*why),
+            _ => None,
+        });
+        assert_eq!(why, Some((status == "failed").then_some(Why::Failed)), "{status}: and its frame to the daemon");
+        let failed = l.notices().into_iter().filter(|n| n["text"] == "the scripted failure").count();
+        assert_eq!(failed, usize::from(status == "failed"));
+    }
+}
+
+// ---- T7 ---------------------------------------------------------------------------------
+
+/// T7 (Lines; M12's shapes for the error and the refused read; the read's success shape is the
+/// schema's, no point). `unusable` `quota` before the turn's end, the message to do again; the
+/// adapter reads nothing by itself, at the error or at a push of the limits; at the core's
+/// minute one `account/rateLimits/read`; no `usable` at a refused read, nor at
+/// `ordinaryUsageAllowed` `false` or null; `usable` at `true` alone, and the message written
+/// again. Red: a read at the error or at the push; `usable` from a window below 100, or from a
+/// refused read.
+#[test]
+fn t7_the_quota_and_what_says_it_is_back() {
+    let read = |allowed: Value| json!({"rateLimits": {"primary": {"usedPercent": 40, "resetsAt": 1}}, "ordinaryUsageAllowed": allowed});
+    for (answer, back) in [(None, false), (Some(read(json!(false))), false), (Some(read(Value::Null)), false), (Some(read(json!(true))), true)] {
+        let mut l = rig(launch(None, None));
+        l.up(VERSION);
+        l.prompt("p1", "hello");
+        l.started_as("t1");
+        l.line(echo("started", "p1", "t1"));
+        l.line(error_of("t1", usage_limit()));
+        l.line(nf("account/rateLimits/updated", json!({"rateLimits": {"primary": {"usedPercent": 100}}})));
+        l.line(failed_with("t1", usage_limit()));
+        assert!(l.calls("account/rateLimits/read").is_empty(), "{answer:?}: the adapter reads nothing by itself");
+        let rows = l.r.rows();
+        let u = rows.iter().position(|r| r.kind == "unusable").expect("an unusable row");
+        assert_eq!((rows[u].body["reason"].as_str(), rows[u].body["text"].as_str()), (Some("quota"), Some("scripted quota")));
+        let e = rows.iter().position(|r| r.kind == "turn" && r.body["phase"] == "ended").unwrap();
+        assert!(u < e, "unusable, then the turn's end");
+        assert_eq!(l.state("p1"), "todo");
+        l.reply("thread/revert", json!({"thread": {"id": "th1"}}));
+        l.minute();
+        assert_eq!(l.calls("account/rateLimits/read").len(), 1, "{answer:?}: one read at the minute");
+        match &answer {
+            None => l.error("account/rateLimits/read", "codex account authentication required to read rate limits"),
+            Some(a) => l.reply("account/rateLimits/read", a.clone()),
+        };
+        assert_eq!(!l.rows("usable").is_empty(), back, "{answer:?}");
+        assert_eq!(l.calls("turn/start").len(), 1 + usize::from(back), "{answer:?}: written again only when usable");
+    }
+}
+
+// ---- T11 --------------------------------------------------------------------------------
+
+/// T11 (Lines; M12's shapes; built at the merge with part (h)'s core): the look once a minute,
+/// on Codex (8.2). A message's turn fails with the usage error before any item of the model,
+/// with a second message to do behind it; the minute, three times: the read answers `false`,
+/// then is refused, then answers `true`. Expected: the first message to do again; `unusable`
+/// then `turn_ended`; at each minute one `account/rateLimits/read` and nothing else; at `true`
+/// `usable` and one `turn/start` of the first message's id; the second follows by the order.
+/// Red: a `turn/start` at a minute for `quota` (tried in the place of asked); the note ended by
+/// the timer; the message ended `no_output` at the failed turn; a new id for it.
+#[test]
+fn t11_the_look_once_a_minute_on_codex() {
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    l.r.give(vec![workriver_sidecar::testing::prompt("p1", 1, "first"), workriver_sidecar::testing::prompt("p2", 2, "second")]);
+    fails(&mut l, "p1", "t1", usage_limit());
+    l.reply("thread/revert", json!({"thread": {"id": "th1"}}));
+    assert_eq!((l.state("p1"), l.state("p2")), ("todo".into(), "todo".into()));
+    let sent: Vec<&ToDaemon> = l.r.sent.iter().filter(|f| matches!(f, ToDaemon::Unusable { .. } | ToDaemon::TurnEnded { .. })).collect();
+    assert!(matches!(sent[..], [ToDaemon::Unusable { .. }, ToDaemon::TurnEnded { why: Some(Why::Failed), .. }]), "{sent:?}");
+    for answer in [Some(json!({"ordinaryUsageAllowed": false})), None, Some(json!({"ordinaryUsageAllowed": true}))] {
+        let before = l.r.written.len();
+        l.minute();
+        assert_eq!(l.methods()[before..], ["account/rateLimits/read"], "{answer:?}: one read at the minute and nothing else");
+        match &answer {
+            None => l.error("account/rateLimits/read", "codex account authentication required to read rate limits"),
+            Some(a) => l.reply("account/rateLimits/read", a.clone()),
+        };
+    }
+    assert_eq!(l.rows("usable").len(), 1);
+    let starts = l.calls("turn/start");
+    assert_eq!(starts.len(), 2);
+    assert_eq!(starts[1]["params"]["clientUserMessageId"], "p1", "the first message, by its own id");
+    l.started_as("t2");
+    l.line(spoke("t2"));
+    l.line(completed("t2", "completed"));
+    assert_eq!(l.state("p1"), "effect");
+    assert_eq!(l.calls("turn/start")[2]["params"]["clientUserMessageId"], "p2", "the second by the order");
+}
+
+// ---- T12 --------------------------------------------------------------------------------
+
+/// T12 (Lines; M2's and M3's shapes; through the real core of part (h)): what ends a message
+/// (5.2; decision 180). The `turn/start` reply, `turn/started` and the echo, then the turn
+/// completes with no item of the model: `not_done`, `no_output`. The same, then an item starts:
+/// `effect` at the item's start, with the turn. An item of each kind the adapter counts; the
+/// `userMessage` item and a request of the harness, which it does not. Red: a result at the
+/// echo or at the reply; `effect` at the turn's end; the `userMessage` item counted.
+#[test]
+fn t12_what_ends_a_message() {
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    l.prompt("p1", "hello");
+    l.started_as("t1");
+    l.line(started("t1"));
+    l.line(echo("started", "p1", "t1"));
+    l.line(echo("completed", "p1", "t1"));
+    l.line(completed("t1", "completed"));
+    assert_eq!(l.r.states("p1"), vec!["begun", "not_done:no_output"]);
+    let kinds = [
+        json!({"type": "agentMessage", "id": "i", "text": ""}),
+        json!({"type": "plan", "id": "i", "text": ""}),
+        json!({"type": "reasoning", "id": "i", "summary": []}),
+        json!({"type": "commandExecution", "id": "i", "command": "true", "status": "inProgress"}),
+        json!({"type": "fileChange", "id": "i", "changes": [], "status": "inProgress"}),
+        json!({"type": "mcpToolCall", "id": "i", "server": "s", "tool": "t", "status": "inProgress"}),
+        json!({"type": "dynamicToolCall", "id": "i", "tool": "t", "status": "inProgress"}),
+    ];
+    for kind in kinds {
+        let mut l = rig(launch(None, None));
+        l.up(VERSION);
+        l.prompt("p1", "hello");
+        l.started_as("t1");
+        l.line(echo("started", "p1", "t1"));
+        l.line(item("started", "t1", json!({"type": "userMessage", "id": "u-other", "content": []})));
+        l.line(json!({"id": 77, "method": "item/commandExecution/requestApproval", "params": {"threadId": "th1", "turnId": "t1", "itemId": "c"}}));
+        assert_eq!(l.state("p1"), "begun", "{kind}: not the user's item nor a request");
+        l.line(item("started", "t1", kind.clone()));
+        assert_eq!(l.state("p1"), "effect", "{kind}: at the item's start");
+        assert_eq!(l.r.last("p1").unwrap().turn, Some(1));
+    }
+}
+
+// ---- "cannot be used now", and the revert (8.2; section 10) ------------------------------
+
+/// The pair (delivery.md section 10's capture, 0.174.0): `codexErrorInfo: "unauthorized"` and
+/// the expiry's words, at the `error` notification and at the turn's end. Expected: `unusable`
+/// `sign_in` with Codex's words, before the turn's end; the message to do again; the turn's end
+/// `why: failed`. Red: the reason not on Codex's list; `unusable` after the turn's end.
+#[test]
+fn the_expiry_pair_gives_unusable_sign_in_before_the_turn_s_end() {
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    l.prompt("p1", "hello");
+    fails(&mut l, "p1", "t1", expired());
+    let rows = l.r.rows();
+    let u = rows.iter().position(|r| r.kind == "unusable").expect("an unusable row");
+    assert_eq!((rows[u].body["reason"].as_str(), rows[u].body["text"].as_str()), (Some("sign_in"), Some(EXPIRED)));
+    let e = rows.iter().position(|r| r.kind == "turn" && r.body["phase"] == "ended").unwrap();
+    assert!(u < e);
+    assert_eq!(l.r.states("p1"), vec!["begun", "todo"]);
+    assert!(matches!(l.r.turn_ends()[..], [ToDaemon::TurnEnded { why: Some(Why::Failed), .. }]));
+}
+
+/// `unauthorized` with other words (the measurement's control: an account that is not the one
+/// selected) is not on the list: the turn ends as any failed turn, its message `no_output`, and
+/// nothing is reverted. The same words with another class are not either. Red: the class read
+/// without the words, or the words without the class.
+#[test]
+fn unauthorized_with_another_sentence_is_an_ordinary_failed_turn() {
+    for error in [json!({"message": "Your workspace is not the account selected for this sign-in.", "codexErrorInfo": "unauthorized"}), json!({"message": EXPIRED, "codexErrorInfo": "other"}), json!({"message": EXPIRED})] {
+        let mut l = rig(launch(None, None));
+        l.up(VERSION);
+        l.prompt("p1", "hello");
+        fails(&mut l, "p1", "t1", error.clone());
+        assert!(l.rows("unusable").is_empty(), "{error}");
+        assert_eq!(l.r.states("p1"), vec!["begun", "not_done:no_output"], "{error}");
+        assert!(l.calls("thread/revert").is_empty(), "{error}");
+    }
+}
+
+/// With the real core: a try at the minute (`sign_in` has no read) that fails the same way is
+/// reverted too, and its message is to do again, each time. Red: the second failure kept on
+/// the thread; the message ended at the try.
+#[test]
+fn a_try_that_fails_the_same_way_is_reverted_and_leaves_the_message_to_do() {
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    l.prompt("p1", "hello");
+    fails(&mut l, "p1", "t1", expired());
+    l.reply("thread/revert", json!({"thread": {"id": "th1"}}));
+    l.minute();
+    assert_eq!(l.calls("turn/start").len(), 2, "tried at the minute");
+    assert_eq!(l.state("p1"), "begun");
+    fails(&mut l, "p1", "t2", expired());
+    let reverts: Vec<Value> = l.calls("thread/revert").into_iter().map(|c| c["params"]["beforeTurnId"].clone()).collect();
+    assert_eq!(reverts, vec![json!("t1"), json!("t2")]);
+    assert_eq!(l.r.states("p1"), vec!["begun", "todo", "begun", "todo"]);
+    assert_eq!(l.rows("unusable").len(), 1, "the same reason again is no news");
+}
+
+/// The model's first output in a try ends the note: the message `effect`, `usable`. Red: the
+/// note left standing after the model answered.
+#[test]
+fn the_model_s_first_output_in_a_try_ends_the_note() {
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    l.prompt("p1", "hello");
+    fails(&mut l, "p1", "t1", expired());
+    l.reply("thread/revert", json!({"thread": {"id": "th1"}}));
+    l.minute();
+    l.started_as("t2");
+    l.line(echo("started", "p1", "t2"));
+    assert!(l.rows("usable").is_empty());
+    l.line(spoke("t2"));
+    assert_eq!(l.state("p1"), "effect");
+    assert_eq!(l.rows("usable").len(), 1);
+    l.line(completed("t2", "completed"));
+    assert_eq!(state_rows(&l).last().map(String::as_str), Some("idle"));
+}
+
+/// Row 1a of delivery.md section 10: a turn that failed "cannot be used now" with no output of
+/// the model, still the tip, is reverted (`thread/revert`, `beforeTurnId` that turn) before the
+/// try writes the message again, so the model is given one copy. Both reasons. Red: no revert;
+/// the retry written before the revert; a revert of another turn.
+#[test]
+fn a_failed_turn_without_output_is_reverted_and_the_retry_has_one_copy() {
+    for error in [expired(), usage_limit()] {
+        let mut l = rig(launch(None, None));
+        l.up(VERSION);
+        l.prompt("p1", "hello");
+        fails(&mut l, "p1", "t1", error.clone());
+        assert_eq!(l.calls("thread/revert").pop().unwrap()["params"], json!({"threadId": "th1", "beforeTurnId": "t1"}), "{error}");
+        l.reply("thread/revert", json!({"thread": {"id": "th1"}}));
+        l.minute();
+        if error == usage_limit() {
+            l.reply("account/rateLimits/read", json!({"ordinaryUsageAllowed": true}));
+        }
+        let m = l.methods();
+        let revert = m.iter().position(|x| x == "thread/revert").unwrap();
+        let retry = m.iter().rposition(|x| x == "turn/start").unwrap();
+        assert!(revert < retry, "{error}: {m:?}");
+        assert_eq!(l.calls("turn/start").len(), 2, "{error}: one write per try");
+    }
+}
+
+/// Section 10 (Lines; the retry's turn id chosen here): a revert Codex took removes the turn,
+/// so its id names nothing any more, in the adapter or in the core. A try whose turn Codex
+/// names with the reverted id runs as that try's turn: a stop is written for it, its first item
+/// is the message's `effect`, and its end ends the span. And a turn Codex starts by itself with
+/// that id, before any try: the agent works. Red: the reverted id kept as named, in the core
+/// (no interrupt written) or in the adapter (the turn of its own not seen).
+#[test]
+fn a_reverted_turn_s_id_names_nothing_any_more() {
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    l.prompt("p1", "hello");
+    fails(&mut l, "p1", "t1", expired());
+    l.reply("thread/revert", json!({"thread": {"id": "th1"}}));
+    l.minute();
+    assert_eq!(l.calls("turn/start").len(), 2, "the try");
+    l.started_as("t1");
+    l.line(echo("started", "p1", "t1"));
+    l.line(spoke("t1"));
+    assert_eq!(l.state("p1"), "effect");
+    let span = l.r.last("p1").unwrap().turn.unwrap();
+    l.r.give(vec![workriver_sidecar::testing::stop("s1", 1, span)]);
+    assert_eq!(l.calls("turn/interrupt").len(), 1, "the try's turn runs: its interrupt is written");
+    l.line(completed("t1", "interrupted"));
+    assert_eq!(state_rows(&l).last().map(String::as_str), Some("idle"), "its end ends the span");
+
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    l.prompt("p1", "hello");
+    fails(&mut l, "p1", "t1", expired());
+    l.reply("thread/revert", json!({"thread": {"id": "th1"}}));
+    let spans = |l: &Lines| l.rows("turn").iter().filter(|r| r.body["phase"] == "started").count();
+    let before = spans(&l);
+    l.line(started("t1"));
+    assert_eq!(spans(&l), before + 1, "a turn of its own runs");
+}
+
+/// Section 10 (Lines): a turn is reverted only when it consists of the frames an empty failed
+/// turn consists of, as 0.174.0 sent them in T7 (the reply, `turn/started`, the `userMessage`
+/// item, `error`, `turn/completed`, and frames that name no turn: `thread/status/changed`,
+/// `account/rateLimits/updated`, `thread/readState/changed`). Any other frame that names the
+/// turn keeps it: a plan update, a diff, a delta, a token usage update, a request of the
+/// harness, a notification of no known kind. Red: a turn reverted with one of these in it; the
+/// measured empty turn not reverted.
+#[test]
+fn a_turn_with_any_frame_but_an_empty_turn_s_is_never_reverted() {
+    let request = json!({"id": 77, "method": "item/commandExecution/requestApproval", "params": {"threadId": "th1", "turnId": "t1", "itemId": "c"}});
+    let frames = [
+        nf("turn/plan/updated", json!({"threadId": "th1", "turnId": "t1", "plan": []})),
+        nf("turn/diff/updated", json!({"threadId": "th1", "turnId": "t1", "diff": ""})),
+        nf("item/agentMessage/delta", json!({"threadId": "th1", "turnId": "t1", "itemId": "m", "delta": "h"})),
+        nf("thread/tokenUsage/updated", json!({"threadId": "th1", "turnId": "t1", "tokenUsage": {}})),
+        request,
+        nf("x/unknown", json!({"threadId": "th1", "turnId": "t1"})),
+    ];
+    for frame in frames {
+        let mut l = rig(launch(None, None));
+        l.up(VERSION);
+        l.prompt("p1", "hello");
+        l.started_as("t1");
+        l.line(echo("started", "p1", "t1"));
+        l.line(frame.clone());
+        l.line(error_of("t1", usage_limit()));
+        l.line(failed_with("t1", usage_limit()));
+        assert!(l.calls("thread/revert").is_empty(), "{frame}");
+        assert_eq!(l.state("p1"), "todo", "{frame}: still to do again");
+    }
+    // The turn as 0.174.0 sent it.
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    l.prompt("p1", "hello");
+    l.started_as("t1");
+    l.line(nf("thread/status/changed", json!({"threadId": "th1", "status": {"type": "active", "activeFlags": []}})));
+    l.line(started("t1"));
+    l.line(echo("started", "p1", "t1"));
+    l.line(echo("completed", "p1", "t1"));
+    l.line(nf("account/rateLimits/updated", json!({"rateLimits": {"limitId": "codex"}})));
+    l.line(nf("thread/status/changed", json!({"threadId": "th1", "status": {"type": "systemError"}})));
+    l.line(error_of("t1", usage_limit()));
+    l.line(nf("thread/readState/changed", json!({"threadId": "th1", "readState": {"firstUnread": {"turnId": "t1", "type": "turn"}}})));
+    l.line(failed_with("t1", usage_limit()));
+    assert_eq!(l.calls("thread/revert").len(), 1, "the measured empty turn is reverted");
+}
+
+/// A turn in which the model began an item is never reverted, whatever its error: the output
+/// stays in the thread. Red: a revert of a turn with output.
+#[test]
+fn a_turn_with_output_is_never_reverted() {
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    l.prompt("p1", "hello");
+    l.started_as("t1");
+    l.line(echo("started", "p1", "t1"));
+    l.line(item("started", "t1", json!({"type": "reasoning", "id": "rs", "summary": []})));
+    l.line(error_of("t1", expired()));
+    l.line(failed_with("t1", expired()));
+    assert_eq!(l.state("p1"), "effect");
+    assert_eq!(l.rows("unusable").len(), 1);
+    assert!(l.calls("thread/revert").is_empty());
+}
+
+/// For the revert a turn spoke at any item but the user's own, started or completed, whether
+/// `ModelOutput` counts its kind or not (section 10): a web search, and a kind the adapter does
+/// not map (an invented one stands for any). Such a turn that fails "cannot be used now" is not
+/// reverted; its message is to do again, and one copy of the prompt stays in the thread. Red:
+/// work removed from the thread because its kind is not on `ModelOutput`'s list.
+#[test]
+fn a_turn_with_any_item_of_the_model_is_never_reverted() {
+    for kind in [json!({"type": "webSearch", "id": "ws", "query": "q"}), json!({"type": "collabAgentToolCall", "id": "cx"})] {
+        let mut l = rig(launch(None, None));
+        l.up(VERSION);
+        l.prompt("p1", "hello");
+        l.started_as("t1");
+        l.line(echo("started", "p1", "t1"));
+        l.line(item("started", "t1", kind.clone()));
+        l.line(item("completed", "t1", kind.clone()));
+        l.line(error_of("t1", usage_limit()));
+        l.line(failed_with("t1", usage_limit()));
+        assert!(l.calls("thread/revert").is_empty(), "{kind}");
+        assert_eq!(l.r.states("p1"), vec!["begun", "todo"], "{kind}");
+    }
+}
+
+/// `beforeTurnId` removes that turn and every later one: a failed turn that is no longer the
+/// tip (Codex started a turn of its own after it, 5.4) is not reverted. Red: a revert that
+/// would remove a later turn.
+#[test]
+fn a_failed_turn_that_is_not_the_tip_is_not_reverted() {
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    l.prompt("p1", "hello");
+    l.started_as("t1");
+    l.line(echo("started", "p1", "t1"));
+    l.line(error_of("t1", expired()));
+    l.line(started("t2"));
+    l.line(failed_with("t1", expired()));
+    assert!(l.calls("thread/revert").is_empty());
+}
+
+/// Lines of the harness before the thread's reply (the harness is the trust boundary): an
+/// error of the list and a failed end of a turn read before "up" revert nothing, as there is
+/// no thread to revert, and the sidecar goes on. Red: a panic on a thread not given yet.
+#[test]
+fn a_failed_turn_before_up_reverts_nothing() {
+    let mut l = rig(launch(None, None));
+    l.hello(VERSION);
+    l.line(error_of("t1", usage_limit()));
+    l.line(failed_with("t1", usage_limit()));
+    assert!(l.calls("thread/revert").is_empty());
+}
+
+/// The error of the list is its own turn's (section 10; the order chosen here): an error read
+/// for the tip `t2`, then the late end of `t1`, which leaves `t2`'s error; `t2`'s failed end
+/// then reverts `t2`. Red: another turn's end taking the error, so the tip that failed with no
+/// output stays in the thread.
+#[test]
+fn the_error_of_the_list_is_taken_by_its_own_turn_s_end_alone() {
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    l.prompt("p1", "hello");
+    l.started_as("t1");
+    l.line(echo("started", "p1", "t1"));
+    l.line(started("t2"));
+    l.line(error_of("t2", usage_limit()));
+    l.line(completed("t1", "completed"));
+    assert!(l.calls("thread/revert").is_empty(), "t1 is no failed turn of the list");
+    l.line(failed_with("t2", usage_limit()));
+    assert_eq!(l.calls("thread/revert").pop().map(|c| c["params"].clone()), Some(json!({"threadId": "th1", "beforeTurnId": "t2"})));
+}
+
+/// While a revert has no reply the adapter writes no `turn/start`: the try's write is held, and
+/// written when the reply comes. Red: the retry written into the revert's round trip.
+#[test]
+fn no_turn_start_is_written_while_a_revert_has_no_reply() {
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    l.prompt("p1", "hello");
+    fails(&mut l, "p1", "t1", expired());
+    l.minute();
+    assert_eq!(l.state("p1"), "begun");
+    assert_eq!(l.calls("turn/start").len(), 1, "held");
+    l.reply("thread/revert", json!({"thread": {"id": "th1"}}));
+    let starts = l.calls("turn/start");
+    assert_eq!(starts.len(), 2);
+    assert_eq!(starts[1]["params"]["clientUserMessageId"], "p1");
+}
+
+/// With the real core: the harness dies while a revert has no reply. The message is to do
+/// already, and stays so. A try held at that moment is begun, and ends `unknown` as any begun
+/// message of a harness that died (accepted, section 10). Red: the facts held for the revert,
+/// so the message ends `unknown` where it is to do.
+#[test]
+fn a_death_during_a_revert_leaves_the_message_to_do() {
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    l.prompt("p1", "hello");
+    fails(&mut l, "p1", "t1", expired());
+    l.dies();
+    assert_eq!(l.state("p1"), "todo");
+    assert_eq!(l.r.kept("p1").map(|k| k.0), Some("todo".into()));
+    // A try held when it dies.
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    l.prompt("p1", "hello");
+    fails(&mut l, "p1", "t1", expired());
+    l.minute();
+    l.dies();
+    assert_eq!(l.state("p1"), "unknown");
+    assert_eq!(l.calls("turn/start").len(), 1, "no byte of the try was written");
+}
+
+/// After a restart the adapter reverts nothing of a start before it: what failed is known in
+/// that start's memory only. The new start writes the message at once. Red: a revert written by
+/// a start for a turn it never saw.
+#[test]
+fn nothing_of_an_earlier_start_is_reverted() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("output.sqlite");
+    let mut l = rig_on(&path, launch(None, None));
+    l.up(VERSION);
+    l.prompt("p1", "hello");
+    fails(&mut l, "p1", "t1", expired());
+    l.dies();
+    drop(l);
+    let mut second = launch(Some("th1"), None);
+    second.generation = 2;
+    let mut l = rig_on(&path, second);
+    l.hello(VERSION);
+    l.reply("thread/resume", thread("th1"));
+    l.prompt("p1", "hello");
+    assert_eq!(l.methods(), ["initialize", "initialized", "thread/resume", "turn/start"]);
+}
+
+/// A revert Codex refuses (the measurement's legacy thread: -32600) is in the agent's file as
+/// the frame it is, and changes nothing else: the held try is written, no notice, the note as
+/// it was. Red: a refused revert taken for a failure of the harness, or leaving the try held.
+#[test]
+fn a_revert_that_is_refused_is_recorded_and_changes_nothing_else() {
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    l.prompt("p1", "hello");
+    fails(&mut l, "p1", "t1", expired());
+    l.minute();
+    let notices = l.notices().len();
+    let refusal = json!({"id": l.id("thread/revert"), "error": {"code": -32600, "message": "thread/revert only supports paginated threads"}});
+    l.line(refusal.clone());
+    l.flush();
+    let frames: Vec<Value> = l.rows(FRAME).into_iter().filter_map(|r| r.raw.and_then(|b| serde_json::from_slice(&b).ok())).collect();
+    assert!(frames.contains(&refusal), "the refusal's frame is kept");
+    assert_eq!(l.notices().len(), notices);
+    assert_eq!((l.rows("unusable").len(), l.rows("usable").len()), (1, 0));
+    assert_eq!(l.calls("turn/start").len(), 2, "the held try is written");
+    assert_eq!(l.state("p1"), "begun");
+}
+
+// ---- T9 ---------------------------------------------------------------------------------
+
+/// T9 (Lines; M3's item shapes, and Q0's asynchronous message): what the binary does not send.
+/// A line that is not JSON and a notification the adapter has no kind for are `other` rows,
+/// and nothing fails; an `agentMessage` with `delivery: "async"` and questions is a `message`
+/// row and opens no request; a command's item gives no `pid`, whatever `processId` says (M6).
+/// Red: an asynchronous question read as anything but its message; a line not JSON dropped;
+/// a `pid` taken from `processId`.
+#[test]
+fn t9_what_the_binary_does_not_send() {
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    l.r.step(Input::Line(b"not json \xff".to_vec()));
+    l.line(nf("thread/somethingNew", json!({"x": 1})));
+    let q = json!({"type": "agentMessage", "id": "msg_q", "text": "Which one?", "phase": "final_answer", "delivery": "async", "questions": [{"title": "Which one?", "options": ["a", "b"]}]});
+    l.line(item("completed", "t1", q));
+    let cmd = json!({"type": "commandExecution", "id": "call_1", "command": "echo hi", "cwd": "/work", "commandActions": [], "status": "completed", "aggregatedOutput": "hi\n", "exitCode": 0, "processId": "12345"});
+    l.line(item("completed", "t1", cmd));
+    l.flush();
+    let others = l.rows("other");
+    assert_eq!(others.len(), 2, "{others:?}");
+    assert_eq!(others[0].body["native"], "not json \u{fffd}");
+    assert!(l.rows("request").is_empty());
+    let msg = l.rows("message");
+    assert_eq!((msg[0].body["item"].as_str(), msg[0].body["text"].as_str()), (Some("msg_q"), Some("Which one?")));
+    let tool = &l.rows("tool")[0].body;
+    assert_eq!((tool["tool"].as_str(), tool["output"].as_str(), tool["exit"].as_i64()), (Some("command"), Some("hi\n"), Some(0)));
+    assert!(tool.get("pid").is_none(), "{tool}");
+    assert!(!l.r.effects.iter().any(|e| matches!(e, Effect::Exit(_) | Effect::EndHarness { .. })));
+}
+
+/// T9 (Lines; the shape of an MCP call's item as Codex's schema has it: no point triggered a
+/// failed MCP call). A completed `mcpToolCall` whose `result` is null and whose `error` says why:
+/// the error is the tool row's output. Evidence of the adapter's rule, never of Codex. Red: a
+/// null `result` taken as the output, so the reason is lost.
+#[test]
+fn t9_an_mcp_call_that_failed_has_its_error_as_its_output() {
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    let call = json!({"type": "mcpToolCall", "id": "mcp_1", "server": "s", "tool": "t", "status": "failed", "arguments": {}, "result": null, "error": {"message": "tool unavailable"}});
+    l.line(item("completed", "t1", call));
+    l.flush();
+    let tool = &l.rows("tool")[0].body;
+    assert_eq!((tool["tool"].as_str(), tool["output"].clone()), (Some("mcp"), json!({"message": "tool unavailable"})), "{tool}");
+}
+
+/// T9 (Lines; frames the binary was not made to send). An `other` row keeps the whole frame in
+/// `native` (4.3): a reply to no call of ours, with its result, and a completed item of a kind
+/// the adapter does not map, with its method. Evidence of the adapter's rule, never of Codex.
+/// Red: `native` rebuilt from a part of the frame (the reply's id alone, the item's params).
+#[test]
+fn t9_an_other_row_keeps_the_whole_frame() {
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    let reply = json!({"id": 999, "result": {"x": 1}});
+    let unknown = item("completed", "t1", json!({"type": "somethingNew", "id": "n1"}));
+    l.line(reply.clone());
+    l.line(unknown.clone());
+    l.flush();
+    let natives: Vec<Value> = l.rows("other").into_iter().map(|r| r.body["native"].clone()).collect();
+    assert_eq!(natives, vec![reply, unknown]);
+}
+
+/// An error reply to `turn/start` (8.2: "or the reply to the write itself"): one of the list is
+/// `unusable` and leaves the message to do; any other is the write's refusal, `refused`. The
+/// shape of such a reply is not measured: the list is read from the error as the `error`
+/// notification carries it. Evidence of the adapter's rule, never of Codex. Red: every error
+/// reply taken for a refusal.
+#[test]
+fn an_error_reply_of_the_list_leaves_the_message_to_do() {
+    for (error, after) in [(json!({"code": -32603, "message": "scripted quota", "codexErrorInfo": "usageLimitExceeded"}), "todo"), (json!({"code": -32600, "message": "bad input"}), "not_done:refused")] {
+        let mut l = rig(launch(None, None));
+        l.up(VERSION);
+        l.prompt("p1", "hello");
+        let id = l.id("turn/start");
+        l.line(json!({"id": id, "error": error}));
+        assert_eq!(l.state("p1"), after, "{error}");
+        assert_eq!(l.rows("unusable").len(), usize::from(after == "todo"), "{error}");
+    }
+}

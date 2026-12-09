@@ -1,8 +1,10 @@
 //! The adapter interface (sidecar.md section 10; names **[two-way]**). An adapter turns
-//! requests into the harness's frames and the harness's frames into facts; the core owns the
-//! record, the turns and the notices. Code that knows a harness is an adapter's
+//! deliveries into the harness's frames and the harness's frames into facts; the core owns
+//! the entries, the turns and the notices. Code that knows a harness is an adapter's
 //! and nowhere else. An adapter does no I/O: what it writes goes into [`Out`], which the core
 //! hands to the loop in order with the record's steps.
+
+pub mod codex;
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -24,13 +26,11 @@ pub struct Command {
     pub remove: Vec<String>,
 }
 
-/// What an adapter writes, and the timers it asks for.
+/// What an adapter writes.
 #[derive(Debug, Default)]
 pub struct Out {
     /// Each a whole frame, newline included, in order.
     pub writes: Vec<Vec<u8>>,
-    /// `(which, after)`: [`Adapter::timer`] is called with `which` when it is due.
-    pub timers: Vec<(u32, Duration)>,
 }
 
 impl Out {
@@ -77,17 +77,16 @@ pub struct HarnessRequest {
     pub kind: String,
 }
 
-/// What an adapter knows of its harness (section 10).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Limits {
-    /// The harness deduplicates prompts by their action id. With no sidecar restart no path
-    /// of N2 uses it.
-    pub deduplicates: bool,
-    /// A post's turn is certain, so a turn's end can say its posts are complete (5.7).
-    pub posts_certain: bool,
+/// How a harness turn ended, as the harness says.
+/// What a "cannot be used now" is of (8.2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UnusableOf {
+    /// The write of the prompt with entry id `entry` was answered so (in `Refused`'s place).
+    Write { entry: String },
+    /// The harness turn `turn` failed so.
+    Turn { turn: String },
 }
 
-/// How a harness turn ended, as the harness says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HarnessEnd {
     Completed,
@@ -145,37 +144,36 @@ pub enum Fact {
     Up { session: String, model: Option<String>, version: Option<String>, guide: Option<String> },
     /// It refused its handshake or its session's start.
     Failed { reason: String },
+    /// A harness turn runs. It is no prompt's turn: only `Echo` says which turn a prompt is in.
     TurnStarted { turn: String },
     /// `usage` and `diff`: the last of each the harness gave for that turn.
     TurnEnded { turn: String, how: HarnessEnd, usage: Option<Value>, diff: Option<Value> },
-    /// The echo: the harness's own item that carries the prompt's action id, and nothing
-    /// else (for Codex not the success reply to `turn/start`, 5.2). It names the harness
-    /// turn the prompt is in.
-    Echo { action: String, turn: String },
+    /// The harness removed that turn, which had ended (a revert it took, section 10): its id
+    /// names nothing any more.
+    Reverted { turn: String },
+    /// A frame of the harness that names the turn of the prompt with entry id `entry`: its
+    /// echo, the harness's own item that carries the id, or the harness's answer to the
+    /// prompt's write that names a turn (for Codex the success reply to `turn/start`, 5.2).
+    /// The first of them names the harness turn the prompt is in; it ends nothing.
+    Echo { entry: String, turn: String },
     /// The model began an item of output in that harness turn (a message, reasoning, a tool
-    /// call; not the user's own item and not a request of the harness). Said of every such
-    /// item: the first one that starts after a prompt's echo is that prompt's `used`
-    /// (5.2, decision 107), so a prompt that joined a running turn finds its own.
+    /// call; not the user's own item and not a request of the harness). The first one in the
+    /// harness turn a begun message is in is that message's `effect` (5.2, decision 180).
     ModelOutput { turn: String },
     /// An error reply to a prompt's write.
-    Refused { action: String, error: String },
-    /// The reply to an interrupt.
-    Interrupted { turn: String },
-    /// The harness says there was nothing to interrupt.
-    NothingToInterrupt { turn: String },
+    Refused { entry: String, error: String },
     Request(Box<Asked>),
-    /// About the request: the harness says it is over. Nothing of an answer (14.1.3, rule E).
+    /// About the request: the harness says it is over (14.1.3, rule E).
     Resolved { instance: u64 },
-    /// About the answer written to that request: the harness took it.
-    Proved { instance: u64 },
     /// About the answer written to that request: the harness refused it outright.
     AnswerRefused { instance: u64 },
-    /// About the answer written to that request: the request is over, nothing read proves
-    /// the answer, and the adapter knows of nothing to come that would.
-    Unproved { instance: u64 },
     Output(Event),
-    Quota { until: Option<String> },
-    QuotaBack,
+    /// The harness cannot be used now (8.2): a turn failed, or a write was answered, with an
+    /// error the adapter recognizes as such. `reason`: the adapter's list (`quota`,
+    /// `sign_in`); `text`: the error's own words, when it has them; `of`: what failed so.
+    Unusable { reason: String, text: Option<String>, of: UnusableOf },
+    /// The harness can be used again: the note ends (8.2).
+    Usable,
     /// A notice event; `show`: the user must see it (a `notice` frame).
     Notice { text: String, level: String, show: bool },
     Compacted,
@@ -191,31 +189,30 @@ pub trait Adapter {
     fn command(&self, launch: &Launch) -> Command;
     /// The first writes of a session. "Up" comes back as a fact.
     fn begin(&mut self, out: &mut Out);
-    /// `guide`: put before the text, when the core asks for it (the session holds another
-    /// guide than this binary's, 5.1), in the harness's own way.
-    fn prompt(&mut self, action: &str, text: &str, guide: Option<&Guide>, out: &mut Out);
+    /// The prompt of the message whose entry is `entry`. `guide`: put before the text, when
+    /// the core asks for it (the session holds another guide than this binary's, 5.1), in
+    /// the harness's own way.
+    fn prompt(&mut self, entry: &str, text: &str, guide: Option<&Guide>, out: &mut Out);
     /// End what is under way in the running span, in the harness's own way. It is given a
     /// stop only for a harness turn the harness named (`span.harness_turn` is set), and it
     /// always writes one (section 10).
     fn stop(&mut self, span: &Span, out: &mut Out);
     /// `payload`: the chosen option's own payload, or, for a request with a form, the
-    /// answer as the daemon sent it, whole. It is asked before the core marks the answer
+    /// answer as the daemon sent it, whole. It is asked before the core begins the answer
     /// (the order of a stop): an adapter writes for every answer it can address, and writes
     /// nothing when a reply cannot name one call ([`Requests::reply`]); then the answer is
-    /// "not written" and never marked (14.1.3).
-    fn answer(&mut self, request: &HarnessRequest, payload: &Value, out: &mut Out);
+    /// `not_done`, `cannot_read`, and never begun (14.1.3). Whether a reply to the write is
+    /// to come: with none, the answer's write done is its `effect`; with one, the request's
+    /// `Resolved` (rule E).
+    fn answer(&mut self, request: &HarnessRequest, payload: &Value, out: &mut Out) -> bool;
     /// One line of the harness's output, as facts. It may write (a refusal of a request it
     /// does not know, 5.5).
     fn read(&mut self, line: &[u8], out: &mut Out) -> Vec<Fact>;
-    /// A timer the adapter asked for (the quota reads of 8.2).
-    fn timer(&mut self, which: u32, out: &mut Out) -> Vec<Fact>;
-    /// Something waits for this agent and the quota keeps it back: called by the core each
-    /// time it reads `more` while its quota mark is set, and never otherwise (8.2). What it
-    /// reads, and when, is the adapter's; by default nothing (a harness that says by itself
-    /// when the quota is back needs none).
-    fn waits(&mut self, out: &mut Out) {
-        let _ = out;
-    }
+    /// The harness cannot be used now for `reason` and a message is to do (8.2): the
+    /// adapter's own read of whether it can be used again, written into `out`, when it has
+    /// one for that reason; whether it has. Its answer comes back as `Usable`, or as
+    /// nothing. With none, the core tries the first to-do message itself.
+    fn ask(&mut self, reason: &str, out: &mut Out) -> bool;
     /// How the harness is asked to exit, when the core reads a close (6.1 step 4): the bytes
     /// go with the effect that ends the harness, and the host writes them within the close's
     /// one deadline. By default nothing: the input is closed at once.
@@ -228,15 +225,6 @@ pub trait Adapter {
     fn flush(&mut self, out: &mut Out) -> Vec<Fact> {
         let _ = out;
         Vec::new()
-    }
-    fn limits(&self) -> Limits;
-    /// The second marker of `session` (decision 96; 6.2): the variable this harness gives
-    /// every process of that session, and its value; none by default. `version`: what that
-    /// session's generation recorded of its harness, a finding being of one version
-    /// (14.1.3).
-    fn second_marker(&self, version: Option<&str>, session: &str) -> Option<(String, String)> {
-        let _ = (version, session);
-        None
     }
 }
 
@@ -278,22 +266,13 @@ pub fn make(harness: &str, launch: &Launch, environment: &Environment) -> Result
     Err(format!("no adapter for the harness {harness:?}"))
 }
 
-/// The second marker of `session`, asked of the same table with no harness running:
-/// `version` is the one that session's generation recorded (14.1.3). None for a harness the
-/// table does not have.
-pub fn second_marker(harness: &str, version: Option<&str>, session: &str) -> Option<(String, String)> {
-    let _ = (harness, version, session);
-    None
-}
-
 /// The requests an adapter reported, by its own number (14.1.3, rule E; names
 /// **[two-way]**): which of them the harness still owes the frame that says it is over (its
 /// `resolved`), and which still await a reply. One small type, so the rule is written once
 /// for every adapter.
 ///
 /// A request leaves the owed set at the frame read for it and at nothing else: not when an
-/// answer is written or proved, and not when the core settles it, of which the adapter is
-/// not told.
+/// answer is written, and not when the core settles it, of which the adapter is not told.
 #[derive(Debug, Default)]
 pub struct Requests {
     last: u64,

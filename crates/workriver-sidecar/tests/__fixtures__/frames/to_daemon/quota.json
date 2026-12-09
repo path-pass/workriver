@@ -1,8 +1,0 @@
-{
-  "jsonrpc": "2.0",
-  "method": "quota",
-  "params": {
-    "seq": 58,
-    "until": "2026-12-01T05:00:00Z"
-  }
-}

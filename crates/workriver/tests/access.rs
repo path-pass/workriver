@@ -7,7 +7,7 @@ mod node;
 use std::sync::{Arc, Mutex};
 
 use node::*;
-use workriver::access::chat::{self, Channel, Place, PlaceFacts, Places, Recipient, Routing, Scope};
+use workriver::access::chat::{self, Addressee, Channel, Place, PlaceFacts, Places, Quiet, Recipient, Routed, Scope};
 use workriver::access::{self, AccessChanged, AccessStore, AgentRow, BlindTask, Bound, Caller, Connection, End, Error, Principal, Role, Sight, Standing, Thing, Who};
 use workriver::ids::{AgentId, Fresh, IntentId, ProjectId, TaskId};
 use workriver_unit::Backend;
@@ -140,7 +140,15 @@ fn a_blind_review_is_a_worker_s_and_makes_it_a_blind_worker() {
 }
 
 /// Chat's routing of a post by the caller, from its scope built in a view of its own.
-fn route(n: &Node, c: &Calling, place: &Place, asked: Option<&Recipient>, facts: &PlaceFacts, agent: Option<&access::AgentRef>) -> Result<Routing, Error> {
+/// The one @ a routing gives the message, or none.
+fn recipient(r: Routed) -> Option<Recipient> {
+    match r {
+        Routed::To(a) => Some(a.into()),
+        Routed::Quiet(q) => q.recipient(),
+    }
+}
+
+fn route(n: &Node, c: &Calling, place: &Place, asked: Option<&Recipient>, facts: &PlaceFacts, agent: Option<&access::AgentRef>) -> Result<Routed, Error> {
     n.b.read(|v| chat::routing(&chat::scope(&c.principal(v)?)?, place, asked, facts, agent))
 }
 
@@ -261,19 +269,13 @@ fn a_scope_is_a_rule_tested_against_a_place_and_its_project() {
 fn the_user_without_an_at_goes_to_the_channel_s_owner() {
     let w = chat_world();
     let user = w.n.user_caller();
-    assert_eq!(route(&w.n, &user, &w.project_channel(), None, &PlaceFacts::default(), None).unwrap(), Routing {
-        recipient: Some(Recipient::Manager),
-    });
-    assert_eq!(route(&w.n, &user, &w.intent_channel(), None, &w.delegated(), None).unwrap(), Routing {
-        recipient: Some(Recipient::Teamlead),
-    });
-    assert_eq!(route(&w.n, &user, &w.thread(), None, &w.delegated(), None).unwrap().recipient, Some(Recipient::Teamlead));
+    assert_eq!(route(&w.n, &user, &w.project_channel(), None, &PlaceFacts::default(), None).unwrap(), Routed::To(Addressee::Manager));
+    assert_eq!(route(&w.n, &user, &w.intent_channel(), None, &w.delegated(), None).unwrap(), Routed::To(Addressee::Teamlead));
+    assert_eq!(route(&w.n, &user, &w.thread(), None, &w.delegated(), None).unwrap(), Routed::To(Addressee::Teamlead));
     // An intent's channel is usable once the intent is delegated.
     assert!(matches!(route(&w.n, &user, &w.intent_channel(), None, &PlaceFacts::default(), None), Err(Error::Invalid(_))));
     // The user as recipient.
-    assert_eq!(route(&w.n, &w.n.agent_caller(&w.worker, None), &w.intent_channel(), Some(&Recipient::Human), &w.delegated(), None).unwrap(), Routing {
-        recipient: Some(Recipient::Human),
-    });
+    assert_eq!(route(&w.n, &w.n.agent_caller(&w.worker, None), &w.intent_channel(), Some(&Recipient::Human), &w.delegated(), None).unwrap(), Routed::Quiet(Quiet::Human));
 }
 
 #[test]
@@ -289,7 +291,7 @@ fn the_user_naming_the_user_is_refused_by_access() {
 #[test]
 fn an_agent_without_an_at_prompts_nobody() {
     let w = chat_world();
-    let none = Routing::default();
+    let none = Routed::Quiet(Quiet::Nobody);
     assert_eq!(route(&w.n, &w.n.agent_caller(&w.worker, None), &w.intent_channel(), None, &w.delegated(), None).unwrap(), none);
     assert_eq!(route(&w.n, &w.n.agent_caller(&w.manager, None), &w.project_channel(), None, &PlaceFacts::default(), None).unwrap(), none);
 }
@@ -300,9 +302,9 @@ fn a_named_agent_in_its_channel_is_the_recipient() {
     let user = w.n.user_caller();
     let to = |a: &access::AgentRef| Recipient::Agent(a.id.clone());
     // @manager in an intent channel.
-    assert_eq!(route(&w.n, &w.n.agent_caller(&w.worker, None), &w.intent_channel(), Some(&Recipient::Manager), &w.delegated(), None).unwrap().recipient, Some(Recipient::Manager));
-    assert_eq!(route(&w.n, &user, &w.intent_channel(), Some(&to(&w.manager)), &w.delegated(), Some(&w.manager)).unwrap().recipient, Some(to(&w.manager)));
-    assert_eq!(route(&w.n, &user, &w.intent_channel(), Some(&to(&w.worker)), &w.delegated(), Some(&w.worker)).unwrap().recipient, Some(to(&w.worker)));
+    assert_eq!(recipient(route(&w.n, &w.n.agent_caller(&w.worker, None), &w.intent_channel(), Some(&Recipient::Manager), &w.delegated(), None).unwrap()), Some(Recipient::Manager));
+    assert_eq!(recipient(route(&w.n, &user, &w.intent_channel(), Some(&to(&w.manager)), &w.delegated(), Some(&w.manager)).unwrap()), Some(to(&w.manager)));
+    assert_eq!(recipient(route(&w.n, &user, &w.intent_channel(), Some(&to(&w.worker)), &w.delegated(), Some(&w.worker)).unwrap()), Some(to(&w.worker)));
     // A recipient not in that channel refuses the post, with the reason.
     let r = route(&w.n, &user, &w.intent_channel(), Some(&to(&w.stranger)), &w.delegated(), Some(&w.stranger));
     assert!(matches!(&r, Err(Error::Invalid(why)) if why.contains("not in this channel")), "{r:?}");
@@ -320,9 +322,9 @@ fn a_named_agent_in_its_channel_is_the_recipient() {
 fn a_blind_worker_names_its_teamlead_or_nobody() {
     let w = chat_world();
     let blind = w.n.agent_caller(&w.worker, Some(w.blind.clone()));
-    assert_eq!(route(&w.n, &blind, &w.thread(), Some(&Recipient::Teamlead), &w.delegated(), None).unwrap().recipient, Some(Recipient::Teamlead));
+    assert_eq!(recipient(route(&w.n, &blind, &w.thread(), Some(&Recipient::Teamlead), &w.delegated(), None).unwrap()), Some(Recipient::Teamlead));
     assert!(route(&w.n, &blind, &w.thread(), Some(&Recipient::Agent(w.teamlead.id.clone())), &w.delegated(), Some(&w.teamlead)).is_ok());
-    assert_eq!(route(&w.n, &blind, &w.thread(), None, &w.delegated(), None).unwrap().recipient, None);
+    assert_eq!(recipient(route(&w.n, &blind, &w.thread(), None, &w.delegated(), None).unwrap()), None);
     for r in [Recipient::Human, Recipient::Manager] {
         assert!(matches!(route(&w.n, &blind, &w.thread(), Some(&r), &w.delegated(), None), Err(Error::Invalid(_))));
     }

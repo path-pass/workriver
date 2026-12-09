@@ -28,9 +28,9 @@ use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
 use crate::adapter::{Adapter, Environment};
 use crate::core::{Core, Effect, Input, Retry, Timer};
-use crate::file::{Step, Tx, Writer};
+use crate::file::{EntryKind, EntryWrite, Tx, Writer};
 use crate::launch::{AGENT_TOKEN, Launch, SIDECAR_TOKEN};
-use crate::protocol::{Decoded, FromDaemon};
+use crate::protocol::FromDaemon;
 
 /// Exit status: the instance lock was not taken (2.3).
 pub const EXIT_LOCKED: i32 = 75;
@@ -38,14 +38,14 @@ pub const EXIT_LOCKED: i32 = 75;
 pub const EXIT_LAUNCH: i32 = 78;
 /// Exit status: the output file cannot be opened or written.
 pub const EXIT_FILE: i32 = 74;
-/// Exit status: the file records a close of this sidecar's own generation: a second sidecar
-/// of a generation that is over (section 1, rule 1). Nothing was started or written.
+/// Exit status: the file records a close entry of this sidecar's own generation: a second
+/// sidecar of a generation that is over (section 1, rule 1). Nothing was started or written.
 pub const EXIT_SECOND: i32 = 76;
 
-/// The fail point's variable: `before:accepted`, `after:accepted`, `after:possibly_issued`,
-/// `after:write`, `before:done`, `after:done`, each for the first prompt the sidecar reads;
-/// or `pause:close`, which holds the loop right after the first commit that holds a close's
-/// row, until a file `resume` is in the instance directory (at most 60 s), so a test can see
+/// The fail point's variable: `before:todo`, `after:todo`, `after:begun`, `after:write`,
+/// `before:ended`, `after:ended`, each for the entry of the first message the sidecar is
+/// given; or `pause:close`, which holds the loop right after the first commit that begins a
+/// close entry, until a file `resume` is in the instance directory (at most 60 s), so a test can see
 /// what reaches the harness in that moment; or `early:drained`, with which the connection's
 /// writer, before it sends the frame of `closed`, acknowledges what it sent before it (an
 /// older count, as a writer whose queue emptied a moment earlier would) and sends that frame
@@ -87,12 +87,14 @@ pub(crate) enum Ev {
     LeaderExited(String),
     /// A write to the harness's input failed.
     InputFailed(String),
+    /// A write that names this entry went into the harness's input whole.
+    Written(String),
     Ws(u64, Ws),
 }
 
 pub(crate) enum Ws {
     Up(UnboundedSender<Message>),
-    Text(String),
+    Frame(FromDaemon),
     /// The writer has sent everything handed to it: this many frames on this connection.
     Drained(u64),
     Down,
@@ -163,7 +165,7 @@ pub fn run(dir: &Path, lock_fd: Option<std::os::fd::RawFd>, make: Make) -> i32 {
     // rule 1.) A close of this generation in the file, in any state, was read by a sidecar of
     // it before: the generation is over. This one starts no harness, connects to no daemon and
     // writes nothing; the daemon finds the generation dead and goes on as for any dead one.
-    if loaded.actions.iter().any(|a| a.generation == launch.generation && a.kind == "close") {
+    if crate::core::a_close_of(&loaded.entries, launch.generation) {
         log(&format!("the file records a close of generation {}: a second sidecar of it starts nothing", launch.generation));
         return EXIT_SECOND;
     }
@@ -196,6 +198,7 @@ pub fn run(dir: &Path, lock_fd: Option<std::os::fd::RawFd>, make: Make) -> i32 {
         environment,
         fail: fail_point(),
         target: None,
+        closes: Vec::new(),
         tx,
         rx,
         conn: 0,
@@ -233,8 +236,10 @@ struct Host {
     sidecar_token: String,
     environment: Environment,
     fail: Option<String>,
-    /// The first prompt read: the fail point's action.
+    /// The first message's entry: the fail point's target.
     target: Option<String>,
+    /// The close entries made: `pause:close` holds after the first commit that begins one.
+    closes: Vec<String>,
     tx: UnboundedSender<Ev>,
     rx: UnboundedReceiver<Ev>,
     /// The present connection's number; events of an earlier one are dropped.
@@ -333,7 +338,7 @@ impl Host {
                 if self.ending.is_none() {
                     let leader = self.harness.as_ref().map(|h| (h.hold.clone(), h.start));
                     let daemon = tied::reader(None, &self.launch, by);
-                    self.set = Some(tied::snapshot(tied::look(&self.launch, daemon, leader, tied::Moment::Died, None, by)));
+                    self.set = Some(tied::snapshot(tied::look(&self.launch, daemon, leader, tied::Moment::Died, by)));
                     self.ending = Some(Ending::new(now, Duration::ZERO).within(by));
                 }
                 if let Some(e) = &mut self.ending {
@@ -344,22 +349,14 @@ impl Host {
                 self.log(&e);
                 self.inputs.push_back(Input::InputBroken { reason: e });
             }
+            Ev::Written(entry) => self.inputs.push_back(Input::Written { entry }),
             Ev::Ws(conn, ws) if conn == self.conn => match ws {
                 Ws::Up(out) => {
                     self.ws = Some(out);
                     self.retry = RECONNECT_FIRST;
                     self.inputs.push_back(Input::Connected);
                 }
-                Ws::Text(t) => {
-                    let (decoded, dropped) = FromDaemon::decode_counting(&t);
-                    if dropped > 0 {
-                        self.log(&format!("{dropped} request(s) of an owed set this version cannot read were left out"));
-                    }
-                    match decoded {
-                        Decoded::Known(f) => self.inputs.push_back(Input::Frame(f)),
-                        Decoded::Unknown { method, .. } => self.log(&format!("a frame this version does not know ignored: {method:?}")),
-                    }
-                }
+                Ws::Frame(f) => self.inputs.push_back(Input::Frame(f)),
                 Ws::Drained(taken) => self.inputs.push_back(Input::Drained { taken }),
                 Ws::Down => {
                     self.ws = None;
@@ -409,18 +406,28 @@ impl Host {
         }
     }
 
-    /// The fail point a transaction of the target's record reaches.
+    /// The fail point a transaction of the target's entry reaches: its last write in it.
     fn step_of(&mut self, tx: &Tx) -> Option<&'static str> {
-        if self.target.is_none() {
-            self.target = tx.actions.iter().find(|a| a.kind == "prompt").map(|a| a.id.clone());
+        for e in &tx.entries {
+            if let EntryWrite::Make { id, kind, .. } = e {
+                match kind {
+                    EntryKind::Prompt => {
+                        if self.target.is_none() {
+                            self.target = Some(id.clone());
+                        }
+                    }
+                    EntryKind::Close => self.closes.push(id.clone()),
+                    EntryKind::Stop | EntryKind::Answer => {}
+                }
+            }
         }
         let target = self.target.as_deref()?;
-        let a = tx.actions.iter().find(|a| a.id == target)?;
-        Some(match (a.state, &a.outcome) {
-            (Step::Accepted, None) => "accepted",
-            (Step::PossiblyIssued, None) => "possibly_issued",
-            (Step::Done, _) => "done",
-            _ => return None,
+        tx.entries.iter().rev().find_map(|e| match e {
+            EntryWrite::Make { id, .. } => (id == target).then_some("todo"),
+            EntryWrite::Begin { id, .. } => (id == target).then_some("begun"),
+            EntryWrite::End { id, .. } => (id == target).then_some("ended"),
+            // No fail point is at a put back or a take back.
+            EntryWrite::PutBack { .. } | EntryWrite::Void { .. } => None,
         })
     }
 
@@ -441,7 +448,7 @@ impl Host {
                 if let Some(s) = step {
                     self.point(&format!("after:{s}"));
                 }
-                if self.fail.as_deref() == Some("pause:close") && tx.actions.iter().any(|a| a.kind == "close") {
+                if self.fail.as_deref() == Some("pause:close") && tx.entries.iter().any(|e| matches!(e, EntryWrite::Begin { id, .. } if self.closes.contains(id))) {
                     let resume = self.dir.join("resume");
                     let until = std::time::Instant::now() + Duration::from_secs(60);
                     while !resume.exists() && std::time::Instant::now() < until {
@@ -449,10 +456,10 @@ impl Host {
                     }
                 }
             }
-            Effect::Write { bytes, action } => {
-                let watched = action.is_some() && action == self.target && self.fail.as_deref() == Some("after:write");
+            Effect::Write { bytes, entry } => {
+                let watched = entry.is_some() && entry == self.target && self.fail.as_deref() == Some("after:write");
                 let written = match &self.harness {
-                    Some(h) => h.write(bytes, watched),
+                    Some(h) => h.write(bytes, entry, watched),
                     None => false,
                 };
                 if watched {
@@ -508,7 +515,7 @@ impl Host {
                 // One read of the daemon's identity per end: a close that joins the end under way
                 // reads by that end's reader (6.0, A2).
                 let daemon = tied::reader(self.set.as_ref(), &self.launch, by);
-                let snap = tied::snapshot(tied::look(&self.launch, daemon, leader, tied::Moment::Close { leader_lives }, self.core.second_marker(), by));
+                let snap = tied::snapshot(tied::look(&self.launch, daemon, leader, tied::Moment::Close { leader_lives }, by));
                 match &mut self.set {
                     Some(set) => set.join(snap),
                     None => self.set = Some(snap),
@@ -573,7 +580,7 @@ impl Host {
         // `leave` written, this look's moment decided first (its TERM 1 s after step 4).
         self.leave_on();
         let e = self.ending.as_mut().expect("the end under way");
-        let set = self.set.get_or_insert_with(|| tied::snapshot(tied::look(&self.launch, tied::reader(None, &self.launch, by), None, tied::Moment::Close { leader_lives: false }, None, by)));
+        let set = self.set.get_or_insert_with(|| tied::snapshot(tied::look(&self.launch, tied::reader(None, &self.launch, by), None, tied::Moment::Close { leader_lives: false }, by)));
         for sig in sigs {
             set.rescan(&table);
             set.signal(&table, sig);
@@ -604,6 +611,7 @@ impl Host {
         let url = self.launch.daemon.clone();
         let token = self.sidecar_token.clone();
         let early = self.fail.as_deref() == Some("early:drained");
+        let who = format!("sidecar {}/{}", self.launch.agent, self.launch.generation);
         tokio::spawn(async move {
             let ws = async {
                 let mut req = url.into_client_request()?;
@@ -664,9 +672,18 @@ impl Host {
             loop {
                 tokio::select! {
                     next = tokio::time::timeout(SILENCE, source.next()) => match next {
-                        Ok(Some(Ok(Message::Text(t)))) => {
-                            let _ = tx.send(Ev::Ws(conn, Ws::Text(t.to_string())));
-                        }
+                        // A frame that does not decode is a program error (3.2): the connection
+                        // ends as a lost one does, and nothing after it is read.
+                        Ok(Some(Ok(Message::Text(t)))) => match FromDaemon::decode(&t) {
+                            Ok(f) => {
+                                let _ = tx.send(Ev::Ws(conn, Ws::Frame(f)));
+                            }
+                            Err(e) => {
+                                // Where, not what: the error's text may quote the frame.
+                                eprintln!("{who}: a frame of the data service does not decode ({:?} at column {}): the connection is ended", e.classify(), e.column());
+                                break;
+                            }
+                        },
                         Ok(Some(Ok(Message::Close(_)))) | Ok(Some(Err(_))) | Ok(None) | Err(_) => break,
                         Ok(Some(Ok(_))) => {}
                     },
@@ -772,7 +789,7 @@ mod tests {
     fn host(dir: &Path) -> Host {
         let launch: Launch = serde_json::from_value(serde_json::json!({
             "protocol": 1, "agent": "a1", "generation": 1, "role": "worker", "name": "a", "harness": "fake",
-            "harness_path": "unused", "dir": dir, "approvals": "", "daemon": "ws://127.0.0.1:9/api/sidecar",
+            "harness_path": "unused", "dir": dir, "daemon": "ws://127.0.0.1:9/api/sidecar",
             "home": dir, "port": 9, "path": "", "marker": "a1/1/host-test"
         }))
         .unwrap();
@@ -788,6 +805,7 @@ mod tests {
             environment: Environment::new(Vec::new()),
             fail: None,
             target: None,
+            closes: Vec::new(),
             tx,
             rx,
             conn: 0,
