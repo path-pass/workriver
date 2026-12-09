@@ -3728,19 +3728,25 @@ fn a_post_has_its_own_budget() {
     let big = vec![b'x'; 2 << 20];
     let m = ok(post_files(s.port, &user, &json!({"place": place, "text": "a large log"}), &[("big.log", &big)]));
     assert_eq!(rows_of(&fx, m["message"]["id"].as_str().unwrap())[0].3, 2 << 20);
-    // A body declared larger than its route takes is refused at its head, before it is sent.
-    let declared = |path: &str, len: usize| {
+    // A body declared larger than its route takes is refused at its head, before it is sent:
+    // nothing of it is awaited (the read gives up long before a body's time is out).
+    let declared = |path: &str, bearer: Option<&str>, len: usize| {
         let mut c = TcpStream::connect(("127.0.0.1", s.port)).unwrap();
-        c.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
-        write!(c, "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {user}\r\nContent-Type: multipart/form-data; boundary={BOUNDARY}\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n", s.port).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let auth = bearer.map(|t| format!("Authorization: Bearer {t}\r\n")).unwrap_or_default();
+        write!(c, "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n{auth}Content-Type: multipart/form-data; boundary={BOUNDARY}\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n", s.port).unwrap();
         let mut raw = Vec::new();
-        c.read_to_end(&mut raw).unwrap();
+        c.read_to_end(&mut raw).unwrap_or_else(|e| panic!("{path} {len}: no answer at the head: {e}"));
         let a = parse(&raw);
         (a.status, a.code())
     };
-    assert_eq!(declared("/api/projects", big.len()), (413, "http.body_too_large".to_string()), "every other route keeps 1 MiB");
+    assert_eq!(declared("/api/projects", Some(&user), big.len()), (413, "http.body_too_large".to_string()), "every other route keeps 1 MiB");
     let (most, _) = workriver::http::answer::POST_BUDGET;
-    assert_eq!(declared("/api/chat/post", most + 1), (413, "http.body_too_large".to_string()));
+    assert_eq!(declared("/api/chat/post", Some(&user), most + 1), (413, "http.body_too_large".to_string()));
+    // The post's budget is given only to a caller its token names: without one, the route keeps
+    // every route's 1 MiB; a token that names nobody is refused before any of the body.
+    assert_eq!(declared("/api/chat/post", None, big.len()), (413, "http.body_too_large".to_string()), "no bearer");
+    assert_eq!(declared("/api/chat/post", Some("not-a-token"), big.len()).0, 401, "a token of nobody");
 }
 
 /// Every read of messages carries each message's files' rows, in the order posted (page.md

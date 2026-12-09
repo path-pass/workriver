@@ -189,26 +189,37 @@ pub const POST_ROUTE: &str = "/api/chat/post";
 /// 14.2). The user is asked; until answered, this one constant.
 pub const POST_BUDGET: (usize, Duration) = (32 << 20, Duration::from_secs(60));
 
-/// The budget of a request's body by its route: a post's, or every other route's.
-fn budget(path: &str) -> (usize, Duration) {
-    if path == POST_ROUTE { POST_BUDGET } else { (BODY_MOST, BODY_WITHIN) }
+/// The budget of a request's body: a post's for a post whose bearer token names someone (the
+/// check [`Called`] makes, made here before any of the body is read), every route's for any
+/// other request, a post without a token included. A token that names nobody is refused as
+/// [`Called`] refuses it.
+async fn budget(e: &Arc<Entry>, path: &str, headers: &HeaderMap) -> Result<(usize, Duration), Refusal> {
+    let Some(token) = bearer(headers).filter(|_| path == POST_ROUTE).map(str::to_string) else {
+        return Ok((BODY_MOST, BODY_WITHIN));
+    };
+    let b = e.parts.b;
+    blocking(move || access::authenticate(b, &token).map_err(Refusal::from)).await?;
+    Ok(POST_BUDGET)
 }
 
 /// The guard every request passes: its `Host` is this machine's loopback, or it is refused
 /// (the page is then never served under a name someone else controls). Its body arrives
-/// within its budget ([`budget`]: [`BODY_WITHIN`] and [`BODY_MOST`], a post's [`POST_BUDGET`]),
-/// read here before any handler.
+/// within its budget ([`budget`]: [`BODY_WITHIN`] and [`BODY_MOST`], a known caller's post
+/// [`POST_BUDGET`]), read here before any handler.
 /// What goes out is never cross-origin and sets no cookie: no `Access-Control-*` header is
 /// ever written, and any `Set-Cookie` a layer might add is taken off; and every refusal of an
 /// API route, the framework's own included (a method, a path or a query it cannot take), has
 /// the one shape.
-pub async fn guard(State(_): State<Arc<Entry>>, request: Request, next: Next) -> Response {
+pub async fn guard(State(e): State<Arc<Entry>>, request: Request, next: Next) -> Response {
     let host = request.headers().get(header::HOST).and_then(|v| v.to_str().ok()).or_else(|| request.uri().authority().map(|a| a.as_str()));
     if !host.is_some_and(loopback) {
         return Refusal::new(StatusCode::FORBIDDEN, "not_allowed", "http.host_not_loopback", "this service answers only to 127.0.0.1, localhost or [::1]").into_response();
     }
     let api = request.uri().path().starts_with("/api/");
-    let (most, within) = budget(request.uri().path());
+    let (most, within) = match budget(&e, request.uri().path(), request.headers()).await {
+        Ok(b) => b,
+        Err(refused) => return refused.into_response(),
+    };
     let too_large = || Refusal::new(StatusCode::PAYLOAD_TOO_LARGE, "invalid", "http.body_too_large", format!("a body holds at most {most} bytes")).into_response();
     let declared = request.headers().get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
     if declared.is_some_and(|n| n > most as u64) {

@@ -1245,7 +1245,9 @@ Each answers at once with the row written or the refusal with its code.
 files it is `multipart/form-data`: a part `post` holding that same JSON, then one part per
 file, its `filename` the file's name. A post with at least one file may have no text.
 **The post's route has its own budget, 32 MiB in 60 s for the whole body** (the user is
-asked; until answered, one constant); every other route keeps 21.2 rule 2's. Each message
+asked; until answered, one constant), given only to a request whose bearer token names
+someone, checked at its head before any of the body is read (a token that names nobody is
+refused there); every other request, a post without a token included, keeps 21.2 rule 2's. Each message
 in a page carries `attachments`, each `{id, name, mime, size}`, in the order posted.
 
 ### 14.3 Pushed and read
