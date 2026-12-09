@@ -6,9 +6,11 @@
 //! and ended (with its usage and its whole diff), `state`, `reasoning`, `delta`, `message`,
 //! `tool` (a command with its process, a file change with its diff), now and then `notice`,
 //! `compacted`, a raw `frame` and an `other`; and the end: `closed` for a closed agent,
-//! `stopped` for one whose harness died, with the close's entry. `request`, `settled`, `unusable` and `usable` are not in such a
-//! history: approvals and orders are seeded from A2 (page.md 21.3). Times come from the seed's
-//! clock.
+//! `stopped` for one whose harness died, with the close's entry; every fifth turn, its quota
+//! used up after it ended (`unusable`) and back before the next (`usable`), which leaves the
+//! row as it is. `request` and `settled` are not in such a history: the inputs' kind raises
+//! the requests later, and a kind changes no row of a kind before it. Times come from the
+//! seed's clock.
 
 use std::path::Path;
 use std::time::{Duration, SystemTime};
@@ -118,6 +120,10 @@ pub fn write(dir: &Path, r: &mut Rng, mut at: SystemTime, life: &Life<'_>) -> an
         let usage = json!({"input_tokens": r.u32(500..50_000), "output_tokens": r.u32(50..5000)});
         push(&mut rows, t, "turn", json!({"phase": "ended", "how": "finished", "usage": usage, "diff": diff}), None, &mut at);
         push(&mut rows, t, "state", json!({"state": "idle"}), None, &mut at);
+        if t % 5 == 0 && t < life.turn() {
+            push(&mut rows, t, "unusable", json!({"reason": "quota", "text": "You've hit your usage limit."}), None, &mut at);
+            push(&mut rows, t, "usable", json!({}), None, &mut at);
+        }
     }
     match life.last {
         Last::Idle | Last::Working => {}
