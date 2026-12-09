@@ -34,7 +34,7 @@ struct Give(ThingId);
 /// `delivery`'s whole share of the store's schema: its tables at version 1 with the step
 /// that makes them.
 pub fn part() -> Part {
-    Part { versions: vec![Version { tables: TABLES.to_vec(), step: create }], at_open: None }
+    Part { versions: vec![Version { tables: TABLES.to_vec(), step: create }] }
 }
 
 /// Creates the tables and indexes (the step of schema version 1; data.md 6.1).

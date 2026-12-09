@@ -100,13 +100,12 @@ listener as the type it was raised as; a unit that rolls back raised nothing. No
 
 ## 5. Schema changes
 
-- **Until the first release** a table's shape is changed in place, at version 1, and there
-  is no step from an earlier, unreleased shape. A module that adds a table or an index at
-  version 1 registers a step the store runs at every open, after the migrations
-  (`Part::at_open`, [code.md](code.md) section 4.2): it creates what is missing, so a
-  store made before is upgraded when it opens, not refused. The migrations, the open
-  steps and the checks of section 4 item 4 are one transaction; a failure anywhere refuses
-  the open with its reason and leaves the store as it was.
+- **Until the first release** a table's shape is changed in place, at version 1, and a
+  store of an earlier, unreleased shape is not upgraded: it is made again (decided by the
+  user 2026-12-09). Opened, such a store meets the checks of section 4 item 4: a table,
+  its columns or its key that differ refuse the open with the table and the difference. An
+  index is not among those checks: a store that lacks only an index opens, and a read that
+  names that index fails with SQLite's reason ("no such index").
 - Every table's shape is registered with the store per `schema_version`
   ([code.md](code.md) sections 4.1 and 4.5). The store checks from that registry and holds
   no business rule.

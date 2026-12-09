@@ -40,7 +40,7 @@ const TABLES: &[Table] = &[MESSAGE, READ];
 /// ([`workriver_store::Schema::with_part`]): its tables at each version with the step that
 /// makes them (version 1 creates every table and index). Nothing is derived from them.
 pub fn part() -> Part {
-    Part { versions: vec![Version { tables: TABLES.to_vec(), step: create }], at_open: None }
+    Part { versions: vec![Version { tables: TABLES.to_vec(), step: create }] }
 }
 
 /// Chat's tables and their indexes (the step of schema version 1).

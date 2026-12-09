@@ -52,13 +52,8 @@ impl Store {
         if stored > 0 {
             check_database(&conn, &schema.version(stored).tables)?;
         }
-        // The migration that reaches the newest version does what every open does in its own
-        // transaction; with nothing to migrate the open does it in one of its own.
         for n in stored + 1..=schema.latest() {
             migrate(&conn, &guard, schema, n)?;
-        }
-        if stored == schema.latest() {
-            at_open(&conn, &guard, schema)?;
         }
         let read = ReadHandle { path: path.into() };
         Ok(Store { conn, version: schema.latest(), guard, read, _writer: writer })
@@ -90,8 +85,7 @@ impl Store {
 }
 
 /// Version `n`'s step, in one transaction with the version's change and the check of the
-/// real schema. The step that reaches the newest version also does, before its commit, what
-/// every open does ([`at_open`]): so a failure there leaves the store at the version before.
+/// real schema.
 fn migrate(conn: &Connection, guard: &Guard, schema: &Schema, n: i64) -> Result<()> {
     let version = schema.version(n);
     let tx = local::begin(conn)?;
@@ -104,30 +98,7 @@ fn migrate(conn: &Connection, guard: &Guard, schema: &Schema, n: i64) -> Result<
     }
     local::set_meta(conn, VERSION_KEY, &n.to_string())?;
     check_database(conn, &version.tables)?;
-    if n == schema.latest() {
-        open_steps(conn, guard, schema)?;
-    }
     Ok(tx.commit()?)
-}
-
-/// What every open does, in one transaction (an open that migrates does it in the
-/// transaction of its last migration instead): the parts' steps of every open
-/// ([`crate::Part::at_open`]). Any failure rolls all of it back and refuses the open with its
-/// reason.
-fn at_open(conn: &Connection, guard: &Guard, schema: &Schema) -> Result<()> {
-    let tx = local::begin(conn)?;
-    open_steps(conn, guard, schema)?;
-    Ok(tx.commit()?)
-}
-
-/// The parts' open steps, in the caller's transaction ([`at_open`], or the migration that
-/// reaches the newest version).
-fn open_steps(conn: &Connection, guard: &Guard, schema: &Schema) -> Result<()> {
-    guard.without_rollback(|| schema.at_open().iter().try_for_each(|step| step(conn)).map_err(Error::from))?;
-    if conn.is_autocommit() {
-        return Err(Error::TransactionLost);
-    }
-    Ok(())
 }
 
 /// The lock beside the database that makes its write connection the only one.
