@@ -88,11 +88,11 @@ pub struct Routing {
 /// Posts through the entrance the recipient asks for.
 pub fn post(chat: &Chat<Sqlite>, u: &mut U<'_>, scope: &Scope, place: Place, text: &str, routing: Routing, record: Option<RecordRef>) -> Result<MessageId> {
     match routing.recipient {
-        None => chat.post_quiet(u, scope, place, text, Quiet::Nobody, record),
-        Some(Recipient::Human) => chat.post_quiet(u, scope, place, text, Quiet::Human, record),
-        Some(Recipient::Agent(a)) => chat.post_to(u, scope, place, text, Addressee::Agent(a), record),
-        Some(Recipient::Manager) => chat.post_to(u, scope, place, text, Addressee::Manager, record),
-        Some(Recipient::Teamlead) => chat.post_to(u, scope, place, text, Addressee::Teamlead, record),
+        None => chat.post_quiet(u, scope, place, text, Quiet::Nobody, record, None),
+        Some(Recipient::Human) => chat.post_quiet(u, scope, place, text, Quiet::Human, record, None),
+        Some(Recipient::Agent(a)) => chat.post_to(u, scope, place, text, Addressee::Agent(a), record, None),
+        Some(Recipient::Manager) => chat.post_to(u, scope, place, text, Addressee::Manager, record, None),
+        Some(Recipient::Teamlead) => chat.post_to(u, scope, place, text, Addressee::Teamlead, record, None),
     }
 }
 
@@ -178,7 +178,7 @@ impl Node {
     /// both when `fail`.
     pub fn make_task(&self, id: &str, fail: bool) -> Result<MessageId> {
         self.write(|u| {
-            let root = self.chat.post_quiet(u, &system(), intent_main(), &format!("task {id}"), Quiet::Nobody, Some(RecordRef { kind: "task".into(), id: id.into() }))?;
+            let root = self.chat.post_quiet(u, &system(), intent_main(), &format!("task {id}"), Quiet::Nobody, Some(RecordRef { kind: "task".into(), id: id.into() }), None)?;
             u.conn().execute("INSERT INTO task(id, thread_root) VALUES (?1, ?2)", params![id, root.as_str()]).map_err(fault)?;
             if fail {
                 return Err(Error::Fault(Fault::new(FaultKind::Refused, "the rule refused after both")));

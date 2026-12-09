@@ -101,6 +101,12 @@ enum Holds<'a> {
     Message(&'a MessageId, &'a Place),
 }
 
+/// What [`Chat::write`] did: wrote a new message, or found its author's under that draft.
+enum Written {
+    New(MessageId, ChannelKey, Author),
+    Again(MessageId),
+}
+
 impl<B: ChatStore> Chat<B> {
     /// Chat over `b`, with `work`'s answer to "which project has this intent" and what writes
     /// a post's delivery.
@@ -109,25 +115,43 @@ impl<B: ChatStore> Chat<B> {
     }
 
     /// Posts a message to an agent or a role in the caller's unit (chat.md sections 2 and 3)
-    /// and writes its delivery in the same unit through [`Deliver`]. Returns its id.
-    pub fn post_to(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Place, text: &str, to: Addressee, record: Option<RecordRef>) -> Result<MessageId> {
+    /// and writes its delivery in the same unit through [`Deliver`]. Returns its id. A post
+    /// under a draft its author posted before is that message: nothing is written again.
+    #[allow(clippy::too_many_arguments)]
+    pub fn post_to(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Place, text: &str, to: Addressee, record: Option<RecordRef>, draft: Option<&str>) -> Result<MessageId> {
         let recipient = Recipient::from(to);
-        let (id, key, author) = self.write(tx, scope, &place, text, Some(&recipient), record)?;
+        let (id, key, author) = match self.write(tx, scope, &place, text, Some(&recipient), record, draft)? {
+            Written::New(id, key, author) => (id, key, author),
+            Written::Again(id) => return Ok(id),
+        };
         let order_no = order_no(&scope.who);
         (self.deliver.0)(self, tx, &Addressed { message: id.clone(), recipient, project: key.project, place, author, order_no, void: false })?;
         Ok(id)
     }
 
-    /// Posts a message to the user or to nobody in the caller's unit: it has no delivery.
-    pub fn post_quiet(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Place, text: &str, to: Quiet, record: Option<RecordRef>) -> Result<MessageId> {
+    /// Posts a message to the user or to nobody in the caller's unit: it has no delivery. A
+    /// post under a draft its author posted before is that message.
+    #[allow(clippy::too_many_arguments)]
+    pub fn post_quiet(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Place, text: &str, to: Quiet, record: Option<RecordRef>, draft: Option<&str>) -> Result<MessageId> {
         if scope.who == Who::Human && to == Quiet::Nobody {
             return refuse(Refusal::Routing("a post of the user has a recipient"));
         }
-        Ok(self.write(tx, scope, &place, text, to.recipient().as_ref(), record)?.0)
+        Ok(match self.write(tx, scope, &place, text, to.recipient().as_ref(), record, draft)? {
+            Written::New(id, ..) | Written::Again(id) => id,
+        })
     }
 
-    /// Writes a message: one above its channel's highest `pos`, in this unit.
-    fn write(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: &Place, text: &str, recipient: Option<&Recipient>, record: Option<RecordRef>) -> Result<(MessageId, ChannelKey, Author)> {
+    /// Writes a message: one above its channel's highest `pos`, in this unit. The one write
+    /// every post goes through, so a draft is posted once whatever routes it (page.md P5): its
+    /// author's message under that draft, when there is one, is the post, and nothing is written.
+    #[allow(clippy::too_many_arguments)]
+    fn write(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: &Place, text: &str, recipient: Option<&Recipient>, record: Option<RecordRef>, draft: Option<&str>) -> Result<Written> {
+        let author = scope.who.author();
+        if let Some(d) = draft
+            && let Some(id) = self.b.drafted(OWN, B::view(tx), &author, d)?
+        {
+            return Ok(Written::Again(id));
+        }
         let key = self.reach(B::view(tx), &scope.post, place)?;
         self.check_root(B::view(tx), &key, place)?;
         let text = text::clean(text);
@@ -135,7 +159,6 @@ impl<B: ChatStore> Chat<B> {
             return refuse(Refusal::EmptyText);
         }
         fits(&key, recipient)?;
-        let author = scope.who.author();
         let id = self.b.put_message(OWN, tx, &NewMessage {
             channel: &key,
             root: place.root.as_ref(),
@@ -145,8 +168,9 @@ impl<B: ChatStore> Chat<B> {
             record: record.as_ref(),
             recipient,
             order_no: recipient.filter(|r| **r != Recipient::Human).map(|_| order_no(&scope.who)),
+            draft,
         })?;
-        Ok((id, key, author))
+        Ok(Written::New(id, key, author))
     }
 
     /// The user asks to take back a message of theirs to an agent or a role (inputs.md 1.5):

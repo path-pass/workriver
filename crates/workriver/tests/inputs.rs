@@ -373,3 +373,84 @@ fn r24_a_gate_s_answers_are_shown_to_the_user_alone() {
     assert_eq!(on_card(&w.user).map(|a| a.len()), Some(2));
     assert_eq!(on_card(&c.t.tl), None, "the teamlead reads the card and the task, not the answers");
 }
+
+// ---- the post (W22, W23, T18, T19) and the take-back (W25) --------------------------------
+
+fn place_of(w: &World, intent: &workriver::ids::IntentId, kind: &str) -> workriver_chat::Place {
+    let root: String = w.n.raw().query_row("SELECT thread_root FROM task WHERE intent_id = ?1 AND kind = ?2 ORDER BY no LIMIT 1", [intent.as_str(), kind], |r| r.get(0)).unwrap();
+    workriver_chat::Place::thread(workriver_chat::Channel::Intent(intent.clone()), workriver::ids::MessageId::parse(&root).unwrap())
+}
+
+fn channel(intent: &workriver::ids::IntentId) -> workriver_chat::Place {
+    workriver_chat::Place::main(workriver_chat::Channel::Intent(intent.clone()))
+}
+
+fn post(w: &World, c: &Calling, place: workriver_chat::Place, to: Option<workriver_chat::Recipient>, text: &str, draft: Option<&workriver::ids::DraftId>) -> Result<workriver::ids::MessageId, Error> {
+    inputs::post(w.n.b, w.n.chat, c, &inputs::Post { place, to, text: text.into(), draft: draft.cloned() })
+}
+
+/// (messages, deliveries) of `text`.
+fn posted(w: &World, text: &str) -> (i64, i64) {
+    let raw = w.n.raw();
+    let n = |sql: &str| raw.query_row(sql, [text], |r| r.get::<_, i64>(0)).unwrap();
+    (n("SELECT count(*) FROM message WHERE text = ?1"), n("SELECT count(*) FROM delivery d JOIN message m ON m.id = d.thing_id WHERE m.text = ?1"))
+}
+
+#[test]
+fn a_draft_is_posted_once_whatever_routes_it() {
+    let c = cast();
+    let w = &c.w;
+    // Addressed: the user's post without an @ goes to the teamlead, with its delivery.
+    let draft = workriver::ids::DraftId::new();
+    let first = post(w, &w.user, channel(&c.t.intent), None, "to the owner", Some(&draft)).unwrap();
+    let again = post(w, &w.user, channel(&c.t.intent), None, "to the owner", Some(&draft)).unwrap();
+    assert_eq!((again, posted(w, "to the owner")), (first.clone(), (1, 1)), "the first answer lost, the same message");
+    // Quiet: the manager's post to the user has no delivery.
+    let quiet = workriver::ids::DraftId::new();
+    let q1 = post(w, &w.mc, channel(&c.t.intent), Some(workriver_chat::Recipient::Human), "to the user", Some(&quiet)).unwrap();
+    let q2 = post(w, &w.mc, channel(&c.t.intent), Some(workriver_chat::Recipient::Human), "to the user", Some(&quiet)).unwrap();
+    assert_eq!((q2, posted(w, "to the user")), (q1, (1, 0)));
+    // A draft is its author's: another author's post under it is a post of its own.
+    let theirs = post(w, &w.mc, channel(&c.t.intent), Some(workriver_chat::Recipient::Teamlead), "to the owner", Some(&draft)).unwrap();
+    assert_ne!(theirs, first);
+    // No draft: two posts.
+    let _ = post(w, &w.user, channel(&c.t.intent), None, "twice", None).unwrap();
+    let _ = post(w, &w.user, channel(&c.t.intent), None, "twice", None).unwrap();
+    assert_eq!(posted(w, "twice"), (2, 2));
+}
+
+#[test]
+fn a_post_is_authorized_at_its_place_before_it_is_routed() {
+    let c = cast();
+    let w = &c.w;
+    // Each under its row.
+    post(w, &w.mc, channel(&c.t.intent), Some(workriver_chat::Recipient::Teamlead), "the manager's", None).unwrap();
+    post(w, &c.xc, channel(&c.t.intent), Some(workriver_chat::Recipient::Teamlead), "a worker's", None).unwrap();
+    assert_eq!((posted(w, "the manager's").1, posted(w, "a worker's").1), (1, 1));
+    // Outside their scope: refused by their row, nothing written.
+    refused(post(w, &c.other_worker, channel(&c.t.intent), Some(workriver_chat::Recipient::Teamlead), "not mine", None), "T18", "another intent's worker");
+    refused(post(w, &c.elsewhere, channel(&c.t.intent), Some(workriver_chat::Recipient::Teamlead), "not mine", None), "W23", "another project's manager");
+    // One blind token: its review's thread is written; another thread of its intent is not.
+    let review = place_of(w, &c.t.intent, "review");
+    post(w, &c.bc, review, Some(workriver_chat::Recipient::Teamlead), "in my thread", None).unwrap();
+    refused(post(w, &c.bc, place_of(w, &c.t.intent, "implement"), Some(workriver_chat::Recipient::Teamlead), "not mine", None), "T19", "a blind worker elsewhere");
+    refused(post(w, &c.bc, channel(&c.t.intent), Some(workriver_chat::Recipient::Teamlead), "not mine", None), "T19", "a blind worker in the channel");
+    assert_eq!((posted(w, "in my thread").1, posted(w, "not mine")), (1, (0, 0)));
+}
+
+#[test]
+fn w25_the_user_takes_back_their_own_message_alone() {
+    let c = cast();
+    let w = &c.w;
+    let mine = post(w, &w.user, channel(&c.t.intent), None, "mine", None).unwrap();
+    let theirs = post(w, &w.mc, channel(&c.t.intent), Some(workriver_chat::Recipient::Teamlead), "theirs", None).unwrap();
+    refused(inputs::take_back(w.n.b, w.n.chat, &w.mc, &mine), "W25", "the manager");
+    assert!(inputs::take_back(w.n.b, w.n.chat, &w.user, &theirs).is_err(), "another author's message");
+    let void = |m: &workriver::ids::MessageId| w.n.raw().query_row("SELECT void_at IS NOT NULL FROM message WHERE id = ?1", [m.as_str()], |r| r.get::<_, bool>(0)).unwrap();
+    assert_eq!((void(&mine), void(&theirs)), (false, false));
+    inputs::take_back(w.n.b, w.n.chat, &w.user, &mine).unwrap();
+    let state: String = w.n.raw().query_row("SELECT state FROM delivery WHERE thing_id = ?1", [mine.as_str()], |r| r.get(0)).unwrap();
+    // What becomes of it is the sidecar's to state (delivery.md 7, a take-back; its lives are
+    // sidecar_delivery.rs's, through this function): here only asked.
+    assert_eq!((void(&mine), state.as_str()), (true, "waiting"));
+}

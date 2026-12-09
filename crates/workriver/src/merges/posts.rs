@@ -27,7 +27,7 @@ impl<B: ChatStore + WorkStore + ProjectsStore> ChatPosts<'_, B> {
             Channel::Project(_) => None,
         };
         let routed = chat::routing(&by.scope, channel, Some(&Recipient::from(to)), &PlaceFacts { team }, None)?;
-        Ok(routed.post(self.chat, unit, &by.scope, channel.clone(), text, Some(record))?)
+        Ok(routed.post(self.chat, unit, &by.scope, channel.clone(), text, Some(record), None)?)
     }
 }
 

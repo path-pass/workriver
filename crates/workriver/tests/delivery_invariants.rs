@@ -188,10 +188,8 @@ impl Sim {
             return;
         }
         let t = mine[self.rng.below(mine.len())].clone();
-        let scope = workriver_chat::Scope { who: Who::Human, read: workriver_chat::Places::All, post: workriver_chat::Places::All };
         let m = workriver::ids::MessageId::parse(&t).unwrap();
-        let chat = self.k.w.n.chat;
-        self.k.w.n.b.write(|u| chat.request_void(u, &scope, m.clone()).map_err(|e| workriver_unit::Fault::new(workriver_unit::FaultKind::Refused, e.to_string()))).unwrap();
+        workriver::inputs::take_back(self.k.w.n.b, self.k.w.n.chat, &self.k.w.n.user_caller(), &m).unwrap();
         self.rows.get_mut(&t).unwrap().void = true;
     }
 

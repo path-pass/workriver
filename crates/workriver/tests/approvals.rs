@@ -3,7 +3,8 @@
 //! through the daemon's consumer (`node::daemon`): a request stated opens one row with its
 //! card, settled once; a `hello` states the pending set again and adds only what is missing;
 //! the requests of a start that is over are gone with it; a request of a start whose close is
-//! accounted is not recorded.
+//! accounted is not recorded. The user's other inputs through the consumer: a gate's
+//! answer reaches the teamlead; a post is written to its agent's harness once per draft.
 
 mod node;
 
@@ -254,5 +255,26 @@ fn w26_the_message_of_a_gate_s_answer_is_written_to_the_teamlead_s_harness() {
     let prompts: Vec<String> = t.rig(&lead, |r| r.written.iter().filter(|(v, _)| v["t"] == json!("prompt") && v["id"] == json!(id)).map(|(v, _)| v.to_string()).collect());
     assert_eq!(prompts.len(), 1, "written once to the teamlead's harness");
     assert!(prompts[0].contains("the button does nothing"), "{}", prompts[0]);
+    t.no_failures();
+}
+
+/// The user's post, through the one post function, is written to the agent's harness; the
+/// same draft posted again (the first answer lost) is the same message, given once.
+#[test]
+fn w22_the_user_s_post_reaches_the_agent_s_harness_once_per_draft() {
+    let t = up();
+    let x = t.x();
+    let place = workriver_chat::Place::main(workriver_chat::Channel::Intent(t.crew.team.intent.clone()));
+    let p = inputs::Post { place, to: Some(workriver_chat::Recipient::Agent(x.clone())), text: "look at the login page".into(), draft: Some(workriver::ids::DraftId::new()) };
+    let w = &t.k.w;
+    let m = inputs::post(w.n.b, w.n.chat, &w.user, &p).unwrap();
+    t.tell(Event::Changed);
+    t.run();
+    assert_eq!(inputs::post(w.n.b, w.n.chat, &w.user, &p).unwrap(), m);
+    t.tell(Event::Changed);
+    t.run();
+    let thing = workriver::ids::ThingId::parse(m.as_str()).unwrap();
+    assert_eq!(t.state(&thing).0, workriver::delivery::State::Begun, "given and begun on the idle agent");
+    assert_eq!(t.rig(&x, |r| r.prompt_writes(&prompt_id(&t, &thing))), 1, "written once");
     t.no_failures();
 }

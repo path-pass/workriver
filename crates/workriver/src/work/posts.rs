@@ -38,13 +38,13 @@ impl<B: ChatStore + WorkStore + ProjectsStore> ChatPosts<'_, B> {
         };
         let routed = chat::routing(&by.scope, p.place, Some(&to), &PlaceFacts { team }, p.agent)?;
         let record = RecordRef { kind: p.kind.into(), id: p.id };
-        Ok(routed.post(self.chat, unit, &by.scope, p.place.clone(), p.text, Some(record))?)
+        Ok(routed.post(self.chat, unit, &by.scope, p.place.clone(), p.text, Some(record), None)?)
     }
 
     /// A record card, to the user or to nobody: no delivery.
     fn card(&self, unit: &mut B::Unit<'_>, by: &Poster, to: Quiet, p: Post<'_>) -> Result<MessageId, Error> {
         let record = RecordRef { kind: p.kind.into(), id: p.id };
-        Ok(self.chat.post_quiet(unit, &by.scope, p.place.clone(), p.text, to, Some(record))?)
+        Ok(self.chat.post_quiet(unit, &by.scope, p.place.clone(), p.text, to, Some(record), None)?)
     }
 }
 

@@ -622,6 +622,8 @@ const LATER_COLUMNS: &[(&str, &str)] = &[
     ("project", "machine_id"),
     // A message's place in its channel, given at the post (services.md 11.3 step 2).
     ("message", "pos"),
+    // The page's draft id of the user's post (chat.md 2; page.md P5).
+    ("message", "draft"),
 ];
 const LATER_ROWS: &[(&str, &str)] = &[
     // A started to-do's draft, its record card and the card's place in the order.

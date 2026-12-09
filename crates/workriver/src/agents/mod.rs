@@ -161,7 +161,7 @@ fn post<B: AgentsStore + WorkStore + ChatStore>(b: &B, chat: &Chat<B>, unit: &mu
         _ => None,
     };
     let routed = access_chat::routing(&by, place, Some(&to), &PlaceFacts { team }, named.as_ref())?;
-    Ok(routed.post(chat, unit, &by, place.clone(), text, Some(record))?)
+    Ok(routed.post(chat, unit, &by, place.clone(), text, Some(record), None)?)
 }
 
 /// X9 for a request of agent `agent` (S3, S1): its card, to the user, where the agent is (a

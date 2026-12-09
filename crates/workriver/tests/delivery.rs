@@ -166,8 +166,7 @@ fn a_take_back_gives_the_message_again_void_and_its_end_tells_nobody() {
     let x = Recipient::Agent(c.x.id.clone());
     let m = k.post(&c, Who::Human, x.clone(), "taken back");
     k.told();
-    let scope = workriver_chat::Scope { who: Who::Human, read: workriver_chat::Places::All, post: workriver_chat::Places::All };
-    k.w.n.b.write(|u| k.w.n.chat.request_void(u, &scope, m.clone()).map_err(|_| rollback())).unwrap();
+    workriver::inputs::take_back(k.w.n.b, k.w.n.chat, &k.w.n.user_caller(), &m).unwrap();
     assert_eq!(k.told(), [thing(&m)].into(), "raised again");
     let given = k.w.n.b.read(|v| k.d().given(v, &c.x.id)).unwrap();
     assert_eq!(given.iter().map(|g| (g.id.clone(), g.void)).collect::<Vec<_>>(), vec![(msg_id(&m, &x), true)]);

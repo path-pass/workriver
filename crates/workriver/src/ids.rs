@@ -68,6 +68,10 @@ id!(
     ApprovalId: "approval id"
 );
 id!(
+    /// The page's id of a draft (page.md P5): its author's one message.
+    DraftId: "draft id"
+);
+id!(
     /// An input's id (inputs.md 1.1): a gate's answer names it.
     InputId: "input id"
 );

@@ -47,6 +47,7 @@ order number, and gives the form it is given to the agent in.
 | `recipient?` | **At most one**: `human`, `agent:<id>`, `manager`, `teamlead`; or none |
 | `pos` INTEGER | Its place in its channel, given when it is written (section 3.1) |
 | `order_no?` INTEGER | The order number of a message that has an agent or a role as its recipient: 1000 when the author is the user or the system, 2000 a manager, 3000 a teamlead, 4000 a worker ([delivery.md](delivery.md) section 5). **A post computes it from the scope's `who`, once; nobody passes it and nothing changes it** |
+| `draft?` | The page's draft id of the user's post (page.md P5): **one message per author and draft**. The one write every post goes through finds its author's message under that draft and returns it, writing nothing, whatever routes the post (with a delivery or quiet); only the page sends one |
 | `void_at?` | The user's request to take it back ([inputs.md](inputs.md) section 1.5). The one column that says so: a `give` reads its `void` here, and the delivery row has none |
 
 - Insert only. No edit, no delete. `void_at` is the one column that changes; the
@@ -202,10 +203,11 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
     pub fn reader(backend: Arc<B>, team_of: TeamOf<B>) -> Reader<B>;
 
     // Writes take the caller's open unit of work.
+    // `draft`: the page's draft id (section 2); the same again is the message it posted.
     pub fn post_to(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Place, text: &str,
-                   to: Addressee, record: Option<RecordRef>) -> Result<MessageId>;
+                   to: Addressee, record: Option<RecordRef>, draft: Option<&str>) -> Result<MessageId>;
     pub fn post_quiet(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Place, text: &str,
-                      to: Quiet, record: Option<RecordRef>) -> Result<MessageId>;
+                      to: Quiet, record: Option<RecordRef>, draft: Option<&str>) -> Result<MessageId>;
     pub fn request_void(&self, tx: &mut B::Unit<'_>, scope: &Scope, message: MessageId) -> Result<()>;
     pub fn mark_read(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Place, upto: Pos) -> Result<()>;
 

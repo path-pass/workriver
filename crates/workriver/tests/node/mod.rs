@@ -125,10 +125,10 @@ pub struct Node {
 pub fn post_to(chat: &Chat<Sqlite>, u: &mut <Sqlite as Backend>::Unit<'_>, scope: &workriver_chat::Scope, place: workriver_chat::Place, text: &str, to: workriver_chat::Recipient) -> workriver_chat::Result<MessageId> {
     use workriver_chat::{Addressee, Quiet, Recipient};
     match to {
-        Recipient::Human => chat.post_quiet(u, scope, place, text, Quiet::Human, None),
-        Recipient::Agent(a) => chat.post_to(u, scope, place, text, Addressee::Agent(a), None),
-        Recipient::Manager => chat.post_to(u, scope, place, text, Addressee::Manager, None),
-        Recipient::Teamlead => chat.post_to(u, scope, place, text, Addressee::Teamlead, None),
+        Recipient::Human => chat.post_quiet(u, scope, place, text, Quiet::Human, None, None),
+        Recipient::Agent(a) => chat.post_to(u, scope, place, text, Addressee::Agent(a), None, None),
+        Recipient::Manager => chat.post_to(u, scope, place, text, Addressee::Manager, None, None),
+        Recipient::Teamlead => chat.post_to(u, scope, place, text, Addressee::Teamlead, None, None),
     }
 }
 

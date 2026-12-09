@@ -677,6 +677,8 @@ fn every_route(fx: &Fx) -> Vec<(&'static str, String)> {
         ("GET", format!("/api/lines/{}/diff", fx.line.as_str())),
         ("GET", "/api/changes".into()),
         ("POST", format!("/api/tasks/{}/answer", fx.gate.as_str())),
+        ("POST", "/api/chat/post".into()),
+        ("POST", format!("/api/messages/{}/take-back", workriver::ids::ApprovalId::new())),
         ("GET", format!("/api/approvals/{}", workriver::ids::ApprovalId::new())),
         ("POST", format!("/api/approvals/{}/answer", workriver::ids::ApprovalId::new())),
     ]
@@ -1787,7 +1789,7 @@ fn to_the_user(n: usize) -> Fx {
                 let scope = workriver::access::chat::scope(&team.tl.principal(v)?)?;
                 let place = workriver_chat::Place::main(workriver_chat::Channel::Intent(team.intent.clone()));
                 for k in 1..=n {
-                    w.n.chat.post_quiet(u, &scope, place.clone(), &format!("for the user {k}"), workriver_chat::Quiet::Human, None)?;
+                    w.n.chat.post_quiet(u, &scope, place.clone(), &format!("for the user {k}"), workriver_chat::Quiet::Human, None, None)?;
                 }
                 Ok(())
             })
@@ -2943,4 +2945,43 @@ fn a_gate_is_answered_by_the_user_alone_with_its_receipt_and_its_answers_are_the
             assert_eq!((t["id"].clone(), t.get("answers")), (json!(fx.gate.as_str()), None), "{who}: the task without its answers");
         }
     }
+}
+
+// --- the post and the take-back (W22, W23, T18, T19, W25) ---
+
+#[test]
+fn a_post_is_written_once_per_draft_under_each_caller_s_row_and_taken_back_by_the_user_alone() {
+    let (fx, s, user) = serve_fx(Fx::new());
+    let i = fx.team.intent.as_str();
+    let draft = workriver::ids::DraftId::new();
+    let body = json!({"place": format!("intent:{i}"), "text": "from the page", "draft": draft.as_str()});
+    let first = ok(post(s.port, "/api/chat/post", &user, &body));
+    let id = first["message"]["id"].clone();
+    assert_eq!((first["message"]["recipient"].clone(), first["message"]["text"].clone()), (json!("teamlead"), json!("from the page")), "{first}");
+    // The first answer lost: the same draft again is the same message, and nothing more.
+    let again = ok(post(s.port, "/api/chat/post", &user, &body));
+    assert_eq!(again["message"]["id"], id);
+    let count = |text: &str| store(&fx).query_row("SELECT count(*) FROM message WHERE text = ?1", [text], |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(count("from the page"), 1);
+    // Each under its row; out of scope refused with it.
+    let to_lead = |text: &str| json!({"place": format!("intent:{i}"), "to": "teamlead", "text": text});
+    ok(post(s.port, "/api/chat/post", &fx.manager, &to_lead("the manager's")));
+    ok(post(s.port, "/api/chat/post", &fx.worker, &to_lead("a worker's")));
+    for (who, token, row) in [("another intent's worker", &fx.other_worker, "T18"), ("a blind worker in the channel", &fx.blind, "T19")] {
+        let r = post(s.port, "/api/chat/post", token, &to_lead("not mine"));
+        assert_eq!((r.status, r.json()["refused"]["params"]["row"].clone()), (403, json!(row)), "{who}: {}", r.body);
+    }
+    assert_eq!(count("not mine"), 0);
+    for bad in [json!({"place": format!("intent:{i}"), "text": "x", "to": "somebody"}), json!({"place": format!("intent:{i}"), "text": "x", "draft": "d1"}), json!({"place": format!("intent:{i}"), "text": "x", "more": 1})] {
+        let r = post(s.port, "/api/chat/post", &user, &bad);
+        assert!(r.status == 400 || r.status == 422, "{bad}: {}", r.body);
+    }
+    // W25: the user's own message alone.
+    let back = format!("/api/messages/{}/take-back", id.as_str().unwrap());
+    let r = post(s.port, &back, &fx.manager, &json!({}));
+    assert_eq!((r.status, r.json()["refused"]["params"]["row"].clone()), (403, json!("W25")), "{}", r.body);
+    let got = ok(post(s.port, &back, &user, &json!({})));
+    assert_eq!(got["message"]["id"], id);
+    let void: bool = store(&fx).query_row("SELECT void_at IS NOT NULL FROM message WHERE id = ?1", [id.as_str().unwrap()], |r| r.get(0)).unwrap();
+    assert!(void);
 }

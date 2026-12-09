@@ -133,10 +133,11 @@ pub enum Routed {
 impl Routed {
     /// Posts through the entrance the routing is for: chat writes the delivery of a post
     /// to an agent or a role itself, in the same unit.
-    pub fn post<B: wc::ChatStore>(self, chat: &wc::Chat<B>, unit: &mut B::Unit<'_>, scope: &Scope, place: Place, text: &str, record: Option<wc::RecordRef>) -> wc::Result<MessageId> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn post<B: wc::ChatStore>(self, chat: &wc::Chat<B>, unit: &mut B::Unit<'_>, scope: &Scope, place: Place, text: &str, record: Option<wc::RecordRef>, draft: Option<&str>) -> wc::Result<MessageId> {
         match self {
-            Routed::To(to) => chat.post_to(unit, scope, place, text, to, record),
-            Routed::Quiet(to) => chat.post_quiet(unit, scope, place, text, to, record),
+            Routed::To(to) => chat.post_to(unit, scope, place, text, to, record, draft),
+            Routed::Quiet(to) => chat.post_quiet(unit, scope, place, text, to, record, draft),
         }
     }
 }

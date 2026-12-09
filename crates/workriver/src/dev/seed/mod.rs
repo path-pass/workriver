@@ -131,7 +131,7 @@ impl Mach {
     /// A message posted in the caller's unit, as a route posts one; chat writes its delivery
     /// row. No daemon runs while the generator writes: no sidecar is there to be told `more`.
     fn post(&self, u: &mut workriver_store::Unit<'_>, scope: &workriver_chat::Scope, place: Place, text: &str, routed: Routed) -> anyhow::Result<()> {
-        routed.post(self.chat, u, scope, place, text, None).map_err(|e| anyhow!("post: {e}"))?;
+        routed.post(self.chat, u, scope, place, text, None, None).map_err(|e| anyhow!("post: {e}"))?;
         Ok(())
     }
 

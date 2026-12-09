@@ -20,10 +20,13 @@ use serde_json::Value;
 use store::{Own, Port};
 use workriver_unit::{Fault, FaultKind};
 
+use workriver_chat::{Chat, ChatStore};
+
+use crate::access::chat::{self as access_chat, Channel, Place, PlaceFacts, Recipient};
 use crate::access::{Action, Caller, Error, Target, Why, authorize};
 use crate::agents::{self, AgentsStore};
 use crate::delivery::{self, Answer, Delivery, DeliveryStore, New, Order, Origin, Sender};
-use crate::ids::{AgentId, ApprovalId, InputId, IntentId, MessageId, TaskId, ThingId};
+use crate::ids::{AgentId, ApprovalId, DraftId, InputId, IntentId, MessageId, TaskId, ThingId};
 use crate::merges::MergesStore;
 use crate::projects::ProjectsStore;
 use crate::work::{self, Verdict, Work, WorkStore};
@@ -122,6 +125,54 @@ pub fn answer_approval<B: InputsStore + AgentsStore + DeliveryStore>(b: &B, c: &
         b.insert_answer(O, unit, &Answered { id: thing.clone(), approval: a.id.clone(), answer: answer.clone() })?;
         delivery::write(b, unit, &New { order: Order::Answer { request: a.request }, thing: thing.clone(), origin: Origin::Row, by: Sender::User, agent: a.agent.clone(), generation: a.generation })?;
         Ok(thing)
+    })
+}
+
+/// A post (W22, W23, T18, T19; inputs.md 2.1): its place, at most one recipient (none: the
+/// user's goes to the channel's owner), its text and, from the page, its draft id.
+#[derive(Clone, Debug)]
+pub struct Post {
+    pub place: Place,
+    pub to: Option<Recipient>,
+    pub text: String,
+    pub draft: Option<DraftId>,
+}
+
+/// The one post function, whoever posts (page.md 21.3's A2 row): in one unit, the place
+/// authorized for the caller (its row's scope) before anything is routed, then routed by
+/// `access` and written by chat with its delivery. The same draft again is the message it
+/// posted (page.md P5). Returns the message's id.
+pub fn post<B: InputsStore + WorkStore + AgentsStore + ChatStore>(b: &B, chat: &Chat<B>, c: &Caller<'_, B>, p: &Post) -> Result<MessageId, Error> {
+    b.write(|unit| {
+        let view = B::view(unit);
+        let pr = c.principal(view)?;
+        let project = match &p.place.channel {
+            Channel::Project(id) => id.clone(),
+            Channel::Intent(i) => work::intent(b, view, i)?.ok_or_else(|| Error::Missing(Why::new("not_found", format!("intent {i}")).with("what", &"intent").with("id", i)))?.project,
+        };
+        authorize(&pr, Action::ChatPost, &Target::place(&project, p.place.clone()))?;
+        let scope = access_chat::scope(&pr)?;
+        let team = match &p.place.channel {
+            Channel::Intent(i) => work::team_of(b, view, i)?.here_or(|what| Error::Missing(format!("not here yet: {what}").into()))?,
+            Channel::Project(_) => None,
+        };
+        let named = match &p.to {
+            Some(Recipient::Agent(id)) => agents::agent(b, view, id)?.map(|a| agents::reference(&a)),
+            _ => None,
+        };
+        let routed = access_chat::routing(&scope, &p.place, p.to.as_ref(), &PlaceFacts { team }, named.as_ref())?;
+        Ok(routed.post(chat, unit, &scope, p.place.clone(), &p.text, None, p.draft.as_ref().map(DraftId::as_str))?)
+    })
+}
+
+/// W25: the user asks to take back their message (inputs.md 1.5), in one unit: chat sets
+/// `void_at` and tells its delivery; what becomes of it is the delivery's.
+pub fn take_back<B: InputsStore + ChatStore>(b: &B, chat: &Chat<B>, c: &Caller<'_, B>, message: &MessageId) -> Result<(), Error> {
+    b.write(|unit| {
+        let pr = c.principal(B::view(unit))?;
+        authorize(&pr, Action::InputVoid, &Target::none())?;
+        let scope = access_chat::scope(&pr)?;
+        Ok(chat.request_void(unit, &scope, message.clone())?)
     })
 }
 
