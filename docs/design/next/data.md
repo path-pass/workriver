@@ -426,9 +426,21 @@ the task for a reminder about a task its agent has (`todo` and assigned, or `doi
 agent for the others
 ([runtime.md](runtime.md) section 6).
 
-**`attachment`** — `sha256`, `name`, `mime`, `size`, and the message it was posted with:
-`message_id`. A reader may fetch it when it may read that message; the hash alone gives
-nothing. Its bytes are in the directory beside the two files (section 1).
+**`attachment`** — `id`, `created_at`, `sha256`, `name`, `mime`, `size`, the message it
+was posted with: `message_id`, and `no`, its place among that message's files from 0 (the
+order posted); indexes `(message_id, no)` (a page's rows) and
+`(sha256)` (the start's removal below). A reader may fetch it when it may read that
+message; the hash alone gives nothing. The same bytes under two messages are two rows and
+one file. `mime` is taken from the name's extension when the row is written, never from
+what the poster claims; an extension it does not know is `application/octet-stream`. Its
+bytes are in `attachments/<sha256 hex>` beside the two files (section 1), written before
+the post's unit, and no row is written before the name lasts: `attachments` and its entry in
+the data directory are synced on every store, also when the bytes were there already; at
+each start, before the port is listened on, a file there that no row
+names is removed (a post refused or lost leaves one). `attachments` is a directory of its
+own, never a link, and holds only what the store writes (a 64-digit lower-case hex name, or
+its temporary `.tmp` name): anything else there refuses the start, naming it, before
+anything is removed.
 
 **`token`** — an agent's tokens ([runtime.md](runtime.md) section 4).
 

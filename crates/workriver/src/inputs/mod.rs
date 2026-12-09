@@ -26,6 +26,7 @@ use crate::access::chat::{self as access_chat, Channel, Place, PlaceFacts, Recip
 use crate::access::{Action, Caller, Error, Target, Why, authorize};
 use crate::agents::{self, ActionId, AgentsStore, CloseOutcome, Entry, Listed};
 use crate::delivery::{self, Answer, Delivery, DeliveryStore, New, Order, Origin, Sender};
+use crate::files::{self, FilesStore};
 use crate::ids::{AgentId, ApprovalId, DraftId, InputId, MachineId, MessageId, TaskId, ThingId};
 use crate::merges::MergesStore;
 use crate::projects::{self, ProjectsStore};
@@ -130,20 +131,24 @@ pub fn answer_approval<B: InputsStore + AgentsStore + DeliveryStore>(b: &B, c: &
 }
 
 /// A post (W22, W23, T18, T19; inputs.md 2.1): its place, at most one recipient (none: the
-/// user's goes to the channel's owner), its text and, from the page, its draft id.
+/// user's goes to the channel's owner), its text, from the page its draft id, and its files
+/// (W32, T20), their bytes stored before the post's unit (page.md 21.2, "Writes").
 #[derive(Clone, Debug)]
 pub struct Post {
     pub place: Place,
     pub to: Option<Recipient>,
     pub text: String,
     pub draft: Option<DraftId>,
+    pub files: Vec<files::Posted>,
 }
 
 /// The one post function, whoever posts (page.md 21.3's A2 row): in one unit, the place
-/// authorized for the caller (its row's scope) before anything is routed, then routed by
-/// `access` and written by chat with its delivery. The same draft again is the message it
-/// posted (page.md P5). Returns the message's id.
-pub fn post<B: InputsStore + WorkStore + AgentsStore + ChatStore>(b: &B, chat: &Chat<B>, c: &Caller<'_, B>, p: &Post) -> Result<MessageId, Error> {
+/// authorized for the caller (its row's scope) before anything is routed, and its files as
+/// their row's part of it (W32, T20); then routed by `access` and written by chat with its
+/// delivery, and the files' rows after the message. The same draft again is the message it
+/// posted, its files once (page.md P5, 21.2): nothing is routed or written. Returns the
+/// message's id.
+pub fn post<B: InputsStore + WorkStore + AgentsStore + ChatStore + FilesStore>(b: &B, chat: &Chat<B>, c: &Caller<'_, B>, p: &Post) -> Result<MessageId, Error> {
     b.write(|unit| {
         let view = B::view(unit);
         let pr = c.principal(view)?;
@@ -151,8 +156,17 @@ pub fn post<B: InputsStore + WorkStore + AgentsStore + ChatStore>(b: &B, chat: &
             Channel::Project(id) => id.clone(),
             Channel::Intent(i) => work::intent(b, view, i)?.ok_or_else(|| Error::Missing(Why::new("not_found", format!("intent {i}")).with("what", &"intent").with("id", i)))?.project,
         };
-        authorize(&pr, Action::ChatPost, &Target::place(&project, p.place.clone()))?;
+        let target = Target::place(&project, p.place.clone());
+        authorize(&pr, Action::ChatPost, &target)?;
+        if !p.files.is_empty() {
+            authorize(&pr, Action::AttachmentAdd, &target)?;
+        }
         let scope = access_chat::scope(&pr)?;
+        if let Some(d) = &p.draft
+            && let Some(m) = chat.drafted(view, &scope, d.as_str())?
+        {
+            return Ok(m);
+        }
         let team = match &p.place.channel {
             Channel::Intent(i) => work::team_of(b, view, i)?.here_or(|what| Error::Missing(format!("not here yet: {what}").into()))?,
             Channel::Project(_) => None,
@@ -162,7 +176,9 @@ pub fn post<B: InputsStore + WorkStore + AgentsStore + ChatStore>(b: &B, chat: &
             None => None,
         };
         let routed = access_chat::routing(&scope, &p.place, p.to.as_ref(), &PlaceFacts { team }, named.as_ref())?;
-        Ok(routed.post(chat, unit, &scope, p.place.clone(), &p.text, None, p.draft.as_ref().map(DraftId::as_str))?)
+        let m = routed.post(chat, unit, &scope, p.place.clone(), &p.text, None, p.draft.as_ref().map(DraftId::as_str))?;
+        files::attach(b, unit, &m, &p.files)?;
+        Ok(m)
     })
 }
 
