@@ -185,7 +185,9 @@ pub enum Places {
     Thread { intent: IntentId, root: MessageId },    // a blind worker
 }
 /// The one fact of others chat needs: an intent channel's project, once the intent is
-/// delegated; None before. After the intent ends or is abandoned, `work` still answers.
+/// delegated; None before, and None for an id that names no intent (a channel nobody may
+/// reach: its read is refused as out of scope, its post as not delegated). After the intent
+/// ends or is abandoned, `work` still answers.
 /// `node` supplies the function.
 pub type TeamOf<B> = fn(&B, &<B as Backend>::View<'_>, &IntentId)
     -> Result<Option<ProjectId>, Fault>;
