@@ -6,7 +6,8 @@ sidecar's (`crates/workriver-sidecar/tests/frames.rs`) and the daemon's.
   same JSON.
 - `from_daemon/`: what a daemon sends. The same.
 - `undecodable/`: frames of no build of this protocol (a method or a value it does not
-  have, a `refused` whose reason is not text, a `give` whose outer part does not parse):
+  have, a `refused` whose reason is not text, a `give` whose outer part does not parse, a
+  `closed` whose outcome lacks its three lists):
   each does not decode on its side (3.2), and a side that meets one ends its connection.
 - `other_protocol/`: a `hello` of another protocol (999) that does not decode as this
   build's: its protocol is read by itself first, and it is refused `protocol` (3.2).

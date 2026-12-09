@@ -89,14 +89,13 @@ pub struct Process {
     pub why: Option<String>,
 }
 
-/// What a close found, in runtime.md 5's three kinds.
+/// What a close found, in runtime.md 5's three kinds. Every close names the three lists, on
+/// the frame and in the file: one that lacks any of them does not read (never an empty list,
+/// a clean close made of missing evidence).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CloseOutcome {
-    #[serde(default)]
     pub ended: Vec<Process>,
-    #[serde(default)]
     pub alive: Vec<Process>,
-    #[serde(default)]
     pub unverifiable: Vec<Process>,
     /// What it needed and could not read (6.0, A4: `incomplete`), by name; empty for one that
     /// looked everywhere.
@@ -105,11 +104,10 @@ pub struct CloseOutcome {
 }
 
 impl CloseOutcome {
-    /// A close's outcome as the file records it: every close writes the three lists, so one
-    /// that lacks any of them is damaged and reads as nothing, never as an empty list (a
-    /// clean close made of a damaged one). The frames keep their defaults.
+    /// A close's outcome as the file records it; one that does not read (a list lacking) is
+    /// damaged and reads as nothing.
     pub fn from_record(v: &Value) -> Option<CloseOutcome> {
-        ["ended", "alive", "unverifiable"].iter().all(|k| v.get(k).is_some_and(Value::is_array)).then(|| serde_json::from_value(v.clone()).ok()).flatten()
+        serde_json::from_value(v.clone()).ok()
     }
 }
 

@@ -609,7 +609,7 @@ input settled (a limit passed while the connection was down, 4.5). Fields beyond
 | `notice` (+) | `seq`, `text`, `level` | S8: N3's classifier refusal; nothing of N2 posts for it |
 | `compacted` (+) | `seq` | |
 | `head` (+) | `head` | "The output grew", at most one per 200 ms. Never replayed |
-| `closed` | `seq`, `outcome` | S7 |
+| `closed` | `seq`, `outcome` (its three lists, `ended`, `alive`, `unverifiable`, always; `incomplete` when not empty; one that lacks a list does not decode) | S7 |
 
 **An entry's `state`, `result` and `reason` are spelled** **[one-way]**, since they are
 kept in the file (4.1), as bare strings: the three states above; `effect`, `not_done`,
