@@ -3043,6 +3043,21 @@ fn the_left_columns_numbers_are_the_needs_counted() {
     assert_eq!(ok(get(s.port, &format!("/api/intents/{i}"), &fx.worker))["task_counts"], counts, "the worker of the intent: R7");
 }
 
+/// The gates that need the user are those of intents under way: abandoning an intent takes
+/// its waiting gate out of "needs you" and out of its project's number (page.md 7.2: a row
+/// leaves when its source settles).
+#[test]
+fn a_gate_of_an_abandoned_intent_needs_nobody() {
+    let (fx, s, user) = serve_fx(waiting_for_the_user());
+    let p = fx.w.project.as_str();
+    let gates = || ok(get(s.port, "/api/needs", &user))["gates"].as_array().unwrap().len();
+    let number = || ok(get(s.port, "/api/projects", &user))["items"].as_array().unwrap().iter().find(|r| r["id"] == json!(p)).unwrap()["needs"].clone();
+    let unread = || walk(&s, "/api/unread", &user, 200).iter().filter(|m| m["project"] == json!(p)).count() as u64;
+    assert_eq!((gates(), number()), (1, json!(unread() + 1)));
+    ok(post(s.port, &format!("/api/intents/{}/abandon", fx.team.intent.as_str()), &user, &json!({})));
+    assert_eq!((gates(), number()), (0, json!(unread())), "the gate needs nobody now");
+}
+
 /// What became of a message the user sent to an agent (R24, page.md section 9) is part of the
 /// message for the user alone: the word, beside a waiting message its place among those that
 /// wait (behind the one in progress), "take back" on a waiting one and "asked" once asked; in

@@ -508,10 +508,11 @@ const IMPLEMENTATIONS: &str = "SELECT id, intent_id, no, line_id, kind, title, t
             asked_harness, asked_model, ran_model, delivery_message_id, result, answer_id
      FROM task WHERE line_id = ?1 AND kind = 'implement' ORDER BY no, id";
 
-/// Every gate waiting for the user, oldest first.
-const WAITING_GATES: &str = "SELECT id, intent_id, no, line_id, kind, title, text, state, agent_id, blind, thread_root, reviews, reviewed_sha, cause,
-            asked_harness, asked_model, ran_model, delivery_message_id, result, answer_id, updated_at
-     FROM task INDEXED BY task_gate_waiting WHERE kind = 'gate' AND state = 'waiting' ORDER BY updated_at, id";
+/// Every gate waiting for the user, oldest first: those of intents under way.
+const WAITING_GATES: &str = "SELECT t.id, t.intent_id, t.no, t.line_id, t.kind, t.title, t.text, t.state, t.agent_id, t.blind, t.thread_root, t.reviews,
+            t.reviewed_sha, t.cause, t.asked_harness, t.asked_model, t.ran_model, t.delivery_message_id, t.result, t.answer_id, t.updated_at
+     FROM task t INDEXED BY task_gate_waiting JOIN intent i ON i.id = t.intent_id
+     WHERE t.kind = 'gate' AND t.state = 'waiting' AND i.state IN ('draft', 'delegated') ORDER BY t.updated_at, t.id";
 
 /// The present attempt of a project's intent number.
 const INTENT_BY_NO: &str = "SELECT id, project_id, no, title, goal, state, rank, machine_id, brief, lead_harness, lead_model, supersedes, split_from, start_try, start_by, close_note, size
@@ -1077,8 +1078,8 @@ mod tests {
             assert!(bad.is_empty(), "{name}: {plan:?}");
         }
         // The gates waiting are read whole: the partial index holds them and nothing else,
-        // in the order they are read.
-        assert_eq!(plan(WAITING_GATES, &[]), ["SCAN task USING INDEX task_gate_waiting"]);
+        // in the order they are read; each one's intent by its key.
+        assert_eq!(plan(WAITING_GATES, &[]), ["SCAN t USING INDEX task_gate_waiting", "SEARCH i USING INDEX sqlite_autoindex_intent_1 (id=?)"]);
     }
 
     #[test]

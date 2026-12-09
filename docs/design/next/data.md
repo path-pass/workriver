@@ -287,8 +287,10 @@ line whose branch is `spike/…` is a spike. No column says either.
 
 Index (the SQLite backend's; **[two-way]**), beside those of the intent's tasks: (`updated_at`,
 `id`) where `kind = 'gate' and state = 'waiting'`, **the gates waiting for the user** across
-projects, oldest first ("needs you", [page.md](page.md) 7.2). "Since when" is the row's
-`updated_at`: a waiting gate changes only when it is answered or dropped.
+projects, oldest first ("needs you", [page.md](page.md) 7.2), each joined to its intent by
+key: only the gates of intents under way (`draft`, `delegated`) wait for the user. "Since
+when" is the row's `updated_at`: its becoming `waiting`, unless its title or text were
+edited after (`task edit`); such an edit moves it, a limit accepted.
 
 **`task_dep`** — key: `task_id`, `after_id`.
 

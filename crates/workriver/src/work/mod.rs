@@ -1639,8 +1639,9 @@ pub fn task_counts<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, i
     Ok(b.task_counts(O, view, &intent.id)?)
 }
 
-/// Every gate waiting for the user, oldest first (page.md 7.2). Its caller authorized the
-/// read: it is the user's alone.
+/// Every gate waiting for the user, oldest first: those of intents under way (page.md 7.2;
+/// one read for "needs you" and the numbers). Its caller authorized the read: it is the
+/// user's alone.
 pub fn waiting_gates<B: WorkStore>(b: &B, view: &B::View<'_>) -> Result<Vec<WaitingGate>, Fault> {
     b.waiting_gates(O, view)
 }
