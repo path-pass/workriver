@@ -158,18 +158,20 @@
   --radius-md: 8px;
   --radius-lg: 10px;
 }
-/* The fixed type scale: 11, 12, 13, 14, 15, 20. */
+/* The fixed type scale: 11, 12, 13, 14, 15, 20. Each line height is a whole number of pixels
+   (presentation.md, Type): a box made of lines is then whole pixels high, so a scroller can be
+   scrolled to its last pixel and a virtual list's rounded measurements are the real heights. */
 @theme {
   --text-2xs: 11px;
-  --text-2xs--line-height: 1.45;
+  --text-2xs--line-height: 16px;
   --text-xs: 12px;
   --text-xs--line-height: 1.5;
   --text-sm: 13px;
-  --text-sm--line-height: 1.5;
+  --text-sm--line-height: 20px;
   --text-base: 14px;
   --text-base--line-height: 1.5;
   --text-lg: 15px;
-  --text-lg--line-height: 1.35;
+  --text-lg--line-height: 20px;
   --text-xl: 20px;
   --text-xl--line-height: 1.3;
 }

@@ -114,7 +114,7 @@ new structure; where it does not fit, it is rewritten.
 | `server/delivery/quote.rs` | **Not carried over as it is.** Only its removal of characters that hide text or reverse its display order is material, for the one form a message is given in ([chat.md](chat.md) section 3.2). Its quote marks, its folding into one line and its replacing of quote characters go |
 | **`server/delivery/reminders.rs`** | **The idle reminders** ([runtime.md](runtime.md) section 6): its reasoning and thresholds |
 | `workriver-core/src/work/{tasks,findings,gates}.rs`, `access/blind.rs` | The rules themselves, rewritten over tables |
-| `server/files/{store,target}.rs` | Attachments on disk |
+| `server/files/store.rs` | Attachments on disk: a file written whole under a temporary name and renamed into place. `target.rs` is the old attachment rule's (moving files) and is not carried over: no rule removes or moves an attachment (data.md section 1) |
 | `server/http/{guard,assets,error,drain}.rs`, `access/auth.rs` | The entry and the page service |
 | `server/machines/metrics/`, the page's load views | The machine load module, kept as a module of its own |
 | `server/http/page_load.rs`, `api/initial-requests.ts`, `common/diagnostics/`, `workriver perf` | The page performance log ([perf.md](perf.md) section 5) |

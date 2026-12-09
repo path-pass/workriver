@@ -472,7 +472,7 @@ fn channel(intent: &workriver::ids::IntentId) -> workriver_chat::Place {
 }
 
 fn post(w: &World, c: &Calling, place: workriver_chat::Place, to: Option<workriver_chat::Recipient>, text: &str, draft: Option<&workriver::ids::DraftId>) -> Result<workriver::ids::MessageId, Error> {
-    inputs::post(w.n.b, w.n.chat, c, &inputs::Post { place, to, text: text.into(), draft: draft.cloned() })
+    inputs::post(w.n.b, w.n.chat, c, &inputs::Post { place, to, text: text.into(), draft: draft.cloned(), files: Vec::new() })
 }
 
 /// (messages, deliveries) of `text`.

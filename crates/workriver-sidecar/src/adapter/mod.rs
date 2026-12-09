@@ -70,11 +70,8 @@ pub struct HarnessRequest {
     /// the adapter's boundary (14.1.3, rule E).
     pub instance: u64,
     /// The harness's own id for it (reused across launches: workriver's id is its event's
-    /// `seq`, 5.5). What a reply is addressed with, never what a record is found by.
-    pub id: Value,
-    /// An open set: whatever the adapter names it (`command`, `file`, `permissions`, a later
-    /// `question`...). The core reads no meaning into it.
-    pub kind: String,
+    /// `seq`, 5.5). A card made from a notification has no harness request to reply to.
+    pub id: Option<Value>,
 }
 
 /// How a harness turn ended, as the harness says.
@@ -102,11 +99,11 @@ pub struct Asked {
     /// them, for its own life (one generation's). Every word about the request or its answer
     /// carries it, and the core finds its record by it and by nothing else (14.1.3, rule E).
     pub instance: u64,
-    /// The harness's own id: what a reply is addressed with.
-    pub id: Value,
+    /// The harness request to reply to, if any (see [`HarnessRequest::id`]).
+    pub id: Option<Value>,
     /// The harness turn it came in, if any.
     pub turn: Option<String>,
-    /// An open set, never an enumeration of the core's: see [`HarnessRequest::kind`].
+    /// The name for the record: an open set, never an enumeration of the core's.
     pub kind: String,
     pub item: Option<String>,
     pub summary: String,
@@ -259,11 +256,13 @@ impl std::fmt::Debug for Environment {
     }
 }
 
-/// Which adapter runs: one table, harness name to adapter (14.1.3). Empty until the Codex
-/// adapter; the fake is not in it (the tests add it).
+/// Which adapter runs: one table, harness name to adapter (14.1.3). The fake is not in it
+/// (the tests add it).
 pub fn make(harness: &str, launch: &Launch, environment: &Environment) -> Result<Box<dyn Adapter>, String> {
-    let _ = (launch, environment);
-    Err(format!("no adapter for the harness {harness:?}"))
+    match harness {
+        "codex" => Ok(Box::new(codex::Codex::new(launch, environment))),
+        _ => Err(format!("no adapter for the harness {harness:?}")),
+    }
 }
 
 /// The requests an adapter reported, by its own number (14.1.3, rule E; names
@@ -273,19 +272,37 @@ pub fn make(harness: &str, launch: &Launch, environment: &Environment) -> Result
 ///
 /// A request leaves the owed set at the frame read for it and at nothing else: not when an
 /// answer is written, and not when the core settles it, of which the adapter is not told.
-#[derive(Debug, Default)]
-pub struct Requests {
+#[derive(Debug)]
+pub struct Requests<T> {
     last: u64,
-    /// `(instance, the harness's id, a reply was written)`, for each request still owed its
-    /// `resolved`.
-    owed: Vec<(u64, Value, bool)>,
+    owed: Vec<Owed<T>>,
 }
 
-impl Requests {
-    /// A request of the harness read now, with its id: its number, the next one.
-    pub fn asked(&mut self, id: Value) -> u64 {
+#[derive(Debug)]
+struct Owed<T> {
+    instance: u64,
+    id: Value,
+    /// Taken when the reply is written. Only its address is owed a resolution after that.
+    reply: Option<T>,
+}
+
+impl<T> Default for Requests<T> {
+    fn default() -> Self {
+        Self { last: 0, owed: Vec::new() }
+    }
+}
+
+impl<T> Requests<T> {
+    /// A request of the harness read now, with its id and what the adapter needs to reply.
+    pub fn asked(&mut self, id: Value, reply: T) -> u64 {
+        let instance = self.made();
+        self.owed.push(Owed { instance, id, reply: Some(reply) });
+        instance
+    }
+
+    /// Allocate the next request number. A request made from a notification is owed no frame.
+    pub fn made(&mut self) -> u64 {
         self.last += 1;
-        self.owed.push((self.last, id, false));
         self.last
     }
 
@@ -293,29 +310,38 @@ impl Requests {
     /// one of that id is owed one; it is owed no more. With none owed, or more than one, the
     /// frame names nothing and nothing is moved.
     pub fn resolved(&mut self, id: &Value) -> Option<u64> {
-        let mut of_id = self.owed.iter().enumerate().filter(|(_, (_, i, _))| i == id);
-        let (at, (instance, ..)) = of_id.next()?;
+        let mut of_id = self.owed.iter().enumerate().filter(|(_, r)| &r.id == id);
+        let (at, _) = of_id.next()?;
         if of_id.next().is_some() {
             return None;
         }
-        let instance = *instance;
-        self.owed.remove(at);
-        Some(instance)
+        Some(self.owed.remove(at).instance)
     }
 
-    /// Whether a reply to request `instance` can name one call: it awaits a reply (none was
-    /// written to it and its `resolved` was not read), and no other request of its id does.
-    /// When it can, the reply is noted as written.
-    pub fn reply(&mut self, instance: u64) -> bool {
-        let Some(id) = self.owed.iter().find(|(n, _, replied)| *n == instance && !replied).map(|(_, id, _)| id.clone()) else {
-            return false;
-        };
-        if self.owed.iter().any(|(n, i, replied)| *n != instance && *i == id && !replied) {
-            return false;
+    /// Take what the adapter needs to reply when exactly one request of that id awaits it.
+    pub fn reply(&mut self, instance: u64) -> Option<T> {
+        let at = self.owed.iter().position(|r| r.instance == instance && r.reply.is_some())?;
+        if self.owed.iter().any(|r| r.instance != instance && r.id == self.owed[at].id && r.reply.is_some()) {
+            return None;
         }
-        if let Some(e) = self.owed.iter_mut().find(|(n, ..)| *n == instance) {
-            e.2 = true;
-        }
-        true
+        self.owed[at].reply.take()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Requests;
+    use serde_json::json;
+    use std::rc::Rc;
+
+    #[test]
+    fn dropping_the_requests_releases_an_unanswered_request() {
+        let kind = Rc::new(());
+        let observer = Rc::downgrade(&kind);
+        let mut requests = Requests::default();
+        requests.asked(json!(1), kind);
+        assert!(observer.upgrade().is_some());
+        drop(requests);
+        assert!(observer.upgrade().is_none());
     }
 }

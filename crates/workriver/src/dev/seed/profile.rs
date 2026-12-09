@@ -98,6 +98,10 @@ pub struct Profile {
     pub open_todos: usize,
     pub archived_todos: usize,
     pub started_todos: usize,
+    /// Posts with files (the attachments' kind, beside the `messages` above): on `year` about
+    /// one post in 120 (the manager, 2026-12-10: about 50 MiB of files in all); on `small` and
+    /// `demo` a few dozen, each kind the page is to show among them.
+    pub file_posts: usize,
     /// The days the records are spread over, from the first to the last.
     pub days: u64,
 }
@@ -129,6 +133,7 @@ pub fn named(name: &str) -> Option<Profile> {
             open_todos: 120,
             archived_todos: 60,
             started_todos: 20,
+            file_posts: 4_000,
             // 26 times today's two weeks (perf.md 1).
             days: 364,
         },
@@ -154,6 +159,7 @@ pub fn named(name: &str) -> Option<Profile> {
             open_todos: 6,
             archived_todos: 2,
             started_todos: 2,
+            file_posts: 30,
             // Today's two weeks (perf.md 1).
             days: 14,
         },
@@ -179,6 +185,7 @@ pub fn named(name: &str) -> Option<Profile> {
             open_todos: 5,
             archived_todos: 2,
             started_todos: 2,
+            file_posts: 24,
             days: 7,
         },
         _ => return None,
@@ -213,6 +220,7 @@ impl Profile {
             open_todos: d(self.open_todos),
             archived_todos: d(self.archived_todos),
             started_todos: d(self.started_todos),
+            file_posts: d(self.file_posts),
             days: self.days,
         }
     }

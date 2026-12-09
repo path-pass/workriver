@@ -11,6 +11,7 @@ mod agents;
 mod changes;
 mod chat;
 mod diff;
+mod files;
 mod inputs;
 mod intents;
 mod names;
@@ -164,6 +165,7 @@ pub fn router(entry: Arc<Entry>) -> Router {
         .merge(chat::routes())
         .merge(changes::routes())
         .merge(diff::routes())
+        .merge(files::routes())
         .merge(team::routes())
         .merge(names::routes())
         .merge(needs::routes())

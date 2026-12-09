@@ -22,7 +22,7 @@ use super::{Case, Verdict, WINDOW};
 
 // ---- what the judges share --------------------------------------------------------------
 
-fn method(f: &Value) -> &str {
+pub fn method(f: &Value) -> &str {
     f.get("method").and_then(Value::as_str).unwrap_or("")
 }
 
@@ -50,7 +50,7 @@ fn rows_of(g: &Got, i: usize) -> Vec<&Row> {
     g.rows.iter().filter(|r| r.raw.as_deref() == Some(g.lines[i].as_slice())).collect()
 }
 
-fn of_kind<'a>(g: &'a Got, kind: &str) -> Vec<&'a Row> {
+pub fn of_kind<'a>(g: &'a Got, kind: &str) -> Vec<&'a Row> {
     g.rows.iter().filter(|r| r.kind == kind).collect()
 }
 
@@ -74,14 +74,14 @@ pub fn made(frames: Vec<Value>, written: Vec<Value>, rows: Vec<Row>, sent: Vec<T
     Got { lines: frames.iter().map(|f| f.to_string().into_bytes()).collect(), frames, rows, sent, sent_at, written, at, ended }
 }
 
-fn run_stream(case: &Case, script: stream::Script, features: &str, top: &str, tables: &str) -> (Stream, Home) {
+pub fn run_stream(case: &Case, script: stream::Script, features: &str, top: &str, tables: &str) -> (Stream, Home) {
     let s = Stream::start(case.rec.clone(), script);
     let h = Home::new(&case.rec, &s.base_url(), top, features, tables);
     (s, h)
 }
 
 /// A message, and its turn to its end.
-fn prompted(p: &mut Product, entry: &str, text: &str) {
+pub fn prompted(p: &mut Product, entry: &str, text: &str) {
     let from = p.got.rows.last().map_or(0, |r| r.seq);
     p.give(prompt(entry, 1, text));
     p.needs(&format!("the turn of {entry} ended"), |g| g.rows.iter().any(|r| r.seq > from && r.kind == "turn" && r.body["phase"] == "ended"));
@@ -91,7 +91,7 @@ fn prompted(p: &mut Product, entry: &str, text: &str) {
 const MODEL: &[&str] = &["agentMessage", "plan", "reasoning", "commandExecution", "fileChange", "mcpToolCall", "dynamicToolCall"];
 
 /// The statements sent of entry `id`, with the lines read before each.
-fn statements<'a>(g: &'a Got, id: &str) -> Vec<(&'a Entry, usize)> {
+pub fn statements<'a>(g: &'a Got, id: &str) -> Vec<(&'a Entry, usize)> {
     g.sent.iter().zip(&g.sent_at).filter_map(|(f, at)| match f {
         ToDaemon::Entry(e) if e.id == id => Some((e, *at)),
         _ => None,

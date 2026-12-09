@@ -19,6 +19,7 @@ use workriver_chat::{Author, Message};
 use crate::access::{Action, Caller, Error, Target, authorize};
 use crate::agents::{self, Agent, CloseOutcome, Harness};
 use crate::delivery::{self, Delivery};
+use crate::files::{self, Attachment};
 use crate::ids::{AgentId, ApprovalId, IntentId, MachineId, MessageId, ProjectId, TaskId, ThingId, TodoId};
 use crate::inputs::{self, ApprovalView};
 use crate::merges::{self, MergeView};
@@ -190,6 +191,9 @@ pub fn machine(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &Machine
 /// answers (R24).
 pub struct MessageParts {
     pub message: Message,
+    /// Its files' rows, in the order posted: R16 is the message's own right, so they are a
+    /// part of what the message holds (rule 1's table, `chat`).
+    pub attachments: Vec<Attachment>,
     pub task: Option<TaskParts>,
     pub todo: Option<Todo>,
     pub approval: Option<ApprovalView>,
@@ -220,6 +224,7 @@ pub struct Messages {
 pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, c: &Caller<'_, Sqlite>, messages: Vec<Message>) -> Result<Messages, Error> {
     let names = names::of_texts(b, view, c, messages.iter().map(|m| m.text.as_str()))?;
     let said = deliveries(b, view, c, &messages)?;
+    let files = files::of_messages(b, view, &messages.iter().map(|m| m.id.clone()).collect::<Vec<_>>())?;
     let items = messages
         .into_iter()
         .map(|message| {
@@ -241,7 +246,9 @@ pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, 
             };
             // A message named twice is answered twice, each whole.
             let delivery = said.get(message.id.as_str()).cloned();
-            Ok(MessageParts { message, task, todo, approval, delivery })
+            // A message named twice is answered twice, each with its files.
+            let attachments = files.get(&message.id).cloned().unwrap_or_default();
+            Ok(MessageParts { message, attachments, task, todo, approval, delivery })
         })
         .collect::<Result<_, Error>>()?;
     Ok(Messages { items, names })

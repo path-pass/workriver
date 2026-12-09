@@ -54,10 +54,10 @@ enum Ask {
 const KINDS: [Ask; 5] = [Ask::Command, Ask::File, Ask::Permissions, Ask::Question, Ask::Denied];
 
 /// A live intent as the inputs find it: its machine, its teamlead and its workers.
-struct Live {
-    intent: Intent,
-    x: usize,
-    lead: Agent,
+pub(super) struct Live {
+    pub(super) intent: Intent,
+    pub(super) x: usize,
+    pub(super) lead: Agent,
     workers: Vec<Agent>,
     /// A gate of it waits for the user.
     needs: bool,
@@ -147,7 +147,7 @@ impl Gen {
     }
 
     /// The live intents, project by project, with their agents.
-    fn live_intents(&self) -> anyhow::Result<Vec<Live>> {
+    pub(super) fn live_intents(&self) -> anyhow::Result<Vec<Live>> {
         let a = &self.machines[0];
         let mut out = Vec::new();
         for (project, _, _) in &self.projects {
