@@ -229,9 +229,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use crate::core::{Core, Effect, Input};
-use crate::file::{Loaded, Writer};
+use crate::file::{EntryKind, Loaded, NotDone, Writer};
 use crate::launch::Launch;
-use crate::protocol::{Entry, EntryState, FromDaemon, Given, ToDaemon};
+use crate::protocol::{Added, Choice, CloseOutcome, Entry, EntryResult, EntryState, FromDaemon, Given, Hello, Live, Pending, Process, Settled, ToDaemon, TurnHow, Why};
 
 pub const AGENT: &str = "a7";
 
@@ -303,6 +303,232 @@ pub fn close(generation: u32) -> Given {
 
 pub fn answer(id: &str, generation: u32, request: u64, option: &str) -> Given {
     given(id, "answer", json!({"answer": {"generation": generation, "request": request, "answer": {"option": option}}}), 300, 0)
+}
+
+// ---- every frame: one sample of each, for the tests that must reach each ---------------------
+
+/// The values of an enumeration in the order `next` names them: each value names the next,
+/// in a `match` with no wildcard, so a variant added to the enumeration does not compile
+/// until it has its arm, which is where it joins the walk.
+fn walk<T>(next: fn(Option<&T>) -> Option<T>) -> Vec<T> {
+    let mut out: Vec<T> = Vec::new();
+    while let Some(t) = next(out.last()) {
+        out.push(t);
+    }
+    out
+}
+
+fn next_live(l: Option<&Live>) -> Option<Live> {
+    match l {
+        None => Some(Live::Idle),
+        Some(Live::Idle) => Some(Live::Working),
+        Some(Live::Working) => Some(Live::Blocked),
+        Some(Live::Blocked) => None,
+    }
+}
+
+fn next_how(h: Option<&TurnHow>) -> Option<TurnHow> {
+    match h {
+        None => Some(TurnHow::Finished),
+        Some(TurnHow::Finished) => Some(TurnHow::Interrupted),
+        Some(TurnHow::Interrupted) => Some(TurnHow::Unknown),
+        Some(TurnHow::Unknown) => None,
+    }
+}
+
+fn next_why(w: Option<&Why>) -> Option<Why> {
+    match w {
+        None => Some(Why::Failed),
+        Some(Why::Failed) => None,
+    }
+}
+
+fn next_settled(s: Option<&Settled>) -> Option<Settled> {
+    match s {
+        None => Some(Settled::Answered),
+        Some(Settled::Answered) => Some(Settled::Withdrawn),
+        Some(Settled::Withdrawn) => Some(Settled::Gone),
+        Some(Settled::Gone) => None,
+    }
+}
+
+fn next_state(s: Option<&EntryState>) -> Option<EntryState> {
+    match s {
+        None => Some(EntryState::Todo),
+        Some(EntryState::Todo) => Some(EntryState::Begun),
+        Some(EntryState::Begun) => Some(EntryState::Ended),
+        Some(EntryState::Ended) => None,
+    }
+}
+
+fn next_result(r: Option<&EntryResult>) -> Option<EntryResult> {
+    match r {
+        None => Some(EntryResult::Effect),
+        Some(EntryResult::Effect) => Some(EntryResult::NotDone),
+        Some(EntryResult::NotDone) => Some(EntryResult::Unknown),
+        Some(EntryResult::Unknown) => Some(EntryResult::TakenBack),
+        Some(EntryResult::TakenBack) => None,
+    }
+}
+
+fn next_reason(r: Option<&NotDone>) -> Option<NotDone> {
+    match r {
+        None => Some(NotDone::Refused),
+        Some(NotDone::Refused) => Some(NotDone::NoOutput),
+        Some(NotDone::NoOutput) => Some(NotDone::TurnEnded),
+        Some(NotDone::TurnEnded) => Some(NotDone::RequestEnded),
+        Some(NotDone::RequestEnded) => Some(NotDone::CannotRead),
+        Some(NotDone::CannotRead) => None,
+    }
+}
+
+fn next_kind(k: Option<&EntryKind>) -> Option<EntryKind> {
+    match k {
+        None => Some(EntryKind::Prompt),
+        Some(EntryKind::Prompt) => Some(EntryKind::Stop),
+        Some(EntryKind::Stop) => Some(EntryKind::Answer),
+        Some(EntryKind::Answer) => Some(EntryKind::Close),
+        Some(EntryKind::Close) => None,
+    }
+}
+
+/// One frame of each method a sidecar sends, each naming the next.
+fn next_report(f: Option<&ToDaemon>) -> Option<ToDaemon> {
+    let process = Process { pid: 41, start: "1764547200".into(), marker: "WORKRIVER_AGENT=a1".into(), why: None };
+    Some(match f {
+        None => ToDaemon::Hello(Hello {
+            protocol: crate::protocol::PROTOCOL,
+            agent: "a1".into(),
+            generation: 1,
+            harness: "codex".into(),
+            state: None,
+            turn: 0,
+            session: Some("s1".into()),
+            runs_model: Some("m1".into()),
+            runs_version: Some("v1".into()),
+            pending: Vec::new(),
+            head: 0,
+            file: "f1".into(),
+            unusable: None,
+        }),
+        Some(ToDaemon::Hello(_)) => ToDaemon::State { seq: 1, state: Live::Idle, turn: 0, session: Some("s1".into()), runs_model: Some("m1".into()), runs_version: Some("v1".into()) },
+        Some(ToDaemon::State { .. }) => ToDaemon::Stopped { seq: 2, reason: Some("the harness exited".into()) },
+        Some(ToDaemon::Stopped { .. }) => ToDaemon::Unusable { seq: 3, reason: "quota".into(), text: Some("out of quota".into()) },
+        Some(ToDaemon::Unusable { .. }) => ToDaemon::Usable { seq: 4 },
+        Some(ToDaemon::Usable { .. }) => ToDaemon::TurnEnded { seq: 5, turn: 1, how: TurnHow::Finished, why: None },
+        Some(ToDaemon::TurnEnded { .. }) => ToDaemon::PendingAdded(Added {
+            seq: 6,
+            pending: Pending {
+                request: 6,
+                turn: 1,
+                kind: "command".into(),
+                summary: "ls".into(),
+                why: None,
+                why_kind: None,
+                source: None,
+                options: Some(vec![Choice { id: "accept".into(), label: None }, Choice { id: "x".into(), label: Some("the harness's own words".into()) }]),
+                form: None,
+            },
+        }),
+        Some(ToDaemon::PendingAdded(_)) => ToDaemon::PendingSettled { seq: 7, request: 6, how: Settled::Answered },
+        Some(ToDaemon::PendingSettled { .. }) => ToDaemon::Notice { seq: 8, text: "a notice".into(), level: "warning".into() },
+        Some(ToDaemon::Notice { .. }) => ToDaemon::Compacted { seq: 9 },
+        Some(ToDaemon::Compacted { .. }) => ToDaemon::Head { head: 9 },
+        Some(ToDaemon::Head { .. }) => ToDaemon::Closed {
+            seq: 10,
+            outcome: CloseOutcome { ended: vec![process.clone()], alive: Vec::new(), unverifiable: vec![Process { why: Some("its start could not be read".into()), ..process }], incomplete: vec!["the session".into()] },
+        },
+        Some(ToDaemon::Closed { .. }) => ToDaemon::Entry(Entry { id: "prompt:m1/human".into(), state: EntryState::Todo, result: None, reason: None, generation: None, turn: None }),
+        Some(ToDaemon::Entry(_)) => return None,
+    })
+}
+
+/// Every frame a sidecar can send, one of each method and, in the frames that carry one, one
+/// of each value of each enumeration (a live state, how and why a turn ended, how a request
+/// settled, an entry's state, result and reason; `unusable`'s reasons as the adapters give
+/// them), for the tests that must reach each: the frames' round trip and the data service's
+/// application. A variant added to any of them does not compile until it is walked here.
+pub fn every_report() -> Vec<ToDaemon> {
+    let mut out = Vec::new();
+    for f in walk(next_report) {
+        match f {
+            ToDaemon::Hello(h) => {
+                out.push(ToDaemon::Hello(h.clone()));
+                out.extend(walk(next_live).into_iter().map(|l| ToDaemon::Hello(Hello { state: Some(l), turn: 1, ..h.clone() })));
+                out.push(ToDaemon::Hello(Hello { state: Some(Live::Idle), unusable: Some("quota".into()), ..h }));
+            }
+            ToDaemon::State { seq, turn, session, runs_model, runs_version, .. } => {
+                out.extend(walk(next_live).into_iter().map(|state| ToDaemon::State { seq, state, turn, session: session.clone(), runs_model: runs_model.clone(), runs_version: runs_version.clone() }));
+            }
+            ToDaemon::Unusable { seq, text, .. } => {
+                // The adapters' list (sidecar.md 8.2): text to the data service.
+                out.extend(["quota", "sign_in"].map(|reason| ToDaemon::Unusable { seq, reason: reason.into(), text: text.clone() }));
+            }
+            ToDaemon::TurnEnded { seq, turn, .. } => {
+                for how in walk(next_how) {
+                    out.extend(std::iter::once(None).chain(walk(next_why).into_iter().map(Some)).map(|why| ToDaemon::TurnEnded { seq, turn, how, why }));
+                }
+            }
+            ToDaemon::PendingSettled { seq, request, .. } => {
+                out.extend(walk(next_settled).into_iter().map(|how| ToDaemon::PendingSettled { seq, request, how }));
+            }
+            ToDaemon::Entry(e) => {
+                for state in walk(next_state) {
+                    match state {
+                        EntryState::Todo => out.push(ToDaemon::Entry(Entry { state, ..e.clone() })),
+                        EntryState::Begun => out.push(ToDaemon::Entry(Entry { state, generation: Some(1), turn: Some(1), ..e.clone() })),
+                        EntryState::Ended => {
+                            for result in walk(next_result) {
+                                let reasons: Vec<Option<&str>> = match result {
+                                    EntryResult::NotDone => walk(next_reason).into_iter().map(|r| Some(r.text())).collect(),
+                                    EntryResult::Effect | EntryResult::Unknown | EntryResult::TakenBack => vec![None],
+                                };
+                                for reason in reasons {
+                                    out.push(ToDaemon::Entry(Entry { state, result: Some(result), reason: reason.map(str::to_owned), generation: Some(1), turn: Some(1), ..e.clone() }));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            f @ (ToDaemon::Stopped { .. } | ToDaemon::Usable { .. } | ToDaemon::PendingAdded(_) | ToDaemon::Notice { .. } | ToDaemon::Compacted { .. } | ToDaemon::Head { .. } | ToDaemon::Closed { .. }) => out.push(f),
+        }
+    }
+    out
+}
+
+/// One frame of each method the data service sends, each naming the next.
+fn next_order(f: Option<&FromDaemon>) -> Option<FromDaemon> {
+    Some(match f {
+        None => FromDaemon::Give { deliveries: Vec::new() },
+        Some(FromDaemon::Give { .. }) => FromDaemon::Events { after: 7 },
+        Some(FromDaemon::Events { .. }) => FromDaemon::Refused { reason: "protocol".into() },
+        Some(FromDaemon::Refused { .. }) => return None,
+    })
+}
+
+/// Every frame the data service can send, one of each method; a `give` empty and one with a
+/// delivery of each kind the sidecar has, void and begun as each can be. A variant added does
+/// not compile until it is walked here.
+pub fn every_order() -> Vec<FromDaemon> {
+    let mut out = Vec::new();
+    for f in walk(next_order) {
+        match f {
+            FromDaemon::Give { deliveries } => {
+                out.push(FromDaemon::Give { deliveries });
+                let one = |k: EntryKind| match k {
+                    EntryKind::Prompt => prompt("prompt:m1/human", 1, "hi"),
+                    EntryKind::Stop => stop("order:o1", 1, 1),
+                    EntryKind::Answer => answer("order:o2", 1, 6, "accept"),
+                    EntryKind::Close => close(1),
+                };
+                let all: Vec<Given> = walk(next_kind).into_iter().map(one).collect();
+                out.push(FromDaemon::Give { deliveries: all.iter().map(|g| Given { void: true, begun: true, ..g.clone() }).chain(all.iter().cloned()).collect() });
+            }
+            f @ (FromDaemon::Events { .. } | FromDaemon::Refused { .. }) => out.push(f),
+        }
+    }
+    out
 }
 
 /// The real core over a real file, with the fake adapter. The test is the loop: it gives one

@@ -1470,3 +1470,118 @@ fn an_entry_is_taken_from_the_bound_connection_whatever_start_made_it() {
     t.handle(Event::Frame { conn: agents::Conn(9999), frame: other });
     assert_eq!(t.state(&n).0, State::Waiting);
 }
+
+// ---- every report a sidecar states, applied against the store ----------------------------------
+
+/// Every frame a sidecar can send (`testing::every_report`: one of each method and of each
+/// value of each enumeration it carries, walked by matches with no wildcard), applied by the
+/// consumer to the store of a world whose worker `x` is bound, idle: each in a world of its
+/// own, its `seq` above the position, and what the store holds after it asserted by a match
+/// with no wildcard, so a report kind added does not compile until it is asserted here.
+#[test]
+fn every_report_a_sidecar_states_is_applied_to_the_store() {
+    use workriver_sidecar::protocol::{Entry, EntryResult, EntryState, Live};
+    let live = |l: Live| match l {
+        Live::Idle => AgentState::Idle,
+        Live::Working => AgentState::Working,
+        Live::Blocked => AgentState::Blocked,
+    };
+    for sample in workriver_sidecar::testing::every_report() {
+        let t = up();
+        let x = t.x();
+        let conn = t.consumer.borrow().bound(&x).unwrap().0;
+        let at = t.position(&x).map_or(0, |p| p.1);
+        let before = t.agent(&x);
+        let turn = before.turn + 1;
+        let frame = |f: ToDaemon| t.handle(Event::Frame { conn, frame: f });
+        let what = format!("{sample:?}");
+        match sample {
+            ToDaemon::Hello(h) => {
+                let mut hello = t.rig(&x, |r| r.sent.iter().find_map(|f| match f {
+                    ToDaemon::Hello(h) => Some(h.clone()),
+                    _ => None,
+                }))
+                .unwrap();
+                hello.state = h.state;
+                hello.turn = turn;
+                hello.unusable = h.unusable.clone();
+                t.handle(Event::Connected { conn: agents::Conn(9300), agent: x.clone(), generation: before.generation, hello: Box::new(hello) });
+                let a = t.agent(&x);
+                assert_eq!(t.consumer.borrow().bound(&x).map(|b| b.0), Some(agents::Conn(9300)), "{what}: bound");
+                assert_eq!(a.state, h.state.map_or(before.state, live), "{what}: the state a hello states holds");
+                assert_eq!(a.unusable_reason, h.unusable, "{what}: what a hello states of the harness holds");
+            }
+            ToDaemon::State { state, session, runs_model, runs_version, .. } => {
+                frame(ToDaemon::State { seq: at + 1, state, turn, session, runs_model, runs_version });
+                let a = t.agent(&x);
+                assert_eq!((a.state, a.turn), (live(state), turn), "{what}");
+            }
+            ToDaemon::Stopped { reason, .. } => {
+                frame(ToDaemon::Stopped { seq: at + 1, reason });
+                assert_eq!(t.agent(&x).state, AgentState::Stopped, "{what}");
+            }
+            ToDaemon::Unusable { reason, text, .. } => {
+                frame(ToDaemon::Unusable { seq: at + 1, reason: reason.clone(), text });
+                assert_eq!(t.agent(&x).unusable_reason, Some(reason), "{what}");
+            }
+            ToDaemon::Usable { .. } => {
+                frame(ToDaemon::Unusable { seq: at + 1, reason: "sign_in".into(), text: None });
+                frame(ToDaemon::Usable { seq: at + 2 });
+                assert_eq!(t.agent(&x).unusable_reason, None, "{what}");
+            }
+            ToDaemon::TurnEnded { how, why, .. } => {
+                frame(ToDaemon::State { seq: at + 1, state: Live::Working, turn, session: None, runs_model: None, runs_version: None });
+                frame(ToDaemon::TurnEnded { seq: at + 2, turn, how, why });
+                let a = t.agent(&x);
+                assert_eq!((a.state, a.turn, a.ended_turn), (AgentState::Idle, turn, Some(turn)), "{what}");
+            }
+            // What the data service takes of these is their position: their content is the
+            // output file's rows, read from it (sidecar.md section 7).
+            ToDaemon::PendingAdded(mut added) => {
+                added.seq = at + 1;
+                frame(ToDaemon::PendingAdded(added));
+                assert_eq!(t.position(&x).map(|p| p.1), Some(at + 1), "{what}");
+            }
+            ToDaemon::PendingSettled { request, how, .. } => {
+                frame(ToDaemon::PendingSettled { seq: at + 1, request, how });
+                assert_eq!(t.position(&x).map(|p| p.1), Some(at + 1), "{what}");
+            }
+            ToDaemon::Notice { text, level, .. } => {
+                frame(ToDaemon::Notice { seq: at + 1, text, level });
+                assert_eq!(t.position(&x).map(|p| p.1), Some(at + 1), "{what}");
+            }
+            ToDaemon::Compacted { .. } => {
+                frame(ToDaemon::Compacted { seq: at + 1 });
+                assert_eq!(t.position(&x).map(|p| p.1), Some(at + 1), "{what}");
+            }
+            // "The output grew": no event row, nothing recorded.
+            ToDaemon::Head { .. } => {
+                frame(ToDaemon::Head { head: at + 1 });
+                assert_eq!((t.position(&x).map(|p| p.1).unwrap_or(0), t.agent(&x)), (at, before.clone()), "{what}");
+            }
+            ToDaemon::Closed { outcome, .. } => {
+                frame(ToDaemon::Closed { seq: at + 1, outcome });
+                let a = t.agent(&x);
+                assert!(a.accounted() && a.state == AgentState::Closed, "{what}: {a:?}");
+            }
+            ToDaemon::Entry(e) => {
+                let m = message(&t, "one");
+                frame(ToDaemon::Entry(Entry { id: t.row(&m).action(), ..e.clone() }));
+                let state = match (e.state, e.result) {
+                    (EntryState::Todo, _) => State::Waiting,
+                    (EntryState::Begun, _) => State::Begun,
+                    (EntryState::Ended, Some(EntryResult::Effect)) => State::Effect,
+                    (EntryState::Ended, Some(EntryResult::NotDone)) => State::NotDone,
+                    (EntryState::Ended, Some(EntryResult::Unknown)) => State::Unknown,
+                    (EntryState::Ended, Some(EntryResult::TakenBack)) => State::TakenBack,
+                    (EntryState::Ended, None) => panic!("{what}: an ended entry the sidecar states names its result"),
+                };
+                assert_eq!(t.state(&m), (state, e.reason), "{what}");
+            }
+        }
+        t.no_failures();
+        if before.state != AgentState::Closed && t.agent(&x).state != AgentState::Closed {
+            assert!(t.consumer.borrow().bound(&x).is_some(), "{what}: the binding stands");
+        }
+    }
+}

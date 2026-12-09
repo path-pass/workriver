@@ -112,3 +112,25 @@ fn an_entry_with_a_reason_this_build_does_not_have_is_read_with_it() {
     assert_eq!(e, Entry { id: "order:o22".into(), state: EntryState::Ended, result: Some(EntryResult::NotDone), reason: Some("sandboxed".into()), generation: Some(3), turn: Some(1) });
     assert_eq!(ToDaemon::Entry(e).seq(), None, "an entry is not an event");
 }
+
+/// Every frame of both directions, one of each method and of each value of each enumeration
+/// a frame carries (`testing::every_report`, `testing::every_order`, walked by matches with
+/// no wildcard: a variant added does not compile until it has its sample), decodes on its
+/// side as it was encoded.
+#[test]
+fn every_frame_of_both_directions_reads_back_as_it_was_written() {
+    let reports = workriver_sidecar::testing::every_report();
+    for f in &reports {
+        assert_eq!(&ToDaemon::decode(&f.encode()).unwrap_or_else(|e| panic!("{f:?}: {e}")), f);
+    }
+    let orders = workriver_sidecar::testing::every_order();
+    for f in &orders {
+        assert_eq!(&FromDaemon::decode(&f.encode()).unwrap_or_else(|e| panic!("{f:?}: {e}")), f);
+    }
+    // Every method has its fixture, as both sides' tests read them.
+    let method = |t: &str| serde_json::from_str::<Value>(t).unwrap()["method"].as_str().unwrap().to_owned();
+    let fixed: Vec<String> = fixtures("to_daemon").iter().chain(fixtures("from_daemon").iter()).map(|(_, t)| method(t)).collect();
+    for m in reports.iter().map(ToDaemon::encode).chain(orders.iter().map(FromDaemon::encode)).map(|t| method(&t)) {
+        assert!(fixed.contains(&m), "{m} has no fixture");
+    }
+}
