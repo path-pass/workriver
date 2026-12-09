@@ -225,11 +225,20 @@ fn post<B: AgentsStore + WorkStore + ChatStore>(b: &B, chat: &Chat<B>, unit: &mu
 }
 
 /// X9 for a request of agent `agent` (S3, S1): its card, to the user, where the agent is (a
-/// blind worker: its review's thread, the task it does), showing the request `approval`, in
+/// blind worker: its review's thread, whatever its task's state), showing the request `approval`, in
 /// the caller's unit, which writes the request. Returns the card's id.
 pub fn card<B: AgentsStore + WorkStore + ChatStore>(b: &B, chat: &Chat<B>, unit: &mut B::Unit<'_>, agent: &AgentId, approval: &ApprovalId, text: &str) -> Result<MessageId, Error> {
-    let a = b.agent(O, B::view(unit), agent)?.ok_or_else(|| broken(format!("agent {agent} is not here")))?;
-    let (place, _) = place_for(b, B::view(unit), &a)?;
+    let view = B::view(unit);
+    let a = b.agent(O, view, agent)?.ok_or_else(|| broken(format!("agent {agent} is not here")))?;
+    let place = match &a.blind {
+        // Its review's thread, from the task its row names, as access reads it: whatever the
+        // task's state, it is the one place a blind worker's things live.
+        Some(task) => {
+            let t = work::blind_review(b, view, task)?.here_or(|what| broken(format!("{what} is not here")))?;
+            Place::thread(Channel::Intent(t.intent), t.thread_root)
+        }
+        None => place_for(b, view, &a)?.0,
+    };
     let record = workriver_chat::RecordRef { kind: "approval".into(), id: approval.to_string() };
     post(b, chat, unit, &place, Recipient::Human, text, record)
 }

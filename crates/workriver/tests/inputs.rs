@@ -125,6 +125,31 @@ fn r10_a_managers_and_a_blind_reviewers_own_requests() {
     refused(read(w, &c.xc, &b), "R10", "the worker it reviews");
 }
 
+/// X9 for a blind reviewer's request: its card is in its review's thread, the one place its
+/// things live, whatever its task's state (here not started), and the reviewer reads it. The
+/// reviewer's probe: the card went to the intent's main channel, and its own reader was
+/// refused it (R14, chat.out_of_scope).
+#[test]
+fn x9_a_blind_reviewer_s_card_is_in_its_review_s_thread_before_its_task_starts() {
+    let c = cast();
+    let w = &c.w;
+    let id = w.n.ask_offer(&c.blind.id, c.blind.generation, 1, Offer::Options(vec![Choice { id: "accept".into(), label: None }]));
+    let card = read(w, &w.user, &id).unwrap().approval.card;
+    let review = w.n.b.read(|v| workriver::agents::agent(w.n.b, v, &c.blind.id)).unwrap().unwrap().blind.unwrap();
+    let task = w.n.b.read(|v| workriver::work::blind_review(w.n.b, v, &review)).unwrap();
+    let workriver_unit::Read::Here(task) = task else { panic!("the review is here") };
+    let m = w
+        .n
+        .b
+        .read(|v| {
+            let p = c.bc.principal(v)?;
+            let scope = workriver::access::chat::scope(&p)?;
+            w.n.chat.full(v, &scope, card.clone()).map_err(|e| Error::Fault(workriver_unit::Fault::new(workriver_unit::FaultKind::Refused, e.to_string())))
+        })
+        .expect("the blind reviewer reads its own card");
+    assert_eq!(m.place, workriver_chat::Place::thread(workriver_chat::Channel::Intent(task.intent), task.thread_root), "in its review's thread");
+}
+
 /// A question's recorded form (sidecar.md 5.5): one question with choices only, one where
 /// another answer may be typed.
 fn question() -> Value {
