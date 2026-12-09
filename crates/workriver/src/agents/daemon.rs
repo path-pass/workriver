@@ -546,7 +546,7 @@ where
             if shared.lock().stop {
                 return;
             }
-            match catch_unwind(AssertUnwindSafe(|| Consumer::begin(&agents))) {
+            match catch_unwind(AssertUnwindSafe(|| Consumer::begin(&agents, Instant::now()))) {
                 Ok(Ok((c, h))) => {
                     consumer = Some(c);
                     shared.begun.fetch_add(1, Ordering::SeqCst);

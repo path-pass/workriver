@@ -1273,6 +1273,7 @@ fn what_a_close_found_is_r19s_part_alone() {
     assert_eq!(agent_as(&s, &fx.worker_id, &fx.teamlead).unwrap()["close_outcome"], outcome, "R19: the teamlead of its intent");
     let mut base = keys(&full);
     base.remove("close_outcome");
+    assert!(base.remove("leftovers"), "R19: the user reads the previous run's leftovers");
     // R24's part, the user's stops and closes and what waits, is the user's alone too.
     assert!(base.remove("orders"), "the user reads its orders");
     assert!(base.remove("waits"), "the user reads what waits for it");
@@ -3709,4 +3710,37 @@ fn an_agent_held_at_an_unconfirmed_message_says_since_when_and_how_many_wait_beh
     assert!(waits["held"]["since"].is_string(), "{waits}");
     let list = ok(get(s.port, &format!("/api/agents/{lead}/waiting"), &user))["items"].clone();
     assert_eq!((list[0]["id"].clone(), list[0]["state"].clone(), list[1]["id"].clone(), list[1]["state"].clone()), (json!(held), json!("begun"), json!(behind), json!("waiting")), "{list}");
+}
+
+// --- A4: an agent's line by 5.3's table; what its close left is R19's ---
+
+#[test]
+fn an_agents_line_is_its_row_of_the_table_and_what_its_closes_left_is_r19s() {
+    let (fx, s, user) = served();
+    let w = fx.worker_id.as_str();
+    let set = |sql: &str| assert_eq!(store(&fx).execute(sql, [w]).unwrap(), 1, "{sql}");
+    // The sweep before this start left two running: its outcome, of no close of this start.
+    let left = r#"{"ended":[],"alive":[{"pid":4243,"start":"1","marker":"m"}],"unverifiable":[{"pid":4244,"start":"2","marker":"m"}]}"#;
+    set(&format!("UPDATE agent SET state = 'idle', close_outcome = '{left}', closed_generation = NULL WHERE id = ?1"));
+    let read = |token: &str| agent_as(&s, &fx.worker_id, token).unwrap();
+    for (who, token) in [("the user", user.as_str()), ("the teamlead of its intent", fx.teamlead.as_str())] {
+        let a = read(token);
+        assert_eq!((a["situation"].clone(), a["leftovers"].clone()), (json!({"row": 15}), json!(2)), "{who}: {a}");
+    }
+    let a = read(&fx.manager);
+    assert_eq!((a["situation"].clone(), a.get("leftovers")), (json!({"row": 15}), None), "the manager: R12 alone: {a}");
+    // Closed, its own close's outcome listing them: row 5 for R19, row 6 for anyone else.
+    set("UPDATE agent SET state = 'closed', closed_generation = generation WHERE id = ?1");
+    for (who, token) in [("the user", user.as_str()), ("the teamlead of its intent", fx.teamlead.as_str())] {
+        let a = read(token);
+        assert_eq!((a["situation"].clone(), a["leftovers"].clone()), (json!({"row": 5, "running": 2}), json!(0)), "{who}: {a}");
+    }
+    let a = read(&fx.manager);
+    assert_eq!(a["situation"], json!({"row": 6, "by": {"kind": "workriver"}}), "the manager: {a}");
+    assert!(!a.to_string().contains("4243"), "{a}");
+    // The list says the same, by the same rows.
+    let (p, i) = (fx.w.project.as_str(), fx.team.intent.as_str());
+    let listed = |token: &str| ok(get(s.port, &format!("/api/agents?project={p}&intent={i}&state=closed"), token))["items"].as_array().unwrap().iter().find(|a| a["id"] == json!(w)).cloned().expect("listed");
+    assert_eq!(listed(&user)["situation"], json!({"row": 5, "running": 2}));
+    assert_eq!(listed(&fx.manager)["situation"], json!({"row": 6, "by": {"kind": "workriver"}}));
 }

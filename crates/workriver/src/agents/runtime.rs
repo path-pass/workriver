@@ -447,12 +447,26 @@ pub enum Killed {
     NotNow(String),
 }
 
+/// What a look that cannot say a start is dead saw (sidecar.md 2.6), for the page (page.md
+/// 5.3 rows 1, 2, 8 and 9).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unknown {
+    /// The instance lock is held (by its sidecar, or by nothing identified).
+    Held,
+    /// The lock is free and a process of that start still runs: the harness its sidecar
+    /// recorded, or, when it recorded none, a process that shows the start's marker.
+    Runs,
+    /// Nothing that says which: an execution of this runtime has the agent's turn, a record
+    /// too young to say, or what it looked at could not be read. Looked at again.
+    Unsure,
+}
+
 /// What this machine shows of a generation with no connection (runtime.md 12.2). `alive` is
 /// not asked: it is the binding the consumer holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Observed {
     Dead,
-    NotKnown,
+    NotKnown(Unknown),
     /// The sweep before that generation's spawn was asked, and neither the spawn was made nor
     /// the launch failed (sidecar.md 2.2, 2.6): nothing of it runs, and it is not dead.
     NotStarted,

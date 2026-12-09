@@ -156,7 +156,7 @@ fn a_look_owed_at_the_turns_end_is_never_lost() {
             std::thread::sleep(Duration::from_millis(5));
         }
         // A generation other than the one being started: its look finds the turn taken.
-        assert_eq!(rt.observe(&agent, 7), crate::agents::runtime::Observed::NotKnown);
+        assert_eq!(rt.observe(&agent, 7), crate::agents::runtime::Observed::NotKnown(crate::agents::runtime::Unknown::Unsure));
         assert!(!h.look_pending(&agent), "owed at the turn's end, not before");
         if spawned {
             let l = rt.exec.hands.kept(&agent, 1).expect("the kept lock");
@@ -610,8 +610,8 @@ fn the_list_never_reads_the_waiter_as_a_stranger() {
         if at == "aside" {
             rt.sweep(&action, &SweepTarget::Before { agent: agent.clone(), generation: 2 });
         } else {
-            // A look starts the waiter with nothing put aside.
-            assert_eq!(rt.observe(&agent, 1), crate::agents::runtime::Observed::NotKnown);
+            // A look starts the waiter with nothing put aside: the lock is held.
+            assert_eq!(rt.observe(&agent, 1), crate::agents::runtime::Observed::NotKnown(crate::agents::runtime::Unknown::Held));
         }
         until("the waiter runs", || rt.exec.hands.waiting(&agent));
         if at == "instant" {

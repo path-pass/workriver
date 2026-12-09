@@ -174,7 +174,7 @@ impl Consumer {
     /// A consumer begun as at the daemon's start (runtime.md 12.7): it reads the rows of the
     /// agents whose close is not accounted for, takes every `starting` generation as one to
     /// observe before any spawn, observes each, and runs a pass.
-    pub fn begin<B>(ag: &Agents<'_, B>) -> Result<(Consumer, Handled), Error>
+    pub fn begin<B>(ag: &Agents<'_, B>, now: Instant) -> Result<(Consumer, Handled), Error>
     where
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
@@ -199,7 +199,7 @@ impl Consumer {
             }
         }
         for id in &read {
-            let r = c.observe(ag, id, &mut out);
+            let r = c.observe(ag, id, now, &mut out);
             c.failed(ag, id, r, &mut out);
         }
         c.pass(ag, &mut out);
@@ -280,7 +280,7 @@ impl Consumer {
                 let Some(e) = self.agents.get_mut(&agent).filter(|e| e.bound.as_ref().map(|b| b.conn) == Some(conn)) else { return out };
                 e.bound = None;
                 e.held.clear();
-                let r = self.observe(ag, &agent, &mut out);
+                let r = self.observe(ag, &agent, now, &mut out);
                 self.failed(ag, &agent, r, &mut out);
                 self.retire(ag, &agent);
             }
@@ -288,13 +288,13 @@ impl Consumer {
                 let held = self.agents.get(&agent).and_then(|e| e.child);
                 if held == Some((child, generation)) {
                     self.entry(&agent).child = None;
-                    let r = self.exited(ag, &agent, generation, error, &mut out);
+                    let r = self.exited(ag, &agent, generation, error, now, &mut out);
                     self.failed(ag, &agent, r, &mut out);
                 } else if held.is_none() && self.bound(&agent).is_none() {
                     // A child it does not hold (spawned before a consumer's panic): observed
                     // when the generation is the row's and no sidecar is bound.
                     let r = match self.read(ag, &agent) {
-                        Ok(Some(a)) if a.generation == generation && !a.accounted() => self.observe(ag, &agent, &mut out),
+                        Ok(Some(a)) if a.generation == generation && !a.accounted() => self.observe(ag, &agent, now, &mut out),
                         Ok(_) => Ok(()),
                         Err(e) => Err(Step::Failed(e)),
                     };
@@ -304,7 +304,7 @@ impl Consumer {
             }
             Event::Changed => self.pass(ag, &mut out),
             Event::Look { agent } => {
-                let r = if self.bound(&agent).is_some() { self.release(ag, &agent) } else { self.observe(ag, &agent, &mut out) };
+                let r = if self.bound(&agent).is_some() { self.release(ag, &agent) } else { self.observe(ag, &agent, now, &mut out) };
                 self.failed(ag, &agent, r, &mut out);
             }
             Event::LaunchDue { agent, generation } => {
@@ -523,6 +523,7 @@ impl Consumer {
             }
         };
         self.entry(id).bound = Some(Binding { conn, generation, file: hello.file.clone() });
+        ag.looks.forget(id);
         self.conns.insert(conn, id.clone());
         ag.runtime.publish(conn, seam::give(&given));
         // sidecar.md 3.5: the cursor is always given, from its position.
@@ -745,7 +746,7 @@ impl Consumer {
 
     /// With no sidecar bound (12.2): what the machine shows of the agent's generation, and
     /// what follows. A death writes nothing of a delivery (runtime.md 12.4).
-    fn observe<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, out: &mut Handled) -> Result<(), Step>
+    fn observe<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, now: Instant, out: &mut Handled) -> Result<(), Step>
     where
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
@@ -777,7 +778,8 @@ impl Consumer {
                 }
                 Ok(())
             }
-            Observed::NotKnown => {
+            Observed::NotKnown(u) => {
+                ag.looks.saw(id, g, u, now);
                 // The runtime arranged the next look (sidecar.md 2.6): no timer here.
                 if a.state.running() {
                     ag.lost(id, g)?;
@@ -785,6 +787,7 @@ impl Consumer {
                 Ok(())
             }
             Observed::Dead => {
+                ag.looks.forget(id);
                 // S2's "known dead" is written, from any state but a launch of its own the
                 // consumer settles below (runtime.md 12.2).
                 ag.dead(id, g)?;
@@ -983,6 +986,7 @@ impl Consumer {
             tracing::info!(agent = %id, generation = g, "the launch deadline: its sidecar child is ended");
             if let Killed::NotNow(why) = ag.runtime.kill(id, g) {
                 // The child is held and could not be signalled now: the kill stays owed.
+                ag.looks.cannot_end(id, g);
                 tracing::warn!(agent = %id, generation = g, why, "the launch deadline's kill cannot be done now; asked again after the pause");
                 return Ok(Due::Again);
             }
@@ -1004,7 +1008,7 @@ impl Consumer {
     /// The child it spawned exited: before its harness was reported up the launch fails
     /// (X11), once the machine shows that generation dead; else what the machine shows is
     /// observed, unless a sidecar is still bound.
-    fn exited<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, generation: u32, error: Option<String>, out: &mut Handled) -> Result<(), Step>
+    fn exited<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, generation: u32, error: Option<String>, now: Instant, out: &mut Handled) -> Result<(), Step>
     where
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
@@ -1017,7 +1021,7 @@ impl Consumer {
             let why = error.unwrap_or_else(|| "the sidecar exited before its harness came up".to_string());
             self.entry(id).failed_launch = Some(FailedLaunch { generation, why, missing: false });
         }
-        self.observe(ag, id, out)
+        self.observe(ag, id, now, out)
     }
 }
 

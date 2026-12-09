@@ -44,6 +44,9 @@ pub struct Machine {
     pub out: Mutex<Vec<Out>>,
     /// The generations this machine shows dead.
     pub dead: Mutex<HashSet<(AgentId, u32)>>,
+    /// What it shows of a generation that is not dead, when the test says (else nothing that
+    /// says which).
+    pub shows: Mutex<HashMap<(AgentId, u32), workriver::agents::Unknown>>,
     /// Each generation's file.
     pub files: Mutex<HashMap<(AgentId, u32), PathBuf>>,
     pub children: AtomicU64,
@@ -76,7 +79,11 @@ impl Runtime for Machine {
     fn hang_up_all(&self) {}
 
     fn observe(&self, agent: &AgentId, generation: u32) -> Observed {
-        if self.dead.lock().unwrap().contains(&(agent.clone(), generation)) { Observed::Dead } else { Observed::NotKnown }
+        let key = (agent.clone(), generation);
+        if self.dead.lock().unwrap().contains(&key) {
+            return Observed::Dead;
+        }
+        Observed::NotKnown(self.shows.lock().unwrap().get(&key).copied().unwrap_or(workriver::agents::Unknown::Unsure))
     }
 
     fn processes(&self) -> Result<workriver::agents::Seen, String> {
@@ -117,6 +124,8 @@ pub struct T {
     pub crew: &'static Crew,
     pub m: &'static Machine,
     pub d: &'static Deliveries<'static, Sqlite>,
+    /// What the consumer noted of each start's looks.
+    pub looks: &'static workriver::agents::looks::Looks,
     pub consumer: RefCell<Consumer>,
     /// The loop's time each event is handled at: moved by the test alone ([`T::handle`]).
     pub clock: Cell<Instant>,
@@ -181,6 +190,7 @@ impl T {
             crew,
             m,
             d,
+            looks: Box::leak(Box::default()),
             consumer: RefCell::new(Consumer::default()),
             clock: Cell::new(Instant::now()),
             queue: RefCell::default(),
@@ -214,7 +224,7 @@ impl T {
 
     pub fn ag(&self) -> Agents<'_, Sqlite> {
         let n = &self.k.w.n;
-        Agents { b: n.b, here: &self.k.w.here, data: n.dir.path(), runtime: self.m, chat: n.chat, delivery: self.d }
+        Agents { b: n.b, here: &self.k.w.here, data: n.dir.path(), runtime: self.m, chat: n.chat, delivery: self.d, looks: self.looks }
     }
 
     pub fn x(&self) -> AgentId {
@@ -223,7 +233,7 @@ impl T {
 
     /// A consumer begun as at the daemon's start: its queue empty.
     pub fn begin(&self) {
-        let (c, h) = Consumer::begin(&self.ag()).unwrap();
+        let (c, h) = Consumer::begin(&self.ag(), self.clock.get()).unwrap();
         *self.consumer.borrow_mut() = c;
         self.queue.borrow_mut().clear();
         self.told.lock().unwrap().clear();

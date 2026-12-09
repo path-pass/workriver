@@ -3,6 +3,7 @@
 //! R24's (rule 1); an agent's output in pages (R13).
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use axum::Router;
 use axum::extract::{Path, Query, State};
@@ -36,7 +37,8 @@ async fn list(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) -> 
     };
     blocking(move || {
         let b = e.parts.b;
-        let all = b.read(|v| views::agents(b, v, &called.caller, &project, intent.as_ref(), closed))?;
+        let now = Instant::now();
+        let all = b.read(|v| views::agents(b, v, &called.caller, e.parts.agents.looks, now, &project, intent.as_ref(), closed))?;
         Ok(axum::Json(json!({"items": all.iter().map(wire::agent_parts).collect::<Vec<_>>()})))
     })
     .await
@@ -47,7 +49,8 @@ async fn one(State(e): State<Arc<Entry>>, called: Called, Path(agent): Path<Stri
     let agent = id(&agent, AgentId::parse, "agent id")?;
     blocking(move || {
         let b = e.parts.b;
-        let a = b.read(|v| views::agent(b, v, &called.caller, &agent))?;
+        let now = Instant::now();
+        let a = b.read(|v| views::agent(b, v, &called.caller, e.parts.agents.looks, now, &agent))?;
         Ok(axum::Json(json!({"agent": wire::agent_parts(&a)})))
     })
     .await

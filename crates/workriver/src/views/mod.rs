@@ -14,10 +14,12 @@ use workriver_store::Sqlite;
 use workriver_unit::{Backend, Fault, FaultKind};
 
 use std::collections::BTreeMap;
+use std::time::Instant;
 
 use workriver_chat::{Author, Message};
 
 use crate::access::{Action, Caller, Error, Target, authorize};
+use crate::agents::looks::Looks;
 use crate::agents::{self, Agent, CloseOutcome, Harness};
 use crate::delivery::{self, Delivery};
 use crate::ids::{AgentId, ApprovalId, IntentId, MachineId, ProjectId, TaskId, ThingId, TodoId};
@@ -130,37 +132,46 @@ pub fn intent(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &IntentId
     Ok(IntentParts { intent, team, lines, merges, task_counts })
 }
 
-/// `agents`, `agents/{id}`: R12's base (the row), and what its last close found, R19's part
-/// (the user; a teamlead for an agent of its intent): `None` when R19 refuses the caller.
+/// `agents`, `agents/{id}`: R12's base (the row, and its line by 5.3's table as far as the
+/// row and its machine's looks give it), and what its last close found with the previous
+/// run's leftovers, R19's part (the user; a teamlead for an agent of its intent): `None` when
+/// R19 refuses the caller.
 pub struct AgentParts {
     pub agent: Agent,
+    pub situation: agent::Situation,
     pub close_outcome: Option<Option<CloseOutcome>>,
+    pub leftovers: Option<usize>,
     /// R24's part: the user's stops and closes not ended, and the last that ended.
     pub orders: Option<Vec<Delivery>>,
     /// R24's part (widened): the message it is held at and how many wait (page.md 5.3).
     pub waits: Option<delivery::Hold>,
 }
 
-fn agent_parts(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, agent: Agent) -> Result<AgentParts, Error> {
+fn agent_parts(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, looks: &Looks, now: Instant, agent: Agent) -> Result<AgentParts, Error> {
     let p = c.principal(view)?;
     let close_outcome = part(authorize(&p, Action::ReadLeftovers, &Target::agent(agents::reference(&agent))).map(|_| ()))?
         .map(|()| agent.close_outcome.as_deref().map(|text| CloseOutcome::of_json(text).ok_or_else(|| Error::Fault(Fault::new(FaultKind::Broken, format!("agent {}: its recorded close outcome cannot be read", agent.id))))).transpose())
         .transpose()?;
+    let read = close_outcome.as_ref().and_then(Option::as_ref);
+    // Rows 5's count is R19's: a caller it refuses sees row 6 for a closed agent.
+    let situation = agent::situation(&agent, &agents::closes(b, view, &agent)?, read, &looks.of(&agent.id, agent.generation), now);
+    let leftovers = close_outcome.as_ref().map(|o| agent::leftovers(&agent, o.as_ref()));
     let receipts = part(authorize(&p, Action::ReadReceipt, &Target::none()).map(|_| ()))?;
     let orders = receipts.map(|()| delivery::user_orders(b, view, &agent.id)).transpose()?;
     let waits = receipts.map(|()| delivery::waiting(b, view, &agent.id).map(|rows| delivery::Hold::of(&rows))).transpose()?;
-    Ok(AgentParts { agent, close_outcome, orders, waits })
+    Ok(AgentParts { agent, situation, close_outcome, leftovers, orders, waits })
 }
 
-pub fn agent(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &AgentId) -> Result<AgentParts, Error> {
+/// `looks`: what this machine last showed of its agents' starts; `now`: the time it is read at.
+pub fn agent(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, looks: &Looks, now: Instant, id: &AgentId) -> Result<AgentParts, Error> {
     let a = agents::show_agent(b, view, c, id)?;
-    agent_parts(b, view, c, a)
+    agent_parts(b, view, c, looks, now, a)
 }
 
 /// A project's (or an intent's) live agents, or its closed ones (`closed`), each as
 /// [`agent`].
-pub fn agents(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, project: &ProjectId, intent: Option<&IntentId>, closed: bool) -> Result<Vec<AgentParts>, Error> {
-    agents::list_agents(b, view, c, project, intent, closed)?.into_iter().map(|a| agent_parts(b, view, c, a)).collect()
+pub fn agents(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, looks: &Looks, now: Instant, project: &ProjectId, intent: Option<&IntentId>, closed: bool) -> Result<Vec<AgentParts>, Error> {
+    agents::list_agents(b, view, c, project, intent, closed)?.into_iter().map(|a| agent_parts(b, view, c, looks, now, a)).collect()
 }
 
 /// `approvals/{id}`: R10, the request with its answers and their deliveries' states. Its

@@ -28,6 +28,7 @@ use crate::delivery::{Answer, Delivery};
 use crate::inputs::{ApprovalState, ApprovalView, Offer};
 use crate::views::names::{Named, Resolved};
 use crate::views::said::{self, Beside, Said};
+use crate::views::agent::Situation;
 use crate::views::{AgentParts, MachineParts, MessageParts, Messages, TaskParts};
 use crate::work::{Evidence, Finding, Intent, Line, Note, TaskDetail, TaskState, Team, Verdict};
 
@@ -312,16 +313,43 @@ pub fn merge_request(v: &MergeView) -> Value {
     })
 }
 
+/// Who started or closed an agent.
+fn by(b: &By) -> Value {
+    match b {
+        By::Human => json!({"kind": "user"}),
+        By::Agent(id) => json!({"kind": "agent", "agent": id.as_str()}),
+        By::Workriver => json!({"kind": "workriver"}),
+    }
+}
+
+/// An agent's line by page.md 5.3's table: its row, and what the row does not say (who
+/// closed it; how many processes its close left running).
+fn situation(s: &Situation) -> Value {
+    let row = s.row();
+    match s {
+        Situation::ClosedRunning(n) => json!({"row": row, "running": n}),
+        Situation::Closed(b) => json!({"row": row, "by": b.as_ref().map(by)}),
+        Situation::CloseUnanswered
+        | Situation::CloseHarnessRuns
+        | Situation::CloseNotUp
+        | Situation::Closing
+        | Situation::Starting
+        | Situation::Unanswered
+        | Situation::HarnessRuns
+        | Situation::Lost
+        | Situation::Stopped
+        | Situation::Blocked
+        | Situation::Working
+        | Situation::Idle => json!({"row": row}),
+    }
+}
+
 /// R12's base of an agent: its row, and section 5.3's situation as far as the row gives it.
 /// Never what its close found: the processes it ended, left alive or could not tell are
 /// R19's part ([`agent_parts`]), present only for a principal R19 allows.
 pub fn agent(a: &Agent) -> Value {
     // A role's row never started has no starter (data.md 6.1).
-    let by = a.start.as_ref().map(|s| match &s.started_by {
-        By::Human => json!({"kind": "user"}),
-        By::Agent(id) => json!({"kind": "agent", "agent": id.as_str()}),
-        By::Workriver => json!({"kind": "workriver"}),
-    });
+    let by = a.start.as_ref().map(|s| by(&s.started_by));
     let since = a.state_since.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
     json!({
         "id": a.id.as_str(), "machine": opt(&a.machine), "project": a.project.as_str(), "intent": opt(&a.intent().cloned()),
@@ -339,8 +367,12 @@ pub fn agent(a: &Agent) -> Value {
 /// it as a broken store.
 pub fn agent_parts(a: &AgentParts) -> Value {
     let mut out = agent(&a.agent);
+    out["situation"] = situation(&a.situation);
     if let Some(outcome) = &a.close_outcome {
         out["close_outcome"] = outcome.as_ref().map_or(Value::Null, |o| o.value());
+    }
+    if let Some(n) = a.leftovers {
+        out["leftovers"] = json!(n);
     }
     if let Some(w) = &a.waits {
         out["waits"] = json!({
