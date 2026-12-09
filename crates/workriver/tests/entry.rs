@@ -984,6 +984,27 @@ fn store(fx: &Fx) -> workriver_store::rusqlite::Connection {
     c
 }
 
+/// Posts through the entry give each channel's messages the next `pos`, a project's channel
+/// as well as an intent's, and the store holds one message at a channel's `pos` (chat.md 3.1).
+#[test]
+fn a_channel_has_one_message_at_each_pos() {
+    let (fx, s, user) = served();
+    let c = store(&fx);
+    let pos = |id: &Value| -> i64 { c.query_row("SELECT pos FROM message WHERE id = ?1", [id.as_str().unwrap()], |r| r.get(0)).unwrap() };
+    for place in [format!("project:{}", fx.w.project), format!("intent:{}", fx.team.intent)] {
+        let say = |text: &str| ok(post(s.port, "/api/chat/post", &user, &json!({"place": place, "text": text})))["message"]["id"].clone();
+        let (one, two) = (say("one"), say("two"));
+        assert_eq!(pos(&two), pos(&one) + 1, "{place}");
+        let again = c.execute(
+            "INSERT INTO message(id, created_at, project_id, intent_id, author, kind, text, pos)
+             SELECT '0193ffff-0000-7000-8000-000000000001', created_at, project_id, intent_id, author, kind, 'again', pos FROM message WHERE id = ?1",
+            [two.as_str().unwrap()],
+        );
+        let e = again.unwrap_err().to_string();
+        assert!(e.contains("UNIQUE constraint failed: index 'message_pos'"), "{place}: {e}");
+    }
+}
+
 #[test]
 fn a_passing_fault_is_503_and_a_broken_store_500() {
     let (fx, s, user) = served();
