@@ -120,15 +120,9 @@ pub fn attach<B: FilesStore>(b: &B, unit: &mut B::Unit<'_>, message: &MessageId,
 /// The rows of each of `messages`, without a caller: what `views` reads for messages the
 /// caller read (R16 is its message's own right). A message with none has no entry.
 pub fn of_messages<B: FilesStore>(b: &B, view: &B::View<'_>, messages: &[MessageId]) -> Result<BTreeMap<MessageId, Vec<Attachment>>, Fault> {
-    let mut out = BTreeMap::new();
-    for m in messages {
-        if out.contains_key(m) {
-            continue;
-        }
-        let rows = b.of_message(O, view, m)?;
-        if !rows.is_empty() {
-            out.insert(m.clone(), rows);
-        }
+    let mut out: BTreeMap<MessageId, Vec<Attachment>> = BTreeMap::new();
+    for a in b.of_messages(O, view, messages)? {
+        out.entry(a.message.clone()).or_default().push(a);
     }
     Ok(out)
 }
@@ -351,6 +345,41 @@ mod tests {
         std::fs::write(bytes.join(std::ffi::OsStr::from_bytes(b"\xff\xfe")), b"x").unwrap();
         assert_eq!(remove_unnamed(&s, &bytes).unwrap_err().kind, FaultKind::Refused);
         assert!(bytes.join(lost.sha256()).exists());
+    }
+
+    /// A page's rows are one statement, whatever its messages (page.md 14.1, like chat's and
+    /// delivery's reads by ids): counted by SQLite's statement trace on the read's own
+    /// connection.
+    #[test]
+    fn a_pages_rows_are_one_read_by_its_ids() {
+        use std::os::raw::{c_int, c_uint, c_void};
+        use workriver_store::rusqlite::ffi;
+        unsafe extern "C" fn counted(_: c_uint, n: *mut c_void, _: *mut c_void, _: *mut c_void) -> c_int {
+            unsafe { *(n as *mut u64) += 1 };
+            0
+        }
+        let (d, s) = store_with_files();
+        let dir = d.path().join("attachments");
+        let messages: Vec<MessageId> = (0..5).map(|_| message()).collect();
+        for (k, m) in messages.iter().enumerate().take(4) {
+            let f = store(&dir, format!("file {k}").as_bytes()).unwrap();
+            s.write(|u| attach(&s, u, m, &[Posted { name: "a.txt".into(), stored: f.clone() }, Posted { name: "b.txt".into(), stored: f.clone() }])).unwrap();
+        }
+        let (rows, statements) = s
+            .read(|v| {
+                let mut n: u64 = 0;
+                let db = unsafe { v.conn().handle() };
+                unsafe { ffi::sqlite3_trace_v2(db, ffi::SQLITE_TRACE_STMT as c_uint, Some(counted), &mut n as *mut u64 as *mut c_void) };
+                let rows = of_messages(&s, v, &messages);
+                unsafe { ffi::sqlite3_trace_v2(db, 0, None, std::ptr::null_mut()) };
+                Ok::<_, Fault>((rows?, n))
+            })
+            .unwrap();
+        assert_eq!(statements, 1, "one statement for {} messages", messages.len());
+        assert_eq!(rows.len(), 4, "the message with none has no entry");
+        for m in &messages[..4] {
+            assert_eq!(rows[m].iter().map(|a| (a.no, a.name.as_str())).collect::<Vec<_>>(), [(0, "a.txt"), (1, "b.txt")]);
+        }
     }
 
     #[test]

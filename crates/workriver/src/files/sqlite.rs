@@ -29,6 +29,11 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 const COLUMNS: &str = "id, message_id, no, sha256, name, mime, size";
 
+/// The rows of a list of messages (`?1`, a JSON array), by message and the order posted.
+fn of_messages_sql() -> String {
+    format!("SELECT {COLUMNS} FROM attachment WHERE message_id IN (SELECT value FROM json_each(?1)) ORDER BY message_id, no")
+}
+
 fn broken(what: &str) -> Fault {
     Fault::new(FaultKind::Broken, format!("an attachment row with {what} that files does not write"))
 }
@@ -73,13 +78,37 @@ impl Port for Sqlite {
             .transpose()
     }
 
-    fn of_message(&self, _: Own, view: &View<'_>, message: &MessageId) -> Result<Vec<Attachment>, Fault> {
-        let mut st = view.conn().prepare_cached(&format!("SELECT {COLUMNS} FROM attachment WHERE message_id = ?1 ORDER BY no")).map_err(fault)?;
-        let rows = st.query_map(params![message.as_str()], row).map_err(fault)?;
+    fn of_messages(&self, _: Own, view: &View<'_>, messages: &[MessageId]) -> Result<Vec<Attachment>, Fault> {
+        // Ids as one JSON array, for `json_each`, as chat's and delivery's reads by ids.
+        let list = serde_json::Value::from(messages.iter().map(MessageId::to_string).collect::<Vec<_>>()).to_string();
+        let mut st = view.conn().prepare_cached(&of_messages_sql()).map_err(fault)?;
+        let rows = st.query_map(params![list], row).map_err(fault)?;
         rows.map(|r| r.map_err(fault).and_then(attachment)).collect()
     }
 
     fn named(&self, _: Own, view: &View<'_>, sha256: &str) -> Result<bool, Fault> {
         view.conn().query_row("SELECT EXISTS(SELECT 1 FROM attachment WHERE sha256 = ?1)", params![sha256], |r| r.get(0)).map_err(fault)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A page's rows are read on the index `(message_id, no)`, in its order: no scan of the
+    /// table and no sort.
+    #[test]
+    fn a_pages_rows_are_searched_on_their_index_and_never_sorted() {
+        let c = Connection::open_in_memory().unwrap();
+        v1(&c).unwrap();
+        let plan: Vec<String> = c
+            .prepare(&format!("EXPLAIN QUERY PLAN {}", of_messages_sql()))
+            .unwrap()
+            .query_map(params!["[]"], |r| r.get::<_, String>(3))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert!(plan.iter().any(|l| l.contains("SEARCH attachment USING INDEX attachment_message")), "{plan:?}");
+        assert!(!plan.iter().any(|l| l.starts_with("SCAN attachment") || l.contains("TEMP B-TREE")), "{plan:?}");
     }
 }

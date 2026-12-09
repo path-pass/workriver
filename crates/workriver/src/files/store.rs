@@ -32,8 +32,8 @@ pub trait Port: Backend {
     fn insert(&self, own: Own, unit: &mut Self::Unit<'_>, a: &Attachment) -> Result<(), Fault>;
     /// The row `id`.
     fn attachment(&self, own: Own, view: &Self::View<'_>, id: &AttachmentId) -> Result<Option<Attachment>, Fault>;
-    /// The rows of `message`, in the order posted.
-    fn of_message(&self, own: Own, view: &Self::View<'_>, message: &MessageId) -> Result<Vec<Attachment>, Fault>;
+    /// The rows of `messages`, in one read: by message, each message's in the order posted.
+    fn of_messages(&self, own: Own, view: &Self::View<'_>, messages: &[MessageId]) -> Result<Vec<Attachment>, Fault>;
     /// Whether a row names the bytes of hash `sha256`.
     fn named(&self, own: Own, view: &Self::View<'_>, sha256: &str) -> Result<bool, Fault>;
 }
