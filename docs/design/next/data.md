@@ -285,6 +285,11 @@ line whose branch is `spike/…` is a spike. No column says either.
 | `delivery_message_id?` | Set by `task deliver` only |
 | `result?`, `answer_id?` | A gate: `pass` / `fail`, and the answer that completed it |
 
+Index (the SQLite backend's; **[two-way]**), beside those of the intent's tasks: (`updated_at`,
+`id`) where `kind = 'gate' and state = 'waiting'`, **the gates waiting for the user** across
+projects, oldest first ("needs you", [page.md](page.md) 7.2). "Since when" is the row's
+`updated_at`: a waiting gate changes only when it is answered or dropped.
+
 **`task_dep`** — key: `task_id`, `after_id`.
 
 **`evidence`** — `task_id`, `agent_id` (who added it: a blind worker reads only its own),
@@ -336,7 +341,7 @@ Indexes (the SQLite backend's; **[two-way]**):
 
 | Index | Finds |
 |---|---|
-| (`agent_id`) where `state in ('waiting', 'begun')` | **What is not ended for an agent**: what a `give` carries, and the closes not ended, among them the one the machine service carries out for a start whose sidecar is dead ([runtime.md](runtime.md) sections 12.4, 12.6) |
+| (`agent_id`) where `state in ('waiting', 'begun')` | **What is not ended for an agent**: the page's line of it (a waiting message's place, the message it holds; [page.md](page.md) 19 item 6), what a `give` carries, and the closes not ended, among them the one the machine service carries out for a start whose sidecar is dead ([runtime.md](runtime.md) sections 12.4, 12.6) |
 | (`agent_id`, `generation`) where `kind = 'close'` | **The closes of a start, ended or not**: who closed it, the user's close counting over the others ([runtime.md](runtime.md) 12.4), read where "closed by the user" decides a start (X1, X12; "Closed by the user, and the start requests" below). A start has one or two closes |
 
 `gate_receipt` and `order_receipt` (a sweep's only) are the inputs' ([inputs.md](inputs.md)
