@@ -43,6 +43,30 @@ async function signedIn(page: Page, d: Daemon) {
   await expect(page.locator('[data-level="one"]')).toBeVisible()
 }
 
+/**
+ * A busy browser measures drawn rows late (WebKit under load: 300 ms after the scroll that drew
+ * them). Once the tab's session storage has `late`, each observer of sizes is told of changes
+ * one by one, 400 ms apart (longer than the virtual list's own waits for sizes, 100 and
+ * 150 ms): the list's and the page's alike. The list reads the rows' sizes when it is told, so
+ * a change told at once could measure a row drawn just before: none is on its way when `late`
+ * is set (each was told at once before).
+ */
+async function measuredLate(page: Page) {
+  await page.addInitScript(() => {
+    const Observer = window.ResizeObserver
+    window.ResizeObserver = class extends Observer {
+      constructor(told: ResizeObserverCallback) {
+        let next = 0
+        super((entries, o) => {
+          if (sessionStorage.getItem('late') === null) return told(entries, o)
+          next = Math.max(next, performance.now()) + 400
+          setTimeout(() => told(entries, o), next - performance.now())
+        })
+      }
+    }
+  })
+}
+
 test('a_jump_lands_on_the_message_wherever_it_is', async ({ page, d }) => {
   // `small`'s long channel: harbor's first intent, ended, of some 430 messages (nine pages).
   const harbor = await project(d, 'harbor')
@@ -355,6 +379,42 @@ test('a_list_the_reader_brought_back_to_its_bottom_follows_a_new_message', async
   // It is drawn at the bottom, in view, and the list stays at its bottom.
   await expect(page.locator(`[data-message="${start.body.card}"]`)).toBeInViewport({ ratio: 1 })
   await expect.poll(() => scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeLessThanOrEqual(2)
+})
+
+test('a_list_at_its_bottom_follows_a_new_message_measured_late', async ({ page, d }) => {
+  await measuredLate(page)
+  const harbor = await project(d, 'harbor')
+  const add = await d.api.post(`/api/projects/${harbor.id}/todos`, { title: 'Made-up to-do at the bottom' })
+  await signedIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}`)
+  await expect(list(page)).toHaveAttribute('data-end', '')
+  await settled(page)
+  const scroller = list(page).locator('[data-virtuoso-scroller]')
+  const bottom = () => scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)
+  expect(await bottom()).toBeLessThanOrEqual(2)
+  await page.evaluate(() => sessionStorage.setItem('late', ''))
+  // A new message comes: drawn whole at the bottom, and the list stays at its bottom.
+  const start = await d.api.post(`/api/todos/${add.body.todo.id}/start`)
+  expect(start.status).toBe(200)
+  await expect(page.locator(`[data-message="${start.body.card}"]`)).toBeInViewport({ ratio: 1 })
+  await expect.poll(bottom).toBeLessThanOrEqual(2)
+})
+
+test('a_jump_measured_late_lands_on_its_message', async ({ page, d }) => {
+  await measuredLate(page)
+  const harbor = await project(d, 'harbor')
+  const ended = await d.api.get<{ items: { id: string; no: number }[] }>(`/api/projects/${harbor.id}/intents?state=ended`)
+  const i1 = ended.items.find(i => i.no === 1)!
+  const messages = await whole(d, `intent:${i1.id}`)
+  await signedIn(page, d)
+  await page.evaluate(() => sessionStorage.setItem('late', ''))
+  const m = messages[Math.floor(messages.length / 2)]!
+  await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${i1.id}#m-${m.id}`)
+  const row = page.locator(`[data-message="${m.id}"]`)
+  await expect(row).toHaveAttribute('data-at', '')
+  // Once every late size has come, the message is still in view.
+  await settled(page)
+  await expect(row).toBeInViewport()
 })
 
 test('an_intent_whose_read_waits_shows_the_list_placeholder', async ({ page, d }) => {
