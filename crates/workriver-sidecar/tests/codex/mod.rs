@@ -15,6 +15,9 @@ pub mod point;
 pub mod product;
 pub mod rig;
 pub mod stream;
+pub mod whole;
+#[path = "../common/daemon.rs"]
+pub mod daemon;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};

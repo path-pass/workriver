@@ -1055,11 +1055,11 @@ fn mcp_ask_call() -> Value {
     json!({"type": "custom_tool_call", "id": "ctc_ask", "call_id": "call_ask", "name": "exec", "namespace": "functions", "input": "text(await tools.mcp__witness__ask({}))"})
 }
 
-fn question_call(call_id: &str, questions: Value) -> Value {
+pub fn question_call(call_id: &str, questions: Value) -> Value {
     stream::function(call_id, "request_user_input", json!({"questions": questions}))
 }
 
-fn shade_question() -> Value {
+pub fn shade_question() -> Value {
     json!([{"id": "shade", "header": "Shade", "question": "Which shade?", "options": [{"label": "Blue", "description": "A blue sample."}, {"label": "Green", "description": "A green sample."}]}])
 }
 
@@ -1994,7 +1994,7 @@ fn m19_tool_environment(case: &Case) {
     }
 }
 
-const M19_PRINT: &str = "printf '%s\\n' \"WORKRIVER_TOKEN=$WORKRIVER_TOKEN\" \"WORKRIVER_AGENT=$WORKRIVER_AGENT\" \"WORKRIVER_HOME=$WORKRIVER_HOME\" \"WORKRIVER_PORT=$WORKRIVER_PORT\" \"PATH=$PATH\"";
+pub const M19_PRINT: &str = "printf '%s\\n' \"WORKRIVER_TOKEN=$WORKRIVER_TOKEN\" \"WORKRIVER_AGENT=$WORKRIVER_AGENT\" \"WORKRIVER_HOME=$WORKRIVER_HOME\" \"WORKRIVER_PORT=$WORKRIVER_PORT\" \"PATH=$PATH\"";
 
 /// The tool's printed variables (from its completed item) against the five, or, in the control,
 /// the four empty. Codex puts a folder of its own before the PATH given.
@@ -2945,6 +2945,13 @@ fn cases() -> Vec<(&'static str, Test)> {
         // auto's denial (14.1.3, commit 7).
         ("d1_d2_a_denial_answered", codex::asks::d1_d2_a_denial_answered),
         ("d5_a_review_that_timed_out", codex::asks::d5_a_review_that_timed_out),
+        // The whole sidecar (14.1.3, commit 7).
+        ("x1_a_message_on_the_whole_sidecar", codex::whole::x1_a_message_on_the_whole_sidecar),
+        ("x2_a_stop_and_a_close_mid_turn", codex::whole::x2_a_stop_and_a_close_mid_turn),
+        ("x3_a_killed_sidecar_resumed", codex::whole::x3_a_killed_sidecar_resumed),
+        ("x4_a_card_nobody_answers", codex::whole::x4_a_card_nobody_answers),
+        ("x5_an_answer_given_twice", codex::whole::x5_an_answer_given_twice),
+        ("x6_cannot_be_used_end_to_end", codex::whole::x6_cannot_be_used_end_to_end),
         // Last: it reports the largest frame of the run.
         ("m11_largest_frame", m11_largest_frame),
     ]
@@ -3007,6 +3014,7 @@ fn counters() -> Vec<Counter> {
         counter_q0(), counter_q1(), counter_q2(), counter_q3(), counter_q4(), counter_f0(),
         codex::product::counters(),
         codex::asks::counters(),
+        codex::whole::counters(),
     ]
     .into_iter()
     .flatten()
@@ -3078,6 +3086,10 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("--mcp-server") {
         std::process::exit(codex::mcp::serve(Path::new(&args[2])));
+    }
+    // The sidecar, for the whole sidecar's cases (`codex/whole.rs`).
+    if args.get(1).map(String::as_str) == Some("--host") {
+        std::process::exit(workriver_sidecar::testing::program::host(Path::new(&args[2]), workriver_sidecar::testing::program::lock_fd(&args)));
     }
     if args.get(1).map(String::as_str) == Some("--witness") {
         std::process::exit(witness_role(&args[2], &args[3]));
