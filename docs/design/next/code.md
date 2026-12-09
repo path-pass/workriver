@@ -491,10 +491,10 @@ in CI.
 
 Reading a run with `gh`:
 
-- `gh run list --workflow suite --branch next` gives the runs and their ids.
+- `gh run list --workflow suite.yml --branch next` gives the runs and their ids.
 - `gh run view <id>` gives each job's result and its summary as a notice: the totals (each
-  test's own line counted: passed, failed, ignored), each failed test and failed target by
-  name, and Playwright's closing block. `gh run view <id> --log-failed` gives the failed steps'
+  test's own line counted: passed, failed, ignored), each failed test and each target whose tests failed by
+  name (a target that did not build is not named there: read `--log-failed`), and Playwright's closing block. `gh run view <id> --log-failed` gives the failed steps'
   output.
 - The whole output is an artifact: `gh run download <id> -n suite-output` (or `-n e2e-output`,
   with the failed tests' traces).

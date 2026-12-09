@@ -87,7 +87,8 @@ jobs:
               awk '/^test .* \.\.\. ok( \([0-9.]+ s\))?$/ {p++} /^test .* \.\.\. FAILED( \([0-9.]+ s\))?$/ {f++} /^test .* \.\.\. ignored(, .*)?$/ {i++}
                 END {printf "cargo test: %d passed, %d failed, %d ignored\n", p, f, i}' logs/cargo-test.log
               sed -nE 's/^test (.*) \.\.\. FAILED( \([0-9.]+ s\))?$/- failed: \1/p' logs/cargo-test.log
-              # Each target that failed, also one that did not build or crashed.
+              # Each target whose tests failed or crashed. One that did not build has no such line:
+              # the job is red and `gh run view --log-failed` shows the compiler's error.
               sed -nE 's/^error: test failed, to rerun pass (`.*`)$/- target failed: \1/p' logs/cargo-test.log
             fi
             if [ -f logs/vitest.log ]; then
