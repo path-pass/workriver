@@ -382,7 +382,7 @@ fn counter_common(case: &'static str) -> Vec<Counter> {
 // ---- frames for counter-frames ----------------------------------------------------------
 
 fn fr_hello(mode: &str) -> Value {
-    json!({"claude_code_version": "2.1.340", "current_permission_mode": mode, "account": {"apiKeySource": "ANTHROPIC_API_KEY"}, "models": [{"value": "default", "resolvedModel": "claude-opus-5-5"}, {"value": "sonnet", "resolvedModel": "claude-sonnet-5-5"}]})
+    json!({"claude_code_version": "2.1.340", "current_permission_mode": mode, "account": {"apiKeySource": "ANTHROPIC_API_KEY"}, "models": [{"value": "default", "resolvedModel": "claude-opus-5-5"}, {"value": "opus", "resolvedModel": "claude-opus-5-5"}, {"value": "fable", "resolvedModel": "claude-fable-5-2"}, {"value": "sonnet", "resolvedModel": "claude-sonnet-5-5"}, {"value": "haiku", "resolvedModel": "claude-haiku-5-5"}]})
 }
 
 fn fr_ctl_response(id: &str) -> Value {
@@ -658,7 +658,8 @@ fn judge_f1(hello: Option<&Value>, frames: &[Value], exit: &Exit) -> Vec<Point> 
                 "every entry has value and resolvedModel",
                 Seen::is(Some(mapped), format!("{} entries", models.len())),
             )
-            .part("default is an entry", Seen::is(Some(default), "")),
+            .part("default is an entry", Seen::is(Some(default), ""))
+            .part("five entries", Seen::eq(Some(models.len()), 5)),
         Point::new("idle for 2 s: nothing but the handshake's answer").part(
             "the frames",
             Seen::is(
@@ -712,6 +713,14 @@ fn counter_f1() -> Vec<Counter> {
                 "no answer",
                 NotTriggered,
                 |b: &mut B| b.0 = None,
+            ),
+            ch(
+                "the answer's models map value to resolvedModel, default among them",
+                "four entries",
+                NotFound,
+                |b: &mut B| {
+                    b.0.as_mut().unwrap()["models"].as_array_mut().unwrap().pop();
+                },
             ),
             ch(
                 "the answer's models map value to resolvedModel, default among them",
@@ -3292,10 +3301,12 @@ fn judge_s5(runs: &[Stopped]) -> Vec<Point> {
     let mut out = Vec::new();
     for (name, s) in S5_NAMES.iter().zip(runs) {
         out.push(
-            Point::new(format!("{name}: the interrupt's receipt comes")).part(
-                "receipt",
-                Seen::is(Some(s.receipt.is_some()), format!("{:?}", s.receipt)),
-            ),
+            Point::new(format!("{name}: the interrupt's receipt comes"))
+                .part(
+                    "receipt",
+                    Seen::is(Some(s.receipt.is_some()), format!("{:?}", s.receipt)),
+                )
+                .part("it is {still_queued: []}", Seen::eq(s.receipt.clone(), json!({"still_queued": []}))),
         );
         if *name != "no turn running" {
             out.push(
@@ -3326,7 +3337,7 @@ fn counter_s5() -> Vec<Counter> {
     let base = || -> Vec<Stopped> {
         let res = |s: &str| Some(fr_result(s, s != "success", json!([]), None, (1, 1)));
         let st = |before: Option<bool>, cancel: Option<bool>| Stopped {
-            receipt: Some(json!({})),
+            receipt: Some(json!({"still_queued": []})),
             result: res("error_during_execution"),
             before_release: before,
             cancel,
@@ -3338,7 +3349,7 @@ fn counter_s5() -> Vec<Counter> {
             st(None, None),
             st(None, Some(true)),
             Stopped {
-                receipt: Some(json!({})),
+                receipt: Some(json!({"still_queued": []})),
                 after: res("success"),
                 ..Default::default()
             },
@@ -3353,6 +3364,12 @@ fn counter_s5() -> Vec<Counter> {
             "no receipt",
             NotFound,
             move |b: &mut Vec<Stopped>| b[k].receipt = None,
+        ));
+        changes.push(ch(
+            p1,
+            "a prompt still queued",
+            NotFound,
+            move |b: &mut Vec<Stopped>| b[k].receipt = Some(json!({"still_queued": ["u"]})),
         ));
         if *name != "no turn running" {
             let p2: &'static str =
@@ -3416,6 +3433,15 @@ const S6_KINDS: [(&str, u16, &str); 4] = [
     ("401 authentication_error", 401, "authentication_error"),
     ("529 overloaded_error", 529, "overloaded_error"),
     ("200 then an error event", 200, "overloaded_error"),
+];
+
+/// What each of [`S6_KINDS`] gave on 2.1.340, pinned: the `assistant` frame's `error`, the
+/// main-loop requests of the failing turn, its `system/api_retry` frames.
+const S6_SEEN: [(&str, usize, usize); 4] = [
+    ("rate_limit", 11, 10),
+    ("authentication_failed", 11, 10),
+    ("server_error", 3, 2),
+    ("server_error", 4, 2),
 ];
 
 /// S6 (plan rows 5, 12, 13). Given, each in a process of its own, **with the product's retry
@@ -3497,6 +3523,7 @@ fn s6_api_errors(case: &Case) {
 fn judge_s6(runs: &[Failed]) -> Vec<Point> {
     let mut out = Vec::new();
     for (k, ((name, ..), f)) in S6_KINDS.iter().zip(runs).enumerate() {
+        let (error, tries, retried) = S6_SEEN[k];
         let res = f.frames.iter().find(|x| ty(x) == "result");
         let errored: Vec<&str> = f
             .frames
@@ -3520,22 +3547,21 @@ fn judge_s6(runs: &[Failed]) -> Vec<Point> {
                     res.map(|r| r.get("is_error") == Some(&Value::Bool(true))),
                     format!("{:?} {:?}", res.map(sub), res.and_then(|r| r.get("errors"))),
                 ),
-            ),
+            )
+            .part("subtype", Seen::eq(res.map(sub), "success")),
         );
         out.push(
-            Point::new(format!("{name}: an assistant frame with an error field")).part(
-                "error",
-                Seen::is(Some(!errored.is_empty()), format!("{errored:?}")),
-            ),
+            Point::new(format!("{name}: an assistant frame with an error field"))
+                .part(
+                    "error",
+                    Seen::is(Some(!errored.is_empty()), format!("{errored:?}")),
+                )
+                .part("its value", Seen::eq(errored.first().copied(), error)),
         );
         out.push(
-            Point::new(format!("{name}: the CLI tries again by itself")).part(
-                "more than one request",
-                Seen::is(
-                    Some(f.tries > 1),
-                    format!("{} requests, {retries} api_retry frames", f.tries),
-                ),
-            ),
+            Point::new(format!("{name}: the CLI tries again by itself"))
+                .part("requests", Seen::eq(Some(f.tries), tries))
+                .part("api_retry frames", Seen::eq(Some(retries), retried)),
         );
         out.push(
             Point::new(format!(
@@ -3568,19 +3594,22 @@ fn judge_s6(runs: &[Failed]) -> Vec<Point> {
 }
 
 fn counter_s6() -> Vec<Counter> {
+    // The api_retry frames first, then the assistant frame and the result: the last two by
+    // their place from the end.
     let base = || -> Vec<Failed> {
         (0..4)
             .map(|k| Failed {
-                frames: vec![
-                    json!({"type": "system", "subtype": "api_retry"}),
-                    {
-                        let mut a = fr_assistant("m", json!({"type": "text", "text": "API Error"}), None);
-                        a["error"] = json!("rate_limit");
-                        a
-                    },
-                    fr_result("success", true, json!([]), None, (0, 0)),
-                ],
-                tries: 3,
+                frames: std::iter::repeat_n(json!({"type": "system", "subtype": "api_retry"}), S6_SEEN[k].2)
+                    .chain([
+                        {
+                            let mut a = fr_assistant("m", json!({"type": "text", "text": "API Error"}), None);
+                            a["error"] = json!(S6_SEEN[k].0);
+                            a
+                        },
+                        fr_result("success", true, json!([]), None, (0, 0)),
+                    ])
+                    .collect(),
+                tries: S6_SEEN[k].1,
                 next: vec![
                     ("user".into(), format!("FAIL-PROMPT-{k}")),
                     ("assistant".into(), "API Error".into()),
@@ -3598,7 +3627,15 @@ fn counter_s6() -> Vec<Counter> {
             "a plain success",
             NotFound,
             move |b: &mut Vec<Failed>| {
-                b[k].frames[2] = fr_result("success", false, json!([]), None, (0, 0))
+                *b[k].frames.last_mut().unwrap() = fr_result("success", false, json!([]), None, (0, 0))
+            },
+        ));
+        changes.push(ch(
+            n("the turn ends with a result marked an error"),
+            "another subtype",
+            NotFound,
+            move |b: &mut Vec<Failed>| {
+                *b[k].frames.last_mut().unwrap() = fr_result("error_during_execution", true, json!([]), None, (0, 0))
             },
         ));
         changes.push(ch(
@@ -3606,7 +3643,17 @@ fn counter_s6() -> Vec<Counter> {
             "no field",
             NotFound,
             move |b: &mut Vec<Failed>| {
-                b[k].frames[1].as_object_mut().unwrap().remove("error");
+                let at = b[k].frames.len() - 2;
+                b[k].frames[at].as_object_mut().unwrap().remove("error");
+            },
+        ));
+        changes.push(ch(
+            n("an assistant frame with an error field"),
+            "another value",
+            NotFound,
+            move |b: &mut Vec<Failed>| {
+                let at = b[k].frames.len() - 2;
+                b[k].frames[at]["error"] = json!("unknown");
             },
         ));
         changes.push(ch(
@@ -3614,6 +3661,14 @@ fn counter_s6() -> Vec<Counter> {
             "one request",
             NotFound,
             move |b: &mut Vec<Failed>| b[k].tries = 1,
+        ));
+        changes.push(ch(
+            n("the CLI tries again by itself"),
+            "one api_retry frame fewer",
+            NotFound,
+            move |b: &mut Vec<Failed>| {
+                b[k].frames.remove(0);
+            },
         ));
         changes.push(ch(
             n("the failed prompt is in the next model request"),
@@ -4070,6 +4125,14 @@ fn judge_s10(outs: &[String], given: &[String]) -> Vec<Point> {
                 .split(':')
                 .all(|d| p.split(':').any(|q| q == d))
         });
+        let key = ["ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"]
+            .iter()
+            .all(|k| names.contains(k));
+        out.push(
+            Point::new(format!("the key's two names reach the tool's shell, {name}"))
+                .trigger("the tool printed", Seen::is(Some(!names.is_empty()), ""))
+                .part("ANTHROPIC_API_KEY and ANTHROPIC_BASE_URL", Seen::is(Some(key), "")),
+        );
         out.push(
             Point::new(format!("the five reach the tool's shell, {name}"))
                 .trigger("the tool printed", Seen::is(Some(!names.is_empty()), ""))
@@ -4100,6 +4163,8 @@ fn counter_s10() -> Vec<Counter> {
     let given: Vec<String> = [
         "PATH",
         "HOME",
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_BASE_URL",
         "WORKRIVER_AGENT",
         "WORKRIVER_TOKEN",
         "WORKRIVER_HOME",
@@ -4111,6 +4176,8 @@ fn counter_s10() -> Vec<Counter> {
         let mut names: Vec<&str> = vec![
             "PATH",
             "HOME",
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_BASE_URL",
             "WORKRIVER_AGENT",
             "WORKRIVER_TOKEN",
             "WORKRIVER_HOME",
@@ -4140,6 +4207,12 @@ fn counter_s10() -> Vec<Counter> {
             move |b: &mut Vec<String>| {
                 b[k] = b[k].replace("WORKRIVER_TOKEN=wrt_madeup_n30", "WORKRIVER_TOKEN=")
             },
+        ));
+        changes.push(ch(
+            n("the key's two names reach the tool's shell"),
+            "ANTHROPIC_BASE_URL removed",
+            NotFound,
+            move |b: &mut Vec<String>| b[k] = b[k].replacen("ANTHROPIC_BASE_URL ", "", 1),
         ));
         changes.push(ch(
             n("the names the CLI adds to a tool's shell are 2.1.340's"),
@@ -4311,6 +4384,13 @@ fn judge_s11(runs: &[Closed]) -> Vec<Point> {
                 ),
             ),
         );
+        if *name == "a command running" {
+            out.push(
+                Point::new(format!("{name}: the host's TERM ends it, status 143"))
+                    .part("the signals sent", Seen::eq(Some(c.signals.clone()), vec!["TERM"]))
+                    .part("status", Seen::eq(c.exit.code, 143)),
+            );
+        }
         let ran = || Seen::is(c.ran.or(Some(true)), format!("{:?}", c.ran));
         if c.ran.is_some() {
             out.push(
@@ -4373,8 +4453,9 @@ fn counter_s11() -> Vec<Counter> {
     // background child lives on, untied (its environment unreadable).
     let base = move || -> Vec<Closed> {
         let ex = Exit { code: Some(0), signal: None, ms: 300, by_test: false };
+        let termed = Exit { code: Some(143), signal: None, ms: 1200, by_test: false };
         vec![
-            Closed { exit: ex, signals: vec!["TERM"], leader: 100, left: vec![], ran: Some(true), before: vec![sv(101, 101, None)] },
+            Closed { exit: termed, signals: vec!["TERM"], leader: 100, left: vec![], ran: Some(true), before: vec![sv(101, 101, None)] },
             Closed { exit: ex, signals: vec![], leader: 200, left: vec![sv(201, 201, None)], ran: Some(true), before: vec![sv(201, 201, None)] },
             Closed { exit: ex, signals: vec![], leader: 300, left: vec![], ran: None, before: vec![] },
             Closed { exit: ex, signals: vec![], leader: 400, left: vec![], ran: None, before: vec![] },
@@ -4387,6 +4468,8 @@ fn counter_s11() -> Vec<Counter> {
     const TIED: &str = "every survivor is tied, in the CLI's session or carrying WORKRIVER_AGENT";
     let mut changes: Vec<Change<Vec<Closed>>> = vec![
         ch(n(S11_NAMES[0], ENDS), "no signal needed", Found, |b: &mut Vec<Closed>| b[0].signals.clear()),
+        ch(n(S11_NAMES[0], "the host's TERM ends it, status 143"), "KILL needed too", NotFound, |b: &mut Vec<Closed>| b[0].signals.push("KILL")),
+        ch(n(S11_NAMES[0], "the host's TERM ends it, status 143"), "another status", NotFound, |b: &mut Vec<Closed>| b[0].exit.code = Some(0)),
         ch(n(S11_NAMES[0], SESSION), "the leader's", Found, |b: &mut Vec<Closed>| b[0].before[0].session = 100),
         ch(n(S11_NAMES[0], LIVES), "a survivor", NotFound, move |b: &mut Vec<Closed>| b[0].left.push(sv(9, 9, None))),
         ch(n(S11_NAMES[0], LIVES), "it never ran", NotTriggered, |b: &mut Vec<Closed>| b[0].ran = Some(false)),

@@ -927,6 +927,12 @@ const V2_1_340: &[Entry] = &[
     ),
     (
         "s10_tool_environment",
+        "the key's two names reach the tool's shell, at a start",
+        Found,
+        Checked,
+    ),
+    (
+        "s10_tool_environment",
         "the five reach the tool's shell, at a start",
         Found,
         Checked,
@@ -934,6 +940,12 @@ const V2_1_340: &[Entry] = &[
     (
         "s10_tool_environment",
         "the names the CLI adds to a tool's shell are 2.1.340's, at a start",
+        Found,
+        Checked,
+    ),
+    (
+        "s10_tool_environment",
+        "the key's two names reach the tool's shell, at a resume",
         Found,
         Checked,
     ),
@@ -965,6 +977,12 @@ const V2_1_340: &[Entry] = &[
         "s11_host_close",
         "a command running: the CLI ends at the closed input, before TERM",
         NotFound,
+        Checked,
+    ),
+    (
+        "s11_host_close",
+        "a command running: the host's TERM ends it, status 143",
+        Found,
         Checked,
     ),
     (
