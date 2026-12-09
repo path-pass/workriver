@@ -2942,6 +2942,9 @@ fn cases() -> Vec<(&'static str, Test)> {
         ("a11_the_file_request_names_its_item", codex::asks::a11_the_file_request_names_its_item),
         ("q5_q6_a_question", codex::asks::q5_q6_a_question),
         ("r2_refused_on_the_binary", codex::asks::r2_refused_on_the_binary),
+        // auto's denial (14.1.3, commit 7).
+        ("d1_d2_a_denial_answered", codex::asks::d1_d2_a_denial_answered),
+        ("d5_a_review_that_timed_out", codex::asks::d5_a_review_that_timed_out),
         // Last: it reports the largest frame of the run.
         ("m11_largest_frame", m11_largest_frame),
     ]

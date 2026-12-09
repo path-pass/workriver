@@ -20,6 +20,8 @@ enum Kind {
     File,
     Permissions,
     Question,
+    /// A denial by the automatic review ([`super::denied`]): answered by a call of ours.
+    Denied,
 }
 
 impl Kind {
@@ -29,12 +31,13 @@ impl Kind {
             Kind::File => "file",
             Kind::Permissions => "permissions",
             Kind::Question => "question",
+            Kind::Denied => "denied",
         }
     }
 
     /// The kind of a request this adapter opened: the core hands back what it was given.
     fn of(name: &str) -> Kind {
-        [Kind::Command, Kind::File, Kind::Permissions, Kind::Question].into_iter().find(|k| k.name() == name).unwrap_or_else(|| panic!("a request of kind {name:?}, which this adapter never opens"))
+        [Kind::Command, Kind::File, Kind::Permissions, Kind::Question, Kind::Denied].into_iter().find(|k| k.name() == name).unwrap_or_else(|| panic!("a request of kind {name:?}, which this adapter never opens"))
     }
 }
 
@@ -168,12 +171,11 @@ impl Codex {
         self.requests.resolved(id).map(|instance| Fact::Resolved { instance }).into_iter().collect()
     }
 
-    /// The reply to a request this adapter opened, when it can name one call; none is to come.
+    /// The answer to a request this adapter opened: a reply to Codex's request, when it can name
+    /// one call, with none to come; for a `denied` card, a call of ours ([`super::denied`]).
     pub(super) fn reply_to(&mut self, request: &HarnessRequest, payload: &Value, out: &mut Out) -> bool {
-        if !self.requests.reply(request.instance) {
-            return false;
-        }
         let result = match Kind::of(&request.kind) {
+            Kind::Denied => return self.approve(request, payload, out),
             Kind::Command | Kind::File => json!({"decision": payload}),
             Kind::Permissions => payload.clone(),
             // `{<id>: [text, ...]}` as `{answers: {<id>: {answers: [...]}}}` (5.5).
@@ -182,6 +184,9 @@ impl Codex {
                 json!({"answers": answers})
             }
         };
+        if !self.requests.reply(request.instance) {
+            return false;
+        }
         out.write(wire::line(&json!({"id": request.id, "result": result})));
         false
     }

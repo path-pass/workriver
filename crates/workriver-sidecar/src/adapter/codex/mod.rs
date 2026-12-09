@@ -13,10 +13,12 @@
 //!   again (8.2).
 //! - [`requests`]: Codex's requests: the three approvals and a question opened, the rest
 //!   refused at once; `Resolved` at `serverRequest/resolved` (5.5).
+//! - [`denied`]: a denial by the automatic review as a card, its answer a call of ours (5.5).
 //!
 //! Nothing reads the version (14.1.3, "The version"): it is taken from the handshake, recorded
 //! and shown, and no branch asks it.
 
+mod denied;
 mod items;
 mod quota;
 mod requests;
@@ -67,6 +69,7 @@ impl Codex {
             Some(Call::Limits) => self.limits_read(result),
             // Its frame row is what a revert's reply leaves, taken or refused (section 10).
             Some(Call::Revert) => self.reverted(result, out),
+            Some(Call::Approve { instance }) => self.approved(instance, result),
             // A reply to no call of ours: kept as it came.
             None => vec![other(native.clone())],
         }
@@ -84,9 +87,10 @@ impl Codex {
             "error" => self.error(params),
             "thread/compacted" => vec![Fact::Compacted],
             "serverRequest/resolved" => self.resolved(params),
+            "item/autoApprovalReview/completed" => self.reviewed(params, native),
             // Read for nothing, or for what another frame says: the frame row keeps them
             // (4.1). `account/rateLimits/updated` decides nothing (8.2).
-            "thread/started" | "thread/status/changed" | "thread/reverted" | "account/rateLimits/updated" | "thread/settings/updated" | "remoteControl/status/changed" | "mcpServer/startupStatus/updated" | "skills/changed" | "turn/plan/updated" | "item/reasoning/summaryPartAdded" | "warning" | "configWarning" | "deprecationNotice" => Vec::new(),
+            "thread/started" | "thread/status/changed" | "thread/reverted" | "account/rateLimits/updated" | "thread/settings/updated" | "remoteControl/status/changed" | "mcpServer/startupStatus/updated" | "skills/changed" | "turn/plan/updated" | "item/reasoning/summaryPartAdded" | "item/autoApprovalReview/started" | "warning" | "configWarning" | "deprecationNotice" => Vec::new(),
             _ => vec![other(native.clone())],
         }
     }

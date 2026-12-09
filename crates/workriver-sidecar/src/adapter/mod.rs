@@ -259,11 +259,13 @@ impl std::fmt::Debug for Environment {
     }
 }
 
-/// Which adapter runs: one table, harness name to adapter (14.1.3). Empty until the Codex
-/// adapter; the fake is not in it (the tests add it).
+/// Which adapter runs: one table, harness name to adapter (14.1.3). The fake is not in it
+/// (the tests add it).
 pub fn make(harness: &str, launch: &Launch, environment: &Environment) -> Result<Box<dyn Adapter>, String> {
-    let _ = (launch, environment);
-    Err(format!("no adapter for the harness {harness:?}"))
+    match harness {
+        "codex" => Ok(Box::new(codex::Codex::new(launch, environment))),
+        _ => Err(format!("no adapter for the harness {harness:?}")),
+    }
 }
 
 /// The requests an adapter reported, by its own number (14.1.3, rule E; names
@@ -286,6 +288,13 @@ impl Requests {
     pub fn asked(&mut self, id: Value) -> u64 {
         self.last += 1;
         self.owed.push((self.last, id, false));
+        self.last
+    }
+
+    /// A request the adapter made of a notification (Codex's `denied` card): its number, the
+    /// next one. No frame of the harness ends it, so it is owed none.
+    pub fn made(&mut self) -> u64 {
+        self.last += 1;
         self.last
     }
 

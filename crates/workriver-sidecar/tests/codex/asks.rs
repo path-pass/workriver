@@ -1,6 +1,6 @@
-//! The Real cases of the product's requests (sidecar.md 14.1.3, commit 6, "Acceptance": A1, A2,
-//! A5, A8, A11, Q5, Q6, R2): the Codex adapter and the real core on the real binary
-//! ([`super::rig`]), each under the given of the use case its row names.
+//! The Real cases of the product's requests (sidecar.md 14.1.3, "Acceptance"; commit 6: A1, A2,
+//! A5, A8, A11, Q5, Q6, R2; commit 7: D1, D2, D5): the Codex adapter and the real core on the
+//! real binary ([`super::rig`]), each under the given of the use case its row names.
 //!
 //! **The reviewer.** The use cases that make Codex ask its client for an approval (M9, M13 to
 //! M15, M18) start the thread with `approvalsReviewer: "user"`. The product starts every thread
@@ -432,6 +432,94 @@ pub fn judge_r2(name: &str, want: &str, g: &Got) -> Point {
     p
 }
 
+// ---- D1, D2, D5: auto -------------------------------------------------------------------
+
+/// D1 and D2, Real (M20's given, the product's own `auto`: no change of its calls). The
+/// scripted reviewer denies a command. Expected (5.5): a request `denied` with one option
+/// `approve_retry`, a limit, the command, the rationale, the command's item; the agent not
+/// `blocked`. Answered: one call `thread/approveGuardianDeniedAction`, nothing settled at its
+/// write; at its reply `{}` the answer `effect` and the card `answered`. Red: a second option;
+/// the agent blocked; the answer settled at its write; a call Codex refuses.
+pub fn d1_d2_a_denial_answered(case: &Case) {
+    let g = run(case, |_| vec![stream::escalated("call_den", "/bin/echo d1")], "", "", None, |p| {
+        let seq = asked(p, 1)[0];
+        p.give(answer(ANS, 1, seq, "approve_retry"));
+        p.needs("the answer's end", |g| !results(g, ANS).is_empty());
+    });
+    case.point(judge_d1(&g));
+    case.point(judge_d2(&g));
+}
+
+/// The review's `completed` frame of `status`.
+fn review_of<'a>(g: &'a Got, status: &str) -> Option<&'a Value> {
+    g.frames.iter().find(|f| method(f) == "item/autoApprovalReview/completed" && f.pointer("/params/review/status").and_then(Value::as_str) == Some(status))
+}
+
+pub fn judge_d1(g: &Got) -> Point {
+    let name = "D1 a denial is a card: denied, one option, a limit, the command, the rationale, its item; not blocked";
+    let Some(r) = requests(g).into_iter().find(|r| r.body["kind"] == "denied") else { return no_request(name) };
+    let review = review_of(g, "denied").map(|f| &f["params"]);
+    let ids: Vec<&str> = r.body["options"].as_array().map(|o| o.iter().filter_map(|x| x["id"].as_str()).collect()).unwrap_or_default();
+    let item = review.and_then(|v| v["targetItemId"].as_str());
+    let blocked = g.rows.iter().any(|x| x.kind == "state" && x.seq > r.seq && x.body["state"] == "blocked");
+    Point::new(name)
+        .trigger("the request", Seen::Yes(String::new()))
+        .part("one option, approve_retry", Seen::eq(Some(ids), vec!["approve_retry"]))
+        .part("a limit", Seen::is(Some(r.body["expires"].is_string()), format!("{}", r.body["expires"])))
+        .part("the command, as the review names it", Seen::is(Some(r.body["summary"].as_str().is_some_and(|c| c.contains("/bin/echo d1")) && r.body["summary"] == review.map_or(Value::Null, |v| v["action"]["command"].clone())), format!("{}", r.body["summary"])))
+        .part("the rationale", Seen::is(Some(r.body["why"].is_string() && r.body["why"] == review.map_or(Value::Null, |v| v["review"]["rationale"].clone())), format!("{}", r.body["why"])))
+        .part("its item, the command's", Seen::is(Some(item.is_some() && r.body["item"].as_str() == item), format!("{} of {item:?}", r.body["item"])))
+        .part("not blocked", Seen::is(Some(!blocked), ""))
+}
+
+pub fn judge_d2(g: &Got) -> Point {
+    let name = "D2 the answer is one call, settled answered at its reply {}";
+    let Some(r) = requests(g).into_iter().find(|r| r.body["kind"] == "denied") else { return no_request(name) };
+    let seq = seq_of(r);
+    let calls: Vec<&Value> = g.written.iter().filter(|w| w["method"] == "thread/approveGuardianDeniedAction").collect();
+    let reply = calls.first().and_then(|c| g.frames.iter().position(|f| f.get("method").is_none() && f.get("id") == c.get("id")));
+    let s = settled_of(g, seq);
+    Point::new(name)
+        .trigger("the request", Seen::Yes(String::new()))
+        .part("one call", Seen::eq(Some(calls.len()), 1))
+        .part("its reply {}", Seen::eq(reply.map(|i| g.frames[i]["result"].clone()), json!({})))
+        .part("settled answered after its reply was read, once", match (s.as_slice(), reply) {
+            ([(how, at)], Some(i)) => Seen::is(Some(*how == Settled::Answered && *at > i), format!("{how:?} after {at} lines, the reply at {i}")),
+            ([_], None) => Seen::NotSeen("no reply".into()),
+            (s, _) => Seen::No(format!("{s:?}")),
+        })
+        .part("the answer effect", Seen::eq(Some(results(g, ANS)), vec![EntryResult::Effect]))
+}
+
+/// D5, Real (M21's given): a review that times out (its limit 1 s in the temporary
+/// configuration). Expected: a notice the user sees, no request. Red: a card for `timedOut`.
+pub fn d5_a_review_that_timed_out(case: &Case) {
+    let q = stream::Queue::new();
+    let gate = stream::Gate::new();
+    q.push_review(stream::held("resp_review_held", gate.clone(), vec![]));
+    let (_s, home) = run_stream(case, q.script(), "", "", "[auto_review]\ntimeout_ms = 1000");
+    q.push(stream::items("resp_ask", vec![stream::escalated("call_to", "/bin/echo d5")]));
+    let mut p = Product::start(case, &home, launch(case, &home, 1, None, None), &home.root.join("output.sqlite"));
+    p.needs("up", |g| g.rows.iter().any(|r| r.kind == "launch"));
+    p.give(prompt("act-d5", 1, "go"));
+    p.until(super::STEP, turn_ended);
+    gate.release();
+    p.until(Duration::from_secs(2), |_| false);
+    case.point(judge_d5(&p.close()));
+}
+
+pub fn judge_d5(g: &Got) -> Point {
+    let name = "D5 a review that timed out is a notice, no request";
+    if review_of(g, "timedOut").is_none() {
+        let why = if turn_ended(g) { Seen::No("the turn ended with no review timed out".into()) } else { Seen::NotSeen("none".into()) };
+        return Point::new(name).trigger("the review timed out", why).part("-", Seen::NotSeen(String::new()));
+    }
+    Point::new(name)
+        .trigger("the review timed out", Seen::Yes(String::new()))
+        .part("a notice the user sees", Seen::is(Some(of_kind(g, "notice").iter().any(|n| n.body["show"] == true && n.body["text"].as_str().is_some_and(|t| t.contains("/bin/echo d5")))), ""))
+        .part("no request", Seen::is(Some(requests(g).is_empty()), ""))
+}
+
 // ---- the counter rows -------------------------------------------------------------------
 
 fn pending_settled(request: u64, how: Settled) -> ToDaemon {
@@ -614,5 +702,34 @@ pub fn counters() -> Vec<crate::Counter> {
             row("r2", n, "the item completed", base, r2(good, 1, false, "completed"), NotFound);
         }
     }
+    // D1, D2, D5.
+    let review = |status: &str| json!({"method": "item/autoApprovalReview/completed", "params": {"targetItemId": "call_den", "action": {"command": "/bin/zsh -c '/bin/echo d1'"}, "review": {"status": status, "rationale": "Scripted refusal."}}});
+    let card = |options: Value, item: &str| made_row(3, "request", json!({"request": 3, "kind": "denied", "options": options, "expires": "2026-12-10T00:01:00Z", "summary": "/bin/zsh -c '/bin/echo d1'", "why": "Scripted refusal.", "item": item}), None);
+    let one = json!([{"id": "approve_retry"}]);
+    let n = "D1 a denial is a card: denied, one option, a limit, the command, the rationale, its item; not blocked";
+    let d1 = |rows: Vec<Row>| judge_d1(&made(vec![review("denied")], vec![], rows, vec![], false)).verdict();
+    let base = d1(vec![card(one.clone(), "call_den"), made_row(4, "state", json!({"state": "working"}), None)]);
+    row("d1", n, "a second option", base, d1(vec![card(json!([{"id": "approve_retry"}, {"id": "decline"}]), "call_den")]), NotFound);
+    row("d1", n, "another item", base, d1(vec![card(one.clone(), "call_other")]), NotFound);
+    row("d1", n, "blocked (holds)", base, d1(vec![card(one, "call_den"), made_row(4, "state", json!({"state": "blocked"}), None)]), NotFound);
+    let n = "D2 the answer is one call, settled answered at its reply {}";
+    let d2 = |calls: usize, reply: Value, at: usize, how: Settled| {
+        let written: Vec<Value> = (0..calls).map(|k| json!({"id": 9 + k, "method": "thread/approveGuardianDeniedAction"})).collect();
+        let mut g = made(vec![review("denied"), json!({"id": 9, "result": reply})], written, vec![made_row(3, "request", json!({"request": 3, "kind": "denied"}), None)], vec![pending_settled(3, how), ended(ANS, EntryResult::Effect)], false);
+        g.sent_at = vec![at, at];
+        judge_d2(&g).verdict()
+    };
+    let base = d2(1, json!({}), 2, Settled::Answered);
+    row("d1", n, "two calls", base, d2(2, json!({}), 2, Settled::Answered), NotFound);
+    row("d1", n, "settled at its write", base, d2(1, json!({}), 1, Settled::Answered), NotFound);
+    row("d1", n, "withdrawn", base, d2(1, json!({}), 2, Settled::Withdrawn), NotFound);
+    row("d1", n, "another result", base, d2(1, json!({"x": 1}), 2, Settled::Answered), NotFound);
+    let n = "D5 a review that timed out is a notice, no request";
+    let d5 = |rows: Vec<Row>| judge_d5(&made(vec![review("timedOut")], vec![], rows, vec![], false)).verdict();
+    let notice = made_row(2, "notice", json!({"text": "timed out: /bin/echo d5", "show": true}), None);
+    let base = d5(vec![notice.clone()]);
+    row("d5", n, "a card for timedOut", base, d5(vec![notice, made_row(3, "request", json!({"request": 3}), None)]), NotFound);
+    row("d5", n, "no notice", base, d5(vec![]), NotFound);
+    row("d5", n, "no review timed out", base, judge_d5(&made(vec![review("denied")], vec![], vec![], vec![], false)).verdict(), Unknown);
     out
 }

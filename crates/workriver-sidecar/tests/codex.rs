@@ -1384,3 +1384,123 @@ fn the_two_tables_of_5_5() {
     s.sort();
     assert_eq!(s, [(a, "gone".to_owned()), (b, "gone".to_owned())]);
 }
+
+// ---- auto: a denial as a card (5.5; 14.1.3, commit 7) -----------------------------------
+
+/// `item/autoApprovalReview/completed` of `status` for a command of `turn`, as 0.174.0 sent it
+/// (M20's shape).
+fn review(status: &str, turn: &str) -> Value {
+    nf("item/autoApprovalReview/completed", json!({"threadId": "th1", "turnId": turn, "reviewId": "rev-1", "targetItemId": "call_den", "startedAtMs": 10, "completedAtMs": 20, "decisionSource": "agent",
+        "review": {"status": status, "riskLevel": "low", "userAuthorization": "low", "rationale": "Scripted refusal."},
+        "action": {"type": "command", "source": "unifiedExec", "command": "/bin/echo m20", "cwd": "/work"}}))
+}
+
+/// The call M20 measured accepted: the assessment as the terminal builds it.
+fn approve_call() -> Value {
+    json!({"threadId": "th1", "event": {"id": "rev-1", "turn_id": "t1", "started_at_ms": 10, "completed_at_ms": 20, "status": "denied", "decision_source": "agent",
+        "action": {"type": "command", "source": "unified_exec", "command": "/bin/echo m20", "cwd": "/work"}, "risk_level": "low", "user_authorization": "low", "rationale": "Scripted refusal."}})
+}
+
+/// D1 (Lines; M20's shape). A denial is a request that holds nothing: kind `denied`, one option
+/// `approve_retry`, a minute's limit, the command, the rationale, the target item; the agent
+/// stays `working`. Red: a second option; `holds` true; no limit.
+#[test]
+fn d1_a_denial_is_a_card_that_holds_nothing() {
+    let mut l = rig(launch(None, None));
+    l.running("t1");
+    let effects = l.line(review("denied", "t1"));
+    let req = &l.requests()[0];
+    assert_eq!((req["kind"].as_str(), req["item"].as_str(), req["summary"].as_str(), req["why"].as_str(), req["why_kind"].as_str()), (Some("denied"), Some("call_den"), Some("/bin/echo m20"), Some("Scripted refusal."), Some("auto_review")));
+    let ids: Vec<&str> = req["options"].as_array().unwrap().iter().map(|o| o["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["approve_retry"]);
+    assert!(req["expires"].is_string(), "a limit: {req}");
+    assert!(effects.iter().any(|e| matches!(e, Effect::SetTimer(Timer::Request(s), d) if *s == l.seq(0) && *d == Duration::from_secs(60))), "{effects:?}");
+    assert_eq!(l.last_state(), "working");
+    // `item/autoApprovalReview/started`, and a review approved: nothing.
+    l.line(nf("item/autoApprovalReview/started", json!({"threadId": "th1", "turnId": "t1"})));
+    l.line(review("approved", "t1"));
+    assert_eq!(l.requests().len(), 1);
+    assert!(l.rows("other").is_empty());
+}
+
+/// D2 (Lines; M20's shapes). The answer is a call of ours, built as the terminal builds it:
+/// nothing settled at its write; its reply `{}` is `Resolved`: `effect`, `settled` `answered`.
+/// D3: the same answer given again writes no second call (the core's rule; X5 on the binary).
+/// Red: the answer settled at its write; the notice's body sent unchanged; a second call.
+#[test]
+fn d2_d3_the_answer_is_a_call_settled_at_its_reply() {
+    let mut l = rig(launch(None, None));
+    l.running("t1");
+    l.line(review("denied", "t1"));
+    let seq = l.seq(0);
+    l.answer("ok", seq, "approve_retry");
+    let calls = l.calls("thread/approveGuardianDeniedAction");
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0]["params"], approve_call());
+    l.r.wrote("ok");
+    assert_eq!(l.state("ok"), "begun", "a reply is to come");
+    assert!(l.settled().is_empty());
+    l.answer("ok", seq, "approve_retry");
+    assert_eq!(l.calls("thread/approveGuardianDeniedAction").len(), 1, "D3: one call");
+    l.reply("thread/approveGuardianDeniedAction", json!({}));
+    assert_eq!(l.state("ok"), "effect");
+    assert_eq!(l.settled(), [(seq, "answered".to_owned())]);
+    l.answer("ok", seq, "approve_retry");
+    assert_eq!(l.calls("thread/approveGuardianDeniedAction").len(), 1, "D3: one call after the reply too");
+}
+
+/// D4 (Lines; M20's refusal). An error reply to the call is `AnswerRefused`: the answer
+/// `refused`, the card `withdrawn`, Codex's words a notice. Red: "in doubt" for an error.
+#[test]
+fn d4_an_error_reply_is_refused() {
+    let mut l = rig(launch(None, None));
+    l.running("t1");
+    l.line(review("denied", "t1"));
+    let seq = l.seq(0);
+    l.answer("no", seq, "approve_retry");
+    l.r.wrote("no");
+    l.error("thread/approveGuardianDeniedAction", "unknown variant `unifiedExec`");
+    assert_eq!(l.state("no"), "not_done:refused");
+    assert_eq!(l.settled(), [(seq, "withdrawn".to_owned())]);
+    assert!(l.notices().iter().any(|n| n["text"].as_str().is_some_and(|t| t.contains("unknown variant `unifiedExec`")) && n["show"] == true), "{:?}", l.notices());
+}
+
+/// D4 (Lines): a card nobody answers is `withdrawn` at its limit, nothing written.
+#[test]
+fn d4_a_card_nobody_answers_is_withdrawn_at_its_limit() {
+    let mut l = rig(launch(None, None));
+    l.running("t1");
+    l.line(review("denied", "t1"));
+    let seq = l.seq(0);
+    let before = l.r.written.len();
+    l.r.later(Duration::from_secs(60));
+    l.r.step(Input::Timer(Timer::Request(seq)));
+    assert_eq!(l.settled(), [(seq, "withdrawn".to_owned())]);
+    assert_eq!(l.r.written.len(), before);
+    l.answer("late", seq, "approve_retry");
+    assert!(l.calls("thread/approveGuardianDeniedAction").is_empty());
+}
+
+/// D5 (Lines; M21's shape). A review that timed out is a notice the user sees, no request.
+/// Red: a card for `timedOut`.
+#[test]
+fn d5_a_review_that_timed_out_is_a_notice() {
+    let mut l = rig(launch(None, None));
+    l.running("t1");
+    l.line(review("timedOut", "t1"));
+    assert!(l.requests().is_empty());
+    assert!(l.notices().iter().any(|n| n["text"].as_str().is_some_and(|t| t.contains("/bin/echo m20")) && n["show"] == true), "{:?}", l.notices());
+}
+
+/// The adapters' table has `codex`, and nothing else (14.1.3, commit 7): it is the Codex
+/// adapter, which starts with `initialize`.
+#[test]
+fn the_table_has_codex() {
+    let l = launch(None, None);
+    let mut a = workriver_sidecar::adapter::make("codex", &l, &environment()).expect("codex is in the table");
+    let mut out = workriver_sidecar::adapter::Out::default();
+    a.begin(&mut out);
+    let first: Value = serde_json::from_slice(&out.writes[0]).unwrap();
+    assert_eq!(first["method"], "initialize");
+    assert!(workriver_sidecar::adapter::make("claude", &l, &environment()).is_err());
+}

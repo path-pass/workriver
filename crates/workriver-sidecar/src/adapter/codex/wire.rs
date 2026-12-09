@@ -18,6 +18,8 @@ pub(super) enum Call {
     Interrupt,
     Limits,
     Revert,
+    /// The answer to a `denied` card, request `instance` (5.5).
+    Approve { instance: u64 },
 }
 
 #[derive(Debug, Default)]
