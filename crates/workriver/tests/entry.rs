@@ -3075,6 +3075,10 @@ fn the_user_reads_what_became_of_each_message_sent_to_an_agent() {
     let raw = w.n.raw();
     raw.execute("UPDATE agent SET state = 'working' WHERE id = ?1", workriver_store::rusqlite::params![worker.id.as_str()]).unwrap();
     raw.execute("UPDATE delivery SET state = 'begun', begun_at = '2026-01-01T00:00:00Z' WHERE thing_id = ?1", workriver_store::rusqlite::params![sent[0].as_str()]).unwrap();
+    // Each waiting row's own time, known: what "since" says of it.
+    for (id, at) in [(&sent[1], "2026-01-01T00:01:00Z"), (&sent[2], "2026-01-01T00:02:00Z")] {
+        raw.execute("UPDATE delivery SET created_at = ?2 WHERE thing_id = ?1", workriver_store::rusqlite::params![id.as_str(), at]).unwrap();
+    }
     let said = |caller: &Calling| -> Vec<Option<Said>> {
         let items = w.n.b.read(|v| {
             let scope = workriver::access::chat::scope(&caller.principal(v)?)?;
@@ -3085,17 +3089,15 @@ fn the_user_reads_what_became_of_each_message_sent_to_an_agent() {
         sent.iter().map(|id| items.iter().find(|m| &m.message.id == id).expect("in its channel").delivery.clone()).collect()
     };
     let mine = said(&w.user);
-    let waiting = |n: Option<Said>| n.expect("a delivery").since;
     let message = |word, beside, since, take_back| Some(Said { kind: workriver::delivery::Kind::Message, agent: worker.id.clone(), word, reason: None, beside, since, take_back });
     assert_eq!(
         mine,
         vec![
             message(Word::InProgress, None, Some("2026-01-01T00:00:00Z".into()), None),
-            message(Word::NotDelivered, Some(Beside::Place(1)), waiting(mine[1].clone()), Some(TakeBack::Offered)),
-            message(Word::NotDelivered, Some(Beside::Place(2)), waiting(mine[2].clone()), Some(TakeBack::Asked)),
+            message(Word::NotDelivered, Some(Beside::Place(1)), Some("2026-01-01T00:01:00Z".into()), Some(TakeBack::Offered)),
+            message(Word::NotDelivered, Some(Beside::Place(2)), Some("2026-01-01T00:02:00Z".into()), Some(TakeBack::Asked)),
         ]
     );
-    assert!(mine[1].as_ref().unwrap().since.is_some());
     // Its harness cannot be used: beside the state last stated, begun and waiting alike.
     raw.execute("UPDATE agent SET unusable_reason = 'quota', unusable_since = '2026-01-02T00:00:00Z' WHERE id = ?1", workriver_store::rusqlite::params![worker.id.as_str()]).unwrap();
     let unusable = Some(Beside::Unusable { reason: "quota".into(), since: std::time::UNIX_EPOCH + Duration::from_secs(1_767_312_000) });
