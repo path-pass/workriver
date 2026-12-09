@@ -379,7 +379,6 @@ impl Port for Sqlite {
 
     fn mention_place_after(&self, _: Own, view: &View<'_>, from: MentionFrom<'_>) -> Result<Option<MentionPlace>, Fault> {
         let (sql, args): (String, Vec<Value>) = match from {
-            MentionFrom::Start => (format!("SELECT {PLACE} FROM message INDEXED BY message_unread WHERE {UNREAD} ORDER BY {PLACE} LIMIT 1"), vec![]),
             MentionFrom::Project(p) => (format!("SELECT {PLACE} FROM message INDEXED BY message_unread WHERE {UNREAD} AND project_id = ?1 ORDER BY {PLACE} LIMIT 1"), vec![text(p.as_str())]),
             MentionFrom::After(at) => (mention_after_sql(at.channel.intent.is_some(), at.root.is_some()), mention_after_args(at)),
         };

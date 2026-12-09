@@ -525,11 +525,13 @@ const IMPLEMENTATIONS: &str = "SELECT id, intent_id, no, line_id, kind, title, t
             asked_harness, asked_model, ran_model, delivery_message_id, result, answer_id
      FROM task WHERE line_id = ?1 AND kind = 'implement' ORDER BY no, id";
 
-/// Every gate waiting for the user, oldest first: those of intents under way.
+/// Every gate waiting for the user, oldest first: those of intents under way in the projects
+/// of the list `?1`.
 const WAITING_GATES: &str = "SELECT t.id, t.intent_id, t.no, t.line_id, t.kind, t.title, t.text, t.state, t.agent_id, t.blind, t.thread_root, t.reviews,
             t.reviewed_sha, t.cause, t.asked_harness, t.asked_model, t.ran_model, t.delivery_message_id, t.result, t.answer_id, t.updated_at
      FROM task t INDEXED BY task_gate_waiting JOIN intent i ON i.id = t.intent_id
-     WHERE t.kind = 'gate' AND t.state = 'waiting' AND i.state IN ('draft', 'delegated') ORDER BY t.updated_at, t.id";
+     WHERE t.kind = 'gate' AND t.state = 'waiting' AND i.state IN ('draft', 'delegated')
+       AND i.project_id IN (SELECT value FROM json_each(?1)) ORDER BY t.updated_at, t.id";
 
 /// What follows each intent of a list: per (intent, follower), whether it supersedes it.
 const FOLLOWERS: &str = "SELECT j.value, i.id, i.supersedes IS j.value FROM json_each(?1) j JOIN intent i ON i.supersedes = j.value OR i.split_from = j.value
@@ -928,8 +930,8 @@ impl Port for Sqlite {
         all(view, TASK_COUNTS, [intent.as_str()], count_row, task_count)
     }
 
-    fn waiting_gates(&self, _: Own, view: &View<'_>) -> Result<Vec<WaitingGate>, Fault> {
-        all(view, WAITING_GATES, [], gate_row, waiting_gate)
+    fn waiting_gates(&self, _: Own, view: &View<'_>, projects: &[ProjectId]) -> Result<Vec<WaitingGate>, Fault> {
+        all(view, WAITING_GATES, [json(projects)], gate_row, waiting_gate)
     }
 
     fn unsettled_task(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Option<Task>, Fault> {
@@ -1149,7 +1151,8 @@ mod tests {
         }
         // The gates waiting are read whole: the partial index holds them and nothing else,
         // in the order they are read; each one's intent by its key.
-        assert_eq!(plan(WAITING_GATES, &[]), ["SCAN t USING INDEX task_gate_waiting", "SEARCH i USING INDEX sqlite_autoindex_intent_1 (id=?)"]);
+        let plan_of_gates = plan(WAITING_GATES, &[&one]);
+        assert_eq!(plan_of_gates[..2], ["SCAN t USING INDEX task_gate_waiting", "SEARCH i USING INDEX sqlite_autoindex_intent_1 (id=?)"], "{plan_of_gates:?}");
     }
 
     #[test]

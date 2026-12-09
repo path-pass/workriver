@@ -34,7 +34,7 @@ mod store;
 pub use posts::ChatPosts;
 pub use store::{Evidence, Finding, FindingState, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Phase, StartBy, Task, TaskState, Team, TeamState, WaitingGate};
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use store::{Own, Port};
 use workriver_unit::{Backend, Fault, FaultKind, Read};
@@ -1661,11 +1661,11 @@ pub fn task_counts<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, i
     Ok(b.task_counts(O, view, &intent.id)?)
 }
 
-/// Every gate waiting for the user, oldest first: those of intents under way (page.md 7.2;
-/// one read for "needs you" and the numbers). Its caller authorized the read: it is the
-/// user's alone.
-pub fn waiting_gates<B: WorkStore>(b: &B, view: &B::View<'_>) -> Result<Vec<WaitingGate>, Fault> {
-    b.waiting_gates(O, view)
+/// Every gate waiting for the user, oldest first: those of intents under way in these
+/// projects, the open ones (page.md 7.2; one read for "needs you" and the numbers). Its
+/// caller authorized the read: it is the user's alone.
+pub fn waiting_gates<B: WorkStore>(b: &B, view: &B::View<'_>, projects: &BTreeSet<ProjectId>) -> Result<Vec<WaitingGate>, Fault> {
+    b.waiting_gates(O, view, &projects.iter().cloned().collect::<Vec<_>>())
 }
 
 /// The intents of these ids, without a caller: what `views` counts by (its caller authorized

@@ -58,6 +58,13 @@ fn the_user(view: &View<'_>, c: &Caller<'_, Sqlite>) -> Result<Scope, Error> {
     access::chat::scope(&p)
 }
 
+/// The projects whose things wait for the user: the open ones. What waits in an archived
+/// project is in no row and no number (decided by the user 2026-12-09); archiving is not
+/// refused for it.
+pub fn open(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>) -> Result<BTreeSet<ProjectId>, Error> {
+    Ok(projects::open_projects(b, view, c)?.into_iter().map(|p| p.id).collect())
+}
+
 /// The intents of `ids`, by id: a fault when one is not here, since what names it is.
 fn intents_of(b: &Sqlite, view: &View<'_>, mut ids: Vec<IntentId>) -> Result<BTreeMap<IntentId, Intent>, Error> {
     ids.sort();
@@ -96,7 +103,8 @@ fn signed_out(a: &Agent) -> Result<(String, SystemTime), Fault> {
 /// `needs` (page.md 7.2, 14.1): the user's.
 pub fn needs(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, chat: &Chat<Sqlite>, c: &Caller<'_, Sqlite>, limit: u32) -> Result<Needs, Error> {
     let scope = the_user(view, c)?;
-    let waiting = work::waiting_gates(b, view)?;
+    let open = open(b, view, c)?;
+    let waiting = work::waiting_gates(b, view, &open)?;
     let intents = intents_of(b, view, waiting.iter().map(|g| g.task.intent.clone()).collect())?;
     let mut gates = Vec::new();
     for g in waiting {
@@ -107,7 +115,7 @@ pub fn needs(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, cha
         };
         gates.push(Gate { name: super::names::task_name(intent.no, g.task.no), project: intent.project.clone(), line, since: g.since, task: g.task });
     }
-    let unread = chat.unread_messages(view, &scope, Within::All, None, limit)?;
+    let unread = chat.unread_messages(view, &scope, Within::Projects(open), None, limit)?;
     let messages = super::messages(b, view, others, c, unread.messages)?;
     Ok(Needs { gates, messages, next: unread.next, sign_in: sign_ins(b, view, c)? })
 }
@@ -138,11 +146,12 @@ impl Counts {
     }
 }
 
-/// The needs-you numbers of every project and intent, for the user.
-pub fn counts(b: &Sqlite, view: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, Sqlite>) -> Result<Counts, Error> {
+/// The needs-you numbers of the open projects (`open`, as [`open`] reads them) and their
+/// intents, for the user.
+pub fn counts(b: &Sqlite, view: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, Sqlite>, open: &BTreeSet<ProjectId>) -> Result<Counts, Error> {
     let scope = the_user(view, c)?;
-    let gates = work::waiting_gates(b, view)?;
-    let unread = chat.unread(view, &scope)?;
+    let gates = work::waiting_gates(b, view, open)?;
+    let unread = chat.unread(view, &scope, open)?;
     let named = gates.iter().map(|g| g.task.intent.clone()).chain(unread.iter().filter_map(|u| match &u.place.channel {
         Channel::Intent(i) => Some(i.clone()),
         Channel::Project(_) => None,

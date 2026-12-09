@@ -3066,6 +3066,61 @@ fn a_gate_of_an_abandoned_intent_needs_nobody() {
     assert_eq!(ended + 1, whole(&s, &format!("/api/projects/{p}/intents?state=ended"), &user).len() as u64);
 }
 
+/// What waits in an archived project is in no row and no number (decided by the user
+/// 2026-12-09; archiving is not refused): a project with a gate and unread messages is
+/// archived, and "needs you", the other project's sum and the unread list lose them. A needs
+/// page that ended inside it hands over to `GET /api/unread` with the open projects' rows,
+/// none lost and none twice.
+#[test]
+fn what_waits_in_an_archived_project_needs_nobody() {
+    let fx = Fx::with(|w, team, _| {
+        let place = workriver_chat::Place::main(workriver_chat::Channel::Intent(team.intent.clone()));
+        let other: String = w.n.raw().query_row("SELECT id FROM project WHERE title = 'ended'", [], |r| r.get(0)).unwrap();
+        let there = workriver_chat::Place::main(workriver_chat::Channel::Project(ProjectId::parse(&other).unwrap()));
+        let system = workriver_chat::Scope { who: workriver_chat::Who::System, read: workriver_chat::Places::All, post: workriver_chat::Places::All };
+        w.n.b
+            .write(|u| -> Result<(), workriver::access::Error> {
+                let v = <workriver_store::Sqlite as Backend>::view(u);
+                let scope = workriver::access::chat::scope(&team.tl.principal(v)?)?;
+                for k in 1..=2 {
+                    w.n.chat.post_quiet(u, &scope, place.clone(), &format!("here {k}"), workriver_chat::Quiet::Human, None)?;
+                    w.n.chat.post_quiet(u, &system, there.clone(), &format!("there {k}"), workriver_chat::Quiet::Human, None)?;
+                }
+                Ok(())
+            })
+            .unwrap();
+    });
+    let (fx, s, user) = serve_fx(fx);
+    let (p, other) = (fx.w.project.as_str(), fx.ended_project.as_str());
+    assert!(p < other, "the unread list's order: the archived project first");
+    let others_need = || ok(get(s.port, &format!("/api/projects/{other}/sidebar"), &user))["others_need"].clone();
+    let in_other = || walk(&s, "/api/unread", &user, 200).iter().filter(|m| m["project"] == json!(other)).count();
+    let gates = ok(get(s.port, "/api/needs", &user))["gates"].clone();
+    assert_eq!(gates.as_array().unwrap().len(), 1, "{gates}");
+    assert_ne!(others_need(), json!(0));
+    assert_eq!(in_other(), 2);
+    // A first page that ends inside the project, then the project archived.
+    let first = ok(get(s.port, "/api/needs?limit=1", &user))["messages"].clone();
+    assert_eq!(first["items"][0]["project"], json!(p), "{first}");
+    let next = first["next"].as_str().expect("more remains").to_string();
+    ok(post(s.port, &format!("/api/projects/{p}/archive"), &user, &json!({})));
+    let needs = ok(get(s.port, "/api/needs", &user));
+    assert_eq!(needs["gates"], json!([]));
+    assert!(needs["messages"]["items"].as_array().unwrap().iter().all(|m| m["project"] == json!(other)), "{needs}");
+    assert_eq!(others_need(), json!(0));
+    assert!(ok(get(s.port, "/api/projects", &user))["items"].as_array().unwrap().iter().all(|r| r["id"] != json!(p)));
+    let after = walk(&s, "/api/unread", &user, 200);
+    assert_eq!(texts(&after), ["there 1", "there 2"], "the open projects' rows only");
+    let mut rest = Vec::new();
+    let mut at = Some(next);
+    while let Some(a) = at {
+        let page = ok(get(s.port, &format!("/api/unread?limit=1&after={a}"), &user));
+        rest.extend(page["items"].as_array().unwrap().iter().cloned());
+        at = page["next"].as_str().map(str::to_string);
+    }
+    assert_eq!(rest, after, "the rest, whole and once");
+}
+
 /// What became of a message the user sent to an agent (R24, page.md section 9) is part of the
 /// message for the user alone: the word, beside a waiting message its place among those that
 /// wait (behind the one in progress), "take back" on a waiting one and "asked" once asked; in

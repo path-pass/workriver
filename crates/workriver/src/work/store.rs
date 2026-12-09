@@ -302,8 +302,9 @@ pub trait Port: Backend {
     /// How many of an intent's tasks are in each state, the states it has.
     fn task_counts(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<(TaskState, i64)>, Fault>;
     /// Every gate that waits for the user, with since when, oldest first: the waiting gates of
-    /// intents under way (an abandoned or finished intent's gate waits for nobody).
-    fn waiting_gates(&self, own: Own, view: &Self::View<'_>) -> Result<Vec<WaitingGate>, Fault>;
+    /// intents under way (an abandoned or finished intent's gate waits for nobody) in these
+    /// projects.
+    fn waiting_gates(&self, own: Own, view: &Self::View<'_>, projects: &[ProjectId]) -> Result<Vec<WaitingGate>, Fault>;
     /// The first task of an intent, by number, that is not delivered, dropped or answered.
     /// Needs: read in a unit, no other unit adds or reopens one before it commits (`team
     /// finish`).

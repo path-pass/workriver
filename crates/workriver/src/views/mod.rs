@@ -64,7 +64,7 @@ pub struct Projects {
 
 pub fn projects(b: &Sqlite, view: &View<'_>, chat: &workriver_chat::Chat<Sqlite>, c: &Caller<'_, Sqlite>) -> Result<Projects, Error> {
     let open = projects::open_projects(b, view, c)?;
-    let counts = needs::counts(b, view, chat, c)?;
+    let counts = needs::counts(b, view, chat, c, &open.iter().map(|p| p.id.clone()).collect())?;
     let items = open
         .into_iter()
         .map(|project| {
@@ -85,7 +85,7 @@ pub struct Sidebar {
 }
 
 pub fn sidebar(b: &Sqlite, view: &View<'_>, chat: &workriver_chat::Chat<Sqlite>, c: &Caller<'_, Sqlite>, project: &ProjectId) -> Result<Sidebar, Error> {
-    let counts = needs::counts(b, view, chat, c)?;
+    let counts = needs::counts(b, view, chat, c, &needs::open(b, view, c)?)?;
     let intents = work::intents_of(b, view, c, project, Some(work::Phase::UnderWay))?.into_iter().map(|i| {
         let n = counts.of_intent(&i.id);
         (i, n)

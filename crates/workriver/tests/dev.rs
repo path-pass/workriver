@@ -1476,7 +1476,8 @@ fn chats_reads_on_the_longest_channel() {
     let upto = b.read(|v| Ok::<_, workriver_chat::Error>(chat.read(v, &scope, place.clone(), None, 1)?.upto)).unwrap();
     let at_end = median(&|| read(&|v| Ok(chat.read_after(v, &scope, place.clone(), upto.clone(), 50)?.messages.len())));
     eprintln!("catching up with nothing new (after the first page's upto): {:?}", at_end.0);
-    for (what, within) in [("all", Within::All), ("the longest channel", Within::Place(place.clone()))] {
+    let projects = b.read(|v| Ok::<_, workriver_chat::Error>(workriver::projects::open_projects_here(&*b, v)?.into_iter().map(|p| p.id).collect())).unwrap();
+    for (what, within) in [("every open project", Within::Projects(projects)), ("the longest channel", Within::Place(place.clone()))] {
         let rows = median(&|| read(&|v| Ok(chat.unread_messages(v, &scope, within.clone(), None, 50)?.messages.len())));
         eprintln!("unread rows, first page of 50, {what}: {:?} for {} rows", rows.0, rows.1);
     }

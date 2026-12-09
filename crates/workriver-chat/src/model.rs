@@ -1,6 +1,7 @@
 //! Chat's terms (chat.md sections 1 to 5): places, who acts, recipients, turns, and what a
 //! read returns. No storage in here.
 
+use std::collections::BTreeSet;
 use std::fmt;
 
 pub use workriver_unit::{AgentId, IntentId, MachineId, MessageId, ProjectId, Read};
@@ -290,7 +291,9 @@ pub enum Within {
     Place(Place),
     /// One project: its channel and its intents' channels, with their threads.
     Project(ProjectId),
-    All,
+    /// These projects, each as [`Within::Project`]: the user's every place is the open
+    /// projects' (page.md 7.2, decided by the user 2026-12-09).
+    Projects(BTreeSet<ProjectId>),
 }
 
 /// Where a page of unread rows goes on from: the place and `pos` of the last row given;

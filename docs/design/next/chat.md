@@ -159,6 +159,9 @@ stored as empty text when absent). `upto` (a `pos`).
   `message(project_id, intent_id, thread_root, pos) WHERE recipient = 'human'`.
 - **A read position never moves back**: a mark-read below the stored `upto` changes nothing.
 - Only the user has a read position.
+- **Unread is counted and listed over the projects asked for** (section 4: `unread`,
+  `Within::Projects`): each project's places in the index's order, a seek to each
+  project's first place, so a project not asked for is not visited.
 
 ## 4. The interface **[one-way]**
 
@@ -228,7 +231,8 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
     pub fn full(&self, read: &B::View<'_>, scope: &Scope, message: MessageId) -> Result<Message>;
     /// Several messages by id, each as a page gives it: a long one as its beginning.
     pub fn beginnings(&self, read: &B::View<'_>, scope: &Scope, messages: &[MessageId]) -> Result<Vec<Message>>;
-    pub fn unread(&self, read: &B::View<'_>, scope: &Scope) -> Result<Vec<Unread>>;
+    /// The user's unread messages in these projects, per place that has any.
+    pub fn unread(&self, read: &B::View<'_>, scope: &Scope, projects: &BTreeSet<ProjectId>) -> Result<Vec<Unread>>;
 }
 ```
 
@@ -303,8 +307,13 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
   because its tag binds it to its list, channel and thread (`http/wire.rs`, page.md 21.2 rule 4).
 - **`unread_messages`**: the user's alone (`NotTheUser` otherwise; permissions.md R15:
   which messages those are). `within` is one place (`Within::Place`), one project
-  (`Within::Project`: its channel and its intents' channels, with their threads) or
-  everything (`Within::All`). Which messages: what `unread` counts, the messages to the user
+  (`Within::Project`: its channel and its intents' channels, with their threads) or a set
+  of projects, each as one (`Within::Projects`). There is no "everything": chat knows no
+  project's state, and the user's every place is the open projects' (page.md 7.2, decided
+  by the user 2026-12-09), a set its caller reads and passes; `unread` counts over such a
+  set too. A position in a project that is no longer in the set goes on after it (its
+  rows are not the set's now), where one project's position in another is refused
+  (`WrongWay`). Which messages: what `unread` counts, the messages to the user
   after the user's read position. **Each is read as any message (R14)**: one the scope may
   not read is left out. The order is the unread index's own key: project, intent, thread
   root, `pos`; so by conversation (a channel, then its threads), oldest first inside one,

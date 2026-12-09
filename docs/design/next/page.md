@@ -234,6 +234,9 @@ are listed (decision 101).
   its words ("进行中的 intent 5");
   and its **needs-you number** (below) over the project channel and all its intents, so
   nothing that needs the user is hidden by being one level down.
+- **What waits in an archived project is in no number** (decided by the user 2026-12-09):
+  not in its row, which level one does not have, and not in the other projects' sum of
+  level two. Archiving is not refused for it.
 - **A click on a project enters it** (level two) and picks it: the middle shows the
   project (section 6.1), the right its channel (the user, 2026-12-02).
 - **The list's head**: "项目" and, at its right end, "＋" (add a project, W1; its tooltip
@@ -889,6 +892,9 @@ numbers are on the left's rows (section 4). Each group's head counts its rows in
 | A machine cut off | A machine cut off for more than 2 minutes with agents not closed: its name, "cut off since 14:02" (the time it was last heard), how many of its agents are not closed. workriver cannot know why and says nothing of it | The machines' connection and when each was last heard (section 14.1). Decided by the user 2026-12-09: nothing of a machine being cut off is built before N5; it is built with the connection record in N5. | The machine's card (6.2) |
 | A sign-in expired | One row per machine and harness while some agent there, not closed, carries `unusable_reason` `sign_in` (a turn of it failed for an expired sign-in): the machine, the harness, since when (the earliest), how many agents carry it. **No control**: the user authenticates on that machine. The row leaves when no agent there carries the fact; each agent's is ended by its own sidecar ([runtime.md](runtime.md) section 6) | Agents not closed with `unusable_reason` `sign_in`, by machine and harness (section 14.1) | The machine's card (6.2) |
 
+- **Only the open projects' things are rows** (decided by the user 2026-12-09): a gate of an
+  intent under way in an open project, an unread message in an open project's places. What
+  waits in an archived project is in no row and no number; archiving is not refused for it.
 - Rows sort by kind, then oldest first; messages in one list over every place,
   by conversation, oldest first inside one (21.2 rule 4; decided by the user 2026-12-09). A row leaves when its source settles: the gate
   answered, the approval settled, the message read, the machine back, no agent of that
@@ -1206,7 +1212,7 @@ not designs of this file.
 | `GET /api/chat?place=&after=<pos>` | R14 | A page forward after a `pos`: catching up after a hidden tab, scrolling down after a jump | 50 | **Requirement** (19, item 1) |
 | `GET /api/messages/{id}` | R14 | One message whole (`full`) | — | Exists |
 | `GET /api/messages?ids=` | R14 | Beginnings (`beginnings`) | 200 ids | Exists |
-| `GET /api/unread?place=&after=` | R15 (which), R14 (each row) | The user's unread messages in a place (rows, not counts), for "needs you" and for 7.1's read rule, in 21.2 rule 4's order | 50 | **Requirement** (19, item 1); chat has `unread` as counts only |
+| `GET /api/unread?place=&after=` | R15 (which), R14 (each row) | The user's unread messages in a place, a project, or with neither every place of the open projects (decided by the user 2026-12-09: an archived project's are not listed) (rows, not counts), for "needs you" and for 7.1's read rule, in 21.2 rule 4's order | 50 | **Requirement** (19, item 1); chat has `unread` as counts only |
 | `GET /api/needs` | R1, R3, R10, R12, R15 | Section 7.2's five kinds | Gates, approvals and the two of a machine whole; messages as the line above | Gates, approvals: their indexes; messages: the line above; a machine cut off: not before N5 (decided by the user 2026-12-09), then each machine's connection and when it was last heard, and the 2 minutes' timer ([services.md](services.md) 5.1, 6.3), with its agents not closed; approvals: after A2 (21.8); a sign-in expired: agents not closed with `unusable_reason` `sign_in`, grouped by machine and harness (`agents`) |
 | `GET /api/inputs/{id}` | R24 | One input with its state: its delivery's, or its receipt's | — | `inputs`, `delivery` |
 | `GET /api/approvals/{id}` | R10 | The approval, its answers with their deliveries' states, options or form, `expires` | — | `inputs`, `delivery` |
