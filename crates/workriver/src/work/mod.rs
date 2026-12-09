@@ -1813,11 +1813,6 @@ pub fn line<B: WorkStore>(b: &B, view: &B::View<'_>, id: &LineId) -> Result<Opti
     b.line(O, view, id)
 }
 
-/// Which of `lines` are here, for a merge request's showing.
-pub fn lines_here<B: WorkStore>(b: &B, view: &B::View<'_>, lines: &[LineId]) -> Result<Vec<LineId>, Fault> {
-    b.lines_here(O, view, lines)
-}
-
 /// The delivered reviews of each (line, commit) pair: what a merge request of that commit
 /// shows of its reviews, read for those commits alone.
 pub fn reviews_of<B: WorkStore>(b: &B, view: &B::View<'_>, commits: &[(LineId, String)]) -> Result<Vec<Task>, Fault> {

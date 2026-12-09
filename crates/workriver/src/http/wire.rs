@@ -21,7 +21,7 @@ use sha2::Sha256;
 use super::answer::Refusal;
 use crate::agents::{Agent, By};
 use crate::ids;
-use crate::merges::{MergeResult, MergeView, Outcome, RequestState, Shows, Showing, Way};
+use crate::merges::{MergeResult, MergeView, Outcome, RequestState, Shows, Way};
 use crate::agents::Harness;
 use crate::projects::{AddedBy, Model, ProjectView, Repository, Size, Source, Todo, TodoState};
 use crate::delivery::{Answer, Delivery};
@@ -308,7 +308,7 @@ pub fn merge_request(v: &MergeView) -> Value {
         "branch": r.branch, "head_sha": r.head_sha, "machine": r.machine.as_str(),
         "state": match r.state { RequestState::Requested => "requested", RequestState::Withdrawn => "withdrawn" },
         "result": v.result.as_ref().map(result),
-        "shows": match &v.shows { Showing::Available(s) => shows(s), Showing::NotAvailable => Value::Null },
+        "shows": shows(&v.shows),
     })
 }
 

@@ -13,7 +13,7 @@ pub use posts::ChatPosts;
 pub use store::{MergeRequest, MergeResult, Outcome, RequestState, Way};
 
 use store::{Own, Port};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use workriver_unit::{Backend, Fault};
 
@@ -234,21 +234,13 @@ pub struct Shows {
     pub findings: FindingCounts,
 }
 
-/// What a request's line lets it show: when the line is not in this copy, "reviews not
-/// available", never "no review" and no zero counts.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Showing {
-    Available(Shows),
-    NotAvailable,
-}
-
 /// A merge request as R9 returns it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MergeView {
     pub request: MergeRequest,
     /// The result the request's own machine recorded.
     pub result: Option<MergeResult>,
-    pub shows: Showing,
+    pub shows: Shows,
 }
 
 fn ran(t: &work::Task) -> Ran {
@@ -265,44 +257,36 @@ fn views<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, list: Vec<MergeR
     let mut lines: Vec<LineId> = list.iter().map(|r| r.line.clone()).collect();
     lines.sort();
     lines.dedup();
-    let here: HashSet<LineId> = work::lines_here(b, view, &lines)?.into_iter().collect();
-    let mut commits: Vec<(LineId, String)> = list.iter().filter(|r| here.contains(&r.line)).map(|r| (r.line.clone(), r.head_sha.clone())).collect();
+    let mut commits: Vec<(LineId, String)> = list.iter().map(|r| (r.line.clone(), r.head_sha.clone())).collect();
     commits.sort();
     commits.dedup();
-    let reviews = if commits.is_empty() { Vec::new() } else { work::reviews_of(b, view, &commits)? };
-    let present: Vec<LineId> = lines.into_iter().filter(|l| here.contains(l)).collect();
+    let reviews = work::reviews_of(b, view, &commits)?;
     let mut counts: HashMap<LineId, FindingCounts> = HashMap::new();
-    if !present.is_empty() {
-        for (line, state, handled, n) in work::finding_counts(b, view, &present)? {
-            let c = counts.entry(line).or_default();
-            let n = usize::try_from(n).unwrap_or(usize::MAX);
-            match state {
-                FindingState::Open => {
-                    c.open += n;
+    for (line, state, handled, n) in work::finding_counts(b, view, &lines)? {
+        let c = counts.entry(line).or_default();
+        let n = usize::try_from(n).unwrap_or(usize::MAX);
+        match state {
+            FindingState::Open => {
+                c.open += n;
+                c.unhandled += n;
+            }
+            FindingState::Accepted => {
+                c.accepted += n;
+                if !handled {
                     c.unhandled += n;
                 }
-                FindingState::Accepted => {
-                    c.accepted += n;
-                    if !handled {
-                        c.unhandled += n;
-                    }
-                }
-                FindingState::Rejected => c.rejected += n,
-                FindingState::Deferred => c.deferred += n,
             }
+            FindingState::Rejected => c.rejected += n,
+            FindingState::Deferred => c.deferred += n,
         }
     }
     Ok(list
         .into_iter()
         .map(|request| {
             let result = results.get(&request.id).cloned();
-            let shows = if here.contains(&request.line) {
-                Showing::Available(Shows {
-                    reviews: reviews.iter().filter(|t| t.line.as_ref() == Some(&request.line) && t.reviewed_sha.as_deref() == Some(&request.head_sha)).map(ran).collect(),
-                    findings: counts.get(&request.line).copied().unwrap_or_default(),
-                })
-            } else {
-                Showing::NotAvailable
+            let shows = Shows {
+                reviews: reviews.iter().filter(|t| t.line.as_ref() == Some(&request.line) && t.reviewed_sha.as_deref() == Some(&request.head_sha)).map(ran).collect(),
+                findings: counts.get(&request.line).copied().unwrap_or_default(),
             };
             MergeView { shows, request, result }
         })

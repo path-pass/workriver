@@ -962,10 +962,6 @@ impl Port for Sqlite {
         all(view, LINES, [intent.as_str()], line_row, line)
     }
 
-    fn lines_here(&self, _: Own, view: &View<'_>, lines: &[LineId]) -> Result<Vec<LineId>, Fault> {
-        all(view, "SELECT l.id FROM json_each(?1) j JOIN line l ON l.id = j.value ORDER BY l.id", [json(lines)], single, |r| id("line", &r.0, LineId::parse))
-    }
-
     fn reviews_of(&self, _: Own, view: &View<'_>, commits: &[(LineId, String)]) -> Result<Vec<Task>, Fault> {
         let pairs: Vec<(&str, &str)> = commits.iter().map(|(l, c)| (l.as_str(), c.as_str())).collect();
         let pairs = serde_json::to_string(&pairs).map_err(|e| Fault::new(FaultKind::Broken, e.to_string()))?;
