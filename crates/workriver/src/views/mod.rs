@@ -234,8 +234,7 @@ pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, 
             let approval = match message.record.as_ref().filter(|r| r.kind == "approval") {
                 Some(r) => {
                     let id = ApprovalId::parse(&r.id).map_err(|_| Fault::new(FaultKind::Broken, format!("message {}: the request it shows is named {:?}", message.id, r.id)))?;
-                    // Written in its card's unit: a request missing is a fault, not an absence.
-                    part(inputs::show_approval(b, view, c, &id))?
+                    card(&message.id, inputs::show_approval(b, view, c, &id))?
                 }
                 None => None,
             };

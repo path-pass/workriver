@@ -22,7 +22,7 @@ use node::*;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use workriver::access::Role;
-use workriver::ids::{AgentId, Fresh, IntentId, LineId, MergeRequestId, MessageId, ProjectId, TaskId, TodoId};
+use workriver::ids::{AgentId, ApprovalId, Fresh, IntentId, LineId, MergeRequestId, MessageId, ProjectId, TaskId, TodoId};
 use workriver::projects::{self, NewProject};
 use workriver::views;
 use workriver::work::{Delivery, Kind, Level, NewFinding, NewTask};
@@ -2912,6 +2912,21 @@ fn is_refused_what_is_not_its_own() {
 /// The worker's request, as the store holds it: its id and its card.
 fn the_request(fx: &Fx) -> (String, String) {
     store(fx).query_row("SELECT id, card FROM approval", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap()
+}
+
+/// A card whose message names an approval that is not there is a broken store (500), as a task
+/// card's is; the approval's own route still answers such an id as not found (404).
+#[test]
+fn an_approval_card_that_names_no_approval_is_a_broken_store() {
+    let (fx, s, user) = serve_fx(Fx::with(|w, _, worker| w.n.ask(&worker.0.id, 1)));
+    let (_, card) = the_request(&fx);
+    let path = format!("/api/messages/{card}");
+    assert_eq!(get(s.port, &path, &user).status, 200);
+    let gone = ApprovalId::new();
+    assert_eq!(store(&fx).execute("UPDATE message SET record_id = ?1 WHERE id = ?2", [gone.as_str(), card.as_str()]).unwrap(), 1);
+    let a = get(s.port, &path, &user);
+    assert_eq!(a.status, 500, "{}", a.body);
+    assert_eq!(get(s.port, &format!("/api/approvals/{gone}"), &user).status, 404);
 }
 
 #[test]
