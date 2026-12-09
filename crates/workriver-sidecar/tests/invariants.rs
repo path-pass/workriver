@@ -143,6 +143,14 @@ struct End {
     /// What the group's processes were sent.
     term: bool,
     kill: bool,
+    /// The history's own account of the daemon (sidecar.md 6): the last read of the table
+    /// that named it for this end (its first, or the latest that joined it) could not list
+    /// the table, so the set names no daemon, and nothing but the held child may be sent to.
+    unnamed: bool,
+    /// The processes that were due a signal at a moment the set named no daemon, and that no
+    /// later read of the table proved since: the history's only reason in this table for a
+    /// process of the set to go unsignalled (`unverifiable`, the daemon not named).
+    doubt: HashSet<u32>,
 }
 
 struct History {
@@ -534,8 +542,17 @@ impl History {
                 let leader_lives = self.ending.as_ref().is_none_or(|e| !e.e.leader_gone());
                 let held = self.started_harness && !self.reaped;
                 let snap = self.snapshot(Moment::Close { leader_lives });
+                let unnamed = self.last_look_failed;
                 match &mut self.ending {
-                    Some(end) => end.set.join(snap),
+                    Some(end) => {
+                        // The later read names the daemon, or none; one that listed the table
+                        // proves again what it took.
+                        end.set.join(snap);
+                        end.unnamed = unnamed;
+                        if !unnamed {
+                            end.doubt.clear();
+                        }
+                    }
                     None => self.begin_end(if held { Ending::new(self.now, CLOSE_TERM) } else { Ending::without_leader(self.now) }, snap),
                 }
             }
@@ -549,9 +566,11 @@ impl History {
         self.budget.get_or_insert(self.now + CLOSE_ALL);
     }
 
+    /// The end begins with the set of the read just made ([`History::snapshot`]).
     fn begin_end(&mut self, e: Ending, set: Set) {
         self.budget.get_or_insert(self.now + CLOSE_ALL);
-        self.ending = Some(End { e, set, sent: HashMap::new(), started: self.now, looks: 0, past: 0, term: false, kill: false });
+        let unnamed = self.last_look_failed;
+        self.ending = Some(End { e, set, sent: HashMap::new(), started: self.now, looks: 0, past: 0, term: false, kill: false, unnamed, doubt: HashSet::new() });
     }
 
     /// The table as it is now: the sidecar, the daemon, the leader while it is not reaped
@@ -673,6 +692,12 @@ impl History {
                 end.term = true;
             }
             end.set.rescan(&t);
+            // The member, in the set and not yet sent this signal, is due it: with no daemon
+            // named it is not sent (sidecar.md 6).
+            let due = self.h.member && end.set.entries().iter().any(|e| e.id().pid == MEMBER) && !end.sent.get(&MEMBER).is_some_and(|s| s.contains(&sig));
+            if end.unnamed && due {
+                end.doubt.insert(MEMBER);
+            }
             end.set.signal(&t, sig);
         }
         // Decided on what is read after the signals.
@@ -691,10 +716,10 @@ impl History {
             end.e.leader_exited("ended by a signal".into());
         }
         let killed = |pid: u32| end.sent.get(&pid).is_some_and(|s| s.contains(&libc::SIGKILL));
-        // An entry the set could not act on (the daemon not named, say) is reported
-        // unverifiable and never signalled again: "group" holds it to being reported.
-        let shown = end.set.outcome(&self.table()).unverifiable;
-        let in_set = |pid: u32| end.set.entries().iter().any(|e| e.id().pid == pid) && !shown.iter().any(|p| p.pid == pid);
+        // KILL is owed to every process of the set but one the history says could not be sent
+        // to: due a signal while the set named no daemon ([`End::doubt`]). Never the set's own
+        // verdict: what it reports is checked against this below.
+        let in_set = |pid: u32| end.set.entries().iter().any(|e| e.id().pid == pid) && !end.doubt.contains(&pid);
         // The forced end is forced: past its deadline, what still runs of the set has been
         // sent KILL.
         for pid in [LEADER, MEMBER] {
@@ -726,6 +751,14 @@ impl History {
         let t = self.table();
         let group = end.set.outcome(&t);
         let has = |l: &[workriver_sidecar::protocol::Process], pid| l.iter().any(|p| p.pid == pid);
+        // What was left unsignalled for want of the daemon is reported so, with that reason.
+        for &pid in &end.doubt {
+            let runs = if pid == LEADER { self.h.leader } else { self.h.member };
+            let said = group.unverifiable.iter().any(|p| p.pid == pid && p.why.as_deref().is_some_and(|w| w.contains("the daemon is not named")));
+            if runs && !killed(pid) && !said {
+                self.violate("kill", &format!("the end left {pid} unsignalled while no daemon was named, and does not report it unverifiable for that: {:?}", group.unverifiable));
+            }
+        }
         if self.h.member && !has(&group.alive, MEMBER) && !has(&group.unverifiable, MEMBER) && group.incomplete.is_empty() {
             self.violate("group", "the end reported its processes without one that still ran, and nothing it could not read");
         }
