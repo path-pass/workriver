@@ -38,8 +38,7 @@
 //!   and returned with it, and the others are still done.
 //!
 //! What it needs of records it does not own it reads through their owners' functions
-//! (`work`, `projects`, `access`, the chat crate, `delivery`), and the facts of modules not
-//! built yet through [`Others`]: whether an agent waits on the user.
+//! (`work`, `projects`, `access`, `inputs`, the chat crate, `delivery`).
 
 #[cfg(feature = "dev")]
 pub mod dev;
@@ -1232,9 +1231,6 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
         let (place, to) = place_for(self.b, B::view(unit), a)?;
         self.post(unit, &place, to, text, a)
     }
-
-
-
 
     /// A system message about `a` in `place` to `to`, in the caller's unit; chat writes its
     /// delivery.
