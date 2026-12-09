@@ -2223,7 +2223,14 @@ fn judge_s3(seen: &[(String, Vec<(String, String)>)], changed: &str) -> Vec<Poin
         Seen::is(
             seen.get(k).map(|s| s.0.trim_end().ends_with(g)),
             seen.get(k)
-                .map(|s| s.0[s.0.len().saturating_sub(80)..].to_string())
+                .map(|s| {
+                    // The last 80 bytes or fewer, from a character's start.
+                    let mut at = s.0.len().saturating_sub(80);
+                    while !s.0.is_char_boundary(at) {
+                        at += 1;
+                    }
+                    s.0[at..].to_string()
+                })
                 .unwrap_or_default(),
         )
     };
@@ -2295,6 +2302,12 @@ fn counter_s3() -> Vec<Counter> {
             })
         })
         .collect();
+    changes.push(ch(
+        p[0],
+        "no guide, a text whose last 80 bytes start inside a character",
+        NotFound,
+        |b: &mut B| b[0].0 = format!("é{}", "a".repeat(79)),
+    ));
     changes.push(ch(
         "a resume with a changed argument: the system prompt ends with the new guide",
         "the new one sent",
