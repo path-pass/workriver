@@ -8,7 +8,7 @@
 //! here. A position in another file than the agent's present one (its file was made again)
 //! reads the present file from its start, and the answer says so.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use workriver_sidecar::file::{self, Got, Item, Read, Reader};
 use workriver_sidecar::launch::OUTPUT_FILE;
@@ -54,12 +54,12 @@ pub fn output<B: AgentsStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, data
     let p = c.principal(view)?;
     let a = found("agent", agent, b.agent(O, view, agent)?)?;
     authorize(&p, Action::ReadOutput, &Target::agent(reference(&a)))?;
-    if a.machine.as_ref() != Some(me) {
-        return Err(elsewhere(agent));
-    }
-    let path = data.join("agents").join(agent.as_str()).join(OUTPUT_FILE);
-    if !path.exists() {
-        return Ok(OutputPage { items: Vec::new(), older: None, newer: None, end: true, file_changed: false });
+    here(&a, me)?;
+    let path = file_of(data, agent);
+    match std::fs::symlink_metadata(&path) {
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(OutputPage { items: Vec::new(), older: None, newer: None, end: true, file_changed: false }),
+        Err(e) => return Err(unreadable(agent, e)),
     }
     let r = Reader::open(&path).map_err(|e| unreadable(agent, e))?;
     let id = r.file().map_err(|e| unreadable(agent, e))?;
@@ -81,10 +81,51 @@ pub fn output<B: AgentsStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, data
     })
 }
 
+/// `a` is read on this machine: its machine is this one, or it has none (a role's row never
+/// started, which nothing ran for).
+pub fn here(a: &super::Agent, me: &MachineId) -> Result<(), Error> {
+    match &a.machine {
+        Some(m) if m != me => Err(elsewhere(m)),
+        Some(_) | None => Ok(()),
+    }
+}
+
 /// A read a machine answers, of a machine that is not this one: on one machine it is not
 /// read (page.md 21.5; a machine cut off is N5's).
-pub fn elsewhere(agent: &AgentId) -> Error {
-    Error::Invalid(Why::new("machine.elsewhere", format!("agent {agent} is not on this machine: on one machine it is not read")).with("agent", agent))
+pub fn elsewhere(machine: &MachineId) -> Error {
+    Error::Invalid(Why::new("machine.elsewhere", format!("machine {machine} is not this one: what it holds is read on it")).with("machine", machine))
+}
+
+fn file_of(data: &Path, agent: &AgentId) -> PathBuf {
+    data.join("agents").join(agent.as_str()).join(OUTPUT_FILE)
+}
+
+/// This machine's output files (page.md 6.2): each agent's that has one, its size with its
+/// `-wal`. A name under `agents/` that is no agent's id is not an agent's directory.
+pub fn files(data: &Path) -> Result<Vec<(AgentId, u64)>, Error> {
+    let dir = data.join("agents");
+    let cannot = |e: std::io::Error| Error::Fault(Fault::new(FaultKind::Unavailable, format!("{} cannot be read: {e}", dir.display())));
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(cannot(e)),
+    };
+    let size = |path: &Path| match std::fs::symlink_metadata(path) {
+        Ok(m) => Ok(Some(m.len())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(Error::Fault(Fault::new(FaultKind::Unavailable, format!("{} cannot be read: {e}", path.display())))),
+    };
+    let mut out = Vec::new();
+    for e in entries {
+        let Some(agent) = e.map_err(cannot)?.file_name().to_str().and_then(|n| AgentId::parse(n).ok()) else { continue };
+        let path = file_of(data, &agent);
+        let Some(main) = size(&path)? else { continue };
+        let mut wal = path.into_os_string();
+        wal.push("-wal");
+        out.push((agent, main + size(Path::new(&wal))?.unwrap_or(0)));
+    }
+    out.sort();
+    Ok(out)
 }
 
 fn unreadable(agent: &AgentId, e: impl std::fmt::Display) -> Error {

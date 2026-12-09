@@ -1,6 +1,7 @@
 //! Agents (page.md 14.1, 21.2): `agents` and `agents/{id}`, R12's row and what it gives,
 //! with what the agent's last close found as R19's part and the user's stops and closes as
-//! R24's (rule 1); an agent's output in pages (R13).
+//! R24's (rule 1); an agent's output in pages (R13); what waits for it (R24); its processes,
+//! and a machine's with its output files and its sweeps not final (R19, R13, R24).
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -16,12 +17,15 @@ use super::answer::{Answer, Called, Refusal, blocking};
 use super::projects::Params;
 use super::wire::{self, id};
 use crate::agents::output::{self, At, OutputPage, Where};
-use crate::ids::{AgentId, IntentId, ProjectId};
+use crate::agents;
+use crate::ids::{AgentId, IntentId, MachineId, ProjectId};
 use crate::views;
 use workriver_sidecar::file::Item;
 
 pub(super) fn routes() -> Router<Arc<Entry>> {
     Router::new().route("/api/agents", get(list)).route("/api/agents/{id}", get(one)).route("/api/agents/{id}/output", get(output)).route("/api/agents/{id}/waiting", get(waiting))
+        .route("/api/agents/{id}/processes", get(processes))
+        .route("/api/machines/{id}/processes", get(machine_processes))
 }
 
 /// `GET /api/agents?project=&intent=&state=live|closed` (R12): a project's agents, or an
@@ -106,6 +110,35 @@ async fn waiting(State(e): State<Arc<Entry>>, called: Called, Path(agent): Path<
         Ok(axum::Json(json!({"items": items})))
     })
     .await
+}
+
+/// `GET /api/agents/{id}/processes` (R19): its live processes, read from its machine now.
+async fn processes(State(e): State<Arc<Entry>>, called: Called, Path(agent): Path<String>) -> Answer {
+    let agent = id(&agent, AgentId::parse, "agent id")?;
+    blocking(move || Ok(axum::Json(listing(&views::machine::of_agent(&e.parts.agents, &called.caller, &agent)?)))).await
+}
+
+/// `GET /api/machines/{id}/processes` (R19): its agents' processes and leftovers, its output
+/// files' sizes and their total (R13, per agent), its sweeps not final (R24).
+async fn machine_processes(State(e): State<Arc<Entry>>, called: Called, Path(machine): Path<String>) -> Answer {
+    let machine = id(&machine, MachineId::parse, "machine id")?;
+    blocking(move || {
+        let m = views::machine::of_machine(&e.parts.agents, &called.caller, &machine)?;
+        let mut out = listing(&m.listing);
+        out["files"] = m.files.iter().map(|(a, size)| json!({"agent": a.as_str(), "size": size})).collect();
+        out["total"] = json!(m.files.iter().map(|(_, size)| size).sum::<u64>());
+        if let Some(sweeps) = &m.sweeps {
+            out["sweeps"] = sweeps.iter().map(wire::sweep).collect();
+        }
+        Ok(axum::Json(out))
+    })
+    .await
+}
+
+/// A list of processes: each entry whole, as a sweep takes it back (inputs.md 2.4), and what
+/// the read could not read.
+fn listing(l: &agents::Listing) -> serde_json::Value {
+    json!({"items": l.entries.iter().map(agents::Listed::value).collect::<Vec<_>>(), "incomplete": l.incomplete})
 }
 
 fn at(s: &str) -> Result<At, Refusal> {

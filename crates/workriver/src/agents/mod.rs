@@ -925,7 +925,7 @@ struct Due {
 }
 
 impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore> Agents<'_, B> {
-    fn me(&self) -> &MachineId {
+    pub fn me(&self) -> &MachineId {
         &self.here.me
     }
 

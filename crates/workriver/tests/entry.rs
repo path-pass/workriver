@@ -668,6 +668,10 @@ fn every_route(fx: &Fx) -> Vec<(&'static str, String)> {
         ("POST", format!("/api/todos/{todo}/start")),
         ("GET", format!("/api/agents?project={p}&state=live")),
         ("GET", format!("/api/agents/{a}")),
+        ("GET", format!("/api/agents/{a}/output")),
+        ("GET", format!("/api/agents/{a}/waiting")),
+        ("GET", format!("/api/agents/{a}/processes")),
+        ("GET", format!("/api/machines/{m}/processes")),
         ("GET", format!("/api/chat?place=project:{p}")),
         ("POST", "/api/chat/read".into()),
         ("GET", format!("/api/messages?ids={i}")),
@@ -3743,4 +3747,64 @@ fn an_agents_line_is_its_row_of_the_table_and_what_its_closes_left_is_r19s() {
     let listed = |token: &str| ok(get(s.port, &format!("/api/agents?project={p}&intent={i}&state=closed"), token))["items"].as_array().unwrap().iter().find(|a| a["id"] == json!(w)).cloned().expect("listed");
     assert_eq!(listed(&user)["situation"], json!({"row": 5, "running": 2}));
     assert_eq!(listed(&fx.manager)["situation"], json!({"row": 6, "by": {"kind": "workriver"}}));
+}
+
+// --- A4: an agent's and a machine's processes, output files and sweeps not final ---
+
+#[test]
+fn processes_are_read_from_this_machine_by_r19_with_output_files_by_r13_and_open_sweeps_by_r24() {
+    let (fx, s, user) = served_up();
+    let (lead, me) = (fx.team.lead.id.as_str(), fx.w.here.me.as_str());
+    let until = Instant::now() + Duration::from_secs(60);
+    let mine = loop {
+        let got = ok(get(s.port, &format!("/api/agents/{lead}/processes"), &user));
+        if got["items"].as_array().unwrap().iter().any(|e| e["sidecar"] == json!(true)) {
+            break got;
+        }
+        assert!(Instant::now() < until, "its sidecar never listed: {got}");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let items = mine["items"].as_array().unwrap();
+    assert!(items.iter().all(|e| e["agent"] == json!(lead) && e["listed"] == json!("generation") && e["pid"].is_u64()), "{mine}");
+    assert!(mine["incomplete"].is_array(), "{mine}");
+    // R19: the user; a teamlead, of its intent's agents (itself too).
+    assert_eq!(ok(get(s.port, &format!("/api/agents/{lead}/processes"), &fx.teamlead))["items"].as_array().unwrap().len() >= 1, true);
+    for (who, token, row) in [("the manager", &fx.manager, "R19"), ("its worker", &fx.worker, "R19"), ("another intent's teamlead", &fx.other_teamlead, "R12")] {
+        let r = get(s.port, &format!("/api/agents/{lead}/processes"), token);
+        assert_eq!((r.status, r.json()["refused"]["params"]["row"].clone()), (403, json!(row)), "{who}: {}", r.body);
+    }
+    // A sweep not final: written as W30 writes it, read before any pass asks for it.
+    let order = json!([{"pid": 4245, "start": 1, "boot": "b", "found": "record", "agent": lead, "sidecar": false, "fence": 1, "command": "codex", "listed": "harness_left"}]);
+    let sweep = workriver::ids::InputId::new();
+    store(&fx)
+        .execute(
+            "INSERT INTO sweep (id, created_at, updated_at, machine_id, no, processes, progress) VALUES (?1, '2026-12-10T00:00:00.000Z', '2026-12-10T00:00:00.000Z', ?2, (SELECT coalesce(max(no), 0) + 1 FROM sweep), ?3, 'accepted')",
+            [sweep.as_str(), me, &order.to_string()],
+        )
+        .unwrap();
+    let path = format!("/api/machines/{me}/processes");
+    let all = ok(get(s.port, &path, &user));
+    assert!(all["items"].as_array().unwrap().iter().any(|e| e["agent"] == json!(lead) && e["sidecar"] == json!(true)), "{all}");
+    let files = all["files"].as_array().unwrap();
+    let size = |a: &str| files.iter().find(|f| f["agent"] == json!(a)).map(|f| f["size"].as_u64().unwrap());
+    assert!(size(lead).is_some_and(|n| n > 0), "the teamlead's output file: {all}");
+    assert_eq!(all["total"].as_u64().unwrap(), files.iter().map(|f| f["size"].as_u64().unwrap()).sum::<u64>());
+    let sweeps = all["sweeps"].as_array().unwrap();
+    assert!(sweeps.iter().any(|w| w["id"] == json!(sweep.as_str()) && w["progress"] == json!("accepted") && w["processes"] == order), "{all}");
+    // A teamlead: its intent's agents' processes, its workers' files (R13), no sweeps (R24).
+    let theirs = ok(get(s.port, &path, &fx.teamlead));
+    let intent_agents = [lead, fx.worker_id.as_str()];
+    assert!(theirs["items"].as_array().unwrap().iter().all(|e| intent_agents.contains(&e["agent"].as_str().unwrap())), "{theirs}");
+    assert!(theirs["files"].as_array().unwrap().iter().all(|f| f["agent"] == json!(fx.worker_id.as_str())), "{theirs}");
+    assert!(theirs.get("sweeps").is_none(), "{theirs}");
+    for (who, token, row) in [("the manager", &fx.manager, "R19"), ("a worker", &fx.worker, "R19"), ("a blind reviewer", &fx.blind, "R3")] {
+        let r = get(s.port, &path, token);
+        assert_eq!((r.status, r.json()["refused"]["params"]["row"].clone()), (403, json!(row)), "{who}: {}", r.body);
+    }
+    // Another machine is read on it (N5); one that is not there is not found.
+    let other = "0193a000-0000-7000-8000-0000000000fe";
+    ok(post(s.port, "/api/machines", &user, &json!({"id": other, "name": "far"})));
+    let r = get(s.port, &format!("/api/machines/{other}/processes"), &user);
+    assert_eq!((r.status, r.code().as_str(), r.json()["refused"]["params"]["machine"].clone()), (422, "machine.elsewhere", json!(other)), "{}", r.body);
+    assert_eq!(get(s.port, "/api/machines/0193a000-0000-7000-8000-0000000000ff/processes", &user).status, 404);
 }

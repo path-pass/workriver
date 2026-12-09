@@ -231,6 +231,12 @@ pub fn order(id: &InputId) -> ActionId {
     ActionId(format!("order:{id}"))
 }
 
+/// R24: `machine`'s sweeps that are not final (`accepted`), in the order written.
+pub fn open_sweeps<B: InputsStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, machine: &MachineId) -> Result<Vec<Sweep>, Error> {
+    authorize(&c.principal(view)?, Action::ReadReceipt, &Target::none())?;
+    Ok(b.owed(O, view, machine)?)
+}
+
 /// `machine`'s sweeps still `accepted`, each as its order and the entries it names.
 pub fn owed<B: InputsStore>(b: &B, view: &B::View<'_>, machine: &MachineId) -> Result<Vec<(ActionId, Vec<Entry>)>, Fault> {
     Ok(b.owed(O, view, machine)?.into_iter().map(|s| (order(&s.id), s.processes.into_iter().map(|l| l.entry).collect())).collect())
