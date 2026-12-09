@@ -2965,6 +2965,26 @@ fn a_gate_is_answered_by_the_user_alone_with_its_receipt_and_its_answers_are_the
 
 // --- the post and the take-back (W22, W23, T18, T19, W25) ---
 
+/// page.md 15 item 6: the page draws its own message from the draft at send and replaces it
+/// by the written row by its draft id, also from a read that comes before the post's answer.
+/// Two posts of the same text under two drafts in one channel are told apart by the read.
+#[test]
+fn a_read_names_each_posted_message_s_draft() {
+    let (fx, s, user) = serve_fx(Fx::new());
+    let i = fx.team.intent.as_str();
+    let drafts = [workriver::ids::DraftId::new(), workriver::ids::DraftId::new()];
+    let ids: Vec<Value> = drafts
+        .iter()
+        .map(|d| ok(post(s.port, "/api/chat/post", &user, &json!({"place": format!("intent:{i}"), "text": "the same", "draft": d.as_str()})))["message"]["id"].clone())
+        .collect();
+    assert_ne!(ids[0], ids[1]);
+    let page = ok(get(s.port, &format!("/api/chat?place=intent:{i}"), &user));
+    for (d, id) in drafts.iter().zip(&ids) {
+        let m = page["messages"].as_array().unwrap().iter().find(|m| m["id"] == *id).unwrap_or_else(|| panic!("{id} in {page}"));
+        assert_eq!(m["draft"], json!(d.as_str()), "{m}");
+    }
+}
+
 #[test]
 fn a_post_is_written_once_per_draft_under_each_caller_s_row_and_taken_back_by_the_user_alone() {
     let (fx, s, user) = serve_fx(Fx::new());

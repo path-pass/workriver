@@ -73,7 +73,7 @@ pub fn message(m: &Message) -> Value {
         "kind": match m.kind { wc::Kind::Text => "text", wc::Kind::System => "system" },
         "text": m.text, "long": m.long, "record": m.record.as_ref().map(|r| json!({"kind": r.kind, "id": r.id})),
         "recipient": m.recipient.as_ref().map(|r| r.code()), "created_at": m.created_at, "pos": m.pos,
-        "replies": m.replies,
+        "replies": m.replies, "draft": m.draft,
     })
 }
 

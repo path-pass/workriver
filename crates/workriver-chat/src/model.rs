@@ -239,6 +239,9 @@ pub struct Message {
     pub created_at: String,
     /// Its place in its channel, given when it was written.
     pub pos: Pos,
+    /// The page's draft id it was posted under (page.md P5): the page replaces the message it
+    /// drew at send by the written one by it (page.md 15 item 6).
+    pub draft: Option<String>,
     /// For a root in a page: how many replies its thread has (chat.md 4). None for a reply,
     /// and outside a page (`full`, `beginnings`).
     pub replies: Option<u32>,

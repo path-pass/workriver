@@ -174,6 +174,9 @@ export interface Message {
   pos: number
   /** A root's count of replies. */
   replies?: number | null
+  /** The page's draft id it was posted under (page.md P5), by which the page replaces what it
+   * drew at send. */
+  draft: string | null
 }
 
 /**

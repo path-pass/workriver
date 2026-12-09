@@ -123,7 +123,7 @@ fn recipient_of(code: &str) -> Result<Recipient, Fault> {
 const COLUMNS: &str = "m.id, m.project_id, m.intent_id, m.thread_root, m.author, m.kind,
      CASE WHEN length(CAST(m.text AS BLOB)) > ?2 THEN substr(CAST(m.text AS BLOB), 1, ?1) ELSE CAST(m.text AS BLOB) END,
      length(CAST(m.text AS BLOB)) > ?2, m.record_kind, m.record_id, m.recipient, m.void_at,
-     m.created_at, m.pos, m.order_no";
+     m.created_at, m.pos, m.order_no, m.draft";
 
 /// The values of a message row before its codes are checked.
 struct Raw {
@@ -141,6 +141,7 @@ struct Raw {
     created_at: String,
     pos: Pos,
     order_no: Option<u32>,
+    draft: Option<String>,
 }
 
 fn message_row(r: &Row<'_>) -> rusqlite::Result<Raw> {
@@ -163,6 +164,7 @@ fn message_row(r: &Row<'_>) -> rusqlite::Result<Raw> {
         created_at: r.get(12)?,
         pos: r.get(13)?,
         order_no: r.get(14)?,
+        draft: r.get(15)?,
     })
 }
 
@@ -197,6 +199,7 @@ fn complete(raw: Raw) -> Result<Message, Fault> {
         void_requested: raw.void,
         created_at: raw.created_at,
         pos: raw.pos,
+        draft: raw.draft,
         replies: None,
     })
 }
