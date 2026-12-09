@@ -1261,7 +1261,7 @@ fn hello(agent: &AgentId, g: u32) -> String {
     json!({"jsonrpc": "2.0", "method": "hello", "params": {
         "protocol": PROTOCOL, "agent": agent.as_str(), "generation": g, "harness": "codex", "state": "idle", "turn": 0,
         "session": "s-by-hand", "runs_model": "fake-1", "runs_version": "0.1",
-        "pending": [], "head": 1, "file": "by-hand"
+        "head": 1, "file": "by-hand"
     }})
     .to_string()
 }

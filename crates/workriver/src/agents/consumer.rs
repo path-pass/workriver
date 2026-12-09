@@ -480,11 +480,6 @@ impl Consumer {
             if a != was {
                 ag.b.update_agent(O, unit, &a)?;
             }
-            // S1: X19 for the pending set: each open request the start states that has no
-            // row gets one, with its card; what was settled meanwhile comes with the replay.
-            for p in &hello.pending {
-                inputs::raise(ag.b, unit, &a.id, generation, seam::request(p)?, |unit, id, text| card(ag.b, ag.chat, unit, &a.id, id, text))?;
-            }
             Ok::<_, Error>(Ok(a))
         });
         let a = match taken {

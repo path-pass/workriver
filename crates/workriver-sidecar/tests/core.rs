@@ -956,10 +956,6 @@ fn a_kind_the_core_does_not_know_and_a_form_pass_through_whole() {
     let answer = json!({"form": {"branch": "main", "x-later": [true]}, "extra": 1});
     r.give(vec![given("order:f1", "answer", json!({"answer": {"generation": 1, "request": added.seq, "answer": answer}}), 300, 0)]);
     assert!(r.written.iter().any(|(v, e)| v["t"] == "answer" && v["payload"] == answer && e.as_deref() == Some("order:f1")), "{:?}", r.written);
-    // And `hello` carries the open request the same way.
-    r.step(Input::Disconnected);
-    r.step(Input::Connected);
-    assert!(matches!(r.sent.last(), Some(ToDaemon::Hello(h)) if h.pending.len() == 1 && h.pending[0].kind == "question" && h.pending[0].form.as_ref() == Some(&form)));
 }
 
 // ---- a close (sidecar.md 6.1; delivery.md section 5) ------------------------------------
@@ -1940,10 +1936,6 @@ fn h1_a_request_that_holds_nothing_changes_nothing_under_way() {
     assert_eq!(row_of(&r, seq).turn, 0, "the last span, none yet");
     r.give(vec![prompt(M1, 1, "quick")]);
     assert_eq!(r.prompt_writes(M1), 1);
-    // In `hello.pending`.
-    r.step(Input::Disconnected);
-    r.step(Input::Connected);
-    assert!(matches!(r.sent.last(), Some(ToDaemon::Hello(h)) if h.pending.iter().any(|p| p.request == seq)));
 
     // While a turn runs: `working`, not `blocked`; the span ends with the turn.
     let mut r = Rig::new(1);
@@ -2038,7 +2030,7 @@ fn h4_the_limit_is_the_instant_the_row_records() {
         assert_eq!(settled_of(&r, seq), vec![Settled::Withdrawn], "{order}");
         assert!(answer_line(&r, "order:a1").is_none(), "{order}: an answer written after the limit");
     }
-    // `hello` after the instant, the timer not yet given: the request is settled, not listed.
+    // `hello` after the instant, the timer not yet given: the request is settled first.
     let mut r = Rig::new(1);
     r.up();
     let seq = offers(&mut r, 5, None, Some(60_000));
@@ -2046,7 +2038,7 @@ fn h4_the_limit_is_the_instant_the_row_records() {
     r.later(Duration::from_secs(60));
     r.clear();
     r.step(Input::Connected);
-    assert!(matches!(r.sent.first(), Some(ToDaemon::Hello(h)) if h.pending.iter().all(|p| p.request != seq)), "hello.pending after the limit: {:?}", r.sent.first());
+    assert!(matches!(r.sent.first(), Some(ToDaemon::Hello(_))), "{:?}", r.sent.first());
     assert_eq!(settled_of(&r, seq), vec![Settled::Withdrawn]);
     // The timer before the instant (a clock that runs another way than the loop's): nothing
     // settles, and one timer is asked for what is left.
@@ -2078,7 +2070,7 @@ fn h4_hello_after_a_limit_passed_while_disconnected_comes_after_its_commit() {
     let hello = effects.iter().position(|e| matches!(e, Effect::Send(ToDaemon::Hello(_)))).expect("hello");
     assert!(commit < hello, "hello at effect {hello}, the settled row's commit at effect {commit}");
     let Effect::Send(ToDaemon::Hello(h)) = &effects[hello] else { unreachable!() };
-    assert!(h.head >= settled && h.pending.iter().all(|p| p.request != seq), "{h:?}");
+    assert!(h.head >= settled, "{h:?}");
 }
 
 #[test]

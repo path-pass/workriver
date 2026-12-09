@@ -715,7 +715,6 @@ impl Core {
             session: self.session.clone(),
             runs_model: self.model.clone(),
             runs_version: self.version.clone(),
-            pending: self.open.values().map(|o| o.pending.clone()).collect(),
             head: self.committed,
             file: self.file.clone(),
             unusable: self.unusable.clone(),

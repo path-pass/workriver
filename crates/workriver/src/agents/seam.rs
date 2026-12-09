@@ -60,7 +60,7 @@ pub fn give(deliveries: &[Given]) -> p::FromDaemon {
 }
 
 
-/// A request as a frame states it (S3, and each of S1's pending set), in `inputs`' terms: it
+/// A request as a frame states it (S3), in `inputs`' terms: it
 /// offers options or a form, exactly one. A frame of our own sidecar that offers both or
 /// neither is a fault of the build.
 pub fn request(p: &p::Pending) -> Result<inputs::Request, Fault> {

@@ -414,7 +414,6 @@ fn next_report(f: Option<&ToDaemon>) -> Option<ToDaemon> {
             session: Some("s1".into()),
             runs_model: Some("m1".into()),
             runs_version: Some("v1".into()),
-            pending: Vec::new(),
             head: 0,
             file: "f1".into(),
             unusable: None,

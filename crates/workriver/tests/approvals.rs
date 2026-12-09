@@ -1,7 +1,7 @@
 //! A harness's requests as `inputs` records them (inputs.md 2.3; permissions.md X16, X19,
 //! X9), through the real sidecar core over a real file with the fake harness, its frames
 //! through the daemon's consumer (`node::daemon`): a request stated opens one row with its
-//! card, settled once; a `hello` states the pending set again and adds only what is missing;
+//! card, settled once; a request opened while the connection is down comes with the replay;
 //! the requests of a start that is over are gone with it; a request of a start whose close is
 //! accounted is not recorded. The user's other inputs through the consumer: a gate's
 //! answer reaches the teamlead; a post is written to its agent's harness once per draft.
@@ -77,28 +77,9 @@ fn a_request_opened_while_the_connection_is_down_gets_its_row_at_the_next_hello_
     t.connect(&x);
     t.run();
     let r = rows(&t);
-    assert_eq!(r.len(), 2, "the hello's pending set and the replay add the second only: {r:?}");
+    assert_eq!(r.len(), 2, "the replay adds the second only: {r:?}");
     assert!(r.iter().all(|r| r.2 == "pending"));
     assert_eq!(cards(&t).len(), 2, "one card each");
-    t.no_failures();
-}
-
-#[test]
-fn the_pending_set_a_hello_states_opens_what_no_replayed_frame_brings() {
-    // The path of S1 alone: the replay carries nothing (the position is past the file's
-    // head), and the request is opened from the hello's pending set, with its card.
-    let t = up();
-    let x = t.x();
-    started(&t, "h1");
-    t.cut(&x);
-    t.cars.borrow_mut().get_mut(&x).unwrap().r.harness(json!({"t": "request", "req": 2, "turn": "h1", "kind": "command", "summary": "and this", "options": ["accept"]}));
-    t.run();
-    t.k.w.n.raw().execute("UPDATE agent_position SET seq = seq + 1000 WHERE agent_id = ?1", [x.as_str()]).unwrap();
-    t.connect(&x);
-    t.run();
-    let r = rows(&t);
-    assert_eq!((r.len(), r[0].2.as_str()), (1, "pending"), "{r:?}");
-    assert_eq!(cards(&t).len(), 1);
     t.no_failures();
 }
 

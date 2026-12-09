@@ -224,9 +224,9 @@ fn post<B: AgentsStore + WorkStore + ChatStore>(b: &B, chat: &Chat<B>, unit: &mu
     Ok(routed.post(chat, unit, &by, place.clone(), text, Some(record), None)?)
 }
 
-/// X9 for a request of agent `agent` (S3, S1): its card, to the user, where the agent is (a
-/// blind worker: its review's thread, whatever its task's state), showing the request `approval`, in
-/// the caller's unit, which writes the request. Returns the card's id.
+/// X9 for a request of agent `agent` (S3): its card, to the user, where the agent is (a blind
+/// worker: its review's thread, whatever its task's state), showing the request `approval`,
+/// in the caller's unit, which writes the request. Returns the card's id.
 pub fn card<B: AgentsStore + WorkStore + ChatStore>(b: &B, chat: &Chat<B>, unit: &mut B::Unit<'_>, agent: &AgentId, approval: &ApprovalId, text: &str) -> Result<MessageId, Error> {
     let view = B::view(unit);
     let a = b.agent(O, view, agent)?.ok_or_else(|| broken(format!("agent {agent} is not here")))?;

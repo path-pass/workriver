@@ -50,7 +50,7 @@ impl<B: Port> InputsStore for B {}
 /// The witness every port call carries.
 const O: Own = Own(());
 
-/// A request as the sidecar states it (S3, and each of S1's pending set).
+/// A request as the sidecar states it (S3).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Request {
     pub request: u64,
@@ -63,10 +63,11 @@ pub struct Request {
     pub offer: Offer,
 }
 
-/// X19, a request stated (S3, or in a `hello`'s pending set, S1), in the caller's unit: a
-/// request of `agent`'s start `generation` that has no row gets one, `pending`, with its card,
-/// which `card` posts in that unit (X9) and which shows the new request's id. One that has a
-/// row is left as it is, settled or not: stating it again adds nothing.
+/// X19, a request stated (S3, live or in the replay of what a connection missed), in the
+/// caller's unit: a request of `agent`'s start `generation` that has no row gets one,
+/// `pending`, with its card, which `card` posts in that unit (X9) and which shows the new
+/// request's id. One that has a row is left as it is, settled or not: stating it again adds
+/// nothing.
 pub fn raise<B: InputsStore, E: From<Fault>>(
     b: &B,
     unit: &mut B::Unit<'_>,
