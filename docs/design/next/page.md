@@ -557,12 +557,14 @@ agent, section 14.1). Quiet lines under the state, each shown only when it holds
 
 **The waiting list** (the user, 2026-12-02: «行»), at the top of the agent's output view, folded to its
 count: everything that waits for this agent, in the order its sidecar will take it in
-([delivery.md](delivery.md) R4: the order number, then the written number), so the place
-shown is the real one. **The list is not a
+([delivery.md](delivery.md) R4: the order number, then the written number). **The list is not a
 reference: it is the one place of the order of what waits for this agent** (section 3.2).
 Each row refers to its thing in one line (its kind: message, answer, stop, close; who sent
-it; the first line; a click goes to it in the conversation) and shows that order's facts
-beside it: its place ("1st") and how long it has waited. Its one action is "take back", on a waiting message the user wrote
+it; the first line; a click goes to it in the conversation) and shows how long it has
+waited beside it. **No row carries a place number** (no "1st"): the list is sorted in the
+order of handling, nothing more (decided by the user 2026-12-09). A waiting message's place
+is said beside it in the conversation, for messages only ([delivery.md](delivery.md)
+section 9; section 9 here). Its one action is "take back", on a waiting message the user wrote
 (decision 111). Starvation is not handled (decision 109): this list and
 the message's own place are how it shows.
 
@@ -1202,7 +1204,7 @@ not designs of this file.
 | `GET /api/approvals/{id}` | R10 | The approval, its answers with their deliveries' states, options or form, `expires` | — | `inputs`, `delivery` |
 | `GET /api/approvals/{id}/request` | R11 | The whole request as text, or "not arrived yet" while the output row that holds it has not reached the data service ([services.md](services.md) 8.1) | One | The data service's output file ([services.md](services.md) 6.4) |
 | `GET /api/agents?project=&intent=` | R12, R24 widened (19, item 14) | Agent lines with section 5.3's situation and, while its machine is cut off, since when; **the user's stops and closes that have not ended, and the last that ended, each with its state**; what waits for it (5.3: the message it is held at and since when, the count waiting); the previous run's leftovers count from the recorded sweep outcome | Whole, live and closed apart | `agents`; orders: **requirement**, `agent_order` by agent (a named read of `inputs`); what waits: `delivery`'s two indexes (data.md 6.1) |
-| `GET /api/agents/{id}/waiting` | R12, R24 widened (19, item 14) | The waiting list of 5.3, in the order of [delivery.md](delivery.md) R4: kind, sender, first line, place, wait, a link to the thing | Whole | `delivery`'s index of what is not ended for an agent (data.md 6.1), sorted by order number and written number; the first lines by `beginnings` |
+| `GET /api/agents/{id}/waiting` | R12, R24 widened (19, item 14) | The waiting list of 5.3, in the order of [delivery.md](delivery.md) R4: kind, sender, first line, wait, a link to the thing (no place: 5.3) | Whole | `delivery`'s index of what is not ended for an agent (data.md 6.1), sorted by order number and written number; the first lines by `beginnings` |
 | `GET /api/agents/{id}` | R12 | One line, as above | — | As above |
 | `GET /api/agents/{id}/output?after=&before=&end&raw=` | R13 | A page of output rows and the position read up to (the file and its `seq`, [services.md](services.md) 8.1); `raw` on request | 500 rows or 4 MiB | The rows: the data service's output file. `raw`: the agent's machine, while it can be reached, else "the machine is cut off" ([services.md](services.md) 6.4) |
 | `GET /api/agents/{id}/processes` | R19 | Its live processes, when its output view opens | One agent | The agent's machine, while it can be reached ([services.md](services.md) 6.4) |
