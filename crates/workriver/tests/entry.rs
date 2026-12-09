@@ -3457,28 +3457,10 @@ fn an_approval_pending_needs_the_user_and_counts_where_its_agent_is() {
         let r = get(s.port, "/api/needs", token);
         assert_eq!((r.status, r.json()["refused"]["params"]["row"].clone()), (403, json!("R1")), "{}", r.body);
     }
-    // The numbers: the gate, the requests, and the unread (the cards among them: each is a
-    // message to the user).
-    let unread = || walk(&s, "/api/unread", &user, 200);
-    let numbers = || {
-        let row = ok(get(s.port, "/api/projects", &user))["items"].as_array().unwrap().iter().find(|r| r["id"] == json!(p)).unwrap()["needs"].as_u64().unwrap();
-        let sidebar = ok(get(s.port, &format!("/api/projects/{p}/sidebar"), &user));
-        let intent = sidebar["items"].as_array().unwrap().iter().find(|r| r["id"] == json!(i)).map(|r| r["needs"].as_u64().unwrap());
-        let others = ok(get(s.port, &format!("/api/projects/{}/sidebar", fx.ended_project.as_str()), &user))["others_need"].as_u64().unwrap();
-        (row, intent, others)
-    };
-    let (in_project, in_intent) = {
-        let u = unread();
-        (u.iter().filter(|m| m["project"] == json!(p)).count() as u64, u.iter().filter(|m| m["place"]["channel"] == json!({"kind": "intent", "id": i})).count() as u64)
-    };
-    assert_eq!(numbers(), (in_project + 1 + 2, Some(in_intent + 1 + 1), in_project + 1 + 2), "the gate, both requests, the unread");
-    // The intent abandoned: its gate and its worker's request need nobody; the manager's stays.
     ok(post(s.port, &format!("/api/intents/{i}/abandon"), &user, &json!({})));
     let needs = ok(get(s.port, "/api/needs", &user));
     let rows = needs["approvals"].as_array().unwrap();
     assert_eq!(rows.iter().map(|r| r["agent"].as_str().unwrap()).collect::<Vec<_>>(), [manager], "{needs}");
-    let in_project = unread().iter().filter(|m| m["project"] == json!(p)).count() as u64;
-    assert_eq!(numbers(), (in_project + 1, None, in_project + 1), "the manager's request and the unread");
 }
 
 /// What became of a message the user sent to an agent (R24, page.md section 9) is part of the

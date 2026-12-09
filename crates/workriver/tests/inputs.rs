@@ -185,7 +185,18 @@ fn the_requests_that_need_the_user_cost_the_same_whatever_the_agents_history() {
                 let n = steps(v, || counts = Some(workriver::views::needs::counts(w.n.b, v, w.n.chat, &w.user, &open).map(|k| (k.of_project(&w.project), k.of_intent(&c.t.intent)))));
                 let needs = workriver::views::needs::needs(w.n.b, v, w.n.others, w.n.chat, &w.user, 50)?;
                 let listed: Vec<String> = needs.approvals.iter().map(|p| p.request.approval.id.to_string()).collect();
-                Ok::<_, Error>((n, counts.unwrap()?, listed))
+                assert!(needs.next.is_none(), "the fixture's unread list fits on one page");
+                let messages = &needs.messages.items;
+                let project = needs.gates.iter().filter(|g| g.project == w.project).count()
+                    + needs.approvals.iter().filter(|a| a.project == w.project).count()
+                    + messages.iter().filter(|m| m.message.project == w.project).count();
+                let channel = workriver_chat::Channel::Intent(c.t.intent.clone());
+                let intent = needs.gates.iter().filter(|g| g.task.intent == c.t.intent).count()
+                    + needs.approvals.iter().filter(|a| a.intent.as_ref() == Some(&c.t.intent)).count()
+                    + messages.iter().filter(|m| m.message.place.channel == channel).count();
+                let counts = counts.unwrap()?;
+                assert_eq!(counts, (project as u32, intent as u32));
+                Ok::<_, Error>((n, counts, listed))
             })
             .unwrap()
     };
@@ -195,6 +206,8 @@ fn the_requests_that_need_the_user_cost_the_same_whatever_the_agents_history() {
         w.n.put_agent(Role::Worker, &w.project, Some(&c.t.intent), &w.n.me, &model("codex", None));
     }
     assert_eq!(measure(), before);
+    w.work().abandon(&w.user, &c.t.intent, None).unwrap();
+    assert_eq!(measure().2.len(), 1, "only the manager's request still counts");
 }
 
 /// A question's recorded form (sidecar.md 5.5): one question with choices only, one where
