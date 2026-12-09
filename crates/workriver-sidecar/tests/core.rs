@@ -1523,6 +1523,21 @@ fn statements_count_toward_the_window_and_one_waiting_gives_way_to_the_next_of_i
     assert_eq!(r.states(M1), vec!["todo"]);
 }
 
+/// The statements that wait go in the order their latest was made: one that gives way to
+/// the next of its id goes where that one was made, after the others (3.3).
+#[test]
+fn waiting_statements_go_in_the_order_their_latest_was_made() {
+    let mut r = replay_of(300);
+    r.harness(json!({"t": "started", "turn": "h1"}));
+    r.give(vec![prompt(M1, 1, "one")]);
+    r.give(vec![prompt(M2, 2, "two")]);
+    r.give(vec![prompt(M1, 1, "one")]);
+    let before = r.sent.len();
+    r.step(Input::Drained { taken: 2 });
+    let ids: Vec<&str> = r.sent[before..].iter().filter_map(|f| match f { ToDaemon::Entry(e) => Some(e.id.as_str()), _ => None }).collect();
+    assert_eq!(ids, [M2, M1]);
+}
+
 #[test]
 fn an_exit_waits_until_the_connection_took_every_notice_up_to_closed() {
     let mut r = replay_of(300);

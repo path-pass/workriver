@@ -113,8 +113,7 @@ impl Core {
     /// delivery and it is stated then (R6).
     fn queue(&mut self, s: protocol::Entry) {
         if matches!(self.link, Link::Bound { .. }) {
-            self.statements.retain(|x| x.id != s.id);
-            self.statements.push(s);
+            self.statements.put(s);
         }
     }
 

@@ -199,6 +199,51 @@ struct Message {
     turn: Option<String>,
 }
 
+/// The statements waiting for room in the window, in the order they were made: one per id,
+/// the latest, which takes the place of the one of its id that waits, at the end (3.3).
+/// Ordered by the number each is made with and found by its id, so that stating many ids (a
+/// `give` after `hello`) scans no backlog.
+#[derive(Debug, Default)]
+struct Statements {
+    next: u64,
+    order: BTreeMap<u64, protocol::Entry>,
+    by_id: HashMap<String, u64>,
+}
+
+impl Statements {
+    fn put(&mut self, s: protocol::Entry) {
+        if let Some(waiting) = self.by_id.insert(s.id.clone(), self.next) {
+            self.order.remove(&waiting);
+        }
+        self.order.insert(self.next, s);
+        self.next += 1;
+    }
+
+    /// The first `n`, in order; `n` is at most [`Statements::len`].
+    fn take(&mut self, n: usize) -> Vec<protocol::Entry> {
+        (0..n)
+            .map(|_| {
+                let (_, s) = self.order.pop_first().expect("n is at most the statements waiting");
+                self.by_id.remove(&s.id);
+                s
+            })
+            .collect()
+    }
+
+    fn len(&self) -> usize {
+        self.order.len()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.order.is_empty()
+    }
+
+    fn clear(&mut self) {
+        self.order.clear();
+        self.by_id.clear();
+    }
+}
+
 /// The running span (4.5). What waits for its evidence belongs to it, and goes with it: an
 /// ended span holds nothing.
 #[derive(Clone, Debug, Default)]
@@ -278,7 +323,7 @@ pub struct Core {
     taken: u64,
     /// The entries to state (`entry`, 3.3) on this binding, each as it is now: one per id,
     /// the latest, waiting for room in the window.
-    statements: Vec<protocol::Entry>,
+    statements: Statements,
     /// `head` is due when there is room.
     head_due: bool,
     /// The connection was made: its `hello` goes at the end of the step.
@@ -358,7 +403,7 @@ impl Core {
             raw: None,
             handed: 0,
             taken: 0,
-            statements: Vec::new(),
+            statements: Statements::default(),
             head_due: false,
             hello_due: false,
             entries: HashMap::new(),
@@ -598,7 +643,7 @@ impl Core {
         if n > 0 {
             room -= n;
             self.handed += n as u64;
-            let sent: Vec<_> = self.statements.drain(..n).collect();
+            let sent = self.statements.take(n);
             self.effects.extend(sent.into_iter().map(|e| Effect::Send(ToDaemon::Entry(e))));
         }
         let Some(cursor) = cursor else { return };
