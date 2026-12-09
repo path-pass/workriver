@@ -988,3 +988,25 @@ fn a_dead_generation_is_looked_for_by_our_marker_alone() {
         assert!(o["incomplete"].as_array().is_none_or(Vec::is_empty), "{action}: nothing said of what it could not read: {o}");
     }
 }
+
+/// A start that recorded no harness, past its young bound, whose marker no process shows while
+/// a process could not be read: not known to run, only unsure, and looked at again (P2-1 of
+/// the code review). A process that shows it: it runs.
+#[test]
+fn an_unrecorded_start_with_no_match_and_an_unread_process_is_unsure_not_running() {
+    use crate::agents::runtime::{Observed, Unknown};
+    let data = tempfile::tempdir().unwrap();
+    let table = Scripted::new(BOOT);
+    let (rt, _h) = rig(data.path(), &table);
+    let agent = AgentId::new();
+    launched(&rt, &agent, 1);
+    let dir = rt.dir(&agent);
+    let made = std::fs::File::create(dir.join(wl::HARNESS_FILE)).unwrap();
+    made.set_modified(std::time::SystemTime::now() - Duration::from_secs(60)).unwrap();
+    table.add(300, 1, 300, 300, 20, Some(&[("PATH", "/bin")]));
+    table.failing_env(300);
+    assert_eq!(rt.unrecorded(&agent, 1, &dir, &table), Observed::NotKnown(Unknown::Unsure));
+    let marker = format!("{agent}/1/test");
+    table.add(301, 1, 301, 301, 21, Some(&[(wl::MARKER, marker.as_str())]));
+    assert_eq!(rt.unrecorded(&agent, 1, &dir, &table), Observed::NotKnown(Unknown::Runs));
+}

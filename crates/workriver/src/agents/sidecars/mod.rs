@@ -530,7 +530,8 @@ impl Sidecars {
     /// A start that left no record of its harness (2.4; 14.1.2 H3): the record made before the
     /// harness's start, and none since. Within a close's forced end it may still be written;
     /// past it, a process that shows this generation's exact marker is the harness that start
-    /// left, and while one does, or the processes cannot be read, the answer is `NotKnown`.
+    /// left: while one does, the answer is `NotKnown(Runs)`; while none does and the processes
+    /// cannot all be read, `NotKnown(Unsure)`.
     fn unrecorded(&self, agent: &AgentId, generation: u32, dir: &Path, table: &dyn process::Table) -> Observed {
         let key = (agent.clone(), generation);
         let age = match std::fs::symlink_metadata(dir.join(wl::HARNESS_FILE)).and_then(|m| m.modified()) {
@@ -552,9 +553,15 @@ impl Sidecars {
                 lock(&self.pauses).remove(&key);
                 Observed::Dead
             }
+            // Nothing shows its marker, and something could not be read: not known to run.
+            Ok(set) if set.entries().is_empty() => {
+                tracing::warn!(agent = %agent, generation, incomplete = ?set.incomplete, "a start that recorded no harness: nothing shows its marker, and the processes were not all read; looked at again");
+                self.look_again(agent, generation, Look::Uncertain);
+                Observed::NotKnown(Unknown::Unsure)
+            }
             Ok(set) => {
                 let pids: Vec<u32> = set.entries().iter().map(|e| e.id().pid).collect();
-                tracing::warn!(agent = %agent, generation, ?pids, incomplete = ?set.incomplete, "a start that recorded no harness: what shows its marker, or could not be read");
+                tracing::warn!(agent = %agent, generation, ?pids, incomplete = ?set.incomplete, "a start that recorded no harness: what shows its marker");
                 self.look_again(agent, generation, Look::Running);
                 Observed::NotKnown(Unknown::Runs)
             }
