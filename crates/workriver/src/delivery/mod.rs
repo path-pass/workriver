@@ -13,7 +13,7 @@
 //! through the [`deliverer`] chat is given), [`Deliveries::given`] and
 //! [`Deliveries::given_one`] (what a `give` carries), [`Deliveries::stated`] (an `entry`)
 //! and [`Deliveries::swept`] and [`start_over`] (R8). Others read [`closes_open`] and
-//! [`closes_of`].
+//! [`closes_of`]; the page reads [`of_things`] and [`line`] (page.md section 9, 5.3).
 //!
 //! What it reads of other owners comes through two seams the caller hands it: [`Things`]
 //! (an answer's content and where its request was asked, where an agent is) and [`Notices`]
@@ -28,7 +28,9 @@ mod store;
 
 pub use posts::ChatNotices;
 pub use row::{Kind, Sender, State, close_id, order_id, prompt_id, reason, thing_of};
-pub use store::{Delivery, Origin};
+pub use store::{Delivery, Origin, Timed};
+
+use std::collections::HashMap;
 
 use workriver_chat::{Addressed, Author, Chat, ChatStore, Deliver, Place, Recipient, Refusal};
 use workriver_unit::{Backend, Fault, FaultKind};
@@ -203,7 +205,44 @@ const EFFECT: Change<'static> = Change { state: State::Effect, reason: None, gen
 /// The closes of `agent` not ended: what the machine service is asked to carry out for a
 /// start whose sidecar is dead (R8).
 pub fn closes_open<B: DeliveryStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Result<Vec<Delivery>, Fault> {
-    Ok(b.not_ended(O, view, agent)?.into_iter().filter(|d| d.kind == Kind::Close).collect())
+    Ok(b.not_ended(O, view, agent)?.into_iter().map(|t| t.row).filter(|d| d.kind == Kind::Close).collect())
+}
+
+/// The rows of these things, those that have one, in no order: a page's messages' states
+/// (page.md section 9).
+pub fn of_things<B: DeliveryStore>(b: &B, view: &B::View<'_>, things: &[ThingId]) -> Result<Vec<Timed>, Fault> {
+    b.of_things(O, view, things)
+}
+
+/// The places of one agent's waiting messages, from its rows not ended in the order of R4's
+/// two numbers (delivery.md section 9; page.md 5.3), each computed once.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Line {
+    places: HashMap<ThingId, u32>,
+}
+
+impl Line {
+    /// The line of an agent's rows not ended, by (order number, written number): among the
+    /// waiting messages the sidecar's condition is one (the agent is free), so R4's numbers
+    /// are their order.
+    pub fn new(rows: Vec<Timed>) -> Line {
+        Line { places: rows.into_iter().map(|t| t.row).filter(Line::has_place).map(|d| d.thing).zip(1..).collect() }
+    }
+
+    /// Whether a row has a place in its agent's line: a waiting message.
+    pub fn has_place(d: &Delivery) -> bool {
+        d.kind == Kind::Message && d.state == State::Waiting
+    }
+
+    /// A waiting message's place among the agent's waiting messages, from 1.
+    pub fn place(&self, thing: &ThingId) -> Option<u32> {
+        self.places.get(thing).copied()
+    }
+}
+
+/// `agent`'s line: one read of its rows not ended.
+pub fn line<B: DeliveryStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Result<Line, Fault> {
+    Ok(Line::new(b.not_ended(O, view, agent)?))
 }
 
 /// R8: every close of `agent`'s start `generation` not ended is `effect`, what it asks being
@@ -367,7 +406,7 @@ impl<B: DeliveryStore + ChatStore + AgentsStore> Deliveries<'_, B> {
     /// Every delivery of `agent` not ended, with its content, by (order number, written
     /// number): what a `give` after `hello` carries (R2).
     pub fn given(&self, view: &B::View<'_>, agent: &AgentId) -> Result<Vec<Given>, Error> {
-        self.b.not_ended(O, view, agent)?.iter().map(|d| self.given_of(view, d)).collect()
+        self.b.not_ended(O, view, agent)?.iter().map(|t| self.given_of(view, &t.row)).collect()
     }
 
     /// The delivery of `thing` with its content, and its agent, if it is not ended: what a

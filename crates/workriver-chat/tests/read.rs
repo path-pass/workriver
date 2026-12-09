@@ -106,7 +106,7 @@ fn a_damaged_kind_is_broken_storage_not_text() {
 }
 
 fn unread(n: &Node) -> Vec<(Place, u32)> {
-    let mut u: Vec<(Place, u32)> = n.read(|v| n.chat.unread(v, &user())).unwrap().into_iter().map(|u| (u.place, u.count)).collect();
+    let mut u: Vec<(Place, u32)> = n.read(|v| n.chat.unread(v, &user(), &std::collections::BTreeSet::from([project()]))).unwrap().into_iter().map(|u| (u.place, u.count)).collect();
     u.sort_by_key(|(p, _)| format!("{p:?}"));
     u
 }
@@ -141,7 +141,7 @@ fn unread_counts_the_users_messages_after_the_read_position_per_place() {
 fn only_the_user_has_a_read_position() {
     let n = node(X);
     assert_eq!(refused(n.write(|u| n.chat.mark_read(u, &lead(), intent_main(), 1))), Refusal::NotTheUser);
-    assert_eq!(refused(n.read(|v| n.chat.unread(v, &lead()))), Refusal::NotTheUser);
+    assert_eq!(refused(n.read(|v| n.chat.unread(v, &lead(), &std::collections::BTreeSet::from([project()])))), Refusal::NotTheUser);
 }
 
 

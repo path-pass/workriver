@@ -39,6 +39,7 @@ mod model;
 mod store;
 mod text;
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use workriver_unit::{Fault, FaultKind};
@@ -436,27 +437,40 @@ impl<B: ChatStore, P> Chat<B, P> {
         })
     }
 
-    /// The user's unread messages, per place that has any (chat.md 3.3). Each place's count
-    /// starts at the user's read position there, so a place read to its end costs one probe.
-    pub fn unread(&self, read: &B::View<'_>, scope: &Scope) -> Result<Vec<Unread>> {
+    /// The next place with unread rows of `project`, in the unread index's order: after
+    /// `last` when that is one of the project's, else the project's first.
+    fn next_of(&self, read: &B::View<'_>, project: &ProjectId, last: Option<&MentionPlace>) -> Result<Option<MentionPlace>> {
+        let from = match last {
+            Some(l) if l.channel.project == *project => MentionFrom::After(l),
+            _ => MentionFrom::Project(project),
+        };
+        Ok(self.b.mention_place_after(OWN, read, from)?.filter(|p| p.channel.project == *project))
+    }
+
+    /// The user's unread messages in these projects, per place that has any (chat.md 3.3).
+    /// Each place's count starts at the user's read position there, so a place read to its
+    /// end costs one probe.
+    pub fn unread(&self, read: &B::View<'_>, scope: &Scope, projects: &BTreeSet<ProjectId>) -> Result<Vec<Unread>> {
         if scope.who != Who::Human {
             return refuse(Refusal::NotTheUser);
         }
         let mut all = Vec::new();
-        let mut after = None;
         let mut known = None;
-        while let Some(place) = self.b.mention_place_after(OWN, read, after.as_ref().map_or(MentionFrom::Start, MentionFrom::After))? {
-            if self.unread_place(read, scope, &place, &mut known)?.is_some() {
-                let count = self.b.unread_in(OWN, read, &place)?;
-                if count > 0 {
-                    let channel = match &place.channel.intent {
-                        Some(i) => Channel::Intent(i.clone()),
-                        None => Channel::Project(place.channel.project.clone()),
-                    };
-                    all.push(Unread { place: Place { channel, root: place.root.clone() }, count });
+        for project in projects {
+            let mut last = None;
+            while let Some(place) = self.next_of(read, project, last.as_ref())? {
+                if self.unread_place(read, scope, &place, &mut known)?.is_some() {
+                    let count = self.b.unread_in(OWN, read, &place)?;
+                    if count > 0 {
+                        let channel = match &place.channel.intent {
+                            Some(i) => Channel::Intent(i.clone()),
+                            None => Channel::Project(place.channel.project.clone()),
+                        };
+                        all.push(Unread { place: Place { channel, root: place.root.clone() }, count });
+                    }
                 }
+                last = Some(place);
             }
-            after = Some(place);
         }
         Ok(all)
     }
@@ -483,44 +497,44 @@ impl<B: ChatStore, P> Chat<B, P> {
             }
             Ok(())
         };
-        match &within {
+        let projects = match within {
             Within::Place(p) => {
                 if let Read::Here(Some(key)) = self.info(read, &p.channel)? {
                     let place = MentionPlace { channel: key, root: p.root.clone() };
-                    let from = match start {
-                        Some((s, pos)) if s == place => pos,
+                    let from = match &start {
+                        Some((s, pos)) if *s == place => *pos,
                         Some(_) => return refuse(Refusal::WrongWay),
                         None => 0,
                     };
                     take(&mut rows, &place, from)?;
                 }
+                BTreeSet::new()
             }
-            Within::Project(_) | Within::All => {
-                let project = match &within {
-                    Within::Project(p) => Some(p),
-                    _ => None,
-                };
-                let mut last = None;
-                if let Some((s, pos)) = start {
-                    if project.is_some_and(|p| *p != s.channel.project) {
-                        return refuse(Refusal::WrongWay);
-                    }
-                    take(&mut rows, &s, pos)?;
-                    last = Some(s);
+            Within::Project(p) => {
+                if start.as_ref().is_some_and(|(s, _)| s.channel.project != p) {
+                    return refuse(Refusal::WrongWay);
                 }
-                while rows.len() < want {
-                    let from = match (&last, project) {
-                        (Some(l), _) => MentionFrom::After(l),
-                        (None, Some(p)) => MentionFrom::Project(p),
-                        (None, None) => MentionFrom::Start,
-                    };
-                    let Some(place) = self.b.mention_place_after(OWN, read, from)? else { break };
-                    if project.is_some_and(|p| *p != place.channel.project) {
-                        break;
-                    }
-                    take(&mut rows, &place, 0)?;
-                    last = Some(place);
-                }
+                BTreeSet::from([p])
+            }
+            // A position in a project no longer among them goes on after it: its rows are
+            // not these projects' now.
+            Within::Projects(set) => set,
+        };
+        let mut last = None;
+        if let Some((s, pos)) = start.filter(|_| !projects.is_empty()) {
+            if projects.contains(&s.channel.project) {
+                take(&mut rows, &s, pos)?;
+            }
+            last = Some(s);
+        }
+        for project in &projects {
+            if last.as_ref().is_some_and(|l: &MentionPlace| *project < l.channel.project) {
+                continue;
+            }
+            while rows.len() < want {
+                let Some(place) = self.next_of(read, project, last.as_ref())? else { break };
+                take(&mut rows, &place, 0)?;
+                last = Some(place);
             }
         }
         let more = rows.len() > limit as usize;

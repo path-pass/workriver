@@ -222,6 +222,14 @@ pub struct Note {
     pub text: String,
 }
 
+/// A gate that waits for the user (page.md 7.2), and since when: its row's last change, which
+/// for a waiting gate is its becoming `waiting` unless its title or text were edited after.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WaitingGate {
+    pub task: Task,
+    pub since: String,
+}
+
 /// `work`'s port: its reads and writes, in its own terms. Only `work` names it.
 ///
 /// Every read of one record that a unit then writes on carries the same need: read in a
@@ -234,11 +242,19 @@ pub trait Port: Backend {
     fn intent(&self, own: Own, view: &Self::View<'_>, id: &IntentId) -> Result<Option<Intent>, Fault>;
     /// A project's current intents in the requested phase, by rank, then number, then id.
     fn intents(&self, own: Own, view: &Self::View<'_>, project: &ProjectId, phase: Option<Phase>) -> Result<Vec<Intent>, Fault>;
+    /// How many of a project's intents without a successor are in `phase`: what `intents`
+    /// lists, counted.
+    fn intent_count(&self, own: Own, view: &Self::View<'_>, project: &ProjectId, phase: Phase) -> Result<u32, Fault>;
     /// The highest display number of a project's intents.
     /// Needs: serial with every other taker of a number in that project.
     fn last_intent_no(&self, own: Own, view: &Self::View<'_>, project: &ProjectId) -> Result<Option<i64>, Fault>;
-    /// The intents that supersede `intent` or were split from it.
-    fn followed_by(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<IntentId>, Fault>;
+    /// What follows each of these intents, one read: per (intent, an intent that supersedes it
+    /// or was split from it), whether that one supersedes it; by intent, then follower.
+    fn followers(&self, own: Own, view: &Self::View<'_>, intents: &[IntentId]) -> Result<Vec<(IntentId, IntentId, bool)>, Fault>;
+    /// The intents of these ids, those that are here, in no order.
+    fn intents_in(&self, own: Own, view: &Self::View<'_>, ids: &[IntentId]) -> Result<Vec<Intent>, Fault>;
+    /// The present attempt of a project's intent number `no`: the one no intent supersedes.
+    fn intent_by_no(&self, own: Own, view: &Self::View<'_>, project: &ProjectId, no: i64) -> Result<Option<Intent>, Fault>;
     /// The intents delegated to `machine` and not ended, in the order they were made.
     fn delegated_to(&self, own: Own, view: &Self::View<'_>, machine: &MachineId) -> Result<Vec<Intent>, Fault>;
 
@@ -279,6 +295,16 @@ pub trait Port: Backend {
     fn task(&self, own: Own, view: &Self::View<'_>, id: &TaskId) -> Result<Option<Task>, Fault>;
     /// An intent's tasks by number, then id.
     fn tasks(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<Task>, Fault>;
+    /// The tasks of these ids, those that are here, in no order.
+    fn tasks_in(&self, own: Own, view: &Self::View<'_>, ids: &[TaskId]) -> Result<Vec<Task>, Fault>;
+    /// An intent's task number `no`.
+    fn task_by_no(&self, own: Own, view: &Self::View<'_>, intent: &IntentId, no: i64) -> Result<Option<Task>, Fault>;
+    /// How many of an intent's tasks are in each state, the states it has.
+    fn task_counts(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<(TaskState, i64)>, Fault>;
+    /// Every gate that waits for the user, with since when, oldest first: the waiting gates of
+    /// intents under way (an abandoned or finished intent's gate waits for nobody) in these
+    /// projects.
+    fn waiting_gates(&self, own: Own, view: &Self::View<'_>, projects: &[ProjectId]) -> Result<Vec<WaitingGate>, Fault>;
     /// The first task of an intent, by number, that is not delivered, dropped or answered.
     /// Needs: read in a unit, no other unit adds or reopens one before it commits (`team
     /// finish`).

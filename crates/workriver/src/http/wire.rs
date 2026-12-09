@@ -24,8 +24,10 @@ use crate::ids;
 use crate::merges::{MergeResult, MergeView, Outcome, RequestState, Shows, Showing, Way};
 use crate::agents::Harness;
 use crate::projects::{AddedBy, Model, ProjectView, Repository, Size, Source, Todo, TodoState};
-use crate::views::{AgentParts, MachineParts, MessageParts};
-use crate::work::{Evidence, Finding, Intent, Line, Note, TaskDetail, Team};
+use crate::views::names::{Named, Resolved};
+use crate::views::said::{Beside, Said};
+use crate::views::{AgentParts, MachineParts, MessageParts, Messages};
+use crate::work::{Evidence, Finding, Intent, Line, Note, TaskDetail, TaskState, Team};
 
 /// A unit-like enum's name as the wire spells it: its variant in snake case.
 pub fn word<T: std::fmt::Debug>(t: &T) -> String {
@@ -175,7 +177,7 @@ pub fn repository(r: &Repository) -> Value {
     json!({"id": r.id.as_str(), "project": r.project.as_str(), "name": r.name, "source": source, "state": word(&r.state)})
 }
 
-fn ms(t: &std::time::SystemTime) -> u64 {
+pub fn ms(t: &std::time::SystemTime) -> u64 {
     t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
@@ -312,7 +314,54 @@ pub fn message(m: &MessageParts) -> Value {
     if let Some(t) = &m.todo {
         out["record"]["todo"] = todo(t);
     }
+    if let Some(d) = &m.delivery {
+        out["delivery"] = said(d);
+    }
     out
+}
+
+/// What a delivery says (page.md section 9), as codes: the dictionaries hold the words.
+fn said(s: &Said) -> Value {
+    let beside = s.beside.as_ref().map(|b| match b {
+        Beside::Agent { state, started } => json!({"kind": "agent", "state": word(state), "started": started}),
+        Beside::Unusable { reason, since } => json!({"kind": "unusable", "reason": reason, "since_ms": ms(since)}),
+        Beside::Place(n) => json!({"kind": "place", "place": n}),
+    });
+    json!({"kind": s.kind.code(), "agent": s.agent.as_str(), "word": s.word.code(), "reason": s.reason, "beside": beside, "since": s.since, "take_back": s.take_back.map(|t| word(&t))})
+}
+
+/// An intent's tasks counted by state (R7): each state it has, by its word.
+pub fn task_counts(counts: &[(TaskState, i64)]) -> Value {
+    Value::Object(counts.iter().map(|(state, n)| (word(state), json!(n))).collect())
+}
+
+/// What an id names (page.md 3.4): its kind, its page name, its title and whether it is an
+/// earlier attempt; or that it is not here.
+fn name_of(n: &Named) -> Value {
+    match n {
+        Named::Intent { name, title, earlier } => json!({"kind": "intent", "name": name, "title": title, "earlier": earlier}),
+        Named::Task { name, title, intent, earlier } => json!({"kind": "task", "name": name, "title": title, "intent": intent.as_str(), "earlier": earlier}),
+        Named::Agent { name } => json!({"kind": "agent", "name": name}),
+        Named::NotHere => json!({"kind": "not_here"}),
+    }
+}
+
+/// Puts the names map of a list of messages into its answer, under `names`, by id; nothing
+/// for a reader who gets none (rule 1: absent, not empty).
+pub fn names_into(out: &mut Value, m: &Messages) {
+    if let Some(names) = &m.names {
+        out["names"] = Value::Object(names.iter().map(|(id, n)| (id.clone(), name_of(n))).collect());
+    }
+}
+
+/// A typed name as it resolved (page.md 3.4 (b)): what it names, or that it names nothing
+/// here.
+pub fn resolved(name: &str, r: Option<&Resolved>) -> Value {
+    match r {
+        Some(Resolved::Intent { id, title }) => json!({"name": name, "kind": "intent", "id": id.as_str(), "title": title}),
+        Some(Resolved::Task { id, title }) => json!({"name": name, "kind": "task", "id": id.as_str(), "title": title}),
+        None => json!({"name": name, "kind": "not_here"}),
+    }
 }
 
 /// A changed file of a diff with its texts: a side that does not exist or is binary has none;
@@ -352,5 +401,16 @@ mod tests {
         for junk in ["", "zz", "ä", "€€", &"ab".repeat(3000)] {
             assert!(key(junk, "tasks", "i1").is_err(), "{junk}");
         }
+    }
+
+    /// A time beside a delivery's words that is a number is named `_ms`, as everywhere on the
+    /// wire; the row's own `since` is its text.
+    #[test]
+    fn a_harness_that_cannot_be_used_says_since_when_in_milliseconds() {
+        use crate::views::said::Word;
+        let since = std::time::UNIX_EPOCH + std::time::Duration::from_secs(7);
+        let s = Said { kind: crate::delivery::Kind::Message, agent: ids::AgentId::parse("0193a000-0000-7000-8000-00000000000a").unwrap(), word: Word::NotDelivered, reason: None, beside: Some(Beside::Unusable { reason: "quota".into(), since }), since: Some("t".into()), take_back: None };
+        let got = said(&s);
+        assert_eq!((got["beside"].clone(), got["since"].clone()), (json!({"kind": "unusable", "reason": "quota", "since_ms": 7000}), json!("t")));
     }
 }

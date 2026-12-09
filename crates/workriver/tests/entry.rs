@@ -22,7 +22,7 @@ use node::*;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use workriver::access::Role;
-use workriver::ids::{AgentId, Fresh, IntentId, LineId, MergeRequestId, ProjectId, TaskId, TodoId};
+use workriver::ids::{AgentId, Fresh, IntentId, LineId, MergeRequestId, MessageId, ProjectId, TaskId, TodoId};
 use workriver::projects::{self, NewProject};
 use workriver::views;
 use workriver::work::{Delivery, Kind, Level, NewFinding, NewTask};
@@ -676,6 +676,8 @@ fn every_route(fx: &Fx) -> Vec<(&'static str, String)> {
         ("GET", "/api/unread".into()),
         ("GET", format!("/api/lines/{}/diff", fx.line.as_str())),
         ("GET", "/api/changes".into()),
+        ("GET", "/api/needs".into()),
+        ("GET", format!("/api/names?project={p}&names=i1")),
     ]
 }
 
@@ -1159,6 +1161,9 @@ fn intent_parts(fx: &Fx, c: &Calling, id: &IntentId) -> BTreeSet<String> {
     if parts.merges.is_some() {
         k.insert("merge_requests".into());
     }
+    if parts.task_counts.is_some() {
+        k.insert("task_counts".into());
+    }
     k
 }
 
@@ -1169,7 +1174,7 @@ fn each_response_with_parts_is_read_whole_by_each_principal() {
     // `intents/{id}`: the user gets every part; a worker of the intent what its rows give;
     // a blind reviewer is refused the base (R8 is its one task).
     let as_user = ok(get(s.port, &format!("/api/intents/{}", i.as_str()), &user));
-    assert_eq!(keys(&as_user), BTreeSet::from(["intent", "lines", "merge_requests", "team"].map(String::from)));
+    assert_eq!(keys(&as_user), BTreeSet::from(["intent", "lines", "merge_requests", "task_counts", "team"].map(String::from)));
     assert_eq!(keys(&as_user), intent_parts(&fx, &fx.w.user, i));
     assert!(as_user["lines"].as_array().unwrap().iter().any(|l| l["id"] == json!(fx.line.as_str())));
     assert_eq!(as_user["merge_requests"][0]["id"], json!(fx.requests[0].as_str()));
@@ -1230,6 +1235,8 @@ fn each_read_route_answers_its_rows_principals() {
         ("/api/unread".into(), [200, 403, 403, 403]),
         (format!("/api/unread?place=intent:{i}"), [200, 403, 403, 403]),
         (format!("/api/chat?place=intent:{i}&around={}", card_of(&fx, &fx.implement)), [200, 200, 200, 403]),
+        // R1: what waits for the user is the user's alone.
+        ("/api/needs".into(), [200, 403, 403, 403]),
     ];
     let blind = ok(get(s.port, &format!("/api/intents/{i}/tasks"), &fx.blind));
     assert_eq!(ids(blind["items"].as_array().unwrap()), vec![fx.blind_task.as_str().to_string()], "R8: its one task");
@@ -1300,7 +1307,7 @@ fn each_part_by_its_row_for_four_callers() {
     let whole = ok(get(s.port, &format!("/api/intents/{}", i.as_str()), &user));
     let agent = agent_as(&s, &fx.worker_id, &user).unwrap();
     for (who, token, intent, leftovers) in callers {
-        // `intents/{id}`: R4 with R5, R6 and R9 as parts.
+        // `intents/{id}`: R4 with R5, R6, R7 and R9 as parts.
         let a = get(s.port, &format!("/api/intents/{}", i.as_str()), token);
         if intent {
             let got = a.json();
@@ -1904,7 +1911,14 @@ fn a3a_pages_are_read_part_by_part_by_each_principal() {
             assert_eq!(m, &alone, "a message of a page is the message read alone");
         }
     }
-    assert_eq!(ok(get(s.port, &around, &user))["messages"], ok(get(s.port, &around, &fx.worker))["messages"], "the same parts for the user and the intent's worker");
+    // The same parts for the user and the intent's worker, but what became of a message sent
+    // to an agent, which is the user's alone (R24, page.md 21.2 rule 1).
+    let mut users = ok(get(s.port, &around, &user))["messages"].clone();
+    let workers = ok(get(s.port, &around, &fx.worker))["messages"].clone();
+    let delivered = users.as_array_mut().unwrap().iter_mut().filter_map(|m| m.as_object_mut().unwrap().remove("delivery")).count();
+    assert!(delivered > 0, "the page holds a message sent to an agent");
+    assert!(workers.as_array().unwrap().iter().all(|m| m.get("delivery").is_none()));
+    assert_eq!(users, workers, "the same parts for the user and the intent's worker");
     for token in [&fx.other_worker, &fx.blind] {
         let a = get(s.port, &around, token);
         assert_eq!((a.status, a.json()["refused"]["params"]["row"].clone()), (403, json!("R14")), "{}", a.body);
@@ -2812,4 +2826,382 @@ fn is_refused_what_is_not_its_own() {
     let t = task_until(&s, &user, &theirs, "the scripted teamlead's last call", |t| t["notes"].as_array().is_some_and(|n| !n.is_empty()));
     assert_eq!((t["state"].clone(), t["agent"].clone(), t["notes"][0]["by"].clone()), (json!("todo"), json!(fx.worker_id.as_str()), json!(fx.team.lead.id.as_str())), "{t}");
     assert_eq!(ok(get(s.port, &format!("/api/intents/{o}"), &user))["lines"].as_array().unwrap().len(), lines_before);
+}
+
+
+// --- names, needs-you and the counts (page.md 3.4, 7.2, 4) ---
+
+/// What [`with_names`] wrote: a message of the first team's teamlead whose text holds every
+/// kind of id, and the ids.
+struct Named {
+    task: TaskId,
+    draft: IntentId,
+    old: IntentId,
+    new: IntentId,
+    missing: IntentId,
+}
+
+/// [`Fx`] with a draft intent, an intent superseded by a later attempt, a task of the first
+/// team, and a message in the first intent's channel naming them, the manager, the first
+/// intent and an id of nothing: as references, bare and in code.
+fn with_names() -> (Fx, Named) {
+    let got = std::cell::RefCell::new(None);
+    let fx = Fx::with(|w, team, _| {
+        let task = w.task(team, Kind::Research, None);
+        let draft = w.intent("a draft");
+        let old = w.intent("first attempt");
+        let new = w.work().supersede(&w.mc, &old, &new_intent("second attempt"), None).unwrap();
+        let missing = IntentId::new();
+        let text = format!(
+            "see <#task:{}>, {} and `{}`; ask <@agent:{}>; the old {} and {}.",
+            task.as_str(),
+            team.intent.as_str(),
+            draft.as_str(),
+            w.manager.id.as_str(),
+            old.as_str(),
+            missing.as_str()
+        );
+        w.n.b
+            .write(|u| -> Result<(), workriver::access::Error> {
+                let v = <workriver_store::Sqlite as Backend>::view(u);
+                let scope = workriver::access::chat::scope(&team.tl.principal(v)?)?;
+                let place = workriver_chat::Place::main(workriver_chat::Channel::Intent(team.intent.clone()));
+                w.n.chat.post_quiet(u, &scope, place, &text, workriver_chat::Quiet::Human, None)?;
+                Ok(())
+            })
+            .unwrap();
+        *got.borrow_mut() = Some(Named { task, draft, old, new, missing });
+    });
+    let named = got.into_inner().unwrap();
+    (fx, named)
+}
+
+/// The names map of the page of the first intent's channel that holds the message naming
+/// `n.task`, as `token` reads it.
+fn names_as(s: &Serve, fx: &Fx, n: &Named, token: &str) -> Value {
+    let page = ok(get(s.port, &format!("/api/chat?place=intent:{}&limit=200", fx.team.intent.as_str()), token));
+    assert!(page["messages"].as_array().unwrap().iter().any(|m| m["text"].as_str().unwrap().contains(n.task.as_str())), "{page}");
+    page["names"].clone()
+}
+
+fn intent_no(s: &Serve, user: &str, i: &IntentId) -> i64 {
+    ok(get(s.port, &format!("/api/intents/{}", i.as_str()), user))["intent"]["no"].as_i64().unwrap()
+}
+
+/// Every id in a page's texts is named through the reader's own rows (R4, R7, R12), with one
+/// map for the page; what the reader may not read is "not here", as an id of nothing is.
+#[test]
+fn a_pages_ids_are_named_as_its_reader_may_read_them() {
+    let (fx, n) = with_names();
+    let (fx, s, user) = serve_fx(fx);
+    let first = intent_no(&s, &user, &fx.team.intent);
+    let task_no = ok(get(s.port, &format!("/api/tasks/{}", n.task.as_str()), &user))["task"]["no"].as_i64().unwrap();
+    let (draft_no, old_no) = (intent_no(&s, &user, &n.draft), intent_no(&s, &user, &n.old));
+    let manager = ok(get(s.port, &format!("/api/agents/{}", fx.w.manager.id.as_str()), &user))["agent"]["name"].clone();
+    let not_here = json!({"kind": "not_here"});
+
+    let mine = names_as(&s, &fx, &n, &user);
+    assert_eq!(mine[n.task.as_str()], json!({"kind": "task", "name": format!("i{first}#{task_no}"), "title": "a task", "intent": fx.team.intent.as_str(), "earlier": false}), "{mine}");
+    assert_eq!(mine[fx.team.intent.as_str()]["name"], json!(format!("i{first}")));
+    assert_eq!(mine[n.draft.as_str()], json!({"kind": "intent", "name": format!("i{draft_no}"), "title": "a draft", "earlier": false}));
+    assert_eq!(mine[n.old.as_str()], json!({"kind": "intent", "name": format!("i{old_no}"), "title": "first attempt", "earlier": true}), "a later attempt supersedes it");
+    assert_eq!(mine[fx.w.manager.id.as_str()], json!({"kind": "agent", "name": manager}));
+    assert_eq!(mine[n.missing.as_str()], not_here);
+
+    // A worker of the intent: its intent and task; the others' rows are not its own.
+    let worker = names_as(&s, &fx, &n, &fx.worker);
+    assert_eq!(worker[n.task.as_str()], mine[n.task.as_str()]);
+    assert_eq!(worker[fx.team.intent.as_str()], mine[fx.team.intent.as_str()]);
+    for id in [n.draft.as_str(), n.old.as_str(), fx.w.manager.id.as_str(), n.missing.as_str()] {
+        assert_eq!(worker[id], not_here, "{id}: {worker}");
+    }
+    assert_eq!(keys(&worker), keys(&mine), "the same ids, whoever reads");
+
+    // A blind worker gets no map (R8): the ids as written.
+    let blind = fx.w.n.b.read(|v| views::names::of_texts(fx.w.n.b, v, &fx.blind_caller, [format!("{}", fx.team.intent.as_str()).as_str()])).unwrap();
+    assert!(blind.is_none());
+}
+
+/// A typed name resolves to what it names now in the project: an intent's number to its
+/// present attempt, a task's to that intent's task; what the reader may not read, or what is
+/// not there, is "not here".
+#[test]
+fn a_typed_name_resolves_through_the_readers_rows() {
+    let (fx, n) = with_names();
+    let (fx, s, user) = serve_fx(fx);
+    let p = fx.w.project.as_str();
+    let first = intent_no(&s, &user, &fx.team.intent);
+    let task_no = ok(get(s.port, &format!("/api/tasks/{}", n.task.as_str()), &user))["task"]["no"].as_i64().unwrap();
+    let old_no = intent_no(&s, &user, &n.old);
+    let names = format!("i{first},i{first}#{task_no},i{old_no},i999,i{first}#999");
+    let path = format!("/api/names?project={p}&names={}", names.replace('#', "%23"));
+    let items = whole(&s, &path, &user);
+    assert_eq!(
+        items,
+        vec![
+            json!({"name": format!("i{first}"), "kind": "intent", "id": fx.team.intent.as_str(), "title": "first"}),
+            json!({"name": format!("i{first}#{task_no}"), "kind": "task", "id": n.task.as_str(), "title": "a task"}),
+            json!({"name": format!("i{old_no}"), "kind": "intent", "id": n.new.as_str(), "title": "second attempt"}),
+            json!({"name": "i999", "kind": "not_here"}),
+            json!({"name": format!("i{first}#999"), "kind": "not_here"}),
+        ]
+    );
+    let worker = whole(&s, &path, &fx.worker);
+    assert_eq!(worker[..2], items[..2]);
+    assert_eq!(worker[2], json!({"name": format!("i{old_no}"), "kind": "not_here"}), "not the worker's intent");
+    for (bad, code) in [("i0", "http.bad_name"), ("x1", "http.bad_name")] {
+        assert_eq!(get(s.port, &format!("/api/names?project={p}&names={bad}"), &user).code(), code, "{bad}");
+    }
+    assert_eq!(get(s.port, "/api/names?names=i1", &user).code(), "http.no_project");
+}
+
+/// [`Fx`] with messages to the user, and agents not closed on this machine whose harness
+/// cannot be used: two of `codex` whose sign-in expired at different times, one out of quota.
+fn waiting_for_the_user() -> Fx {
+    Fx::with(|w, team, _| {
+        let scope_post = |text: &str| {
+            w.n.b
+                .write(|u| -> Result<(), workriver::access::Error> {
+                    let v = <workriver_store::Sqlite as Backend>::view(u);
+                    let scope = workriver::access::chat::scope(&team.tl.principal(v)?)?;
+                    let place = workriver_chat::Place::main(workriver_chat::Channel::Intent(team.intent.clone()));
+                    w.n.chat.post_quiet(u, &scope, place, text, workriver_chat::Quiet::Human, None)?;
+                    Ok(())
+                })
+                .unwrap()
+        };
+        for k in 1..=3 {
+            scope_post(&format!("for the user {k}"));
+        }
+        for (reason, since) in [("sign_in", "2026-01-02T00:00:00Z"), ("sign_in", "2026-01-01T00:00:00Z"), ("quota", "2025-12-31T00:00:00Z")] {
+            let a = w.n.put_agent(Role::Worker, &w.project, Some(&team.intent), &w.n.me, &model("codex", None));
+            w.n.raw().execute("UPDATE agent SET unusable_reason = ?1, unusable_since = ?2 WHERE id = ?3", workriver_store::rusqlite::params![reason, since, a.id.as_str()]).unwrap();
+        }
+    })
+}
+
+/// "Needs you" is the user's: the gates waiting, whole; the unread messages' first page, the
+/// rest by `GET /api/unread?after=`; one sign-in row per machine and harness.
+#[test]
+fn what_waits_for_the_user_is_read_in_one_answer() {
+    let (fx, s, user) = serve_fx(waiting_for_the_user());
+    let first = intent_no(&s, &user, &fx.team.intent);
+    let gate_no = ok(get(s.port, &format!("/api/tasks/{}", fx.gate.as_str()), &user))["task"]["no"].as_i64().unwrap();
+    let needs = ok(get(s.port, "/api/needs?limit=2", &user));
+    let gates = needs["gates"].as_array().unwrap();
+    assert_eq!(gates.len(), 1, "{needs}");
+    assert_eq!((gates[0]["task"].as_str(), gates[0]["name"].clone(), gates[0]["intent"].as_str(), gates[0]["project"].as_str()), (Some(fx.gate.as_str()), json!(format!("i{first}#{gate_no}")), Some(fx.team.intent.as_str()), Some(fx.w.project.as_str())));
+    assert!(gates[0]["since"].is_string());
+    // The messages: a page of the unread list over every place; going on is that list's.
+    let page = &needs["messages"];
+    let mut seen = page["items"].as_array().unwrap().clone();
+    assert_eq!(seen.len(), 2);
+    let next = page["next"].as_str().expect("more remains");
+    seen.extend(walk(&s, &format!("/api/unread?after={next}"), &user, 200));
+    assert_eq!(seen, walk(&s, "/api/unread", &user, 200));
+    assert!(texts(&seen).iter().filter(|t| t.starts_with("for the user")).count() == 3);
+    // Sign-in: one row for the machine and `codex`, since the earliest; quota is not one.
+    assert_eq!(needs["sign_in"], json!([{"machine": fx.w.n.me.as_str(), "harness": "codex", "since_ms": 1_767_225_600_000u64, "agents": 2}]));
+    for token in [&fx.manager, &fx.worker] {
+        let a = get(s.port, "/api/needs", token);
+        assert_eq!((a.status, a.json()["refused"]["params"]["row"].clone()), (403, json!("R1")), "{}", a.body);
+    }
+}
+
+/// The left column's numbers: each project's under-way count and needs-you number (gates
+/// waiting and unread messages, over its channel and all its intents); in a project, each
+/// intent's, how many ended, and the other projects' sum; the machines whose sign-in expired.
+#[test]
+fn the_left_columns_numbers_are_the_needs_counted() {
+    let (fx, s, user) = serve_fx(waiting_for_the_user());
+    let p = fx.w.project.as_str();
+    let unread = walk(&s, "/api/unread", &user, 200);
+    let in_intent = |i: &str| unread.iter().filter(|m| m["place"]["channel"] == json!({"kind": "intent", "id": i})).count() as u64;
+    let in_project = |p: &str| unread.iter().filter(|m| m["project"] == json!(p)).count() as u64;
+    let projects = ok(get(s.port, "/api/projects", &user));
+    let row = projects["items"].as_array().unwrap().iter().find(|r| r["id"] == json!(p)).unwrap().clone();
+    let sidebar = ok(get(s.port, &format!("/api/projects/{p}/sidebar"), &user));
+    let intents = sidebar["items"].as_array().unwrap();
+    assert_eq!(row["needs"], json!(in_project(p) + 1), "the gate and the unread: {row}");
+    assert_eq!(row["under_way"], json!(intents.len()));
+    assert!(in_intent(fx.team.intent.as_str()) >= 3);
+    for i in intents {
+        let id = i["id"].as_str().unwrap();
+        let gates = u64::from(id == fx.team.intent.as_str());
+        assert_eq!(i["needs"], json!(in_intent(id) + gates), "{id}");
+    }
+    assert_eq!(sidebar["ended"], json!(whole(&s, &format!("/api/projects/{p}/intents?state=ended"), &user).len()));
+    let others: u64 = projects["items"].as_array().unwrap().iter().filter(|r| r["id"] != json!(p)).map(|r| r["needs"].as_u64().unwrap()).sum();
+    assert_eq!(sidebar["others_need"], json!(others));
+    assert_eq!(projects["signed_out_machines"], json!(1));
+    // An intent's tasks by state (R7): as many as its task list has.
+    let i = fx.team.intent.as_str();
+    let counts = ok(get(s.port, &format!("/api/intents/{i}"), &user))["task_counts"].clone();
+    let tasks = whole(&s, &format!("/api/intents/{i}/tasks"), &user);
+    assert_eq!(counts.as_object().unwrap().values().map(|n| n.as_u64().unwrap()).sum::<u64>(), tasks.len() as u64, "{counts}");
+    assert_eq!(counts["waiting"], json!(tasks.iter().filter(|t| t["state"] == json!("waiting")).count()));
+    assert_eq!(ok(get(s.port, &format!("/api/intents/{i}"), &fx.worker))["task_counts"], counts, "the worker of the intent: R7");
+}
+
+/// The gates that need the user are those of intents under way: abandoning an intent takes
+/// its waiting gate out of "needs you" and out of its project's number (page.md 7.2: a row
+/// leaves when its source settles).
+#[test]
+fn a_gate_of_an_abandoned_intent_needs_nobody() {
+    let (fx, s, user) = serve_fx(waiting_for_the_user());
+    let p = fx.w.project.as_str();
+    let gates = || ok(get(s.port, "/api/needs", &user))["gates"].as_array().unwrap().len();
+    let number = || ok(get(s.port, "/api/projects", &user))["items"].as_array().unwrap().iter().find(|r| r["id"] == json!(p)).unwrap()["needs"].clone();
+    let unread = || walk(&s, "/api/unread", &user, 200).iter().filter(|m| m["project"] == json!(p)).count() as u64;
+    let counted = || {
+        let row = ok(get(s.port, "/api/projects", &user))["items"].as_array().unwrap().iter().find(|r| r["id"] == json!(p)).unwrap()["under_way"].as_u64().unwrap();
+        (row, ok(get(s.port, &format!("/api/projects/{p}/sidebar"), &user))["ended"].as_u64().unwrap())
+    };
+    assert_eq!((gates(), number()), (1, json!(unread() + 1)));
+    let (under_way, ended) = counted();
+    ok(post(s.port, &format!("/api/intents/{}/abandon", fx.team.intent.as_str()), &user, &json!({})));
+    assert_eq!((gates(), number()), (0, json!(unread())), "the gate needs nobody now");
+    // The intent is counted as ended now, not as under way.
+    assert_eq!(counted(), (under_way - 1, ended + 1));
+    assert_eq!(ended + 1, whole(&s, &format!("/api/projects/{p}/intents?state=ended"), &user).len() as u64);
+}
+
+/// What waits in an archived project is in no row and no number (decided by the user
+/// 2026-12-09; archiving is not refused): a project with a gate and unread messages is
+/// archived, and "needs you", the other project's sum and the unread list lose them. A needs
+/// page that ended inside it hands over to `GET /api/unread` with the open projects' rows,
+/// none lost and none twice.
+#[test]
+fn what_waits_in_an_archived_project_needs_nobody() {
+    let fx = Fx::with(|w, team, _| {
+        let place = workriver_chat::Place::main(workriver_chat::Channel::Intent(team.intent.clone()));
+        let other: String = w.n.raw().query_row("SELECT id FROM project WHERE title = 'ended'", [], |r| r.get(0)).unwrap();
+        let there = workriver_chat::Place::main(workriver_chat::Channel::Project(ProjectId::parse(&other).unwrap()));
+        let system = workriver_chat::Scope { who: workriver_chat::Who::System, read: workriver_chat::Places::All, post: workriver_chat::Places::All };
+        w.n.b
+            .write(|u| -> Result<(), workriver::access::Error> {
+                let v = <workriver_store::Sqlite as Backend>::view(u);
+                let scope = workriver::access::chat::scope(&team.tl.principal(v)?)?;
+                for k in 1..=2 {
+                    w.n.chat.post_quiet(u, &scope, place.clone(), &format!("here {k}"), workriver_chat::Quiet::Human, None)?;
+                    w.n.chat.post_quiet(u, &system, there.clone(), &format!("there {k}"), workriver_chat::Quiet::Human, None)?;
+                }
+                Ok(())
+            })
+            .unwrap();
+    });
+    let (fx, s, user) = serve_fx(fx);
+    let (p, other) = (fx.w.project.as_str(), fx.ended_project.as_str());
+    assert!(p < other, "the unread list's order: the archived project first");
+    let others_need = || ok(get(s.port, &format!("/api/projects/{other}/sidebar"), &user))["others_need"].clone();
+    let in_other = || walk(&s, "/api/unread", &user, 200).iter().filter(|m| m["project"] == json!(other)).count();
+    let gates = ok(get(s.port, "/api/needs", &user))["gates"].clone();
+    assert_eq!(gates.as_array().unwrap().len(), 1, "{gates}");
+    assert_ne!(others_need(), json!(0));
+    assert_eq!(in_other(), 2);
+    // A first page that ends inside the project, then the project archived.
+    let first = ok(get(s.port, "/api/needs?limit=1", &user))["messages"].clone();
+    assert_eq!(first["items"][0]["project"], json!(p), "{first}");
+    let next = first["next"].as_str().expect("more remains").to_string();
+    ok(post(s.port, &format!("/api/projects/{p}/archive"), &user, &json!({})));
+    let needs = ok(get(s.port, "/api/needs", &user));
+    assert_eq!(needs["gates"], json!([]));
+    assert!(needs["messages"]["items"].as_array().unwrap().iter().all(|m| m["project"] == json!(other)), "{needs}");
+    assert_eq!(others_need(), json!(0));
+    assert!(ok(get(s.port, "/api/projects", &user))["items"].as_array().unwrap().iter().all(|r| r["id"] != json!(p)));
+    let after = walk(&s, "/api/unread", &user, 200);
+    assert_eq!(texts(&after), ["there 1", "there 2"], "the open projects' rows only");
+    let mut rest = Vec::new();
+    let mut at = Some(next);
+    while let Some(a) = at {
+        let page = ok(get(s.port, &format!("/api/unread?limit=1&after={a}"), &user));
+        rest.extend(page["items"].as_array().unwrap().iter().cloned());
+        at = page["next"].as_str().map(str::to_string);
+    }
+    assert_eq!(rest, after, "the rest, whole and once");
+}
+
+/// What became of a message the user sent to an agent (R24, page.md section 9) is part of the
+/// message for the user alone: the word, beside a waiting message its place among those that
+/// wait (behind the one in progress), "take back" on a waiting one and "asked" once asked; in
+/// progress, how long; a harness that cannot be used beside the state last stated, begun and
+/// waiting alike. Read through `views::messages` on the world, whose rows a test can move.
+#[test]
+fn the_user_reads_what_became_of_each_message_sent_to_an_agent() {
+    use views::said::{Beside, Said, TakeBack, Word};
+    let w = World::new();
+    let team = w.team("first");
+    let (worker, worker_caller) = w.worker(&team, &model("codex", None));
+    let place = workriver_chat::Place::main(workriver_chat::Channel::Intent(team.intent.clone()));
+    let sent = sent_to(&w, &place, &worker.id, 3);
+    w.n.b.write(|u| w.n.chat.request_void(u, &workriver::access::chat::scope(&w.user.principal(<workriver_store::Sqlite as Backend>::view(u)).unwrap()).unwrap(), sent[2].clone())).unwrap();
+    let raw = w.n.raw();
+    raw.execute("UPDATE agent SET state = 'working' WHERE id = ?1", workriver_store::rusqlite::params![worker.id.as_str()]).unwrap();
+    raw.execute("UPDATE delivery SET state = 'begun', begun_at = '2026-01-01T00:00:00Z' WHERE thing_id = ?1", workriver_store::rusqlite::params![sent[0].as_str()]).unwrap();
+    // Each waiting row's own time, known: what "since" says of it.
+    for (id, at) in [(&sent[1], "2026-01-01T00:01:00Z"), (&sent[2], "2026-01-01T00:02:00Z")] {
+        raw.execute("UPDATE delivery SET created_at = ?2 WHERE thing_id = ?1", workriver_store::rusqlite::params![id.as_str(), at]).unwrap();
+    }
+    let said = |caller: &Calling| -> Vec<Option<Said>> {
+        let items = w.n.b.read(|v| {
+            let scope = workriver::access::chat::scope(&caller.principal(v)?)?;
+            let page = w.n.chat.read(v, &scope, place.clone(), None, 50).unwrap();
+            views::messages(w.n.b, v, w.n.stand, caller, page.messages)
+        });
+        let items = items.unwrap().items;
+        sent.iter().map(|id| items.iter().find(|m| &m.message.id == id).expect("in its channel").delivery.clone()).collect()
+    };
+    let mine = said(&w.user);
+    let message = |word, beside, since, take_back| Some(Said { kind: workriver::delivery::Kind::Message, agent: worker.id.clone(), word, reason: None, beside, since, take_back });
+    assert_eq!(
+        mine,
+        vec![
+            message(Word::InProgress, None, Some("2026-01-01T00:00:00Z".into()), None),
+            message(Word::NotDelivered, Some(Beside::Place(1)), Some("2026-01-01T00:01:00Z".into()), Some(TakeBack::Offered)),
+            message(Word::NotDelivered, Some(Beside::Place(2)), Some("2026-01-01T00:02:00Z".into()), Some(TakeBack::Asked)),
+        ]
+    );
+    // Its harness cannot be used: beside the state last stated, begun and waiting alike.
+    raw.execute("UPDATE agent SET unusable_reason = 'quota', unusable_since = '2026-01-02T00:00:00Z' WHERE id = ?1", workriver_store::rusqlite::params![worker.id.as_str()]).unwrap();
+    let unusable = Some(Beside::Unusable { reason: "quota".into(), since: std::time::UNIX_EPOCH + Duration::from_secs(1_767_312_000) });
+    let now = said(&w.user);
+    assert_eq!(now.iter().map(|s| s.clone().map(|s| (s.word, s.beside))).collect::<Vec<_>>(), vec![Some((Word::InProgress, unusable.clone())), Some((Word::NotDelivered, unusable.clone())), Some((Word::NotDelivered, unusable))]);
+    // Nobody else reads it (R24 is the user's).
+    assert_eq!(said(&worker_caller), vec![None, None, None]);
+    assert_eq!(said(&team.tl), vec![None, None, None]);
+}
+
+/// `n` messages from the user to `agent` at `place`: their ids, in the order written.
+fn sent_to(w: &World, place: &workriver_chat::Place, agent: &AgentId, n: usize) -> Vec<MessageId> {
+    w.n.b
+        .write(|u| -> Result<Vec<MessageId>, workriver::access::Error> {
+            let scope = workriver::access::chat::scope(&w.user.principal(<workriver_store::Sqlite as Backend>::view(u))?)?;
+            (1..=n).map(|k| Ok(post_to(w.n.chat, u, &scope, place.clone(), &format!("to the worker {k}"), workriver_chat::Recipient::Agent(agent.clone()))?)).collect()
+        })
+        .unwrap()
+}
+
+/// A message's delivery is in its answer for the user, as codes; an agent's answer for the
+/// same channel has none.
+#[test]
+fn a_messages_delivery_is_served_to_the_user_alone() {
+    let got = std::cell::RefCell::new(Vec::new());
+    let fx = Fx::with(|w, team, (worker, _)| {
+        let place = workriver_chat::Place::main(workriver_chat::Channel::Intent(team.intent.clone()));
+        *got.borrow_mut() = sent_to(w, &place, &worker.id, 1);
+    });
+    let sent = got.into_inner();
+    let (fx, s, user) = serve_fx(fx);
+    let path = format!("/api/chat?place=intent:{}", fx.team.intent.as_str());
+    let of = |token: &str| ok(get(s.port, &path, token))["messages"].as_array().unwrap().iter().find(|m| m["id"] == json!(sent[0].as_str())).cloned().expect("in its channel");
+    let mine = of(&user)["delivery"].clone();
+    assert_eq!((mine["kind"].clone(), mine["agent"].clone(), mine["word"].clone(), mine["take_back"].clone()), (json!("message"), json!(fx.worker_id.as_str()), json!("not_delivered"), json!("offered")), "{mine}");
+    assert!(mine["since"].is_string() && mine["beside"]["kind"].is_string(), "{mine}");
+    // A message named twice is answered twice, each with its delivery.
+    let m = sent[0].as_str();
+    let twice = ok(get(s.port, &format!("/api/messages?ids={m},{m}"), &user))["items"].clone();
+    assert_eq!((twice[0]["delivery"].clone(), twice[1]["delivery"].clone()), (mine.clone(), mine.clone()), "{twice}");
+    for token in [&fx.manager, &fx.teamlead, &fx.worker] {
+        assert!(of(token).get("delivery").is_none());
+    }
 }

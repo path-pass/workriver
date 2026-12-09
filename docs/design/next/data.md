@@ -100,13 +100,12 @@ listener as the type it was raised as; a unit that rolls back raised nothing. No
 
 ## 5. Schema changes
 
-- **Until the first release** a table's shape is changed in place, at version 1, and there
-  is no step from an earlier, unreleased shape. A module that adds a table or an index at
-  version 1 registers a step the store runs at every open, after the migrations
-  (`Part::at_open`, [code.md](code.md) section 4.2): it creates what is missing, so a
-  store made before is upgraded when it opens, not refused. The migrations, the open
-  steps and the checks of section 4 item 4 are one transaction; a failure anywhere refuses
-  the open with its reason and leaves the store as it was.
+- **Until the first release** a table's shape is changed in place, at version 1, and a
+  store of an earlier, unreleased shape is not upgraded: it is made again (decided by the
+  user 2026-12-09). Opened, such a store meets the checks of section 4 item 4: a table,
+  its columns or its key that differ refuse the open with the table and the difference. An
+  index is not among those checks: a store that lacks only an index opens, and a read that
+  names that index fails with SQLite's reason ("no such index").
 - Every table's shape is registered with the store per `schema_version`
   ([code.md](code.md) sections 4.1 and 4.5). The store checks from that registry and holds
   no business rule.
@@ -285,6 +284,13 @@ line whose branch is `spike/…` is a spike. No column says either.
 | `delivery_message_id?` | Set by `task deliver` only |
 | `result?`, `answer_id?` | A gate: `pass` / `fail`, and the answer that completed it |
 
+Index (the SQLite backend's; **[two-way]**), beside those of the intent's tasks: (`updated_at`,
+`id`) where `kind = 'gate' and state = 'waiting'`, **the gates waiting for the user** across
+projects, oldest first ("needs you", [page.md](page.md) 7.2), each joined to its intent by
+key: only the gates of intents under way (`draft`, `delegated`) wait for the user. "Since
+when" is the row's `updated_at`: its becoming `waiting`, unless its title or text were
+edited after (`task edit`); such an edit moves it, a limit accepted.
+
 **`task_dep`** — key: `task_id`, `after_id`.
 
 **`evidence`** — `task_id`, `agent_id` (who added it: a blind worker reads only its own),
@@ -336,7 +342,7 @@ Indexes (the SQLite backend's; **[two-way]**):
 
 | Index | Finds |
 |---|---|
-| (`agent_id`) where `state in ('waiting', 'begun')` | **What is not ended for an agent**: what a `give` carries, and the closes not ended, among them the one the machine service carries out for a start whose sidecar is dead ([runtime.md](runtime.md) sections 12.4, 12.6) |
+| (`agent_id`) where `state in ('waiting', 'begun')` | **What is not ended for an agent**: the page's line of it (a waiting message's place, the message it holds; [page.md](page.md) 19 item 6), what a `give` carries, and the closes not ended, among them the one the machine service carries out for a start whose sidecar is dead ([runtime.md](runtime.md) sections 12.4, 12.6) |
 | (`agent_id`, `generation`) where `kind = 'close'` | **The closes of a start, ended or not**: who closed it, the user's close counting over the others ([runtime.md](runtime.md) 12.4), read where "closed by the user" decides a start (X1, X12; "Closed by the user, and the start requests" below). A start has one or two closes |
 
 `gate_receipt` and `order_receipt` (a sweep's only) are the inputs' ([inputs.md](inputs.md)

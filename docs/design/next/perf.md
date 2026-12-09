@@ -100,7 +100,8 @@ A "small" set (today's two weeks) is the control: it tells "slow because of volu
    - Unread is "messages whose recipient is the user, after the read position": a partial
      index of the messages by `(project_id, intent_id, thread_root, pos) WHERE
      recipient = 'human'` ([chat.md](chat.md) section 3.3).
-   - A waiting gate: `task(intent_id) WHERE kind = 'gate' AND state = 'waiting'`.
+   - A waiting gate: `task(updated_at, id) WHERE kind = 'gate' AND state = 'waiting'`, read
+     whole, oldest first, with no sort ([data.md](data.md) 6.1).
    - A pending approval: `approval(agent_id) WHERE state = 'pending'`.
    - The sidebar reads intents under way only:
      `intent(project_id, rank) WHERE state IN ('draft', 'delegated')`.

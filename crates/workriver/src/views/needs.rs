@@ -1,0 +1,178 @@
+//! What waits for the user (page.md 7.2, 4; the user's alone, R1): "needs you" and the left
+//! column's numbers, from the owners' reads in one view.
+//!
+//! The kinds built here: a gate waiting (`work`), an unread message to the user (chat, A3a),
+//! a sign-in expired (`agents`). An approval pending is `inputs`' (A2), and a machine cut off
+//! needs the machines' connection, which no record holds before services.md 11.3 step 5: both
+//! are added by the slices that build their records (page.md 21.8).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::SystemTime;
+
+use workriver_chat::{Channel, Chat, Scope, UnreadAt, Within};
+use workriver_store::Sqlite;
+use workriver_unit::{Backend, Fault, FaultKind};
+
+use super::Messages;
+use crate::access::{self, Action, Caller, Error, Target, authorize};
+use crate::agents::{self, Agent};
+use crate::ids::{IntentId, MachineId, ProjectId};
+use crate::projects;
+use crate::work::{self, Intent, Line, Task};
+
+type View<'v> = <Sqlite as Backend>::View<'v>;
+
+/// A gate waiting for the user: its task, its page name, its intent, its line, since when.
+pub struct Gate {
+    pub task: Task,
+    pub name: String,
+    pub project: ProjectId,
+    pub line: Option<Line>,
+    pub since: String,
+}
+
+/// One row per machine and harness while an agent there, not closed, cannot use its harness
+/// because its sign-in expired: since when (the earliest), how many agents.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignIn {
+    pub machine: MachineId,
+    pub harness: String,
+    pub since: SystemTime,
+    pub agents: u32,
+}
+
+/// "Needs you": gates and sign-ins whole, oldest first; the unread messages' first page and
+/// where the next starts, a position of the `unread` list over every place (page.md 21.2
+/// rule 4).
+pub struct Needs {
+    pub gates: Vec<Gate>,
+    pub messages: Messages,
+    pub next: Option<UnreadAt>,
+    pub sign_in: Vec<SignIn>,
+}
+
+/// The user alone reads what waits for the user (R1).
+fn the_user(view: &View<'_>, c: &Caller<'_, Sqlite>) -> Result<Scope, Error> {
+    let p = c.principal(view)?;
+    authorize(&p, Action::ReadSidebar, &Target::none())?;
+    access::chat::scope(&p)
+}
+
+/// The projects whose things wait for the user: the open ones. What waits in an archived
+/// project is in no row and no number (decided by the user 2026-12-09); archiving is not
+/// refused for it.
+pub fn open(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>) -> Result<BTreeSet<ProjectId>, Error> {
+    Ok(projects::open_projects(b, view, c)?.into_iter().map(|p| p.id).collect())
+}
+
+/// The intents of `ids`, by id: a fault when one is not here, since what names it is.
+fn intents_of(b: &Sqlite, view: &View<'_>, mut ids: Vec<IntentId>) -> Result<BTreeMap<IntentId, Intent>, Error> {
+    ids.sort();
+    ids.dedup();
+    let got: BTreeMap<IntentId, Intent> = work::intents_in(b, view, &ids)?.into_iter().map(|i| (i.id.clone(), i)).collect();
+    match ids.iter().find(|i| !got.contains_key(*i)) {
+        Some(i) => Err(Fault::new(FaultKind::Broken, format!("intent {i} is named and not here")).into()),
+        None => Ok(got),
+    }
+}
+
+/// The sign-in rows: every machine's agents not closed whose reason is `sign_in`, by machine
+/// and harness.
+fn sign_ins(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>) -> Result<Vec<SignIn>, Error> {
+    let mut rows: BTreeMap<(String, String), SignIn> = BTreeMap::new();
+    for m in projects::machines(b, view, c)? {
+        for a in agents::unusable_on(b, view, &m.id)?.into_iter().filter(|a| a.unusable_reason.as_deref() == Some(agents::SIGN_IN)) {
+            let (harness, since) = signed_out(&a)?;
+            let row = rows.entry((m.id.as_str().to_string(), harness.clone())).or_insert(SignIn { machine: m.id.clone(), harness, since, agents: 0 });
+            row.since = row.since.min(since);
+            row.agents += 1;
+        }
+    }
+    let mut out: Vec<SignIn> = rows.into_values().collect();
+    out.sort_by_key(|r| r.since);
+    Ok(out)
+}
+
+/// An agent's harness and since when its sign-in expired: a row that carries the reason has
+/// both (data.md 6.1).
+fn signed_out(a: &Agent) -> Result<(String, SystemTime), Fault> {
+    let broken = |what: &str| Fault::new(FaultKind::Broken, format!("agent {} carries an expired sign-in and no {what}", a.id));
+    Ok((a.start.as_ref().ok_or_else(|| broken("start"))?.harness.clone(), a.unusable_since.ok_or_else(|| broken("time"))?))
+}
+
+/// `needs` (page.md 7.2, 14.1): the user's.
+pub fn needs(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, chat: &Chat<Sqlite>, c: &Caller<'_, Sqlite>, limit: u32) -> Result<Needs, Error> {
+    let scope = the_user(view, c)?;
+    let open = open(b, view, c)?;
+    let waiting = work::waiting_gates(b, view, &open)?;
+    let intents = intents_of(b, view, waiting.iter().map(|g| g.task.intent.clone()).collect())?;
+    let mut gates = Vec::new();
+    for g in waiting {
+        let intent = &intents[&g.task.intent];
+        let line = match &g.task.line {
+            Some(l) => Some(work::line(b, view, l)?.ok_or_else(|| Fault::new(FaultKind::Broken, format!("gate {} names line {l}, which is not here", g.task.id)))?),
+            None => None,
+        };
+        gates.push(Gate { name: super::names::task_name(intent.no, g.task.no), project: intent.project.clone(), line, since: g.since, task: g.task });
+    }
+    let unread = chat.unread_messages(view, &scope, Within::Projects(open), None, limit)?;
+    let messages = super::messages(b, view, others, c, unread.messages)?;
+    Ok(Needs { gates, messages, next: unread.next, sign_in: sign_ins(b, view, c)? })
+}
+
+/// How many things wait for the user in each scope (page.md 4, the needs-you number): gates
+/// waiting and unread messages to the user, by project (over its channel and all its
+/// intents) and by intent (its channel and threads).
+#[derive(Default)]
+pub struct Counts {
+    pub projects: BTreeMap<ProjectId, u32>,
+    pub intents: BTreeMap<IntentId, u32>,
+}
+
+impl Counts {
+    pub fn of_project(&self, p: &ProjectId) -> u32 {
+        self.projects.get(p).copied().unwrap_or(0)
+    }
+
+    pub fn of_intent(&self, i: &IntentId) -> u32 {
+        self.intents.get(i).copied().unwrap_or(0)
+    }
+
+    fn add(&mut self, project: &ProjectId, intent: Option<&IntentId>, n: u32) {
+        *self.projects.entry(project.clone()).or_default() += n;
+        if let Some(i) = intent {
+            *self.intents.entry(i.clone()).or_default() += n;
+        }
+    }
+}
+
+/// The needs-you numbers of the open projects (`open`, as [`open`] reads them) and their
+/// intents, for the user.
+pub fn counts(b: &Sqlite, view: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, Sqlite>, open: &BTreeSet<ProjectId>) -> Result<Counts, Error> {
+    let scope = the_user(view, c)?;
+    let gates = work::waiting_gates(b, view, open)?;
+    let unread = chat.unread(view, &scope, open)?;
+    let named = gates.iter().map(|g| g.task.intent.clone()).chain(unread.iter().filter_map(|u| match &u.place.channel {
+        Channel::Intent(i) => Some(i.clone()),
+        Channel::Project(_) => None,
+    }));
+    let intents = intents_of(b, view, named.collect())?;
+    let mut counts = Counts::default();
+    for g in &gates {
+        counts.add(&intents[&g.task.intent].project, Some(&g.task.intent), 1);
+    }
+    for u in &unread {
+        match &u.place.channel {
+            Channel::Project(p) => counts.add(p, None, u.count),
+            Channel::Intent(i) => counts.add(&intents[i].project, Some(i), u.count),
+        }
+    }
+    Ok(counts)
+}
+
+/// How many machines have an agent, not closed, whose sign-in expired: the footer's words
+/// (page.md 4).
+pub fn signed_out_machines(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>) -> Result<u32, Error> {
+    let machines: BTreeSet<String> = sign_ins(b, view, c)?.into_iter().map(|r| r.machine.as_str().to_string()).collect();
+    Ok(machines.len() as u32)
+}

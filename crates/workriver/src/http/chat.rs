@@ -137,9 +137,10 @@ async fn read(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) -> 
             Ok::<_, Refusal>((page, parts))
         })?;
         let mut out = json!({
-            "messages": parts.iter().map(wire::message).collect::<Vec<_>>(),
+            "messages": parts.items.iter().map(wire::message).collect::<Vec<_>>(),
             "upto": wire::position(FORWARD, &of, json!(page.upto.to_text())),
         });
+        wire::names_into(&mut out, &parts);
         if let Some(older) = page.older {
             out["older"] = json!(wire::position(OLDER, &of, json!(older.to_text())));
         }
@@ -152,24 +153,25 @@ async fn read(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) -> 
 }
 
 /// `GET /api/unread?limit=&after=` with `place=` (and `root=`) for one place, or
-/// `project=<id>` for one project, or neither for every place (R15 which, the user's alone;
-/// R14 each): the user's unread messages themselves, by conversation and then `pos` (rule 4),
-/// 50 by default, clamped to 1..200; `next` while more remains, a position of that list and
-/// that scope.
+/// `project=<id>` for one project, or neither for every place of the open projects (R15
+/// which, the user's alone; R14 each): the user's unread messages themselves, by
+/// conversation and then `pos` (rule 4), 50 by default, clamped to 1..200; `next` while
+/// more remains, a position of that list and that scope.
 async fn unread(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) -> Answer {
     let (within, of) = match (q.get("place"), q.get("project")) {
         (Some(_), Some(_)) => return Err(Refusal::invalid("http.two_scopes", "name a place or a project, not both")),
         (Some(_), None) => {
             let at = place(q.get("place"), q.get("root"))?;
             let of = conversation(&at);
-            (wc::Within::Place(at), format!("place:{of}"))
+            (Some(wc::Within::Place(at)), format!("place:{of}"))
         }
         (None, Some(p)) => {
             let p = id(p, ProjectId::parse, "project id")?;
             let of = format!("project:{p}");
-            (wc::Within::Project(p), of)
+            (Some(wc::Within::Project(p)), of)
         }
-        (None, None) => (wc::Within::All, "all".to_string()),
+        // Every place: the open projects' (decided by the user 2026-12-09), read below.
+        (None, None) => (None, "all".to_string()),
     };
     let after = q.get("after").map(|a| wc::UnreadAt::from_text(wire::text(&wire::key(a, "unread", &of)?)?).ok_or_else(wire::bad_position)).transpose()?;
     let limit = if q.contains_key("limit") { limit(&q, wc::MOST_PER_PAGE)? } else { 50 };
@@ -179,11 +181,16 @@ async fn unread(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) -
             let p = called.caller.principal(v)?;
             access::authorize(&p, Action::ReadUnread, &Target::none())?;
             let scope = scope(v, &called)?;
-            let got = e.parts.chat.unread_messages(v, &scope, within.clone(), after.clone(), limit)?;
+            let within = match within.clone() {
+                Some(w) => w,
+                None => wc::Within::Projects(views::needs::open(b, v, &called.caller)?),
+            };
+            let got = e.parts.chat.unread_messages(v, &scope, within, after.clone(), limit)?;
             let parts = views::messages(b, v, e.parts.work.others, &called.caller, got.messages.clone())?;
             Ok::<_, Refusal>((got, parts))
         })?;
-        let out = wire::page(parts.iter().map(wire::message).collect(), got.next.map(|n| wire::position("unread", &of, json!(n.to_text()))));
+        let mut out = wire::page(parts.items.iter().map(wire::message).collect(), got.next.map(|n| wire::position("unread", &of, json!(n.to_text()))));
+        wire::names_into(&mut out, &parts);
         Ok(axum::Json(out))
     })
     .await
@@ -197,9 +204,11 @@ async fn full(State(e): State<Arc<Entry>>, called: Called, Path(m): Path<String>
         let got = b.read(|v| {
             let scope = scope(v, &called)?;
             let m = e.parts.chat.full(v, &scope, m.clone())?;
-            Ok::<_, Refusal>(views::messages(b, v, e.parts.work.others, &called.caller, vec![m])?.remove(0))
+            Ok::<_, Refusal>(views::messages(b, v, e.parts.work.others, &called.caller, vec![m])?)
         })?;
-        Ok(axum::Json(json!({"message": wire::message(&got)})))
+        let mut out = json!({"message": wire::message(&got.items[0])});
+        wire::names_into(&mut out, &got);
+        Ok(axum::Json(out))
     })
     .await
 }
@@ -215,7 +224,9 @@ async fn beginnings(State(e): State<Arc<Entry>>, called: Called, Query(q): Param
             let got = e.parts.chat.beginnings(v, &scope, &ids)?;
             Ok::<_, Refusal>(views::messages(b, v, e.parts.work.others, &called.caller, got)?)
         })?;
-        Ok(axum::Json(json!({"items": got.iter().map(wire::message).collect::<Vec<_>>()})))
+        let mut out = json!({"items": got.items.iter().map(wire::message).collect::<Vec<_>>()});
+        wire::names_into(&mut out, &got);
+        Ok(axum::Json(out))
     })
     .await
 }

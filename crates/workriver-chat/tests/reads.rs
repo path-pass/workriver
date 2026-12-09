@@ -192,10 +192,19 @@ fn unread_page(n: &Node, scope: &Scope, within: Within, after: Option<UnreadAt>,
     n.read(|v| n.chat.unread_messages(v, scope, within.clone(), after.clone(), limit)).unwrap()
 }
 
+/// The user's every place in these tests: the one project's.
+fn everywhere() -> Within {
+    Within::Projects(std::collections::BTreeSet::from([project()]))
+}
+
 /// Every unread row, `limit` a page, until a page says it is the end.
 fn unread_rows(n: &Node, scope: &Scope, within: Within, limit: u32) -> Vec<String> {
+    unread_rows_after(n, scope, within, None, limit)
+}
+
+/// As [`unread_rows`], from `after`.
+fn unread_rows_after(n: &Node, scope: &Scope, within: Within, mut after: Option<UnreadAt>, limit: u32) -> Vec<String> {
     let mut rows = Vec::new();
-    let mut after = None;
     loop {
         let p = unread_page(n, scope, within.clone(), after, limit);
         assert!(p.messages.len() <= limit as usize);
@@ -224,7 +233,7 @@ fn unread_rows_are_by_conversation_then_pos_with_two_threads_written_in_turn() {
     // line ('' root), then its threads by root; oldest first inside each.
     let want = ["project", "main", "first 1", "first 2", "first 3", "second 1", "second 2", "second 3"];
     for limit in [1, 2, 3, 50] {
-        assert_eq!(unread_rows(&n, &user(), Within::All, limit), want, "pages of {limit}");
+        assert_eq!(unread_rows(&n, &user(), everywhere(), limit), want, "pages of {limit}");
     }
     assert_eq!(unread_rows(&n, &user(), Within::Project(project()), 2), want);
     assert_eq!(unread_rows(&n, &user(), Within::Place(in_thread(&second)), 2), ["second 1", "second 2", "second 3"]);
@@ -232,10 +241,39 @@ fn unread_rows_are_by_conversation_then_pos_with_two_threads_written_in_turn() {
     // The read position is where each place's rows start.
     let pos = n.page(&user(), in_thread(&first)).messages.iter().find(|m| m.text == "first 2").unwrap().pos;
     n.write(|u| n.chat.mark_read(u, &user(), in_thread(&first), pos)).unwrap();
-    assert_eq!(unread_rows(&n, &user(), Within::All, 2), ["project", "main", "first 3", "second 1", "second 2", "second 3"]);
+    assert_eq!(unread_rows(&n, &user(), everywhere(), 2), ["project", "main", "first 3", "second 1", "second 2", "second 3"]);
     // A project with none, and an agent: nothing, and refused.
     assert!(unread_rows(&n, &user(), Within::Project(ProjectId::parse("0193a000-0000-7000-8000-0000000000d9").unwrap()), 5).is_empty());
-    assert_eq!(refused(n.read(|v| n.chat.unread_messages(v, &lead(), Within::All, None, 50))), Refusal::NotTheUser);
+    assert_eq!(refused(n.read(|v| n.chat.unread_messages(v, &lead(), everywhere(), None, 50))), Refusal::NotTheUser);
+}
+
+/// The user's every place is a set of projects (the open ones, page.md 7.2): another
+/// project's rows are neither listed nor counted, and a position in a project left out
+/// since goes on after it, with no row lost or given twice.
+#[test]
+fn unread_rows_and_counts_are_those_of_the_projects_asked() {
+    use std::collections::BTreeSet;
+    let n = node(X);
+    let other = ProjectId::parse("0193a000-0000-7000-8000-0000000000d9").unwrap();
+    assert!(project() < other, "the index's order: this project first");
+    for k in 1..=2 {
+        n.post(&manager(), project_main(), &format!("here {k}"), to_user()).unwrap();
+        n.post(&system(), Place::main(Channel::Project(other.clone())), &format!("there {k}"), to_user()).unwrap();
+    }
+    let both = Within::Projects(BTreeSet::from([project(), other.clone()]));
+    let only_other = Within::Projects(BTreeSet::from([other.clone()]));
+    assert_eq!(unread_rows(&n, &user(), both.clone(), 1), ["here 1", "here 2", "there 1", "there 2"]);
+    assert_eq!(unread_rows(&n, &user(), only_other.clone(), 1), ["there 1", "there 2"]);
+    assert!(unread_rows(&n, &user(), Within::Projects(BTreeSet::new()), 1).is_empty());
+    let counts = |set: BTreeSet<ProjectId>| n.read(|v| n.chat.unread(v, &user(), &set)).unwrap().into_iter().map(|u| (u.place, u.count)).collect::<Vec<_>>();
+    assert_eq!(counts(BTreeSet::from([other.clone()])), [(Place::main(Channel::Project(other.clone())), 2)]);
+    assert_eq!(counts(BTreeSet::from([project(), other.clone()])).len(), 2);
+    // A first page ends inside this project; then this project is left out: the rest is the
+    // other project's, whole and once.
+    let first = unread_page(&n, &user(), both.clone(), None, 1);
+    assert_eq!(first.messages.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["here 1"]);
+    assert_eq!(unread_rows_after(&n, &user(), only_other, first.next.clone(), 1), ["there 1", "there 2"]);
+    assert_eq!(unread_rows_after(&n, &user(), both, first.next, 1), ["here 2", "there 1", "there 2"], "kept, it goes on in it");
 }
 
 #[test]
@@ -244,16 +282,16 @@ fn an_unread_row_is_read_by_r14() {
     n.post(&lead(), intent_main(), "in the intent", to_user()).unwrap();
     n.post(&other_lead(), main_of(OTHER_INTENT), "in the other intent", to_user()).unwrap();
     n.post(&manager(), project_main(), "in the project", to_user()).unwrap();
-    assert_eq!(unread_rows(&n, &user(), Within::All, 50).len(), 3);
+    assert_eq!(unread_rows(&n, &user(), everywhere(), 50).len(), 3);
     // The user's rows, read under a scope that reads one intent: the others are not among
     // them, whichever way they are asked for.
     let narrow = Scope { read: Places::Intent(intent(INTENT)), ..user() };
-    assert_eq!(unread_rows(&n, &narrow, Within::All, 1), ["in the intent"]);
+    assert_eq!(unread_rows(&n, &narrow, everywhere(), 1), ["in the intent"]);
     assert_eq!(unread_rows(&n, &narrow, Within::Project(project()), 50), ["in the intent"]);
     assert!(unread_rows(&n, &narrow, Within::Place(main_of(OTHER_INTENT)), 50).is_empty());
     // A row whose message is not here is not shown.
     n.raw().execute("DELETE FROM message WHERE text = 'in the intent'", []).unwrap();
-    assert_eq!(unread_rows(&n, &user(), Within::All, 50), ["in the project", "in the other intent"]);
+    assert_eq!(unread_rows(&n, &user(), everywhere(), 50), ["in the project", "in the other intent"]);
 }
 
 #[test]

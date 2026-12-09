@@ -8,7 +8,7 @@ use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResu
 use workriver_store::{Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
-use super::store::{Evidence, Finding, FindingState, GateResult, Intent, IntentState, Phase, Kind, Level, Line, LineState, Note, Own, Port, StartBy, Task, TaskState, Team, TeamState};
+use super::store::{Evidence, Finding, FindingState, GateResult, Intent, IntentState, Phase, Kind, Level, Line, LineState, Note, Own, Port, StartBy, Task, TaskState, Team, TeamState, WaitingGate};
 use crate::ids::{AgentId, EvidenceId, FindingId, InputId, IntentId, LineId, MachineId, MessageId, NoteId, ProjectId, RepositoryId, TaskId, TeamId};
 use crate::projects::{Model, Size};
 
@@ -123,6 +123,7 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
          CREATE INDEX task_line ON task(line_id, kind, no, id);
          CREATE INDEX task_reviewed ON task(line_id, reviewed_sha, state);
          CREATE INDEX task_cause ON task(cause, state);
+         CREATE INDEX task_gate_waiting ON task(updated_at, id) WHERE kind = 'gate' AND state = 'waiting';
          CREATE TABLE task_dep(
             task_id TEXT NOT NULL, after_id TEXT NOT NULL, created_at TEXT NOT NULL,
             PRIMARY KEY (task_id, after_id));
@@ -465,22 +466,39 @@ fn five<A: workriver_store::rusqlite::types::FromSql, B: workriver_store::rusqli
     Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
 }
 
-fn intent_id(r: (String,)) -> Result<IntentId, Fault> {
-    id("intent", &r.0, IntentId::parse)
-}
-
 /// A list of texts as a JSON array, for `json_each`: one parameter however long the list.
 fn json<T: std::fmt::Display>(items: &[T]) -> String {
     serde_json::Value::from(items.iter().map(|i| i.to_string()).collect::<Vec<_>>()).to_string()
 }
 
-/// A project's intents by rank, then number, then id: current attempts in a phase
-/// (`?2`: 0 any, 1 under way, 2 ended).
-const INTENTS: &str = "SELECT id, project_id, no, title, goal, state, rank, machine_id, brief, lead_harness, lead_model, supersedes, split_from, start_try, start_by, close_note, size
-     FROM intent WHERE project_id = ?1
+/// A phase as [`INTENTS`]' `?2` has it.
+fn phase_no(phase: Option<Phase>) -> u8 {
+    match phase {
+        None => 0,
+        Some(Phase::UnderWay) => 1,
+        Some(Phase::Ended) => 2,
+    }
+}
+
+/// A project's current attempts in a phase (`?2`: 0 any, 1 under way, 2 ended): what
+/// [`INTENTS`] lists and [`INTENT_COUNT`] counts.
+macro_rules! current_in_phase {
+    () => {
+        " FROM intent WHERE project_id = ?1
        AND NOT EXISTS (SELECT 1 FROM intent successor WHERE successor.supersedes = intent.id)
-       AND (?2 = 0 OR (?2 = 1) = (state IN ('draft', 'delegated')))
-     ORDER BY rank, no, id";
+       AND (?2 = 0 OR (?2 = 1) = (state IN ('draft', 'delegated')))"
+    };
+}
+
+/// A project's intents by rank, then number, then id: current attempts in a phase.
+const INTENTS: &str = concat!(
+    "SELECT id, project_id, no, title, goal, state, rank, machine_id, brief, lead_harness, lead_model, supersedes, split_from, start_try, start_by, close_note, size",
+    current_in_phase!(),
+    " ORDER BY rank, no, id"
+);
+
+/// How many of a project's current attempts are in a phase.
+const INTENT_COUNT: &str = concat!("SELECT count(*)", current_in_phase!());
 
 /// An intent's lines.
 const LINES: &str = "SELECT id, intent_id, no, title, repository_id, branch, base, worktree, state, handoff_message_id
@@ -506,6 +524,57 @@ const FINDING_COUNTS: &str = "SELECT t.line_id, f.state, EXISTS (SELECT 1 FROM t
 const IMPLEMENTATIONS: &str = "SELECT id, intent_id, no, line_id, kind, title, text, state, agent_id, blind, thread_root, reviews, reviewed_sha, cause,
             asked_harness, asked_model, ran_model, delivery_message_id, result, answer_id
      FROM task WHERE line_id = ?1 AND kind = 'implement' ORDER BY no, id";
+
+/// Every gate waiting for the user, oldest first: those of intents under way in the projects
+/// of the list `?1`.
+const WAITING_GATES: &str = "SELECT t.id, t.intent_id, t.no, t.line_id, t.kind, t.title, t.text, t.state, t.agent_id, t.blind, t.thread_root, t.reviews,
+            t.reviewed_sha, t.cause, t.asked_harness, t.asked_model, t.ran_model, t.delivery_message_id, t.result, t.answer_id, t.updated_at
+     FROM task t INDEXED BY task_gate_waiting JOIN intent i ON i.id = t.intent_id
+     WHERE t.kind = 'gate' AND t.state = 'waiting' AND i.state IN ('draft', 'delegated')
+       AND i.project_id IN (SELECT value FROM json_each(?1)) ORDER BY t.updated_at, t.id";
+
+/// What follows each intent of a list: per (intent, follower), whether it supersedes it.
+const FOLLOWERS: &str = "SELECT j.value, i.id, i.supersedes IS j.value FROM json_each(?1) j JOIN intent i ON i.supersedes = j.value OR i.split_from = j.value
+     ORDER BY 1, 2";
+
+/// The present attempt of a project's intent number.
+const INTENT_BY_NO: &str = "SELECT id, project_id, no, title, goal, state, rank, machine_id, brief, lead_harness, lead_model, supersedes, split_from, start_try, start_by, close_note, size
+     FROM intent WHERE project_id = ?1 AND no = ?2
+       AND NOT EXISTS (SELECT 1 FROM intent successor WHERE successor.supersedes = intent.id)";
+
+/// An intent's tasks counted by state.
+const TASK_COUNTS: &str = "SELECT state, count(*) FROM task WHERE intent_id = ?1 GROUP BY state ORDER BY state";
+
+/// The intents of a list of ids.
+fn intents_in_sql() -> String {
+    format!("SELECT {INTENT_COLUMNS} FROM intent WHERE id IN (SELECT value FROM json_each(?1))")
+}
+
+/// The tasks of a list of ids.
+fn tasks_in_sql() -> String {
+    format!("SELECT {TASK_COLUMNS} FROM task WHERE id IN (SELECT value FROM json_each(?1))")
+}
+
+/// An intent's task by its number.
+fn task_by_no_sql() -> String {
+    format!("SELECT {TASK_COLUMNS} FROM task WHERE intent_id = ?1 AND no = ?2")
+}
+
+fn gate_row(r: &Row<'_>) -> SqlResult<(TaskRow, String)> {
+    Ok((task_row(r)?, r.get(20)?))
+}
+
+fn waiting_gate(r: (TaskRow, String)) -> Result<WaitingGate, Fault> {
+    Ok(WaitingGate { task: task(r.0)?, since: r.1 })
+}
+
+fn count_row(r: &Row<'_>) -> SqlResult<(String, i64)> {
+    Ok((r.get(0)?, r.get(1)?))
+}
+
+fn task_count(r: (String, i64)) -> Result<(TaskState, i64), Fault> {
+    Ok((from_text("task", "state", TASK_STATES, &r.0)?, r.1))
+}
 
 fn single(r: &Row<'_>) -> SqlResult<(String,)> {
     Ok((r.get(0)?,))
@@ -588,8 +657,18 @@ impl Port for Sqlite {
         view.conn().query_row("SELECT max(no) FROM intent WHERE project_id = ?1", [project.as_str()], number).map_err(fault)
     }
 
-    fn followed_by(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Vec<IntentId>, Fault> {
-        all(view, "SELECT id FROM intent WHERE supersedes = ?1 UNION SELECT id FROM intent WHERE split_from = ?1 ORDER BY id", [intent.as_str()], single, intent_id)
+    fn followers(&self, _: Own, view: &View<'_>, intents: &[IntentId]) -> Result<Vec<(IntentId, IntentId, bool)>, Fault> {
+        all(view, FOLLOWERS, [json(intents)], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, bool>(2)?)), |(of, by, supersedes)| {
+            Ok((id("intent", &of, IntentId::parse)?, id("intent", &by, IntentId::parse)?, supersedes))
+        })
+    }
+
+    fn intents_in(&self, _: Own, view: &View<'_>, ids: &[IntentId]) -> Result<Vec<Intent>, Fault> {
+        all(view, &intents_in_sql(), [json(ids)], intent_row, intent)
+    }
+
+    fn intent_by_no(&self, _: Own, view: &View<'_>, project: &ProjectId, no: i64) -> Result<Option<Intent>, Fault> {
+        first(view, INTENT_BY_NO, params![project.as_str(), no], intent_row, intent)
     }
 
     fn delegated_to(&self, _: Own, view: &View<'_>, machine: &MachineId) -> Result<Vec<Intent>, Fault> {
@@ -839,6 +918,22 @@ impl Port for Sqlite {
         all(view, TASKS, [intent.as_str()], task_row, task)
     }
 
+    fn tasks_in(&self, _: Own, view: &View<'_>, ids: &[TaskId]) -> Result<Vec<Task>, Fault> {
+        all(view, &tasks_in_sql(), [json(ids)], task_row, task)
+    }
+
+    fn task_by_no(&self, _: Own, view: &View<'_>, intent: &IntentId, no: i64) -> Result<Option<Task>, Fault> {
+        first(view, &task_by_no_sql(), params![intent.as_str(), no], task_row, task)
+    }
+
+    fn task_counts(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Vec<(TaskState, i64)>, Fault> {
+        all(view, TASK_COUNTS, [intent.as_str()], count_row, task_count)
+    }
+
+    fn waiting_gates(&self, _: Own, view: &View<'_>, projects: &[ProjectId]) -> Result<Vec<WaitingGate>, Fault> {
+        all(view, WAITING_GATES, [json(projects)], gate_row, waiting_gate)
+    }
+
     fn unsettled_task(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Option<Task>, Fault> {
         first(view, &format!("SELECT {TASK_COLUMNS} FROM task WHERE intent_id = ?1 AND state NOT IN ('delivered', 'dropped', 'answered') ORDER BY no, id LIMIT 1"), [intent.as_str()], task_row, task)
     }
@@ -856,12 +951,11 @@ impl Port for Sqlite {
     }
 
     fn intents(&self, _: Own, view: &View<'_>, project: &ProjectId, phase: Option<Phase>) -> Result<Vec<Intent>, Fault> {
-        let phase = match phase {
-            None => 0,
-            Some(Phase::UnderWay) => 1,
-            Some(Phase::Ended) => 2,
-        };
-        all(view, INTENTS, params![project.as_str(), phase], intent_row, intent)
+        all(view, INTENTS, params![project.as_str(), phase_no(phase)], intent_row, intent)
+    }
+
+    fn intent_count(&self, _: Own, view: &View<'_>, project: &ProjectId, phase: Phase) -> Result<u32, Fault> {
+        view.conn().query_row(INTENT_COUNT, params![project.as_str(), phase_no(Some(phase))], |r| r.get(0)).map_err(fault)
     }
 
     fn lines(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Vec<Line>, Fault> {
@@ -929,6 +1023,52 @@ impl Port for Sqlite {
 mod tests {
     use super::*;
 
+    /// What follows a list of intents is one read: per intent, each intent that supersedes it
+    /// or was split from it, and whether it supersedes it; an intent nothing follows has none.
+    #[test]
+    fn what_follows_a_list_of_intents_is_one_read() {
+        use crate::ids::Fresh;
+        use workriver_store::{Schema, Version};
+        use workriver_unit::Backend;
+        const O: Own = Own(());
+        let dir = tempfile::TempDir::new().unwrap();
+        let schema = Schema::new(vec![Version { tables: V1.to_vec(), step: v1 }]).unwrap();
+        let b = Sqlite::open(&dir.path().join("db.sqlite"), &schema).unwrap();
+        let project = ProjectId::new();
+        let put = |no: i64, supersedes: Option<&IntentId>, split_from: Option<&IntentId>| {
+            let i = Intent {
+                id: IntentId::new(),
+                project: project.clone(),
+                no,
+                title: "t".into(),
+                goal: "g".into(),
+                state: IntentState::Draft,
+                rank: no,
+                size: None,
+                machine: None,
+                brief: None,
+                lead: Model { harness: "claude".into(), model: None },
+                supersedes: supersedes.cloned(),
+                split_from: split_from.cloned(),
+                start_try: 0,
+                start_by: None,
+                close_note: None,
+            };
+            b.write(|u| b.insert_intent(O, u, &i)).unwrap();
+            i.id
+        };
+        let first = put(1, None, None);
+        let again = put(1, Some(&first), None);
+        let part = put(2, None, Some(&first));
+        let later = put(3, None, Some(&again));
+        let alone = put(4, None, None);
+        let mut want = vec![(first.clone(), again.clone(), true), (first.clone(), part, false), (again.clone(), later, false)];
+        want.sort();
+        let asked = [first, again, alone];
+        assert_eq!(b.read(|v| b.followers(O, v, &asked)).unwrap(), want);
+        assert!(b.read(|v| b.followers(O, v, &[])).unwrap().is_empty());
+    }
+
     /// services.md 11.3 step 1: a team's machine is its intent's `machine_id` (data.md 2). A
     /// team of an intent delegated to machine B is B's for every read that names a machine.
     #[test]
@@ -987,20 +1127,32 @@ mod tests {
     #[test]
     fn the_reads_of_a_list_seek_and_never_scan_a_table() {
         let one = json(&["a"]);
+        let (intents_in, tasks_in, task_by_no) = (intents_in_sql(), tasks_in_sql(), task_by_no_sql());
         type Args<'a> = Vec<&'a dyn workriver_store::rusqlite::ToSql>;
         let cases: Vec<(&str, &str, Args<'_>, bool)> = vec![
             ("reviews_of", REVIEWS_OF, vec![&r#"[["a","b"]]"#], false),
             ("finding_counts", FINDING_COUNTS, vec![&one], false),
             ("implementations", IMPLEMENTATIONS, vec![&"a"], true),
             ("intents", INTENTS, vec![&"p", &1], true),
+            ("intent_count", INTENT_COUNT, vec![&"p", &1], false),
             ("lines", LINES, vec![&"i"], true),
             ("tasks", TASKS, vec![&"i"], true),
+            ("intents_in", &intents_in, vec![&one], false),
+            ("followers", FOLLOWERS, vec![&one], false),
+            ("intent_by_no", INTENT_BY_NO, vec![&"p", &1], false),
+            ("tasks_in", &tasks_in, vec![&one], false),
+            ("task_by_no", &task_by_no, vec![&"i", &1], false),
+            ("task_counts", TASK_COUNTS, vec![&"i"], false),
         ];
         for (name, sql, args, sorted) in cases {
             let plan = plan(sql, &args);
             let bad: Vec<&String> = plan.iter().filter(|l| (l.starts_with("SCAN") && !l.contains("VIRTUAL TABLE") && !l.contains("CONSTANT")) || (sorted && l.contains("TEMP B-TREE"))).collect();
             assert!(bad.is_empty(), "{name}: {plan:?}");
         }
+        // The gates waiting are read whole: the partial index holds them and nothing else,
+        // in the order they are read; each one's intent by its key.
+        let plan_of_gates = plan(WAITING_GATES, &[&one]);
+        assert_eq!(plan_of_gates[..2], ["SCAN t USING INDEX task_gate_waiting", "SEARCH i USING INDEX sqlite_autoindex_intent_1 (id=?)"], "{plan_of_gates:?}");
     }
 
     #[test]

@@ -40,7 +40,7 @@ const TABLES: &[Table] = &[MESSAGE, READ];
 /// ([`workriver_store::Schema::with_part`]): its tables at each version with the step that
 /// makes them (version 1 creates every table and index). Nothing is derived from them.
 pub fn part() -> Part {
-    Part { versions: vec![Version { tables: TABLES.to_vec(), step: create }], at_open: None }
+    Part { versions: vec![Version { tables: TABLES.to_vec(), step: create }] }
 }
 
 /// Chat's tables and their indexes (the step of schema version 1).
@@ -379,7 +379,6 @@ impl Port for Sqlite {
 
     fn mention_place_after(&self, _: Own, view: &View<'_>, from: MentionFrom<'_>) -> Result<Option<MentionPlace>, Fault> {
         let (sql, args): (String, Vec<Value>) = match from {
-            MentionFrom::Start => (format!("SELECT {PLACE} FROM message INDEXED BY message_unread WHERE {UNREAD} ORDER BY {PLACE} LIMIT 1"), vec![]),
             MentionFrom::Project(p) => (format!("SELECT {PLACE} FROM message INDEXED BY message_unread WHERE {UNREAD} AND project_id = ?1 ORDER BY {PLACE} LIMIT 1"), vec![text(p.as_str())]),
             MentionFrom::After(at) => (mention_after_sql(at.channel.intent.is_some(), at.root.is_some()), mention_after_args(at)),
         };

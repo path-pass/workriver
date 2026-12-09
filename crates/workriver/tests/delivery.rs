@@ -403,6 +403,56 @@ fn a_notice_to_a_sender_of_another_intent_than_its_channel_is_a_fault_not_not_ye
     assert_eq!(k.row(&stop.thing).state, State::Waiting, "nothing of it was written");
 }
 
+// The page's reads (page.md section 9, 5.3): a set of things' rows with their times, and an
+// agent's line.
+
+#[test]
+fn a_set_of_things_reads_the_rows_they_have_with_their_times() {
+    let k = Keeper::new();
+    let c = k.crew();
+    let x = Recipient::Agent(c.x.id.clone());
+    let (a, b) = (k.post(&c, Who::Human, x.clone(), "a"), k.post(&c, Who::Human, x.clone(), "b"));
+    let to_user = k.post(&c, worker(&c), Recipient::Human, "no row");
+    state(&k, &c.x.id, &msg_id(&a, &x), State::Begun, None, None);
+    let got = k.w.n.b.read(|v| workriver::delivery::of_things(k.w.n.b, v, &[thing(&a), thing(&b), thing(&to_user)])).unwrap();
+    let mut got: Vec<_> = got.into_iter().map(|t| (t.row.thing.clone(), t.row.state, t.created_at.is_empty(), t.begun_at.is_some())).collect();
+    got.sort();
+    let mut want = vec![(thing(&a), State::Begun, false, true), (thing(&b), State::Waiting, false, false)];
+    want.sort();
+    assert_eq!(got, want, "the message to the user has no row; only the begun one has its time");
+    // Back to do ("cannot be used now", delivery.md 5): its begun time goes with it.
+    state(&k, &c.x.id, &msg_id(&a, &x), State::Waiting, None, None);
+    let back = k.w.n.b.read(|v| workriver::delivery::of_things(k.w.n.b, v, &[thing(&a)])).unwrap();
+    assert_eq!((back[0].row.state, back[0].begun_at.clone()), (State::Waiting, None));
+    assert!(k.w.n.b.read(|v| workriver::delivery::of_things(k.w.n.b, v, &[])).unwrap().is_empty());
+}
+
+#[test]
+fn a_line_places_the_waiting_messages_by_order_number_then_written_number() {
+    let k = Keeper::new();
+    let c = k.crew();
+    let x = Recipient::Agent(c.x.id.clone());
+    let first = k.post(&c, Who::Human, x.clone(), "the user's first");
+    let by_worker = k.post(&c, worker(&c), x.clone(), "a worker's, level 4000");
+    let by_user = k.post(&c, Who::Human, x.clone(), "the user's second, level 1000: before the worker's");
+    let stop = order(&k, &new(&c.x.id, Order::Stop { turn: 1 }, Sender::User));
+    let line = |k: &Keeper| k.w.n.b.read(|v| workriver::delivery::line(k.w.n.b, v, &c.x.id)).unwrap();
+    let l = line(&k);
+    let places: Vec<_> = [&first, &by_user, &by_worker].iter().map(|m| l.place(&thing(m))).collect();
+    assert_eq!(places, [Some(1), Some(2), Some(3)]);
+    assert_eq!(l.place(&stop.thing), None, "a stop is not among the messages");
+    // The first is begun: it has no place, and the others move up.
+    state(&k, &c.x.id, &msg_id(&first, &x), State::Begun, None, None);
+    let l = line(&k);
+    assert_eq!([l.place(&thing(&first)), l.place(&thing(&by_user)), l.place(&thing(&by_worker))], [None, Some(1), Some(2)]);
+    // An ended row has none either.
+    state(&k, &c.x.id, &msg_id(&first, &x), State::Effect, None, Some(1));
+    let l = line(&k);
+    assert_eq!([l.place(&thing(&first)), l.place(&thing(&by_user)), l.place(&thing(&by_worker))], [None, Some(1), Some(2)]);
+    let other = k.w.n.b.read(|v| workriver::delivery::line(k.w.n.b, v, &c.y.id)).unwrap();
+    assert_eq!(other.place(&thing(&by_user)), None, "another agent's line is its own");
+}
+
 // R8 and the closes of a start.
 
 /// A sweep's close is read, not written: the unit that accounts for its start ends it with
