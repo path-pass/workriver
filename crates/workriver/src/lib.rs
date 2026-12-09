@@ -25,6 +25,7 @@ pub mod dev;
 pub mod files;
 pub mod http;
 pub mod ids;
+pub mod inputs;
 pub mod merges;
 pub mod metrics;
 pub mod node;

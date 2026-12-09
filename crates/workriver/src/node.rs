@@ -91,6 +91,7 @@ const MODULES: &[(&[Table], workriver_store::Step)] = &[
     (work::sqlite::V1, work::sqlite::v1),
     (crate::merges::sqlite::V1, crate::merges::sqlite::v1),
     (agents::sqlite::V1, agents::sqlite::v1),
+    (crate::inputs::sqlite::V1, crate::inputs::sqlite::v1),
 ];
 
 /// The tables the modules register at version 1.

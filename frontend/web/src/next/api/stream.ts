@@ -11,7 +11,7 @@ import { createParser } from 'eventsource-parser'
 import { browser, TOKEN_KEY } from './session'
 
 /** The owners whose notices the stream carries. */
-export type Kind = 'work' | 'merges' | 'agents' | 'chat' | 'deliveries' | 'projects'
+export type Kind = 'work' | 'merges' | 'agents' | 'chat' | 'deliveries' | 'inputs' | 'projects'
 
 /** A notice: which kinds of records changed. */
 export interface Notice {

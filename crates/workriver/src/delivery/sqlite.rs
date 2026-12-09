@@ -5,8 +5,7 @@
 //! A message's row copies its order number from chat's `message`, in this same database, in
 //! the statement that writes it (data.md 6.1: the port's write does not take it).
 //!
-//! `counter` is the inputs' table (data.md 6.2: `ord` and `delivery`); its slice is not built,
-//! so `delivery` registers it with its `delivery` rows until `inputs` owns it.
+//! `counter` holds one row, `delivery`: the written numbers (code.md 4.3, `delivery`'s state).
 
 use workriver_store::rusqlite::{self, Connection, Row, params};
 use workriver_store::{Part, Sqlite, Table, Unit, Version, View, fault};

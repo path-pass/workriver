@@ -173,8 +173,7 @@ Not accepted: `already_answered`, `not_waiting`, `intent_abandoned`, `no_target`
 
 **`approval`** (the request) — key: `id`; `agent_id`, `generation` (the start's number), `request` name it and
 are unique. `turn?`, `source?`, `kind`, `summary`, `why?`, `why_kind?`,
-`shape`: `options` / `form`, `expires?` (a `denied` request's time limit, as the sidecar
-gives it with the request: sidecar.md 5.5), `state`: `pending` / `settled`,
+`shape`: `options` / `form`, `state`: `pending` / `settled`,
 `settled_how?`: `answered` / `withdrawn` / `gone`, **`card`**: the message that shows the
 request to the user (X9's), written in the request's own unit. An answer's failure notice
 is posted where the card is ([delivery.md](delivery.md) section 9), read from this column.
@@ -285,7 +284,7 @@ service carries it out and its report is the receipt in the sweep's row.
 |---|---|
 | `machine_id` | The machine whose processes it names |
 | `processes` | **Not empty**: the list the page showed, each entry whole as the machine gave it ([sidecar.md](sidecar.md) 6.3): pid, start time, boot, how it was found (one field with two forms: the marker read, as `name=value`, or the `harness.json` record its maker wrote; the second has no marker and needs none), as what it was listed, its agent, whether the list marked it as the sidecar, and the fence (the number the machine's `launch.json` gave when it was listed; attribution and fence are read as one fact). There is no "all". The entry is what gives the right to end the process, so the order carries it unchanged into the receipt and the machine's action record; one without these is `unverifiable` |
-| `progress`, `reason?` | The receipt (1.2): `accepted` when written, then `confirmed` |
+| `progress` | The receipt (1.2): `accepted` when written, then `confirmed`. A sweep is never `not_accepted`: one that names no process is refused before anything is written |
 | `result?` | Per process of the list: `ended` / `alive` / `unverifiable` |
 | `detail?` | What the machine said beside it: that the list was cut short ("interrupted"), or why a process is `unverifiable` |
 
