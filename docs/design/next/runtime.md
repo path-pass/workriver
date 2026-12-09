@@ -930,7 +930,9 @@ order to start name it.
   `project.start_try`. So what the user closed is started again only by a request newer
   than that close, and no close keeps a counter. workriver's own close, and an agent's,
   leave the counters alone: neither says "stay closed" ([inputs.md](inputs.md) section
-  2.4).
+  2.4). Only a close of the present start takes the mark up: the user's close of an older
+  start is R8's alone ([delivery.md](delivery.md) section 3) and leaves every start request
+  as it is.
 - **A process of a start the row has left** cannot come from these rules; a crash can
   still leave one. It is a leftover of section 5: its token is ended, its `hello` is
   refused, the marker scan lists it, and the user ends it. No reaction signals it; a

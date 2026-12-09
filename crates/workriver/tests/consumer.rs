@@ -940,6 +940,34 @@ fn a_close_written_of_a_start_that_is_over_is_effect_in_the_unit_that_writes_it(
     t.no_failures();
 }
 
+/// The user's close of an older start (W29; the page follows changes, so it is only a race):
+/// R8 ends it `effect` at its write, and the newer start and the start request it has not
+/// taken up yet are untouched: the close takes no mark up (data.md 6.1).
+#[test]
+fn the_user_s_close_of_an_older_start_leaves_the_newer_start_and_its_outstanding_request_alone() {
+    let t = up();
+    let manager = manager_up(&t);
+    let g = t.agent(&manager).generation;
+    lose(&t, &manager);
+    close_by(&t, &manager, g, delivery::Sender::System);
+    t.m.dead.lock().unwrap().insert((manager.clone(), g));
+    t.deadline(&manager);
+    t.tell(Event::Changed);
+    t.run();
+    let raw = t.k.w.n.raw();
+    // A start request of the project the newer start has not taken up.
+    raw.execute("UPDATE project SET start_try = start_try + 1 WHERE id = ?1", [t.k.w.project.as_str()]).unwrap();
+    let before = t.agent(&manager);
+    assert_eq!(before.generation, g + 1, "g + 1 claimed");
+    let late = ThingId::new();
+    let b = t.k.w.n.b;
+    b.write(|u| agents::close_by_user(b, u, late.clone(), &manager, g).map_err(|e| workriver_unit::Fault::new(workriver_unit::FaultKind::Broken, e.to_string()))).unwrap();
+    assert_eq!(t.state(&late).0, State::Effect, "effect at its write");
+    let after = t.agent(&manager);
+    assert_eq!((after.generation, after.state, after.launch_try), (before.generation, before.state, before.launch_try), "the newer start, and the request it has not taken up, untouched");
+    assert!(closes(&t, &manager).len() == 2, "no close of the newer start");
+}
+
 /// The same for the present start accounted for: the user closed a manager, its close carried
 /// out, and the user closes that start again.
 #[test]

@@ -359,11 +359,15 @@ pub fn close_by_user<B: AgentsStore + WorkStore + ProjectsStore + DeliveryStore>
     if generation < a.generation || (generation == a.generation && a.accounted()) {
         delivery::start_over(b, unit, agent, generation)?;
     }
-    user_closes(b, unit, agent)?;
+    // The mark belongs to closing the present start: a close of an older one is R8's alone,
+    // and the start request a newer start has not taken up stays its.
+    if generation == a.generation {
+        user_closes(b, unit, agent)?;
+    }
     Ok(d)
 }
 
-/// The user's close of `a`, in the unit that writes it, takes the mark up to the request
+/// The user's close of `a`'s present start, in the unit that writes it, takes the mark up to the request
 /// (data.md 6.1, "Closed by the user, and the start requests"): a manager's `launch_try` to
 /// its project's `start_try`, a teamlead's team's `tried` to its intent's `start_try`. So
 /// what the user closed is started again only by a request newer than the close, which

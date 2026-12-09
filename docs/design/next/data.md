@@ -389,8 +389,9 @@ has left ([runtime.md](runtime.md) section 12.4).
 delivery rows: a close of the agent's present start whose sender is the user. No column
 keeps it. Beside it, two counters for a start request remain, each a request and the mark
 of what was taken up: `intent.start_try` and `team.tried` for a teamlead,
-`project.start_try` and a manager's `launch_try`. The user's close takes the mark up to the
-request in the unit that writes the close, so what the user closed is started again only by
+`project.start_try` and a manager's `launch_try`. The user's close of the present start
+takes the mark up to the request in the unit that writes the close (one of an older start
+takes none up), so what the user closed is started again only by
 a request newer than the close; after that close only the user may make one
 ([permissions.md](permissions.md) W6, W13). No close keeps a counter of its own.
 
