@@ -242,6 +242,23 @@ mod tests {
         assert!(back.file_changed && back.items.last().map(|i| i.seq()) == Some(3), "read back from the end: {back:?}");
     }
 
+    /// A page at the edge gives no position that would read nothing: one row seen from the end
+    /// has no `older`; rows forward of which only frames remain have no `newer`.
+    #[test]
+    fn a_page_at_the_edge_gives_no_position_that_reads_nothing() {
+        use super::{Where, page};
+        let data = tempfile::tempdir().unwrap();
+        let agent = AgentId::new();
+        let path = file_of(data.path(), &agent);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let (mut w, _) = Writer::open(&path, 1).unwrap();
+        w.commit(&Tx { entries: vec![], rows: vec![row(1, 1, "message", json!({"n": 1})), row(2, 1, "frame", json!({"n": 2}))] }).unwrap();
+        let end = page(data.path(), &agent, &Where::End, 1, false).unwrap();
+        assert_eq!((end.items.len(), end.older.clone()), (1, None), "{end:?}");
+        let forward = page(data.path(), &agent, &Where::After(super::At { file: end.upto.file.clone(), seq: 0 }), 1, false).unwrap();
+        assert_eq!((forward.items.len(), forward.newer.clone(), forward.upto.seq), (1, None, 2), "{forward:?}");
+    }
+
     /// A file that is a link (to another agent's file) or a pipe is not read: it is refused
     /// as no regular file, at once.
     #[test]

@@ -194,6 +194,12 @@ fn a_read_says_how_far_it_looked_and_a_stretch_of_frames_moves_it() {
     assert_eq!((g.items.iter().map(Item::seq).collect::<Vec<_>>(), g.through, g.head), (vec![10], 10, 12));
     let g = r.page(Page::Before(10), 10).unwrap();
     assert_eq!((g.items.iter().map(Item::seq).collect::<Vec<_>>(), g.through), (vec![1, 2, 3], 0));
+    // At the row limit with nothing after it the read selects: not stopped, both ways (the
+    // code review's P3-1: a continuation that would read nothing is not given).
+    let g = r.page(Page::After(3), 1).unwrap();
+    assert_eq!((g.items.iter().map(Item::seq).collect::<Vec<_>>(), g.through), (vec![10], 12), "only frame rows after it");
+    let g = r.page(Page::End, 4).unwrap();
+    assert_eq!((g.items.iter().map(Item::seq).collect::<Vec<_>>(), g.through), (vec![1, 2, 3, 10], 0), "no row before it");
     // Asked with the frames, the frame rows are rows like any other.
     let g = r.read(&Read { raw: true, ..Read::page(Page::After(10), 10) }).unwrap();
     assert_eq!((g.items.iter().map(Item::seq).collect::<Vec<_>>(), g.through), (vec![11, 12], 12));

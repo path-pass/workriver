@@ -3594,12 +3594,12 @@ fn an_agents_output_is_read_in_pages_both_ways_and_its_frames_only_when_asked() 
     let all = whole["items"].as_array().unwrap().clone();
     assert!(all.len() > 3 && all.iter().all(|r| r.get("raw").is_none() && r["kind"] != json!("frame")), "{whole}");
     assert!(whole["upto"].is_string() && whole.get("older").is_none() && whole.get("newer").is_none() && whole.get("end").is_none(), "the last rows from the first, read to the end: {whole}");
-    // Back a row at a time: the same rows, each once; the oldest page's `upto` is where a
-    // read forward from the first row goes from.
+    // Back a row at a time: the same rows, each once; the oldest page (the first row, no
+    // `older`: no position that reads nothing) has the `upto` a read forward goes on from.
     let back = output_back(&s, &user, lead, 1);
     assert_eq!(back[..all.len()], all[..], "back, a row a page");
     let first = ok(get(s.port, &format!("/api/agents/{lead}/output?limit=1&before={}", output_oldest(&s, &user, lead)), &user));
-    assert!(first["items"].as_array().unwrap().is_empty() && first.get("older").is_none(), "nothing before the first row: {first}");
+    assert!(first["items"].as_array().unwrap()[..] == all[..1] && first.get("older").is_none(), "the first row, nothing before it: {first}");
     let mut at = first["upto"].as_str().unwrap().to_string();
     let mut forward = Vec::new();
     loop {
@@ -3611,7 +3611,7 @@ fn an_agents_output_is_read_in_pages_both_ways_and_its_frames_only_when_asked() 
             None => break,
         }
     }
-    assert_eq!(forward[..all.len()], all[..], "forward, two rows a page");
+    assert_eq!(forward[..all.len() - 1], all[1..], "forward from the oldest page, two rows a page: the rows after it");
     // Asked with the frames: each row the harness gave a frame for carries it as text; one
     // row's frame by its `seq`.
     let raw = ok(get(s.port, &format!("/api/agents/{lead}/output?raw=1"), &user));

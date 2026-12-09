@@ -683,15 +683,20 @@ impl Reader {
              ORDER BY seq {order} LIMIT ?2"
         );
         let mut stmt = self.conn.prepare_cached(&sql)?;
-        let mut rows = stmt.query(params![at, limit, PAGE_BYTES as i64, q.raw, q.turn, q.kind, q.generation])?;
+        // One row past the limit, in the same snapshot: whether any remains that way.
+        let mut rows = stmt.query(params![at, limit + 1, PAGE_BYTES as i64, q.raw, q.turn, q.kind, q.generation])?;
         let mut out = Vec::new();
         let mut bytes = 0usize;
-        // Whether the read stopped before the end: at its limit of rows, or of bytes.
+        // Whether the read stopped before the end: a row the read selects remains past its
+        // limit of rows, or of bytes.
         let mut stopped = false;
         let mut passed = 0i64;
         while let Some(r) = rows.next()? {
             passed += 1;
-            stopped = passed == limit;
+            if passed > limit {
+                stopped = true;
+                break;
+            }
             let seq = r.get::<_, i64>(0)? as u64;
             let Some((generation, turn, kind, at)) = header(r) else {
                 out.push(Item::Unreadable { seq });
