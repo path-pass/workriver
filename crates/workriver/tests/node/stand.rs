@@ -206,9 +206,9 @@ impl Node {
             .write(|u| {
                 agents::dev::put_agent(self.b, u, &a)?;
                 if by_human {
-                    // The one writer of a user's close, its mark with it; then carried out.
-                    let d = agents::close_by_user(self.b, u, workriver::ids::ThingId::new(), id, a.generation).map_err(|e| Fault::new(workriver_unit::FaultKind::Broken, e.to_string()))?;
-                    delivery::dev::carried_out(self.b, u, id, &d.thing)?;
+                    // The one writer of a user's close, its mark with it: of a start already
+                    // accounted for, it ends it `effect` itself (delivery.md R8).
+                    agents::close_by_user(self.b, u, workriver::ids::ThingId::new(), id, a.generation).map_err(|e| Fault::new(workriver_unit::FaultKind::Broken, e.to_string()))?;
                 } else {
                     delivery::dev::closed(self.b, u, id, a.generation, delivery::Sender::System)?;
                 }

@@ -325,9 +325,18 @@ fn new_generation<B: AgentsStore + AccessStore + DeliveryStore>(b: &B, unit: &mu
 /// delivery written with the user as its sender, the thing `thing` being the input that asks
 /// it, and the mark taken up to the request in the same unit (`user_closes`). The one writer
 /// of a user's close: W29's handler calls this, and nothing else writes the two apart.
-/// Returns the close's row.
+/// A close of a start that is over (an older generation, or the present one accounted for)
+/// is ended `effect` in the same unit, what it asks being so (delivery.md R8); one written
+/// before the start is over is ended by the unit that accounts for it. T16 refuses a close of
+/// an older generation where this writes and ends it: whether the user's close of an older
+/// start is refused the same way is for the slice that builds W29 to say.
+/// Returns the close's row as written.
 pub fn close_by_user<B: AgentsStore + WorkStore + ProjectsStore + DeliveryStore>(b: &B, unit: &mut B::Unit<'_>, thing: ThingId, agent: &AgentId, generation: u32) -> Result<delivery::Delivery, Error> {
     let d = delivery::write(b, unit, &New { order: Order::Close, thing, origin: Origin::Row, by: Sender::User, agent: agent.clone(), generation })?;
+    let a = b.agent(O, B::view(unit), agent)?.ok_or_else(|| broken(format!("agent {agent} is not here")))?;
+    if generation < a.generation || (generation == a.generation && a.accounted()) {
+        delivery::start_over(b, unit, agent, generation)?;
+    }
     user_closes(b, unit, agent)?;
     Ok(d)
 }

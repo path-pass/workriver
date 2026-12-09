@@ -909,6 +909,55 @@ fn the_unit_that_accounts_for_a_start_ends_every_close_of_it_effect() {
     t.no_failures();
 }
 
+/// The other half of R8: a close written of a start already over is ended `effect` by the unit
+/// that writes it. The reviewer's probe: generation `g` accounted for, `g + 1` claimed, then
+/// the user's close of `g`: `effect` at its write, no sweep asked for it, and the newer row as
+/// it was. Red: the close left `waiting` at its write, for a sweep whose end changes nothing.
+#[test]
+fn a_close_written_of_a_start_that_is_over_is_effect_in_the_unit_that_writes_it() {
+    let t = up();
+    let manager = manager_up(&t);
+    let g = t.agent(&manager).generation;
+    lose(&t, &manager);
+    close_by(&t, &manager, g, delivery::Sender::System);
+    t.m.dead.lock().unwrap().insert((manager.clone(), g));
+    t.deadline(&manager);
+    t.tell(Event::Changed);
+    t.run();
+    let before = t.agent(&manager);
+    assert_eq!((before.closed_generation, before.generation), (Some(g), g + 1), "g accounted for, g + 1 claimed");
+    t.sweeps.borrow_mut().clear();
+    // Looked at as its unit commits, before any step of the consumer: a live sidecar of `g + 1`
+    // given the close would state it `effect` too, and hide what the write left.
+    let late = ThingId::new();
+    let b = t.k.w.n.b;
+    b.write(|u| agents::close_by_user(b, u, late.clone(), &manager, g).map_err(|e| workriver_unit::Fault::new(workriver_unit::FaultKind::Broken, e.to_string()))).unwrap();
+    assert_eq!(t.state(&late).0, State::Effect, "a close of a start that is over is effect at its write");
+    t.run();
+    assert!(t.sweeps.borrow().iter().all(|(a, _)| a.0 != t.row(&late).action()), "no sweep is asked for it");
+    let after = t.agent(&manager);
+    assert_eq!((after.generation, after.state, after.closed_generation), (before.generation, before.state, before.closed_generation), "the newer start's row as it was");
+    t.no_failures();
+}
+
+/// The same for the present start accounted for: the user closed a manager, its close carried
+/// out, and the user closes that start again.
+#[test]
+fn a_second_close_of_the_present_start_accounted_for_is_effect_at_its_write() {
+    let t = up();
+    let (manager, g) = manager_closed_to_effect(&t, delivery::Sender::User);
+    assert!(t.agent(&manager).accounted());
+    t.sweeps.borrow_mut().clear();
+    let again = ThingId::new();
+    let b = t.k.w.n.b;
+    b.write(|u| agents::close_by_user(b, u, again.clone(), &manager, g).map_err(|e| workriver_unit::Fault::new(workriver_unit::FaultKind::Broken, e.to_string()))).unwrap();
+    assert_eq!(t.state(&again).0, State::Effect, "effect at its write");
+    t.run();
+    assert!(t.sweeps.borrow().is_empty(), "no sweep is asked");
+    assert_eq!(t.agent(&manager).generation, g);
+    t.no_failures();
+}
+
 // ---- round 2: one position per stream -------------------------------------------------------
 
 // ---- round 2: one unit per thing, bounded ---------------------------------------------------

@@ -12,8 +12,8 @@
 //! it), [`Deliveries::of_message`] (a message to an agent or a role, in the unit of its post,
 //! through the [`deliverer`] chat is given), [`Deliveries::given`] and
 //! [`Deliveries::given_one`] (what a `give` carries), [`Deliveries::stated`] (an `entry`)
-//! and [`Deliveries::swept`] and [`Deliveries::start_over`] (R8). Others read [`closes_open`]
-//! and [`closes_of`].
+//! and [`Deliveries::swept`] and [`start_over`] (R8). Others read [`closes_open`] and
+//! [`closes_of`].
 //!
 //! What it reads of other owners comes through two seams the caller hands it: [`Things`]
 //! (an answer's content and where its request was asked, where an agent is) and [`Notices`]
@@ -206,6 +206,17 @@ pub fn closes_open<B: DeliveryStore>(b: &B, view: &B::View<'_>, agent: &AgentId)
     Ok(b.not_ended(O, view, agent)?.into_iter().filter(|d| d.kind == Kind::Close).collect())
 }
 
+/// R8: every close of `agent`'s start `generation` not ended is `effect`, what it asks being
+/// so; an ended one takes nothing (R6). Called in the unit that accounts for that start, and
+/// in the unit that writes a close of a start already over (`agents::close_by_user`): no
+/// close ever waits on a start that is over.
+pub fn start_over<B: DeliveryStore>(b: &B, unit: &mut B::Unit<'_>, agent: &AgentId, generation: u32) -> Result<(), Error> {
+    for c in b.closes_of(O, B::view(unit), agent, generation)?.into_iter().filter(|c| !c.state.ended()) {
+        b.change(O, unit, agent, &c.thing, &EFFECT)?;
+    }
+    Ok(())
+}
+
 /// The closes of `agent`'s start `generation`, ended or not, the user's first, then by
 /// written number: who closed that start (runtime.md 12.4).
 pub fn closes_of<B: DeliveryStore>(b: &B, view: &B::View<'_>, agent: &AgentId, generation: u32) -> Result<Vec<Delivery>, Fault> {
@@ -389,18 +400,14 @@ impl<B: DeliveryStore + ChatStore + AgentsStore> Deliveries<'_, B> {
 
     /// R8: the machine service ended what `agent`'s dead start left, under the close
     /// `thing`'s id: whether that close is `agent`'s and not ended. The unit that accounts for
-    /// the start ends it ([`Deliveries::start_over`]).
+    /// the start ends it ([`start_over`]).
     pub fn swept(&self, view: &B::View<'_>, agent: &AgentId, thing: &ThingId) -> Result<bool, Fault> {
         Ok(self.b.get(O, view, thing)?.is_some_and(|d| d.agent == *agent && !d.state.ended()))
     }
 
-    /// R8: in the unit that accounts for `agent`'s start `generation`, every close of that
-    /// start not ended is `effect`, what it asks being so; an ended one takes nothing (R6).
+    /// R8, in the unit that accounts for `agent`'s start `generation`: [`start_over`].
     pub fn start_over(&self, unit: &mut B::Unit<'_>, agent: &AgentId, generation: u32) -> Result<(), Error> {
-        for c in self.b.closes_of(O, B::view(unit), agent, generation)?.into_iter().filter(|c| !c.state.ended()) {
-            self.b.change(O, unit, agent, &c.thing, &EFFECT)?;
-        }
-        Ok(())
+        start_over(self.b, unit, agent, generation)
     }
 
     /// The row of a thing.
