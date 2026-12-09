@@ -208,6 +208,11 @@ impl Sim {
             generation: Some(1 + self.rng.below(2) as u32),
             turn: self.rng.chance(60).then(|| 1 + self.rng.below(5) as u32),
         };
+        if workriver::delivery::thing_of(&id).is_none() {
+            let r = self.k.try_on(|d, u| d.stated(u, &agent, &s));
+            assert!(matches!(&r, Err(workriver::delivery::Error::Fault(f)) if f.kind == workriver_unit::FaultKind::Broken), "[R6] an id that names no delivery is a fault: {r:?}");
+            return;
+        }
         self.k.on(|d, u| d.stated(u, &agent, &s));
         if let Some(r) = self.rows.values_mut().find(|r| r.id == id && r.agent == agent && !r.state.ended()) {
             r.state = state;

@@ -226,12 +226,22 @@ fn a_statement_of_an_id_the_agent_has_no_row_for_changes_nothing() {
     let c = k.crew();
     let x = Recipient::Agent(c.x.id.clone());
     let m = k.post(&c, Who::Human, x.clone(), "x's");
-    // Another agent's sidecar states x's id; an id that names no thing; a thing with no row.
+    // Another agent's sidecar states x's id; a thing with no row.
     state(&k, &c.y.id, &msg_id(&m, &x), State::Unknown, None, None);
-    state(&k, &c.x.id, "prompt:nothing", State::Unknown, None, None);
     state(&k, &c.x.id, &prompt_id(&ThingId::new(), &x.code()), State::Unknown, None, None);
     assert_eq!(k.row(&thing(&m)).state, State::Waiting);
     assert!(failed_notices(&k).is_empty());
+}
+
+/// Every id a sidecar states came from a `give` of this data service: one that names no
+/// thing at all is a fault of ours (broken), never recorded as nothing. Red: Ok.
+#[test]
+fn a_statement_of_an_id_that_names_no_delivery_is_a_fault() {
+    let k = Keeper::new();
+    let c = k.crew();
+    let s = Statement { id: "prompt:nothing".into(), state: State::Unknown, reason: None, generation: Some(1), turn: None };
+    let r = k.try_on(|d, u| d.stated(u, &c.x.id, &s));
+    assert!(matches!(&r, Err(Error::Fault(f)) if f.kind == FaultKind::Broken), "{r:?}");
 }
 
 // Section 9: the one notice.

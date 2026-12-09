@@ -371,12 +371,10 @@ impl<B: DeliveryStore + ChatStore + AgentsStore> Deliveries<'_, B> {
 
     /// What `agent`'s sidecar stated of one entry (R6), in the caller's unit: a row of that
     /// agent that is not ended takes it; an ended row, and an id the agent has no row for,
-    /// are left. An end that is `not_done` or `unknown` tells the sender (section 9).
+    /// are left. An end that is `not_done` or `unknown` tells the sender (section 9). Every
+    /// id stated came from a `give` of this service: one that names no thing is broken.
     pub fn stated(&self, unit: &mut B::Unit<'_>, agent: &AgentId, s: &Statement) -> Result<(), Error> {
-        let Some(thing) = thing_of(&s.id) else {
-            tracing::info!(agent = %agent, id = %s.id, "an entry names no delivery: nothing is recorded");
-            return Ok(());
-        };
+        let thing = thing_of(&s.id).ok_or_else(|| broken(format!("agent {agent} stated an entry {:?} that names no delivery", s.id)))?;
         let change = Change { state: s.state, reason: s.reason.as_deref(), generation: s.generation, turn: s.turn };
         if !self.b.change(O, unit, agent, &thing, &change)? {
             tracing::info!(agent = %agent, id = %s.id, "an entry of a delivery that is ended, or not the agent's: nothing is recorded");
