@@ -4648,13 +4648,26 @@ fn s13_compact(case: &Case) {
         .map(|i| c.frames()[i].clone());
     std::thread::sleep(Duration::from_secs(1));
     let frames = c.frames()[from..].to_vec();
-    let asked = r.stream.calls().len() - before;
+    // Each request since the prompt: a Messages request (the stand-in answers each from its
+    // script; any other gets 404), and whether its last message asks for a summary.
+    let asked: Vec<(bool, bool)> = r.stream.calls()[before..]
+        .iter()
+        .map(|k| {
+            let summary = k
+                .texts()
+                .last()
+                .is_some_and(|(role, t)| role == "user" && t.to_lowercase().contains("summary"));
+            (k.messages(), summary)
+        })
+        .collect();
     c.close(Duration::from_secs(10));
-    case.points(judge_s13(&frames, asked, res.as_ref()));
+    case.points(judge_s13(&frames, &asked, res.as_ref()));
     common(case, &r.stream);
 }
 
-fn judge_s13(frames: &[Value], asked: usize, res: Option<&Value>) -> Vec<Point> {
+fn judge_s13(frames: &[Value], asked: &[(bool, bool)], res: Option<&Value>) -> Vec<Point> {
+    // A Messages request (answered from the script) whose last message asks for the summary.
+    let n = asked.iter().filter(|(messages, summary)| *messages && *summary).count();
     let boundary = frames
         .iter()
         .any(|f| ty(f) == "system" && sub(f) == "compact_boundary");
@@ -4664,7 +4677,7 @@ fn judge_s13(frames: &[Value], asked: usize, res: Option<&Value>) -> Vec<Point> 
             Seen::is(Some(boundary), format!("{:?}", outline(frames))),
         ),
         Point::new("/compact: the summary is a model request to the stand-in")
-            .part("a request", Seen::is(Some(asked > 0), format!("{asked}"))),
+            .part("a request", Seen::is(Some(n > 0), format!("{asked:?}"))),
         Point::new("/compact: a result ends it").part(
             "a result",
             Seen::is(Some(res.is_some()), format!("{:?}", res.map(sub))),
@@ -4673,18 +4686,18 @@ fn judge_s13(frames: &[Value], asked: usize, res: Option<&Value>) -> Vec<Point> 
 }
 
 fn counter_s13() -> Vec<Counter> {
-    type B = (Vec<Value>, usize, Option<Value>);
+    type B = (Vec<Value>, Vec<(bool, bool)>, Option<Value>);
     let base = || -> B {
         (
             vec![json!({"type": "system", "subtype": "compact_boundary"})],
-            1,
+            vec![(true, true), (true, true)],
             Some(fr_result("success", false, json!([]), None, (1, 1))),
         )
     };
     rows_of(
         "s13",
         base,
-        |b: &B| judge_s13(&b.0, b.1, b.2.as_ref()),
+        |b: &B| judge_s13(&b.0, &b.1, b.2.as_ref()),
         vec![
             ch(
                 "/compact written as a prompt: a compact_boundary",
@@ -4696,7 +4709,19 @@ fn counter_s13() -> Vec<Counter> {
                 "/compact: the summary is a model request to the stand-in",
                 "none",
                 NotFound,
-                |b: &mut B| b.1 = 0,
+                |b: &mut B| b.1.clear(),
+            ),
+            ch(
+                "/compact: the summary is a model request to the stand-in",
+                "a request that is not a Messages request, alone",
+                NotFound,
+                |b: &mut B| b.1 = vec![(false, false)],
+            ),
+            ch(
+                "/compact: the summary is a model request to the stand-in",
+                "a Messages request that asks for no summary, alone",
+                NotFound,
+                |b: &mut B| b.1 = vec![(true, false)],
             ),
             ch(
                 "/compact: a result ends it",
