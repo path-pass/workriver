@@ -68,6 +68,9 @@ async fn one(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>
         if let Some(merges) = parts.merges {
             out["merge_requests"] = Value::Array(merges.iter().map(wire::merge_request).collect());
         }
+        if let Some(counts) = parts.task_counts {
+            out["task_counts"] = wire::task_counts(&counts);
+        }
         Ok(axum::Json(out))
     })
     .await

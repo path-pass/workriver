@@ -5,20 +5,25 @@
 //! One line a view.
 
 pub mod diff;
+pub mod names;
+pub mod needs;
+pub mod said;
 
 use workriver_store::Sqlite;
 use workriver_unit::{Backend, Fault, FaultKind};
 
-use workriver_chat::Message;
+use std::collections::BTreeMap;
+
+use workriver_chat::{Author, Message};
 
 use crate::access::{Action, Caller, Error, Target, authorize};
 use crate::agents::{self, Agent, CloseOutcome, Harness};
 use crate::delivery::{self, Delivery};
-use crate::ids::{AgentId, ApprovalId, IntentId, MachineId, ProjectId, TaskId, TodoId};
+use crate::ids::{AgentId, ApprovalId, IntentId, MachineId, ProjectId, TaskId, ThingId, TodoId};
 use crate::inputs::{self, ApprovalView};
 use crate::merges::{self, MergeView};
 use crate::projects::{self, Machine, ProjectView, Repository, Todo};
-use crate::work::{self, Intent, Line, TaskDetail, Team};
+use crate::work::{self, Intent, Line, TaskDetail, TaskState, Team};
 
 type View<'v> = <Sqlite as Backend>::View<'v>;
 
@@ -43,6 +48,54 @@ fn card<T>(r: Result<T, Error>) -> Result<Option<T>, Error> {
     }
 }
 
+/// A row of `projects` (R1, the user's): the project, how many of its intents are under way,
+/// and its needs-you number (page.md 4).
+pub struct ProjectRow {
+    pub project: ProjectView,
+    pub under_way: u32,
+    pub needs: u32,
+}
+
+/// `projects`: the open projects' rows, and the footer's count of machines where a harness's
+/// sign-in expired (page.md 4).
+pub struct Projects {
+    pub items: Vec<ProjectRow>,
+    pub signed_out_machines: u32,
+}
+
+pub fn projects(b: &Sqlite, view: &View<'_>, chat: &workriver_chat::Chat<Sqlite>, c: &Caller<'_, Sqlite>) -> Result<Projects, Error> {
+    let open = projects::open_projects(b, view, c)?;
+    let counts = needs::counts(b, view, chat, c, &open.iter().map(|p| p.id.clone()).collect())?;
+    let items = open
+        .into_iter()
+        .map(|project| {
+            let under_way = work::count_intents(b, view, c, &project.id, work::Phase::UnderWay)?;
+            Ok(ProjectRow { needs: counts.of_project(&project.id), under_way, project })
+        })
+        .collect::<Result<_, Error>>()?;
+    Ok(Projects { items, signed_out_machines: needs::signed_out_machines(b, view, c)? })
+}
+
+/// `projects/{id}/sidebar` (R1, R4: the user's): the intents under way in rank order, each
+/// with its needs-you number; how many have ended; the other projects' needs-you number
+/// (page.md 4, "← 所有项目").
+pub struct Sidebar {
+    pub intents: Vec<(Intent, u32)>,
+    pub ended: u32,
+    pub others: u32,
+}
+
+pub fn sidebar(b: &Sqlite, view: &View<'_>, chat: &workriver_chat::Chat<Sqlite>, c: &Caller<'_, Sqlite>, project: &ProjectId) -> Result<Sidebar, Error> {
+    let counts = needs::counts(b, view, chat, c, &needs::open(b, view, c)?)?;
+    let intents = work::intents_of(b, view, c, project, Some(work::Phase::UnderWay))?.into_iter().map(|i| {
+        let n = counts.of_intent(&i.id);
+        (i, n)
+    });
+    let ended = work::count_intents(b, view, c, project, work::Phase::Ended)?;
+    let others = counts.projects.iter().filter(|(p, _)| *p != project).map(|(_, n)| n).sum();
+    Ok(Sidebar { intents: intents.collect(), ended, others })
+}
+
 /// `projects/{id}`: the project (R2), and its repositories (R2a).
 pub struct ProjectParts {
     pub project: ProjectView,
@@ -57,13 +110,14 @@ pub fn project(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &Project
 
 /// `intents/{id}`: the intent (R4); its team (R5), its lines (R6) and its merge requests
 /// with their results (R9), each read whole (an intent's lines and requests are bounded:
-/// 120 lines at most in the year set, page.md 14.1). The counts of its tasks by state (R7)
-/// are A3b's.
+/// 120 lines at most in the year set, page.md 14.1); and the counts of its tasks by state
+/// (R7).
 pub struct IntentParts {
     pub intent: Intent,
     pub team: Option<Option<Team>>,
     pub lines: Option<Vec<Line>>,
     pub merges: Option<Vec<MergeView>>,
+    pub task_counts: Option<Vec<(TaskState, i64)>>,
 }
 
 pub fn intent(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &IntentId) -> Result<IntentParts, Error> {
@@ -71,7 +125,8 @@ pub fn intent(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &IntentId
     let team = part(work::show_team(b, view, c, id))?;
     let lines = part(work::lines(b, view, c, id))?;
     let merges = part(merges::of_intent(b, view, c, id))?;
-    Ok(IntentParts { intent, team, lines, merges })
+    let task_counts = part(work::task_counts(b, view, c, &intent))?;
+    Ok(IntentParts { intent, team, lines, merges, task_counts })
 }
 
 /// `agents`, `agents/{id}`: R12's base (the row), and what its last close found, R19's part
@@ -130,12 +185,15 @@ pub fn machine(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &Machine
 /// task, the task by its own row (R7; R8 for a blind worker's own); for a card of a started
 /// to-do, the to-do by its own row (R21), which names the intent it became; each absent when
 /// its row refuses the caller; for a card of a request, the request with its answers by its
-/// own row (R10). A2 adds a gate's answers (R24).
+/// own row (R10). For the user, what became of a message sent to an agent (R24, page.md
+/// section 9): absent for anyone else and for a message with no delivery. A2 adds a gate's
+/// answers (R24).
 pub struct MessageParts {
     pub message: Message,
     pub task: Option<TaskParts>,
     pub todo: Option<Todo>,
     pub approval: Option<ApprovalView>,
+    pub delivery: Option<said::Said>,
 }
 
 /// A task by R7 (R8), and a gate's answers with their receipts as R24's part: the user's
@@ -152,8 +210,17 @@ pub fn task(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, c: &
     Ok(TaskParts { detail, answers })
 }
 
-pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, c: &Caller<'_, Sqlite>, messages: Vec<Message>) -> Result<Vec<MessageParts>, Error> {
-    messages
+/// A list of messages with what is read for the list as a whole: the names of the ids in
+/// their texts (page.md 3.4), absent for a blind worker (rule 1, R8).
+pub struct Messages {
+    pub items: Vec<MessageParts>,
+    pub names: Option<BTreeMap<String, names::Named>>,
+}
+
+pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, c: &Caller<'_, Sqlite>, messages: Vec<Message>) -> Result<Messages, Error> {
+    let names = names::of_texts(b, view, c, messages.iter().map(|m| m.text.as_str()))?;
+    let said = deliveries(b, view, c, &messages)?;
+    let items = messages
         .into_iter()
         .map(|message| {
             let task = match message.record.as_ref().filter(|r| r.kind == "task").map(|r| TaskId::parse(&r.id)) {
@@ -171,7 +238,46 @@ pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, 
                 }
                 None => None,
             };
-            Ok(MessageParts { message, task, todo, approval })
+            // A message named twice is answered twice, each whole.
+            let delivery = said.get(message.id.as_str()).cloned();
+            Ok(MessageParts { message, task, todo, approval, delivery })
         })
-        .collect()
+        .collect::<Result<_, Error>>()?;
+    Ok(Messages { items, names })
+}
+
+/// R24, the user's alone: what each of these messages that has a delivery says (page.md
+/// section 9), by message id; nothing for anyone else. One read of the rows, and per agent
+/// they name its row; per agent of a waiting message, its line (page.md 19 item 6).
+fn deliveries(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, messages: &[Message]) -> Result<BTreeMap<String, said::Said>, Error> {
+    let p = c.principal(view)?;
+    match authorize(&p, Action::ReadReceipt, &Target::none()) {
+        Ok(_) => {}
+        Err(Error::NotAllowed(_)) => return Ok(BTreeMap::new()),
+        Err(e) => return Err(e),
+    }
+    // A message's id is its thing's (delivery.md section 4).
+    let things = messages
+        .iter()
+        .map(|m| ThingId::parse(m.id.as_str()).map_err(|_| Fault::new(FaultKind::Broken, format!("message {} is no thing id", m.id))))
+        .collect::<Result<Vec<_>, Fault>>()?;
+    let rows = delivery::of_things(b, view, &things)?;
+    let mut ids: Vec<AgentId> = rows.iter().map(|t| t.row.agent.clone()).collect();
+    ids.sort();
+    ids.dedup();
+    let agents: BTreeMap<AgentId, Agent> = agents::agents_in(b, view, &ids)?.into_iter().map(|a| (a.id.clone(), a)).collect();
+    let mut waiting: Vec<&AgentId> = rows.iter().filter(|t| delivery::Line::has_place(&t.row)).map(|t| &t.row.agent).collect();
+    waiting.sort();
+    waiting.dedup();
+    let lines = waiting.into_iter().map(|id| Ok((id.clone(), delivery::line(b, view, id)?))).collect::<Result<BTreeMap<_, _>, Fault>>()?;
+    let by_id: BTreeMap<&str, &Message> = messages.iter().map(|m| (m.id.as_str(), m)).collect();
+    let mut out = BTreeMap::new();
+    for t in &rows {
+        let thing = t.row.thing.as_str();
+        let m = by_id.get(thing).ok_or_else(|| Fault::new(FaultKind::Broken, format!("the delivery of {thing} was read for no message asked")))?;
+        let agent = agents.get(&t.row.agent).ok_or_else(|| Fault::new(FaultKind::Broken, format!("agent {} of the delivery of {thing} is not here", t.row.agent)))?;
+        let place = lines.get(&t.row.agent).and_then(|l| l.place(&t.row.thing));
+        out.insert(thing.to_string(), said::said(t, place, agent, m.author == Author::Human, m.void_requested)?);
+    }
+    Ok(out)
 }

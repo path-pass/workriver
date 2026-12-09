@@ -217,6 +217,8 @@ pub trait Port: Backend {
     /// Every agent of an intent whose row is here, in the order they were made.
     /// Needs: read in a unit, no other unit adds one before it commits (`team finish`).
     fn agents_of(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<Agent>, Fault>;
+    /// The agents of these ids, those that are here, in no order.
+    fn agents_in(&self, own: Own, view: &Self::View<'_>, ids: &[AgentId]) -> Result<Vec<Agent>, Fault>;
     /// The agent named `name` in `intent` (or, with none, among the project's managers).
     /// Needs: read in a unit, no other unit takes the name before it commits.
     fn named(&self, own: Own, view: &Self::View<'_>, project: &ProjectId, intent: Option<&IntentId>, name: &str) -> Result<Option<Agent>, Fault>;

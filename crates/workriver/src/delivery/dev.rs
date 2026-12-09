@@ -11,7 +11,7 @@ use crate::ids::{AgentId, ThingId};
 
 /// Every delivery of `agent` not ended, in the order a `give` carries them.
 pub fn not_ended<B: DeliveryStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Result<Vec<Delivery>, Fault> {
-    b.not_ended(O, view, agent)
+    Ok(b.not_ended(O, view, agent)?.into_iter().map(|t| t.row).collect())
 }
 
 /// A close of `agent`'s start `generation` by `by`, written carried out: the test stand's

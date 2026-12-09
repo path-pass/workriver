@@ -42,6 +42,17 @@ pub struct Delivery {
     pub reason: Option<String>,
 }
 
+/// A row as it is read: the row, and the table's two times, for display only (data.md 6.1:
+/// "how long it has waited" from `created_at`, "in progress for how long" from `begun_at`;
+/// they order nothing).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Timed {
+    pub row: Delivery,
+    pub created_at: String,
+    /// When `begun` was recorded; none unless the row is `begun` or ended after it.
+    pub begun_at: Option<String>,
+}
+
 /// What a statement writes on a row that is not ended (delivery.md R6).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Change<'a> {
@@ -64,8 +75,10 @@ pub trait Port: Backend {
     /// Writes `change` on the row of `thing` for `agent` if it is not ended: the rule is the
     /// statement, and no read precedes it. Whether a row changed.
     fn change(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &AgentId, thing: &ThingId, change: &Change<'_>) -> Result<bool, Fault>;
+    /// The rows of these things, those that have one, in no order.
+    fn of_things(&self, own: Own, view: &Self::View<'_>, things: &[ThingId]) -> Result<Vec<Timed>, Fault>;
     /// The agent's rows that are not ended, by (order number, written number).
-    fn not_ended(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Vec<Delivery>, Fault>;
+    fn not_ended(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Vec<Timed>, Fault>;
     /// The closes of a start, ended or not, the user's first, then by written number.
     fn closes_of(&self, own: Own, view: &Self::View<'_>, agent: &AgentId, generation: u32) -> Result<Vec<Delivery>, Fault>;
     /// The user's stops and closes of the agent, by written number.

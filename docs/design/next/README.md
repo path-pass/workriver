@@ -1081,7 +1081,7 @@ These follow from the decisions and cannot be designed away.
    machines keep what they write ([services.md](services.md) section 9).
 10. The always-on machine holds everything, the output of every agent included; nothing is
    deleted in this version ([services.md](services.md) section 8.2).
-11. Commands and commit trailers use UUIDs.
+11. Commands use UUIDs.
 12. An upgrade or a crash of a machine service restarts its sidecars and interrupts the turns
     running there ([services.md](services.md) section 5.3).
 13. After a machine reboots its team is gone until its machine service is started; then the

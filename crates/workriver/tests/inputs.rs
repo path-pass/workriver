@@ -197,6 +197,7 @@ fn a_card_shows_its_request_to_whom_r10_allows_and_to_another_worker_its_kind_an
                 workriver::views::messages(w.n.b, v, w.n.others, caller, vec![m])
             })
             .unwrap()
+            .items
             .remove(0)
     };
     for (who, caller) in [("the user", &w.user), ("the worker that raised it", &c.xc), ("the teamlead", &c.t.tl)] {
@@ -365,6 +366,7 @@ fn r24_a_gate_s_answers_are_shown_to_the_user_alone() {
                 workriver::views::messages(w.n.b, v, w.n.others, by, vec![m])
             })
             .unwrap()
+            .items
             .remove(0)
             .task
             .expect("the card's task, by R7")

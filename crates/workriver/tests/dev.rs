@@ -631,13 +631,19 @@ const LATER_ROWS: &[(&str, &str)] = &[
     ("message", "record_kind IS NOT 'todo'"),
     // Each machine's harnesses, which a blind review's worker is made with (T6a).
     ("machine_harness", "0"),
+    // The receipts' kind: the user's messages whose rows ended as no kind before ends one,
+    // their rows, and the notices of those ends in their threads.
+    ("message", workriver::dev::seed::NOT_A_RECEIPT),
+    // Its workers, whose harness cannot be used: no earlier kind writes that.
+    ("agent", "unusable_reason IS NULL"),
+    ("delivery", "state NOT IN ('not_done', 'unknown', 'taken_back')"),
     // The inputs (A2): the gates made to answer, which never stay waiting (every gate of the
-    // kinds before waits), with what they come after and their posts; the requests' cards and
-    // the notices of what did not get through; the answers', stops' and closes' deliveries of
-    // the user, and those of the gates' answers to their teamleads.
+    // kinds before waits), with what they come after and their posts; the requests' cards;
+    // the answers', stops' and closes' deliveries of the user, and those of the gates' answers
+    // to their teamleads. The notices of what did not get through are the receipts' filter's.
     ("task", "NOT (kind = 'gate' AND state <> 'waiting')"),
     ("task_dep", "task_id NOT IN (SELECT id FROM task WHERE kind = 'gate' AND state <> 'waiting')"),
-    ("message", "coalesce(record_kind, '') NOT IN ('approval', 'delivery_failed') AND coalesce(record_id, '') NOT IN (SELECT id FROM task WHERE kind = 'gate' AND state <> 'waiting')"),
+    ("message", workriver::dev::seed::NOT_AN_INPUT),
     (
         "delivery",
         "kind <> 'answer' AND NOT (by = 'human' AND kind IN ('stop', 'close'))
@@ -802,6 +808,12 @@ fn earlier_rows(data: &Path) -> BTreeMap<String, String> {
 /// closes have the order number of their kind (100, not 0). Each file's events are the same
 /// rows in the same order without the 84 `outcome` and `used` rows (a prompt's row names its
 /// `id`, not its `action`), and each action is an entry of the same id, ended `effect`.
+/// `counter` pinned again when the receipts' kind came to write delivery rows (page.md
+/// section 9), the first kind added since the to-dos that takes delivery numbers: the counter
+/// holds the next number, 152 before and 164 now; the kind's 12 rows took 152 to 163, and
+/// every earlier row keeps its number (the `delivery` digest, which leaves the kind's rows
+/// out, is unchanged). Taken out of the pin ([`COUNTS`]) when the inputs' kind came to take
+/// delivery numbers too: it follows from the pinned `delivery` rows.
 const DEMO_17_BEFORE_TODOS: &[(&str, &str)] = &[
     ("file/019b76df-1027-7001-b7cb-b7b134d86198/entry", "5 7c2bfc8c86a47c205ec1e96235eeb193e50c921e466691a17c647961681ed68e"),
     ("file/019b76df-1027-7001-b7cb-b7b134d86198/event", "64 439796618d58640f7c90cb29f24f8ce3c3221371a786d3904c2298f89cfc5c1a"),
@@ -964,13 +976,16 @@ fn has_shape(data: &Path, want: &Shape) {
     assert_eq!(n("SELECT COUNT(*) FROM task WHERE NOT (kind = 'gate' AND state <> 'waiting')"), want.tasks);
     assert_eq!(n("SELECT COUNT(*) FROM task WHERE kind = 'gate' AND state <> 'waiting'"), 3);
     assert_eq!(n("SELECT COUNT(*) FROM finding"), want.findings);
-    // The inputs' posts come beside them too (A2): the requests' cards, the notices of what
-    // did not get through, the posts of the gates made to answer.
-    let inputs = "coalesce(record_kind, '') NOT IN ('approval', 'delivery_failed') AND coalesce(record_id, '') NOT IN (SELECT id FROM task WHERE kind = 'gate' AND state <> 'waiting')";
-    assert_eq!(n(&format!("SELECT COUNT(*) FROM message WHERE {inputs}")), want.messages + want.todos.2);
-    assert_eq!(n(&format!("SELECT COUNT(*) FROM message WHERE {inputs} AND record_kind IS NOT 'todo'")), want.messages);
+    // The receipts' kind's messages and notices, and its workers, come beside them too; and
+    // the inputs' posts (A2): the requests' cards, the posts of the gates made to answer.
+    let receipts = format!("SELECT COUNT(*) FROM message WHERE NOT ({})", workriver::dev::seed::NOT_A_RECEIPT);
+    assert_eq!(n(&receipts), want.projects * 6 + n("SELECT COUNT(*) FROM delivery WHERE state IN ('not_done', 'unknown')"));
+    let inputs = format!("SELECT COUNT(*) FROM message WHERE NOT ({})", workriver::dev::seed::NOT_AN_INPUT);
+    assert_eq!(n("SELECT COUNT(*) FROM message"), want.messages + want.todos.2 + n(&receipts) + n(&inputs));
+    assert_eq!(n(&format!("SELECT COUNT(*) FROM message WHERE record_kind IS NOT 'todo' AND {} AND {}", workriver::dev::seed::NOT_A_RECEIPT, workriver::dev::seed::NOT_AN_INPUT)), want.messages);
     // The agents ever started: a role's row never started (start 0) is not one.
-    assert_eq!(n("SELECT COUNT(*) FROM agent WHERE generation > 0"), want.agents);
+    assert_eq!(n("SELECT COUNT(*) FROM agent WHERE generation > 0 AND unusable_reason IS NULL"), want.agents);
+    assert_eq!(n("SELECT COUNT(*) FROM agent WHERE unusable_reason IS NOT NULL"), 3);
     // Long channels and threads, the longest first.
     let (more, over) = want.channels_over;
     let channels = list(&format!("SELECT COUNT(*) AS k FROM message WHERE intent_id IS NOT NULL AND thread_root IS NULL GROUP BY intent_id ORDER BY k DESC LIMIT {}", more + 1));
@@ -986,7 +1001,7 @@ fn has_shape(data: &Path, want: &Shape) {
     // the intents with a gate waiting for the user.
     assert_eq!(n("SELECT COUNT(*) FROM intent WHERE state = 'delegated'"), want.live);
     assert_eq!(n("SELECT COUNT(DISTINCT machine_id) FROM intent WHERE state = 'delegated'"), want.live.min(want.machines));
-    assert_eq!(n("SELECT COUNT(*) FROM agent WHERE state <> 'closed'"), want.live_agents);
+    assert_eq!(n("SELECT COUNT(*) FROM agent WHERE state <> 'closed' AND unusable_reason IS NULL"), want.live_agents);
     assert_eq!(n("SELECT COUNT(DISTINCT intent_id) FROM task WHERE kind = 'gate' AND state = 'waiting'"), want.needing_you);
     // Each of them has a request of one of its workers waiting beside its gate (A2): what
     // "needs you" lists of it is whole.
@@ -1089,7 +1104,7 @@ fn the_demo_has_inputs_of_every_kind() {
     // Answers: each a delivery, that got through or came after its request ended, with the
     // notice on the request's card.
     assert_eq!(rows("SELECT d.state || coalesce(' ' || d.reason, '') FROM approval_answer x JOIN delivery d ON d.thing_id = x.id ORDER BY 1"), ["effect", "effect", "effect", "effect", "not_done request_ended"]);
-    assert_eq!(n("SELECT COUNT(*) FROM message WHERE record_kind = 'delivery_failed'"), 2);
+    assert_eq!(n("SELECT COUNT(*) FROM message m JOIN delivery d ON d.thing_id = m.record_id WHERE m.record_kind = 'delivery_failed' AND d.kind IN ('answer', 'stop')"), 2);
     // Gates: both results, and the refusals.
     assert_eq!(rows("SELECT result || ' ' || progress || coalesce(' ' || reason, '') FROM gate_answer ORDER BY 1"), [
         "fail confirmed",
@@ -1208,7 +1223,8 @@ fn agent_rows(data: &Path) -> Vec<Vec<Val>> {
 
 /// What `serve` makes of the demo (`dev::seed::profile`, "After serve"): the first machine's
 /// managers and live teamleads started again as generation 2, one teamlead at work on the
-/// message its harness holds a turn open on, the others idle; its live workers stopped; the
+/// message its harness holds a turn open on, the others idle; its live workers stopped (the
+/// three of the receipts' kind among them); the
 /// other machine's agents as that machine left them (two teamleads idle, a worker
 /// working, one lost); twenty closed.
 fn after_serve_on_demo() -> Vec<(bool, String, String, i64, i64)> {
@@ -1217,7 +1233,7 @@ fn after_serve_on_demo() -> Vec<(bool, String, String, i64, i64)> {
         row(true, "manager", "idle", 2, 2),
         row(true, "teamlead", "idle", 2, 1),
         row(true, "teamlead", "working", 2, 1),
-        row(true, "worker", "stopped", 1, 2),
+        row(true, "worker", "stopped", 1, 5),
         row(false, "teamlead", "idle", 1, 2),
         row(false, "worker", "lost", 1, 1),
         row(false, "worker", "working", 1, 1),
@@ -1253,6 +1269,8 @@ fn serve_on_a_seeded_demo_starts_its_agents_again_and_settles() {
             assert!(Instant::now() < deadline, "mask {mask:o}: {:?}\n{}", agents_now(&data), serve.log());
         }
         assert_eq!(one::<i64>(&peek(&data), "SELECT COUNT(*) FROM agent WHERE state = 'closed' AND generation > 0"), 20);
+        // The receipts' kind's workers keep what their harness cannot do.
+        assert_eq!(one::<i64>(&peek(&data), "SELECT COUNT(*) FROM agent WHERE unusable_reason IS NOT NULL AND state = 'stopped'"), 3);
         // The teamleads of the intents never delegated: their rows, never started, stay so.
         assert_eq!(one::<i64>(&peek(&data), "SELECT COUNT(*) FROM agent WHERE generation = 0"), 4);
         // Settled: no agent row changes for five seconds more, nothing is refused or retried.
@@ -1537,7 +1555,8 @@ fn chats_reads_on_the_longest_channel() {
     let upto = b.read(|v| Ok::<_, workriver_chat::Error>(chat.read(v, &scope, place.clone(), None, 1)?.upto)).unwrap();
     let at_end = median(&|| read(&|v| Ok(chat.read_after(v, &scope, place.clone(), upto.clone(), 50)?.messages.len())));
     eprintln!("catching up with nothing new (after the first page's upto): {:?}", at_end.0);
-    for (what, within) in [("all", Within::All), ("the longest channel", Within::Place(place.clone()))] {
+    let projects = b.read(|v| Ok::<_, workriver_chat::Error>(workriver::projects::open_projects_here(&*b, v)?.into_iter().map(|p| p.id).collect())).unwrap();
+    for (what, within) in [("every open project", Within::Projects(projects)), ("the longest channel", Within::Place(place.clone()))] {
         let rows = median(&|| read(&|v| Ok(chat.unread_messages(v, &scope, within.clone(), None, 50)?.messages.len())));
         eprintln!("unread rows, first page of 50, {what}: {:?} for {} rows", rows.0, rows.1);
     }

@@ -209,8 +209,9 @@ messages, names to ids for the input box. **Nothing in the data service's rules,
   every id found in their texts (references and bare full ids, those inside code too, for
   their hover hint) to its kind, its page
   name, its title and its attempt, or "not here" (section 14.1). The service finds the
-  ids by one scan of the page's texts and resolves them with one batched named read per
-  kind; **there is no request per id**. Typed names are resolved by one read for the
+  ids by one scan of the page's texts and resolves them with batched named reads, a fixed
+  number per kind (the rows; for intents and tasks also what follows their intents, for
+  the attempt); **there is no request per id**. Typed names are resolved by one read for the
   names in the box at sending (`GET /api/names`), and the completion by the same read as
   the user types. Section 19, item 8.
 - **An agent's output** (section 5.3) shows everything as the agent wrote and ran it:
@@ -233,6 +234,9 @@ are listed (decision 101).
   its words ("进行中的 intent 5");
   and its **needs-you number** (below) over the project channel and all its intents, so
   nothing that needs the user is hidden by being one level down.
+- **What waits in an archived project is in no number** (decided by the user 2026-12-09):
+  not in its row, which level one does not have, and not in the other projects' sum of
+  level two. Archiving is not refused for it.
 - **A click on a project enters it** (level two) and picks it: the middle shows the
   project (section 6.1), the right its channel (the user, 2026-12-02).
 - **The list's head**: "项目" and, at its right end, "＋" (add a project, W1; its tooltip
@@ -249,6 +253,7 @@ are listed (decision 101).
     when the kinds differ; when nothing is wrong, the label alone. No unexplained dot. It
     carries no needs-you number: a machine cut off and a sign-in expired belong to no
     project, and are said by these words and by their rows in "needs you" (7.2).
+    "N 台断线" is not built before N5 (decided by the user 2026-12-09: nothing of a machine being cut off is built before N5; it is built with the connection record in N5.)
   - **"设置"** (theme, language, sound), at the row's right end.
   Picked (the machines open in the middle), "机器" is drawn as a picked row is.
 
@@ -283,7 +288,7 @@ the intents are the list under it.
   quiet line: its state in words (README 5.2's table, the first that holds; "needs you"
   in violet), and **at that line's right end, its machine, in its own place**: a small
   machine mark and the machine's name in mono, never inside the state's sentence; in
-  orange when the machine is cut off (as everywhere, section 2); a draft with no machine says "还没有机器" there. (The user,
+  orange when the machine is cut off (as everywhere, section 2; not before N5, decided by the user 2026-12-09: nothing of a machine being cut off is built before N5; it is built with the connection record in N5.); a draft with no machine says "还没有机器" there. (The user,
   2026-12-02: «intent没显示在哪台机器».) An abandoned intent with agents still to close shows "closing N agents" until N
   is zero.
 - **Which intents**: every intent that has started (decision 129): the drafts being
@@ -556,12 +561,14 @@ agent, section 14.1). Quiet lines under the state, each shown only when it holds
 
 **The waiting list** (the user, 2026-12-02: «行»), at the top of the agent's output view, folded to its
 count: everything that waits for this agent, in the order its sidecar will take it in
-([delivery.md](delivery.md) R4: the order number, then the written number), so the place
-shown is the real one. **The list is not a
+([delivery.md](delivery.md) R4: the order number, then the written number). **The list is not a
 reference: it is the one place of the order of what waits for this agent** (section 3.2).
 Each row refers to its thing in one line (its kind: message, answer, stop, close; who sent
-it; the first line; a click goes to it in the conversation) and shows that order's facts
-beside it: its place ("1st") and how long it has waited. Its one action is "take back", on a waiting message the user wrote
+it; the first line; a click goes to it in the conversation) and shows how long it has
+waited beside it. **No row carries a place number** (no "1st"): the list is sorted in the
+order of handling, nothing more (decided by the user 2026-12-09). A waiting message's place
+is said beside it in the conversation, for messages only ([delivery.md](delivery.md)
+section 9; section 9 here). Its one action is "take back", on a waiting message the user wrote
 (decision 111). Starvation is not handled (decision 109): this list and
 the message's own place are how it shows.
 
@@ -804,7 +811,9 @@ conversation stays the one that was open.
 - **System messages** are cards (section 8). A notice of a record whose one place is
   elsewhere is one line with a link: "feat/offline-core asks to merge a91e3b4 → merges".
 - **New messages** arrive at the bottom; at the bottom the list follows; otherwise "N new"
-  jumps down.
+  jumps down. A page read on below a list that does not reach the newest is not new
+  messages: the list does not follow it (following would draw its last rows and read on
+  again, down to the newest, without the reader).
 - **The input box** at the bottom: Markdown; Enter sends, Shift+Enter a new line;
   "attach" (W32). **The recipient is chosen in one place: the chip before the box**
   (chat.md section 2: a name in the text is not an @). A click on the chip, or "@" typed
@@ -882,11 +891,14 @@ numbers are on the left's rows (section 4). Each group's head counts its rows in
 | A gate | A gate `waiting`: its name and title, its line, since when; "pass" / "fail…" on the row | `task` (the waiting-gate index) | The task's thread at the gate's card |
 | An approval | An approval `pending` of any kind (command, file, permissions, question, denied): the agent, the task's name, since when; a denied card leaves by itself when the sidecar settles it at its limit ("not approved in time") | `approval` (the pending index) | Its thread at the card |
 | A message to you | A message that @s the user, unread: first line, author, place; "mark read". **This includes the notice that something you sent did not get through** (7.1): it is a message to you like any other | Chat's unread list (section 14.1) | Its place at the message |
-| A machine cut off | A machine cut off for more than 2 minutes with agents not closed: its name, "cut off since 14:02" (the time it was last heard), how many of its agents are not closed. workriver cannot know why and says nothing of it | The machines' connection and when each was last heard (section 14.1) | The machine's card (6.2) |
+| A machine cut off | A machine cut off for more than 2 minutes with agents not closed: its name, "cut off since 14:02" (the time it was last heard), how many of its agents are not closed. workriver cannot know why and says nothing of it | The machines' connection and when each was last heard (section 14.1). Decided by the user 2026-12-09: nothing of a machine being cut off is built before N5; it is built with the connection record in N5. | The machine's card (6.2) |
 | A sign-in expired | One row per machine and harness while some agent there, not closed, carries `unusable_reason` `sign_in` (a turn of it failed for an expired sign-in): the machine, the harness, since when (the earliest), how many agents carry it. **No control**: the user authenticates on that machine. The row leaves when no agent there carries the fact; each agent's is ended by its own sidecar ([runtime.md](runtime.md) section 6) | Agents not closed with `unusable_reason` `sign_in`, by machine and harness (section 14.1) | The machine's card (6.2) |
 
-- Rows sort by kind, then oldest first; messages by conversation, oldest first inside
-  one (21.2 rule 4; 21.9, OPEN 10). A row leaves when its source settles: the gate
+- **Only the open projects' things are rows** (decided by the user 2026-12-09): a gate of an
+  intent under way in an open project, an unread message in an open project's places. What
+  waits in an archived project is in no row and no number; archiving is not refused for it.
+- Rows sort by kind, then oldest first; messages in one list over every place,
+  by conversation, oldest first inside one (21.2 rule 4; decided by the user 2026-12-09). A row leaves when its source settles: the gate
   answered, the approval settled, the message read, the machine back, no agent of that
   machine and harness, not closed, carrying that fact.
 - **What the user sees of an expired sign-in** ([runtime.md](runtime.md) section 6;
@@ -1013,9 +1025,9 @@ section 4) map onto the words; a gate answer and a sweep have a receipt.
 
 | Words | Look | A delivery | A receipt | Beside the words |
 |---|---|---|---|---|
-| **not delivered** | Neutral, a hollow dot | `waiting` | — | What stands beside a row that is not ended ([delivery.md](delivery.md) section 9), the first that holds: the agent's state when it is not running, as its line has it in 5.3 ("the agent is closed", "stopped", "starting", "its sidecar does not answer"; for a role never started, its start number 0 and no state word); "desk-mini cut off"; that its harness cannot be used (5.3 rows 12, 12a); else its place and its wait: "2nd in line · 3 min". "Take back" on the user's own message, then "take-back asked" (7.1) |
+| **not delivered** | Neutral, a hollow dot | `waiting` | — | What stands beside a row that is not ended ([delivery.md](delivery.md) section 9), the first that holds: the agent's state when it is not running, as its line has it in 5.3 ("the agent is closed", "stopped", "starting", "its sidecar does not answer"; for a role never started, its start number 0 and no state word); "desk-mini cut off" (not before N5, decided by the user 2026-12-09: nothing of a machine being cut off is built before N5; it is built with the connection record in N5.); that its harness cannot be used (5.3 rows 12, 12a); else its place and its wait: "2nd in line · 3 min". "Take back" on the user's own message, then "take-back asked" (7.1) |
 | **not delivered**, ended | Neutral, a crossed dot | `not_done`, but `refused` and `no_output` | — | The reason (below). Nothing to do: it is over |
-| **in progress** | Amber, a moving dot (still under "reduce motion"), and how long | `begun` | `accepted` (a sweep) | "in progress · 2 min", from the time `begun` was recorded; the agent's state or "desk-mini cut off" when it is not running or cut off; on hover, when it was begun |
+| **in progress** | Amber, a moving dot (still under "reduce motion"), and how long | `begun` | `accepted` (a sweep) | "in progress · 2 min", from the time `begun` was recorded; the agent's state or "desk-mini cut off" when it is not running or cut off ("cut off" not before N5, as the row above says); else that its harness cannot be used ("its harness cannot be used: quota, since 14:02", 5.3 rows 12, 12a), as beside a waiting row; on hover, when it was begun |
 | **took effect** | Water | `effect` | `confirmed` | By kind (below) |
 | **did not take effect** | Neutral | `not_done` with `refused` or `no_output` | `not_accepted` | The reason (below) |
 | **cannot be confirmed** | Orange | `unknown` | — | "cannot be confirmed", the agent's present state, and a link to its output since |
@@ -1052,6 +1064,13 @@ answer"; `not_waiting` "the gate is not waiting".
 - **A teamlead's own stop or close of a worker** is a delivery too (`origin` `local`). It
   is not the user's: the page shows it on the worker's line as the teamlead's ("closing…:
   by its teamlead"), not as the user's input, and its failure is told to the teamlead.
+- **While its harness cannot be used** (decided by the user 2026-12-09): the row shows the
+  state last stated, `waiting` or `begun`, with "its harness cannot be used: <reason>,
+  since <time>" beside it in both states. Nothing rewrites or hides a state for this case:
+  each try the sidecar makes states the row `begun`, then `waiting` again
+  ([delivery.md](delivery.md) section 10), and the words follow.
+- **A delivery's failed tries are log only** (the user, 2026-12-09): the page shows no
+  try, only the row's state.
 
 ## 10. Every user action
 
@@ -1179,7 +1198,7 @@ not designs of this file.
 | Call | R-row | Returns | Bound | Served by |
 |---|---|---|---|---|
 | `GET /api/session` | — | The account signed in, the version | — | The page service's sign-in (21.2 rule 2) |
-| `GET /api/projects` | R1, R15 | Level one: open projects with their manager's line, their count of intents under way and their needs-you count; archived count; whether a machine is cut off or a harness's sign-in on it has expired (the footer's words, section 4) | All open projects | `projects`; the needs-you count from the gates' and approvals' indexes and the unread index of `message` (chat.md 3.3), per project: **requirement**, a count by project (19, item 11) |
+| `GET /api/projects` | R1, R15 | Level one: open projects with their manager's line, their count of intents under way and their needs-you count; archived count; whether a harness's sign-in on a machine has expired (the footer's words, section 4: `signed_out_machines`, how many machines); a machine cut off not before N5 (decided by the user 2026-12-09) | All open projects | `projects`; the needs-you count from the gates' and (after A2, 21.8) approvals' indexes and the unread index of `message` (chat.md 3.3), per project: **requirement**, a count by project (19, item 11) |
 | `GET /api/projects/{id}/sidebar` | R1, R15 | Level two: one project's intents under way (draft, delegated) in rank order: name, title, size, machine and its connection, README 5.2's state, needs-you count; ended count; the other projects' needs-you count for "← 所有项目" | Whole | `intent(project_id, rank)`; unread from the unread index of `message` (chat.md 3.3) |
 | `GET /api/projects/{id}/intents?state=ended` | R4 | Ended intents | Whole | `intent` |
 | `GET /api/projects/{id}` | R2, R2a | The project, its repositories | — | `projects` |
@@ -1188,20 +1207,20 @@ not designs of this file.
 | `GET /api/projects/{id}/merges` | R9 | Section 6.1's merges, by intent rank then request id | Whole | **Requirement**: a named read of `merges` in that one order (21.2) |
 | `GET /api/intents/{id}` | R4, R5, R6 | The intent and team rows, the lines with their merge requests and results, the teamlead's line, earlier attempts, **the counts of its tasks by state** | Lines: all (120 at most in the year set) | **Requirement**: a count by state on the tasks' intent index (a named read of `work`) |
 | `GET /api/intents/{id}/tasks` | R7 | Tasks for the flow: id, name (`i14#5`), line, kind, state, agent, blind, dependencies, title | Whole | `work` |
-| `GET /api/names?project=&name=…` | R4, R7 | The intents and tasks the names typed in the box or in ⌘K (`i14`, `i14#5`) name now in the project, with their ids, titles and kinds; the page sends ids (section 3.4) | All the names of one box, in one read | `intent` by (project, `no`) among intents with no successor; `task` by (intent, `no`): **requirement** if `work` has no such named read |
+| `GET /api/names?project=&names=…` | R4, R7 | The intents and tasks the names typed in the box or in ⌘K (`i14`, `i14#5`, comma-separated, at most 100) name now in the project, with their ids, titles and kinds; the page sends ids (section 3.4) | All the names of one box, in one read | `intent` by (project, `no`) among intents with no successor; `task` by (intent, `no`): **requirement** if `work` has no such named read |
 | `GET /api/tasks/{id}` | R7, R8 | A thread's head: the task's facts, its evidence; a gate's answers with their five states | — | `work`; gate answers: **requirement**, `gate_answer` by task (a named read of `inputs`) |
-| `GET /api/chat?place=&before=&limit=` | R14 | A page back from the newest or from a `pos` (chat.md 4 `read`); each message with author, recipient, a long text's beginning, attachments' rows, its record's fields, **its delivery's state as section 9's words, the reason, its place in the line and the time it has waited, the take-back request**, **the names of the ids in the page's texts**: one map, for every reference and every bare full id found in them, to its kind, its page name (`i14`, `i14#5`, an agent's name), title and attempt, or "not here" (section 3.4), and **the reply count of each root** | 50, clamped 1..200 | `read` exists; reply counts: **requirement** (19, item 1); the ids' names: **requirement** (19, item 8) |
+| `GET /api/chat?place=&before=&limit=` | R14 | A page back from the newest or from a `pos` (chat.md 4 `read`); each message with author, recipient, a long text's beginning, attachments' rows, its record's fields, **its delivery's state as section 9's words, the reason, the agent it is delivered to, its place in the line and the time it has waited (cannot be confirmed: since it was begun), the take-back request**, **the names of the ids in the page's texts**: one map, for every reference and every bare full id found in them, to its kind, its page name (`i14`, `i14#5`, an agent's name), title and attempt, or "not here" (section 3.4), and **the reply count of each root** | 50, clamped 1..200 | `read` exists; reply counts: **requirement** (19, item 1); the ids' names: **requirement** (19, item 8) |
 | `GET /api/chat?place=&around=<message id>` | R14 | A page around a message, with the `pos` to go on older and newer; for the jump and `#m-…` | 50 | **Requirement** (19, item 1) |
 | `GET /api/chat?place=&after=<pos>` | R14 | A page forward after a `pos`: catching up after a hidden tab, scrolling down after a jump | 50 | **Requirement** (19, item 1) |
 | `GET /api/messages/{id}` | R14 | One message whole (`full`) | — | Exists |
 | `GET /api/messages?ids=` | R14 | Beginnings (`beginnings`) | 200 ids | Exists |
-| `GET /api/unread?place=&after=` | R15 (which), R14 (each row) | The user's unread messages in a place (rows, not counts), for "needs you" and for 7.1's read rule, in 21.2 rule 4's order | 50 | **Requirement** (19, item 1); chat has `unread` as counts only |
-| `GET /api/needs` | R1, R3, R10, R12, R15 | Section 7.2's five kinds | Gates, approvals and the two of a machine whole; messages as the line above | Gates, approvals: their indexes; messages: the line above; a machine cut off: each machine's connection and when it was last heard, and the 2 minutes' timer ([services.md](services.md) 5.1, 6.3), with its agents not closed; a sign-in expired: agents not closed with `unusable_reason` `sign_in`, grouped by machine and harness (`agents`) |
+| `GET /api/unread?place=&after=` | R15 (which), R14 (each row) | The user's unread messages in a place, a project, or with neither every place of the open projects (decided by the user 2026-12-09: an archived project's are not listed) (rows, not counts), for "needs you" and for 7.1's read rule, in 21.2 rule 4's order | 50 | **Requirement** (19, item 1); chat has `unread` as counts only |
+| `GET /api/needs` | R1, R3, R10, R12, R15 | Section 7.2's five kinds | Gates, approvals and the two of a machine whole; messages as the line above | Gates, approvals: their indexes; messages: the line above; a machine cut off: not before N5 (decided by the user 2026-12-09), then each machine's connection and when it was last heard, and the 2 minutes' timer ([services.md](services.md) 5.1, 6.3), with its agents not closed; approvals: after A2 (21.8); a sign-in expired: agents not closed with `unusable_reason` `sign_in`, grouped by machine and harness (`agents`) |
 | `GET /api/inputs/{id}` | R24 | One input with its state: its delivery's, or its receipt's | — | `inputs`, `delivery` |
 | `GET /api/approvals/{id}` | R10 | The approval, its answers with their deliveries' states, options or form. **Not `expires`** (the user, 2026-12-09): the card does not show when a request expires, and the protocol is not changed for it; the sidecar's `pending_added` frame and `hello.pending` do not carry it (sidecar.md 3.3; only the output file's `request` row has it), so `inputs` has no column for it | — | `inputs`, `delivery` |
 | `GET /api/approvals/{id}/request` | R11 | The whole request as text, or "not arrived yet" while the output row that holds it has not reached the data service ([services.md](services.md) 8.1) | One | The data service's output file ([services.md](services.md) 6.4) |
-| `GET /api/agents?project=&intent=` | R12, R24 widened (19, item 14) | Agent lines with section 5.3's situation and, while its machine is cut off, since when; **the user's stops and closes that have not ended, and the last that ended, each with its state**; what waits for it (5.3: the message it is held at and since when, the count waiting); the previous run's leftovers count from the recorded sweep outcome | Whole, live and closed apart | `agents`; orders: **requirement**, the user's stops and closes by agent (a named read of `delivery`); what waits: `delivery`'s two indexes (data.md 6.1) |
-| `GET /api/agents/{id}/waiting` | R12, R24 widened (19, item 14) | The waiting list of 5.3, in the order of [delivery.md](delivery.md) R4: kind, sender, first line, place, wait, a link to the thing | Whole | `delivery`'s index of what is not ended for an agent (data.md 6.1), sorted by order number and written number; the first lines by `beginnings` |
+| `GET /api/agents?project=&intent=` | R12, R24 widened (19, item 14) | Agent lines with section 5.3's situation and, while its machine is cut off, since when; **the user's stops and closes that have not ended, and the last that ended, each with its state**; what waits for it (5.3: the message it is held at and since when, the count waiting); the previous run's leftovers count from the recorded sweep outcome | Whole, live and closed apart | `agents`; orders: the user's stops and closes by agent (a named read of `delivery`); what waits: `delivery`'s index of what is not ended (`delivery_open`, data.md 6.1) |
+| `GET /api/agents/{id}/waiting` | R12, R24 widened (19, item 14) | The waiting list of 5.3, in the order of [delivery.md](delivery.md) R4: kind, sender, first line, wait, a link to the thing (no place: 5.3) | Whole | `delivery`'s index of what is not ended for an agent (data.md 6.1), sorted by order number and written number; the first lines by `beginnings` |
 | `GET /api/agents/{id}` | R12 | One line, as above | — | As above |
 | `GET /api/agents/{id}/output?after=&before=&end&raw=` | R13 | A page of output rows and the position read up to (the file and its `seq`, [services.md](services.md) 8.1); `raw` on request | 500 rows or 4 MiB | The rows: the data service's output file. `raw`: the agent's machine, while it can be reached, else "the machine is cut off" ([services.md](services.md) 6.4) |
 | `GET /api/agents/{id}/processes` | R19 | Its live processes, when its output view opens | One agent | The agent's machine, while it can be reached ([services.md](services.md) 6.4) |
@@ -1228,8 +1247,8 @@ Each answers at once with the row written or the refusal with its code.
   U21). The kinds are the seven the stream sends: `work` (intents, teams, lines, tasks with
   their dependencies, evidence and notes, findings), `merges` (merge requests and their
   results), `agents` (agents, the harnesses found on each machine, reminders), `chat`
-  (messages, read positions), `deliveries` (every delivery: of a message, an answer, a
-  stop, a close), `inputs` (approvals, gate answers, sweeps) and `projects` (projects,
+  (messages, read positions), `deliveries` (every delivery row: messages, answers, stops,
+  closes), `inputs` (approvals, gate answers, sweeps) and `projects` (projects,
   repositories, machines, to-dos). An agent's
   output has no kind yet: it comes with the output's slice. **A view names every kind of what
   it draws and reads again on a notice of one**: what only grows (a conversation, an output)
@@ -1335,11 +1354,14 @@ Not the user's to decide.
    row's `raw`, a machine's processes, leftovers, load and output files. Each is an order
    of [services.md](services.md) 6.2 and fails with "the machine is cut off" while it is;
    their permissions.md rows are O6 (and R13, R17, R19, R20).
-6. **A waiting delivery's place** (7.1, 9): a named read of `delivery`, the count of
-   waiting rows of that agent before it on the waiting index (data.md 6.1). Its cost grows
-   with the place; a page asks it only for the waiting messages it shows.
-7. **Nothing holds a waiting delivery but its place in the line and a message in
-   progress**: there is no hold reason to read.
+6. **A waiting message's place** (7.1, 9): one read of the agent's rows not ended
+   (`delivery_open`, data.md 6.1, by order number then written number) per agent a page
+   names gives every waiting message's place at once (`delivery::line`), whatever the
+   number waiting. A place is a message's alone (5.3).
+7. **A waiting delivery has no hold reason**: what stands beside it is its place in the
+   line, a message in progress before it, and the facts of its agent's row (its state when
+   not running, its harness that cannot be used now; delivery.md 9), not a reason of the
+   delivery.
 8. **Names on the page service** (3.4, decision 133). No change to chat.md section 4, to
    data.md section 3 or to the command line: agents see and write full ids. The page's
    service needs: a scan of a page of message texts for references and bare full ids, and
@@ -1501,7 +1523,7 @@ the read's one view. The parts of every response that has an addition:
 | `projects/{id}/repositories` | R2a | — (a teamlead and a worker have R2a and not R2: with the project as the only base they could not read what is theirs) |
 | `intents/{id}` | R4 | The team: R5. The lines: R6. Their merge requests and results: R9. The counts of tasks by state: R7 |
 | `intents/{id}/tasks`, `tasks/{id}` | R7; **for a blind worker R8**: its one task, and every other object named there as its id only | A gate's answers with their five states: R24 (the user) |
-| `chat`, `messages/{id}`, `messages?ids=` | R14: the messages the scope reads, **what the message itself holds** (author, recipient, text, and for a card which kind of record it shows and that record's id), their attachments' rows (R16 is the message's own right), the reply counts | **The record a card shows is never the message's: it is a part by the record's own row, object by object.** An approval's row, options and answers: R10 (its whole request: R11, its own route). A gate's task: R7, and its answers: R24. A caller without the row gets the card's kind and id and no more: a worker reads its intent's threads (chat.md 5), and another worker's approval is posted there. Each message's delivery (the word, the reason, its place and wait, `not_made`, the hold reason, the take-back request): R24 (the user). The names map: each entry by the row of what it names (R4, R7, R12), and "not here" for what the caller may not read; a blind worker gets the ids as written and no entry (R8) |
+| `chat`, `messages/{id}`, `messages?ids=` | R14: the messages the scope reads, **what the message itself holds** (author, recipient, text, and for a card which kind of record it shows and that record's id), their attachments' rows (R16 is the message's own right), the reply counts | **The record a card shows is never the message's: it is a part by the record's own row, object by object.** An approval's row, options and answers: R10 (its whole request: R11, its own route). A gate's task: R7, and its answers: R24. A caller without the row gets the card's kind and id and no more: a worker reads its intent's threads (chat.md 5), and another worker's approval is posted there. Each message's delivery (the word, the reason, its place and wait, the time in progress, the agent's facts beside it, the take-back request): R24 (the user). The names map: each entry by the row of what it names (R4, R7, R12), and "not here" for what the caller may not read; a blind worker gets the ids as written and no entry (R8) |
 | `approvals/{id}` | R10 (the row and its answers' deliveries) | — (the whole request is its own route, R11) |
 | `agents`, `agents/{id}` | R12: the row, and section 5.3's situation as far as the row and its machine's observations give it; **never what its last close found** | The user's stops and closes, what waits, that it is held at an unconfirmed message and how many wait behind it: R24 as widened (the user). What its last close found (the processes it ended, left alive or could not tell) and the leftovers' count: R19 (the user; a teamlead for an agent of its intent) |
 | `agents/{id}/processes`, `machines/{id}/processes` | R19 | The sweeps that are not final, with their five states: R24 (the user). Output files' sizes: R13, per agent |
@@ -1589,7 +1611,7 @@ reader goes on, one request in flight, **until an answer says it reached the end
 | A conversation (a channel or a thread) | `pos`, given to a message when it is written; with one writer it only grows. Back: before the first `pos` the list has; on: after the last. A page says `older` and `newer`; **`newer` only when more remains, so that no `newer` is the end** (chat.md 4) |
 | A conversation around a message | **The message is in its page, wherever it is**, with the `pos` to go on older and newer. Unreadable or elsewhere: "not here" |
 | Catching up (a tab shown again, a connection back, a gap) | Forward from the last `pos` held, page after page, until no `newer`. A notice during it makes one more read after it (14.3) |
-| The unread rows | By conversation (a channel, then a thread), and by `pos` inside one: **oldest first inside a conversation**. Section 7.2's "oldest first" holds for gates and approvals, and for messages inside a conversation (OPEN 10) |
+| The unread rows | By conversation (a channel, then a thread), and by `pos` inside one: **oldest first inside a conversation**. Section 7.2's "oldest first" holds for gates and approvals, and for messages inside a conversation (decided by the user 2026-12-09: one list over every place, by conversation) |
 | An agent's output | The file and the `seq` read up to, **rows it left out included** (sidecar.md 7). A row is named by its agent, its file and its `seq`; the data service notes each file of an agent in the order it first stores from it, so going on reaches every row once, in order, across files ([services.md](services.md) 8.1) |
 | The change stream | It has no position, so **every connection is a new subscription**: the service registers it, then sends its first event; the page, on every first event (the first connection and each one after a loss alike), reads every open view again. A change committed while no connection was open is then read, whatever followed it |
 
@@ -1687,8 +1709,8 @@ lists is the only thing two slices both touch.
 | **A5a** A line's diff | A line's diff against its base and one commit's, and a line's commits, by `workriver-scan` in the repository's place on the machine that holds the checkout (`projects::places`), R17 | `views/diff.rs`, `http/` | A1 · A1 | S (about 800) |
 | **A2** `inputs` | The module of code.md 4.3, whole: its tables and port (the stand-ins of `dev::stand` and `node::Unbuilt` go); **the post** (`access` builds the scope and the routing; the message and its delivery are written in one unit, [services.md](services.md) 6.1); the take-back request; gate answers and sweeps taken up in order, with their receipts; an approval made, settled and gone from the sidecar's notices, **on both of its paths: the live notice, and what a sidecar states again when it connects**; **`work`'s and `merges`' question "is an approval pending" answered by `inputs`** (`work::Others::pending_approval` is a stand-in's flag until here, so W17 and T1 are tested against no request). The sweep itself is N2.3's: A2 writes the sweep's row and its receipt. The generator's approvals, the user's stops and closes, sweeps and gate answers | `inputs/`, `agents/mod.rs`, `agents/consumer.rs`, `delivery/`, `work/mod.rs` (`Others`), `node.rs`, `http/`, `dev/` | A1 · A8 **and N2.3**. Never beside a slice that edits `agents/consumer.rs` or `agents/mod.rs`: before it starts, the changed paths of every open branch are listed (`git diff --name-only`) and the overlap is put in order | L (about 4,800) |
 | **A5b** Files | `files`: the table, the bytes, the post's part (21.2's "Writes"), R16. The generator's attachments | `files/`, `inputs/` (the post), `http/`, `dev/` | A2 · A2 | S to M (about 1,200) |
-| **A3b** The page's joined reads | In `delivery`, the reads of code.md 4.3's row (a thing's state, a waiting delivery's place and wait, an agent's hold, the waiting list); in `work` and `agents`, reads by a set of ids, an intent by (project, number), a task by (intent, number), a count of tasks by state; `views`: a conversation's page with its additions, `names`, `needs`, the counts. A manager's approval, which has no intent, counts for its project | `delivery/`, `work/`, `agents/` (reads), `views/`, `http/` | A1 · A6. **Built beside A2** (the manager, 2026-12-09): whichever of the two merges second adapts to the other; A3b merges without approvals, and the second of A2 and A3b adds approvals to `needs` and the counts | L (about 3,000) |
-| **A4** Agents and machines for the page | An agent's situation by 5.3's table (rows 1 to 3, 8 and 9 from the observations of the agent's machine); the reader's `through` (rule 4) and the output's pages with `raw`; the output's notice; an agent's and a machine's processes and the sweeps not final; `metrics` carried over as a module (code.md 3); an approval's whole request; R24 widened | `workriver-sidecar/src/file.rs`, `agents/` (reads), `metrics/`, `views/`, `http/` | A2 · A2, A3b **and N2.3** (its process read; it edits `file.rs` too) | L (about 3,000) |
+| **A3b** The page's joined reads | In `delivery`, the reads of code.md 4.3's row that a message needs (a thing's state, a waiting message's place and wait); in `work` and `agents`, reads by a set of ids, an intent by (project, number), a task by (intent, number), a count of tasks by state; `views`: a conversation's page with its additions, `names`, `needs`, the counts. A manager's approval, which has no intent, counts for its project | `delivery/`, `work/`, `agents/` (reads), `views/`, `http/` | A1 · A6. **Built beside A2** (the manager, 2026-12-09): whichever of the two merges second adapts to the other; A3b merged first, without approvals, and A2 adds approvals to `needs` and the counts | L (about 3,000) |
+| **A4** Agents and machines for the page | An agent's situation by 5.3's table (rows 1 to 3, 8 and 9 from the observations of the agent's machine); the reader's `through` (rule 4) and the output's pages with `raw`; the output's notice; an agent's and a machine's processes and the sweeps not final; `metrics` carried over as a module (code.md 3); an approval's whole request; R24 widened, with `delivery`'s reads of an agent's hold and its waiting list | `workriver-sidecar/src/file.rs`, `agents/` (reads), `metrics/`, `views/`, `http/` | A2 · A2, A3b **and N2.3** (its process read; it edits `file.rs` too) | L (about 3,000) |
 | **N2.5**, kept | **The integration acceptance of sidecar.md 14.1's N2.5 row, which no slice above can pass**: a real Codex's option sets through the card and back; a `question`'s form answered whole; a `denied` request's minute, after which `team finish` and `intent done` are no longer held. Nothing is built in it but what those tests find | Tests | · N2.4, A2, A4, P6 | S |
 
 **What the generator holds, and since when** (so that no slice measures on a shape that
@@ -1866,7 +1888,7 @@ acceptance.
 | After A1 | **A5a**; **A6**; **A3a**; **A8** (also after N2.3); **P1**; **C1** | They share no file after A1's first commit: `projects/` and `work/` for A6, the chat crate for A3a. C1 needs the real sign-in |
 | After P1 | **P2a** (also A3a); **P3** (also A8); **C2** (after C1) | P3 does not wait for the conversation: what needs both is P2b's |
 | After N2.3, A8 | **A2** | `node.rs`, `agents/`; the process and sweep interfaces are N2.3's |
-| After A2 | **A5b**; **A3b** (also A6: both edit `work/`'s reads) | Files ride in the post; needs and counts read approvals |
+| After A2 | **A5b**; **A3b** (also A6: both edit `work/`'s reads) | Files ride in the post; needs and counts read approvals. A3b merges without approvals: whichever of A2 and A3b merges second adds approvals to `needs`, to the counts, and the receipt rows of section 9's function, with their tests |
 | After A3b | **A4**; **P2b** (also A5b, P2a, P3) | A4 and A3b both add to `views/` and `delivery/`'s reads |
 | After P2b | **P6** (also A4); **P4** (also A5a) | One `chat/` folder and one input box: after its maker |
 | After A4 | **P5**, then **P7** (also A6) | P7 shows the manager with P5's parts |
@@ -1904,8 +1926,8 @@ what is not built yet is a guess, and the list is taken again before each slice.
    pass.
 4. A refusal carries a code, and the dictionaries its text, with the service's sentence
    when they have none: sections 11 and 12 ("a reason by its code").
-5. Unread messages are in their index's order: by conversation, and by `pos` inside one.
-   What it changes on screen is OPEN 10.
+5. Unread messages are in their index's order: by conversation, and by `pos` inside one;
+   "needs you" shows them so, in one list over every place (the user, 2026-12-09).
 6. The client runs no workriver command and reads nothing of the data directory: it is a
    window on the page service's URL ([services.md](services.md) U20; [client.md](client.md)).
 7. The page has no call into the client, and the terminal's shell gets nothing of
@@ -1938,10 +1960,9 @@ only (153).
 - **Not confirmed in detail** (the manager's reading): that the gate's text carries the
   command, and that the user decides the gate after running it.
 
-**OPEN, for the user** (the recommendation first; 1 to 8 are answered).
+**OPEN, for the user** (the recommendation first; 1 to 8 and 10 are answered).
 
 9. **从另一台电脑的浏览器看页面，只支持 ssh 端口转发吗？** 推荐：是。页面服务只监听常开机器的本机地址；另一台电脑先 `ssh -L`
    转发端口，再用账号和密码登录。不做局域网或公网直接访问（那需要 HTTPS，N4 不做）。
-10. **“需要你”里发给你的消息按什么排？** 推荐：按会话排（同一个频道、同一个线程的放在一起，里面从旧到新），一个会话的消息挨着读。现在只有一个写入者、一个时钟，全部“从旧到新”也做得到；两种都行，只看你喜欢哪种。关卡和审批仍然从旧到新。
 11. **两个 brew 包怎么分？**（manager 的理解，未确认细节。）推荐：核心做成 formula，客户端做成 cask 并依赖核心，都放在 workriver 自己的 tap
     里；名字到打包时再定。

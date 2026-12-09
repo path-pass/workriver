@@ -80,8 +80,16 @@ test('another_loopback_port_gets_nothing_of_the_session', async ({ page, context
 test('a refused token goes to the one sign-in path', async ({ page, d }) => {
   await signIn(page, d)
   await expect(page.locator('[data-project="harbor"]')).toBeVisible()
-  await page.evaluate(() => localStorage.setItem('workriver.session', 'not-a-token'))
-  await page.reload()
+  // The refused token is put where the reloaded document starts, once: a token changed under
+  // the open page is one its next read (a notice's) is refused with, and the page then goes to
+  // the sign-in path itself, cutting the reload short. The reloaded page goes there as soon as
+  // its first read is refused, perhaps before its own load: the reload is done at its commit.
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem('refused-once')) return
+    sessionStorage.setItem('refused-once', '1')
+    localStorage.setItem('workriver.session', 'not-a-token')
+  })
+  await page.reload({ waitUntil: 'commit' })
   await expect(page).toHaveURL(`${d.origin}/sign-in`)
   expect(await page.evaluate(() => localStorage.getItem('workriver.session'))).toBeNull()
 })

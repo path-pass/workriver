@@ -52,11 +52,10 @@ pub struct MentionPlace {
     pub root: Option<MessageId>,
 }
 
-/// Where the search for the next place with messages for the user starts: at the first,
-/// at the first of a project, or after a place.
+/// Where the search for the next place with messages for the user starts: at the first of a
+/// project, or after a place.
 #[derive(Clone, Copy, Debug)]
 pub enum MentionFrom<'a> {
-    Start,
     Project(&'a ProjectId),
     After(&'a MentionPlace),
 }

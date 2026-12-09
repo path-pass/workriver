@@ -96,6 +96,10 @@ function List({ held, at, older, onward }: { held: Held; at?: string; older: (fi
     )
   }
   const items = shown.items
+  // Rows that come at the bottom of a list that reached the newest before they came are new
+  // messages; any other are a page read on, which the list does not follow (that would draw
+  // its last rows and read on again, down to the newest, without the reader).
+  const news = given.current.end && shown.end
   const jumped = at === undefined ? -1 : items.findIndex(m => m.id === at)
   const rendered = (drawn: ListItem<Message>[]) => {
     const m = marked.current
@@ -135,8 +139,8 @@ function List({ held, at, older, onward }: { held: Held; at?: string; older: (fi
         // on `small`: data to aligned at the bottom about 116 ms without it, 66 ms with it).
         defaultItemHeight={64}
         computeItemKey={(_, m) => m.id}
-        // A list at its bottom stays there as messages come; one scrolled up stays where it is.
-        followOutput={atBottom => (atBottom ? 'auto' : false)}
+        // A list at its bottom stays there as new messages come; one scrolled up stays where it is.
+        followOutput={atBottom => (atBottom && news ? 'auto' : false)}
         itemsRendered={rendered}
         atBottomStateChange={bottom => {
           if (bottom && !marked.current.bottom) {

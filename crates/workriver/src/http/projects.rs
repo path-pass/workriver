@@ -71,13 +71,24 @@ fn repository_id(s: &str) -> Result<RepositoryId, Refusal> {
     id(s, RepositoryId::parse, "repository id")
 }
 
-/// `GET /api/projects` (R1): the open projects. Their counts are later slices' (19, item
-/// 11); a list of them all, unpaged (14.1: "all open projects").
+/// `GET /api/projects` (R1): the open projects, a list of them all, unpaged (14.1: "all open
+/// projects"), each with how many of its intents are under way and its needs-you number;
+/// and how many machines have a harness whose sign-in expired (section 4's footer).
 async fn list(State(e): State<Arc<Entry>>, called: Called) -> Answer {
     blocking(move || {
         let b = e.parts.b;
-        let all = b.read(|v| projects::open_projects(b, v, &called.caller))?;
-        Ok(axum::Json(json!({"items": all.iter().map(wire::project).collect::<Vec<_>>()})))
+        let all = b.read(|v| views::projects(b, v, e.parts.chat, &called.caller))?;
+        let items: Vec<Value> = all
+            .items
+            .iter()
+            .map(|r| {
+                let mut p = wire::project(&r.project);
+                p["under_way"] = json!(r.under_way);
+                p["needs"] = json!(r.needs);
+                p
+            })
+            .collect();
+        Ok(axum::Json(json!({"items": items, "signed_out_machines": all.signed_out_machines})))
     })
     .await
 }
@@ -116,18 +127,24 @@ fn intents_in(e: &Entry, called: &Called, project: &ProjectId, phase: Phase) -> 
     Ok(axum::Json(json!({"items": all.iter().map(wire::intent).collect::<Vec<_>>()})))
 }
 
-/// `GET /api/projects/{id}/sidebar` (R1, R4): the intents under way, in rank order. The
-/// needs-you counts and the ended count are later slices' (14.1).
+/// `GET /api/projects/{id}/sidebar` (R1, R4): the intents under way, in rank order, each
+/// with its needs-you number; how many have ended; and the other projects' needs-you number
+/// (14.1).
 async fn sidebar(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer {
     let id = project_id(&id)?;
     blocking(move || {
         let b = e.parts.b;
-        b.read(|v| {
-            let p = called.caller.principal(v)?;
-            crate::access::authorize(&p, crate::access::Action::ReadSidebar, &crate::access::Target::none())?;
-            Ok::<_, Refusal>(())
-        })?;
-        intents_in(&e, &called, &id, Phase::UnderWay)
+        let got = b.read(|v| views::sidebar(b, v, e.parts.chat, &called.caller, &id))?;
+        let items: Vec<Value> = got
+            .intents
+            .iter()
+            .map(|(i, n)| {
+                let mut out = wire::intent(i);
+                out["needs"] = json!(n);
+                out
+            })
+            .collect();
+        Ok(axum::Json(json!({"items": items, "ended": got.ended, "others_need": got.others})))
     })
     .await
 }

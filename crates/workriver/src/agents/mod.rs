@@ -779,6 +779,39 @@ pub fn show_agent<B: AgentsStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, 
     Ok(a)
 }
 
+/// The agents of these ids the caller may read (R12); the others are left out, as those
+/// that are not here (page.md 3.4: an id carries no right).
+pub fn named_agents<B: AgentsStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, ids: &[AgentId]) -> Result<Vec<Agent>, Error> {
+    let p = c.principal(view)?;
+    let mut out = Vec::new();
+    for a in b.agents_in(O, view, ids)? {
+        match authorize(&p, Action::ReadAgent, &Target::agent(reference(&a))) {
+            Ok(_) => out.push(a),
+            Err(Error::NotAllowed(_)) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(out)
+}
+
+/// The reason of an agent's harness that cannot be used now because its sign-in expired, as
+/// its sidecar states it (data.md 6.1, `unusable_reason`).
+pub const SIGN_IN: &str = "sign_in";
+
+/// The agents of `machine` that are not closed and whose harness cannot be used now, in the
+/// order they were made: "needs you"'s sign-in rows and the machines' footer (page.md 7.2, 4),
+/// for a caller `views` authorized.
+pub fn unusable_on<B: AgentsStore>(b: &B, view: &B::View<'_>, machine: &MachineId) -> Result<Vec<Agent>, Fault> {
+    let open: Vec<AgentState> = AgentState::ALL.into_iter().filter(|s| *s != AgentState::Closed).collect();
+    Ok(b.in_states(O, view, machine, &open)?.into_iter().filter(|a| a.unusable_reason.is_some()).collect())
+}
+
+/// The agents of these ids, without a caller: what `views` reads beside a delivery, for a
+/// caller it authorized (R24, the user's).
+pub fn agents_in<B: AgentsStore>(b: &B, view: &B::View<'_>, ids: &[AgentId]) -> Result<Vec<Agent>, Fault> {
+    b.agents_in(O, view, ids)
+}
+
 /// R12 `agent list`: a project's agents (`intent` none) or an intent's, the live ones or the
 /// closed ones (`closed`, page.md 14.1: they are read apart), in the order they were made.
 pub fn list_agents<B: AgentsStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, project: &ProjectId, intent: Option<&IntentId>, closed: bool) -> Result<Vec<Agent>, Error> {

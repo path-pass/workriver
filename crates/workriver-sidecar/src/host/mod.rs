@@ -927,8 +927,8 @@ mod tests {
     fn a_close_joining_the_hosts_end_starts_no_second_read() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
-        let (calls, finished, release) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)), Arc::new(AtomicBool::new(false)));
-        let (c, f, g) = (calls.clone(), finished.clone(), release.clone());
+        let (calls, release) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicBool::new(false)));
+        let (c, g) = (calls.clone(), release.clone());
         let named = Identity { pid: 1_000_000, start: 1, boot: "b".into() };
         let answer = named.clone();
         tied::tests::read_file_by(&dir.join("lock"), Arc::new(move || {
@@ -937,7 +937,6 @@ mod tests {
                     std::thread::sleep(Duration::from_millis(1));
                 }
             }
-            f.fetch_add(1, Ordering::SeqCst);
             Ok(answer.clone())
         }));
         let mut h = host(&dir);
@@ -947,8 +946,11 @@ mod tests {
         h.perform(Effect::EndHarness { leave: Vec::new() });
         assert_eq!(calls.load(Ordering::SeqCst), 1, "the joining close started a second read while the first hung");
         release.store(true, Ordering::SeqCst);
+        // The read has ended when its reader says so, after the function it ran returned.
+        let daemon = h.set.as_ref().unwrap().daemon().clone();
         let stop = std::time::Instant::now() + Duration::from_secs(2);
-        while finished.load(Ordering::SeqCst) < 1 && std::time::Instant::now() < stop {
+        while daemon.reading() {
+            assert!(std::time::Instant::now() < stop, "the first read never ended");
             std::thread::sleep(Duration::from_millis(1));
         }
         let by = std::time::Instant::now() + Duration::from_secs(2);

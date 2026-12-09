@@ -223,7 +223,7 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
     let gate_thread = replies(w, &intent, &t_gate.thread_root);
     assert_eq!(gate_thread.iter().map(|m| card(w, m)).collect::<Vec<_>>(), vec![("task", gate.as_str(), system.clone(), Some(Recipient::Human), false)]);
     let user = user_scope(w);
-    let unread = w.n.b.read(|v| w.n.chat.unread(v, &user)).unwrap();
+    let unread = w.n.b.read(|v| w.n.chat.unread(v, &user, &std::collections::BTreeSet::from([w.project.clone()]))).unwrap();
     assert_eq!(unread.iter().map(|u| (u.place.clone(), u.count)).collect::<Vec<_>>(), vec![(thread(&intent, &t_gate.thread_root), 1)]);
     // Nothing in the project's channel.
     assert!(all(w, &Place::main(Channel::Project(w.project.clone()))).is_empty());

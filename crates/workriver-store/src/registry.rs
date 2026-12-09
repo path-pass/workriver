@@ -57,14 +57,9 @@ pub struct Version {
 
 /// One owner's share of the schema, handed over whole so that no piece of it can be left
 /// out ([`Schema::with_part`]): its versions from 1, each with the tables it has at that
-/// version and the step that converts them into it, and what it makes at every open.
+/// version and the step that converts them into it.
 pub struct Part {
     pub versions: Vec<Version>,
-    /// Run at every open, after the migrations, in one transaction (when the open migrates,
-    /// the last migration's, before its commit): it makes what the part keeps (an index, a
-    /// table) when it is missing, so a store made before them is brought up to them and not
-    /// refused. It must be idempotent and must change no row. None: nothing.
-    pub at_open: Option<Step>,
 }
 
 /// Every schema version, from 1, in order.
@@ -72,8 +67,6 @@ pub struct Schema {
     versions: Vec<Version>,
     /// The steps the parts add to each version, by index, run after the version's own.
     part_steps: Vec<Vec<Step>>,
-    /// The parts' steps run at every open, in the order the parts were added.
-    at_open: Vec<Step>,
 }
 
 impl Schema {
@@ -90,7 +83,7 @@ impl Schema {
             }
         }
         let part_steps = versions.iter().map(|_| Vec::new()).collect();
-        Ok(Schema { versions, part_steps, at_open: Vec::new() })
+        Ok(Schema { versions, part_steps })
     }
 
     /// Adds an owner's whole share: its tables to each version (its version `i` to the
@@ -115,13 +108,7 @@ impl Schema {
                 self.versions[i].tables.push(*t);
             }
         }
-        self.at_open.extend(part.at_open);
         Ok(self)
-    }
-
-    /// The parts' steps run at every open ([`Part::at_open`]).
-    pub(crate) fn at_open(&self) -> &[Step] {
-        &self.at_open
     }
 
     /// The steps the parts added to version `n`, after its own.

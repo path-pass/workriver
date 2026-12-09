@@ -32,9 +32,9 @@ pub mod sqlite;
 mod store;
 
 pub use posts::ChatPosts;
-pub use store::{Evidence, Finding, FindingState, GateRefusal, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Phase, StartBy, Task, TaskState, Team, TeamState, Verdict};
+pub use store::{Evidence, Finding, FindingState, GateRefusal, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Phase, StartBy, Task, TaskState, Team, TeamState, Verdict, WaitingGate};
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use store::{Own, Port};
 use workriver_unit::{Backend, Fault, FaultKind, Read};
@@ -1409,7 +1409,8 @@ impl<B: WorkStore + ProjectsStore + MergesStore> TodoStarts<B> for Work<'_, B> {
 pub fn show_intent<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, id: &IntentId) -> Result<Intent, Error> {
     let p = c.principal(view)?;
     let intent = found("intent", id, b.intent(O, view, id)?)?;
-    let target = Target { followed_by: b.followed_by(O, view, id)?, ..Target::intent(&intent.project, id) };
+    let (followed_by, _) = followers(b, view, std::slice::from_ref(id))?.remove(id).unwrap_or_default();
+    let target = Target { followed_by, ..Target::intent(&intent.project, id) };
     authorize(&p, Action::ReadIntent, &target)?;
     Ok(intent)
 }
@@ -1426,6 +1427,14 @@ pub fn intents_of<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, pr
     let p = c.principal(view)?;
     authorize(&p, Action::ReadIntent, &Target::project(project))?;
     Ok(b.intents(O, view, project, phase)?)
+}
+
+/// R4 as [`intents_of`], counted: how many intents of the project are in `phase` (the left
+/// column's numbers, page.md 4).
+pub fn count_intents<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, project: &ProjectId, phase: Phase) -> Result<u32, Error> {
+    let p = c.principal(view)?;
+    authorize(&p, Action::ReadIntent, &Target::project(project))?;
+    Ok(b.intent_count(O, view, project, phase)?)
 }
 
 /// R5 an intent's team: the one written by the machine it is delegated to; none before.
@@ -1574,6 +1583,117 @@ pub fn show_task<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others
     let p = c.principal(view)?;
     let task = readable(b, view, &p, id)?;
     Ok(details(b, view, others, &p, vec![task])?.remove(0))
+}
+
+/// What follows each of these intents (decision 81), in one read: the intents that supersede
+/// it or were split from it, by id, and whether one supersedes it (it is an earlier attempt).
+/// An intent nothing follows has no entry.
+fn followers<B: WorkStore>(b: &B, view: &B::View<'_>, ids: &[IntentId]) -> Result<HashMap<IntentId, (Vec<IntentId>, bool)>, Fault> {
+    let mut out: HashMap<IntentId, (Vec<IntentId>, bool)> = HashMap::new();
+    for (of, by, supersedes) in b.followers(O, view, ids)? {
+        let (followed_by, earlier) = out.entry(of).or_default();
+        followed_by.push(by);
+        *earlier |= supersedes;
+    }
+    Ok(out)
+}
+
+/// An intent the caller may read (R4), given what follows it ([`followers`]), with whether it
+/// is an earlier attempt; none when R4 refuses it, as for an intent that is not here (page.md
+/// 3.4: an id carries no right).
+fn readable_intent(p: &Principal<'_>, intent: Intent, (followed_by, earlier): (Vec<IntentId>, bool)) -> Result<Option<(Intent, bool)>, Error> {
+    let target = Target { followed_by, ..Target::intent(&intent.project, &intent.id) };
+    match authorize(p, Action::ReadIntent, &target) {
+        Ok(_) => Ok(Some((intent, earlier))),
+        Err(Error::NotAllowed(_)) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// The intents of these ids the caller may read (R4), each with whether it is an earlier
+/// attempt; the others are left out, as those that are not here (page.md 3.4).
+pub fn named_intents<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, ids: &[IntentId]) -> Result<Vec<(Intent, bool)>, Error> {
+    let p = c.principal(view)?;
+    let intents = b.intents_in(O, view, ids)?;
+    let mut follow = followers(b, view, &intents.iter().map(|i| i.id.clone()).collect::<Vec<_>>())?;
+    let mut out = Vec::new();
+    for i in intents {
+        let f = follow.remove(&i.id).unwrap_or_default();
+        out.extend(readable_intent(&p, i, f)?);
+    }
+    Ok(out)
+}
+
+/// The tasks of these ids the caller may read (R7; R8 for a blind worker: its own task),
+/// each with its intent and whether that intent is an earlier attempt; the others are left
+/// out (page.md 3.4).
+pub fn named_tasks<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, ids: &[TaskId]) -> Result<Vec<(Task, Intent, bool)>, Error> {
+    let p = c.principal(view)?;
+    let tasks = b.tasks_in(O, view, ids)?;
+    let mut of: Vec<IntentId> = tasks.iter().map(|t| t.intent.clone()).collect();
+    of.sort();
+    of.dedup();
+    let follow = followers(b, view, &of)?;
+    let mut intents = HashMap::new();
+    for i in b.intents_in(O, view, &of)? {
+        let earlier = follow.get(&i.id).is_some_and(|(_, earlier)| *earlier);
+        intents.insert(i.id.clone(), (i, earlier));
+    }
+    let mut out = Vec::new();
+    for t in tasks {
+        let (intent, earlier) = intents.get(&t.intent).cloned().ok_or_else(|| Fault::new(FaultKind::Broken, format!("task {} names intent {}, which is not here", t.id, t.intent)))?;
+        match authorize(&p, Action::ReadTasks, &task_target(&intent, &t)) {
+            Ok(_) => out.push((t, intent, earlier)),
+            Err(Error::NotAllowed(_)) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(out)
+}
+
+/// The present attempt of the project's intent number `no`, if the caller may read it (R4;
+/// page.md 3.4 (b): a typed `i14`).
+pub fn intent_by_no<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, project: &ProjectId, no: i64) -> Result<Option<Intent>, Error> {
+    let p = c.principal(view)?;
+    match b.intent_by_no(O, view, project, no)? {
+        Some(i) => {
+            let f = followers(b, view, std::slice::from_ref(&i.id))?.remove(&i.id).unwrap_or_default();
+            Ok(readable_intent(&p, i, f)?.map(|(i, _)| i))
+        }
+        None => Ok(None),
+    }
+}
+
+/// An intent's task number `no`, if the caller may read it (R7; page.md 3.4 (b): a typed
+/// `i14#5`).
+pub fn task_by_no<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, intent: &Intent, no: i64) -> Result<Option<Task>, Error> {
+    let p = c.principal(view)?;
+    let Some(t) = b.task_by_no(O, view, &intent.id, no)? else { return Ok(None) };
+    match authorize(&p, Action::ReadTasks, &task_target(intent, &t)) {
+        Ok(_) => Ok(Some(t)),
+        Err(Error::NotAllowed(_)) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// R7 how many of an intent's tasks are in each state (page.md 14.1, `intents/{id}`).
+pub fn task_counts<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, intent: &Intent) -> Result<Vec<(TaskState, i64)>, Error> {
+    let p = c.principal(view)?;
+    authorize(&p, Action::ReadTasks, &Target::intent(&intent.project, &intent.id))?;
+    Ok(b.task_counts(O, view, &intent.id)?)
+}
+
+/// Every gate waiting for the user, oldest first: those of intents under way in these
+/// projects, the open ones (page.md 7.2; one read for "needs you" and the numbers). Its
+/// caller authorized the read: it is the user's alone.
+pub fn waiting_gates<B: WorkStore>(b: &B, view: &B::View<'_>, projects: &BTreeSet<ProjectId>) -> Result<Vec<WaitingGate>, Fault> {
+    b.waiting_gates(O, view, &projects.iter().cloned().collect::<Vec<_>>())
+}
+
+/// The intents of these ids, without a caller: what `views` counts by (its caller authorized
+/// the read as the user's).
+pub fn intents_in<B: WorkStore>(b: &B, view: &B::View<'_>, ids: &[IntentId]) -> Result<Vec<Intent>, Fault> {
+    b.intents_in(O, view, ids)
 }
 
 /// The task `id`, authorized for R7 or R8 in the caller's view.
