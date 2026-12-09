@@ -42,6 +42,7 @@
 
 #[cfg(feature = "dev")]
 pub mod dev;
+pub mod output;
 pub mod runtime;
 pub mod sidecars;
 pub mod sqlite;

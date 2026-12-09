@@ -3547,3 +3547,81 @@ fn a_messages_delivery_is_served_to_the_user_alone() {
         assert!(of(token).get("delivery").is_none());
     }
 }
+
+// --- A4: an agent's output (R13) ---
+
+/// Every page of an agent's output, from the end back to its first row, as `who` reads them.
+fn output_back(s: &Serve, token: &str, agent: &str, limit: usize) -> Vec<Value> {
+    let mut path = format!("/api/agents/{agent}/output?limit={limit}");
+    let mut rows: Vec<Value> = Vec::new();
+    loop {
+        let p = ok(get(s.port, &path, token));
+        let mut page = p["items"].as_array().unwrap().clone();
+        page.extend(rows);
+        rows = page;
+        match p["older"].as_str() {
+            Some(older) => path = format!("/api/agents/{agent}/output?limit={limit}&before={older}"),
+            None => return rows,
+        }
+    }
+}
+
+#[test]
+fn an_agents_output_is_read_in_pages_both_ways_and_its_frames_only_when_asked() {
+    let (fx, s, user) = served_up();
+    tell_the_teamlead(&fx, &s, &[]);
+    let lead = fx.team.lead.id.as_str();
+    let until = Instant::now() + Duration::from_secs(60);
+    let whole = loop {
+        let p = ok(get(s.port, &format!("/api/agents/{lead}/output"), &user));
+        if p["items"].as_array().unwrap().iter().any(|r| r["kind"] == json!("turn") && r["body"]["ended"].is_object() || r["kind"] == json!("message")) {
+            break p;
+        }
+        assert!(Instant::now() < until, "the teamlead's turn: {p}");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert_eq!(whole["end"], json!(true));
+    let all = whole["items"].as_array().unwrap().clone();
+    assert!(all.len() > 3 && all.iter().all(|r| r.get("raw").is_none() && r["kind"] != json!("frame")), "{whole}");
+    assert!(whole.get("older").is_none(), "the last rows from the first: {whole}");
+    // Back a row at a time, then forward from the first position: the same rows, each once.
+    let back = output_back(&s, &user, lead, 1);
+    assert_eq!(back[..all.len()], all[..], "back, a row a page");
+    let newer = whole["newer"].as_str().unwrap();
+    let (file, head) = newer.rsplit_once(':').unwrap();
+    let mut at = format!("{file}:0");
+    let mut forward = Vec::new();
+    loop {
+        let p = ok(get(s.port, &format!("/api/agents/{lead}/output?limit=2&after={at}"), &user));
+        forward.extend(p["items"].as_array().unwrap().iter().cloned());
+        at = p["newer"].as_str().unwrap().to_string();
+        if p["end"] == json!(true) {
+            break;
+        }
+    }
+    assert_eq!(forward[..all.len()], all[..], "forward, two rows a page");
+    assert!(at.rsplit_once(':').unwrap().1.parse::<u64>().unwrap() >= head.parse::<u64>().unwrap(), "the end is at the head or past it: {at}");
+    // Asked with the frames: each row the harness gave a frame for carries it as text.
+    let raw = ok(get(s.port, &format!("/api/agents/{lead}/output?raw=1"), &user));
+    assert!(raw["items"].as_array().unwrap().iter().any(|r| r["raw"].is_string()), "{raw}");
+    // A position in a file the agent no longer has reads its present file from the start.
+    let other = ok(get(s.port, &format!("/api/agents/{lead}/output?after=0123:5"), &user));
+    assert_eq!((other["file_changed"].clone(), other["items"][0].clone()), (json!(true), all[0].clone()));
+    for bad in ["after=x", "after=f:1&before=f:2", "raw=yes", "limit=many"] {
+        assert_eq!(get(s.port, &format!("/api/agents/{lead}/output?{bad}"), &user).status, 422, "{bad}");
+    }
+}
+
+#[test]
+fn an_agents_output_is_r13s_the_user_and_its_intents_teamlead() {
+    let (fx, s, user) = served();
+    // The worker never ran: its output is empty, with no position.
+    let path = format!("/api/agents/{}/output", fx.worker_id.as_str());
+    let empty = ok(get(s.port, &path, &user));
+    assert_eq!(empty, json!({"items": [], "end": true}));
+    assert_eq!(ok(get(s.port, &path, &fx.teamlead)), empty, "its teamlead");
+    for (who, token) in [("the manager", &fx.manager), ("the worker itself", &fx.worker), ("a blind reviewer", &fx.blind), ("another intent's worker", &fx.other_worker), ("another intent's teamlead", &fx.other_teamlead)] {
+        let r = get(s.port, &path, token);
+        assert_eq!((r.status, r.json()["refused"]["params"]["row"].clone()), (403, json!("R13")), "{who}: {}", r.body);
+    }
+}

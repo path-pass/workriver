@@ -1,7 +1,6 @@
-//! Agents (page.md 14.1 and 21.2's A1 row): `agents` and `agents/{id}`, R12's row and what
-//! it gives, with what the agent's last close found as R19's part (rule 1). The other
-//! additions of 21.2's table (the user's stops and closes, what waits, the output file's size)
-//! have no module read yet and are left out.
+//! Agents (page.md 14.1, 21.2): `agents` and `agents/{id}`, R12's row and what it gives,
+//! with what the agent's last close found as R19's part and the user's stops and closes as
+//! R24's (rule 1); an agent's output in pages (R13).
 
 use std::sync::Arc;
 
@@ -15,11 +14,13 @@ use super::Entry;
 use super::answer::{Answer, Called, Refusal, blocking};
 use super::projects::Params;
 use super::wire::{self, id};
+use crate::agents::output::{self, At, OutputPage, Where};
 use crate::ids::{AgentId, IntentId, ProjectId};
 use crate::views;
+use workriver_sidecar::file::Item;
 
 pub(super) fn routes() -> Router<Arc<Entry>> {
-    Router::new().route("/api/agents", get(list)).route("/api/agents/{id}", get(one))
+    Router::new().route("/api/agents", get(list)).route("/api/agents/{id}", get(one)).route("/api/agents/{id}/output", get(output))
 }
 
 /// `GET /api/agents?project=&intent=&state=live|closed` (R12): a project's agents, or an
@@ -50,4 +51,69 @@ async fn one(State(e): State<Arc<Entry>>, called: Called, Path(agent): Path<Stri
         Ok(axum::Json(json!({"agent": wire::agent_parts(&a)})))
     })
     .await
+}
+
+/// `GET /api/agents/{id}/output?after=|before=|end&limit=&raw=1` (R13): a page of the agent's
+/// output and where to go on from (page.md 21.2 rule 4). A position is `<file>:<seq>`, as an
+/// answer gives it; with none, the last rows. `raw=1` adds each row's frame and the `frame`
+/// rows (sidecar.md 7).
+async fn output(State(e): State<Arc<Entry>>, called: Called, Path(agent): Path<String>, Query(q): Params) -> Answer {
+    let agent = id(&agent, AgentId::parse, "agent id")?;
+    let from = match (q.get("after"), q.get("before")) {
+        (Some(a), None) => Where::After(at(a)?),
+        (None, Some(b)) => Where::Before(at(b)?),
+        (None, None) => Where::End,
+        (Some(_), Some(_)) => return Err(Refusal::invalid("http.bad_position", "name one of `after=` and `before=`")),
+    };
+    let limit = match q.get("limit") {
+        Some(l) => l.parse::<usize>().map_err(|_| Refusal::invalid("http.bad_limit", format!("{l:?} is not a number of rows")))?,
+        None => usize::MAX,
+    };
+    let raw = match q.get("raw").map(String::as_str) {
+        None | Some("0") => false,
+        Some("1") => true,
+        Some(r) => return Err(Refusal::invalid("http.bad_raw", format!("`raw=` is 1 or 0, not {r:?}"))),
+    };
+    blocking(move || {
+        let (b, p) = (e.parts.b, &e.parts);
+        let page = b.read(|v| output::output(b, v, &called.caller, p.data, p.me, &agent, &from, limit, raw))?;
+        Ok(axum::Json(page_json(&page)))
+    })
+    .await
+}
+
+fn at(s: &str) -> Result<At, Refusal> {
+    let bad = || Refusal::invalid("http.bad_position", format!("{s:?} is not a position of an output: `<file>:<seq>`"));
+    let (file, seq) = s.rsplit_once(':').ok_or_else(bad)?;
+    Ok(At { file: file.to_string(), seq: seq.parse().map_err(|_| bad())? })
+}
+
+fn page_json(p: &OutputPage) -> serde_json::Value {
+    let pos = |a: &At| format!("{}:{}", a.file, a.seq);
+    let mut o = json!({"items": p.items.iter().map(item_json).collect::<Vec<_>>(), "end": p.end});
+    if let Some(a) = &p.older {
+        o["older"] = json!(pos(a));
+    }
+    if let Some(a) = &p.newer {
+        o["newer"] = json!(pos(a));
+    }
+    if p.file_changed {
+        o["file_changed"] = json!(true);
+    }
+    o
+}
+
+/// A row as the page draws it; its frame as text when asked (page.md 5.3: "shown as text").
+fn item_json(i: &Item) -> serde_json::Value {
+    match i {
+        Item::Row(r) => {
+            let mut o = json!({"seq": r.seq, "generation": r.generation, "turn": r.turn, "kind": r.kind, "at": r.at, "body": r.body});
+            if let Some(raw) = &r.raw {
+                o["raw"] = json!(String::from_utf8_lossy(raw));
+            }
+            o
+        }
+        Item::Large { seq, generation, turn, kind, at, body, raw } => json!({"seq": seq, "generation": generation, "turn": turn, "kind": kind, "at": at, "large": {"body": body, "raw": raw}}),
+        Item::Unreadable { seq } => json!({"seq": seq, "unreadable": true}),
+    }
 }
