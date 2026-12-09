@@ -631,10 +631,28 @@ const LATER_ROWS: &[(&str, &str)] = &[
     ("message", "record_kind IS NOT 'todo'"),
     // Each machine's harnesses, which a blind review's worker is made with (T6a).
     ("machine_harness", "0"),
+    // The inputs (A2): the gates made to answer, which never stay waiting (every gate of the
+    // kinds before waits), with what they come after and their posts; the requests' cards and
+    // the notices of what did not get through; the answers', stops' and closes' deliveries of
+    // the user, and those of the gates' answers to their teamleads.
+    ("task", "NOT (kind = 'gate' AND state <> 'waiting')"),
+    ("task_dep", "task_id NOT IN (SELECT id FROM task WHERE kind = 'gate' AND state <> 'waiting')"),
+    ("message", "coalesce(record_kind, '') NOT IN ('approval', 'delivery_failed') AND coalesce(record_id, '') NOT IN (SELECT id FROM task WHERE kind = 'gate' AND state <> 'waiting')"),
+    (
+        "delivery",
+        "kind <> 'answer' AND NOT (by = 'human' AND kind IN ('stop', 'close'))
+         AND thing_id NOT IN (SELECT m.id FROM message m JOIN task t ON t.id = m.record_id WHERE t.kind = 'gate' AND t.state <> 'waiting')",
+    ),
 ];
 
+/// The tables [`earlier_rows`] does not digest because they only count what another table
+/// holds: `counter`, delivery's next number, one more than the deliveries written. Its value
+/// follows from `delivery`'s rows, which are pinned, and every kind that writes a delivery
+/// moves it: taken out of the pin when the inputs came to write deliveries (A2).
+const COUNTS: &[&str] = &["counter"];
+
 /// A digest of each record table's rows (and of each output file's tables, by agent) of a
-/// data directory, leaving out what [`LATER_TABLES`], [`LATER_COLUMNS`] and [`LATER_ROWS`]
+/// data directory, leaving out [`COUNTS`] and what [`LATER_TABLES`], [`LATER_COLUMNS`] and [`LATER_ROWS`]
 /// name: the rows a profile had before those kinds were generated. The directory's path is
 /// written `<data>`.
 fn earlier_rows(data: &Path) -> BTreeMap<String, String> {
@@ -685,7 +703,7 @@ fn earlier_rows(data: &Path) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     let c = peek(data);
     let tables = records(&c);
-    for t in tables.iter().filter(|t| !LATER_TABLES.contains(&t.as_str())) {
+    for t in tables.iter().filter(|t| !LATER_TABLES.contains(&t.as_str()) && !COUNTS.contains(&t.as_str())) {
         out.insert(format!("store/{t}"), digest(&c, t));
     }
     let mut files: Vec<PathBuf> = std::fs::read_dir(data.join("agents")).unwrap().map(|e| e.unwrap().path()).filter(|p| node::procs::instance(p)).map(|p| p.join("output.sqlite")).collect();
@@ -808,7 +826,6 @@ const DEMO_17_BEFORE_TODOS: &[(&str, &str)] = &[
     ("file/019b9164-84d9-7001-8925-d25d8ee019a4/sqlite_sequence", "1 69620e62e3ef506f4aa90f782f903d69bd6c3e6a98d810bf82de025974ff8596"),
     ("store/agent", "34 0aa14e031686254cd2a5fbec9eeb261d118d11065b9b15ae5f794bb0b3b94cb5"),
     ("store/chat_read", "2 074a1c669a345a5881123336d9751451be4bdd4d8fb841570f31c7bbccccbf94"),
-    ("store/counter", "1 7b9cb0daf314bb1ac7a500a459b84eabee818d17d8d0c459f83e6ecdf78beb6d"),
     ("store/delivery", "151 38689b027d1bef30ac339489ac721ba662c9423116eecbba3d983664d26ba9bf"),
     ("store/evidence", "16 8c3834da9da116d3005608bcbcc21c9a4db8df69540e2d7fef188c73bb5f7d42"),
     ("store/finding", "50 a6d546454da037499493f00e93701edb860325d673cd986785ce9e6cd4f2230c"),
@@ -942,10 +959,16 @@ fn has_shape(data: &Path, want: &Shape) {
     assert_eq!(n("SELECT COUNT(*) FROM intent"), want.intents + want.todos.2);
     assert_eq!(n("SELECT COUNT(*) FROM intent WHERE id NOT IN (SELECT intent_id FROM todo WHERE intent_id IS NOT NULL)"), want.intents);
     assert_eq!(n("SELECT COUNT(*) FROM line"), want.lines);
-    assert_eq!(n("SELECT COUNT(*) FROM task"), want.tasks);
+    // The tasks perf.md counts; the gates the inputs made to answer come beside them, none
+    // left waiting (A2).
+    assert_eq!(n("SELECT COUNT(*) FROM task WHERE NOT (kind = 'gate' AND state <> 'waiting')"), want.tasks);
+    assert_eq!(n("SELECT COUNT(*) FROM task WHERE kind = 'gate' AND state <> 'waiting'"), 3);
     assert_eq!(n("SELECT COUNT(*) FROM finding"), want.findings);
-    assert_eq!(n("SELECT COUNT(*) FROM message"), want.messages + want.todos.2);
-    assert_eq!(n("SELECT COUNT(*) FROM message WHERE record_kind IS NOT 'todo'"), want.messages);
+    // The inputs' posts come beside them too (A2): the requests' cards, the notices of what
+    // did not get through, the posts of the gates made to answer.
+    let inputs = "coalesce(record_kind, '') NOT IN ('approval', 'delivery_failed') AND coalesce(record_id, '') NOT IN (SELECT id FROM task WHERE kind = 'gate' AND state <> 'waiting')";
+    assert_eq!(n(&format!("SELECT COUNT(*) FROM message WHERE {inputs}")), want.messages + want.todos.2);
+    assert_eq!(n(&format!("SELECT COUNT(*) FROM message WHERE {inputs} AND record_kind IS NOT 'todo'")), want.messages);
     // The agents ever started: a role's row never started (start 0) is not one.
     assert_eq!(n("SELECT COUNT(*) FROM agent WHERE generation > 0"), want.agents);
     // Long channels and threads, the longest first.
@@ -965,6 +988,15 @@ fn has_shape(data: &Path, want: &Shape) {
     assert_eq!(n("SELECT COUNT(DISTINCT machine_id) FROM intent WHERE state = 'delegated'"), want.live.min(want.machines));
     assert_eq!(n("SELECT COUNT(*) FROM agent WHERE state <> 'closed'"), want.live_agents);
     assert_eq!(n("SELECT COUNT(DISTINCT intent_id) FROM task WHERE kind = 'gate' AND state = 'waiting'"), want.needing_you);
+    // Each of them has a request of one of its workers waiting beside its gate (A2): what
+    // "needs you" lists of it is whole.
+    assert_eq!(n("SELECT COUNT(*) FROM approval WHERE state = 'pending'"), want.needing_you);
+    assert_eq!(
+        n("SELECT COUNT(DISTINCT g.intent_id) FROM approval a JOIN agent g ON g.id = a.agent_id AND g.role = 'worker' AND g.state <> 'closed'
+           WHERE a.state = 'pending' AND a.generation = g.generation
+           AND EXISTS (SELECT 1 FROM task t WHERE t.intent_id = g.intent_id AND t.kind = 'gate' AND t.state = 'waiting')"),
+        want.needing_you
+    );
     // The large intent.
     if let Some(large) = want.large {
         let have: (i64, i64, i64) = c
@@ -1036,6 +1068,50 @@ fn the_demo_has_to_dos_in_each_state_and_sizes() {
     assert!(n("SELECT COUNT(*) FROM todo WHERE added_by = 'human'") > 0 && n("SELECT COUNT(*) FROM todo WHERE added_by <> 'human'") > 0, "by the user and by a manager");
     // Restored: open, last written after a later one was added.
     assert!(n("SELECT COUNT(*) FROM todo t WHERE t.state = 'open' AND EXISTS (SELECT 1 FROM todo u WHERE u.created_at > t.created_at AND u.rank < t.rank AND u.project_id = t.project_id AND u.state = 'open')") > 0, "an order that is not the order of adding");
+}
+
+/// The demo's inputs, for the page (page.md 21.3, A2): requests of every kind, pending and
+/// settled each way, with the user's answers and what became of them; gates answered both
+/// ways and each refusal the generator can make; the user's stops, closes and sweeps.
+#[test]
+fn the_demo_has_inputs_of_every_kind() {
+    let tmp = TempDir::new().unwrap();
+    let data = tmp.path().join("demo");
+    seed(&data, "demo", 1);
+    let c = peek(&data);
+    let rows = |sql: &str| -> Vec<String> { c.prepare(sql).unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect() };
+    let n = |sql: &str| one::<i64>(&c, sql);
+    // Requests: every kind; pending, answered, withdrawn, gone; each with its card.
+    assert_eq!(rows("SELECT DISTINCT kind FROM approval ORDER BY kind"), ["command", "denied", "file", "permissions", "question"]);
+    assert_eq!(rows("SELECT DISTINCT coalesce(settled_how, state) FROM approval ORDER BY 1"), ["answered", "gone", "pending", "withdrawn"]);
+    assert_eq!(n("SELECT COUNT(*) FROM approval a WHERE NOT EXISTS (SELECT 1 FROM message m WHERE m.id = a.card AND m.record_kind = 'approval' AND m.record_id = a.id)"), 0);
+    assert_eq!(n("SELECT COUNT(*) FROM approval WHERE shape = 'form' AND kind = 'question'"), 1);
+    // Answers: each a delivery, that got through or came after its request ended, with the
+    // notice on the request's card.
+    assert_eq!(rows("SELECT d.state || coalesce(' ' || d.reason, '') FROM approval_answer x JOIN delivery d ON d.thing_id = x.id ORDER BY 1"), ["effect", "effect", "effect", "effect", "not_done request_ended"]);
+    assert_eq!(n("SELECT COUNT(*) FROM message WHERE record_kind = 'delivery_failed'"), 2);
+    // Gates: both results, and the refusals.
+    assert_eq!(rows("SELECT result || ' ' || progress || coalesce(' ' || reason, '') FROM gate_answer ORDER BY 1"), [
+        "fail confirmed",
+        "pass confirmed",
+        "pass not_accepted already_answered",
+        "pass not_accepted no_target",
+        "pass not_accepted not_waiting"
+    ]);
+    // The user's stops and closes: ended each way, and waiting.
+    assert_eq!(rows("SELECT kind || ' ' || state || coalesce(' ' || reason, '') FROM delivery WHERE by = 'human' AND kind IN ('stop', 'close') ORDER BY 1"), [
+        "close effect",
+        "close waiting",
+        "stop effect",
+        "stop not_done turn_ended",
+        "stop waiting"
+    ]);
+    // Sweeps: confirmed with what each process came to, and one still owed by a machine the
+    // first machine's service never acts for.
+    assert_eq!(rows("SELECT progress FROM sweep ORDER BY 1"), ["accepted", "confirmed", "confirmed"]);
+    assert_eq!(n("SELECT COUNT(*) FROM sweep WHERE progress = 'confirmed' AND result LIKE '%\"unverifiable\":[{%'"), 1);
+    let first: String = one(&c, "SELECT machine_id FROM agent WHERE role = 'manager' ORDER BY created_at LIMIT 1");
+    assert_eq!(n(&format!("SELECT COUNT(*) FROM sweep WHERE progress = 'accepted' AND machine_id = '{first}'")), 0);
 }
 
 #[test]

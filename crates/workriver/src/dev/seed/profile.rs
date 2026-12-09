@@ -39,9 +39,10 @@
 //! | lab-1 | 2 live workers | one `working`, one `lost`, generation 1 |
 //! | both | 20 | `closed` |
 //!
-//! `starting` is seen only in the moment of each start; `blocked` (a request the script
-//! raises) and a harness that cannot be used now (`unusable_reason`) are not seeded before
-//! A2 and N2.6.
+//! `starting` is seen only in the moment of each start. `blocked` is not seeded: it is the
+//! state a sidecar states while a request holds its harness, and the requests the generator
+//! seeds (`seed::inputs`) wait beside their agents' rows as the generator left them. A harness
+//! that cannot be used now (`unusable_reason`) is not seeded before N2.6.
 //!
 //! On `year` (seed 1), measured: the same, larger; a daemon with 21 sidecars and their
 //! harnesses, settled within ten seconds.

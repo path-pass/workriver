@@ -30,7 +30,9 @@
 //! The to-dos are the first such kind. The machines' harnesses are the second; they are
 //! written at the setup, before any agent, since a blind review's worker is claimed only with a
 //! harness installed (T6a): their own stream keeps that order from moving the run's rows.
+//! The inputs are the third (`inputs.rs`), after the to-dos.
 
+mod inputs;
 mod output;
 pub mod profile;
 mod words;
@@ -311,6 +313,7 @@ fn generate(data: &Path, me: MachineId, p: Profile, seed: u64, at: SystemTime) -
     }
     // The kinds added later, each on its own stream, after every kind before them.
     g.todos()?;
+    g.inputs()?;
     met(g.page().b, &g.p)?;
     let counted = count(g.page().b)?;
     Ok((g.p, g.output_files, g.output_rows, counted, g.spent))
@@ -327,9 +330,12 @@ fn met(b: &Sqlite, p: &Profile) -> anyhow::Result<()> {
         ("live intents", "SELECT COUNT(*) FROM intent WHERE state = 'delegated'", p.live),
         ("intents needing the user", "SELECT COUNT(DISTINCT intent_id) FROM task WHERE kind = 'gate' AND state = 'waiting'", p.needing_you),
         ("lines", "SELECT COUNT(*) FROM line", p.lines),
-        ("tasks", "SELECT COUNT(*) FROM task", p.tasks),
+        // The profile's tasks and messages are those of the kinds before the inputs: the gates
+        // the inputs make to answer (none of them left waiting) and their posts, the requests'
+        // cards and the notices of what did not get through come beside them.
+        ("tasks", "SELECT COUNT(*) FROM task WHERE NOT (kind = 'gate' AND state <> 'waiting')", p.tasks),
         ("findings", "SELECT COUNT(*) FROM finding", p.findings),
-        ("messages", "SELECT COUNT(*) FROM message WHERE record_kind IS NOT 'todo'", p.messages),
+        ("messages", "SELECT COUNT(*) FROM message WHERE coalesce(record_kind, '') NOT IN ('todo', 'approval', 'delivery_failed') AND coalesce(record_id, '') NOT IN (SELECT id FROM task WHERE kind = 'gate' AND state <> 'waiting')", p.messages),
         // The agents ever started: a role's row never started (start 0) is not one.
         ("agents", "SELECT COUNT(*) FROM agent WHERE generation > 0", p.agents),
         ("live agents", "SELECT COUNT(*) FROM agent WHERE state <> 'closed'", p.live_agents),
@@ -338,6 +344,8 @@ fn met(b: &Sqlite, p: &Profile) -> anyhow::Result<()> {
         ("started to-dos", "SELECT COUNT(*) FROM todo WHERE state = 'started'", p.started_todos),
         ("started to-dos' drafts", "SELECT COUNT(*) FROM todo t JOIN intent i ON i.id = t.intent_id AND i.state = 'draft' WHERE t.state = 'started'", p.started_todos),
         ("started to-dos' cards", "SELECT COUNT(*) FROM message WHERE record_kind = 'todo'", p.started_todos),
+        // Each intent that needs the user has a request waiting beside its gate.
+        ("requests waiting", "SELECT COUNT(*) FROM approval WHERE state = 'pending'", p.needing_you),
     ];
     let mut missed = Vec::new();
     for (what, sql, n) in want {
