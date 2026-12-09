@@ -3699,11 +3699,12 @@ fn a_posts_files_are_bounded_in_number_and_name() {
     assert_eq!(m["message"]["attachments"][0]["name"], json!(fits));
 }
 
-/// The same draft again is the same message, its files once (page.md 21.2); a post of files
-/// may have no text (the user is asked; until then, allowed), one of neither is refused; a
-/// post's parts are `post` and `file`, each file named.
+/// The same draft again is the same message, its files once (page.md 21.2); a post has a
+/// text, files or not (chat's one rule: until a step gives agents a message's files, a post
+/// of files alone would reach an agent as nothing), and nothing of a post refused so is
+/// written; a post's parts are `post` and `file`, each file named.
 #[test]
-fn a_draft_posts_its_files_once_and_a_post_of_files_needs_no_text() {
+fn a_draft_posts_its_files_once_and_a_post_of_files_has_a_text() {
     let (fx, s, user) = served();
     let place = format!("project:{}", fx.w.project.as_str());
     let draft = workriver::ids::DraftId::new();
@@ -3713,8 +3714,12 @@ fn a_draft_posts_its_files_once_and_a_post_of_files_needs_no_text() {
     assert_eq!(first, again);
     let rows = rows_of(&fx, first.as_str().unwrap());
     assert_eq!(rows.iter().map(|r| r.1.as_str()).collect::<Vec<_>>(), vec!["a.txt"], "its files once");
-    let only = ok(post_files(s.port, &user, &json!({"place": place, "text": ""}), &[("only.png", b"picture")]));
-    assert_eq!((only["message"]["text"].clone(), rows_of(&fx, only["message"]["id"].as_str().unwrap()).len()), (json!(""), 1));
+    for to in [json!(null), json!("manager")] {
+        let only = post_files(s.port, &user, &json!({"place": place, "to": to, "text": " "}), &[("only.png", b"picture")]);
+        assert_eq!((only.status, only.code()), (422, "chat.empty_text".to_string()), "to {to}");
+    }
+    let rows: i64 = store(&fx).query_row("SELECT COUNT(*) FROM attachment", [], |r| r.get(0)).unwrap();
+    assert_eq!(rows, 1, "the first post's file alone");
     let none = post(s.port, "/api/chat/post", &user, &json!({"place": place, "text": " "}));
     assert_eq!((none.status, none.code()), (422, "chat.empty_text".to_string()));
     let ct = format!("multipart/form-data; boundary={BOUNDARY}");

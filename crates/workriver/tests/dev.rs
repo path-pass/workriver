@@ -1158,8 +1158,8 @@ fn the_demo_has_inputs_of_every_kind() {
 }
 
 /// The demo's attachments, for the page (page.md 21.3, A5b): posts with files in project and
-/// intent channels, of each kind the page shows, one or two files a post, some with no text,
-/// none with a delivery; each file 1 to 50 KiB, on disk under the hash of its bytes, and no
+/// intent channels, of each kind the page shows, one or two files a post, none with a
+/// delivery; each file 1 to 50 KiB, on disk under the hash of its bytes, and no
 /// file there that no row names.
 #[test]
 fn the_demo_has_attachments_of_every_kind_the_page_shows() {
@@ -1173,7 +1173,6 @@ fn the_demo_has_attachments_of_every_kind_the_page_shows() {
     assert_eq!(n("SELECT COUNT(DISTINCT message_id) FROM attachment"), 24);
     assert_eq!(rows("SELECT DISTINCT mime FROM attachment ORDER BY 1"), ["application/octet-stream", "image/svg+xml", "text/markdown", "text/plain"]);
     assert!(n("SELECT COUNT(*) FROM (SELECT message_id FROM attachment GROUP BY message_id HAVING COUNT(*) = 2)") > 0, "a post with two files");
-    assert!(n("SELECT COUNT(*) FROM message WHERE text = '' AND id IN (SELECT message_id FROM attachment)") > 0, "a post of files alone");
     assert_eq!(rows("SELECT DISTINCT CASE WHEN intent_id IS NULL THEN 'project' ELSE 'intent' END FROM message WHERE id IN (SELECT message_id FROM attachment) ORDER BY 1"), ["intent", "project"]);
     assert_eq!(n("SELECT COUNT(*) FROM delivery WHERE thing_id IN (SELECT message_id FROM attachment)"), 0);
     assert_eq!(n("SELECT COUNT(*) FROM attachment WHERE size < 1024 OR size > 50 * 1024"), 0);

@@ -20,7 +20,7 @@ use serde_json::Value;
 use store::{Own, Port};
 use workriver_unit::{Fault, FaultKind};
 
-use workriver_chat::{Chat, ChatStore, Posting};
+use workriver_chat::{Chat, ChatStore};
 
 use crate::access::chat::{self as access_chat, Channel, Place, PlaceFacts, Recipient};
 use crate::access::{Action, Caller, Error, Target, Why, authorize};
@@ -176,8 +176,7 @@ pub fn post<B: InputsStore + WorkStore + AgentsStore + ChatStore + FilesStore>(b
             None => None,
         };
         let routed = access_chat::routing(&scope, &p.place, p.to.as_ref(), &PlaceFacts { team }, named.as_ref())?;
-        let posting = Posting { draft: p.draft.as_ref().map(DraftId::as_str), files: !p.files.is_empty() };
-        let m = routed.post(chat, unit, &scope, p.place.clone(), &p.text, None, Some(posting))?;
+        let m = routed.post(chat, unit, &scope, p.place.clone(), &p.text, None, p.draft.as_ref().map(DraftId::as_str))?;
         files::attach(b, unit, &m, &p.files)?;
         Ok(m)
     })

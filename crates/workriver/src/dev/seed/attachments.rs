@@ -11,7 +11,7 @@
 //! manager, 2026-12-10: about 50 MiB in all, enough rows to measure the reads on). Each post
 //! has one file, every tenth two; a file is 1 to 50 KiB, small ones likelier (log-uniform),
 //! of the kinds the page is to show in turn: a picture (SVG), Markdown, plain text, anything
-//! else. Every eighth post is its files alone, with no text.
+//! else.
 
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -73,7 +73,7 @@ impl Gen {
                 k += 1;
                 sent.push(Posted { name, stored: files::store(&dir, &bytes).map_err(|e| anyhow!("a file into {}: {e}", dir.display()))? });
             }
-            let text = if n % 8 == 7 { String::new() } else { words::message(&mut r, 0) };
+            let text = words::message(&mut r, 0);
             let a = &self.machines[*x];
             m("a post with files", inputs::post(a.b, a.chat, *c, &Post { place: place.clone(), to: None, text, draft: None, files: sent }))?;
         }

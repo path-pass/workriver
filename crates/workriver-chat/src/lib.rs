@@ -102,16 +102,6 @@ enum Holds<'a> {
     Message(&'a MessageId, &'a Place),
 }
 
-/// What the one post function of a text the user or an agent writes gives with it (page.md
-/// P5, 21.2 "Writes"): the page's draft id, and whether files are posted with it. Every other
-/// post gives none. Whether a draft was posted before is that function's question
-/// ([`Chat::drafted`]), asked in its unit before it posts.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Posting<'a> {
-    pub draft: Option<&'a str>,
-    pub files: bool,
-}
-
 impl<B: ChatStore> Chat<B> {
     /// Chat over `b`, with `work`'s answer to "which project has this intent" and what writes
     /// a post's delivery.
@@ -122,9 +112,9 @@ impl<B: ChatStore> Chat<B> {
     /// Posts a message to an agent or a role in the caller's unit (chat.md sections 2 and 3)
     /// and writes its delivery in the same unit through [`Deliver`]. Returns its id.
     #[allow(clippy::too_many_arguments)]
-    pub fn post_to(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Place, text: &str, to: Addressee, record: Option<RecordRef>, posting: Option<Posting<'_>>) -> Result<MessageId> {
+    pub fn post_to(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Place, text: &str, to: Addressee, record: Option<RecordRef>, draft: Option<&str>) -> Result<MessageId> {
         let recipient = Recipient::from(to);
-        let (id, key, author) = self.write(tx, scope, &place, text, Some(&recipient), record, posting.unwrap_or_default())?;
+        let (id, key, author) = self.write(tx, scope, &place, text, Some(&recipient), record, draft)?;
         let order_no = order_no(&scope.who);
         (self.deliver.0)(self, tx, &Addressed { message: id.clone(), recipient, project: key.project, place, author, order_no, void: false })?;
         Ok(id)
@@ -132,11 +122,11 @@ impl<B: ChatStore> Chat<B> {
 
     /// Posts a message to the user or to nobody in the caller's unit: it has no delivery.
     #[allow(clippy::too_many_arguments)]
-    pub fn post_quiet(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Place, text: &str, to: Quiet, record: Option<RecordRef>, posting: Option<Posting<'_>>) -> Result<MessageId> {
+    pub fn post_quiet(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Place, text: &str, to: Quiet, record: Option<RecordRef>, draft: Option<&str>) -> Result<MessageId> {
         if scope.who == Who::Human && to == Quiet::Nobody {
             return refuse(Refusal::Routing("a post of the user has a recipient"));
         }
-        Ok(self.write(tx, scope, &place, text, to.recipient().as_ref(), record, posting.unwrap_or_default())?.0)
+        Ok(self.write(tx, scope, &place, text, to.recipient().as_ref(), record, draft)?.0)
     }
 
     /// The message the scope's author posted under `draft`, if one is: the post of that draft
@@ -146,16 +136,17 @@ impl<B: ChatStore> Chat<B> {
         Ok(self.b.drafted(OWN, read, &scope.who.author(), draft)?)
     }
 
-    /// Writes a message: one above its channel's highest `pos`, in this unit. A text that is
-    /// empty once cleaned is refused, but beside files (the user is asked; until answered, a
-    /// post of files may have no text: this one check).
+    /// Writes a message: one above its channel's highest `pos`, in this unit, under `draft`
+    /// when the one post function of a text the user or an agent writes gives the page's draft
+    /// id (page.md P5; whether it was posted before is that function's question,
+    /// [`Chat::drafted`], asked in its unit). A text that is empty once cleaned is refused.
     #[allow(clippy::too_many_arguments)]
-    fn write(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: &Place, text: &str, recipient: Option<&Recipient>, record: Option<RecordRef>, posting: Posting<'_>) -> Result<(MessageId, ChannelKey, Author)> {
+    fn write(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: &Place, text: &str, recipient: Option<&Recipient>, record: Option<RecordRef>, draft: Option<&str>) -> Result<(MessageId, ChannelKey, Author)> {
         let author = scope.who.author();
         let key = self.reach(B::view(tx), &scope.post, place)?;
         self.check_root(B::view(tx), &key, place)?;
         let text = text::clean(text);
-        if text.trim().is_empty() && !posting.files {
+        if text.trim().is_empty() {
             return refuse(Refusal::EmptyText);
         }
         fits(&key, recipient)?;
@@ -168,7 +159,7 @@ impl<B: ChatStore> Chat<B> {
             record: record.as_ref(),
             recipient,
             order_no: recipient.filter(|r| **r != Recipient::Human).map(|_| order_no(&scope.who)),
-            draft: posting.draft,
+            draft,
         })?;
         Ok((id, key, author))
     }

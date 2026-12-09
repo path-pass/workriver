@@ -1243,7 +1243,9 @@ Each answers at once with the row written or the refusal with its code.
 
 **A post with files (as built, A5b).** Without files a post is the JSON body it was. With
 files it is `multipart/form-data`: a part `post` holding that same JSON, then one part per
-file, its `filename` the file's name. A post with at least one file may have no text.
+file, its `filename` the file's name. A post has a text, files or not (chat's one rule:
+until a step gives agents a message's files, a post of files alone would reach an agent as
+nothing; the user is asked about such a post when that step is built).
 **The post's route has its own budget, 32 MiB in 60 s for the whole body** (the user is
 asked; until answered, one constant), given only to a request whose bearer token names
 someone, checked at its head before any of the body is read (a token that names nobody is
