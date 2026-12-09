@@ -218,6 +218,14 @@ pub fn start_over<B: DeliveryStore>(b: &B, unit: &mut B::Unit<'_>, agent: &Agent
     Ok(())
 }
 
+/// The user's stops and closes of `agent` that are not ended, then the last that ended
+/// (R24's part of an agent, page.md 14.1), by written number.
+pub fn user_orders<B: DeliveryStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Result<Vec<Delivery>, Fault> {
+    let all = b.user_orders(O, view, agent)?;
+    let last_ended = all.iter().rposition(|d| d.state.ended());
+    Ok(all.into_iter().enumerate().filter(|(i, d)| !d.state.ended() || Some(*i) == last_ended).map(|(_, d)| d).collect())
+}
+
 /// The closes of `agent`'s start `generation`, ended or not, the user's first, then by
 /// written number: who closed that start (runtime.md 12.4).
 pub fn closes_of<B: DeliveryStore>(b: &B, view: &B::View<'_>, agent: &AgentId, generation: u32) -> Result<Vec<Delivery>, Fault> {

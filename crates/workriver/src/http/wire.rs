@@ -320,6 +320,12 @@ pub fn agent_parts(a: &AgentParts) -> Value {
     if let Some(outcome) = &a.close_outcome {
         out["close_outcome"] = outcome.as_ref().map_or(Value::Null, |o| o.value());
     }
+    if let Some(orders) = &a.orders {
+        out["orders"] = orders
+            .iter()
+            .map(|d| json!({"id": d.thing.as_str(), "kind": d.kind.code(), "generation": d.generation, "turn": d.turn, "state": d.state.code(), "reason": d.reason}))
+            .collect();
+    }
     out
 }
 

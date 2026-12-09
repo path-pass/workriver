@@ -13,6 +13,7 @@ use workriver_chat::Message;
 
 use crate::access::{Action, Caller, Error, Target, authorize};
 use crate::agents::{self, Agent, CloseOutcome, Harness};
+use crate::delivery::{self, Delivery};
 use crate::ids::{AgentId, ApprovalId, IntentId, MachineId, ProjectId, TaskId, TodoId};
 use crate::inputs::{self, ApprovalView};
 use crate::merges::{self, MergeView};
@@ -78,25 +79,28 @@ pub fn intent(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &IntentId
 pub struct AgentParts {
     pub agent: Agent,
     pub close_outcome: Option<Option<CloseOutcome>>,
+    /// R24's part: the user's stops and closes not ended, and the last that ended.
+    pub orders: Option<Vec<Delivery>>,
 }
 
-fn agent_parts(view: &View<'_>, c: &Caller<'_, Sqlite>, agent: Agent) -> Result<AgentParts, Error> {
+fn agent_parts(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, agent: Agent) -> Result<AgentParts, Error> {
     let p = c.principal(view)?;
     let close_outcome = part(authorize(&p, Action::ReadLeftovers, &Target::agent(agents::reference(&agent))).map(|_| ()))?
         .map(|()| agent.close_outcome.as_deref().map(|text| CloseOutcome::of_json(text).ok_or_else(|| Error::Fault(Fault::new(FaultKind::Broken, format!("agent {}: its recorded close outcome cannot be read", agent.id))))).transpose())
         .transpose()?;
-    Ok(AgentParts { agent, close_outcome })
+    let orders = part(authorize(&p, Action::ReadReceipt, &Target::none()).map(|_| ()))?.map(|()| delivery::user_orders(b, view, &agent.id)).transpose()?;
+    Ok(AgentParts { agent, close_outcome, orders })
 }
 
 pub fn agent(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &AgentId) -> Result<AgentParts, Error> {
     let a = agents::show_agent(b, view, c, id)?;
-    agent_parts(view, c, a)
+    agent_parts(b, view, c, a)
 }
 
 /// A project's (or an intent's) live agents, or its closed ones (`closed`), each as
 /// [`agent`].
 pub fn agents(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, project: &ProjectId, intent: Option<&IntentId>, closed: bool) -> Result<Vec<AgentParts>, Error> {
-    agents::list_agents(b, view, c, project, intent, closed)?.into_iter().map(|a| agent_parts(view, c, a)).collect()
+    agents::list_agents(b, view, c, project, intent, closed)?.into_iter().map(|a| agent_parts(b, view, c, a)).collect()
 }
 
 /// `approvals/{id}`: R10, the request with its answers and their deliveries' states. Its

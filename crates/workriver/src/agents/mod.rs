@@ -66,7 +66,7 @@ use workriver_unit::{Backend, Fault, FaultKind, Read};
 
 use crate::access::chat::{self as access_chat, Channel, Place, PlaceFacts, Recipient, Scope};
 use crate::delivery::{self, Deliveries, DeliveryStore, New, Order, Origin, Sender, Things};
-use crate::access::{self, AccessStore, Action, AgentRef, AgentRow, BlindTask, Caller, End, Error, Principal, Role, Target, authorize};
+use crate::access::{self, AccessStore, Action, AgentRef, AgentRow, BlindTask, Caller, End, Error, Principal, Role, Target, Who, authorize};
 use crate::ids::{AgentId, ApprovalId, Fresh, IntentId, MachineId, MessageId, ProjectId, TaskId, ThingId};
 use crate::inputs::{self, InputsStore};
 use crate::projects::{self, Here, Model, Project, ProjectState, ProjectsStore};
@@ -345,16 +345,17 @@ fn new_generation<B: AgentsStore + AccessStore + DeliveryStore>(b: &B, unit: &mu
 
 /// The user's close of start `generation` of `agent` (W29), in the caller's unit: its
 /// delivery written with the user as its sender, the thing `thing` being the input that asks
-/// it, and the mark taken up to the request in the same unit (`user_closes`). The one writer
-/// of a user's close: W29's handler calls this, and nothing else writes the two apart.
-/// A close of a start that is over (an older generation, or the present one accounted for)
-/// is ended `effect` in the same unit, what it asks being so (delivery.md R8); one written
-/// before the start is over is ended by the unit that accounts for it. T16 refuses a close of
-/// an older generation where this writes and ends it: whether the user's close of an older
-/// start is refused the same way is for the slice that builds W29 to say.
-/// Returns the close's row as written.
+/// it, and for the present start the mark taken up to the request in the same unit
+/// (`user_closes`). The one writer of a user's close: W29's handler calls this, and nothing
+/// else writes the two apart. A close of a start that is over (an older generation, or the
+/// present one accounted for) is ended `effect` in the same unit, what it asks being so
+/// (delivery.md R8); one written before the start is over is ended by the unit that accounts
+/// for it. T16 refuses a close of an older generation where this writes and ends it: the
+/// user's is only a race with the page (the manager, 2026-12-09).
+/// Returns the close's row as the unit leaves it.
 pub fn close_by_user<B: AgentsStore + WorkStore + ProjectsStore + DeliveryStore>(b: &B, unit: &mut B::Unit<'_>, thing: ThingId, agent: &AgentId, generation: u32) -> Result<delivery::Delivery, Error> {
-    let d = delivery::write(b, unit, &New { order: Order::Close, thing, origin: Origin::Row, by: Sender::User, agent: agent.clone(), generation })?;
+    let d = delivery::write(b, unit, &New { order: Order::Close, thing, origin: Origin::Local, by: Sender::User, agent: agent.clone(), generation })?;
+    let thing = d.thing;
     let a = b.agent(O, B::view(unit), agent)?.ok_or_else(|| broken(format!("agent {agent} is not here")))?;
     if generation < a.generation || (generation == a.generation && a.accounted()) {
         delivery::start_over(b, unit, agent, generation)?;
@@ -364,7 +365,7 @@ pub fn close_by_user<B: AgentsStore + WorkStore + ProjectsStore + DeliveryStore>
     if generation == a.generation {
         user_closes(b, unit, agent)?;
     }
-    Ok(d)
+    delivery::of_thing(b, B::view(unit), &thing)?.ok_or_else(|| broken(format!("the close {thing} just written is not here")))
 }
 
 /// The user's close of `a`'s present start, in the unit that writes it, takes the mark up to the request
@@ -782,6 +783,8 @@ pub enum CloseAccepted {
     Waits,
     /// That generation is already closed, its close accounted for.
     AlreadyClosed,
+    /// The user's close of a start that is over: `effect` at its write (R8).
+    Over,
 }
 
 /// One reminder sent.
@@ -884,13 +887,23 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
             let view = B::view(unit);
             let p = c.principal(view)?;
             let a = self.row(view, id)?;
-            let row = authorize(&p, Action::AgentStop, &Target::agent(reference(&a)))?;
-            work::require_on_machine(&p, me, row)?;
-            if a.machine.as_ref() != Some(me) {
-                return Err(Error::Invalid(format!("{row}: agent {id} is not on this machine").into()));
-            }
-            let by = p.agent_id().cloned().ok_or_else(|| broken(format!("{row} allowed a principal that is no agent")))?;
-            let d = self.write_local(unit, &a, generation, Order::Stop { turn }, Sender::Agent(by))?;
+            let target = Target::agent(reference(&a));
+            let by = match p.who() {
+                // W28: the user stops any agent's turn, wherever it runs (inputs.md 2.4).
+                Who::User => {
+                    authorize(&p, Action::AgentOrderStop, &target)?;
+                    Sender::User
+                }
+                Who::Manager | Who::Teamlead | Who::Worker | Who::BlindWorker | Who::Sidecar | Who::Workriver => {
+                    let row = authorize(&p, Action::AgentStop, &target)?;
+                    work::require_on_machine(&p, me, row)?;
+                    if a.machine.as_ref() != Some(me) {
+                        return Err(Error::Invalid(format!("{row}: agent {id} is not on this machine").into()));
+                    }
+                    Sender::Agent(p.agent_id().cloned().ok_or_else(|| broken(format!("{row} allowed a principal that is no agent")))?)
+                }
+            };
+            let d = self.write_local(unit, &a, generation, Order::Stop { turn }, by)?;
             Ok(ActionId(delivery::order_id(&d.thing)))
         })
     }
@@ -905,12 +918,29 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
             let view = B::view(unit);
             let p = c.principal(view)?;
             let a = self.row(view, id)?;
-            let row = authorize(&p, Action::AgentClose, &Target::agent(reference(&a)))?;
-            work::require_on_machine(&p, me, row)?;
-            let by = p.agent_id().cloned().ok_or_else(|| broken(format!("{row} allowed a principal that is no agent")))?;
+            let target = Target::agent(reference(&a));
+            let row = match p.who() {
+                Who::User => authorize(&p, Action::AgentOrderClose, &target)?,
+                Who::Manager | Who::Teamlead | Who::Worker | Who::BlindWorker | Who::Sidecar | Who::Workriver => {
+                    let row = authorize(&p, Action::AgentClose, &target)?;
+                    work::require_on_machine(&p, me, row)?;
+                    row
+                }
+            };
             if a.closed_generation == Some(generation) && a.close_outcome.is_some() {
                 return Ok(CloseAccepted::AlreadyClosed);
             }
+            if generation > a.generation {
+                return Err(Error::Invalid(format!("{row}: agent {id} has no generation {generation} on this machine").into()));
+            }
+            // W29: the user closes the present start, or an older one, whose close is R8's
+            // alone: `effect` at its write, the newer start untouched (the manager, 2026-12-09:
+            // the page follows changes, so it is only a race).
+            if p.who() == Who::User {
+                let d = close_by_user(self.b, unit, ThingId::new(), id, generation)?;
+                return Ok(if d.state.ended() { CloseAccepted::Over } else { CloseAccepted::Waits });
+            }
+            let by = p.agent_id().cloned().ok_or_else(|| broken(format!("{row} allowed a principal that is no agent")))?;
             if generation < a.generation {
                 return Err(Error::Invalid(format!("{row}: agent {id} has moved to generation {}; look at it as it is now", a.generation).into()));
             }

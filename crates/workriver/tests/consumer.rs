@@ -68,6 +68,69 @@ fn row_21_a_stop_interrupts_its_turn_and_is_effect() {
     t.no_failures();
 }
 
+/// W28 on T15's route function: the user stops any agent's turn; the stop's row is all of it
+/// (`local`, by the user). A turn that ended is not stopped.
+#[test]
+fn w28_the_user_stops_a_running_turn_and_not_one_that_ended() {
+    let t = up();
+    started(&t, "h1");
+    let user = &t.k.w.user;
+    let _ = t.ag().stop_turn(user, &t.x(), 1, 1).unwrap();
+    t.run();
+    let raw = t.k.w.n.raw();
+    let s: (String, String, String) = raw.query_row("SELECT thing_id, origin, by FROM delivery WHERE kind = 'stop'", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+    assert_eq!((s.1.as_str(), s.2.as_str()), ("local", "human"));
+    let s = ThingId::parse(&s.0).unwrap();
+    t.line(&t.x(), json!({"t": "interrupted", "turn": "h1"}));
+    assert_eq!(t.state(&s).0, State::Effect);
+    t.line(&t.x(), json!({"t": "ended", "turn": "h1", "how": "interrupted"}));
+    let _ = t.ag().stop_turn(user, &t.x(), 1, 1).unwrap();
+    t.run();
+    let again: String = raw.query_row("SELECT thing_id FROM delivery WHERE kind = 'stop' ORDER BY no DESC LIMIT 1", [], |r| r.get(0)).unwrap();
+    assert_eq!(t.state(&ThingId::parse(&again).unwrap()), (State::NotDone, Some(reason::TURN_ENDED.to_string())));
+    t.no_failures();
+}
+
+/// W29 on T16's route function, a start that is over and not accounted for (its process died
+/// and the manager was started again, X10): the user's close of it is `effect` at its write,
+/// and the newer start and its row as they were.
+#[test]
+fn w29_the_user_s_close_of_an_older_start_not_accounted_for_is_over_at_once() {
+    let t = up();
+    let manager = manager_up(&t);
+    let g = t.agent(&manager).generation;
+    lose(&t, &manager);
+    t.m.dead.lock().unwrap().insert((manager.clone(), g));
+    t.deadline(&manager);
+    t.tell(Event::Changed);
+    t.run();
+    let before = t.agent(&manager);
+    assert_eq!((before.generation, before.closed_generation), (g + 1, None), "g + 1 started again, g's close never asked");
+    assert_eq!(t.ag().close(&t.k.w.user, &manager, g).unwrap(), agents::CloseAccepted::Over);
+    let raw = t.k.w.n.raw();
+    let c: String = raw.query_row("SELECT thing_id FROM delivery WHERE kind = 'close' AND generation = ?1", [g], |r| r.get(0)).unwrap();
+    assert_eq!(t.state(&ThingId::parse(&c).unwrap()).0, State::Effect);
+    let after = t.agent(&manager);
+    assert_eq!((after.generation, after.state, after.launch_try), (before.generation, before.state, before.launch_try));
+    t.no_failures();
+}
+
+/// W29 on T16's route function: the user closes the present start; its row is `local`, by the
+/// user, and the close is carried out as any close.
+#[test]
+fn w29_the_user_closes_the_present_start() {
+    let t = up();
+    assert_eq!(t.ag().close(&t.k.w.user, &t.x(), 1).unwrap(), agents::CloseAccepted::Waits);
+    t.run();
+    let raw = t.k.w.n.raw();
+    let c: (String, String, String) = raw.query_row("SELECT thing_id, origin, by FROM delivery WHERE kind = 'close'", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+    assert_eq!((c.1.as_str(), c.2.as_str()), ("local", "human"));
+    assert_eq!(t.state(&ThingId::parse(&c.0).unwrap()).0, State::Effect);
+    assert_eq!(t.agent(&t.x()).state, AgentState::Closed);
+    assert!(t.ag().close(&t.k.w.user, &t.x(), 2).is_err(), "no such start");
+    t.no_failures();
+}
+
 #[test]
 fn row_13_a_close_ends_by_closed_and_closes_the_row() {
     let t = up();
@@ -959,6 +1022,8 @@ fn the_user_s_close_of_an_older_start_leaves_the_newer_start_and_its_outstanding
     raw.execute("UPDATE project SET start_try = start_try + 1 WHERE id = ?1", [t.k.w.project.as_str()]).unwrap();
     let before = t.agent(&manager);
     assert_eq!(before.generation, g + 1, "g + 1 claimed");
+    // W29's route function, as the user: g is closed and accounted for; nothing to write.
+    assert_eq!(t.ag().close(&t.k.w.user, &manager, g).unwrap(), agents::CloseAccepted::AlreadyClosed);
     let late = ThingId::new();
     let b = t.k.w.n.b;
     b.write(|u| agents::close_by_user(b, u, late.clone(), &manager, g).map_err(|e| workriver_unit::Fault::new(workriver_unit::FaultKind::Broken, e.to_string()))).unwrap();

@@ -47,6 +47,7 @@ fn create(c: &Connection) -> rusqlite::Result<()> {
              state TEXT NOT NULL, reason TEXT, begun_at TEXT);
          CREATE INDEX delivery_open ON delivery(agent_id) WHERE state IN ('waiting', 'begun');
          CREATE INDEX delivery_closes ON delivery(agent_id, generation) WHERE kind = 'close';
+         CREATE INDEX delivery_user_orders ON delivery(agent_id, no) WHERE by = 'human' AND kind IN ('stop', 'close');
          CREATE TABLE counter(name TEXT NOT NULL PRIMARY KEY, next INTEGER NOT NULL);",
     )
 }
@@ -191,6 +192,14 @@ impl Port for Sqlite {
             view.conn(),
             &format!("SELECT {COLUMNS} FROM delivery INDEXED BY delivery_closes WHERE agent_id = ?1 AND generation = ?2 AND kind = 'close' ORDER BY by = 'human' DESC, no"),
             params![agent.as_str(), generation],
+        )
+    }
+
+    fn user_orders(&self, _: Own, view: &View<'_>, agent: &AgentId) -> Result<Vec<Delivery>, Fault> {
+        rows(
+            view.conn(),
+            &format!("SELECT {COLUMNS} FROM delivery INDEXED BY delivery_user_orders WHERE agent_id = ?1 AND by = 'human' AND kind IN ('stop', 'close') ORDER BY no"),
+            params![agent.as_str()],
         )
     }
 

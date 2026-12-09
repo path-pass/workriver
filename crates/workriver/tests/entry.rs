@@ -1264,6 +1264,8 @@ fn what_a_close_found_is_r19s_part_alone() {
     assert_eq!(agent_as(&s, &fx.worker_id, &fx.teamlead).unwrap()["close_outcome"], outcome, "R19: the teamlead of its intent");
     let mut base = keys(&full);
     base.remove("close_outcome");
+    // R24's part, the user's stops and closes, is the user's alone too.
+    assert!(base.remove("orders"), "the user reads its orders");
     for (who, token) in [("the worker itself", &fx.worker), ("the manager", &fx.manager)] {
         let a = agent_as(&s, &fx.worker_id, token).unwrap();
         assert_eq!(keys(&a), base, "{who}: R12 and no more");
@@ -2723,7 +2725,8 @@ fn t14_to_t17_and_t1_a_teamleads_agents_and_its_finish_through_http() {
     let (g, turn) = (row["generation"].as_u64().unwrap(), row["turn"].as_u64().unwrap());
     let path = format!("/api/agents/{w}/stop");
     let stop = json!({"generation": g, "turn": turn});
-    refused_but(&fx, &s, &user, &path, &stop, &lead, "T15");
+    // The user stops on this route too, by W28 (its own test): every other caller is T15's.
+    refused_but(&fx, &s, &user, &path, &stop, &["the teamlead", "the user"], "T15");
     let a = ok(post(s.port, &path, tl, &stop));
     assert!(a["stopping"].is_object() && a["agent"]["id"] == json!(w), "{a}");
     // T17 agent resume: a stopped worker; once resumed it is not stopped any more.
@@ -2736,7 +2739,8 @@ fn t14_to_t17_and_t1_a_teamleads_agents_and_its_finish_through_http() {
     // T16 agent close: the generation named, then its close is told to the sidecar, which
     // carries it out.
     let path = format!("/api/agents/{w}/close");
-    refused_but(&fx, &s, &user, &path, &json!({"generation": g}), &lead, "T16");
+    // The user closes on this route too, by W29 (its own test): every other caller is T16's.
+    refused_but(&fx, &s, &user, &path, &json!({"generation": g}), &["the teamlead", "the user"], "T16");
     refused_in_state(post(s.port, &path, tl, &json!({"generation": g + 5})), &format!("has no generation {}", g + 5));
     let a = ok(post(s.port, &path, tl, &json!({"generation": g})));
     assert_eq!(a["closing"], json!("waits"), "{a}");
@@ -2984,4 +2988,35 @@ fn a_post_is_written_once_per_draft_under_each_caller_s_row_and_taken_back_by_th
     assert_eq!(got["message"]["id"], id);
     let void: bool = store(&fx).query_row("SELECT void_at IS NOT NULL FROM message WHERE id = ?1", [id.as_str().unwrap()], |r| r.get(0)).unwrap();
     assert!(void);
+}
+
+// --- the user's stop and close on T15's and T16's routes (W28, W29), and R24's part ---
+
+#[test]
+fn the_user_stops_and_closes_an_agent_on_the_teamlead_s_routes_and_reads_its_orders_alone() {
+    let (fx, s, user) = serve_fx(Fx::new());
+    let w = fx.worker_id.as_str();
+    let one = format!("/api/agents/{w}");
+    let g = ok(get(s.port, &one, &user))["agent"]["generation"].as_u64().unwrap();
+    assert_eq!(ok(get(s.port, &one, &user))["agent"]["orders"], json!([]));
+    ok(post(s.port, &format!("/api/agents/{w}/stop"), &user, &json!({"generation": g, "turn": 1})));
+    let closed = ok(post(s.port, &format!("/api/agents/{w}/close"), &user, &json!({"generation": g})));
+    assert_eq!(closed["closing"], json!("waits"), "{closed}");
+    let orders = ok(get(s.port, &one, &user))["agent"]["orders"].clone();
+    let kinds: Vec<&str> = orders.as_array().unwrap().iter().map(|o| o["kind"].as_str().unwrap()).collect();
+    assert!(kinds.contains(&"close") && orders.as_array().unwrap().iter().all(|o| o["generation"] == json!(g)), "{orders}");
+    for (who, token) in [("the manager", &fx.manager), ("the teamlead", &fx.teamlead)] {
+        let a = ok(get(s.port, &one, token));
+        assert!(a["agent"].get("orders").is_none(), "{who}: {a}");
+        for state in ["live", "closed"] {
+            let list = ok(get(s.port, &format!("/api/agents?project={}&intent={}&state={state}", fx.w.project.as_str(), fx.team.intent.as_str()), token));
+            assert!(list["items"].as_array().unwrap().iter().all(|a| a.get("orders").is_none()), "{who}");
+        }
+    }
+    let mine = ["live", "closed"]
+        .iter()
+        .flat_map(|state| ok(get(s.port, &format!("/api/agents?project={}&intent={}&state={state}", fx.w.project.as_str(), fx.team.intent.as_str()), &user))["items"].as_array().unwrap().clone())
+        .find(|a| a["id"] == json!(w))
+        .unwrap();
+    assert_eq!(mine["orders"], orders, "the list carries the same part");
 }
