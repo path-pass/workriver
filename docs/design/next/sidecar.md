@@ -1698,14 +1698,18 @@ version has its own reviewed list (rule M, as 14.1.3 for Codex).
   without the `.env` line, and a local CONNECT proxy that lets only
   `api.anthropic.com:443` through and refuses every other host; case `l0` is the
   control (another host refused by the proxy, a direct connection killed, the API
-  reached). On the Linux machine the machine held the rule:
+  reached). On the Linux machine the machine held the rule, as its run script (not in
+  the tree) set it up and checked it with curl before any prompt; `l0` did not run there,
+  only `l4b`, so `l0`'s machine branch has no measured verdict:
   - the user the tests ran as reached TCP to 127.0.0.1 only (no name lookup, no metadata
     service, no address outside), refused, not killed;
   - the proxy ran as another user, which reached only the API's published addresses on
-    443;
-  - the run script checked all of it with curl before any prompt.
+    443.
 
-  The tests refuse a live run anywhere else.
+  Since then the rig sees the machine's rule itself, once a process, before it runs the
+  binary there: a direct connection to an address outside refused and a name lookup
+  failing, or the case is broken; `CLAUDE_MACHINE_RULE=1` alone runs nothing. A live run
+  is refused anywhere the rig has not seen that.
 - **The stand-in keeps of a request's headers only their names and two booleans**: that
   the key it saw is the made-up one, and that no `Authorization` header came. No
   header's value is kept. Both are points of every scripted case.

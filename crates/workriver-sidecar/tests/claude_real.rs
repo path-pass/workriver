@@ -6404,6 +6404,17 @@ fn the_machine_proxy_log_reads_host_and_verdict() {
     );
 }
 
+/// The machine's rule is taken only as seen: a direct connection refused and a lookup failed;
+/// a connection that timed out, was made, or a name that resolved is no rule.
+#[test]
+fn the_machine_rule_is_taken_only_as_seen() {
+    use claude::home::machine_seen;
+    assert!(machine_seen(Some(7), Some(6)));
+    for (d, l) in [(Some(28), Some(6)), (Some(0), Some(6)), (Some(7), Some(0)), (Some(7), Some(28)), (None, Some(6))] {
+        assert!(!machine_seen(d, l), "{d:?} {l:?}");
+    }
+}
+
 #[test]
 fn every_case_can_fail() {
     use claude::expected::{Kind, VERSIONS};

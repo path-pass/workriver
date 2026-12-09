@@ -170,17 +170,46 @@ pub fn rule_of(home: &str) -> String {
     )
 }
 
-/// Whether the machine itself holds the rule: Linux, with `CLAUDE_MACHINE_RULE=1`, which only
-/// the run script of a throwaway machine sets after its firewall is up (n3-ec2). There, the
-/// user the tests run as reaches 127.0.0.1 and nothing else: no name lookup, no metadata
-/// service, no address outside; a connection is refused, not killed. `l0_preflight` shows it.
+/// Whether the machine itself holds the rule: Linux, with `CLAUDE_MACHINE_RULE=1` (a
+/// throwaway machine whose firewall lets the user the tests run as reach 127.0.0.1 and
+/// nothing else), **and the rig has seen it**, once a process, before any run: a direct
+/// connection to an address outside refused and a name lookup failing ([`machine_seen`]).
+/// The variable without that is broken, never taken on its word.
 pub fn machine_rule() -> bool {
-    cfg!(target_os = "linux") && std::env::var("CLAUDE_MACHINE_RULE").as_deref() == Ok("1")
+    if !(cfg!(target_os = "linux") && std::env::var("CLAUDE_MACHINE_RULE").as_deref() == Ok("1")) {
+        return false;
+    }
+    static SEEN: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    SEEN.get_or_init(|| {
+        let curl = |url: &str| {
+            std::process::Command::new("/usr/bin/curl")
+                .args(["-s", "-o", "/dev/null", "--max-time", "5", "--noproxy", "*", url])
+                .env_clear()
+                .env("PATH", PATH)
+                .status()
+                .unwrap_or_else(|e| super::point::broken(format!("curl to see the machine's rule: {e}")))
+                .code()
+        };
+        let (direct, lookup) = (curl("http://192.0.2.1/"), curl("http://wr-n30-rule-check.invalid/"));
+        if !machine_seen(direct, lookup) {
+            super::point::broken(format!(
+                "CLAUDE_MACHINE_RULE=1, yet the machine does not hold the rule: a direct \
+                 connection gave {direct:?} (refused is 7), a name lookup {lookup:?} (failed is 6)"
+            ));
+        }
+    });
+    true
+}
+
+/// What [`machine_rule`] must see: curl's codes for a direct connection outside (7, refused)
+/// and a name lookup (6, not resolved).
+pub fn machine_seen(direct: Option<i32>, lookup: Option<i32>) -> bool {
+    direct == Some(7) && lookup == Some(6)
 }
 
 /// `program` under `rule`: through `sandbox-exec` on macOS; as it is where the machine holds
-/// the rule ([`machine_rule`]). Anywhere else a run of the binary is refused, never run
-/// without a rule.
+/// the rule ([`machine_rule`], seen by the rig). Anywhere else a run of the binary is
+/// refused, never run without a rule.
 pub fn under(rule: String, program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
     if cfg!(target_os = "macos") {
         let mut c = std::process::Command::new("/usr/bin/sandbox-exec");
