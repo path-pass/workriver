@@ -1302,7 +1302,9 @@ the `seq` of its `request` event** **[one-way]** (it is in `approval.request`).
   `availableDecisions` that is there and neither a list nor null (the schema's
   `["array", "null"]`; absent or null, the card offers a file's four). Such a request is
   refused at the adapter as below: an error reply, its frame an `other` event and a
-  notice; no card.
+  notice; no card. A frame with a method and an id that is neither a string nor an
+  integer of int64 (the schema's `RequestId`) is no request: nothing can address a reply
+  to it, so it is an `other` event, and nothing is written.
   What an amendment would change is its payload, shown as it came. A decision the adapter
   has no id for is offered with Codex's own text as its `label`, **and its `id` is
   `other:<n>`**, n counting the options of that request that have no id of ours, from 1,

@@ -1369,6 +1369,36 @@ fn r1_the_refused_kinds() {
     }
 }
 
+/// R4 (Lines; the 0.174.0 schema's `RequestId`: a string, or an integer of format int64). A
+/// request whose id is neither cannot be answered by a reply Codex can address: it is a frame
+/// the adapter does not recognize, an `other` row whole; nothing written, no card, the agent
+/// not `blocked`. A string and an integer are ids. Red: a card opened, or a reply written,
+/// under an object id.
+#[test]
+fn r4_a_request_whose_id_is_not_a_string_or_an_integer_is_not_a_request() {
+    for bad in [json!({"n": 1}), json!([1]), json!(1.5), json!(true), Value::Null, json!(u64::MAX)] {
+        let mut l = rig(launch(None, None));
+        l.running("t1");
+        let mut frame = command_rq(7, "t1", Some(offered()));
+        frame["id"] = bad.clone();
+        let effects = l.line(frame.clone());
+        l.flush();
+        assert!(!effects.iter().any(|e| matches!(e, Effect::Write { .. })), "{bad}: nothing written");
+        assert!(l.requests().is_empty(), "{bad}: no card");
+        assert!(l.rows("other").iter().any(|r| r.body["native"] == frame), "{bad}: the frame whole");
+        assert_eq!(l.last_state(), "working", "{bad}");
+    }
+    for good in [json!("req-7"), json!(-7), json!(i64::MAX)] {
+        let mut l = rig(launch(None, None));
+        l.running("t1");
+        let mut frame = command_rq(7, "t1", Some(offered()));
+        frame["id"] = good.clone();
+        l.line(frame);
+        l.answer("a", l.seq(0), "accept");
+        assert_eq!(l.replies(), [json!({"id": good, "result": {"decision": "accept"}})]);
+    }
+}
+
 /// R3 (Lines; Q1's shape with `isSecret` set, which 0.174.0 never sends). A question marked
 /// secret is refused as R1, by an error; nothing of it in a `request` row. Red: a secret
 /// question shown.
