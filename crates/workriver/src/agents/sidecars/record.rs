@@ -195,16 +195,45 @@ impl Record {
         self.with(|c| c.query_row("SELECT EXISTS(SELECT 1 FROM beside WHERE agent = ?1 AND may_have_run = 1)", params![agent.as_str()], |r| r.get::<_, bool>(0)))
     }
 
-    /// The deadline kept with the launch of `agent`'s `generation`; none when its record has
-    /// none.
+    /// The deadline kept with the launch of `agent`'s `generation`; none when there is no
+    /// record or it has none. Its two halves are written from one value: a record with one of
+    /// them is broken.
     pub fn deadline(&self, agent: &AgentId, generation: u32) -> Result<Option<Deadline>, String> {
         let id = ActionId::launch(agent, generation).0;
         let row = self.with(|c| {
             c.query_row("SELECT boot, deadline FROM beside WHERE id = ?1", params![id], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<i64>>(1)?))).optional()
         })?;
-        Ok(match row {
-            Some((Some(boot), Some(at))) => Some(Deadline { boot, at: at as u64 }),
-            _ => None,
-        })
+        match row {
+            None | Some((None, None)) => Ok(None),
+            Some((Some(boot), Some(at))) => Ok(Some(Deadline { boot, at: at as u64 })),
+            Some(_) => Err(format!("{}: the record of {id} keeps half a deadline", MACHINE_FILE)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ids::Fresh;
+
+    /// A deadline is kept whole or not at all: its writer gives both halves from one value, so
+    /// a record with one half is broken and reads as an error, never as a launch with none.
+    #[test]
+    fn a_deadline_is_both_halves_or_neither() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("agents")).unwrap();
+        let r = Record::open(dir.path()).unwrap();
+        let a = AgentId::new();
+        assert_eq!(r.deadline(&a, 1).unwrap(), None, "no record");
+        let id = ActionId::launch(&a, 1).0;
+        r.accept(&id, "launch", 1, a.as_str(), Some(&a), Some(&Deadline { boot: "b".into(), at: 7 })).unwrap();
+        assert_eq!(r.deadline(&a, 1).unwrap(), Some(Deadline { boot: "b".into(), at: 7 }));
+        let set = |boot: Option<&str>, at: Option<i64>| r.with(|c| c.execute("UPDATE beside SET boot = ?1, deadline = ?2 WHERE id = ?3", params![boot, at, id])).unwrap();
+        set(None, None);
+        assert_eq!(r.deadline(&a, 1).unwrap(), None, "a launch with none");
+        set(Some("b"), None);
+        assert!(r.deadline(&a, 1).is_err(), "the boot alone");
+        set(None, Some(7));
+        assert!(r.deadline(&a, 1).is_err(), "the time alone");
     }
 }
