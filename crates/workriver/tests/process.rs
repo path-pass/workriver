@@ -954,8 +954,9 @@ struct Spy {
     /// The next kills the runtime cannot do now: refused as an owned child whose identity
     /// cannot be shown would be.
     kills_not_now: std::sync::atomic::AtomicU32,
-    /// The next frame's authentication panics.
-    panic_frame: AtomicBool,
+    /// The authentication of the next frame on this connection panics; another connection's
+    /// frames (the lead's own sidecar's among them) are judged as ever.
+    panic_frame: Mutex<Option<Conn>>,
     /// The next frame's authentication takes this long (ms), as a slow store read would.
     slow_frame: AtomicU64,
     /// Set while such a slow authentication runs.
@@ -1106,7 +1107,7 @@ impl Attach for Spied {
     fn attach(&self, socket: axum::extract::ws::WebSocket, authenticate: Authenticate) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> {
         let spy = Arc::clone(&self.spy);
         let counted: Authenticate = Box::new(move |conn, frame| {
-            if spy.panic_frame.swap(false, Ordering::SeqCst) {
+            if guard(&spy.panic_frame).take_if(|c| *c == conn).is_some() {
                 panic!("the test's authentication panics");
             }
             let slow = spy.slow_frame.swap(0, Ordering::SeqCst);
@@ -2656,7 +2657,8 @@ fn frame_panic_ends_the_connection() {
     let mut w = Ws::connect(c.port, &c.sidecar_token(&x));
     w.bind(&x, c.agent(&x).generation);
     c.until("x bound", || c.state(&x) == AgentState::Idle);
-    c.spy.panic_frame.store(true, Ordering::SeqCst);
+    let conn = guard(&c.spy.hellos).iter().rev().find(|(a, _)| *a == x).map(|(_, k)| *k).expect("x's connection");
+    *guard(&c.spy.panic_frame) = Some(conn);
     assert!(w.send(json!({"jsonrpc": "2.0", "method": "head", "params": {"head": 2}}).to_string()));
     assert!(w.closed_within(BOUND), "the socket closes");
     c.until("its line gone", || c.rt.connections() == 1);
