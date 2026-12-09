@@ -83,7 +83,6 @@ pub struct Team {
     /// Its intent's machine (data.md 2): read from the intent, never written with the team.
     pub machine: MachineId,
     pub state: TeamState,
-    pub lead: Option<AgentId>,
     /// The intent's `start_try` it last acted on.
     pub tried: i64,
     pub fail_reason: Option<String>,

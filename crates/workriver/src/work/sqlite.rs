@@ -39,7 +39,7 @@ const INTENT: Table = Table {
 };
 const TEAM: Table = Table {
     name: "team",
-    columns: &["id", "created_at", "updated_at", "intent_id", "state", "lead_agent_id", "tried", "fail_reason", "handoff_message_id"],
+    columns: &["id", "created_at", "updated_at", "intent_id", "state", "tried", "fail_reason", "handoff_message_id"],
     key: &["id"],
 };
 const LINE: Table = Table {
@@ -103,7 +103,7 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
          CREATE INDEX intent_split_from ON intent(split_from);
          CREATE TABLE team(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-            intent_id TEXT NOT NULL, state TEXT NOT NULL, lead_agent_id TEXT, tried INTEGER NOT NULL,
+            intent_id TEXT NOT NULL, state TEXT NOT NULL, tried INTEGER NOT NULL,
             fail_reason TEXT, handoff_message_id TEXT);
          CREATE UNIQUE INDEX team_intent ON team(intent_id);
          CREATE TABLE line(
@@ -289,24 +289,23 @@ fn start_by(s: &Option<StartBy>) -> Option<String> {
 // --- team ---
 
 /// A team's columns, its machine its intent's (data.md 2): read from `team t JOIN intent i`.
-const TEAM_COLUMNS: &str = "t.id, i.machine_id, t.intent_id, t.state, t.lead_agent_id, t.tried, t.fail_reason, t.handoff_message_id";
+const TEAM_COLUMNS: &str = "t.id, i.machine_id, t.intent_id, t.state, t.tried, t.fail_reason, t.handoff_message_id";
 const TEAMS: &str = "team t JOIN intent i ON i.id = t.intent_id";
 
-type TeamRow = (String, String, String, String, Option<String>, i64, Option<String>, Option<String>);
+type TeamRow = (String, String, String, String, i64, Option<String>, Option<String>);
 
 fn team_row(r: &Row<'_>) -> SqlResult<TeamRow> {
-    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?))
+    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))
 }
 
 fn team(r: TeamRow) -> Result<Team, Fault> {
     const T: &str = "team";
-    let (id_, machine_id, intent, state, lead, tried, fail_reason, handoff) = r;
+    let (id_, machine_id, intent, state, tried, fail_reason, handoff) = r;
     Ok(Team {
         id: id(T, &id_, TeamId::parse)?,
         intent: id(T, &intent, IntentId::parse)?,
         machine: machine(T, &machine_id)?,
         state: from_text(T, "a state", TEAM_STATES, &state)?,
-        lead: opt(T, lead, AgentId::parse)?,
         tried,
         fail_reason,
         handoff: opt(T, handoff, MessageId::parse)?,
@@ -601,14 +600,13 @@ impl Port for Sqlite {
         unit.conn()
             .execute(
                 &format!(
-                    "INSERT INTO team(id, created_at, updated_at, intent_id, state, lead_agent_id, tried, fail_reason, handoff_message_id)
-                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7)"
+                    "INSERT INTO team(id, created_at, updated_at, intent_id, state, tried, fail_reason, handoff_message_id)
+                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6)"
                 ),
                 params![
                     t.id.as_str(),
                     t.intent.as_str(),
                     text(TEAM_STATES, t.state),
-                    t.lead.as_ref().map(|a| a.as_str()),
                     t.tried,
                     t.fail_reason,
                     t.handoff.as_ref().map(|m| m.as_str())
@@ -622,8 +620,8 @@ impl Port for Sqlite {
         let n = unit
             .conn()
             .execute(
-                &format!("UPDATE team SET updated_at = {NOW}, state = ?2, lead_agent_id = ?3, tried = ?4, fail_reason = ?5, handoff_message_id = ?6 WHERE id = ?1"),
-                params![t.id.as_str(), text(TEAM_STATES, t.state), t.lead.as_ref().map(|a| a.as_str()), t.tried, t.fail_reason, t.handoff.as_ref().map(|m| m.as_str())],
+                &format!("UPDATE team SET updated_at = {NOW}, state = ?2, tried = ?3, fail_reason = ?4, handoff_message_id = ?5 WHERE id = ?1"),
+                params![t.id.as_str(), text(TEAM_STATES, t.state), t.tried, t.fail_reason, t.handoff.as_ref().map(|m| m.as_str())],
             )
             .map_err(fault)?;
         one(n, "team")
@@ -962,7 +960,7 @@ mod tests {
             close_note: None,
         };
         b.write(|u| b.insert_intent(O, u, &intent)).unwrap();
-        let t = Team { id: TeamId::new(), intent: intent.id.clone(), machine: b_.clone(), state: TeamState::Starting, lead: None, tried: 0, fail_reason: None, handoff: None };
+        let t = Team { id: TeamId::new(), intent: intent.id.clone(), machine: b_.clone(), state: TeamState::Starting, tried: 0, fail_reason: None, handoff: None };
         b.write(|u| b.insert_team(O, u, &t)).unwrap();
         let working = Team { state: TeamState::Working, ..t.clone() };
         b.write(|u| b.update_team(O, u, &working)).unwrap();

@@ -187,7 +187,7 @@ fn x1_starts_a_team_once() {
     assert_eq!(w.work().teams_to_start().unwrap(), vec![id.clone()]);
     let lead = w.work().start_team(&id).unwrap().expect("a team to start");
     let team = team_of(&w, &id).unwrap();
-    assert_eq!((team.state, team.lead.as_ref(), team.tried, &team.machine), (TeamState::Starting, Some(&lead), 0, &w.n.me));
+    assert_eq!((team.state, team.tried, &team.machine), (TeamState::Starting, 0, &w.n.me));
     assert_eq!(w.n.teamleads(&id), vec![(lead.clone(), 1, Life::Starting)]);
     // Again: nothing more (a reaction is safe to run again).
     assert_eq!(w.work().start_team(&id).unwrap(), None);

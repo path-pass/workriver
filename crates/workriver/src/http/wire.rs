@@ -204,8 +204,9 @@ pub fn intent(i: &Intent) -> Value {
     })
 }
 
-pub fn team(t: &Team) -> Value {
-    json!({"id": t.id.as_str(), "intent": t.intent.as_str(), "machine": t.machine.as_str(), "state": word(&t.state), "lead": opt(&t.lead), "tried": t.tried, "fail_reason": t.fail_reason, "handoff": opt(&t.handoff)})
+/// A team, with `lead`, its intent's teamlead: the role's row, read by its role ([`super::team::lead_of`]).
+pub fn team(t: &Team, lead: &ids::AgentId) -> Value {
+    json!({"id": t.id.as_str(), "intent": t.intent.as_str(), "machine": t.machine.as_str(), "state": word(&t.state), "lead": lead.as_str(), "tried": t.tried, "fail_reason": t.fail_reason, "handoff": opt(&t.handoff)})
 }
 
 pub fn line(l: &Line) -> Value {

@@ -822,7 +822,7 @@ const DEMO_17_BEFORE_TODOS: &[(&str, &str)] = &[
     ("store/repository", "5 e7e3fa34c3a2d2323f577c19f7bffcfaa33d4abe2a7e6530381eec41e082b5fe"),
     ("store/task", "60 2dff191a2d611bf176ea12af56fe2a01c77df115946592157f17620dfa265dca"),
     ("store/task_dep", "28 062ccf900a0df14eec22ff672419dcfc96032e6a4b9467ed381b4d2400ae7713"),
-    ("store/team", "6 4d5d4af368f39b204575523f9885051f3b1d74a3deaa00ec835a75473c618379"),
+    ("store/team", "6 af3ca97c7e75fb75f98899e21f91f25d211e6369edda449fca4ae0caf268b837"),
 ];
 
 /// A kind added to the generator moves no row of the kinds before it (the module's rule):

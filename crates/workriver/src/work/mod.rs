@@ -129,6 +129,9 @@ impl AgentFacts {
 pub trait Others<B: Backend>: Send + Sync {
     /// `agents`: the agent's row, if it is here.
     fn agent(&self, view: &B::View<'_>, id: &AgentId) -> Result<Option<AgentFacts>, Fault>;
+    /// `agents`: the row of an intent's teamlead, made with the intent (data.md 6.1): read by
+    /// its role, the one place that names it; a fault when it is not there.
+    fn teamlead(&self, view: &B::View<'_>, project: &ProjectId, intent: &IntentId) -> Result<AgentFacts, Fault>;
     /// `agents`: every agent of an intent whose row is here, of any role.
     fn agents_of(&self, view: &B::View<'_>, intent: &IntentId) -> Result<Vec<AgentFacts>, Fault>;
     /// `inputs`: an approval of an agent of the intent is `pending`.
@@ -538,15 +541,12 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             if matches!(team.state, TeamState::Finished | TeamState::Stopped) {
                 return Err(Error::Invalid(Why::new("work.team_ended", format!("{row}: the team of intent {id} is {:?}; nothing starts it again", team.state)).with("row", row.id).with("intent", &id)));
             }
-            let lead = match &team.lead {
-                Some(a) => self.others.agent(view, a)?,
-                None => None,
-            };
-            if by.agent.is_some() && lead.as_ref().is_some_and(AgentFacts::closed_by_human) {
+            let lead = self.others.teamlead(view, &intent.project, id)?;
+            if by.agent.is_some() && lead.closed_by_human() {
                 return Err(Error::Invalid(Why::new("work.teamlead_closed_by_user", format!("{row}: the user closed the teamlead; only the user starts it again")).with("row", row.id)));
             }
             // A close that arrived decides it, whatever the state says meanwhile (runtime.md 12.4).
-            let lead_ended = lead.as_ref().is_some_and(|l| matches!(l.life, Life::Closed | Life::Stopped) || l.close.is_some());
+            let lead_ended = matches!(lead.life, Life::Closed | Life::Stopped) || lead.close.is_some();
             if team.state != TeamState::Failed && !lead_ended {
                 return Err(Error::Invalid(Why::new("work.teamlead_not_ended", format!("{row}: the team is {:?} and its teamlead is neither closed nor stopped", team.state)).with("row", row.id)));
             }
@@ -667,7 +667,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// teamlead's row as it is in this unit: while it is `starting`, or running because a
     /// launch claimed for an earlier `start_try` completed since, it only takes `tried` up,
     /// and the launch under way or done answers for the request. A new claim is made only
-    /// for a team with no teamlead or one whose teamlead is stopped, lost or closed. Returns
+    /// for a new team or one whose teamlead is stopped, lost or closed. Returns
     /// the teamlead newly claimed, a hint only. Safe to run again.
     pub fn start_team(&self, id: &IntentId) -> Result<Option<AgentId>, Error> {
         let me = &self.here.me;
@@ -679,31 +679,26 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             }
             let team = self.b.team(O, view, id, me)?;
             let existed = team.is_some();
-            let mut team = match team {
-                None => Team { id: TeamId::new(), intent: id.clone(), machine: me.clone(), state: TeamState::Starting, lead: None, tried: intent.start_try, fail_reason: None, handoff: None },
+            let team = match team {
+                None => Team { id: TeamId::new(), intent: id.clone(), machine: me.clone(), state: TeamState::Starting, tried: intent.start_try, fail_reason: None, handoff: None },
                 Some(t) if intent.start_try <= t.tried || matches!(t.state, TeamState::Finished | TeamState::Stopped) => return Ok(None),
                 Some(mut t) => {
-                    let lead = match &t.lead {
-                        Some(a) => self.others.agent(view, a)?,
-                        None => None,
-                    };
-                    match &lead {
-                        // While its close is owed, or it is lost, nothing starts it and the
-                        // request is kept: `tried` is left (runtime.md 12.4).
-                        Some(l) if l.close_owed() || l.life == Life::Lost => return Ok(None),
-                        Some(l) if l.close.is_none() && matches!(l.life, Life::Starting | Life::Running) => {
-                            t.tried = intent.start_try;
-                            self.b.update_team(O, unit, &t)?;
-                            return Ok(None);
-                        }
-                        _ => {}
+                    let lead = self.others.teamlead(view, &intent.project, id)?;
+                    // While its close is owed, or it is lost, nothing starts it and the
+                    // request is kept: `tried` is left (runtime.md 12.4).
+                    if lead.close_owed() || lead.life == Life::Lost {
+                        return Ok(None);
+                    }
+                    if lead.close.is_none() && matches!(lead.life, Life::Starting | Life::Running) {
+                        t.tried = intent.start_try;
+                        self.b.update_team(O, unit, &t)?;
+                        return Ok(None);
                     }
                     let state = if t.state == TeamState::Working { TeamState::Working } else { TeamState::Starting };
                     Team { state, tried: intent.start_try, fail_reason: None, ..t }
                 }
             };
             let lead = self.others.claim_teamlead(unit, &intent.project, id, &intent.lead)?;
-            team.lead = Some(lead.clone());
             if existed {
                 self.b.update_team(O, unit, &team)?;
             } else {

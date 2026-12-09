@@ -434,6 +434,13 @@ pub fn facts<B: AgentsStore + DeliveryStore>(b: &B, view: &B::View<'_>, id: &Age
     b.agent(O, view, id)?.map(|a| Ok(work_facts(&a, &closes(b, view, &a)?))).transpose()
 }
 
+/// `work`'s `Others::teamlead`: the row of a role as `work` needs it, made with its project or
+/// intent (data.md 6.1); a fault when it is not there.
+pub fn role_facts<B: AgentsStore + DeliveryStore>(b: &B, view: &B::View<'_>, project: &ProjectId, intent: Option<&IntentId>) -> Result<AgentFacts, Fault> {
+    let a = role_row(b, view, project, intent)?;
+    Ok(work_facts(&a, &closes(b, view, &a)?))
+}
+
 /// `work`'s `Others::agents_of`: every agent of an intent whose row is here.
 pub fn facts_of<B: AgentsStore + DeliveryStore>(b: &B, view: &B::View<'_>, intent: &IntentId) -> Result<Vec<AgentFacts>, Fault> {
     b.agents_of(O, view, intent)?.iter().map(|a| Ok(work_facts(a, &closes(b, view, a)?))).collect()

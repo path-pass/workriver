@@ -254,9 +254,8 @@ the open ones.
 
 | Column | |
 |---|---|
-| `intent_id` | One team per intent, on its intent's machine |
+| `intent_id` | One team per intent, on its intent's machine. Its teamlead is the intent's role row of `agent` (below), read by that role; no column of the team names it |
 | `state` | `starting` / `working` / `finished` / `stopped` / `failed` |
-| `lead_agent_id?` | |
 | `tried` INTEGER | The `intent.start_try` last taken up: at a claim, when a request starts nothing, and **when the user's close of its teamlead is written**, which uses up the requests made before it. No other close moves it |
 | `fail_reason?` | Why the last start of its teamlead failed; emptied when the next start is claimed. With `failed`: why the team did not start. With `working`: why its teamlead's new start failed (the team stays `working`) |
 | `handoff_message_id?` | Set by `team finish` only |

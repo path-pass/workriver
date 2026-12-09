@@ -107,6 +107,10 @@ impl work::Others<Sqlite> for Stand {
         agents::facts_of(self.b, view, intent)
     }
 
+    fn teamlead(&self, view: &View<'_>, project: &ProjectId, intent: &IntentId) -> Result<AgentFacts, Fault> {
+        agents::role_facts(self.b, view, project, Some(intent))
+    }
+
     fn pending_approval(&self, view: &View<'_>, intent: &IntentId) -> Result<bool, Fault> {
         self.flag(view, &format!("pending:{intent}"))
     }

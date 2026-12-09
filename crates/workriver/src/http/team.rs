@@ -107,7 +107,17 @@ fn now(e: &Entry, key: &str, written: &str, more: Value, read: impl Fn(&Sqlite, 
 }
 
 fn team_now(e: &Entry, called: &Called, intent: &IntentId, more: Value) -> Answer {
-    now(e, "team", intent.as_str(), more, |b, v| Ok(work::show_team(b, v, &called.caller, intent)?.as_ref().map_or(Value::Null, wire::team)))
+    now(e, "team", intent.as_str(), more, |b, v| match work::show_team(b, v, &called.caller, intent)? {
+        Some(t) => Ok(wire::team(&t, &lead_of(b, v, &t)?)),
+        None => Ok(Value::Null),
+    })
+}
+
+/// The teamlead of a team: its intent's role row (data.md 6.1), the one place that names it.
+pub(super) fn lead_of(b: &Sqlite, v: &View<'_>, t: &work::Team) -> Result<AgentId, Error> {
+    let broken = |why: String| Error::Fault(workriver_unit::Fault::new(workriver_unit::FaultKind::Broken, why));
+    let i = work::intent(b, v, &t.intent)?.ok_or_else(|| broken(format!("the intent of team {} is not here", t.id)))?;
+    Ok(crate::agents::role(b, v, &i.project, Some(&t.intent))?.ok_or_else(|| broken(format!("intent {} has no teamlead's row", t.intent)))?.id)
 }
 
 fn line_now(e: &Entry, called: &Called, line: &LineId, more: Value) -> Answer {
