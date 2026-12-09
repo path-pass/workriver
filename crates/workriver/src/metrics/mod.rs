@@ -18,8 +18,9 @@ use serde::Serialize;
 /// How often this machine is read.
 pub const STEP: Duration = Duration::from_secs(5);
 
-/// How far back the samples go: the last hour (page.md 14.1, R20).
-pub const KEEP_MS: i64 = 3_600_000;
+/// How far back the samples go: the last hour (page.md 14.1, R20), as samples, one each
+/// [`STEP`]. A ring of this size: no clock time decides what is kept, it is only shown.
+pub const KEEP: usize = 720;
 
 /// A filesystem, in bytes, by the path it was read at.
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
@@ -67,8 +68,8 @@ struct Kept {
 }
 
 impl Load {
-    /// One reading taken at `at` (ms since 1970): its sample kept, and every sample older than
-    /// the hour before it dropped. A failed reading keeps no sample and says why.
+    /// One reading taken at `at` (ms since 1970, shown only): its sample kept, the oldest
+    /// dropped past [`KEEP`]. A failed reading keeps no sample and says why.
     pub fn took(&self, read: Result<Reading, String>, at: i64) {
         let mut k = self.kept();
         match read {
@@ -81,7 +82,7 @@ impl Load {
                 k.error = Some(why);
             }
         }
-        while k.samples.front().is_some_and(|s| s.at < at - KEEP_MS) {
+        if k.samples.len() > KEEP {
             k.samples.pop_front();
         }
     }

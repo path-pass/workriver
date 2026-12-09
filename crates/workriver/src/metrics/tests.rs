@@ -4,10 +4,11 @@ fn reading(cpu: Option<f32>) -> Reading {
     Reading { cpu, mem_used: 1, mem_total: 2, swap_used: 0, swap_total: 0, disks: vec![Disk { path: "/".into(), free: 1, total: 2 }] }
 }
 
-/// Samples older than the hour before the newest are dropped; a failed reading keeps none and
-/// says why, until a reading again.
+/// The last hour is the last [`KEEP`] samples, whatever their clock says (the time is only
+/// shown): a clock set back keeps no sample longer, a gap drops none; a failed reading keeps
+/// none and says why, until a reading again.
 #[test]
-fn the_last_hour_is_kept_and_a_failed_reading_says_why() {
+fn the_last_hour_is_the_last_samples_and_a_failed_reading_says_why() {
     let load = Load::default();
     load.took(Ok(reading(None)), 0);
     load.took(Ok(reading(Some(60.0))), 5_000);
@@ -16,10 +17,16 @@ fn the_last_hour_is_kept_and_a_failed_reading_says_why() {
     load.took(Err("no answer".into()), 10_000);
     assert_eq!(load.samples().1.as_deref(), Some("no answer"));
     assert_eq!(load.samples().0.len(), 2, "a failed reading keeps no sample");
-    load.took(Ok(reading(Some(7.0))), KEEP_MS + 1);
+    load.took(Ok(reading(Some(7.0))), 10 * 3_600_000);
     let (s, error) = load.samples();
-    assert_eq!(s.iter().map(|s| s.at).collect::<Vec<_>>(), vec![5_000, KEEP_MS + 1], "the first dropped");
-    assert_eq!(error, None, "a reading again clears it");
+    assert_eq!((s.len(), error), (3, None), "a gap drops none; a reading again clears the error");
+    // The clock set back two hours, and the samples go on from there.
+    for n in 0..KEEP as i64 {
+        load.took(Ok(reading(Some(1.0))), 10 * 3_600_000 - 7_200_000 + n * 5_000);
+    }
+    let s = load.samples().0;
+    assert_eq!(s.len(), KEEP, "no more than the last hour's");
+    assert_eq!(s.first().map(|s| s.at), Some(10 * 3_600_000 - 7_200_000), "the three before dropped, the one of the later clock with them");
 }
 
 /// This machine, read twice: the first reading has no CPU share, the second has one; the
