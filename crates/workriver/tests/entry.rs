@@ -684,6 +684,7 @@ fn every_route(fx: &Fx) -> Vec<(&'static str, String)> {
         ("POST", "/api/chat/post".into()),
         ("POST", format!("/api/messages/{}/take-back", workriver::ids::ApprovalId::new())),
         ("GET", format!("/api/approvals/{}", workriver::ids::ApprovalId::new())),
+        ("GET", format!("/api/approvals/{}/request", workriver::ids::ApprovalId::new())),
         ("POST", format!("/api/approvals/{}/answer", workriver::ids::ApprovalId::new())),
         ("POST", format!("/api/machines/{}/sweep", fx.w.here.me.as_str())),
         ("GET", format!("/api/inputs/{}", workriver::ids::InputId::new())),
@@ -3807,4 +3808,39 @@ fn processes_are_read_from_this_machine_by_r19_with_output_files_by_r13_and_open
     let r = get(s.port, &format!("/api/machines/{other}/processes"), &user);
     assert_eq!((r.status, r.code().as_str(), r.json()["refused"]["params"]["machine"].clone()), (422, "machine.elsewhere", json!(other)), "{}", r.body);
     assert_eq!(get(s.port, "/api/machines/0193a000-0000-7000-8000-0000000000ff/processes", &user).status, 404);
+}
+
+// --- A4: an approval's whole request (R11) ---
+
+#[test]
+fn an_approvals_whole_request_is_read_from_its_agents_file_by_the_user_alone() {
+    let (fx, s, user) = served_up();
+    let (i, lead) = (fx.team.intent.as_str(), fx.team.lead.id.as_str());
+    ok(post(s.port, "/api/chat/post", &user, &json!({"place": format!("intent:{i}"), "to": "teamlead", "text": "may I ask"})));
+    let until = Instant::now() + Duration::from_secs(60);
+    let (id, generation, seq) = loop {
+        let found = store(&fx).query_row("SELECT id, generation, request FROM approval WHERE agent_id = ?1", [lead], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?, r.get::<_, i64>(2)?)));
+        if let Ok(f) = found {
+            break f;
+        }
+        assert!(Instant::now() < until, "the teamlead never asked");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let path = format!("/api/approvals/{id}/request");
+    let got = ok(get(s.port, &path, &user))["request"].clone();
+    assert_eq!((got["approval"].clone(), got["seq"].clone(), got["generation"].clone()), (json!(id), json!(seq), json!(generation)), "{got}");
+    assert!(got["body"].is_object() && got["at"].is_string(), "the row's body whole: {got}");
+    // R11: the user's; R10's readers are refused it by its row.
+    for (who, token, row) in [("the manager", &fx.manager, "R11"), ("the teamlead that raised it", &fx.teamlead, "R11"), ("another intent's worker", &fx.other_worker, "R10")] {
+        let r = get(s.port, &path, token);
+        assert_eq!((r.status, r.json()["refused"]["params"]["row"].clone()), (403, json!(row)), "{who}: {}", r.body);
+    }
+    // The row is tied by its kind and its start: another row, or another start, is not it.
+    let set = |sql: &str| assert_eq!(store(&fx).execute(sql, [id.as_str()]).unwrap(), 1);
+    set("UPDATE approval SET request = request - 1 WHERE id = ?1");
+    let r = get(s.port, &path, &user);
+    assert_eq!((r.status, r.code().as_str()), (404, "inputs.request_not_here"), "a row of another kind: {}", r.body);
+    set("UPDATE approval SET request = request + 1, generation = generation + 1 WHERE id = ?1");
+    assert_eq!(get(s.port, &path, &user).code(), "inputs.request_not_here", "another start");
+    assert_eq!(get(s.port, &format!("/api/approvals/{}/request", workriver::ids::ApprovalId::new()), &user).status, 404);
 }

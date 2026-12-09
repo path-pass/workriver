@@ -1,5 +1,5 @@
 //! The user's inputs (page.md 14.2 and 21.3's A2 row): a gate answered (W26), an approval
-//! read (R10) and answered (W27), a sweep (W30), and one input with its state (R24). Each write calls `inputs`' one function and answers the row as the caller reads it
+//! read (R10), its whole request read (R11) and answered (W27), a sweep (W30), and one input with its state (R24). Each write calls `inputs`' one function and answers the row as the caller reads it
 //! after the commit ([`receipt`]).
 
 use std::sync::Arc;
@@ -26,6 +26,7 @@ pub(super) fn routes() -> Router<Arc<Entry>> {
     Router::new()
         .route("/api/tasks/{id}/answer", post(answer_gate))
         .route("/api/approvals/{id}", get(approval))
+        .route("/api/approvals/{id}/request", get(request))
         .route("/api/approvals/{id}/answer", post(answer))
         .route("/api/machines/{id}/sweep", post(sweep))
         .route("/api/inputs/{id}", get(input))
@@ -104,6 +105,17 @@ async fn approval(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<St
         let b = e.parts.b;
         let a = b.read(|v| views::approval(b, v, &called.caller, &id))?;
         Ok(axum::Json(json!({"approval": wire::approval(&a)})))
+    })
+    .await
+}
+
+/// `GET /api/approvals/{id}/request` (R11): the request whole, as the agent's file holds it,
+/// read on the agent's machine.
+async fn request(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer {
+    let id = approval_id(&id)?;
+    blocking(move || {
+        let (id, row) = views::approval_request(e.parts.b, &called.caller, e.parts.data, e.parts.me, &id)?;
+        Ok(axum::Json(json!({"request": {"approval": id.as_str(), "seq": row.seq, "generation": row.generation, "turn": row.turn, "at": row.at, "body": row.body}})))
     })
     .await
 }

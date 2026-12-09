@@ -19,7 +19,7 @@ use std::time::Instant;
 
 use workriver_chat::{Author, Message};
 
-use crate::access::{Action, Caller, Error, Target, authorize};
+use crate::access::{Action, Caller, Error, Target, Why, authorize};
 use crate::agents::looks::Looks;
 use crate::agents::{self, Agent, CloseOutcome, Harness};
 use crate::delivery::{self, Delivery};
@@ -179,6 +179,21 @@ pub fn agents(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, looks: &Looks
 /// whole request (R11) is its own route.
 pub fn approval(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &ApprovalId) -> Result<ApprovalView, Error> {
     inputs::show_approval(b, view, c, id)
+}
+
+/// `approvals/{id}/request`: R11 (the user), the request whole, as its agent's file holds it.
+/// `data`, `me`: where this machine keeps its agents' files, and which machine it is.
+pub fn approval_request(b: &Sqlite, c: &Caller<'_, Sqlite>, data: &std::path::Path, me: &MachineId, id: &ApprovalId) -> Result<(ApprovalId, workriver_sidecar::file::Row), Error> {
+    let (approval, agent) = b.read(|view| {
+        let approval = inputs::show_approval(b, view, c, id)?.approval;
+        authorize(&c.principal(view)?, Action::ReadApprovalRequest, &Target::none())?;
+        let agent = agents::agent(b, view, &approval.agent)?.ok_or_else(|| Fault::new(FaultKind::Broken, format!("the agent of approval {id} is not here")))?;
+        Ok::<_, Error>((approval, agent))
+    })?;
+    agents::output::here(&agent, me)?;
+    let row = agents::output::request(data, &agent.id, approval.generation, approval.request)?
+        .ok_or_else(|| Error::Missing(Why::new("inputs.request_not_here", format!("the request of approval {id} is not in its agent's output file")).with("approval", id)))?;
+    Ok((approval.id, row))
 }
 
 /// `machines`: R3, each machine with its harness rows (R3 too). The output files' sizes (R13)

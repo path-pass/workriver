@@ -81,6 +81,40 @@ pub fn output<B: AgentsStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, data
     })
 }
 
+/// R11's read: the row `seq` of `agent`'s output file, when it is the `request` of its start
+/// `generation` (sidecar.md 5.5; an approval names no file, so the row's kind and start are
+/// what tie it): its body whole, one too large for a page read in pieces. None when the file
+/// holds no such row.
+pub fn request(data: &Path, agent: &AgentId, generation: u32, seq: u64) -> Result<Option<file::Row>, Error> {
+    let Some(before) = seq.checked_sub(1) else { return Ok(None) };
+    let path = file_of(data, agent);
+    match std::fs::symlink_metadata(&path) {
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(unreadable(agent, e)),
+    }
+    let r = Reader::open(&path).map_err(|e| unreadable(agent, e))?;
+    let q = Read { generation: Some(generation), kind: Some("request".into()), ..Read::page(file::Page::After(before), 1) };
+    let got = r.read(&q).map_err(|e| unreadable(agent, e))?;
+    Ok(match got.items.into_iter().next().filter(|i| i.seq() == seq) {
+        None => None,
+        Some(Item::Row(row)) => Some(row),
+        Some(Item::Large { seq, generation, turn, kind, at, body, .. }) => {
+            let mut bytes = Vec::with_capacity(body);
+            while bytes.len() < body {
+                let piece = r.part(seq, file::Part::Body, bytes.len(), body - bytes.len()).map_err(|e| unreadable(agent, e))?;
+                if piece.is_empty() {
+                    return Err(unreadable(agent, format!("row {seq} ended before its size")));
+                }
+                bytes.extend(piece);
+            }
+            let body = serde_json::from_slice(&bytes).map_err(|e| unreadable(agent, format!("row {seq}: {e}")))?;
+            Some(file::Row { seq, generation, turn, kind, at, body, raw: None })
+        }
+        Some(Item::Unreadable { seq }) => return Err(unreadable(agent, format!("row {seq} is not of its columns' types"))),
+    })
+}
+
 /// `a` is read on this machine: its machine is this one, or it has none (a role's row never
 /// started, which nothing ran for).
 pub fn here(a: &super::Agent, me: &MachineId) -> Result<(), Error> {
@@ -130,4 +164,36 @@ pub fn files(data: &Path) -> Result<Vec<(AgentId, u64)>, Error> {
 
 fn unreadable(agent: &AgentId, e: impl std::fmt::Display) -> Error {
     Error::Fault(Fault::new(FaultKind::Unavailable, format!("agent {agent}'s output file cannot be read: {e}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use workriver_sidecar::file::{Row, Tx, Writer};
+
+    use super::{file_of, request};
+    use crate::ids::{AgentId, Fresh};
+
+    fn row(seq: u64, generation: u32, kind: &str, body: serde_json::Value) -> Row {
+        Row { seq, generation, turn: 1, kind: kind.into(), at: "t".into(), body, raw: None }
+    }
+
+    /// The request is the row at its `seq` of its kind and start, a large one read whole.
+    #[test]
+    fn a_request_is_its_row_of_its_kind_and_start_a_large_one_read_whole() {
+        let data = tempfile::tempdir().unwrap();
+        let agent = AgentId::new();
+        assert_eq!(request(data.path(), &agent, 1, 1).unwrap(), None, "no file yet");
+        let path = file_of(data.path(), &agent);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let (mut w, _) = Writer::open(&path, 1).unwrap();
+        let text = "z".repeat(5 * 1024 * 1024);
+        let rows = vec![row(1, 1, "message", json!({"text": "small"})), row(2, 1, "request", json!({"text": text})), row(3, 1, "request", json!({"kind": "command"}))];
+        w.commit(&Tx { entries: vec![], rows: rows.clone() }).unwrap();
+        assert_eq!(request(data.path(), &agent, 1, 3).unwrap(), Some(rows[2].clone()));
+        assert_eq!(request(data.path(), &agent, 1, 2).unwrap(), Some(rows[1].clone()), "larger than a page, read whole");
+        for (what, generation, seq) in [("a row of another kind", 1, 1), ("another start", 2, 3), ("past every row", 1, 4), ("no seq", 1, 0)] {
+            assert_eq!(request(data.path(), &agent, generation, seq).unwrap(), None, "{what}");
+        }
+    }
 }
