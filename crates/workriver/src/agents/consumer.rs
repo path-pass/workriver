@@ -654,15 +654,7 @@ impl Consumer {
             self.failed(ag, &id, r, out);
         }
         let failed_before = out.failures.len();
-        let ids = match ag.pass_agents() {
-            Ok(ids) => ids,
-            Err(e) => {
-                tracing::warn!(error = %e, "the pass could not read its rows; it runs again after a pause");
-                out.failures.push(format!("the pass's rows: {e}"));
-                out.pass_again = true;
-                return;
-            }
-        };
+        let Some(ids) = pass_agents(ag, out) else { return };
         let mut reactions: Vec<(&str, Result<(), Error>)> = vec![
             ("close a stopped team's agents", targets(ag.close_for_stopped(&ids), out)),
             ("recover", targets(ag.recover(), out)),
@@ -681,7 +673,7 @@ impl Consumer {
         }
         out.pass_again |= out.failures.len() > failed_before;
         // The rows again: a reaction may have claimed or closed.
-        let ids = ag.pass_agents().unwrap_or(ids);
+        let Some(ids) = pass_agents(ag, out) else { return };
         for id in &ids {
             let r = self.step(ag, id, out);
             self.failed(ag, id, r, out);
@@ -1333,6 +1325,21 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     fn pass_agents(&self) -> Result<Vec<AgentId>, Error> {
         self.b.read(|view| Ok::<_, Error>(self.b.open(O, view, self.me())?))
     }
+}
+
+/// The pass's rows ([`Agents::pass_agents`]); none when they cannot be read, which is logged
+/// and runs the pass again after a pause.
+fn pass_agents<B>(ag: &Agents<'_, B>, out: &mut Handled) -> Option<Vec<AgentId>>
+where
+    B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+{
+    ag.pass_agents()
+        .inspect_err(|e| {
+            tracing::warn!(error = %e, "the pass could not read its rows; it runs again after a pause");
+            out.failures.push(format!("the pass's rows: {e}"));
+            out.pass_again = true;
+        })
+        .ok()
 }
 
 /// S2's rule for a state of a running row (runtime.md 12.3): the frame's turn is not below

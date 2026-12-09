@@ -267,6 +267,30 @@ fn a_deadline_of_an_agent_with_no_sidecar_observes_it() {
     t.no_failures();
 }
 
+/// The pass reads its rows again after its reactions; a failure of that read is the first
+/// read's failure (logged, the pass again), never the rows from before the reactions. Here
+/// the manager's recovery (a reaction) brings in a row whose id does not read. Red: no
+/// failure, the stale rows taken.
+#[test]
+fn a_failed_read_of_the_pass_s_rows_after_its_reactions_runs_the_pass_again() {
+    let t = up();
+    let m = t.k.w.manager.id.clone();
+    let raw = t.k.w.n.raw();
+    raw.execute("UPDATE agent SET state = 'stopped' WHERE id = ?1", [m.as_str()]).unwrap();
+    raw.execute_batch(&format!(
+        "CREATE TRIGGER unreadable AFTER UPDATE ON agent WHEN NEW.id = '{m}' AND NEW.generation = 2 BEGIN
+            INSERT OR IGNORE INTO agent SELECT 'not an id', created_at, updated_at, project_id, intent_id, 'worker', machine_id, name, harness, model, dir,
+                runs_model, runs_version, session, generation, turn, state, state_since, unusable_reason, unusable_since, started_by,
+                closed_generation, close_outcome, start_error, launch_try, blind_task_id, ended_turn FROM agent WHERE id = NEW.id;
+         END"
+    ))
+    .unwrap();
+    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::Changed);
+    assert_eq!(t.agent(&m).generation, 2, "recovered: the reaction ran after the first read");
+    assert!(h.failures.iter().any(|f| f.starts_with("the pass's rows")), "{:?}", h.failures);
+    assert!(h.pass_again);
+}
+
 /// A report of a bound agent whose row is not there cannot be applied: a fault, logged, and
 /// the binding ends (sidecar.md 3.5), never applied as nothing with the binding left up. Red:
 /// the frame passed over and the binding kept.
