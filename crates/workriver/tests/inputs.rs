@@ -150,6 +150,53 @@ fn x9_a_blind_reviewer_s_card_is_in_its_review_s_thread_before_its_task_starts()
     assert_eq!(m.place, workriver_chat::Place::thread(workriver_chat::Channel::Intent(task.intent), task.thread_root), "in its review's thread");
 }
 
+/// The SQLite VM steps of `f` on the view's connection.
+fn steps(v: &workriver_store::View<'_>, f: impl FnOnce()) -> u64 {
+    use workriver_store::rusqlite::ffi;
+    unsafe extern "C" fn tick(n: *mut std::ffi::c_void) -> std::ffi::c_int {
+        unsafe { *(n as *mut u64) += 1 };
+        0
+    }
+    let mut n: u64 = 0;
+    unsafe { ffi::sqlite3_progress_handler(v.conn().handle(), 1, Some(tick), (&mut n as *mut u64).cast()) };
+    f();
+    unsafe { ffi::sqlite3_progress_handler(v.conn().handle(), 0, None, std::ptr::null_mut()) };
+    n
+}
+
+/// The pending requests that need the user cost what is pending, not the agents' history:
+/// the numbers on the left (which read them as "needs you" does, by `views::needs`' one
+/// read) do the same work with a project of 3 agents and of 300 more that hold no request,
+/// and "needs you" lists the same two. The reviewer's probe: the read of pending requests
+/// started at the agents of each project and probed each for a request (62,104 vs 2,034 VM
+/// steps on the year profile). "Needs you" as a whole is not measured here: its sign-in rows
+/// read every agent of a machine that is not closed (`agents::unusable_on`, before A2).
+#[test]
+fn the_requests_that_need_the_user_cost_the_same_whatever_the_agents_history() {
+    let c = cast();
+    let w = &c.w;
+    w.n.ask_offer(&c.x.id, c.x.generation, 1, Offer::Options(vec![Choice { id: "accept".into(), label: None }]));
+    w.n.ask_offer(&w.manager.id, w.manager.generation, 1, Offer::Options(vec![Choice { id: "accept".into(), label: None }]));
+    let measure = || {
+        w.n.b
+            .read(|v| {
+                let open = workriver::views::needs::open(w.n.b, v, &w.user)?;
+                let mut counts = None;
+                let n = steps(v, || counts = Some(workriver::views::needs::counts(w.n.b, v, w.n.chat, &w.user, &open).map(|k| (k.of_project(&w.project), k.of_intent(&c.t.intent)))));
+                let needs = workriver::views::needs::needs(w.n.b, v, w.n.others, w.n.chat, &w.user, 50)?;
+                let listed: Vec<String> = needs.approvals.iter().map(|p| p.request.approval.id.to_string()).collect();
+                Ok::<_, Error>((n, counts.unwrap()?, listed))
+            })
+            .unwrap()
+    };
+    let before = measure();
+    assert_eq!(before.2.len(), 2, "both requests need the user");
+    for _ in 0..300 {
+        w.n.put_agent(Role::Worker, &w.project, Some(&c.t.intent), &w.n.me, &model("codex", None));
+    }
+    assert_eq!(measure(), before);
+}
+
 /// A question's recorded form (sidecar.md 5.5): one question with choices only, one where
 /// another answer may be typed.
 fn question() -> Value {

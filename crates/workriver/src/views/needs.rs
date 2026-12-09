@@ -18,7 +18,7 @@ use crate::agents::{self, Agent};
 use crate::ids::{AgentId, IntentId, MachineId, ProjectId, TaskId};
 use crate::inputs::{self, ApprovalView};
 use crate::projects;
-use crate::work::{self, Intent, Line, Task};
+use crate::work::{self, Intent, Line, Phase, Task};
 
 type View<'v> = <Sqlite as Backend>::View<'v>;
 
@@ -134,25 +134,44 @@ pub fn needs(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, cha
     Ok(Needs { gates, approvals, messages, next: unread.next, sign_in: sign_ins(b, view, c)? })
 }
 
-/// The approvals pending in the open projects (`open`), oldest first, each with its answers,
-/// its agent's name and the task its agent is doing.
-fn approvals(b: &Sqlite, view: &View<'_>, open: &BTreeSet<ProjectId>) -> Result<Vec<Pending>, Error> {
-    let waiting = inputs::waiting(b, view, open)?;
+/// The requests pending that wait for the user, oldest first, each with its agent: one of an
+/// agent of an open project (`open`), a manager's or of an intent under way (page.md 7.2: what
+/// waits in an abandoned intent needs nobody). From `inputs`' pending requests alone, by their
+/// agents' rows and their intents' (`agents`, `work`).
+fn waiting(b: &Sqlite, view: &View<'_>, open: &BTreeSet<ProjectId>) -> Result<Vec<(inputs::Waiting, Agent)>, Error> {
+    let waiting = inputs::waiting(b, view)?;
     let mut ids: Vec<AgentId> = waiting.iter().map(|w| w.approval.agent.clone()).collect();
     ids.sort();
     ids.dedup();
     let agents: BTreeMap<AgentId, Agent> = agents::agents_in(b, view, &ids)?.into_iter().map(|a| (a.id.clone(), a)).collect();
+    let intents = intents_of(b, view, agents.values().filter_map(|a| a.intent().cloned()).collect())?;
+    let mut out = Vec::new();
+    for w in waiting {
+        let agent = agents.get(&w.approval.agent).ok_or_else(|| Fault::new(FaultKind::Broken, format!("approval {} names agent {}, which is not here", w.approval.id, w.approval.agent)))?;
+        let under_way = agent.intent().is_none_or(|i| intents[i].state.phase() == Phase::UnderWay);
+        if open.contains(&agent.project) && under_way {
+            out.push((w, agent.clone()));
+        }
+    }
+    Ok(out)
+}
+
+/// The approvals pending in the open projects (`open`), oldest first, each with its answers,
+/// its agent's name and the task its agent is doing.
+fn approvals(b: &Sqlite, view: &View<'_>, open: &BTreeSet<ProjectId>) -> Result<Vec<Pending>, Error> {
+    let waiting = waiting(b, view, open)?;
     let mut doing = BTreeMap::new();
-    for a in &ids {
-        doing.insert(a.clone(), work::doing_of(b, view, a)?.into_iter().next());
+    for (_, a) in &waiting {
+        if !doing.contains_key(&a.id) {
+            doing.insert(a.id.clone(), work::doing_of(b, view, &a.id)?.into_iter().next());
+        }
     }
     let intents = intents_of(b, view, doing.values().flatten().map(|t| t.intent.clone()).collect())?;
     waiting
         .into_iter()
-        .map(|w| {
-            let agent = agents.get(&w.approval.agent).ok_or_else(|| Fault::new(FaultKind::Broken, format!("approval {} names agent {}, which is not here", w.approval.id, w.approval.agent)))?;
+        .map(|(w, agent)| {
             let task = doing[&agent.id].as_ref().map(|t| (t.id.clone(), super::names::task_name(intents[&t.intent].no, t.no)));
-            Ok::<_, Error>(Pending { agent: agent.name.clone(), task, project: w.project, intent: w.intent, since: w.since, request: inputs::with_answers(b, view, w.approval)? })
+            Ok::<_, Error>(Pending { intent: agent.intent().cloned(), agent: agent.name, task, project: agent.project, since: w.since, request: inputs::with_answers(b, view, w.approval)? })
         })
         .collect()
 }
@@ -199,8 +218,8 @@ pub fn counts(b: &Sqlite, view: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, S
     for g in &gates {
         counts.add(&intents[&g.task.intent].project, Some(&g.task.intent), 1);
     }
-    for w in inputs::waiting(b, view, open)? {
-        counts.add(&w.project, w.intent.as_ref(), 1);
+    for (_, a) in waiting(b, view, open)? {
+        counts.add(&a.project, a.intent(), 1);
     }
     for u in &unread {
         match &u.place.channel {

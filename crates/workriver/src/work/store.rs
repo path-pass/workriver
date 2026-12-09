@@ -22,6 +22,16 @@ pub enum IntentState {
     Abandoned,
 }
 
+impl IntentState {
+    /// The phase an intent in this state is in.
+    pub fn phase(self) -> Phase {
+        match self {
+            IntentState::Draft | IntentState::Delegated => Phase::UnderWay,
+            IntentState::Done | IntentState::Abandoned => Phase::Ended,
+        }
+    }
+}
+
 /// Which intents a list holds by their state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {

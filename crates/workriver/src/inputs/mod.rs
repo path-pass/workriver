@@ -16,8 +16,6 @@ mod store;
 
 pub use store::{Answered, Approval, ApprovalState, Choice, GateAnswer, Offer, Settled, Sweep, Waiting};
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
 use store::{Own, Port};
 use workriver_unit::{Fault, FaultKind};
@@ -28,7 +26,7 @@ use crate::access::chat::{self as access_chat, Channel, Place, PlaceFacts, Recip
 use crate::access::{Action, Caller, Error, Target, Why, authorize};
 use crate::agents::{self, ActionId, AgentsStore, CloseOutcome, Entry, Listed};
 use crate::delivery::{self, Answer, Delivery, DeliveryStore, New, Order, Origin, Sender};
-use crate::ids::{AgentId, ApprovalId, DraftId, InputId, IntentId, MachineId, MessageId, ProjectId, TaskId, ThingId};
+use crate::ids::{AgentId, ApprovalId, DraftId, InputId, MachineId, MessageId, TaskId, ThingId};
 use crate::merges::MergesStore;
 use crate::projects::{self, ProjectsStore};
 use crate::work::{self, Verdict, Work, WorkStore};
@@ -347,11 +345,11 @@ pub fn with_answers<B: InputsStore + DeliveryStore>(b: &B, view: &B::View<'_>, a
     Ok(ApprovalView { approval, answers })
 }
 
-/// The requests that wait for the user in `projects` (page.md 7.2), without a caller: what
-/// `views` reads for the user it authorized. A manager's has no intent; one of an intent not
-/// under way (abandoned) waits for nobody.
-pub fn waiting<B: InputsStore>(b: &B, view: &B::View<'_>, projects: &BTreeSet<ProjectId>) -> Result<Vec<Waiting>, Fault> {
-    b.waiting(O, view, &projects.iter().cloned().collect::<Vec<_>>())
+/// Every request pending, oldest first, without a caller: what `views` reads for the user it
+/// authorized, and keeps those that wait for the user by their agents' and intents' rows
+/// (page.md 7.2).
+pub fn waiting<B: InputsStore>(b: &B, view: &B::View<'_>) -> Result<Vec<Waiting>, Fault> {
+    b.waiting(O, view)
 }
 
 /// What an answer's delivery gives (delivery's `Things`): the answer its row holds. Its row is
@@ -384,12 +382,6 @@ pub fn gone<B: InputsStore>(b: &B, unit: &mut B::Unit<'_>, agent: &AgentId, thro
 /// Whether a request of `agent` is pending (runtime.md 6: it waits on the user).
 pub fn pending_of<B: InputsStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Result<bool, Fault> {
     Ok(!b.pending_of(O, view, agent)?.is_empty())
-}
-
-/// Whether a request of an agent of `intent` is pending: `team finish` and `intent done`
-/// wait for it (W17, T1).
-pub fn pending_in<B: InputsStore>(b: &B, view: &B::View<'_>, intent: &IntentId) -> Result<bool, Fault> {
-    b.pending_in(O, view, intent)
 }
 
 /// Calls `f` after every committed change to `inputs`' records, outside the unit: `node`

@@ -131,7 +131,12 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + DeliveryStore + Ch
     }
 
     fn pending_approval(&self, view: &B::View<'_>, intent: &IntentId) -> Result<bool, Fault> {
-        inputs::pending_in(self.b, view, intent)
+        for f in facts_of(self.b, view, intent)? {
+            if inputs::pending_of(self.b, view, &f.agent.id)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn texts(&self, view: &B::View<'_>, scope: &Scope, messages: &[MessageId]) -> Result<Vec<(MessageId, String)>, Fault> {
