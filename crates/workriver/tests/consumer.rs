@@ -53,7 +53,6 @@ fn row_21_a_stop_interrupts_its_turn_and_is_effect() {
     assert_eq!(t.agent(&t.x()).turn, 1);
     let tl = &t.crew.team.tl;
     let stopping = t.ag().stop_turn(tl, &t.x(), 1, 1).unwrap();
-    assert!(matches!(stopping, agents::Stopping::Waits(_)), "{stopping:?}");
     t.run();
     let s = t.k.w.n.b.read(|v| {
         let mut st = v.conn().prepare("SELECT thing_id FROM delivery WHERE kind = 'stop'").unwrap();
@@ -61,6 +60,7 @@ fn row_21_a_stop_interrupts_its_turn_and_is_effect() {
         Ok::<_, workriver_unit::Fault>(s)
     });
     let s = ThingId::parse(&s.unwrap()[0]).unwrap();
+    assert_eq!(stopping.0, t.row(&s).action(), "the stop waits under its row's id");
     t.line(&t.x(), json!({"t": "interrupted", "turn": "h1"}));
     assert_eq!(t.state(&s).0, State::Effect, "the interrupt was written");
     t.line(&t.x(), json!({"t": "ended", "turn": "h1", "how": "interrupted"}));
@@ -648,8 +648,8 @@ fn a_stop_of_the_turn_of_a_lost_agent_waits_and_is_carried_out_when_it_binds_aga
     let x = t.x();
     started(&t, "h1");
     lose(&t, &x);
-    let stopping = t.ag().stop_turn(&t.crew.team.tl, &x, 1, 1).unwrap();
-    assert!(matches!(stopping, agents::Stopping::Waits(_)), "a lost connection is no end of the turn: {stopping:?}");
+    // A lost connection is no end of the turn: the stop is written and waits.
+    let _ = t.ag().stop_turn(&t.crew.team.tl, &x, 1, 1).unwrap();
     t.cars.borrow_mut().get_mut(&x).unwrap().reconnects = true;
     t.run();
     assert_eq!(t.agent(&x).state, AgentState::Working, "the turn still runs");
@@ -666,8 +666,8 @@ fn a_lost_connection_does_not_erase_that_the_turn_had_ended() {
     t.line(&x, json!({"t": "ended", "turn": "h1", "how": "completed"}));
     assert_eq!((t.agent(&x).state, t.agent(&x).turn), (AgentState::Idle, 1));
     lose(&t, &x);
-    let stopping = t.ag().stop_turn(&t.crew.team.tl, &x, 1, 1).unwrap();
-    assert!(matches!(stopping, agents::Stopping::Waits(_)), "a stop is written and the sidecar ends it: {stopping:?}");
+    // A stop is written and the sidecar ends it.
+    let _ = t.ag().stop_turn(&t.crew.team.tl, &x, 1, 1).unwrap();
     assert_eq!(t.agent(&x).ended_turn, Some(1), "the row keeps that turn's end");
 }
 

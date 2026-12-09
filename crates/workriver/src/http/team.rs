@@ -20,7 +20,7 @@ use super::answer::{Answer, Called, Refusal, blocking, receipt};
 use super::projects::body;
 use super::wire::{self, id, word};
 use crate::access::Error;
-use crate::agents::{CloseAccepted, Stopping};
+use crate::agents::CloseAccepted;
 use crate::ids::{AgentId, FindingId, IntentId, LineId, MergeRequestId, RepositoryId, TaskId};
 use crate::merges::{self, Way};
 use crate::views;
@@ -526,7 +526,7 @@ async fn stop(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String
     let id = agent_id(&id)?;
     let x: StopIn = body(&b)?;
     blocking(move || {
-        let Stopping::Waits(action) = e.parts.agents.stop_turn(&called.caller, &id, x.generation, x.turn)?;
+        let action = e.parts.agents.stop_turn(&called.caller, &id, x.generation, x.turn)?;
         let stopping = json!({"waits": action.as_str()});
         agent_now(&e, &called, &id, json!({"stopping": stopping}))
     })

@@ -1493,8 +1493,8 @@ fn e3() {
     c.until("the message begun, its turn running", || c.dstate(&m).0 == State::Begun && c.state(&x) == AgentState::Working);
     let a = c.agent(&x);
     let stopping = c.parts().agents.stop_turn(&c.tl(), &x, a.generation, a.turn).unwrap();
-    assert!(matches!(stopping, agents::Stopping::Waits(_)), "{stopping:?}");
     let s = c.thing_of("stop", &x);
+    assert_eq!(stopping.0, c.delivery(&s).action(), "the stop waits under its row's id");
     c.until("the stop's effect", || c.dstate(&s).0 == State::Effect);
     assert_eq!(c.read_of(&x, "stop"), 1, "{:?}", c.received(&x));
     c.until("the worker idle again", || c.state(&x) == AgentState::Idle);
@@ -1513,8 +1513,8 @@ fn e3a() {
     let a = c.agent(&x);
     assert_eq!(a.turn, 1, "the span began at the write");
     let stopping = c.parts().agents.stop_turn(&c.tl(), &x, a.generation, a.turn).unwrap();
-    assert!(matches!(stopping, agents::Stopping::Waits(_)), "{stopping:?}");
     let s = c.thing_of("stop", &x);
+    assert_eq!(stopping.0, c.delivery(&s).action(), "the stop waits under its row's id");
     // Before the release: the stop waits and nothing of it reached the harness.
     c.holds("the stop waits, never handed, the message handed, the row working", || {
         c.dstate(&s).0 == State::Waiting && !c.moves(&s).iter().any(|m| m == "begun") && c.read_of(&x, "stop") == 0 && c.dstate(&m).0 == State::Begun && c.state(&x) == AgentState::Working

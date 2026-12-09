@@ -738,13 +738,6 @@ where
 
 // --- what the commands and reactions answer ---
 
-/// What a teamlead's stop came to (T15): it waits, with this id; the sidecar says whether
-/// that turn ran (delivery.md 7).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Stopping {
-    Waits(ActionId),
-}
-
 /// What a close came to at its arrival (delivery.md 4.1, rows 6, 6a, 6c).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CloseAccepted {
@@ -849,9 +842,9 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
 
     /// T15 `agent stop --generation G --turn N`: the teamlead, a worker of its intent; no team
     /// state. The stop arrives as a delivery written in the command's unit
-    /// (delivery.md 4.1): it waits, or its object is already gone. Whether that turn runs is
-    /// the sidecar's to say.
-    pub fn stop_turn(&self, c: &Caller<'_, B>, id: &AgentId, generation: u32, turn: u32) -> Result<Stopping, Error> {
+    /// (delivery.md 4.1) and waits, under the id it returns. Whether that turn runs is the
+    /// sidecar's to say (delivery.md 7).
+    pub fn stop_turn(&self, c: &Caller<'_, B>, id: &AgentId, generation: u32, turn: u32) -> Result<ActionId, Error> {
         let me = self.me();
         self.b.write(|unit| {
             let view = B::view(unit);
@@ -864,7 +857,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
             }
             let by = p.agent_id().cloned().ok_or_else(|| broken(format!("{row} allowed a principal that is no agent")))?;
             let d = self.write_local(unit, &a, generation, Order::Stop { turn }, Sender::Agent(by))?;
-            Ok(Stopping::Waits(ActionId(delivery::order_id(&d.thing))))
+            Ok(ActionId(delivery::order_id(&d.thing)))
         })
     }
 
