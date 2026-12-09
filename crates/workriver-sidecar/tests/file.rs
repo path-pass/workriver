@@ -8,7 +8,7 @@ mod common;
 use common::*;
 use serde_json::json;
 use workriver_sidecar::core::Input;
-use workriver_sidecar::file::{Entry, EntryKind, EntryResult, EntryState, EntryWrite, Item, NotDone, OpenError, PAGE_BYTES, PAGE_ROWS, Page, Part, Read, Reader, Row, Tx, Writer};
+use workriver_sidecar::file::{Entry, EntryKind, EntryResult, EntryState, EntryWrite, Item, NotDone, OpenError, PAGE_BYTES, PAGE_ROWS, Page, Part, Read, Reader, Row, Tx, What, Writer};
 use workriver_sidecar::notice::notice_of;
 use workriver_sidecar::protocol::ToDaemon;
 
@@ -196,7 +196,7 @@ fn a_new_start_loads_no_body_of_an_ended_entry() {
     drop(w);
     let (_, loaded) = Writer::open(&path, 3).unwrap();
     let held = loaded.entries.iter().find(|e| e.id == "prompt:held/human").unwrap();
-    assert_eq!(held.what, Some(json!({"prompt": {"text": "keep me"}})));
+    assert_eq!(held.what, Some(What::Prompt { text: "keep me".into() }));
 }
 
 #[test]
@@ -456,8 +456,18 @@ fn entries(w: &mut Writer, writes: Vec<EntryWrite>) {
     w.commit(&Tx { entries: writes, ..Tx::default() }).unwrap();
 }
 
+/// What an entry of `kind` asks, as a delivery spells it (sidecar.md 3.4).
+fn spelled(kind: EntryKind, id: &str) -> serde_json::Value {
+    match kind {
+        EntryKind::Prompt => json!({"prompt": {"text": id}}),
+        EntryKind::Stop => json!({"stop": {"generation": 1, "turn": 1}}),
+        EntryKind::Answer => json!({"answer": {"generation": 1, "request": 9, "answer": {"option": "accept"}}}),
+        EntryKind::Close => json!({"close": {"generation": 1}}),
+    }
+}
+
 fn make(id: &str, kind: EntryKind, no: i64) -> EntryWrite {
-    EntryWrite::Make { id: id.into(), kind, what: json!({"text": id}), order_no: 1000, no, void: false, at: "t".into() }
+    EntryWrite::Make { id: id.into(), kind, what: spelled(kind, id), order_no: 1000, no, void: false, at: "t".into() }
 }
 
 #[test]
@@ -483,9 +493,9 @@ fn an_entry_survives_a_reopen_whatever_start_wrote_it() {
     assert_eq!(
         loaded.entries,
         vec![
-            Entry { id: "prompt:m1/human".into(), kind: EntryKind::Prompt, what: Some(json!({"text": "prompt:m1/human"})), order_no: 1000, no: 1, void: false, state: EntryState::Todo, generation: None, turn: None, at: "t".into() },
-            Entry { id: "stop:s1".into(), kind: EntryKind::Stop, what: Some(json!({"text": "stop:s1"})), order_no: 1000, no: 2, void: true, state: EntryState::Todo, generation: None, turn: None, at: "t".into() },
-            Entry { id: "answer:r1".into(), kind: EntryKind::Answer, what: Some(json!({"text": "answer:r1"})), order_no: 1000, no: 3, void: false, state: EntryState::Todo, generation: None, turn: None, at: "t".into() },
+            Entry { id: "prompt:m1/human".into(), kind: EntryKind::Prompt, what: Some(What::Prompt { text: "prompt:m1/human".into() }), order_no: 1000, no: 1, void: false, state: EntryState::Todo, generation: None, turn: None, at: "t".into() },
+            Entry { id: "stop:s1".into(), kind: EntryKind::Stop, what: Some(What::Stop { generation: 1, turn: 1 }), order_no: 1000, no: 2, void: true, state: EntryState::Todo, generation: None, turn: None, at: "t".into() },
+            Entry { id: "answer:r1".into(), kind: EntryKind::Answer, what: Some(What::Answer { generation: 1, request: 9, answer: json!({"option": "accept"}) }), order_no: 1000, no: 3, void: false, state: EntryState::Todo, generation: None, turn: None, at: "t".into() },
         ],
         "every start's entries, read by start 3"
     );
@@ -512,4 +522,32 @@ fn an_ended_entry_has_no_content_and_keeps_its_id_and_result() {
     let [m, s] = &loaded.entries[..] else { panic!("two entries: {:?}", loaded.entries) };
     assert_eq!((m.id.as_str(), m.state, m.what.as_ref(), m.generation, m.turn), ("prompt:m1/human", EntryState::Ended(EntryResult::NotDone(NotDone::NoOutput)), None, Some(1), Some(2)));
     assert_eq!((s.id.as_str(), s.state, s.what.as_ref(), s.generation, s.turn), ("stop:s1", EntryState::Ended(EntryResult::Effect), None, None, None));
+}
+
+/// The file holds an entry not ended only with what it asks, of its kind (the core makes one
+/// only of a `what` that reads, and an end clears it): any other row is a fault at the load,
+/// never an entry that cannot be carried out.
+#[test]
+fn an_entry_not_ended_whose_content_does_not_read_is_not_loaded() {
+    let cases: [(&str, &str); 4] = [
+        // Of another kind's spelling.
+        ("UPDATE entry SET what = '{\"stop\":{\"generation\":1,\"turn\":1}}' WHERE id = 'prompt:m1/human'", "of another kind"),
+        // Not JSON.
+        ("UPDATE entry SET what = 'not json' WHERE id = 'prompt:m1/human'", "not JSON"),
+        // None.
+        ("UPDATE entry SET what = NULL WHERE id = 'prompt:m1/human'", "none"),
+        // Ended, with content.
+        ("UPDATE entry SET state = 'ended', result = 'effect' WHERE id = 'prompt:m1/human'", "ended with content"),
+    ];
+    for (sql, case) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("output.sqlite");
+        {
+            let (mut w, _) = Writer::open(&path, 1).unwrap();
+            entries(&mut w, vec![make("prompt:m1/human", EntryKind::Prompt, 1)]);
+        }
+        assert!(Writer::open(&path, 2).is_ok(), "{case}: the entry as written loads");
+        rusqlite::Connection::open(&path).unwrap().execute(sql, []).unwrap();
+        assert!(Writer::open(&path, 2).is_err(), "{case}: loaded");
+    }
 }

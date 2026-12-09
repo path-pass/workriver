@@ -14,8 +14,9 @@
 //!
 //! **The rule of reading the delivery frames** (sidecar.md 3.2 and 3.4): no frame's struct
 //! refuses a field it does not know (none has `deny_unknown_fields`). A delivery of a `give`
-//! ([`Given`]) has its `kind` read as text and its `what` as raw JSON: the core turns them into
-//! what it can do, and what it cannot is its entry ended `not_done`, `cannot_read`, never a
+//! ([`Given`]) has its `kind` read as text and its `what` as raw JSON: the core decodes them
+//! at its arrival into what it can do, and what it cannot is stated ended `not_done`,
+//! `cannot_read` (an entry made so of a kind it knows; none of a kind it does not), never a
 //! frame refused. An entry's `reason` ([`Entry`]) and `unusable`'s `reason` are text to the
 //! data service. This is the one forward compatibility of the frames.
 

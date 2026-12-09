@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use rusqlite::types::{ToSqlOutput, ValueRef};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+use serde::Deserialize;
 use serde_json::Value;
 
 
@@ -70,6 +71,40 @@ pub enum EntryKind {
     Close,
 }
 
+/// What a delivery asks, as its `what` is spelled (sidecar.md 3.4) **[one-way]**. It is
+/// decoded where it comes in, at a delivery's arrival and at the file's load, and an entry
+/// that is not ended holds it so.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum What {
+    Prompt { text: String },
+    Stop { generation: u32, turn: u32 },
+    Answer { generation: u32, request: u64, answer: Value },
+    Close { generation: u32 },
+}
+
+impl What {
+    /// `what` as an entry of `kind` reads it: none when it is not that kind's spelling.
+    pub fn of(kind: EntryKind, what: &Value) -> Option<What> {
+        let w = What::deserialize(what).ok()?;
+        let of = match w {
+            What::Prompt { .. } => EntryKind::Prompt,
+            What::Stop { .. } => EntryKind::Stop,
+            What::Answer { .. } => EntryKind::Answer,
+            What::Close { .. } => EntryKind::Close,
+        };
+        (of == kind).then_some(w)
+    }
+
+    /// The start a stop, an answer or a close names; a message names none (delivery.md R7).
+    pub fn start(&self) -> Option<u32> {
+        match self {
+            What::Prompt { .. } => None,
+            What::Stop { generation, .. } | What::Answer { generation, .. } | What::Close { generation } => Some(*generation),
+        }
+    }
+}
+
 /// Why an entry ended `not_done` (delivery.md section 4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NotDone {
@@ -105,7 +140,10 @@ pub struct Entry {
     /// The delivery's id.
     pub id: String,
     pub kind: EntryKind,
-    pub what: Option<Value>,
+    /// What it asks, of its kind: held exactly while it is not ended. Only what reads is
+    /// held: a delivery whose `what` does not read is ended when it comes (3.4), and a file
+    /// whose entry not ended does not read is not loaded ([`Writer::open`]).
+    pub what: Option<What>,
     /// The two numbers of the order (delivery.md R4).
     pub order_no: u32,
     pub no: i64,
@@ -141,6 +179,13 @@ pub enum EntryWrite {
 pub struct Tx {
     pub rows: Vec<Row>,
     pub entries: Vec<EntryWrite>,
+}
+
+impl Entry {
+    /// What an entry that is not ended asks.
+    pub fn asks(&self) -> &What {
+        self.what.as_ref().expect("an entry not ended holds what it asks: it is decoded where it comes in")
+    }
 }
 
 impl Tx {
@@ -381,10 +426,18 @@ fn entry_of(r: &rusqlite::Row) -> rusqlite::Result<Entry> {
         ("ended", Some(result)) => EntryState::Ended(EntryResult::parse(result, reason.as_deref()).ok_or_else(|| bad(7, "result"))?),
         _ => return Err(bad(6, "state")),
     };
+    let kind = EntryKind::parse(&kind).ok_or_else(|| bad(1, "kind"))?;
+    // Held exactly while not ended, and of its kind: the core made it only of a `what` that
+    // read, and an end clears it.
+    let what = match (state, what) {
+        (EntryState::Ended(_), None) => None,
+        (EntryState::Todo | EntryState::Begun, Some(w)) => Some(serde_json::from_str(&w).ok().and_then(|v| What::of(kind, &v)).ok_or_else(|| bad(2, "what"))?),
+        _ => return Err(bad(2, "what")),
+    };
     Ok(Entry {
         id: r.get(0)?,
-        kind: EntryKind::parse(&kind).ok_or_else(|| bad(1, "kind"))?,
-        what: what.map(|w| serde_json::from_str(&w)).transpose().map_err(|_| bad(2, "what"))?,
+        kind,
+        what,
         order_no: r.get(3)?,
         no: r.get(4)?,
         void: r.get(5)?,

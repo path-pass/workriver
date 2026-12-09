@@ -5,55 +5,23 @@
 //!
 //! "Begins" is always the same two steps (R5): the entry `begun` committed, then the bytes.
 
-use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{Answering, Core, Effect, Harness, Link, MINUTE, Message, Timer};
 use crate::adapter::{HarnessRequest, Out, Span};
-use crate::file::{Entry as Kept, EntryKind, EntryResult, EntryState, EntryWrite, NotDone};
+use crate::file::{Entry as Kept, EntryKind, EntryResult, EntryState, EntryWrite, NotDone, What};
 use crate::protocol::{self, Given, Settled};
 
-/// What a delivery asks, as its `what` is spelled (sidecar.md 3.4) **[one-way]**.
-#[derive(Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum What {
-    Prompt { text: String },
-    Stop { generation: u32, turn: u32 },
-    Answer { generation: u32, request: u64, answer: Value },
-    Close { generation: u32 },
-}
-
-impl What {
-    /// `what` as an entry of `kind` reads it: none when it is not that kind's spelling.
-    fn of(kind: EntryKind, what: &Value) -> Option<What> {
-        let w = What::deserialize(what).ok()?;
-        let of = match w {
-            What::Prompt { .. } => EntryKind::Prompt,
-            What::Stop { .. } => EntryKind::Stop,
-            What::Answer { .. } => EntryKind::Answer,
-            What::Close { .. } => EntryKind::Close,
-        };
-        (of == kind).then_some(w)
-    }
-
-    /// The start a stop, an answer or a close names; a message names none (R7).
-    fn start(&self) -> Option<u32> {
-        match self {
-            What::Prompt { .. } => None,
-            What::Stop { generation, .. } | What::Answer { generation, .. } | What::Close { generation } => Some(*generation),
-        }
-    }
-}
-
-/// What an entry not ended asks.
-fn what(e: &Kept) -> Option<What> {
-    e.what.as_ref().and_then(|w| What::of(e.kind, w))
+/// The start what `e` asks names, while it holds it: none for a message and for an entry
+/// ended.
+fn start_of(e: &Kept) -> Option<u32> {
+    e.what.as_ref().and_then(What::start)
 }
 
 /// Whether the file records a close of `generation`, in any state: a sidecar of that
 /// generation read it before (section 1, rule 1), so a second one starts nothing.
 pub fn a_close_of(entries: &[Kept], generation: u32) -> bool {
-    entries.iter().any(|e| e.kind == EntryKind::Close && (e.generation == Some(generation) || what(e).and_then(|w| w.start()) == Some(generation)))
+    entries.iter().any(|e| e.kind == EntryKind::Close && (e.generation == Some(generation) || start_of(e) == Some(generation)))
 }
 
 /// An entry as `entry` states it (3.3).
@@ -110,8 +78,10 @@ impl Core {
             self.log(format!("delivery {} is of a kind this sidecar does not know: {:?}", d.id, d.kind));
             return self.queue(protocol::Entry { id: d.id, state: protocol::EntryState::Ended, result: Some(protocol::EntryResult::NotDone), reason: Some(NotDone::CannotRead.text().into()), generation: None, turn: None });
         };
-        let readable = What::of(kind, &d.what).is_some();
-        let e = Kept { id: d.id.clone(), kind, what: Some(d.what.clone()), order_no: d.order_no, no: d.no, void: d.void, state: EntryState::Todo, generation: None, turn: None, at: self.at.clone() };
+        // Decoded here, once: the entry holds what it asks, typed (3.4).
+        let what = What::of(kind, &d.what);
+        let readable = what.is_some();
+        let e = Kept { id: d.id.clone(), kind, what, order_no: d.order_no, no: d.no, void: d.void, state: EntryState::Todo, generation: None, turn: None, at: self.at.clone() };
         self.tx.entries.push(EntryWrite::Make { id: d.id.clone(), kind, what: d.what, order_no: d.order_no, no: d.no, void: d.void, at: self.at.clone() });
         self.live.insert((d.order_no, d.no, d.id.clone()));
         self.entries.insert(d.id.clone(), e);
@@ -223,27 +193,32 @@ impl Core {
         }
         let ids: Vec<String> = self.live.iter().map(|(_, _, id)| id.clone()).collect();
         for id in ids {
-            let Some(e) = self.entries.get(&id).filter(|e| e.state == EntryState::Todo) else { continue };
+            let e = self.live_entry(&id);
+            if e.state != EntryState::Todo {
+                continue;
+            }
             if e.void {
                 self.end(&id, EntryResult::TakenBack);
                 continue;
             }
-            match what(e) {
-                Some(What::Close { generation }) => self.close_entry(&id, generation),
-                Some(What::Stop { generation, turn }) => self.stop(&id, generation, turn),
-                Some(What::Answer { generation, request, answer }) => self.answer(&id, generation, request, &answer),
-                // A message waits for "free", below; a `what` that cannot be read was ended
-                // when it came.
-                Some(What::Prompt { .. }) | None => {}
+            match *e.asks() {
+                What::Close { generation } => self.close_entry(&id, generation),
+                What::Stop { generation, turn } => self.stop(&id, generation, turn),
+                What::Answer { generation, request, ref answer } => {
+                    let answer = answer.clone();
+                    self.answer(&id, generation, request, &answer)
+                }
+                // A message waits for "free", below.
+                What::Prompt { .. } => {}
             }
         }
         if std::mem::take(&mut self.asking) && self.unusable.is_some() {
             self.ask_or_try();
         }
         if self.free()
-            && let Some(id) = self.first_message()
+            && let Some((id, text)) = self.first_message()
         {
-            self.begin_message(&id);
+            self.begin_message(&id, text);
         }
         if self.given && !self.closing && self.harness == Harness::NotStarted {
             self.harness = Harness::Starting;
@@ -275,9 +250,18 @@ impl Core {
         start.is_none_or(|g| g != self.launch.generation || self.process_gone())
     }
 
-    /// The first to-do message by the two numbers (R4).
-    fn first_message(&self) -> Option<String> {
-        self.live.iter().map(|(_, _, id)| id).find(|id| self.entries.get(*id).is_some_and(|e| e.kind == EntryKind::Prompt && e.state == EntryState::Todo)).cloned()
+    /// The entry `id` of the live index: every id in it is an entry's, which an end takes
+    /// out of it.
+    fn live_entry(&self, id: &str) -> &Kept {
+        self.entries.get(id).expect("an id of the live index is an entry's")
+    }
+
+    /// The first to-do message by the two numbers (R4), and its text.
+    fn first_message(&self) -> Option<(String, String)> {
+        self.live.iter().map(|(_, _, id)| self.live_entry(id)).filter(|e| e.state == EntryState::Todo).find_map(|e| match e.asks() {
+            What::Prompt { text } => Some((e.id.clone(), text.clone())),
+            What::Stop { .. } | What::Answer { .. } | What::Close { .. } => None,
+        })
     }
 
     /// A close entry to do: of a start that is over, or of this one once it is closed, what it
@@ -343,10 +327,10 @@ impl Core {
         self.out(out, Some(id));
     }
 
-    /// A message is begun (4.4): its prompt row, the span it begins, `begun`, committed, then
-    /// its bytes. The binary's guide goes first while the session holds another (5.1).
-    fn begin_message(&mut self, id: &str) {
-        let Some(What::Prompt { text }) = self.entries.get(id).and_then(what) else { return };
+    /// The to-do message `id`, whose text is `text`, is begun (4.4): its prompt row, the span
+    /// it begins, `begun`, committed, then its bytes. The binary's guide goes first while the
+    /// session holds another (5.1).
+    fn begin_message(&mut self, id: &str, text: String) {
         if self.span.is_none() {
             self.begin_span();
         }
@@ -372,7 +356,7 @@ impl Core {
     /// for the note. Nothing is asked while no message is to do.
     fn ask_or_try(&mut self) {
         let Some(reason) = self.unusable.clone() else { return };
-        let Some(first) = self.first_message() else { return };
+        let Some((first, text)) = self.first_message() else { return };
         if self.harness != Harness::Up {
             return;
         }
@@ -380,7 +364,7 @@ impl Core {
         let asked = self.adapter.ask(&reason, &mut out);
         self.out(out, None);
         if !asked && self.free_but_note() {
-            self.begin_message(&first);
+            self.begin_message(&first, text);
         }
     }
 
@@ -424,7 +408,7 @@ impl Core {
     /// the one that wrote the interrupt and those that joined it, ends `effect`.
     pub(super) fn end_stops(&mut self, turn: u32) {
         let this = Some(self.launch.generation);
-        let ids: Vec<String> = self.live.iter().map(|(_, _, id)| id).filter(|id| self.entries[*id].kind == EntryKind::Stop && self.entries[*id].state == EntryState::Begun && self.entries[*id].generation == this && self.entries[*id].turn == Some(turn)).cloned().collect();
+        let ids: Vec<String> = self.live.iter().map(|(_, _, id)| self.live_entry(id)).filter(|e| e.kind == EntryKind::Stop && e.state == EntryState::Begun && e.generation == this && e.turn == Some(turn)).map(|e| e.id.clone()).collect();
         for id in ids {
             self.end(&id, EntryResult::Effect);
         }
@@ -434,10 +418,10 @@ impl Core {
     /// what it asks is so (section 5).
     pub(super) fn end_closes(&mut self) {
         let this = self.launch.generation;
-        let ids: Vec<String> = self.live.iter().map(|(_, _, id)| id.clone()).filter(|id| self.entries[id].kind == EntryKind::Close).collect();
+        let ids: Vec<String> = self.live.iter().map(|(_, _, id)| id.clone()).filter(|id| self.live_entry(id).kind == EntryKind::Close).collect();
         for id in ids {
-            let e = &self.entries[&id];
-            if e.generation == Some(this) || what(e).and_then(|w| w.start()) == Some(this) {
+            let e = self.live_entry(&id);
+            if e.generation == Some(this) || start_of(e) == Some(this) {
                 self.end(&id, EntryResult::Effect);
             }
         }
@@ -452,8 +436,8 @@ impl Core {
         let this = self.launch.generation;
         let ids: Vec<String> = self.live.iter().map(|(_, _, id)| id.clone()).collect();
         for id in ids {
-            let e = &self.entries[&id];
-            let start = what(e).and_then(|w| w.start());
+            let e = self.live_entry(&id);
+            let start = start_of(e);
             let result = match (e.kind, e.state) {
                 (EntryKind::Prompt | EntryKind::Answer, EntryState::Begun) => Some(EntryResult::Unknown),
                 (EntryKind::Stop, EntryState::Begun) => Some(EntryResult::Effect),

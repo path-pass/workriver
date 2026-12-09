@@ -81,8 +81,9 @@ entry belongs to the agent** ([delivery.md](delivery.md) R7).
 to that API** (U13): additions only, and what is not known is ignored. A machine and the
 data service can be of different versions, and these frames are what they exchange. A
 delivery's outer part, `{id, kind, what, order_no, no, void, begun}`, is fixed, so a
-sidecar can always make its entry: when `what` is of a kind it does not know, the entry
-ends `not_done`, `cannot_read`, and is stated as any other.
+sidecar can always read its id and state it: when `what` does not read, or is of a kind it
+does not know, it is stated ended `not_done`, `cannot_read`, as any other (a kind it knows
+has its entry made and ended so; one it does not know makes no entry).
 
 ## 3. The parts
 

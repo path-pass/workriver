@@ -567,9 +567,10 @@ rule: additions only, and what is not known is ignored.
 - What the data service reads in a sidecar's frame that it does not know, a field or a
   kind, is ignored: it is logged and changes nothing, and a notice with a `seq` still
   moves the position past it (3.5). A field of a delivery that the sidecar does not know
-  is ignored the same way. **A delivery whose `kind` the sidecar does not know** gets its
-  entry ended `not_done`, `cannot_read`, stated as any entry (3.4: the outer part is
-  fixed, so the id can always be read).
+  is ignored the same way. **A delivery whose `kind` the sidecar does not know** is stated
+  ended `not_done`, `cannot_read`, each time it is given, and no entry is made of it: the
+  file holds the four kinds the sidecar knows (3.4: the outer part is fixed, so the id can
+  always be read).
 - **`kind` in `pending_added` and `hello.pending` is an open set** (`question` and
   `denied` are the first two beyond the approvals, 5.5): a request of a kind the page has
   no card for is opened and shown as any other, and the page draws what it can (the
@@ -639,8 +640,10 @@ sidecar carries out the first, and both end `effect` with it.
 
 **The rule of reading these frames.** No frame refuses a field it does not know. A
 delivery's `kind` is read as text and its `what` as JSON as it came: the sidecar turns them
-into what it can do, and what it cannot is the delivery's entry ended `not_done`,
-`cannot_read`, stated as any entry, never a frame refused. A delivery's outer part (`id`,
+into what it can do, decoded there once (the entry holds what it asks, typed). A `what`
+that does not read as its kind is the delivery's entry ended `not_done`, `cannot_read`; a
+`kind` it does not know makes no entry and is stated ended `not_done`, `cannot_read`, each
+time it is given (3.2). Either is stated as any entry, never a frame refused. A delivery's outer part (`id`,
 `kind`, `order_no`, `no`) is typed in the frame, and a change of its form is a new protocol,
 refused at `hello`: a `give` whose outer part does not parse is an unreadable frame, as any
 other. An entry's `reason`, and `unusable`'s, is text to the data service.
@@ -989,7 +992,9 @@ sidecar's own:
   arrival). After a try that failed nothing is written before the next minute.
 - **A delivery in a `give`** ([delivery.md](delivery.md) R3). No entry for its id: one is
   made, to do (4.2, step 1); made ended `unknown` if the `give` says `begun`; made ended
-  `not_done`, `cannot_read`, if its kind is one this sidecar does not know (3.2). An
+  `not_done`, `cannot_read`, if its `what` does not read as its kind (3.4). A delivery of a
+  kind this sidecar does not know makes no entry (the file holds the kinds it knows): it is
+  stated ended `not_done`, `cannot_read`, each time it is given (3.2). An
   entry for its id: it stays, and takes `void` from the delivery and nothing else. Each
   delivery of the `give` is then stated (`entry`, 3.3) as its entry now is.
 - **A message that is to do and void ends `taken_back`** ([delivery.md](delivery.md) R3),
