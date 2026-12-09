@@ -2634,18 +2634,28 @@ Codex adapter removes it, and nothing of the core, the frames or the trait knows
 fact `Reverted`:
 
 - **When.** A turn ended failed with an error of the list (8.2) read for that turn (the
-  end of another turn leaves it), no item but the user's own (`userMessage`) started or
-  completed in it, and it is still the tip: the adapter named no turn after it; and a
+  end of another turn leaves it), no frame named it but those an empty failed turn
+  consists of, and it is still the tip: the adapter named no turn after it; and a
   thread was given (lines of the harness read before the reply to `thread/start` or
   `thread/resume` revert nothing: there is no thread to name). Then
   it writes `thread/revert {threadId, beforeTurnId: that turn}`. `beforeTurnId` removes
   that turn and every later one, and Codex can start a turn by itself (5.4): a turn that is
   no longer the tip is not reverted, and the try after it adds one copy.
-- **"No item" is wider than `ModelOutput`'s list** (5.2), and on purpose: a web search, or
-  a kind this adapter does not map, is work of the model that the revert would remove from
-  the thread while its rows stay in the agent's file. Such a turn is not reverted; its
-  message is still to do again (no `ModelOutput` was given for it), and the try adds one
-  copy of the prompt. The cautious branch: a copy may stay, work is never removed.
+- **The frames an empty failed turn consists of** are measured, on 0.174.0, by T7 (a turn
+  that fails at once with the usage error): the reply to our `turn/start`, `turn/started`,
+  the `userMessage` item (`item/started`, `item/completed`), `error` and `turn/completed`.
+  The same turn also sent frames that name no turn (`thread/status/changed`,
+  `account/rateLimits/updated`) and `thread/readState/changed`, whose turn is only inside
+  its read state; a frame names a turn by `turnId` or `turn.id`. **Every other frame that
+  names the turn, a notification or a request of the harness, keeps it** (no token usage
+  and no diff came in that turn): an item of the model of any kind, on `ModelOutput`'s list
+  (5.2) or not, a delta, a plan or a diff, a request, a notification of no known kind. That
+  is wider than the model's output on purpose: it is work the revert would remove from the
+  thread while its rows stay in the agent's file. Such a turn is not reverted; its message
+  is still to do again, and the try adds one copy of the prompt. The cautious branch: a
+  copy may stay, work is never removed. A frame of the empty turn counted as speaking would
+  stop every revert, and the copies come back; T7 on the real binary holds that the
+  measured turn is reverted.
 - **The facts are not held.** `Unusable` and the turn's end go to the core at once, so the
   message is to do before anything else can happen. What the adapter holds is its own next
   write: **no `turn/start` is written while a revert has no reply**; the one asked for
@@ -4141,7 +4151,7 @@ before the commit is delivered, and the case seen red.
 | T3 | Lines | A request given twice | One `turn/start` (already held by the core's test; here that the adapter is asked once) | — |
 | T5 | Lines | A stop: the reply `{}`; the reply "no active turn to interrupt"; the reply after the turn's end; the `turn/start` reply after its turn has ended | No fact of the stop for the first two (a stop's outcome is given at its write, 4.5); nothing runs again in the last two (the turn named once per id). On the real binary a stop is X2 | The late reply names the turn again |
 | T6 | Lines | A turn with three usage notifications and two diffs; an interrupted and a failed end | The last of each in `TurnEnded`; its `how` `interrupted`, or `finished` with `why: failed` and the error as a notice | Usage read from `turn/completed` |
-| T7 | Real (M12's given); Lines for the reads | The usage error. Lines: `ask(quota)`, then its reply with `ordinaryUsageAllowed` `true`, `false`, null, and an error reply; `ask(sign_in)`; an `account/rateLimits/updated` | `Unusable {reason: quota}` with Codex's text, before the `TurnEnded` of that turn, which is `finished` with `why: failed` and names no reason. `ask(quota)` writes one `account/rateLimits/read` and returns true; `Usable` on `true` alone, no fact for the other three. `ask(sign_in)` writes nothing and returns false. The `updated` notification gives no fact | The reason carried by the turn's end; `Usable` from a window below 100, a reset time that has passed, a refused read or the `updated` notification; a read written without `ask` |
+| T7 | Real (M12's given); Lines for the reads | The usage error. Lines: `ask(quota)`, then its reply with `ordinaryUsageAllowed` `true`, `false`, null, and an error reply; `ask(sign_in)`; an `account/rateLimits/updated` | `Unusable {reason: quota}` with Codex's text, before the `TurnEnded` of that turn, which is `finished` with `why: failed` and names no reason; the turn, of the frames of an empty failed turn only, is reverted (section 10). `ask(quota)` writes one `account/rateLimits/read` and returns true; `Usable` on `true` alone, no fact for the other three. `ask(sign_in)` writes nothing and returns false. The `updated` notification gives no fact | The reason carried by the turn's end; `Usable` from a window below 100, a reset time that has passed, a refused read or the `updated` notification; a read written without `ask` |
 | T11 | Lines, the Codex adapter and the real core of part (h), the clock moved by the test; **built at the merge** | **The look once a minute, on Codex** (8.2). A message's turn fails with the usage error before any item of the model; the minute, three times: the read answers `false`, then is refused, then answers `true`. And the same with a second message to do behind the first | The entry is to do again and stated so; `unusable` then `turn_ended`; no `turn/start` while the note stands. At each minute one `account/rateLimits/read` and nothing else. At `true`: `usable`, and one `turn/start` whose `clientUserMessageId` is the first message's id; the second follows by the ordinary order | A `turn/start` written at a minute for `quota` (tried in the place of asked); the note ended by the timer; the message ended `no_output` or `effect` at the failed turn; a new id for the message written again |
 | T12 | Lines (shapes: M2's and M3's); the adapter's facts with commit 5, the part "through the real core" at the merge | **What ends a message** (5.2; decision 180). The `turn/start` reply, `turn/started` and the echo, then the turn completes with no item of the model. The same, then an `agentMessage` item starts. An item of each kind the adapter's list counts, and a request of ours and the `userMessage` item, which it does not. Two items of one turn | `Echo` names the harness turn of the message; no `ModelOutput` for the echo, the reply or a request. `ModelOutput` at each item of the model; the entry `effect` once, at the first. Through the real core of part (h): the first history ends the entry `not_done`, `no_output`; the second `effect` at the item's start, with the turn | `ModelOutput` given at the echo or at the reply; a message `effect` at its turn's end; the `userMessage` item counted as the model's |
 | T8 | Real (M10's given) | The guide put before a prompt, after a start and after a resume | One `turn/start`; at the stream's receiving end the model's user message is the guide and then the delivery's text unchanged, once | The guide given as `developerInstructions` at a resume |

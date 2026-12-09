@@ -21,8 +21,8 @@ pub(super) struct Turns {
     named: HashSet<String>,
     /// The turn named last: the thread's tip, as far as this start has seen.
     tip: Option<String>,
-    /// The turns in which an item but the user's own started or completed, of any kind:
-    /// never reverted (section 10).
+    /// The turns named by a frame that an empty failed turn does not consist of: never
+    /// reverted (section 10).
     spoke: HashSet<String>,
     /// The turn an error of the list was read for (8.2).
     unusable: Option<String>,
@@ -51,9 +51,25 @@ impl Turns {
         self.named(turn).then(|| Fact::TurnStarted { turn: turn.to_owned() })
     }
 
-    /// An item but the user's own started or completed in `turn`: the revert leaves the turn.
-    pub(super) fn spoke_in(&mut self, turn: &str) {
-        self.spoke.insert(turn.to_owned());
+    /// A notification or a request of the harness: one that names a turn (`turnId`, or
+    /// `turn.id`) and is not of the frames an empty failed turn consists of marks the turn:
+    /// the revert leaves it (section 10).
+    pub(super) fn heard(&mut self, method: &str, params: &Value) {
+        let turn = params.get("turnId").or_else(|| params.pointer("/turn/id")).and_then(Value::as_str);
+        if let Some(turn) = turn.filter(|_| !of_an_empty_turn(method, params)) {
+            self.spoke.insert(turn.to_owned());
+        }
+    }
+}
+
+/// The frames an empty failed turn consists of, as 0.174.0 sent them for a turn that failed
+/// at once with the usage error (T7, section 10): its start, the user's own item, the error
+/// and its end. (The reply to our `turn/start` names it too, and is a reply, not heard.)
+fn of_an_empty_turn(method: &str, params: &Value) -> bool {
+    match method {
+        "turn/started" | "turn/completed" | "error" => true,
+        "item/started" | "item/completed" => params.pointer("/item/type").and_then(Value::as_str) == Some("userMessage"),
+        _ => false,
     }
 }
 

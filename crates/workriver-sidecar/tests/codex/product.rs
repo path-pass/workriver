@@ -248,15 +248,19 @@ pub fn judge_t2(g: &Got, entry: &str) -> Point {
 /// T7, Real (M12's given: the model's stream answers 429 `usage_limit_reached`; no account).
 /// Expected (8.2): `unusable` `quota` at the usage error, before the turn's end; the adapter
 /// reads nothing by itself; at the minute the case gives, one read, refused for want of an
-/// account, which gives no `usable`: the note stands, so the next minute reads again. Red:
-/// `usable` from a refused read; a read before the minute; the turn's end before `unusable`.
+/// account, which gives no `usable`: the note stands, so the next minute reads again. The
+/// turn, of the frames of an empty failed turn only, is reverted (section 10). Red: `usable`
+/// from a refused read; a read before the minute; the turn's end before `unusable`; a frame
+/// of that turn counted as the model's (no revert).
 pub fn t7_usage_limit(case: &Case) {
     let script: stream::Script = Box::new(|_c: &Call| Reply::Status(429, json!({"error": {"type": "usage_limit_reached", "message": "scripted quota", "resets_at": 1900000000, "plan_type": "plus"}})));
     let (_s, home) = run_stream(case, script, "", "", "");
     let mut p = Product::start(case, &home, launch(case, &home, 1, None, None), &home.root.join("output.sqlite"));
     p.needs("up", |g| g.rows.iter().any(|r| r.kind == "launch"));
     prompted(&mut p, "act-t7", "hello");
-    p.until(WINDOW, |g| reply_to(g, "thread/revert").is_some());
+    // The turn fails at once and consists of the frames of an empty turn (section 10): it is
+    // reverted, and the case cannot go on without the revert's reply.
+    p.needs("the revert of the empty failed turn", |g| reply_to(g, "thread/revert").is_some());
     p.input(Input::Timer(Timer::Minute));
     p.until(WINDOW, |g| first_reply_to(g, "account/rateLimits/read").is_some());
     p.input(Input::Timer(Timer::Minute));

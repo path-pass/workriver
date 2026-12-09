@@ -125,8 +125,16 @@ impl Adapter for Codex {
         };
         match wire::frame(&v) {
             Some(Frame::Reply { id, result }) => self.reply(id, result, &v, out),
-            Some(Frame::Notification { method, params }) => self.notification(method, params, &v, out),
-            Some(Frame::Request) | None => vec![other(v.clone())],
+            Some(Frame::Notification { method, params }) => {
+                self.turns.heard(method, params);
+                self.notification(method, params, &v, out)
+            }
+            Some(Frame::Request) => {
+                let (method, params) = (v["method"].as_str().unwrap_or_default(), &v["params"]);
+                self.turns.heard(method, params);
+                vec![other(v.clone())]
+            }
+            None => vec![other(v.clone())],
         }
     }
 

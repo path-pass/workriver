@@ -762,6 +762,53 @@ fn a_reverted_turn_s_id_names_nothing_any_more() {
     assert_eq!(spans(&l), before + 1, "a turn of its own runs");
 }
 
+/// Section 10 (Lines): a turn is reverted only when it consists of the frames an empty failed
+/// turn consists of, as 0.174.0 sent them in T7 (the reply, `turn/started`, the `userMessage`
+/// item, `error`, `turn/completed`, and frames that name no turn: `thread/status/changed`,
+/// `account/rateLimits/updated`, `thread/readState/changed`). Any other frame that names the
+/// turn keeps it: a plan update, a diff, a delta, a token usage update, a request of the
+/// harness, a notification of no known kind. Red: a turn reverted with one of these in it; the
+/// measured empty turn not reverted.
+#[test]
+fn a_turn_with_any_frame_but_an_empty_turn_s_is_never_reverted() {
+    let request = json!({"id": 77, "method": "item/commandExecution/requestApproval", "params": {"threadId": "th1", "turnId": "t1", "itemId": "c"}});
+    let frames = [
+        nf("turn/plan/updated", json!({"threadId": "th1", "turnId": "t1", "plan": []})),
+        nf("turn/diff/updated", json!({"threadId": "th1", "turnId": "t1", "diff": ""})),
+        nf("item/agentMessage/delta", json!({"threadId": "th1", "turnId": "t1", "itemId": "m", "delta": "h"})),
+        nf("thread/tokenUsage/updated", json!({"threadId": "th1", "turnId": "t1", "tokenUsage": {}})),
+        request,
+        nf("x/unknown", json!({"threadId": "th1", "turnId": "t1"})),
+    ];
+    for frame in frames {
+        let mut l = rig(launch(None, None));
+        l.up(VERSION);
+        l.prompt("p1", "hello");
+        l.started_as("t1");
+        l.line(echo("started", "p1", "t1"));
+        l.line(frame.clone());
+        l.line(error_of("t1", usage_limit()));
+        l.line(failed_with("t1", usage_limit()));
+        assert!(l.calls("thread/revert").is_empty(), "{frame}");
+        assert_eq!(l.state("p1"), "todo", "{frame}: still to do again");
+    }
+    // The turn as 0.174.0 sent it.
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    l.prompt("p1", "hello");
+    l.started_as("t1");
+    l.line(nf("thread/status/changed", json!({"threadId": "th1", "status": {"type": "active", "activeFlags": []}})));
+    l.line(started("t1"));
+    l.line(echo("started", "p1", "t1"));
+    l.line(echo("completed", "p1", "t1"));
+    l.line(nf("account/rateLimits/updated", json!({"rateLimits": {"limitId": "codex"}})));
+    l.line(nf("thread/status/changed", json!({"threadId": "th1", "status": {"type": "systemError"}})));
+    l.line(error_of("t1", usage_limit()));
+    l.line(nf("thread/readState/changed", json!({"threadId": "th1", "readState": {"firstUnread": {"turnId": "t1", "type": "turn"}}})));
+    l.line(failed_with("t1", usage_limit()));
+    assert_eq!(l.calls("thread/revert").len(), 1, "the measured empty turn is reverted");
+}
+
 /// A turn in which the model began an item is never reverted, whatever its error: the output
 /// stays in the thread. Red: a revert of a turn with output.
 #[test]
