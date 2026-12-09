@@ -326,7 +326,9 @@ async fn with_files(mut m: Multipart) -> Result<(PostIn, Sent), Refusal> {
 /// own budget (`answer::POST_BUDGET`). The files' bytes are stored before the post's unit;
 /// answers the message as the caller reads it.
 async fn write(State(e): State<Arc<Entry>>, called: Called, request: Request) -> Answer {
-    let multipart = request.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|t| t.starts_with("multipart/form-data"));
+    // The media type alone, whole and in any case (RFC 9110 8.3.1); its boundary is the
+    // multipart reader's.
+    let multipart = request.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|t| t.split(';').next().is_some_and(|m| m.trim().eq_ignore_ascii_case("multipart/form-data")));
     let (p, sent) = if multipart {
         let m = Multipart::from_request(request, &()).await.map_err(|r| Refusal::invalid("http.bad_body", format!("the post's parts cannot be read: {r}")))?;
         with_files(m).await?

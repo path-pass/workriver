@@ -3734,6 +3734,23 @@ fn a_draft_posts_its_files_once_and_a_post_of_files_has_a_text() {
     assert_eq!(refused(other.into_bytes()), "http.bad_part");
 }
 
+/// A post with files is told by its media type, `multipart/form-data`, compared whole and in
+/// any case (RFC 9110 8.3.1); the boundary is the multipart reader's.
+#[test]
+fn a_post_with_files_is_told_by_its_media_type_in_any_case() {
+    let (fx, s, user) = served();
+    let place = format!("project:{}", fx.w.project.as_str());
+    let body = multipart(Some(&json!({"place": place, "text": "cased"})), &[("a.txt", b"a")]);
+    for ct in [format!("Multipart/Form-Data; boundary={BOUNDARY}"), format!("MULTIPART/form-DATA;boundary={BOUNDARY}")] {
+        let a = send(s.port, "/api/chat/post", &user, &ct, &body);
+        assert_eq!(a.status, 200, "{ct}: {}", a.body);
+        assert_eq!(a.json()["message"]["attachments"].as_array().unwrap().len(), 1, "{ct}");
+    }
+    // A type that only begins so is not it: the body is read as the JSON post it is not.
+    let a = send(s.port, "/api/chat/post", &user, &format!("multipart/form-datax; boundary={BOUNDARY}"), &body);
+    assert_eq!((a.status, a.code()), (422, "http.bad_body".to_string()), "{}", a.body);
+}
+
 /// A post refused leaves its bytes, which no row names, nobody reads, and the next start
 /// removes (page.md 21.2).
 #[test]
