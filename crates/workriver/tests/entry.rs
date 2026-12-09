@@ -3562,3 +3562,183 @@ fn the_start_removes_the_attachments_no_row_names() {
     assert!(!dir.join(lost.sha256()).exists(), "{}", s.log());
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
 }
+
+/// One request with `body` as it is, of type `content_type`, as a page's script sends it.
+fn send(port: u16, path: &str, token: &str, content_type: &str, body: &[u8]) -> Answer {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+    let head = format!("POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+    s.write_all(head.as_bytes()).unwrap();
+    s.write_all(body).unwrap();
+    let mut raw = Vec::new();
+    s.read_to_end(&mut raw).unwrap();
+    parse(&raw)
+}
+
+const BOUNDARY: &str = "wrPartBoundary7MA4YWxk";
+
+/// A post with files as the page sends it (page.md 14.2): the part `post`, then a part
+/// `file` per file.
+fn multipart(post: Option<&Value>, files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut b = Vec::new();
+    if let Some(p) = post {
+        write!(b, "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"post\"\r\nContent-Type: application/json\r\n\r\n{p}\r\n").unwrap();
+    }
+    for (name, bytes) in files {
+        write!(b, "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\nContent-Type: application/x-claimed-by-the-browser\r\n\r\n").unwrap();
+        b.extend_from_slice(bytes);
+        b.extend_from_slice(b"\r\n");
+    }
+    write!(b, "--{BOUNDARY}--\r\n").unwrap();
+    b
+}
+
+fn post_files(port: u16, token: &str, post: &Value, files: &[(&str, &[u8])]) -> Answer {
+    send(port, "/api/chat/post", token, &format!("multipart/form-data; boundary={BOUNDARY}"), &multipart(Some(post), files))
+}
+
+/// The attachment rows of `message`, as the store holds them: id, name, mime, size, sha256.
+fn rows_of(fx: &Fx, message: &str) -> Vec<(String, String, String, i64, String)> {
+    store(fx)
+        .prepare("SELECT id, name, mime, size, sha256 FROM attachment WHERE message_id = ?1 ORDER BY no")
+        .unwrap()
+        .query_map([message], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+fn files_on_disk(fx: &Fx) -> BTreeSet<String> {
+    std::fs::read_dir(workriver::files::dir(&fx.data)).map(|d| d.map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default()
+}
+
+/// W22, W23, T18, T19 with files (W32, T20, page.md 21.2 "Writes"): each post's files are its
+/// rows, in the order sent, typed by their names; R16 reads each by its message's right
+/// alone, for the user, a worker of that intent, a worker of another intent and a blind
+/// reviewer (rule 1), and a row of the same bytes under another message needs that message's
+/// right (permissions.md 8, substitution).
+#[test]
+fn a_posts_files_are_read_by_whoever_reads_its_message() {
+    let (fx, s, user) = served();
+    let i = fx.team.intent.as_str();
+    let text = |m: &Value| m["message"]["id"].as_str().unwrap().to_string();
+    // The user's, in the intent's channel: the type is the name's, never the browser's.
+    let mine = text(&ok(post_files(s.port, &user, &json!({"place": format!("intent:{i}"), "text": "see these"}), &[("shot.png", b"PNG-ish bytes"), ("notes.md", b"# notes")])));
+    let rows = rows_of(&fx, &mine);
+    assert_eq!(rows.iter().map(|r| (r.1.as_str(), r.2.as_str(), r.3)).collect::<Vec<_>>(), vec![("shot.png", "image/png", 13), ("notes.md", "text/markdown", 7)]);
+    // The blind reviewer's, in its thread (T19, T20).
+    let root: String = store(&fx).query_row("SELECT thread_root FROM task WHERE id = ?1", [fx.blind_task.as_str()], |r| r.get(0)).unwrap();
+    let blind = text(&ok(post_files(s.port, &fx.blind, &json!({"place": format!("intent:{i}"), "root": root, "to": "teamlead", "text": "my log"}), &[("review.log", b"blind's log")])));
+    // A worker of the other intent, in its own channel, with the bytes of the user's picture:
+    // a row of its own, the one file.
+    let o = fx.other.intent.as_str();
+    let theirs = text(&ok(post_files(s.port, &fx.other_worker, &json!({"place": format!("intent:{o}"), "to": "teamlead", "text": "same picture"}), &[("copy.png", b"PNG-ish bytes")])));
+    let (pic, md, log, copy) = (&rows[0], &rows[1], &rows_of(&fx, &blind)[0], &rows_of(&fx, &theirs)[0]);
+    assert_eq!(copy.4, pic.4, "the same bytes");
+    assert_ne!(copy.0, pic.0, "two rows");
+    assert_eq!(files_on_disk(&fx), [pic.4.clone(), md.4.clone(), log.4.clone()].into_iter().collect(), "one file each");
+
+    let read = |token: &str, id: &str| get(s.port, &format!("/api/attachments/{id}"), token);
+    let a = read(&user, &pic.0);
+    assert_eq!((a.status, a.body.as_str()), (200, "PNG-ish bytes"));
+    assert_eq!((a.header("content-type"), a.header("content-length"), a.header("x-content-type-options"), a.header("content-security-policy")), (Some("image/png"), Some("13"), Some("nosniff"), Some("sandbox")));
+    assert_eq!(read(&user, &md.0).header("content-type"), Some("text/markdown"));
+    // Who reads which, by its message's right (R14): the user all; the intent's worker its
+    // intent's, threads too; the blind reviewer its thread alone; the other intent's worker
+    // its own row, never the user's of the same bytes.
+    let cases: [(&str, &str, &String, u16); 12] = [
+        ("user", &user, &log.0, 200),
+        ("user", &user, &copy.0, 200),
+        ("worker", &fx.worker, &pic.0, 200),
+        ("worker", &fx.worker, &log.0, 200),
+        ("worker", &fx.worker, &copy.0, 403),
+        ("blind", &fx.blind, &log.0, 200),
+        ("blind", &fx.blind, &pic.0, 403),
+        ("blind", &fx.blind, &copy.0, 403),
+        ("other", &fx.other_worker, &copy.0, 200),
+        ("other", &fx.other_worker, &pic.0, 403),
+        ("other", &fx.other_worker, &log.0, 403),
+        ("manager", &fx.manager, &pic.0, 200),
+    ];
+    for (who, token, id, status) in cases {
+        let a = read(token, id);
+        assert_eq!(a.status, status, "{who} reading {id}: {}", a.body);
+        if status == 403 {
+            assert_eq!((a.code(), a.json()["refused"]["params"]["row"].clone()), ("chat.out_of_scope".to_string(), json!("R14")), "{who}: {}", a.body);
+        }
+    }
+    let nobody = read(&user, workriver::ids::AttachmentId::new().as_str());
+    assert_eq!((nobody.status, nobody.code()), (404, "files.not_here".to_string()));
+    // The hash names nothing.
+    assert_eq!(read(&user, &pic.4).status, 422);
+}
+
+/// The same draft again is the same message, its files once (page.md 21.2); a post of files
+/// may have no text (the user is asked; until then, allowed), one of neither is refused; a
+/// post's parts are `post` and `file`, each file named.
+#[test]
+fn a_draft_posts_its_files_once_and_a_post_of_files_needs_no_text() {
+    let (fx, s, user) = served();
+    let place = format!("project:{}", fx.w.project.as_str());
+    let draft = workriver::ids::DraftId::new();
+    let body = json!({"place": place, "text": "twice", "draft": draft.as_str()});
+    let first = ok(post_files(s.port, &user, &body, &[("a.txt", b"first")]))["message"]["id"].clone();
+    let again = ok(post_files(s.port, &user, &body, &[("b.txt", b"second"), ("c.txt", b"third")]))["message"]["id"].clone();
+    assert_eq!(first, again);
+    let rows = rows_of(&fx, first.as_str().unwrap());
+    assert_eq!(rows.iter().map(|r| r.1.as_str()).collect::<Vec<_>>(), vec!["a.txt"], "its files once");
+    let only = ok(post_files(s.port, &user, &json!({"place": place, "text": ""}), &[("only.png", b"picture")]));
+    assert_eq!((only["message"]["text"].clone(), rows_of(&fx, only["message"]["id"].as_str().unwrap()).len()), (json!(""), 1));
+    let none = post(s.port, "/api/chat/post", &user, &json!({"place": place, "text": " "}));
+    assert_eq!((none.status, none.code()), (422, "chat.empty_text".to_string()));
+    let ct = format!("multipart/form-data; boundary={BOUNDARY}");
+    let refused = |body: Vec<u8>| send(s.port, "/api/chat/post", &user, &ct, &body).code();
+    assert_eq!(refused(multipart(None, &[("x.txt", b"x")])), "http.no_post");
+    assert_eq!(refused(multipart(Some(&json!({"place": place, "text": "t"})), &[("", b"x")])), "http.file_without_name");
+    let one = multipart(Some(&json!({"place": place, "text": "t"})), &[]);
+    let end = format!("--{BOUNDARY}--\r\n").len();
+    let two = [&one[..one.len() - end], &one[..]].concat();
+    assert_eq!(refused(two), "http.two_posts");
+    let other = format!("--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"other\"\r\n\r\nx\r\n--{BOUNDARY}--\r\n");
+    assert_eq!(refused(other.into_bytes()), "http.bad_part");
+}
+
+/// A post refused leaves its bytes, which no row names, nobody reads, and the next start
+/// removes (page.md 21.2).
+#[test]
+fn a_refused_posts_bytes_are_gone_at_the_next_start() {
+    let (fx, s, _user) = served();
+    let o = fx.other.intent.as_str();
+    let r = post_files(s.port, &fx.worker, &json!({"place": format!("intent:{o}"), "to": "teamlead", "text": "not my intent"}), &[("x.txt", b"refused bytes")]);
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert_eq!(store(&fx).query_row("SELECT COUNT(*) FROM attachment", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    assert_eq!(files_on_disk(&fx).len(), 1, "written before the unit");
+    drop(s);
+    let s = Serve::start(&fx.data);
+    assert!(files_on_disk(&fx).is_empty(), "{}", s.log());
+}
+
+/// The post's route has its own budget (`POST_BUDGET`), every other route keeps 1 MiB: a post
+/// of 2 MiB of files is taken, a project of 2 MiB is not, and a post declared past the
+/// budget is refused before its body is read, in the API's shape.
+#[test]
+fn a_post_has_its_own_budget() {
+    let (fx, s, user) = served();
+    let place = format!("project:{}", fx.w.project.as_str());
+    let big = vec![b'x'; 2 << 20];
+    let m = ok(post_files(s.port, &user, &json!({"place": place, "text": "a large log"}), &[("big.log", &big)]));
+    assert_eq!(rows_of(&fx, m["message"]["id"].as_str().unwrap())[0].3, 2 << 20);
+    // A body declared larger than its route takes is refused at its head, before it is sent.
+    let declared = |path: &str, len: usize| {
+        let mut c = TcpStream::connect(("127.0.0.1", s.port)).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+        write!(c, "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {user}\r\nContent-Type: multipart/form-data; boundary={BOUNDARY}\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n", s.port).unwrap();
+        let mut raw = Vec::new();
+        c.read_to_end(&mut raw).unwrap();
+        let a = parse(&raw);
+        (a.status, a.code())
+    };
+    assert_eq!(declared("/api/projects", big.len()), (413, "http.body_too_large".to_string()), "every other route keeps 1 MiB");
+    let (most, _) = workriver::http::answer::POST_BUDGET;
+    assert_eq!(declared("/api/chat/post", most + 1), (413, "http.body_too_large".to_string()));
+}

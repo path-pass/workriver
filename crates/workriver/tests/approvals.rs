@@ -246,7 +246,7 @@ fn w22_the_user_s_post_reaches_the_agent_s_harness_once_per_draft() {
     let t = up();
     let x = t.x();
     let place = workriver_chat::Place::main(workriver_chat::Channel::Intent(t.crew.team.intent.clone()));
-    let p = inputs::Post { place, to: Some(workriver_chat::Recipient::Agent(x.clone())), text: "look at the login page".into(), draft: Some(workriver::ids::DraftId::new()) };
+    let p = inputs::Post { place, to: Some(workriver_chat::Recipient::Agent(x.clone())), text: "look at the login page".into(), draft: Some(workriver::ids::DraftId::new()), files: Vec::new() };
     let w = &t.k.w;
     let m = inputs::post(w.n.b, w.n.chat, &w.user, &p).unwrap();
     t.tell(Event::Changed);
