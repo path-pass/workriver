@@ -8,6 +8,7 @@ use workriver_unit::{Fault, FaultKind};
 
 use crate::agents::{Agent, AgentState};
 use crate::delivery::{Kind, State, Timed, reason};
+use crate::ids::AgentId;
 
 /// Section 9's words, one per state of a delivery.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,11 +69,15 @@ pub enum TakeBack {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Said {
     pub kind: Kind,
+    /// The agent the row is delivered to (a message to a role names one): whose state stands
+    /// beside it, and whose output the page links to when it cannot be confirmed.
+    pub agent: AgentId,
     pub word: Word,
     pub reason: Option<String>,
     pub beside: Option<Beside>,
     /// Since when it waits (`waiting`) or is in progress (`begun`): the row's time, shown as
-    /// how long (page.md 14.3: counted on the page).
+    /// how long (page.md 14.3: counted on the page). When it cannot be confirmed (`unknown`),
+    /// since when its agent's output is to be looked at: when it was begun, if it was.
     pub since: Option<String>,
     pub take_back: Option<TakeBack>,
 }
@@ -109,10 +114,10 @@ pub fn said(t: &Timed, place: Option<u32>, agent: &Agent, own: bool, void: bool)
             Some(reason::REFUSED | reason::NO_OUTPUT) => (Word::DidNotTakeEffect, None, None, late),
             _ => (Word::NotDeliveredEnded, None, None, late),
         },
-        State::Unknown => (Word::CannotBeConfirmed, Some(Beside::Agent { state: agent.state, started: agent.generation > 0 }), None, late),
+        State::Unknown => (Word::CannotBeConfirmed, Some(Beside::Agent { state: agent.state, started: agent.generation > 0 }), t.begun_at.clone(), late),
         State::TakenBack => (Word::TakenBack, None, None, None),
     };
-    Ok(Said { kind: d.kind, word, reason: d.reason.clone(), beside, since, take_back })
+    Ok(Said { kind: d.kind, agent: d.agent.clone(), word, reason: d.reason.clone(), beside, since, take_back })
 }
 
 #[cfg(test)]
@@ -122,7 +127,7 @@ mod tests {
     use super::*;
     use crate::agents::{By, RoleScope, Start};
     use crate::delivery::{Delivery, Origin, Sender};
-    use crate::ids::{AgentId, Fresh, IntentId, ProjectId, ThingId};
+    use crate::ids::{Fresh, IntentId, ProjectId, ThingId};
 
     fn agent(state: AgentState, generation: u32) -> Agent {
         Agent {
@@ -220,8 +225,12 @@ mod tests {
             assert_eq!(s.take_back, late, "{state:?}");
             assert_eq!(said(&r, None, &a, true, false).unwrap().take_back, None, "{state:?}: nothing asked, nothing offered");
         }
-        let unknown = said(&row(&a, Kind::Message, 1000, 1, State::Unknown, None), None, &a, false, false).unwrap();
-        assert_eq!(unknown.beside, Some(Beside::Agent { state: AgentState::Idle, started: true }), "the agent's state beside it");
+        // Cannot be confirmed: the agent's present state beside it, and where to look, its
+        // output since the row was begun.
+        let mut r = row(&a, Kind::Message, 1000, 1, State::Unknown, None);
+        r.begun_at = Some("b1".into());
+        let unknown = said(&r, None, &a, false, false).unwrap();
+        assert_eq!((unknown.beside, unknown.agent, unknown.since.as_deref()), (Some(Beside::Agent { state: AgentState::Idle, started: true }), a.id.clone(), Some("b1")));
     }
 
     #[test]

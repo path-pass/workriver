@@ -3086,7 +3086,7 @@ fn the_user_reads_what_became_of_each_message_sent_to_an_agent() {
     };
     let mine = said(&w.user);
     let waiting = |n: Option<Said>| n.expect("a delivery").since;
-    let message = |word, beside, since, take_back| Some(Said { kind: workriver::delivery::Kind::Message, word, reason: None, beside, since, take_back });
+    let message = |word, beside, since, take_back| Some(Said { kind: workriver::delivery::Kind::Message, agent: worker.id.clone(), word, reason: None, beside, since, take_back });
     assert_eq!(
         mine,
         vec![
@@ -3130,7 +3130,7 @@ fn a_messages_delivery_is_served_to_the_user_alone() {
     let path = format!("/api/chat?place=intent:{}", fx.team.intent.as_str());
     let of = |token: &str| ok(get(s.port, &path, token))["messages"].as_array().unwrap().iter().find(|m| m["id"] == json!(sent[0].as_str())).cloned().expect("in its channel");
     let mine = of(&user)["delivery"].clone();
-    assert_eq!((mine["kind"].clone(), mine["word"].clone(), mine["take_back"].clone()), (json!("message"), json!("not_delivered"), json!("offered")), "{mine}");
+    assert_eq!((mine["kind"].clone(), mine["agent"].clone(), mine["word"].clone(), mine["take_back"].clone()), (json!("message"), json!(fx.worker_id.as_str()), json!("not_delivered"), json!("offered")), "{mine}");
     assert!(mine["since"].is_string() && mine["beside"]["kind"].is_string(), "{mine}");
     // A message named twice is answered twice, each with its delivery.
     let m = sent[0].as_str();

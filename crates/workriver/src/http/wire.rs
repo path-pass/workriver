@@ -327,7 +327,7 @@ fn said(s: &Said) -> Value {
         Beside::Unusable { reason, since } => json!({"kind": "unusable", "reason": reason, "since_ms": ms(since)}),
         Beside::Place(n) => json!({"kind": "place", "place": n}),
     });
-    json!({"kind": s.kind.code(), "word": s.word.code(), "reason": s.reason, "beside": beside, "since": s.since, "take_back": s.take_back.map(|t| word(&t))})
+    json!({"kind": s.kind.code(), "agent": s.agent.as_str(), "word": s.word.code(), "reason": s.reason, "beside": beside, "since": s.since, "take_back": s.take_back.map(|t| word(&t))})
 }
 
 /// An intent's tasks counted by state (R7): each state it has, by its word.
@@ -409,7 +409,7 @@ mod tests {
     fn a_harness_that_cannot_be_used_says_since_when_in_milliseconds() {
         use crate::views::said::Word;
         let since = std::time::UNIX_EPOCH + std::time::Duration::from_secs(7);
-        let s = Said { kind: crate::delivery::Kind::Message, word: Word::NotDelivered, reason: None, beside: Some(Beside::Unusable { reason: "quota".into(), since }), since: Some("t".into()), take_back: None };
+        let s = Said { kind: crate::delivery::Kind::Message, agent: ids::AgentId::parse("0193a000-0000-7000-8000-00000000000a").unwrap(), word: Word::NotDelivered, reason: None, beside: Some(Beside::Unusable { reason: "quota".into(), since }), since: Some("t".into()), take_back: None };
         let got = said(&s);
         assert_eq!((got["beside"].clone(), got["since"].clone()), (json!({"kind": "unusable", "reason": "quota", "since_ms": 7000}), json!("t")));
     }
