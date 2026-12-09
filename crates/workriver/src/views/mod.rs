@@ -206,7 +206,7 @@ pub struct TaskParts {
 
 pub fn task(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, c: &Caller<'_, Sqlite>, id: &TaskId) -> Result<TaskParts, Error> {
     let detail = work::show_task(b, view, others, c, id)?;
-    let answers = if detail.task.kind == work::Kind::Gate { card(inputs::gate_answers(b, view, c, id))? } else { None };
+    let answers = if detail.task.kind == work::Kind::Gate { part(inputs::gate_answers(b, view, c, id))? } else { None };
     Ok(TaskParts { detail, answers })
 }
 
@@ -234,7 +234,8 @@ pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, 
             let approval = match message.record.as_ref().filter(|r| r.kind == "approval") {
                 Some(r) => {
                     let id = ApprovalId::parse(&r.id).map_err(|_| Fault::new(FaultKind::Broken, format!("message {}: the request it shows is named {:?}", message.id, r.id)))?;
-                    card(inputs::show_approval(b, view, c, &id))?
+                    // Written in its card's unit: a request missing is a fault, not an absence.
+                    part(inputs::show_approval(b, view, c, &id))?
                 }
                 None => None,
             };
