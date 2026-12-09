@@ -1186,6 +1186,79 @@ fn a1_an_absent_list_is_a_file_s_four_and_an_unknown_decision_is_other() {
     assert_eq!(l.replies(), [json!({"id": 2, "result": {"decision": new}})]);
 }
 
+/// A network amendment of the 0.174.0 schema (`applyNetworkPolicyAmendment`, its
+/// `NetworkPolicyAmendment {host, action}`), for `action` on `host`.
+fn network(action: &str, host: &str) -> Value {
+    json!({"applyNetworkPolicyAmendment": {"network_policy_amendment": {"host": host, "action": action}}})
+}
+
+/// The ids of request row `r`'s options.
+fn option_ids(r: &Value) -> Vec<String> {
+    r["options"].as_array().unwrap().iter().map(|o| o["id"].as_str().unwrap().to_owned()).collect()
+}
+
+/// A1 (Lines; the 0.174.0 schema: "a persistent network policy rule (allow/deny) for this
+/// host"). A network amendment's id says its action, from the frame: `amend_network_allow`,
+/// `amend_network_deny`; the option chosen is the payload written, to the bytes. 0.174.0's own
+/// list offers at most the allow (codex-rs/protocol/src/approvals.rs at rust-v0.174.0,
+/// `default_available_decisions`), and no case triggered it (M16); the deny alone and the two
+/// together are scripted from the schema, which 0.174.0 does not send. Red: one id for both
+/// actions, so that choosing the deny writes the allow.
+#[test]
+fn a1_a_network_amendment_s_id_says_its_action() {
+    let (allow, deny) = (network("allow", "example.com"), network("deny", "example.com"));
+    for (list, want) in [(json!(["accept", allow.clone(), "cancel"]), vec!["accept", "amend_network_allow", "cancel"]), (json!(["accept", deny.clone(), "cancel"]), vec!["accept", "amend_network_deny", "cancel"])] {
+        let mut l = rig(launch(None, None));
+        l.running("t1");
+        l.line(command_rq(7, "t1", Some(list.clone())));
+        assert_eq!(option_ids(&l.requests()[0]), want);
+        l.answer("a", l.seq(0), want[1]);
+        assert_eq!(l.replies(), [json!({"id": 7, "result": {"decision": list[1]}})]);
+    }
+    // Both in one list: each option chosen writes its own payload.
+    for (option, payload) in [("amend_network_allow", &allow), ("amend_network_deny", &deny)] {
+        let mut l = rig(launch(None, None));
+        l.running("t1");
+        l.line(command_rq(7, "t1", Some(json!(["accept", allow.clone(), deny.clone(), "cancel"]))));
+        assert_eq!(option_ids(&l.requests()[0]), ["accept", "amend_network_allow", "amend_network_deny", "cancel"]);
+        l.answer("a", l.seq(0), option);
+        let written: Vec<Value> = l.r.written.iter().map(|(v, _)| v.clone()).filter(|v| v.get("method").is_none()).collect();
+        assert_eq!(written, [json!({"id": 7, "result": {"decision": payload}})], "{option}");
+        assert_eq!(written[0]["result"]["decision"]["applyNetworkPolicyAmendment"]["network_policy_amendment"]["action"], option.trim_start_matches("amend_network_"));
+    }
+}
+
+/// A command approval with an unreadable list, refused as R1 at the adapter (5.5): an error
+/// reply in the step of its line, the frame whole in an `other` row, a notice; no request,
+/// the agent not `blocked`.
+fn refused_at_once(l: &mut Lines, frame: Value) {
+    let effects = l.line(frame.clone());
+    let wrote: Vec<Value> = effects.iter().filter_map(|e| match e {
+        Effect::Write { bytes, .. } => Some(serde_json::from_slice::<Value>(bytes).unwrap()),
+        _ => None,
+    }).collect();
+    assert_eq!(wrote.len(), 1, "{frame}");
+    assert_eq!(wrote[0]["id"], frame["id"], "{frame}");
+    assert!(wrote[0]["error"]["message"].is_string(), "{frame}: an error");
+    assert!(l.requests().is_empty(), "{frame}: no card");
+    assert!(l.rows("other").iter().any(|r| r.body["native"] == frame), "{frame}: the frame whole");
+    assert!(l.notices().iter().any(|b| b["show"] == true), "{frame}: a notice the user sees");
+    assert_eq!(l.last_state(), "working", "{frame}");
+}
+
+/// A1 (Lines; scripted from the schema, whose list has no rule against it): a list in which
+/// two options have one id is malformed: refused, no card. Two of one string, two network
+/// amendments of one action for two hosts, and an amendment whose action is neither of the
+/// schema's two. Red: a card whose second option of an id answers with the first's payload.
+#[test]
+fn a1_two_options_of_one_id_are_refused() {
+    for list in [json!(["accept", "accept", "cancel"]), json!(["accept", network("allow", "a.example"), network("allow", "b.example")]), json!(["accept", network("maybe", "example.com")]), json!(["accept", {"applyNetworkPolicyAmendment": {}}])] {
+        let mut l = rig(launch(None, None));
+        l.running("t1");
+        refused_at_once(&mut l, command_rq(7, "t1", Some(list)));
+    }
+}
+
 /// A2 (Lines; M14's and M15's shapes). A file approval offers its four; a permissions approval
 /// offers `grant_turn`, `grant_session`, `deny`, whose answers are `{permissions, scope}` as
 /// 5.5 has them. Red: a deny that grants what was asked; a scope lost.

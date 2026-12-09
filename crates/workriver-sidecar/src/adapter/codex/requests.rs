@@ -38,14 +38,13 @@ impl Kind {
 }
 
 /// workriver's ids of Codex's decisions (5.5), by the decision's name: its string, or the one key
-/// of its object.
+/// of its object. A network amendment's id is its action's as well ([`offers`]).
 const DECISIONS: &[(&str, &str)] = &[
     ("accept", "accept"),
     ("acceptForSession", "accept_session"),
     ("decline", "decline"),
     ("cancel", "cancel"),
     ("acceptWithExecpolicyAmendment", "amend_exec_policy"),
-    ("applyNetworkPolicyAmendment", "amend_network"),
 ];
 
 /// A file's four, and a command's when its request lists none (5.5: the schema's word alone).
@@ -53,22 +52,32 @@ const FOUR: [&str; 4] = ["accept", "acceptForSession", "decline", "cancel"];
 
 /// The options of a request that lists `decisions`, each with its payload as it came; one
 /// workriver has no id for is `other:<n>`, n from 1 in the order offered, labelled with
-/// Codex's own name of it.
-fn offers(decisions: &[Value]) -> Vec<Offer> {
+/// Codex's own name of it. An option's id says what its payload does, since the page words an
+/// option by its id alone: a network amendment's is `amend_network_` and its action, `allow`
+/// or `deny` (the schema's `NetworkPolicyRuleAction`). None, for a list the card cannot show
+/// as it is: an amendment with no such action, or two options of one id.
+fn offers(decisions: &[Value]) -> Option<Vec<Offer>> {
     let mut n = 0;
-    decisions
-        .iter()
-        .map(|d| {
-            let name = d.as_str().map(str::to_owned).or_else(|| d.as_object().and_then(|o| o.keys().next().cloned())).unwrap_or_else(|| d.to_string());
-            match DECISIONS.iter().find(|(c, _)| *c == name) {
-                Some((_, id)) => Offer { id: (*id).into(), label: None, payload: d.clone() },
-                None => {
-                    n += 1;
-                    Offer { id: format!("other:{n}"), label: Some(name), payload: d.clone() }
-                }
+    let mut out: Vec<Offer> = Vec::new();
+    for d in decisions {
+        let name = d.as_str().map(str::to_owned).or_else(|| d.as_object().and_then(|o| o.keys().next().cloned())).unwrap_or_else(|| d.to_string());
+        let offer = if name == "applyNetworkPolicyAmendment" {
+            match d.pointer("/applyNetworkPolicyAmendment/network_policy_amendment/action").and_then(Value::as_str) {
+                Some(action @ ("allow" | "deny")) => Offer { id: format!("amend_network_{action}"), label: None, payload: d.clone() },
+                _ => return None,
             }
-        })
-        .collect()
+        } else if let Some((_, id)) = DECISIONS.iter().find(|(c, _)| *c == name) {
+            Offer { id: (*id).into(), label: None, payload: d.clone() }
+        } else {
+            n += 1;
+            Offer { id: format!("other:{n}"), label: Some(name), payload: d.clone() }
+        };
+        if out.iter().any(|o| o.id == offer.id) {
+            return None;
+        }
+        out.push(offer);
+    }
+    Some(out)
 }
 
 fn text(params: &Value, key: &str) -> Option<String> {
@@ -107,11 +116,13 @@ impl Codex {
             "item/commandExecution/requestApproval" => {
                 let listed = params.get("availableDecisions").and_then(Value::as_array).cloned();
                 let decisions = listed.unwrap_or_else(|| FOUR.iter().map(|d| json!(d)).collect());
-                (Kind::Command, offers(&decisions), None, text(params, "command").unwrap_or_default(), text(params, "reason"))
+                let Some(options) = offers(&decisions) else { return refuse(id, method, native, "a list of decisions it cannot show", out) };
+                (Kind::Command, options, None, text(params, "command").unwrap_or_default(), text(params, "reason"))
             }
             "item/fileChange/requestApproval" => {
                 let decisions: Vec<Value> = FOUR.iter().map(|d| json!(d)).collect();
-                (Kind::File, offers(&decisions), None, text(params, "reason").unwrap_or_default(), text(params, "reason"))
+                let options = offers(&decisions).expect("the four have four ids");
+                (Kind::File, options, None, text(params, "reason").unwrap_or_default(), text(params, "reason"))
             }
             "item/permissions/requestApproval" => {
                 let asked = params.get("permissions").cloned().unwrap_or(Value::Null);

@@ -962,7 +962,8 @@ still answerable.
   that holds it has come, [services.md](services.md) 8.1).
 - **Options**: exactly those the harness offered, in its order, with the page's words for
   workriver's ids (accept, accept for this session, decline, cancel, amend the exec policy,
-  amend the network rule, grant for this turn, grant for this session, deny); an
+  allow this host from now on, deny this host from now on, grant for this turn, grant for
+  this session, deny; sidecar.md 5.5: an id says what its payload does); an
   `other:<n>` with the harness's own label. An amendment's payload under its button, as it
   came.
 - **An answer is a delivery** (order number 300; inputs.md 2.3). **Every answer written is

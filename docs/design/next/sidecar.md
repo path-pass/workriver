@@ -1289,8 +1289,19 @@ the `seq` of its `request` event** **[one-way]** (it is in `approval.request`).
 - The request is kept whole (`native`) and shown as it is; what the options are is what
   Codex offers (the user's decision of 2026-11-29). **An option's `id` is workriver's
   name for it and the page writes its text** (3.3): `accept`, `accept_session`, `decline`,
-  `cancel`, `amend_exec_policy`, `amend_network`, `grant_turn`, `grant_session`, `deny`,
-  and `approve_retry` (the one option of a `denied` card, below).
+  `cancel`, `amend_exec_policy`, `amend_network_allow`, `amend_network_deny`, `grant_turn`,
+  `grant_session`, `deny`, and `approve_retry` (the one option of a `denied` card, below).
+  **An option's `id` says what its payload does**, because the page words an option by its
+  id alone: a network amendment (the schema's "a persistent network policy rule
+  (allow/deny) for this host") is `amend_network_` and the action its payload carries,
+  `allow` or `deny`, so that a deny is never worded as an allow. 0.174.0's own list
+  offers at most the allow (codex-rs/protocol/src/approvals.rs at rust-v0.174.0,
+  `default_available_decisions`), and no case triggered one (M16). **A list the card
+  cannot show as it is, is malformed**: two options of one id (the schema puts no rule
+  on the list against it), or an amendment whose action is neither of the two. Such a
+  request is
+  refused at the adapter as below: an error reply, its frame an `other` event and a
+  notice; no card.
   What an amendment would change is its payload, shown as it came. A decision the adapter
   has no id for is offered with Codex's own text as its `label`, **and its `id` is
   `other:<n>`**, n counting the options of that request that have no id of ours, from 1,
@@ -2929,7 +2940,7 @@ above, and no rule of [delivery.md](delivery.md) rests on any of them.
 | D4 | The file: `output.sqlite`'s events and entries, `format`, **`event.raw` holding each frame of the harness as received, a streamed delta's excepted**, and the event kinds with the bodies 4.3 lists, the first `state` after "up" with its session, model and version among them (4.1, 4.3) | Nothing is deleted, so every later version reads every earlier file |
 | D5 | A delivery's id as text (3.4); and `launch:<agent id>/<generation>` in `machine.sqlite` (6.4) | It is in files and in the machine service's parsing of them |
 | D6 | A turn is the sidecar's span of activity (4.5) | `agent.turn`, `delivery.turn` and a stop's target are stored |
-| D7 | A request's id is its event's `seq`. Its known option ids are `accept`, `accept_session`, `decline`, `cancel`, `amend_exec_policy`, `amend_network`, `grant_turn`, `grant_session`, `deny`, `approve_retry`; an option with no id of ours is `other:<n>` (5.5) | `approval.request` is stored. The option ids are in stored requests, notices and answers. The page uses them for its labels |
+| D7 | A request's id is its event's `seq`. Its known option ids are `accept`, `accept_session`, `decline`, `cancel`, `amend_exec_policy`, `amend_network_allow`, `amend_network_deny`, `grant_turn`, `grant_session`, `deny`, `approve_retry`; an option with no id of ours is `other:<n>` (5.5) | `approval.request` is stored. The option ids are in stored requests, notices and answers. The page uses them for its labels |
 | D8 | The marker's form and its tag (6.2) | Processes carry it across upgrades |
 | D9 | `seq` is the order of what a sidecar reports, and the data service applies by position; a sidecar reports only its own start's rows (3.5) | The file's order becomes the order of record; a second source of notices could not be added beside it |
 | D10 | The names that are read across versions (below) | The reader and the writer are binaries of different versions |
@@ -4125,7 +4136,7 @@ case tests no code of the product, so it has no change that turns it red: its gu
 | M13 | A command approval, answered once with each option offered | Found: exactly `accept`, the amendment, `cancel` are offered. `accept` and the amendment: the item `completed` with the command's own output, the turn `completed`. `cancel`: the item `declined`, no output, the turn `interrupted`. `decline`, `acceptForSession`: not triggered (not offered; baseline only) | 5.5: the options a command's card offers, and that `cancel` stops the turn; A1, A2. Nothing is said of an answer from how its item ended |
 | M14 | A file approval under a read-only sandbox: the four options | Found, all four. Accepted: the item's changes name the file with its content, and it is on disk. `decline`: `declined`, not written, the turn `completed`. `cancel`: no `item/completed`, not written, the turn `interrupted` | 5.5: a file's four options; A2, A11 |
 | M15 | A permissions approval (the feature `request_permissions_tool` set): a grant for the turn, for the session, a denial | Found, all three: `resolved` once, the turn `completed`, no item. The model's next input has exactly the grant and its scope, or none | 5.5: the three options and the answer's shape; A2 |
-| M16 | A command that needs the network under the sandbox (a listener of the test on 127.0.0.1), and the same with full access | `applyNetworkPolicyAmendment` offered: not triggered (baseline only). Found: with no request the sandbox kept the command off the network (exit 7, no connection), and the same command with full access reached the listener | `amend_network` keeps its id; its answer is written and recorded as any other |
+| M16 | A command that needs the network under the sandbox (a listener of the test on 127.0.0.1), and the same with full access | `applyNetworkPolicyAmendment` offered: not triggered (baseline only). Found: with no request the sandbox kept the command off the network (exit 7, no connection), and the same command with full access reached the listener | A network amendment's id says its action (`amend_network_allow`, `amend_network_deny`; 5.5, from the schema); its answer is written and recorded as any other |
 | M17 | An approval of each kind left unanswered through one window, and through a steer of its turn | **Unknown**, six points: none ended. The steer was answered with the running turn's id | 5.5: what is said of an unanswered request. Nothing is built on it |
 | M18 | An `accept` and an interrupt written back to back, both orders, eight runs each | Found, 32 points: in every run `resolved` once before the turn's end, and the item ended `declined` or `failed`, the turn `interrupted`. **One race: a command's `accept`** | 5.5: `resolved` says the request is over and not that the answer was taken, which is why no record claims it (the decision of 2026-12-06 on answers); A5 |
 | M19 | A configuration that drops `WORKRIVER_*` and replaces the PATH; the five set at a start and at a resume; a control with nothing set | Found: the five reach the tool, both times; in the control the four are empty. Codex puts a folder of its own before the PATH given | 5.1; T1, C1's reason, X1, X3 |
