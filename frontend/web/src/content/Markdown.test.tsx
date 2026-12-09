@@ -36,7 +36,6 @@ describe('Markdown an agent wrote', () => {
     ['https://example.invalid/docsはこちら', 'https://example.invalid/docs', 'https://example.invalid/docs', 'はこちら'],
     ['https://example.invalid日本', 'https://example.invalid', 'https://example.invalid', '日本'],
     ['https://example.invalid。次へ', 'https://example.invalid', 'https://example.invalid', '。次へ'],
-    ['www.example.invalid/docs【続き】', 'http://www.example.invalid/docs', 'www.example.invalid/docs', '【続き】'],
     ['https&colon;//example.invalid/docs日本', 'https://example.invalid/docs', 'https://example.invalid/docs', '日本'],
     ['https://a日本.jp/docsはこちら', 'https://a%E6%97%A5%E6%9C%AC.jp/docs', 'https://a日本.jp/docs', 'はこちら'],
     ['https://例え.テスト/docsはこちら', 'https://%E4%BE%8B%E3%81%88.%E3%83%86%E3%82%B9%E3%83%88/docs', 'https://例え.テスト/docs', 'はこちら'],
@@ -61,9 +60,8 @@ describe('Markdown an agent wrote', () => {
       ['https://one.invalid/docs', 'https://one.invalid/docs'],
       ['https://two.invalid/docs', 'https://two.invalid/docs'],
     ]],
-    ['https://one.invalid/docs和www.two.invalid/docs，http://three.invalid/docs。', [
+    ['https://one.invalid/docs和http://two.invalid/docs，http://three.invalid/docs。', [
       ['https://one.invalid/docs', 'https://one.invalid/docs'],
-      ['http://www.two.invalid/docs', 'www.two.invalid/docs'],
       ['http://three.invalid/docs', 'http://three.invalid/docs'],
     ]],
   ])('links each bare URL in %s', (markdown, links) => {
@@ -71,6 +69,43 @@ describe('Markdown an agent wrote', () => {
     host.innerHTML = html(markdown)
     expect(Array.from(host.querySelectorAll('a'), link => [link.getAttribute('href'), link.textContent])).toEqual(links)
     expect(host.textContent).toBe(markdown)
+  })
+
+  // Decision 136's report: one link swallowed the text after it.
+  it('ends a bare link where the library says, before what is not of it', () => {
+    const host = document.createElement('div')
+    host.innerHTML = html('https://www.sss.com(123)')
+    expect(Array.from(host.querySelectorAll('a'), a => [a.getAttribute('href'), a.textContent])).toEqual([['https://www.sss.com', 'https://www.sss.com']])
+    expect(host.textContent).toBe('https://www.sss.com(123)')
+  })
+
+  // The library's default: a URL needs its scheme; a name with a dot is not a link.
+  it.each(['www.example.invalid/docs', 'see main.rs and README.md', 'example.com/docs'])('links nothing without a scheme in %s', text => {
+    expect(html(text)).not.toContain('<a')
+  })
+
+  it('leaves a URL in code as written, and links an address', () => {
+    const out = html('`https://example.invalid/a` and\n\n```\nhttps://example.invalid/b\n```\n\nwrite to a@example.invalid')
+    expect(out).not.toContain('href="https://example.invalid/a"')
+    expect(out).not.toContain('href="https://example.invalid/b"')
+    expect(out).toContain('<a href="mailto:a@example.invalid" target="_blank" rel="noopener noreferrer">a@example.invalid</a>')
+  })
+
+  it('gives every code block its own "copy", of the block as written (decision 150)', async () => {
+    const host = document.createElement('div')
+    const root = createRoot(host)
+    const copied: string[] = []
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t: string) => void copied.push(t) }, configurable: true })
+    try {
+      flushSync(() => root.render(<MarkdownView text={'```sh\nworkriver open --print\n```\n\ntext\n\n    indented <b>\n'} />))
+      const buttons = host.querySelectorAll('.md-code button')
+      expect(buttons).toHaveLength(2)
+      for (const b of buttons) (b as HTMLButtonElement).click()
+      await new Promise(r => setTimeout(r, 0))
+      expect(copied).toEqual(['workriver open --print', 'indented <b>'])
+    } finally {
+      root.unmount()
+    }
   })
 
   it.each([

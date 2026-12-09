@@ -2,14 +2,17 @@
 // a delivery note, an answer. Its text is untrusted: react-markdown builds React elements
 // (never an HTML string), raw HTML in it is dropped, unsafe link protocols are removed (its
 // default urlTransform), external links open in a new tab without access to this one, and images are
-// not fetched: each is a link to where it points. A ```mermaid block is drawn as a diagram,
+// not fetched: each is a link to where it points. Bare links are found by one detector
+// (links.ts), and every code block has "copy". A ```mermaid block is drawn as a diagram,
 // shown only as an image (Diagram.tsx). Loaded only when one is shown (react-markdown with
 // remark-gfm, about 50 kB gzip), so the main bundle does not carry it.
 import { useContext, type ComponentProps } from 'react'
 import Markdown, { type ExtraProps } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { contentLang, useT } from '@/i18n'
+import { CopyButton } from '@/ui/CopyButton'
 import { Diagram } from './diagram/Diagram'
+import { bareLinks } from './links'
 import { NavigateContext } from './navigation'
 
 /** File paths in the text: the same pattern answers used before they were Markdown. */
@@ -18,11 +21,6 @@ const WHOLE_PATH = new RegExp(`^${PATH.source}$`)
 /** A link to a file of the unit, made by `filePaths`; never fetched. */
 const FILE = '#file:'
 const WORKRIVER_PATH = /^\/(?:[iu]\d+\/?|u\d+\/\d+\/?(?:\?finding=[^&#]+)?)$/
-const CJK_BOUNDARY = /[—‘’“”…\p{Script=Han}\p{Script_Extensions=Hiragana}\p{Script_Extensions=Katakana}\u3000-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]/u
-const NEXT_BARE_URL = /(?<!\w)(?:https?:\/\/|www\.)(?=[\p{L}\p{N}])/iu
-// Host labels can be internationalized. An ASCII final label can run into CJK prose.
-const HOST_PREFIX = /^(?:https?:\/\/)?(?:[\p{L}\p{M}\p{N}-]+\.)*(?:[a-z0-9-]+|(?=\P{ASCII})[\p{L}\p{M}\p{N}-]+)/iu
-
 function workriverPath(href: string | undefined): string | undefined {
   if (!href || href.startsWith('#')) return
   let url: URL
@@ -38,37 +36,40 @@ function workriverPath(href: string | undefined): string | undefined {
 
 type MdNode = { type: string; value?: string; url?: string; children?: MdNode[]; position?: { start: { offset?: number } } }
 
-/** End GFM bare URLs where Chinese or Japanese prose begins. */
-function cjkAutolinks() {
+/**
+ * Bare links by one detector (links.ts): GFM's own literal links are undone into their text,
+ * and every bare URL in text is found by `bareLinks`. A link written as a link (`[a](b)`,
+ * `<b>`) is left as written; code is never touched.
+ */
+function bareUrls() {
+  // A GFM literal link: its one text child starts where it starts (or neither has a position,
+  // after GFM's text transform). A link written as one starts at its bracket.
+  const literal = (n: MdNode) =>
+    n.type === 'link' && n.children?.length === 1 && n.children[0]!.type === 'text' && n.position?.start.offset === n.children[0]!.position?.start.offset
   const walk = (node: MdNode) => {
-    if (!node.children || node.type === 'linkReference') return
-    node.children = node.children.flatMap(child => {
-      if (child.type !== 'link') { walk(child); return [child] }
-      const label = child.children?.[0]
-      if (child.children?.length !== 1 || label?.type !== 'text' || !label.value || !child.url || !/^https?:\/\//i.test(child.url)) return [child]
-      // GFM literals share the label's start, or have no positions after GFM's text transform.
-      if (child.position?.start.offset !== label.position?.start.offset) return [child]
-      const nodes: MdNode[] = []
-      let link = child, linkLabel = label
-      let value = label.value, url = child.url
-      while (true) {
-        nodes.push(link)
-        const host = value.match(HOST_PREFIX)?.[0] ?? ''
-        const end = value.slice(host.length).search(CJK_BOUNDARY)
-        if (end === -1) return nodes
-        const trailing = value.slice(host.length + end)
-        linkLabel.value = value.slice(0, -trailing.length)
-        link.url = url.slice(0, -trailing.length)
-
-        // GFM consumed the whole run, including any later URLs in the prose.
-        const next = trailing.search(NEXT_BARE_URL)
-        if (next === -1) return [...nodes, { type: 'text', value: trailing }]
-        nodes.push({ type: 'text', value: trailing.slice(0, next) })
-        value = trailing.slice(next)
-        url = /^www\./i.test(value) ? 'http://' + value : value
-        linkLabel = { type: 'text', value }
-        link = { type: 'link', url, children: [linkLabel] }
+    if (!node.children || node.type === 'link' || node.type === 'linkReference') return
+    const flat: MdNode[] = []
+    for (const c of node.children) {
+      const text = literal(c) ? { type: 'text', value: c.children![0]!.value } : c
+      const last = flat[flat.length - 1]
+      if (text.type === 'text' && last?.type === 'text') flat[flat.length - 1] = { type: 'text', value: (last.value ?? '') + (text.value ?? '') }
+      else flat.push(text)
+    }
+    node.children = flat.flatMap(c => {
+      if (c.type !== 'text') {
+        walk(c)
+        return [c]
       }
+      const text = c.value ?? ''
+      const out: MdNode[] = []
+      let at = 0
+      for (const f of bareLinks(text)) {
+        if (f.start > at) out.push({ type: 'text', value: text.slice(at, f.start) })
+        out.push({ type: 'link', url: f.url, children: [{ type: 'text', value: text.slice(f.start, f.end) }] })
+        at = f.end
+      }
+      if (at < text.length) out.push({ type: 'text', value: text.slice(at) })
+      return out
     })
   }
   return (tree: unknown) => walk(tree as MdNode)
@@ -103,10 +104,25 @@ function mermaidCode(node: ExtraProps['node']): string | undefined {
   return code.children.map(c => (c.type === 'text' ? c.value : '')).join('').replace(/\n$/, '')
 }
 
-/** A code block, or a mermaid block's diagram. Defined once, so a diagram drawn stays when the text re-renders. */
+/** The text of a code block, as written. */
+function codeText(node: ExtraProps['node']): string {
+  const text = (n: { type: string; value?: string; children?: unknown[] }): string => (n.type === 'text' ? (n.value ?? '') : (n.children ?? []).map(c => text(c as typeof n)).join(''))
+  return (node?.children ?? []).map(c => text(c as { type: string })).join('').replace(/\n$/, '')
+}
+
+/**
+ * A code block with "copy" (decision 150: a command only the user can run is written in one),
+ * or a mermaid block's diagram. Defined once, so a diagram drawn stays when the text re-renders.
+ */
 function Pre({ node, children }: ComponentProps<'pre'> & ExtraProps) {
   const code = mermaidCode(node)
-  return code === undefined ? <pre>{children}</pre> : <Diagram code={code} />
+  if (code !== undefined) return <Diagram code={code} />
+  return (
+    <div className="md-code">
+      <pre>{children}</pre>
+      <CopyButton text={codeText(node)} className="md-copy" />
+    </div>
+  )
 }
 
 export default function MarkdownView({ text, compact = false, onFile }: { text: string; compact?: boolean; onFile?: (path: string) => void }) {
@@ -115,7 +131,7 @@ export default function MarkdownView({ text, compact = false, onFile }: { text: 
   return (
     <div className={compact ? 'md md-sm' : 'md'} lang={contentLang(text)}>
       <Markdown
-        remarkPlugins={onFile ? [remarkGfm, cjkAutolinks, filePaths] : [remarkGfm, cjkAutolinks]}
+        remarkPlugins={onFile ? [remarkGfm, bareUrls, filePaths] : [remarkGfm, bareUrls]}
         skipHtml
         components={{
           pre: Pre,
