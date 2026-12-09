@@ -3824,7 +3824,8 @@ fn v4() {
 /// W6: a worker held between `possibly_issued` and `done`, and the consumer begun again (a
 /// panic made by the test): the new consumer asks for the action and no second worker starts;
 /// released, one outcome, applied once. Then the same with the worker ended and its `Swept`
-/// lost with the queue: the recorded outcome is given and applied.
+/// lost (the test's panic as it goes, before the queue has it): the consumer begun again asks
+/// for the action, and the outcome recorded is given by that ask alone and applied.
 fn w6() {
     for lost in [false, true] {
         {
@@ -3840,6 +3841,9 @@ fn w6() {
                 c.sweeps(&held, &taps, move |p, a| {
                     if p == point && a.0.starts_with("close:") && !at.exists() {
                         std::fs::write(&at, "").unwrap();
+                        if lost {
+                            panic!("the test's panic: the first end of the close is lost");
+                        }
                         let until = Instant::now() + BOUND;
                         while !go.exists() && Instant::now() < until {
                             std::thread::sleep(Duration::from_millis(10));
@@ -3852,13 +3856,10 @@ fn w6() {
             c.until("the worker held", || at.exists());
             let h = c.node.as_ref().unwrap().handle().clone();
             let begun = h.begun();
-            // The consumer's next unit panics: its queue and memory dropped. Lost: armed while
-            // the worker is held after `done`, so the `Swept` it then sends is what the
-            // consumer handles, and drops, next.
+            // The consumer's next unit panics: its queue and memory dropped. Lost: the consumer
+            // waits for the end it asked for, which never comes; only its memory dropped asks
+            // again.
             c.panic_next_pass();
-            if lost {
-                std::fs::write(&go, "").unwrap();
-            }
             c.until("the consumer begun again", || {
                 h.changed();
                 h.begun() > begun
@@ -3872,6 +3873,9 @@ fn w6() {
             c.until("the row closed", || c.state(&x) == AgentState::Closed);
             c.settle();
             assert_eq!(taps.at_of("lock", "close:"), 1, "lost {lost}: never a second worker");
+            // Lost: the first end went no further than the test's panic; the one applied is the
+            // second ask's.
+            assert_eq!(taps.swept_of("close:"), if lost { vec![false, false] } else { vec![false] }, "lost {lost}: the ends sent");
             assert_eq!(c.dstate(&close).0, State::Effect);
             let rec: Vec<Action> = machine(&c.data).into_iter().filter(|a| a.kind == "marker").collect();
             assert_eq!(rec.len(), 1);
