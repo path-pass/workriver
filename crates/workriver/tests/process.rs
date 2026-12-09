@@ -571,8 +571,10 @@ impl Case {
         let intent = w.intent("process");
         w.work().delegate(&w.mc, &intent, &w.n.me, None, None).unwrap();
         let lead = w.work().start_team(&intent).unwrap().expect("X1 starts the team");
-        // The project's place on this machine, where its agents work.
+        // The project's places on this machine, where its agents work: the teamlead's and the
+        // manager's, which a start derives from this machine's data (runtime.md 7).
         std::fs::create_dir_all(workriver::projects::project_dir(&data, &w.project)).unwrap();
+        std::fs::create_dir_all(workriver::projects::manager_dir(&data, &w.project)).unwrap();
         // Only the team runs here: the manager was closed by the user, and no request since
         // is newer than its close.
         w.n.set_life(&w.manager.id, "closed", true);

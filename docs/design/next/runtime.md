@@ -358,7 +358,9 @@ is told then; the messages still to do go on ([delivery.md](delivery.md) R7).
   same `<repository name>.worktrees/` place.
   **A manager has no code**: it works in `<data>/projects/<project id>/`, an empty
   directory, on the machine its row names, the always-on machine by default
-  ([services.md](services.md) section 10).
+  ([services.md](services.md) section 10). A role's directory is the claiming machine's: it is
+  derived there at each claim from that machine's data directory and the project (12.4), so
+  a manager the user moved (W2a) works in the new machine's folder.
   workriver runs no git; the brief says each repository's base and its worktrees place, and
   mentions `.local/` at the project's level (`<data>/repos/<project id>/.local/`, with
   `.local/<repository name>/` for one repository's own files), the convention for
@@ -893,7 +895,10 @@ order to start name it.
   is. No column says why an agent died. Every claim checks the two
   conditions in the claiming unit: X1, X10, X12, T17, and a launch that replaces a spawn
   known dead.
-- **Claiming** sets `turn` to 0, empties `runs_model`, `runs_version`, `start_error`,
+- **Claiming** writes the start whole (`harness`, `model`, `dir`, `started_by`; [data.md](data.md)
+  6.1), on the machine the row names, which is the one that claims it: a role's `dir` is
+  derived there from that machine's data directory and the project (section 7), never kept
+  from a start on another machine. It sets `turn` to 0, empties `runs_model`, `runs_version`, `start_error`,
   `unusable_reason` and `unusable_since` (they are what that start's harness said), ends the earlier start's
   tokens for new requests (section 4.1), and keeps `session`, which the launch resumes. The
   record of the last close (`closed_generation`, `close_outcome`) stays in the row until

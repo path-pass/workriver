@@ -55,19 +55,20 @@ pub enum By {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Agent {
     pub id: AgentId,
-    /// The machine it runs on, its `machine_id` (data.md 2): its project's for a manager;
-    /// its intent's for a teamlead and a worker. A teamlead's row has none before its first
-    /// start (data.md 6.1), which writes it; not changed after.
+    /// The machine it runs on, its `machine_id` (data.md 2), which decides the machine that
+    /// starts it: a manager's is its role's, set when its row is made and moved by the user
+    /// (W2a); a teamlead's and a worker's is its intent's, a teamlead's written by its claims
+    /// (none before its first start, data.md 6.1). Read: a manager and a worker have one, a
+    /// teamlead has one exactly when it has a start.
     pub machine: Option<MachineId>,
     pub project: ProjectId,
     /// A manager has none.
     pub intent: Option<IntentId>,
     pub role: Role,
     pub name: String,
-    /// What it was started with: a role's row has none before its first start (data.md 6.1).
-    pub harness: Option<String>,
-    pub model: Option<String>,
-    pub dir: Option<String>,
+    /// What its present start was claimed with; none only for a role's row never started
+    /// (data.md 6.1: `generation` 0). Read whole or not at all.
+    pub start: Option<Start>,
     /// What the harness reports it really runs; none when not reported.
     pub runs_model: Option<String>,
     pub runs_version: Option<String>,
@@ -83,8 +84,6 @@ pub struct Agent {
     /// states what holds.
     pub unusable_reason: Option<String>,
     pub unusable_since: Option<SystemTime>,
-    /// None for a role's row before its first start.
-    pub started_by: Option<By>,
     /// The generation the last close carried out was of, and what it ended and what it left
     /// (JSON): written together when that close is accounted for (S7, or the sweep's
     /// outcome), never at a close's arrival. Who closed it and at which try are the close's
@@ -106,6 +105,18 @@ pub struct Agent {
     /// `lost`, so a lost connection does not erase what the row knew of its turn. Emptied with
     /// a new generation (data.md 6.2).
     pub ended_turn: Option<u32>,
+}
+
+/// What a start of an agent is claimed with, written whole by every claim (runtime.md 12.4):
+/// the harness and model it runs, where it works and who started it. The directory is the
+/// claiming machine's: a role's is derived there from that machine's data and the project at
+/// each claim, never carried from a start on another machine.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Start {
+    pub harness: String,
+    pub model: Option<String>,
+    pub dir: String,
+    pub started_by: By,
 }
 
 impl Agent {

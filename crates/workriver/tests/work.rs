@@ -585,7 +585,8 @@ fn t6a_makes_a_blind_reviews_worker_and_gives_it_the_review_in_one_unit() {
     let made = w.work().assign_new(&t.tl, &blind, &new).unwrap();
     let row = w.n.row_of(&made);
     assert_eq!((row.role, row.intent.as_ref(), row.blind.as_ref(), row.state), (Role::Worker, Some(&t.intent), Some(&blind), workriver::agents::AgentState::Starting));
-    assert_eq!((row.harness.as_deref(), row.model.as_deref(), row.started_by.clone()), (Some("claude"), Some("opus"), Some(workriver::agents::By::Agent(t.lead.id.clone()))));
+    let start = row.start.clone().expect("a worker is made started");
+    assert_eq!((start.harness.as_str(), start.model.as_deref(), start.started_by), ("claude", Some("opus"), workriver::agents::By::Agent(t.lead.id.clone())));
     let d = task_of(&w, &t.tl, &blind).unwrap();
     assert_eq!(d.task.agent.as_ref(), Some(&made));
     let assigned = w.n.posted("assigned");
@@ -1308,8 +1309,8 @@ fn each_maker_of_an_intent_makes_its_teamleads_row_in_its_unit() {
         let id = make().unwrap_or_else(|e| panic!("{name}: {e}"));
         let r = lead_row(&w, &id).unwrap_or_else(|| panic!("{name}: the teamlead's row"));
         assert_eq!(
-            (r.role, r.state, r.generation, r.machine, r.harness, r.dir, r.started_by, r.session),
-            (Role::Teamlead, workriver::agents::AgentState::Closed, 0, None, None, None, None, None),
+            (r.role, r.state, r.generation, r.machine, r.start, r.session),
+            (Role::Teamlead, workriver::agents::AgentState::Closed, 0, None, None, None),
             "{name}"
         );
     }
@@ -1326,9 +1327,10 @@ fn a_role_never_started_is_claimed_as_a_closed_agent() {
     let lead = w.work().start_team(&id).unwrap().expect("X1 claims the teamlead");
     assert_eq!(lead, made.id, "the row made with the intent");
     let r = w.n.row_of(&lead);
-    assert_eq!((r.state, r.generation, r.machine.as_ref(), r.started_by), (workriver::agents::AgentState::Starting, 1, Some(&w.n.me), Some(workriver::agents::By::Workriver)));
-    assert_eq!(r.harness.as_deref(), Some(intent_of(&w, &id).lead.harness.as_str()));
-    assert!(r.dir.is_some());
+    let start = r.start.clone().expect("a claim writes its start");
+    assert_eq!((r.state, r.generation, r.machine.as_ref(), start.started_by), (workriver::agents::AgentState::Starting, 1, Some(&w.n.me), workriver::agents::By::Workriver));
+    assert_eq!(start.harness, intent_of(&w, &id).lead.harness);
+    assert_eq!(std::path::PathBuf::from(start.dir), workriver::projects::project_dir(w.n.dir.path(), &w.project), "where this machine's data puts the project");
     assert_eq!(w.n.teamleads(&id).len(), 1, "one teamlead's row for the intent");
 }
 

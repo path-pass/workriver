@@ -6,7 +6,7 @@
 use std::time::{Duration, UNIX_EPOCH};
 
 use workriver::access::{AgentRef, Caller, Connection, Role};
-use workriver::agents::{self, Agent, AgentState, By};
+use workriver::agents::{self, Agent, AgentState, By, Start};
 use workriver::delivery;
 use workriver::ids::{AgentId, IntentId, MachineId, MessageId, ProjectId};
 use workriver::merges::Merges;
@@ -115,9 +115,7 @@ impl Node {
                 intent: a.intent.clone(),
                 role: a.role,
                 name: a.id.to_string(),
-                harness: Some(model.harness.clone()),
-                model: model.model.clone(),
-                dir: Some(place.display().to_string()),
+                start: Some(Start { harness: model.harness.clone(), model: model.model.clone(), dir: place.display().to_string(), started_by: By::Workriver }),
                 runs_model: None,
                 runs_version: None,
                 session: None,
@@ -128,7 +126,6 @@ impl Node {
                 state_since: UNIX_EPOCH + Duration::from_secs(1_767_225_600),
                 unusable_reason: None,
                 unusable_since: None,
-                started_by: Some(By::Workriver),
                 closed_generation: None,
                 close_outcome: None,
                 start_error: None,

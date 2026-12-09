@@ -9,7 +9,7 @@ use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResu
 use workriver_store::{Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
-use super::store::{Agent, AgentState, By, Harness, Own, Port, Position, Reminder, Stuck};
+use super::store::{Agent, AgentState, By, Harness, Own, Port, Position, Reminder, Start, Stuck};
 use crate::access::Role;
 use crate::ids::{AgentId, IntentId, MachineId, ProjectId, TaskId};
 
@@ -179,26 +179,43 @@ fn agent(r: AgentRow) -> Result<Agent, Fault> {
         "worker" => Role::Worker,
         _ => return Err(broken(T, "a role")),
     };
+    let machine = opt_text(T, &v[1])?.map(|m| MachineId::parse(&m).map_err(|_| broken(T, "a machine that is not one"))).transpose()?;
+    let generation = u32_of(T, int(T, &v[12])?)?;
+    // The start is one fact: its columns are all there or none (data.md 6.1), none only at
+    // generation 0; a role's machine as `Agent::machine` says.
+    let start = match (opt_text(T, &v[6])?, opt_text(T, &v[7])?, opt_text(T, &v[8])?, opt_text(T, &v[18])?) {
+        (Some(harness), model, Some(dir), Some(started_by)) => Some(Start { harness, model, dir, started_by: by(T, &started_by)? }),
+        (None, None, None, None) => None,
+        _ => return Err(broken(T, "a start with some of its columns")),
+    };
+    if (generation == 0) != start.is_none() {
+        return Err(broken(T, "a start that does not match its generation"));
+    }
+    let machine_ok = match role {
+        Role::Manager => machine.is_some(),
+        Role::Teamlead => machine.is_some() == start.is_some(),
+        Role::Worker => machine.is_some() && start.is_some(),
+    };
+    if !machine_ok {
+        return Err(broken(T, "a machine its role does not have"));
+    }
     Ok(Agent {
         id: id(T, &text(T, &v[0])?, AgentId::parse)?,
-        machine: opt_text(T, &v[1])?.map(|m| MachineId::parse(&m).map_err(|_| broken(T, "a machine that is not one"))).transpose()?,
+        machine,
         project: id(T, &text(T, &v[2])?, ProjectId::parse)?,
         intent: opt_text(T, &v[3])?.map(|i| id(T, &i, IntentId::parse)).transpose()?,
         role,
         name: text(T, &v[5])?,
-        harness: opt_text(T, &v[6])?,
-        model: opt_text(T, &v[7])?,
-        dir: opt_text(T, &v[8])?,
+        start,
         runs_model: opt_text(T, &v[9])?,
         runs_version: opt_text(T, &v[10])?,
         session: opt_text(T, &v[11])?,
-        generation: u32_of(T, int(T, &v[12])?)?,
+        generation,
         turn: u32_of(T, int(T, &v[13])?)?,
         state,
         state_since: parse_time(T, &text(T, &v[15])?)?,
         unusable_reason: opt_text(T, &v[16])?,
         unusable_since: opt_text(T, &v[17])?.map(|t| parse_time(T, &t)).transpose()?,
-        started_by: opt_text(T, &v[18])?.map(|s| by(T, &s)).transpose()?,
         closed_generation: opt_int(T, &v[19])?.map(|g| u32_of(T, g)).transpose()?,
         close_outcome: opt_text(T, &v[20])?,
         start_error: opt_text(T, &v[21])?,
@@ -264,9 +281,9 @@ impl Port for Sqlite {
                     a.intent.as_ref().map(|i| i.as_str()),
                     role_text(a.role),
                     a.name,
-                    a.harness,
-                    a.model,
-                    a.dir,
+                    a.start.as_ref().map(|s| s.harness.as_str()),
+                    a.start.as_ref().and_then(|s| s.model.as_deref()),
+                    a.start.as_ref().map(|s| s.dir.as_str()),
                     a.runs_model,
                     a.runs_version,
                     a.session,
@@ -276,7 +293,7 @@ impl Port for Sqlite {
                     time(a.state_since),
                     a.unusable_reason,
                     a.unusable_since.map(time),
-                    a.started_by.as_ref().map(by_text),
+                    a.start.as_ref().map(|s| by_text(&s.started_by)),
                     a.closed_generation,
                     a.close_outcome,
                     a.start_error,
@@ -304,9 +321,9 @@ impl Port for Sqlite {
                 params![
                     a.id.as_str(),
                     a.name,
-                    a.harness,
-                    a.model,
-                    a.dir,
+                    a.start.as_ref().map(|s| s.harness.as_str()),
+                    a.start.as_ref().and_then(|s| s.model.as_deref()),
+                    a.start.as_ref().map(|s| s.dir.as_str()),
                     a.runs_model,
                     a.runs_version,
                     a.session,
@@ -316,7 +333,7 @@ impl Port for Sqlite {
                     time(a.state_since),
                     a.unusable_reason,
                     a.unusable_since.map(time),
-                    a.started_by.as_ref().map(by_text),
+                    a.start.as_ref().map(|s| by_text(&s.started_by)),
                     a.closed_generation,
                     a.close_outcome,
                     a.start_error,

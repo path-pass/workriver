@@ -133,7 +133,7 @@ impl work::Others<Sqlite> for Stand {
     }
 
     fn make_teamlead(&self, unit: &mut Unit<'_>, project: &ProjectId, intent: &IntentId) -> Result<AgentId, Fault> {
-        agents::make_role(self.b, unit, project, Some(intent), None)
+        agents::make_role(self.b, unit, project, agents::NewRole::Teamlead(intent))
     }
 
     fn claim_worker(&self, unit: &mut Unit<'_>, row: &Row, project: &ProjectId, intent: &IntentId, new: &work::NewWorker, by: &AgentId, blind: &TaskId) -> Result<AgentId, Error> {

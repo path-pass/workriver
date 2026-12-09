@@ -349,17 +349,22 @@ who holds it is a new start that does not resume, with `harness`, `model` and `s
 set at that start. **A role's row is made `closed`, with `generation` 0**, and with no
 `harness`, `dir`, `session` or `started_by`, and for a teamlead no `machine_id` (a
 manager's is the always-on machine, the id the data service reads from its configuration,
-[services.md](services.md) section 10): its first start sets them as
-every start does, and it may be started as any closed agent with no close of it that is
-not ended ([runtime.md](runtime.md) section 12.4). A role's row is written by the unit that makes its project or its intent, through `agents`' own function, and is named by its role from then. A worker's row is made by what starts it.
+[services.md](services.md) section 10). **A start is one fact**: every claim writes it
+whole (`harness`, `model`, `dir`, `started_by`), on the machine that claims it; a row has
+none of it before its first start and all of it after, read as one value. A role's `dir` is
+not carried from one start to the next: the claiming machine derives it from its own data
+directory and the project ([runtime.md](runtime.md) section 7), so a manager moved to another
+machine (W2a) works there in that machine's folder. A teamlead's claim writes its
+`machine_id`, its intent's. A role's row may be started as any closed agent with no close of
+it that is not ended ([runtime.md](runtime.md) section 12.4). A role's row is written by the unit that makes its project or its intent, through `agents`' own function, and is named by its role from then. A worker's row is made by what starts it.
 
 | Column | |
 |---|---|
 | `project_id`, `intent_id?` | A manager has no intent |
 | `role` | `manager` / `teamlead` / `worker` |
-| `machine_id?` | The machine it runs on. A manager's is the one place that holds it: set by the user, the always-on machine by default (section 2). A teamlead's and a worker's is its intent's |
+| `machine_id?` | The machine it runs on, and the one that claims its starts (X10, X12): no other machine starts it. A manager's is the one place that holds it: set by the user (W2a), the always-on machine by default (section 2). A teamlead's and a worker's is its intent's; a teamlead's is written by its first start |
 | `blind_task_id?` | **The blind review this worker was made for.** Written with the row by `task assign --new` ([permissions.md](permissions.md) T6a) and never changed or emptied, by a new start, a resume, the task's delivery or its drop. Empty for every other agent. It is what makes the agent a blind worker: the column identifies its principal and names the task whose thread it can read, and no other task can be assigned to it |
-| `name`, `harness?`, `model?`, `dir?` | What it was started with. A role's row has its `name` from when it is made ("manager"; a teamlead's as the page names an intent's teamlead) and no `harness`, `model` or `dir` before its first start |
+| `name`, `harness?`, `model?`, `dir?` | What its present start was claimed with (with `started_by`, the start: written whole by each claim). A role's row has its `name` from when it is made ("manager"; a teamlead's as the page names an intent's teamlead) and no `harness`, `model` or `dir` before its first start. A role's `dir` is derived by the machine that claims the start; a worker's is its teamlead's word or the project's place, written with its row |
 | `runs_model?`, `runs_version?` | What the harness of the present start reports it really runs; emptied when a new start is claimed |
 | `runs_mode?` | The session mode the harness of the present start reports, where it reports one (an ACP agent); shown on the agent's row, never set or checked by workriver ([sidecar.md](sidecar.md) 10.2); emptied with the two above |
 | `session?` | The harness's own session id; kept across starts, since a launch resumes it. A manager's is emptied when its machine is changed (section 2) |
@@ -369,7 +374,7 @@ not ended ([runtime.md](runtime.md) section 12.4). A role's row is written by th
 | `state` | `starting` / `idle` / `working` / `blocked` / `lost` / `stopped` / `closed` |
 | `state_since` | |
 | `unusable_reason?`, `unusable_since?` | That its harness cannot be used now, why (`quota`, `sign_in`) and since when; absent otherwise. A fact beside the state, not a state. Set in the unit that applies the sidecar's `unusable`, and kept, not moved, when already set with that reason. Emptied by the agent's own sidecar and by nothing else (decision 182): by its `usable`, and by a `hello` that does not state it, since what a `hello` states is what holds (a new start is a new harness that has failed at nothing yet); with what the start before's harness said, by the claim of a new start ([runtime.md](runtime.md) 12.4). For `sign_in`, "needs you" has one line per machine and harness while an agent there, not closed, carries it ([delivery.md](delivery.md) section 5; [runtime.md](runtime.md) section 6; [services.md](services.md) U26) |
-| `started_by?` | An agent id, `human`, or `workriver` |
+| `started_by?` | Who claimed the present start: an agent id, `human`, or `workriver`; part of the start, with the three above |
 | `closed_generation?`, `close_outcome?` | The start whose close is accounted for, and its outcome, JSON, of that close and of no other: three lists, `ended`, `alive`, `unverifiable` ([runtime.md](runtime.md) section 5), each process as pid, start time and marker, so that a sweep can name it. Written together in the unit that records the close's outcome (the sidecar's `closed`, the sweep's end); they stay until the next close is accounted for. **Who closed it is the close's delivery row's**: the row has no fence of its own |
 
 A start writes the row as `starting` with its new start number **before** anything is

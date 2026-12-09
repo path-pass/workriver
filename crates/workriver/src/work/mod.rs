@@ -1621,11 +1621,12 @@ pub fn team<B: WorkStore>(b: &B, view: &B::View<'_>, intent: &IntentId, machine:
 }
 
 /// The user's close of an intent's teamlead takes the mark up to the request, in the unit
-/// that writes the close (data.md 6.1): `tried` of the team on `machine` reaches the
-/// intent's `start_try`. `agents::user_closes` calls it.
-pub fn take_tried_up<B: WorkStore>(b: &B, unit: &mut B::Unit<'_>, intent: &IntentId, machine: &MachineId) -> Result<(), Error> {
+/// that writes the close (data.md 6.1): `tried` of its team, on the intent's machine, reaches
+/// the intent's `start_try`. `agents`' user's close calls it.
+pub fn take_tried_up<B: WorkStore>(b: &B, unit: &mut B::Unit<'_>, intent: &IntentId) -> Result<(), Error> {
     let view = B::view(unit);
     let i = b.intent(O, view, intent)?.ok_or_else(|| broken(format!("intent {intent} is not here")))?;
+    let machine = i.machine.as_ref().ok_or_else(|| broken(format!("intent {intent}, whose teamlead was closed, is delegated to no machine")))?;
     let t = b.team(O, view, intent, machine)?.ok_or_else(|| broken(format!("intent {intent} has no team on {machine}")))?;
     b.update_team(O, unit, &Team { tried: i.start_try, ..t })?;
     Ok(())

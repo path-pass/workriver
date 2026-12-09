@@ -338,39 +338,74 @@ fn the_page_service_stop_closes_its_manager() {
     assert_eq!(closes(&t, &manager).len(), 1);
 }
 
-/// X12 with data.md 2 (services.md 11.3 step 1): a project's manager is claimed only on the
-/// machine the project's `machine_id` names, and the claim takes the agent's machine from the
-/// project.
+/// The machine the user moves a manager to (W2a), with its own data directory, over the one
+/// store: `agents` as that machine runs it.
+struct There {
+    here: workriver::projects::Here,
+    data: tempfile::TempDir,
+}
+
+impl There {
+    fn new() -> There {
+        let me = workriver::ids::MachineId::parse("0193a000-0000-7000-8000-0000000000ee").unwrap();
+        There { here: workriver::projects::Here { me }, data: tempfile::TempDir::new().unwrap() }
+    }
+
+    fn ag<'a>(&'a self, t: &'a T) -> agents::Agents<'a, workriver_store::Sqlite> {
+        agents::Agents { here: &self.here, data: self.data.path(), ..t.ag() }
+    }
+
+    /// W2a, as its unit writes it: the manager's `machine_id` this machine, its `session`
+    /// emptied (data.md 2; decision 185).
+    fn moved(&self, t: &T, manager: &AgentId) {
+        t.k.w.n.raw().execute("UPDATE agent SET machine_id = ?1, session = NULL WHERE id = ?2", [self.here.me.as_str(), manager.as_str()]).unwrap();
+    }
+}
+
+fn manager_dir(data: &std::path::Path, project: &workriver::ids::ProjectId) -> String {
+    workriver::projects::manager_dir(data, project).display().to_string()
+}
+
+/// X12 with data.md 2 and permissions.md W2a: a manager is claimed by the machine its row
+/// names, which the user moves, not by its project's; and its start works where the claiming
+/// machine's data puts it, never at the path of a start on another machine.
 #[test]
-fn a_manager_is_claimed_only_on_its_projects_machine() {
+fn a_manager_moved_to_another_machine_is_started_there_in_that_machines_folder() {
     let t = up();
     let w = &t.k.w;
     let new = workriver::projects::NewProject { title: "two".into(), manager: node::world::model("claude", None), lead: node::world::model("codex", None) };
     let p = workriver::projects::add_project(w.n.b, &w.here, &w.user, &workriver::agents::RoleRows(w.n.b), &new).unwrap();
-    let elsewhere = "0193a000-0000-7000-8000-0000000000ee";
-    w.n.raw().execute("UPDATE project SET machine_id = ?1 WHERE id = ?2", [elsewhere, p.as_str()]).unwrap();
     let claimed = |r: agents::Each<workriver::ids::ProjectId, Option<AgentId>>| r.into_iter().find(|(id, _)| id == &p).and_then(|(_, r)| r.unwrap());
-    assert_eq!(claimed(t.ag().start_managers().unwrap()), None, "another machine's project: no manager here");
-    w.n.raw().execute("UPDATE project SET machine_id = ?1 WHERE id = ?2", [w.n.me.as_str(), p.as_str()]).unwrap();
-    let m = claimed(t.ag().start_managers().unwrap()).expect("this machine's project: its manager is claimed");
-    assert_eq!(t.agent(&m).machine, Some(w.n.me.clone()));
+    let m = claimed(t.ag().start_managers().unwrap()).expect("its row names this machine: its manager is claimed");
+    assert_eq!(t.agent(&m).start.unwrap().dir, manager_dir(w.n.dir.path(), &p));
+    // Closed by workriver, its close accounted for; then the user moves it.
+    w.n.set_life(&m, "closed", false);
+    let there = There::new();
+    there.moved(&t, &m);
+    assert_eq!(claimed(t.ag().start_managers().unwrap()), None, "the machine it left does not claim it");
+    assert_eq!(t.agent(&m).generation, 1);
+    assert_eq!(claimed(there.ag(&t).start_managers().unwrap()), Some(m.clone()), "the machine its row names claims it");
+    let row = t.agent(&m);
+    assert_eq!((row.generation, row.machine.as_ref(), row.state), (2, Some(&there.here.me), AgentState::Starting));
+    assert_eq!(row.start.unwrap().dir, manager_dir(there.data.path(), &p), "derived on the machine that starts it");
 }
 
-/// X10 with data.md 2: a manager whose process died is started again only on its project's
-/// machine, and the new start takes its machine from the project.
+/// X10 with data.md 2 and W2a: a manager whose process died is started again by the machine
+/// its row names, in that machine's folder for it, not by its project's machine.
 #[test]
-fn a_dead_manager_is_recovered_only_on_its_projects_machine() {
+fn a_dead_manager_moved_to_another_machine_is_recovered_there_in_that_machines_folder() {
     let t = up();
     let w = &t.k.w;
     let m = w.manager.id.clone();
-    let raw = w.n.raw();
-    raw.execute("UPDATE agent SET state = 'stopped' WHERE id = ?1", [m.as_str()]).unwrap();
-    raw.execute("UPDATE project SET machine_id = '0193a000-0000-7000-8000-0000000000ee' WHERE id = ?1", [w.project.as_str()]).unwrap();
+    w.n.raw().execute("UPDATE agent SET state = 'stopped' WHERE id = ?1", [m.as_str()]).unwrap();
+    let there = There::new();
+    there.moved(&t, &m);
     let recovered = |r: agents::Each<AgentId, bool>| r.into_iter().find(|(id, _)| id == &m).map(|(_, r)| r.unwrap());
-    assert_eq!(recovered(t.ag().recover().unwrap()), Some(false), "another machine's project: not here");
-    raw.execute("UPDATE project SET machine_id = ?1 WHERE id = ?2", [w.n.me.as_str(), w.project.as_str()]).unwrap();
-    assert_eq!(recovered(t.ag().recover().unwrap()), Some(true), "its project's machine: started again");
-    assert_eq!((t.agent(&m).generation, t.agent(&m).machine), (2, Some(w.n.me.clone())));
+    assert_eq!(recovered(t.ag().recover().unwrap()), None, "the machine it left does not hold it");
+    assert_eq!(recovered(there.ag(&t).recover().unwrap()), Some(true), "the machine its row names starts it again");
+    let row = t.agent(&m);
+    assert_eq!((row.generation, row.machine.as_ref()), (2, Some(&there.here.me)));
+    assert_eq!(row.start.unwrap().dir, manager_dir(there.data.path(), &w.project), "derived on the machine that starts it");
 }
 
 /// X1 after X10, by order in time on one store: the user's start again of a working team's

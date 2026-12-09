@@ -957,12 +957,8 @@ impl Consumer {
             if now.state != AgentState::Starting || now.generation != g || closes(ag.b, view, &now)?.closed() || ag.team_stopped(view, &now)? {
                 return Ok(None);
             }
-            // A claimed start has what it runs with (data.md 6.1: only a role's row never
-            // started has none, and it is not `starting`).
-            let (Some(harness), Some(dir)) = (now.harness.clone(), now.dir.clone()) else {
-                return Err(Error::Fault(Fault::new(FaultKind::Broken, format!("agent {id} is starting with no harness or directory"))));
-            };
-            let harness_path = ag.b.harnesses(O, view, ag.me())?.into_iter().find(|h| h.harness == harness).and_then(|h| h.path);
+            let start = now.start.clone().expect("a starting row was claimed: only a row at generation 0 has no start (checked at its read)");
+            let harness_path = ag.b.harnesses(O, view, ag.me())?.into_iter().find(|h| h.harness == start.harness).and_then(|h| h.path);
             if !before.is_empty() {
                 let mut found = now.clone();
                 found.close_outcome = Some(before.json());
@@ -978,10 +974,10 @@ impl Consumer {
                 project: now.project.clone(),
                 intent: now.intent.clone(),
                 name: now.name.clone(),
-                harness,
+                harness: start.harness,
                 harness_path,
-                model: now.model.clone(),
-                dir,
+                model: start.model,
+                dir: start.dir,
                 resume: now.session.clone(),
                 agent_token: agent_token.expose().to_string(),
                 sidecar_token: sidecar_token.expose().to_string(),
@@ -1264,8 +1260,8 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
             // Its launch read the harness's path from this machine's row of it, and rows are
             // never removed: a running agent with no harness, or a harness with no row here, is
             // a store that is not what this code holds it to be.
-            let h = self.b.harnesses(O, B::view(unit), self.me())?.into_iter().find(|h| a.harness.as_ref() == Some(&h.harness));
-            let h = h.ok_or_else(|| Error::Fault(Fault::new(FaultKind::Broken, format!("agent {} reports its harness {:?} out of quota, and this machine has no row of it", a.id, a.harness))))?;
+            let h = self.b.harnesses(O, B::view(unit), self.me())?.into_iter().find(|h| a.start.as_ref().map(|s| &s.harness) == Some(&h.harness));
+            let h = h.ok_or_else(|| Error::Fault(Fault::new(FaultKind::Broken, format!("agent {} reports its harness {:?} out of quota, and this machine has no row of it", a.id, a.start.as_ref().map(|s| &s.harness)))))?;
             self.b.put_harness(O, unit, &Harness { quota_seen_at: Some(crate::ids::now()), ..h })?;
             self.tell(unit, a, &format!("Agent {} ({}) cannot be used now: its harness is out of quota.", a.name, a.id))?;
         }
@@ -1308,7 +1304,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
             if a.state != AgentState::Starting || a.generation != generation || closes(self.b, B::view(unit), &a)?.closed() {
                 return Ok(());
             }
-            if missing && let Some(h) = self.b.harnesses(O, B::view(unit), self.me())?.into_iter().find(|h| a.harness.as_ref() == Some(&h.harness)) {
+            if missing && let Some(h) = self.b.harnesses(O, B::view(unit), self.me())?.into_iter().find(|h| a.start.as_ref().map(|s| &s.harness) == Some(&h.harness)) {
                 self.b.put_harness(O, unit, &Harness { path: None, version: None, seen_at: crate::ids::now(), ..h })?;
             }
             self.settle_launch(unit, a, Err(why.to_string()))

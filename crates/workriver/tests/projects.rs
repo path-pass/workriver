@@ -637,6 +637,27 @@ fn r3_machines_are_listed_by_name_not_by_when_they_were_registered() {
 
 // --- a role's row, made with its project (data.md 6.1) ---
 
+/// data.md 6.1: a start is one fact, read whole or not at all; a row has none only at
+/// generation 0, and a manager's row always names its machine. A row that says otherwise is
+/// a broken store, never read as a role half started.
+#[test]
+fn an_agents_start_reads_whole_or_not_at_all() {
+    let n = Node::new(A);
+    let p = projects::add_project(n.b, &n.here(), &n.user_caller(), &workriver::agents::RoleRows(n.b), &new_project("one")).unwrap();
+    let m = n.b.read(|v| workriver::agents::role(n.b, v, &p, None)).unwrap().expect("the manager's row").id;
+    let read = || n.b.read(|v| workriver::agents::agent(n.b, v, &m)).map(|a| a.expect("the row"));
+    let set = |sql: &str| n.raw().execute(sql, [m.as_str()]).unwrap();
+    set("UPDATE agent SET harness = 'claude' WHERE id = ?1");
+    assert!(read().unwrap_err().to_string().contains("a start with some of its columns"));
+    set("UPDATE agent SET dir = '/x', started_by = 'workriver' WHERE id = ?1");
+    assert!(read().unwrap_err().to_string().contains("a start that does not match its generation"));
+    set("UPDATE agent SET generation = 1 WHERE id = ?1");
+    let start = read().unwrap().start.expect("a start, whole");
+    assert_eq!((start.harness.as_str(), start.model, start.dir.as_str()), ("claude", None, "/x"));
+    set("UPDATE agent SET machine_id = NULL WHERE id = ?1");
+    assert!(read().unwrap_err().to_string().contains("a machine its role does not have"));
+}
+
 /// W1 makes the project's manager's row in its unit: `closed` at start 0, on the project's
 /// machine, with no harness, directory or starter; a row that cannot be written fails the
 /// project with it. A second manager's row of a project is refused by the store (its unique
@@ -655,8 +676,8 @@ fn a_project_is_made_with_its_managers_row_and_one_only() {
     let p = projects::add_project(n.b, &here, &user, &workriver::agents::RoleRows(n.b), &new_project("one")).unwrap();
     let m = n.b.read(|v| workriver::agents::role(n.b, v, &p, None)).unwrap().expect("the manager's row");
     assert_eq!(
-        (m.role, m.state, m.generation, m.machine.as_ref(), m.harness.clone(), m.dir.clone(), m.started_by.clone()),
-        (Role::Manager, workriver::agents::AgentState::Closed, 0, Some(&n.me), None, None, None)
+        (m.role, m.state, m.generation, m.machine.as_ref(), m.start.clone()),
+        (Role::Manager, workriver::agents::AgentState::Closed, 0, Some(&n.me), None)
     );
     let second = workriver::agents::Agent { id: workriver::ids::AgentId::new(), ..m.clone() };
     assert!(n.b.write(|u| workriver::agents::dev::put_agent(n.b, u, &second)).is_err(), "a second manager of the project");

@@ -553,6 +553,10 @@ fn the_code_is_in_no_request_line_and_no_log() {
     assert_eq!(before, format!("http://127.0.0.1:{}/", s.port));
     let token = ok(request(s.port, "POST", "/api/sign-in", &[], Some(&json!({"code": code}).to_string())))["token"].as_str().unwrap().to_string();
     ok(get(s.port, "/api/session", &token));
+    // A request the daemon logs, carrying the token: the sidecar's route refuses the user's
+    // token and says so in the log. (The daemon's start logs nothing when every agent starts.)
+    let refused = get(s.port, "/api/sidecar", &token);
+    assert_ne!(refused.status, 200, "{}", refused.body);
     let log = s.log();
     assert!(!log.is_empty(), "the daemon logs at debug");
     for secret in [code, token.as_str(), s.standing().as_str()] {
@@ -1063,7 +1067,9 @@ fn nothing_is_written_into_the_html() {
 
 #[test]
 fn each_write_of_w1_to_w17_answers_the_row_written() {
-    let (fx, s, user) = served();
+    // W13 asks the teamlead closed or stopped, or the team failed: the first team's teamlead
+    // is closed by workriver, its close carried out, and nothing starts it before W13's request.
+    let (fx, s, user) = serve_fx(Fx::with(|w, team, _| w.n.set_life(&team.lead.id, "closed", false)));
     let me = fx.w.n.me.as_str();
     // W1, W2, W5.
     let made = ok(post(s.port, "/api/projects", &user, &json!({"title": "two", "manager": {"harness": "claude"}, "lead": {"harness": "codex", "model": "m"}})));

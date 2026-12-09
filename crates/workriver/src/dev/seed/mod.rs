@@ -47,7 +47,7 @@ use workriver_unit::Backend;
 use super::stand::Stand;
 use crate::access::chat::Routed;
 use crate::access::{self, AgentRef, Bound, Caller, Connection, Role, Standing};
-use crate::agents::{self, Agent, AgentState, AgentThings, By};
+use crate::agents::{self, Agent, AgentState, AgentThings, By, Start};
 use crate::delivery::{self, ChatNotices, Deliveries, New, Order, Origin, Sender, State as DState, Statement};
 use crate::ids::{AgentId, IntentId, LineId, MachineId, ProjectId, RepositoryId, TaskId, ThingId};
 use crate::merges::{self, Merges, Way};
@@ -454,9 +454,7 @@ impl Gen {
             intent: intent.cloned(),
             role,
             name: name.to_string(),
-            harness: Some(harness.into()),
-            model: None,
-            dir: Some(dir.display().to_string()),
+            start: Some(Start { harness: harness.into(), model: None, dir: dir.display().to_string(), started_by: By::Workriver }),
             runs_model: Some("made-up-model-2".into()),
             runs_version: Some("0.9.1".into()),
             session: Some(format!("session-{}", self.r.u32(..))),
@@ -467,7 +465,6 @@ impl Gen {
             state_since: self.now,
             unusable_reason: None,
             unusable_since: None,
-            started_by: Some(By::Workriver),
             closed_generation: None,
             close_outcome: None,
             start_error: None,
@@ -526,7 +523,7 @@ impl Gen {
     fn lived(&mut self, mi: usize, id: &AgentId, ended: u32, last: output::Last, close: Option<String>) -> anyhow::Result<()> {
         let mut a = self.machines[mi].agent(id)?;
         let session = a.session.clone().ok_or_else(|| anyhow!("agent {id} has no session"))?;
-        let harness = a.harness.clone().ok_or_else(|| anyhow!("agent {id} was never started"))?;
+        let harness = a.start.as_ref().map(|s| s.harness.clone()).ok_or_else(|| anyhow!("agent {id} was never started"))?;
         let life = output::Life {
             generation: a.generation,
             harness: &harness,
