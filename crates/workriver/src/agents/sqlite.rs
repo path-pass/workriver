@@ -380,6 +380,11 @@ impl Port for Sqlite {
         first_agent(view, &format!("SELECT {AGENT_COLUMNS} FROM agent WHERE id = ?1"), [id.as_str()])
     }
 
+    fn agents_in(&self, _: Own, view: &View<'_>, ids: &[AgentId]) -> Result<Vec<Agent>, Fault> {
+        let list = serde_json::Value::from(ids.iter().map(AgentId::to_string).collect::<Vec<_>>()).to_string();
+        agents(view, &format!("SELECT {AGENT_COLUMNS} FROM agent WHERE id IN (SELECT value FROM json_each(?1))"), [list])
+    }
+
     fn agents_of(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Vec<Agent>, Fault> {
         agents(view, &format!("SELECT {AGENT_COLUMNS} FROM agent WHERE intent_id = ?1 ORDER BY created_at, id"), [intent.as_str()])
     }

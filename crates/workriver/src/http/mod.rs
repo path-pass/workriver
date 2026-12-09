@@ -12,6 +12,8 @@ mod changes;
 mod chat;
 mod diff;
 mod intents;
+mod names;
+mod needs;
 mod projects;
 pub mod session;
 mod shell;
@@ -161,6 +163,8 @@ pub fn router(entry: Arc<Entry>) -> Router {
         .merge(changes::routes())
         .merge(diff::routes())
         .merge(team::routes())
+        .merge(names::routes())
+        .merge(needs::routes())
         .merge(shell::routes())
         .layer(from_fn_with_state(Arc::clone(&entry), answer::guard))
         .with_state(entry)
