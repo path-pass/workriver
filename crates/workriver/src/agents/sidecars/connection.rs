@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use axum::extract::ws::{Message, WebSocket};
 use futures_util::{SinkExt, StreamExt};
 use tokio::sync::{Notify, mpsc};
-use workriver_sidecar::protocol::{FromDaemon, ToDaemon};
+use workriver_sidecar::protocol::{self, FromDaemon, ToDaemon};
 
 use super::{Authenticate, Sidecars, lock};
 use crate::agents::runtime::{Conn, Event};
@@ -176,6 +176,13 @@ impl Sidecars {
                 // A ping or a pong: something was received.
                 _ => continue,
             };
+            // The first hello's protocol, read before anything else of it (3.2): another one
+            // is refused, readably, whatever the rest of it is; nothing reaches the consumer.
+            if !hello && let Some(p) = protocol::hello_protocol(text.as_str()).filter(|p| *p != protocol::PROTOCOL) {
+                tracing::info!(?conn, protocol = p, "a hello of a protocol this daemon does not speak is refused");
+                self.publish(conn, FromDaemon::Refused { reason: "protocol".into() });
+                break How::WriteOut;
+            }
             let frame = match ToDaemon::decode(text.as_str()) {
                 Ok(f) => f,
                 Err(e) => {

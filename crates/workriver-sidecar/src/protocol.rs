@@ -20,6 +20,23 @@ use serde_json::{Value, json};
 /// The protocol version this sidecar speaks, sent in `hello`.
 pub const PROTOCOL: u32 = 2;
 
+/// The protocol a connection's first frame names, read by itself before the frame is
+/// decoded as this build's (3.2): a `hello`'s method and its `params.protocol` are the same in
+/// every protocol, and the rest of it is not. None for a frame that is not a `hello` with a
+/// protocol number, which is then read as any frame.
+pub fn hello_protocol(text: &str) -> Option<u32> {
+    #[derive(Deserialize)]
+    struct First {
+        method: String,
+        params: Number,
+    }
+    #[derive(Deserialize)]
+    struct Number {
+        protocol: u32,
+    }
+    serde_json::from_str::<First>(text).ok().filter(|f| f.method == "hello").map(|f| f.params.protocol)
+}
+
 /// A state of a running agent, as the sidecar reports it (runtime.md 12.8, `Live`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

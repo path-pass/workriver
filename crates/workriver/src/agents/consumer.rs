@@ -424,9 +424,8 @@ impl Consumer {
         out.deadlines.push(agent.clone());
     }
 
-    /// S1: a `hello` of a protocol this daemon does not speak is refused first (sidecar.md 3.2:
-    /// `refused`, the connection closed, nothing bound, nothing given, the row left as the
-    /// observation says). Otherwise it binds its connection, in one unit with what it says of
+    /// S1: a `hello` (of this daemon's protocol: another is refused where the connection reads
+    /// it, sidecar.md 3.2) binds its connection, in one unit with what it says of
     /// the agent (whether its harness can be used: what a `hello` states is what holds,
     /// sidecar.md 8.2); then one `give` of every delivery of the agent not ended (delivery.md
     /// R2) and `events` from the position in this file (0 when it names another: no position
@@ -438,12 +437,6 @@ impl Consumer {
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
-        if !SPEAKS.contains(&hello.protocol) {
-            tracing::info!(agent = %id, generation, protocol = hello.protocol, "a hello of a protocol this daemon does not speak is refused");
-            ag.runtime.publish(conn, FromDaemon::Refused { reason: "protocol".into() });
-            ag.runtime.hang_up(conn);
-            return Ok(());
-        }
         let taken = ag.b.write(|unit| {
             let Some(mut a) = ag.b.agent(O, B::view(unit), id)? else { return Ok(Err(format!("no agent {id} here"))) };
             if a.generation != generation {
@@ -1030,10 +1023,6 @@ fn targets<K: std::fmt::Display, T>(r: Result<Each<K, T>, Error>, out: &mut Hand
 
 /// How long the loop waits before it runs a pass again whose rows it could not read.
 pub const PASS_AGAIN: Duration = Duration::from_secs(1);
-
-/// A process of it is believed to run, or its connection is gone and it is not known dead.
-/// The protocol versions this daemon speaks (sidecar.md 3.2).
-const SPEAKS: &[u32] = &[workriver_sidecar::protocol::PROTOCOL];
 
 /// `id`'s position in `file` of `generation`: 0 when the row names another generation or
 /// another file (that one's start; sidecar.md 3.5).

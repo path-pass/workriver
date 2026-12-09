@@ -8,6 +8,8 @@ sidecar's (`crates/workriver-sidecar/tests/frames.rs`) and the daemon's.
 - `undecodable/`: frames of no build of this protocol (a method or a value it does not
   have, a `refused` whose reason is not text, a `give` whose outer part does not parse):
   each does not decode on its side (3.2), and a side that meets one ends its connection.
+- `other_protocol/`: a `hello` of another protocol (999) that does not decode as this
+  build's: its protocol is read by itself first, and it is refused `protocol` (3.2).
 - `give/` and `entry/`: the rule of reading of the delivery frames (3.4): a delivery of a
   kind this build does not have, and one with fields it does not have, are read as they
   came (their entry ends `not_done`, `cannot_read` in the core, never the frame); an entry

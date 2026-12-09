@@ -66,6 +66,21 @@ fn a_frame_of_another_protocol_does_not_decode() {
     }
 }
 
+/// 3.2: a first frame's protocol is read by itself. A hello of another protocol that does not
+/// decode as this build's still names its number; every hello of this build names this one;
+/// any other frame names none.
+#[test]
+fn a_hello_s_protocol_is_read_before_the_hello() {
+    for (name, text) in fixtures("other_protocol") {
+        assert!(ToDaemon::decode(&text).is_err(), "{name}: not this build's hello");
+        assert_eq!(workriver_sidecar::protocol::hello_protocol(&text), Some(999), "{name}");
+    }
+    for (name, text) in fixtures("to_daemon") {
+        let want = matches!(ToDaemon::decode(&text).unwrap(), ToDaemon::Hello(_)).then_some(workriver_sidecar::protocol::PROTOCOL);
+        assert_eq!(workriver_sidecar::protocol::hello_protocol(&text), want, "{name}");
+    }
+}
+
 #[test]
 fn the_core_sends_frames_of_the_fixtures_shape() {
     // What the core sends decodes as the daemon reads it, method by method.

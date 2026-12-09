@@ -563,7 +563,11 @@ field, method, kind of request or value is simply added.
 ([services.md](services.md) section 2, U13). A machine and the data service can be of
 different versions, and these frames are what they exchange: a field that is not known is
 ignored, and every other difference of builds is a new `hello.protocol`, refused at
-`hello`. **A frame that does not decode is a program error**, met by the fault path of the
+`hello`. **`hello`'s method and its `params.protocol` are the same in every protocol**, and
+nothing else of it is: the data service reads the number of a connection's first `hello` by
+itself, before it decodes the frame as its own build's, and another number is refused
+(`refused`, `protocol`, then the close) whatever the rest of that `hello` is; nothing of it
+reaches the consumer. **A frame that does not decode is a program error**, met by the fault path of the
 side that reads it: the data service logs one line and closes the connection, nothing of
 the frame is applied and nothing after it on that connection is read; the sidecar writes one line on its standard error and
 ends the connection as a lost one, which it makes again as after any.

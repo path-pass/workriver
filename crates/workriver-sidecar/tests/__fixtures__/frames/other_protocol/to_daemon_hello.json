@@ -1,0 +1,1 @@
+{"jsonrpc":"2.0","method":"hello","params":{"protocol":999,"agent":"a","gen":1,"harness":"codex","state":"elsewhere","turn":0,"head":0,"pending":[{"seq":1}]}}

@@ -662,33 +662,7 @@ fn a_lost_connection_does_not_erase_that_the_turn_had_ended() {
 
 // ---- the agent closed is one event however it came about ----------------------------------
 
-// ---- hello: the protocol first; what it states of the harness taken --------------------------------------------
-
-#[test]
-fn a_hello_of_a_protocol_the_daemon_does_not_speak_is_refused_binds_nothing_and_is_owed_nothing() {
-    let t = up();
-    let x = t.x();
-    started(&t, "h1");
-    lose(&t, &x);
-    let m = t.post(Who::Human, &x, "waits");
-    let mut hello = t.rig(&x, |r| r.sent.iter().find_map(|f| match f { ToDaemon::Hello(h) => Some(h.clone()), _ => None })).unwrap();
-    hello.protocol = p::PROTOCOL + 1;
-    hello.state = Some(p::Live::Idle);
-    let conn = agents::Conn(9_999);
-    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::Connected { conn, agent: x.clone(), generation: 1, hello: Box::new(hello) });
-    assert!(h.failures.is_empty(), "{:?}", h.failures);
-    let out = std::mem::take(&mut *t.m.out.lock().unwrap());
-    let to = |o: &&Out| matches!(o, Out::Publish(c, _) if *c == conn);
-    let published: Vec<_> = out.iter().filter(to).collect();
-    assert!(
-        matches!(published.as_slice(), [Out::Publish(_, p::FromDaemon::Refused { reason })] if reason == "protocol"),
-        "one refusal and nothing else: {published:?}"
-    );
-    assert!(out.iter().any(|o| matches!(o, Out::HangUp(c) if *c == conn)), "then the connection is closed");
-    assert!(t.consumer.borrow().bound(&x).is_none(), "nothing is bound");
-    assert_eq!(t.agent(&x).state, AgentState::Lost, "the row is what the observation says, not what the hello says");
-    assert_eq!(t.state(&m).0, State::Waiting, "nothing is handed");
-}
+// ---- hello: what it states of the harness taken --------------------------------------------
 
 #[test]
 fn a_hello_that_states_the_harness_unusable_keeps_the_fact_beside_the_state_and_posts_nothing_more() {
