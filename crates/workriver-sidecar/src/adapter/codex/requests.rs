@@ -4,7 +4,8 @@
 //! request, with none to come, so the core settles it at its write; `Resolved` at a
 //! `serverRequest/resolved` that names one request ([`Requests`]). Nothing is said of a request
 //! at an item's end or a turn's end. Per request the adapter keeps its number, Codex's id and
-//! whether a reply was written ([`Requests`]), and nothing of the item, the turn or the option.
+//! whether a reply was written ([`Requests`]), its [`Kind`] by its number, and nothing of the
+//! item, the turn or the option.
 
 use serde_json::{Map, Value, json};
 
@@ -12,10 +13,10 @@ use super::wire;
 use super::{Codex, other};
 use crate::adapter::{Asked, Fact, HarnessRequest, Offer, Out};
 
-/// The kinds of request this adapter opens (5.5): the names it gives them, and nothing else
-/// reaches its `answer`.
+/// The kinds of request this adapter opens (5.5). The adapter keeps each request's kind by its
+/// number and answers by it; its name is only what the record says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
+pub(super) enum Kind {
     Command,
     File,
     Permissions,
@@ -25,7 +26,7 @@ enum Kind {
 }
 
 impl Kind {
-    fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             Kind::Command => "command",
             Kind::File => "file",
@@ -33,11 +34,6 @@ impl Kind {
             Kind::Question => "question",
             Kind::Denied => "denied",
         }
-    }
-
-    /// The kind of a request this adapter opened: the core hands back what it was given.
-    fn of(name: &str) -> Kind {
-        [Kind::Command, Kind::File, Kind::Permissions, Kind::Question, Kind::Denied].into_iter().find(|k| k.name() == name).unwrap_or_else(|| panic!("a request of kind {name:?}, which this adapter never opens"))
     }
 }
 
@@ -144,6 +140,7 @@ impl Codex {
             _ => return refuse(id, method, native, "not supported", out),
         };
         let instance = self.requests.asked(id.clone());
+        self.kinds.insert(instance, kind);
         vec![Fact::Request(Box::new(Asked {
             instance,
             id: id.clone(),
@@ -174,7 +171,8 @@ impl Codex {
     /// The answer to a request this adapter opened: a reply to Codex's request, when it can name
     /// one call, with none to come; for a `denied` card, a call of ours ([`super::denied`]).
     pub(super) fn reply_to(&mut self, request: &HarnessRequest, payload: &Value, out: &mut Out) -> bool {
-        let result = match Kind::of(&request.kind) {
+        // The core hands back only the numbers this adapter gave it (rule E).
+        let result = match self.kinds[&request.instance] {
             Kind::Denied => return self.approve(request, payload, out),
             Kind::Command | Kind::File => json!({"decision": payload}),
             Kind::Permissions => payload.clone(),
