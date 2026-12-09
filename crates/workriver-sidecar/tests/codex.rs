@@ -1060,3 +1060,327 @@ fn an_error_reply_of_the_list_leaves_the_message_to_do() {
         assert_eq!(l.rows("unusable").len(), usize::from(after == "todo"), "{error}");
     }
 }
+
+// ---- requests (5.5; 14.1.3, commit 6) ----------------------------------------------------
+
+/// A request of Codex's, `id` its own: M13's, M14's, M15's and Q1's shapes.
+fn rq(id: u64, method: &str, params: Value) -> Value {
+    json!({"id": id, "method": method, "params": params})
+}
+
+/// A command approval of `turn`, as 0.174.0 sent it (M1, M13); `decisions`: its
+/// `availableDecisions`, or none.
+fn command_rq(id: u64, turn: &str, decisions: Option<Value>) -> Value {
+    let mut p = json!({"threadId": "th1", "turnId": turn, "itemId": format!("call_{id}"), "startedAtMs": 1, "command": "/bin/echo m13", "cwd": "/work", "reason": "needs the network"});
+    if let Some(d) = decisions {
+        p["availableDecisions"] = d;
+    }
+    rq(id, "item/commandExecution/requestApproval", p)
+}
+
+/// The three 0.174.0 offers for an escalated command (M13).
+fn offered() -> Value {
+    json!(["accept", {"acceptWithExecpolicyAmendment": {"execpolicy_amendment": ["/bin/echo", "m13"]}}, "cancel"])
+}
+
+fn resolved_of(id: u64) -> Value {
+    nf("serverRequest/resolved", json!({"threadId": "th1", "requestId": id}))
+}
+
+/// The shade question of Q1 (`isSecret` as given).
+fn question_rq(id: u64, turn: &str, secret: bool) -> Value {
+    rq(id, "item/tool/requestUserInput", json!({"threadId": "th1", "turnId": turn, "itemId": "call_q", "isBlocking": false, "autoResolutionMs": null,
+        "questions": [{"id": "shade", "header": "Shade", "question": "Which shade?", "isOther": true, "isSecret": secret, "options": [{"label": "Blue", "description": "A blue sample."}, {"label": "Green", "description": "A green sample."}]}]}))
+}
+
+impl Lines {
+    /// Up on `th1`, a message begun and running in `turn`.
+    fn running(&mut self, turn: &str) {
+        self.up(VERSION);
+        self.prompt("m1", "go");
+        self.started_as(turn);
+        self.line(started(turn));
+        self.line(echo("started", "m1", turn));
+    }
+
+    /// The `request` rows, in order.
+    fn requests(&self) -> Vec<Value> {
+        self.rows("request").into_iter().map(|r| r.body).collect()
+    }
+
+    /// The `settled` rows, as `(request, how)`.
+    fn settled(&self) -> Vec<(u64, String)> {
+        self.rows("settled").into_iter().map(|r| (r.body["request"].as_u64().unwrap(), r.body["how"].as_str().unwrap().to_owned())).collect()
+    }
+
+    /// workriver's id of the `n`-th request row (from 0).
+    fn seq(&self, n: usize) -> u64 {
+        self.requests()[n]["request"].as_u64().unwrap()
+    }
+
+    fn answer(&mut self, entry: &str, request: u64, option: &str) -> Vec<Effect> {
+        self.r.give(vec![workriver_sidecar::testing::answer(entry, 1, request, option)])
+    }
+
+    fn answer_form(&mut self, entry: &str, request: u64, answer: Value) -> Vec<Effect> {
+        self.r.give(vec![workriver_sidecar::testing::given(entry, "answer", json!({"answer": {"generation": 1, "request": request, "answer": answer}}), 300, 0)])
+    }
+
+    /// The replies written to Codex's requests (no method), in order.
+    fn replies(&self) -> Vec<Value> {
+        self.r.written.iter().map(|(v, _)| v.clone()).filter(|v| v.get("method").is_none()).collect()
+    }
+
+    fn last_state(&self) -> String {
+        state_rows(self).pop().unwrap_or_default()
+    }
+}
+
+/// A1 (Lines; M1's and M13's shapes). A command approval: its options are what it lists, by
+/// workriver's ids, each payload as it came; the answer written is `{decision: <payload>}`
+/// addressed by Codex's id, and the core settles it at its write (no reply to come). Red: a
+/// payload rebuilt from the id; a `decline` offered that the request did not list; the answer
+/// settled at its mark, or left to Codex's `resolved`.
+#[test]
+fn a1_a_command_approval_offers_what_it_lists_and_is_settled_at_its_write() {
+    let mut l = rig(launch(None, None));
+    l.running("t1");
+    l.line(command_rq(7, "t1", Some(offered())));
+    let req = &l.requests()[0];
+    assert_eq!((req["kind"].as_str(), req["item"].as_str(), req["summary"].as_str(), req["why"].as_str()), (Some("command"), Some("call_7"), Some("/bin/echo m13"), Some("needs the network")));
+    let ids: Vec<&str> = req["options"].as_array().unwrap().iter().map(|o| o["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["accept", "amend_exec_policy", "cancel"]);
+    assert_eq!(req["options"][1]["payload"], offered()[1]);
+    assert_eq!(req["native"], command_rq(7, "t1", Some(offered())));
+    assert_eq!(l.last_state(), "blocked");
+    let seq = l.seq(0);
+    l.answer("a1", seq, "amend_exec_policy");
+    assert_eq!(l.replies(), [json!({"id": 7, "result": {"decision": offered()[1]}})]);
+    assert_eq!(l.state("a1"), "begun", "begun at the mark, no result before the write is done");
+    assert!(l.settled().is_empty());
+    l.r.wrote("a1");
+    assert_eq!(l.state("a1"), "effect");
+    assert_eq!(l.settled(), [(seq, "answered".to_owned())]);
+    assert_eq!(l.last_state(), "working");
+    // Codex's own word after it finds the request settled: nothing moves.
+    l.line(resolved_of(7));
+    assert_eq!(l.settled().len(), 1);
+    assert_eq!(l.r.states("a1").iter().filter(|s| *s == "effect").count(), 1);
+}
+
+/// A1 (Lines; for what 0.174.0 does not give): with no `availableDecisions` a command offers a
+/// file's four; a decision workriver has no id for is `other:1`, labelled with Codex's name of
+/// it, its payload as it came.
+#[test]
+fn a1_an_absent_list_is_a_file_s_four_and_an_unknown_decision_is_other() {
+    let mut l = rig(launch(None, None));
+    l.running("t1");
+    l.line(command_rq(1, "t1", None));
+    let new = json!({"somethingNew": {"x": 1}});
+    l.line(command_rq(2, "t1", Some(json!(["accept", new.clone(), "decline", "later"]))));
+    let ids = |r: &Value| r["options"].as_array().unwrap().iter().map(|o| (o["id"].as_str().unwrap().to_owned(), o["label"].as_str().map(str::to_owned))).collect::<Vec<_>>();
+    let reqs = l.requests();
+    assert_eq!(ids(&reqs[0]), [("accept".into(), None), ("accept_session".into(), None), ("decline".into(), None), ("cancel".into(), None)]);
+    assert_eq!(ids(&reqs[1]), [("accept".into(), None), ("other:1".into(), Some("somethingNew".into())), ("decline".into(), None), ("other:2".into(), Some("later".into()))]);
+    l.answer("a", l.seq(1), "other:1");
+    assert_eq!(l.replies(), [json!({"id": 2, "result": {"decision": new}})]);
+}
+
+/// A2 (Lines; M14's and M15's shapes). A file approval offers its four; a permissions approval
+/// offers `grant_turn`, `grant_session`, `deny`, whose answers are `{permissions, scope}` as
+/// 5.5 has them. Red: a deny that grants what was asked; a scope lost.
+#[test]
+fn a2_a_file_and_a_permissions_approval() {
+    let mut l = rig(launch(None, None));
+    l.running("t1");
+    l.line(rq(3, "item/fileChange/requestApproval", json!({"threadId": "th1", "turnId": "t1", "itemId": "call_file", "startedAtMs": 1, "reason": "write approved.txt"})));
+    let asked = json!({"file_system": {"read": ["/work"]}});
+    l.line(rq(4, "item/permissions/requestApproval", json!({"threadId": "th1", "turnId": "t1", "itemId": "call_perm", "startedAtMs": 1, "cwd": "/work", "permissions": asked, "reason": "Read the directory"})));
+    let reqs = l.requests();
+    assert_eq!((reqs[0]["kind"].as_str(), reqs[0]["item"].as_str()), (Some("file"), Some("call_file")));
+    let ids = |r: &Value| r["options"].as_array().unwrap().iter().map(|o| o["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    assert_eq!(ids(&reqs[0]), ["accept", "accept_session", "decline", "cancel"]);
+    assert_eq!(ids(&reqs[1]), ["grant_turn", "grant_session", "deny"]);
+    let (file, perm) = (l.seq(0), l.seq(1));
+    l.answer("af", file, "decline");
+    l.answer("ap", perm, "deny");
+    assert_eq!(l.replies(), [json!({"id": 3, "result": {"decision": "decline"}}), json!({"id": 4, "result": {"permissions": {}, "scope": "turn"}})]);
+    for (o, scope) in [("grant_turn", "turn"), ("grant_session", "session")] {
+        let mut l = rig(launch(None, None));
+        l.running("t1");
+        l.line(rq(4, "item/permissions/requestApproval", json!({"threadId": "th1", "turnId": "t1", "itemId": "call_perm", "startedAtMs": 1, "cwd": "/work", "permissions": asked})));
+        l.answer("ap", l.seq(0), o);
+        assert_eq!(l.replies(), [json!({"id": 4, "result": {"permissions": asked, "scope": scope}})]);
+    }
+}
+
+/// A10 (Lines; K5's histories on the Codex adapter). One Codex id, two requests of one start:
+/// the first answered and resolved, a second of the same id answered, then its `resolved`; two
+/// of one id, neither resolved, then a `resolved` of it; two of one id, neither answered, and
+/// an answer for the second. Red: a request found by Codex's id; a reply written when two
+/// calls of its id await one.
+#[test]
+fn a10_one_codex_id_two_requests() {
+    // The first answered and resolved; a second with the same id: its `resolved` names it.
+    let mut l = rig(launch(None, None));
+    l.running("t1");
+    l.line(command_rq(5, "t1", Some(offered())));
+    l.answer("a", l.seq(0), "accept");
+    l.r.wrote("a");
+    l.line(resolved_of(5));
+    l.line(command_rq(5, "t1", Some(offered())));
+    let b = l.seq(1);
+    l.line(resolved_of(5));
+    assert_eq!(l.settled(), [(l.seq(0), "answered".to_owned()), (b, "withdrawn".to_owned())]);
+
+    // Two of one id, neither resolved: a `resolved` of that id names nothing.
+    let mut l = rig(launch(None, None));
+    l.running("t1");
+    l.line(command_rq(5, "t1", Some(offered())));
+    l.line(command_rq(5, "t1", Some(offered())));
+    l.line(resolved_of(5));
+    assert!(l.settled().is_empty(), "a resolved that two are owed names nothing");
+    // An answer for the second cannot name one call: nothing written, never begun.
+    l.answer("b", l.seq(1), "accept");
+    assert!(l.replies().is_empty());
+    assert_eq!(l.r.states("b"), ["not_done:cannot_read"]);
+    assert_eq!(l.last_state(), "blocked");
+}
+
+/// R1 (Lines; M8's shapes, and the schema's for the kinds not provoked). Each of the six
+/// refused kinds and a method not in the schema: a reply is written in the step of its line
+/// (before the next is read), an `other` row with the frame whole, a notice the user sees; no
+/// request, the state not `blocked`. An MCP form is declined in its own words. Red: a refused
+/// request opened; no reply written; an error written to an MCP form.
+#[test]
+fn r1_the_refused_kinds() {
+    let kinds = ["mcpServer/elicitation/request", "item/tool/call", "account/chatgptAuthTokens/refresh", "attestation/generate", "applyPatchApproval", "execCommandApproval", "some/futureRequest"];
+    for (n, m) in kinds.into_iter().enumerate() {
+        let mut l = rig(launch(None, None));
+        l.running("t1");
+        let frame = rq(40 + n as u64, m, json!({"threadId": "th1", "turnId": "t1"}));
+        let effects = l.line(frame.clone());
+        let wrote: Vec<Value> = effects.iter().filter_map(|e| match e {
+            Effect::Write { bytes, .. } => Some(serde_json::from_slice::<Value>(bytes).unwrap()),
+            _ => None,
+        }).collect();
+        if m == "mcpServer/elicitation/request" {
+            assert_eq!(wrote, [json!({"id": 40, "result": {"action": "decline"}})], "{m}");
+        } else {
+            assert_eq!(wrote.len(), 1, "{m}");
+            assert_eq!(wrote[0]["id"], json!(40 + n as u64));
+            assert!(wrote[0]["error"]["message"].is_string(), "{m}: an error");
+        }
+        assert!(l.requests().is_empty(), "{m}: no request");
+        assert!(l.rows("other").iter().any(|r| r.body["native"] == frame), "{m}: the frame whole");
+        assert!(l.notices().iter().any(|b| b["show"] == true && b["text"].as_str().unwrap().contains(m)), "{m}: a notice the user sees");
+        assert_eq!(l.last_state(), "working", "{m}");
+        assert!(!l.r.sent.iter().any(|f| matches!(f, ToDaemon::PendingAdded(_))), "{m}");
+    }
+}
+
+/// R3 (Lines; Q1's shape with `isSecret` set, which 0.174.0 never sends). A question marked
+/// secret is refused as R1, by an error; nothing of it in a `request` row. Red: a secret
+/// question shown.
+#[test]
+fn r3_a_secret_question_is_refused() {
+    let mut l = rig(launch(None, None));
+    l.running("t1");
+    let effects = l.line(question_rq(9, "t1", true));
+    assert!(effects.iter().any(|e| matches!(e, Effect::Write { bytes, .. } if serde_json::from_slice::<Value>(bytes).unwrap()["error"].is_object())));
+    assert!(l.requests().is_empty());
+    assert_eq!(l.last_state(), "working");
+}
+
+/// Q5 (Lines; Q1's shape). A question is a request with a `form` (5.5) and no options, `holds`
+/// true whatever `isBlocking` says: the agent is `blocked`. Its answer `{<id>: [text]}` is
+/// written as `{answers: {<id>: {answers: [...]}}}`. Red: `holds` read from `isBlocking`; the
+/// answer written as it came.
+#[test]
+fn q5_a_question_as_a_form() {
+    let mut l = rig(launch(None, None));
+    l.running("t1");
+    l.line(question_rq(11, "t1", false));
+    let req = &l.requests()[0];
+    assert_eq!(req["kind"], "question");
+    assert!(req["options"].is_null());
+    assert_eq!(req["form"], json!({"questions": [{"id": "shade", "header": "Shade", "text": "Which shade?", "other": true, "options": [{"label": "Blue", "description": "A blue sample."}, {"label": "Green", "description": "A green sample."}]}]}));
+    assert_eq!(req["summary"], "Which shade?");
+    assert_eq!(l.last_state(), "blocked");
+    l.answer_form("aq", l.seq(0), json!({"shade": ["Blue"]}));
+    assert_eq!(l.replies(), [json!({"id": 11, "result": {"answers": {"shade": {"answers": ["Blue"]}}}})]);
+    l.r.wrote("aq");
+    assert_eq!(l.state("aq"), "effect");
+}
+
+/// Q7 (Lines; the history of rule E, 14.1.3: 0.174.0 did not give it, Q2). A question nobody
+/// answers while items of its turn start and complete, the turn completes and no `resolved`
+/// comes; then an answer. Step by step: open and `blocked` through the items and the turn's
+/// end; at the answer's write `effect` and `settled` `answered`. Red: the question settled, or
+/// its agent freed, by an item or a turn's end; an answer refused because the turn went on.
+#[test]
+fn q7_a_question_through_its_turn_s_end() {
+    let mut l = rig(launch(None, None));
+    l.running("t1");
+    l.line(question_rq(12, "t1", false));
+    let seq = l.seq(0);
+    l.line(item("started", "t1", json!({"type": "commandExecution", "id": "call_more", "command": "echo"})));
+    l.line(item("completed", "t1", json!({"type": "commandExecution", "id": "call_more", "command": "echo", "status": "completed"})));
+    assert!(l.settled().is_empty());
+    assert_eq!(l.last_state(), "blocked");
+    l.line(completed("t1", "completed"));
+    assert!(l.settled().is_empty(), "a turn's end settles no request");
+    assert_eq!(l.last_state(), "blocked");
+    l.answer_form("aq", seq, json!({"shade": ["Green"]}));
+    assert_eq!(l.replies().len(), 1);
+    l.r.wrote("aq");
+    assert_eq!(l.state("aq"), "effect");
+    assert_eq!(l.settled(), [(seq, "answered".to_owned())]);
+    assert_eq!(l.last_state(), "idle");
+}
+
+/// The two tables of 5.5 (Lines, the real core). The request's: `withdrawn` at Codex's
+/// `resolved` with no answer begun; `gone` at the harness's end. The answer's: `effect` at its
+/// write done, or at `resolved` when that comes first; `unknown` when the harness goes between
+/// the mark and the write done; `request_ended` for an answer to a request settled. Red: a
+/// request's state taken from the answer's result; `withdrawn` over `gone`; an answer begun and
+/// never ended at the death.
+#[test]
+fn the_two_tables_of_5_5() {
+    // Resolved, nobody answered: withdrawn; a later answer: request_ended, nothing written.
+    let mut l = rig(launch(None, None));
+    l.running("t1");
+    l.line(command_rq(1, "t1", Some(offered())));
+    let seq = l.seq(0);
+    l.line(resolved_of(1));
+    assert_eq!(l.settled(), [(seq, "withdrawn".to_owned())]);
+    l.answer("late", seq, "accept");
+    assert_eq!(l.r.states("late"), ["not_done:request_ended"]);
+    assert!(l.replies().is_empty());
+
+    // Marked, Codex's `resolved` before the write is reported done: effect, answered, once.
+    let mut l = rig(launch(None, None));
+    l.running("t1");
+    l.line(command_rq(1, "t1", Some(offered())));
+    let seq = l.seq(0);
+    l.answer("a", seq, "accept");
+    l.line(resolved_of(1));
+    assert_eq!(l.state("a"), "effect");
+    l.r.wrote("a");
+    assert_eq!(l.settled(), [(seq, "answered".to_owned())]);
+    assert_eq!(l.r.states("a").iter().filter(|s| *s == "effect").count(), 1);
+
+    // Marked, then the harness dies before the write is done: unknown, gone; and a request
+    // nobody answered: gone.
+    let mut l = rig(launch(None, None));
+    l.running("t1");
+    l.line(command_rq(1, "t1", Some(offered())));
+    l.line(command_rq(2, "t1", Some(offered())));
+    let (a, b) = (l.seq(0), l.seq(1));
+    l.answer("a", a, "accept");
+    l.dies();
+    assert_eq!(l.state("a"), "unknown");
+    let mut s = l.settled();
+    s.sort();
+    assert_eq!(s, [(a, "gone".to_owned()), (b, "gone".to_owned())]);
+}

@@ -57,8 +57,8 @@ pub(super) enum Frame<'a> {
     /// A reply to a call: its result, or its error (a reply with neither is an error of no
     /// words, never a success).
     Reply { id: &'a Value, result: Result<&'a Value, &'a Value> },
-    /// A request of the harness's own: an id and a method.
-    Request,
+    /// A request of the harness's own: its id, its method and its parameters.
+    Request { id: &'a Value, method: &'a str, params: &'a Value },
     Notification { method: &'a str, params: &'a Value },
 }
 
@@ -67,7 +67,7 @@ static NOTHING: Value = Value::Null;
 pub(super) fn frame(v: &Value) -> Option<Frame<'_>> {
     let method = v.get("method").and_then(Value::as_str);
     match (v.get("id"), method) {
-        (Some(_), Some(_)) => Some(Frame::Request),
+        (Some(id), Some(method)) => Some(Frame::Request { id, method, params: v.get("params").unwrap_or(&NOTHING) }),
         (Some(id), None) => Some(Frame::Reply {
             id,
             result: match (v.get("result"), v.get("error")) {

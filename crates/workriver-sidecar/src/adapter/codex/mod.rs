@@ -11,21 +11,22 @@
 //! - [`items`]: items and deltas as event rows.
 //! - [`quota`]: the errors that say Codex cannot be used now, and the read that says it can
 //!   again (8.2).
-//!
-//! Requests of the harness are commit 6's: until then such a frame is an `other` row.
+//! - [`requests`]: Codex's requests: the three approvals and a question opened, the rest
+//!   refused at once; `Resolved` at `serverRequest/resolved` (5.5).
 //!
 //! Nothing reads the version (14.1.3, "The version"): it is taken from the handshake, recorded
 //! and shown, and no branch asks it.
 
 mod items;
 mod quota;
+mod requests;
 mod session;
 mod turns;
 mod wire;
 
 use serde_json::{Value, json};
 
-use super::{Adapter, Command, Environment, Event, Fact, HarnessRequest, Out, Span};
+use super::{Adapter, Command, Environment, Event, Fact, HarnessRequest, Out, Requests, Span};
 use crate::launch::{Guide, Launch};
 use wire::{Call, Frame};
 
@@ -36,6 +37,8 @@ pub struct Codex {
     calls: wire::Calls,
     session: session::Session,
     turns: turns::Turns,
+    /// The requests reported, by the adapter's number (14.1.3, rule E).
+    requests: Requests,
 }
 
 impl Codex {
@@ -47,6 +50,7 @@ impl Codex {
             calls: wire::Calls::default(),
             session: session::Session::default(),
             turns: turns::Turns::default(),
+            requests: Requests::default(),
         }
     }
 
@@ -79,10 +83,10 @@ impl Codex {
             "item/started" | "item/completed" => self.item(method == "item/started", params, native),
             "error" => self.error(params),
             "thread/compacted" => vec![Fact::Compacted],
+            "serverRequest/resolved" => self.resolved(params),
             // Read for nothing, or for what another frame says: the frame row keeps them
-            // (4.1). `serverRequest/resolved` is commit 6's.
-            // `account/rateLimits/updated` decides nothing (8.2).
-            "thread/started" | "thread/status/changed" | "thread/reverted" | "account/rateLimits/updated" | "thread/settings/updated" | "serverRequest/resolved" | "remoteControl/status/changed" | "mcpServer/startupStatus/updated" | "skills/changed" | "turn/plan/updated" | "item/reasoning/summaryPartAdded" | "warning" | "configWarning" | "deprecationNotice" => Vec::new(),
+            // (4.1). `account/rateLimits/updated` decides nothing (8.2).
+            "thread/started" | "thread/status/changed" | "thread/reverted" | "account/rateLimits/updated" | "thread/settings/updated" | "remoteControl/status/changed" | "mcpServer/startupStatus/updated" | "skills/changed" | "turn/plan/updated" | "item/reasoning/summaryPartAdded" | "warning" | "configWarning" | "deprecationNotice" => Vec::new(),
             _ => vec![other(native.clone())],
         }
     }
@@ -113,10 +117,8 @@ impl Adapter for Codex {
         self.calls.call("turn/interrupt", params, Call::Interrupt, out);
     }
 
-    /// Requests are commit 6's: no request of this adapter is open, so nothing is written and
-    /// no reply is to come.
-    fn answer(&mut self, _: &HarnessRequest, _: &Value, _: &mut Out) -> bool {
-        false
+    fn answer(&mut self, request: &HarnessRequest, payload: &Value, out: &mut Out) -> bool {
+        self.reply_to(request, payload, out)
     }
 
     fn read(&mut self, line: &[u8], out: &mut Out) -> Vec<Fact> {
@@ -129,10 +131,9 @@ impl Adapter for Codex {
                 self.turns.heard(method, params);
                 self.notification(method, params, &v, out)
             }
-            Some(Frame::Request) => {
-                let (method, params) = (v["method"].as_str().unwrap_or_default(), &v["params"]);
+            Some(Frame::Request { id, method, params }) => {
                 self.turns.heard(method, params);
-                vec![other(v.clone())]
+                self.request(id, method, params, &v, out)
             }
             None => vec![other(v.clone())],
         }

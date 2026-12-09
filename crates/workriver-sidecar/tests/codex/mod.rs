@@ -6,6 +6,7 @@
 //! dump for debugging ([`Case::finish`]).
 #![allow(dead_code)]
 
+pub mod asks;
 pub mod client;
 pub mod expected;
 pub mod home;

@@ -2935,6 +2935,13 @@ fn cases() -> Vec<(&'static str, Test)> {
         ("t7_usage_limit", codex::product::t7_usage_limit),
         ("t8_guide_before_a_prompt", codex::product::t8_guide_before_a_prompt),
         ("t9_items_as_rows", codex::product::t9_items_as_rows),
+        // The product's requests (14.1.3, commit 6).
+        ("a2_each_option_answered", codex::asks::a2_each_option_answered),
+        ("a5_an_answer_and_a_stop", codex::asks::a5_an_answer_and_a_stop),
+        ("a8_two_open_answered_in_reverse", codex::asks::a8_two_open_answered_in_reverse),
+        ("a11_the_file_request_names_its_item", codex::asks::a11_the_file_request_names_its_item),
+        ("q5_q6_a_question", codex::asks::q5_q6_a_question),
+        ("r2_refused_on_the_binary", codex::asks::r2_refused_on_the_binary),
         // Last: it reports the largest frame of the run.
         ("m11_largest_frame", m11_largest_frame),
     ]
@@ -2996,6 +3003,7 @@ fn counters() -> Vec<Counter> {
         counter_answered(), counter_m16(), counter_m17(), counter_m18(), counter_m19(), counter_m20(), counter_m21(),
         counter_q0(), counter_q1(), counter_q2(), counter_q3(), counter_q4(), counter_f0(),
         codex::product::counters(),
+        codex::asks::counters(),
     ]
     .into_iter()
     .flatten()
