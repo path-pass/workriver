@@ -435,7 +435,10 @@ one file. `mime` is taken from the name's extension when the row is written, nev
 what the poster claims; an extension it does not know is `application/octet-stream`. Its
 bytes are in `attachments/<sha256 hex>` beside the two files (section 1), written before
 the post's unit; at each start, before the port is listened on, a file there that no row
-names is removed (a post refused or lost leaves one).
+names is removed (a post refused or lost leaves one). `attachments` is a directory of its
+own, never a link, and holds only what the store writes (a 64-digit lower-case hex name, or
+its temporary `.tmp` name): anything else there refuses the start, naming it, before
+anything is removed.
 
 **`token`** — an agent's tokens ([runtime.md](runtime.md) section 4).
 

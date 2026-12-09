@@ -74,7 +74,7 @@ pub fn store(dir: &Path, bytes: &[u8]) -> std::io::Result<Stored> {
     let target = dir.join(&sha256);
     if !target.exists() {
         std::fs::create_dir_all(dir)?;
-        let mut f = tempfile::NamedTempFile::new_in(dir)?;
+        let mut f = tempfile::Builder::new().prefix(TMP).tempfile_in(dir)?;
         f.write_all(bytes)?;
         f.as_file().sync_all()?;
         f.persist(&target).map_err(|e| e.error)?;
@@ -154,28 +154,53 @@ pub fn bytes(dir: &Path, a: &Attachment) -> Result<Vec<u8>, Fault> {
     })
 }
 
+/// The prefix of the temporary name [`store`] writes under before the rename.
+const TMP: &str = ".tmp";
+
+/// Whether `name` is one [`store`] makes: 64 lower-case hex digits, or its temporary name.
+fn ours(name: &str) -> bool {
+    name.starts_with(TMP) || (name.len() == 64 && name.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')))
+}
+
 /// Removes every file of `dir` that no row names (a post refused or lost, a temporary file a
 /// stop left), at a start, before anything could post: page.md 21.2, "the next start
-/// removes". A directory not there holds nothing. Returns how many it removed.
+/// removes". A directory not there holds nothing. `dir` is a directory of its own, never a
+/// link, and holds only files [`store`] makes: anything else there (a link, a directory, a
+/// file of another name) refuses the start, naming it, before anything is removed. Returns
+/// how many it removed.
 pub fn remove_unnamed<B: FilesStore>(b: &B, dir: &Path) -> Result<u32, Fault> {
     let io = |what: &str, e: std::io::Error| Fault::new(FaultKind::Unavailable, format!("{what} {}: {e}", dir.display()));
-    let entries = match std::fs::read_dir(dir) {
-        Ok(e) => e,
+    let refused = |why: String| Fault::new(FaultKind::Refused, format!("the attachments' directory {} {why}: workriver keeps only its own files there", dir.display()));
+    match std::fs::symlink_metadata(dir) {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(0),
         Err(e) => return Err(io("the attachments' directory cannot be read:", e)),
-    };
-    let names: Vec<String> = entries.map(|e| e.map(|e| e.file_name().to_string_lossy().into_owned())).collect::<Result<_, _>>().map_err(|e| io("the attachments' directory cannot be read:", e))?;
+        Ok(m) if !m.file_type().is_dir() => return Err(refused("is not a directory (a link or a file)".into())),
+        Ok(_) => {}
+    }
+    let (mut mine, mut other) = (Vec::new(), Vec::new());
+    for entry in std::fs::read_dir(dir).map_err(|e| io("the attachments' directory cannot be read:", e))? {
+        let entry = entry.map_err(|e| io("the attachments' directory cannot be read:", e))?;
+        let kind = entry.file_type().map_err(|e| io("an entry cannot be read in", e))?;
+        match entry.file_name().to_str() {
+            Some(name) if kind.is_file() && ours(name) => mine.push((name.to_string(), entry.path())),
+            _ => other.push(entry.file_name().to_string_lossy().into_owned()),
+        }
+    }
+    if !other.is_empty() {
+        other.sort();
+        return Err(refused(format!("holds what workriver did not write there: {}", other.join(", "))));
+    }
     let unnamed = b.read(|v| {
         let mut out = Vec::new();
-        for n in &names {
-            if !b.named(O, v, n)? {
-                out.push(n.clone());
+        for (name, path) in &mine {
+            if !b.named(O, v, name)? {
+                out.push((name.clone(), path.clone()));
             }
         }
         Ok::<_, Fault>(out)
     })?;
-    for n in &unnamed {
-        std::fs::remove_file(dir.join(n)).map_err(|e| io(&format!("{n} cannot be removed from"), e))?;
+    for (name, path) in &unnamed {
+        std::fs::remove_file(path).map_err(|e| io(&format!("{name} cannot be removed from"), e))?;
     }
     Ok(unnamed.len() as u32)
 }
@@ -252,6 +277,80 @@ mod tests {
         let left: Vec<String> = std::fs::read_dir(&bytes).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         assert_eq!(left, vec![kept.sha256().to_string()]);
         assert!(!bytes.join(lost.sha256()).exists());
+    }
+
+    /// What the start's removal finds there that `store` cannot have left: the directory as
+    /// it is, every file in it, and the error naming it.
+    fn refused_with(dir: &Path, s: &Sqlite, names: &str) -> Vec<String> {
+        let mut before: Vec<String> = std::fs::read_dir(dir).map(|d| d.map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
+        before.sort();
+        let e = remove_unnamed(s, dir).unwrap_err();
+        assert_eq!(e.kind, FaultKind::Refused, "{e}");
+        assert!(e.to_string().contains(names), "{names:?} in {e}");
+        let mut after: Vec<String> = std::fs::read_dir(dir).map(|d| d.map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
+        after.sort();
+        assert_eq!(after, before, "nothing removed");
+        after
+    }
+
+    #[test]
+    fn the_start_removes_only_what_store_leaves_and_refuses_anything_else_before_removing() {
+        let (d, s) = store_with_files();
+        let bytes = d.path().join("attachments");
+        let lost = store(&bytes, b"lost").unwrap();
+        // The old system's naming and a file of someone's: the start stops, naming them, and
+        // removes nothing, not even what is its own.
+        std::fs::write(bytes.join("9e805a5d626b4488.md"), b"old").unwrap();
+        std::fs::write(bytes.join("README"), b"hand").unwrap();
+        refused_with(&bytes, &s, "9e805a5d626b4488.md");
+        assert!(bytes.join(lost.sha256()).exists());
+        std::fs::remove_file(bytes.join("9e805a5d626b4488.md")).unwrap();
+        refused_with(&bytes, &s, "README");
+        std::fs::remove_file(bytes.join("README")).unwrap();
+        // A directory there (the old system's `inbox`), and a name of 64 hex digits that is
+        // one.
+        std::fs::create_dir(bytes.join("inbox")).unwrap();
+        refused_with(&bytes, &s, "inbox");
+        std::fs::remove_dir(bytes.join("inbox")).unwrap();
+        std::fs::create_dir(bytes.join("ab".repeat(32))).unwrap();
+        refused_with(&bytes, &s, &"ab".repeat(32));
+        std::fs::remove_dir(bytes.join("ab".repeat(32))).unwrap();
+        // Upper-case hex is no name `store` makes.
+        std::fs::write(bytes.join("AB".repeat(32)), b"x").unwrap();
+        refused_with(&bytes, &s, &"AB".repeat(32));
+        std::fs::remove_file(bytes.join("AB".repeat(32))).unwrap();
+        assert_eq!(remove_unnamed(&s, &bytes).unwrap(), 1, "what is its own, once nothing else is there");
+    }
+
+    #[test]
+    fn the_attachments_directory_is_one_of_its_own_never_a_link() {
+        let (d, s) = store_with_files();
+        let outside = d.path().join("outside");
+        std::fs::create_dir(&outside).unwrap();
+        std::fs::write(outside.join("not-ours.txt"), b"theirs").unwrap();
+        let bytes = d.path().join("attachments");
+        std::os::unix::fs::symlink(&outside, &bytes).unwrap();
+        let e = remove_unnamed(&s, &bytes).unwrap_err();
+        assert_eq!(e.kind, FaultKind::Refused, "{e}");
+        assert!(outside.join("not-ours.txt").exists());
+        // Nor a file.
+        std::fs::remove_file(&bytes).unwrap();
+        std::fs::write(&bytes, b"a file").unwrap();
+        assert_eq!(remove_unnamed(&s, &bytes).unwrap_err().kind, FaultKind::Refused);
+    }
+
+    /// A name that is not UTF-8 is no name `store` makes. (Linux: macOS's file systems refuse
+    /// such a name.)
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_name_that_is_not_utf8_is_refused_before_anything_is_removed() {
+        use std::os::unix::ffi::OsStrExt;
+        let (d, s) = store_with_files();
+        let bytes = d.path().join("attachments");
+        let lost = store(&bytes, b"lost").unwrap();
+        std::fs::write(bytes.join(std::ffi::OsStr::from_bytes(b"\xff\xfe")), b"x").unwrap();
+        assert_eq!(remove_unnamed(&s, &bytes).unwrap_err().kind, FaultKind::Refused);
+        assert!(bytes.join(lost.sha256()).exists());
     }
 
     #[test]
