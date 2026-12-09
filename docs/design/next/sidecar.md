@@ -1525,8 +1525,18 @@ on. No request of Codex's is open.
   its turn goes on; prompts are written as if the card were not there.
 - **The answer** is `thread/approveGuardianDeniedAction {threadId, event}`, `event` being
   the assessment as Codex's own terminal builds it from the notice (measured: the
-  notice's body sent unchanged is refused with an error). It is a call of ours with an
-  id, not a reply to a request of the harness.
+  notice's body sent unchanged is refused with an error): the action's keys, and the
+  values of its `type`, `source` and `protocol`, in snake_case (Codex's
+  `GuardianAssessmentAction` is `#[serde(tag = "type", rename_all = "snake_case")]`, and
+  its command source and network protocol are snake_case too: codex-rs/protocol/src/approvals.rs
+  at rust-v0.174.0). It is a call of ours with an id, not a reply to a request of the
+  harness. Measured (D6: the call the adapter builds of each of the schema's seven
+  actions, written to 0.174.0 on a thread of its own): accepted for a command, an
+  execve, a patch, a network access (https), an MCP tool call and a permissions request.
+  **Not verified**: `writeStdin`, refused ("invalid URI: relative URL without a base";
+  Codex's source types its `cwd` as a URI where the notice's is a path; not measured
+  further), so its card's one action ends refused; a network access over another
+  protocol than https; any of the six but the command from a real review.
 - **What it does, and what the card says of it.** It records the user's consent in the
   conversation and nothing else: it starts no turn and runs no command; **the original
   command stays declined**; if the model asks for the action again that is a new tool
@@ -4213,6 +4223,7 @@ before the commit is delivered, and the case seen red.
 | D3 | Core; and Lines | **An answer delivered twice** (the delivery given again) | One call written | — (the core's rule; on the real binary it is X5) |
 | D4 | Lines (shapes: M20's refusal) | An error reply | `AnswerRefused`: the answer `refused`, `settled` `withdrawn`, the error a notice | "In doubt" for an error |
 | D5 | Real (M21's given) | A review that timed out | A notice; no request | A card for `timedOut` |
+| D6 | Real (no model: `thread/start` and the call); and Lines | The call the adapter builds for a denial of each of the schema's seven actions, written to the binary | `{}` for each but `writeStdin`, which 0.174.0 refuses (5.5, not verified) | The action's `type` or protocol left in camelCase: "unknown variant" |
 | X1 | Real, the whole sidecar | A message to an agent on the real binary, **the sidecar started with a made-up agent token in its own environment**: a prompt; a command the scripted model asks for that prints the five variables | The prompt's entry `effect` ([delivery.md](delivery.md) section 5), the turn's end, `state idle`, in the order the notices give; **the command's output has that token, and a `PATH` in which the sidecar's own directory stands before the launch's entries (after whatever Codex itself puts first: M19)** | The adapter's environment not the host's |
 | X2 | Real, the whole sidecar | A stop mid-turn; a close mid-turn with a tool running | The stop is `effect`, at its write; the turn's end is the harness's own word; the close's outcome lists the tool's shell `ended` | — |
 | X3 | Real, the whole sidecar | The sidecar killed mid-turn with a request open (a question, the feature set: under `auto` no approval reaches the client), its harness exiting at its input's end; start 2 on the same file and session, **its `Launch.guide` another than start 1's**; then a prompt to it, whose turn runs a command that prints the five and completes | It resumes the thread, `resumed: true`. **Bounded by that interaction and not by a silence**: in everything read up to the end of that turn, the old request was not asked again. The model's input for that turn, at the stream's receiving end, has one user message: the new guide and then the delivery's text unchanged; the prompt after that one's `effect` carries none. The command's output has the five | The environment not set at a resume; the guide not given, or given as `developerInstructions` |

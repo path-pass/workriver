@@ -43,15 +43,23 @@ fn snake(s: &str) -> String {
     out
 }
 
+/// The action's keys whose values are names of Codex's own enums, `snake_case` in the
+/// assessment: `type` (`GuardianAssessmentAction` is `#[serde(tag = "type", rename_all =
+/// "snake_case")]`), `source` (`GuardianCommandSource`) and `protocol`
+/// (`NetworkApprovalProtocol`), all `snake_case` in codex-rs/protocol/src/approvals.rs at
+/// rust-v0.174.0.
+const NAMES: [&str; 3] = ["type", "source", "protocol"];
+
 /// The assessment as Codex's own terminal builds it from the notice (M20: the notice's body
-/// sent unchanged is refused). Measured for a command: the action's keys and its `source` in
-/// `snake_case`, the review's three fields beside the action when they are there. For another
-/// action the same conversion is what the adapter can make; a refusal of it is `AnswerRefused`.
+/// sent unchanged is refused): the action's keys and the values of [`NAMES`] in `snake_case`,
+/// the review's three fields beside the action when they are there. Measured accepted by the
+/// binary for a command, an execve, a patch, a network access and an MCP tool call (the D6
+/// case); a refusal of another is `AnswerRefused`.
 fn assessment(params: &Value) -> Value {
     let action: serde_json::Map<String, Value> = params
         .get("action")
         .and_then(Value::as_object)
-        .map(|a| a.iter().map(|(k, v)| (snake(k), if k == "source" { v.as_str().map_or(v.clone(), |s| json!(snake(s))) } else { v.clone() })).collect())
+        .map(|a| a.iter().map(|(k, v)| (snake(k), if NAMES.contains(&k.as_str()) { v.as_str().map_or(v.clone(), |s| json!(snake(s))) } else { v.clone() })).collect())
         .unwrap_or_default();
     let mut e = json!({
         "id": params.get("reviewId"),

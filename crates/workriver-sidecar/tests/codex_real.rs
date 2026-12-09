@@ -2945,6 +2945,7 @@ fn cases() -> Vec<(&'static str, Test)> {
         // auto's denial (14.1.3, commit 7).
         ("d1_d2_a_denial_answered", codex::asks::d1_d2_a_denial_answered),
         ("d5_a_review_that_timed_out", codex::asks::d5_a_review_that_timed_out),
+        ("d6_each_built_retry_on_the_binary", d6_each_built_retry_on_the_binary),
         // The whole sidecar (14.1.3, commit 7).
         ("x1_a_message_on_the_whole_sidecar", codex::whole::x1_a_message_on_the_whole_sidecar),
         ("x2_a_stop_and_a_close_mid_turn", codex::whole::x2_a_stop_and_a_close_mid_turn),
@@ -3005,12 +3006,75 @@ fn a_difference_fails_a_case() -> Result<(), String> {
     }
 }
 
+// ---- D6 ---------------------------------------------------------------------------------
+
+/// Each action of the 0.174.0 schema's `GuardianApprovalReviewAction` (seven), as a denial's
+/// notice carries it (camelCase), in the run's working directory `cwd`.
+fn d6_actions(cwd: &str) -> Vec<(&'static str, Value)> {
+    vec![
+        ("command", json!({"type": "command", "source": "unifiedExec", "command": "/bin/echo d6", "cwd": cwd})),
+        ("execve", json!({"type": "execve", "source": "shell", "program": "/bin/echo", "argv": ["/bin/echo", "d6"], "cwd": cwd})),
+        ("writeStdin", json!({"type": "writeStdin", "approvalId": "approval-d6", "processId": "1", "stdin": "d6\n", "cwd": cwd})),
+        ("applyPatch", json!({"type": "applyPatch", "cwd": cwd, "files": [format!("{cwd}/d6.txt")]})),
+        ("networkAccess", json!({"type": "networkAccess", "target": "https://example.com", "host": "example.com", "protocol": "https", "port": 443})),
+        ("mcpToolCall", json!({"type": "mcpToolCall", "server": "d6", "toolName": "echo", "connectorId": null, "connectorName": null, "toolTitle": null})),
+        ("requestPermissions", json!({"type": "requestPermissions", "reason": "d6", "permissions": {"network": {"enabled": true}}})),
+    ]
+}
+
+/// D6 (the review of 14.1.3's commit 7). Given: for each action of [`d6_actions`], a denial's notice
+/// on a thread the binary started, read by the product's Codex adapter; the call its one
+/// option holds, `thread/approveGuardianDeniedAction`, written to the binary. No model is
+/// asked: `thread/start` and the call. Expected: `{}` for each. 0.174.0: as expected for a
+/// command, an execve, a patch, a network access and an MCP tool call once the action's
+/// `type` is in snake_case; refused for `writeStdin` ("invalid URI: relative URL without a
+/// base": its `cwd` is a `PathUri` in Codex's source, the notice's a path; not measured
+/// further).
+fn d6_each_built_retry_on_the_binary(case: &Case) {
+    let mut r = run(case, once(vec![]), Config::default());
+    let t = thread_start(&mut r.codex, thread_params(&r.home, "auto_review", json!({})));
+    let launch = workriver_sidecar::testing::launch(1, &case.binary, "ws://127.0.0.1:9", &r.home.work);
+    let mut adapter = workriver_sidecar::adapter::make("codex", &launch, &workriver_sidecar::adapter::Environment::new(Vec::new())).unwrap_or_else(|e| point::broken(e));
+    for (name, action) in d6_actions(&r.home.work_str()) {
+        let notice = nf("item/autoApprovalReview/completed", json!({"threadId": t, "turnId": "turn-d6", "reviewId": format!("review-{name}"), "targetItemId": null, "startedAtMs": 1, "completedAtMs": 2, "decisionSource": "agent",
+            "review": {"status": "denied", "riskLevel": "low", "userAuthorization": "low", "rationale": "Scripted refusal."}, "action": action}));
+        let mut out = workriver_sidecar::adapter::Out::default();
+        let call = adapter.read(notice.to_string().as_bytes(), &mut out).into_iter().find_map(|f| match f {
+            workriver_sidecar::adapter::Fact::Request(q) => q.options.first().map(|o| o.payload.clone()),
+            _ => None,
+        });
+        let call = call.unwrap_or_else(|| point::broken(format!("the adapter made no card of the {name} denial")));
+        case.rec.note("d6 call", json!({"action": name, "params": call}));
+        let reply = r.codex.call("thread/approveGuardianDeniedAction", call);
+        case.point(judge_d6(name, &reply));
+    }
+    r.codex.close();
+}
+
+fn judge_d6(action: &str, reply: &Result<Value, Value>) -> Point {
+    Point::new(format!("D6 the retry the adapter builds for a denied {action}")).part("accepted {}", Seen::eq(Some(reply.clone()), Ok(json!({}))))
+}
+
+fn counter_d6() -> Vec<Counter> {
+    let ok: Result<Value, Value> = Ok(json!({}));
+    let err: Result<Value, Value> = Err(json!({"code": -32600, "message": "invalid Guardian denial event: unknown variant `applyPatch`"}));
+    d6_actions("/w")
+        .into_iter()
+        .map(|(a, _)| {
+            let name = judge_d6(a, &ok).name;
+            let (measured, otherwise) = if a == "writeStdin" { (&err, &ok) } else { (&ok, &err) };
+            let changed = judge_d6(a, otherwise).verdict();
+            row("d6", name, if a == "writeStdin" { "accepted" } else { "refused" }, judge_d6(a, measured).verdict(), changed, changed)
+        })
+        .collect()
+}
+
 /// Every counter-frame of every case: frames, fed to the case's own judge, as 0.174.0 sent
 /// them and in which the behaviour is otherwise.
 fn counters() -> Vec<Counter> {
     [
         counter_m1(), counter_m2(), counter_m3(), counter_m4(), counter_m5(), counter_m6(), counter_m7(), counter_m8(), counter_m9(), counter_m10(), counter_m11(), counter_m12(),
-        counter_answered(), counter_m16(), counter_m17(), counter_m18(), counter_m19(), counter_m20(), counter_m21(),
+        counter_answered(), counter_m16(), counter_m17(), counter_m18(), counter_m19(), counter_m20(), counter_m21(), counter_d6(),
         counter_q0(), counter_q1(), counter_q2(), counter_q3(), counter_q4(), counter_f0(),
         codex::product::counters(),
         codex::asks::counters(),

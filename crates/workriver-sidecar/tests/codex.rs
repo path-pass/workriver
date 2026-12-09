@@ -1569,6 +1569,43 @@ fn d2_d3_the_answer_is_a_call_settled_at_its_reply() {
     assert_eq!(l.calls("thread/approveGuardianDeniedAction").len(), 1, "D3: one call after the reply too");
 }
 
+/// A denial's notice of `action` (camelCase, the 0.174.0 schema's
+/// `GuardianApprovalReviewAction`), with M20's review.
+fn review_of_action(action: Value) -> Value {
+    let mut r = review("denied", "t1");
+    r["params"]["action"] = action;
+    r
+}
+
+/// D2 (Lines; the shapes of the 0.174.0 schema, and the call the retry probe saw accepted by
+/// the binary for each: `thread/approveGuardianDeniedAction` with the action's `type`, keys,
+/// `source` and `protocol` in snake_case, as Codex's `GuardianAssessmentAction` is
+/// `#[serde(tag = "type", rename_all = "snake_case")]`, codex-rs/protocol/src/approvals.rs at
+/// rust-v0.174.0). Red: the `type` or the protocol left in camelCase, which the binary refuses
+/// ("unknown variant `applyPatch`").
+#[test]
+fn d2_the_retry_of_an_action_that_is_not_a_command() {
+    let cases = [
+        (json!({"type": "applyPatch", "cwd": "/work", "files": ["/work/a.txt"]}), json!({"type": "apply_patch", "cwd": "/work", "files": ["/work/a.txt"]})),
+        (json!({"type": "networkAccess", "target": "https://example.com", "host": "example.com", "protocol": "https", "port": 443}), json!({"type": "network_access", "target": "https://example.com", "host": "example.com", "protocol": "https", "port": 443})),
+        (json!({"type": "networkAccess", "target": "example.com:1080", "host": "example.com", "protocol": "socks5Tcp", "port": 1080}), json!({"type": "network_access", "target": "example.com:1080", "host": "example.com", "protocol": "socks5_tcp", "port": 1080})),
+        (json!({"type": "mcpToolCall", "server": "s", "toolName": "t", "connectorId": null, "connectorName": null, "toolTitle": null}), json!({"type": "mcp_tool_call", "server": "s", "tool_name": "t", "connector_id": null, "connector_name": null, "tool_title": null})),
+        (json!({"type": "execve", "source": "shell", "program": "/bin/echo", "argv": ["/bin/echo", "x"], "cwd": "/work"}), json!({"type": "execve", "source": "shell", "program": "/bin/echo", "argv": ["/bin/echo", "x"], "cwd": "/work"})),
+    ];
+    for (action, built) in cases {
+        let mut l = rig(launch(None, None));
+        l.running("t1");
+        l.line(review_of_action(action.clone()));
+        assert_eq!(l.requests()[0]["summary"], action["type"], "{action}");
+        l.answer("ok", l.seq(0), "approve_retry");
+        let calls = l.calls("thread/approveGuardianDeniedAction");
+        assert_eq!(calls.len(), 1, "{action}");
+        let mut want = approve_call();
+        want["event"]["action"] = built;
+        assert_eq!(calls[0]["params"], want, "{action}");
+    }
+}
+
 /// D4 (Lines; M20's refusal). An error reply to the call is `AnswerRefused`: the answer
 /// `refused`, the card `withdrawn`, Codex's words a notice. Red: "in doubt" for an error.
 #[test]
