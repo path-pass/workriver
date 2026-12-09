@@ -1199,8 +1199,10 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
                 self.tell(unit, &a, &format!("Agent {} ({}) could not start: {why}", a.name, a.id))?;
             }
         }
-        if let RoleScope::Teamlead(i) = &a.scope {
-            work::launched(self.b, unit, me, i, outcome.as_ref().map(|_| ()).map_err(String::as_str))?;
+        match &a.scope {
+            RoleScope::Teamlead(i) => work::launched(self.b, unit, me, i, outcome.as_ref().map(|_| ()).map_err(String::as_str))?,
+            // A manager's launch has no team; a worker's team is its teamlead's, not its own.
+            RoleScope::Manager | RoleScope::Worker(_) => {}
         }
         Ok(())
     }
