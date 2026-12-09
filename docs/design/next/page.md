@@ -1214,8 +1214,8 @@ not designs of this file.
 ### 14.2 Writes
 
 One `POST` per W-row of section 10, each taking the exact target the user saw: a stop the
-agent, start number and turn; a close the agent and start number; a sweep the list (pid, start
-time, marker) as shown, only entries with a marker; an approval answer the request and the
+agent, start number and turn; a close the agent and start number; a sweep the list as shown,
+each entry whole ([inputs.md](inputs.md) 2.4); an approval answer the request and the
 option id or the form's answer; a gate answer pass or fail with text; a post its place, at
 most one recipient, and the page's draft id **[one-way]**; a take-back the input's id.
 Each answers at once with the row written or the refusal with its code.

@@ -1,5 +1,5 @@
 //! The user's inputs (page.md 14.2 and 21.3's A2 row): a gate answered (W26), an approval
-//! read (R10) and answered (W27). Each write calls `inputs`' one function and answers the row as the caller reads it
+//! read (R10) and answered (W27), a sweep (W30), and one input with its state (R24). Each write calls `inputs`' one function and answers the row as the caller reads it
 //! after the commit ([`receipt`]).
 
 use std::sync::Arc;
@@ -17,7 +17,8 @@ use super::answer::{Answer, Called, Refusal, blocking, receipt};
 use super::projects::body;
 use super::wire::{self, id};
 use crate::delivery;
-use crate::ids::{ApprovalId, TaskId};
+use crate::agents::Listed;
+use crate::ids::{ApprovalId, InputId, MachineId, TaskId};
 use crate::work::Verdict;
 use crate::{inputs, views};
 
@@ -26,6 +27,43 @@ pub(super) fn routes() -> Router<Arc<Entry>> {
         .route("/api/tasks/{id}/answer", post(answer_gate))
         .route("/api/approvals/{id}", get(approval))
         .route("/api/approvals/{id}/answer", post(answer))
+        .route("/api/machines/{id}/sweep", post(sweep))
+        .route("/api/inputs/{id}", get(input))
+}
+
+/// W30's body: the entries the page listed, each whole.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SweepIn {
+    processes: Vec<Value>,
+}
+
+/// `POST /api/machines/{id}/sweep` (W30): the sweep written `accepted`; its machine's service
+/// carries it out.
+async fn sweep(State(e): State<Arc<Entry>>, called: Called, Path(machine): Path<String>, b: Bytes) -> Answer {
+    let machine = id(&machine, MachineId::parse, "machine id")?;
+    let processes = body::<SweepIn>(&b)?
+        .processes
+        .into_iter()
+        .map(Listed::of_value)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|why| Refusal::invalid("http.bad_entry", format!("an entry is not as the list gave it: {why}")))?;
+    blocking(move || {
+        let row = inputs::sweep(e.parts.b, &called.caller, &machine, processes)?;
+        Ok(axum::Json(json!({"sweep": wire::sweep(&row)})))
+    })
+    .await
+}
+
+/// `GET /api/inputs/{id}` (R24).
+async fn input(State(e): State<Arc<Entry>>, called: Called, Path(input): Path<String>) -> Answer {
+    let input = id(&input, InputId::parse, "input id")?;
+    blocking(move || {
+        let b = e.parts.b;
+        let v = b.read(|v| inputs::show_input(b, v, &called.caller, &input))?;
+        Ok(axum::Json(json!({"input": wire::input(&v)})))
+    })
+    .await
 }
 
 /// W26's body: `pass`, or `fail` with why. `Pass` has braces so that a field beside it is

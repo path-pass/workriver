@@ -5,8 +5,9 @@
 
 use workriver_unit::{Backend, Fault};
 
+use crate::agents::{CloseOutcome, Listed};
 use crate::delivery::Answer;
-use crate::ids::{AgentId, ApprovalId, InputId, IntentId, MessageId, TaskId, ThingId};
+use crate::ids::{AgentId, ApprovalId, InputId, IntentId, MachineId, MessageId, TaskId, ThingId};
 use crate::work::{GateRefusal, Verdict};
 
 /// The witness of a call from inside `inputs`.
@@ -81,6 +82,18 @@ pub struct GateAnswer {
     pub receipt: Result<(), GateRefusal>,
 }
 
+/// A user's sweep and its receipt, one row (inputs.md 2.4): the processes as the page listed
+/// them, never empty; `report` none while it is `accepted`, and the machine's report once it
+/// is `confirmed`: each process ended, alive or unverifiable with why, and what it could not
+/// read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sweep {
+    pub id: InputId,
+    pub machine: MachineId,
+    pub processes: Vec<Listed>,
+    pub report: Option<CloseOutcome>,
+}
+
 /// `inputs`' port: its reads and writes, in its own terms. Only `inputs` names it.
 pub trait Port: Backend {
     /// Writes a request.
@@ -100,6 +113,16 @@ pub trait Port: Backend {
     fn insert_gate_answer(&self, own: Own, unit: &mut Self::Unit<'_>, a: &GateAnswer) -> Result<(), Fault>;
     /// The answers to the task `task`, in the order written.
     fn gate_answers_of(&self, own: Own, view: &Self::View<'_>, task: &TaskId) -> Result<Vec<GateAnswer>, Fault>;
+    /// The gate answer `id`.
+    fn gate_answer(&self, own: Own, view: &Self::View<'_>, id: &InputId) -> Result<Option<GateAnswer>, Fault>;
+    /// Writes a sweep, `accepted`.
+    fn insert_sweep(&self, own: Own, unit: &mut Self::Unit<'_>, s: &Sweep) -> Result<(), Fault>;
+    /// The sweep `id`.
+    fn sweep(&self, own: Own, view: &Self::View<'_>, id: &InputId) -> Result<Option<Sweep>, Fault>;
+    /// `machine`'s sweeps still `accepted`, by id.
+    fn owed(&self, own: Own, view: &Self::View<'_>, machine: &MachineId) -> Result<Vec<Sweep>, Fault>;
+    /// Confirms the sweep `id` with the machine's report if it is `accepted`; whether it was.
+    fn confirm(&self, own: Own, unit: &mut Self::Unit<'_>, id: &InputId, report: &CloseOutcome) -> Result<bool, Fault>;
     /// Settles a request that is pending; whether it was.
     fn settle(&self, own: Own, unit: &mut Self::Unit<'_>, id: &ApprovalId, how: Settled) -> Result<bool, Fault>;
     /// `agent`'s pending requests, by id.

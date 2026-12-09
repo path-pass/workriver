@@ -14,7 +14,7 @@
 pub mod sqlite;
 mod store;
 
-pub use store::{Answered, Approval, ApprovalState, Choice, GateAnswer, Offer, Settled};
+pub use store::{Answered, Approval, ApprovalState, Choice, GateAnswer, Offer, Settled, Sweep};
 
 use serde_json::Value;
 use store::{Own, Port};
@@ -24,11 +24,11 @@ use workriver_chat::{Chat, ChatStore};
 
 use crate::access::chat::{self as access_chat, Channel, Place, PlaceFacts, Recipient};
 use crate::access::{Action, Caller, Error, Target, Why, authorize};
-use crate::agents::{self, AgentsStore};
+use crate::agents::{self, ActionId, AgentsStore, CloseOutcome, Entry, Listed};
 use crate::delivery::{self, Answer, Delivery, DeliveryStore, New, Order, Origin, Sender};
-use crate::ids::{AgentId, ApprovalId, DraftId, InputId, IntentId, MessageId, TaskId, ThingId};
+use crate::ids::{AgentId, ApprovalId, DraftId, InputId, IntentId, MachineId, MessageId, TaskId, ThingId};
 use crate::merges::MergesStore;
-use crate::projects::ProjectsStore;
+use crate::projects::{self, ProjectsStore};
 use crate::work::{self, Verdict, Work, WorkStore};
 
 /// `inputs`' storage port, as a bound: every backend that implements the port, inside
@@ -204,6 +204,73 @@ pub fn gate_answers<B: InputsStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>
     let p = c.principal(view)?;
     authorize(&p, Action::ReadReceipt, &Target::none())?;
     Ok(b.gate_answers_of(O, view, task)?)
+}
+
+/// W30: the user's sweep of `processes`, each entry whole as the page listed it, on
+/// `machine`, written `accepted` in one unit (inputs.md 2.4). One that names no process is
+/// refused before anything is written: there is no "all". The pass of `machine`'s service
+/// asks for it while it is owed ([`owed`]); its report confirms it ([`swept`]).
+pub fn sweep<B: InputsStore + ProjectsStore>(b: &B, c: &Caller<'_, B>, machine: &MachineId, processes: Vec<Listed>) -> Result<Sweep, Error> {
+    if processes.is_empty() {
+        return Err(Error::Invalid(Why::new("inputs.sweep_names_none", "a sweep names its processes; there is no \"all\"")));
+    }
+    let row = Sweep { id: InputId::new(), machine: machine.clone(), processes, report: None };
+    b.write(|unit| {
+        let view = B::view(unit);
+        let p = c.principal(view)?;
+        authorize(&p, Action::ProcessOrderSweep, &Target::none())?;
+        projects::machine(b, view, machine)?.ok_or_else(|| Error::Missing(Why::new("not_found", format!("machine {machine}")).with("what", &"machine").with("id", machine)))?;
+        b.insert_sweep(O, unit, &row)?;
+        Ok(row.clone())
+    })
+}
+
+/// The order a sweep is to its machine: the id it acts on once (sidecar.md 3.4, `order:<id>`).
+pub fn order(id: &InputId) -> ActionId {
+    ActionId(format!("order:{id}"))
+}
+
+/// `machine`'s sweeps still `accepted`, each as its order and the entries it names.
+pub fn owed<B: InputsStore>(b: &B, view: &B::View<'_>, machine: &MachineId) -> Result<Vec<(ActionId, Vec<Entry>)>, Fault> {
+    Ok(b.owed(O, view, machine)?.into_iter().map(|s| (order(&s.id), s.processes.into_iter().map(|l| l.entry).collect())).collect())
+}
+
+/// A user's sweep came back with `report` (a `Swept` that names no agent), in the caller's
+/// unit: the sweep its order names is `confirmed` with it. One already confirmed stays as it
+/// is: the order was asked again by a pass that did not know of the first end, and its machine
+/// acts on an order once and answers it again from its record (sidecar.md 6.0, B4).
+pub fn swept<B: InputsStore>(b: &B, unit: &mut B::Unit<'_>, order: &ActionId, report: &CloseOutcome) -> Result<(), Fault> {
+    let broken = || Fault::new(FaultKind::Broken, format!("a user's sweep came back as {order}, which is no sweep's order"));
+    let id = order.as_str().strip_prefix("order:").and_then(|t| InputId::parse(t).ok()).ok_or_else(broken)?;
+    b.sweep(O, B::view(unit), &id)?.ok_or_else(broken)?;
+    b.confirm(O, unit, &id, report)?;
+    Ok(())
+}
+
+/// One input as R24 gives it (page.md 14.1, `inputs/{id}`).
+#[derive(Clone, Debug)]
+pub enum InputView {
+    /// A message, an approval's answer, a stop or a close: its delivery, by its thing.
+    Delivery(Delivery),
+    Gate(GateAnswer),
+    Sweep(Sweep),
+}
+
+/// R24: the input `id` with its state, its delivery's or its receipt's: the user's alone.
+pub fn show_input<B: InputsStore + DeliveryStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, id: &InputId) -> Result<InputView, Error> {
+    let p = c.principal(view)?;
+    authorize(&p, Action::ReadReceipt, &Target::none())?;
+    let thing = ThingId::parse(id.as_str()).map_err(|_| Fault::new(FaultKind::Broken, format!("input id {id} is no thing id")))?;
+    if let Some(d) = delivery::of_thing(b, view, &thing)? {
+        return Ok(InputView::Delivery(d));
+    }
+    if let Some(g) = b.gate_answer(O, view, id)? {
+        return Ok(InputView::Gate(g));
+    }
+    if let Some(s) = b.sweep(O, view, id)? {
+        return Ok(InputView::Sweep(s));
+    }
+    Err(Error::Missing(Why::new("inputs.no_input", format!("input {id} is not here")).with("input", id)))
 }
 
 /// Whether `answer` is one the request takes: an option it offers, or a form's answer that

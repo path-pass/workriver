@@ -1788,3 +1788,82 @@ fn every_report_a_sidecar_states_is_applied_to_the_store() {
         }
     }
 }
+
+// ---- W30: the user's sweep, asked by the pass while owed, confirmed by its report ----------
+
+fn listed(t: &T, pid: u32) -> agents::Listed {
+    let entry = agents::Entry { pid, start: 1_700_000_000, boot: "boot-1".into(), found: agents::Found::Marker(format!("WORKRIVER_AGENT=x-{pid}")), agent: t.x(), sidecar: false, fence: Some(1), command: "codex".into() };
+    agents::Listed { entry, listed: agents::ListedAs::Leftover }
+}
+
+fn the_sweep(t: &T, id: &workriver::ids::InputId) -> workriver::inputs::Sweep {
+    let b = t.k.w.n.b;
+    match b.read(|v| workriver::inputs::show_input(b, v, &t.k.w.user, id)).unwrap() {
+        workriver::inputs::InputView::Sweep(s) => s,
+        other => panic!("not a sweep: {other:?}"),
+    }
+}
+
+fn swept(action: &agents::ActionId, outcome: Vec<(agents::Process, agents::ProcessOutcome)>, failed: Option<&str>) -> Event {
+    Event::Swept(agents::Swept { of: None, action: action.clone(), outcome, incomplete: Vec::new(), superseded: false, failed: failed.map(str::to_string) })
+}
+
+/// P1-1: a sweep is `accepted` when written and asked by the machine's pass under its order,
+/// with the entries whole; a `Swept` that failed keeps it `accepted` and it is asked again
+/// after the pause, never before; the successful one confirms it with each process's outcome;
+/// once confirmed it is owed no more, and the same order's end again changes nothing.
+#[test]
+fn w30_a_sweep_is_asked_while_owed_a_failed_end_asks_again_after_the_pause_and_its_report_confirms_it() {
+    let t = up();
+    let b = t.k.w.n.b;
+    let processes = vec![listed(&t, 4242), listed(&t, 4243)];
+    let s = workriver::inputs::sweep(b, &t.k.w.user, &t.k.w.here.me, processes.clone()).unwrap();
+    assert_eq!((the_sweep(&t, &s.id).report, &s.processes), (None, &processes), "accepted, the entries whole");
+    let order = workriver::inputs::order(&s.id);
+    let entries: Vec<agents::Entry> = processes.iter().map(|l| l.entry.clone()).collect();
+    t.sweeps.borrow_mut().clear();
+    t.tell(Event::Changed);
+    let _ = t.run_to(|e| matches!(e, Event::Swept(x) if x.action == order));
+    assert_eq!(*t.sweeps.borrow(), vec![(order.clone(), agents::SweepTarget::Processes(entries.clone()))], "asked once, under its order");
+    t.tell(swept(&order, Vec::new(), Some("the process table could not be read")));
+    // A pass held back asks for another; the daemon's loop pauses between them, this stops.
+    t.run_for(20);
+    assert_eq!(the_sweep(&t, &s.id).report, None, "a failed end keeps it accepted");
+    assert_eq!(t.sweeps.borrow().len(), 1, "not asked again before the pause");
+    std::thread::sleep(agents::PASS_AGAIN);
+    t.tell(Event::Changed);
+    let _ = t.run_to(|e| matches!(e, Event::Swept(x) if x.action == order));
+    assert_eq!(t.sweeps.borrow().len(), 2, "asked again after the pause");
+    let p = |pid: u32, why: Option<&str>| agents::Process { pid, start: "1700000000".into(), marker: format!("WORKRIVER_AGENT=x-{pid}"), why: why.map(str::to_string) };
+    t.tell(swept(&order, vec![(p(4242, None), agents::ProcessOutcome::Ended), (p(4243, Some("its start time differs")), agents::ProcessOutcome::Unverifiable)], None));
+    t.run();
+    let report = the_sweep(&t, &s.id).report.expect("confirmed");
+    assert_eq!((report.ended, report.unverifiable, report.alive), (vec![p(4242, None)], vec![p(4243, Some("its start time differs"))], vec![]));
+    t.tell(Event::Changed);
+    t.run();
+    assert_eq!(t.sweeps.borrow().len(), 2, "owed no more");
+    t.tell(swept(&order, Vec::new(), None));
+    t.run();
+    assert_eq!(the_sweep(&t, &s.id).report.unwrap().ended, vec![p(4242, None)], "the same order's end again changes nothing");
+    t.no_failures();
+}
+
+/// P1-2 and W30's row: a sweep that names no process, a caller who is not the user, and a
+/// machine that is not there are refused before anything is written; nothing is asked.
+#[test]
+fn w30_an_empty_sweep_another_caller_and_no_machine_are_refused_and_nothing_is_written() {
+    let t = up();
+    let b = t.k.w.n.b;
+    let me = &t.k.w.here.me;
+    assert!(matches!(workriver::inputs::sweep(b, &t.k.w.user, me, Vec::new()), Err(workriver::access::Error::Invalid(_))));
+    assert!(matches!(workriver::inputs::sweep(b, &t.crew.team.tl, me, vec![listed(&t, 1)]), Err(workriver::access::Error::NotAllowed(_))));
+    let elsewhere = workriver::ids::MachineId::parse("0193a000-0000-7000-8000-0000000000ff").unwrap();
+    assert!(matches!(workriver::inputs::sweep(b, &t.k.w.user, &elsewhere, vec![listed(&t, 1)]), Err(workriver::access::Error::Missing(_))));
+    let rows: i64 = t.k.w.n.raw().query_row("SELECT count(*) FROM sweep", [], |r| r.get(0)).unwrap();
+    assert_eq!(rows, 0, "no row");
+    t.sweeps.borrow_mut().clear();
+    t.tell(Event::Changed);
+    t.run();
+    assert!(t.sweeps.borrow().is_empty(), "no sweep asked");
+    t.no_failures();
+}

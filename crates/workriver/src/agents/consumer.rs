@@ -337,8 +337,13 @@ impl Consumer {
                     return out;
                 }
                 let Some((agent, generation)) = s.of.clone() else {
-                    // A user's sweep: `inputs`' to settle by its action id (its slice).
-                    tracing::info!(action = %s.action, "a user's sweep completed");
+                    // A user's sweep (W30): its row confirmed with the machine's report.
+                    let report = s.as_close();
+                    if let Err(e) = ag.b.write(|unit| inputs::swept(ag.b, unit, &s.action, &report)) {
+                        tracing::warn!(action = %s.action, error = %e, "a user's sweep's report was not recorded; the pass asks for it again");
+                        out.failures.push(format!("a user's sweep {}: {e}", s.action));
+                        out.pass_again = true;
+                    }
                     return out;
                 };
                 let r = self.swept(ag, &agent, generation, &s);
@@ -670,6 +675,14 @@ impl Consumer {
             if let Err(e) = r {
                 tracing::warn!(pass = what, error = %e, "left for the next pass");
                 out.failures.push(format!("{what}: {e}"));
+            }
+        }
+        // The user's sweeps this machine owes (W30): each asked until its report is recorded.
+        match ag.b.read(|view| inputs::owed(ag.b, view, ag.me())) {
+            Ok(owed) => owed.into_iter().for_each(|(order, entries)| self.ask(ag, order, SweepTarget::Processes(entries))),
+            Err(e) => {
+                tracing::warn!(pass = "the user's sweeps", error = %e, "left for the next pass");
+                out.failures.push(format!("the user's sweeps: {e}"));
             }
         }
         out.pass_again |= out.failures.len() > failed_before;

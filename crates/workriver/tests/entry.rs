@@ -681,6 +681,8 @@ fn every_route(fx: &Fx) -> Vec<(&'static str, String)> {
         ("POST", format!("/api/messages/{}/take-back", workriver::ids::ApprovalId::new())),
         ("GET", format!("/api/approvals/{}", workriver::ids::ApprovalId::new())),
         ("POST", format!("/api/approvals/{}/answer", workriver::ids::ApprovalId::new())),
+        ("POST", format!("/api/machines/{}/sweep", fx.w.here.me.as_str())),
+        ("GET", format!("/api/inputs/{}", workriver::ids::InputId::new())),
     ]
 }
 
@@ -3019,4 +3021,59 @@ fn the_user_stops_and_closes_an_agent_on_the_teamlead_s_routes_and_reads_its_ord
         .find(|a| a["id"] == json!(w))
         .unwrap();
     assert_eq!(mine["orders"], orders, "the list carries the same part");
+}
+
+// --- a sweep (W30) and one input with its state (R24) ---
+
+fn entry_json(agent: &str, pid: u32) -> Value {
+    json!({"pid": pid, "start": 1_700_000_000u64, "boot": "boot-1", "found": {"marker": format!("WORKRIVER_AGENT=x-{pid}")}, "agent": agent, "sidecar": false, "fence": 1, "command": "codex", "listed": "leftover"})
+}
+
+#[test]
+fn a_sweep_is_the_user_s_alone_names_its_processes_whole_and_each_input_is_read_with_its_state_by_the_user_alone() {
+    let (fx, s, user) = serve_fx(Fx::new());
+    let w = fx.worker_id.as_str();
+    let machine = fx.w.here.me.as_str().to_string();
+    let path = format!("/api/machines/{machine}/sweep");
+    let one = entry_json(w, 4242);
+    let by_record = json!({"pid": 4243, "start": 1_700_000_001u64, "boot": "boot-1", "found": "record", "agent": w, "sidecar": false, "fence": 1, "command": "codex", "listed": "harness_left"});
+    let body = json!({"processes": [one, by_record]});
+    refused_but(&fx, &s, &user, &path, &body, &["the user"], "W30");
+    let rows = || store(&fx).query_row("SELECT count(*) FROM sweep", [], |r| r.get::<_, i64>(0)).unwrap();
+    // Refused before anything is written: no process, an entry not as the list gave it, no such machine.
+    let r = post(s.port, &path, &user, &json!({"processes": []}));
+    assert_eq!((r.status, r.code().as_str()), (422, "inputs.sweep_names_none"), "{}", r.body);
+    let mut partial = one.clone();
+    partial.as_object_mut().unwrap().remove("fence");
+    for bad in [json!({"processes": [partial]}), json!({"processes": [{"pid": 1}]}), json!({"processes": [entry_json("not an id", 1)]})] {
+        assert_eq!(post(s.port, &path, &user, &bad).code(), "http.bad_entry", "{bad}");
+    }
+    assert_eq!(post(s.port, &path, &user, &json!({"processes": [one], "all": true})).code(), "http.bad_body");
+    let r = post(s.port, &format!("/api/machines/{}/sweep", "0193a000-0000-7000-8000-0000000000ff"), &user, &body);
+    assert_eq!(r.status, 404, "{}", r.body);
+    assert_eq!(rows(), 0, "nothing written by a refusal");
+    let got = ok(post(s.port, &path, &user, &body));
+    let sweep = &got["sweep"];
+    assert_eq!((sweep["progress"].clone(), sweep["report"].clone(), sweep["machine"].clone(), sweep["processes"].clone()), (json!("accepted"), Value::Null, json!(machine), body["processes"].clone()), "{got}");
+    assert_eq!(rows(), 1);
+    // R24: one input with its state, a sweep's receipt, a gate answer's, a stop's delivery.
+    let sid = sweep["id"].as_str().unwrap();
+    let input = ok(get(s.port, &format!("/api/inputs/{sid}"), &user));
+    assert_eq!((input["input"]["kind"].clone(), input["input"]["sweep"]["id"].clone()), (json!("sweep"), json!(sid)), "{input}");
+    let gate = ok(post(s.port, &format!("/api/tasks/{}/answer", fx.gate.as_str()), &user, &json!({"result": "pass"})));
+    let gid = gate["answer"]["id"].as_str().unwrap();
+    let input = ok(get(s.port, &format!("/api/inputs/{gid}"), &user));
+    assert_eq!((input["input"]["kind"].clone(), input["input"]["gate_answer"]["progress"].clone()), (json!("gate_answer"), json!("confirmed")), "{input}");
+    let g = ok(get(s.port, &format!("/api/agents/{w}"), &user))["agent"]["generation"].clone();
+    let stopping = ok(post(s.port, &format!("/api/agents/{w}/stop"), &user, &json!({"generation": g, "turn": 1})));
+    let thing = stopping["stopping"]["waits"].as_str().unwrap().strip_prefix("order:").unwrap().to_string();
+    let input = ok(get(s.port, &format!("/api/inputs/{thing}"), &user));
+    assert_eq!((input["input"]["kind"].clone(), input["input"]["id"].clone()), (json!("stop"), json!(thing)), "{input}");
+    assert!(input["input"]["state"].is_string(), "{input}");
+    for (who, token) in everyone(&fx, &user).into_iter().filter(|(who, _)| *who != "the user") {
+        let r = get(s.port, &format!("/api/inputs/{sid}"), token);
+        assert_eq!((r.status, r.json()["refused"]["params"]["row"].clone()), (403, json!("R24")), "{who}: {}", r.body);
+    }
+    let r = get(s.port, &format!("/api/inputs/{}", workriver::ids::InputId::new()), &user);
+    assert_eq!((r.status, r.code().as_str()), (404, "inputs.no_input"), "{}", r.body);
 }

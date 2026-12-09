@@ -249,6 +249,26 @@ pub fn gate_answer(a: &crate::inputs::GateAnswer) -> Value {
     json!({"id": a.id.as_str(), "task": a.task.as_str(), "result": result, "text": text, "progress": progress, "reason": reason})
 }
 
+/// A user's sweep with its receipt (inputs.md 2.4): the entries as ordered, and the
+/// machine's report once `confirmed`.
+pub fn sweep(s: &crate::inputs::Sweep) -> Value {
+    let processes: Vec<Value> = s.processes.iter().map(crate::agents::Listed::value).collect();
+    let (progress, report) = match &s.report {
+        None => ("accepted", Value::Null),
+        Some(r) => ("confirmed", r.value()),
+    };
+    json!({"id": s.id.as_str(), "machine": s.machine.as_str(), "processes": processes, "progress": progress, "report": report})
+}
+
+/// One input as R24 gives it: its kind and its state, a delivery's or a receipt's, as codes.
+pub fn input(v: &crate::inputs::InputView) -> Value {
+    match v {
+        crate::inputs::InputView::Delivery(d) => json!({"kind": d.kind.code(), "id": d.thing.as_str(), "state": d.state.code(), "reason": d.reason}),
+        crate::inputs::InputView::Gate(g) => json!({"kind": "gate_answer", "gate_answer": gate_answer(g)}),
+        crate::inputs::InputView::Sweep(s) => json!({"kind": "sweep", "sweep": sweep(s)}),
+    }
+}
+
 pub fn task(d: &TaskDetail) -> Value {
     let t = &d.task;
     json!({

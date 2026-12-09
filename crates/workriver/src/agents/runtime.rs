@@ -193,7 +193,8 @@ impl CloseOutcome {
 }
 
 /// How an entry of the list was found (sidecar.md 6.3): one field, two forms.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Found {
     /// Our marker read from its environment, as `name=value`.
     Marker(String),
@@ -203,7 +204,8 @@ pub enum Found {
 }
 
 /// As what an entry is listed (sidecar.md 6.3): the page's grouping, never what a sweep does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ListedAs {
     /// A process of the agent's present generation.
     Generation,
@@ -239,6 +241,40 @@ pub struct Entry {
 pub struct Listed {
     pub entry: Entry,
     pub listed: ListedAs,
+}
+
+/// An entry as the page shows it and a sweep's order carries it, whole (inputs.md 2.4): one
+/// form for the request, the row and the answer. The agent is its id's text.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListedForm {
+    pid: u32,
+    start: u64,
+    boot: String,
+    found: Found,
+    agent: String,
+    sidecar: bool,
+    /// Named always, `null` when it could not be read: a missing one is not an entry whole
+    /// (serde takes a missing `Option` for `None` unless it is read by a function of its own).
+    #[serde(deserialize_with = "<Option<u32> as serde::Deserialize>::deserialize")]
+    fence: Option<u32>,
+    command: String,
+    listed: ListedAs,
+}
+
+impl Listed {
+    pub fn value(&self) -> serde_json::Value {
+        let e = &self.entry;
+        let form = ListedForm { pid: e.pid, start: e.start, boot: e.boot.clone(), found: e.found.clone(), agent: e.agent.as_str().to_string(), sidecar: e.sidecar, fence: e.fence, command: e.command.clone(), listed: self.listed };
+        serde_json::to_value(form).expect("an entry's form has only text, numbers and flags")
+    }
+
+    /// The entry [`Listed::value`] wrote; why not, for anything else.
+    pub fn of_value(v: serde_json::Value) -> Result<Listed, String> {
+        let f: ListedForm = serde_json::from_value(v).map_err(|e| e.to_string())?;
+        let agent = AgentId::parse(&f.agent).map_err(|e| e.to_string())?;
+        Ok(Listed { entry: Entry { pid: f.pid, start: f.start, boot: f.boot, found: f.found, agent, sidecar: f.sidecar, fence: f.fence, command: f.command }, listed: f.listed })
+    }
 }
 
 /// The list (sidecar.md 6.3): its entries, and what it needed and could not read.

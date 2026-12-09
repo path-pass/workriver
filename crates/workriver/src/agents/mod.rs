@@ -753,7 +753,7 @@ pub fn tell_on_commits<B: DeliveryStore + ChatStore + AgentsStore>(deliveries: &
 /// Connects to `wake` (the daemon's [`Daemon::changed`]) the commit notice of every owner
 /// whose records a pass reads or an entry waits for (runtime.md 12.1 item 4, "rows changed";
 /// code.md 2): `agents`' own, chat's messages, `delivery`'s rows, `work`'s, `projects`' and
-/// `inputs`' (a pending request holds a reminder back). `node` calls it once when it
+/// `inputs`' (a pending request holds a reminder back; a sweep written is asked by the pass). `node` calls it once when it
 /// assembles. The event position is a table no module registers, whose writes notify nobody.
 pub fn wake_on_commits<B>(b: &B, deliveries: &Deliveries<'_, B>, wake: std::sync::Arc<dyn Fn() + Send + Sync>)
 where
@@ -957,17 +957,6 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     fn write_local(&self, unit: &mut B::Unit<'_>, a: &Agent, generation: u32, order: Order, by: Sender) -> Result<delivery::Delivery, Error> {
         let t = New { order, thing: ThingId::new(), origin: Origin::Local, by, agent: a.id.clone(), generation };
         Ok(self.delivery.write(unit, &t)?)
-    }
-
-    /// X6 for a sweep: the processes named, each checked again at the signal by the runtime.
-    /// The user's alone (W30); its acceptance and receipt are `inputs`', and its outcome comes
-    /// to the machine as a [`Swept`]. An empty list is refused: there is no "all".
-    pub fn dispatch_sweep(&self, action: &ActionId, entries: &[Entry]) -> Result<(), Error> {
-        if entries.is_empty() {
-            return Err(Error::Invalid("a sweep names its processes; there is no \"all\"".into()));
-        }
-        self.runtime.sweep(action, &SweepTarget::Processes(entries.to_vec()));
-        Ok(())
     }
 
     // --- closes and managers ---

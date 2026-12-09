@@ -9,10 +9,11 @@ use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResu
 use workriver_store::{Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
-use super::store::{Answered, Approval, ApprovalState, Choice, GateAnswer, Offer, Own, Port, Settled};
+use super::store::{Answered, Approval, ApprovalState, Choice, GateAnswer, Offer, Own, Port, Settled, Sweep};
+use crate::agents::{CloseOutcome, Listed};
 use crate::work::{GateRefusal, Verdict};
 use crate::delivery::Answer;
-use crate::ids::{AgentId, ApprovalId, InputId, IntentId, MessageId, TaskId, ThingId};
+use crate::ids::{AgentId, ApprovalId, InputId, IntentId, MachineId, MessageId, TaskId, ThingId};
 
 const APPROVAL: Table = Table {
     name: "approval",
@@ -24,7 +25,7 @@ const APPROVAL: Table = Table {
 };
 const APPROVAL_ANSWER: Table = Table { name: "approval_answer", columns: &["id", "created_at", "updated_at", "approval_id", "option", "answer"], key: &["id"] };
 const GATE_ANSWER: Table = Table { name: "gate_answer", columns: &["id", "created_at", "updated_at", "task_id", "result", "text", "progress", "reason"], key: &["id"] };
-const SWEEP: Table = Table { name: "sweep", columns: &["id", "created_at", "updated_at", "machine_id", "processes", "progress", "result", "detail"], key: &["id"] };
+const SWEEP: Table = Table { name: "sweep", columns: &["id", "created_at", "updated_at", "machine_id", "processes", "progress", "result"], key: &["id"] };
 
 /// The tables `inputs` registers at schema version 1.
 pub const V1: &[Table] = &[APPROVAL, APPROVAL_ANSWER, GATE_ANSWER, SWEEP];
@@ -50,7 +51,7 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
          CREATE INDEX gate_answer_task ON gate_answer(task_id, id);
          CREATE TABLE sweep(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-            machine_id TEXT NOT NULL, processes TEXT NOT NULL, progress TEXT NOT NULL, result TEXT, detail TEXT);
+            machine_id TEXT NOT NULL, processes TEXT NOT NULL, progress TEXT NOT NULL, result TEXT);
          CREATE INDEX sweep_owed ON sweep(machine_id, id) WHERE progress = 'accepted';",
     )
 }
@@ -190,6 +191,34 @@ fn gate_answer((i, task, result, text, progress, reason): GateRow) -> Result<Gat
     Ok(GateAnswer { id: id(T, &i, InputId::parse)?, task: id(T, &task, TaskId::parse)?, verdict, receipt })
 }
 
+const GATE_ANSWER_BY_ID: &str = "SELECT id, task_id, result, text, progress, reason FROM gate_answer WHERE id = ?1";
+
+// --- sweep ---
+
+type SweepRow = (String, String, String, String, Option<String>);
+
+fn sweep_row(r: &Row<'_>) -> SqlResult<SweepRow> {
+    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+}
+
+fn sweep((i, machine, processes, progress, result): SweepRow) -> Result<Sweep, Fault> {
+    const T: &str = "sweep";
+    let list: Vec<Value> = serde_json::from_str(&processes).map_err(|_| broken(T, "processes that are not a JSON list"))?;
+    if list.is_empty() {
+        return Err(broken(T, "no process"));
+    }
+    let processes = list.into_iter().map(Listed::of_value).collect::<Result<Vec<_>, _>>().map_err(|_| broken(T, "an entry not in its form"))?;
+    let report = match (progress.as_str(), result) {
+        ("accepted", None) => None,
+        ("confirmed", Some(r)) => Some(CloseOutcome::of_json(&r).ok_or_else(|| broken(T, "a report not in its form"))?),
+        _ => return Err(broken(T, "a progress and a result that do not go together")),
+    };
+    Ok(Sweep { id: id(T, &i, InputId::parse)?, machine: id(T, &machine, MachineId::parse)?, processes, report })
+}
+
+const SWEEP_BY_ID: &str = "SELECT id, machine_id, processes, progress, result FROM sweep WHERE id = ?1";
+const OWED: &str = "SELECT id, machine_id, processes, progress, result FROM sweep WHERE machine_id = ?1 AND progress = 'accepted' ORDER BY id";
+
 const GATE_ANSWERS_OF: &str = "SELECT id, task_id, result, text, progress, reason FROM gate_answer WHERE task_id = ?1 ORDER BY id";
 
 const PENDING_OF: &str = "SELECT id, agent_id, generation, request, turn, source, kind, summary, why, why_kind, shape, offer, state, settled_how, card
@@ -309,6 +338,48 @@ impl Port for Sqlite {
         rows.into_iter().map(gate_answer).collect()
     }
 
+    fn gate_answer(&self, _: Own, view: &View<'_>, id: &InputId) -> Result<Option<GateAnswer>, Fault> {
+        let row = view.conn().prepare_cached(GATE_ANSWER_BY_ID).map_err(fault)?.query_row(params![id.as_str()], gate_row).optional().map_err(fault)?;
+        row.map(gate_answer).transpose()
+    }
+
+    fn insert_sweep(&self, _: Own, unit: &mut Unit<'_>, s: &Sweep) -> Result<(), Fault> {
+        let processes = Value::Array(s.processes.iter().map(Listed::value).collect()).to_string();
+        let (progress, result) = match &s.report {
+            None => ("accepted", None),
+            Some(r) => ("confirmed", Some(r.json())),
+        };
+        unit.conn()
+            .execute(
+                &format!("INSERT INTO sweep(id, machine_id, processes, progress, result, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, {NOW}, {NOW})"),
+                params![s.id.as_str(), s.machine.as_str(), processes, progress, result],
+            )
+            .map_err(fault)
+            .and_then(|n| one(n, "sweep"))
+    }
+
+    fn sweep(&self, _: Own, view: &View<'_>, id: &InputId) -> Result<Option<Sweep>, Fault> {
+        let row = view.conn().prepare_cached(SWEEP_BY_ID).map_err(fault)?.query_row(params![id.as_str()], sweep_row).optional().map_err(fault)?;
+        row.map(sweep).transpose()
+    }
+
+    fn owed(&self, _: Own, view: &View<'_>, machine: &MachineId) -> Result<Vec<Sweep>, Fault> {
+        let mut st = view.conn().prepare_cached(OWED).map_err(fault)?;
+        let rows = st.query_map(params![machine.as_str()], sweep_row).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
+        rows.into_iter().map(sweep).collect()
+    }
+
+    fn confirm(&self, _: Own, unit: &mut Unit<'_>, id: &InputId, report: &CloseOutcome) -> Result<bool, Fault> {
+        let n = unit
+            .conn()
+            .execute(
+                &format!("UPDATE sweep SET progress = 'confirmed', result = ?2, updated_at = {NOW} WHERE id = ?1 AND progress = 'accepted'"),
+                params![id.as_str(), report.json()],
+            )
+            .map_err(fault)?;
+        Ok(n == 1)
+    }
+
     fn settle(&self, _: Own, unit: &mut Unit<'_>, id: &ApprovalId, how: Settled) -> Result<bool, Fault> {
         let n = unit
             .conn()
@@ -353,7 +424,7 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         v1(&conn).unwrap();
         crate::agents::sqlite::v1(&conn).unwrap();
-        for (name, sql) in [("pending_of", PENDING_OF), ("pending_in", PENDING_IN), ("answers_of", ANSWERS_OF), ("gate_answers_of", GATE_ANSWERS_OF)] {
+        for (name, sql) in [("pending_of", PENDING_OF), ("pending_in", PENDING_IN), ("answers_of", ANSWERS_OF), ("gate_answers_of", GATE_ANSWERS_OF), ("owed", OWED)] {
             let mut st = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
             let plan = st.query_map(["x"], |r| r.get::<_, String>(3)).unwrap().collect::<SqlResult<Vec<_>>>().unwrap();
             let bad: Vec<&String> = plan.iter().filter(|l| l.starts_with("SCAN") || l.contains("TEMP B-TREE")).collect();
