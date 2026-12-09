@@ -609,14 +609,16 @@ fn counter_c0() -> Vec<Counter> {
 fn f1_handshake_and_idle(case: &Case) {
     let r = rig(case, &Queue::new());
     let mut c = r.start(case, &product(&new_session()));
-    let hello = c.initialize();
+    let id = c.control(json!({"subtype": "initialize"}));
+    let hello = c.response_to(&id, STEP).map(|(_, r)| r);
     std::thread::sleep(Duration::from_secs(2));
     let frames = c.frames();
     let exit = c.close(Duration::from_secs(5));
-    case.points(judge_f1(hello.as_ref(), &frames, &exit));
+    case.points(judge_f1(hello.as_ref(), &id, &frames, &exit));
 }
 
-fn judge_f1(hello: Option<&Value>, frames: &[Value], exit: &Exit) -> Vec<Point> {
+/// `id`: the `initialize` request's.
+fn judge_f1(hello: Option<&Value>, id: &str, frames: &[Value], exit: &Exit) -> Vec<Point> {
     let h = hello.cloned().unwrap_or(Value::Null);
     let version = s_at(&h, "/claude_code_version");
     let semver = version.split('.').count() == 3
@@ -665,9 +667,10 @@ fn judge_f1(hello: Option<&Value>, frames: &[Value], exit: &Exit) -> Vec<Point> 
             .part("default is an entry", Seen::is(Some(default), ""))
             .part("five entries", Seen::eq(Some(models.len()), 5)),
         Point::new("idle for 2 s: nothing but the handshake's answer").part(
-            "the frames",
+            "the one frame, the answer to initialize",
             Seen::is(
-                Some(frames.iter().all(|f| ty(f) == "control_response")),
+                Some(matches!(frames, [f] if ty(f) == "control_response"
+                    && f.pointer("/response/request_id").and_then(Value::as_str) == Some(id))),
                 format!("{:?}", outline(frames)),
             ),
         ),
@@ -694,7 +697,7 @@ fn counter_f1() -> Vec<Counter> {
             },
         )
     };
-    let j = |b: &B| judge_f1(b.0.as_ref(), &b.1, &b.2);
+    let j = |b: &B| judge_f1(b.0.as_ref(), "initialize-1", &b.1, &b.2);
     rows_of(
         "f1",
         base,
@@ -740,6 +743,24 @@ fn counter_f1() -> Vec<Counter> {
                 "a system/init while idle",
                 NotFound,
                 |b: &mut B| b.1.push(fr_init("s", "auto")),
+            ),
+            ch(
+                "idle for 2 s: nothing but the handshake's answer",
+                "no frame at all",
+                NotFound,
+                |b: &mut B| b.1.clear(),
+            ),
+            ch(
+                "idle for 2 s: nothing but the handshake's answer",
+                "a second control_response",
+                NotFound,
+                |b: &mut B| b.1.push(fr_ctl_response("initialize-1")),
+            ),
+            ch(
+                "idle for 2 s: nothing but the handshake's answer",
+                "the answer to another request",
+                NotFound,
+                |b: &mut B| b.1 = vec![fr_ctl_response("other-1")],
             ),
             ch(
                 "a closed input ends it, idle: status 0 within 1 s",
