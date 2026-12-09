@@ -193,11 +193,13 @@ impl Sim {
         let agent = agents[self.rng.below(3)].clone();
         let all: Vec<String> = self.rows.keys().cloned().collect();
         let own: Vec<String> = self.rows.iter().filter(|(_, r)| r.agent == agent && !r.state.ended()).map(|(t, _)| t.clone()).collect();
-        let id = match self.rng.below(10) {
-            0 => "prompt:nothing".to_string(),
-            1 if !all.is_empty() => self.rows[&all[self.rng.below(all.len())]].id.clone(),
-            _ if !own.is_empty() => self.rows[&own[self.rng.below(own.len())]].id.clone(),
-            _ => close_id(&ThingId::new()),
+        // The one id made to name no delivery is marked here, by the generator: what to expect
+        // of it is never asked of the code under test.
+        let (id, malformed) = match self.rng.below(10) {
+            0 => ("prompt:nothing".to_string(), true),
+            1 if !all.is_empty() => (self.rows[&all[self.rng.below(all.len())]].id.clone(), false),
+            _ if !own.is_empty() => (self.rows[&own[self.rng.below(own.len())]].id.clone(), false),
+            _ => (close_id(&ThingId::new()), false),
         };
         let state = STATES[self.rng.below(STATES.len())];
         let reason = (state == State::NotDone).then(|| REASONS[self.rng.below(REASONS.len())].to_string());
@@ -208,7 +210,7 @@ impl Sim {
             generation: Some(1 + self.rng.below(2) as u32),
             turn: self.rng.chance(60).then(|| 1 + self.rng.below(5) as u32),
         };
-        if workriver::delivery::thing_of(&id).is_none() {
+        if malformed {
             let r = self.k.try_on(|d, u| d.stated(u, &agent, &s));
             assert!(matches!(&r, Err(workriver::delivery::Error::Fault(f)) if f.kind == workriver_unit::FaultKind::Broken), "[R6] an id that names no delivery is a fault: {r:?}");
             return;
