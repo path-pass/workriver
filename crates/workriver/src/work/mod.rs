@@ -1387,7 +1387,8 @@ impl<B: WorkStore + ProjectsStore + MergesStore> TodoStarts<B> for Work<'_, B> {
 pub fn show_intent<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, id: &IntentId) -> Result<Intent, Error> {
     let p = c.principal(view)?;
     let intent = found("intent", id, b.intent(O, view, id)?)?;
-    let target = Target { followed_by: b.followed_by(O, view, id)?, ..Target::intent(&intent.project, id) };
+    let (followed_by, _) = followers(b, view, std::slice::from_ref(id))?.remove(id).unwrap_or_default();
+    let target = Target { followed_by, ..Target::intent(&intent.project, id) };
     authorize(&p, Action::ReadIntent, &target)?;
     Ok(intent)
 }
@@ -1562,16 +1563,23 @@ pub fn show_task<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others
     Ok(details(b, view, others, &p, vec![task])?.remove(0))
 }
 
-/// Whether an intent has a later attempt (decision 81): an intent that supersedes it.
-fn superseded<B: WorkStore>(b: &B, view: &B::View<'_>, id: &IntentId, followed_by: &[IntentId]) -> Result<bool, Fault> {
-    Ok(!followed_by.is_empty() && b.intents_in(O, view, followed_by)?.iter().any(|i| i.supersedes.as_ref() == Some(id)))
+/// What follows each of these intents (decision 81), in one read: the intents that supersede
+/// it or were split from it, by id, and whether one supersedes it (it is an earlier attempt).
+/// An intent nothing follows has no entry.
+fn followers<B: WorkStore>(b: &B, view: &B::View<'_>, ids: &[IntentId]) -> Result<HashMap<IntentId, (Vec<IntentId>, bool)>, Fault> {
+    let mut out: HashMap<IntentId, (Vec<IntentId>, bool)> = HashMap::new();
+    for (of, by, supersedes) in b.followers(O, view, ids)? {
+        let (followed_by, earlier) = out.entry(of).or_default();
+        followed_by.push(by);
+        *earlier |= supersedes;
+    }
+    Ok(out)
 }
 
-/// An intent the caller may read (R4), with whether it is an earlier attempt; none when R4
-/// refuses it, as for an intent that is not here (page.md 3.4: an id carries no right).
-fn readable_intent<B: WorkStore>(b: &B, view: &B::View<'_>, p: &Principal<'_>, intent: Intent) -> Result<Option<(Intent, bool)>, Error> {
-    let followed_by = b.followed_by(O, view, &intent.id)?;
-    let earlier = superseded(b, view, &intent.id, &followed_by)?;
+/// An intent the caller may read (R4), given what follows it ([`followers`]), with whether it
+/// is an earlier attempt; none when R4 refuses it, as for an intent that is not here (page.md
+/// 3.4: an id carries no right).
+fn readable_intent(p: &Principal<'_>, intent: Intent, (followed_by, earlier): (Vec<IntentId>, bool)) -> Result<Option<(Intent, bool)>, Error> {
     let target = Target { followed_by, ..Target::intent(&intent.project, &intent.id) };
     match authorize(p, Action::ReadIntent, &target) {
         Ok(_) => Ok(Some((intent, earlier))),
@@ -1584,9 +1592,12 @@ fn readable_intent<B: WorkStore>(b: &B, view: &B::View<'_>, p: &Principal<'_>, i
 /// attempt; the others are left out, as those that are not here (page.md 3.4).
 pub fn named_intents<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, ids: &[IntentId]) -> Result<Vec<(Intent, bool)>, Error> {
     let p = c.principal(view)?;
+    let intents = b.intents_in(O, view, ids)?;
+    let mut follow = followers(b, view, &intents.iter().map(|i| i.id.clone()).collect::<Vec<_>>())?;
     let mut out = Vec::new();
-    for i in b.intents_in(O, view, ids)? {
-        out.extend(readable_intent(b, view, &p, i)?);
+    for i in intents {
+        let f = follow.remove(&i.id).unwrap_or_default();
+        out.extend(readable_intent(&p, i, f)?);
     }
     Ok(out)
 }
@@ -1600,10 +1611,10 @@ pub fn named_tasks<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, i
     let mut of: Vec<IntentId> = tasks.iter().map(|t| t.intent.clone()).collect();
     of.sort();
     of.dedup();
+    let follow = followers(b, view, &of)?;
     let mut intents = HashMap::new();
     for i in b.intents_in(O, view, &of)? {
-        let followed_by = b.followed_by(O, view, &i.id)?;
-        let earlier = superseded(b, view, &i.id, &followed_by)?;
+        let earlier = follow.get(&i.id).is_some_and(|(_, earlier)| *earlier);
         intents.insert(i.id.clone(), (i, earlier));
     }
     let mut out = Vec::new();
@@ -1623,7 +1634,10 @@ pub fn named_tasks<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, i
 pub fn intent_by_no<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, project: &ProjectId, no: i64) -> Result<Option<Intent>, Error> {
     let p = c.principal(view)?;
     match b.intent_by_no(O, view, project, no)? {
-        Some(i) => Ok(readable_intent(b, view, &p, i)?.map(|(i, _)| i)),
+        Some(i) => {
+            let f = followers(b, view, std::slice::from_ref(&i.id))?.remove(&i.id).unwrap_or_default();
+            Ok(readable_intent(&p, i, f)?.map(|(i, _)| i))
+        }
         None => Ok(None),
     }
 }

@@ -209,8 +209,9 @@ messages, names to ids for the input box. **Nothing in the data service's rules,
   every id found in their texts (references and bare full ids, those inside code too, for
   their hover hint) to its kind, its page
   name, its title and its attempt, or "not here" (section 14.1). The service finds the
-  ids by one scan of the page's texts and resolves them with one batched named read per
-  kind; **there is no request per id**. Typed names are resolved by one read for the
+  ids by one scan of the page's texts and resolves them with batched named reads, a fixed
+  number per kind (the rows; for intents and tasks also what follows their intents, for
+  the attempt); **there is no request per id**. Typed names are resolved by one read for the
   names in the box at sending (`GET /api/names`), and the completion by the same read as
   the user types. Section 19, item 8.
 - **An agent's output** (section 5.3) shows everything as the agent wrote and ran it:

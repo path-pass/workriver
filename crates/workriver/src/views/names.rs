@@ -4,8 +4,8 @@
 //!
 //! - [`of_texts`]: every full id found in a page of messages' texts (references and bare
 //!   ids, inside code too) to what it names, through the reader's rows (R4, R7, R12), or
-//!   "not here"; one batched read per kind, never a read per id. A blind worker gets no map
-//!   (R8).
+//!   "not here"; a fixed number of batched reads per kind (the rows; for intents and tasks
+//!   also what follows their intents), never a read per id. A blind worker gets no map (R8).
 //! - [`typed`]: the names typed in the input box (`i14`, `i14#5`) to what they name now in a
 //!   project.
 

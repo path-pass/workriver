@@ -248,8 +248,9 @@ pub trait Port: Backend {
     /// The highest display number of a project's intents.
     /// Needs: serial with every other taker of a number in that project.
     fn last_intent_no(&self, own: Own, view: &Self::View<'_>, project: &ProjectId) -> Result<Option<i64>, Fault>;
-    /// The intents that supersede `intent` or were split from it.
-    fn followed_by(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<IntentId>, Fault>;
+    /// What follows each of these intents, one read: per (intent, an intent that supersedes it
+    /// or was split from it), whether that one supersedes it; by intent, then follower.
+    fn followers(&self, own: Own, view: &Self::View<'_>, intents: &[IntentId]) -> Result<Vec<(IntentId, IntentId, bool)>, Fault>;
     /// The intents of these ids, those that are here, in no order.
     fn intents_in(&self, own: Own, view: &Self::View<'_>, ids: &[IntentId]) -> Result<Vec<Intent>, Fault>;
     /// The present attempt of a project's intent number `no`: the one no intent supersedes.
