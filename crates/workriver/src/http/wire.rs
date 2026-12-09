@@ -25,6 +25,7 @@ use crate::merges::{MergeResult, MergeView, Outcome, RequestState, Shows, Showin
 use crate::agents::Harness;
 use crate::projects::{AddedBy, Model, ProjectView, Repository, Size, Source, Todo, TodoState};
 use crate::views::names::{Named, Resolved};
+use crate::views::said::{Beside, Said};
 use crate::views::{AgentParts, MachineParts, MessageParts, Messages};
 use crate::work::{Evidence, Finding, Intent, Line, Note, TaskDetail, TaskState, Team};
 
@@ -313,7 +314,20 @@ pub fn message(m: &MessageParts) -> Value {
     if let Some(t) = &m.todo {
         out["record"]["todo"] = todo(t);
     }
+    if let Some(d) = &m.delivery {
+        out["delivery"] = said(d);
+    }
     out
+}
+
+/// What a delivery says (page.md section 9), as codes: the dictionaries hold the words.
+fn said(s: &Said) -> Value {
+    let beside = s.beside.as_ref().map(|b| match b {
+        Beside::Agent { state, started } => json!({"kind": "agent", "state": word(state), "started": started}),
+        Beside::Unusable { reason, since } => json!({"kind": "unusable", "reason": reason, "since": ms(since)}),
+        Beside::Place(n) => json!({"kind": "place", "place": n}),
+    });
+    json!({"kind": s.kind.code(), "word": s.word.code(), "reason": s.reason, "beside": beside, "since": s.since, "take_back": s.take_back.map(|t| word(&t))})
 }
 
 /// An intent's tasks counted by state (R7): each state it has, by its word.

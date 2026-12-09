@@ -7,17 +7,19 @@
 pub mod diff;
 pub mod names;
 pub mod needs;
+pub mod said;
 
 use workriver_store::Sqlite;
 use workriver_unit::{Backend, Fault, FaultKind};
 
 use std::collections::BTreeMap;
 
-use workriver_chat::Message;
+use workriver_chat::{Author, Message};
 
 use crate::access::{Action, Caller, Error, Target, authorize};
 use crate::agents::{self, Agent, CloseOutcome, Harness};
-use crate::ids::{AgentId, IntentId, MachineId, ProjectId, TaskId, TodoId};
+use crate::delivery;
+use crate::ids::{AgentId, IntentId, MachineId, ProjectId, TaskId, ThingId, TodoId};
 use crate::merges::{self, MergeView};
 use crate::projects::{self, Machine, ProjectView, Repository, Todo};
 use crate::work::{self, Intent, Line, TaskDetail, TaskState, Team};
@@ -172,11 +174,14 @@ pub fn machine(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &Machine
 /// `chat`, `messages/{id}`, `messages?ids=`: R14, what each message holds; for a card of a
 /// task, the task by its own row (R7; R8 for a blind worker's own); for a card of a started
 /// to-do, the to-do by its own row (R21), which names the intent it became; each absent when
-/// its row refuses the caller. A2 adds a gate's answers (R24) and an approval's row (R10).
+/// its row refuses the caller. For the user, what became of a message sent to an agent (R24,
+/// page.md section 9): absent for anyone else and for a message with no delivery. A2 adds a
+/// gate's answers (R24) and an approval's row (R10).
 pub struct MessageParts {
     pub message: Message,
     pub task: Option<TaskDetail>,
     pub todo: Option<Todo>,
+    pub delivery: Option<said::Said>,
 }
 
 /// A list of messages with what is read for the list as a whole: the names of the ids in
@@ -188,6 +193,7 @@ pub struct Messages {
 
 pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, c: &Caller<'_, Sqlite>, messages: Vec<Message>) -> Result<Messages, Error> {
     let names = names::of_texts(b, view, c, messages.iter().map(|m| m.text.as_str()))?;
+    let mut said = deliveries(b, view, c, &messages)?;
     let items = messages
         .into_iter()
         .map(|message| {
@@ -199,8 +205,41 @@ pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, 
                 Some(Ok(id)) => card(projects::show_todo(b, view, c, &id))?,
                 _ => None,
             };
-            Ok(MessageParts { message, task, todo })
+            let delivery = said.remove(message.id.as_str());
+            Ok(MessageParts { message, task, todo, delivery })
         })
         .collect::<Result<_, Error>>()?;
     Ok(Messages { items, names })
+}
+
+/// R24, the user's alone: what each of these messages that has a delivery says (page.md
+/// section 9), by message id; nothing for anyone else. One read of the rows, and per agent
+/// they name its row and its line (page.md 19 item 6).
+fn deliveries(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, messages: &[Message]) -> Result<BTreeMap<String, said::Said>, Error> {
+    let p = c.principal(view)?;
+    match authorize(&p, Action::ReadReceipt, &Target::none()) {
+        Ok(_) => {}
+        Err(Error::NotAllowed(_)) => return Ok(BTreeMap::new()),
+        Err(e) => return Err(e),
+    }
+    // A message's id is its thing's (delivery.md section 4).
+    let things = messages
+        .iter()
+        .map(|m| ThingId::parse(m.id.as_str()).map_err(|_| Fault::new(FaultKind::Broken, format!("message {} is no thing id", m.id))))
+        .collect::<Result<Vec<_>, Fault>>()?;
+    let rows = delivery::of_things(b, view, &things)?;
+    let mut ids: Vec<AgentId> = rows.iter().map(|t| t.row.agent.clone()).collect();
+    ids.sort();
+    ids.dedup();
+    let agents: BTreeMap<AgentId, Agent> = agents::agents_in(b, view, &ids)?.into_iter().map(|a| (a.id.clone(), a)).collect();
+    let lines = ids.iter().map(|id| Ok((id.clone(), delivery::line(b, view, id)?))).collect::<Result<BTreeMap<_, _>, Fault>>()?;
+    let by_id: BTreeMap<&str, &Message> = messages.iter().map(|m| (m.id.as_str(), m)).collect();
+    let mut out = BTreeMap::new();
+    for t in &rows {
+        let thing = t.row.thing.as_str();
+        let m = by_id.get(thing).ok_or_else(|| Fault::new(FaultKind::Broken, format!("the delivery of {thing} was read for no message asked")))?;
+        let agent = agents.get(&t.row.agent).ok_or_else(|| Fault::new(FaultKind::Broken, format!("agent {} of the delivery of {thing} is not here", t.row.agent)))?;
+        out.insert(thing.to_string(), said::said(t, &lines[&t.row.agent], agent, m.author == Author::Human, m.void_requested)?);
+    }
+    Ok(out)
 }

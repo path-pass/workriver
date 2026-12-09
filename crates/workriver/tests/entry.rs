@@ -22,7 +22,7 @@ use node::*;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use workriver::access::Role;
-use workriver::ids::{AgentId, Fresh, IntentId, LineId, MergeRequestId, ProjectId, TaskId, TodoId};
+use workriver::ids::{AgentId, Fresh, IntentId, LineId, MergeRequestId, MessageId, ProjectId, TaskId, TodoId};
 use workriver::projects::{self, NewProject};
 use workriver::views;
 use workriver::work::{Delivery, Kind, Level, NewFinding, NewTask};
@@ -1911,7 +1911,14 @@ fn a3a_pages_are_read_part_by_part_by_each_principal() {
             assert_eq!(m, &alone, "a message of a page is the message read alone");
         }
     }
-    assert_eq!(ok(get(s.port, &around, &user))["messages"], ok(get(s.port, &around, &fx.worker))["messages"], "the same parts for the user and the intent's worker");
+    // The same parts for the user and the intent's worker, but what became of a message sent
+    // to an agent, which is the user's alone (R24, page.md 21.2 rule 1).
+    let mut users = ok(get(s.port, &around, &user))["messages"].clone();
+    let workers = ok(get(s.port, &around, &fx.worker))["messages"].clone();
+    let delivered = users.as_array_mut().unwrap().iter_mut().filter_map(|m| m.as_object_mut().unwrap().remove("delivery")).count();
+    assert!(delivered > 0, "the page holds a message sent to an agent");
+    assert!(workers.as_array().unwrap().iter().all(|m| m.get("delivery").is_none()));
+    assert_eq!(users, workers, "the same parts for the user and the intent's worker");
     for token in [&fx.other_worker, &fx.blind] {
         let a = get(s.port, &around, token);
         assert_eq!((a.status, a.json()["refused"]["params"]["row"].clone()), (403, json!("R14")), "{}", a.body);
@@ -3034,4 +3041,83 @@ fn the_left_columns_numbers_are_the_needs_counted() {
     assert_eq!(counts.as_object().unwrap().values().map(|n| n.as_u64().unwrap()).sum::<u64>(), tasks.len() as u64, "{counts}");
     assert_eq!(counts["waiting"], json!(tasks.iter().filter(|t| t["state"] == json!("waiting")).count()));
     assert_eq!(ok(get(s.port, &format!("/api/intents/{i}"), &fx.worker))["task_counts"], counts, "the worker of the intent: R7");
+}
+
+/// What became of a message the user sent to an agent (R24, page.md section 9) is part of the
+/// message for the user alone: the word, beside a waiting message its place among those that
+/// wait (behind the one in progress), "take back" on a waiting one and "asked" once asked; in
+/// progress, how long; a harness that cannot be used beside the state last stated, begun and
+/// waiting alike. Read through `views::messages` on the world, whose rows a test can move.
+#[test]
+fn the_user_reads_what_became_of_each_message_sent_to_an_agent() {
+    use views::said::{Beside, Said, TakeBack, Word};
+    let w = World::new();
+    let team = w.team("first");
+    let (worker, worker_caller) = w.worker(&team, &model("codex", None));
+    let place = workriver_chat::Place::main(workriver_chat::Channel::Intent(team.intent.clone()));
+    let sent = sent_to(&w, &place, &worker.id, 3);
+    w.n.b.write(|u| w.n.chat.request_void(u, &workriver::access::chat::scope(&w.user.principal(<workriver_store::Sqlite as Backend>::view(u)).unwrap()).unwrap(), sent[2].clone())).unwrap();
+    let raw = w.n.raw();
+    raw.execute("UPDATE agent SET state = 'working' WHERE id = ?1", workriver_store::rusqlite::params![worker.id.as_str()]).unwrap();
+    raw.execute("UPDATE delivery SET state = 'begun', begun_at = '2026-01-01T00:00:00Z' WHERE thing_id = ?1", workriver_store::rusqlite::params![sent[0].as_str()]).unwrap();
+    let said = |caller: &Calling| -> Vec<Option<Said>> {
+        let items = w.n.b.read(|v| {
+            let scope = workriver::access::chat::scope(&caller.principal(v)?)?;
+            let page = w.n.chat.read(v, &scope, place.clone(), None, 50).unwrap();
+            views::messages(w.n.b, v, w.n.stand, caller, page.messages)
+        });
+        let items = items.unwrap().items;
+        sent.iter().map(|id| items.iter().find(|m| &m.message.id == id).expect("in its channel").delivery.clone()).collect()
+    };
+    let mine = said(&w.user);
+    let waiting = |n: Option<Said>| n.expect("a delivery").since;
+    let message = |word, beside, since, take_back| Some(Said { kind: workriver::delivery::Kind::Message, word, reason: None, beside, since, take_back });
+    assert_eq!(
+        mine,
+        vec![
+            message(Word::InProgress, None, Some("2026-01-01T00:00:00Z".into()), None),
+            message(Word::NotDelivered, Some(Beside::Place(1)), waiting(mine[1].clone()), Some(TakeBack::Offered)),
+            message(Word::NotDelivered, Some(Beside::Place(2)), waiting(mine[2].clone()), Some(TakeBack::Asked)),
+        ]
+    );
+    assert!(mine[1].as_ref().unwrap().since.is_some());
+    // Its harness cannot be used: beside the state last stated, begun and waiting alike.
+    raw.execute("UPDATE agent SET unusable_reason = 'quota', unusable_since = '2026-01-02T00:00:00Z' WHERE id = ?1", workriver_store::rusqlite::params![worker.id.as_str()]).unwrap();
+    let unusable = Some(Beside::Unusable { reason: "quota".into(), since: std::time::UNIX_EPOCH + Duration::from_secs(1_767_312_000) });
+    let now = said(&w.user);
+    assert_eq!(now.iter().map(|s| s.clone().map(|s| (s.word, s.beside))).collect::<Vec<_>>(), vec![Some((Word::InProgress, unusable.clone())), Some((Word::NotDelivered, unusable.clone())), Some((Word::NotDelivered, unusable))]);
+    // Nobody else reads it (R24 is the user's).
+    assert_eq!(said(&worker_caller), vec![None, None, None]);
+    assert_eq!(said(&team.tl), vec![None, None, None]);
+}
+
+/// `n` messages from the user to `agent` at `place`: their ids, in the order written.
+fn sent_to(w: &World, place: &workriver_chat::Place, agent: &AgentId, n: usize) -> Vec<MessageId> {
+    w.n.b
+        .write(|u| -> Result<Vec<MessageId>, workriver::access::Error> {
+            let scope = workriver::access::chat::scope(&w.user.principal(<workriver_store::Sqlite as Backend>::view(u))?)?;
+            (1..=n).map(|k| Ok(post_to(w.n.chat, u, &scope, place.clone(), &format!("to the worker {k}"), workriver_chat::Recipient::Agent(agent.clone()))?)).collect()
+        })
+        .unwrap()
+}
+
+/// A message's delivery is in its answer for the user, as codes; an agent's answer for the
+/// same channel has none.
+#[test]
+fn a_messages_delivery_is_served_to_the_user_alone() {
+    let got = std::cell::RefCell::new(Vec::new());
+    let fx = Fx::with(|w, team, (worker, _)| {
+        let place = workriver_chat::Place::main(workriver_chat::Channel::Intent(team.intent.clone()));
+        *got.borrow_mut() = sent_to(w, &place, &worker.id, 1);
+    });
+    let sent = got.into_inner();
+    let (fx, s, user) = serve_fx(fx);
+    let path = format!("/api/chat?place=intent:{}", fx.team.intent.as_str());
+    let of = |token: &str| ok(get(s.port, &path, token))["messages"].as_array().unwrap().iter().find(|m| m["id"] == json!(sent[0].as_str())).cloned().expect("in its channel");
+    let mine = of(&user)["delivery"].clone();
+    assert_eq!((mine["kind"].clone(), mine["word"].clone(), mine["take_back"].clone()), (json!("message"), json!("not_delivered"), json!("offered")), "{mine}");
+    assert!(mine["since"].is_string() && mine["beside"]["kind"].is_string(), "{mine}");
+    for token in [&fx.manager, &fx.teamlead, &fx.worker] {
+        assert!(of(token).get("delivery").is_none());
+    }
 }
