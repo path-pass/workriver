@@ -38,14 +38,24 @@ async function visibility(page: Page, state: 'hidden' | 'visible') {
 const list = (page: Page) => page.locator('[data-conversation-list]')
 
 /**
- * The reader turns the mouse wheel over the list, `dy` pixels down (up when negative). The tests
- * move the view by the reader's input wherever they mean the reader: a move of the view that
- * follows no input is the page's, and lets go of nothing (page.md 3.4).
+ * The reader turns the mouse wheel over the list, `dy` pixels a turn down (up when negative),
+ * until `done`: a browser moves the view a limited way at each turn (WebKit on Linux, some
+ * 500 px however far the turn). The tests move the view by the reader's input wherever they
+ * mean the reader: a move of the view that follows no input is the page's, and lets go of
+ * nothing (page.md 3.4).
  */
-async function wheel(page: Page, dy: number) {
+async function wheelUntil(page: Page, dy: number, done: () => boolean | Promise<boolean>) {
   await list(page).locator('[data-virtuoso-scroller]').hover()
-  await page.mouse.wheel(0, dy)
+  await expect
+    .poll(async () => {
+      if (await done()) return true
+      await page.mouse.wheel(0, dy)
+      return false
+    })
+    .toBe(true)
 }
+
+const count = async (page: Page) => Number(await list(page).getAttribute('data-count'))
 
 /** Signs in and waits for the page under its session, so that a new address keeps it. */
 async function signedIn(page: Page, d: Daemon) {
@@ -103,23 +113,13 @@ test('a_jump_lands_on_the_message_wherever_it_is', async ({ page, d }) => {
   await page.goto(`${new URL(page.url()).origin}${at}#m-${messages[middle]!.id}`)
   await expect(page.locator(`[data-message="${messages[middle]!.id}"]`)).toBeInViewport()
   const held = Number(await list(page).getAttribute('data-count'))
-  // The reader turns the wheel up to the top (again, as a user goes on scrolling) and an older
+  // The reader turns the wheel up to the top (on, as a user goes on scrolling) and an older
   // page comes above.
-  await expect
-    .poll(async () => {
-      await wheel(page, -100_000)
-      return Number(await list(page).getAttribute('data-count'))
-    })
-    .toBeGreaterThan(held)
+  await wheelUntil(page, -2000, async () => (await count(page)) > held)
   // And at its bottom, a newer page below it: this list does not reach the newest.
   await expect(list(page)).not.toHaveAttribute('data-end', '')
-  const above = Number(await list(page).getAttribute('data-count'))
-  await expect
-    .poll(async () => {
-      await wheel(page, 100_000)
-      return Number(await list(page).getAttribute('data-count'))
-    })
-    .toBeGreaterThan(above)
+  const above = await count(page)
+  await wheelUntil(page, 2000, async () => (await count(page)) > above)
   // A page read on is not a new message: the list, at its bottom, does not follow it down and
   // read on again by itself.
   await settled(page)
@@ -272,7 +272,8 @@ test('a_page_put_above_is_drawn_hidden_and_measured_once', async ({ page, d }) =
   await expect(list(page)).toHaveAttribute('data-count', '50')
   await settled(page)
   expect(await page.evaluate(() => (window as unknown as { hidden: number }).hidden)).toBe(0)
-  await wheel(page, -100_000)
+  // The reader turns the wheel up until the older page is put above.
+  await wheelUntil(page, -2000, async () => (await count(page)) > 50)
   await expect(list(page)).toHaveAttribute('data-count', '100')
   await page.evaluate(async () => {
     for (let f = 0; f < 10; f++) await new Promise(ok => requestAnimationFrame(ok))
@@ -294,7 +295,9 @@ test('a_row_put_above_at_a_fractional_width_has_the_height_it_is_drawn_at', asyn
   const held = new Promise<void>(ok => (release = ok))
   let older!: (m: { id: string; text: string }[]) => void
   const read = new Promise<{ id: string; text: string }[]>(ok => (older = ok))
+  let asked = false
   await page.route('**/api/chat?*before=*', async r => {
+    asked = true
     const res = await r.fetch()
     const body = await res.json()
     older(body.messages)
@@ -302,7 +305,8 @@ test('a_row_put_above_at_a_fractional_width_has_the_height_it_is_drawn_at', asyn
     await r.fulfill({ response: res, json: body })
   })
   const scroller = list(page).locator('[data-virtuoso-scroller]')
-  await wheel(page, -100_000)
+  // The reader turns the wheel up until the older page is asked for.
+  await wheelUntil(page, -2000, () => asked)
   // Nearest the view first.
   const coming = (await read).slice().reverse()
   // A width with a fraction at which one of the rows coming breaks a line otherwise than at that
@@ -373,18 +377,18 @@ test('a_list_the_reader_brought_back_to_its_bottom_follows_a_new_message', async
   await settled(page)
   const held = Number(await list(page).getAttribute('data-count'))
   const scroller = list(page).locator('[data-virtuoso-scroller]')
-  // The reader turns the wheel up to the top: the older page comes above (a while after, the
-  // reader still by then), and the reader turns it straight back down to the bottom as soon as
-  // it is drawn; the new message comes right after.
+  // The reader turns the wheel up until the older page is asked for: it comes above (a while
+  // after, the reader still by then), and the reader turns it straight back down to the bottom
+  // as soon as it is drawn; the new message comes right after.
+  let asked = false
   await page.route('**/api/chat?*before=*', async r => {
+    asked = true
     await new Promise(ok => setTimeout(ok, 400))
     await r.continue()
   })
-  const asked = page.waitForRequest(r => r.url().includes('/api/chat?') && r.url().includes('before='))
-  await wheel(page, -100_000)
-  await asked
+  await wheelUntil(page, -2000, () => asked)
   await expect(list(page)).not.toHaveAttribute('data-count', String(held))
-  for (let k = 0; k < 10; k++) await page.mouse.wheel(0, 100_000)
+  await wheelUntil(page, 2000, () => scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop <= 1))
   const start = await d.api.post(`/api/todos/${add.body.todo.id}/start`)
   expect(start.status).toBe(200)
   // It is drawn at the bottom, in view, and the list stays at its bottom.
