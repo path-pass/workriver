@@ -27,7 +27,7 @@ use crate::projects::{AddedBy, Model, ProjectView, Repository, Size, Source, Tod
 use crate::delivery::{Answer, Delivery};
 use crate::inputs::{ApprovalState, ApprovalView, Offer};
 use crate::views::names::{Named, Resolved};
-use crate::views::said::{Beside, Said};
+use crate::views::said::{self, Beside, Said};
 use crate::views::{AgentParts, MachineParts, MessageParts, Messages, TaskParts};
 use crate::work::{Evidence, Finding, Intent, Line, Note, TaskDetail, TaskState, Team, Verdict};
 
@@ -248,7 +248,7 @@ pub fn gate_answer(a: &crate::inputs::GateAnswer) -> Value {
         Ok(()) => ("confirmed", None),
         Err(r) => ("not_accepted", Some(r.code())),
     };
-    json!({"id": a.id.as_str(), "task": a.task.as_str(), "result": result, "text": text, "progress": progress, "reason": reason})
+    json!({"id": a.id.as_str(), "task": a.task.as_str(), "result": result, "text": text, "progress": progress, "reason": reason, "word": said::gate_answer(a).code()})
 }
 
 /// A user's sweep with its receipt (inputs.md 2.4): the entries as ordered, and the
@@ -259,7 +259,7 @@ pub fn sweep(s: &crate::inputs::Sweep) -> Value {
         None => ("accepted", Value::Null),
         Some(r) => ("confirmed", r.value()),
     };
-    json!({"id": s.id.as_str(), "machine": s.machine.as_str(), "processes": processes, "progress": progress, "report": report})
+    json!({"id": s.id.as_str(), "machine": s.machine.as_str(), "processes": processes, "progress": progress, "report": report, "word": said::sweep(s).code()})
 }
 
 /// One input as R24 gives it: its kind and its state, a delivery's or a receipt's, as codes.

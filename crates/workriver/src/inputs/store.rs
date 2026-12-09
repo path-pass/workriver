@@ -7,7 +7,7 @@ use workriver_unit::{Backend, Fault};
 
 use crate::agents::{CloseOutcome, Listed};
 use crate::delivery::Answer;
-use crate::ids::{AgentId, ApprovalId, InputId, IntentId, MachineId, MessageId, TaskId, ThingId};
+use crate::ids::{AgentId, ApprovalId, InputId, IntentId, MachineId, MessageId, ProjectId, TaskId, ThingId};
 use crate::work::{GateRefusal, Verdict};
 
 /// The witness of a call from inside `inputs`.
@@ -62,6 +62,16 @@ pub struct Approval {
     pub state: ApprovalState,
     /// The message that shows it to the user, written in its own unit (X9).
     pub card: MessageId,
+}
+
+/// A request pending that waits for the user (page.md 7.2): its agent's project and intent (a
+/// manager's has none), and since when.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Waiting {
+    pub approval: Approval,
+    pub project: ProjectId,
+    pub intent: Option<IntentId>,
+    pub since: String,
 }
 
 /// The user's answer to a request (inputs.md 2.3): its id is its delivery's thing.
@@ -127,6 +137,9 @@ pub trait Port: Backend {
     fn settle(&self, own: Own, unit: &mut Self::Unit<'_>, id: &ApprovalId, how: Settled) -> Result<bool, Fault>;
     /// `agent`'s pending requests, by id.
     fn pending_of(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Vec<Approval>, Fault>;
+    /// The requests pending of agents of `projects` that are a manager's or of an intent
+    /// under way, oldest first.
+    fn waiting(&self, own: Own, view: &Self::View<'_>, projects: &[ProjectId]) -> Result<Vec<Waiting>, Fault>;
     /// Whether a request of an agent of `intent` is pending.
     /// Needs: read in a unit, none is opened before it commits (`team finish`, `intent done`).
     fn pending_in(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<bool, Fault>;

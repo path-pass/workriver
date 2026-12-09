@@ -9,11 +9,11 @@ use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResu
 use workriver_store::{Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
-use super::store::{Answered, Approval, ApprovalState, Choice, GateAnswer, Offer, Own, Port, Settled, Sweep};
+use super::store::{Answered, Approval, ApprovalState, Choice, GateAnswer, Offer, Own, Port, Settled, Sweep, Waiting};
 use crate::agents::{CloseOutcome, Listed};
 use crate::work::{GateRefusal, Verdict};
 use crate::delivery::Answer;
-use crate::ids::{AgentId, ApprovalId, InputId, IntentId, MachineId, MessageId, TaskId, ThingId};
+use crate::ids::{AgentId, ApprovalId, InputId, IntentId, MachineId, MessageId, ProjectId, TaskId, ThingId};
 
 const APPROVAL: Table = Table {
     name: "approval",
@@ -224,6 +224,14 @@ const GATE_ANSWERS_OF: &str = "SELECT id, task_id, result, text, progress, reaso
 const PENDING_OF: &str = "SELECT id, agent_id, generation, request, turn, source, kind, summary, why, why_kind, shape, offer, state, settled_how, card
                             FROM approval WHERE agent_id = ?1 AND state = 'pending' ORDER BY id";
 const ANSWERS_OF: &str = "SELECT id, approval_id, option, answer FROM approval_answer WHERE approval_id = ?1 ORDER BY id";
+/// The requests pending of agents of a set of projects, a manager's or of an intent under
+/// way (page.md 7.2: what waits in an abandoned intent needs nobody), oldest first.
+const WAITING: &str = "SELECT a.id, a.agent_id, a.generation, a.request, a.turn, a.source, a.kind, a.summary, a.why, a.why_kind, a.shape, a.offer, a.state, a.settled_how, a.card,
+                              g.project_id, g.intent_id, a.created_at
+                       FROM approval a INDEXED BY approval_pending JOIN agent g ON g.id = a.agent_id LEFT JOIN intent i ON i.id = g.intent_id
+                       WHERE a.state = 'pending' AND g.project_id IN (SELECT value FROM json_each(?1))
+                         AND (g.intent_id IS NULL OR i.state IN ('draft', 'delegated'))
+                       ORDER BY a.created_at, a.id";
 const PENDING_IN: &str = "SELECT 1 FROM agent g JOIN approval a ON a.agent_id = g.id AND a.state = 'pending' WHERE g.intent_id = ?1 LIMIT 1";
 
 impl Port for Sqlite {
@@ -398,6 +406,22 @@ impl Port for Sqlite {
         let mut st = view.conn().prepare_cached(PENDING_OF).map_err(fault)?;
         let rows = st.query_map(params![agent.as_str()], approval_row).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
         rows.into_iter().map(approval).collect()
+    }
+
+    fn waiting(&self, _: Own, view: &View<'_>, projects: &[ProjectId]) -> Result<Vec<Waiting>, Fault> {
+        let projects = Value::from(projects.iter().map(|p| p.as_str()).collect::<Vec<_>>()).to_string();
+        let mut st = view.conn().prepare_cached(WAITING).map_err(fault)?;
+        let rows = st
+            .query_map(params![projects], |r| Ok((approval_row(r)?, r.get::<_, String>(15)?, r.get::<_, Option<String>>(16)?, r.get::<_, String>(17)?)))
+            .map_err(fault)?
+            .collect::<SqlResult<Vec<_>>>()
+            .map_err(fault)?;
+        rows.into_iter()
+            .map(|(a, project, intent, since)| {
+                const T: &str = "agent";
+                Ok(Waiting { approval: approval(a)?, project: id(T, &project, ProjectId::parse)?, intent: intent.map(|i| id(T, &i, IntentId::parse)).transpose()?, since })
+            })
+            .collect()
     }
 
     fn pending_in(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<bool, Fault> {

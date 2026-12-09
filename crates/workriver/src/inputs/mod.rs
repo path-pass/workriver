@@ -14,7 +14,9 @@
 pub mod sqlite;
 mod store;
 
-pub use store::{Answered, Approval, ApprovalState, Choice, GateAnswer, Offer, Settled, Sweep};
+pub use store::{Answered, Approval, ApprovalState, Choice, GateAnswer, Offer, Settled, Sweep, Waiting};
+
+use std::collections::BTreeSet;
 
 use serde_json::Value;
 use store::{Own, Port};
@@ -26,7 +28,7 @@ use crate::access::chat::{self as access_chat, Channel, Place, PlaceFacts, Recip
 use crate::access::{Action, Caller, Error, Target, Why, authorize};
 use crate::agents::{self, ActionId, AgentsStore, CloseOutcome, Entry, Listed};
 use crate::delivery::{self, Answer, Delivery, DeliveryStore, New, Order, Origin, Sender};
-use crate::ids::{AgentId, ApprovalId, DraftId, InputId, IntentId, MachineId, MessageId, TaskId, ThingId};
+use crate::ids::{AgentId, ApprovalId, DraftId, InputId, IntentId, MachineId, MessageId, ProjectId, TaskId, ThingId};
 use crate::merges::MergesStore;
 use crate::projects::{self, ProjectsStore};
 use crate::work::{self, Verdict, Work, WorkStore};
@@ -327,8 +329,14 @@ pub fn show_approval<B: InputsStore + AgentsStore + DeliveryStore>(b: &B, view: 
     let approval = b.approval(O, view, id)?.ok_or_else(|| Error::Missing(Why::new("inputs.no_approval", format!("approval {id} is not here")).with("approval", id)))?;
     let agent = agents::agent(b, view, &approval.agent)?.ok_or_else(|| Fault::new(FaultKind::Broken, format!("the agent of approval {id} is not here")))?;
     authorize(&p, Action::ReadApproval, &Target::agent(agents::reference(&agent)))?;
+    Ok(with_answers(b, view, approval)?)
+}
+
+/// A request with its answers and their deliveries, without a caller: what `views` reads for
+/// a caller it authorized (R10; "needs you" is the user's).
+pub fn with_answers<B: InputsStore + DeliveryStore>(b: &B, view: &B::View<'_>, approval: Approval) -> Result<ApprovalView, Fault> {
     let answers = b
-        .answers_of(O, view, id)?
+        .answers_of(O, view, &approval.id)?
         .into_iter()
         .map(|a| {
             let d = delivery::of_thing(b, view, &a.id)?.ok_or_else(|| Fault::new(FaultKind::Broken, format!("answer {} has no delivery", a.id)))?;
@@ -336,6 +344,13 @@ pub fn show_approval<B: InputsStore + AgentsStore + DeliveryStore>(b: &B, view: 
         })
         .collect::<Result<_, Fault>>()?;
     Ok(ApprovalView { approval, answers })
+}
+
+/// The requests that wait for the user in `projects` (page.md 7.2), without a caller: what
+/// `views` reads for the user it authorized. A manager's has no intent; one of an intent not
+/// under way (abandoned) waits for nobody.
+pub fn waiting<B: InputsStore>(b: &B, view: &B::View<'_>, projects: &BTreeSet<ProjectId>) -> Result<Vec<Waiting>, Fault> {
+    b.waiting(O, view, &projects.iter().cloned().collect::<Vec<_>>())
 }
 
 /// What an answer's delivery gives (delivery's `Things`): the answer its row holds. Its row is

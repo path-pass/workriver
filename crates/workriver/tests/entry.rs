@@ -3065,6 +3065,7 @@ fn a_sweep_is_the_user_s_alone_names_its_processes_whole_and_each_input_is_read_
     let got = ok(post(s.port, &path, &user, &body));
     let sweep = &got["sweep"];
     assert_eq!((sweep["progress"].clone(), sweep["report"].clone(), sweep["machine"].clone(), sweep["processes"].clone()), (json!("accepted"), Value::Null, json!(machine), body["processes"].clone()), "{got}");
+    assert_eq!(sweep["word"], json!("in_progress"), "accepted: section 9's words");
     assert_eq!(rows(), 1);
     // R24: one input with its state, a sweep's receipt, a gate answer's, a stop's delivery.
     let sid = sweep["id"].as_str().unwrap();
@@ -3074,6 +3075,7 @@ fn a_sweep_is_the_user_s_alone_names_its_processes_whole_and_each_input_is_read_
     let gid = gate["answer"]["id"].as_str().unwrap();
     let input = ok(get(s.port, &format!("/api/inputs/{gid}"), &user));
     assert_eq!((input["input"]["kind"].clone(), input["input"]["gate_answer"]["progress"].clone()), (json!("gate_answer"), json!("confirmed")), "{input}");
+    assert_eq!(input["input"]["gate_answer"]["word"], json!("took_effect"), "confirmed: section 9's words");
     let g = ok(get(s.port, &format!("/api/agents/{w}"), &user))["agent"]["generation"].clone();
     let stopping = ok(post(s.port, &format!("/api/agents/{w}/stop"), &user, &json!({"generation": g, "turn": 1})));
     let thing = stopping["stopping"]["waits"].as_str().unwrap().strip_prefix("order:").unwrap().to_string();
@@ -3378,6 +3380,85 @@ fn what_waits_in_an_archived_project_needs_nobody() {
         at = page["next"].as_str().map(str::to_string);
     }
     assert_eq!(rest, after, "the rest, whole and once");
+}
+
+/// [`Fx`] with a request pending of the worker, asked while it does a task of the first
+/// intent: the worker's task.
+fn with_requests() -> (Fx, TaskId) {
+    let got = std::cell::RefCell::new(None);
+    let fx = Fx::with(|w, team, worker| {
+        let task = w.task(team, Kind::Implement, None);
+        w.work().assign(&team.tl, &task, &worker.0.id).unwrap();
+        w.work().start_task(&worker.1, &task).unwrap();
+        w.n.ask(&worker.0.id, 1);
+        *got.borrow_mut() = Some(task);
+    });
+    (fx, got.into_inner().unwrap())
+}
+
+/// An approval pending is a row of "needs you" (page.md 7.2), the user's alone (R1): the
+/// request with its answers (R10), its agent, the task its agent is doing by its page name,
+/// since when, oldest first. It counts on the left (page.md 4) for its intent and its project;
+/// a manager's, which has no intent, for its project alone. What waits in an abandoned intent
+/// needs nobody (the user, 2026-12-09): abandoning the intent takes the worker's out of the
+/// rows and the numbers, and the manager's stays.
+#[test]
+fn an_approval_pending_needs_the_user_and_counts_where_its_agent_is() {
+    let (fx, task) = with_requests();
+    let (fx, s, user) = serve_fx(fx);
+    let (p, i) = (fx.w.project.as_str(), fx.team.intent.as_str());
+    // The manager's, of the start the daemon gave it: its harness asks when told to.
+    ok(post(s.port, "/api/chat/post", &user, &json!({"place": format!("project:{p}"), "text": "ask", "draft": workriver::ids::DraftId::new().as_str()})));
+    let until = Instant::now() + Duration::from_secs(60);
+    while ok(get(s.port, "/api/needs", &user))["approvals"].as_array().unwrap().len() < 2 {
+        assert!(Instant::now() < until, "the manager's request in time");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let pending: Vec<(String, String)> = {
+        let db = store(&fx);
+        let mut st = db.prepare("SELECT id, agent_id FROM approval WHERE state = 'pending' ORDER BY created_at, id").unwrap();
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(Result::unwrap).collect()
+    };
+    let (worker, manager) = (fx.worker_id.as_str(), fx.w.manager.id.as_str());
+    assert_eq!(pending.iter().map(|(_, a)| a.as_str()).collect::<Vec<_>>(), [worker, manager], "both wait, the worker's first");
+    let needs = ok(get(s.port, "/api/needs", &user));
+    let rows = needs["approvals"].as_array().unwrap();
+    let task_no = ok(get(s.port, &format!("/api/tasks/{}", task.as_str()), &user))["task"]["no"].as_i64().unwrap();
+    let name = |a: &str| ok(get(s.port, &format!("/api/agents/{a}"), &user))["agent"]["name"].clone();
+    for (row, (id, agent)) in rows.iter().zip(&pending) {
+        assert_eq!(row["approval"], ok(get(s.port, &format!("/api/approvals/{id}"), &user))["approval"], "the request as R10 gives it");
+        assert_eq!((row["agent"].as_str(), row["agent_name"].clone(), row["project"].as_str()), (Some(agent.as_str()), name(agent), Some(p)), "{row}");
+        assert!(row["since"].is_string(), "{row}");
+    }
+    assert_eq!(rows.len(), 2, "{needs}");
+    assert_eq!((rows[0]["intent"].as_str(), rows[0]["task"].clone()), (Some(i), json!({"id": task.as_str(), "name": format!("i{}#{task_no}", intent_no(&s, &user, &fx.team.intent))})));
+    assert_eq!((rows[1]["intent"].clone(), rows[1]["task"].clone()), (Value::Null, Value::Null), "the manager's: no intent, no task");
+    for token in [&fx.manager, &fx.worker] {
+        let r = get(s.port, "/api/needs", token);
+        assert_eq!((r.status, r.json()["refused"]["params"]["row"].clone()), (403, json!("R1")), "{}", r.body);
+    }
+    // The numbers: the gate, the requests, and the unread (the cards among them: each is a
+    // message to the user).
+    let unread = || walk(&s, "/api/unread", &user, 200);
+    let numbers = || {
+        let row = ok(get(s.port, "/api/projects", &user))["items"].as_array().unwrap().iter().find(|r| r["id"] == json!(p)).unwrap()["needs"].as_u64().unwrap();
+        let sidebar = ok(get(s.port, &format!("/api/projects/{p}/sidebar"), &user));
+        let intent = sidebar["items"].as_array().unwrap().iter().find(|r| r["id"] == json!(i)).map(|r| r["needs"].as_u64().unwrap());
+        let others = ok(get(s.port, &format!("/api/projects/{}/sidebar", fx.ended_project.as_str()), &user))["others_need"].as_u64().unwrap();
+        (row, intent, others)
+    };
+    let (in_project, in_intent) = {
+        let u = unread();
+        (u.iter().filter(|m| m["project"] == json!(p)).count() as u64, u.iter().filter(|m| m["place"]["channel"] == json!({"kind": "intent", "id": i})).count() as u64)
+    };
+    assert_eq!(numbers(), (in_project + 1 + 2, Some(in_intent + 1 + 1), in_project + 1 + 2), "the gate, both requests, the unread");
+    // The intent abandoned: its gate and its worker's request need nobody; the manager's stays.
+    ok(post(s.port, &format!("/api/intents/{i}/abandon"), &user, &json!({})));
+    let needs = ok(get(s.port, "/api/needs", &user));
+    let rows = needs["approvals"].as_array().unwrap();
+    assert_eq!(rows.iter().map(|r| r["agent"].as_str().unwrap()).collect::<Vec<_>>(), [manager], "{needs}");
+    let in_project = unread().iter().filter(|m| m["project"] == json!(p)).count() as u64;
+    assert_eq!(numbers(), (in_project + 1, None, in_project + 1), "the manager's request and the unread");
 }
 
 /// What became of a message the user sent to an agent (R24, page.md section 9) is part of the
