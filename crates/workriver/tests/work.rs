@@ -11,7 +11,7 @@ use workriver::access::{Caller, Error, Role};
 use workriver::ids::{Fresh, InputId, IntentId, TaskId};
 use workriver::projects::{self, Here, NewProject};
 use workriver::work::{self, *};
-use workriver_unit::{Backend, Read};
+use workriver_unit::Backend;
 
 fn not_allowed<T: std::fmt::Debug>(r: Result<T, Error>) {
     assert!(matches!(r, Err(Error::NotAllowed(_))), "{r:?}");
@@ -849,10 +849,11 @@ fn work_answers_the_facts_others_ask_of_it() {
     w.n.b
         .read(|v| {
             assert_eq!(work::intent_project(w.n.b, v, &t.intent)?, Some(w.project.clone()));
-            assert_eq!(work::team_of(w.n.b, v, &t.intent)?, Read::Here(Some((w.project.clone(), w.n.me.clone()))));
-            assert_eq!(work::team_of(w.n.b, v, &draft)?, Read::Here(None), "a draft is here, and has no team");
-            assert!(matches!(work::team_of(w.n.b, v, &IntentId::new())?, Read::NotHere(_)), "an intent this copy does not hold is not here, never 'no team'");
-            assert!(matches!(work::blind_review(w.n.b, v, &workriver::ids::TaskId::new())?, Read::NotHere(_)));
+            assert_eq!(work::team_of(w.n.b, v, &t.intent)?, Some((w.project.clone(), w.n.me.clone())));
+            assert_eq!(work::team_of(w.n.b, v, &draft)?, None, "a draft has no team");
+            assert_eq!(work::team_of(w.n.b, v, &IntentId::new())?, None, "an id that names no intent has no team");
+            let gone = work::blind_review(w.n.b, v, &workriver::ids::TaskId::new());
+            assert!(matches!(gone, Err(ref f) if f.kind == workriver_unit::FaultKind::Broken), "a blind review an agent's row names is there: {gone:?}");
             Ok::<_, workriver_unit::Fault>(())
         })
         .unwrap();

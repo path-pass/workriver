@@ -1005,6 +1005,30 @@ fn a_channel_has_one_message_at_each_pos() {
     }
 }
 
+/// An intent id that names no intent is a channel nobody may reach: a page of it and a read
+/// position in it are refused as out of scope, as an intent not yet delegated is.
+#[test]
+fn a_channel_of_no_intent_is_out_of_scope() {
+    let (_fx, s, user) = served();
+    let place = format!("intent:{}", IntentId::new());
+    let page = get(s.port, &format!("/api/chat?place={place}"), &user);
+    let mark = post(s.port, "/api/chat/read", &user, &json!({"place": place, "upto": 1}));
+    for a in [page, mark] {
+        assert_eq!((a.status, a.code().as_str()), (403, "chat.out_of_scope"), "{}", a.body);
+    }
+}
+
+/// An agent's credential that names an agent with no row binds nobody: 401, `access.no_agent`.
+#[test]
+fn a_credential_of_an_agent_with_no_row_is_nobody() {
+    let (fx, s, _) = served();
+    let path = format!("/api/chat?place=intent:{}", fx.team.intent);
+    assert_eq!(get(s.port, &path, &fx.worker).status, 200);
+    assert_eq!(store(&fx).execute("DELETE FROM agent WHERE id = ?1", [fx.worker_id.as_str()]).unwrap(), 1);
+    let a = get(s.port, &path, &fx.worker);
+    assert_eq!((a.status, a.code().as_str()), (401, "access.no_agent"), "{}", a.body);
+}
+
 #[test]
 fn a_passing_fault_is_503_and_a_broken_store_500() {
     let (fx, s, user) = served();

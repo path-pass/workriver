@@ -38,7 +38,7 @@ fn part<T>(r: Result<T, Error>) -> Result<Option<T>, Error> {
 }
 
 /// The record a card shows, a part by the record's own row (rule 1): absent when its row
-/// refuses the caller, and when the record is not here (yet): a card's message is read whole
+/// refuses the caller, and when the record is not there: a card's message is read whole
 /// either way. A fault is never an absence.
 fn card<T>(r: Result<T, Error>) -> Result<Option<T>, Error> {
     match r {

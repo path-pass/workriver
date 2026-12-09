@@ -211,7 +211,7 @@ impl Node {
         let listener = std::net::TcpListener::bind(("127.0.0.1", s.port)).with_context(|| format!("127.0.0.1:{} cannot be listened on", s.port))?;
         listener.set_nonblocking(true).context("the listener cannot be made non-blocking")?;
         let port = listener.local_addr().context("the listener's address cannot be read")?.port();
-        let team_of: TeamOf<Sqlite> = |b, v, i| work::team_of(b, v, i).map(|r| r.map(|t| t.map(|(project, _)| project)));
+        let team_of: TeamOf<Sqlite> = |b, v, i| work::team_of(b, v, i).map(|t| t.map(|(project, _)| project));
         let handle = Handle::new();
         let rt: &'static Arc<dyn Attach> = leak(runtime(&handle, port));
         let me: &'static MachineId = leak(s.me.clone());

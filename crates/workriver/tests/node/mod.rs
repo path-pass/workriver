@@ -17,7 +17,7 @@ use workriver_chat::{Chat, TeamOf};
 use workriver::projects::{self, Here, Machine, ProjectView, Repository, Todo};
 use workriver_store::rusqlite;
 use workriver_store::{Schema, Sqlite, View};
-use workriver_unit::{Backend, Fault, Read};
+use workriver_unit::{Backend, Fault, FaultKind};
 
 pub const A: &str = "0193a000-0000-7000-8000-00000000000a";
 pub const B: &str = "0193a000-0000-7000-8000-00000000000b";
@@ -57,12 +57,13 @@ pub struct TestFacts {
 }
 
 impl Facts<Sqlite> for TestFacts {
-    fn agent(&self, _: &View<'_>, id: &AgentId) -> Result<Read<AgentRow>, Fault> {
-        Ok(self.agents.lock().unwrap().get(id).cloned().map_or_else(|| Read::NotHere(format!("agent {id}")), Read::Here))
+    fn agent(&self, _: &View<'_>, id: &AgentId) -> Result<Option<AgentRow>, Fault> {
+        Ok(self.agents.lock().unwrap().get(id).cloned())
     }
 
-    fn blind(&self, v: &View<'_>, agent: &AgentId) -> Result<Read<Option<BlindTask>>, Fault> {
-        self.agent(v, agent)?.and_then(|_| Ok(Read::Here(self.blind.lock().unwrap().get(agent).cloned())))
+    fn blind(&self, v: &View<'_>, agent: &AgentId) -> Result<Option<BlindTask>, Fault> {
+        self.agent(v, agent)?.ok_or_else(|| Fault::new(FaultKind::Broken, format!("agent {agent} is not there")))?;
+        Ok(self.blind.lock().unwrap().get(agent).cloned())
     }
 
     /// The token table as the store holds it: the tests make real tokens.
@@ -134,7 +135,7 @@ pub fn post_to(chat: &Chat<Sqlite>, u: &mut <Sqlite as Backend>::Unit<'_>, scope
 }
 
 /// `work`'s answer to "which project has this intent", as `node` gives it to chat.
-pub const TEAM_OF: TeamOf<Sqlite> = |b, v, i| workriver::work::team_of(b, v, i).map(|r| r.map(|t| t.map(|(project, _)| project)));
+pub const TEAM_OF: TeamOf<Sqlite> = |b, v, i| workriver::work::team_of(b, v, i).map(|t| t.map(|(project, _)| project));
 
 type Posts = (&'static workriver::work::ChatPosts<'static, Sqlite>, &'static workriver::merges::ChatPosts<'static, Sqlite>);
 

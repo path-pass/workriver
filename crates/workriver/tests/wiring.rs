@@ -37,7 +37,7 @@ fn user_scope(w: &World) -> Scope {
 /// names, read there (chat.md 5).
 fn target_in(w: &World, v: &View<'_>, agent: &AgentId) -> Result<(Scope, u32), Error> {
     let row = Others::agent(w.n.others, v, agent)?.expect("the agent's row");
-    let blind = Facts::blind(w.n.access, v, agent)?.here_or(|w| Error::Missing(w.into()))?;
+    let blind = Facts::blind(w.n.access, v, agent)?;
     Ok((chat::scope_of(&row.agent, blind.as_ref())?, row.agent.generation))
 }
 

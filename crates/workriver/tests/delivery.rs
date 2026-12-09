@@ -7,7 +7,7 @@ mod node;
 
 use node::deliver::{Crew, Keeper, thing};
 use workriver::access::Role;
-use workriver::delivery::{Answer, Delivery, Error, Kind, New, Order, Origin, Sender, State, Statement, What, close_id, order_id, prompt_id, reason};
+use workriver::delivery::{Answer, Delivery, Kind, New, Order, Origin, Sender, State, Statement, What, close_id, order_id, prompt_id, reason};
 use workriver::ids::{AgentId, MessageId, ThingId};
 use workriver_chat::{Recipient, Who};
 use workriver_store::Sqlite;
@@ -240,7 +240,7 @@ fn a_statement_of_an_id_that_names_no_delivery_is_a_fault() {
     let c = k.crew();
     let s = Statement { id: "prompt:nothing".into(), state: State::Unknown, reason: None, generation: Some(1), turn: None };
     let r = k.try_on(|d, u| d.stated(u, &c.x.id, &s));
-    assert!(matches!(&r, Err(Error::Fault(f)) if f.kind == FaultKind::Broken), "{r:?}");
+    assert!(matches!(&r, Err(f) if f.kind == FaultKind::Broken), "{r:?}");
 }
 
 // Section 9: the one notice.
@@ -346,59 +346,57 @@ fn a_close_of_a_manager_has_its_notice_in_the_project_s_channel() {
     assert_eq!((n[0].intent.as_ref(), n[0].root.as_ref()), (None, None), "the project's channel, in no thread");
 }
 
-/// A statement whose notice cannot be placed in this copy yet writes nothing: the end waits
-/// with it (the sidecar states it again at its next `hello`).
-fn not_yet_then_told(k: &Keeper, agent: &AgentId, id: &str, row: &ThingId, table: &str, away: &str) {
+/// A statement whose notice needs a row of ours that is not there is a fault, and writes
+/// nothing: the end is not recorded and no notice is posted (one store: nothing waits for a
+/// row to arrive).
+fn a_missing_row_is_a_fault(k: &Keeper, agent: &AgentId, id: &str, row: &ThingId, table: &str, gone: &str) {
     let s = Statement { id: id.to_string(), state: State::Unknown, reason: None, generation: Some(1), turn: None };
-    set_row(k, table, away, false);
+    remove_row(k, table, gone);
+    let notices = failed_notices(k).len();
     let r = k.try_on(|d, u| d.stated(u, agent, &s));
-    assert!(matches!(r, Err(Error::NotYet(_))), "{r:?}");
+    assert!(r.is_err(), "{r:?}");
     assert_eq!(k.row(row).state, State::Waiting, "nothing of the end was written");
-    set_row(k, table, away, true);
-    k.on(|d, u| d.stated(u, agent, &s));
-    assert_eq!(k.row(row).state, State::Unknown);
-    assert_eq!(failed_notices(k).len(), 1);
+    assert_eq!(failed_notices(k).len(), notices, "no notice");
 }
 
 #[test]
-fn a_notice_whose_thread_root_is_not_here_yet_is_not_yet_and_writes_nothing() {
+fn a_notice_whose_thread_root_is_not_there_is_a_fault_and_writes_nothing() {
     let k = Keeper::new();
     let c = k.crew();
     let x = Recipient::Agent(c.x.id.clone());
     let root = k.post(&c, Who::Human, Recipient::Teamlead, "a thread");
     let m = k.post_at(&c.team.intent, Some(&root), Who::Human, x.clone(), "in it");
-    not_yet_then_told(&k, &c.x.id, &msg_id(&m, &x), &thing(&m), "message", root.as_str());
-    assert_eq!(failed_notices(&k)[0].root.as_ref(), Some(&root));
+    a_missing_row_is_a_fault(&k, &c.x.id, &msg_id(&m, &x), &thing(&m), "message", root.as_str());
 }
 
 #[test]
-fn a_notice_to_an_agent_whose_row_is_not_here_yet_is_not_yet() {
+fn a_notice_to_an_agent_whose_row_is_not_there_is_a_fault_and_writes_nothing() {
     let k = Keeper::new();
     let c = k.crew();
     let lead = c.team.lead.id.clone();
     let stop = order(&k, &new(&c.x.id, Order::Stop { turn: 3 }, Sender::Agent(lead.clone())));
-    not_yet_then_told(&k, &c.x.id, &id_of(&stop), &stop.thing, "agent", lead.as_str());
+    a_missing_row_is_a_fault(&k, &c.x.id, &id_of(&stop), &stop.thing, "agent", lead.as_str());
 }
 
 #[test]
-fn a_notice_placed_where_its_agent_is_whose_intent_is_not_here_yet_is_not_yet() {
+fn a_notice_placed_where_its_agent_is_whose_intent_is_not_there_is_a_fault_and_writes_nothing() {
     let k = Keeper::new();
     let c = k.crew();
     let stop = order(&k, &new(&c.x.id, Order::Stop { turn: 3 }, Sender::Agent(c.team.lead.id.clone())));
-    not_yet_then_told(&k, &c.x.id, &id_of(&stop), &stop.thing, "intent", c.team.intent.as_str());
+    a_missing_row_is_a_fault(&k, &c.x.id, &id_of(&stop), &stop.thing, "intent", c.team.intent.as_str());
 }
 
 #[test]
-fn a_notice_to_a_sender_of_another_intent_than_its_channel_is_a_fault_not_not_yet() {
-    // Both rows are here and do not fit: the stop's sender is the lead of another team, its
-    // notice goes in this team's channel; routing refuses it, which is wrong, not 'not yet'.
+fn a_notice_to_a_sender_of_another_intent_than_its_channel_is_a_fault() {
+    // Both rows are there and do not fit: the stop's sender is the lead of another team, its
+    // notice goes in this team's channel; routing refuses it, which is wrong.
     let k = Keeper::new();
     let c = k.crew();
     let other = k.crew();
     let stop = order(&k, &new(&c.x.id, Order::Stop { turn: 3 }, Sender::Agent(other.team.lead.id.clone())));
     let s = Statement { id: id_of(&stop), state: State::Unknown, reason: None, generation: Some(1), turn: None };
     let r = k.try_on(|d, u| d.stated(u, &c.x.id, &s));
-    assert!(matches!(r, Err(Error::Fault(_))), "{r:?}");
+    assert!(r.is_err(), "{r:?}");
     assert_eq!(k.row(&stop.thing).state, State::Waiting, "nothing of it was written");
 }
 
@@ -491,13 +489,8 @@ fn the_closes_of_a_start_are_the_user_s_first_then_by_written_number() {
 
 /// Takes a row of `table` away behind the store's back (a copy during a whole-content
 /// replace), or puts it back.
-fn set_row(k: &Keeper, table: &str, id: &str, present: bool) {
-    let raw = k.w.n.raw();
-    raw.execute(&format!("CREATE TABLE IF NOT EXISTS {table}_away AS SELECT * FROM {table} WHERE 0"), []).unwrap();
-    let away = format!("{table}_away");
-    let (from, to) = if present { (away.as_str(), table) } else { (table, away.as_str()) };
-    raw.execute(&format!("INSERT INTO {to} SELECT * FROM {from} WHERE id = ?1"), [id]).unwrap();
-    raw.execute(&format!("DELETE FROM {from} WHERE id = ?1"), [id]).unwrap();
+fn remove_row(k: &Keeper, table: &str, id: &str) {
+    assert_eq!(k.w.n.raw().execute(&format!("DELETE FROM {table} WHERE id = ?1"), [id]).unwrap(), 1);
 }
 
 /// How many rows of the message and of the delivery tables there are.
@@ -549,25 +542,21 @@ fn blind_reviewer(k: &Keeper, c: &Crew) -> (AgentId, workriver::ids::TaskId) {
 }
 
 #[test]
-fn a_blind_worker_whose_task_is_not_here_yet_is_not_yet_never_an_ordinary_worker() {
+fn a_blind_worker_whose_task_is_not_there_is_a_fault_never_an_ordinary_worker() {
     use workriver::access::Facts;
     let k = Keeper::new();
     let c = k.crew();
     let (reviewer, review) = blind_reviewer(&k, &c);
-    let blind = |k: &Keeper| k.w.n.b.read(|v| Facts::blind(k.w.n.access, v, &reviewer)).unwrap();
-    assert!(matches!(blind(&k), workriver_unit::Read::Here(Some(t)) if t.task == review));
-    set_row(&k, "task", review.as_str(), false);
-    assert!(matches!(blind(&k), workriver_unit::Read::NotHere(_)), "the binding is not yet, never an ordinary worker's scope");
-    // A message to it in the channel, out of its thread: whether it may read it is not known
-    // while its task is not here, so the post fails whole and writes nothing.
+    let blind = |k: &Keeper| k.w.n.b.read(|v| Facts::blind(k.w.n.access, v, &reviewer));
+    assert!(matches!(blind(&k), Ok(Some(t)) if t.task == review));
+    remove_row(&k, "task", review.as_str());
+    assert!(matches!(blind(&k), Err(f) if f.kind == workriver_unit::FaultKind::Broken), "a fault, never an ordinary worker's scope");
+    // A message to it in the channel, out of its thread: whether it may read it cannot be
+    // told, so the post fails whole and writes nothing.
     let before = written(&k);
     let r = k.try_post(&c.team.intent, None, Who::System, Recipient::Agent(reviewer.clone()), "out of its thread");
     assert!(r.is_err(), "{r:?}");
     assert_eq!(written(&k), before, "no message and no delivery row");
-    set_row(&k, "task", review.as_str(), true);
-    let m = k.post(&c, Who::System, Recipient::Agent(reviewer.clone()), "out of its thread");
-    let row = k.row(&thing(&m));
-    assert_eq!((row.state, row.reason.as_deref()), (State::NotDone, Some(reason::NOT_VISIBLE)), "here, and not in its thread: no");
 }
 
 #[test]

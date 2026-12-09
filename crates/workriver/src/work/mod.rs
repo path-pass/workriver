@@ -37,7 +37,7 @@ pub use store::{Evidence, Finding, FindingState, GateRefusal, GateResult, Intent
 use std::collections::{BTreeSet, HashMap};
 
 use store::{Own, Port};
-use workriver_unit::{Backend, Fault, FaultKind, Read};
+use workriver_unit::{Backend, Fault, FaultKind};
 
 use crate::access::chat::{self, Channel, Place, Poster, Scope};
 use crate::access::{Action, AgentRef, BlindTask, Caller, Error, Principal, Role, Row, Sight, Target, TaskRef, Thing, Who, Why, authorize, sight};
@@ -1725,14 +1725,14 @@ pub fn watch<B: WorkStore>(b: &B, f: Box<dyn Fn() + Send + Sync>) {
 }
 
 /// The blind review an agent's row names (access's binding: permissions.md 2), as `work`
-/// holds it: its intent and its thread. Not here while this copy does not hold the task; a
-/// task that is here and is not a blind review is a fault: the row names it as one.
-pub fn blind_review<B: WorkStore>(b: &B, view: &B::View<'_>, task: &TaskId) -> Result<Read<BlindTask>, Fault> {
+/// holds it: its intent and its thread. The row names a task of ours: one that is not there,
+/// or is not a blind review, is a fault.
+pub fn blind_review<B: WorkStore>(b: &B, view: &B::View<'_>, task: &TaskId) -> Result<BlindTask, Fault> {
     match b.task(O, view, task)? {
-        None => Ok(Read::NotHere(format!("task {task}, a blind review an agent's row names"))),
-        // A blind review is a review that is blind: a row that is not both is here and wrong.
+        None => Err(Fault::new(FaultKind::Broken, format!("task {task}, which an agent's row names as its blind review, is not there"))),
+        // A blind review is a review that is blind: a row that is not both is wrong.
         Some(t) if !t.blind || t.kind != Kind::Review => Err(Fault::new(FaultKind::Broken, format!("task {task}, which an agent's row names as its blind review, is not a blind review"))),
-        Some(t) => Ok(Read::Here(BlindTask { task: t.id, intent: t.intent, thread_root: t.thread_root })),
+        Some(t) => Ok(BlindTask { task: t.id, intent: t.intent, thread_root: t.thread_root }),
     }
 }
 
@@ -1741,14 +1741,11 @@ pub fn intent_project<B: WorkStore>(b: &B, view: &B::View<'_>, intent: &IntentId
     Ok(b.intent(O, view, intent)?.map(|i| i.project))
 }
 
-/// An intent channel's project and its team's machine (chat.md 4, `TeamOf`): not here while
-/// this copy does not hold the intent's row; none before the first delegation; still
-/// answered after the intent ends.
-pub fn team_of<B: WorkStore>(b: &B, view: &B::View<'_>, intent: &IntentId) -> Result<Read<Option<(ProjectId, MachineId)>>, Fault> {
-    Ok(match b.intent(O, view, intent)? {
-        None => Read::NotHere(format!("intent {intent}")),
-        Some(i) => Read::Here(i.machine.map(|m| (i.project, m))),
-    })
+/// An intent channel's project and its team's machine (chat.md 4, `TeamOf`): none before the
+/// first delegation, and none for an id that names no intent; still answered after the
+/// intent ends.
+pub fn team_of<B: WorkStore>(b: &B, view: &B::View<'_>, intent: &IntentId) -> Result<Option<(ProjectId, MachineId)>, Fault> {
+    Ok(b.intent(O, view, intent)?.and_then(|i| i.machine.map(|m| (i.project, m))))
 }
 
 /// Whether a line in `repository` is open, for `projects`' W3.

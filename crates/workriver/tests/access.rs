@@ -64,11 +64,11 @@ fn an_agent_s_token_is_good_for_its_generation_while_it_is_not_closed() {
     // The agent moved to generation 2: the token of 1 is refused with the reason (item 32).
     n.facts.put(AgentRow { agent: access::AgentRef { generation: 2, ..row.clone() }, closed: false });
     not_authenticated(n.bind(&caller), "generation 1 of agent");
-    // Closed, or not here.
+    // Closed, or no row.
     n.facts.put(AgentRow { agent: row.clone(), closed: true });
     not_authenticated(n.bind(&caller), "closed");
     n.facts.remove(&row.id);
-    not_authenticated(n.bind(&caller), "not here");
+    not_authenticated(n.bind(&caller), "does not exist");
     // The facts answer with another agent's row for this id: not this agent, so not here.
     let stranger = AgentRow { agent: access::AgentRef { id: AgentId::new(), ..row.clone() }, closed: false };
     n.facts.put_as(&row.id, stranger);

@@ -19,22 +19,19 @@
 //! with no sidecar bound is asked of the machine service as a sweep under the close's id,
 //! and its report records the close `effect` (R8).
 //!
-//! A frame that cannot be applied yet is held, and the frames of its connection after it
-//! are held behind it, in order: the next pass ("rows changed", which every commit of the
-//! store's owners gives) tries them again. A connection with [`SHARE`] held is hung up: its
-//! sidecar says `hello` again and sends from the positions, which did not move. A report that
+//! A frame is applied when it comes, in its connection's order. A report that
 //! cannot be applied is a fault of ours: the failure is logged and ends its binding, the
 //! position does not move, and nothing counts or skips it.
 //!
 //! [`Consumer::handle`] is a plain function of one event; the daemon's thread
 //! ([`super::Daemon`]) is a loop around it, and the tests are the queue. Its memory is no
 //! record (runtime.md 12.1, the same list): per agent, its binding (the connection, the
-//! generation and the binding's file) and the frames held for it; the child it holds for the
+//! generation and the binding's file); the child it holds for the
 //! row's generation or a spawn under way; a launch failure not yet written (a child's exit).
 //! The connections' map. The generations it found `starting` when it began and the agents
 //! whose row it could not read then. The action ids of the sweeps it asked. A consumer begun again reads the rows and observes first.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant, SystemTime};
 
 use workriver_sidecar::protocol::{FromDaemon, Hello, Live};
@@ -54,9 +51,6 @@ struct Binding {
 #[derive(Debug, Default)]
 struct Entry {
     bound: Option<Binding>,
-    /// Frames of the bound connection whose entry waits for a record that is not there (the
-    /// first) and those that came after it, in order.
-    held: VecDeque<ToDaemon>,
     /// The sidecar child it holds, and its generation.
     child: Option<(ChildId, u32)>,
     /// The generation it spawned in its life, whether or not its child still runs.
@@ -68,7 +62,7 @@ struct Entry {
 impl Entry {
     /// Nothing of it is left to track.
     fn idle(&self) -> bool {
-        self.bound.is_none() && self.child.is_none() && self.failed_launch.is_none() && self.held.is_empty()
+        self.bound.is_none() && self.child.is_none() && self.failed_launch.is_none()
     }
 }
 
@@ -111,36 +105,6 @@ enum Due {
     Settled,
     /// Its kill could not be done now: owed again.
     Again,
-}
-
-/// Why a step wrote nothing.
-#[derive(Debug)]
-enum Step {
-    /// A record the entry needs is not there ([`delivery::Error::NotYet`], which names it):
-    /// its unit rolled back; it is tried again when the store changes.
-    NotYet(String),
-    Failed(Error),
-}
-
-impl From<Error> for Step {
-    fn from(e: Error) -> Step {
-        Step::Failed(e)
-    }
-}
-
-impl From<Fault> for Step {
-    fn from(f: Fault) -> Step {
-        Step::Failed(f.into())
-    }
-}
-
-impl From<delivery::Error> for Step {
-    fn from(e: delivery::Error) -> Step {
-        match e {
-            delivery::Error::NotYet(what) => Step::NotYet(what),
-            delivery::Error::Fault(f) => Step::Failed(f.into()),
-        }
-    }
 }
 
 /// The daemon's one consumer.
@@ -191,7 +155,7 @@ impl Consumer {
                 Ok(None) => {}
                 Err(e) => {
                     c.unreadable.insert(id.clone());
-                    c.failed(ag, &id, Err(Step::Failed(e)), &mut out);
+                    c.failed(ag, &id, Err(e), &mut out);
                 }
             }
         }
@@ -206,11 +170,6 @@ impl Consumer {
     /// The connection bound now for `agent`, and its generation.
     pub fn bound(&self, agent: &AgentId) -> Option<(Conn, u32)> {
         self.agents.get(agent).and_then(|e| e.bound.as_ref()).map(|b| (b.conn, b.generation))
-    }
-
-    /// How many frames of `agent`'s connection are held.
-    pub fn held(&self, agent: &AgentId) -> usize {
-        self.agents.get(agent).map_or(0, |e| e.held.len())
     }
 
     fn entry(&mut self, agent: &AgentId) -> &mut Entry {
@@ -274,7 +233,6 @@ impl Consumer {
                 let Some(agent) = self.conns.remove(&conn) else { return out };
                 let Some(e) = self.agents.get_mut(&agent).filter(|e| e.bound.as_ref().map(|b| b.conn) == Some(conn)) else { return out };
                 e.bound = None;
-                e.held.clear();
                 let r = self.observe(ag, &agent, &mut out);
                 self.failed(ag, &agent, r, &mut out);
                 self.retire(ag, &agent);
@@ -291,7 +249,7 @@ impl Consumer {
                     let r = match self.read(ag, &agent) {
                         Ok(Some(a)) if a.generation == generation && !a.accounted() => self.observe(ag, &agent, &mut out),
                         Ok(_) => Ok(()),
-                        Err(e) => Err(Step::Failed(e)),
+                        Err(e) => Err(e),
                     };
                     self.failed(ag, &agent, r, &mut out);
                 }
@@ -299,7 +257,7 @@ impl Consumer {
             }
             Event::Changed => self.pass(ag, &mut out),
             Event::Look { agent } => {
-                let r = if self.bound(&agent).is_some() { self.release(ag, &agent) } else { self.observe(ag, &agent, &mut out) };
+                let r = self.observe(ag, &agent, &mut out);
                 self.failed(ag, &agent, r, &mut out);
             }
             Event::LaunchDue { agent, generation } => {
@@ -407,25 +365,15 @@ impl Consumer {
         self.unreadable.remove(id);
     }
 
-    /// A unit of `agent` failed: logged; its binding ended; its deadline set. "Not yet" is no
-    /// failure: what waits is tried again when the store changes.
-    fn failed<B>(&mut self, ag: &Agents<'_, B>, agent: &AgentId, r: Result<(), Step>, out: &mut Handled)
+    /// A unit of `agent` failed: logged; its binding ended; its deadline set.
+    fn failed<B>(&mut self, ag: &Agents<'_, B>, agent: &AgentId, r: Result<(), Error>, out: &mut Handled)
     where
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
-        let e = match r {
-            Ok(()) => return,
-            Err(Step::NotYet(what)) => {
-                tracing::info!(agent = %agent, what, "an entry waits for a record that is not there");
-                return;
-            }
-            Err(Step::Failed(e)) => e,
-        };
+        let Err(e) = r else { return };
         tracing::warn!(agent = %agent, error = %e, "an event of the agent failed; its binding is ended and it is observed again");
         out.failures.push(format!("{agent}: {e}"));
-        let entry = self.entry(agent);
-        entry.held.clear();
-        if let Some(b) = entry.bound.take() {
+        if let Some(b) = self.entry(agent).bound.take() {
             self.conns.remove(&b.conn);
             ag.runtime.hang_up(b.conn);
         }
@@ -441,7 +389,7 @@ impl Consumer {
     /// once taken, ends the binding of an earlier connection, normally; one that fails before
     /// it is taken ends its own connection only (a failure in `out`, no binding's end).
     #[allow(clippy::too_many_arguments)]
-    fn connected<B>(&mut self, ag: &Agents<'_, B>, conn: Conn, id: &AgentId, generation: u32, hello: &Hello, out: &mut Handled) -> Result<(), Step>
+    fn connected<B>(&mut self, ag: &Agents<'_, B>, conn: Conn, id: &AgentId, generation: u32, hello: &Hello, out: &mut Handled) -> Result<(), Error>
     where
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
@@ -503,13 +451,11 @@ impl Consumer {
         };
         // The `hello` is taken: a binding it replaces ended normally, here and once (its
         // connection's later end finds it no more), whatever comes of this one.
-        let e = self.entry(id);
-        e.held.clear();
-        if let Some(old) = e.bound.take() {
+        if let Some(old) = self.entry(id).bound.take() {
             self.conns.remove(&old.conn);
             ag.runtime.hang_up(old.conn);
         }
-        let given = ag.b.read(|view| Ok::<_, Step>((ag.delivery.given(view, id)?, at(ag, view, &a.id, generation, &hello.file)?)));
+        let given = ag.b.read(|view| Ok::<_, Error>((ag.delivery.given(view, id)?, at(ag, view, &a.id, generation, &hello.file)?)));
         let (given, after) = match given {
             Ok(x) => x,
             Err(e) => {
@@ -525,34 +471,13 @@ impl Consumer {
         Ok(())
     }
 
-    /// One frame of `id`'s bound connection, in order behind any held.
-    fn frame<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, frame: ToDaemon) -> Result<(), Step>
+    /// One frame of `id`'s bound connection.
+    fn frame<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, frame: ToDaemon) -> Result<(), Error>
     where
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
-        let e = self.entry(id);
-        let waiting = !e.held.is_empty();
-        if e.held.len() >= SHARE {
-            return Err(Step::Failed(Error::Invalid(format!("{SHARE} frames held behind one that waits for a record that is not there").into())));
-        }
-        e.held.push_back(frame);
-        if waiting {
-            return Ok(());
-        }
-        self.release(ag, id)
-    }
-
-    /// Applies the held frames of `id`'s bound connection, in order, until one waits.
-    fn release<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId) -> Result<(), Step>
-    where
-        B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
-    {
-        while let Some(frame) = self.entry(id).held.front().cloned() {
-            let Some(b) = self.agents.get(id).and_then(|e| e.bound.clone()) else { return Ok(()) };
-            self.apply(ag, id, b.generation, &b.file, &frame)?;
-            self.entry(id).held.pop_front();
-        }
-        Ok(())
+        let Some(b) = self.agents.get(id).and_then(|e| e.bound.clone()) else { return Ok(()) };
+        self.apply(ag, id, b.generation, &b.file, &frame)
     }
 
     /// One frame of `id`'s `generation` in `file`, from its bound sidecar: what it says of
@@ -563,7 +488,7 @@ impl Consumer {
     /// any other exit and in the unit that writes; one after the close is accounted for is
     /// evidence of nothing of the agent, and what it states of a delivery is taken as any
     /// other (R6).
-    fn apply<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, generation: u32, file: &str, frame: &ToDaemon) -> Result<(), Step>
+    fn apply<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, generation: u32, file: &str, frame: &ToDaemon) -> Result<(), Error>
     where
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
@@ -572,10 +497,10 @@ impl Consumer {
         let seq = frame.seq();
         // The bound agent's row is there: one that is not is a fault, which ends the binding.
         let a = ag.b.read(|view| ag.row(view, id))?;
-        let left = || Step::Failed(Error::Invalid(format!("a frame of generation {generation} of agent {id}, which is not its present one").into()));
+        let left = || Error::Invalid(format!("a frame of generation {generation} of agent {id}, which is not its present one").into());
         // permissions.md 7.1 and runtime.md 12.3: whether the row is still of this
         // generation, read where it is used. A frame of another fails.
-        let present = |view: &B::View<'_>| -> Result<(), Step> {
+        let present = |view: &B::View<'_>| -> Result<(), Error> {
             if ag.row(view, id)?.generation == generation { Ok(()) } else { Err(left()) }
         };
         let applied = |view: &B::View<'_>| -> Result<bool, Fault> {
@@ -584,7 +509,7 @@ impl Consumer {
                 None => false,
             })
         };
-        let moved = |unit: &mut B::Unit<'_>| -> Result<(), Step> {
+        let moved = |unit: &mut B::Unit<'_>| -> Result<(), Error> {
             present(B::view(unit))?;
             match seq {
                 Some(s) if at(ag, B::view(unit), id, generation, file)? < s => {
@@ -613,7 +538,7 @@ impl Consumer {
                 ag.delivery.stated(unit, id, st)?;
             }
             moved(unit)?;
-            Ok::<_, Step>(())
+            Ok::<_, Error>(())
         })
     }
 
@@ -645,18 +570,13 @@ impl Consumer {
         self.ask(ag, ActionId::launch(id, g), SweepTarget::Before { agent: id.clone(), generation: g });
     }
 
-    /// "Rows changed" (runtime.md 12.1 item 4): the frames held are tried again; `agents`'
+    /// "Rows changed" (runtime.md 12.1 item 4): `agents`'
     /// reactions (a claim among them checks its conditions in its own unit, `may_claim`); then
     /// each agent's step.
     fn pass<B>(&mut self, ag: &Agents<'_, B>, out: &mut Handled)
     where
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
-        let waiting: Vec<AgentId> = self.agents.iter().filter(|(_, e)| !e.held.is_empty()).map(|(a, _)| a.clone()).collect();
-        for id in waiting {
-            let r = self.release(ag, &id);
-            self.failed(ag, &id, r, out);
-        }
         let failed_before = out.failures.len();
         let Some(ids) = pass_agents(ag, out) else { return };
         let mut reactions: Vec<(&str, Result<(), Error>)> = vec![
@@ -701,7 +621,7 @@ impl Consumer {
     /// sidecar bound, each close of the agent not ended asked of the machine service as a
     /// sweep under the close's id (delivery.md R8). A claim whose close arrived before it was
     /// spawned never ran: it is known dead at once (12.2).
-    fn step<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, out: &mut Handled) -> Result<(), Step>
+    fn step<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, out: &mut Handled) -> Result<(), Error>
     where
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
@@ -740,7 +660,7 @@ impl Consumer {
 
     /// With no sidecar bound (12.2): what the machine shows of the agent's generation, and
     /// what follows. A death writes nothing of a delivery (runtime.md 12.4).
-    fn observe<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, out: &mut Handled) -> Result<(), Step>
+    fn observe<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, out: &mut Handled) -> Result<(), Error>
     where
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
@@ -810,7 +730,7 @@ impl Consumer {
     /// sweep's action id names is still open, that start is accounted for (`closed_in`): the
     /// agent's row closed with what the sweep found, and every close of that start, the named
     /// one among them, ended `effect`. A sweep for a close already ended changes nothing.
-    fn swept<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, g: u32, s: &Swept) -> Result<(), Step>
+    fn swept<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, g: u32, s: &Swept) -> Result<(), Error>
     where
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
@@ -824,7 +744,7 @@ impl Consumer {
                 let a = ag.row(B::view(unit), id)?;
                 ag.closed_in(unit, a, g, &outcome)?;
             }
-            Ok::<_, Step>(())
+            Ok::<_, Error>(())
         })
     }
 
@@ -832,7 +752,7 @@ impl Consumer {
     /// that checks the row, a close and the team. One that was superseded kept nothing and
     /// starts nothing; for a row that has left `g`, a launch that failed or a close, the
     /// runtime is told (`kill`), and lets go the lock it keeps.
-    fn launch_swept<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, g: u32, s: &Swept) -> Result<(), Step>
+    fn launch_swept<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, g: u32, s: &Swept) -> Result<(), Error>
     where
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
@@ -861,7 +781,7 @@ impl Consumer {
     /// X25: the spawn of a claimed launch, from the unit that issues the generation's tokens,
     /// the last before it (12.1 item 5); then the child, outside the unit. What the sweep
     /// before it found is the row's last outcome (sidecar.md 6.3, section 9).
-    fn spawn<B>(&mut self, ag: &Agents<'_, B>, a: &Agent, before: &CloseOutcome) -> Result<(), Step>
+    fn spawn<B>(&mut self, ag: &Agents<'_, B>, a: &Agent, before: &CloseOutcome) -> Result<(), Error>
     where
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
@@ -946,7 +866,7 @@ impl Consumer {
     /// exit and the observation then fail the launch. A runtime that holds none (a daemon's
     /// restart) does nothing: nothing of the daemon ends a sidecar it did not start (decision
     /// 88).
-    fn launch_due<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, g: u32, out: &mut Handled) -> Result<Due, Step>
+    fn launch_due<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, g: u32, out: &mut Handled) -> Result<Due, Error>
     where
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
@@ -986,7 +906,7 @@ impl Consumer {
     }
 
     /// X11's failure the consumer keeps for `id`, written; let go once its unit commits.
-    fn fail_launch<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId) -> Result<(), Step>
+    fn fail_launch<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId) -> Result<(), Error>
     where
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
@@ -999,7 +919,7 @@ impl Consumer {
     /// The child it spawned exited: before its harness was reported up the launch fails
     /// (X11), once the machine shows that generation dead; else what the machine shows is
     /// observed, unless a sidecar is still bound.
-    fn exited<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, generation: u32, error: Option<String>, out: &mut Handled) -> Result<(), Step>
+    fn exited<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, generation: u32, error: Option<String>, out: &mut Handled) -> Result<(), Error>
     where
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {

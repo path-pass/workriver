@@ -154,7 +154,7 @@ pub fn post<B: InputsStore + WorkStore + AgentsStore + ChatStore>(b: &B, chat: &
         authorize(&pr, Action::ChatPost, &Target::place(&project, p.place.clone()))?;
         let scope = access_chat::scope(&pr)?;
         let team = match &p.place.channel {
-            Channel::Intent(i) => work::team_of(b, view, i)?.here_or(|what| Error::Missing(format!("not here yet: {what}").into()))?,
+            Channel::Intent(i) => work::team_of(b, view, i)?,
             Channel::Project(_) => None,
         };
         let named = match p.to.as_ref().and_then(Recipient::agent) {
