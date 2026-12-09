@@ -33,17 +33,16 @@ pub enum Where {
     End,
 }
 
-/// A page of an agent's output and where to go on from (rule 4). `older` is absent when the
-/// read reached the file's first row; `newer` when the page was read backwards from a
-/// position (its newer side is the page the reader already has). `end`: the read forward
-/// reached the file's last row. `file_changed`: the position named another file than the
-/// agent's present one, which was read from its start.
+/// A page of an agent's output and where to go on from (rule 4): `older` and `newer` only
+/// when more remains that way, `upto` always: where the page was read up to forward, which a
+/// read to catch up goes on from. `file_changed`: the position named another file than the
+/// agent's present one, which was read from its start (or, read back, from its end).
 #[derive(Clone, Debug, PartialEq)]
 pub struct OutputPage {
     pub items: Vec<Item>,
     pub older: Option<At>,
     pub newer: Option<At>,
-    pub end: bool,
+    pub upto: At,
     pub file_changed: bool,
 }
 
@@ -58,10 +57,11 @@ pub fn readable<B: AgentsStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, me
 
 /// A page of `agent`'s output (sidecar.md 7), `raw` only when asked, at most `limit` rows
 /// (clamped by the reader), for a reader [`readable`] let through. An agent that has no file
-/// yet (never started) has an empty page with no position.
+/// yet (never started) has an empty page, read up to the start of a file of no identity: the
+/// file it comes to have is another, read from its start.
 pub fn page(data: &Path, agent: &AgentId, from: &Where, limit: usize, raw: bool) -> Result<OutputPage, Error> {
     let Some(r) = open(data, agent)? else {
-        return Ok(OutputPage { items: Vec::new(), older: None, newer: None, end: true, file_changed: false });
+        return Ok(OutputPage { items: Vec::new(), older: None, newer: None, upto: At { file: String::new(), seq: 0 }, file_changed: false });
     };
     let id = r.file().map_err(|e| unreadable(agent, e))?;
     let ours = |at: &At| at.file == id;
@@ -76,10 +76,19 @@ pub fn page(data: &Path, agent: &AgentId, from: &Where, limit: usize, raw: bool)
     let at = |seq| At { file: id.clone(), seq };
     let older = |through| (through > 0).then(|| at(through));
     Ok(match page {
-        file::Page::After(_) => OutputPage { items, older: None, newer: Some(at(through)), end: through >= head, file_changed },
-        file::Page::Before(_) => OutputPage { items, older: older(through), newer: None, end: false, file_changed },
-        file::Page::End => OutputPage { items, older: older(through), newer: Some(at(head)), end: true, file_changed },
+        file::Page::After(_) => OutputPage { items, older: None, newer: (through < head).then(|| at(through)), upto: at(through), file_changed },
+        file::Page::Before(s) => OutputPage { items, older: older(through), newer: None, upto: at(s.saturating_sub(1)), file_changed },
+        file::Page::End => OutputPage { items, older: older(through), newer: None, upto: at(head), file_changed },
     })
+}
+
+/// One row of `agent`'s present file, the one at `seq`, with its frame (sidecar.md 7), for a
+/// reader [`readable`] let through; None when the file has none there.
+pub fn row(data: &Path, agent: &AgentId, seq: u64) -> Result<Option<Item>, Error> {
+    let Some(before) = seq.checked_sub(1) else { return Ok(None) };
+    let Some(r) = open(data, agent)? else { return Ok(None) };
+    let got = r.read(&Read { raw: true, ..Read::page(file::Page::After(before), 1) }).map_err(|e| unreadable(agent, e))?;
+    Ok(got.items.into_iter().next().filter(|i| i.seq() == seq))
 }
 
 /// R11's read: the row `seq` of `agent`'s output file, when it is the `request` of its start
@@ -204,6 +213,29 @@ mod tests {
         for (what, generation, seq) in [("a row of another kind", 1, 1), ("another start", 2, 3), ("past every row", 1, 4), ("no seq", 1, 0)] {
             assert_eq!(request(data.path(), &agent, generation, seq).unwrap(), None, "{what}");
         }
+    }
+
+    /// A position in another file than the agent's present one reads the present file from
+    /// its start forward, from its end back, and says so; no file yet is read up to a file of
+    /// no identity, so the file that comes is another.
+    #[test]
+    fn a_position_in_another_file_reads_the_present_one_and_says_so() {
+        use super::{At, Where, page};
+        let data = tempfile::tempdir().unwrap();
+        let agent = AgentId::new();
+        let none = page(data.path(), &agent, &Where::End, 10, false).unwrap();
+        assert_eq!((none.items.len(), none.upto.clone(), none.older, none.newer), (0, At { file: String::new(), seq: 0 }, None, None));
+        let path = file_of(data.path(), &agent);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let (mut w, _) = Writer::open(&path, 1).unwrap();
+        w.commit(&Tx { entries: vec![], rows: (1..=3).map(|n| row(n, 1, "message", json!({"n": n}))).collect() }).unwrap();
+        let forward = page(data.path(), &agent, &Where::After(none.upto), 2, false).unwrap();
+        assert!(forward.file_changed && forward.items.first().map(|i| i.seq()) == Some(1), "{forward:?}");
+        assert_eq!((forward.newer.as_ref().map(|a| a.seq), forward.upto.seq), (Some(2), 2), "more remains forward");
+        let rest = page(data.path(), &agent, &Where::After(forward.upto.clone()), 2, false).unwrap();
+        assert_eq!((rest.file_changed, rest.items.len(), rest.newer, rest.upto.seq), (false, 1, None, 3), "read to the end");
+        let back = page(data.path(), &agent, &Where::Before(At { file: "another".into(), seq: 2 }), 2, false).unwrap();
+        assert!(back.file_changed && back.items.last().map(|i| i.seq()) == Some(3), "read back from the end: {back:?}");
     }
 
     /// A file that is a link (to another agent's file) or a pipe is not read: it is refused

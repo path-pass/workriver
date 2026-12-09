@@ -3574,6 +3574,9 @@ fn output_back(s: &Serve, token: &str, agent: &str, limit: usize) -> Vec<Value> 
     }
 }
 
+/// The output's pages are read by the page's one protocol (rule 4): positions the service
+/// gave, passed back as they are; `older` and `newer` only when more remains that way, `upto`
+/// always; a row's frame asked by its `seq`.
 #[test]
 fn an_agents_output_is_read_in_pages_both_ways_and_its_frames_only_when_asked() {
     let (fx, s, user) = served_up();
@@ -3588,36 +3591,70 @@ fn an_agents_output_is_read_in_pages_both_ways_and_its_frames_only_when_asked() 
         assert!(Instant::now() < until, "the teamlead's turn: {p}");
         std::thread::sleep(Duration::from_millis(100));
     };
-    assert_eq!(whole["end"], json!(true));
     let all = whole["items"].as_array().unwrap().clone();
     assert!(all.len() > 3 && all.iter().all(|r| r.get("raw").is_none() && r["kind"] != json!("frame")), "{whole}");
-    assert!(whole.get("older").is_none(), "the last rows from the first: {whole}");
-    // Back a row at a time, then forward from the first position: the same rows, each once.
+    assert!(whole["upto"].is_string() && whole.get("older").is_none() && whole.get("newer").is_none() && whole.get("end").is_none(), "the last rows from the first, read to the end: {whole}");
+    // Back a row at a time: the same rows, each once; the oldest page's `upto` is where a
+    // read forward from the first row goes from.
     let back = output_back(&s, &user, lead, 1);
     assert_eq!(back[..all.len()], all[..], "back, a row a page");
-    let newer = whole["newer"].as_str().unwrap();
-    let (file, head) = newer.rsplit_once(':').unwrap();
-    let mut at = format!("{file}:0");
+    let first = ok(get(s.port, &format!("/api/agents/{lead}/output?limit=1&before={}", output_oldest(&s, &user, lead)), &user));
+    assert!(first["items"].as_array().unwrap().is_empty() && first.get("older").is_none(), "nothing before the first row: {first}");
+    let mut at = first["upto"].as_str().unwrap().to_string();
     let mut forward = Vec::new();
     loop {
         let p = ok(get(s.port, &format!("/api/agents/{lead}/output?limit=2&after={at}"), &user));
         forward.extend(p["items"].as_array().unwrap().iter().cloned());
-        at = p["newer"].as_str().unwrap().to_string();
-        if p["end"] == json!(true) {
-            break;
+        assert!(p.get("older").is_none(), "{p}");
+        match p["newer"].as_str() {
+            Some(n) => at = n.to_string(),
+            None => break,
         }
     }
     assert_eq!(forward[..all.len()], all[..], "forward, two rows a page");
-    assert!(at.rsplit_once(':').unwrap().1.parse::<u64>().unwrap() >= head.parse::<u64>().unwrap(), "the end is at the head or past it: {at}");
-    // Asked with the frames: each row the harness gave a frame for carries it as text.
+    // Asked with the frames: each row the harness gave a frame for carries it as text; one
+    // row's frame by its `seq`.
     let raw = ok(get(s.port, &format!("/api/agents/{lead}/output?raw=1"), &user));
-    assert!(raw["items"].as_array().unwrap().iter().any(|r| r["raw"].is_string()), "{raw}");
-    // A position in a file the agent no longer has reads its present file from the start.
-    let other = ok(get(s.port, &format!("/api/agents/{lead}/output?after=0123:5"), &user));
-    assert_eq!((other["file_changed"].clone(), other["items"][0].clone()), (json!(true), all[0].clone()));
-    for bad in ["after=x", "after=f:1&before=f:2", "raw=yes", "limit=many"] {
+    let framed = raw["items"].as_array().unwrap().iter().find(|r| r["raw"].is_string() && r["kind"] != json!("frame")).cloned().unwrap_or_else(|| panic!("{raw}"));
+    let one = ok(get(s.port, &format!("/api/agents/{lead}/output?row={}", framed["seq"]), &user));
+    assert_eq!(one["item"], framed, "one row, its frame with it");
+    assert_eq!(get(s.port, &format!("/api/agents/{lead}/output?row=999999"), &user).code(), "output.no_row");
+    // A position is one this service gave, for this agent's list and this way.
+    let upto = whole["upto"].as_str().unwrap();
+    let older = back_first_older(&s, &user, lead);
+    for (what, q) in [
+        ("made up", "after=x".to_string()),
+        ("the old form", "after=0123:5".to_string()),
+        ("an older one read forward", format!("after={older}")),
+        ("a forward one read back", format!("before={upto}")),
+    ] {
+        assert_eq!(get(s.port, &format!("/api/agents/{lead}/output?{q}"), &user).code(), "position.invalid", "{what}");
+    }
+    assert_eq!(get(s.port, &format!("/api/agents/{}/output?after={upto}", fx.worker_id.as_str()), &user).code(), "position.invalid", "another agent's position");
+    for bad in [format!("after={upto}&before={older}"), "raw=yes".into(), "limit=many".into(), "row=x".into(), format!("row=1&after={upto}")] {
         assert_eq!(get(s.port, &format!("/api/agents/{lead}/output?{bad}"), &user).status, 422, "{bad}");
     }
+}
+
+/// The `before=` of the page that reaches the agent's first row, read back a row a page.
+fn output_oldest(s: &Serve, token: &str, agent: &str) -> String {
+    let mut path = format!("/api/agents/{agent}/output?limit=1");
+    let mut last = None;
+    loop {
+        let p = ok(get(s.port, &path, token));
+        match p["older"].as_str() {
+            Some(o) => {
+                last = Some(o.to_string());
+                path = format!("/api/agents/{agent}/output?limit=1&before={o}");
+            }
+            None => return last.unwrap_or_else(|| panic!("one row only: {p}")),
+        }
+    }
+}
+
+/// An `older` position of the agent's output.
+fn back_first_older(s: &Serve, token: &str, agent: &str) -> String {
+    ok(get(s.port, &format!("/api/agents/{agent}/output?limit=1"), token))["older"].as_str().unwrap().to_string()
 }
 
 #[test]
@@ -3626,8 +3663,8 @@ fn an_agents_output_is_r13s_the_user_and_its_intents_teamlead() {
     // The worker never ran: its output is empty, with no position.
     let path = format!("/api/agents/{}/output", fx.worker_id.as_str());
     let empty = ok(get(s.port, &path, &user));
-    assert_eq!(empty, json!({"items": [], "end": true}));
-    assert_eq!(ok(get(s.port, &path, &fx.teamlead)), empty, "its teamlead");
+    assert!(empty["items"] == json!([]) && empty["upto"].is_string() && empty.as_object().unwrap().len() == 2, "{empty}");
+    assert_eq!(ok(get(s.port, &path, &fx.teamlead))["items"], json!([]), "its teamlead");
     for (who, token) in [("the manager", &fx.manager), ("the worker itself", &fx.worker), ("a blind reviewer", &fx.blind), ("another intent's worker", &fx.other_worker), ("another intent's teamlead", &fx.other_teamlead)] {
         let r = get(s.port, &path, token);
         assert_eq!((r.status, r.json()["refused"]["params"]["row"].clone()), (403, json!("R13")), "{who}: {}", r.body);
@@ -3640,7 +3677,7 @@ fn an_agents_output_is_r13s_the_user_and_its_intents_teamlead() {
 fn an_agents_output_that_grew_reaches_the_stream_and_is_read_after_the_position_held() {
     let (fx, s, user) = served_up();
     let lead = fx.team.lead.id.as_str();
-    let held = ok(get(s.port, &format!("/api/agents/{lead}/output"), &user))["newer"].as_str().unwrap().to_string();
+    let held = ok(get(s.port, &format!("/api/agents/{lead}/output"), &user))["upto"].as_str().unwrap().to_string();
     let mut stream = Stream::open(s.port, &user).ok().unwrap();
     stream.next();
     drain(&mut stream, Duration::from_millis(1500));
