@@ -407,17 +407,18 @@ fn new_generation<B: AgentsStore + AccessStore + DeliveryStore>(b: &B, unit: &mu
 /// delivery written with the user as its sender, the thing `thing` being the input that asks
 /// it, and for the present start the mark taken up to the request in the same unit
 /// (`user_closes`). The one writer of a user's close: W29's handler calls this, and nothing
-/// else writes the two apart. A close of a start that is over (an older generation, or the
-/// present one accounted for) is ended `effect` in the same unit, what it asks being so
-/// (delivery.md R8); one written before the start is over is ended by the unit that accounts
-/// for it. T16 refuses a close of an older generation where this writes and ends it: the
-/// user's is only a race with the page (the manager, 2026-12-09).
+/// else writes the two apart. A close of an older start is over at its write: it is ended
+/// `effect` in the same unit, what it asks being so (delivery.md R8); one of the present
+/// start is ended by the unit that accounts for it. The caller has refused a close of a start
+/// whose close is accounted for (`already_closed`) in the same unit, and T16 refuses a close
+/// of an older generation where this writes and ends it: the user's is only a race with the
+/// page (the manager, 2026-12-09).
 /// Returns the close's row as the unit leaves it.
 pub fn close_by_user<B: AgentsStore + WorkStore + ProjectsStore + DeliveryStore>(b: &B, unit: &mut B::Unit<'_>, thing: ThingId, agent: &AgentId, generation: u32) -> Result<delivery::Delivery, Error> {
     let d = delivery::write(b, unit, &New { order: Order::Close, thing, origin: Origin::Local, by: Sender::User, agent: agent.clone(), generation })?;
     let thing = d.thing;
     let a = b.agent(O, B::view(unit), agent)?.ok_or_else(|| broken(format!("agent {agent} is not here")))?;
-    if generation < a.generation || (generation == a.generation && a.accounted()) {
+    if generation < a.generation {
         delivery::start_over(b, unit, agent, generation)?;
     }
     // The mark belongs to closing the present start: a close of an older one is R8's alone,

@@ -92,8 +92,10 @@ fn w28_the_user_stops_a_running_turn_and_not_one_that_ended() {
 }
 
 /// W29 on T16's route function, a start that is over and not accounted for (its process died
-/// and the manager was started again, X10): the user's close of it is `effect` at its write,
-/// and the newer start and its row as they were.
+/// and the manager was started again, X10): the user's close of it is `effect` at its write
+/// (delivery.md R8), looked at as its unit commits, before any step of the consumer; no sweep
+/// is asked for it; the newer start, its row and the start request it has not taken up yet are
+/// untouched: the close takes no mark up (data.md 6.1).
 #[test]
 fn w29_the_user_s_close_of_an_older_start_not_accounted_for_is_over_at_once() {
     let t = up();
@@ -104,14 +106,48 @@ fn w29_the_user_s_close_of_an_older_start_not_accounted_for_is_over_at_once() {
     t.deadline(&manager);
     t.tell(Event::Changed);
     t.run();
+    let raw = t.k.w.n.raw();
+    // A start request of the project the newer start has not taken up.
+    raw.execute("UPDATE project SET start_try = start_try + 1 WHERE id = ?1", [t.k.w.project.as_str()]).unwrap();
     let before = t.agent(&manager);
     assert_eq!((before.generation, before.closed_generation), (g + 1, None), "g + 1 started again, g's close never asked");
+    t.sweeps.borrow_mut().clear();
     assert_eq!(t.ag().close(&t.k.w.user, &manager, g).unwrap(), agents::CloseAccepted::Over);
-    let raw = t.k.w.n.raw();
     let c: String = raw.query_row("SELECT thing_id FROM delivery WHERE kind = 'close' AND generation = ?1", [g], |r| r.get(0)).unwrap();
-    assert_eq!(t.state(&ThingId::parse(&c).unwrap()).0, State::Effect);
+    let c = ThingId::parse(&c).unwrap();
+    assert_eq!(t.state(&c).0, State::Effect, "effect at its write");
+    t.run();
+    assert!(t.sweeps.borrow().iter().all(|(a, _)| a.0 != t.row(&c).action()), "no sweep is asked for it");
     let after = t.agent(&manager);
-    assert_eq!((after.generation, after.state, after.launch_try), (before.generation, before.state, before.launch_try));
+    assert_eq!((after.generation, after.state, after.launch_try), (before.generation, before.state, before.launch_try), "the newer start, and the request it has not taken up, untouched");
+    assert_eq!(closes(&t, &manager).len(), 1, "no close of the newer start");
+    t.no_failures();
+}
+
+/// W29 on T16's route function, a start whose close is accounted for, the present one or an
+/// older one: `already_closed`, and a refused request writes nothing (the manager,
+/// 2026-12-09).
+#[test]
+fn w29_the_user_s_close_of_a_start_whose_close_is_accounted_for_writes_nothing() {
+    let t = up();
+    let (manager, g) = manager_closed_to_effect(&t, delivery::Sender::User);
+    assert!(t.agent(&manager).accounted(), "the present start's close is accounted for");
+    assert_eq!(t.ag().close(&t.k.w.user, &manager, g).unwrap(), agents::CloseAccepted::AlreadyClosed);
+    assert_eq!(closes(&t, &manager).len(), 1, "nothing written for the present start");
+    t.no_failures();
+    let t = up();
+    let manager = manager_up(&t);
+    let g = t.agent(&manager).generation;
+    lose(&t, &manager);
+    close_by(&t, &manager, g, delivery::Sender::System);
+    t.m.dead.lock().unwrap().insert((manager.clone(), g));
+    t.deadline(&manager);
+    t.tell(Event::Changed);
+    t.run();
+    let before = t.agent(&manager);
+    assert_eq!((before.closed_generation, before.generation), (Some(g), g + 1), "g accounted for, g + 1 claimed");
+    assert_eq!(t.ag().close(&t.k.w.user, &manager, g).unwrap(), agents::CloseAccepted::AlreadyClosed);
+    assert_eq!(closes(&t, &manager).len(), 1, "nothing written for the older start");
     t.no_failures();
 }
 
@@ -969,85 +1005,6 @@ fn the_unit_that_accounts_for_a_start_ends_every_close_of_it_effect() {
     let a = t.agent(&manager);
     assert_eq!(a.closed_generation, Some(g), "the start's account stays in the row");
     assert_eq!(a.generation, g + 1, "with every close ended, X12 starts it again");
-    t.no_failures();
-}
-
-/// The other half of R8: a close written of a start already over is ended `effect` by the unit
-/// that writes it. The reviewer's probe: generation `g` accounted for, `g + 1` claimed, then
-/// the user's close of `g`: `effect` at its write, no sweep asked for it, and the newer row as
-/// it was. Red: the close left `waiting` at its write, for a sweep whose end changes nothing.
-#[test]
-fn a_close_written_of_a_start_that_is_over_is_effect_in_the_unit_that_writes_it() {
-    let t = up();
-    let manager = manager_up(&t);
-    let g = t.agent(&manager).generation;
-    lose(&t, &manager);
-    close_by(&t, &manager, g, delivery::Sender::System);
-    t.m.dead.lock().unwrap().insert((manager.clone(), g));
-    t.deadline(&manager);
-    t.tell(Event::Changed);
-    t.run();
-    let before = t.agent(&manager);
-    assert_eq!((before.closed_generation, before.generation), (Some(g), g + 1), "g accounted for, g + 1 claimed");
-    t.sweeps.borrow_mut().clear();
-    // Looked at as its unit commits, before any step of the consumer: a live sidecar of `g + 1`
-    // given the close would state it `effect` too, and hide what the write left.
-    let late = ThingId::new();
-    let b = t.k.w.n.b;
-    b.write(|u| agents::close_by_user(b, u, late.clone(), &manager, g).map_err(|e| workriver_unit::Fault::new(workriver_unit::FaultKind::Broken, e.to_string()))).unwrap();
-    assert_eq!(t.state(&late).0, State::Effect, "a close of a start that is over is effect at its write");
-    t.run();
-    assert!(t.sweeps.borrow().iter().all(|(a, _)| a.0 != t.row(&late).action()), "no sweep is asked for it");
-    let after = t.agent(&manager);
-    assert_eq!((after.generation, after.state, after.closed_generation), (before.generation, before.state, before.closed_generation), "the newer start's row as it was");
-    t.no_failures();
-}
-
-/// The user's close of an older start (W29; the page follows changes, so it is only a race):
-/// R8 ends it `effect` at its write, and the newer start and the start request it has not
-/// taken up yet are untouched: the close takes no mark up (data.md 6.1).
-#[test]
-fn the_user_s_close_of_an_older_start_leaves_the_newer_start_and_its_outstanding_request_alone() {
-    let t = up();
-    let manager = manager_up(&t);
-    let g = t.agent(&manager).generation;
-    lose(&t, &manager);
-    close_by(&t, &manager, g, delivery::Sender::System);
-    t.m.dead.lock().unwrap().insert((manager.clone(), g));
-    t.deadline(&manager);
-    t.tell(Event::Changed);
-    t.run();
-    let raw = t.k.w.n.raw();
-    // A start request of the project the newer start has not taken up.
-    raw.execute("UPDATE project SET start_try = start_try + 1 WHERE id = ?1", [t.k.w.project.as_str()]).unwrap();
-    let before = t.agent(&manager);
-    assert_eq!(before.generation, g + 1, "g + 1 claimed");
-    // W29's route function, as the user: g is closed and accounted for; nothing to write.
-    assert_eq!(t.ag().close(&t.k.w.user, &manager, g).unwrap(), agents::CloseAccepted::AlreadyClosed);
-    let late = ThingId::new();
-    let b = t.k.w.n.b;
-    b.write(|u| agents::close_by_user(b, u, late.clone(), &manager, g).map_err(|e| workriver_unit::Fault::new(workriver_unit::FaultKind::Broken, e.to_string()))).unwrap();
-    assert_eq!(t.state(&late).0, State::Effect, "effect at its write");
-    let after = t.agent(&manager);
-    assert_eq!((after.generation, after.state, after.launch_try), (before.generation, before.state, before.launch_try), "the newer start, and the request it has not taken up, untouched");
-    assert!(closes(&t, &manager).len() == 2, "no close of the newer start");
-}
-
-/// The same for the present start accounted for: the user closed a manager, its close carried
-/// out, and the user closes that start again.
-#[test]
-fn a_second_close_of_the_present_start_accounted_for_is_effect_at_its_write() {
-    let t = up();
-    let (manager, g) = manager_closed_to_effect(&t, delivery::Sender::User);
-    assert!(t.agent(&manager).accounted());
-    t.sweeps.borrow_mut().clear();
-    let again = ThingId::new();
-    let b = t.k.w.n.b;
-    b.write(|u| agents::close_by_user(b, u, again.clone(), &manager, g).map_err(|e| workriver_unit::Fault::new(workriver_unit::FaultKind::Broken, e.to_string()))).unwrap();
-    assert_eq!(t.state(&again).0, State::Effect, "effect at its write");
-    t.run();
-    assert!(t.sweeps.borrow().is_empty(), "no sweep is asked");
-    assert_eq!(t.agent(&manager).generation, g);
     t.no_failures();
 }
 

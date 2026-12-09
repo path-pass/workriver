@@ -178,7 +178,8 @@ impl Node {
     /// Sets an agent's life through `agents::dev`: `running` (idle), `starting`, `stopped`,
     /// `lost`, or `closed` (by the user or by workriver), with the close's own row through
     /// `delivery::dev`. The user's close takes the mark up to the request, as the unit that
-    /// writes it does (`agents::close_by_user`).
+    /// writes it does (`agents::close_by_user`), and is ended as the unit that accounts for
+    /// the start ends it.
     pub fn set_life(&self, id: &AgentId, life: &str, by_human: bool) {
         let state = match life {
             "running" => AgentState::Idle,
@@ -203,17 +204,23 @@ impl Node {
             self.put_row(&a);
             return;
         }
+        let broken = |e: String| Fault::new(workriver_unit::FaultKind::Broken, e);
         self.b
             .write(|u| {
-                agents::dev::put_agent(self.b, u, &a)?;
-                if by_human {
-                    // The one writer of a user's close, its mark with it: of a start already
-                    // accounted for, it ends it `effect` itself (delivery.md R8).
-                    agents::close_by_user(self.b, u, workriver::ids::ThingId::new(), id, a.generation).map_err(|e| Fault::new(workriver_unit::FaultKind::Broken, e.to_string()))?;
-                } else {
+                if !by_human {
+                    agents::dev::put_agent(self.b, u, &a)?;
                     delivery::dev::closed(self.b, u, id, a.generation, delivery::Sender::System)?;
+                    return Ok::<_, Fault>(());
                 }
-                Ok::<_, Fault>(())
+                // The one writer of a user's close, its mark with it, writes it of the start
+                // before it is accounted for; then the row accounts for it, and that unit ends
+                // the close `effect` (delivery.md R8).
+                agents::dev::put_agent(self.b, u, &Agent { closed_generation: None, close_outcome: None, ..a.clone() })?;
+                agents::close_by_user(self.b, u, workriver::ids::ThingId::new(), id, a.generation).map_err(|e| broken(e.to_string()))?;
+                let marked = agents::agent(self.b, Sqlite::view(u), id)?.ok_or_else(|| broken(format!("agent {id} is not here")))?;
+                agents::dev::put_agent(self.b, u, &Agent { closed_generation: a.closed_generation, close_outcome: a.close_outcome.clone(), ..marked })?;
+                delivery::start_over(self.b, u, id, a.generation).map_err(|e| broken(format!("{e:?}")))?;
+                Ok(())
             })
             .unwrap();
     }

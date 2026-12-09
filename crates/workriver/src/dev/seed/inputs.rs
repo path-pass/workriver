@@ -141,7 +141,7 @@ impl Gen {
         self.machines[0].b.write(|u| inputs::gone(self.machines[0].b, u, &gone.id, gone.generation))?;
 
         self.gates(&live, &mut tick)?;
-        self.orders(&live, &done_first[1 % done_first.len()], &mut tick)?;
+        self.orders(&live, &mut tick)?;
         self.sweeps(&done_first, &done_other, &mut r, &mut tick)?;
         Ok(())
     }
@@ -262,9 +262,8 @@ impl Gen {
 
     /// The user's stops and closes (W28, W29): a stop of an idle worker's last turn that took
     /// effect, and the same again after its turn ended; a stop of a worker's turn and a close
-    /// of another, both waiting for their machine; a close of a start that is over,
-    /// ended at once (delivery.md R8).
-    fn orders(&self, live: &[Live], over: &Agent, tick: &mut impl FnMut() -> SystemTime) -> anyhow::Result<()> {
+    /// of another, both waiting for their machine.
+    fn orders(&self, live: &[Live], tick: &mut impl FnMut() -> SystemTime) -> anyhow::Result<()> {
         let mut used = HashSet::new();
         let mut pick = |want: &dyn Fn(usize, &Agent) -> bool, what: &str| -> anyhow::Result<(usize, Agent)> {
             let (x, w) = live.iter().flat_map(|l| l.workers.iter().map(move |w| (l.x, w))).find(|(x, w)| !used.contains(&w.id) && want(*x, w)).ok_or_else(|| anyhow!("no live worker {what}"))?;
@@ -284,11 +283,6 @@ impl Gen {
         self.stop(xw, &working)?;
         tick();
         self.close(xc, &closing)?;
-        tick();
-        let ended = self.close(0, over)?;
-        if ended.state != DState::Effect {
-            bail!("the user's close of {}'s start that is over is {:?}, not effect", over.id, ended.state);
-        }
         Ok(())
     }
 
