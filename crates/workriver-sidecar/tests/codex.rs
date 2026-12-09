@@ -1259,6 +1259,23 @@ fn a1_two_options_of_one_id_are_refused() {
     }
 }
 
+/// A1 (Lines; the 0.174.0 schema: `availableDecisions` is `["array", "null"]`, "Ordered list of
+/// decisions the client may present for this prompt"). Null is as absent: a file's four. A
+/// list that is there and is not a list is malformed: refused, no card. Red: a string or an
+/// object taken as no list, so that the card offers four options Codex never listed.
+#[test]
+fn a1_a_list_that_is_not_a_list_is_refused() {
+    let mut l = rig(launch(None, None));
+    l.running("t1");
+    l.line(command_rq(1, "t1", Some(Value::Null)));
+    assert_eq!(option_ids(&l.requests()[0]), ["accept", "accept_session", "decline", "cancel"]);
+    for list in [json!("accept"), json!({"accept": true}), json!(3)] {
+        let mut l = rig(launch(None, None));
+        l.running("t1");
+        refused_at_once(&mut l, command_rq(7, "t1", Some(list)));
+    }
+}
+
 /// A2 (Lines; M14's and M15's shapes). A file approval offers its four; a permissions approval
 /// offers `grant_turn`, `grant_session`, `deny`, whose answers are `{permissions, scope}` as
 /// 5.5 has them. Red: a deny that grants what was asked; a scope lost.

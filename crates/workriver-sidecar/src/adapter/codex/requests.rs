@@ -114,8 +114,12 @@ impl Codex {
     pub(super) fn request(&mut self, id: &Value, method: &str, params: &Value, native: &Value, out: &mut Out) -> Vec<Fact> {
         let (kind, options, form, summary, why) = match method {
             "item/commandExecution/requestApproval" => {
-                let listed = params.get("availableDecisions").and_then(Value::as_array).cloned();
-                let decisions = listed.unwrap_or_else(|| FOUR.iter().map(|d| json!(d)).collect());
+                // Absent or null: the schema's four. There and not a list: malformed (5.5).
+                let decisions = match params.get("availableDecisions") {
+                    None | Some(Value::Null) => FOUR.iter().map(|d| json!(d)).collect(),
+                    Some(Value::Array(listed)) => listed.clone(),
+                    Some(_) => return refuse(id, method, native, "a list of decisions it cannot show", out),
+                };
                 let Some(options) = offers(&decisions) else { return refuse(id, method, native, "a list of decisions it cannot show", out) };
                 (Kind::Command, options, None, text(params, "command").unwrap_or_default(), text(params, "reason"))
             }

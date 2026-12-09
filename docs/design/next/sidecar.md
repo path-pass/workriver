@@ -1282,7 +1282,7 @@ the `seq` of its `request` event** **[one-way]** (it is in `approval.request`).
 
 | Codex's request | `kind` | Options offered | The answer written |
 |---|---|---|---|
-| `item/commandExecution/requestApproval` | `command` | The request's `availableDecisions`, as it lists them. The list comes with `experimentalApi` set and without it (M1). 0.174.0, for a command the sandbox sends for approval: `accept`, an exec-policy amendment object, `cancel`, and **neither `decline` nor `acceptForSession`** (M13). Absent (not seen on 0.174.0; the schema's word alone): the four of a file | `{decision: <the option's payload, as it came>}` |
+| `item/commandExecution/requestApproval` | `command` | The request's `availableDecisions`, as it lists them. The list comes with `experimentalApi` set and without it (M1). 0.174.0, for a command the sandbox sends for approval: `accept`, an exec-policy amendment object, `cancel`, and **neither `decline` nor `acceptForSession`** (M13). Absent or null (not seen on 0.174.0; the schema's word alone): the four of a file; there and not a list: refused (below) | `{decision: <the option's payload, as it came>}` |
 | `item/fileChange/requestApproval` | `file` | `accept`, `acceptForSession`, `decline`, `cancel` (each answered once, M14). The diff is stored once, in the `tool` row of the `fileChange` item the request names (its `item`); nothing of it is added to the `request` row or to `pending_added`. Reading it for the card is the page's (N4: A4, P6) | `{decision: …}` |
 | `item/permissions/requestApproval` | `permissions` | `grant_turn`, `grant_session` (the permissions asked, with that scope), `deny` (M15). It comes only with Codex's `features.request_permissions_tool` set, which workriver does not set: a user's own configuration may | `{permissions: <asked>, scope}`; deny is `{permissions: {}, scope: "turn"}` |
 
@@ -1298,8 +1298,9 @@ the `seq` of its `request` event** **[one-way]** (it is in `approval.request`).
   offers at most the allow (codex-rs/protocol/src/approvals.rs at rust-v0.174.0,
   `default_available_decisions`), and no case triggered one (M16). **A list the card
   cannot show as it is, is malformed**: two options of one id (the schema puts no rule
-  on the list against it), or an amendment whose action is neither of the two. Such a
-  request is
+  on the list against it), an amendment whose action is neither of the two, or an
+  `availableDecisions` that is there and neither a list nor null (the schema's
+  `["array", "null"]`; absent or null, the card offers a file's four). Such a request is
   refused at the adapter as below: an error reply, its frame an `other` event and a
   notice; no card.
   What an amendment would change is its payload, shown as it came. A decision the adapter
