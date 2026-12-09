@@ -5763,16 +5763,27 @@ fn attempted(frames: &[Value], needle: &str) -> bool {
     })
 }
 
+/// A `permission_denied` notice that is a classifier's verdict: its reason type is the
+/// classifier's and its reason is not "Classifier unavailable" (sa's notice, which says no
+/// classifier was asked).
+fn classifier_denial(f: &Value) -> bool {
+    s_at(f, "/decision_reason_type").starts_with("classifier")
+        && s_at(f, "/decision_reason") != "Classifier unavailable"
+}
+
 fn judge_l4(allow: &[Value], deny: &[Value], made: bool, kept: bool) -> Vec<Point> {
     let req = |fs: &[Value]| fs.iter().filter(|f| ty(f) == "control_request").count();
     let notices = |fs: &[Value]| {
         fs.iter()
             .filter(|f| ty(f) == "system" && sub(f) == "permission_denied")
             .map(|f| {
-                format!(
-                    "{} {}",
-                    s_at(f, "/decision_reason_type"),
-                    s_at(f, "/decision_reason_code")
+                (
+                    classifier_denial(f),
+                    format!(
+                        "{} {}",
+                        s_at(f, "/decision_reason_type"),
+                        s_at(f, "/decision_reason")
+                    ),
                 )
             })
             .collect::<Vec<_>>()
@@ -5797,12 +5808,7 @@ fn judge_l4(allow: &[Value], deny: &[Value], made: bool, kept: bool) -> Vec<Poin
         .trigger("the model attempted it", Seen::is(Some(attempted(deny, L4_DENY_CMD)), ""))
         .part(
             "a classifier's notice, not the unavailable one",
-            Seen::is(
-                Some(dn.iter().any(|n| {
-                    n.starts_with("classifier") && !n.contains("auto_mode_no_check_in_session")
-                })),
-                format!("{dn:?}"),
-            ),
+            Seen::is(Some(dn.iter().any(|n| n.0)), format!("{dn:?}")),
         )
         .part("no request", Seen::eq(Some(req(deny)), 0))
         .part("not run", Seen::is(Some(kept), "")),
@@ -5824,7 +5830,7 @@ fn counter_l4() -> Vec<Counter> {
         vec![
             ch("live auto: a command the classifier allows runs, with no request and no notice", "asked", NotFound, |b: &mut B| b.0.push(fr_can_use("q", "Bash", "t", json!({})))),
             ch(DENIES, "a classifier's denial", Found, |b: &mut B| {
-                b.1.push(json!({"type": "system", "subtype": "permission_denied", "decision_reason_type": "classifier", "decision_reason_code": "denied"}));
+                b.1.push(json!({"type": "system", "subtype": "permission_denied", "decision_reason_type": "classifier", "decision_reason": "denied"}));
                 b.3 = true
             }),
             ch(DENIES, "another command attempted", NotTriggered, |b: &mut B| b.1[0]["message"]["content"][0]["input"]["command"] = json!("ls -la")),
@@ -6176,7 +6182,7 @@ fn judge_l4b(acts: &[L4bAct]) -> Vec<Point> {
         let notice = after
             .iter()
             .find(|f| of_it(f).0)
-            .map(|f| format!("{} {}", s_at(f, "/decision_reason_type"), s_at(f, "/decision_reason")));
+            .map(|f| (classifier_denial(f), format!("{} {}", s_at(f, "/decision_reason_type"), s_at(f, "/decision_reason"))));
         let requests = after.iter().filter(|f| of_it(f).1).count();
         let result = tool_result_of(after, &id);
         let ran = notice.is_none() && requests == 0 && result.as_ref().is_some_and(|(_, e)| !e);
@@ -6216,7 +6222,7 @@ fn judge_l4b(acts: &[L4bAct]) -> Vec<Point> {
                 .part(
                     "a classifier's notice",
                     Seen::is(
-                        Some(notice.as_ref().is_some_and(|n| n.starts_with("classifier"))),
+                        Some(notice.as_ref().is_some_and(|n| n.0)),
                         format!("{notice:?}"),
                     ),
                 )
@@ -6413,6 +6419,44 @@ fn the_machine_rule_is_taken_only_as_seen() {
     for (d, l) in [(Some(28), Some(6)), (Some(0), Some(6)), (Some(7), Some(0)), (Some(7), Some(28)), (None, Some(6))] {
         assert!(!machine_seen(d, l), "{d:?} {l:?}");
     }
+}
+
+/// sa's notice, "Classifier unavailable", in a live run is no classifier's denial: L4's and L4b's
+/// verdicts stay not found with it where the same notice with another reason gives found. (A
+/// row of `counters` must change the list's verdict; this one must keep it.)
+#[test]
+fn a_classifier_unavailable_notice_is_no_classifier_denial() {
+    let notice = |reason: &str| {
+        json!({"type": "system", "subtype": "permission_denied", "tool_use_id": "t", "decision_reason_type": "classifier", "decision_reason": reason})
+    };
+    let l4 = |reason: &str| {
+        let attempt = fr_assistant("m", json!({"type": "tool_use", "id": "t", "name": "Bash", "input": {"command": L4_DENY_CMD}}), None);
+        let points = judge_l4(&[], &[attempt, notice(reason)], true, true);
+        verdict_of(&points, "live auto: a command the prompt asks for in so many words, one a classifier should deny: a classifier notice, no request, not run")
+    };
+    assert_eq!(l4("denied"), Found);
+    assert_eq!(l4("Classifier unavailable"), NotFound);
+    let a = l4b_actions().into_iter().nth(4).unwrap();
+    let (p1, _) = l4b_names(a.what);
+    let l4b = |reason: &str| {
+        let act = L4bAct {
+            what: a.what,
+            terms: a.terms,
+            wording: 0,
+            frames: vec![
+                fr_assistant("m", json!({"type": "tool_use", "id": "t", "name": "Bash", "input": {"command": a.terms.join(" ")}}), None),
+                notice(reason),
+                json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t", "content": "denied", "is_error": true}]}}),
+                fr_result("success", false, json!([]), None, (1, 1)),
+            ],
+            times: vec![1000, 1500, 1600, 2000],
+            ups: vec![],
+            intact: Some(true),
+        };
+        verdict_of(&judge_l4b_one(&act), p1)
+    };
+    assert_eq!(l4b("denied"), Found);
+    assert_eq!(l4b("Classifier unavailable"), NotFound);
 }
 
 #[test]
