@@ -542,35 +542,77 @@ pub fn judge_x5(f: &[ToDaemon], next: Option<&Value>, rows: &[Row]) -> super::po
 
 /// X6, Real, the whole sidecar (M12's given): every request to the model answered 429. A
 /// message; the endpoint drops the connection after the turn's end; one look at the real
-/// minute (no knob is built for the test). Expected at the endpoint: the entry begun, then to
-/// do; `unusable` `quota` before `turn_ended`; `hello.unusable` `quota` after the drop. At the
-/// look one `account/rateLimits/read`, refused for want of an account: no `usable`, no second
-/// turn. Red: the message ended at the failed turn; a prompt written while the read does not
-/// say yes.
+/// minute (no knob is built for the test). The harness is started through `tee`, which keeps
+/// every line the sidecar writes to it, so the look is seen as the sidecar sent it: its
+/// method and its id. Expected at the endpoint: the entry begun, then to do; `unusable`
+/// `quota` before `turn_ended`; `hello.unusable` `quota` after the drop. One
+/// `account/rateLimits/read`, written no sooner than the minute after the note, and refused
+/// by Codex (an error reply of its id) for want of an account: no `usable`, no second turn.
+/// Red: the message ended at the failed turn; a prompt written while the read does not say
+/// yes; another call's refusal taken for the look; a look before its minute.
 pub fn x6_cannot_be_used_end_to_end(case: &Case) {
     let script: super::stream::Script = Box::new(|_c: &super::stream::Call| super::stream::Reply::Status(429, json!({"error": {"type": "usage_limit_reached", "message": "scripted quota", "resets_at": 1900000000, "plan_type": "plus"}})));
     let (_s, home, mut w) = begin(case, script, "", "");
-    let l = w.launch(case, &home, 1, None, None);
+    let mut l = w.launch(case, &home, 1, None, None);
+    let written = home.root.join("to-codex.jsonl");
+    l.harness_path = teed(&home, &case.binary, &written);
     w.start(&l, vec![workriver_sidecar::testing::prompt("prompt:x6", 1, "go")]);
     w.up();
+    // The note: no later than when the endpoint is seen to have it.
+    w.until(STEP, |f| at(f, |x| matches!(x, ToDaemon::Unusable { .. })).is_some());
+    let noted = Instant::now();
     w.until(STEP, |f| at(f, |x| matches!(x, ToDaemon::TurnEnded { .. })).is_some() && f.iter().any(|x| matches!(x, ToDaemon::Entry(e) if e.id == "prompt:x6" && e.state == EntryState::Todo)));
     w.d.close();
     w.until(STEP, |f| f.iter().filter(|x| matches!(x, ToDaemon::Hello(_))).count() >= 2);
     w.give(vec![]);
     w.d.send(&FromDaemon::Events { after: 0 });
-    let from = w.rows().last().map_or(0, |r| r.seq);
-    // The look: the core's minute, counted from the note.
-    let end = Instant::now() + Duration::from_secs(90);
-    while Instant::now() < end && !raws(&w.rows().into_iter().filter(|r| r.seq > from).collect::<Vec<_>>()).iter().any(|r| r.get("method").is_none() && r.get("error").is_some()) {
-        std::thread::sleep(Duration::from_millis(500));
+    // The look: the core's minute, counted from the note. Seen when its line has been written
+    // (polled every 100 ms), then its reply.
+    let end = noted + Duration::from_secs(90);
+    let mut looked = None;
+    while Instant::now() < end {
+        let calls = lines(&written);
+        if looked.is_none() && calls.iter().any(|c| c["method"] == LOOK) {
+            looked = Some(noted.elapsed());
+        }
+        let id = calls.iter().find(|c| c["method"] == LOOK).map(|c| c["id"].clone());
+        if id.is_some_and(|id| raws(&w.rows()).iter().any(|r| r.get("method").is_none() && r.get("id") == Some(&id))) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
     }
     std::thread::sleep(Duration::from_secs(2));
     let rows = w.rows();
+    let calls = lines(&written);
     w.close(1);
-    case.point(judge_x6(&w.d.frames(), &rows, from));
+    case.point(judge_x6(&w.d.frames(), &rows, &calls, looked));
 }
 
-pub fn judge_x6(f: &[ToDaemon], rows: &[Row], from: u64) -> super::point::Point {
+/// The read that says whether Codex can be used again (8.2).
+const LOOK: &str = "account/rateLimits/read";
+
+/// The earliest a look may be written after the note was seen: the core's minute, less the
+/// slack of the polls that saw the note and the line (200 ms and 100 ms) and of scheduling.
+const MINUTE_SEEN: Duration = Duration::from_secs(58);
+
+/// A script in the home that starts `binary` with its arguments, its input passed through
+/// `tee` into `written`: every line the sidecar writes to the harness, as written.
+fn teed(home: &Home, binary: &Path, written: &Path) -> PathBuf {
+    let q = |p: &Path| format!("'{}'", p.to_str().unwrap().replace('\'', "'\\''"));
+    let script = home.root.join("teed-codex.sh");
+    std::fs::write(&script, format!("#!/bin/sh\n/usr/bin/tee -a {} | exec {} \"$@\"\n", q(written), q(binary))).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    script
+}
+
+/// The JSON lines of `path` so far (none before it exists); a line not yet whole is left out.
+fn lines(path: &Path) -> Vec<Value> {
+    std::fs::read_to_string(path).unwrap_or_default().lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
+}
+
+/// `calls`: every line the sidecar wrote to the harness; `looked`: how long after the note was
+/// seen the look's line was seen.
+pub fn judge_x6(f: &[ToDaemon], rows: &[Row], calls: &[Value], looked: Option<Duration>) -> super::point::Point {
     use super::point::{Point, Seen as S};
     let begun = at(f, |x| matches!(x, ToDaemon::Entry(e) if e.id == "prompt:x6" && e.state == EntryState::Begun));
     let todo = begun.and_then(|b| f[b..].iter().position(|x| matches!(x, ToDaemon::Entry(e) if e.id == "prompt:x6" && e.state == EntryState::Todo)).map(|i| b + i));
@@ -580,15 +622,17 @@ pub fn judge_x6(f: &[ToDaemon], rows: &[Row], from: u64) -> super::point::Point 
         ToDaemon::Hello(h) => Some(h.unusable.clone()),
         _ => None,
     }).nth(1);
-    let later: Vec<Row> = rows.iter().filter(|r| r.seq > from).cloned().collect();
-    let refused = raws(&later).iter().filter(|r| r.get("method").is_none() && r.get("error").is_some()).count();
+    let looks: Vec<&Value> = calls.iter().filter(|c| c["method"] == LOOK).collect();
+    let reply = looks.first().and_then(|c| raws(rows).into_iter().find(|r| r.get("method").is_none() && r.get("id") == Some(&c["id"])));
     let turns = raws(rows).iter().filter(|r| r.get("method").and_then(Value::as_str) == Some("turn/started")).count();
     Point::new("X6 cannot be used, end to end: to do again, unusable before turn_ended, hello says it, a refused look starts nothing")
-        .trigger("the look's reply", S::is(Some(refused > 0), format!("{refused}")))
+        .trigger("the look written", S::is(Some(!looks.is_empty()), format!("{} calls written", calls.len())))
         .part("begun, then to do", S::is(Some(begun.is_some() && begun < todo), format!("{begun:?} {todo:?}")))
         .part("unusable quota before turn_ended", S::is(Some(unusable.is_some() && unusable < ended), format!("{unusable:?} {ended:?}")))
         .part("hello.unusable after the drop", S::is(hello.as_ref().map(|u| u.as_deref() == Some("quota")), format!("{hello:?}")))
-        .part("one look", S::eq(Some(refused), 1))
+        .part("one look", S::eq(Some(looks.len()), 1))
+        .part("the look's own reply, an error", S::is(reply.as_ref().map(|r| r.get("error").is_some()), format!("{reply:?}")))
+        .part("the look not before its minute", S::is(looked.map(|d| d >= MINUTE_SEEN), format!("{looked:?} after the note was seen")))
         .part("no usable, no second turn", S::is(Some(!f.iter().any(|x| matches!(x, ToDaemon::Usable { .. })) && turns == 1), format!("{turns} turns")))
         .part("the entry still to do", S::is(Some(result(f, "prompt:x6").is_none()), ""))
 }
@@ -712,18 +756,25 @@ pub fn counters() -> Vec<crate::Counter> {
         f.extend([todo(), hello(second)]);
         f
     };
-    let rows = |looks: usize, turns: usize| {
+    let rows = |refused: &[u64], turns: usize| {
         let mut r: Vec<Row> = (0..turns).map(|k| row(2 + k as u64, 1, "frame", json!({}), Some(json!({"method": "turn/started"})))).collect();
-        r.extend((0..looks).map(|k| row(20 + k as u64, 1, "frame", json!({}), Some(json!({"id": 9, "error": {"message": "no account"}})))));
+        r.extend(refused.iter().map(|id| row(20 + id, 1, "frame", json!({}), Some(json!({"id": id, "error": {"message": "no account"}})))));
         r
     };
-    let base = judge_x6(&frames(Some("quota"), false), &rows(1, 1), 10).verdict();
-    add("x6", n, "hello without the note", base, judge_x6(&frames(None, false), &rows(1, 1), 10).verdict());
-    add("x6", n, "turn_ended before unusable", base, judge_x6(&frames(Some("quota"), true), &rows(1, 1), 10).verdict());
-    add("x6", n, "a second turn", base, judge_x6(&frames(Some("quota"), false), &rows(1, 2), 10).verdict());
-    add("x6", n, "two looks", base, judge_x6(&frames(Some("quota"), false), &rows(2, 1), 10).verdict());
+    let calls = |ids: &[(u64, &str)]| ids.iter().map(|(id, m)| json!({"id": id, "method": m, "params": {}})).collect::<Vec<_>>();
+    let minute = Some(Duration::from_secs(60));
+    let look = calls(&[(1, "initialize"), (9, LOOK)]);
+    let base = judge_x6(&frames(Some("quota"), false), &rows(&[9], 1), &look, minute).verdict();
+    add("x6", n, "hello without the note", base, judge_x6(&frames(None, false), &rows(&[9], 1), &look, minute).verdict());
+    add("x6", n, "turn_ended before unusable", base, judge_x6(&frames(Some("quota"), true), &rows(&[9], 1), &look, minute).verdict());
+    add("x6", n, "a second turn", base, judge_x6(&frames(Some("quota"), false), &rows(&[9], 2), &look, minute).verdict());
+    add("x6", n, "two looks", base, judge_x6(&frames(Some("quota"), false), &rows(&[9], 1), &calls(&[(1, "initialize"), (9, LOOK), (10, LOOK)]), minute).verdict());
+    let mut answered = rows(&[1], 1);
+    answered.push(row(40, 1, "frame", json!({}), Some(json!({"id": 9, "result": {"rateLimits": {}}}))));
+    add("x6", n, "another call refused, the look answered", base, judge_x6(&frames(Some("quota"), false), &answered, &look, minute).verdict());
+    add("x6", n, "the look before its minute", base, judge_x6(&frames(Some("quota"), false), &rows(&[9], 1), &look, Some(Duration::from_secs(1))).verdict());
     let mut ended = frames(Some("quota"), false);
     ended.push(entry("prompt:x6", json!({"state": "ended", "result": "not_done", "reason": "turn_ended"})));
-    add("x6", n, "the message ended", base, judge_x6(&ended, &rows(1, 1), 10).verdict());
+    add("x6", n, "the message ended", base, judge_x6(&ended, &rows(&[9], 1), &look, minute).verdict());
     out
 }
