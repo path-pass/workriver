@@ -18,14 +18,16 @@ use serde_json::{Value, json};
 use workriver::access::Role;
 use workriver::agents::Event;
 use workriver::delivery::{Order, State, reason};
-use workriver::ids::ThingId;
+use workriver::ids::{AgentId, ThingId};
 use workriver_chat::Who;
 use workriver_sidecar::core::Input;
 use workriver_unit::Backend;
 
-/// One agent's world: worker `x` of the crew, its sidecar, and the daemon.
+/// One agent's world: worker `x` of the crew (or the manager), its sidecar, and the daemon.
 struct World {
     t: T,
+    /// The agent the case is about.
+    a: AgentId,
     /// The things the case named, by the names it gave them.
     names: RefCell<HashMap<String, ThingId>>,
     /// The present generation.
@@ -40,7 +42,22 @@ impl World {
     fn idle() -> World {
         let t = up();
         t.auto_end.set(false);
-        World { t, names: RefCell::default(), g: Cell::new(1), checked: Cell::new(0) }
+        let a = t.x();
+        World { t, a, names: RefCell::default(), g: Cell::new(1), checked: Cell::new(0) }
+    }
+
+    /// The same for the project's manager: its first generation bound, its harness up and idle.
+    fn manager() -> World {
+        let t = up();
+        t.auto_end.set(false);
+        let a = t.k.w.manager.id.clone();
+        let g = t.agent(&a).generation;
+        t.sidecar(&a, g);
+        t.run();
+        assert!(t.consumer.borrow().bound(&a).is_some(), "the manager's sidecar is bound");
+        let w = World { t, a, names: RefCell::default(), g: Cell::new(g), checked: Cell::new(0) };
+        w.check();
+        w
     }
 
     fn thing(&self, name: &str) -> ThingId {
@@ -65,7 +82,7 @@ impl World {
             3 => t.lead(),
             _ => Who::Agent { id: t.crew.y.id.clone(), role: Role::Worker },
         };
-        let thing = t.post(who, &t.x(), &format!("text of {name}"));
+        let thing = t.post(who, &self.a, &format!("text of {name}"));
         self.names.borrow_mut().insert(name.to_string(), thing);
         self.check();
     }
@@ -73,7 +90,7 @@ impl World {
     fn order(&self, name: &str, order: Order) {
         let thing = ThingId::new();
         self.names.borrow_mut().insert(name.to_string(), thing.clone());
-        self.t.order_of(&self.t.x(), self.g.get(), order, thing);
+        self.t.order_of(&self.a, self.g.get(), order, thing);
         self.check();
     }
 
@@ -88,24 +105,24 @@ impl World {
     }
 
     fn line(&self, v: Value) {
-        self.t.line(&self.t.x(), v);
+        self.t.line(&self.a, v);
         self.check();
     }
 
     /// The sidecar's minute (sidecar.md 8.2).
     fn minute(&self) {
-        self.t.cars.borrow_mut().get_mut(&self.t.x()).unwrap().r.step(Input::Timer(workriver_sidecar::core::Timer::Minute));
+        self.t.cars.borrow_mut().get_mut(&self.a).unwrap().r.step(Input::Timer(workriver_sidecar::core::Timer::Minute));
         self.t.run();
         self.check();
     }
 
     /// A harness line while no connection carries what the sidecar says.
     fn offline_line(&self, v: Value) {
-        self.t.cars.borrow_mut().get_mut(&self.t.x()).unwrap().r.harness(v);
+        self.t.cars.borrow_mut().get_mut(&self.a).unwrap().r.harness(v);
     }
 
     fn harness_ends(&self) {
-        self.t.harness_ends(&self.t.x());
+        self.t.harness_ends(&self.a);
         self.check();
     }
 
@@ -117,7 +134,7 @@ impl World {
     fn disconnect(&self) {
         let conn = {
             let mut cars = self.t.cars.borrow_mut();
-            let car = cars.get_mut(&self.t.x()).unwrap();
+            let car = cars.get_mut(&self.a).unwrap();
             car.reconnects = false;
             let conn = car.conn.take();
             if conn.is_some() && !car.gone {
@@ -134,8 +151,8 @@ impl World {
 
     /// The sidecar connects again and says `hello`.
     fn bind(&self) {
-        self.t.cars.borrow_mut().get_mut(&self.t.x()).unwrap().reconnects = true;
-        self.t.connect(&self.t.x());
+        self.t.cars.borrow_mut().get_mut(&self.a).unwrap().reconnects = true;
+        self.t.connect(&self.a);
         self.t.run();
         self.check();
     }
@@ -143,7 +160,7 @@ impl World {
     /// The generation is known dead (its sidecar killed): nothing is read of its file.
     fn dead(&self) {
         self.t.held.borrow_mut().clear();
-        self.t.kill(&self.t.x());
+        self.t.kill(&self.a);
         self.t.tell(Event::Changed);
         self.t.run();
         self.check();
@@ -153,18 +170,18 @@ impl World {
     /// spawns it and its sidecar binds.
     fn next(&self) {
         let t = &self.t;
-        t.ag().resume(&t.crew.team.tl, &t.x()).expect("the agent resumes");
+        t.ag().resume(&t.crew.team.tl, &self.a).expect("the agent resumes");
         t.tell(Event::Changed);
         t.run();
         self.g.set(self.g.get() + 1);
-        assert_eq!(t.cars.borrow()[&t.x()].g, self.g.get(), "the next generation's sidecar runs");
+        assert_eq!(t.cars.borrow()[&self.a].g, self.g.get(), "the next generation's sidecar runs");
         self.check();
     }
 
     /// The `seq` of the last request the harness opened.
     fn request(&self, req: u64, h: &str) -> u64 {
         self.line(json!({"t": "request", "req": req, "turn": h, "kind": "command", "options": ["accept", "decline"]}));
-        self.t.request(&self.t.x())
+        self.t.request(&self.a)
     }
 
     /// The writes of `name` to a harness, over all generations.
@@ -361,6 +378,70 @@ fn a_take_back_of_a_message_begun_changes_nothing() {
     started(&w, "h1");
     output(&w, "h1");
     assert_eq!(w.state("m"), Effect);
+}
+
+/// Whether the message `name` has its take-back asked (`void_at`, chat.md).
+fn void(w: &World, name: &str) -> bool {
+    w.t.k.w.n.raw().query_row("SELECT void_at IS NOT NULL FROM message WHERE id = ?1", [w.thing(name).as_str()], |r| r.get(0)).unwrap()
+}
+
+#[test]
+fn a_take_back_for_a_closed_agent_waits_void_and_unwritten_until_its_next_start_ends_it_taken_back() {
+    let w = World::manager();
+    let (a, g) = (w.a.clone(), w.g.get());
+    // The user closes the manager; its sidecar ends the harness, reports it closed and exits.
+    let close = ThingId::new();
+    let b = w.t.k.w.n.b;
+    b.write(|u| workriver::agents::close_by_user(b, u, close.clone(), &a, g).map_err(|e| workriver_unit::Fault::new(workriver_unit::FaultKind::Broken, e.to_string()))).unwrap();
+    w.t.run();
+    w.harness_ends();
+    assert!(w.t.agent(&a).accounted(), "the close is carried out");
+    assert!(w.t.cars.borrow()[&a].r.exited.is_some(), "its sidecar exited: no sidecar runs");
+    w.message("m", 1);
+    w.take_back("m");
+    // Until its next start: waiting and void, written to no harness, however often the
+    // data service passes over it or starts again.
+    for _ in 0..3 {
+        w.t.tell(Event::Changed);
+        w.t.run();
+    }
+    w.t.restart();
+    w.check();
+    assert_eq!((w.state("m"), void(&w, "m"), w.writes("m")), (Waiting, true, 0), "take-back asked");
+    assert_eq!(w.t.agent(&a).generation, g, "the user closed it: nothing starts it again by itself");
+    // The user's start: the next start is given it void and ends it unwritten.
+    let k = &w.t.k.w;
+    workriver::projects::start_manager_again(k.n.b, &k.user, &k.project, |_| Ok(true)).unwrap();
+    w.t.tell(Event::Changed);
+    w.t.run();
+    w.check();
+    assert_eq!(w.t.agent(&a).generation, g + 1, "its next start");
+    assert!(w.t.consumer.borrow().bound(&a).is_some(), "its sidecar is bound");
+    assert_eq!((w.state("m"), w.writes("m")), (TakenBack, 0));
+    assert_eq!(w.told(), 0, "a take-back tells nobody");
+}
+
+#[test]
+fn a_take_back_while_the_machine_is_cut_off_does_not_arrive_and_the_entry_says_what_happened() {
+    let w = World::idle();
+    started(&w, "h1");
+    w.message("m", 1);
+    assert_eq!((w.state("m"), w.writes("m")), (Waiting, 0), "to do while the turn runs");
+    w.disconnect();
+    // Cut off: the turn ends and the sidecar begins the message it holds.
+    w.offline_line(json!({"t": "ended", "turn": "h1", "how": "completed"}));
+    w.take_back("m");
+    assert_eq!((w.state("m"), void(&w, "m"), w.writes("m")), (Waiting, true, 1), "the take-back did not arrive; the database lags the file");
+    w.offline_line(json!({"t": "started", "turn": "h2"}));
+    w.t.run();
+    w.check();
+    // Connected again: the `give` brings it void; begun, it stays what it is.
+    w.bind();
+    assert_eq!((w.state("m"), w.writes("m")), (Begun, 1), "the entry says it was begun");
+    output(&w, "h2");
+    ended(&w, "h2", "completed");
+    assert_eq!((w.state("m"), w.writes("m")), (Effect, 1));
+    assert_eq!(w.told(), 0);
 }
 
 // ---- the order, stops and answers -------------------------------------------------------------
