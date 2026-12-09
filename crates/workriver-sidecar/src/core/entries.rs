@@ -290,14 +290,18 @@ impl Core {
     }
 
     /// A stop to do (4.5): begun when the turn it names runs and the harness has named it;
-    /// `effect` at once when an interrupt of that turn was written already; `not_done`,
-    /// `turn_ended`, when the turn is not running; else it stays to do.
+    /// `not_done`, `turn_ended`, when the turn is not running; else it stays to do. A turn
+    /// has one interrupt: a stop of a turn whose interrupt is under way joins it, begun with
+    /// no second write, and is settled by the same evidence ([`Core::end_stops`]); once that
+    /// evidence came, a stop of the turn is `effect` at once.
     fn stop(&mut self, id: &str, generation: u32, turn: u32) {
-        let named = if self.over(Some(generation)) { None } else { self.span.as_ref().filter(|s| s.turn == turn).map(|s| s.interrupt.is_some()) };
+        let named = if self.over(Some(generation)) { None } else { self.span.as_ref().filter(|s| s.turn == turn).map(|s| s.interrupt.as_ref().map(|i| self.entries[i].state)) };
         match named {
             None => self.end(id, EntryResult::NotDone(NotDone::TurnEnded)),
-            Some(true) => self.end(id, EntryResult::Effect),
-            Some(false) => {
+            Some(Some(EntryState::Ended(_))) => self.end(id, EntryResult::Effect),
+            Some(Some(EntryState::Begun)) => self.begin(id, generation, turn),
+            Some(Some(EntryState::Todo)) => unreachable!("a span's interrupt is of a stop begun"),
+            Some(None) => {
                 let Some(running) = self.running.clone() else { return };
                 let mut out = Out::default();
                 self.adapter.stop(&Span { turn, harness_turn: Some(running.clone()) }, &mut out);
@@ -403,9 +407,9 @@ impl Core {
     /// A write of `id` is done (4.5; rule E): a stop begun is `effect`; an answer begun with
     /// no reply to come is `effect`, and its request `answered`. Anything else: nothing.
     pub(super) fn written(&mut self, id: &str) {
-        let Some(kind) = self.entries.get(id).filter(|e| e.state == EntryState::Begun).map(|e| e.kind) else { return };
+        let Some((kind, turn)) = self.entries.get(id).filter(|e| e.state == EntryState::Begun).map(|e| (e.kind, e.turn)) else { return };
         match kind {
-            EntryKind::Stop => self.end(id, EntryResult::Effect),
+            EntryKind::Stop => self.end_stops(turn.expect("a begun entry has its span")),
             EntryKind::Answer => {
                 let Some(seq) = self.open.iter().find(|(_, o)| o.answer.as_ref().is_some_and(|a| a.entry == id && !a.reply)).map(|(s, _)| *s) else { return };
                 self.end(id, EntryResult::Effect);
@@ -414,6 +418,16 @@ impl Core {
             EntryKind::Prompt | EntryKind::Close => return,
         }
         self.settled_something();
+    }
+
+    /// The evidence of span `turn`'s interrupt came (4.5): every stop of it that is begun,
+    /// the one that wrote the interrupt and those that joined it, ends `effect`.
+    pub(super) fn end_stops(&mut self, turn: u32) {
+        let this = Some(self.launch.generation);
+        let ids: Vec<String> = self.live.iter().map(|(_, _, id)| id).filter(|id| self.entries[*id].kind == EntryKind::Stop && self.entries[*id].state == EntryState::Begun && self.entries[*id].generation == this && self.entries[*id].turn == Some(turn)).cloned().collect();
+        for id in ids {
+            self.end(&id, EntryResult::Effect);
+        }
     }
 
     /// Every close entry of this start, to do or begun, ends `effect` with its `closed` row:

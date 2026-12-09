@@ -135,11 +135,10 @@ impl Core {
         if span.latest.as_deref().is_none_or(|l| l == h) {
             span.ended = Some(super::Ended { turn: h.to_owned(), how, usage, diff });
         }
-        // A stop begun for this span is `effect` at the end of the harness turn its interrupt
-        // named at the latest (4.5), never at another turn's of the same span.
-        let stop = span.interrupt.clone().filter(|_| span.interrupt_turn.as_deref().is_none_or(|t| t == h));
-        if let Some(i) = stop {
-            self.end_if_begun(&i, EntryResult::Effect);
+        // The stops begun for this span are `effect` at the end of the harness turn its
+        // interrupt named at the latest (4.5), never at another turn's of the same span.
+        if span.interrupt.is_some() && span.interrupt_turn.as_deref().is_none_or(|t| t == h) {
+            self.end_stops(span_turn);
         }
         // The turn the message is in ended and the model gave no output for it (4.4).
         if let Some(m) = self.message_in(h) {

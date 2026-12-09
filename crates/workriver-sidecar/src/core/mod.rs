@@ -205,7 +205,8 @@ struct Message {
 struct SpanState {
     turn: u32,
     /// The stop whose interrupt this sidecar wrote for it, and the harness turn it named:
-    /// at most one, as a span is one stop's object.
+    /// at most one, as a span is one stop's object. A stop that comes later joins it (its
+    /// entry begun in this span, no second write).
     interrupt: Option<String>,
     interrupt_turn: Option<String>,
     /// The latest harness turn that ran in it.
@@ -774,9 +775,9 @@ impl Core {
             return;
         }
         let Some(span) = self.span.take() else { return };
-        // A stop begun for it is `effect` at the span's end at the latest (4.5).
-        if let Some(i) = &span.interrupt {
-            self.end_if_begun(i, crate::file::EntryResult::Effect);
+        // The stops begun for it are `effect` at the span's end at the latest (4.5).
+        if span.interrupt.is_some() {
+            self.end_stops(span.turn);
         }
         let end = span.last_end();
         let how = if end.is_some_and(|e| e.how == crate::adapter::HarnessEnd::Interrupted) { TurnHow::Interrupted } else { TurnHow::Finished };

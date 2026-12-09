@@ -597,18 +597,35 @@ fn a_stop_takes_effect_when_the_interrupt_is_written() {
     assert!(matches!(&r.turn_ends()[..], [ToDaemon::TurnEnded { how: TurnHow::Finished, .. }]));
 }
 
+/// delivery.md section 5: a stop is `effect` "once begun, the first of two: the interrupt's
+/// write is done, or the turn has ended"; row 25: the second stop is `effect` at once "when
+/// the first's interrupt was written". Before that it joins the first's write: begun, no
+/// second interrupt, settled by the same evidence.
 #[test]
-fn a_second_stop_of_a_turn_is_effect_at_once() {
+fn a_second_stop_of_a_turn_joins_the_first_s_interrupt() {
     let mut r = Rig::new(1);
     r.up();
     r.harness(json!({"t": "started", "turn": "h1"}));
     r.give(vec![stop("order:s1", 1, 1)]);
     r.give(vec![stop("order:s2", 1, 1)]);
-    assert_eq!(r.states("order:s2"), vec!["effect"]);
+    assert_eq!(r.states("order:s2"), vec!["begun"], "the first's interrupt is not written yet");
+    assert_eq!(r.kept("order:s2"), Some(("begun".into(), Some(1), Some(1))));
     assert_eq!(stop_lines(&r).len(), 1);
     r.wrote("order:s1");
+    assert_eq!(r.states("order:s1"), vec!["begun", "effect"]);
+    assert_eq!(r.states("order:s2"), vec!["begun", "effect"]);
     r.give(vec![stop("order:s3", 1, 1)]);
     assert_eq!(r.states("order:s3"), vec!["effect"]);
+    assert_eq!(stop_lines(&r).len(), 1);
+    // The turn's end, before the write is done, is the evidence of both.
+    let mut r = Rig::new(1);
+    r.up();
+    r.harness(json!({"t": "started", "turn": "h1"}));
+    r.give(vec![stop("order:s1", 1, 1)]);
+    r.give(vec![stop("order:s2", 1, 1)]);
+    r.harness(json!({"t": "ended", "turn": "h1", "how": "interrupted"}));
+    assert_eq!(r.states("order:s1"), vec!["begun", "effect"]);
+    assert_eq!(r.states("order:s2"), vec!["begun", "effect"]);
     assert_eq!(stop_lines(&r).len(), 1);
 }
 
