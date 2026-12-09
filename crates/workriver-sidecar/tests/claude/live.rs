@@ -126,8 +126,12 @@ pub fn refused(f: &Value) -> Option<String> {
 }
 
 /// This place's own words that what the model is sent must not hold, each with what it is:
-/// the user's name, the home path, the host's name, the repository's folder name, the
-/// project's name. Read at run time; never written down. A word of two letters or fewer is
+/// the user's name and home (the password database's, [`super::account`]), the host's name,
+/// the repository's folder name, the project's name. Read at run time; never written down.
+/// What it does not hold: the user's full name or mail address (git's, the account's), the
+/// machine's ComputerName and LocalHostName (only `gethostname` is read), a user name of two
+/// letters or fewer; and it is searched for in the twin's request bodies only, not in their
+/// headers, nor in what a live run sends that a twin does not. A word of two letters or fewer is
 /// no word: it matches everywhere (a repository unpacked in `wr` matched the run's own
 /// `/tmp/wr-n30`).
 ///

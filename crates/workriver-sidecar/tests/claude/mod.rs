@@ -187,7 +187,10 @@ pub fn machine_names() -> Vec<(String, &'static str, bool)> {
 }
 
 /// What in `text` names a machine or looks like a secret. Empty when the text is fit for the
-/// public repository.
+/// public repository. What it does not look for: an IP address, an AWS account id, ARN or
+/// instance id, an AWS temporary key (`ASIA...`), a path under `/root`, `/opt` or `/tmp`, a
+/// mail address. Dumps are not committed; a dump copied back from another machine is read
+/// with that in mind.
 pub fn private(text: &str) -> Vec<String> {
     let mut found = Vec::new();
     for (name, placeholder, bounded) in machine_names() {
