@@ -7,7 +7,7 @@
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Stdio};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -172,13 +172,8 @@ impl Claude {
         rec: &Rec,
         args: &[String],
     ) -> Claude {
-        let mut cmd = Command::new(super::home::ruler());
-        cmd.arg("-p")
-            .arg(rule)
-            .arg(bin)
-            .args(args)
-            .current_dir(&h.project)
-            .env_clear();
+        let mut cmd = super::home::under(rule, bin);
+        cmd.args(args).current_dir(&h.project).env_clear();
         cmd.envs(env.iter().map(|(k, v)| (k, v)));
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -192,7 +187,7 @@ impl Claude {
                 Ok(())
             });
         }
-        let mut child = cmd.spawn().expect("sandbox-exec starts");
+        let mut child = cmd.spawn().expect("the binary starts under the rule");
         let pid = child.id();
         let shared = Arc::new((
             Mutex::new(Shared {

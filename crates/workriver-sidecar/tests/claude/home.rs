@@ -166,13 +166,28 @@ pub fn rule() -> String {
     )
 }
 
-/// The program that applies the rule. Only macOS has one here: on any other system a run of
-/// the binary is refused, never run without the rule.
-pub fn ruler() -> &'static str {
-    if !cfg!(target_os = "macos") {
+/// Whether the machine itself holds the rule: Linux, with `CLAUDE_MACHINE_RULE=1`, which only
+/// the run script of a throwaway machine sets after its firewall is up (n3-ec2). There, the
+/// user the tests run as reaches 127.0.0.1 and nothing else: no name lookup, no metadata
+/// service, no address outside; a connection is refused, not killed. `l0_preflight` shows it.
+pub fn machine_rule() -> bool {
+    cfg!(target_os = "linux") && std::env::var("CLAUDE_MACHINE_RULE").as_deref() == Ok("1")
+}
+
+/// `program` under `rule`: through `sandbox-exec` on macOS; as it is where the machine holds
+/// the rule ([`machine_rule`]). Anywhere else a run of the binary is refused, never run
+/// without a rule.
+pub fn under(rule: String, program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    if cfg!(target_os = "macos") {
+        let mut c = std::process::Command::new("/usr/bin/sandbox-exec");
+        c.arg("-p").arg(rule).arg(program);
+        c
+    } else if machine_rule() {
+        std::process::Command::new(program)
+    } else {
         super::point::broken(
-            "the rule (sandbox-exec) exists on macOS only: the real binary is not run here",
-        );
+            "no rule here: sandbox-exec is macOS's, and on Linux only a machine that holds the \
+             rule (CLAUDE_MACHINE_RULE=1, set by its run script) runs the real binary",
+        )
     }
-    "/usr/bin/sandbox-exec"
 }

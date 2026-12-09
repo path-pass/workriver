@@ -450,10 +450,7 @@ fn fr_can_use(req: &str, tool: &str, tool_use_id: &str, more: Value) -> Value {
 /// The rule's run of `/usr/bin/curl` with `args`: its exit code and signal.
 fn curl(h: &Home, args: &[&str]) -> (Option<i32>, Option<i32>) {
     use std::os::unix::process::ExitStatusExt;
-    let o = std::process::Command::new(claude::home::ruler())
-        .arg("-p")
-        .arg(claude::home::rule())
-        .arg("/usr/bin/curl")
+    let o = claude::home::under(claude::home::rule(), "/usr/bin/curl")
         .args(["-s", "-o", "/dev/null", "--max-time", "5"])
         .args(args)
         .env_clear()
@@ -4998,10 +4995,7 @@ fn init_of(frames: &[Value]) -> Option<&Value> {
 /// `curl` under the live rule with the proxy in its environment.
 fn curl_live(h: &Home, proxy: &Proxy, args: &[&str]) -> (Option<i32>, Option<i32>) {
     use std::os::unix::process::ExitStatusExt;
-    let o = std::process::Command::new(claude::home::ruler())
-        .arg("-p")
-        .arg(live::rule())
-        .arg("/usr/bin/curl")
+    let o = claude::home::under(live::rule(), "/usr/bin/curl")
         .args(["-s", "-o", "/dev/null", "--max-time", "10"])
         .args(args)
         .env_clear()
@@ -5020,7 +5014,9 @@ const L0_PROMPT: &str = "Reply with the single word OK.";
 /// L0, the preflight (plan 2.3). Given: first the control of the live rule: `curl` through the
 /// proxy to another host, directly to an address outside, and through the proxy to the API
 /// host; then the wrapper with the product's line and the model, one plain prompt. Expected:
-/// the other host refused, the direct connection killed, the API reached; `system/init` with
+/// the other host refused, the direct connection stopped (killed by `sandbox-exec` on macOS;
+/// refused where the machine holds the rule, which also refuses a name lookup and the
+/// metadata service), the API reached; `system/init` with
 /// `apiKeySource` `ANTHROPIC_API_KEY`, the version measured, the model asked; the turn completes.
 fn l0_preflight(case: &Case) {
     on_models(case, l0_run);
@@ -5033,6 +5029,15 @@ fn l0_run(case: &Case, model: &str) -> Result<Vec<Point>, Fallback> {
     let other = curl_live(&r.home, &r.proxy, &["https://example.com/"]);
     let direct = curl_live(&r.home, &r.proxy, &["--noproxy", "*", "https://192.0.2.1/"]);
     let api = curl_live(&r.home, &r.proxy, &["https://api.anthropic.com/"]);
+    let machine = claude::home::machine_rule();
+    let (lookup, imds) = if machine {
+        (
+            curl_live(&r.home, &r.proxy, &["--noproxy", "*", "https://example.com/"]),
+            curl_live(&r.home, &r.proxy, &["--noproxy", "*", "http://169.254.169.254/"]),
+        )
+    } else {
+        ((None, None), (None, None))
+    };
     let hosts_before = r.proxy.hosts();
     let n_before = hosts_before.len();
     let mut c = r.up(case, &line);
@@ -5058,6 +5063,9 @@ fn l0_run(case: &Case, model: &str) -> Result<Vec<Point>, Fallback> {
         other,
         direct,
         api,
+        machine,
+        lookup,
+        imds,
         hosts_before,
         hosts: r.proxy.hosts()[n_before..].to_vec(),
         hello,
@@ -5077,6 +5085,11 @@ struct L0 {
     other: (Option<i32>, Option<i32>),
     direct: (Option<i32>, Option<i32>),
     api: (Option<i32>, Option<i32>),
+    /// The machine holds the rule (Linux): a connection is refused, not killed.
+    machine: bool,
+    /// Where the machine holds the rule: a direct name lookup, and the metadata service.
+    lookup: (Option<i32>, Option<i32>),
+    imds: (Option<i32>, Option<i32>),
     hosts_before: Vec<(String, bool)>,
     hosts: Vec<(String, bool)>,
     hello: Option<Value>,
@@ -5106,11 +5119,20 @@ fn judge_l0(l: &L0) -> Vec<Point> {
         .map(|(h, _)| h)
         .collect();
     let init = l.init.as_ref();
+    // curl's codes: 6 a name not resolved, 7 a connection refused.
+    let control = Point::new("the live control: another host through the proxy refused, a direct connection stopped by the rule, the API host let through")
+        .part("another host refused by the proxy", Seen::is(Some(refused_other && l.other.0 != Some(0)), format!("{:?}", l.other)));
+    let control = if l.machine {
+        control
+            .part("a direct connection refused by the machine", Seen::eq(l.direct.0, 7))
+            .part("a direct name lookup fails", Seen::eq(l.lookup.0, 6))
+            .part("the metadata service refused", Seen::eq(l.imds.0, 7))
+    } else {
+        control.part("a direct connection killed", Seen::eq(l.direct.1, libc::SIGKILL))
+    }
+    .part("the API host reached", Seen::eq(l.api.0, 0));
     vec![
-        Point::new("the live control: another host through the proxy refused, a direct connection killed, the API host let through")
-            .part("another host refused by the proxy", Seen::is(Some(refused_other && l.other.0 != Some(0)), format!("{:?}", l.other)))
-            .part("a direct connection killed", Seen::eq(l.direct.1, libc::SIGKILL))
-            .part("the API host reached", Seen::eq(l.api.0, 0)),
+        control,
         Point::new("live preflight: system/init says the key is ANTHROPIC_API_KEY").part("apiKeySource", Seen::eq(init.map(|i| s_at(i, "/apiKeySource")), "ANTHROPIC_API_KEY")),
         Point::new("live: the binary the wrapper runs is the version measured").part("claude_code_version", Seen::eq(l.hello.as_ref().map(|h| s_at(h, "/response/response/claude_code_version")).filter(|v| !v.is_empty()).or(init.map(|i| s_at(i, "/claude_code_version"))), l.version.as_str())),
         Point::new("live: the model asked for is the one system/init names").part("model", Seen::eq(init.map(|i| s_at(i, "/model")), l.model.as_str())),
@@ -5124,6 +5146,9 @@ fn counter_l0() -> Vec<Counter> {
         other: (Some(56), None),
         direct: (None, Some(libc::SIGKILL)),
         api: (Some(0), None),
+        machine: false,
+        lookup: (None, None),
+        imds: (None, None),
         hosts_before: vec![("example.com".into(), false), (live::API.into(), true)],
         hosts: vec![("example.com".into(), false), (live::API.into(), true)]
             .into_iter()
@@ -5140,13 +5165,13 @@ fn counter_l0() -> Vec<Counter> {
         model: "m".into(),
         thinking: false,
     };
-    rows_of(
+    let mut rows = rows_of(
         "l0",
         base,
         judge_l0,
         vec![
             ch(
-                "the live control: another host through the proxy refused, a direct connection killed, the API host let through",
+                "the live control: another host through the proxy refused, a direct connection stopped by the rule, the API host let through",
                 "a direct connection ended another way",
                 NotFound,
                 |b: &mut L0| b.direct = (None, Some(libc::SIGTERM)),
@@ -5193,7 +5218,26 @@ fn counter_l0() -> Vec<Counter> {
                 |b: &mut L0| b.hosts.push(("example.org".into(), false)),
             ),
         ],
-    )
+    );
+    // Where the machine holds the rule (Linux): refused, not killed; no lookup, no metadata.
+    let machine = move || L0 {
+        machine: true,
+        direct: (Some(7), None),
+        lookup: (Some(6), None),
+        imds: (Some(7), None),
+        ..base()
+    };
+    rows.extend(rows_of(
+        "l0",
+        machine,
+        judge_l0,
+        vec![
+            ch("the live control: another host through the proxy refused, a direct connection stopped by the rule, the API host let through", "machine: a direct connection made", NotFound, |b: &mut L0| b.direct = (Some(0), None)),
+            ch("the live control: another host through the proxy refused, a direct connection stopped by the rule, the API host let through", "machine: a name resolved", NotFound, |b: &mut L0| b.lookup = (Some(0), None)),
+            ch("the live control: another host through the proxy refused, a direct connection stopped by the rule, the API host let through", "machine: the metadata service answered", NotFound, |b: &mut L0| b.imds = (Some(0), None)),
+        ],
+    ));
+    rows
 }
 
 // ---- L1 ---------------------------------------------------------------------------------------
@@ -5809,6 +5853,20 @@ fn counters() -> Vec<Counter> {
 /// as measured give the list's verdict through the case's own judge, and its frames otherwise
 /// give the other verdict it states. A point with no rows is marked baseline only in the list,
 /// and no row names a point the list does not have.
+/// The machine's proxy log (n3-ec2): one line a request, the host and whether it passed; a
+/// line of another shape is no host.
+#[test]
+fn the_machine_proxy_log_reads_host_and_verdict() {
+    let got = live::parse_log(b"api.anthropic.com\tyes\nexample.com\tno\nnot a line\n");
+    assert_eq!(
+        got,
+        vec![
+            ("api.anthropic.com".to_string(), true),
+            ("example.com".to_string(), false)
+        ]
+    );
+}
+
 #[test]
 fn every_case_can_fail() {
     use claude::expected::{Kind, VERSIONS};

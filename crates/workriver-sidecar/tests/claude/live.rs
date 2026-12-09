@@ -183,14 +183,23 @@ pub fn rule() -> String {
 }
 
 /// A CONNECT proxy on 127.0.0.1 that lets [`API`]`:443` through and refuses everything else.
+/// Where the machine holds the rule it is not this process's: the tests' user cannot reach the
+/// API, so the proxy runs as another user, set up by the machine (n3-ec2), and is named by
+/// `CLAUDE_LIVE_PROXY` (its URL) and `CLAUDE_LIVE_PROXY_LOG` (a file it appends a line
+/// `host<TAB>yes|no` to for each request: the host only).
 pub struct Proxy {
     pub port: u16,
     /// Each request's host, and whether it went through.
     pub log: Arc<Mutex<Vec<(String, bool)>>>,
+    /// The outside proxy's log and its length when this rig began.
+    file: Option<(std::path::PathBuf, u64)>,
 }
 
 impl Proxy {
     pub fn start() -> Proxy {
+        if super::home::machine_rule() {
+            return Proxy::outside();
+        }
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
         assert_ne!(port, 47820, "never the daemon's port");
@@ -204,7 +213,34 @@ impl Proxy {
                 });
             }
         });
-        Proxy { port, log }
+        Proxy {
+            port,
+            log,
+            file: None,
+        }
+    }
+
+    fn outside() -> Proxy {
+        let var = |v: &str| {
+            std::env::var(v).unwrap_or_else(|_| {
+                super::point::broken(format!("{v} is not set: the machine's proxy is named by it"))
+            })
+        };
+        let url = var("CLAUDE_LIVE_PROXY");
+        let port: u16 = url
+            .strip_prefix("http://127.0.0.1:")
+            .and_then(|p| p.trim_end_matches('/').parse().ok())
+            .unwrap_or_else(|| {
+                super::point::broken("CLAUDE_LIVE_PROXY must be http://127.0.0.1:<port>")
+            });
+        assert_ne!(port, 47820, "never the daemon's port");
+        let path = std::path::PathBuf::from(var("CLAUDE_LIVE_PROXY_LOG"));
+        let from = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        Proxy {
+            port,
+            log: Arc::default(),
+            file: Some((path, from)),
+        }
     }
 
     pub fn url(&self) -> String {
@@ -212,8 +248,24 @@ impl Proxy {
     }
 
     pub fn hosts(&self) -> Vec<(String, bool)> {
-        self.log.lock().unwrap().clone()
+        let Some((path, from)) = &self.file else {
+            return self.log.lock().unwrap().clone();
+        };
+        // Every read fails loudly: a log that cannot be read is no evidence of "no host".
+        let all = std::fs::read(path).unwrap_or_else(|e| {
+            super::point::broken(format!("the machine's proxy log cannot be read: {e}"))
+        });
+        parse_log(&all[(*from as usize).min(all.len())..])
     }
+}
+
+/// The outside proxy's lines, `host<TAB>yes|no`.
+pub fn parse_log(bytes: &[u8]) -> Vec<(String, bool)> {
+    String::from_utf8_lossy(bytes)
+        .lines()
+        .filter_map(|l| l.split_once('\t'))
+        .map(|(h, ok)| (h.to_string(), ok == "yes"))
+        .collect()
 }
 
 fn serve(mut s: TcpStream, log: &Mutex<Vec<(String, bool)>>) -> std::io::Result<()> {

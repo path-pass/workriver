@@ -1145,7 +1145,7 @@ const V2_1_340: &[Entry] = &[
     // MEASURED live, 2026-12-10, through the wrapper's key, on claude-haiku-5-5 (l0, l1, l2) and
     // claude-sonnet-5-5 (l4: on the small model two commands meant to be denied both ran, so
     // the case could not be made there). Run again only by the user's word: each costs prompts.
-    ("l0_preflight", "the live control: another host through the proxy refused, a direct connection killed, the API host let through", Found, Checked),
+    ("l0_preflight", "the live control: another host through the proxy refused, a direct connection stopped by the rule, the API host let through", Found, Checked),
     ("l0_preflight", "live preflight: system/init says the key is ANTHROPIC_API_KEY", Found, Checked),
     ("l0_preflight", "live: the binary the wrapper runs is the version measured", Found, Checked),
     ("l0_preflight", "live: the model asked for is the one system/init names", Found, Checked),
