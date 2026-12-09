@@ -212,11 +212,6 @@ pub trait Port: Backend {
     /// agent: written in the unit that applied the events.
     fn position(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Option<Position>, Fault>;
     fn put_position(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &AgentId, position: &Position) -> Result<(), Fault>;
-    /// The report of `agent`'s sidecar that its bindings ended on (sidecar.md 3.5), if any.
-    fn stuck(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Option<Stuck>, Fault>;
-    fn put_stuck(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &AgentId, stuck: &Stuck) -> Result<(), Fault>;
-    /// The streak of `agent`'s bindings ends: its row goes.
-    fn drop_stuck(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &AgentId) -> Result<(), Fault>;
     /// Calls `f` after every commit that changed one of these tables, outside the unit.
     fn watch(&self, own: Own, f: Box<dyn Fn() + Send + Sync>);
 }
@@ -235,35 +230,5 @@ impl Position {
     /// The `seq` this position gives in `file` of `generation`: 0 when it is of another.
     pub fn in_file(&self, generation: u32, file: &str) -> u64 {
         if self.generation == generation && self.file == file { self.seq } else { 0 }
-    }
-}
-
-/// A report of a sidecar that could not be applied, by its identity (its file, its
-/// generation and its `seq`, also when it is an outcome given again), and how many bindings
-/// in a row ended on it (sidecar.md 3.5). A local row, `agents`' own, beside the positions; a
-/// daemon's start keeps it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Stuck {
-    pub file: String,
-    pub generation: u32,
-    pub seq: u64,
-    pub bindings: u32,
-    pub error: String,
-}
-
-impl Stuck {
-    /// Bindings in a row that ended on one report before it is passed over.
-    pub const BINDINGS: u32 = 3;
-
-    /// Whether it is the report `seq` of `generation` in `file`.
-    pub fn is(&self, file: &str, generation: u32, seq: u64) -> bool {
-        self.file == file && self.generation == generation && self.seq == seq
-    }
-
-    /// Whether the report `seq` of `generation` in `file` is passed over when it comes: it is
-    /// the one three bindings in a row ended on. Another file's report at that `seq` is
-    /// another report.
-    pub fn holds(&self, file: &str, generation: u32, seq: u64) -> bool {
-        self.is(file, generation, seq) && self.bindings >= Stuck::BINDINGS
     }
 }

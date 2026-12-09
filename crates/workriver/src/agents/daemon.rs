@@ -557,10 +557,6 @@ where
             }
             Err(_) => {
                 tracing::error!("the agents' consumer panicked; its queue and memory are dropped and it begins again");
-                // sidecar.md 3.5: a report whose unit panicked is counted like one that failed.
-                if catch_unwind(AssertUnwindSafe(|| c.panicked(&agents))).is_err() {
-                    tracing::error!("the count of the report the consumer panicked on is not written");
-                }
                 consumer = None;
                 restart(shared, &agents, &mut pause);
             }

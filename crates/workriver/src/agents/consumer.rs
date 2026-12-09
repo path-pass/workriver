@@ -22,11 +22,9 @@
 //! A frame that cannot be applied yet is held, and the frames of its connection after it
 //! are held behind it, in order: the next pass ("rows changed", which every commit of the
 //! store's owners gives) tries them again. A connection with [`SHARE`] held is hung up: its
-//! sidecar says `hello` again and sends from the positions, which did not move. Every binding
-//! ends once, under its cause: normally (its connection's end, or a new `hello` that replaced
-//! it), or on a report, by a failure or a panic; one that ends on the same report of the same
-//! file three times in a row has that report passed over (`agent_stuck`, a row the daemon's
-//! start keeps).
+//! sidecar says `hello` again and sends from the positions, which did not move. A report that
+//! cannot be applied is a fault of ours: the failure is logged and ends its binding, the
+//! position does not move, and nothing counts or skips it.
 //!
 //! [`Consumer::handle`] is a plain function of one event; the daemon's thread
 //! ([`super::Daemon`]) is a loop around it, and the tests are the queue. Its memory is no
@@ -34,8 +32,7 @@
 //! generation and the binding's file) and the frames held for it; the child it holds for the
 //! row's generation or a spawn under way; a launch failure not yet written (a child's exit).
 //! The connections' map. The generations it found `starting` when it began and the agents
-//! whose row it could not read then. The action ids of the sweeps it asked. The report it is
-//! applying. A consumer begun again reads the rows and observes first.
+//! whose row it could not read then. The action ids of the sweeps it asked. A consumer begun again reads the rows and observes first.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, SystemTime};
@@ -157,10 +154,6 @@ pub struct Consumer {
     unsure: HashSet<(AgentId, u32)>,
     /// The agents whose row it could not read when it began.
     unreadable: HashSet<AgentId>,
-    /// The report of a bound sidecar it is applying now: the agent, its generation, its file
-    /// and the report's `seq`. A panic of its handling is counted on it
-    /// ([`Consumer::panicked`]).
-    applying: Option<(AgentId, u32, String, u64)>,
     /// The generations met `starting` in this consumer's life, whose launch timer it asked for
     /// (sidecar.md 2.7: once per generation, when first met).
     met: HashSet<(AgentId, u32)>,
@@ -208,18 +201,6 @@ impl Consumer {
         }
         c.pass(ag, &mut out);
         Ok((c, out))
-    }
-
-    /// The daemon's loop caught a panic of this consumer's handling (runtime.md 12.7), before it
-    /// lets the consumer go: a binding that ended on a report by a panic is counted as one
-    /// that ended on it by a failure (sidecar.md 3.5).
-    pub fn panicked<B>(&self, ag: &Agents<'_, B>)
-    where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
-    {
-        if let Some((agent, generation, file, seq)) = &self.applying {
-            self.ended_on(ag, agent, file, *generation, *seq, &Error::Invalid("the daemon's consumer panicked as it applied it".into()));
-        }
     }
 
     /// The connection bound now for `agent`, and its generation.
@@ -291,7 +272,6 @@ impl Consumer {
                 let Some(e) = self.agents.get_mut(&agent).filter(|e| e.bound.as_ref().map(|b| b.conn) == Some(conn)) else { return out };
                 e.bound = None;
                 e.held.clear();
-                self.ended_normally(ag, &agent);
                 let r = self.observe(ag, &agent, &mut out);
                 self.failed(ag, &agent, r, &mut out);
                 self.retire(ag, &agent);
@@ -436,58 +416,12 @@ impl Consumer {
         tracing::warn!(agent = %agent, error = %e, "an event of the agent failed; its binding is ended and it is observed again");
         out.failures.push(format!("{agent}: {e}"));
         let entry = self.entry(agent);
-        let ended_on = entry.bound.as_ref().zip(entry.held.front()).and_then(|(b, f)| Some((b.generation, b.file.clone(), seam::position(f)?)));
-        if let Some((generation, file, seq)) = ended_on {
-            self.ended_on(ag, agent, &file, generation, seq, &e);
-        }
-        let entry = self.entry(agent);
         entry.held.clear();
         if let Some(b) = entry.bound.take() {
             self.conns.remove(&b.conn);
             ag.runtime.hang_up(b.conn);
         }
         out.deadlines.push(agent.clone());
-    }
-
-    /// A binding of `agent` ended on the report `seq` of `generation` in `file` (sidecar.md
-    /// 3.5), by a failure or a panic: the count of bindings in a row that ended on that report
-    /// (its identity, whether or not it would move a position), a row that a daemon's start
-    /// keeps. A failure to write it is logged; the next binding that ends on it counts again.
-    fn ended_on<B>(&self, ag: &Agents<'_, B>, agent: &AgentId, file: &str, generation: u32, seq: u64, e: &Error)
-    where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
-    {
-        let r = ag.b.write(|unit| {
-            let was = ag.b.stuck(O, B::view(unit), agent)?;
-            let bindings = match was {
-                Some(s) if s.is(file, generation, seq) => s.bindings.saturating_add(1),
-                _ => 1,
-            };
-            ag.b.put_stuck(O, unit, agent, &Stuck { file: file.to_string(), generation, seq, bindings, error: e.to_string() })?;
-            Ok::<_, Error>(bindings)
-        });
-        match r {
-            Ok(n) if n >= Stuck::BINDINGS => tracing::error!(agent = %agent, generation, seq, error = %e, "a report of the agent's sidecar cannot be applied: it is passed over from now on"),
-            Ok(_) => {}
-            Err(f) => tracing::warn!(agent = %agent, seq, error = %f, "the count of bindings ended on one report is not written"),
-        }
-    }
-
-    /// A binding of `agent` ended normally (its connection ended, nothing failed): it breaks the
-    /// streak of bindings that ended on one report, unless that report is already passed over.
-    fn ended_normally<B>(&self, ag: &Agents<'_, B>, agent: &AgentId)
-    where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
-    {
-        let r = ag.b.write(|unit| {
-            if ag.b.stuck(O, B::view(unit), agent)?.is_some_and(|s| s.bindings < Stuck::BINDINGS) {
-                ag.b.drop_stuck(O, unit, agent)?;
-            }
-            Ok::<_, Error>(())
-        });
-        if let Err(e) = r {
-            tracing::warn!(agent = %agent, error = %e, "the end of a streak of failed bindings is not written");
-        }
     }
 
     /// S1: a `hello` of a protocol this daemon does not speak is refused first (sidecar.md 3.2:
@@ -573,7 +507,6 @@ impl Consumer {
         if let Some(old) = e.bound.take() {
             self.conns.remove(&old.conn);
             ag.runtime.hang_up(old.conn);
-            self.ended_normally(ag, id);
         }
         let given = ag.b.read(|view| Ok::<_, Step>((ag.delivery.given(view, id)?, at(ag, view, &a.id, generation, &hello.file)?)));
         let (given, after) = match given {
@@ -586,8 +519,7 @@ impl Consumer {
         self.entry(id).bound = Some(Binding { conn, generation, file: hello.file.clone() });
         self.conns.insert(conn, id.clone());
         ag.runtime.publish(conn, seam::give(&given));
-        // sidecar.md 3.5: the cursor is always given, from its position; a report three bindings ended on is passed over when it comes
-        // ([`Consumer::apply`]), so a close is taken and its outcome applied all the same.
+        // sidecar.md 3.5: the cursor is always given, from its position.
         ag.runtime.publish(conn, FromDaemon::Events { after });
         Ok(())
     }
@@ -616,10 +548,7 @@ impl Consumer {
     {
         while let Some(frame) = self.entry(id).held.front().cloned() {
             let Some(b) = self.agents.get(id).and_then(|e| e.bound.clone()) else { return Ok(()) };
-            self.applying = seam::position(&frame).map(|s| (id.clone(), b.generation, b.file.clone(), s));
-            let applied = self.apply(ag, id, b.generation, &b.file, &frame);
-            self.applying = None;
-            applied?;
+            self.apply(ag, id, b.generation, &b.file, &frame)?;
             self.entry(id).held.pop_front();
         }
         Ok(())
@@ -632,8 +561,7 @@ impl Consumer {
     /// none. A frame of a generation the row has left is refused and the binding ends, before
     /// any other exit and in the unit that writes; one after the close is accounted for is
     /// evidence of nothing of the agent, and what it states of a delivery is taken as any
-    /// other (R6). The report three bindings in a row ended on is passed over: not applied,
-    /// the position moved past it.
+    /// other (R6).
     fn apply<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, generation: u32, file: &str, frame: &Decoded<ToDaemon>) -> Result<(), Step>
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
@@ -665,13 +593,6 @@ impl Consumer {
         };
         if a.generation != generation {
             return Err(left());
-        }
-        if let Some(s) = seq
-            && ag.b.read(|view| Ok::<_, Error>(ag.b.stuck(O, view, id)?))?.is_some_and(|st| st.holds(file, generation, s))
-        {
-            tracing::warn!(agent = %id, generation, seq = s, "a report of the agent's sidecar is passed over: three bindings ended on it");
-            ag.b.write(|unit| moved(unit))?;
-            return Ok(());
         }
         if ag.b.read(|view| Ok::<_, Error>(applied(view)?))? {
             return Ok(());

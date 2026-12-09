@@ -676,29 +676,16 @@ other. An entry's `reason`, and `unusable`'s, is text to the data service.
   notice at or below the position is dropped silently.
 - **A notice that runtime.md 12.3's conditions refuse moves the position all the same**: it was read
   and decided; only a unit that failed leaves the position behind.
-- **A unit that fails every time** (not a passing store fault) would drop the binding,
-  bind again and replay the same notice without end. A binding that ends on a report counts
-  one by that report's `seq`, and so does a panic while it is applied; a binding that
-  ends normally breaks the
-  streak, and so does a binding a later `hello` replaced, once that `hello` is taken. Each
-  binding ends once, under one of these causes. The count is a row, `agent_stuck`
-  ([data.md](data.md) 6.1), not the consumer's memory, and a restart of the data service
-  keeps it. From the third binding in a row on the same `seq` of the same start in the
-  same file, **that one report is passed over**: it is not applied and the position moves
-  past it, as for a refused notice above.
-  Everything else of that sidecar is applied: its events are still asked for and its
-  entries are recorded. The agent shows "a report of its sidecar cannot
-  be applied" with the `seq` and the error while that start is the present one and
-  its close is not accounted for. What the report said is not applied and is not made up;
-  the user can close the agent.
+- **A report that cannot be applied is a fault of ours**: the failure is logged and ends
+  the binding, the position does not move, and the report comes again at the next binding;
+  nothing counts or skips it.
 - **A `hello` whose `file` is not the one a position names** is of a file that replaced
   it: the position is at the new file's beginning, and every row of the start in it is
   applied above 0. What the lost rows said is not known and is not made up. A `hello` of
   the same file with a `head` below a position changes nothing: its rows up to the position
   were applied. (The agent's note "its output file was replaced" is not built yet.)
 - **A live frame of a start the row has left ends its binding**, before any other
-  exit (a report already applied, or one passed over) and again in every unit that moves a
-  position.
+  exit (a report already applied) and again in every unit that moves a position.
 - At a binding the consumer reads the position in this `hello`'s file and publishes
   `give`, then, always, `events {after}` from it.
 - **`hello` is a snapshot and replay is history, and they agree by runtime.md 12.3's rows**: the row

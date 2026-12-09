@@ -713,13 +713,9 @@ between them.
 
    **A handling that fails** (a store fault) is logged; the consumer ends that agent's
    binding, sets its deadline and goes on with the next event, so the others are still
-   handled. A binding that ended on a report is counted by that report's `seq` in a row (`agent_stuck`, [data.md](data.md) 6.1); a panic while it
-   is applied counts too, and a binding that ends normally breaks the streak. From the third
-   in a row on the same `seq`, that one report is passed over (not applied, the notices'
-   position moved past it), live or replayed, and the agent shows it; everything else of
-   that sidecar is applied, its entries included, and a close's outcome is recorded. The data
-   service's start keeps the row (sidecar.md 3.5). **A consumer that panics** is 12.7's
-   row: the same path as a restart of the data service, after the panic is counted.
+   handled. A report that cannot be applied is a fault of ours: so logged, its binding
+   ended, its position not moved; nothing counts or skips it (sidecar.md 3.5). **A consumer
+   that panics** is 12.7's row: the same path as a restart of the data service.
 
    An agent's row has two kinds of columns:
 
@@ -986,7 +982,7 @@ every `hello` brings a `give` with all that is not ended.
 | The harness, while its sidecar lives | The file, the connection and the lock | The sidecar settles what was tied to that process and states it, then `state stopped` (12.3), releases its lock and exits |
 | The sidecar alone | The agent's file | It does not come back: a dead sidecar is a dead start ([sidecar.md](sidecar.md) section 1). As the row above |
 | The sidecar, between beginning a close and reporting `closed` | The close not ended; the instance lock free | On `dead` the pass reads a close that is not ended of a dead start and orders the marker sweep under the close's id, again at every connection while owed. Its `Swept` ends the close and accounts for it by 12.2, in one unit |
-| The consumer, by a panic while it handles an event | The rows; the machine services, their sidecars and connections | **A restart of the data service without the process ending.** The panic is caught at the loop. The queue and the consumer's memory are dropped whole, every machine's connection is ended, which ends every binding ([services.md](services.md) 5.3), and a new consumer begins as at the data service's start: it reads the rows, each machine's connection begins with a look, and each sidecar's `hello` binds anew and gets its `give`. The events that were in the queue are in the agents' files. `Needs:` the store lock remains usable after the panic. Otherwise the data service ends. A panic that comes again is a fault to show: the consumer begins again after a growing pause (N2 sets it). A panic while a report is applied counts, before the consumer is dropped, as a binding that ended on that report (`agent_stuck`, 12.1): the third in a row on it is passed over |
+| The consumer, by a panic while it handles an event | The rows; the machine services, their sidecars and connections | **A restart of the data service without the process ending.** The panic is caught at the loop. The queue and the consumer's memory are dropped whole, every machine's connection is ended, which ends every binding ([services.md](services.md) 5.3), and a new consumer begins as at the data service's start: it reads the rows, each machine's connection begins with a look, and each sidecar's `hello` binds anew and gets its `give`. The events that were in the queue are in the agents' files. `Needs:` the store lock remains usable after the panic. Otherwise the data service ends. A panic that comes again is a fault to show: the consumer begins again after a growing pause (N2 sets it) |
 | The connection only | Both sides live | A later `hello` takes the binding (12.3) and gets its `give`; meanwhile the sidecar goes on with what its file has |
 | A machine's connection only | The machine service, its sidecars and harnesses | The bindings it carried are gone; nothing else changes ([services.md](services.md) 6.3). When it is back: a look, what is owed, kept commands in order, output from its position (5.3) |
 

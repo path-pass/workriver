@@ -235,16 +235,14 @@ impl T {
         }
     }
 
-    /// One event handled as the daemon's loop handles it: a panic is caught, the consumer
-    /// told what it was doing (`Consumer::panicked`), every connection hung up and a new
-    /// consumer begun (runtime.md 12.7).
+    /// One event handled as the daemon's loop handles it: a panic is caught, every connection
+    /// hung up and a new consumer begun (runtime.md 12.7).
     pub fn handle(&self, e: Event) {
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.consumer.borrow_mut().handle(&self.ag(), e)));
         match r {
             Ok(h) => self.after(h),
             Err(_) => {
                 self.panics.set(self.panics.get() + 1);
-                self.consumer.borrow().panicked(&self.ag());
                 self.restart_quiet();
             }
         }

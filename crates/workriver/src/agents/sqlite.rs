@@ -9,7 +9,7 @@ use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResu
 use workriver_store::{Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
-use super::store::{Agent, AgentState, By, Harness, Own, Port, Position, Reminder, Start, Stuck};
+use super::store::{Agent, AgentState, By, Harness, Own, Port, Position, Reminder, Start};
 use crate::access::Role;
 use crate::ids::{AgentId, IntentId, MachineId, ProjectId, TaskId};
 
@@ -57,8 +57,7 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
          CREATE TABLE reminder(
             subject_id TEXT NOT NULL, kind TEXT NOT NULL, stage INTEGER NOT NULL, idle_since TEXT NOT NULL,
             created_at TEXT NOT NULL, PRIMARY KEY (subject_id, kind, stage, idle_since));
-         CREATE TABLE agent_position(agent_id TEXT NOT NULL PRIMARY KEY, generation INTEGER NOT NULL, file TEXT NOT NULL, seq INTEGER NOT NULL);
-         CREATE TABLE agent_stuck(agent_id TEXT NOT NULL PRIMARY KEY, file TEXT NOT NULL, generation INTEGER NOT NULL, seq INTEGER NOT NULL, bindings INTEGER NOT NULL, error TEXT NOT NULL);",
+         CREATE TABLE agent_position(agent_id TEXT NOT NULL PRIMARY KEY, generation INTEGER NOT NULL, file TEXT NOT NULL, seq INTEGER NOT NULL);",
     )
 }
 
@@ -496,35 +495,6 @@ impl Port for Sqlite {
             )
             .and_then(|mut st| st.execute(params![agent.as_str(), p.generation, p.file, seq]))
             .map_err(fault)?;
-        Ok(())
-    }
-
-    fn stuck(&self, _: Own, view: &View<'_>, agent: &AgentId) -> Result<Option<Stuck>, Fault> {
-        view.conn()
-            .prepare_cached("SELECT file, generation, seq, bindings, error FROM agent_stuck WHERE agent_id = ?1")
-            .and_then(|mut st| st.query_row(params![agent.as_str()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?, r.get::<_, String>(4)?))).optional())
-            .map_err(fault)?
-            .map(|(file, g, s, b, error)| {
-                let bad = |what| broken("agent_stuck", what);
-                Ok(Stuck { file, generation: u32::try_from(g).map_err(|_| bad("a generation"))?, seq: u64::try_from(s).map_err(|_| bad("a seq"))?, bindings: u32::try_from(b).map_err(|_| bad("a count"))?, error })
-            })
-            .transpose()
-    }
-
-    fn put_stuck(&self, _: Own, unit: &mut Unit<'_>, agent: &AgentId, s: &Stuck) -> Result<(), Fault> {
-        let seq = i64::try_from(s.seq).map_err(|_| Fault::new(FaultKind::Refused, format!("an event position {} past what is stored", s.seq)))?;
-        unit.conn()
-            .prepare_cached(
-                "INSERT INTO agent_stuck(agent_id, file, generation, seq, bindings, error) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-                 ON CONFLICT(agent_id) DO UPDATE SET file = excluded.file, generation = excluded.generation, seq = excluded.seq, bindings = excluded.bindings, error = excluded.error",
-            )
-            .and_then(|mut st| st.execute(params![agent.as_str(), s.file, s.generation, seq, s.bindings, s.error]))
-            .map_err(fault)?;
-        Ok(())
-    }
-
-    fn drop_stuck(&self, _: Own, unit: &mut Unit<'_>, agent: &AgentId) -> Result<(), Fault> {
-        unit.conn().prepare_cached("DELETE FROM agent_stuck WHERE agent_id = ?1").and_then(|mut st| st.execute(params![agent.as_str()])).map_err(fault)?;
         Ok(())
     }
 

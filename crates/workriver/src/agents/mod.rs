@@ -58,7 +58,7 @@ use std::time::{Duration, SystemTime};
 pub use consumer::{Consumer, Handled, PASS_AGAIN};
 pub use daemon::{Daemon, Handle, Queue, SHARE, Timings};
 pub use runtime::{ActionId, ChildId, CloseOutcome, Conn, DirSeen, Entry, Event, Fail, Found, Killed, Launch, ListedAs, Listed, Listing, Observed, Process, ProcessOutcome, Runtime, Seen, SeenBy, SweepTarget, Swept};
-pub use store::{Agent, AgentState, By, Harness, Position, Reminder, Start, Stuck};
+pub use store::{Agent, AgentState, By, Harness, Position, Reminder, Start};
 
 use store::{Own, Port};
 use workriver_chat::{Chat, ChatStore};
@@ -1100,18 +1100,6 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
         let record = workriver_chat::RecordRef { kind: "agent".into(), id: a.id.to_string() };
         routed.post(self.chat, unit, &by, place.clone(), text, Some(record))?;
         Ok(())
-    }
-
-    /// "A report of its sidecar cannot be applied" (sidecar.md 3.5): the report three bindings
-    /// in a row of its present generation ended on, with the seq and the error, which is passed
-    /// over; while that generation is the row's and its close is not accounted for. None
-    /// otherwise.
-    pub fn stuck(&self, id: &AgentId) -> Result<Option<Stuck>, Error> {
-        self.b.read(|view| {
-            let Some(s) = self.b.stuck(O, view, id)? else { return Ok(None) };
-            let Some(a) = self.b.agent(O, view, id)? else { return Ok(None) };
-            Ok((s.generation == a.generation && !a.accounted() && s.bindings >= Stuck::BINDINGS).then_some(s))
-        })
     }
 
     // --- the list (sidecar.md 6.3) ---

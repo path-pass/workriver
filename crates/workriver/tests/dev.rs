@@ -605,9 +605,9 @@ fn records(c: &rusqlite::Connection) -> Vec<String> {
 }
 
 /// The tables that are not the records the generator makes, and never were among those
-/// digested: the store's own (`meta`), a process's memory of its sidecars (positions and
-/// streaks), the tokens (secrets drawn at random) and the test stand's flags.
-const NOT_RECORDS: &[&str] = &["agent_position", "agent_stuck", "meta", "stand_flag", "token"];
+/// digested: the store's own (`meta`), a process's memory of its sidecars (positions), the
+/// tokens (secrets drawn at random) and the test stand's flags.
+const NOT_RECORDS: &[&str] = &["agent_position", "meta", "stand_flag", "token"];
 
 /// What [`earlier_rows`] leaves out: the kinds of records the generator came to write after
 /// the rows it pins were made, and the columns added since. A slice that adds a kind adds

@@ -754,40 +754,6 @@ fn a_hello_that_does_not_state_the_fact_empties_it() {
     assert_eq!(t.agent(&x).unusable_reason, None, "what a hello states is what holds");
 }
 
-// ---- a report that cannot be applied -------------------------------------------------------
-
-#[test]
-fn after_three_bindings_end_on_one_seq_the_report_is_passed_over_and_shown_also_after_a_restart() {
-    let t = up();
-    let x = t.x();
-    let at = t.position(&x);
-    refusal_that_fails(&t);
-    assert_eq!(t.position(&x), at);
-    for _ in 0..2 {
-        t.connect(&x);
-        t.run();
-    }
-    assert_eq!(t.failures.borrow().len(), 3, "three bindings ended on that seq");
-    let stuck: (i64, i64, String) = t.k.w.n.raw().query_row("SELECT seq, bindings, error FROM agent_stuck WHERE agent_id = ?1", [x.as_str()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
-    assert!(stuck.0 as u64 > at.map_or(0, |(_, s)| s) && stuck.1 == 3, "the count is a row: {stuck:?}");
-    let events = |t: &T| t.published.borrow().iter().filter(|(a, f)| *a == x && matches!(f, p::FromDaemon::Events { .. })).count();
-    let asked = events(&t);
-    t.connect(&x);
-    t.run();
-    assert_eq!(events(&t), asked + 1, "the cursor is given on a fourth binding");
-    assert!(t.consumer.borrow().bound(&x).is_some(), "the binding stands");
-    assert_eq!(t.failures.borrow().len(), 3, "and the one report is not applied");
-    assert!(!quota_told(&t), "what it reported is not made up");
-    let report = t.ag().stuck(&x).unwrap().expect("the agent shows the report");
-    assert!(report.error.contains("a write that fails every time"), "{report:?}");
-    // The row is kept across a daemon's start: nothing is tried again.
-    t.restart();
-    t.connect(&x);
-    t.run();
-    assert_eq!(t.failures.borrow().len(), 3);
-    assert!(t.ag().stuck(&x).unwrap().is_some(), "still shown");
-}
-
 // ---- delivery.md 4.1's reasons at arrival --------------------------------------------------
 
 // ---- round 2: what is owed is every delivery whose object the rows show gone ----------------
@@ -944,78 +910,6 @@ fn the_unit_that_accounts_for_a_start_ends_every_close_of_it_effect() {
 
 // ---- round 2: one unit per thing, bounded ---------------------------------------------------
 
-// ---- round 2: the stuck report --------------------------------------------------------------
-
-/// `x`'s report that its harness cannot be used for its quota cannot be applied (its post
-/// fails every time), the harness usable again after it, and the sidecar does not connect again
-/// by itself. A `hello` states the harness usable then, so it is not the report: the report is
-/// an event, as an `entry` has no position.
-fn refusal_that_fails(t: &T) {
-    let x = t.x();
-    t.cars.borrow_mut().get_mut(&x).unwrap().reconnects = false;
-    t.k.w.n.raw().execute_batch("CREATE TRIGGER permanent BEFORE INSERT ON message WHEN NEW.text LIKE '%out of quota%' BEGIN SELECT RAISE(ABORT, 'a write that fails every time'); END").unwrap();
-    t.line(&x, json!({"t": "unusable", "reason": "quota"}));
-    t.line(&x, json!({"t": "usable"}));
-}
-
-/// Whether the report of `refusal_that_fails` was applied: its post is there.
-fn quota_told(t: &T) -> bool {
-    t.k.w.n.raw().query_row("SELECT count(*) FROM message WHERE text LIKE '%out of quota%'", [], |r| r.get::<_, i64>(0)).unwrap() == 1
-}
-
-/// `x`'s binding ends normally: bound, and its connection gone before anything is sent.
-fn binding_ends_normally(t: &T) {
-    let x = t.x();
-    t.connect(&x);
-    t.collect();
-    let e = t.queue.borrow_mut().pop_front().expect("its hello");
-    t.handle(e);
-    t.m.out.lock().unwrap().clear();
-    let conn = t.consumer.borrow().bound(&x).expect("bound").0;
-    {
-        let mut cars = t.cars.borrow_mut();
-        let car = cars.get_mut(&x).unwrap();
-        car.conn = None;
-        car.r.step(Input::Disconnected);
-    }
-    t.tell(Event::Disconnected { conn });
-    t.run();
-}
-
-#[test]
-fn a_binding_that_ends_normally_breaks_the_streak() {
-    let t = up();
-    let x = t.x();
-    refusal_that_fails(&t);
-    for _ in 0..2 {
-        binding_ends_normally(&t);
-        t.connect(&x);
-        t.run();
-    }
-    assert_eq!(t.failures.borrow().len(), 3);
-    assert!(t.ag().stuck(&x).unwrap().is_none(), "three, but not in a row");
-    t.connect(&x);
-    t.run();
-    assert_eq!(t.failures.borrow().len(), 4, "the report is tried again");
-}
-
-#[test]
-fn a_report_passed_over_does_not_close_the_way_of_a_close() {
-    let t = up();
-    let x = t.x();
-    refusal_that_fails(&t);
-    for _ in 0..3 {
-        t.connect(&x);
-        t.run();
-    }
-    assert_eq!(t.failures.borrow().len(), 3);
-    assert!(t.consumer.borrow().bound(&x).is_some(), "the fourth binding stands");
-    let _ = t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
-    t.run();
-    assert_eq!(t.state(&close_of(&t, &x)).0, State::Effect, "the close is taken and carried out");
-    assert!(t.agent(&x).accounted(), "and its outcome recorded");
-}
-
 /// An `entry` has no position: one whose unit panics ends its binding, and the sidecar states
 /// it again at its next `hello` (delivery.md R6), until it is recorded.
 #[test]
@@ -1029,7 +923,6 @@ fn an_entry_whose_unit_panics_ends_its_binding_and_is_stated_again_at_the_next_h
     let a = t.order(&manager, g, Order::Answer { request: 99 });
     assert_eq!(t.panics.get(), 2, "two bindings ended on it by a panic");
     assert_eq!(t.state(&a).0, State::NotDone, "a later hello's statement is recorded");
-    assert!(t.ag().stuck(&manager).unwrap().is_none(), "an entry is no report of a position");
 }
 
 /// A manager closed by `by` at its present start, its close carried out to `effect` (the
@@ -1111,15 +1004,6 @@ fn position(t: &T, a: &AgentId) -> Option<(String, i64)> {
     node::store::position(&t.k.w.n.raw(), a.as_str())
 }
 
-/// The file identity `a`'s sidecar gave in its first `hello`.
-fn file_of(t: &T, a: &AgentId) -> String {
-    t.rig(a, |r| r.sent.iter().find_map(|f| match f {
-        ToDaemon::Hello(h) => Some(h.file.clone()),
-        _ => None,
-    }))
-    .expect("a hello was sent")
-}
-
 // T1: a dead generation whose file was not read to its end is owed.
 
 /// Not a cancellation: a stopped worker's file read to its end, its waiting message goes on
@@ -1157,27 +1041,6 @@ fn a_hello_of_the_same_file_writes_no_position() {
     let before = position(&t, &x);
     hello_again(&t, &x, agents::Conn(8010), 5, None);
     assert_eq!(position(&t, &x), before);
-}
-
-/// The report passed over is a report of one file: another file's report at the same `seq` is
-/// another report, and applied.
-#[test]
-fn a_replacement_file_s_report_at_the_old_stuck_seq_is_applied() {
-    let t = up();
-    let a = t.x();
-    refusal_that_fails(&t);
-    for _ in 0..3 {
-        t.connect(&a);
-        t.run();
-    }
-    let stuck = t.ag().stuck(&a).unwrap().unwrap();
-    assert!(stuck.seq > 1);
-    t.k.w.n.raw().execute_batch("DROP TRIGGER permanent").unwrap();
-    let conn = agents::Conn(9001);
-    hello_again(&t, &a, conn, 0, Some("replacement"));
-    t.handle(Event::Frame { conn, frame: Decoded::Known(ToDaemon::Unusable { seq: stuck.seq, reason: "quota".into(), text: None }) });
-    assert_eq!(position(&t, &a), Some(("replacement".to_string(), stuck.seq as i64)));
-    assert_eq!(t.agent(&a).unusable_reason.as_deref(), Some("quota"), "the replacement's report, not the old refusal");
 }
 
 #[test]
@@ -1221,32 +1084,6 @@ fn a_quota_report_of_a_harness_with_no_row_here_is_a_fault() {
     assert!(position(&t, &x).is_none_or(|p| p.1 < 100), "the position stays before the frame");
 }
 
-// T3: every binding ends once, under its cause.
-
-#[test]
-fn a_clean_binding_a_new_hello_replaces_breaks_the_streak() {
-    let t = up();
-    let a = t.x();
-    refusal_that_fails(&t);
-    t.connect(&a);
-    t.run();
-    assert_eq!(t.failures.borrow().len(), 2);
-    // A healthy binding between the failures, replaced by the next hello before it replays.
-    hello_again(&t, &a, agents::Conn(8120), 100, None);
-    assert!(t.consumer.borrow().bound(&a).is_some());
-    let conn = agents::Conn(8121);
-    hello_again(&t, &a, conn, 100, None);
-    t.handle(Event::Disconnected { conn: agents::Conn(8120) });
-    let frame = t.rig(&a, |r| r.sent.iter().rev().find(|f| matches!(f, ToDaemon::Unusable { .. })).unwrap().clone());
-    t.handle(Event::Frame { conn, frame: Decoded::Known(frame.clone()) });
-    assert_eq!(t.failures.borrow().len(), 3);
-    t.k.w.n.raw().execute_batch("DROP TRIGGER permanent").unwrap();
-    let conn = agents::Conn(8122);
-    hello_again(&t, &a, conn, 100, None);
-    t.handle(Event::Frame { conn, frame: Decoded::Known(frame) });
-    assert!(quota_told(&t), "two failures, a clean binding, one failure: the report is applied");
-}
-
 // T4: a pass runs again only while something can advance; what is owed is read by seeks.
 
 // Controls the reviewer ran (passing at the review): kept as guards.
@@ -1284,55 +1121,6 @@ fn an_applied_frame_of_a_generation_the_row_has_left_ends_its_binding() {
     t.k.w.n.raw().execute("UPDATE agent SET generation = 2, state = 'starting' WHERE id = ?1", [x.as_str()]).unwrap();
     t.handle(Event::Frame { conn, frame });
     assert!(t.consumer.borrow().bound(&x).is_none(), "the binding of generation 1 is ended");
-}
-
-/// The report passed over, on a binding of a generation the row has left: the binding ends
-/// and no position is written.
-#[test]
-fn a_report_passed_over_of_a_generation_the_row_has_left_ends_its_binding_and_moves_nothing() {
-    let t = up();
-    let a = t.x();
-    refusal_that_fails(&t);
-    for _ in 0..3 {
-        t.connect(&a);
-        t.run();
-    }
-    let stuck = t.ag().stuck(&a).unwrap().unwrap();
-    let frame = t.rig(&a, |r| r.sent.iter().rev().find(|f| matches!(f, ToDaemon::Unusable { .. })).unwrap().clone());
-    let conn = agents::Conn(9100);
-    hello_again(&t, &a, conn, 100, None);
-    let before = position(&t, &a);
-    t.k.w.n.raw().execute("UPDATE agent SET generation = 2, state = 'starting' WHERE id = ?1", [a.as_str()]).unwrap();
-    assert_eq!(frame.seq(), Some(stuck.seq));
-    t.handle(Event::Frame { conn, frame: Decoded::Known(frame) });
-    assert!(t.consumer.borrow().bound(&a).is_none());
-    assert_eq!(position(&t, &a), before);
-}
-
-/// A `hello` taken by the rules ends the binding it replaces, normally, before its own units
-/// run: when the next of them fails, that binding is not ended again, nor counted on a report.
-#[test]
-fn a_hello_that_fails_after_it_was_taken_has_ended_the_binding_it_replaced_normally() {
-    let t = up();
-    let x = t.x();
-    let g = t.agent(&x).generation;
-    let old = t.consumer.borrow().bound(&x).unwrap().0;
-    // No sidecar of the test comes back on its own: only the `hello` below ends a binding.
-    t.cars.borrow_mut().get_mut(&x).unwrap().reconnects = false;
-    t.k.w.n.raw().execute("INSERT INTO agent_stuck(agent_id, file, generation, seq, bindings, error) VALUES (?1, ?2, ?3, 7, 2, 'two before')", workriver_store::rusqlite::params![x.as_str(), file_of(&t, &x), g]).unwrap();
-    let _ = t.ag().close(&t.crew.team.tl, &x, g).unwrap();
-    // The read after the hello's unit (what to give, and from where) fails.
-    t.k.w.n.raw().execute_batch("ALTER TABLE agent_position RENAME TO agent_position_away").unwrap();
-    let streak = || t.k.w.n.raw().query_row("SELECT count(*) FROM agent_stuck WHERE agent_id = ?1", [x.as_str()], |r| r.get::<_, i64>(0)).unwrap();
-    assert_eq!(streak(), 1);
-    let before = t.failures.borrow().len();
-    hello_again(&t, &x, agents::Conn(8300), 100, None);
-    t.k.w.n.raw().execute_batch("ALTER TABLE agent_position_away RENAME TO agent_position").unwrap();
-    assert!(t.failures.borrow().len() > before, "the give failed");
-    assert!(t.consumer.borrow().bound(&x).is_none());
-    assert_eq!(streak(), 0, "the replaced binding ended normally: the streak is broken");
-    t.handle(Event::Disconnected { conn: old });
-    assert_eq!(streak(), 0);
 }
 
 /// A launch that failed is a generation known dead like any other: nothing is read of its
@@ -1421,13 +1209,9 @@ fn a_launch_observed_dead_is_claimed_again() {
 // V4: a hello that fails before it is taken ends nothing of the binding there.
 
 #[test]
-fn a_hello_that_fails_before_it_is_taken_leaves_the_bound_one_and_its_streak_alone() {
+fn a_hello_that_fails_before_it_is_taken_leaves_the_bound_one_alone() {
     let t = up();
     let x = t.x();
-    refusal_that_fails(&t);
-    t.connect(&x);
-    t.run();
-    assert_eq!(t.failures.borrow().len(), 2);
     hello_again(&t, &x, agents::Conn(9130), 100, None);
     let healthy = t.consumer.borrow().bound(&x);
     let mut hello = t.rig(&x, |r| r.sent.iter().find_map(|f| match f {
@@ -1437,15 +1221,11 @@ fn a_hello_that_fails_before_it_is_taken_leaves_the_bound_one_and_its_streak_alo
     .unwrap();
     hello.session = Some("fresh session value".into());
     t.k.w.n.raw().execute_batch("CREATE TRIGGER fail_hello BEFORE UPDATE OF session ON agent BEGIN SELECT RAISE(ABORT, 'temporary'); END").unwrap();
+    let before = t.failures.borrow().len();
     t.handle(Event::Connected { conn: agents::Conn(9131), agent: x.clone(), generation: 1, hello: Box::new(hello) });
     t.k.w.n.raw().execute_batch("DROP TRIGGER fail_hello").unwrap();
-    assert_eq!(t.failures.borrow().len(), 3);
+    assert_eq!(t.failures.borrow().len(), before + 1, "the hello failed");
     assert_eq!(t.consumer.borrow().bound(&x), healthy, "the bound connection is not the failed hello's to end");
-    let streak = || t.k.w.n.raw().query_row("SELECT bindings FROM agent_stuck WHERE agent_id = ?1", [x.as_str()], |r| r.get::<_, i64>(0)).ok();
-    assert_eq!(streak(), Some(2), "the failed hello counted nothing");
-    // Its own end, normal, breaks the streak.
-    t.handle(Event::Disconnected { conn: agents::Conn(9130) });
-    assert_eq!(streak(), None, "two failures, a clean end: the streak is broken");
 }
 
 // V5: the in-progress arm's index holds only that arm's rows.

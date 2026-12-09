@@ -397,15 +397,8 @@ a request newer than the close; after that close only the user may make one
 ([services.md](services.md) 5.1): the `generation` (the start), the `file` (the identity
 of the sidecar's file) and the `seq` of the last notice applied, written in the unit that
 applies it. A position naming another start or another file is 0 for this one, and no
-position is set back ([sidecar.md](sidecar.md) section 3.5).
-
-**`agent_stuck`** — key: `agent_id`. The `file`, `generation` and `seq` of the sidecar
-report its bindings ended on, how many `bindings` in a row did, and the `error`. From the
-third, that one report is passed over: not applied, the position moved past it, everything
-else applied, and the agent shows the report while that start is the present one and its
-close is not accounted for ([sidecar.md](sidecar.md) section 3.5). A row, not the
-consumer's memory, so that a binding's end the consumer forgets still counts; a restart of
-the data service keeps it.
+position is set back ([sidecar.md](sidecar.md) section 3.5). A report that cannot be
+applied is a fault of ours: logged, its binding ended, the position left where it was.
 
 **`machine_harness`** `+u` — key: `machine_id`, `harness`.
 
