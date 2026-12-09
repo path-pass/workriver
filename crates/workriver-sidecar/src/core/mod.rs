@@ -174,8 +174,7 @@ struct Answering {
 struct Open {
     /// The adapter's number of it: what every word about it, or its answer, names.
     instance: u64,
-    harness_id: Value,
-    kind: String,
+    harness_id: Option<Value>,
     options: Vec<Offer>,
     pending: Pending,
     /// The answer begun to it, if one was.

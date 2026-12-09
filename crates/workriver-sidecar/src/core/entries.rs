@@ -311,7 +311,7 @@ impl Core {
         // The adapter is asked for the write before the entry is begun: nothing of `out` has
         // reached the harness. No write is no attempt (a reply that cannot name one call).
         let mut out = Out::default();
-        let reply = self.adapter.answer(&HarnessRequest { instance: open.instance, id: open.harness_id.clone(), kind: open.kind.clone() }, &payload, &mut out);
+        let reply = self.adapter.answer(&HarnessRequest { instance: open.instance, id: open.harness_id.clone() }, &payload, &mut out);
         if out.writes.is_empty() {
             self.log(format!("the adapter wrote nothing for answer {id} to request {request}: a reply of its id cannot name one call"));
             return self.end(id, EntryResult::NotDone(NotDone::CannotRead));

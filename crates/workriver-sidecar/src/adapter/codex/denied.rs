@@ -11,7 +11,6 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::Codex;
-use super::requests::Kind;
 use super::wire::{self, Call};
 use crate::adapter::{Asked, Fact, HarnessRequest, Offer, Out};
 
@@ -91,15 +90,14 @@ impl Codex {
 
     fn denied(&mut self, params: &Value, native: &Value) -> Vec<Fact> {
         let instance = self.requests.made();
-        self.kinds.insert(instance, Kind::Denied);
         // The option's payload is the call its answer makes, whole: the adapter keeps nothing
         // of the card, and the core hands the payload back with the answer.
         let call = json!({"threadId": params.get("threadId"), "event": assessment(params)});
         vec![Fact::Request(Box::new(Asked {
             instance,
-            id: params.get("reviewId").cloned().unwrap_or(Value::Null),
+            id: None,
             turn: text(params, "/turnId"),
-            kind: Kind::Denied.name().into(),
+            kind: "denied".into(),
             item: text(params, "/targetItemId"),
             summary: summary(params),
             why: text(params, "/review/rationale"),

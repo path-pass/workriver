@@ -5,10 +5,11 @@
 //! temporary directories of [`super::home`]. What a case reads: the frames the endpoint got,
 //! the sidecar's file, and what the stream received.
 
+use std::io::{BufRead, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 use workriver_sidecar::file::{Page, Read, Reader, Row};
@@ -559,23 +560,18 @@ pub fn x6_cannot_be_used_end_to_end(case: &Case) {
     w.start(&l, vec![workriver_sidecar::testing::prompt("prompt:x6", 1, "go")]);
     w.up();
     // The note: no later than when the endpoint is seen to have it.
-    w.until(STEP, |f| at(f, |x| matches!(x, ToDaemon::Unusable { .. })).is_some());
-    let noted = Instant::now();
+    let noted = w.until(STEP, |f| at(f, |x| matches!(x, ToDaemon::Unusable { reason, .. } if reason == "quota")).is_some())
+        .then(SystemTime::now);
+    let end = Instant::now() + Duration::from_secs(90);
     w.until(STEP, |f| at(f, |x| matches!(x, ToDaemon::TurnEnded { .. })).is_some() && f.iter().any(|x| matches!(x, ToDaemon::Entry(e) if e.id == "prompt:x6" && e.state == EntryState::Todo)));
     w.d.close();
     w.until(STEP, |f| f.iter().filter(|x| matches!(x, ToDaemon::Hello(_))).count() >= 2);
     w.give(vec![]);
     w.d.send(&FromDaemon::Events { after: 0 });
-    // The look: the core's minute, counted from the note. Seen when its line has been written
-    // (polled every 100 ms), then its reply.
-    let end = noted + Duration::from_secs(90);
-    let mut looked = None;
+    // Wait for the look's own reply. The tee records when it forwards the line.
     while Instant::now() < end {
         let calls = lines(&written);
-        if looked.is_none() && calls.iter().any(|c| c["method"] == LOOK) {
-            looked = Some(noted.elapsed());
-        }
-        let id = calls.iter().find(|c| c["method"] == LOOK).map(|c| c["id"].clone());
+        let id = calls.iter().find(|(_, c)| c["method"] == LOOK).map(|(_, c)| c["id"].clone());
         if id.is_some_and(|id| raws(&w.rows()).iter().any(|r| r.get("method").is_none() && r.get("id") == Some(&id))) {
             break;
         }
@@ -585,14 +581,17 @@ pub fn x6_cannot_be_used_end_to_end(case: &Case) {
     let rows = w.rows();
     let calls = lines(&written);
     w.close(1);
-    case.point(judge_x6(&w.d.frames(), &rows, &calls, looked));
+    let looked = calls.iter().find(|(_, c)| c["method"] == LOOK)
+        .and_then(|(at, _)| noted.map(|note| at.duration_since(note).unwrap_or_default()));
+    let frames = calls.into_iter().map(|(_, c)| c).collect::<Vec<_>>();
+    case.point(judge_x6(&w.d.frames(), &rows, &frames, looked));
 }
 
 /// The read that says whether Codex can be used again (8.2).
 const LOOK: &str = "account/rateLimits/read";
 
 /// The earliest a look may be written after the note was seen: the core's minute, less the
-/// slack of the polls that saw the note and the line (200 ms and 100 ms) and of scheduling.
+/// slack of the poll that saw the note and of scheduling.
 const MINUTE_SEEN: Duration = Duration::from_secs(58);
 
 /// A script in the home that starts `binary` with its arguments, its input passed through
@@ -600,18 +599,43 @@ const MINUTE_SEEN: Duration = Duration::from_secs(58);
 fn teed(home: &Home, binary: &Path, written: &Path) -> PathBuf {
     let q = |p: &Path| format!("'{}'", p.to_str().unwrap().replace('\'', "'\\''"));
     let script = home.root.join("teed-codex.sh");
-    std::fs::write(&script, format!("#!/bin/sh\n/usr/bin/tee -a {} | exec {} \"$@\"\n", q(written), q(binary))).unwrap();
+    std::fs::write(&script, format!("#!/bin/sh\n{} --timestamp-tee {} | exec {} \"$@\"\n", q(&std::env::current_exe().unwrap()), q(written), q(binary))).unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
     script
 }
 
-/// The JSON lines of `path` so far (none before it exists); a line not yet whole is left out.
-fn lines(path: &Path) -> Vec<Value> {
-    std::fs::read_to_string(path).unwrap_or_default().lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
+/// Pass JSON lines through unchanged and record each with its forwarding time.
+pub fn timestamp_tee(path: &Path) -> std::io::Result<()> {
+    let mut log = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
+    let mut output = std::io::stdout().lock();
+    let mut input = std::io::stdin().lock();
+    let mut line = Vec::new();
+    while input.read_until(b'\n', &mut line)? != 0 {
+        let micros = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_micros();
+        output.write_all(&line)?;
+        output.flush()?;
+        write!(log, "{micros}\t")?;
+        log.write_all(&line)?;
+        line.clear();
+    }
+    Ok(())
+}
+
+/// Each complete forwarded line and the time recorded by the forwarding process.
+fn lines(path: &Path) -> Vec<(SystemTime, Value)> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+        Err(e) => panic!("cannot read tee log: {e}"),
+    };
+    bytes.split_inclusive(|b| *b == b'\n').filter(|line| line.ends_with(b"\n")).map(|line| {
+        let (micros, json) = std::str::from_utf8(line).unwrap().split_once('\t').unwrap();
+        (UNIX_EPOCH + Duration::from_micros(micros.parse().unwrap()), serde_json::from_str(json).unwrap())
+    }).collect()
 }
 
 /// `calls`: every line the sidecar wrote to the harness; `looked`: how long after the note was
-/// seen the look's line was seen.
+/// seen the tee forwarded the look.
 pub fn judge_x6(f: &[ToDaemon], rows: &[Row], calls: &[Value], looked: Option<Duration>) -> super::point::Point {
     use super::point::{Point, Seen as S};
     let begun = at(f, |x| matches!(x, ToDaemon::Entry(e) if e.id == "prompt:x6" && e.state == EntryState::Begun));

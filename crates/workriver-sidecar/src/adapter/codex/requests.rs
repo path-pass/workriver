@@ -4,8 +4,7 @@
 //! request, with none to come, so the core settles it at its write; `Resolved` at a
 //! `serverRequest/resolved` that names one request ([`Requests`]). Nothing is said of a request
 //! at an item's end or a turn's end. Per request the adapter keeps its number, Codex's id and
-//! whether a reply was written ([`Requests`]), its [`Kind`] by its number, and nothing of the
-//! item, the turn or the option.
+//! its [`Kind`] until its reply is written, and nothing of the item, turn or option.
 
 use serde_json::{Map, Value, json};
 
@@ -21,8 +20,6 @@ pub(super) enum Kind {
     File,
     Permissions,
     Question,
-    /// A denial by the automatic review ([`super::denied`]): answered by a call of ours.
-    Denied,
 }
 
 impl Kind {
@@ -32,23 +29,21 @@ impl Kind {
             Kind::File => "file",
             Kind::Permissions => "permissions",
             Kind::Question => "question",
-            Kind::Denied => "denied",
         }
     }
 }
 
-/// workriver's ids of Codex's decisions (5.5), by the decision's name: its string, or the one key
-/// of its object. A network amendment's id is its action's as well ([`offers`]).
-const DECISIONS: &[(&str, &str)] = &[
+/// Codex's payload and workriver's option id for a file approval or a command with no list.
+const FOUR: [(&str, &str); 4] = [
     ("accept", "accept"),
     ("acceptForSession", "accept_session"),
     ("decline", "decline"),
     ("cancel", "cancel"),
-    ("acceptWithExecpolicyAmendment", "amend_exec_policy"),
 ];
 
-/// A file's four, and a command's when its request lists none (5.5: the schema's word alone).
-const FOUR: [&str; 4] = ["accept", "acceptForSession", "decline", "cancel"];
+fn fixed_offers() -> Vec<Offer> {
+    FOUR.into_iter().map(|(payload, id)| Offer { id: id.into(), label: None, payload: json!(payload) }).collect()
+}
 
 /// The options of a request that lists `decisions`, each with its payload as it came; one
 /// workriver has no id for is `other:<n>`, n from 1 in the order offered, labelled with
@@ -66,7 +61,9 @@ fn offers(decisions: &[Value]) -> Option<Vec<Offer>> {
                 Some(action @ ("allow" | "deny")) => Offer { id: format!("amend_network_{action}"), label: None, payload: d.clone() },
                 _ => return None,
             }
-        } else if let Some((_, id)) = DECISIONS.iter().find(|(c, _)| *c == name) {
+        } else if name == "acceptWithExecpolicyAmendment" {
+            Offer { id: "amend_exec_policy".into(), label: None, payload: d.clone() }
+        } else if let Some((_, id)) = FOUR.iter().find(|(c, _)| *c == name) {
             Offer { id: (*id).into(), label: None, payload: d.clone() }
         } else {
             n += 1;
@@ -115,18 +112,16 @@ impl Codex {
         let (kind, options, form, summary, why) = match method {
             "item/commandExecution/requestApproval" => {
                 // Absent or null: the schema's four. There and not a list: malformed (5.5).
-                let decisions = match params.get("availableDecisions") {
-                    None | Some(Value::Null) => FOUR.iter().map(|d| json!(d)).collect(),
-                    Some(Value::Array(listed)) => listed.clone(),
-                    Some(_) => return refuse(id, method, native, "a list of decisions it cannot show", out),
+                let options = match params.get("availableDecisions") {
+                    None | Some(Value::Null) => Some(fixed_offers()),
+                    Some(Value::Array(listed)) => offers(listed),
+                    Some(_) => None,
                 };
-                let Some(options) = offers(&decisions) else { return refuse(id, method, native, "a list of decisions it cannot show", out) };
+                let Some(options) = options else { return refuse(id, method, native, "a list of decisions it cannot show", out) };
                 (Kind::Command, options, None, text(params, "command").unwrap_or_default(), text(params, "reason"))
             }
             "item/fileChange/requestApproval" => {
-                let decisions: Vec<Value> = FOUR.iter().map(|d| json!(d)).collect();
-                let options = offers(&decisions).expect("the four have four ids");
-                (Kind::File, options, None, text(params, "reason").unwrap_or_default(), text(params, "reason"))
+                (Kind::File, fixed_offers(), None, text(params, "reason").unwrap_or_default(), text(params, "reason"))
             }
             "item/permissions/requestApproval" => {
                 let asked = params.get("permissions").cloned().unwrap_or(Value::Null);
@@ -154,11 +149,10 @@ impl Codex {
             // The other five of the schema, and any method not in it (5.5): an error at once.
             _ => return refuse(id, method, native, "not supported", out),
         };
-        let instance = self.requests.asked(id.clone());
-        self.kinds.insert(instance, kind);
+        let instance = self.requests.asked(id.clone(), kind);
         vec![Fact::Request(Box::new(Asked {
             instance,
-            id: id.clone(),
+            id: Some(id.clone()),
             turn: text(params, "turnId"),
             kind: kind.name().into(),
             item: text(params, "itemId"),
@@ -186,9 +180,9 @@ impl Codex {
     /// The answer to a request this adapter opened: a reply to Codex's request, when it can name
     /// one call, with none to come; for a `denied` card, a call of ours ([`super::denied`]).
     pub(super) fn reply_to(&mut self, request: &HarnessRequest, payload: &Value, out: &mut Out) -> bool {
-        // The core hands back only the numbers this adapter gave it (rule E).
-        let result = match self.kinds[&request.instance] {
-            Kind::Denied => return self.approve(request, payload, out),
+        let Some(id) = &request.id else { return self.approve(request, payload, out) };
+        let Some(kind) = self.requests.reply(request.instance) else { return false };
+        let result = match kind {
             Kind::Command | Kind::File => json!({"decision": payload}),
             Kind::Permissions => payload.clone(),
             // `{<id>: [text, ...]}` as `{answers: {<id>: {answers: [...]}}}` (5.5).
@@ -197,10 +191,7 @@ impl Codex {
                 json!({"answers": answers})
             }
         };
-        if !self.requests.reply(request.instance) {
-            return false;
-        }
-        out.write(wire::line(&json!({"id": request.id, "result": result})));
+        out.write(wire::line(&json!({"id": id, "result": result})));
         false
     }
 }
@@ -214,4 +205,46 @@ fn refuse(id: &Value, method: &str, native: &Value, why: &str, out: &mut Out) ->
 /// What a refused request leaves: its frame whole, and a notice the user sees. No request.
 fn refused(method: &str, native: &Value) -> Vec<Fact> {
     vec![other(native.clone()), Fact::Notice { text: format!("the agent asked for something workriver cannot show: {method}"), level: "warning".into(), show: true }]
+}
+
+#[cfg(all(test, feature = "testing"))]
+mod tests {
+    use super::*;
+    use crate::adapter::Environment;
+    use std::path::Path;
+
+    fn adapter() -> Codex {
+        let launch = crate::testing::launch(1, Path::new("/codex"), "", Path::new("/work"));
+        Codex::new(&launch, &Environment::new(Vec::new()))
+    }
+
+    #[test]
+    fn a_reply_releases_the_kind_while_its_resolution_is_owed() {
+        let mut codex = adapter();
+        let mut out = Out::default();
+        let facts = codex.request(&json!(3), "item/fileChange/requestApproval", &json!({}), &Value::Null, &mut out);
+        let Fact::Request(asked) = &facts[0] else { panic!("expected a request") };
+        let request = HarnessRequest { instance: asked.instance, id: asked.id.clone() };
+        codex.reply_to(&request, &json!("accept"), &mut out);
+        assert!(matches!(codex.requests.owed.as_slice(), [owed] if owed.reply.is_none()));
+        assert_eq!(codex.resolved(&json!({"requestId": 3})), [Fact::Resolved { instance: request.instance }]);
+        assert!(codex.requests.owed.is_empty());
+    }
+
+    #[test]
+    fn resolution_without_an_answer_releases_the_request() {
+        let mut codex = adapter();
+        codex.request(&json!(3), "item/fileChange/requestApproval", &json!({}), &Value::Null, &mut Out::default());
+        assert_eq!(codex.resolved(&json!({"requestId": 3})), [Fact::Resolved { instance: 1 }]);
+        assert!(codex.requests.owed.is_empty());
+    }
+
+    #[test]
+    fn a_denied_card_leaves_nothing_in_the_adapter_to_outlive_its_limit() {
+        let mut codex = adapter();
+        let facts = codex.reviewed(&json!({"review": {"status": "denied"}}), &Value::Null);
+        let Fact::Request(asked) = &facts[0] else { panic!("expected a denied card") };
+        assert!(asked.expires.is_some());
+        assert!(codex.requests.owed.is_empty());
+    }
 }

@@ -26,8 +26,6 @@ mod session;
 mod turns;
 mod wire;
 
-use std::collections::BTreeMap;
-
 use serde_json::{Value, json};
 
 use super::{Adapter, Command, Environment, Event, Fact, HarnessRequest, Out, Requests, Span};
@@ -42,9 +40,7 @@ pub struct Codex {
     session: session::Session,
     turns: turns::Turns,
     /// The requests reported, by the adapter's number (14.1.3, rule E).
-    requests: Requests,
-    /// The kind of each request reported, by the same number: what an answer is dispatched by.
-    kinds: BTreeMap<u64, requests::Kind>,
+    requests: Requests<requests::Kind>,
 }
 
 impl Codex {
@@ -57,7 +53,6 @@ impl Codex {
             session: session::Session::default(),
             turns: turns::Turns::default(),
             requests: Requests::default(),
-            kinds: BTreeMap::new(),
         }
     }
 

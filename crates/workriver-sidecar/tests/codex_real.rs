@@ -3148,6 +3148,10 @@ thread_local! {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--timestamp-tee") {
+        codex::whole::timestamp_tee(Path::new(&args[2])).unwrap();
+        return;
+    }
     if args.get(1).map(String::as_str) == Some("--mcp-server") {
         std::process::exit(codex::mcp::serve(Path::new(&args[2])));
     }
