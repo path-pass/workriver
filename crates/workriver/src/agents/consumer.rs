@@ -35,7 +35,7 @@
 //! whose row it could not read then. The action ids of the sweeps it asked. A consumer begun again reads the rows and observes first.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use workriver_sidecar::protocol::{FromDaemon, Hello, Live};
 
@@ -160,9 +160,9 @@ pub struct Consumer {
     /// The sweeps asked whose `Swept` has not come back: not asked again meanwhile (its one
     /// end comes, sidecar.md 6.0 B7).
     asked: HashSet<String>,
-    /// The sweeps whose last `Swept` failed, and when: each is asked again only after the
-    /// pause ([`PASS_AGAIN`], sidecar.md 14.1.2 W5), whatever pass comes before it.
-    failed_sweeps: HashMap<String, std::time::Instant>,
+    /// The sweeps whose last `Swept` failed, and until when: each is asked again only once the
+    /// pause ([`PASS_AGAIN`], sidecar.md 14.1.2 W5) has passed, whatever pass comes before it.
+    failed_sweeps: HashMap<String, Instant>,
     /// A sweep was held back for its pause in this handling: a pass comes again.
     held_back: bool,
 }
@@ -233,20 +233,23 @@ impl Consumer {
         Ok(a)
     }
 
-    /// Handles one event of the daemon's one queue. A failure of a unit is that agent's: it
-    /// is logged, the agent's binding is ended (runtime.md 12.3) and its deadline set.
-    pub fn handle<B>(&mut self, ag: &Agents<'_, B>, event: Event) -> Handled
+    /// Handles one event of the daemon's one queue at `now`, the loop's time: the failed
+    /// sweeps whose pause has passed by then may be asked again. A failure of a unit is that
+    /// agent's: it is logged, the agent's binding is ended (runtime.md 12.3) and its deadline
+    /// set.
+    pub fn handle<B>(&mut self, ag: &Agents<'_, B>, event: Event, now: Instant) -> Handled
     where
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
-        let mut out = self.handle_one(ag, event);
+        self.failed_sweeps.retain(|_, until| *until > now);
+        let mut out = self.handle_one(ag, event, now);
         if std::mem::take(&mut self.held_back) {
             out.pass_again = true;
         }
         out
     }
 
-    fn handle_one<B>(&mut self, ag: &Agents<'_, B>, event: Event) -> Handled
+    fn handle_one<B>(&mut self, ag: &Agents<'_, B>, event: Event, now: Instant) -> Handled
     where
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
@@ -315,7 +318,7 @@ impl Consumer {
                 // sidecar.md 6.0 B4).
                 self.asked.remove(&s.action.0);
                 if s.failed.is_some() {
-                    self.failed_sweeps.insert(s.action.0.clone(), std::time::Instant::now());
+                    self.failed_sweeps.insert(s.action.0.clone(), now + PASS_AGAIN);
                 } else {
                     self.failed_sweeps.remove(&s.action.0);
                 }
@@ -624,7 +627,7 @@ impl Consumer {
         if self.asked.contains(&action.0) {
             return;
         }
-        if self.failed_sweeps.get(&action.0).is_some_and(|at| at.elapsed() < PASS_AGAIN) {
+        if self.failed_sweeps.contains_key(&action.0) {
             self.held_back = true;
             return;
         }

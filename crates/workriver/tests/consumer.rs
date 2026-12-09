@@ -401,7 +401,7 @@ fn a_failed_read_of_the_pass_s_rows_after_its_reactions_runs_the_pass_again() {
          END"
     ))
     .unwrap();
-    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::Changed);
+    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::Changed, t.clock.get());
     assert_eq!(t.agent(&m).generation, 2, "recovered: the reaction ran after the first read");
     assert!(h.failures.iter().any(|f| f.starts_with("the pass's rows")), "{:?}", h.failures);
     assert!(h.pass_again);
@@ -418,7 +418,7 @@ fn a_report_of_a_bound_agent_whose_row_is_gone_is_a_fault_and_ends_the_binding()
     let raw = t.k.w.n.raw();
     raw.execute("DELETE FROM agent WHERE id = ?1", [x.as_str()]).unwrap();
     let conn = t.consumer.borrow().bound(&x).unwrap().0;
-    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::Frame { conn, frame: ToDaemon::Compacted { seq: 100 } });
+    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::Frame { conn, frame: ToDaemon::Compacted { seq: 100 } }, t.clock.get());
     assert!(h.failures.iter().any(|f| f.contains(x.as_str())), "a fault that names the agent: {:?}", h.failures);
     assert!(t.consumer.borrow().bound(&x).is_none(), "the binding ends");
 }
@@ -659,7 +659,7 @@ fn a_close_for_a_dead_generation_is_carried_out_by_the_pass_under_its_own_action
     // The close arrives; no `more` is told: rows changed is all there is.
     let _ = t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
     for _ in 0..2 {
-        let h = t.consumer.borrow_mut().handle(&t.ag(), Event::Changed);
+        let h = t.consumer.borrow_mut().handle(&t.ag(), Event::Changed, t.clock.get());
         t.after(h);
     }
     let c = close_of(&t, &x);
@@ -700,7 +700,7 @@ fn a_close_handed_to_a_dead_generation_has_its_sweep_started_again_after_a_resta
     t.cars.borrow_mut().get_mut(&x).unwrap().reconnects = false;
     t.kill(&x);
     let _ = t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
-    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::Changed);
+    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::Changed, t.clock.get());
     t.after(h);
     let c = close_of(&t, &x);
     assert_eq!(t.state(&c).0, State::Waiting, "its sweep is asked; the daemon writes nothing before its end");
@@ -744,7 +744,7 @@ fn a_live_frame_of_a_generation_the_row_has_left_changes_nothing() {
     // The store's row moves on to generation 2 while the frame of generation 1 is on its way.
     t.k.w.n.raw().execute("UPDATE agent SET generation = 2, state = 'starting' WHERE id = ?1", [x.as_str()]).unwrap();
     let conn = t.consumer.borrow().bound(&x).unwrap().0;
-    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::Frame { conn, frame: ended(t.row(&m).action(), p::EntryResult::Effect, None, Some(1)) });
+    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::Frame { conn, frame: ended(t.row(&m).action(), p::EntryResult::Effect, None, Some(1)) }, t.clock.get());
     assert!(!h.failures.is_empty(), "refused in its unit");
     assert_eq!(t.state(&m).0, State::Waiting, "nothing is stated by a generation the row has left");
     assert_eq!(t.position(&x), at);
@@ -1373,11 +1373,11 @@ fn a_launch_deadline_whose_read_fails_is_kept_until_a_read_settles_it() {
     let g = t.agent(&x).generation;
     let raw = t.k.w.n.raw();
     raw.execute_batch("ALTER TABLE agent RENAME TO agent_away").unwrap();
-    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::LaunchDue { agent: x.clone(), generation: g });
+    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::LaunchDue { agent: x.clone(), generation: g }, t.clock.get());
     raw.execute_batch("ALTER TABLE agent_away RENAME TO agent").unwrap();
     assert!(!h.failures.is_empty(), "the read failed");
     assert_eq!(h.launches_again, vec![(x.clone(), g)], "the deadline is asked for again");
-    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::LaunchDue { agent: x.clone(), generation: g });
+    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::LaunchDue { agent: x.clone(), generation: g }, t.clock.get());
     assert!(h.failures.is_empty() && h.launches_again.is_empty(), "a read that settles it asks for nothing more");
 }
 
@@ -1402,7 +1402,7 @@ fn a_system_post_to_a_bound_teamlead_is_given_to_its_sidecar_on_the_queue_s_next
     // row, which raises its thing; the commit puts `Event::Give` on the queue, and its
     // handling gives it to the teamlead's sidecar.
     let conn = t.consumer.borrow().bound(&x).unwrap().0;
-    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::Frame { conn, frame: ToDaemon::Stopped { seq: 100, reason: Some("the harness ended".into()) } });
+    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::Frame { conn, frame: ToDaemon::Stopped { seq: 100, reason: Some("the harness ended".into()) } }, t.clock.get());
     assert!(h.failures.is_empty(), "{:?}", h.failures);
     assert_eq!(t.agent(&x).state, AgentState::Stopped);
     let told: i64 = t.k.w.n.raw().query_row("SELECT count(*) FROM message WHERE recipient = 'teamlead' AND text LIKE '%stopped: its harness exited.'", [], |r| r.get(0)).unwrap();
@@ -1412,7 +1412,7 @@ fn a_system_post_to_a_bound_teamlead_is_given_to_its_sidecar_on_the_queue_s_next
     let post = ThingId::parse(&post).unwrap();
     assert!(told.iter().any(|e| matches!(e, Event::Give { thing } if *thing == post)), "the commit handed on the post: {told:?}");
     for e in told {
-        let h = t.consumer.borrow_mut().handle(&t.ag(), e);
+        let h = t.consumer.borrow_mut().handle(&t.ag(), e, t.clock.get());
         assert!(h.failures.is_empty(), "{:?}", h.failures);
     }
     assert!(given_on(&t, lead_conn, &post), "the teamlead's sidecar is given the post");
@@ -1431,7 +1431,7 @@ fn a_route_s_post_raises_its_thing_and_its_handling_gives_it_to_the_agent_s_side
     let [Event::Give { thing }] = &told[..] else { panic!("the commit handed on the post, once: {told:?}") };
     let thing = thing.clone();
     let conn = t.consumer.borrow().bound(&x).unwrap().0;
-    let h = t.consumer.borrow_mut().handle(&t.ag(), told.into_iter().next().unwrap());
+    let h = t.consumer.borrow_mut().handle(&t.ag(), told.into_iter().next().unwrap(), t.clock.get());
     assert!(h.failures.is_empty(), "{:?}", h.failures);
     assert!(given_on(&t, conn, &thing), "x's sidecar is given the assignment");
 }
@@ -1799,15 +1799,23 @@ fn w30_a_sweep_is_asked_while_owed_a_failed_end_asks_again_after_the_pause_and_i
     t.tell(Event::Changed);
     let _ = t.run_to(|e| matches!(e, Event::Swept(x) if x.action == order));
     assert_eq!(*t.sweeps.borrow(), vec![(order.clone(), agents::SweepTarget::Processes(entries.clone()))], "asked once, under its order");
-    t.tell(swept(&order, Vec::new(), Some("the process table could not be read")));
-    // A pass held back asks for another; the daemon's loop pauses between them, this stops.
-    t.run_for(20);
+    // The failed end, handled at the loop's time `failed`: held back, a pass asked again.
+    let failed = t.clock.get();
+    let h = t.consumer.borrow_mut().handle(&t.ag(), swept(&order, Vec::new(), Some("the process table could not be read")), failed);
+    assert!(h.pass_again, "a pass again for it");
     assert_eq!(the_sweep(&t, &s.id).report, None, "a failed end keeps it accepted");
-    assert_eq!(t.sweeps.borrow().len(), 1, "not asked again before the pause");
-    std::thread::sleep(agents::PASS_AGAIN);
+    // Every pass up to just before the pause has passed holds it back; each asks for another
+    // (the daemon's loop pauses between them; this stops).
+    for (at, why) in [(failed, "at its failure"), (failed + agents::PASS_AGAIN - std::time::Duration::from_nanos(1), "just before the pause has passed")] {
+        t.clock.set(at);
+        t.tell(Event::Changed);
+        t.run_for(20);
+        assert_eq!(t.sweeps.borrow().len(), 1, "not asked again {why}");
+    }
+    t.clock.set(failed + agents::PASS_AGAIN);
     t.tell(Event::Changed);
     let _ = t.run_to(|e| matches!(e, Event::Swept(x) if x.action == order));
-    assert_eq!(t.sweeps.borrow().len(), 2, "asked again after the pause");
+    assert_eq!(t.sweeps.borrow().len(), 2, "asked again once the pause has passed");
     let p = |pid: u32, why: Option<&str>| agents::Process { pid, start: "1700000000".into(), marker: format!("WORKRIVER_AGENT=x-{pid}"), why: why.map(str::to_string) };
     t.tell(swept(&order, vec![(p(4242, None), agents::ProcessOutcome::Ended), (p(4243, Some("its start time differs")), agents::ProcessOutcome::Unverifiable)], None));
     t.run();

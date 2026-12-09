@@ -129,7 +129,7 @@ fn x16_a_close_accounted_leaves_no_request_pending_and_a_late_request_of_that_st
     };
     let frame = workriver_sidecar::protocol::ToDaemon::PendingAdded(workriver_sidecar::protocol::Added { seq: seq + 10, pending });
     let conn = t.consumer.borrow().bound(&x).expect("the sidecar is bound still after its close").0;
-    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::Frame { conn, frame });
+    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::Frame { conn, frame }, t.clock.get());
     assert!(h.failures.is_empty(), "{:?}", h.failures);
     assert_eq!(rows(&t).len(), 1, "no row for a request of a start that is over");
     assert!(!waits(&t, &x));

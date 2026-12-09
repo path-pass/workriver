@@ -555,7 +555,7 @@ where
         let Some(event) = shared.next() else { return };
         let pass = matches!(event, Event::Changed);
         let c = consumer.as_mut().expect("a consumer has begun");
-        match catch_unwind(AssertUnwindSafe(|| c.handle(&agents, event))) {
+        match catch_unwind(AssertUnwindSafe(|| c.handle(&agents, event, Instant::now()))) {
             Ok(h) => {
                 if pass {
                     shared.passes.fetch_add(1, Ordering::SeqCst);

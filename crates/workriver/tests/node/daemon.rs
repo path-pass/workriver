@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::deliver::{Crew, Keeper, thing};
 use serde_json::{Value, json};
@@ -118,6 +118,8 @@ pub struct T {
     pub m: &'static Machine,
     pub d: &'static Deliveries<'static, Sqlite>,
     pub consumer: RefCell<Consumer>,
+    /// The loop's time each event is handled at: moved by the test alone ([`T::handle`]).
+    pub clock: Cell<Instant>,
     pub queue: RefCell<VecDeque<Event>>,
     // Reconnects and queued frames follow the same agent order on every seed replay.
     pub cars: RefCell<BTreeMap<AgentId, Car>>,
@@ -180,6 +182,7 @@ impl T {
             m,
             d,
             consumer: RefCell::new(Consumer::default()),
+            clock: Cell::new(Instant::now()),
             queue: RefCell::default(),
             cars: RefCell::default(),
             conns: AtomicU64::new(1),
@@ -238,7 +241,7 @@ impl T {
     /// One event handled as the daemon's loop handles it: a panic is caught, every connection
     /// hung up and a new consumer begun (runtime.md 12.7).
     pub fn handle(&self, e: Event) {
-        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.consumer.borrow_mut().handle(&self.ag(), e)));
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.consumer.borrow_mut().handle(&self.ag(), e, self.clock.get())));
         match r {
             Ok(h) => self.after(h),
             Err(_) => {
