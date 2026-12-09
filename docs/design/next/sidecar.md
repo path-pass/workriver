@@ -1698,7 +1698,11 @@ version has its own reviewed list (rule M, as 14.1.3 for Codex).
   account's home. **The runs whose verdicts 5A.3 gives were made before that**: their
   denials were built from `HOME`, the temporary one, so the user's own configuration was
   not denied; what kept the binary from it was its own `HOME` and `CLAUDE_CONFIG_DIR` and
-  the made-up key (the two points of every scripted case). Live: the same profile
+  the made-up key (the two points of every scripted case). **The rule holds the network and
+  these five reads, and nothing more**: no write is denied, every other file of the user
+  is readable, every Unix socket and port of this machine is reachable (a local service's
+  included), and a process started through launchd is outside it. For a scripted run the
+  commands are the script's, so what it leaves open is the binary's own conduct. Live: the same profile
   without the `.env` line, and a local CONNECT proxy that lets only
   `api.anthropic.com:443` through and refuses every other host; case `l0` is the
   control (another host refused by the proxy, a direct connection killed, the API

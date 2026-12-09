@@ -146,7 +146,9 @@ impl Home {
 /// at its first connection to anything but this machine and at its first name lookup**
 /// through the system's resolver; reading the user's own Claude and Codex directories, the
 /// keychains and any `.env` is denied. `c0_the_rule_kills` shows the kill and the read
-/// denial. The home is the account's, from the password database ([`super::account`]),
+/// denial. It holds the network and these five reads and nothing more: no write is denied,
+/// every other file of the user is readable, every Unix socket and port of this machine is
+/// reachable, and a process started through launchd is outside it. The home is the account's, from the password database ([`super::account`]),
 /// never `HOME`, which a run sets to a temporary one; the text is never written to a dump.
 pub fn rule() -> String {
     rule_of(&super::account().1)
