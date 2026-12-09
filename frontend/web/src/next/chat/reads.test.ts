@@ -20,6 +20,7 @@ function m(id: string, pos: number): Message {
     created_at: '2026-12-05T00:00:00Z',
     pos,
     draft: null,
+    attachments: [],
   }
 }
 const page = (ids: string[], p: Partial<ChatPage> = {}): ChatPage => ({ messages: ids.map((id, k) => m(id, k + 1)), upto: 'u0', ...p })
