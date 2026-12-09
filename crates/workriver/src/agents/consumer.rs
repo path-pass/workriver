@@ -1206,8 +1206,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     }
 
     /// X11's failure, in its own unit, while the row is still `starting` for that generation
-    /// with no close owed. A missing harness's row is updated with it. Returns the agents to
-    /// tell `more`.
+    /// with no close owed. A missing harness's row is updated with it.
     fn fail_launch(&self, id: &AgentId, generation: u32, why: &str, missing: bool) -> Result<(), Error> {
         self.b.write(|unit| {
             let a = self.row(B::view(unit), id)?;

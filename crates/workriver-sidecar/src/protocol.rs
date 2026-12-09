@@ -54,7 +54,7 @@ pub enum TurnHow {
     Finished,
     Interrupted,
     /// The harness died or was closed while the span ran: how its last turn ended is not
-    /// known (delivery.md 5.1, row 23).
+    /// known (sidecar.md 4.5).
     Unknown,
 }
 
@@ -272,9 +272,8 @@ pub enum ToDaemon {
     },
     /// The note ended (8.2).
     Usable { seq: u64 },
-    /// A span's end. It names no prompt: it is evidence for every delivery taken in that
-    /// turn, a message by the turn its echo named, a stop by the turn it stops (delivery.md
-    /// B3). `how` is `unknown` when the harness died or was closed while the span ran.
+    /// A span's end (sidecar.md 3.3): it names no delivery and moves none. `how` is
+    /// `unknown` when the harness died or was closed while the span ran.
     TurnEnded {
         seq: u64,
         turn: u32,

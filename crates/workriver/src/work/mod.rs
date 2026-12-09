@@ -22,8 +22,8 @@
 //! What `work` needs of records it does not own (an agent's row, a pending approval, the
 //! texts of messages) it asks of [`Others`], and the messages it posts it hands to
 //! [`Posts`], both in the operation's own unit or view. A post to an agent or a role has its
-//! delivery row written in the same unit, whose write raises whom to tell `more` after the
-//! commit.
+//! delivery row written in the same unit, whose write raises it to be given after the
+//! commit (delivery.md R2).
 //! [`ChatPosts`] is `Posts` over the chat crate. OPEN: `agents`, `inputs` and `sync`
 //! implement `Others` where `node` puts the backend together; until then the tests stand in.
 

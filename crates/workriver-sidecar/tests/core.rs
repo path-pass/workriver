@@ -792,6 +792,20 @@ fn k3_the_mark_alone_until_the_harness_dies_is_unknown() {
 }
 
 /// K4: nothing moves what is settled.
+/// The harness's own ids go into the sidecar's log quoted: an id with a line break in it
+/// writes no second line. Red: the ids written whole.
+#[test]
+fn a_harness_s_ids_are_logged_quoted() {
+    let mut r = Rig::new(1);
+    r.up();
+    r.harness(json!({"t": "ended", "turn": "h9\nforged", "how": "finished"}));
+    r.harness(json!({"t": "echo", "id": "p9\nforged", "turn": "h1"}));
+    let logs: Vec<&String> = r.effects.iter().filter_map(|e| match e { Effect::Log(t) => Some(t), _ => None }).collect();
+    let ours: Vec<&&String> = logs.iter().filter(|t| t.contains("forged")).collect();
+    assert_eq!(ours.len(), 2, "{logs:?}");
+    assert!(ours.iter().all(|t| !t.contains('\n') && t.contains("\\nforged")), "{ours:?}");
+}
+
 #[test]
 fn k4_nothing_moves_what_is_settled() {
     // An answer settled by its write; then a `resolved` and a refusal of its number.

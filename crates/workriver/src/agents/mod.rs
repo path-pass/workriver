@@ -22,7 +22,7 @@
 //!   sweep's completion go into the daemon's one queue; the one consumer handles each. "Rows
 //!   changed" names no agent: it starts a pass, which runs `agents`' reactions, the arrival of
 //!   what this machine keeps, and for each agent the spawn of a claim (12.1 item 5) and what a
-//!   dead generation leaves (delivery.md 5.2). [`Daemon`] is the thread and queue around it;
+//!   dead generation leaves (delivery.md R8). [`Daemon`] is the thread and queue around it;
 //!   the tests are the queue and call [`Consumer::handle`] one event at a time.
 //! - **No command and no reaction writes what is so**: state, turn, session, model,
 //!   version, the launch's error, whether its harness can be used and a close's outcome are
@@ -737,13 +737,13 @@ where
 
 // --- what the commands and reactions answer ---
 
-/// What a close came to at its arrival (delivery.md 4.1, rows 6, 6a, 6c).
+/// What a close came to at its arrival (delivery.md section 4).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CloseAccepted {
     /// It waits: the close is written; the sidecar, or the machine service for a start known
     /// dead, carries it out.
     Waits,
-    /// That generation is already closed, its close accounted for (row 6c).
+    /// That generation is already closed, its close accounted for.
     AlreadyClosed,
 }
 
@@ -839,7 +839,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
 
     /// T15 `agent stop --generation G --turn N`: the teamlead, a worker of its intent; no team
     /// state. The stop arrives as a delivery written in the command's unit
-    /// (delivery.md 4.1) and waits, under the id it returns. Whether that turn runs is the
+    /// (delivery.md section 4) and waits, under the id it returns. Whether that turn runs is the
     /// sidecar's to say (delivery.md 7).
     pub fn stop_turn(&self, c: &Caller<'_, B>, id: &AgentId, generation: u32, turn: u32) -> Result<ActionId, Error> {
         let me = self.me();
@@ -861,7 +861,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     /// T16 `agent close --generation G`: the teamlead, a worker of its intent; that
     /// generation, or already closed (an older one is refused: the teamlead never saw the
     /// newer); also while it is `starting` (the user's decision 86). The close arrives as a
-    /// delivery written, and its arrival is all there is of it (delivery.md 4.1).
+    /// delivery written, and its arrival is all there is of it (delivery.md section 4).
     pub fn close(&self, c: &Caller<'_, B>, id: &AgentId, generation: u32) -> Result<CloseAccepted, Error> {
         let me = self.me();
         self.b.write(|unit| {

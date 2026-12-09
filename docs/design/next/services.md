@@ -613,12 +613,9 @@ for a prompt, an interrupt, an answer and a close stays. Its seam changes in one
 "cannot be used now" ([sidecar.md](sidecar.md) 8.2, section 10): its schedule of quota
 reads (`adapter/codex/quota.rs`: the `waiting` argument, the 30-minute timer, the reset
 time) and `Adapter::waits` go; it names the reason of a turn that failed so, and makes
-the rate-limit read for the reason `quota` when the core asks. The branch makes that
-change now and **is merged with part (h)'s core, not on the present core**. Until then
-it is built and tested against the present core, changed in the same commit as the seam
-by the least that compiles: it takes `Unusable` and `Usable` as it took the quota's two
-facts (its mark set and ended), never calls `ask`, and has no look of its own. None of
-that is released, and the cases that need (h)'s core are run at the merge
+the rate-limit read for the reason `quota` when the core asks. The branch made that
+change and was merged with part (h)'s core; before the merge it was built and tested
+against the core of its time, and the cases that need (h)'s core run since the merge
 ([sidecar.md](sidecar.md) 14.1.3, "whose part is whose").
 
 **Not in any step yet (designer).** [permissions.md](permissions.md) and

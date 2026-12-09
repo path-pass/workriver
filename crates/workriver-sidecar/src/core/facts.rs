@@ -125,7 +125,7 @@ impl Core {
             self.running = None;
         }
         let Some(span_turn) = self.harness_turns.get(h).copied() else {
-            return self.log(format!("the end of a harness turn never seen: {h}"));
+            return self.log(format!("the end of a harness turn never seen: {h:?}"));
         };
         let Some(span) = self.span.as_mut().filter(|s| s.turn == span_turn) else {
             return self.settled_something();
@@ -151,7 +151,7 @@ impl Core {
     /// that names one, and ends nothing (4.4, 5.2).
     fn echo(&mut self, entry: &str, h: &str) {
         if self.message.as_ref().is_none_or(|m| m.id != entry) {
-            return self.log(format!("an echo of {entry}, which is not the message begun"));
+            return self.log(format!("an echo of {entry:?}, which is not the message begun"));
         }
         if !self.harness_turns.contains_key(h) {
             self.harness_turn(h);

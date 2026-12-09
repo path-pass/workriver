@@ -2,8 +2,8 @@
 //! real sidecar core over a real file (the fake harness) in each sidecar's place: the frames
 //! go both ways as the daemon's queue and its connections would carry them.
 //!
-//! A table with one case per row of delivery.md 5.1 that a frame drives (frame → entry →
-//! row); one test per kind from its post to its end; the daemon's restart and a sidecar's
+//! A table with one case per line of delivery.md sections 5 and 8 that a frame drives
+//! (frame → entry → row); one test per kind from its post to its end; the daemon's restart and a sidecar's
 //! death in the middle; a held frame that waits for a record that is not there; a superseded connection.
 
 mod node;
@@ -22,7 +22,7 @@ use workriver_sidecar::core::Input;
 use workriver_sidecar::protocol::{self as p, ToDaemon};
 use workriver_unit::Backend;
 
-// ---- frame → entry → row: one case per row of delivery.md 5.1 ------------------------------
+// ---- frame → entry → row: one case per line of delivery.md sections 5 and 8 ----------------
 
 #[test]
 fn row_14_a_refused_message_is_no_effect_refused() {
@@ -757,7 +757,7 @@ fn a_hello_that_does_not_state_the_fact_empties_it() {
     assert_eq!(t.agent(&x).unusable_reason, None, "what a hello states is what holds");
 }
 
-// ---- delivery.md 4.1's reasons at arrival --------------------------------------------------
+// ---- the reasons at arrival (delivery.md section 4) -----------------------------------------
 
 // ---- round 2: what is owed is every delivery whose object the rows show gone ----------------
 

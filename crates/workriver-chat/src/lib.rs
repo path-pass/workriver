@@ -150,7 +150,7 @@ impl<B: ChatStore> Chat<B> {
     }
 
     /// The user asks to take back a message of theirs to an agent or a role (inputs.md 1.5):
-    /// `void_at` is set, and its delivery is told in the same unit (delivery.md 4.2).
+    /// `void_at` is set, and its delivery is told in the same unit (delivery.md section 7, a take-back).
     pub fn request_void(&self, tx: &mut B::Unit<'_>, scope: &Scope, message: MessageId) -> Result<()> {
         if scope.who != Who::Human {
             return refuse(Refusal::NotTheUser);
@@ -246,7 +246,7 @@ impl<B: ChatStore, P> Chat<B, P> {
     }
 
     /// For `delivery`: one message to an agent or a role, by id, so that every unit that
-    /// moves its delivery towards an agent reads its take-back first (delivery.md 4.2). None
+    /// moves its delivery towards an agent reads its take-back first (delivery.md section 7). None
     /// when it is not here.
     pub fn addressed_one(&self, read: &B::View<'_>, message: &MessageId) -> Result<Option<Addressed>> {
         Ok(self.b.addressed_one(OWN, read, message)?)

@@ -2580,7 +2580,7 @@ pub trait Adapter {
     fn begin(&mut self, out: &mut Out);
     /// `guide`: put before the text, in the harness's own way, when the core asks for it
     /// (the session holds another guide than this binary's, 5.1).
-    fn prompt(&mut self, action: &ActionId, text: &str, guide: Option<&Guide>, out: &mut Out);
+    fn prompt(&mut self, entry: &str, text: &str, guide: Option<&Guide>, out: &mut Out);
     /// End what is under way in the running span, in the harness's own way. Called only
     /// for a harness turn the harness named (`span.harness_turn` is set), and it always
     /// writes.
@@ -2598,7 +2598,7 @@ pub trait Adapter {
     /// A message is to do and the harness is noted as unusable for `reason` (8.2): write
     /// the harness's own read for that reason and return true; `Usable` comes back as a
     /// fact. False, the default: there is none, and the core tries with the message.
-    fn ask(&mut self, reason: Reason, out: &mut Out) -> bool;
+    fn ask(&mut self, reason: &str, out: &mut Out) -> bool;
     /// One line of the harness's output, as facts. The core keeps the line itself with
     /// the first row those facts give, unless that row is a `delta`, or with a `frame`
     /// row when they give none (4.1).
@@ -2610,11 +2610,10 @@ pub fn make(harness: &str, launch: &Launch, environment: &Environment) -> Result
 pub enum Fact {
     Up { session, model, version, guide }, Failed { reason },
                                     // guide: the hash of the guide a new session was given
-    TurnStarted { turn }, TurnEnded { turn, how, why, usage, diff },
+    TurnStarted { turn }, TurnEnded { turn, how, usage, diff },
     Reverted { turn },              // a revert the harness took removed that ended turn
-                                    // why: failed, or none (3.3)
-    Echo { action, turn },          // the harness names a prompt's turn; it ends nothing (5.2)
-    Refused { action, error },      // the write answered with an error that is not Unusable
+    Echo { entry, turn },           // the harness names a prompt's turn; it ends nothing (5.2)
+    Refused { entry, error },       // the write answered with an error that is not Unusable
     ModelOutput { turn },           // the model began an item of output in that turn
     Request { instance, id, turn, kind, holds, expires, .. },
                                     // instance: the adapter's number of it, 1, 2, ...;
@@ -2818,7 +2817,7 @@ Questions these rows leave or raise. None is settled here, and none gets a rule 
 
 1. **What names Claude's turn**, when none was found in the places looked at (row 4)?
    The same question for every fact that carries a turn, not only for a stop:
-   - `Echo { action, turn }`: the span a message's echo is in (4.5);
+   - `Echo { entry, turn }`: the span a message's echo is in (4.5);
    - `Request { id, turn, .. }`: the span of a request that comes after a `result`, or
      from a sub-agent (row 4);
    - `TurnStarted` and `TurnEnded { turn, .. }`: where a span ends, and so where a
@@ -3434,16 +3433,14 @@ Nothing below is an exception added for a finding.
 "The mark" in this plan is the entry made begun, durable before the write (4.2); an
 answer's and a stop's result is its entry's ([delivery.md](delivery.md) section 4).
 
-**Whose part is whose.** The slice's branch builds the adapter and merges with the core
-of the new delivery piece ([services.md](services.md) 11.3, part (h)), not on the
-present core. **Until then it is built and tested against the present core**, changed in
-the commit that changes the seam by the least that compiles: it takes `Unusable` and
-`Usable` as it took the quota's two facts (its mark set and ended), never calls `ask`,
-and has no look of its own. Nothing of that is released.
+**Whose part is whose.** The slice's branch built the adapter and was merged with the core
+of the new delivery piece ([services.md](services.md) 11.3, part (h)). Before that merge it
+was built and tested against the core of its time, changed in the commit that changed the
+seam by the least that compiled; nothing of that was released.
 
 | | Is | Built |
 |---|---|---|
-| **The adapter's** | Commits 5 to 7: the Codex adapter behind the seam of section 10. Of delivery it gives facts and writes what it is asked: `Echo`, `ModelOutput`, `Refused`, `TurnEnded`, `Unusable {reason, text}` before the end of the turn that failed so, `Usable`, and `ask(reason)`. It keeps no entry, no note and no timer, and decides no result | On the branch, now. Cases: T (but T11 and the core's half of T12), A, R, Q, D |
+| **The adapter's** | Commits 5 to 7: the Codex adapter behind the seam of section 10. Of delivery it gives facts and writes what it is asked: `Echo`, `ModelOutput`, `Refused`, `TurnEnded`, `Unusable {reason, text}` before the end of the turn that failed so, `Usable`, and `ask(reason)`. It keeps no entry, no note and no timer, and decides no result | On the adapter's branch. Cases: T (but T11 and the core's half of T12), A, R, Q, D |
 | **The core's** | The entries and their results (4.1, 4.2), "free" and the order (4.4), a message's `effect` at `ModelOutput` and `no_output` at a turn's end without one, the note that the harness cannot be used and the look once a minute (8.2), the frames `give`, `entry`, `unusable`, `usable` (3.3, 3.4), the session's guide taken at a message's `effect` | With part (h). Cases: N1 to N9, and what K, H and G say of an entry |
 | **Both, at the merge** | The whole sidecar on the real binary; the Codex adapter with part (h)'s core | Cases X1 to X6; T11; of T12 what goes through the core (`no_output`, `effect` at the item's start) |
 
