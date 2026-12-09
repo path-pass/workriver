@@ -434,7 +434,9 @@ message; the hash alone gives nothing. The same bytes under two messages are two
 one file. `mime` is taken from the name's extension when the row is written, never from
 what the poster claims; an extension it does not know is `application/octet-stream`. Its
 bytes are in `attachments/<sha256 hex>` beside the two files (section 1), written before
-the post's unit; at each start, before the port is listened on, a file there that no row
+the post's unit, and no row is written before the name lasts: `attachments` and its entry in
+the data directory are synced on every store, also when the bytes were there already; at
+each start, before the port is listened on, a file there that no row
 names is removed (a post refused or lost leaves one). `attachments` is a directory of its
 own, never a link, and holds only what the store writes (a 64-digit lower-case hex name, or
 its temporary `.tmp` name): anything else there refuses the start, naming it, before

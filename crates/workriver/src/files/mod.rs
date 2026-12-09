@@ -67,21 +67,24 @@ impl Stored {
 }
 
 /// Writes `bytes` into `dir` as `<sha256 hex>`, unless that file is there: written whole
-/// under a temporary name of its own in `dir`, synced, renamed into place and the directory
-/// synced, so a reader never sees a part of it, two posts of the same bytes at once each land
-/// the same file, and the name outlives a power loss before the post's row is written.
+/// under a temporary name of its own in `dir`, synced and renamed into place, so a reader
+/// never sees a part of it and two posts of the same bytes at once each land the same file.
+/// Whatever was written now, `dir` and its entry in its parent are synced before `Stored` is
+/// answered: the name outlives a power loss before the post's row is written, also when
+/// another post wrote the bytes a moment before, or made the directory.
 pub fn store(dir: &Path, bytes: &[u8]) -> std::io::Result<Stored> {
     let sha256 = crate::ids::hex(&Sha256::digest(bytes));
     let target = dir.join(&sha256);
+    std::fs::create_dir_all(dir)?;
     if !target.exists() {
-        std::fs::create_dir_all(dir)?;
         let mut f = tempfile::Builder::new().prefix(TMP).tempfile_in(dir)?;
         f.write_all(bytes)?;
         f.as_file().sync_all()?;
         f.persist(&target).map_err(|e| e.error)?;
-        // The new name lasts once its directory is synced: a row is never committed for bytes
-        // a power loss could take back.
-        std::fs::File::open(dir)?.sync_all()?;
+    }
+    let parent = dir.parent().ok_or_else(|| std::io::Error::other(format!("{} has no parent directory", dir.display())))?;
+    for d in [dir, parent] {
+        std::fs::File::open(d)?.sync_all()?;
     }
     Ok(Stored { sha256, size: bytes.len() as u64 })
 }
@@ -384,6 +387,36 @@ mod tests {
         for m in &messages[..4] {
             assert_eq!(rows[m].iter().map(|a| (a.no, a.name.as_str())).collect::<Vec<_>>(), [(0, "a.txt"), (1, "b.txt")]);
         }
+    }
+
+    /// `dir` with only `mode`'s bits for as long as `f` runs: a directory that cannot be read
+    /// cannot be opened to be synced.
+    fn with_mode<T>(dir: &Path, mode: u32, f: impl FnOnce() -> T) -> T {
+        use std::os::unix::fs::PermissionsExt;
+        let was = std::fs::metadata(dir).unwrap().permissions();
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+        let out = f();
+        std::fs::set_permissions(dir, was).unwrap();
+        out
+    }
+
+    /// Every answer of `store` is bytes whose name outlives a power loss: the directory, and
+    /// the entry of the directory in its parent, synced, whether the bytes were written now,
+    /// were there already (a retry, or another post of them a moment before), or the directory
+    /// was made now. A sync that fails is the store's failure, never `Stored`.
+    #[test]
+    fn every_stored_answer_has_its_directory_synced() {
+        let d = tempfile::tempdir().unwrap();
+        let bytes = d.path().join("attachments");
+        store(&bytes, b"there").unwrap();
+        // The bytes there already: the directory is synced all the same.
+        let e = with_mode(&bytes, 0o300, || store(&bytes, b"there")).unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::PermissionDenied, "{e}");
+        // Made now: its entry in the data directory is synced.
+        let data = d.path().join("data");
+        std::fs::create_dir(&data).unwrap();
+        let e = with_mode(&data, 0o300, || store(&data.join("attachments"), b"first")).unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::PermissionDenied, "{e}");
     }
 
     #[test]
