@@ -426,9 +426,15 @@ the task for a reminder about a task its agent has (`todo` and assigned, or `doi
 agent for the others
 ([runtime.md](runtime.md) section 6).
 
-**`attachment`** — `sha256`, `name`, `mime`, `size`, and the message it was posted with:
-`message_id`. A reader may fetch it when it may read that message; the hash alone gives
-nothing. Its bytes are in the directory beside the two files (section 1).
+**`attachment`** — `id`, `created_at`, `sha256`, `name`, `mime`, `size`, and the message
+it was posted with: `message_id`; indexes `(message_id, id)` (a page's rows) and
+`(sha256)` (the start's removal below). A reader may fetch it when it may read that
+message; the hash alone gives nothing. The same bytes under two messages are two rows and
+one file. `mime` is taken from the name's extension when the row is written, never from
+what the poster claims; an extension it does not know is `application/octet-stream`. Its
+bytes are in `attachments/<sha256 hex>` beside the two files (section 1), written before
+the post's unit; at each start, before the port is listened on, a file there that no row
+names is removed (a post refused or lost leaves one).
 
 **`token`** — an agent's tokens ([runtime.md](runtime.md) section 4).
 

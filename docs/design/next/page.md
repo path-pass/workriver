@@ -1227,7 +1227,7 @@ not designs of this file.
 | `GET /api/agents/{id}/output?after=&before=&end&raw=` | R13 | A page of output rows and the position read up to (the file and its `seq`, [services.md](services.md) 8.1); `raw` on request | 500 rows or 4 MiB | The rows: the data service's output file. `raw`: the agent's machine, while it can be reached, else "the machine is cut off" ([services.md](services.md) 6.4) |
 | `GET /api/agents/{id}/processes` | R19 | Its live processes, when its output view opens | One agent | The agent's machine, while it can be reached ([services.md](services.md) 6.4) |
 | `GET /api/lines/{id}/diff?commit=` | R17 | The line's change against its base, or one commit's, in its repository: changed files and their diffs; the line's commits. **As built (A5a)**: `from` (where the branch meets its base: `base...head`, where **the base is the line's base or its upstream, whichever the branch forked from**, so the commits a stale local base lacks of its upstream are the base's, not the line's; a line with no base is against its repository's `HEAD`), `to` (the branch's tip), `commit` when asked (a full id), `commits` (`from..to`, first parent, newest first, the newest 200; `more_commits` says older ones are not listed; any of the line's commits can be asked for, however old: its range decides, read as a stream), `files` as `{ items, next }`, each file with its texts, or `omitted` (no texts, no counts) when a side is over the size limit of a text (512 KiB) or is neither UTF-8 nor binary (a text is shown as it is or not at all); a commit's own change is against its first parent, a root commit's as git reads a root. A commit that is not of the line's range is not here (`diff.not_in_line`); a `commit=` that is not a full id is `http.bad_commit`; a line with no repository and branch has none (`diff.no_code`); while the machine that holds the checkout is cut off it is not read ("the machine is cut off"); a branch that never meets its base, `diff.no_base`; what git cannot read there, an object a change names that the repository lacks included, is `diff.unreadable`, in the service's words (git's go to the log). Git reads in the repository's place and nowhere above it (bound to the place: its own `.git`, or the place itself when bare; anything else is no repository), objects as they are (replacement refs off), and a stored branch or base reaches git only as the commit id it resolves to, the name used for nothing after | Paged by file in one snapshot: at most 50 files and 4 MiB of text a page (one file at least), each blob's size asked before it is read and only a page's own texts read; the files are listed first without texts. What is counted is what is returned. A position carries `from`, `to` and how many files were given, so going on reads the same list however the branch moved | The machine that holds the checkout, while it can be reached ([services.md](services.md) 6.4). **Requirement**: the commits' list of a line |
-| `GET /api/attachments/{id}` | R16 | Row and bytes | — | The data service ([services.md](services.md) 6.4, U22) |
+| `GET /api/attachments/{id}` | R16 | **As built (A5b)**: the bytes, with the row's `mime` as `Content-Type`, its size as `Content-Length`, `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox`; no name (the page has the row from the message's page, and makes a download from the bytes and the row's name: it fetches with its credential, so it never opens the route as a link). The row's message is read through the caller's chat scope first (R14), and a message the caller may not read refuses as that read does; an id of no row is not here (`files.not_here`) | — | The data service ([services.md](services.md) 6.4, U22) |
 | `GET /api/machines` | R3 | Machines, versions, connection (cut off since when), harness rows, quota, and per harness the agents whose sign-in expired (`unusable_reason` `sign_in`), since when | Whole | `projects`, `agents` |
 | `GET /api/machines/{id}/processes` | R19 | The machine's agents' processes and leftovers, its output files' sizes, and its sweeps that are not final with their five states | One machine | The machine, while it can be reached ([services.md](services.md) 6.4); sweeps: **requirement**, `sweep` by machine |
 | `GET /api/machines/{id}/load` | R20 | Samples | The last hour | The machine, while it can be reached |
@@ -1240,6 +1240,13 @@ each entry whole ([inputs.md](inputs.md) 2.4); an approval answer the request an
 option id or the form's answer; a gate answer pass or fail with text; a post its place, at
 most one recipient, and the page's draft id **[one-way]**; a take-back the input's id.
 Each answers at once with the row written or the refusal with its code.
+
+**A post with files (as built, A5b).** Without files a post is the JSON body it was. With
+files it is `multipart/form-data`: a part `post` holding that same JSON, then one part per
+file, its `filename` the file's name. A post with at least one file may have no text.
+**The post's route has its own budget, 32 MiB in 60 s for the whole body** (the user is
+asked; until answered, one constant); every other route keeps 21.2 rule 2's. Each message
+in a page carries `attachments`, each `{id, name, mime, size}`, in the order posted.
 
 ### 14.3 Pushed and read
 
@@ -1588,7 +1595,7 @@ way.** The user has no token.
   type, and a name the build does not hold is not here (404). Before the build exists the
   shell says that the page is not built.
 - **The listener's budgets**: a request's head within 10 s, its body within 10 s and at
-  most 1 MiB, at most 512 connections at once, each counted for its whole life, at most 8
+  most 1 MiB (a post's: 14.2), at most 512 connections at once, each counted for its whole life, at most 8
   open streams per session and 64 in all; a subscriber is removed when its stream ends.
   **Every refusal leaves in the API's shape**, the framework's own too (a method not
   allowed, a path that does not decode, a body too large).
