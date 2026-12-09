@@ -1,0 +1,172 @@
+# The whole suite of `next`, run again after the implementer's own run on its machine, so that
+# its result is read instead of the manager's second run by hand. Two jobs, two results:
+# `suite` (Rust, the page's typecheck and unit tests) and `e2e` (the page in real browsers).
+# The perf suite is not here (an hour, a year of seed data).
+#
+# Linux only, for now. GitHub's macOS runners cannot hold the suite: a process there may have
+# 2048 threads (kern.num_taskthreads, read only), which the binary's service tests pass (each
+# starts a service it never stops), and SIP is off there, so a system binary's environment,
+# which the tests expect withheld, is read.
+#
+# Read a run: docs/design/next/code.md section 6.
+name: suite
+
+on:
+  push:
+    branches: [next]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    # bash -eo pipefail: a check piped into tee fails with the check.
+    shell: bash
+
+jobs:
+  suite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The versions of mise.toml (rust, pnpm, node): a change of the pin changes CI.
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+      # Cargo's registry and target; the key holds Cargo.lock's hash and rustc's version. Saved
+      # also when a test failed: the dependencies built are good either way.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: true
+      # Each service a test starts keeps its file watcher until the run ends
+      # (docs/getting-started.md): more inotify instances than Linux's 128.
+      - run: sudo sysctl -w fs.inotify.max_user_instances=8192 fs.inotify.max_user_watches=1048576
+      - run: mkdir -p logs
+      - id: check
+        name: cargo check --workspace --all-targets --features dev
+        run: cargo check --workspace --all-targets --features dev 2>&1 | tee logs/cargo-check.log
+      - id: test
+        name: cargo test --workspace --no-fail-fast
+        if: ${{ !cancelled() }}
+        # A hang fails this step, not the job: the summary and the output still come.
+        timeout-minutes: 60
+        run: |
+          ulimit -n 65536
+          cargo test --workspace --no-fail-fast 2>&1 | tee logs/cargo-test.log
+      - id: install
+        name: pnpm install --frozen-lockfile
+        if: ${{ !cancelled() }}
+        working-directory: frontend/web
+        run: pnpm install --frozen-lockfile
+      - id: typecheck
+        name: pnpm typecheck
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: frontend/web
+        run: pnpm typecheck 2>&1 | tee ../../logs/typecheck.log
+      - id: vitest
+        name: pnpm exec vitest run
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: frontend/web
+        run: pnpm exec vitest run 2>&1 | tee ../../logs/vitest.log
+      # The summary goes three ways: the run's page, the log, and a notice that
+      # `gh run view <id>` prints.
+      - name: Summary
+        if: ${{ !cancelled() }}
+        run: |
+          set +e # a report: a pattern that matches nothing is no failure
+          {
+            echo "cargo check: ${{ steps.check.outcome }}; cargo test: ${{ steps.test.outcome }}; typecheck: ${{ steps.typecheck.outcome }}; vitest: ${{ steps.vitest.outcome }}"
+            if [ -f logs/cargo-test.log ]; then
+              # Counted by each test's own line, not by the `test result` lines: the two
+              # tests/process.rs harnesses print theirs in another form ("5 failed: [...]").
+              awk '/^test .* \.\.\. ok( \([0-9.]+ s\))?$/ {p++} /^test .* \.\.\. FAILED( \([0-9.]+ s\))?$/ {f++} /^test .* \.\.\. ignored(, .*)?$/ {i++}
+                END {printf "cargo test: %d passed, %d failed, %d ignored\n", p, f, i}' logs/cargo-test.log
+              sed -nE 's/^test (.*) \.\.\. FAILED( \([0-9.]+ s\))?$/- failed: \1/p' logs/cargo-test.log
+              # Each target whose tests failed or crashed. One that did not build has no such line:
+              # the job is red and `gh run view --log-failed` shows the compiler's error.
+              sed -nE 's/^error: test failed, to rerun pass (`.*`)$/- target failed: \1/p' logs/cargo-test.log
+            fi
+            if [ -f logs/vitest.log ]; then
+              sed -E 's/\x1b\[[0-9;]*m//g' logs/vitest.log | grep -E '^ +(Test Files|Tests) ' | sed -E 's/^ +/vitest: /'
+              sed -E 's/\x1b\[[0-9;]*m//g' logs/vitest.log | grep -E '^ +(FAIL|×) ' | sed -E 's/^ +/- /' | sort -u
+            fi
+          } > logs/summary.txt
+          cat logs/summary.txt
+          { echo '```'; cat logs/summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=suite::$(sed -e 's/%/%25/g' logs/summary.txt | sed -e ':a' -e 'N' -e '$!ba' -e 's/\n/%0A/g')"
+          exit 0
+      - name: Upload the output
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: suite-output
+          path: logs/
+          retention-days: 14
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.local/pw-browsers
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: true
+      - run: sudo sysctl -w fs.inotify.max_user_instances=8192 fs.inotify.max_user_watches=1048576
+      - name: Build the page
+        working-directory: frontend/web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+      # The daemon embeds dist/ at compile time; cargo does not see dist/ change.
+      - name: Build the development daemon
+        run: |
+          touch crates/workriver/src/http/shell.rs
+          cargo build -p workriver --features dev --bin workriver-next
+      # The browsers, with the system libraries they need. (perl and sqlite3, which the specs
+      # run, are in the image.)
+      - name: Install the browsers
+        working-directory: frontend/web
+        run: pnpm exec playwright install --with-deps chromium-headless-shell webkit
+      - id: e2e
+        name: playwright test (chromium, webkit)
+        working-directory: frontend/web
+        timeout-minutes: 40
+        env:
+          WORKRIVER_E2E_TMP: ${{ runner.temp }}/e2e-tmp
+        run: |
+          mkdir -p ../../logs
+          ulimit -n 65536
+          pnpm exec playwright test --reporter=line 2>&1 | tee ../../logs/e2e.log
+      - name: Summary
+        if: ${{ !cancelled() }}
+        run: |
+          set +e
+          {
+            echo "e2e: ${{ steps.e2e.outcome }}"
+            # Playwright's closing block: the totals, each failed and flaky test by name.
+            [ -f logs/e2e.log ] && sed -E 's/\x1b\[[0-9;]*m//g' logs/e2e.log | awk '/^  [0-9]+ (failed|flaky|interrupted|skipped|did not run|passed)/ {f = 1} f'
+          } > logs/summary.txt
+          cat logs/summary.txt
+          { echo '```'; cat logs/summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=e2e::$(sed -e 's/%/%25/g' logs/summary.txt | sed -e ':a' -e 'N' -e '$!ba' -e 's/\n/%0A/g')"
+          exit 0
+      - name: Upload the output
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-output
+          path: |
+            logs/
+            .local/e2e-results/
+          retention-days: 14
+          if-no-files-found: ignore
