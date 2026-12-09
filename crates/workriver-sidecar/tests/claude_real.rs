@@ -8,8 +8,9 @@
 //! nothing of the user's own Claude directory read. **Every run of the binary is under the
 //! rule** of `claude/home.rs`: killed at its first connection to anything but this machine or
 //! its first name lookup (`c0_the_rule_kills` shows that it kills); a run the rule killed fails
-//! its case, unless the case is about that kill (`r8`). The rule exists on macOS only: on any
-//! other system no case runs the binary.
+//! its case, unless the case is about that kill (`r8`). The rule is `sandbox-exec`'s on macOS,
+//! and on Linux only a machine's that holds it and that the rig has seen hold it
+//! (`claude/home.rs`, `machine_rule`); anywhere else no case runs the binary.
 //!
 //! A case states points (`codex/point.rs`, read where it is): each an expectation stated up
 //! front in parts, and a verdict computed only from what the binary did: found, not found,
@@ -26,7 +27,7 @@
 //! own, each with the system and the model it ran on: a version with no list fails. The cases
 //! are `#[ignore]`d: `cargo test --workspace` runs none. Run them by name:
 //! `CLAUDE_BIN=<versioned file> cargo test -p workriver-sidecar --test claude_real -- --ignored
-//! --test-threads 2 [name]`. The live cases (`live_*`) need `CLAUDE_LIVE`, the path of the
+//! --test-threads 2 [name]`. The live cases (`live_run::l*`) need `CLAUDE_LIVE`, the path of the
 //! key's wrapper, and cost money: none runs without it.
 //!
 //! The frames stay in memory; nothing is written to the repository. A failed case's frames are
@@ -603,7 +604,7 @@ fn counter_c0() -> Vec<Counter> {
 /// F1. Given: the product's whole line (`auto`, the guide, `--session-id`), the handshake, 2 s
 /// idle, the input closed. Expected (plan row 2): the handshake answered before any input, with
 /// the version, the mode `auto`, the key's source, and `models` mapping each `value` to a
-/// `resolvedModel` with `default` among them (M2); nothing else while idle (`system/init` comes
+/// `resolvedModel` with `default` among them, five entries; nothing else while idle (`system/init` comes
 /// only with an input); a closed input ends it at once with status 0. 2.1.340: all of it.
 fn f1_handshake_and_idle(case: &Case) {
     let r = rig(case, &Queue::new());
@@ -6442,7 +6443,7 @@ fn a_private_word_is_named_by_what_it_is_never_shown() {
     assert!(live::private_words().iter().all(|(_, w)| w.len() > 2));
 }
 
-/// The machine's proxy log (n3-ec2): one line a request, the host and whether it passed; a
+/// The machine's proxy log: one line a request, the host and whether it passed; a
 /// line of another shape is no host.
 #[test]
 fn the_machine_proxy_log_reads_host_and_verdict() {

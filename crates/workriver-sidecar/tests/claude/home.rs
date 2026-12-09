@@ -24,7 +24,8 @@ pub const RIG: [(&str, &str); 3] = [
     ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
 ];
 
-/// The four of workriver's own a tool's shell must see (sidecar.md 2.4), made-up values.
+/// The four of workriver's own a tool's shell must see (sidecar.md 2.4), made-up values; with
+/// `PATH`, the five of S10's point "the five reach the tool's shell".
 pub const FIVE: [(&str, &str); 4] = [
     ("WORKRIVER_AGENT", "a7/1/0123456789ab"),
     ("WORKRIVER_TOKEN", "wrt_madeup_n30"),
