@@ -3742,3 +3742,41 @@ fn a_post_has_its_own_budget() {
     let (most, _) = workriver::http::answer::POST_BUDGET;
     assert_eq!(declared("/api/chat/post", most + 1), (413, "http.body_too_large".to_string()));
 }
+
+/// Every read of messages carries each message's files' rows, in the order posted (page.md
+/// 14.1, rule 1's `chat` row): a page back and around, one message, several, the
+/// unread rows and a post's answer; for a blind reviewer its thread's, as it reads them. A
+/// message with no file has an empty list.
+#[test]
+fn every_read_of_messages_carries_their_files() {
+    let (fx, s, user) = served();
+    let i = fx.team.intent.as_str();
+    let posted = ok(post_files(s.port, &fx.worker, &json!({"place": format!("intent:{i}"), "to": "human", "text": "two files"}), &[("b.txt", b"bee"), ("a.png", b"ay")]));
+    let id = posted["message"]["id"].as_str().unwrap().to_string();
+    let rows = rows_of(&fx, &id);
+    let want = json!([
+        {"id": rows[0].0, "name": "b.txt", "mime": "text/plain", "size": 3},
+        {"id": rows[1].0, "name": "a.png", "mime": "image/png", "size": 2},
+    ]);
+    assert_eq!(posted["message"]["attachments"], want, "the post's answer");
+    let plain = ok(post(s.port, "/api/chat/post", &user, &json!({"place": format!("intent:{i}"), "text": "no file"})))["message"].clone();
+    assert_eq!(plain["attachments"], json!([]));
+    let find = |list: &Value| list.as_array().unwrap().iter().find(|m| m["id"] == json!(id)).cloned().unwrap_or_else(|| panic!("{list}"));
+    let chat = format!("/api/chat?place=intent:{i}");
+    let page = ok(get(s.port, &chat, &user));
+    assert_eq!(find(&page["messages"])["attachments"], want, "a page back");
+    assert_eq!(find(&ok(get(s.port, &format!("{chat}&around={id}"), &user))["messages"])["attachments"], want, "around");
+    assert_eq!(ok(get(s.port, &format!("/api/messages/{id}"), &user))["message"]["attachments"], want, "one");
+    let twice = ok(get(s.port, &format!("/api/messages?ids={id},{id}"), &user))["items"].clone();
+    assert_eq!((twice[0]["attachments"].clone(), twice[1]["attachments"].clone()), (want.clone(), want.clone()), "named twice, each whole");
+    assert_eq!(find(&ok(get(s.port, &format!("/api/unread?place=intent:{i}"), &user))["items"])["attachments"], want, "unread");
+    assert_eq!(find(&ok(get(s.port, &chat, &fx.teamlead))["messages"])["attachments"], want, "a teamlead of the intent");
+    // A blind reviewer reads its thread's files and no other message.
+    let root: String = store(&fx).query_row("SELECT thread_root FROM task WHERE id = ?1", [fx.blind_task.as_str()], |r| r.get(0)).unwrap();
+    let blind = ok(post_files(s.port, &fx.blind, &json!({"place": format!("intent:{i}"), "root": root, "to": "teamlead", "text": "in my thread"}), &[("r.log", b"log")]))["message"]["id"].as_str().unwrap().to_string();
+    let thread = ok(get(s.port, &format!("{chat}&root={root}"), &fx.blind));
+    let mine = thread["messages"].as_array().unwrap().iter().find(|m| m["id"] == json!(blind)).cloned().unwrap();
+    assert_eq!(mine["attachments"][0]["name"], json!("r.log"));
+    let other = get(s.port, &format!("/api/messages/{id}"), &fx.blind);
+    assert_eq!(other.status, 403, "{}", other.body);
+}
