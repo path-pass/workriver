@@ -13,7 +13,7 @@ use workriver_store::{Part, Sqlite, Table, Unit, Version, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
 use super::row::{Kind, Sender, State};
-use super::store::{Change, Delivery, Origin, Own, Port};
+use super::store::{Change, Delivery, Origin, Own, Port, Timed};
 use crate::ids::{AgentId, ThingId};
 
 const DELIVERY: Table = Table {
@@ -54,7 +54,14 @@ fn create(c: &Connection) -> rusqlite::Result<()> {
 
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
-const COLUMNS: &str = "thing_id, kind, origin, by, agent_id, generation, turn, request, order_no, no, state, reason";
+/// A row's columns, in [`Raw`]'s order.
+macro_rules! columns {
+    () => {
+        "thing_id, kind, origin, by, agent_id, generation, turn, request, order_no, no, state, reason, created_at, begun_at"
+    };
+}
+
+const COLUMNS: &str = columns!();
 
 fn broken(what: &str) -> Fault {
     Fault::new(FaultKind::Broken, format!("a delivery row with {what} that delivery does not write"))
@@ -78,6 +85,8 @@ struct Raw {
     no: i64,
     state: String,
     reason: Option<String>,
+    created_at: String,
+    begun_at: Option<String>,
 }
 
 fn raw(r: &Row<'_>) -> rusqlite::Result<Raw> {
@@ -94,11 +103,13 @@ fn raw(r: &Row<'_>) -> rusqlite::Result<Raw> {
         no: r.get(9)?,
         state: r.get(10)?,
         reason: r.get(11)?,
+        created_at: r.get(12)?,
+        begun_at: r.get(13)?,
     })
 }
 
-fn delivery(r: Raw) -> Result<Delivery, Fault> {
-    Ok(Delivery {
+fn timed(r: Raw) -> Result<Timed, Fault> {
+    let row = Delivery {
         kind: Kind::from_code(&r.kind).ok_or_else(|| broken("a kind"))?,
         thing: parsed(&r.thing, ThingId::parse, "a thing id")?,
         origin: match r.origin.as_str() {
@@ -116,14 +127,24 @@ fn delivery(r: Raw) -> Result<Delivery, Fault> {
         no: r.no,
         state: State::from_code(&r.state).ok_or_else(|| broken("a state"))?,
         reason: r.reason,
-    })
+    };
+    Ok(Timed { row, created_at: r.created_at, begun_at: r.begun_at })
 }
 
-fn rows(conn: &Connection, sql: &str, args: impl rusqlite::Params) -> Result<Vec<Delivery>, Fault> {
+fn rows(conn: &Connection, sql: &str, args: impl rusqlite::Params) -> Result<Vec<Timed>, Fault> {
     let mut st = conn.prepare_cached(sql).map_err(fault)?;
     let raws = st.query_map(args, raw).map_err(fault)?.collect::<rusqlite::Result<Vec<_>>>().map_err(fault)?;
-    raws.into_iter().map(delivery).collect()
+    raws.into_iter().map(timed).collect()
 }
+
+/// The rows of a set of things, by key, given as one JSON array (`json_each`).
+const OF_THINGS: &str = concat!("SELECT ", columns!(), " FROM delivery WHERE thing_id IN (SELECT value FROM json_each(?1))");
+
+/// An agent's rows not ended, in R4's numbers' order.
+const NOT_ENDED: &str = concat!("SELECT ", columns!(), " FROM delivery INDEXED BY delivery_open WHERE agent_id = ?1 AND state IN ('waiting', 'begun') ORDER BY order_no, no");
+
+/// A close's rows of a start, the user's first.
+const CLOSES_OF: &str = concat!("SELECT ", columns!(), " FROM delivery INDEXED BY delivery_closes WHERE agent_id = ?1 AND generation = ?2 AND kind = 'close' ORDER BY by = 'human' DESC, no");
 
 impl Port for Sqlite {
     fn put(&self, _: Own, unit: &mut Unit<'_>, d: &Delivery) -> Result<Delivery, Fault> {
@@ -155,11 +176,12 @@ impl Port for Sqlite {
         .map_err(fault)?;
         rows(conn, &format!("SELECT {COLUMNS} FROM delivery WHERE thing_id = ?1"), params![d.thing.as_str()])?
             .pop()
+            .map(|t| t.row)
             .ok_or_else(|| Fault::new(FaultKind::Broken, format!("the delivery of {} it wrote is not there", d.thing)))
     }
 
     fn get(&self, _: Own, view: &View<'_>, thing: &ThingId) -> Result<Option<Delivery>, Fault> {
-        Ok(rows(view.conn(), &format!("SELECT {COLUMNS} FROM delivery WHERE thing_id = ?1"), params![thing.as_str()])?.pop())
+        Ok(rows(view.conn(), &format!("SELECT {COLUMNS} FROM delivery WHERE thing_id = ?1"), params![thing.as_str()])?.pop().map(|t| t.row))
     }
 
     fn change(&self, _: Own, unit: &mut Unit<'_>, agent: &AgentId, thing: &ThingId, c: &Change<'_>) -> Result<bool, Fault> {
@@ -179,20 +201,17 @@ impl Port for Sqlite {
         Ok(n == 1)
     }
 
-    fn not_ended(&self, _: Own, view: &View<'_>, agent: &AgentId) -> Result<Vec<Delivery>, Fault> {
-        rows(
-            view.conn(),
-            &format!("SELECT {COLUMNS} FROM delivery INDEXED BY delivery_open WHERE agent_id = ?1 AND state IN ('waiting', 'begun') ORDER BY order_no, no"),
-            params![agent.as_str()],
-        )
+    fn of_things(&self, _: Own, view: &View<'_>, things: &[ThingId]) -> Result<Vec<Timed>, Fault> {
+        let list = serde_json::Value::from(things.iter().map(ThingId::to_string).collect::<Vec<_>>()).to_string();
+        rows(view.conn(), OF_THINGS, params![list])
+    }
+
+    fn not_ended(&self, _: Own, view: &View<'_>, agent: &AgentId) -> Result<Vec<Timed>, Fault> {
+        rows(view.conn(), NOT_ENDED, params![agent.as_str()])
     }
 
     fn closes_of(&self, _: Own, view: &View<'_>, agent: &AgentId, generation: u32) -> Result<Vec<Delivery>, Fault> {
-        rows(
-            view.conn(),
-            &format!("SELECT {COLUMNS} FROM delivery INDEXED BY delivery_closes WHERE agent_id = ?1 AND generation = ?2 AND kind = 'close' ORDER BY by = 'human' DESC, no"),
-            params![agent.as_str(), generation],
-        )
+        Ok(rows(view.conn(), CLOSES_OF, params![agent.as_str(), generation])?.into_iter().map(|t| t.row).collect())
     }
 
     fn watch(&self, _: Own, f: Box<dyn Fn() + Send + Sync>) {
@@ -233,9 +252,11 @@ mod tests {
 
     #[test]
     fn the_reads_search_their_indexes() {
-        let p = plan(&format!("SELECT {COLUMNS} FROM delivery INDEXED BY delivery_open WHERE agent_id = ?1 AND state IN ('waiting', 'begun') ORDER BY order_no, no"));
+        let p = plan(NOT_ENDED);
         assert!(p.contains("SEARCH delivery USING INDEX delivery_open (agent_id=?)"), "{p}");
-        let p = plan(&format!("SELECT {COLUMNS} FROM delivery INDEXED BY delivery_closes WHERE agent_id = ?1 AND generation = ?2 AND kind = 'close' ORDER BY by = 'human' DESC, no"));
+        let p = plan(OF_THINGS);
+        assert!(p.contains("SEARCH delivery USING INDEX sqlite_autoindex_delivery_1 (thing_id=?)"), "{p}");
+        let p = plan(CLOSES_OF);
         assert!(p.contains("SEARCH delivery USING INDEX delivery_closes (agent_id=? AND generation=?)"), "{p}");
     }
 }
