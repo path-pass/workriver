@@ -412,58 +412,6 @@ fn the_message_s_turn_is_the_one_its_reply_or_echo_names() {
     assert_eq!(l.r.states("p1"), vec!["begun", "unknown"]);
 }
 
-/// T4, the late reply: the reply to the write comes after its turn already showed something
-/// (Lines; the order chosen here: Codex 0.174.0 sends the reply first, sidecar.md T4). `t1`
-/// announced, its model's item or none, its end, and only then the success reply naming `t1`.
-/// What `t1` showed since the write is the message's once its own frame names `t1`: its item
-/// makes it `effect`, its end with no item `not_done` `no_output`, its usage error before the
-/// reply puts it back to do (8.2). A turn announced meanwhile that the reply does not name
-/// stays nobody's: `t9`'s item and end before the reply naming `t1` end nothing of `p1`; and
-/// what `t9` showed before `p2`'s write is not `p2`'s when `p2`'s reply names `t9`. Red: the
-/// message named after its turn ended stays `begun` until the harness dies.
-#[test]
-fn what_its_turn_showed_before_the_reply_named_it_is_the_message_s() {
-    for spoke_first in [true, false] {
-        let mut l = rig(launch(None, None));
-        l.up(VERSION);
-        l.prompt("p1", "hello");
-        l.line(started("t1"));
-        if spoke_first {
-            l.line(spoke("t1"));
-        }
-        l.line(completed("t1", "completed"));
-        assert_eq!(l.state("p1"), "begun", "spoke: {spoke_first}: no frame of its own named t1 yet");
-        l.started_as("t1");
-        let want = if spoke_first { "effect" } else { "not_done:no_output" };
-        assert_eq!(l.r.states("p1"), vec!["begun", want], "spoke: {spoke_first}: at the reply naming t1");
-    }
-    // Its turn failed "cannot be used now" before the reply: to do again (8.2), not `no_output`.
-    let mut l = rig(launch(None, None));
-    l.up(VERSION);
-    l.prompt("p1", "hello");
-    l.line(started("t1"));
-    l.line(error_of("t1", usage_limit()));
-    l.line(failed_with("t1", usage_limit()));
-    assert_eq!(l.state("p1"), "begun", "no frame of its own named t1 yet");
-    l.started_as("t1");
-    assert_eq!(l.r.states("p1"), vec!["begun", "todo"], "the usage error of t1, at the reply naming t1");
-    let mut l = rig(launch(None, None));
-    l.up(VERSION);
-    l.prompt("p1", "hello");
-    l.line(started("t9"));
-    l.line(spoke("t9"));
-    l.line(completed("t9", "completed"));
-    l.started_as("t1");
-    assert_eq!(l.state("p1"), "begun", "t9 is not named by p1's reply: nothing it showed is p1's");
-    l.line(spoke("t1"));
-    assert_eq!(l.r.states("p1"), vec!["begun", "effect"]);
-    l.line(completed("t1", "completed"));
-    l.prompt("p2", "again");
-    assert_eq!(l.calls("turn/start").len(), 2, "p2 is written");
-    l.started_as("t9");
-    assert_eq!(l.state("p2"), "begun", "t9's item came before p2's write: no evidence of p2");
-}
-
 // ---- T5 ---------------------------------------------------------------------------------
 
 /// T5 (Lines; the replies' shapes as M2 and M18 gave them, the order chosen here). A stop: its

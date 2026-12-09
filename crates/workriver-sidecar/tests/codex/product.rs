@@ -98,6 +98,35 @@ fn statements<'a>(g: &'a Got, id: &str) -> Vec<(&'a Entry, usize)> {
     }).collect()
 }
 
+/// The order of the prompt's turn the Codex adapter relies on (sidecar.md 5.2): the reply to
+/// our `turn/start` first, then that turn's `turn/started`, its echo (the `userMessage` item,
+/// started and completed) and its `turn/completed`. A Codex that sends any of them in another
+/// order fails here, at the upgrade: the adapter does not handle it.
+pub fn judge_order(label: &str, g: &Got) -> Point {
+    let p = Point::new(format!("{label} the prompt's turn as Codex orders it: the reply to turn/start, turn/started, the echo, turn/completed"));
+    let Some((reply, Ok(r))) = first_reply_to(g, "turn/start") else {
+        return p.trigger("a reply of success to turn/start", Seen::NotSeen("none".into())).part("-", Seen::NotSeen(String::new()));
+    };
+    let Some(t) = r.pointer("/turn/id").and_then(Value::as_str) else {
+        broken(format!("a reply to turn/start that names no turn: {r}"))
+    };
+    let at = |m: &str, item: bool| {
+        g.frames.iter().position(|f| {
+            method(f) == m
+                && if item {
+                    f.pointer("/params/item/type").and_then(Value::as_str) == Some("userMessage") && f.pointer("/params/turnId").and_then(Value::as_str) == Some(t)
+                } else {
+                    f.pointer("/params/turn/id").and_then(Value::as_str) == Some(t)
+                }
+        })
+    };
+    let (started, echoed, echo_done, completed) = (at("turn/started", false), at("item/started", true), at("item/completed", true), at("turn/completed", false));
+    p.trigger("a reply of success to turn/start", Seen::Yes(t.to_owned()))
+        .part("the reply before turn/started", Seen::before(Some(reply), started))
+        .part("turn/started before the echo", Seen::before(started, echoed))
+        .part("the echo before turn/completed", Seen::before(echo_done, completed))
+}
+
 // ---- T1 ---------------------------------------------------------------------------------
 
 const T1_GUIDE: &str = "MEASURED-T1-GUIDE: run workriver brief.";
@@ -228,7 +257,9 @@ pub fn t2_prompt_confirmed_at_the_first(case: &Case) {
     let mut p = Product::start(case, &home, launch(case, &home, 1, None, None), &home.root.join("output.sqlite"));
     p.needs("up", |g| g.rows.iter().any(|r| r.kind == "launch"));
     prompted(&mut p, "act-t2", "hello");
-    case.point(judge_t2(&p.close(), "act-t2"));
+    let g = p.close();
+    case.point(judge_t2(&g, "act-t2"));
+    case.point(judge_order("T2", &g));
 }
 
 pub fn judge_t2(g: &Got, entry: &str) -> Point {
@@ -268,6 +299,7 @@ pub fn t7_usage_limit(case: &Case) {
     for pt in judge_t7(&g) {
         case.point(pt);
     }
+    case.point(judge_order("T7", &g));
 }
 
 pub fn judge_t7(g: &Got) -> Vec<Point> {
@@ -525,6 +557,30 @@ pub fn counters() -> Vec<crate::Counter> {
     row("t2", n, "the result at the reply", base, judge_t2(&g(vec![(EntryResult::Effect, 1)], true), "a").verdict(), NotFound);
     row("t2", n, "a second result", base, judge_t2(&g(vec![(EntryResult::Effect, 3), (EntryResult::Effect, 3)], true), "a").verdict(), NotFound);
     row("t2", n, "no item of the model", base, judge_t2(&g(vec![], false), "a").verdict(), Unknown);
+
+    // The order of the prompt's turn, in T2 and T7: the lines as 0.174.0 sent them, then each
+    // of them moved before the one it follows.
+    let turn_started = json!({"method": "turn/started", "params": {"turn": {"id": "t"}}});
+    let echo_of = |m: &str| json!({"method": m, "params": {"turnId": "t", "item": {"type": "userMessage", "clientId": "a"}}});
+    let turn_completed = json!({"method": "turn/completed", "params": {"turn": {"id": "t", "status": "completed"}}});
+    let measured = vec![turn_reply.clone(), turn_started.clone(), echo_of("item/started"), echo_of("item/completed"), turn_completed.clone()];
+    let moved = |from: usize, to: usize| {
+        let mut f = measured.clone();
+        let line = f.remove(from);
+        f.insert(to, line);
+        f
+    };
+    let other_turn = |f: Vec<Value>| f.into_iter().map(|f| if method(&f) == "turn/completed" { json!({"method": "turn/completed", "params": {"turn": {"id": "t9"}}}) } else { f }).collect::<Vec<_>>();
+    for (case, label) in [("t2", "T2"), ("t7", "T7")] {
+        let n = format!("{label} the prompt's turn as Codex orders it: the reply to turn/start, turn/started, the echo, turn/completed");
+        let v = |frames: Vec<Value>| judge_order(label, &made(frames, vec![json!({"id": 3, "method": "turn/start"})], vec![], vec![], false)).verdict();
+        let base = v(measured.clone());
+        row(case, &n, "turn/started before the reply", base, v(moved(1, 0)), NotFound);
+        row(case, &n, "the echo before turn/started", base, v(moved(2, 1)), NotFound);
+        row(case, &n, "turn/completed before the echo", base, v(moved(4, 2)), NotFound);
+        row(case, &n, "turn/completed of another turn only", base, v(other_turn(measured.clone())), Unknown);
+        row(case, &n, "no reply to turn/start", base, v(measured[1..].to_vec()), Unknown);
+    }
 
     // T7.
     let err = json!({"method": "error", "params": {"error": {"codexErrorInfo": "usageLimitExceeded"}}});
