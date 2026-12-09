@@ -22,7 +22,7 @@ use workriver_chat::{self as wc, Author, Channel, Cursor, Message, Place};
 use workriver_unit::{Backend, Fault, FaultKind};
 
 use super::Entry;
-use super::answer::{Answer, Called, POST_ROUTE, Refusal, blocking};
+use super::answer::{Answer, Called, MOST_FILES, MOST_NAME, POST_ROUTE, Refusal, blocking};
 use super::projects::{Params, body, limit};
 use super::wire::{self, id};
 use crate::access::chat;
@@ -306,8 +306,12 @@ async fn with_files(mut m: Multipart) -> Result<(PostIn, Sent), Refusal> {
         match f.name() {
             Some("post") if post.is_none() => post = Some(body::<PostIn>(&f.bytes().await.map_err(bad)?)?),
             Some("post") => return Err(Refusal::invalid("http.two_posts", "a post has one part `post`")),
+            Some("file") if files.len() == MOST_FILES => return Err(Refusal::invalid("http.too_many_files", format!("a post has at most {MOST_FILES} files"))),
             Some("file") => {
                 let name = f.file_name().filter(|n| !n.trim().is_empty()).map(str::to_string).ok_or_else(|| Refusal::invalid("http.file_without_name", "a part `file` names its file (`filename`)"))?;
+                if name.len() > MOST_NAME {
+                    return Err(Refusal::invalid("http.name_too_long", format!("a file's name has at most {MOST_NAME} bytes")));
+                }
                 files.push((name, f.bytes().await.map_err(bad)?));
             }
             other => return Err(Refusal::invalid("http.bad_part", format!("{other:?} is not a part of a post: `post` or `file`"))),

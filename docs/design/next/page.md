@@ -1247,7 +1247,10 @@ file, its `filename` the file's name. A post with at least one file may have no 
 **The post's route has its own budget, 32 MiB in 60 s for the whole body** (the user is
 asked; until answered, one constant), given only to a request whose bearer token names
 someone, checked at its head before any of the body is read (a token that names nobody is
-refused there); every other request, a post without a token included, keeps 21.2 rule 2's. Each message
+refused there); every other request, a post without a token included, keeps 21.2 rule 2's.
+A post has **at most 20 files, each named in at most 255 bytes** (two constants, provisional
+until the user says the numbers): a message's files are read whole with it in every page,
+so they are bounded where they come in (`http.too_many_files`, `http.name_too_long`). Each message
 in a page carries `attachments`, each `{id, name, mime, size}`, in the order posted.
 
 ### 14.3 Pushed and read

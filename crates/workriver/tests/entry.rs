@@ -3673,6 +3673,32 @@ fn a_posts_files_are_read_by_whoever_reads_its_message() {
     assert_eq!(read(&user, &pic.4).status, 422);
 }
 
+/// A post has at most `MOST_FILES` files, each named in at most `MOST_NAME` bytes (page.md
+/// 14.2): a message's files are read whole with it in every page, so they are bounded where
+/// they come in; nothing of a post refused so is written.
+#[test]
+fn a_posts_files_are_bounded_in_number_and_name() {
+    use workriver::http::answer::{MOST_FILES, MOST_NAME};
+    let (fx, s, _user) = served();
+    let place = format!("intent:{}", fx.team.intent.as_str());
+    let post = json!({"place": place, "to": "human", "text": "files"});
+    let names: Vec<String> = (0..=MOST_FILES).map(|i| format!("f{i}.txt")).collect();
+    let files: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &b"x"[..])).collect();
+    let a = post_files(s.port, &fx.worker, &post, &files);
+    assert_eq!((a.status, a.code()), (422, "http.too_many_files".to_string()), "{}", a.body);
+    let long = format!("{}.txt", "n".repeat(MOST_NAME - 3));
+    let a = post_files(s.port, &fx.worker, &post, &[(long.as_str(), b"x")]);
+    assert_eq!((a.status, a.code()), (422, "http.name_too_long".to_string()), "{}", a.body);
+    let rows: i64 = store(&fx).query_row("SELECT COUNT(*) FROM attachment", [], |r| r.get(0)).unwrap();
+    assert_eq!(rows, 0, "nothing of either is written");
+    // At the bounds: taken.
+    let m = ok(post_files(s.port, &fx.worker, &post, &files[..MOST_FILES]));
+    assert_eq!(m["message"]["attachments"].as_array().unwrap().len(), MOST_FILES);
+    let fits = format!("{}.txt", "n".repeat(MOST_NAME - 4));
+    let m = ok(post_files(s.port, &fx.worker, &post, &[(fits.as_str(), b"x")]));
+    assert_eq!(m["message"]["attachments"][0]["name"], json!(fits));
+}
+
 /// The same draft again is the same message, its files once (page.md 21.2); a post of files
 /// may have no text (the user is asked; until then, allowed), one of neither is refused; a
 /// post's parts are `post` and `file`, each file named.

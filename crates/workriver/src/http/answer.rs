@@ -188,6 +188,10 @@ pub const POST_ROUTE: &str = "/api/chat/post";
 /// A post's budget, files and all: its most bytes and how long its body may take (page.md
 /// 14.2). The user is asked; until answered, this one constant.
 pub const POST_BUDGET: (usize, Duration) = (32 << 20, Duration::from_secs(60));
+/// The most files a post has, and the most bytes of a file's name (page.md 14.2): a message's
+/// files are read whole with it in every page. Provisional until the user says the numbers.
+pub const MOST_FILES: usize = 20;
+pub const MOST_NAME: usize = 255;
 
 /// The budget of a request's body: a post's for a post whose bearer token names someone (the
 /// check [`Called`] makes, made here before any of the body is read), every route's for any
