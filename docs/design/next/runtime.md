@@ -65,7 +65,7 @@ its machine service, which passes the frames to and from the data service as the
 | Sidecar → data service, at each connect | `hello`, with the fields of [sidecar.md](sidecar.md) section 3.3 |
 | Data service → sidecar (fixed now, section 12.1) | `give {deliveries}`: after each `hello`, every delivery of this agent that is not ended; and one when it is written ([delivery.md](delivery.md) section 6). A delivery's outer part is fixed, so the sidecar always reads its id: a `what` of a kind it does not know ends `not_done`, `cannot_read` |
 | Data service → sidecar, reads (N2) | `read {…}` · `request {request}` · `events {after}` |
-| Sidecar → data service | `entry {id, state, result?, reason?, generation?, turn?}`: what the file's entry is now · `state` · `pending {added, settled}` · `turn_ended {turn, how, why?}` (it names no delivery and moves none; a turn that failed is `how: finished` with `why: failed`) · `unusable {reason, text?}` and `usable` (section 6) · `head` · `notice` · `compacted` · `closed {outcome}` |
+| Sidecar → data service | `entry {id, state, result?, reason?, generation?, turn?}`: what the file's entry is now (`result` and `reason` an ended one's, its `result` always named) · `state` · `pending {added, settled}` · `turn_ended {turn, how, why?}` (it names no delivery and moves none; a turn that failed is `how: finished` with `why: failed`) · `unusable {reason, text?}` and `usable` (section 6) · `head` · `notice` · `compacted` · `closed {outcome}` |
 
 **The data service sends and does not wait.** Nothing it sends has a reply it waits for, except
 the reads, which answer the page's reader and write no row. What became of a delivery

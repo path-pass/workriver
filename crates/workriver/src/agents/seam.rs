@@ -8,23 +8,23 @@ use workriver_sidecar::protocol::{self as p, ToDaemon};
 use super::runtime::{CloseOutcome, Process};
 use crate::delivery::{Answer, Given, State, Statement, What};
 
-/// The statement an `entry` is; none for every other frame, and for an ended entry that
-/// names no result (logged: the sidecar is another process).
+/// The statement an `entry` is; none for every other frame.
 pub fn statement(frame: &ToDaemon) -> Option<Statement> {
     let ToDaemon::Entry(e) = frame else { return None };
-    let state = match (e.state, e.result) {
-        (p::EntryState::Todo, _) => State::Waiting,
-        (p::EntryState::Begun, _) => State::Begun,
-        (p::EntryState::Ended, Some(p::EntryResult::Effect)) => State::Effect,
-        (p::EntryState::Ended, Some(p::EntryResult::NotDone)) => State::NotDone,
-        (p::EntryState::Ended, Some(p::EntryResult::Unknown)) => State::Unknown,
-        (p::EntryState::Ended, Some(p::EntryResult::TakenBack)) => State::TakenBack,
-        (p::EntryState::Ended, None) => {
-            tracing::warn!(id = %e.id, "an ended entry names no result: nothing is recorded");
-            return None;
+    let (state, reason) = match &e.state {
+        p::EntryState::Todo => (State::Waiting, None),
+        p::EntryState::Begun => (State::Begun, None),
+        p::EntryState::Ended { result, reason } => {
+            let state = match result {
+                p::EntryResult::Effect => State::Effect,
+                p::EntryResult::NotDone => State::NotDone,
+                p::EntryResult::Unknown => State::Unknown,
+                p::EntryResult::TakenBack => State::TakenBack,
+            };
+            (state, reason.clone())
         }
     };
-    Some(Statement { id: e.id.clone(), state, reason: e.reason.clone(), generation: e.generation, turn: e.turn })
+    Some(Statement { id: e.id.clone(), state, reason, generation: e.generation, turn: e.turn })
 }
 
 /// A close's outcome as the frame carries it, in `agents`' terms.

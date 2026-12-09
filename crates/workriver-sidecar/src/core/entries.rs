@@ -26,20 +26,17 @@ pub fn a_close_of(entries: &[Kept], generation: u32) -> bool {
 
 /// An entry as `entry` states it (3.3).
 fn statement(e: &Kept) -> protocol::Entry {
-    let (state, result, reason) = match e.state {
-        EntryState::Todo => (protocol::EntryState::Todo, None, None),
-        EntryState::Begun => (protocol::EntryState::Begun, None, None),
-        EntryState::Ended(r) => {
-            let (result, reason) = match r {
-                EntryResult::Effect => (protocol::EntryResult::Effect, None),
-                EntryResult::NotDone(n) => (protocol::EntryResult::NotDone, Some(n.text().to_owned())),
-                EntryResult::Unknown => (protocol::EntryResult::Unknown, None),
-                EntryResult::TakenBack => (protocol::EntryResult::TakenBack, None),
-            };
-            (protocol::EntryState::Ended, Some(result), reason)
-        }
+    let state = match e.state {
+        EntryState::Todo => protocol::EntryState::Todo,
+        EntryState::Begun => protocol::EntryState::Begun,
+        EntryState::Ended(r) => match r {
+            EntryResult::Effect => protocol::EntryState::Ended { result: protocol::EntryResult::Effect, reason: None },
+            EntryResult::NotDone(n) => protocol::EntryState::Ended { result: protocol::EntryResult::NotDone, reason: Some(n.text().to_owned()) },
+            EntryResult::Unknown => protocol::EntryState::Ended { result: protocol::EntryResult::Unknown, reason: None },
+            EntryResult::TakenBack => protocol::EntryState::Ended { result: protocol::EntryResult::TakenBack, reason: None },
+        },
     };
-    protocol::Entry { id: e.id.clone(), state, result, reason, generation: e.generation, turn: e.turn }
+    protocol::Entry { id: e.id.clone(), state, generation: e.generation, turn: e.turn }
 }
 
 impl Core {
@@ -76,7 +73,7 @@ impl Core {
             // carried out, and the file holds the four kinds it knows. It is stated ended,
             // `cannot_read`, each time it is given; nothing is written to the harness.
             self.log(format!("delivery {} is of a kind this sidecar does not know: {:?}", d.id, d.kind));
-            return self.queue(protocol::Entry { id: d.id, state: protocol::EntryState::Ended, result: Some(protocol::EntryResult::NotDone), reason: Some(NotDone::CannotRead.text().into()), generation: None, turn: None });
+            return self.queue(protocol::Entry { id: d.id, state: protocol::EntryState::Ended { result: protocol::EntryResult::NotDone, reason: Some(NotDone::CannotRead.text().into()) }, generation: None, turn: None });
         };
         // Decoded here, once: the entry holds what it asks, typed (3.4).
         let what = What::of(kind, &d.what);

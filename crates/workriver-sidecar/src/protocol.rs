@@ -186,13 +186,19 @@ pub struct Given {
     pub begun: bool,
 }
 
-/// An entry's state as the `entry` notice states it (sidecar.md 3.3) **[one-way]**.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+/// An entry's state as the `entry` notice states it (sidecar.md 3.3) **[one-way]**: the
+/// frame's `state`, and for an ended entry its `result` and `reason`, which only an ended
+/// entry has. An ended entry with no result is no frame: it does not decode (3.2).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
 pub enum EntryState {
     Todo,
     Begun,
-    Ended,
+    Ended {
+        result: EntryResult,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
 }
 
 /// What an ended entry came to (delivery.md section 4) **[one-way]**.
@@ -206,16 +212,13 @@ pub enum EntryResult {
 }
 
 /// `entry`'s params: one entry of the file as it is after its commit (sidecar.md 3.3). Not an
-/// event: no `seq`. `reason` is text (the rule of reading, above): `refused`, `no_output`,
-/// `turn_ended`, `request_ended`, `cannot_read` now.
+/// event: no `seq`. An ended entry's `reason` is text (the rule of reading, above): `refused`,
+/// `no_output`, `turn_ended`, `request_ended`, `cannot_read` now.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     pub id: String,
+    #[serde(flatten)]
     pub state: EntryState,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub result: Option<EntryResult>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generation: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

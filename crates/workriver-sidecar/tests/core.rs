@@ -8,7 +8,7 @@ use common::*;
 use serde_json::json;
 use workriver_sidecar::core::{EXIT_UNAUTHORIZED, Effect, Input, MINUTE, Retry, Timer, WINDOW};
 use workriver_sidecar::file::{EntryKind, EntryWrite, Reader, Tx};
-use workriver_sidecar::protocol::{CloseOutcome, FromDaemon, Given, Live, Settled, ToDaemon, TurnHow};
+use workriver_sidecar::protocol::{CloseOutcome, EntryState, FromDaemon, Given, Live, Settled, ToDaemon, TurnHow};
 
 const M1: &str = "prompt:m1/human";
 const M2: &str = "prompt:m2/human";
@@ -336,7 +336,7 @@ fn a_begun_message_whose_harness_died_ends_unknown() {
     ended(&mut r);
     assert_eq!(r.states(M1), vec!["begun", "unknown"]);
     assert_eq!(kept(&r, M1), "unknown");
-    let unknown = r.sent.iter().position(|f| matches!(f, ToDaemon::Entry(e) if e.id == M1 && e.result.is_some())).unwrap();
+    let unknown = r.sent.iter().position(|f| matches!(f, ToDaemon::Entry(e) if e.id == M1 && matches!(e.state, EntryState::Ended { .. }))).unwrap();
     let stopped = r.sent.iter().position(|f| matches!(f, ToDaemon::Stopped { .. })).unwrap();
     assert!(unknown < stopped);
 }

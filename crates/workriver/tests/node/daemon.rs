@@ -695,5 +695,5 @@ impl Action for Delivery {
 
 /// An `entry` frame that ends `id` with `result`.
 pub fn ended(id: String, result: p::EntryResult, reason: Option<&str>, turn: Option<u32>) -> ToDaemon {
-    ToDaemon::Entry(p::Entry { id, state: p::EntryState::Ended, result: Some(result), reason: reason.map(str::to_string), generation: Some(1), turn })
+    ToDaemon::Entry(p::Entry { id, state: p::EntryState::Ended { result, reason: reason.map(str::to_string) }, generation: Some(1), turn })
 }

@@ -51,9 +51,10 @@ fn every_frame_a_daemon_sends_reads_back_as_written() {
     }
 }
 
-/// A method or a value not in this protocol, or a `refused` whose reason is not text, is no
-/// frame of this build: it does not decode, on either side (3.2). What each side then does
-/// is its connection's end (the host's reader; the data service's entry).
+/// A method or a value not in this protocol, an `entry` ended with no `result`, or a
+/// `refused` whose reason is not text, is no frame of this build: it does not decode, on
+/// either side (3.2). What each side then does is its connection's end (the host's reader;
+/// the data service's entry).
 #[test]
 fn a_frame_of_another_protocol_does_not_decode() {
     for (name, text) in fixtures("undecodable") {
@@ -109,7 +110,7 @@ fn a_give_with_a_field_this_build_does_not_have_is_read_without_it() {
 #[test]
 fn an_entry_with_a_reason_this_build_does_not_have_is_read_with_it() {
     let Ok(ToDaemon::Entry(e)) = ToDaemon::decode(&fixture("entry", "unknown_reason")) else { panic!() };
-    assert_eq!(e, Entry { id: "order:o22".into(), state: EntryState::Ended, result: Some(EntryResult::NotDone), reason: Some("sandboxed".into()), generation: Some(3), turn: Some(1) });
+    assert_eq!(e, Entry { id: "order:o22".into(), state: EntryState::Ended { result: EntryResult::NotDone, reason: Some("sandboxed".into()) }, generation: Some(3), turn: Some(1) });
     assert_eq!(ToDaemon::Entry(e).seq(), None, "an entry is not an event");
 }
 

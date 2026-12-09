@@ -1071,96 +1071,113 @@ fn usable(a: &mut Agent) {
 impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore> Agents<'_, B> {
     /// What a frame of `generation`'s sidecar says of the agent (runtime.md 12.3), in the
     /// caller's unit of the agent's machine, for a row of that generation whose close is not
-    /// accounted for.
+    /// accounted for. Every frame is named: one that says nothing of the agent's row has its
+    /// arm that does nothing.
     /// Every arm is idempotent: a frame applied again changes nothing more.
     fn rule_in(&self, unit: &mut B::Unit<'_>, agent: &AgentId, generation: u32, f: &ToDaemon) -> Result<(), Error> {
         use AgentState as S;
-        if !matches!(f, ToDaemon::State { .. } | ToDaemon::Stopped { .. } | ToDaemon::Unusable { .. } | ToDaemon::Usable { .. } | ToDaemon::TurnEnded { .. } | ToDaemon::Closed { .. }) {
-            return Ok(());
-        }
-        {
-            let mut a = self.row(B::view(unit), agent)?;
-            // permissions.md 7.1, in the writing unit: its generation the present one, its
-            // close not accounted for.
-            if a.generation != generation || a.accounted() {
-                return Ok(());
+        match f {
+            // S2, the first report that the harness is up: X11 completes the launch, unless
+            // a close is owed (a launch whose close arrived is never completed). Then S2 as
+            // for any state.
+            ToDaemon::State { state, turn, session, runs_model, runs_version, .. } => {
+                let Some((mut a, owed)) = self.live(unit, agent, generation)? else { return Ok(()) };
+                if a.state == S::Starting {
+                    if owed {
+                        return Ok(());
+                    }
+                    a.session = session.clone().or(a.session.take());
+                    a.runs_model = runs_model.clone().or(a.runs_model.take());
+                    a.runs_version = runs_version.clone().or(a.runs_version.take());
+                    self.settle_launch(unit, a.clone(), Ok(()))?;
+                    a = self.row(B::view(unit), &a.id)?;
+                }
+                if running(&a) && s2(&mut a, *state, *turn) {
+                    self.b.update_agent(O, unit, &a)?;
+                }
             }
-            let owed = closes(self.b, B::view(unit), &a)?.owed();
-            match f {
-                // S2, the first report that the harness is up: X11 completes the launch, unless
-                // a close is owed (a launch whose close arrived is never completed). Then S2 as
-                // for any state.
-                ToDaemon::State { state, turn, session, runs_model, runs_version, .. } => {
-                    if a.state == S::Starting {
-                        if owed {
-                            return Ok(());
-                        }
-                        a.session = session.clone().or(a.session.take());
-                        a.runs_model = runs_model.clone().or(a.runs_model.take());
-                        a.runs_version = runs_version.clone().or(a.runs_version.take());
-                        self.settle_launch(unit, a.clone(), Ok(()))?;
-                        a = self.row(B::view(unit), &a.id)?;
-                    }
-                    if running(&a) && s2(&mut a, *state, *turn) {
-                        self.b.update_agent(O, unit, &a)?;
+            // S2 `stopped`: a row `starting` with no close owed fails its launch (X11); a
+            // running one, or one starting whose close is owed, becomes `stopped`, told of
+            // unless a close is owed (the close says what it found).
+            ToDaemon::Stopped { reason, .. } => {
+                let Some((mut a, owed)) = self.live(unit, agent, generation)? else { return Ok(()) };
+                if a.state == S::Starting && !owed {
+                    let why = reason.clone().unwrap_or_else(|| "the harness did not come up".to_string());
+                    self.settle_launch(unit, a, Err(why))?;
+                } else if running(&a) || a.state == S::Starting {
+                    stopped(&mut a);
+                    self.b.update_agent(O, unit, &a)?;
+                    if !owed {
+                        self.tell(unit, &a, &format!("Agent {} ({}) stopped: its harness exited.", a.name, a.id))?;
                     }
                 }
-                // S2 `stopped`: a row `starting` with no close owed fails its launch (X11); a
-                // running one, or one starting whose close is owed, becomes `stopped`, told of
-                // unless a close is owed (the close says what it found).
-                ToDaemon::Stopped { reason, .. } => {
-                    if a.state == S::Starting && !owed {
-                        let why = reason.clone().unwrap_or_else(|| "the harness did not come up".to_string());
-                        self.settle_launch(unit, a, Err(why))?;
-                    } else if running(&a) || a.state == S::Starting {
-                        stopped(&mut a);
-                        self.b.update_agent(O, unit, &a)?;
-                        if !owed {
-                            self.tell(unit, &a, &format!("Agent {} ({}) stopped: its harness exited.", a.name, a.id))?;
-                        }
-                    }
-                }
-                // S2 `unusable` and `usable`, on a row idle, working or blocked: the fact beside
-                // the state is set or emptied; the state is not touched.
-                ToDaemon::Unusable { reason, .. } if a.state.running() => {
+            }
+            // S2 `unusable` and `usable`, on a row idle, working or blocked: the fact beside
+            // the state is set or emptied; the state is not touched.
+            ToDaemon::Unusable { reason, .. } => {
+                let Some((mut a, _)) = self.live(unit, agent, generation)? else { return Ok(()) };
+                if a.state.running() {
                     let was = a.clone();
                     self.unusable(unit, &mut a, reason)?;
                     if a != was {
                         self.b.update_agent(O, unit, &a)?;
                     }
                 }
-                ToDaemon::Usable { .. } if a.state.running() => {
+            }
+            ToDaemon::Usable { .. } => {
+                let Some((mut a, _)) = self.live(unit, agent, generation)? else { return Ok(()) };
+                if a.state.running() {
                     let was = a.clone();
                     usable(&mut a);
                     if a != was {
                         self.b.update_agent(O, unit, &a)?;
                     }
                 }
-                // S6 `turn_ended`: `turn` upward only; `idle` only when that turn is not below
-                // the row's and the row is working or blocked.
-                ToDaemon::TurnEnded { turn, .. } => {
-                    if running(&a) && *turn >= a.turn {
-                        let was = (a.state, a.turn, a.ended_turn);
-                        a.turn = *turn;
-                        a.ended_turn = Some(*turn);
-                        if matches!(a.state, S::Working | S::Blocked) {
-                            a.state = S::Idle;
-                            a.state_since = crate::ids::now();
-                        }
-                        if (a.state, a.turn, a.ended_turn) != was {
-                            self.b.update_agent(O, unit, &a)?;
-                        }
+            }
+            // S6 `turn_ended`: `turn` upward only; `idle` only when that turn is not below
+            // the row's and the row is working or blocked.
+            ToDaemon::TurnEnded { turn, .. } => {
+                let Some((mut a, _)) = self.live(unit, agent, generation)? else { return Ok(()) };
+                if running(&a) && *turn >= a.turn {
+                    let was = (a.state, a.turn, a.ended_turn);
+                    a.turn = *turn;
+                    a.ended_turn = Some(*turn);
+                    if matches!(a.state, S::Working | S::Blocked) {
+                        a.state = S::Idle;
+                        a.state_since = crate::ids::now();
+                    }
+                    if (a.state, a.turn, a.ended_turn) != was {
+                        self.b.update_agent(O, unit, &a)?;
                     }
                 }
-                // S7 `closed`: recorded once per generation.
-                ToDaemon::Closed { outcome, .. } => {
-                    let g = a.generation;
-                    self.closed_in(unit, a, g, &seam::close_outcome(outcome))?;
-                }
-                _ => {}
             }
-            Ok(())
+            // S7 `closed`: recorded once per generation.
+            ToDaemon::Closed { outcome, .. } => {
+                let Some((a, _)) = self.live(unit, agent, generation)? else { return Ok(()) };
+                let g = a.generation;
+                self.closed_in(unit, a, g, &seam::close_outcome(outcome))?;
+            }
+            // Nothing of the agent's row: a request is read from the output at the data
+            // service (sidecar.md 3.3, section 7); a notice, a compaction and the output's
+            // head are the output's; an entry is a delivery's (delivery.md R6, beside this
+            // rule).
+            ToDaemon::PendingAdded(_) | ToDaemon::PendingSettled { .. } | ToDaemon::Notice { .. } | ToDaemon::Compacted { .. } | ToDaemon::Head { .. } | ToDaemon::Entry(_) => {}
+            // A `hello` is the connection's `Connected` event, never a frame applied here.
+            ToDaemon::Hello(_) => unreachable!("a hello is made a Connected event where frames are read, never a Frame"),
         }
+        Ok(())
+    }
+
+    /// Agent `agent`'s row and whether a close of it is owed, when the row is of `generation`
+    /// and its close is not accounted for (permissions.md 7.1), in the writing unit; none
+    /// otherwise.
+    fn live(&self, unit: &mut B::Unit<'_>, agent: &AgentId, generation: u32) -> Result<Option<(Agent, bool)>, Error> {
+        let a = self.row(B::view(unit), agent)?;
+        if a.generation != generation || a.accounted() {
+            return Ok(None);
+        }
+        let owed = closes(self.b, B::view(unit), &a)?.owed();
+        Ok(Some((a, owed)))
     }
 
     /// S2 `unusable`, and a `hello` that states it (runtime.md 6): its harness cannot be used

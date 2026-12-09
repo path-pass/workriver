@@ -315,17 +315,17 @@ fn up(d: &mut Daemon) {
     d.frame(WAIT, |f| matches!(f, ToDaemon::State { state: Live::Idle, session: Some(_), .. })).expect("the harness up");
 }
 
-/// The first statement of entry `id` in `state`, as its word.
-fn stated(d: &mut Daemon, id: &str, state: EntryState) -> String {
-    match d.frame(WAIT, |f| matches!(f, ToDaemon::Entry(e) if e.id == id && e.state == state)) {
+/// The first statement of entry `id` in a state `state` holds, as its word.
+fn stated(d: &mut Daemon, id: &str, state: fn(&EntryState) -> bool) -> String {
+    match d.frame(WAIT, |f| matches!(f, ToDaemon::Entry(e) if e.id == id && state(&e.state))) {
         Some(ToDaemon::Entry(e)) => word(&e),
-        other => panic!("no statement of {id} {state:?}: {other:?}\n{:?}", d.log),
+        other => panic!("no statement of {id} in that state: {other:?}\n{:?}", d.log),
     }
 }
 
 /// How entry `id` ended, as the sidecar stated it.
 fn ended(d: &mut Daemon, id: &str) -> String {
-    stated(d, id, EntryState::Ended)
+    stated(d, id, |s| matches!(s, EntryState::Ended { .. }))
 }
 
 /// Entry `id` as the file has it: its state's word (`todo`, `begun`, or the result, with its
@@ -472,7 +472,7 @@ fn a_stop_and_a_close_act_when_read() {
     bind(&mut d, vec![]);
     up(&mut d);
     d.send(&FromDaemon::Give { deliveries: vec![prompt("prompt:m1/human", 1, "hold")] });
-    stated(&mut d, "prompt:m1/human", EntryState::Begun);
+    stated(&mut d, "prompt:m1/human", |s| *s == EntryState::Begun);
     // The turn runs until something stops it: the stop does, when read.
     d.send(&FromDaemon::Give { deliveries: vec![stop("order:o1", 1, 1)] });
     assert_eq!(ended(&mut d, "order:o1"), "effect");
@@ -483,7 +483,7 @@ fn a_stop_and_a_close_act_when_read() {
     assert_eq!(ended(&mut d, "prompt:m1/human"), "not_done:no_output");
     // A close in the middle of a turn, with a message behind it in the same `give`.
     d.send(&FromDaemon::Give { deliveries: vec![prompt("prompt:m2/human", 2, "hold")] });
-    stated(&mut d, "prompt:m2/human", EntryState::Begun);
+    stated(&mut d, "prompt:m2/human", |s| *s == EntryState::Begun);
     let harness = i.harness_pid().unwrap();
     d.send(&FromDaemon::Give { deliveries: vec![close(1), prompt("prompt:m3/human", 3, "quick")] });
     match d.frame(WAIT, |f| matches!(f, ToDaemon::Closed { .. })) {
@@ -506,7 +506,7 @@ fn a_close_in_the_first_give_starts_no_harness() {
     d.frame(WAIT, |f| matches!(f, ToDaemon::Closed { .. })).expect("closed");
     assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
     assert!(!i.dir.join("harness.json").exists());
-    assert_eq!(stated(&mut d, "prompt:m1/human", EntryState::Todo), "todo");
+    assert_eq!(stated(&mut d, "prompt:m1/human", |s| *s == EntryState::Todo), "todo");
     assert_eq!(kept(&i.file(), "prompt:m1/human").as_deref(), Some("todo"), "the agent's next start has it");
 }
 
@@ -1136,7 +1136,7 @@ fn spawned(d: &mut Daemon, i: &Instance, shapes: &[&str], more: impl FnOnce(&mut
     up(d);
     child.own();
     d.send(&FromDaemon::Give { deliveries: vec![prompt("prompt:m1/human", 1, "spawn")] });
-    stated(d, "prompt:m1/human", EntryState::Begun);
+    stated(d, "prompt:m1/human", |s| *s == EntryState::Begun);
     let until = Instant::now() + WAIT;
     while !out.exists() && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(10));

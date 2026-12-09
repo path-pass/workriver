@@ -356,8 +356,8 @@ fn next_state(s: Option<&EntryState>) -> Option<EntryState> {
     match s {
         None => Some(EntryState::Todo),
         Some(EntryState::Todo) => Some(EntryState::Begun),
-        Some(EntryState::Begun) => Some(EntryState::Ended),
-        Some(EntryState::Ended) => None,
+        Some(EntryState::Begun) => Some(EntryState::Ended { result: EntryResult::Effect, reason: None }),
+        Some(EntryState::Ended { .. }) => None,
     }
 }
 
@@ -438,7 +438,7 @@ fn next_report(f: Option<&ToDaemon>) -> Option<ToDaemon> {
             seq: 10,
             outcome: CloseOutcome { ended: vec![process.clone()], alive: Vec::new(), unverifiable: vec![Process { why: Some("its start could not be read".into()), ..process }], incomplete: vec!["the session".into()] },
         },
-        Some(ToDaemon::Closed { .. }) => ToDaemon::Entry(Entry { id: "prompt:m1/human".into(), state: EntryState::Todo, result: None, reason: None, generation: None, turn: None }),
+        Some(ToDaemon::Closed { .. }) => ToDaemon::Entry(Entry { id: "prompt:m1/human".into(), state: EntryState::Todo, generation: None, turn: None }),
         Some(ToDaemon::Entry(_)) => return None,
     })
 }
@@ -477,14 +477,14 @@ pub fn every_report() -> Vec<ToDaemon> {
                     match state {
                         EntryState::Todo => out.push(ToDaemon::Entry(Entry { state, ..e.clone() })),
                         EntryState::Begun => out.push(ToDaemon::Entry(Entry { state, generation: Some(1), turn: Some(1), ..e.clone() })),
-                        EntryState::Ended => {
+                        EntryState::Ended { .. } => {
                             for result in walk(next_result) {
                                 let reasons: Vec<Option<&str>> = match result {
                                     EntryResult::NotDone => walk(next_reason).into_iter().map(|r| Some(r.text())).collect(),
                                     EntryResult::Effect | EntryResult::Unknown | EntryResult::TakenBack => vec![None],
                                 };
                                 for reason in reasons {
-                                    out.push(ToDaemon::Entry(Entry { state, result: Some(result), reason: reason.map(str::to_owned), generation: Some(1), turn: Some(1), ..e.clone() }));
+                                    out.push(ToDaemon::Entry(Entry { state: EntryState::Ended { result, reason: reason.map(str::to_owned) }, generation: Some(1), turn: Some(1), ..e.clone() }));
                                 }
                             }
                         }
@@ -808,12 +808,12 @@ impl Rig {
 
 /// A statement's word: `todo`, `begun`, or the result, `not_done:<reason>` for `not_done`.
 pub fn word(e: &Entry) -> String {
-    match e.state {
+    match &e.state {
         EntryState::Todo => "todo".into(),
         EntryState::Begun => "begun".into(),
-        EntryState::Ended => {
-            let result = serde_json::to_value(e.result).unwrap();
-            kept_word("ended", result.as_str(), e.reason.as_deref())
+        EntryState::Ended { result, reason } => {
+            let result = serde_json::to_value(result).unwrap();
+            kept_word("ended", result.as_str(), reason.as_deref())
         }
     }
 }

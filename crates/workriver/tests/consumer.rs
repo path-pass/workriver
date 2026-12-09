@@ -1460,7 +1460,7 @@ fn an_entry_is_taken_from_the_bound_connection_whatever_start_made_it() {
     let m = t.post(t.lead(), &x, "one");
     let conn = t.consumer.borrow().bound(&x).unwrap().0;
     // The statement names another start (the file's earlier one, R7): the row takes it.
-    let e = ToDaemon::Entry(p::Entry { id: t.row(&m).action(), state: p::EntryState::Ended, result: Some(p::EntryResult::Effect), reason: None, generation: Some(7), turn: Some(2) });
+    let e = ToDaemon::Entry(p::Entry { id: t.row(&m).action(), state: p::EntryState::Ended { result: p::EntryResult::Effect, reason: None }, generation: Some(7), turn: Some(2) });
     t.handle(Event::Frame { conn, frame: e.clone() });
     let row = t.row(&m);
     assert_eq!((row.state, row.generation, row.turn), (State::Effect, Some(7), Some(2)));
@@ -1567,16 +1567,15 @@ fn every_report_a_sidecar_states_is_applied_to_the_store() {
             ToDaemon::Entry(e) => {
                 let m = message(&t, "one");
                 frame(ToDaemon::Entry(Entry { id: t.row(&m).action(), ..e.clone() }));
-                let state = match (e.state, e.result) {
-                    (EntryState::Todo, _) => State::Waiting,
-                    (EntryState::Begun, _) => State::Begun,
-                    (EntryState::Ended, Some(EntryResult::Effect)) => State::Effect,
-                    (EntryState::Ended, Some(EntryResult::NotDone)) => State::NotDone,
-                    (EntryState::Ended, Some(EntryResult::Unknown)) => State::Unknown,
-                    (EntryState::Ended, Some(EntryResult::TakenBack)) => State::TakenBack,
-                    (EntryState::Ended, None) => panic!("{what}: an ended entry the sidecar states names its result"),
+                let state = match e.state {
+                    EntryState::Todo => (State::Waiting, None),
+                    EntryState::Begun => (State::Begun, None),
+                    EntryState::Ended { result: EntryResult::Effect, reason } => (State::Effect, reason),
+                    EntryState::Ended { result: EntryResult::NotDone, reason } => (State::NotDone, reason),
+                    EntryState::Ended { result: EntryResult::Unknown, reason } => (State::Unknown, reason),
+                    EntryState::Ended { result: EntryResult::TakenBack, reason } => (State::TakenBack, reason),
                 };
-                assert_eq!(t.state(&m), (state, e.reason), "{what}");
+                assert_eq!(t.state(&m), state, "{what}");
             }
         }
         t.no_failures();

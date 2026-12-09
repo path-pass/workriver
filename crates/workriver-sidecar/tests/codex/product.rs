@@ -237,9 +237,9 @@ pub fn judge_t2(g: &Got, entry: &str) -> Point {
     let Some(item) = item else {
         return p.trigger("an item of the model", Seen::NotSeen("none".into())).part("-", Seen::NotSeen(String::new()));
     };
-    let ended: Vec<(&Entry, usize)> = statements(g, entry).into_iter().filter(|(e, _)| e.state == EntryState::Ended).collect();
+    let ended: Vec<(&Entry, usize)> = statements(g, entry).into_iter().filter(|(e, _)| matches!(e.state, EntryState::Ended { .. })).collect();
     p.trigger("an item of the model", Seen::Yes(String::new()))
-        .part("ended once, effect", Seen::is(Some(ended.len() == 1 && ended[0].0.result == Some(EntryResult::Effect)), format!("{ended:?}")))
+        .part("ended once, effect", Seen::is(Some(ended.len() == 1 && matches!(ended[0].0.state, EntryState::Ended { result: EntryResult::Effect, .. })), format!("{ended:?}")))
         .part("stated at the model's first item", Seen::is(ended.first().map(|(_, at)| *at == item + 1), format!("the item at line {item}, {ended:?}")))
 }
 
@@ -503,7 +503,7 @@ pub fn counters() -> Vec<crate::Counter> {
     let turn_reply = json!({"id": 3, "result": {"turn": {"id": "t"}}});
     let echo = json!({"method": "item/started", "params": {"item": {"type": "userMessage", "clientId": "a"}}});
     let first = json!({"method": "item/started", "params": {"item": {"type": "agentMessage", "id": "m"}}});
-    let stated = |result: Option<EntryResult>| ToDaemon::Entry(Entry { id: "a".into(), state: if result.is_some() { EntryState::Ended } else { EntryState::Begun }, result, reason: None, generation: Some(1), turn: Some(1) });
+    let stated = |result: Option<EntryResult>| ToDaemon::Entry(Entry { id: "a".into(), state: result.map_or(EntryState::Begun, |result| EntryState::Ended { result, reason: None }), generation: Some(1), turn: Some(1) });
     let g = |ends: Vec<(EntryResult, usize)>, item: bool| {
         let mut frames = vec![turn_reply.clone(), echo.clone()];
         if item {

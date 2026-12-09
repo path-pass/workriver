@@ -858,7 +858,7 @@ impl History {
 
     /// What the data service gives at a binding: every delivery not stated ended.
     fn not_ended(&self) -> Vec<Given> {
-        self.given.iter().filter(|d| self.stated.get(&d.id).is_none_or(|e| e.state != EntryState::Ended)).cloned().collect()
+        self.given.iter().filter(|d| self.stated.get(&d.id).is_none_or(|e| !matches!(e.state, EntryState::Ended { .. }))).cloned().collect()
     }
 
     fn connect(&mut self) {
@@ -1286,7 +1286,7 @@ impl History {
         }
         if let ToDaemon::Entry(e) = f {
             if let Some(was) = self.stated.get(&e.id)
-                && was.state == EntryState::Ended
+                && matches!(was.state, EntryState::Ended { .. })
                 && was != e
             {
                 self.violate("stated", &format!("{} stated {} after it was stated {}", e.id, word(e), word(was)));
