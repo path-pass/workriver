@@ -3132,6 +3132,10 @@ fn a_messages_delivery_is_served_to_the_user_alone() {
     let mine = of(&user)["delivery"].clone();
     assert_eq!((mine["kind"].clone(), mine["word"].clone(), mine["take_back"].clone()), (json!("message"), json!("not_delivered"), json!("offered")), "{mine}");
     assert!(mine["since"].is_string() && mine["beside"]["kind"].is_string(), "{mine}");
+    // A message named twice is answered twice, each with its delivery.
+    let m = sent[0].as_str();
+    let twice = ok(get(s.port, &format!("/api/messages?ids={m},{m}"), &user))["items"].clone();
+    assert_eq!((twice[0]["delivery"].clone(), twice[1]["delivery"].clone()), (mine.clone(), mine.clone()), "{twice}");
     for token in [&fx.manager, &fx.teamlead, &fx.worker] {
         assert!(of(token).get("delivery").is_none());
     }

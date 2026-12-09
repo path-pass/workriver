@@ -193,7 +193,7 @@ pub struct Messages {
 
 pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, c: &Caller<'_, Sqlite>, messages: Vec<Message>) -> Result<Messages, Error> {
     let names = names::of_texts(b, view, c, messages.iter().map(|m| m.text.as_str()))?;
-    let mut said = deliveries(b, view, c, &messages)?;
+    let said = deliveries(b, view, c, &messages)?;
     let items = messages
         .into_iter()
         .map(|message| {
@@ -205,7 +205,8 @@ pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, 
                 Some(Ok(id)) => card(projects::show_todo(b, view, c, &id))?,
                 _ => None,
             };
-            let delivery = said.remove(message.id.as_str());
+            // A message named twice is answered twice, each whole.
+            let delivery = said.get(message.id.as_str()).cloned();
             Ok(MessageParts { message, task, todo, delivery })
         })
         .collect::<Result<_, Error>>()?;
