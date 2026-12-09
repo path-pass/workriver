@@ -249,6 +249,7 @@ are listed (decision 101).
     when the kinds differ; when nothing is wrong, the label alone. No unexplained dot. It
     carries no needs-you number: a machine cut off and a sign-in expired belong to no
     project, and are said by these words and by their rows in "needs you" (7.2).
+    "N 台断线" is not built before N5 (decided by the user 2026-12-09: nothing of a machine being cut off is built before N5; it is built with the connection record in N5.)
   - **"设置"** (theme, language, sound), at the row's right end.
   Picked (the machines open in the middle), "机器" is drawn as a picked row is.
 
@@ -283,7 +284,7 @@ the intents are the list under it.
   quiet line: its state in words (README 5.2's table, the first that holds; "needs you"
   in violet), and **at that line's right end, its machine, in its own place**: a small
   machine mark and the machine's name in mono, never inside the state's sentence; in
-  orange when the machine is cut off (as everywhere, section 2); a draft with no machine says "还没有机器" there. (The user,
+  orange when the machine is cut off (as everywhere, section 2; not before N5, decided by the user 2026-12-09: nothing of a machine being cut off is built before N5; it is built with the connection record in N5.); a draft with no machine says "还没有机器" there. (The user,
   2026-12-02: «intent没显示在哪台机器».) An abandoned intent with agents still to close shows "closing N agents" until N
   is zero.
 - **Which intents**: every intent that has started (decision 129): the drafts being
@@ -882,7 +883,7 @@ numbers are on the left's rows (section 4). Each group's head counts its rows in
 | A gate | A gate `waiting`: its name and title, its line, since when; "pass" / "fail…" on the row | `task` (the waiting-gate index) | The task's thread at the gate's card |
 | An approval | An approval `pending` of any kind (command, file, permissions, question, denied): the agent, the task's name, since when; a denied card's time left, after which it leaves by itself ("not approved in time") | `approval` (the pending index) | Its thread at the card |
 | A message to you | A message that @s the user, unread: first line, author, place; "mark read". **This includes the notice that something you sent did not get through** (7.1): it is a message to you like any other | Chat's unread list (section 14.1) | Its place at the message |
-| A machine cut off | A machine cut off for more than 2 minutes with agents not closed: its name, "cut off since 14:02" (the time it was last heard), how many of its agents are not closed. workriver cannot know why and says nothing of it | The machines' connection and when each was last heard (section 14.1) | The machine's card (6.2) |
+| A machine cut off | A machine cut off for more than 2 minutes with agents not closed: its name, "cut off since 14:02" (the time it was last heard), how many of its agents are not closed. workriver cannot know why and says nothing of it | The machines' connection and when each was last heard (section 14.1). Decided by the user 2026-12-09: nothing of a machine being cut off is built before N5; it is built with the connection record in N5. | The machine's card (6.2) |
 | A sign-in expired | One row per machine and harness while some agent there, not closed, carries `unusable_reason` `sign_in` (a turn of it failed for an expired sign-in): the machine, the harness, since when (the earliest), how many agents carry it. **No control**: the user authenticates on that machine. The row leaves when no agent there carries the fact; each agent's is ended by its own sidecar ([runtime.md](runtime.md) section 6) | Agents not closed with `unusable_reason` `sign_in`, by machine and harness (section 14.1) | The machine's card (6.2) |
 
 - Rows sort by kind, then oldest first; messages by conversation, oldest first inside
@@ -1013,9 +1014,9 @@ section 4) map onto the words; a gate answer and a sweep have a receipt.
 
 | Words | Look | A delivery | A receipt | Beside the words |
 |---|---|---|---|---|
-| **not delivered** | Neutral, a hollow dot | `waiting` | — | What stands beside a row that is not ended ([delivery.md](delivery.md) section 9), the first that holds: the agent's state when it is not running, as its line has it in 5.3 ("the agent is closed", "stopped", "starting", "its sidecar does not answer"; for a role never started, its start number 0 and no state word); "desk-mini cut off"; that its harness cannot be used (5.3 rows 12, 12a); else its place and its wait: "2nd in line · 3 min". "Take back" on the user's own message, then "take-back asked" (7.1) |
+| **not delivered** | Neutral, a hollow dot | `waiting` | — | What stands beside a row that is not ended ([delivery.md](delivery.md) section 9), the first that holds: the agent's state when it is not running, as its line has it in 5.3 ("the agent is closed", "stopped", "starting", "its sidecar does not answer"; for a role never started, its start number 0 and no state word); "desk-mini cut off" (not before N5, decided by the user 2026-12-09: nothing of a machine being cut off is built before N5; it is built with the connection record in N5.); that its harness cannot be used (5.3 rows 12, 12a); else its place and its wait: "2nd in line · 3 min". "Take back" on the user's own message, then "take-back asked" (7.1) |
 | **not delivered**, ended | Neutral, a crossed dot | `not_done`, but `refused` and `no_output` | — | The reason (below). Nothing to do: it is over |
-| **in progress** | Amber, a moving dot (still under "reduce motion"), and how long | `begun` | `accepted` (a sweep) | "in progress · 2 min", from the time `begun` was recorded; the agent's state or "desk-mini cut off" when it is not running or cut off; on hover, when it was begun |
+| **in progress** | Amber, a moving dot (still under "reduce motion"), and how long | `begun` | `accepted` (a sweep) | "in progress · 2 min", from the time `begun` was recorded; the agent's state or "desk-mini cut off" when it is not running or cut off ("cut off" not before N5, as the row above says); on hover, when it was begun |
 | **took effect** | Water | `effect` | `confirmed` | By kind (below) |
 | **did not take effect** | Neutral | `not_done` with `refused` or `no_output` | `not_accepted` | The reason (below) |
 | **cannot be confirmed** | Orange | `unknown` | — | "cannot be confirmed", the agent's present state, and a link to its output since |
