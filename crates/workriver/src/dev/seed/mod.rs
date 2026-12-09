@@ -49,7 +49,7 @@ use crate::access::chat::Routed;
 use crate::access::{self, AgentRef, Bound, Caller, Connection, Standing};
 use crate::agents::{self, Agent, AgentState, AgentThings, By, RoleScope, Start};
 use crate::delivery::{self, ChatNotices, Deliveries, New, Order, Origin, Sender, State as DState, Statement};
-use crate::ids::{AgentId, IntentId, LineId, MachineId, ProjectId, RepositoryId, TaskId, ThingId};
+use crate::ids::{AgentId, IntentId, LineId, MachineId, MessageId, ProjectId, RepositoryId, TaskId, ThingId};
 use crate::merges::{self, Merges, Way};
 use crate::projects::{self, Here, Model, NewProject, NewTodo, Size, Source};
 use crate::work::{self, FindingState, Kind, Level, NewFinding, NewIntent, NewLine, NewTask, Work};
@@ -310,10 +310,28 @@ fn generate(data: &Path, me: MachineId, p: Profile, seed: u64, at: SystemTime) -
     }
     // The kinds added later, each on its own stream, after every kind before them.
     g.todos()?;
+    g.receipts()?;
     met(g.page().b, &g.p)?;
     let counted = count(g.page().b)?;
     Ok((g.p, g.output_files, g.output_rows, counted, g.spent))
 }
+
+/// The messages of the receipts' kind ([`Gen::receipts`]) and the notices of their ends are
+/// beside the profile's messages: a message whose row ended so, and the notice whose record
+/// is one. No kind before it ends a message's row so.
+pub const NOT_A_RECEIPT: &str = "id NOT IN (SELECT thing_id FROM delivery WHERE state IN ('not_done', 'unknown', 'taken_back')) \
+     AND NOT (record_kind IS 'delivery_failed' AND record_id IN (SELECT thing_id FROM delivery WHERE state IN ('not_done', 'unknown', 'taken_back')))";
+
+/// The ends the receipts' kind gives a message, one message each: what the kinds before it
+/// never reach (page.md section 9).
+const RECEIPTS: [(DState, Option<&str>); 6] = [
+    (DState::NotDone, Some(delivery::reason::REFUSED)),
+    (DState::NotDone, Some(delivery::reason::NO_OUTPUT)),
+    (DState::NotDone, Some(delivery::reason::TURN_ENDED)),
+    (DState::NotDone, Some(delivery::reason::CANNOT_READ)),
+    (DState::Unknown, None),
+    (DState::TakenBack, None),
+];
 
 /// What the run wrote against what the profile declares exactly: a run that missed a count is
 /// refused, never reported as the profile.
@@ -321,26 +339,27 @@ fn met(b: &Sqlite, p: &Profile) -> anyhow::Result<()> {
     let want = [
         // The profile's intents and messages are those of the kinds before the to-dos: a
         // started to-do's draft and record card come beside them.
-        ("intents", "SELECT COUNT(*) FROM intent WHERE id NOT IN (SELECT intent_id FROM todo WHERE intent_id IS NOT NULL)", p.intents),
-        ("drafts", "SELECT COUNT(*) FROM intent WHERE state = 'draft' AND id NOT IN (SELECT intent_id FROM todo WHERE intent_id IS NOT NULL)", p.drafts),
-        ("live intents", "SELECT COUNT(*) FROM intent WHERE state = 'delegated'", p.live),
-        ("intents needing the user", "SELECT COUNT(DISTINCT intent_id) FROM task WHERE kind = 'gate' AND state = 'waiting'", p.needing_you),
-        ("lines", "SELECT COUNT(*) FROM line", p.lines),
-        ("tasks", "SELECT COUNT(*) FROM task", p.tasks),
-        ("findings", "SELECT COUNT(*) FROM finding", p.findings),
-        ("messages", "SELECT COUNT(*) FROM message WHERE record_kind IS NOT 'todo'", p.messages),
+        ("intents", "SELECT COUNT(*) FROM intent WHERE id NOT IN (SELECT intent_id FROM todo WHERE intent_id IS NOT NULL)".to_string(), p.intents),
+        ("drafts", "SELECT COUNT(*) FROM intent WHERE state = 'draft' AND id NOT IN (SELECT intent_id FROM todo WHERE intent_id IS NOT NULL)".to_string(), p.drafts),
+        ("live intents", "SELECT COUNT(*) FROM intent WHERE state = 'delegated'".to_string(), p.live),
+        ("intents needing the user", "SELECT COUNT(DISTINCT intent_id) FROM task WHERE kind = 'gate' AND state = 'waiting'".to_string(), p.needing_you),
+        ("lines", "SELECT COUNT(*) FROM line".to_string(), p.lines),
+        ("tasks", "SELECT COUNT(*) FROM task".to_string(), p.tasks),
+        ("findings", "SELECT COUNT(*) FROM finding".to_string(), p.findings),
+        ("messages", format!("SELECT COUNT(*) FROM message WHERE record_kind IS NOT 'todo' AND {NOT_A_RECEIPT}"), p.messages),
         // The agents ever started: a role's row never started (start 0) is not one.
-        ("agents", "SELECT COUNT(*) FROM agent WHERE generation > 0", p.agents),
-        ("live agents", "SELECT COUNT(*) FROM agent WHERE state <> 'closed'", p.live_agents),
-        ("open to-dos", "SELECT COUNT(*) FROM todo WHERE state = 'open'", p.open_todos),
-        ("archived to-dos", "SELECT COUNT(*) FROM todo WHERE state = 'archived'", p.archived_todos),
-        ("started to-dos", "SELECT COUNT(*) FROM todo WHERE state = 'started'", p.started_todos),
-        ("started to-dos' drafts", "SELECT COUNT(*) FROM todo t JOIN intent i ON i.id = t.intent_id AND i.state = 'draft' WHERE t.state = 'started'", p.started_todos),
-        ("started to-dos' cards", "SELECT COUNT(*) FROM message WHERE record_kind = 'todo'", p.started_todos),
+        // The receipts' kind's workers, whose harness cannot be used, are beside the profile's.
+        ("agents", "SELECT COUNT(*) FROM agent WHERE generation > 0 AND unusable_reason IS NULL".to_string(), p.agents),
+        ("live agents", "SELECT COUNT(*) FROM agent WHERE state <> 'closed' AND unusable_reason IS NULL".to_string(), p.live_agents),
+        ("open to-dos", "SELECT COUNT(*) FROM todo WHERE state = 'open'".to_string(), p.open_todos),
+        ("archived to-dos", "SELECT COUNT(*) FROM todo WHERE state = 'archived'".to_string(), p.archived_todos),
+        ("started to-dos", "SELECT COUNT(*) FROM todo WHERE state = 'started'".to_string(), p.started_todos),
+        ("started to-dos' drafts", "SELECT COUNT(*) FROM todo t JOIN intent i ON i.id = t.intent_id AND i.state = 'draft' WHERE t.state = 'started'".to_string(), p.started_todos),
+        ("started to-dos' cards", "SELECT COUNT(*) FROM message WHERE record_kind = 'todo'".to_string(), p.started_todos),
     ];
     let mut missed = Vec::new();
     for (what, sql, n) in want {
-        let have: i64 = b.read(|v| v.conn().query_row(sql, [], |r| r.get(0)).map_err(workriver_store::fault))?;
+        let have: i64 = b.read(|v| v.conn().query_row(&sql, [], |r| r.get(0)).map_err(workriver_store::fault))?;
         if have != n as i64 {
             missed.push(format!("{what} {have}, not {n}"));
         }
@@ -1049,6 +1068,94 @@ impl Gen {
             workriver_unit::seeded::set(t0 + Duration::from_secs(1200));
             let a = &self.machines[0];
             m("todo rank", projects::rank_todo(a.b, &by, &t, 0))?;
+        }
+        Ok(())
+    }
+
+    /// The ends of a delivery the kinds before never reach (page.md section 9), a kind
+    /// added after the to-dos, on its own stream (`seeded::kind`). On the profile's last day
+    /// the user sends each project's manager one message for each of [`RECEIPTS`], and its
+    /// sidecar states that end (a take-back asked first); and three workers of its own cannot
+    /// use their harness (runtime.md 6), written by `agents::dev` as every agent's state is.
+    fn receipts(&mut self) -> anyhow::Result<()> {
+        let seed = self.seed;
+        workriver_unit::seeded::kind("receipt", || self.receipts_on_their_stream(seed))
+    }
+
+    fn receipts_on_their_stream(&mut self, seed: u64) -> anyhow::Result<()> {
+        let mut r = Rng::with_seed(workriver_unit::seeded::of(seed, "receipt"));
+        let day = UNIX_EPOCH + Duration::from_secs(BEGIN + (self.p.days - 1) * 86_400);
+        let managers: Vec<(ProjectId, AgentId)> = self.projects.iter().map(|p| (p.0.clone(), p.2.a.id.clone())).collect();
+        let a = &self.machines[0];
+        let user = &self.user;
+        let scope = |u: &mut workriver_store::Unit<'_>| -> anyhow::Result<workriver_chat::Scope> { Ok(access::chat::scope(&user.principal(<Sqlite as Backend>::view(u))?)?) };
+        let mut k = 0;
+        for (project, manager) in &managers {
+            let generation = a.agent(manager)?.generation;
+            for (state, reason) in RECEIPTS {
+                workriver_unit::seeded::set(day + Duration::from_secs(600 * k + r.u64(0..300)));
+                k += 1;
+                let place = Place { channel: Channel::Project(project.clone()), root: None };
+                let text = words::message(&mut r, 1);
+                a.b.write(|u| {
+                    let scope = scope(u)?;
+                    a.post(u, &scope, place.clone(), &text, Routed::To(Addressee::Agent(manager.clone())))
+                })?;
+                // The message just written: its manager's newest waiting row.
+                let thing = a.b.read(|v| -> anyhow::Result<ThingId> {
+                    let rows = delivery::dev::not_ended(a.b, v, manager)?;
+                    let newest = rows.into_iter().filter(|d| d.kind == delivery::Kind::Message && d.state == DState::Waiting).max_by_key(|d| d.no);
+                    newest.map(|d| d.thing).ok_or_else(|| anyhow!("the message to {manager} has no row waiting"))
+                })?;
+                if state == DState::TakenBack {
+                    let message = MessageId::parse(thing.as_str()).map_err(|_| anyhow!("thing {thing} is no message id"))?;
+                    a.b.write(|u| {
+                        let scope = scope(u)?;
+                        a.chat.request_void(u, &scope, message.clone()).map_err(|e| anyhow!("{e}"))
+                    })?;
+                }
+                let given = a.b.read(|v| a.deliveries.given_one(v, &thing).map_err(|e| anyhow!("{e}")))?.ok_or_else(|| anyhow!("the message {thing} is not given"))?.1.id;
+                let st = Statement { id: given, state, reason: reason.map(str::to_string), generation: Some(generation), turn: None };
+                a.b.write(|u| a.deliveries.stated(u, manager, &st).map_err(|e| anyhow!("{e}")))?;
+            }
+        }
+        // Three workers made by this kind, of the first intent under way on the first machine
+        // (by id), which is theirs too: the first two cannot use their harness because its
+        // sign-in expired, the third because of its quota (runtime.md 6). Rows of their own:
+        // no earlier agent's row moves.
+        let (project, intent) = a.b.read(|v| -> Result<(String, String), workriver_unit::Fault> {
+            v.conn().query_row("SELECT project_id, id FROM intent WHERE state = 'delegated' AND machine_id = ?1 ORDER BY id LIMIT 1", [a.me.as_str()], |r| Ok((r.get(0)?, r.get(1)?))).map_err(workriver_store::fault)
+        })?;
+        let project = ProjectId::parse(&project).map_err(|_| anyhow!("intent {intent} names no project id"))?;
+        let intent = IntentId::parse(&intent).map_err(|_| anyhow!("{intent} is no intent id"))?;
+        let dir = projects::project_dir(&a.root, &project).display().to_string();
+        for (i, reason) in [agents::SIGN_IN, agents::SIGN_IN, "quota"].into_iter().enumerate() {
+            let since = day + Duration::from_secs(3600 * (i as u64 + 1));
+            workriver_unit::seeded::set(since);
+            let w = Agent {
+                id: <AgentId as crate::ids::Fresh>::new(),
+                machine: Some(a.me.clone()),
+                project: project.clone(),
+                scope: RoleScope::Worker(intent.clone()),
+                name: format!("worker-out-{}", i + 1),
+                start: Some(Start { harness: "codex".into(), model: None, dir: dir.clone(), started_by: By::Workriver }),
+                runs_model: Some("made-up-model-2".into()),
+                runs_version: Some("0.9.1".into()),
+                session: Some(format!("session-out-{}", r.u32(..))),
+                generation: 1,
+                turn: 0,
+                ended_turn: None,
+                state: AgentState::Idle,
+                state_since: since,
+                unusable_reason: Some(reason.to_string()),
+                unusable_since: Some(since),
+                closed_generation: None,
+                close_outcome: None,
+                start_error: None,
+                launch_try: None,
+                blind: None,
+            };
+            a.put_agent(&w)?;
         }
         Ok(())
     }
