@@ -201,6 +201,9 @@ impl T {
             sessions: RefCell::default(),
             defer_up: Cell::new(false),
         };
+        // The harnesses its agents run with are installed here, as X13 records them: a launch
+        // reads its harness's path from that row, so a running agent's harness has one.
+        k.w.installed(&["claude", "codex"]);
         k.watch_moves();
         t.begin();
         t

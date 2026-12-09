@@ -1132,6 +1132,25 @@ fn a_failed_unit_leaves_the_position_before_the_frame() {
     assert_eq!(position(&t, &a).map(|p| p.1), Some(100));
 }
 
+/// A quota report of an agent whose harness has no row on its machine is a fault: its launch
+/// read the harness's path from that row and rows are never removed, so the store is not what
+/// the code holds it to be. Nothing of the report is recorded.
+#[test]
+fn a_quota_report_of_a_harness_with_no_row_here_is_a_fault() {
+    let t = up();
+    let x = t.x();
+    let posted = || t.k.w.n.raw().query_row("SELECT count(*) FROM message WHERE text LIKE '%out of quota%'", [], |r| r.get::<_, i64>(0)).unwrap();
+    let rows = |t: &T| t.k.w.n.raw().query_row("SELECT count(*) FROM machine_harness", [], |r| r.get::<_, i64>(0)).unwrap();
+    assert!(rows(&t) > 0, "the world records its harnesses");
+    t.k.w.n.raw().execute("DELETE FROM machine_harness", []).unwrap();
+    let conn = t.consumer.borrow().bound(&x).unwrap().0;
+    t.handle(Event::Frame { conn, frame: Decoded::Known(ToDaemon::Unusable { seq: 100, reason: "quota".into(), text: None }) });
+    assert_eq!(t.agent(&x).unusable_reason, None, "the report is not recorded");
+    assert_eq!(posted(), 0, "nor posted");
+    assert_eq!(rows(&t), 0, "no row is made up");
+    assert!(position(&t, &x).is_none_or(|p| p.1 < 100), "the position stays before the frame");
+}
+
 // T3: every binding ends once, under its cause.
 
 #[test]

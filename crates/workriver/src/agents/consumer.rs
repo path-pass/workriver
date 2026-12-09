@@ -1261,9 +1261,12 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
         }
         a.unusable_since = Some(crate::ids::now());
         if reason == QUOTA {
-            if let Some(h) = self.b.harnesses(O, B::view(unit), self.me())?.into_iter().find(|h| a.harness.as_ref() == Some(&h.harness)) {
-                self.b.put_harness(O, unit, &Harness { quota_seen_at: Some(crate::ids::now()), ..h })?;
-            }
+            // Its launch read the harness's path from this machine's row of it, and rows are
+            // never removed: a running agent with no harness, or a harness with no row here, is
+            // a store that is not what this code holds it to be.
+            let h = self.b.harnesses(O, B::view(unit), self.me())?.into_iter().find(|h| a.harness.as_ref() == Some(&h.harness));
+            let h = h.ok_or_else(|| Error::Fault(Fault::new(FaultKind::Broken, format!("agent {} reports its harness {:?} out of quota, and this machine has no row of it", a.id, a.harness))))?;
+            self.b.put_harness(O, unit, &Harness { quota_seen_at: Some(crate::ids::now()), ..h })?;
             self.tell(unit, a, &format!("Agent {} ({}) cannot be used now: its harness is out of quota.", a.name, a.id))?;
         }
         Ok(())
