@@ -633,11 +633,12 @@ pub struct Reader {
 }
 
 impl Reader {
-    /// Opens `path` read-only; it is never made here. Fails for a missing file, one this
-    /// version cannot read, or a `format` it does not know: no writer changes a file's
-    /// format, so a reader that opened a file reads it in that format to its end.
+    /// Opens `path` read-only, never through a link; it is never made here. Fails for a
+    /// missing file, a link, one this version cannot read, or a `format` it does not know: no
+    /// writer changes a file's format, so a reader that opened a file reads it in that format
+    /// to its end.
     pub fn open(path: &Path) -> rusqlite::Result<Reader> {
-        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_NOFOLLOW)?;
         conn.busy_timeout(Duration::from_secs(5))?;
         match format_of(&conn)? {
             Some(f) if f == FORMAT => Ok(Reader { conn }),

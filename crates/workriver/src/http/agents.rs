@@ -85,7 +85,8 @@ async fn output(State(e): State<Arc<Entry>>, called: Called, Path(agent): Path<S
     };
     blocking(move || {
         let (b, p) = (e.parts.b, &e.parts);
-        let page = b.read(|v| output::output(b, v, &called.caller, p.data, p.me, &agent, &from, limit, raw))?;
+        b.read(|v| output::readable(b, v, &called.caller, p.me, &agent))?;
+        let page = output::page(p.data, &agent, &from, limit, raw)?;
         Ok(axum::Json(page_json(&page)))
     })
     .await

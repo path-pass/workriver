@@ -47,21 +47,22 @@ pub struct OutputPage {
     pub file_changed: bool,
 }
 
-/// R13: a page of `agent`'s output (sidecar.md 7), `raw` only when asked. The user; a
-/// teamlead for a worker of its intent. At most `limit` rows (clamped by the reader).
-/// An agent that has no file yet (never started) has an empty page with no position.
-pub fn output<B: AgentsStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, data: &Path, me: &MachineId, agent: &AgentId, from: &Where, limit: usize, raw: bool) -> Result<OutputPage, Error> {
+/// R13: whether `agent`'s output may be read by the caller here. The user; a teamlead for a
+/// worker of its intent. Its file is read after the store's view is closed ([`page`]).
+pub fn readable<B: AgentsStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, me: &MachineId, agent: &AgentId) -> Result<(), Error> {
     let p = c.principal(view)?;
     let a = found("agent", agent, b.agent(O, view, agent)?)?;
     authorize(&p, Action::ReadOutput, &Target::agent(reference(&a)))?;
-    here(&a, me)?;
-    let path = file_of(data, agent);
-    match std::fs::symlink_metadata(&path) {
-        Ok(_) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(OutputPage { items: Vec::new(), older: None, newer: None, end: true, file_changed: false }),
-        Err(e) => return Err(unreadable(agent, e)),
-    }
-    let r = Reader::open(&path).map_err(|e| unreadable(agent, e))?;
+    here(&a, me)
+}
+
+/// A page of `agent`'s output (sidecar.md 7), `raw` only when asked, at most `limit` rows
+/// (clamped by the reader), for a reader [`readable`] let through. An agent that has no file
+/// yet (never started) has an empty page with no position.
+pub fn page(data: &Path, agent: &AgentId, from: &Where, limit: usize, raw: bool) -> Result<OutputPage, Error> {
+    let Some(r) = open(data, agent)? else {
+        return Ok(OutputPage { items: Vec::new(), older: None, newer: None, end: true, file_changed: false });
+    };
     let id = r.file().map_err(|e| unreadable(agent, e))?;
     let ours = |at: &At| at.file == id;
     let (page, file_changed) = match from {
@@ -87,13 +88,7 @@ pub fn output<B: AgentsStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, data
 /// holds no such row.
 pub fn request(data: &Path, agent: &AgentId, generation: u32, seq: u64) -> Result<Option<file::Row>, Error> {
     let Some(before) = seq.checked_sub(1) else { return Ok(None) };
-    let path = file_of(data, agent);
-    match std::fs::symlink_metadata(&path) {
-        Ok(_) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(unreadable(agent, e)),
-    }
-    let r = Reader::open(&path).map_err(|e| unreadable(agent, e))?;
+    let Some(r) = open(data, agent)? else { return Ok(None) };
     let q = Read { generation: Some(generation), kind: Some("request".into()), ..Read::page(file::Page::After(before), 1) };
     let got = r.read(&q).map_err(|e| unreadable(agent, e))?;
     Ok(match got.items.into_iter().next().filter(|i| i.seq() == seq) {
@@ -132,6 +127,20 @@ pub fn elsewhere(machine: &MachineId) -> Error {
 
 fn file_of(data: &Path, agent: &AgentId) -> PathBuf {
     data.join("agents").join(agent.as_str()).join(OUTPUT_FILE)
+}
+
+/// `agent`'s output file opened for reading, as every file a harness can write in the agent's
+/// directory is opened: a regular file only, never through a link (the reader's open follows
+/// none either, for the moment between the look and the open). None when it has none.
+fn open(data: &Path, agent: &AgentId) -> Result<Option<Reader>, Error> {
+    let path = file_of(data, agent);
+    match std::fs::symlink_metadata(&path) {
+        Ok(m) if m.is_file() => {}
+        Ok(_) => return Err(unreadable(agent, "it is not a regular file")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(unreadable(agent, e)),
+    }
+    Reader::open(&path).map(Some).map_err(|e| unreadable(agent, e))
 }
 
 /// This machine's output files (page.md 6.2): each agent's that has one, its size with its
@@ -195,5 +204,32 @@ mod tests {
         for (what, generation, seq) in [("a row of another kind", 1, 1), ("another start", 2, 3), ("past every row", 1, 4), ("no seq", 1, 0)] {
             assert_eq!(request(data.path(), &agent, generation, seq).unwrap(), None, "{what}");
         }
+    }
+
+    /// A file that is a link (to another agent's file) or a pipe is not read: it is refused
+    /// as no regular file, at once.
+    #[test]
+    fn a_request_in_a_link_or_a_pipe_is_refused_at_once() {
+        use std::os::unix::ffi::OsStrExt;
+        let data = tempfile::tempdir().unwrap();
+        let (agent, other) = (AgentId::new(), AgentId::new());
+        let theirs = file_of(data.path(), &other);
+        std::fs::create_dir_all(theirs.parent().unwrap()).unwrap();
+        let (mut w, _) = Writer::open(&theirs, 1).unwrap();
+        w.commit(&Tx { entries: vec![], rows: vec![row(1, 1, "request", json!({"kind": "command"}))] }).unwrap();
+        let path = file_of(data.path(), &agent);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&theirs, &path).unwrap();
+        let e = request(data.path(), &agent, 1, 1).unwrap_err();
+        assert!(e.to_string().contains("not a regular file"), "a link: {e}");
+        std::fs::remove_file(&path).unwrap();
+        let c = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        // SAFETY: a NUL-terminated path.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let d = data.path().to_path_buf();
+        std::thread::spawn(move || tx.send(request(&d, &agent, 1, 1).map_err(|e| e.to_string())).unwrap());
+        let e = rx.recv_timeout(std::time::Duration::from_secs(10)).expect("a pipe: no answer").unwrap_err();
+        assert!(e.contains("not a regular file"), "a pipe: {e}");
     }
 }

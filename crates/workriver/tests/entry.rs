@@ -3657,6 +3657,42 @@ fn an_agents_output_that_grew_reaches_the_stream_and_is_read_after_the_position_
     assert!(after["items"].as_array().unwrap().iter().any(|r| r["kind"] == json!("prompt")), "{after}");
 }
 
+/// An agent's output file is read only as a regular file of its own directory, as every
+/// other file a harness can write there (P2-3): a link to another agent's file, which R13
+/// may refuse the reader, is not that agent's output; a pipe answers at once, holding no read.
+#[test]
+fn an_output_file_that_is_a_link_or_a_pipe_is_unreadable_and_answered_at_once() {
+    use std::os::unix::fs::symlink;
+    let (fx, s, user) = served();
+    let worker = fx.worker_id.as_str();
+    let dir = fx.data.join("agents").join(worker);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("output.sqlite");
+    let elsewhere = fx.data.join("another-agents-output.sqlite");
+    let (mut w, _) = workriver_sidecar::file::Writer::open(&elsewhere, 1).unwrap();
+    let row = workriver_sidecar::file::Row { seq: 1, generation: 1, turn: 1, kind: "message".into(), at: "t".into(), body: json!({"text": "not the worker's"}), raw: None };
+    w.commit(&workriver_sidecar::file::Tx { entries: vec![], rows: vec![row] }).unwrap();
+    drop(w);
+    let path = format!("/api/agents/{worker}/output");
+    let asked = |what: &str| {
+        let (port, path, user) = (s.port, path.clone(), user.clone());
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tx.send(get(port, &path, &user)).unwrap());
+        let r = rx.recv_timeout(Duration::from_secs(10)).unwrap_or_else(|_| panic!("{what}: no answer"));
+        assert_eq!((r.status, r.code()), (503, "unavailable".to_string()), "{what}: {}", r.body);
+    };
+    symlink(&elsewhere, &file).unwrap();
+    asked("a link");
+    std::fs::remove_file(&file).unwrap();
+    let c = std::ffi::CString::new(file.as_os_str().as_bytes()).unwrap();
+    // SAFETY: a NUL-terminated path.
+    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+    asked("a pipe");
+    // The service still answers its reads: none is held by the pipe.
+    ok(get(s.port, &format!("/api/agents/{}", fx.worker_id.as_str()), &user));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 // --- A4: what waits for an agent (R24 widened) ---
 
 #[test]
