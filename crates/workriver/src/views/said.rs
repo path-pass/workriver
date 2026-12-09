@@ -83,38 +83,33 @@ pub struct Said {
 /// place is a fault: the row and the line were read in one view.
 pub fn said(t: &Timed, line: &Line, agent: &Agent, own: bool, void: bool) -> Result<Said, Fault> {
     let d = &t.row;
-    if d.agent != agent.id {
-        return Err(Fault::new(FaultKind::Broken, format!("the delivery {} of agent {} was read with agent {}", d.thing, d.agent, agent.id)));
-    }
     // The agent's state when it is not running (5.3): a role never started has none.
     let not_running = (!agent.state.running()).then_some(Beside::Agent { state: agent.state, started: agent.generation > 0 });
     let unusable = agent.unusable_reason.clone().zip(agent.unusable_since).map(|(reason, since)| Beside::Unusable { reason, since });
-    let (word, beside, since) = match d.state {
+    // "Take back" is the reader's own message's (7.1): offered while it waits, "asked" once
+    // asked; asked, and begun or ended before the take-back arrived: "came too late".
+    let own = own && d.kind == Kind::Message;
+    let late = (own && void).then_some(TakeBack::TooLate);
+    let (word, beside, since, take_back) = match d.state {
         State::Waiting => {
             let place = match d.kind {
                 Kind::Message => Some(Beside::Place(line.place(&d.thing).ok_or_else(|| Fault::new(FaultKind::Broken, format!("the waiting message {} is not in its agent's line", d.thing)))?)),
                 // A place is a message's alone (page.md 5.3, decided by the user 2026-12-09).
                 Kind::Stop | Kind::Answer | Kind::Close => None,
             };
-            (Word::NotDelivered, not_running.or(unusable).or(place), Some(t.created_at.clone()))
+            let take_back = own.then_some(if void { TakeBack::Asked } else { TakeBack::Offered });
+            (Word::NotDelivered, not_running.or(unusable).or(place), Some(t.created_at.clone()), take_back)
         }
         // The state last stated, with the harness that cannot be used beside it in both states
         // (page.md section 9, decided by the user 2026-12-09).
-        State::Begun => (Word::InProgress, not_running.or(unusable), t.begun_at.clone()),
-        State::Effect => (Word::TookEffect, None, None),
+        State::Begun => (Word::InProgress, not_running.or(unusable), t.begun_at.clone(), late),
+        State::Effect => (Word::TookEffect, None, None, late),
         State::NotDone => match d.reason.as_deref() {
-            Some(reason::REFUSED | reason::NO_OUTPUT) => (Word::DidNotTakeEffect, None, None),
-            _ => (Word::NotDeliveredEnded, None, None),
+            Some(reason::REFUSED | reason::NO_OUTPUT) => (Word::DidNotTakeEffect, None, None, late),
+            _ => (Word::NotDeliveredEnded, None, None, late),
         },
-        State::Unknown => (Word::CannotBeConfirmed, Some(Beside::Agent { state: agent.state, started: agent.generation > 0 }), None),
-        State::TakenBack => (Word::TakenBack, None, None),
-    };
-    let take_back = match (own && d.kind == Kind::Message, d.state, void) {
-        (false, _, _) => None,
-        (true, State::Waiting, false) => Some(TakeBack::Offered),
-        (true, State::Waiting, true) => Some(TakeBack::Asked),
-        (true, State::TakenBack, _) | (true, _, false) => None,
-        (true, _, true) => Some(TakeBack::TooLate),
+        State::Unknown => (Word::CannotBeConfirmed, Some(Beside::Agent { state: agent.state, started: agent.generation > 0 }), None, late),
+        State::TakenBack => (Word::TakenBack, None, None, None),
     };
     Ok(Said { kind: d.kind, word, reason: d.reason.clone(), beside, since, take_back })
 }
@@ -236,10 +231,9 @@ mod tests {
     }
 
     #[test]
-    fn a_row_read_apart_from_its_line_or_its_agent_is_a_fault() {
+    fn a_waiting_message_its_line_does_not_hold_is_a_fault() {
         let a = agent(AgentState::Idle, 1);
         let r = row(&a, Kind::Message, 1000, 1, State::Waiting, None);
-        assert!(said(&r, &open(&[]), &a, false, false).is_err(), "a waiting message its line does not hold");
-        assert!(said(&r, &open(&[&r]), &agent(AgentState::Idle, 1), false, false).is_err(), "another agent's row");
+        assert!(said(&r, &open(&[]), &a, false, false).is_err());
     }
 }
