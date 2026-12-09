@@ -1018,7 +1018,7 @@ fn a_channel_of_no_intent_is_out_of_scope() {
     }
 }
 
-/// An agent's credential that names an agent with no row binds nobody: 401, `access.no_agent`.
+/// An agent's credential that names an agent with no row binds nobody: 401, `access.no_such_agent`.
 #[test]
 fn a_credential_of_an_agent_with_no_row_is_nobody() {
     let (fx, s, _) = served();
@@ -1026,7 +1026,7 @@ fn a_credential_of_an_agent_with_no_row_is_nobody() {
     assert_eq!(get(s.port, &path, &fx.worker).status, 200);
     assert_eq!(store(&fx).execute("DELETE FROM agent WHERE id = ?1", [fx.worker_id.as_str()]).unwrap(), 1);
     let a = get(s.port, &path, &fx.worker);
-    assert_eq!((a.status, a.code().as_str()), (401, "access.no_agent"), "{}", a.body);
+    assert_eq!((a.status, a.code().as_str()), (401, "access.no_such_agent"), "{}", a.body);
 }
 
 #[test]

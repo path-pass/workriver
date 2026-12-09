@@ -476,12 +476,12 @@ impl<'a, B: Backend> Caller<'a, B> {
                 principal(c, Binding::User)
             }
             Bound::Agent { agent, .. } => {
-                let row = facts.agent(view, agent)?.ok_or_else(|| no_agent(agent))?;
+                let row = facts.agent(view, agent)?.ok_or_else(|| no_such_agent(agent))?;
                 let blind = facts.blind(view, agent)?;
                 principal(c, Binding::Agent { row: Some(&row), blind })
             }
             Bound::Sidecar { agent, .. } => {
-                let row = facts.agent(view, agent)?.ok_or_else(|| no_agent(agent))?;
+                let row = facts.agent(view, agent)?.ok_or_else(|| no_such_agent(agent))?;
                 principal(c, Binding::Sidecar { row: Some(&row), on_hello_connection: connection.on_hello })
             }
         }
@@ -489,8 +489,8 @@ impl<'a, B: Backend> Caller<'a, B> {
 }
 
 /// A credential that names an agent with no row: no principal.
-fn no_agent(agent: &AgentId) -> Error {
-    Error::NotAuthenticated(Why::new("access.no_agent", format!("agent {agent} does not exist")))
+fn no_such_agent(agent: &AgentId) -> Error {
+    Error::NotAuthenticated(Why::new("access.no_such_agent", format!("agent {agent} does not exist")))
 }
 
 fn kind(bound: &Bound) -> &'static str {
