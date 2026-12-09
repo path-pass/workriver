@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use super::Codex;
 use super::wire::{self, Call};
-use crate::adapter::{Fact, Out};
+use crate::adapter::{Fact, Out, UnusableOf};
 
 /// The words that, with `codexErrorInfo: "unauthorized"`, say the sign-in expired (8.2):
 /// English text of 0.174.0, measured. `unauthorized` with any other words is not on the list.
@@ -24,10 +24,9 @@ pub(super) fn reason_of(error: &Value) -> Option<&'static str> {
     }
 }
 
-/// `Unusable` of an error on the list, with its own words: of the harness turn `turn` that
-/// failed so, or, none, of the write the error answered.
-pub(super) fn unusable(error: &Value, turn: Option<String>) -> Option<Fact> {
-    reason_of(error).map(|reason| Fact::Unusable { reason: reason.into(), text: Some(wire::words(error)), turn })
+/// `Unusable` of an error on the list, with its own words, of what failed so.
+pub(super) fn unusable(error: &Value, of: UnusableOf) -> Option<Fact> {
+    reason_of(error).map(|reason| Fact::Unusable { reason: reason.into(), text: Some(wire::words(error)), of })
 }
 
 impl Codex {

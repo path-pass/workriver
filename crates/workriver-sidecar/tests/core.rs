@@ -287,7 +287,7 @@ fn a_message_begins_only_when_the_agent_is_free() {
     // The harness cannot be used now (it has a read of that: it is asked, not tried).
     let mut r = Rig::of(1, with(|a| a.reads = true));
     r.up();
-    r.harness(json!({"t": "unusable", "reason": "quota"}));
+    r.harness(json!({"t": "unusable", "reason": "quota", "turn": "h0"}));
     r.give(vec![prompt(M1, 1, "quick")]);
     assert_eq!(r.prompt_writes(M1), 0);
     r.harness(json!({"t": "usable"}));
@@ -498,8 +498,8 @@ fn a_turn_that_ends_without_output_ends_its_message_no_output() {
     assert_eq!(last_state(&r), Some(Live::Idle));
 }
 
-/// 5.2: what ends a message is of the harness turn its prompt is in, the first one named after
-/// its write. The output, the end and the "cannot be used now" of another harness turn of the
+/// 5.2: what ends a message is of the harness turn its prompt is in, the one its own frames
+/// name. The output, the end and the "cannot be used now" of another harness turn of the
 /// span leave it begun; the same of its own turn end it. Red: any of the three of another
 /// harness turn taken for the message's.
 #[test]
@@ -1148,7 +1148,7 @@ fn a_turn_that_failed_unusable_puts_its_message_back() {
     r.harness(json!({"t": "started", "turn": "h1"}));
     r.harness(json!({"t": "echo", "id": M1, "turn": "h1"}));
     r.clear();
-    r.harness(json!({"t": "unusable", "reason": "quota", "text": "usage limit"}));
+    r.harness(json!({"t": "unusable", "reason": "quota", "turn": "h1", "text": "usage limit"}));
     assert_eq!(r.states(M1), vec!["todo"]);
     assert_eq!(r.kept(M1), Some(("todo".into(), None, None)));
     r.harness(json!({"t": "ended", "turn": "h1", "how": "failed"}));
@@ -1166,7 +1166,7 @@ fn a_turn_that_failed_unusable_puts_its_message_back() {
     r.frame(FromDaemon::Events { after: 0 });
     // The same reason again while it stands is no news.
     let rows = rows_of(&r, false).iter().filter(|x| x.kind == "unusable").count();
-    r.harness(json!({"t": "unusable", "reason": "quota"}));
+    r.harness(json!({"t": "unusable", "reason": "quota", "turn": "h0"}));
     assert_eq!(rows_of(&r, false).iter().filter(|x| x.kind == "unusable").count(), rows);
     // Usable: the message is begun again.
     r.harness(json!({"t": "usable"}));
@@ -1180,9 +1180,9 @@ fn a_turn_that_failed_unusable_puts_its_message_back() {
 fn an_unusable_of_another_reason_while_the_note_stands_is_stated_again() {
     let mut r = Rig::of(1, with(|a| a.reads = true));
     r.up();
-    r.harness(json!({"t": "unusable", "reason": "quota"}));
-    r.harness(json!({"t": "unusable", "reason": "quota"}));
-    r.harness(json!({"t": "unusable", "reason": "sign_in", "text": "expired"}));
+    r.harness(json!({"t": "unusable", "reason": "quota", "turn": "h0"}));
+    r.harness(json!({"t": "unusable", "reason": "quota", "turn": "h0"}));
+    r.harness(json!({"t": "unusable", "reason": "sign_in", "turn": "h0", "text": "expired"}));
     let stated: Vec<(&str, Option<&str>)> = r.sent.iter().filter_map(|f| match f { ToDaemon::Unusable { reason, text, .. } => Some((reason.as_str(), text.as_deref())), _ => None }).collect();
     assert_eq!(stated, [("quota", None), ("sign_in", Some("expired"))]);
     assert_eq!(rows_of(&r, false).iter().filter(|x| x.kind == "unusable").count(), 2);
@@ -1200,7 +1200,7 @@ fn an_unusable_of_another_reason_while_the_note_stands_is_stated_again() {
 fn a_try_waits_until_the_agent_is_free_but_for_the_note() {
     let mut r = Rig::new(1);
     r.up();
-    r.harness(json!({"t": "unusable", "reason": "quota"}));
+    r.harness(json!({"t": "unusable", "reason": "quota", "turn": "h0"}));
     // A turn the harness runs by itself.
     r.harness(json!({"t": "started", "turn": "h1"}));
     r.give(vec![prompt(M1, 1, "one")]);
@@ -1233,7 +1233,7 @@ fn a_void_message_put_back_ends_taken_back_and_is_never_begun_again() {
     r.harness(json!({"t": "echo", "id": M1, "turn": "h1"}));
     r.give(vec![Given { void: true, ..prompt(M1, 1, "quick") }]);
     assert_eq!(kept(&r, M1), "begun", "a take-back of what was begun changes nothing");
-    r.harness(json!({"t": "unusable", "reason": "quota"}));
+    r.harness(json!({"t": "unusable", "reason": "quota", "turn": "h1"}));
     r.harness(json!({"t": "ended", "turn": "h1", "how": "failed"}));
     assert_eq!(r.states(M1).last().map(String::as_str), Some("taken_back"));
     assert_eq!(kept(&r, M1), "taken_back");
@@ -1247,7 +1247,7 @@ fn a_void_message_put_back_ends_taken_back_and_is_never_begun_again() {
     r.give(vec![prompt(M1, 1, "quick")]);
     r.harness(json!({"t": "started", "turn": "h1"}));
     r.harness(json!({"t": "echo", "id": M1, "turn": "h1"}));
-    r.harness(json!({"t": "unusable", "reason": "quota"}));
+    r.harness(json!({"t": "unusable", "reason": "quota", "turn": "h1"}));
     r.harness(json!({"t": "ended", "turn": "h1", "how": "failed"}));
     assert_eq!(kept(&r, M1), "todo");
     r.give(vec![Given { void: true, ..prompt(M1, 1, "quick") }]);
@@ -1263,7 +1263,7 @@ fn a_void_message_put_back_ends_taken_back_and_is_never_begun_again() {
 fn the_minute_asks_only_while_a_message_is_to_do() {
     let mut r = Rig::of(1, with(|a| a.reads = true));
     r.up();
-    r.harness(json!({"t": "unusable", "reason": "sign_in"}));
+    r.harness(json!({"t": "unusable", "reason": "sign_in", "turn": "h0"}));
     assert_eq!(minutes(&r), 1);
     r.step(Input::Timer(Timer::Minute));
     assert_eq!(asked(&r), 0, "no message to do");
@@ -1286,7 +1286,7 @@ fn the_minute_asks_only_while_a_message_is_to_do() {
 fn where_the_adapter_has_no_read_the_first_message_is_tried() {
     let mut r = Rig::new(1);
     r.up();
-    r.harness(json!({"t": "unusable", "reason": "quota"}));
+    r.harness(json!({"t": "unusable", "reason": "quota", "turn": "h0"}));
     r.give(vec![prompt(M2, 2, "two"), prompt(M1, 1, "one")]);
     // Tried at once, the note standing: begun and written, the first by its numbers.
     assert_eq!(prompts(&r), vec![M1]);
@@ -1295,7 +1295,7 @@ fn where_the_adapter_has_no_read_the_first_message_is_tried() {
     // It fails the same way: back to do, and the minute tries it again.
     r.harness(json!({"t": "started", "turn": "h1"}));
     r.harness(json!({"t": "echo", "id": M1, "turn": "h1"}));
-    r.harness(json!({"t": "unusable", "reason": "quota"}));
+    r.harness(json!({"t": "unusable", "reason": "quota", "turn": "h1"}));
     r.harness(json!({"t": "ended", "turn": "h1", "how": "failed"}));
     assert_eq!(r.states(M1), vec!["begun", "todo"]);
     r.step(Input::Timer(Timer::Minute));
@@ -1315,7 +1315,7 @@ fn where_the_adapter_has_no_read_the_first_message_is_tried() {
 fn asked_or_tried_at_the_minute_and_at_a_messages_arrival_only() {
     let mut r = Rig::of(1, with(|a| a.reads = true));
     r.up();
-    r.harness(json!({"t": "unusable", "reason": "quota"}));
+    r.harness(json!({"t": "unusable", "reason": "quota", "turn": "h0"}));
     r.give(vec![prompt(M1, 1, "one")]);
     assert_eq!(asked(&r), 1, "an arrival");
     // Nothing else asks: output, a repeat of what it has, a stop, a request, a `give`.
@@ -1338,7 +1338,7 @@ fn asked_or_tried_at_the_minute_and_at_a_messages_arrival_only() {
 fn a_stop_an_answer_and_a_close_act_while_the_note_stands() {
     let mut r = Rig::new(1);
     r.up();
-    r.harness(json!({"t": "unusable", "reason": "quota"}));
+    r.harness(json!({"t": "unusable", "reason": "quota", "turn": "h0"}));
     r.harness(json!({"t": "started", "turn": "h1"}));
     let seq = asks(&mut r, 7, Some("h1"));
     r.give(vec![stop("order:s1", 1, 1), answer("order:a1", 1, seq, "accept")]);
@@ -1352,7 +1352,7 @@ fn a_stop_an_answer_and_a_close_act_while_the_note_stands() {
 fn usable_while_idle_says_usable_then_idle_again() {
     let mut r = Rig::new(1);
     r.up();
-    r.harness(json!({"t": "unusable", "reason": "quota"}));
+    r.harness(json!({"t": "unusable", "reason": "quota", "turn": "h0"}));
     r.clear();
     r.harness(json!({"t": "usable"}));
     let usable = r.sent.iter().position(|f| matches!(f, ToDaemon::Usable { .. })).expect("usable is stated");

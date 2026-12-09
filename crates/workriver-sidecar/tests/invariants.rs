@@ -1157,13 +1157,22 @@ impl History {
             }
             13 => {
                 self.h.quota = !self.h.quota;
-                self.line(if self.h.quota { json!({"t": "unusable", "reason": "quota"}) } else { json!({"t": "usable"}) });
+                let line = if !self.h.quota {
+                    json!({"t": "usable"})
+                } else if !self.h.unconfirmed.is_empty() {
+                    // The write of a prompt it has not confirmed, answered so (8.2).
+                    json!({"t": "unusable", "reason": "quota", "id": self.h.unconfirmed.remove(0)})
+                } else {
+                    // Of the turn that runs, or of one of its own.
+                    json!({"t": "unusable", "reason": "quota", "turn": self.h.running.clone().unwrap_or_else(|| "h0".into())})
+                };
+                self.line(line);
             }
             14 => self.line(json!({"t": "strange", "req": 99, "method": "x"})),
             18 if self.h.asks > 0 => {
                 // Its answer to the sidecar's `ask`: as it is now.
                 self.h.asks -= 1;
-                self.line(if self.h.quota { json!({"t": "unusable", "reason": "quota"}) } else { json!({"t": "usable"}) });
+                self.line(if self.h.quota { json!({"t": "unusable", "reason": "quota", "turn": "h0"}) } else { json!({"t": "usable"}) });
             }
             15 => self.input(Input::Stderr("a warning".into())),
             16 => self.line(json!({"t": "mixed"})),

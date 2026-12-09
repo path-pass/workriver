@@ -251,15 +251,21 @@ impl Statements {
 #[derive(Clone, Debug, Default)]
 struct SpanState {
     turn: u32,
-    /// The stop whose interrupt this sidecar wrote for it, and the harness turn it named:
-    /// at most one, as a span is one stop's object. A stop that comes later joins it (its
-    /// entry begun in this span, no second write).
-    interrupt: Option<String>,
-    interrupt_turn: Option<String>,
+    /// The interrupt this sidecar wrote for it: the stop's entry and the harness turn it
+    /// named. At most one, as a span is one stop's object. A stop that comes later joins it
+    /// (its entry begun in this span, no second write).
+    interrupt: Option<Interrupt>,
     /// The latest harness turn that ran in it.
     latest: Option<String>,
     /// The end a harness turn of it reported last, and of which (rule C).
     ended: Option<Ended>,
+}
+
+/// The interrupt written for a span: the stop's entry, and the harness turn it named.
+#[derive(Clone, Debug)]
+struct Interrupt {
+    stop: String,
+    turn: String,
 }
 
 /// What the harness said of one harness turn's end: how it ended, its usage and its diff.

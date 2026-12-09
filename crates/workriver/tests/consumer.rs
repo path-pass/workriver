@@ -694,7 +694,7 @@ fn a_hello_of_a_protocol_the_daemon_does_not_speak_is_refused_binds_nothing_and_
 fn a_hello_that_states_the_harness_unusable_keeps_the_fact_beside_the_state_and_posts_nothing_more() {
     let t = up();
     let x = t.x();
-    t.line(&x, json!({"t": "unusable", "reason": "quota"}));
+    t.line(&x, json!({"t": "unusable", "reason": "quota", "turn": "h0"}));
     let a = t.agent(&x);
     assert_eq!((a.state, a.unusable_reason.as_deref()), (AgentState::Idle, Some("quota")), "a fact beside the state");
     let since = a.unusable_since.expect("since when");
@@ -734,7 +734,7 @@ fn unusable_and_usable_set_and_empty_the_fact_and_leave_the_state() {
 fn a_hello_that_does_not_state_the_fact_empties_it() {
     let t = up();
     let x = t.x();
-    t.line(&x, json!({"t": "unusable", "reason": "quota"}));
+    t.line(&x, json!({"t": "unusable", "reason": "quota", "turn": "h0"}));
     assert_eq!(t.agent(&x).unusable_reason.as_deref(), Some("quota"));
     // The first hello this start sent states no fact.
     let hello = t.rig(&x, |r| r.sent.iter().find_map(|f| match f { ToDaemon::Hello(h) => Some(h.clone()), _ => None })).unwrap();

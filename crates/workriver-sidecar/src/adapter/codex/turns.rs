@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use super::Codex;
 use super::quota;
 use super::wire::{self, Call};
-use crate::adapter::{Fact, HarnessEnd, Out};
+use crate::adapter::{Fact, HarnessEnd, Out, UnusableOf};
 use crate::launch::Guide;
 
 #[derive(Debug, Default)]
@@ -94,7 +94,7 @@ impl Codex {
                 let ours = (!turn.is_empty()).then(|| Fact::Echo { entry: entry.to_owned(), turn: turn.to_owned() });
                 named.into_iter().chain(ours).collect()
             }
-            Err(e) => vec![quota::unusable(e, None).unwrap_or_else(|| Fact::Refused { entry: entry.to_owned(), error: wire::words(e) })],
+            Err(e) => vec![quota::unusable(e, UnusableOf::Write { entry: entry.to_owned() }).unwrap_or_else(|| Fact::Refused { entry: entry.to_owned(), error: wire::words(e) })],
         }
     }
 
@@ -102,7 +102,7 @@ impl Codex {
     /// (8.2); any other is the failed turn's, which its end gives.
     pub(super) fn error(&mut self, params: &Value) -> Vec<Fact> {
         let turn = params.get("turnId").and_then(Value::as_str).unwrap_or_default().to_owned();
-        let Some(fact) = params.get("error").and_then(|e| quota::unusable(e, Some(turn.clone()))) else { return Vec::new() };
+        let Some(fact) = params.get("error").and_then(|e| quota::unusable(e, UnusableOf::Turn { turn: turn.clone() })) else { return Vec::new() };
         self.turns.unusable = Some(turn);
         vec![fact]
     }

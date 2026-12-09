@@ -78,6 +78,15 @@ pub struct HarnessRequest {
 }
 
 /// How a harness turn ended, as the harness says.
+/// What a "cannot be used now" is of (8.2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UnusableOf {
+    /// The write of the prompt with entry id `entry` was answered so (in `Refused`'s place).
+    Write { entry: String },
+    /// The harness turn `turn` failed so.
+    Turn { turn: String },
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HarnessEnd {
     Completed,
@@ -158,9 +167,8 @@ pub enum Fact {
     Output(Event),
     /// The harness cannot be used now (8.2): a turn failed, or a write was answered, with an
     /// error the adapter recognizes as such. `reason`: the adapter's list (`quota`,
-    /// `sign_in`); `text`: the error's own words, when it has them; `turn`: the harness turn
-    /// that failed so, none when the write itself was answered so (in `Refused`'s place).
-    Unusable { reason: String, text: Option<String>, turn: Option<String> },
+    /// `sign_in`); `text`: the error's own words, when it has them; `of`: what failed so.
+    Unusable { reason: String, text: Option<String>, of: UnusableOf },
     /// The harness can be used again: the note ends (8.2).
     Usable,
     /// A notice event; `show`: the user must see it (a `notice` frame).

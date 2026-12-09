@@ -2617,10 +2617,10 @@ pub enum Fact {
                                     // expires: its time limit, if any (4.5)
     Resolved { instance },          // the request: the harness says it is over (5.5)
     AnswerRefused { instance },     // the answer written to it: refused outright
-    Output(Event), Unusable { reason, text, turn }, Usable, Notice { text, level, show }, Compacted,
+    Output(Event), Unusable { reason, text, of }, Usable, Notice { text, level, show }, Compacted,
                                     // Unusable: before the TurnEnded of the turn that failed so
-                                    // (turn: that turn), or for a write answered so, in Refused's
-                                    // place (turn: none);
+                                    // (of: Turn { turn }), or for a write answered so, in
+                                    // Refused's place (of: Write { entry });
                                     // Usable: the read of `ask` said yes (8.2); the core ends the
                                     // note itself at the model's first output
 }
@@ -3539,7 +3539,7 @@ cannot be built as that section says.
 | What a line of the harness says | Adapter to core | The facts of `read` |
 | The harness's program and arguments | Adapter to host | `command` |
 | **The environment the harness is started with**: `WORKRIVER_TOKEN`, `WORKRIVER_AGENT`, `WORKRIVER_HOME`, `WORKRIVER_PORT` and the final `PATH` | Host to adapter | **The adapter is made with it.** The host builds these five once (one function beside the harness's start, from the agent's token it took out of its own environment and from `launch.json`; the final `PATH` is the one it already computes, its own directory before the launch's) and uses that one value twice: to start the harness's process, and as the second argument of the function that makes the adapter. So what 5.1 sets in `shell_environment_policy.set`, at a start and at a resume, is by construction what the harness's own process has. **Neither the host nor the core writes the value anywhere of its own**: not into `launch.json`, not into a row either of them makes, not into a log; its `Debug` prints the names only. That is a statement about what workriver writes, not about what the harness sends back: a frame the harness returns is kept as received (decision 98) whatever is in it, which is M4's matter (it found that neither reply gives the environment back) |
-| That the harness cannot be used now, and the question whether it can be used again | Adapter to core; core to adapter | The fact `Unusable {reason, text, turn}` (`quota`, `sign_in`), given at the error and before the `TurnEnded` of the turn that failed so, which it names (none for a write answered so); the turn's end carries no reason. `ask(reason)`: the adapter writes the harness's own read for that reason and returns true, and gives `Usable` when the read says so; false when it has none, and the core tries with the message (8.2, section 10). Codex: `account/rateLimits/read`, for `quota`. The adapter keeps no timer and no schedule: the minute is the core's |
+| That the harness cannot be used now, and the question whether it can be used again | Adapter to core; core to adapter | The fact `Unusable {reason, text, of}` (`quota`, `sign_in`), given at the error and before the `TurnEnded` of the turn that failed so; `of` is one of two: the turn that failed so, or the write answered so, with its entry; the turn's end carries no reason. `ask(reason)`: the adapter writes the harness's own read for that reason and returns true, and gives `Usable` when the read says so; false when it has none, and the core tries with the message (8.2, section 10). Codex: `account/rateLimits/read`, for `quota`. The adapter keeps no timer and no schedule: the minute is the core's |
 | How the harness is asked to exit | Core to adapter | `leave` (below) |
 
 ##### What follows from E

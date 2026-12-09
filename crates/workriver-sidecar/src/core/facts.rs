@@ -10,7 +10,7 @@
 use serde_json::{Value, json};
 
 use super::{Core, Harness, Open};
-use crate::adapter::{Asked, Fact, HarnessEnd};
+use crate::adapter::{Asked, Fact, HarnessEnd, UnusableOf};
 use crate::file::{EntryResult, NotDone};
 use crate::protocol::{Live, Settled};
 
@@ -48,7 +48,7 @@ impl Core {
             Fact::Resolved { instance } => self.resolved(instance),
             Fact::AnswerRefused { instance } => self.answer_refused(instance),
             Fact::Output(e) => self.batch(&e.kind, e.body),
-            Fact::Unusable { reason, text, turn } => self.unusable(reason, text, turn),
+            Fact::Unusable { reason, text, of } => self.unusable(reason, text, of),
             Fact::Usable => self.usable(),
             Fact::Notice { text, level, show } => {
                 self.row("notice", json!({"text": text, "level": level, "show": show}));
@@ -133,7 +133,7 @@ impl Core {
         }
         // The stops begun for this span are `effect` at the end of the harness turn its
         // interrupt named at the latest (4.5), never at another turn's of the same span.
-        if span.interrupt.is_some() && span.interrupt_turn.as_deref().is_none_or(|t| t == h) {
+        if span.interrupt.as_ref().is_some_and(|i| i.turn == h) {
             self.end_stops(span_turn);
         }
         // The turn the message is in ended and the model gave no output for it (4.4).
@@ -171,18 +171,18 @@ impl Core {
     }
 
     /// The note "the harness cannot be used now" (8.2): `unusable`, before the turn's end; the
-    /// message begun without output whose write was answered so, or whose harness turn `turn`
-    /// failed so, is to do again (the harness said it did not run it); the minute is set while
-    /// the note stands. The same reason again while it stands is no news; another takes its
-    /// place and is stated.
-    fn unusable(&mut self, reason: String, text: Option<String>, turn: Option<String>) {
+    /// message begun without output whose write was answered so, or whose harness turn failed
+    /// so, is to do again (the harness said it did not run it); the minute is set while the
+    /// note stands. The same reason again while it stands is no news; another takes its place
+    /// and is stated.
+    fn unusable(&mut self, reason: String, text: Option<String>, of: UnusableOf) {
         if self.unusable.as_deref() != Some(reason.as_str()) {
             self.row("unusable", json!({"reason": reason, "text": text}));
         }
         self.unusable = Some(reason);
-        let ours = match turn.as_deref() {
-            Some(h) => self.message_in(h),
-            None => self.message.clone(),
+        let ours = match of {
+            UnusableOf::Turn { turn } => self.message_in(&turn),
+            UnusableOf::Write { entry } => self.message.clone().filter(|m| m.id == entry),
         };
         if let Some(m) = ours {
             self.put_back(&m.id);

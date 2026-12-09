@@ -275,7 +275,7 @@ impl Core {
     /// no second write, and is settled by the same evidence ([`Core::end_stops`]); once that
     /// evidence came, a stop of the turn is `effect` at once.
     fn stop(&mut self, id: &str, generation: u32, turn: u32) {
-        let named = if self.over(Some(generation)) { None } else { self.span.as_ref().filter(|s| s.turn == turn).map(|s| s.interrupt.as_ref().map(|i| self.entries[i].state)) };
+        let named = if self.over(Some(generation)) { None } else { self.span.as_ref().filter(|s| s.turn == turn).map(|s| s.interrupt.as_ref().map(|i| self.entries[&i.stop].state)) };
         match named {
             None => self.end(id, EntryResult::NotDone(NotDone::TurnEnded)),
             Some(Some(EntryState::Ended(_))) => self.end(id, EntryResult::Effect),
@@ -286,8 +286,7 @@ impl Core {
                 let mut out = Out::default();
                 self.adapter.stop(&Span { turn, harness_turn: Some(running.clone()) }, &mut out);
                 let s = self.span.as_mut().expect("the running span");
-                s.interrupt = Some(id.to_owned());
-                s.interrupt_turn = Some(running);
+                s.interrupt = Some(super::Interrupt { stop: id.to_owned(), turn: running });
                 self.begin(id, generation, turn);
                 self.commit();
                 self.out(out, Some(id));

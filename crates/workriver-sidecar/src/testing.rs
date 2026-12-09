@@ -23,15 +23,15 @@ pub mod fake {
     //! {req, method}` (a request of a kind the adapter does not know); `resolved {req}` (read
     //! through [`Requests`]: it names the request when exactly one of that id is owed one);
     //! `answer_refused {instance}` (a word about the answer written to the request of that
-    //! number; never read by `req`); `say {text}`; `unusable {reason, text?, turn?}` (`turn`:
-    //! the harness turn that failed so; without, the write was answered so); `usable`;
+    //! number; never read by `req`); `say {text}`; `unusable {reason, text?, id | turn}` (`id`:
+    //! the entry whose write was answered so; `turn`: the harness turn that failed so); `usable`;
     //! `delta {text}`; `compacted`; `mixed` (two facts of one line: `compacted`, then output);
     //! `tool {item, phase, title, pid?}` (a command's item).
 
     use std::path::PathBuf;
 
     use serde_json::{Value, json};
-    use crate::adapter::{Adapter, Asked, Command, Environment, Event, Fact, HarnessEnd, HarnessRequest, Offer, Out, Requests, Span};
+    use crate::adapter::{Adapter, Asked, Command, Environment, Event, Fact, HarnessEnd, HarnessRequest, Offer, Out, Requests, Span, UnusableOf};
     use crate::launch::{Guide, Launch};
 
     fn line(v: Value) -> Vec<u8> {
@@ -213,7 +213,15 @@ pub mod fake {
                 "delta" => return vec![Fact::Streamed, Fact::Output(Event { kind: "delta".into(), body: json!({"item": "m", "text": s("text")}) })],
                 // A command's item, with the process the harness gives for it (4.3, 97).
                 "tool" => Fact::Output(Event { kind: "tool".into(), body: json!({"item": s("item"), "tool": "command", "phase": s("phase"), "title": s("title"), "pid": v.get("pid")}) }),
-                "unusable" => Fact::Unusable { reason: s("reason"), text: o("text"), turn: o("turn") },
+                "unusable" => Fact::Unusable {
+                    reason: s("reason"),
+                    text: o("text"),
+                    of: match (o("id"), o("turn")) {
+                        (Some(entry), None) => UnusableOf::Write { entry },
+                        (None, Some(turn)) => UnusableOf::Turn { turn },
+                        _ => panic!("an unusable line names the write or the turn that failed so: {v}"),
+                    },
+                },
                 "usable" => Fact::Usable,
                 "compacted" => Fact::Compacted,
                 // Two facts of one line: a row with a notice, then output.
