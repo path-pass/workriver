@@ -56,7 +56,7 @@ fn a_reader_holds_no_transaction_open() {
     let (mut w, _) = Writer::open(&path, 1).unwrap();
     w.commit(&Tx { entries: vec![], rows: (1..=10).map(|s| row(s, "message", json!({"text": "x"}))).collect() }).unwrap();
     let reader = Reader::open(&path).unwrap();
-    assert_eq!(reader.page(Page::After(0), 5).unwrap().len(), 5);
+    assert_eq!(reader.page(Page::After(0), 5).unwrap().items.len(), 5);
     // Between reads the reader pins nothing: the writer commits and a full checkpoint
     // truncates the WAL.
     w.commit(&Tx { entries: vec![], rows: (11..=20).map(|s| row(s, "message", json!({"text": "x"}))).collect() }).unwrap();
@@ -92,13 +92,13 @@ fn pages_are_bounded_and_read_from_either_end() {
     let big = "y".repeat(300 * 1024);
     w.commit(&Tx { entries: vec![], rows: (1..=700).map(|s| row(s, "delta", json!({"text": if s > 680 { big.clone() } else { "x".into() }}))).collect() }).unwrap();
     let r = Reader::open(&path).unwrap();
-    let first = r.page(Page::After(0), 10_000).unwrap();
+    let first = r.page(Page::After(0), 10_000).unwrap().items;
     assert_eq!(first.len(), PAGE_ROWS);
     assert_eq!(first[0].seq(), 1);
-    let last = r.page(Page::End, 10_000).unwrap();
+    let last = r.page(Page::End, 10_000).unwrap().items;
     // 4 MiB of bodies at most: the last rows are 300 KiB each.
     assert!(last.len() < 20 && last.last().unwrap().seq() == 700 && last.windows(2).all(|p| p[0].seq() + 1 == p[1].seq()));
-    let before = r.page(Page::Before(100), 3).unwrap();
+    let before = r.page(Page::Before(100), 3).unwrap().items;
     assert_eq!(before.iter().map(Item::seq).collect::<Vec<_>>(), vec![97, 98, 99]);
 }
 
@@ -109,9 +109,9 @@ fn a_cursor_beyond_every_row_is_read_as_such() {
     let (mut w, _) = Writer::open(&path, 1).unwrap();
     w.commit(&Tx { entries: vec![], rows: (1..=5).map(|s| row(s, "message", json!({}))).collect() }).unwrap();
     let r = Reader::open(&path).unwrap();
-    assert!(r.page(Page::After(u64::MAX), 10).unwrap().is_empty());
-    assert!(r.page(Page::After(i64::MAX as u64), 10).unwrap().is_empty());
-    assert_eq!(r.page(Page::Before(u64::MAX), 2).unwrap().iter().map(Item::seq).collect::<Vec<_>>(), vec![4, 5]);
+    assert!(r.page(Page::After(u64::MAX), 10).unwrap().items.is_empty());
+    assert!(r.page(Page::After(i64::MAX as u64), 10).unwrap().items.is_empty());
+    assert_eq!(r.page(Page::Before(u64::MAX), 2).unwrap().items.iter().map(Item::seq).collect::<Vec<_>>(), vec![4, 5]);
 }
 
 #[test]
@@ -123,7 +123,7 @@ fn a_row_larger_than_a_page_comes_as_its_size_and_is_read_in_parts() {
     w.commit(&Tx { entries: vec![], rows: vec![row(1, "message", json!({"text": "small"})), row(2, "request", json!({"text": text})), row(3, "message", json!({"text": "after"}))] })
         .unwrap();
     let r = Reader::open(&path).unwrap();
-    let page = r.page(Page::After(0), 10).unwrap();
+    let page = r.page(Page::After(0), 10).unwrap().items;
     assert_eq!(page.len(), 3, "the page goes on past the large row");
     let Item::Large { seq: 2, body, .. } = &page[1] else { panic!("{:?}", page[1].seq()) };
     assert!(*body > PAGE_BYTES);
@@ -156,16 +156,78 @@ fn frames_and_frame_rows_are_read_only_when_asked_and_count_toward_the_bound() {
     .unwrap();
     let r = Reader::open(&path).unwrap();
     // By default: the mapped rows only, no frame, no `frame` row.
-    let plain = rows(r.page(Page::After(0), 10).unwrap());
+    let plain = rows(r.page(Page::After(0), 10).unwrap().items);
     assert_eq!(plain.iter().map(|r| r.seq).collect::<Vec<_>>(), vec![1, 3, 4]);
     assert!(plain.iter().all(|r| r.raw.is_none()));
     // Asked: both, and the frames' bytes count: 3 MiB + 2 MiB do not fit in one page.
-    let with = r.read(&Read { raw: true, ..Read::page(Page::After(0), 10) }).unwrap();
+    let with = r.read(&Read { raw: true, ..Read::page(Page::After(0), 10) }).unwrap().items;
     assert_eq!(with.iter().map(Item::seq).collect::<Vec<_>>(), vec![1, 2]);
     assert_eq!(with[1].row().unwrap().raw.as_ref().map(Vec::len), Some(3 * 1024 * 1024));
     // By turn and by kind.
-    assert_eq!(rows(r.read(&Read { turn: Some(4), ..Read::page(Page::After(0), 10) }).unwrap()).iter().map(|r| r.seq).collect::<Vec<_>>(), vec![4]);
-    assert_eq!(rows(r.read(&Read { kind: Some("delta".into()), ..Read::page(Page::After(0), 10) }).unwrap()).iter().map(|r| r.seq).collect::<Vec<_>>(), vec![3]);
+    assert_eq!(rows(r.read(&Read { turn: Some(4), ..Read::page(Page::After(0), 10) }).unwrap().items).iter().map(|r| r.seq).collect::<Vec<_>>(), vec![4]);
+    assert_eq!(rows(r.read(&Read { kind: Some("delta".into()), ..Read::page(Page::After(0), 10) }).unwrap().items).iter().map(|r| r.seq).collect::<Vec<_>>(), vec![3]);
+}
+
+/// Every read returns the `seq` it looked up to (section 7): going on from it reaches every
+/// row the read selects once, in order, and a stretch of rows a page leaves out is passed.
+#[test]
+fn a_read_says_how_far_it_looked_and_a_stretch_of_frames_moves_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("output.sqlite");
+    let (mut w, _) = Writer::open(&path, 1).unwrap();
+    // 1 to 3 messages, 4 to 9 frame rows, 10 a message, 11 to 12 frame rows.
+    let kind = |s: u64| if (4..=9).contains(&s) || s > 10 { "frame" } else { "message" };
+    w.commit(&Tx { entries: vec![], rows: (1..=12).map(|s| row(s, kind(s), json!({"n": s}))).collect() }).unwrap();
+    let r = Reader::open(&path).unwrap();
+    // At the row limit: the last row passed.
+    let g = r.page(Page::After(0), 2).unwrap();
+    assert_eq!((g.items.iter().map(Item::seq).collect::<Vec<_>>(), g.through, g.head), (vec![1, 2], 2, 12));
+    // To the end: the head, the frame rows after the last message passed with it.
+    let g = r.page(Page::After(2), 10).unwrap();
+    assert_eq!((g.items.iter().map(Item::seq).collect::<Vec<_>>(), g.through), (vec![3, 10], 12));
+    // Only frame rows after the position: no row, and the position moved.
+    let g = r.page(Page::After(10), 10).unwrap();
+    assert!(g.items.is_empty());
+    assert_eq!(g.through, 12);
+    // From the end and before a position: the first row passed, 0 at the file's start.
+    let g = r.page(Page::End, 1).unwrap();
+    assert_eq!((g.items.iter().map(Item::seq).collect::<Vec<_>>(), g.through, g.head), (vec![10], 10, 12));
+    let g = r.page(Page::Before(10), 10).unwrap();
+    assert_eq!((g.items.iter().map(Item::seq).collect::<Vec<_>>(), g.through), (vec![1, 2, 3], 0));
+    // Asked with the frames, the frame rows are rows like any other.
+    let g = r.read(&Read { raw: true, ..Read::page(Page::After(10), 10) }).unwrap();
+    assert_eq!((g.items.iter().map(Item::seq).collect::<Vec<_>>(), g.through), (vec![11, 12], 12));
+    // Going on from `through` reads each row once, in order, whatever the page size.
+    for size in 1..=4 {
+        let (mut at, mut seen) = (0, Vec::new());
+        loop {
+            let g = r.page(Page::After(at), size).unwrap();
+            seen.extend(g.items.iter().map(Item::seq));
+            if g.through == g.head {
+                break;
+            }
+            assert!(g.through > at, "a read that did not reach the end moved on");
+            at = g.through;
+        }
+        assert_eq!(seen, vec![1, 2, 3, 10], "page size {size}");
+    }
+}
+
+/// A page stopped by its bytes looked up to the last row it took, never past the one it left.
+#[test]
+fn a_page_stopped_by_its_bytes_goes_on_at_the_row_it_left() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("output.sqlite");
+    let (mut w, _) = Writer::open(&path, 1).unwrap();
+    let big = "b".repeat(PAGE_BYTES / 3);
+    w.commit(&Tx { entries: vec![], rows: (1..=5).map(|s| row(s, "message", json!({"text": big}))).collect() }).unwrap();
+    let r = Reader::open(&path).unwrap();
+    let g = r.page(Page::After(0), 10).unwrap();
+    assert_eq!((g.items.iter().map(Item::seq).collect::<Vec<_>>(), g.through), (vec![1, 2], 2));
+    let g = r.page(Page::After(g.through), 10).unwrap();
+    assert_eq!((g.items.iter().map(Item::seq).collect::<Vec<_>>(), g.through), (vec![3, 4], 4));
+    let g = r.page(Page::End, 10).unwrap();
+    assert_eq!((g.items.iter().map(Item::seq).collect::<Vec<_>>(), g.through), (vec![4, 5], 4));
 }
 
 #[test]
@@ -207,9 +269,9 @@ fn positions_beyond_the_signed_range_neither_alias_nor_omit_a_row() {
     let top = i64::MAX as u64;
     w.commit(&Tx { entries: vec![], rows: vec![row(1, "message", json!({"n": 1})), row(2, "message", json!({"n": 2})), row(top, "message", json!({"n": 3}))] }).unwrap();
     let r = Reader::open(&path).unwrap();
-    assert_eq!(r.page(Page::Before(u64::MAX), 2).unwrap().iter().map(Item::seq).collect::<Vec<_>>(), vec![2, top]);
-    assert_eq!(r.page(Page::Before(top), 5).unwrap().iter().map(Item::seq).collect::<Vec<_>>(), vec![1, 2]);
-    assert_eq!(r.page(Page::After(top - 1), 5).unwrap().iter().map(Item::seq).collect::<Vec<_>>(), vec![top]);
+    assert_eq!(r.page(Page::Before(u64::MAX), 2).unwrap().items.iter().map(Item::seq).collect::<Vec<_>>(), vec![2, top]);
+    assert_eq!(r.page(Page::Before(top), 5).unwrap().items.iter().map(Item::seq).collect::<Vec<_>>(), vec![1, 2]);
+    assert_eq!(r.page(Page::After(top - 1), 5).unwrap().items.iter().map(Item::seq).collect::<Vec<_>>(), vec![top]);
     assert_eq!(r.part(top, Part::Body, 0, 2).unwrap(), b"{\"".to_vec());
     assert!(r.part(u64::MAX, Part::Body, 0, 2).unwrap().is_empty());
     assert!(r.part(top + 1, Part::Body, 0, 2).unwrap().is_empty());
@@ -258,7 +320,7 @@ fn a_row_that_cannot_be_decoded_whole_gives_no_notice() {
     let rd = Reader::open(&path).unwrap();
     // No notice of any of them; each is read, in its place.
     let notices = |after: u64| -> (Vec<u64>, Vec<ToDaemon>) {
-        let page = rd.page(Page::After(after), 100).unwrap();
+        let page = rd.page(Page::After(after), 100).unwrap().items;
         (page.iter().map(Item::seq).collect(), page.iter().filter_map(Item::row).filter_map(notice_of).collect())
     };
     let (seqs, none) = notices(head);
@@ -295,7 +357,7 @@ fn a_row_whose_header_cannot_be_read_gives_nothing_and_the_position_moves_past_i
         ins(head + 5, &1, &"compacted", &"{}");
     }
     let rd = Reader::open(&path).unwrap();
-    let page = rd.page(Page::After(head), 10).unwrap();
+    let page = rd.page(Page::After(head), 10).unwrap().items;
     // The page reader passes them, in their places: the readable rows around them are read.
     assert_eq!(page.iter().map(Item::seq).collect::<Vec<_>>(), vec![head + 1, head + 2, head + 3, head + 4, head + 5]);
     assert!(matches!(&page[..], [Item::Row(_), Item::Unreadable { .. }, Item::Unreadable { .. }, Item::Unreadable { .. }, Item::Row(_)]), "{page:?}");

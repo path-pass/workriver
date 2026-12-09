@@ -1510,7 +1510,7 @@ fn rows(c: &Case, a: &AgentId) -> Vec<workriver_sidecar::file::Row> {
 fn file_rows(dir: &Path) -> Vec<workriver_sidecar::file::Row> {
     use workriver_sidecar::file::{Page, Read, Reader};
     let Ok(rd) = Reader::open(&dir.join("output.sqlite")) else { return Vec::new() };
-    rd.read(&Read { raw: false, ..Read::page(Page::After(0), 500) }).map(|r| r.into_iter().filter_map(|i| i.row().cloned()).collect()).unwrap_or_default()
+    rd.read(&Read { raw: false, ..Read::page(Page::After(0), 500) }).map(|r| r.items.into_iter().filter_map(|i| i.row().cloned()).collect()).unwrap_or_default()
 }
 
 /// E3: a teamlead's stop of a turn that runs.
