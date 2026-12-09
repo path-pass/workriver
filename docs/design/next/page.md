@@ -712,14 +712,14 @@ Reached from "machines" at the bottom of the left column. The whole middle's wid
   own row is made by the data service at its first start.
 - **One card per machine**: name, version, connection ("connected", or "cut off since
   14:02" in orange: the time it was last heard, [services.md](services.md) 6.3); "detect
-  again" (W33), "remove" (W7, asked once; not offered on the always-on machine's own
+  again" (W33; not in N4: the button comes with N2.6, which carries detection out), "remove" (W7, asked once; not offered on the always-on machine's own
   card), "copy id". One card is open; others are
   folded. **Remove** asks once, saying that every agent there not closed is closed and
   that work not pushed stays on that machine ([services.md](services.md) 6.5). Opened:
   - **its harnesses**, a table: executable and version; the last version that passed the
     behaviour test, "not tested", or the failure; quota as last seen; while an agent there,
     not closed, carries an expired sign-in, "sign-in expired since 14:02, N agents" (no
-    control: the user authenticates on that machine, 7.2); "run the behaviour test" (W34, asked once: it uses real quota);
+    control: the user authenticates on that machine, 7.2); "run the behaviour test" (W34, asked once: it uses real quota; not in N4: the button comes with N3, which carries the test out);
   - **load** (R20): read when the card opens and every 15 s while it is open and visible
     ([two-way]);
   - **processes** (R19), read when the card opens and by "read again", never polled, in
@@ -1111,8 +1111,8 @@ answer comes back at once and a refusal shows in place.
 | W30 | End processes | A machine's leftovers (middle, machines); an agent's listed processes: rows 1 to 3, row 5, a previous run's leftovers (5.3: a process it can name has an end button) | once, with the list | **Five states** (a receipt), per process |
 | W32 | Attach | The input box | — | With its message |
 | — | Add to message (page only, no write) | Code view: floating beside picked lines, with "copy"; a file row's menu. **Not on a task's node or a thread's head** (the user, 2026-12-02); a task is named by "#" or by typing `i14#9` | — | Into the input box as text |
-| W33 | Detect again | A machine's card | — | In place |
-| W34 | Behaviour test | A harness on a machine's card | once | In place, then its result |
+| W33 | Detect again (not in N4: N2.6) | A machine's card | — | In place |
+| W34 | Behaviour test (not in N4: N3) | A harness on a machine's card | once | In place, then its result |
 
 **Start again on a removed machine** ([services.md](services.md) 6.5). A project whose
 manager's machine is removed, or an intent delegated to a removed machine, still names it,
@@ -1246,13 +1246,13 @@ Each answers at once with the row written or the refusal with its code.
 - **One change stream** (`GET /api/changes`, server-sent events; R22): a notice says what
   kind of record changed; the page then reads; the stream carries no content.
 - **A notice carries only the kind of what changed** ([services.md](services.md) 4.3,
-  U21). The kinds are the seven the stream sends: `work` (intents, teams, lines, tasks with
+  U21). The kinds are the eight the stream sends: `work` (intents, teams, lines, tasks with
   their dependencies, evidence and notes, findings), `merges` (merge requests and their
   results), `agents` (agents, the harnesses found on each machine, reminders), `chat`
   (messages, read positions), `deliveries` (every delivery row: messages, answers, stops,
   closes), `inputs` (approvals, gate answers, sweeps) and `projects` (projects,
-  repositories, machines, to-dos). An agent's
-  output has no kind yet: it comes with the output's slice. **A view names every kind of what
+  repositories, machines, to-dos) and `output` (an agent's output grew: a sidecar's `head`
+  moved). **A view names every kind of what
   it draws and reads again on a notice of one**: what only grows (a conversation, an output)
   after the last position it has; a bounded list whole. **A view reads at most once per
   0.2 s, the first time at once, and never twice at once**; a notice during a read or within
@@ -1653,7 +1653,7 @@ module function is on `next`.
 | A2 | `inputs/{id}`; `approvals/{id}`; the additions R24 gives to `tasks/{id}` and `agents` | W22, W23, T18 and T19 by one post function (none exists: only the modules' own notices post today); W25; W26; W27; W28; W29; W30 |
 | A5b | `attachments/{id}`; the attachments' rows in a page | W32, T20 in the post |
 | A3b | Each message's delivery in section 9's words; the names map; `names`; `needs`; the counts in `projects` and `sidebar` | — |
-| A4 | An agent's situation and what waits; `agents/{id}/waiting`; `…/output`; `…/processes`; `machines/{id}/processes`; `machines/{id}/load`; `approvals/{id}/request`; the output's notice on `changes` | W33, W34: the order is written and shown; what carries it out is N2.6's and N3's (21.5) |
+| A4 | An agent's situation and what waits; `agents/{id}/waiting`; `…/output`; `…/processes`; `machines/{id}/processes`; `machines/{id}/load`; `approvals/{id}/request`; the output's notice on `changes` | — (W33 and W34 are not in N4: no order is written for a step that does not exist; the buttons come with N2.6 and N3, which carry them out; the user, 2026-12-10) |
 
 **The requirements that change fixed files.** Each is written into its file by the slice
 that builds it, as that slice's first commit, and reviewed with it.
@@ -1797,7 +1797,7 @@ graph, tested there, and deleting the old folders breaks no build.
 | **P4** Code | The line picker, the commit picker, the tree and the diff as today, "newer commits", picked lines with the floating "add to message" and "copy" | A5a · A5a, P2b (the input box) | S to M (about 1,200) |
 | **P6** Needs you and the cards | Every card of section 8 in `chat/cards/`; "needs you" with its five kinds and their actions on the row; the left column's numbers for real; the sound and the notification | P2b · P2b, A4 (an approval's whole request is A4's read) | M to L (about 3,000) |
 | **P5** Agents and output | The list, the line by 5.3's table, what waits and the waiting list, stop, close, end processes, the output's rows with windowing, pages by `through` and the output's notice, a row's raw frame, processes | A4 · A4, P1 | L (about 3,500) |
-| **P7** The project and the machines | Merges, to-dos (add, edit, order, archive, restore, start), the manager's view (P5's parts); the machines' cards, with W33 and W34 as far as 21.5 says | A6 · A6, P5 | M (about 2,500) |
+| **P7** The project and the machines | Merges, to-dos (add, edit, order, archive, restore, start), the manager's view (P5's parts); the machines' cards (W33 and W34 are not in N4, 21.5) | A6 · A6, P5 | M (about 2,500) |
 | **Z** N4's acceptance | Section 10 whole in one run; "many things changing at once"; every item of section 15 on the whole `year`, with perf.md 5's report; the three languages and the narrow widths on every view; the data and page service's memory (below); what the page's build weighs; **a list, row by row, of what was exercised for real, what from generated rows, and what waits for which slice** (21.5). Then README 9.2's N4 row is checked off. **Z waits for neither N2.5 nor C3** | · every A and P slice, C1, C2 | M |
 
 In Z (decision 151): the data and page service's resident memory on `year` with no page connected, with
@@ -1815,7 +1815,8 @@ a write, a delivery or an effect**, and no acceptance here counts it as that.
 |---|---|---|
 | **Exercised for real, end to end** | Every state of a delivery for a message, a stop and a close (the page's words, the place in the line, taken back, the notice of what did not get through); a hold at an unconfirmed message (the script `silent`) and a stop that waits for the harness (`late`, decision 137); the agent's line in `starting`, `working`, `idle`, `stopped`, `lost`, `closed` and a close that waits; the output's `prompt`, `message`, `delta`, `turn`, `tool` (with its process), `notice`, `state` rows and the output's notice; a request the script raises with options, its answer, one answer in progress, a request gone with its start; gates; to-dos; merges as records; everything of chat | — |
 | **Shown from generated rows; the round trip is N2.5's** | The option sets a real harness offers; a `question`'s form; a `denied` card and its minute (the time limit on a request that holds nothing is N2.4's core change), and that its end releases `team finish` and `intent done`; usage and the turn's diff; a file change's diff in a `tool` row; a real harness's `compacted` and raw frames (the fake states both, in its own shapes); `runs_model` and `runs_version` | The generator writes them in the shapes sidecar.md fixes; the cards and rows are drawn and tested from them. N2.5 (21.3) owns the proof |
-| **Shown; carried out by a later slice** | W33 "detect again": the order and its state are real, the detection is N2.6's. W34 the behaviour test: the same, N3's. that an agent's harness cannot be used (the quota's line, an expired sign-in's fact and its row in "needs you"), the restart message, the reminders: N2.6; recognizing an expired sign-in is the Codex adapter's (N2.4). Processes, leftovers and "end processes": real once N2.3 is merged, and A4 and P5 merge after it | Each of those slices has the page's check in its own acceptance |
+| **Not in N4** | W33 "detect again" and W34 the behaviour test: neither the button nor an order is built in N4 (the user, 2026-12-10); they come with N2.6 (detection) and N3 (the behaviour test), each with what carries it out | — |
+| **Shown; carried out by a later slice** | That an agent's harness cannot be used (the quota's line, an expired sign-in's fact and its row in "needs you"), the restart message, the reminders: N2.6; recognizing an expired sign-in is the Codex adapter's (N2.4). Processes, leftovers and "end processes": real once N2.3 is merged, and A4 and P5 merge after it | Each of those slices has the page's check in its own acceptance |
 | **Not on one computer** | A second machine: "cut off since", a machine cut off under "needs you", "not delivered: desk-mini cut off", "not arrived yet", kept commands, a machine's card for another machine | The generator writes a second machine's rows; drawn from them. Behaviour is [services.md](services.md) 11.3's steps 5 to 8 |
 
 ### 21.6 The client's slices
