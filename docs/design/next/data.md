@@ -60,7 +60,6 @@ names it. **[one-way]**
 - The command line and the API take full ids only. No prefixes, no `i12#7`.
 - Display numbers are how the page shows things, nothing else. **[two-way]**
 - A message stores ids where it refers to an agent or a task ([chat.md](chat.md) section 2).
-- A commit's trailer is `Task: <task id>`.
 - **An agent's id is stable for its whole life.** Each start of it has a number, one above
   the one before (the column `generation`); turns count within a start. `(agent, start,
   turn)` names a turn; `(agent, start, request)` names an approval request; `(machine, pid,
