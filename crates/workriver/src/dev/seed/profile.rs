@@ -34,7 +34,7 @@
 //! |---|---|---|
 //! | desk (the first machine) | 2 managers | `idle`, generation 2 |
 //! | desk | 2 live teamleads | one `working` (the held turn), one `idle`, generation 2 |
-//! | desk | 5 live workers (3 of them whose harness cannot be used) | `stopped`, generation 1 |
+//! | desk | 5 live workers (3 of them whose harness cannot be used) | `stopped`, generation 1 (the one out of quota: 2) |
 //! | lab-1 | 2 live teamleads | `idle`, generation 1 |
 //! | lab-1 | 2 live workers | one `working`, one `lost`, generation 1 |
 //! | both | 20 | `closed` |
@@ -43,7 +43,7 @@
 //! state a sidecar states while a request holds its harness, and the requests the generator
 //! seeds (`seed::inputs`) wait beside their agents' rows as the generator left them. A harness
 //! that cannot be used now (`unusable_reason`) is the receipts' kind's three workers' (two
-//! sign-ins expired, one quota), which keep it.
+//! sign-ins expired, one quota, on its second start), which keep it.
 //!
 //! On `year` (seed 1), measured: the same, larger; a daemon with 21 sidecars and their
 //! harnesses, settled within ten seconds.
@@ -52,7 +52,7 @@
 //! |---|---|---|
 //! | desk | 6 managers | `idle`, generation 2 |
 //! | desk | 15 live teamleads | one `working`, 14 `idle`, generation 2 |
-//! | desk | 37 live workers (3 of them whose harness cannot be used) | `stopped`, generation 1 |
+//! | desk | 37 live workers (3 of them whose harness cannot be used) | `stopped`, generation 1 (the one out of quota: 2) |
 //! | lab-1, lab-2, studio | 45 live teamleads | `idle`, generation 1 |
 //! | lab-1, lab-2, studio | 100 live workers | 39 `idle`, 19 `working`, 21 `lost`, 21 `stopped` |
 //! | all | 11,800 | `closed` |

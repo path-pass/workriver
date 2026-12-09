@@ -262,7 +262,8 @@ impl Gen {
 
     /// The user's stops and closes (W28, W29): a stop of an idle worker's last turn that took
     /// effect, and the same again after its turn ended; a stop of a worker's turn and a close
-    /// of another, both waiting for their machine.
+    /// of another, both waiting for their machine; a close of the first start of the worker on
+    /// its second start whose first was never closed, over at once (delivery.md R8).
     fn orders(&self, live: &[Live], tick: &mut impl FnMut() -> SystemTime) -> anyhow::Result<()> {
         let mut used = HashSet::new();
         let mut pick = |want: &dyn Fn(usize, &Agent) -> bool, what: &str| -> anyhow::Result<(usize, Agent)> {
@@ -283,6 +284,18 @@ impl Gen {
         self.stop(xw, &working)?;
         tick();
         self.close(xc, &closing)?;
+        let a = &self.machines[0];
+        let restarted = a.b.read(|v| -> Result<String, workriver_unit::Fault> {
+            v.conn()
+                .query_row("SELECT id FROM agent WHERE role = 'worker' AND generation > 1 AND closed_generation IS NULL ORDER BY id LIMIT 1", [], |r| r.get(0))
+                .map_err(workriver_store::fault)
+        })?;
+        let restarted = a.agent(&AgentId::parse(&restarted).map_err(|_| anyhow!("{restarted} is no agent id"))?)?;
+        tick();
+        let ended = a.b.write(|u| agents::close_by_user(a.b, u, ThingId::new(), &restarted.id, restarted.generation - 1)).map_err(|e| anyhow!("close {}: {e}", restarted.id))?;
+        if ended.state != DState::Effect {
+            bail!("the user's close of {}'s start that is over is {:?}, not effect", restarted.id, ended.state);
+        }
         Ok(())
     }
 

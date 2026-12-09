@@ -1228,7 +1228,7 @@ fn agent_rows(data: &Path) -> Vec<Vec<Val>> {
 /// What `serve` makes of the demo (`dev::seed::profile`, "After serve"): the first machine's
 /// managers and live teamleads started again as generation 2, one teamlead at work on the
 /// message its harness holds a turn open on, the others idle; its live workers stopped (the
-/// three of the receipts' kind among them); the
+/// three of the receipts' kind among them, one of them on its second start); the
 /// other machine's agents as that machine left them (two teamleads idle, a worker
 /// working, one lost); twenty closed.
 fn after_serve_on_demo() -> Vec<(bool, String, String, i64, i64)> {
@@ -1237,7 +1237,8 @@ fn after_serve_on_demo() -> Vec<(bool, String, String, i64, i64)> {
         row(true, "manager", "idle", 2, 2),
         row(true, "teamlead", "idle", 2, 1),
         row(true, "teamlead", "working", 2, 1),
-        row(true, "worker", "stopped", 1, 5),
+        row(true, "worker", "stopped", 1, 4),
+        row(true, "worker", "stopped", 2, 1),
         row(false, "teamlead", "idle", 1, 2),
         row(false, "worker", "lost", 1, 1),
         row(false, "worker", "working", 1, 1),

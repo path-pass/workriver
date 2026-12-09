@@ -1137,7 +1137,9 @@ impl Gen {
         // Three workers made by this kind, of the first intent under way on the first machine
         // (by id), which is theirs too: the first two cannot use their harness because its
         // sign-in expired, the third because of its quota (runtime.md 6). Rows of their own:
-        // no earlier agent's row moves.
+        // no earlier agent's row moves. The third is on its second start: its first was lost
+        // and never closed (the inputs' kind closes it, the user's close of a start that is
+        // over).
         let (project, intent) = a.b.read(|v| -> Result<(String, String), workriver_unit::Fault> {
             v.conn().query_row("SELECT project_id, id FROM intent WHERE state = 'delegated' AND machine_id = ?1 ORDER BY id LIMIT 1", [a.me.as_str()], |r| Ok((r.get(0)?, r.get(1)?))).map_err(workriver_store::fault)
         })?;
@@ -1157,7 +1159,7 @@ impl Gen {
                 runs_model: Some("made-up-model-2".into()),
                 runs_version: Some("0.9.1".into()),
                 session: Some(format!("session-out-{}", r.u32(..))),
-                generation: 1,
+                generation: if i == 2 { 2 } else { 1 },
                 turn: 0,
                 ended_turn: None,
                 state: AgentState::Idle,
