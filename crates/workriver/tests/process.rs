@@ -661,33 +661,23 @@ impl Case {
     }
 
     /// The lead's resume of `a`, once the claim's own predicate holds (`agents::may_claim`, read
-    /// as the claim reads it: its close, nothing of it unsettled),
-    /// never guessed from signs of it. A wait that runs out says which part was false.
+    /// as the claim reads it), never guessed from signs of it. A wait that runs out shows the row.
     fn resume(&self, a: &AgentId) -> u32 {
         let b = self.b();
         let end = Instant::now() + BOUND;
         while !b.read(|v| agents::may_claim(b, v, &agents::agent(b, v, a)?.expect("the agent's row"))).unwrap() {
             if Instant::now() > end {
-                let (close, settled) = self.claim_parts(a);
-                panic!("waited {BOUND:?} for a claim of {a}: its close settled {close}, nothing unsettled {settled}\n{}", self.dump());
+                panic!("waited {BOUND:?} for a claim of {a}: its row {:?}\n{}", self.agent_row(a), self.dump());
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        self.parts().agents.resume(&self.tl(), a).unwrap_or_else(|e| panic!("the resume of {a}: {e:?}, the claim's parts now {:?}", self.claim_parts(a)))
+        self.parts().agents.resume(&self.tl(), a).unwrap_or_else(|e| panic!("the resume of {a}: {e:?}, its row now {:?}", self.agent_row(a)))
     }
 
-    /// Which part of `agents::may_claim` is false for `a`, read only to say so when a wait runs
-    /// out: [`agents::claimable`], nothing unsettled.
-    fn claim_parts(&self, a: &AgentId) -> (bool, bool) {
+    /// `a`'s row, read only to show it when a wait runs out.
+    fn agent_row(&self, a: &AgentId) -> agents::Agent {
         let b = self.b();
-        b
-            .read(|v| {
-                let row = agents::agent(b, v, a)?.expect("the agent's row");
-                let close = agents::claimable(&row, &agents::closes(b, v, &row)?);
-                let settled = workriver::delivery::closes_open(b, v, a)?.is_empty();
-                Ok::<_, workriver_unit::Fault>((close, settled))
-            })
-            .unwrap()
+        b.read(|v| agents::agent(b, v, a)).unwrap().expect("the agent's row")
     }
 
     /// The lead's caller, for its present generation.

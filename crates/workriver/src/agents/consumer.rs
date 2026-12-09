@@ -330,8 +330,9 @@ impl Consumer {
             }
             Event::Swept(s) => {
                 // Its end came back: if it is not applied, the rows still say a sweep is owed
-                // and the next pass asks for it again (one execution per action id is the
-                // runtime's, sidecar.md 6.0 B4).
+                // and the next pass asks for it again, as a close not ended is of a
+                // start not accounted for (one execution per action id is the runtime's,
+                // sidecar.md 6.0 B4).
                 self.asked.remove(&s.action.0);
                 if s.failed.is_some() {
                     self.failed_sweeps.insert(s.action.0.clone(), std::time::Instant::now());
@@ -733,8 +734,8 @@ impl Consumer {
     }
 
     /// "Rows changed" (runtime.md 12.1 item 4): the frames held are tried again; `agents`'
-    /// reactions (a claim among them checks in its own unit that no close of the agent is
-    /// not ended); then each agent's step.
+    /// reactions (a claim among them checks its conditions in its own unit, `may_claim`); then
+    /// each agent's step.
     fn pass<B>(&mut self, ag: &Agents<'_, B>, out: &mut Handled)
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
@@ -895,8 +896,8 @@ impl Consumer {
 
     /// A dead start's marker was swept for a close (R8): in one unit, the close the sweep's
     /// action id names takes `effect` if it was not ended, and then, if that start is the
-    /// row's, the agent's row is closed with what the sweep found. A sweep that ends no close
-    /// changes nothing.
+    /// row's, the agent's row is closed with what the sweep found and every other close of
+    /// that start ends `effect` with it. A sweep that ends no close changes nothing.
     fn swept<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, g: u32, s: &Swept) -> Result<(), Step>
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
@@ -1381,8 +1382,9 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     }
 
     /// S7 in the caller's unit: `closed`, the generation and its outcome, its tokens ended,
-    /// once per generation. Who closed it is the close that arrived (none: workriver's, the
-    /// sidecar's own `closed`).
+    /// once per generation, and every close of that start not ended `effect` (delivery.md
+    /// R8). Who closed it is the close that arrived (none: workriver's, the sidecar's own
+    /// `closed`).
     fn closed_in(&self, unit: &mut B::Unit<'_>, mut a: Agent, generation: u32, outcome: &CloseOutcome) -> Result<(), Error> {
         if a.generation != generation || a.accounted() {
             return Ok(());
@@ -1394,6 +1396,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
         }
         a.close_outcome = Some(outcome.json());
         self.b.update_agent(O, unit, &a)?;
+        self.delivery.start_over(unit, &a.id, generation)?;
         access::end(self.b, unit, &a.id, End::Closed)?;
         let left = outcome.alive.iter().chain(&outcome.unverifiable).map(|p| p.pid.to_string()).collect::<Vec<_>>();
         let text = if left.is_empty() { format!("Agent {} ({}) was closed.", a.name, a.id) } else { format!("Agent {} ({}) was closed; still there: {}.", a.name, a.id, left.join(", ")) };

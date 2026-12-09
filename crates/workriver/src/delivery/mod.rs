@@ -1,7 +1,7 @@
 //! `delivery` (delivery.md): everything sent to an agent, one row per thing, and what its
 //! sidecar stated of it. The data service records and judges nothing itself (R6): a row
 //! that is not ended takes what is stated, an ended row never changes, and the one state not
-//! written from a statement is a swept close's (R8).
+//! written from a statement is a close's of a start that is over (R8).
 //!
 //! It opens no unit of its own: every entry that writes takes the caller's unit. What a unit
 //! writes is raised on it ([`Port::raise`]) and given to the agent's sidecar after the commit
@@ -12,7 +12,8 @@
 //! it), [`Deliveries::of_message`] (a message to an agent or a role, in the unit of its post,
 //! through the [`deliverer`] chat is given), [`Deliveries::given`] and
 //! [`Deliveries::given_one`] (what a `give` carries), [`Deliveries::stated`] (an `entry`)
-//! and [`Deliveries::swept`] (R8). Others read [`closes_open`] and [`closes_of`].
+//! and [`Deliveries::swept`] and [`Deliveries::start_over`] (R8). Others read [`closes_open`]
+//! and [`closes_of`].
 //!
 //! What it reads of other owners comes through two seams the caller hands it: [`Things`]
 //! (an answer's content and where its request was asked, where an agent is) and [`Notices`]
@@ -196,8 +197,11 @@ pub struct Statement {
     pub turn: Option<u32>,
 }
 
-/// The closes of `agent` not ended: what runtime.md 12.4's claim waits for, and what the
-/// machine service is asked to carry out for a start whose sidecar is dead (R8).
+/// A close's end when what it asks is so (R8).
+const EFFECT: Change<'static> = Change { state: State::Effect, reason: None, generation: None, turn: None };
+
+/// The closes of `agent` not ended: what the machine service is asked to carry out for a
+/// start whose sidecar is dead (R8).
 pub fn closes_open<B: DeliveryStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Result<Vec<Delivery>, Fault> {
     Ok(b.not_ended(O, view, agent)?.into_iter().filter(|d| d.kind == Kind::Close).collect())
 }
@@ -388,8 +392,16 @@ impl<B: DeliveryStore + ChatStore + AgentsStore> Deliveries<'_, B> {
     /// R8: the machine service ended what `agent`'s dead start left, under the close
     /// `thing`'s id: that close is `effect` if it was not ended. Whether it changed.
     pub fn swept(&self, unit: &mut B::Unit<'_>, agent: &AgentId, thing: &ThingId) -> Result<bool, Error> {
-        let change = Change { state: State::Effect, reason: None, generation: None, turn: None };
-        Ok(self.b.change(O, unit, agent, thing, &change)?)
+        Ok(self.b.change(O, unit, agent, thing, &EFFECT)?)
+    }
+
+    /// R8: in the unit that accounts for `agent`'s start `generation`, every close of that
+    /// start not ended is `effect`, what it asks being so; an ended one takes nothing (R6).
+    pub fn start_over(&self, unit: &mut B::Unit<'_>, agent: &AgentId, generation: u32) -> Result<(), Error> {
+        for c in self.b.closes_of(O, B::view(unit), agent, generation)?.into_iter().filter(|c| !c.state.ended()) {
+            self.b.change(O, unit, agent, &c.thing, &EFFECT)?;
+        }
+        Ok(())
     }
 
     /// The row of a thing.

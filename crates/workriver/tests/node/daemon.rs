@@ -319,6 +319,26 @@ impl T {
         }
     }
 
+    /// As [`T::run`], up to the first event `p` takes, which is taken off the queue and
+    /// returned unhandled: what the units before it left, looked at before it is handled.
+    pub fn run_to(&self, p: impl Fn(&Event) -> bool) -> Event {
+        for _ in 0..5000 {
+            self.carry_out();
+            self.collect();
+            self.told();
+            if self.changed.swap(false, Ordering::SeqCst) && !self.queue.borrow().contains(&Event::Changed) {
+                self.tell(Event::Changed);
+            }
+            let at = self.queue.borrow().iter().position(&p);
+            if let Some(at) = at {
+                return self.queue.borrow_mut().remove(at).unwrap();
+            }
+            let Some(e) = self.queue.borrow_mut().pop_front() else { panic!("the daemon settled before the event looked for") };
+            self.handle(e);
+        }
+        panic!("the daemon does not settle");
+    }
+
     /// What the consumer asked of the runtime, carried out.
     pub fn carry_out(&self) {
         let out = std::mem::take(&mut *self.m.out.lock().unwrap());

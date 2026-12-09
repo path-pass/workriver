@@ -908,39 +908,35 @@ fn an_entry_after_its_start_s_close_is_accounted_is_taken_and_an_ended_row_takes
     t.no_failures();
 }
 
-/// A claim waits for every close of the agent to end, also once its start is accounted for:
-/// two closes of one start whose sidecar is dead are swept one by one, and the first sweep's
-/// end accounts for the start while the second close is still waiting (runtime.md 12.4).
+/// Two closes of one start whose sidecar is dead are swept one by one under each close's id;
+/// the first sweep's end accounts for the start and ends the second close `effect` in the same
+/// unit, so the second's own end finds nothing to do and X12 claims the next start (delivery.md
+/// R8: a close of a start that is over is `effect`).
 #[test]
-fn a_start_is_claimed_only_when_no_close_of_the_agent_is_not_ended() {
+fn the_unit_that_accounts_for_a_start_ends_every_close_of_it_effect() {
     let t = up();
     let manager = manager_up(&t);
     let g = t.agent(&manager).generation;
     lose(&t, &manager);
     let first = close_by(&t, &manager, g, delivery::Sender::System);
     let second = close_by(&t, &manager, g, delivery::Sender::System);
-    fault(&t, "second_close", Some(&format!("NEW.thing_id = '{second}' AND NEW.state = 'effect'")));
     t.m.dead.lock().unwrap().insert((manager.clone(), g));
-    // Its deadline (`T::deadline`), run for a bound: a store fault fails every unit that meets it.
+    // Its deadline (`T::deadline`), run up to the first close's sweep's end, handled alone.
     t.deadlines.borrow_mut().retain(|d| d != &manager);
     t.tell(Event::Look { agent: manager.clone() });
-    t.run_for(200);
-    assert_eq!(t.state(&first).0, State::Effect, "the first close was swept");
-    assert!(t.agent(&manager).accounted(), "its sweep's end accounts for the start");
-    assert_eq!(t.state(&second).0, State::Waiting, "the second close's sweep cannot end it");
-    assert_eq!(t.agent(&manager).generation, g, "no start is claimed while a close of the agent is not ended");
-    fault(&t, "second_close", None);
-    // The second sweep's end again, now applied.
-    let (action, target) = t.sweeps.borrow().iter().find(|(a, _)| a.0 == t.row(&second).action()).cloned().expect("the second close's sweep was asked");
-    let of = match target {
-        agents::SweepTarget::Marker { agent, generation } => Some((agent, generation)),
-        other => panic!("a close's sweep is of its start's marker, not {other:?}"),
-    };
-    t.failures.borrow_mut().clear();
-    t.tell(Event::Swept(agents::Swept { of, action, outcome: Vec::new(), incomplete: Vec::new(), superseded: false, failed: None }));
+    let action = t.row(&first).action();
+    let end = t.run_to(|e| matches!(e, Event::Swept(s) if s.action.0 == action));
+    assert_eq!(t.state(&second).0, State::Waiting, "the second close waits for the start's account");
+    t.handle(end);
+    assert_eq!(t.state(&first).0, State::Effect, "its sweep ended the first close");
+    assert!(t.agent(&manager).accounted(), "the first sweep's end accounts for the start");
+    assert_eq!(t.state(&second).0, State::Effect, "the unit that accounts for the start ends its second close");
+    assert_eq!(t.agent(&manager).generation, g);
     t.run();
-    assert_eq!(t.state(&second).0, State::Effect);
-    assert_eq!(t.agent(&manager).generation, g + 1, "with every close ended, X12 starts it again");
+    assert_eq!((t.state(&first).0, t.state(&second).0), (State::Effect, State::Effect));
+    let a = t.agent(&manager);
+    assert_eq!(a.closed_generation, Some(g), "the start's account stays in the row");
+    assert_eq!(a.generation, g + 1, "with every close ended, X12 starts it again");
     t.no_failures();
 }
 

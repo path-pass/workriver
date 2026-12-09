@@ -415,11 +415,12 @@ pub fn claimable(a: &Agent, c: &Closes) -> bool {
     (a.state == AgentState::Stopped && !c.owed()) || (a.state == AgentState::Closed && (c.accounted || a.generation == 0))
 }
 
-/// A new generation of `a` may be claimed: its present one is [`claimable`] and no close of
-/// the agent is not ended (runtime.md 12.4). Read in the claiming unit. What waits for the
-/// agent is no bar: it goes on to the next start (delivery.md R7).
+/// A new generation of `a` may be claimed: its present one is [`claimable`], read over its
+/// closes in the claiming unit (runtime.md 12.4). A start accounted for has no close left
+/// that is not ended: the unit that accounts for it ends them all (delivery.md R8). What waits
+/// for the agent is no bar: it goes on to the next start (delivery.md R7).
 pub fn may_claim<B: AgentsStore + DeliveryStore>(b: &B, view: &B::View<'_>, a: &Agent) -> Result<bool, Fault> {
-    Ok(claimable(a, &closes(b, view, a)?) && delivery::closes_open(b, view, &a.id)?.is_empty())
+    Ok(claimable(a, &closes(b, view, a)?))
 }
 
 /// X12: a manager closed by the user (a close of the user's of its present start, read over
