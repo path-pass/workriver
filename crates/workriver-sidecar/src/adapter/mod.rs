@@ -77,14 +77,6 @@ pub struct HarnessRequest {
     pub kind: String,
 }
 
-/// What an adapter knows of its harness (section 10).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Limits {
-    /// The harness deduplicates prompts by their entry id. With no sidecar restart no path
-    /// of N2 uses it.
-    pub deduplicates: bool,
-}
-
 /// How a harness turn ended, as the harness says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HarnessEnd {
@@ -221,7 +213,6 @@ pub trait Adapter {
         let _ = out;
         Vec::new()
     }
-    fn limits(&self) -> Limits;
 }
 
 /// The environment a harness is started with (5.1; 14.1.3, rule C): `WORKRIVER_TOKEN`,

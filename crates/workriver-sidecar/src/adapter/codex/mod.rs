@@ -25,7 +25,7 @@ mod wire;
 
 use serde_json::{Value, json};
 
-use super::{Adapter, Command, Environment, Event, Fact, HarnessRequest, Limits, Out, Span};
+use super::{Adapter, Command, Environment, Event, Fact, HarnessRequest, Out, Span};
 use crate::launch::{Guide, Launch};
 use wire::{Call, Frame};
 
@@ -132,10 +132,5 @@ impl Adapter for Codex {
 
     fn ask(&mut self, reason: &str, out: &mut Out) -> bool {
         self.ask_usable(reason, out)
-    }
-
-    fn limits(&self) -> Limits {
-        // No deduplication (5.3), no certain turn for a post (5.7).
-        Limits::default()
     }
 }

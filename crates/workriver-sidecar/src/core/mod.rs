@@ -820,10 +820,6 @@ impl Core {
             return;
         }
         let Some(span) = self.span.take() else { return };
-        // The stops begun for it are `effect` at the span's end at the latest (4.5).
-        if span.interrupt.is_some() {
-            self.end_stops(span.turn);
-        }
         let end = span.last_end();
         let how = if end.is_some_and(|e| e.how == crate::adapter::HarnessEnd::Interrupted) { TurnHow::Interrupted } else { TurnHow::Finished };
         // A failed turn is `finished`, and says why (3.3).

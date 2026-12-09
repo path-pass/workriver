@@ -185,11 +185,10 @@ pub struct Given {
     /// The two numbers of the order (delivery.md R4).
     pub order_no: u32,
     pub no: i64,
-    /// Taken back.
-    #[serde(default)]
+    /// Taken back. Always given: the frame is the data service's own, at this protocol.
     pub void: bool,
-    /// The data service has it begun: a start that is over had it.
-    #[serde(default)]
+    /// The data service has it begun: a start that is over had it. Always given: one read
+    /// as not begun would be done a second time.
     pub begun: bool,
 }
 

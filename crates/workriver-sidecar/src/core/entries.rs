@@ -178,7 +178,8 @@ impl Core {
 
     // ---- the look -----------------------------------------------------------------------
 
-    /// The look, at the end of every step (delivery.md section 5; sidecar.md 4.4): every
+    /// The look, at the end of every step, the one an exit is decided in too (delivery.md
+    /// section 5; sidecar.md 4.4): every
     /// entry to do whose message is void ends `taken_back` (R3: however it came to be to do
     /// and void: made so, put back, or a take-back while to do), and every other entry to do
     /// whose condition holds is begun, in the order of R4. A close, a stop and an
@@ -187,9 +188,6 @@ impl Core {
     /// is due is made (8.2). Then the harness is started, once, after the first `give` and
     /// unless a close was read.
     pub(super) fn look(&mut self) {
-        if self.exit_status.is_some() {
-            return;
-        }
         let ids: Vec<String> = self.live.iter().map(|(_, _, id)| id.clone()).collect();
         for id in ids {
             let e = self.live_entry(&id);
@@ -211,8 +209,10 @@ impl Core {
                 What::Prompt { .. } => {}
             }
         }
-        if std::mem::take(&mut self.asking) && self.unusable.is_some() {
-            self.ask_or_try();
+        if std::mem::take(&mut self.asking)
+            && let Some(reason) = self.unusable.clone()
+        {
+            self.ask_or_try(&reason);
         }
         if self.free()
             && let Some((id, text)) = self.first_message()
@@ -350,17 +350,16 @@ impl Core {
         self.out(out, Some(id));
     }
 
-    /// While the note stands and a message is to do (8.2): the adapter's read for the reason,
-    /// where it has one; else the first to-do message is tried, when the agent is free but
-    /// for the note. Nothing is asked while no message is to do.
-    fn ask_or_try(&mut self) {
-        let Some(reason) = self.unusable.clone() else { return };
+    /// While the note stands, for its `reason`, and a message is to do (8.2): the adapter's
+    /// read for the reason, where it has one; else the first to-do message is tried, when the
+    /// agent is free but for the note. Nothing is asked while no message is to do.
+    fn ask_or_try(&mut self, reason: &str) {
         let Some((first, text)) = self.first_message() else { return };
         if self.harness != Harness::Up {
             return;
         }
         let mut out = Out::default();
-        let asked = self.adapter.ask(&reason, &mut out);
+        let asked = self.adapter.ask(reason, &mut out);
         self.out(out, None);
         if !asked && self.free_but_note() {
             self.begin_message(&first, text);
@@ -428,9 +427,10 @@ impl Core {
 
     /// The settling function (delivery.md section 5), one for every way a harness process
     /// goes: at the start, for the processes of the starts before; at the harness's death
-    /// and in a close, for this start's too. A begun message or answer ends `unknown` (R5); a
-    /// begun stop `effect`, its turn having ended; a to-do stop or answer of a start that is
-    /// over `not_done`; a close of a start that is over `effect`; a to-do message stays (R7).
+    /// and in a close, for this start's too. It settles what was begun, which the look does
+    /// not see: a begun message or answer ends `unknown` (R5); a begun stop `effect`, its
+    /// turn having ended; a begun close of a start that is over `effect`. What is to do is
+    /// the look's, at the end of the same step ([`Core::over`]).
     pub(super) fn settle_entries(&mut self) {
         let this = self.launch.generation;
         let ids: Vec<String> = self.live.iter().map(|(_, _, id)| id.clone()).collect();
@@ -440,10 +440,12 @@ impl Core {
             let result = match (e.kind, e.state) {
                 (EntryKind::Prompt | EntryKind::Answer, EntryState::Begun) => Some(EntryResult::Unknown),
                 (EntryKind::Stop, EntryState::Begun) => Some(EntryResult::Effect),
-                (EntryKind::Stop, EntryState::Todo) if self.over(start) => Some(EntryResult::NotDone(NotDone::TurnEnded)),
-                (EntryKind::Answer, EntryState::Todo) if self.over(start) => Some(EntryResult::NotDone(NotDone::RequestEnded)),
-                (EntryKind::Close, _) if start != Some(this) => Some(EntryResult::Effect),
-                _ => None,
+                (EntryKind::Close, EntryState::Begun) if start != Some(this) => Some(EntryResult::Effect),
+                // This start's close ends with its `closed` row (section 5).
+                (EntryKind::Close, EntryState::Begun) => None,
+                // The look's.
+                (_, EntryState::Todo) => None,
+                (_, EntryState::Ended(_)) => unreachable!("the live index holds no entry ended"),
             };
             if let Some(r) = result {
                 self.end(&id, r);

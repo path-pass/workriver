@@ -1040,6 +1040,42 @@ fn a_close_of_a_start_that_is_over_is_effect() {
     assert!(!r.effects.iter().any(|e| matches!(e, Effect::EndHarness { .. } | Effect::Fence)));
 }
 
+/// The settling function at the next start (delivery.md section 5): a close of the start
+/// that is over, begun when its sidecar was killed, ends `effect` (what it asks is so).
+#[test]
+fn a_begun_close_of_a_start_that_is_over_is_effect_at_the_next_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("output.sqlite");
+    {
+        let mut r = Rig::on(&path, 1);
+        r.up();
+        r.give(vec![close(1)]);
+        assert_eq!(kept(&r, "close:c1"), "begun");
+        // The sidecar is killed: nothing more of it.
+    }
+    let mut r = Rig::on(&path, 2);
+    r.step(Input::Connected);
+    assert_eq!(kept(&r, "close:c1"), "effect");
+}
+
+/// The look runs at the end of every step, the last too (delivery.md section 5): a stop to
+/// do when the harness process goes names a turn that cannot run any more, and ends
+/// `not_done`, `turn_ended`, in that step, though the sidecar exits at once.
+#[test]
+fn a_stop_to_do_when_the_harness_dies_ends_not_done_in_that_step() {
+    let mut r = Rig::new(1);
+    r.up();
+    // A message begun whose harness turn is not named yet: the stop of its span waits.
+    r.give(vec![prompt(M1, 1, "late")]);
+    r.give(vec![stop("order:s1", 1, 1)]);
+    assert_eq!(r.states("order:s1"), vec!["todo"]);
+    r.step(Input::Ended { reason: Some("exited".into()), group: CloseOutcome::default(), unlisted: false, left: Duration::ZERO });
+    assert_eq!(r.exited, Some(0), "nothing left of the forced end's time: it exits in that step");
+    assert_eq!(kept(&r, "order:s1"), "not_done:turn_ended");
+    assert_eq!(r.states("order:s1"), vec!["todo", "not_done:turn_ended"]);
+    assert_eq!(kept(&r, M1), "unknown");
+}
+
 #[test]
 fn a_close_fences_the_harness_before_anything_of_it_is_committed() {
     for by in ["daemon", "hand", "refusal"] {
@@ -1148,6 +1184,52 @@ fn a_turn_that_failed_unusable_puts_its_message_back() {
     r.harness(json!({"t": "usable"}));
     assert_eq!(r.prompt_writes(M1), 1, "written again since the note");
     assert_eq!(r.kept(M1), Some(("begun".into(), Some(1), Some(2))));
+}
+
+/// 8.2: the same reason again while the note stands is no news; another takes its place and
+/// is stated, and it is the one asked for.
+#[test]
+fn an_unusable_of_another_reason_while_the_note_stands_is_stated_again() {
+    let mut r = Rig::of(1, with(|a| a.reads = true));
+    r.up();
+    r.harness(json!({"t": "unusable", "reason": "quota"}));
+    r.harness(json!({"t": "unusable", "reason": "quota"}));
+    r.harness(json!({"t": "unusable", "reason": "sign_in", "text": "expired"}));
+    let stated: Vec<(&str, Option<&str>)> = r.sent.iter().filter_map(|f| match f { ToDaemon::Unusable { reason, text, .. } => Some((reason.as_str(), text.as_deref())), _ => None }).collect();
+    assert_eq!(stated, [("quota", None), ("sign_in", Some("expired"))]);
+    assert_eq!(rows_of(&r, false).iter().filter(|x| x.kind == "unusable").count(), 2);
+    r.give(vec![prompt(M1, 1, "one")]);
+    assert_eq!(r.written.iter().filter(|(v, _)| v["t"] == "ask").map(|(v, _)| v["reason"].clone()).collect::<Vec<_>>(), [json!("sign_in")]);
+    r.step(Input::Disconnected);
+    r.step(Input::Connected);
+    assert!(matches!(r.sent.last(), Some(ToDaemon::Hello(h)) if h.unusable.as_deref() == Some("sign_in")));
+}
+
+/// 8.2: a try is made only when the agent is free but for the note. A message that arrives
+/// while a turn runs, or a request the harness waits on is open, is not tried then; the
+/// minute after tries it.
+#[test]
+fn a_try_waits_until_the_agent_is_free_but_for_the_note() {
+    let mut r = Rig::new(1);
+    r.up();
+    r.harness(json!({"t": "unusable", "reason": "quota"}));
+    // A turn the harness runs by itself.
+    r.harness(json!({"t": "started", "turn": "h1"}));
+    r.give(vec![prompt(M1, 1, "one")]);
+    assert!(prompts(&r).is_empty(), "tried while a turn runs");
+    r.step(Input::Timer(Timer::Minute));
+    assert!(prompts(&r).is_empty(), "tried at the minute while a turn runs");
+    r.harness(json!({"t": "ended", "turn": "h1", "how": "completed"}));
+    // A request the harness waits on.
+    let seq = asks(&mut r, 7, None);
+    r.step(Input::Timer(Timer::Minute));
+    assert!(prompts(&r).is_empty(), "tried while a request it waits on is open");
+    r.harness(json!({"t": "resolved", "req": 7}));
+    assert_eq!(settled_of(&r, seq), vec![Settled::Withdrawn]);
+    assert!(prompts(&r).is_empty(), "only the minute or an arrival tries");
+    r.step(Input::Timer(Timer::Minute));
+    assert_eq!(prompts(&r), vec![M1]);
+    assert_eq!(r.states(M1), vec!["todo", "begun"]);
 }
 
 /// R3 (delivery.md section 8, "a take-back, and the entry is to do"): an entry that is to do
@@ -2198,3 +2280,4 @@ fn g4_a_harness_the_table_does_not_have_makes_no_adapter() {
     let err = workriver_sidecar::adapter::make("nosuch", &l, &e).err().expect("no adapter");
     assert!(err.contains("nosuch"), "{err}");
 }
+

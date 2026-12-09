@@ -31,7 +31,7 @@ pub mod fake {
     use std::path::PathBuf;
 
     use serde_json::{Value, json};
-    use crate::adapter::{Adapter, Asked, Command, Environment, Event, Fact, HarnessEnd, HarnessRequest, Limits, Offer, Out, Requests, Span};
+    use crate::adapter::{Adapter, Asked, Command, Environment, Event, Fact, HarnessEnd, HarnessRequest, Offer, Out, Requests, Span};
     use crate::launch::{Guide, Launch};
 
     fn line(v: Value) -> Vec<u8> {
@@ -143,10 +143,6 @@ pub mod fake {
 
         fn flush(&mut self, _: &mut Out) -> Vec<Fact> {
             self.held.take().map(|text| Fact::Output(Event { kind: "delta".into(), body: json!({"item": "m", "text": text}) })).into_iter().collect()
-        }
-
-        fn limits(&self) -> Limits {
-            Limits::default()
         }
     }
 

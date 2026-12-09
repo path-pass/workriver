@@ -644,7 +644,7 @@ into what it can do, decoded there once (the entry holds what it asks, typed). A
 that does not read as its kind is the delivery's entry ended `not_done`, `cannot_read`; a
 `kind` it does not know makes no entry and is stated ended `not_done`, `cannot_read`, each
 time it is given (3.2). Either is stated as any entry, never a frame refused. A delivery's outer part (`id`,
-`kind`, `order_no`, `no`) is typed in the frame, and a change of its form is a new protocol,
+`kind`, `order_no`, `no`, `void`, `begun`) is typed in the frame, each field required, and a change of its form is a new protocol,
 refused at `hello`: a `give` whose outer part does not parse is an unreadable frame, as any
 other. An entry's `reason`, and `unusable`'s, is text to the data service.
 
@@ -2607,7 +2607,6 @@ pub trait Adapter {
     /// the first row those facts give, unless that row is a `delta`, or with a `frame`
     /// row when they give none (4.1).
     fn read(&mut self, line: &[u8], out: &mut Out) -> Vec<Fact>;
-    fn limits(&self) -> Limits;   // deduplicates prompts by id?
 }
 // The adapters' table: one adapter per harness name, made from the launch and the
 // environment the host built once (5.1).
@@ -2693,9 +2692,9 @@ nothing else:
 | `rate_limit_event` | `Unusable`, where it says the limit is met. It gives no `Usable`: the note ends by a read or by the model's first output (8.2) |
 | A sub-agent's frames carry `agent_id` | `source` on any event |
 
-N3 must give 5.6's three answers for Claude. `Limits` is where an adapter says that
-its harness deduplicates prompts by id; nothing of N2 uses it (a begun message is never
-begun again, [delivery.md](delivery.md) R5), and it stays false for Codex. The probe ahead of N3 measured a completed
+N3 must give 5.6's three answers for Claude. Whether a harness deduplicates prompts by
+id is not part of the seam: nothing of N2 would use it (a begun message is never begun
+again, [delivery.md](delivery.md) R5), and an adapter says it when something does. The probe ahead of N3 measured a completed
 input only (10.1, row 1), which is not the case this is for: Claude's answer is N3's.
 
 **What N3's design must answer, with no change to the core or the frames.** Where the
@@ -2847,7 +2846,7 @@ Questions these rows leave or raise. None is settled here, and none gets a rule 
    closed input after an interrupt was not run.
 8. Is `CLAUDE_CODE_SESSION_ID` among the harness's per-session variables that 2.4
    removes? Row 6 shows it on fixture processes.
-9. **Deduplication** (5.6's second answer, `Limits`): row 1 is a completed input only.
+9. **Deduplication** (5.6's second answer): row 1 is a completed input only.
 10. **The classifier.** Whether a single denial can be allowed one retry is unknown:
     none was found in two places, under an API key (row 9). Apart from that, N0's
     request at the third denial is to be seen again on the present version and login.
@@ -2889,7 +2888,6 @@ was run. "Base" is in the base protocol, "capability" behind one the agent may o
 | `Request.holds` false, `expires`; the `denied` card and its one retry | Extension | **Codex's.** No card where the harness has no such call |
 | `TurnEnded.usage` as a turn's exact tokens; `TurnEnded.diff` as the turn's whole diff | Extension | **Codex's.** Absent otherwise: the session's usage as the harness gives it, and each tool's own diff, are base |
 | `Unusable`, `Usable`, `ask` | Extension | Each adapter's own list and read (8.2). Without `Unusable` such an error is a failed turn, shown as that. Without a read (`ask` false) the waiting message is the try |
-| `Limits.deduplicates` | Extension | False unless an adapter says otherwise; the one-write rule is the sidecar's own |
 | The approval mode and the sandbox as parameters of a start (5.1) | Extension | **Codex's.** "`auto` only" is what workriver sets on the harnesses it can set. **On an ACP agent workriver neither forces nor chooses a session mode** (the user's decision of 2026-12-06): it sends no `session/set_mode`, the agent is started whatever its mode is, and the mode the agent itself reports (at the session's start, and at each change it announces) is recorded and shown on the agent's row. The requests that come are shown as any other |
 | The tool shell's environment set by the harness's own configuration (5.1) | Extension | **Codex's.** Otherwise the agent's process has the values and its shells inherit what the agent passes on, unchecked |
 | Process ids, the process tree, the marker read from a process, leftovers (section 6) | Not in ACP | None of it is the adapter's: the host reads the system for a process it started itself, whatever the harness. A tool's process id is mapped for no harness |

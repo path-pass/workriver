@@ -111,10 +111,14 @@ was never started: it waits.
 - **A stop, an answer and a close are not held behind anything** (N5): their conditions do
   not ask whether a turn runs.
 - **When the harness process is gone** (it died, a close ended it, or a new start opens the
-  file after its sidecar died), one function settles what was tied to that process: a
+  file after its sidecar died), one function settles what was begun in that process: a
   begun message or answer without evidence ends `unknown` (R5); a begun stop ends
-  `effect`, since its turn has ended; a to-do stop or answer ends `not_done` (R7); **a to-do message stays to do** (R7); a close of that
-  start, to do or begun, ends `effect`: what it asks is so.
+  `effect`, since its turn has ended; a begun close of a start that is over ends `effect`:
+  what it asks is so. What is to do is the look's, at the end of that step as of every
+  step, the last before an exit too: a to-do stop or answer of that process names what
+  cannot be done any more and ends `not_done` (R7), a to-do close of a start that is over
+  ends `effect`, and **a to-do message stays to do** (R7). A close of this start, to do or
+  begun, ends `effect` with its `closed` row.
 - **When the harness cannot be used now** (decision 177: one rule, not one per kind of
   error). A turn that fails with an error its adapter recognizes as "cannot be used now"
   (the quota is used up, the sign-in has expired, and the like: the adapter's list) was
