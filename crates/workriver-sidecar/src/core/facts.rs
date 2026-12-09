@@ -108,10 +108,6 @@ impl Core {
         let turn = span.turn;
         self.harness_turns.insert(h.to_owned(), turn);
         self.running = Some(h.to_owned());
-        // The message begun is in the first harness turn named after its write (5.2, 5.3).
-        if let Some(m) = self.message.as_mut().filter(|m| m.turn.is_none()) {
-            m.turn = Some(h.to_owned());
-        }
     }
 
     /// The message begun, when it is in harness turn `h` (5.2).
@@ -147,7 +143,8 @@ impl Core {
         self.settled_something();
     }
 
-    /// The echo names the harness turn the message is in, and ends nothing (4.4).
+    /// The echo names the harness turn the message is in, the first one of its own frames
+    /// that names one, and ends nothing (4.4, 5.2).
     fn echo(&mut self, entry: &str, h: &str) {
         if self.message.as_ref().is_none_or(|m| m.id != entry) {
             return self.log(format!("an echo of {entry}, which is not the message begun"));
@@ -155,6 +152,8 @@ impl Core {
         if !self.harness_turns.contains_key(h) {
             self.harness_turn(h);
         }
+        let m = self.message.as_mut().expect("the message begun");
+        m.turn.get_or_insert_with(|| h.to_owned());
     }
 
     /// The model began an item of output in harness turn `h`: the message begun without a

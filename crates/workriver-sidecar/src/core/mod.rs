@@ -193,9 +193,11 @@ struct Message {
     id: String,
     /// Its prompt carried the binary's guide: its `effect` makes it the session's (5.1).
     guided: bool,
-    /// The harness turn its prompt is in: the first one named after its write, by whichever
-    /// frame names it first (5.2). Its evidence, its turn's end and a "cannot be used now" of
-    /// its turn are of this one alone.
+    /// The harness turn its prompt is in: the one the first of its own frames names, the
+    /// harness's answer to its write or its echo (5.2); a turn the harness announced
+    /// meanwhile is not it. Its evidence, its turn's end and a "cannot be used now" of its
+    /// turn are of this one alone. None until one names it: then only the write's error, the
+    /// harness's death or a close ends it.
     turn: Option<String>,
 }
 

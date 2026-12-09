@@ -735,6 +735,17 @@ impl Rig {
         self.step(Input::Line(v.to_string().into_bytes()))
     }
 
+    /// The harness runs turn `h` for the prompt written last, as Codex answers a write (5.2):
+    /// `started`, then, while that prompt's entry is begun, the echo that names `h` as its turn.
+    pub fn runs(&mut self, h: &str) -> Vec<Effect> {
+        let mut effects = self.harness(json!({"t": "started", "turn": h}));
+        let last = self.written.iter().rev().find(|(v, _)| v["t"] == "prompt").map(|(v, _)| v["id"].as_str().expect("a prompt's id").to_owned());
+        if let Some(id) = last.filter(|id| self.kept(id).is_some_and(|(w, ..)| w == "begun")) {
+            effects.extend(self.harness(json!({"t": "echo", "id": id, "turn": h})));
+        }
+        effects
+    }
+
     /// Connected, `hello`, the first `give` (empty), `events {after: 0}`, the harness started
     /// and up.
     pub fn up(&mut self) {

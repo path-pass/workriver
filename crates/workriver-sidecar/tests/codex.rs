@@ -374,6 +374,44 @@ fn another_turn_s_output_error_and_end_are_not_the_message_s() {
     assert_eq!(l.r.states("p1"), vec!["begun", "effect"], "t1's first item");
 }
 
+/// 5.2 (Lines; the orders chosen here): the message's harness turn is the one its own frames
+/// name, the reply to its write or its echo, never a turn the harness announced in between.
+/// After `p1`'s write Codex announces `t9`; the reply and the echo name `t1` for `p1`. Both
+/// interleavings: `t9` announced before `p1`'s reply, and after it. `t9`'s first item leaves
+/// `p1` begun; `t1`'s is its `effect`. And a write nothing ever names: `t9` announced, its item
+/// and its end leave `p1` begun, and what ends it is the harness's death (`unknown`), as every
+/// begun entry without its evidence. Evidence of the adapter's and the core's rule, never of
+/// Codex. Red: the first turn announced after the write taken for the message's.
+#[test]
+fn the_message_s_turn_is_the_one_its_reply_or_echo_names() {
+    for t9_first in [true, false] {
+        let mut l = rig(launch(None, None));
+        l.up(VERSION);
+        l.prompt("p1", "hello");
+        if t9_first {
+            l.line(started("t9"));
+        }
+        l.started_as("t1");
+        if !t9_first {
+            l.line(started("t9"));
+        }
+        l.line(echo("started", "p1", "t1"));
+        l.line(spoke("t9"));
+        assert_eq!(l.state("p1"), "begun", "t9 first: {t9_first}: t9's first item");
+        l.line(spoke("t1"));
+        assert_eq!(l.r.states("p1"), vec!["begun", "effect"], "t9 first: {t9_first}: t1's first item");
+    }
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    l.prompt("p1", "hello");
+    l.line(started("t9"));
+    l.line(spoke("t9"));
+    l.line(completed("t9", "completed"));
+    assert_eq!(l.state("p1"), "begun", "named by no frame of its own: t9 ends nothing of it");
+    l.dies();
+    assert_eq!(l.r.states("p1"), vec!["begun", "unknown"]);
+}
+
 // ---- T5 ---------------------------------------------------------------------------------
 
 /// T5 (Lines; the replies' shapes as M2 and M18 gave them, the order chosen here). A stop: its

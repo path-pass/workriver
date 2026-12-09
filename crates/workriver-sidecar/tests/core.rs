@@ -277,6 +277,7 @@ fn a_message_begins_only_when_the_agent_is_free() {
     r.give(vec![prompt(M1, 1, "silent"), prompt(M2, 2, "quick")]);
     assert_eq!(prompts(&r), vec![M1]);
     r.harness(json!({"t": "started", "turn": "h1"}));
+    r.harness(json!({"t": "echo", "id": M1, "turn": "h1"}));
     r.harness(json!({"t": "output", "turn": "h1", "text": "hi"}));
     assert_eq!(kept(&r, M1), "effect");
     assert_eq!(prompts(&r), vec![M1], "its turn still runs");
@@ -1293,6 +1294,7 @@ fn where_the_adapter_has_no_read_the_first_message_is_tried() {
     assert!(!r.sent.iter().any(|f| matches!(f, ToDaemon::Usable { .. })));
     // It fails the same way: back to do, and the minute tries it again.
     r.harness(json!({"t": "started", "turn": "h1"}));
+    r.harness(json!({"t": "echo", "id": M1, "turn": "h1"}));
     r.harness(json!({"t": "unusable", "reason": "quota"}));
     r.harness(json!({"t": "ended", "turn": "h1", "how": "failed"}));
     assert_eq!(r.states(M1), vec!["begun", "todo"]);
@@ -1300,6 +1302,7 @@ fn where_the_adapter_has_no_read_the_first_message_is_tried() {
     assert_eq!(prompts(&r), vec![M1, M1]);
     // The model's first output in a try ends the note.
     r.harness(json!({"t": "started", "turn": "h2"}));
+    r.harness(json!({"t": "echo", "id": M1, "turn": "h2"}));
     r.harness(json!({"t": "output", "turn": "h2", "text": "hi"}));
     assert_eq!(r.states(M1).last().map(String::as_str), Some("effect"));
     assert!(r.sent.iter().any(|f| matches!(f, ToDaemon::Usable { .. })));
@@ -2171,6 +2174,7 @@ fn g1_a_session_is_given_the_guide_it_does_not_hold_until_a_message_with_it_take
     r.harness(json!({"t": "refused", "id": "prompt:m3/human", "error": "no"}));
     r.give(vec![prompt("prompt:m4/human", 1, "do")]);
     r.harness(json!({"t": "started", "turn": "h4"}));
+    r.harness(json!({"t": "echo", "id": "prompt:m4/human", "turn": "h4"}));
     r.harness(json!({"t": "ended", "turn": "h4", "how": "completed"}));
     assert_eq!(kept(&r, "prompt:m4/human"), "not_done:no_output");
     assert_eq!(prompt_guide(&r, "prompt:m4/human"), (Some(text("g2")), Some("g2".into())), "with no effect the next message carries it again");

@@ -205,8 +205,11 @@ impl World {
     }
 }
 
+/// The harness runs turn `h` for the prompt written last, which its echo names (5.2).
 fn started(w: &World, h: &str) {
-    w.line(json!({"t": "started", "turn": h}));
+    w.t.cars.borrow_mut().get_mut(&w.a).unwrap().r.runs(h);
+    w.t.run();
+    w.check();
 }
 
 fn output(w: &World, h: &str) {
@@ -261,7 +264,7 @@ fn a_result_in_the_file_whose_statement_died_with_the_start_is_stated_by_the_nex
     let w = World::idle();
     w.message("m", 3);
     w.disconnect();
-    w.offline_line(json!({"t": "started", "turn": "h1"}));
+    w.t.cars.borrow_mut().get_mut(&w.a).unwrap().r.runs("h1");
     w.offline_line(json!({"t": "output", "turn": "h1", "text": "ok"}));
     assert_eq!(w.state("m"), Begun);
     w.dead();
@@ -275,7 +278,7 @@ fn a_statement_lost_with_its_connection_is_made_again_at_the_next_hello() {
     let w = World::idle();
     w.message("m", 3);
     w.disconnect();
-    w.offline_line(json!({"t": "started", "turn": "h1"}));
+    w.t.cars.borrow_mut().get_mut(&w.a).unwrap().r.runs("h1");
     w.offline_line(json!({"t": "output", "turn": "h1", "text": "ok"}));
     assert_eq!(w.state("m"), Begun);
     w.bind();
@@ -432,7 +435,7 @@ fn a_take_back_while_the_machine_is_cut_off_does_not_arrive_and_the_entry_says_w
     w.offline_line(json!({"t": "ended", "turn": "h1", "how": "completed"}));
     w.take_back("m");
     assert_eq!((w.state("m"), void(&w, "m"), w.writes("m")), (Waiting, true, 1), "the take-back did not arrive; the database lags the file");
-    w.offline_line(json!({"t": "started", "turn": "h2"}));
+    w.t.cars.borrow_mut().get_mut(&w.a).unwrap().r.runs("h2");
     w.t.run();
     w.check();
     // Connected again: the `give` brings it void; begun, it stays what it is.

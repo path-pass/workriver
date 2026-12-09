@@ -135,12 +135,14 @@ pub enum Fact {
     Up { session: String, model: Option<String>, version: Option<String>, guide: Option<String> },
     /// It refused its handshake or its session's start.
     Failed { reason: String },
+    /// A harness turn runs. It is no prompt's turn: only `Echo` says which turn a prompt is in.
     TurnStarted { turn: String },
     /// `usage` and `diff`: the last of each the harness gave for that turn.
     TurnEnded { turn: String, how: HarnessEnd, usage: Option<Value>, diff: Option<Value> },
-    /// The echo: the harness's own item that carries the prompt's entry id, and nothing
-    /// else (for Codex not the success reply to `turn/start`, 5.2). It names the harness
-    /// turn the prompt is in, and ends nothing.
+    /// A frame of the harness that names the turn of the prompt with entry id `entry`: its
+    /// echo, the harness's own item that carries the id, or the harness's answer to the
+    /// prompt's write that names a turn (for Codex the success reply to `turn/start`, 5.2).
+    /// The first of them names the harness turn the prompt is in; it ends nothing.
     Echo { entry: String, turn: String },
     /// The model began an item of output in that harness turn (a message, reasoning, a tool
     /// call; not the user's own item and not a request of the harness). The first one in the

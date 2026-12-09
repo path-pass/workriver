@@ -674,8 +674,10 @@ pub fn message(t: &T, text: &str) -> ThingId {
     m
 }
 
+/// The harness runs turn `h` for the prompt written last, which its echo names (5.2).
 pub fn started(t: &T, h: &str) {
-    t.line(&t.x(), json!({"t": "started", "turn": h}));
+    t.cars.borrow_mut().get_mut(&t.x()).unwrap().r.runs(h);
+    t.run();
 }
 
 /// The id a delivery is given under: a message's names its recipient, here always the agent.
