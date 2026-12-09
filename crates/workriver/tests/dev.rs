@@ -6,7 +6,7 @@
 
 mod node;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
@@ -561,6 +561,10 @@ fn generated(data: &Path) -> BTreeMap<String, Vec<Vec<Val>>> {
         dump(&c, &tables, &format!("file/{name}/"), &mut out);
     }
     out.insert("machine-file".into(), vec![vec![Val::Text(std::fs::read_to_string(data.join("machine")).unwrap())]]);
+    // The attachments' bytes, by their names (their hashes, which the rows name).
+    let mut files: Vec<String> = std::fs::read_dir(workriver::files::dir(data)).map(|d| d.map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
+    files.sort();
+    out.insert("attachments".into(), files.into_iter().map(|f| vec![Val::Text(f)]).collect());
     out
 }
 
@@ -644,6 +648,8 @@ const LATER_ROWS: &[(&str, &str)] = &[
     ("task", "NOT (kind = 'gate' AND state <> 'waiting')"),
     ("task_dep", "task_id NOT IN (SELECT id FROM task WHERE kind = 'gate' AND state <> 'waiting')"),
     ("message", workriver::dev::seed::NOT_AN_INPUT),
+    // The attachments (A5b): their posts, to nobody (no delivery).
+    ("message", workriver::dev::seed::NOT_WITH_FILES),
     (
         "delivery",
         "kind <> 'answer' AND NOT (by = 'human' AND kind IN ('stop', 'close'))
@@ -903,6 +909,8 @@ struct Shape {
     large: Option<(usize, usize, usize)>,
     /// The to-dos: open, archived, started.
     todos: (usize, usize, usize),
+    /// The posts with files (A5b).
+    file_posts: usize,
     /// The days from the first message to the last, at most.
     days: u64,
 }
@@ -928,6 +936,8 @@ const YEAR: Shape = Shape {
     large: Some((120, 1500, 4000)),
     // perf.md names none: the generator's own numbers (profile.rs).
     todos: (120, 60, 20),
+    // perf.md names none: about one post in 120 (the manager, 2026-12-10; profile.rs).
+    file_posts: 4_000,
     // 26 times today's two weeks.
     days: 364,
 };
@@ -957,6 +967,7 @@ impl Shape {
             needing_you: p.needing_you,
             large: p.large,
             todos: (p.open_todos, p.archived_todos, p.started_todos),
+            file_posts: p.file_posts,
             days: p.days,
         }
     }
@@ -985,8 +996,21 @@ fn has_shape(data: &Path, want: &Shape) {
     let receipts = format!("SELECT COUNT(*) FROM message WHERE NOT ({})", workriver::dev::seed::NOT_A_RECEIPT);
     assert_eq!(n(&receipts), want.projects * 6 + n("SELECT COUNT(*) FROM delivery WHERE state IN ('not_done', 'unknown')"));
     let inputs = format!("SELECT COUNT(*) FROM message WHERE NOT ({})", workriver::dev::seed::NOT_AN_INPUT);
-    assert_eq!(n("SELECT COUNT(*) FROM message"), want.messages + want.todos.2 + n(&receipts) + n(&inputs));
-    assert_eq!(n(&format!("SELECT COUNT(*) FROM message WHERE record_kind IS NOT 'todo' AND {} AND {}", workriver::dev::seed::NOT_A_RECEIPT, workriver::dev::seed::NOT_AN_INPUT)), want.messages);
+    // And the attachments' posts (A5b), each with its files.
+    let with_files = format!("SELECT COUNT(*) FROM message WHERE NOT ({})", workriver::dev::seed::NOT_WITH_FILES);
+    assert_eq!(n(&with_files), want.file_posts);
+    assert_eq!(n("SELECT COUNT(DISTINCT message_id) FROM attachment"), want.file_posts);
+    assert_eq!(n("SELECT COUNT(*) FROM attachment WHERE size < 1024 OR size > 50 * 1024"), 0, "each file 1 to 50 KiB");
+    assert_eq!(n("SELECT COUNT(*) FROM message"), want.messages + want.todos.2 + n(&receipts) + n(&inputs) + n(&with_files));
+    assert_eq!(
+        n(&format!(
+            "SELECT COUNT(*) FROM message WHERE record_kind IS NOT 'todo' AND {} AND {} AND {}",
+            workriver::dev::seed::NOT_A_RECEIPT,
+            workriver::dev::seed::NOT_AN_INPUT,
+            workriver::dev::seed::NOT_WITH_FILES
+        )),
+        want.messages
+    );
     // The agents ever started: a role's row never started (start 0) is not one.
     assert_eq!(n("SELECT COUNT(*) FROM agent WHERE generation > 0 AND unusable_reason IS NULL"), want.agents);
     assert_eq!(n("SELECT COUNT(*) FROM agent WHERE unusable_reason IS NOT NULL"), 3);
@@ -1131,6 +1155,36 @@ fn the_demo_has_inputs_of_every_kind() {
     assert_eq!(n("SELECT COUNT(*) FROM sweep WHERE progress = 'confirmed' AND result LIKE '%\"unverifiable\":[{%'"), 1);
     let first: String = one(&c, "SELECT machine_id FROM agent WHERE role = 'manager' ORDER BY created_at LIMIT 1");
     assert_eq!(n(&format!("SELECT COUNT(*) FROM sweep WHERE progress = 'accepted' AND machine_id = '{first}'")), 0);
+}
+
+/// The demo's attachments, for the page (page.md 21.3, A5b): posts with files in project and
+/// intent channels, of each kind the page shows, one or two files a post, some with no text,
+/// none with a delivery; each file 1 to 50 KiB, on disk under the hash of its bytes, and no
+/// file there that no row names.
+#[test]
+fn the_demo_has_attachments_of_every_kind_the_page_shows() {
+    use sha2::{Digest, Sha256};
+    let tmp = TempDir::new().unwrap();
+    let data = tmp.path().join("demo");
+    seed(&data, "demo", 1);
+    let c = peek(&data);
+    let rows = |sql: &str| -> Vec<String> { c.prepare(sql).unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect() };
+    let n = |sql: &str| one::<i64>(&c, sql);
+    assert_eq!(n("SELECT COUNT(DISTINCT message_id) FROM attachment"), 24);
+    assert_eq!(rows("SELECT DISTINCT mime FROM attachment ORDER BY 1"), ["application/octet-stream", "image/svg+xml", "text/markdown", "text/plain"]);
+    assert!(n("SELECT COUNT(*) FROM (SELECT message_id FROM attachment GROUP BY message_id HAVING COUNT(*) = 2)") > 0, "a post with two files");
+    assert!(n("SELECT COUNT(*) FROM message WHERE text = '' AND id IN (SELECT message_id FROM attachment)") > 0, "a post of files alone");
+    assert_eq!(rows("SELECT DISTINCT CASE WHEN intent_id IS NULL THEN 'project' ELSE 'intent' END FROM message WHERE id IN (SELECT message_id FROM attachment) ORDER BY 1"), ["intent", "project"]);
+    assert_eq!(n("SELECT COUNT(*) FROM delivery WHERE thing_id IN (SELECT message_id FROM attachment)"), 0);
+    assert_eq!(n("SELECT COUNT(*) FROM attachment WHERE size < 1024 OR size > 50 * 1024"), 0);
+    let named: BTreeSet<String> = rows("SELECT DISTINCT sha256 FROM attachment").into_iter().collect();
+    let dir = workriver::files::dir(&data);
+    let on_disk: BTreeSet<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    assert_eq!(on_disk, named, "every named file there, and no other");
+    for f in &on_disk {
+        let bytes = std::fs::read(dir.join(f)).unwrap();
+        assert_eq!(&Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect::<String>(), f);
+    }
 }
 
 #[test]
