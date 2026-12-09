@@ -475,13 +475,34 @@ fn json<T: std::fmt::Display>(items: &[T]) -> String {
     serde_json::Value::from(items.iter().map(|i| i.to_string()).collect::<Vec<_>>()).to_string()
 }
 
-/// A project's intents by rank, then number, then id: current attempts in a phase
-/// (`?2`: 0 any, 1 under way, 2 ended).
-const INTENTS: &str = "SELECT id, project_id, no, title, goal, state, rank, machine_id, brief, lead_harness, lead_model, supersedes, split_from, start_try, start_by, close_note, size
-     FROM intent WHERE project_id = ?1
+/// A phase as [`INTENTS`]' `?2` has it.
+fn phase_no(phase: Option<Phase>) -> u8 {
+    match phase {
+        None => 0,
+        Some(Phase::UnderWay) => 1,
+        Some(Phase::Ended) => 2,
+    }
+}
+
+/// A project's current attempts in a phase (`?2`: 0 any, 1 under way, 2 ended): what
+/// [`INTENTS`] lists and [`INTENT_COUNT`] counts.
+macro_rules! current_in_phase {
+    () => {
+        " FROM intent WHERE project_id = ?1
        AND NOT EXISTS (SELECT 1 FROM intent successor WHERE successor.supersedes = intent.id)
-       AND (?2 = 0 OR (?2 = 1) = (state IN ('draft', 'delegated')))
-     ORDER BY rank, no, id";
+       AND (?2 = 0 OR (?2 = 1) = (state IN ('draft', 'delegated')))"
+    };
+}
+
+/// A project's intents by rank, then number, then id: current attempts in a phase.
+const INTENTS: &str = concat!(
+    "SELECT id, project_id, no, title, goal, state, rank, machine_id, brief, lead_harness, lead_model, supersedes, split_from, start_try, start_by, close_note, size",
+    current_in_phase!(),
+    " ORDER BY rank, no, id"
+);
+
+/// How many of a project's current attempts are in a phase.
+const INTENT_COUNT: &str = concat!("SELECT count(*)", current_in_phase!());
 
 /// An intent's lines.
 const LINES: &str = "SELECT id, intent_id, no, title, repository_id, branch, base, worktree, state, handoff_message_id
@@ -926,12 +947,11 @@ impl Port for Sqlite {
     }
 
     fn intents(&self, _: Own, view: &View<'_>, project: &ProjectId, phase: Option<Phase>) -> Result<Vec<Intent>, Fault> {
-        let phase = match phase {
-            None => 0,
-            Some(Phase::UnderWay) => 1,
-            Some(Phase::Ended) => 2,
-        };
-        all(view, INTENTS, params![project.as_str(), phase], intent_row, intent)
+        all(view, INTENTS, params![project.as_str(), phase_no(phase)], intent_row, intent)
+    }
+
+    fn intent_count(&self, _: Own, view: &View<'_>, project: &ProjectId, phase: Phase) -> Result<u32, Fault> {
+        view.conn().query_row(INTENT_COUNT, params![project.as_str(), phase_no(Some(phase))], |r| r.get(0)).map_err(fault)
     }
 
     fn lines(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Vec<Line>, Fault> {
@@ -1064,6 +1084,7 @@ mod tests {
             ("finding_counts", FINDING_COUNTS, vec![&one], false),
             ("implementations", IMPLEMENTATIONS, vec![&"a"], true),
             ("intents", INTENTS, vec![&"p", &1], true),
+            ("intent_count", INTENT_COUNT, vec![&"p", &1], false),
             ("lines", LINES, vec![&"i"], true),
             ("tasks", TASKS, vec![&"i"], true),
             ("intents_in", &intents_in, vec![&one], false),

@@ -3053,9 +3053,17 @@ fn a_gate_of_an_abandoned_intent_needs_nobody() {
     let gates = || ok(get(s.port, "/api/needs", &user))["gates"].as_array().unwrap().len();
     let number = || ok(get(s.port, "/api/projects", &user))["items"].as_array().unwrap().iter().find(|r| r["id"] == json!(p)).unwrap()["needs"].clone();
     let unread = || walk(&s, "/api/unread", &user, 200).iter().filter(|m| m["project"] == json!(p)).count() as u64;
+    let counted = || {
+        let row = ok(get(s.port, "/api/projects", &user))["items"].as_array().unwrap().iter().find(|r| r["id"] == json!(p)).unwrap()["under_way"].as_u64().unwrap();
+        (row, ok(get(s.port, &format!("/api/projects/{p}/sidebar"), &user))["ended"].as_u64().unwrap())
+    };
     assert_eq!((gates(), number()), (1, json!(unread() + 1)));
+    let (under_way, ended) = counted();
     ok(post(s.port, &format!("/api/intents/{}/abandon", fx.team.intent.as_str()), &user, &json!({})));
     assert_eq!((gates(), number()), (0, json!(unread())), "the gate needs nobody now");
+    // The intent is counted as ended now, not as under way.
+    assert_eq!(counted(), (under_way - 1, ended + 1));
+    assert_eq!(ended + 1, whole(&s, &format!("/api/projects/{p}/intents?state=ended"), &user).len() as u64);
 }
 
 /// What became of a message the user sent to an agent (R24, page.md section 9) is part of the

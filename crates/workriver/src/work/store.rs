@@ -242,6 +242,9 @@ pub trait Port: Backend {
     fn intent(&self, own: Own, view: &Self::View<'_>, id: &IntentId) -> Result<Option<Intent>, Fault>;
     /// A project's current intents in the requested phase, by rank, then number, then id.
     fn intents(&self, own: Own, view: &Self::View<'_>, project: &ProjectId, phase: Option<Phase>) -> Result<Vec<Intent>, Fault>;
+    /// How many of a project's intents without a successor are in `phase`: what `intents`
+    /// lists, counted.
+    fn intent_count(&self, own: Own, view: &Self::View<'_>, project: &ProjectId, phase: Phase) -> Result<u32, Fault>;
     /// The highest display number of a project's intents.
     /// Needs: serial with every other taker of a number in that project.
     fn last_intent_no(&self, own: Own, view: &Self::View<'_>, project: &ProjectId) -> Result<Option<i64>, Fault>;

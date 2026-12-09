@@ -1406,6 +1406,14 @@ pub fn intents_of<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, pr
     Ok(b.intents(O, view, project, phase)?)
 }
 
+/// R4 as [`intents_of`], counted: how many intents of the project are in `phase` (the left
+/// column's numbers, page.md 4).
+pub fn count_intents<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, project: &ProjectId, phase: Phase) -> Result<u32, Error> {
+    let p = c.principal(view)?;
+    authorize(&p, Action::ReadIntent, &Target::project(project))?;
+    Ok(b.intent_count(O, view, project, phase)?)
+}
+
 /// R5 an intent's team: the one written by the machine it is delegated to; none before.
 pub fn show_team<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, intent: &IntentId) -> Result<Option<Team>, Error> {
     let p = c.principal(view)?;

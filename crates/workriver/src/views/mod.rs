@@ -68,7 +68,7 @@ pub fn projects(b: &Sqlite, view: &View<'_>, chat: &workriver_chat::Chat<Sqlite>
     let items = open
         .into_iter()
         .map(|project| {
-            let under_way = work::intents_of(b, view, c, &project.id, Some(work::Phase::UnderWay))?.len() as u32;
+            let under_way = work::count_intents(b, view, c, &project.id, work::Phase::UnderWay)?;
             Ok(ProjectRow { needs: counts.of_project(&project.id), under_way, project })
         })
         .collect::<Result<_, Error>>()?;
@@ -90,7 +90,7 @@ pub fn sidebar(b: &Sqlite, view: &View<'_>, chat: &workriver_chat::Chat<Sqlite>,
         let n = counts.of_intent(&i.id);
         (i, n)
     });
-    let ended = work::intents_of(b, view, c, project, Some(work::Phase::Ended))?.len() as u32;
+    let ended = work::count_intents(b, view, c, project, work::Phase::Ended)?;
     let others = counts.projects.iter().filter(|(p, _)| *p != project).map(|(_, n)| n).sum();
     Ok(Sidebar { intents: intents.collect(), ended, others })
 }
