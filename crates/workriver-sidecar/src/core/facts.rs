@@ -9,7 +9,7 @@
 
 use serde_json::{Value, json};
 
-use super::{Core, Harness, Open};
+use super::{Core, Harness, Open, Seen, Shown};
 use crate::adapter::{Asked, Fact, HarnessEnd, UnusableOf};
 use crate::file::{EntryResult, NotDone};
 use crate::protocol::{Live, Settled};
@@ -98,7 +98,7 @@ impl Core {
 
     /// The harness's turn `h` runs: in the open span, or in one that begins now.
     fn harness_turn(&mut self, h: &str) {
-        if let Some(t) = self.harness_turns.get(h).copied()
+        if let Some(t) = self.harness_turns.get(h).map(|s| s.span)
             && self.span.as_ref().map(|s| s.turn) != Some(t)
         {
             // A word of a turn whose span already ended: nothing runs again.
@@ -110,7 +110,7 @@ impl Core {
         let span = self.span.as_mut().expect("span");
         span.latest = Some(h.to_owned());
         let turn = span.turn;
-        self.harness_turns.insert(h.to_owned(), turn);
+        self.harness_turns.entry(h.to_owned()).or_insert(Seen { span: turn, shown: None }).span = turn;
         self.running = Some(h.to_owned());
     }
 
@@ -119,12 +119,21 @@ impl Core {
         self.message.clone().filter(|m| m.turn.as_deref() == Some(h))
     }
 
+    /// Harness turn `h` showed `what` and no message is in it: the first such thing of `h`
+    /// since the last write is kept with `h`, for a frame of the message's own that may name
+    /// `h` later (5.2).
+    fn shown(&mut self, h: &str, what: Shown) {
+        if let Some(seen) = self.harness_turns.get_mut(h) {
+            seen.shown.get_or_insert(what);
+        }
+    }
+
     /// The end of a harness turn. It names no request and no answer (rule E).
     fn turn_ended(&mut self, h: &str, how: HarnessEnd, usage: Option<Value>, diff: Option<Value>) {
         if self.running.as_deref() == Some(h) {
             self.running = None;
         }
-        let Some(span_turn) = self.harness_turns.get(h).copied() else {
+        let Some(span_turn) = self.harness_turns.get(h).map(|s| s.span) else {
             return self.log(format!("the end of a harness turn never seen: {h:?}"));
         };
         let Some(span) = self.span.as_mut().filter(|s| s.turn == span_turn) else {
@@ -141,14 +150,16 @@ impl Core {
             self.end_stops(span_turn);
         }
         // The turn the message is in ended and the model gave no output for it (4.4).
-        if let Some(m) = self.message_in(h) {
-            self.end(&m.id, EntryResult::NotDone(NotDone::NoOutput));
+        match self.message_in(h) {
+            Some(m) => self.end(&m.id, EntryResult::NotDone(NotDone::NoOutput)),
+            None => self.shown(h, Shown::Ended),
         }
         self.settled_something();
     }
 
     /// The echo names the harness turn the message is in, the first one of its own frames
-    /// that names one, and ends nothing (4.4, 5.2).
+    /// that names one, and ends nothing itself (4.4, 5.2). What that turn already showed since
+    /// the write is the message's then: its first output, its "cannot be used now" or its end.
     fn echo(&mut self, entry: &str, h: &str) {
         if self.message.as_ref().is_none_or(|m| m.id != entry) {
             return self.log(format!("an echo of {entry:?}, which is not the message begun"));
@@ -157,7 +168,23 @@ impl Core {
             self.harness_turn(h);
         }
         let m = self.message.as_mut().expect("the message begun");
-        m.turn.get_or_insert_with(|| h.to_owned());
+        if m.turn.is_some() {
+            return;
+        }
+        m.turn = Some(h.to_owned());
+        let id = m.id.clone();
+        match self.harness_turns.get(h).and_then(|s| s.shown) {
+            Some(Shown::Output) => self.model_output(h),
+            Some(Shown::Unusable) => {
+                self.put_back(&id);
+                self.settled_something();
+            }
+            Some(Shown::Ended) => {
+                self.end(&id, EntryResult::NotDone(NotDone::NoOutput));
+                self.settled_something();
+            }
+            None => {}
+        }
     }
 
     /// The model began an item of output in harness turn `h`: the message begun without a
@@ -165,7 +192,7 @@ impl Core {
     /// and a guide it carried is the session's from now on; the model's first output in a try
     /// ends the note (8.2). Output of another harness turn is no message's evidence.
     fn model_output(&mut self, h: &str) {
-        let Some(m) = self.message_in(h) else { return };
+        let Some(m) = self.message_in(h) else { return self.shown(h, Shown::Output) };
         if m.guided {
             self.guide = self.launch.guide.as_ref().map(|g| g.hash.clone());
         }
@@ -185,7 +212,13 @@ impl Core {
         }
         self.unusable = Some(reason);
         let ours = match of {
-            UnusableOf::Turn { turn } => self.message_in(&turn),
+            UnusableOf::Turn { turn } => {
+                let m = self.message_in(&turn);
+                if m.is_none() {
+                    self.shown(&turn, Shown::Unusable);
+                }
+                m
+            }
             UnusableOf::Write { entry } => self.message.clone().filter(|m| m.id == entry),
         };
         if let Some(m) = ours {

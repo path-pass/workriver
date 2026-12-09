@@ -196,8 +196,9 @@ struct Message {
     /// The harness turn its prompt is in: the one the first of its own frames names, the
     /// harness's answer to its write or its echo (5.2); a turn the harness announced
     /// meanwhile is not it. Its evidence, its turn's end and a "cannot be used now" of its
-    /// turn are of this one alone. None until one names it: then only the write's error, the
-    /// harness's death or a close ends it.
+    /// turn are of this one alone; what that turn showed before it was named is applied when
+    /// it is ([`Seen`]). None until one names it: then only the write's error, the harness's
+    /// death or a close ends it.
     turn: Option<String>,
 }
 
@@ -259,6 +260,23 @@ struct SpanState {
     latest: Option<String>,
     /// The end a harness turn of it reported last, and of which (rule C).
     ended: Option<Ended>,
+}
+
+/// A harness turn seen (5.2): the span it is in, and the first thing it showed since the last
+/// write that would be a message's evidence, its "cannot be used now" or its end, while no
+/// message was in it: the message's own frame that names this turn later makes it its then.
+#[derive(Clone, Copy, Debug)]
+struct Seen {
+    span: u32,
+    shown: Option<Shown>,
+}
+
+/// What a harness turn showed that ends the message in it, or puts it back (5.2, 8.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shown {
+    Output,
+    Unusable,
+    Ended,
 }
 
 /// The interrupt written for a span: the stop's entry, and the harness turn it named.
@@ -367,8 +385,9 @@ pub struct Core {
     span: Option<SpanState>,
     /// The harness turn that runs.
     running: Option<String>,
-    /// Each harness turn seen, and the span it is in.
-    harness_turns: HashMap<String, u32>,
+    /// Each harness turn seen: the span it is in, and what it showed since the last write
+    /// while no message was in it.
+    harness_turns: HashMap<String, Seen>,
     state: Option<Live>,
     /// The note "the harness cannot be used now", with its reason (8.2).
     unusable: Option<String>,

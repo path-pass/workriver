@@ -336,6 +336,10 @@ impl Core {
         }
         self.row("prompt", body);
         self.message = Some(Message { id: id.to_owned(), guided: guide.is_some(), turn: None });
+        // What a harness turn showed before this write is no evidence of this message (5.2).
+        for seen in self.harness_turns.values_mut() {
+            seen.shown = None;
+        }
         self.update_state();
         let turn = self.span.as_ref().expect("the span").turn;
         let generation = self.launch.generation;
