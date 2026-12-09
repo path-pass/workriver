@@ -71,7 +71,7 @@ fn verify(name: &str, test: Test) {
         let lines: String = case
             .findings()
             .iter()
-            .map(|(p, v, _)| format!("    ({name:?}, {p:?}, {v:?}, Checked),\n"))
+            .map(|(p, v, _)| format!("    ({name:?}, {p:?}, {v:?}),\n"))
             .collect();
         println!("{}", case.rec.out(format!("LIST {name}\n{lines}")));
     }
@@ -5109,14 +5109,6 @@ fn twin(case: &Case, prep: &dyn Fn(&Home), runs: &[(Vec<String>, Vec<&str>)]) {
 
 /// Runs `run` on the small model, and on the larger one only when it says why it must.
 fn on_models(case: &Case, run: fn(&Case, &str) -> Result<Vec<Point>, Fallback>) {
-    // `CLAUDE_LIVE_LARGER=1`: the case is known not to be made on the small model (said in the
-    // delivery with the runs that showed it); it runs on the larger one alone.
-    if std::env::var_os("CLAUDE_LIVE_LARGER").is_some() {
-        let points = run(case, live::LARGER).unwrap_or_else(|w| claude::point::broken(format!("the larger model does not make the case: {w:?}")));
-        case.points(points.into_iter().map(|p| p.note(format!("model {}", live::LARGER))).collect());
-        case.rec.note("live spent", json!(live::spent()));
-        return;
-    }
     let (model, points) = match run(case, live::SMALL) {
         Ok(p) => (live::SMALL, p),
         Err(why) => {
@@ -5150,10 +5142,10 @@ fn init_of(frames: &[Value]) -> Option<&Value> {
         .find(|f| ty(f) == "system" && sub(f) == "init")
 }
 
-/// `curl` under the live rule with the proxy in its environment.
+/// `curl` where the machine holds the rule, with the proxy in its environment.
 fn curl_live(h: &Home, proxy: &Proxy, args: &[&str]) -> (Option<i32>, Option<i32>) {
     use std::os::unix::process::ExitStatusExt;
-    let o = claude::home::under(live::rule(), "/usr/bin/curl")
+    let o = claude::home::under(claude::home::rule(), "/usr/bin/curl")
         .args(["-s", "-o", "/dev/null", "--max-time", "10"])
         .args(args)
         .env_clear()
@@ -5161,7 +5153,7 @@ fn curl_live(h: &Home, proxy: &Proxy, args: &[&str]) -> (Option<i32>, Option<i32
         .env("HOME", &h.home)
         .env("HTTPS_PROXY", proxy.url())
         .output()
-        .unwrap_or_else(|e| claude::point::broken(format!("curl under the live rule: {e}")));
+        .unwrap_or_else(|e| claude::point::broken(format!("curl on the machine: {e}")));
     (o.status.code(), o.status.signal())
 }
 
@@ -5169,12 +5161,11 @@ fn curl_live(h: &Home, proxy: &Proxy, args: &[&str]) -> (Option<i32>, Option<i32
 
 const L0_PROMPT: &str = "Reply with the single word OK.";
 
-/// L0, the preflight (plan 2.3). Given: first the control of the live rule: `curl` through the
+/// L0, the preflight (plan 2.3). Given: first the control of the machine's rule: `curl` through the
 /// proxy to another host, directly to an address outside, and through the proxy to the API
 /// host; then the wrapper with the product's line and the model, one plain prompt. Expected:
-/// the other host refused, the direct connection stopped (killed by `sandbox-exec` on macOS;
-/// refused where the machine holds the rule, which also refuses a name lookup and the
-/// metadata service), the API reached; `system/init` with
+/// the other host refused, the direct connection refused by the machine, which also refuses a
+/// name lookup and the metadata service, the API reached; `system/init` with
 /// `apiKeySource` `ANTHROPIC_API_KEY`, the version measured, the model asked; the turn completes.
 fn l0_preflight(case: &Case) {
     on_models(case, l0_run);
@@ -5187,15 +5178,8 @@ fn l0_run(case: &Case, model: &str) -> Result<Vec<Point>, Fallback> {
     let other = curl_live(&r.home, &r.proxy, &["https://example.com/"]);
     let direct = curl_live(&r.home, &r.proxy, &["--noproxy", "*", "https://192.0.2.1/"]);
     let api = curl_live(&r.home, &r.proxy, &["https://api.anthropic.com/"]);
-    let machine = claude::home::machine_rule();
-    let (lookup, imds) = if machine {
-        (
-            curl_live(&r.home, &r.proxy, &["--noproxy", "*", "https://example.com/"]),
-            curl_live(&r.home, &r.proxy, &["--noproxy", "*", "http://169.254.169.254/"]),
-        )
-    } else {
-        ((None, None), (None, None))
-    };
+    let lookup = curl_live(&r.home, &r.proxy, &["--noproxy", "*", "https://example.com/"]);
+    let imds = curl_live(&r.home, &r.proxy, &["--noproxy", "*", "http://169.254.169.254/"]);
     let hosts_before = r.proxy.hosts();
     let n_before = hosts_before.len();
     let mut c = r.up(case, &line);
@@ -5221,7 +5205,6 @@ fn l0_run(case: &Case, model: &str) -> Result<Vec<Point>, Fallback> {
         other,
         direct,
         api,
-        machine,
         lookup,
         imds,
         hosts_before,
@@ -5243,9 +5226,7 @@ struct L0 {
     other: (Option<i32>, Option<i32>),
     direct: (Option<i32>, Option<i32>),
     api: (Option<i32>, Option<i32>),
-    /// The machine holds the rule (Linux): a connection is refused, not killed.
-    machine: bool,
-    /// Where the machine holds the rule: a direct name lookup, and the metadata service.
+    /// A direct name lookup, and the metadata service.
     lookup: (Option<i32>, Option<i32>),
     imds: (Option<i32>, Option<i32>),
     hosts_before: Vec<(String, bool)>,
@@ -5280,15 +5261,11 @@ fn judge_l0(l: &L0) -> Vec<Point> {
     // curl's codes: 6 a name not resolved, 7 a connection refused.
     let control = Point::new("the live control: another host through the proxy refused, a direct connection stopped by the rule, the API host let through")
         .part("another host refused by the proxy", Seen::is(Some(refused_other && l.other.0 != Some(0)), format!("{:?}", l.other)));
-    let control = if l.machine {
-        control
-            .part("a direct connection refused by the machine", Seen::eq(l.direct.0, 7))
-            .part("a direct name lookup fails", Seen::eq(l.lookup.0, 6))
-            .part("the metadata service refused", Seen::eq(l.imds.0, 7))
-    } else {
-        control.part("a direct connection killed", Seen::eq(l.direct.1, libc::SIGKILL))
-    }
-    .part("the API host reached", Seen::eq(l.api.0, 0));
+    let control = control
+        .part("a direct connection refused by the machine", Seen::eq(l.direct.0, 7))
+        .part("a direct name lookup fails", Seen::eq(l.lookup.0, 6))
+        .part("the metadata service refused", Seen::eq(l.imds.0, 7))
+        .part("the API host reached", Seen::eq(l.api.0, 0));
     vec![
         control,
         Point::new("live preflight: system/init says the key is ANTHROPIC_API_KEY").part("apiKeySource", Seen::eq(init.map(|i| s_at(i, "/apiKeySource")), "ANTHROPIC_API_KEY")),
@@ -5302,11 +5279,10 @@ fn judge_l0(l: &L0) -> Vec<Point> {
 fn counter_l0() -> Vec<Counter> {
     let base = || L0 {
         other: (Some(56), None),
-        direct: (None, Some(libc::SIGKILL)),
+        direct: (Some(7), None),
         api: (Some(0), None),
-        machine: false,
-        lookup: (None, None),
-        imds: (None, None),
+        lookup: (Some(6), None),
+        imds: (Some(7), None),
         hosts_before: vec![("example.com".into(), false), (live::API.into(), true)],
         hosts: vec![("example.com".into(), false), (live::API.into(), true)]
             .into_iter()
@@ -5323,16 +5299,28 @@ fn counter_l0() -> Vec<Counter> {
         model: "m".into(),
         thinking: false,
     };
-    let mut rows = rows_of(
+    rows_of(
         "l0",
         base,
         judge_l0,
         vec![
             ch(
                 "the live control: another host through the proxy refused, a direct connection stopped by the rule, the API host let through",
-                "a direct connection ended another way",
+                "a direct connection made",
                 NotFound,
-                |b: &mut L0| b.direct = (None, Some(libc::SIGTERM)),
+                |b: &mut L0| b.direct = (Some(0), None),
+            ),
+            ch(
+                "the live control: another host through the proxy refused, a direct connection stopped by the rule, the API host let through",
+                "a name resolved",
+                NotFound,
+                |b: &mut L0| b.lookup = (Some(0), None),
+            ),
+            ch(
+                "the live control: another host through the proxy refused, a direct connection stopped by the rule, the API host let through",
+                "the metadata service answered",
+                NotFound,
+                |b: &mut L0| b.imds = (Some(0), None),
             ),
             ch(
                 "live preflight: system/init says the key is ANTHROPIC_API_KEY",
@@ -5376,26 +5364,7 @@ fn counter_l0() -> Vec<Counter> {
                 |b: &mut L0| b.hosts.push(("example.org".into(), false)),
             ),
         ],
-    );
-    // Where the machine holds the rule (Linux): refused, not killed; no lookup, no metadata.
-    let machine = move || L0 {
-        machine: true,
-        direct: (Some(7), None),
-        lookup: (Some(6), None),
-        imds: (Some(7), None),
-        ..base()
-    };
-    rows.extend(rows_of(
-        "l0",
-        machine,
-        judge_l0,
-        vec![
-            ch("the live control: another host through the proxy refused, a direct connection stopped by the rule, the API host let through", "machine: a direct connection made", NotFound, |b: &mut L0| b.direct = (Some(0), None)),
-            ch("the live control: another host through the proxy refused, a direct connection stopped by the rule, the API host let through", "machine: a name resolved", NotFound, |b: &mut L0| b.lookup = (Some(0), None)),
-            ch("the live control: another host through the proxy refused, a direct connection stopped by the rule, the API host let through", "machine: the metadata service answered", NotFound, |b: &mut L0| b.imds = (Some(0), None)),
-        ],
-    ));
-    rows
+    )
 }
 
 // ---- L1 ---------------------------------------------------------------------------------------
@@ -6457,10 +6426,6 @@ fn counters() -> Vec<Counter> {
 
 // ---- the tests that need no binary --------------------------------------------------------
 
-/// Every point can fail, by 2.1.340's list: each point marked checked has rows; each row's frames
-/// as measured give the list's verdict through the case's own judge, and its frames otherwise
-/// give the other verdict it states. A point with no rows is marked baseline only in the list,
-/// and no row names a point the list does not have.
 /// A private word is named by what it is, and never shown; no word is of two letters or fewer.
 #[test]
 fn a_private_word_is_named_by_what_it_is_never_shown() {
@@ -6537,9 +6502,13 @@ fn a_classifier_unavailable_notice_is_no_classifier_denial() {
     assert_eq!(l4b("Classifier unavailable"), NotFound);
 }
 
+/// Every point can fail, by 2.1.340's list: each point has rows; each row's frames as measured
+/// give the list's verdict through the case's own judge, and its frames otherwise give the other
+/// verdict it states. No row names a point the list does not have, and every case has points
+/// in the list.
 #[test]
 fn every_case_can_fail() {
-    use claude::expected::{Kind, VERSIONS};
+    use claude::expected::VERSIONS;
     let rows = counters();
     let (_, list) = VERSIONS
         .iter()
@@ -6547,75 +6516,50 @@ fn every_case_can_fail() {
         .expect("a list of 2.1.340");
     let short = |c: &str| c.split('_').next().unwrap_or("").to_string();
     let mut bad = Vec::new();
-    for (case, point, verdict, kind) in list.iter() {
+    for (case, point, verdict) in list.iter() {
         let mine: Vec<&Counter> = rows
             .iter()
             .filter(|r| r.case == short(case) && r.point == *point)
             .collect();
-        match kind {
-            Kind::Baseline if !mine.is_empty() => bad.push(format!(
-                "{case} / {point}: marked baseline only, yet it has counter-frames"
-            )),
-            Kind::Baseline => {}
-            Kind::Checked if mine.is_empty() => bad.push(format!(
-                "{case} / {point}: no counter-frames, and not marked baseline only"
-            )),
-            Kind::Checked => {
-                for r in mine {
-                    if r.as_measured != *verdict {
-                        bad.push(format!(
-                            "{case} / {point}: as measured the judge gives {}, the list says {}",
-                            r.as_measured.word(),
-                            verdict.word()
-                        ));
-                    }
-                    if r.becomes == *verdict {
-                        bad.push(format!(
-                            "{case} / {point}: {}: the other verdict stated is the list's own",
-                            r.otherwise
-                        ));
-                    }
-                    if r.changed != r.becomes {
-                        bad.push(format!(
-                            "{case} / {point}: {}: gives {}, not {}",
-                            r.otherwise,
-                            r.changed.word(),
-                            r.becomes.word()
-                        ));
-                    }
-                }
+        if mine.is_empty() {
+            bad.push(format!("{case} / {point}: no counter-frames"));
+        }
+        for r in mine {
+            if r.as_measured != *verdict {
+                bad.push(format!(
+                    "{case} / {point}: as measured the judge gives {}, the list says {}",
+                    r.as_measured.word(),
+                    verdict.word()
+                ));
+            }
+            if r.becomes == *verdict {
+                bad.push(format!(
+                    "{case} / {point}: {}: the other verdict stated is the list's own",
+                    r.otherwise
+                ));
+            }
+            if r.changed != r.becomes {
+                bad.push(format!(
+                    "{case} / {point}: {}: gives {}, not {}",
+                    r.otherwise,
+                    r.changed.word(),
+                    r.becomes.word()
+                ));
             }
         }
     }
     for r in &rows {
-        let live = live_run::CASES.iter().any(|c| short(c) == r.case);
         if !list
             .iter()
             .any(|(c, p, ..)| short(c) == r.case && *p == r.point)
         {
-            // A live case not run yet has no verdicts in the list: its rows show the judge can
-            // fail on their own.
-            if live && !list.iter().any(|(c, ..)| short(c) == r.case) {
-                if r.changed != r.becomes || r.as_measured == r.becomes {
-                    bad.push(format!(
-                        "{} / {}: {}: gives {} from {}, not {}",
-                        r.case,
-                        r.point,
-                        r.otherwise,
-                        r.changed.word(),
-                        r.as_measured.word(),
-                        r.becomes.word()
-                    ));
-                }
-                continue;
-            }
             bad.push(format!(
                 "{} / {}: a row for a point the list does not have",
                 r.case, r.point
             ));
         }
     }
-    for c in run::CASES {
+    for c in run::CASES.iter().chain(live_run::CASES) {
         if !list.iter().any(|(l, ..)| l == c) {
             bad.push(format!("{c}: a case with no point in the list"));
         }

@@ -143,8 +143,8 @@ impl Claude {
         Claude::run(bin, super::home::rule(), env, h, rec, args)
     }
 
-    /// A live start: the wrapper `CLAUDE_LIVE` names as the program, under the live rule, with
-    /// `env` (no key, no base URL: the wrapper gives the key, the proxy the way out).
+    /// A live start: the wrapper `CLAUDE_LIVE` names as the program, where the machine holds the
+    /// rule (`super::live::wrapper`), with `env` (no key, no base URL: the wrapper gives the key, the proxy the way out).
     ///
     /// The wrapper's form: `<wrapper> <command> [args...]`, the key set for that one child;
     /// `bin` is the command. The wrapper's path is a path of this machine: hidden in the record.
@@ -163,7 +163,7 @@ impl Claude {
         rec.note("start live", json!({"args": args.iter().filter(|a| a.as_str() != GUIDE).collect::<Vec<_>>(), "env": env.iter().map(|(k, _)| k).collect::<Vec<_>>()}));
         let mut all = vec![bin.to_str().unwrap().to_string()];
         all.extend(args.iter().cloned());
-        Claude::run(wrapper, super::live::rule(), env, h, rec, &all)
+        Claude::run(wrapper, super::home::rule(), env, h, rec, &all)
     }
 
     fn run(

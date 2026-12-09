@@ -1702,11 +1702,11 @@ version has its own reviewed list (rule M, as 14.1.3 for Codex).
   these five reads, and nothing more**: no write is denied, every other file of the user
   is readable, every Unix socket and port of this machine is reachable (a local service's
   included), and a process started through launchd is outside it. For a scripted run the
-  commands are the script's, so what it leaves open is the binary's own conduct. Live: the same profile
+  commands are the script's, so what it leaves open is the binary's own conduct. Live on macOS: the same profile
   without the `.env` line, and a local CONNECT proxy that lets only
-  `api.anthropic.com:443` through and refuses every other host; case `l0` is the
+  `api.anthropic.com:443` through and refuses every other host; case `l0` was the
   control (another host refused by the proxy, a direct connection killed, the API
-  reached). On the Linux machine the machine held the rule, as its run script (not in
+  reached). That path is removed from the tree: no live run is made there any more. On the Linux machine the machine held the rule, as its run script (not in
   the tree) set it up and checked it with curl before any prompt; `l0` did not run there,
   only `l4b`, so `l0`'s machine branch has no measured verdict:
   - the user the tests ran as reached TCP to 127.0.0.1 only (no name lookup, no metadata

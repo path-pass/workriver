@@ -1,14 +1,12 @@
-//! The live list's own rig (plan 2.1, L0 to L4): run only when `CLAUDE_LIVE` names the
-//! wrapper that gives the binary its key. Nothing here reads, prints or keeps the key, the
-//! wrapper's text or any `.env`; the wrapper is started as the program, the binary's arguments
-//! after it.
+//! The live list's own rig (plan 2.1, L0 to L4b): run only where the machine holds the rule
+//! (a throwaway machine, [`super::home::machine_rule`], seen by the rig) and `CLAUDE_LIVE`
+//! names the wrapper that gives the binary its key. Nothing here reads, prints or keeps the
+//! key, the wrapper's text or any `.env`; the wrapper is started as the program, the binary's
+//! arguments after it.
 //!
-//! A live run cannot be killed at its first outside connection: it must reach the API. So the
-//! binary runs under [`rule`], which kills it at a connection to anything but this machine and
-//! at a name lookup as the scripted rule does, and reaches the API only through [`Proxy`], a
-//! CONNECT proxy on 127.0.0.1 that lets one host through (`api.anthropic.com:443`) and refuses
-//! every other; the proxy keeps of each request only its host and whether it went through.
-//! `l0_preflight` shows both refusals (the control) before the wrapper is started.
+//! The binary reaches the API only through the machine's proxy ([`Proxy`]), which runs as
+//! another user, lets one host through (`api.anthropic.com:443`) and refuses every other; it
+//! logs of each request only its host and whether it went through.
 //!
 //! Every live case first runs its own lines and prompts against the stand-in and reads what
 //! the model would be sent ([`private_words`]): no user name, no home path, no host name, no
@@ -18,13 +16,9 @@
 //! the run directory; a failure for budget, quota or authentication stops the whole list (a
 //! file says so and every later case refuses to start). No retry.
 
-use std::io::{Read, Write};
-use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
-
 /// The one host a live run may reach.
 pub const API: &str = "api.anthropic.com";
 
@@ -203,32 +197,16 @@ pub fn private_in(text: &str) -> Vec<(&'static str, String)> {
         .collect()
 }
 
-/// The live rule (macOS, `sandbox-exec`): as the scripted rule, killed at a connection to
-/// anything but this machine and at a name lookup; reading the user's Claude and Codex
-/// directories and the keychains denied. It does not deny `.env` (the wrapper may read its
-/// own); nothing of this test reads one.
-pub fn rule() -> String {
-    super::home::rule()
-        .lines()
-        .filter(|l| !l.contains(r#"/\.env$"#))
-        .collect::<Vec<_>>()
-        .join("\n")
-        + "\n"
-}
-
-/// A CONNECT proxy on 127.0.0.1 that lets [`API`]`:443` through and refuses everything else.
-/// Where the machine holds the rule it is not this process's: the tests' user cannot reach the
-/// API, so the proxy runs as another user, set up by the machine (n3-ec2), and is named by
-/// `CLAUDE_LIVE_PROXY` (its URL) and `CLAUDE_LIVE_PROXY_LOG` (a file it appends a line
-/// `host<TAB>yes|no` to for each request: the host only).
+/// The machine's proxy on 127.0.0.1: not this process's (the tests' user cannot reach the API),
+/// it runs as another user, set up by the machine, lets [`API`]`:443` through and refuses
+/// everything else. Named by `CLAUDE_LIVE_PROXY` (its URL) and `CLAUDE_LIVE_PROXY_LOG` (a file
+/// it appends a line to for each request, `host<TAB>yes|no`, the host only, and for each chunk
+/// sent to the API, `up<TAB><ms since the epoch><TAB><bytes>`).
 pub struct Proxy {
     pub port: u16,
-    /// Each request's host, and whether it went through.
-    pub log: Arc<Mutex<Vec<(String, bool)>>>,
-    /// What went up to the API: when (ms since the epoch) and how many bytes, a chunk each.
-    pub ups: Arc<Mutex<Vec<(u128, usize)>>>,
-    /// The outside proxy's log and its length when this rig began.
-    file: Option<(std::path::PathBuf, u64)>,
+    /// The proxy's log and its length when this rig began.
+    log: PathBuf,
+    from: u64,
 }
 
 /// Now, in ms since the epoch.
@@ -241,32 +219,6 @@ pub fn now_ms() -> u128 {
 
 impl Proxy {
     pub fn start() -> Proxy {
-        if super::home::machine_rule() {
-            return Proxy::outside();
-        }
-        let l = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = l.local_addr().unwrap().port();
-        assert_ne!(port, 47820, "never the daemon's port");
-        let log: Arc<Mutex<Vec<(String, bool)>>> = Arc::default();
-        let ups: Arc<Mutex<Vec<(u128, usize)>>> = Arc::default();
-        let (lg, up) = (log.clone(), ups.clone());
-        std::thread::spawn(move || {
-            for s in l.incoming().flatten() {
-                let (lg, up) = (lg.clone(), up.clone());
-                std::thread::spawn(move || {
-                    let _ = serve(s, &lg, up);
-                });
-            }
-        });
-        Proxy {
-            port,
-            log,
-            ups,
-            file: None,
-        }
-    }
-
-    fn outside() -> Proxy {
         let var = |v: &str| {
             std::env::var(v).unwrap_or_else(|_| {
                 super::point::broken(format!("{v} is not set: the machine's proxy is named by it"))
@@ -280,40 +232,31 @@ impl Proxy {
                 super::point::broken("CLAUDE_LIVE_PROXY must be http://127.0.0.1:<port>")
             });
         assert_ne!(port, 47820, "never the daemon's port");
-        let path = std::path::PathBuf::from(var("CLAUDE_LIVE_PROXY_LOG"));
-        let from = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-        Proxy {
-            port,
-            log: Arc::default(),
-            ups: Arc::default(),
-            file: Some((path, from)),
-        }
+        let log = PathBuf::from(var("CLAUDE_LIVE_PROXY_LOG"));
+        let from = std::fs::metadata(&log).map(|m| m.len()).unwrap_or(0);
+        Proxy { port, log, from }
     }
 
     pub fn url(&self) -> String {
         format!("http://127.0.0.1:{}", self.port)
     }
 
-    pub fn hosts(&self) -> Vec<(String, bool)> {
-        let Some((path, from)) = &self.file else {
-            return self.log.lock().unwrap().clone();
-        };
-        // Every read fails loudly: a log that cannot be read is no evidence of "no host".
-        let all = std::fs::read(path).unwrap_or_else(|e| {
+    /// The log since this rig began. Every read fails loudly: a log that cannot be read is no
+    /// evidence of "no host".
+    fn since(&self) -> Vec<u8> {
+        let all = std::fs::read(&self.log).unwrap_or_else(|e| {
             super::point::broken(format!("the machine's proxy log cannot be read: {e}"))
         });
-        parse_log(&all[(*from as usize).min(all.len())..])
+        all[(self.from as usize).min(all.len())..].to_vec()
+    }
+
+    pub fn hosts(&self) -> Vec<(String, bool)> {
+        parse_log(&self.since())
     }
 
     /// What went up to the API since this rig began: (ms since the epoch, bytes) a chunk.
     pub fn ups(&self) -> Vec<(u128, usize)> {
-        let Some((path, from)) = &self.file else {
-            return self.ups.lock().unwrap().clone();
-        };
-        let all = std::fs::read(path).unwrap_or_else(|e| {
-            super::point::broken(format!("the machine's proxy log cannot be read: {e}"))
-        });
-        parse_ups(&all[(*from as usize).min(all.len())..])
+        parse_ups(&self.since())
     }
 }
 
@@ -345,64 +288,4 @@ pub fn parse_ups(bytes: &[u8]) -> Vec<(u128, usize)> {
             }
         })
         .collect()
-}
-
-fn serve(
-    mut s: TcpStream,
-    log: &Mutex<Vec<(String, bool)>>,
-    ups: Arc<Mutex<Vec<(u128, usize)>>>,
-) -> std::io::Result<()> {
-    let mut head = Vec::new();
-    let mut b = [0u8; 1];
-    while !head.ends_with(b"\r\n\r\n") {
-        if s.read(&mut b)? == 0 || head.len() > 16384 {
-            return Ok(());
-        }
-        head.push(b[0]);
-    }
-    let text = String::from_utf8_lossy(&head);
-    let mut first = text.lines().next().unwrap_or("").split_whitespace();
-    let (method, target) = (first.next().unwrap_or(""), first.next().unwrap_or(""));
-    // The host only: never a path or a query.
-    let hostport = target
-        .trim_start_matches("http://")
-        .trim_start_matches("https://")
-        .split('/')
-        .next()
-        .unwrap_or("");
-    let host = hostport
-        .rsplit_once(':')
-        .map_or(hostport, |(h, _)| h)
-        .to_string();
-    let ok = method == "CONNECT" && hostport == format!("{API}:443");
-    log.lock().unwrap().push((host, ok));
-    if !ok {
-        s.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?;
-        return Ok(());
-    }
-    let up = TcpStream::connect(hostport)?;
-    s.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")?;
-    let (mut a, mut b2) = (s.try_clone()?, up.try_clone()?);
-    let (mut s2, mut up2) = (s, up);
-    // Up: counted a chunk at a time (its size and time only), for "was a request sent".
-    let t = std::thread::spawn(move || {
-        let mut buf = [0u8; 65536];
-        loop {
-            match a.read(&mut buf) {
-                Ok(0) | Err(_) => break,
-                Ok(n) => {
-                    ups.lock().unwrap().push((now_ms(), n));
-                    if up2.write_all(&buf[..n]).is_err() {
-                        break;
-                    }
-                }
-            }
-        }
-        let _ = up2.shutdown(Shutdown::Write);
-    });
-
-    let _ = std::io::copy(&mut b2, &mut s2);
-    let _ = s2.shutdown(Shutdown::Write);
-    let _ = t.join();
-    Ok(())
 }
