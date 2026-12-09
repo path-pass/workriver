@@ -808,9 +808,10 @@ fn close_by(t: &T, a: &AgentId, g: u32, by: delivery::Sender) -> ThingId {
     let b = t.k.w.n.b;
     let broken = |e: String| workriver_unit::Fault::new(workriver_unit::FaultKind::Broken, e);
     b.write(|u| {
-        t.d.write(u, &new).map_err(|e| broken(format!("{e:?}")))?;
         if user {
-            agents::user_closes(b, u, a).map_err(|e| broken(e.to_string()))?;
+            agents::close_by_user(b, u, new.thing.clone(), a, g).map_err(|e| broken(e.to_string()))?;
+        } else {
+            t.d.write(u, &new).map_err(|e| broken(format!("{e:?}")))?;
         }
         Ok::<_, workriver_unit::Fault>(())
     })

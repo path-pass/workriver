@@ -173,7 +173,7 @@ impl Node {
     /// Sets an agent's life through `agents::dev`: `running` (idle), `starting`, `stopped`,
     /// `lost`, or `closed` (by the user or by workriver), with the close's own row through
     /// `delivery::dev`. The user's close takes the mark up to the request, as the unit that
-    /// writes it does (`agents::user_closes`).
+    /// writes it does (`agents::close_by_user`).
     pub fn set_life(&self, id: &AgentId, life: &str, by_human: bool) {
         let state = match life {
             "running" => AgentState::Idle,
@@ -200,11 +200,13 @@ impl Node {
         }
         self.b
             .write(|u| {
-                let by = if by_human { delivery::Sender::User } else { delivery::Sender::System };
-                delivery::dev::closed(self.b, u, id, a.generation, by)?;
                 agents::dev::put_agent(self.b, u, &a)?;
                 if by_human {
-                    agents::user_closes(self.b, u, id).map_err(|e| Fault::new(workriver_unit::FaultKind::Broken, e.to_string()))?;
+                    // The one writer of a user's close, its mark with it; then carried out.
+                    let d = agents::close_by_user(self.b, u, workriver::ids::ThingId::new(), id, a.generation).map_err(|e| Fault::new(workriver_unit::FaultKind::Broken, e.to_string()))?;
+                    delivery::dev::carried_out(self.b, u, id, &d.thing)?;
+                } else {
+                    delivery::dev::closed(self.b, u, id, a.generation, delivery::Sender::System)?;
                 }
                 Ok::<_, Fault>(())
             })

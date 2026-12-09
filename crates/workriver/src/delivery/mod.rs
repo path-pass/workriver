@@ -236,36 +236,43 @@ where
     })
 }
 
-impl<B: DeliveryStore + ChatStore + AgentsStore> Deliveries<'_, B> {
-    /// The only insert: a new row with the next written number, raised to be given.
-    fn insert(&self, unit: &mut B::Unit<'_>, d: &Delivery) -> Result<Delivery, Error> {
-        let d = self.b.put(O, unit, d)?;
-        self.b.raise(O, unit, &d.thing)?;
-        Ok(d)
-    }
+/// The only insert: a new row with the next written number, raised to be given.
+fn insert<B: DeliveryStore>(b: &B, unit: &mut B::Unit<'_>, d: &Delivery) -> Result<Delivery, Error> {
+    let d = b.put(O, unit, d)?;
+    b.raise(O, unit, &d.thing)?;
+    Ok(d)
+}
 
+/// A stop, a close or an answer, `waiting`, in the caller's unit. Returns its row. What
+/// [`Deliveries::write`] writes, for a writer that holds the store alone (`agents`' user's
+/// close, which takes its mark up in the same unit).
+pub fn write<B: DeliveryStore>(b: &B, unit: &mut B::Unit<'_>, t: &New) -> Result<Delivery, Error> {
+    let kind = t.order.kind();
+    let (turn, request) = match t.order {
+        Order::Answer { request } => (None, Some(request)),
+        Order::Stop { turn } => (Some(turn), None),
+        Order::Close => (None, None),
+    };
+    insert(b, unit, &Delivery {
+        kind,
+        thing: t.thing.clone(),
+        origin: t.origin,
+        by: Some(t.by.clone()),
+        agent: t.agent.clone(),
+        generation: Some(t.generation),
+        turn,
+        request,
+        order_no: t.order.order_no(),
+        no: 0,
+        state: State::Waiting,
+        reason: None,
+    })
+}
+
+impl<B: DeliveryStore + ChatStore + AgentsStore> Deliveries<'_, B> {
     /// A stop, a close or an answer, `waiting`, in the caller's unit. Returns its row.
     pub fn write(&self, unit: &mut B::Unit<'_>, t: &New) -> Result<Delivery, Error> {
-        let kind = t.order.kind();
-        let (turn, request) = match t.order {
-            Order::Answer { request } => (None, Some(request)),
-            Order::Stop { turn } => (Some(turn), None),
-            Order::Close => (None, None),
-        };
-        self.insert(unit, &Delivery {
-            kind,
-            thing: t.thing.clone(),
-            origin: t.origin,
-            by: Some(t.by.clone()),
-            agent: t.agent.clone(),
-            generation: Some(t.generation),
-            turn,
-            request,
-            order_no: t.order.order_no(),
-            no: 0,
-            state: State::Waiting,
-            reason: None,
-        })
+        write(self.b, unit, t)
     }
 
     /// A message to an agent or a role, in the unit of its post: its row `waiting` for the
@@ -296,7 +303,7 @@ impl<B: DeliveryStore + ChatStore + AgentsStore> Deliveries<'_, B> {
         let blind = self.facts.blind(view, &agent)?.here_or(Error::NotYet)?;
         let scope = crate::access::chat::scope_of(&row.agent, blind.as_ref()).map_err(access_fault)?;
         let visible = self.chat.place_of(view, &scope, &a.message).map_err(chat_fault)?.here_or(Error::NotYet)?.is_some();
-        let d = self.insert(unit, &Delivery {
+        let d = insert(self.b, unit, &Delivery {
             kind: Kind::Message,
             thing,
             origin: Origin::Row,

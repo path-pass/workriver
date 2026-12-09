@@ -319,13 +319,24 @@ fn new_generation<B: AgentsStore + AccessStore + DeliveryStore>(b: &B, unit: &mu
     Ok(a)
 }
 
+/// The user's close of start `generation` of `agent` (W29), in the caller's unit: its
+/// delivery written with the user as its sender, the thing `thing` being the input that asks
+/// it, and the mark taken up to the request in the same unit (`user_closes`). The one writer
+/// of a user's close: W29's handler calls this, and nothing else writes the two apart.
+/// Returns the close's row.
+pub fn close_by_user<B: AgentsStore + WorkStore + ProjectsStore + DeliveryStore>(b: &B, unit: &mut B::Unit<'_>, thing: ThingId, agent: &AgentId, generation: u32) -> Result<delivery::Delivery, Error> {
+    let d = delivery::write(b, unit, &New { order: Order::Close, thing, origin: Origin::Row, by: Sender::User, agent: agent.clone(), generation })?;
+    user_closes(b, unit, agent)?;
+    Ok(d)
+}
+
 /// The user's close of `a`, in the unit that writes it, takes the mark up to the request
 /// (data.md 6.1, "Closed by the user, and the start requests"): a manager's `launch_try` to
 /// its project's `start_try`, a teamlead's team's `tried` to its intent's `start_try`. So
 /// what the user closed is started again only by a request newer than the close, which
-/// after it only the user may make (W6, W13). The unit that writes the user's close of an
-/// agent (W29) calls it; nothing else writes the mark but a claim.
-pub fn user_closes<B: AgentsStore + WorkStore + ProjectsStore>(b: &B, unit: &mut B::Unit<'_>, agent: &AgentId) -> Result<(), Error> {
+/// after it only the user may make (W6, W13). Only [`close_by_user`] calls it; nothing else
+/// writes the mark but a claim.
+fn user_closes<B: AgentsStore + WorkStore + ProjectsStore>(b: &B, unit: &mut B::Unit<'_>, agent: &AgentId) -> Result<(), Error> {
     let view = B::view(unit);
     let a = b.agent(O, view, agent)?.ok_or_else(|| broken(format!("agent {agent} is not here")))?;
     match a.role {
