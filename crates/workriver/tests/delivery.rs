@@ -346,15 +346,16 @@ fn a_close_of_a_manager_has_its_notice_in_the_project_s_channel() {
     assert_eq!((n[0].intent.as_ref(), n[0].root.as_ref()), (None, None), "the project's channel, in no thread");
 }
 
-/// A statement whose notice needs a row of ours that is not there is a fault, and writes
-/// nothing: the end is not recorded and no notice is posted (one store: nothing waits for a
-/// row to arrive).
-fn a_missing_row_is_a_fault(k: &Keeper, agent: &AgentId, id: &str, row: &ThingId, table: &str, gone: &str) {
+/// A statement whose notice needs a row of ours that is not there is a fault of `kind`, and
+/// writes nothing: the end is not recorded and no notice is posted (one store: nothing waits
+/// for a row to arrive). A broken store's fault names the row that is not there.
+fn a_missing_row_is_a_fault(k: &Keeper, agent: &AgentId, id: &str, row: &ThingId, table: &str, gone: &str, kind: FaultKind) {
     let s = Statement { id: id.to_string(), state: State::Unknown, reason: None, generation: Some(1), turn: None };
     remove_row(k, table, gone);
     let notices = failed_notices(k).len();
-    let r = k.try_on(|d, u| d.stated(u, agent, &s));
-    assert!(r.is_err(), "{r:?}");
+    let f = k.try_on(|d, u| d.stated(u, agent, &s)).unwrap_err();
+    assert_eq!(f.kind, kind, "{f}");
+    assert!(kind != FaultKind::Broken || f.to_string().contains(gone), "{f} names {gone}");
     assert_eq!(k.row(row).state, State::Waiting, "nothing of the end was written");
     assert_eq!(failed_notices(k).len(), notices, "no notice");
 }
@@ -366,7 +367,7 @@ fn a_notice_whose_thread_root_is_not_there_is_a_fault_and_writes_nothing() {
     let x = Recipient::Agent(c.x.id.clone());
     let root = k.post(&c, Who::Human, Recipient::Teamlead, "a thread");
     let m = k.post_at(&c.team.intent, Some(&root), Who::Human, x.clone(), "in it");
-    a_missing_row_is_a_fault(&k, &c.x.id, &msg_id(&m, &x), &thing(&m), "message", root.as_str());
+    a_missing_row_is_a_fault(&k, &c.x.id, &msg_id(&m, &x), &thing(&m), "message", root.as_str(), FaultKind::Broken);
 }
 
 #[test]
@@ -375,7 +376,7 @@ fn a_notice_to_an_agent_whose_row_is_not_there_is_a_fault_and_writes_nothing() {
     let c = k.crew();
     let lead = c.team.lead.id.clone();
     let stop = order(&k, &new(&c.x.id, Order::Stop { turn: 3 }, Sender::Agent(lead.clone())));
-    a_missing_row_is_a_fault(&k, &c.x.id, &id_of(&stop), &stop.thing, "agent", lead.as_str());
+    a_missing_row_is_a_fault(&k, &c.x.id, &id_of(&stop), &stop.thing, "agent", lead.as_str(), FaultKind::Broken);
 }
 
 #[test]
@@ -383,7 +384,8 @@ fn a_notice_placed_where_its_agent_is_whose_intent_is_not_there_is_a_fault_and_w
     let k = Keeper::new();
     let c = k.crew();
     let stop = order(&k, &new(&c.x.id, Order::Stop { turn: 3 }, Sender::Agent(c.team.lead.id.clone())));
-    a_missing_row_is_a_fault(&k, &c.x.id, &id_of(&stop), &stop.thing, "intent", c.team.intent.as_str());
+    // An id that names no intent has no team (chat.md 4): routing refuses its channel.
+    a_missing_row_is_a_fault(&k, &c.x.id, &id_of(&stop), &stop.thing, "intent", c.team.intent.as_str(), FaultKind::Refused);
 }
 
 #[test]

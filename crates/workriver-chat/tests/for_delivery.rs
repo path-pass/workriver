@@ -7,6 +7,7 @@ mod common;
 
 use common::*;
 use workriver_chat::*;
+use workriver_unit::FaultKind;
 
 fn order_no(n: &Node, id: &MessageId) -> Option<u32> {
     n.full(id).order_no
@@ -86,7 +87,7 @@ fn the_place_of_a_message_is_given_to_who_may_read_it() {
     let other = n.read(|v| n.chat.place_of(v, &blind(&ask), &root));
     assert_eq!(other.unwrap(), None, "a place the scope may not read is not given");
     let absent = MessageId::parse(&workriver_unit::new_id()).unwrap();
-    assert_eq!(refused(n.read(|v| n.chat.place_of(v, &worker(), &absent))), Refusal::NoSuchMessage, "a message that is not there is not one it may not read");
+    assert_eq!(fault_kind(n.read(|v| n.chat.place_of(v, &worker(), &absent))), FaultKind::Broken, "a message a delivery names and that is not there is a broken store, not one it may not read");
 }
 
 #[test]

@@ -298,9 +298,9 @@ impl<B: ChatStore, P> Chat<B, P> {
 
     /// A message's place, when `scope` may read the message: whether a recipient may see the
     /// message it is given, and where a notice about it goes. None when `scope` may not read
-    /// it; a message that is not there is refused.
+    /// it. Its ids are those a delivery holds: one that names no message is a broken store.
     pub fn place_of(&self, read: &B::View<'_>, scope: &Scope, message: &MessageId) -> Result<Option<Place>> {
-        let Some(m) = self.b.message(OWN, read, message)? else { return refuse(Refusal::NoSuchMessage) };
+        let m = self.b.message(OWN, read, message)?.ok_or_else(|| Fault::new(FaultKind::Broken, format!("message {message}, which a delivery names, is not there")))?;
         Ok(self.may_read(read, scope, &m)?.then_some(m.place))
     }
 
