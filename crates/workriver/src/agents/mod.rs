@@ -1037,9 +1037,6 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
             if generation < a.generation {
                 return Err(Error::Invalid(format!("{row}: agent {id} has moved to generation {}; look at it as it is now", a.generation).into()));
             }
-            if generation != a.generation {
-                return Err(Error::Invalid(format!("{row}: agent {id} has no generation {generation} on this machine").into()));
-            }
             self.write_local(unit, &a, generation, Order::Close, Sender::Agent(by))?;
             Ok(CloseAccepted::Waits)
         })
