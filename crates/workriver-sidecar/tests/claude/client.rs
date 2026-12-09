@@ -116,6 +116,8 @@ pub struct Claude {
     rec: Rec,
     pub pid: u32,
     pub t0: Instant,
+    /// `t0` on the wall clock, in ms since the epoch: to line frames up with another process's log.
+    pub t0_wall: u128,
     readers: std::sync::mpsc::Receiver<Result<(), String>>,
     /// A SIGKILL the test sent; any other is the rule's: the binary tried to leave the machine.
     killed_by_test: bool,
@@ -253,6 +255,7 @@ impl Claude {
             rec: rec.clone(),
             pid,
             t0: Instant::now(),
+            t0_wall: super::live::now_ms(),
             readers,
             killed_by_test: false,
             rule_may_kill: false,
@@ -360,6 +363,11 @@ impl Claude {
 
     pub fn frames(&self) -> Vec<Value> {
         self.shared.0.lock().unwrap().frames.clone()
+    }
+
+    /// Frame `i`'s time on the wall clock, in ms since the epoch.
+    pub fn wall_ms(&self, i: usize) -> u128 {
+        self.t0_wall + u128::from(self.ms_at(i))
     }
 
     /// Milliseconds from the start to frame `i`.

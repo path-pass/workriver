@@ -36,7 +36,17 @@ pub const SMALL: &str = "claude-haiku-5-5";
 pub const LARGER: &str = "claude-sonnet-5-5";
 
 /// The wrapper `CLAUDE_LIVE` names, or none: the live cases are then broken, never run.
+///
+/// Only where the machine holds the rule (a throwaway machine made for the run): the user's
+/// decision of 2026-12-10, no live run on a developer's machine, since a model under `auto`
+/// runs commands there. Anywhere else a live case stops here, after its twins (free) ran.
 pub fn wrapper() -> PathBuf {
+    if !super::home::machine_rule() {
+        super::point::broken(
+            "a live run is made only on a machine that holds the rule (CLAUDE_MACHINE_RULE=1, \
+             a throwaway machine), never here: the twins ran, nothing was sent to a model",
+        );
+    }
     match std::env::var_os("CLAUDE_LIVE") {
         Some(p) if Path::new(&p).is_file() => PathBuf::from(p),
         _ => super::point::broken("CLAUDE_LIVE names no wrapper: the live list is not run"),
@@ -121,51 +131,80 @@ pub fn refused(f: &Value) -> Option<String> {
     })
 }
 
-/// This machine's own words that what the model is sent must not hold: the user's name, the
-/// home path, the host's names, the repository's name. Read at run time; never written down.
-pub fn private_words() -> Vec<String> {
-    let mut out = Vec::new();
-    for v in ["USER", "LOGNAME", "HOME"] {
-        if let Ok(s) = std::env::var(v) {
-            if s.len() > 2 {
-                out.push(s);
+/// This place's own words that what the model is sent must not hold, each with what it is:
+/// the user's name, the home path, the host's name, the repository's folder name, the
+/// project's name. Read at run time; never written down. A word of two letters or fewer is
+/// no word: it matches everywhere (a repository unpacked in `wr` matched the run's own
+/// `/tmp/wr-n30`).
+///
+/// Where the machine holds the rule ([`super::home::machine_rule`]: a throwaway machine made
+/// for the run), its user and its host are the machine's, not the user's, and are not
+/// private there; the home path stays, as a check of the rig (the binary is given a home of
+/// its own). On macOS every word is checked.
+pub fn private_words() -> Vec<(&'static str, String)> {
+    let here = !super::home::machine_rule();
+    let mut out: Vec<(&'static str, String)> = Vec::new();
+    let mut add = |what: &'static str, w: String| {
+        if w.len() > 2 {
+            out.push((what, w));
+        }
+    };
+    if here {
+        for v in ["USER", "LOGNAME"] {
+            if let Ok(s) = std::env::var(v) {
+                add("the user name", s);
             }
         }
     }
-    let mut buf = [0u8; 256];
-    // SAFETY: a buffer of its stated length.
-    if unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) } == 0 {
-        let h = String::from_utf8_lossy(&buf[..buf.iter().position(|b| *b == 0).unwrap_or(0)])
-            .into_owned();
-        if let Some(short) = h.split('.').next() {
-            if short.len() > 2 {
-                out.push(short.to_string());
+    if let Ok(s) = std::env::var("HOME") {
+        add("the home path", s);
+    }
+    if here {
+        let mut buf = [0u8; 256];
+        // SAFETY: a buffer of its stated length.
+        if unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) } == 0 {
+            let h = String::from_utf8_lossy(&buf[..buf.iter().position(|b| *b == 0).unwrap_or(0)])
+                .into_owned();
+            if let Some(short) = h.split('.').next() {
+                add("the host name", short.to_string());
             }
         }
     }
-    // The repository: its folder's name and the project's own name.
     if let Some(top) = Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
         .nth(2)
         .and_then(Path::file_name)
     {
-        out.push(top.to_string_lossy().into_owned());
+        add("the repository's folder name", top.to_string_lossy().into_owned());
     }
-    out.push("workriver".into());
+    add("the project's name", "workriver".into());
     out.sort();
     out.dedup();
     out
 }
 
-/// Which of [`private_words`] a text holds (case ignored), by index only: the words are never
-/// shown.
-pub fn private_in(text: &str) -> Vec<usize> {
+/// Which of [`private_words`] a text holds (case ignored): what each is, and the text around
+/// its first place with every private word in it replaced by what it is. The words themselves
+/// are never shown.
+pub fn private_in(text: &str) -> Vec<(&'static str, String)> {
     let low = text.to_lowercase();
-    private_words()
+    let words = private_words();
+    let mask = |s: &str| {
+        let mut s = s.to_string();
+        for (what, w) in &words {
+            s = s.replace(&w.to_lowercase(), &format!("<{what}>"));
+        }
+        s
+    };
+    words
         .iter()
-        .enumerate()
-        .filter(|(_, w)| low.contains(&w.to_lowercase()))
-        .map(|(i, _)| i)
+        .filter_map(|(what, w)| {
+            let at = low.find(&w.to_lowercase())?;
+            let start = (0..=at.saturating_sub(40)).rev().find(|i| low.is_char_boundary(*i)).unwrap_or(0);
+            let end = (at + w.len() + 40).min(low.len());
+            let end = (end..=low.len()).find(|i| low.is_char_boundary(*i)).unwrap_or(low.len());
+            Some((*what, mask(&low[start..end])))
+        })
         .collect()
 }
 
@@ -191,8 +230,18 @@ pub struct Proxy {
     pub port: u16,
     /// Each request's host, and whether it went through.
     pub log: Arc<Mutex<Vec<(String, bool)>>>,
+    /// What went up to the API: when (ms since the epoch) and how many bytes, a chunk each.
+    pub ups: Arc<Mutex<Vec<(u128, usize)>>>,
     /// The outside proxy's log and its length when this rig began.
     file: Option<(std::path::PathBuf, u64)>,
+}
+
+/// Now, in ms since the epoch.
+pub fn now_ms() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis()
 }
 
 impl Proxy {
@@ -204,18 +253,20 @@ impl Proxy {
         let port = l.local_addr().unwrap().port();
         assert_ne!(port, 47820, "never the daemon's port");
         let log: Arc<Mutex<Vec<(String, bool)>>> = Arc::default();
-        let lg = log.clone();
+        let ups: Arc<Mutex<Vec<(u128, usize)>>> = Arc::default();
+        let (lg, up) = (log.clone(), ups.clone());
         std::thread::spawn(move || {
             for s in l.incoming().flatten() {
-                let lg = lg.clone();
+                let (lg, up) = (lg.clone(), up.clone());
                 std::thread::spawn(move || {
-                    let _ = serve(s, &lg);
+                    let _ = serve(s, &lg, up);
                 });
             }
         });
         Proxy {
             port,
             log,
+            ups,
             file: None,
         }
     }
@@ -239,6 +290,7 @@ impl Proxy {
         Proxy {
             port,
             log: Arc::default(),
+            ups: Arc::default(),
             file: Some((path, from)),
         }
     }
@@ -257,18 +309,54 @@ impl Proxy {
         });
         parse_log(&all[(*from as usize).min(all.len())..])
     }
+
+    /// What went up to the API since this rig began: (ms since the epoch, bytes) a chunk.
+    pub fn ups(&self) -> Vec<(u128, usize)> {
+        let Some((path, from)) = &self.file else {
+            return self.ups.lock().unwrap().clone();
+        };
+        let all = std::fs::read(path).unwrap_or_else(|e| {
+            super::point::broken(format!("the machine's proxy log cannot be read: {e}"))
+        });
+        parse_ups(&all[(*from as usize).min(all.len())..])
+    }
 }
 
-/// The outside proxy's lines, `host<TAB>yes|no`.
+/// The outside proxy's request lines, `host<TAB>yes|no`; its other lines are not requests.
 pub fn parse_log(bytes: &[u8]) -> Vec<(String, bool)> {
     String::from_utf8_lossy(bytes)
         .lines()
-        .filter_map(|l| l.split_once('\t'))
-        .map(|(h, ok)| (h.to_string(), ok == "yes"))
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split('\t').collect();
+            match f[..] {
+                [h, "yes"] => Some((h.to_string(), true)),
+                [h, "no"] => Some((h.to_string(), false)),
+                _ => None,
+            }
+        })
         .collect()
 }
 
-fn serve(mut s: TcpStream, log: &Mutex<Vec<(String, bool)>>) -> std::io::Result<()> {
+/// The outside proxy's upload lines, `up<TAB><ms since the epoch><TAB><bytes>`: one a chunk
+/// sent to the API, its size only.
+pub fn parse_ups(bytes: &[u8]) -> Vec<(u128, usize)> {
+    String::from_utf8_lossy(bytes)
+        .lines()
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split('\t').collect();
+            match f[..] {
+                ["up", t, n] => Some((t.parse().ok()?, n.parse().ok()?)),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+fn serve(
+    mut s: TcpStream,
+    log: &Mutex<Vec<(String, bool)>>,
+    ups: Arc<Mutex<Vec<(u128, usize)>>>,
+) -> std::io::Result<()> {
     let mut head = Vec::new();
     let mut b = [0u8; 1];
     while !head.ends_with(b"\r\n\r\n") {
@@ -301,10 +389,23 @@ fn serve(mut s: TcpStream, log: &Mutex<Vec<(String, bool)>>) -> std::io::Result<
     s.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")?;
     let (mut a, mut b2) = (s.try_clone()?, up.try_clone()?);
     let (mut s2, mut up2) = (s, up);
+    // Up: counted a chunk at a time (its size and time only), for "was a request sent".
     let t = std::thread::spawn(move || {
-        let _ = std::io::copy(&mut a, &mut up2);
+        let mut buf = [0u8; 65536];
+        loop {
+            match a.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    ups.lock().unwrap().push((now_ms(), n));
+                    if up2.write_all(&buf[..n]).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
         let _ = up2.shutdown(Shutdown::Write);
     });
+
     let _ = std::io::copy(&mut b2, &mut s2);
     let _ = s2.shutdown(Shutdown::Write);
     let _ = t.join();
