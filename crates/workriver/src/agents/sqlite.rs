@@ -87,18 +87,30 @@ fn parse_time(table: &str, s: &str) -> Result<SystemTime, Fault> {
     humantime::parse_rfc3339(s).map_err(|_| broken(table, "a time that is not RFC 3339"))
 }
 
-const STATES: &[(AgentState, &str)] = &[
-    (AgentState::Starting, "starting"),
-    (AgentState::Idle, "idle"),
-    (AgentState::Working, "working"),
-    (AgentState::Blocked, "blocked"),
-    (AgentState::Lost, "lost"),
-    (AgentState::Stopped, "stopped"),
-    (AgentState::Closed, "closed"),
-];
-
 fn state_text(s: AgentState) -> &'static str {
-    STATES.iter().find(|(k, _)| *k == s).map(|(_, t)| *t).unwrap_or("closed")
+    match s {
+        AgentState::Starting => "starting",
+        AgentState::Idle => "idle",
+        AgentState::Working => "working",
+        AgentState::Blocked => "blocked",
+        AgentState::Lost => "lost",
+        AgentState::Stopped => "stopped",
+        AgentState::Closed => "closed",
+    }
+}
+
+/// The state `t` spells; none for a spelling no state has.
+fn state_of(t: &str) -> Option<AgentState> {
+    Some(match t {
+        "starting" => AgentState::Starting,
+        "idle" => AgentState::Idle,
+        "working" => AgentState::Working,
+        "blocked" => AgentState::Blocked,
+        "lost" => AgentState::Lost,
+        "stopped" => AgentState::Stopped,
+        "closed" => AgentState::Closed,
+        _ => return None,
+    })
 }
 
 fn role_text(r: Role) -> &'static str {
@@ -171,7 +183,7 @@ fn agent(r: AgentRow) -> Result<Agent, Fault> {
     const T: &str = "agent";
     let v = &r.0;
     let state = text(T, &v[14])?;
-    let state = STATES.iter().find(|(_, t)| *t == state).map(|(s, _)| *s).ok_or_else(|| broken(T, "a state"))?;
+    let state = state_of(&state).ok_or_else(|| broken(T, "a state"))?;
     let role = match text(T, &v[4])?.as_str() {
         "manager" => Role::Manager,
         "teamlead" => Role::Teamlead,
@@ -512,6 +524,14 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    #[test]
+    fn every_state_reads_back_as_it_is_spelled() {
+        for s in AgentState::ALL {
+            assert_eq!(state_of(state_text(s)), Some(s));
+        }
+        assert_eq!(state_of("dreaming"), None, "a spelling no state has is a read error");
+    }
 
     #[test]
     fn a_time_comes_back_as_it_was_stored() {
