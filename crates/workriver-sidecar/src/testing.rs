@@ -50,7 +50,7 @@ pub mod fake {
         /// other line gives the held piece first, then its own.
         pub join: bool,
         held: Option<String>,
-        requests: Requests,
+        requests: Requests<()>,
         /// What `leave` writes (6.1 step 4); none: nothing, as the merged code.
         pub leave: Option<Vec<u8>>,
         /// The environment it was made with: written to the harness as a line `env` at
@@ -106,7 +106,7 @@ pub mod fake {
 
         fn answer(&mut self, request: &HarnessRequest, payload: &Value, out: &mut Out) -> bool {
             // A reply of an id that two calls await could answer either: none is written.
-            if self.requests.reply(request.instance) {
+            if self.requests.reply(request.instance).is_some() {
                 out.write(line(json!({"t": "answer", "req": request.id, "instance": request.instance, "payload": payload})));
             }
             self.replies
@@ -175,8 +175,8 @@ pub mod fake {
                 // The model's output in that turn: its row, then the fact that it began.
                 "output" => return vec![Fact::Output(Event { kind: "message".into(), body: json!({"item": "o", "text": s("text")}) }), Fact::ModelOutput { turn: s("turn") }],
                 "request" => Fact::Request(Box::new(Asked {
-                    instance: self.requests.asked(id()),
-                    id: id(),
+                    instance: self.requests.asked(id(), ()),
+                    id: Some(id()),
                     turn: o("turn"),
                     kind: s("kind"),
                     item: None,

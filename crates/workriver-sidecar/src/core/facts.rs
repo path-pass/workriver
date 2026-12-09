@@ -254,7 +254,7 @@ impl Core {
         }
         let row = self.tx.rows.last().expect("the request's row").clone();
         let pending = super::pending_of(&row).expect("a request row reads back");
-        self.open.insert(seq, Open { instance: asked.instance, harness_id: asked.id, kind: asked.kind, options: asked.options, pending, answer: None, holds: asked.holds, expires });
+        self.open.insert(seq, Open { instance: asked.instance, harness_id: asked.id, options: asked.options, pending, answer: None, holds: asked.holds, expires });
         // The timer wakes the core at the instant: it counts from this input's time.
         if let (Some(d), Some(_)) = (limit, expires) {
             self.effects.push(super::Effect::SetTimer(super::Timer::Request(seq), d));

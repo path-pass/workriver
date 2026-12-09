@@ -73,6 +73,9 @@ pub struct Got {
     pub ended: bool,
 }
 
+/// The test's change to a call on its way to the binary ([`Product::rewrite`]).
+pub type Rewrite = Option<Box<dyn Fn(&mut Value)>>;
+
 /// One generation of the product on the real binary.
 pub struct Product {
     pub rig: Rig,
@@ -89,12 +92,23 @@ pub struct Product {
     lines: Option<Receiver<Result<Vec<u8>, String>>>,
     readers: Vec<std::thread::JoinHandle<()>>,
     faults: Vec<String>,
+    /// The test's own change to a call before it reaches the binary (the product's write is
+    /// kept in `got.written` as it was made): for a case whose given is a use case's that the
+    /// product's own call cannot make (a reviewer of `user`, 14.1.3 rows 6 and 7). Never the
+    /// product's.
+    pub rewrite: Rewrite,
 }
 
 impl Product {
     /// The product of `launch` on `file`, connected: it has started the binary and written its
     /// handshake.
     pub fn start(case: &Case, home: &Home, launch: Launch, file: &Path) -> Product {
+        Product::start_with(case, home, launch, file, None)
+    }
+
+    /// The same, with the test's change to each call before it reaches the binary
+    /// ([`Product::rewrite`]): set before the handshake is written.
+    pub fn start_with(case: &Case, home: &Home, launch: Launch, file: &Path, rewrite: Rewrite) -> Product {
         let env = environment(launch.generation);
         let adapter = Box::new(Codex::new(&launch, &env));
         let rig = Rig::adapted(file, launch, adapter);
@@ -112,6 +126,7 @@ impl Product {
             lines: None,
             readers: Vec::new(),
             faults: Vec::new(),
+            rewrite,
         };
         p.input(Input::Connected);
         p.input(Input::Frame(FromDaemon::Give { deliveries: vec![] }));
@@ -134,7 +149,13 @@ impl Product {
                         self.got.sent.push(f);
                         self.got.sent_at.push(self.got.lines.len());
                     }
-                    Effect::Write { bytes, .. } => self.write(&bytes),
+                    // Written whole when this returns: the host's writer then reports it (4.5).
+                    Effect::Write { bytes, entry } => {
+                        self.write(&bytes);
+                        if let Some(entry) = entry {
+                            due.push_back(Input::Written { entry });
+                        }
+                    }
                     Effect::StartHarness(cmd) => due.push_back(self.spawn(&cmd)),
                     Effect::SetTimer(Timer::Minute, _) => self.minutes += 1,
                     Effect::SetTimer(t @ (Timer::Flush | Timer::Head), _) => due.push_back(Input::Timer(t)),
@@ -157,9 +178,20 @@ impl Product {
         let text = String::from_utf8_lossy(bytes);
         self.rec.line("out", text.trim_end());
         self.got.at.push(self.got.lines.len());
-        self.got.written.push(serde_json::from_slice(bytes).unwrap_or_else(|e| broken(format!("the product wrote a line that is not JSON: {e}"))));
+        let made: Value = serde_json::from_slice(bytes).unwrap_or_else(|e| broken(format!("the product wrote a line that is not JSON: {e}")));
+        let sent = match &self.rewrite {
+            Some(f) => {
+                let mut v = made.clone();
+                f(&mut v);
+                let mut b = v.to_string().into_bytes();
+                b.push(b'\n');
+                b
+            }
+            None => bytes.to_vec(),
+        };
+        self.got.written.push(made);
         let Some(s) = self.stdin.as_mut() else { broken(format!("a write with the harness's input closed: {text}")) };
-        if let Err(e) = s.write_all(bytes).and_then(|_| s.flush()) {
+        if let Err(e) = s.write_all(&sent).and_then(|_| s.flush()) {
             broken(format!("the write of {text}: {e}"));
         }
     }
