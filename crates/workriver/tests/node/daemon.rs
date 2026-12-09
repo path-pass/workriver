@@ -163,7 +163,7 @@ impl T {
     pub fn new() -> T {
         let kept = Keeper::new();
         let n = &kept.w.n;
-        let d: &'static Deliveries<'static, Sqlite> = Box::leak(Box::new(Deliveries { b: n.b, chat: n.chat, things: kept.things, notices: kept.notices, facts: n.stand }));
+        let d: &'static Deliveries<'static, Sqlite> = Box::leak(Box::new(Deliveries { b: n.b, chat: n.chat, things: kept.things, notices: kept.notices, facts: n.access }));
         let k: &'static Keeper = Box::leak(Box::new(kept));
         let crew: &'static Crew = Box::leak(Box::new(k.crew()));
         let m: &'static Machine = Box::leak(Box::default());
@@ -211,7 +211,7 @@ impl T {
 
     pub fn ag(&self) -> Agents<'_, Sqlite> {
         let n = &self.k.w.n;
-        Agents { b: n.b, here: &self.k.w.here, data: n.dir.path(), runtime: self.m, chat: n.chat, others: n.stand, delivery: self.d }
+        Agents { b: n.b, here: &self.k.w.here, data: n.dir.path(), runtime: self.m, chat: n.chat, delivery: self.d }
     }
 
     pub fn x(&self) -> AgentId {

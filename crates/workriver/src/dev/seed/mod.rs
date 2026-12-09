@@ -40,14 +40,13 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, anyhow, bail};
 use fastrand::Rng;
-use workriver_chat::{Addressee, Channel, Chat, Place, Quiet, Reader, Recipient};
+use workriver_chat::{Addressee, Channel, Chat, Place, Quiet, Recipient};
 use workriver_store::Sqlite;
 use workriver_unit::Backend;
 
-use super::stand::Stand;
 use crate::access::chat::Routed;
 use crate::access::{self, AgentRef, Bound, Caller, Connection, Standing};
-use crate::agents::{self, Agent, AgentState, AgentThings, By, RoleScope, Start};
+use crate::agents::{self, AccessFacts, Agent, AgentState, AgentThings, By, RoleScope, Start, WorkFacts};
 use crate::delivery::{self, ChatNotices, Deliveries, New, Order, Origin, Sender, State as DState, Statement};
 use crate::ids::{AgentId, IntentId, LineId, MachineId, ProjectId, RepositoryId, TaskId, ThingId};
 use crate::merges::{self, Merges, Way};
@@ -94,7 +93,8 @@ struct Mach {
     root: PathBuf,
     b: &'static Sqlite,
     chat: &'static Chat<Sqlite>,
-    stand: &'static Stand,
+    facts: &'static AccessFacts<'static, Sqlite>,
+    others: &'static WorkFacts<'static, Sqlite>,
     here: &'static Here,
     posts: &'static work::ChatPosts<'static, Sqlite>,
     merge_posts: &'static merges::ChatPosts<'static, Sqlite>,
@@ -117,15 +117,16 @@ impl Mach {
         // them; another machine's are under a made-up one, the same in every run and nobody's
         // path (nothing starts them here).
         let root = if first { data.to_path_buf() } else { Path::new("/srv/workriver").join(name) };
-        let stand: &'static Stand = leak(Stand::new(b, leak(Reader::<Sqlite>::reader(std::sync::Arc::clone(&shared), team_of)), root.clone()));
+        let facts: &'static AccessFacts<'static, Sqlite> = leak(AccessFacts { b });
         let here: &'static Here = leak(Here { me: me.clone() });
         let things: &'static AgentThings<'static, Sqlite> = leak(AgentThings { b });
-        let chat: &'static Chat<Sqlite> = leak(Chat::<Sqlite>::new(shared, team_of, delivery::deliverer(b, things, stand)));
-        let notices = leak(ChatNotices { b, chat, facts: stand, things });
-        let deliveries = leak(Deliveries { b, chat, things, notices, facts: stand });
+        let chat: &'static Chat<Sqlite> = leak(Chat::<Sqlite>::new(shared, team_of, delivery::deliverer(b, things, facts)));
+        let notices = leak(ChatNotices { b, chat, facts, things });
+        let deliveries = leak(Deliveries { b, chat, things, notices, facts });
+        let others: &'static WorkFacts<'static, Sqlite> = leak(WorkFacts { b, chat, data: leak(root.clone()) });
         let posts = leak(work::ChatPosts { b, chat });
         let merge_posts = leak(merges::ChatPosts { b, chat });
-        Ok(Mach { me, name, data: data.to_path_buf(), root, b, chat, stand, here, posts, merge_posts, deliveries })
+        Ok(Mach { me, name, data: data.to_path_buf(), root, b, chat, facts, others, here, posts, merge_posts, deliveries })
     }
 
     /// A message posted in the caller's unit, as a route posts one; chat writes its delivery
@@ -136,7 +137,7 @@ impl Mach {
     }
 
     fn work(&self) -> Work<'_, Sqlite> {
-        Work { b: self.b, here: self.here, others: self.stand, posts: self.posts }
+        Work { b: self.b, here: self.here, others: self.others, posts: self.posts }
     }
 
     fn merges(&self) -> Merges<'_, Sqlite> {
@@ -148,7 +149,7 @@ impl Mach {
         let bound = Bound::Agent { agent: a.id.clone(), generation: a.generation };
         let secret = self.b.write(|u| access::issue(self.b, u, &bound)).map_err(|e| anyhow!("a token for {}: {e}", a.id))?;
         let cred = access::authenticate(self.b, secret.expose()).map_err(|e| anyhow!("{e}"))?;
-        Ok(Caller::new(cred, Connection::default(), self.stand))
+        Ok(Caller::new(cred, Connection::default(), self.facts))
     }
 
     fn agent(&self, id: &AgentId) -> anyhow::Result<Agent> {
@@ -286,7 +287,7 @@ fn count(b: &Sqlite) -> anyhow::Result<Vec<(String, i64)>> {
 }
 
 fn generate(data: &Path, me: MachineId, p: Profile, seed: u64, at: SystemTime) -> anyhow::Result<(Profile, usize, usize, Vec<(String, i64)>, Spent)> {
-    let shared = std::sync::Arc::new(Sqlite::open(&data.join("workriver.sqlite"), &super::schema()).context("the store cannot be opened")?);
+    let shared = std::sync::Arc::new(Sqlite::open(&data.join("workriver.sqlite"), &crate::node::schema()).context("the store cannot be opened")?);
     // The seeded clock on the store's one write connection.
     shared.write(|u| super::clock::install(u.conn()).map_err(workriver_store::fault))?;
     let mut machines = Vec::new();
@@ -296,7 +297,7 @@ fn generate(data: &Path, me: MachineId, p: Profile, seed: u64, at: SystemTime) -
     }
     let a = &machines[0];
     let secret = m("the user's standing", access::standing(a.b, Standing::User))?;
-    let user = Caller::new(m("the user", access::authenticate(a.b, secret.expose()))?, Connection::default(), a.stand);
+    let user = Caller::new(m("the user", access::authenticate(a.b, secret.expose()))?, Connection::default(), a.facts);
     let mut g = Gen { seed, r: Rng::with_seed(seed), machines, user, projects: Vec::new(), now: at, output_files: 0, output_rows: 0, blind_done: Vec::new(), spent: Spent::default(), p, pace: 60.0, live_workers: 0, held: false };
     g.setup()?;
     g.intents()?;
@@ -822,7 +823,7 @@ impl Gen {
     fn chatter(&mut self, plan: &Plan, x: usize, intent: &IntentId, tl: &Member, workers: &[Member]) -> anyhow::Result<()> {
         let thread_root = if plan.thread > 0 {
             let mx = &self.machines[x];
-            let tasks = mx.b.read(|v| work::tasks(mx.b, v, mx.stand, &tl.c, intent)).map_err(|e| anyhow!("{e}"))?;
+            let tasks = mx.b.read(|v| work::tasks(mx.b, v, mx.others, &tl.c, intent)).map_err(|e| anyhow!("{e}"))?;
             tasks.first().map(|t| t.task.thread_root.clone())
         } else {
             None

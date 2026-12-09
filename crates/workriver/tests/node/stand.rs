@@ -1,7 +1,6 @@
-//! The tests' helpers over the stand-ins for the modules not built yet
-//! (`workriver::dev::stand`, moved there so the development daemon has them too): set an
-//! agent's row up through `agents::dev`, the one writer of agents' rows in any state, and
-//! its close's row through `delivery::dev`; set the stand-ins' flags; read what chat stored.
+//! The tests' helpers over the modules as `node` wires them: set an agent's row up through
+//! `agents::dev`, the one writer of agents' rows in any state, and its close's row through
+//! `delivery::dev`; read what chat stored.
 
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -14,7 +13,7 @@ use workriver::merges::Merges;
 use workriver::projects::{Here, Model};
 use workriver::work::{AgentFacts, Life, Work};
 use workriver_store::rusqlite::{self, Result as SqlResult};
-use workriver_store::{Sqlite, fault};
+use workriver_store::Sqlite;
 use workriver_unit::{Backend, Fault};
 
 use super::{Calling, Node};
@@ -63,17 +62,17 @@ impl Node {
     /// `work` as `node` will put it together: posting through chat, the modules not built
     /// yet stood in.
     pub fn work<'a>(&'a self, here: &'a Here) -> Work<'a, Sqlite> {
-        Work { b: self.b, here, others: self.stand, posts: self.posts }
+        Work { b: self.b, here, others: self.others, posts: self.posts }
     }
 
     pub fn merges<'a>(&'a self, here: &'a Here) -> Merges<'a, Sqlite> {
         Merges { b: self.b, here, posts: self.merge_posts }
     }
 
-    /// The user's caller, bound with the stand-ins' facts.
+    /// The user's caller, bound with `agents`' facts.
     pub fn user_of(&self) -> Calling {
         let secret = workriver::access::standing(self.b, workriver::access::Standing::User).unwrap();
-        Caller::new(workriver::access::authenticate(self.b, secret.expose()).unwrap(), Connection::default(), self.stand)
+        Caller::new(workriver::access::authenticate(self.b, secret.expose()).unwrap(), Connection::default(), self.access)
     }
 
     /// Writes an agent's row, idle, through `agents::dev` (on another machine: as that
@@ -160,11 +159,11 @@ impl Node {
         self.b.write(|u| agents::dev::put_agent(self.b, u, a)).unwrap();
     }
 
-    /// An agent's caller from a real token, bound with the stand-ins' facts (its row and
+    /// An agent's caller from a real token, bound with `agents`' facts (its row and
     /// blind review as they are when the call binds).
     pub fn caller_of(&self, a: &AgentRef) -> Calling {
         let row = self.stand_agent(&a.id);
-        Caller::new(workriver::access::authenticate(self.b, &self.agent_token(&row)).unwrap(), Connection::default(), self.stand)
+        Caller::new(workriver::access::authenticate(self.b, &self.agent_token(&row)).unwrap(), Connection::default(), self.access)
     }
 
     /// The agent's row as `agents` holds it now.
@@ -308,8 +307,4 @@ impl Node {
         self.b.read(|v| agents::facts_of(self.b, v, intent)).unwrap().into_iter().filter(|a| a.agent.role == Role::Teamlead).map(|a| (a.agent.id, a.agent.generation, a.life)).collect()
     }
 
-    /// A write to the stand-ins' local tables, in a unit of this machine.
-    fn local(&self, sql: &str, args: &[&dyn rusqlite::ToSql]) {
-        self.b.write(|u| u.conn().execute(sql, args).map_err(fault)).unwrap();
-    }
 }

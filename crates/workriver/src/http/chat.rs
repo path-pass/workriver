@@ -284,7 +284,7 @@ async fn write(State(e): State<Arc<Entry>>, called: Called, b: Bytes) -> Answer 
     let draft = p.draft.map(|d| id(&d, DraftId::parse, "draft id")).transpose()?;
     let post = inputs::Post { place, to, text: p.text, draft };
     blocking(move || {
-        let m = inputs::post(e.parts.b, &e.parts.chat, &called.caller, &post)?;
+        let m = inputs::post(e.parts.b, e.parts.chat, &called.caller, &post)?;
         message_now(&e, &called, &m)
     })
     .await
@@ -294,7 +294,7 @@ async fn write(State(e): State<Arc<Entry>>, called: Called, b: Bytes) -> Answer 
 async fn take_back(State(e): State<Arc<Entry>>, called: Called, Path(m): Path<String>) -> Answer {
     let m = id(&m, MessageId::parse, "message id")?;
     blocking(move || {
-        inputs::take_back(e.parts.b, &e.parts.chat, &called.caller, &m)?;
+        inputs::take_back(e.parts.b, e.parts.chat, &called.caller, &m)?;
         message_now(&e, &called, &m)
     })
     .await

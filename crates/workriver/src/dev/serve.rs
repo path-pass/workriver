@@ -1,7 +1,6 @@
 //! `workriver-next serve --data <dir> --port <n>` (page.md 21.3, A0): `node` put together with
 //! the real runtime, whose sidecars run this executable with the fake adapter and the fake
-//! harness, the only harness this machine has; until A2 `node` is given the stand-ins of
-//! [`super::stand`] for `inputs` and `sync`.
+//! harness, the only harness this machine has.
 //!
 //! Rule 2's order (page.md 21.2): the executable checks its environment first (the user's
 //! marker, no agent's token: [`super::user::here`]); then the directory and its lock, the
@@ -14,11 +13,10 @@ use std::sync::Arc;
 use anyhow::{Context, anyhow};
 use workriver_unit::Backend;
 
-use super::stand::Stand;
 use crate::agents::sidecars::Sidecars;
 use crate::agents::{self, Detected, Timings};
-use crate::node::{Node, Opened, Settings, Unbuilt};
-use crate::projects::{self, Here};
+use crate::node::{Node, Opened, Settings};
+use crate::projects;
 
 /// What `serve` does first, as a process, before it starts a thread or another process (rule
 /// 2 point 3; client.md 3): the environment checked to be the user's ([`super::user::here`]),
@@ -63,11 +61,6 @@ pub fn open(data: &Path, port: u16) -> anyhow::Result<(Opened, super::Held)> {
     let exe = std::env::current_exe().context("this executable cannot be named")?;
     let opened = Node::open(
         Settings { data: data.to_path_buf(), port, me: me.clone(), timings: Timings::default(), before_listening: Some(super::user::before_listening(data.to_path_buf())) },
-        super::schema(),
-        |b, chat| {
-            let st: &'static Stand = Box::leak(Box::new(Stand::new(b, chat, data.to_path_buf())));
-            Unbuilt { others: st, work: st, here: Here { me: me.clone() } }
-        },
         // The sidecars are told the port `node` bound (0 included: it binds once, after the
         // user's token exists).
         |h, port| Arc::new(Sidecars::new(super::sidecar_settings(data, port, &exe, tag), h.clone())),

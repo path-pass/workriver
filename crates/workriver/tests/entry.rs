@@ -1205,7 +1205,7 @@ fn each_response_with_parts_is_read_whole_by_each_principal() {
     let t = fx.blind_task.as_str();
     let full = ok(get(s.port, &format!("/api/tasks/{t}"), &user));
     let mine = ok(get(s.port, &format!("/api/tasks/{t}"), &fx.blind));
-    let expected = fx.w.n.b.read(|v| workriver::work::show_task(fx.w.n.b, v, fx.w.n.stand, &fx.blind_caller, &fx.blind_task)).unwrap();
+    let expected = fx.w.n.b.read(|v| workriver::work::show_task(fx.w.n.b, v, fx.w.n.others, &fx.blind_caller, &fx.blind_task)).unwrap();
     assert_eq!(mine["task"]["after"].as_array().unwrap().len(), expected.after.len());
     assert_eq!(keys(&mine["task"]), keys(&full["task"]));
     assert_eq!(get(s.port, &format!("/api/tasks/{}", fx.implement.as_str()), &fx.blind).status, 403);

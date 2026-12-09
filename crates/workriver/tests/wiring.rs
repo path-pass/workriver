@@ -36,8 +36,8 @@ fn user_scope(w: &World) -> Scope {
 /// the view or unit of the call it makes: from the agent's row and the blind review that row
 /// names, read there (chat.md 5).
 fn target_in(w: &World, v: &View<'_>, agent: &AgentId) -> Result<(Scope, u32), Error> {
-    let row = Others::agent(w.n.stand, v, agent)?.expect("the agent's row");
-    let blind = Facts::blind(w.n.stand, v, agent)?.here_or(|w| Error::Missing(w.into()))?;
+    let row = Others::agent(w.n.others, v, agent)?.expect("the agent's row");
+    let blind = Facts::blind(w.n.access, v, agent)?.here_or(|w| Error::Missing(w.into()))?;
     Ok((chat::scope_of(&row.agent, blind.as_ref())?, row.agent.generation))
 }
 
@@ -70,7 +70,7 @@ fn replies(w: &World, intent: &IntentId, root: &MessageId) -> Vec<Message> {
 }
 
 fn detail(w: &World, id: &TaskId) -> TaskDetail {
-    w.n.b.read(|v| work::show_task(w.n.b, v, w.n.stand, &w.user, id)).unwrap()
+    w.n.b.read(|v| work::show_task(w.n.b, v, w.n.others, &w.user, id)).unwrap()
 }
 
 fn task(w: &World, id: &TaskId) -> Task {
@@ -335,7 +335,7 @@ fn a_team_s_handoff_is_a_notice_to_the_manager_showing_its_team_and_work_reads_b
     let _ = w.work().start_task(&wc, &id).unwrap();
     let _ = w.work().deliver(&wc, &id, &note(&long)).unwrap();
     let beginning = (1..=12).map(|i| format!("line {i} of a long delivery note")).collect::<Vec<_>>().join("\n");
-    let listed = w.n.b.read(|v| work::tasks(w.n.b, v, w.n.stand, &t.tl, &t.intent)).unwrap();
+    let listed = w.n.b.read(|v| work::tasks(w.n.b, v, w.n.others, &t.tl, &t.intent)).unwrap();
     assert_eq!(listed.iter().map(|d| d.delivery_note.clone()).collect::<Vec<_>>(), vec![Some(beginning.clone())]);
 
     w.n.set_life(&worker.id, "closed", false);

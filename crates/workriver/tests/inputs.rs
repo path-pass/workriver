@@ -194,7 +194,7 @@ fn a_card_shows_its_request_to_whom_r10_allows_and_to_another_worker_its_kind_an
                 let p = caller.principal(v)?;
                 let scope = workriver::access::chat::scope(&p)?;
                 let m = w.n.chat.full(v, &scope, card.clone()).map_err(|e| Error::Fault(workriver_unit::Fault::new(workriver_unit::FaultKind::Refused, e.to_string())))?;
-                workriver::views::messages(w.n.b, v, w.n.stand, caller, vec![m])
+                workriver::views::messages(w.n.b, v, w.n.others, caller, vec![m])
             })
             .unwrap()
             .remove(0)
@@ -234,7 +234,7 @@ fn gate_written(w: &World, gate: &TaskId) -> (i64, i64, i64) {
 }
 
 fn task_now(w: &World, id: &TaskId) -> workriver::work::Task {
-    w.n.b.read(|v| Ok::<_, Error>(workriver::work::show_task(w.n.b, v, w.n.stand, &w.user, id))).unwrap().unwrap().task
+    w.n.b.read(|v| Ok::<_, Error>(workriver::work::show_task(w.n.b, v, w.n.others, &w.user, id))).unwrap().unwrap().task
 }
 
 #[test]
@@ -348,7 +348,7 @@ fn r24_a_gate_s_answers_are_shown_to_the_user_alone() {
     let gate = waiting_gate(w, &c.t);
     let first = answer_gate(w, &w.user, &gate, Verdict::Pass).unwrap();
     let second = answer_gate(w, &w.user, &gate, Verdict::Fail("again".into())).unwrap();
-    let parts = |by: &Calling| w.n.b.read(|v| Ok::<_, Error>(workriver::views::task(w.n.b, v, w.n.stand, by, &gate))).unwrap().unwrap();
+    let parts = |by: &Calling| w.n.b.read(|v| Ok::<_, Error>(workriver::views::task(w.n.b, v, w.n.others, by, &gate))).unwrap().unwrap();
     assert_eq!(parts(&w.user).answers, Some(vec![first.clone(), second]), "in the order written");
     for (who, by) in [("the manager", &w.mc), ("the teamlead", &c.t.tl), ("a worker of the intent", &c.xc)] {
         let p = parts(by);
@@ -362,7 +362,7 @@ fn r24_a_gate_s_answers_are_shown_to_the_user_alone() {
                 let p = by.principal(v)?;
                 let scope = workriver::access::chat::scope(&p)?;
                 let m = w.n.chat.full(v, &scope, card.clone()).map_err(|e| Error::Fault(workriver_unit::Fault::new(workriver_unit::FaultKind::Refused, e.to_string())))?;
-                workriver::views::messages(w.n.b, v, w.n.stand, by, vec![m])
+                workriver::views::messages(w.n.b, v, w.n.others, by, vec![m])
             })
             .unwrap()
             .remove(0)

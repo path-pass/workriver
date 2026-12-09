@@ -103,11 +103,72 @@ pub const SECOND_REMINDER: Duration = Duration::from_secs(30 * 60);
 /// (runtime.md 12.2; two-way: N2 sets it).
 pub const OBSERVE_AGAIN: Duration = Duration::from_secs(30);
 
-/// What `agents` needs of modules not built yet, in the operation's view or unit.
-pub trait Others<B: Backend>: Send + Sync {
-    /// `work` and `inputs`: the agent waits on the user: a gate of its task is waiting, or
-    /// an approval of it is pending (runtime.md 6).
-    fn waits_on_user(&self, view: &B::View<'_>, agent: &AgentId) -> Result<bool, Fault>;
+/// The agent waits on the user (runtime.md 6): an approval of it is pending (`inputs`), or a
+/// gate its held task depends on waits (`work`).
+fn waits_on_user<B: InputsStore + WorkStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Result<bool, Fault> {
+    Ok(inputs::pending_of(b, view, agent)? || work::waits_on_gate(b, view, agent)?)
+}
+
+/// What `work` asks of `agents` and chat (`work::Others`): `work` does not depend on `agents`,
+/// so `node` hands it this. Its agents are claimed on the machine their intent is delegated to,
+/// working under `data`.
+pub struct WorkFacts<'a, B: ChatStore> {
+    pub b: &'a B,
+    pub chat: &'a Chat<B>,
+    pub data: &'a Path,
+}
+
+impl<B: AgentsStore + AccessStore + WorkStore + DeliveryStore + ChatStore> work::Others<B> for WorkFacts<'_, B> {
+    fn agent(&self, view: &B::View<'_>, id: &AgentId) -> Result<Option<AgentFacts>, Fault> {
+        facts(self.b, view, id)
+    }
+
+    fn agents_of(&self, view: &B::View<'_>, intent: &IntentId) -> Result<Vec<AgentFacts>, Fault> {
+        facts_of(self.b, view, intent)
+    }
+
+    fn teamlead(&self, view: &B::View<'_>, project: &ProjectId, intent: &IntentId) -> Result<AgentFacts, Fault> {
+        role_facts(self.b, view, project, Some(intent))
+    }
+
+    fn pending_approval(&self, view: &B::View<'_>, intent: &IntentId) -> Result<bool, Fault> {
+        inputs::pending_in(self.b, view, intent)
+    }
+
+    fn texts(&self, view: &B::View<'_>, scope: &Scope, messages: &[MessageId]) -> Result<Vec<(MessageId, String)>, Fault> {
+        let mut out = Vec::new();
+        for batch in messages.chunks(workriver_chat::MOST_PER_PAGE as usize) {
+            match self.chat.beginnings(view, scope, batch) {
+                Ok(got) => out.extend(got.into_iter().map(|m| (m.id, m.text))),
+                Err(workriver_chat::Error::Refused(r)) => return Err(Fault::new(FaultKind::Refused, r.to_string())),
+                Err(workriver_chat::Error::Fault(f)) => return Err(f),
+            }
+        }
+        Ok(out)
+    }
+
+    fn claim_teamlead(&self, unit: &mut B::Unit<'_>, project: &ProjectId, intent: &IntentId, lead: &Model) -> Result<AgentId, Fault> {
+        let machine = delegated_to(self.b, unit, intent)?;
+        claim_teamlead(self.b, unit, &machine, self.data, project, intent, lead)
+    }
+
+    fn make_teamlead(&self, unit: &mut B::Unit<'_>, project: &ProjectId, intent: &IntentId) -> Result<AgentId, Fault> {
+        make_role(self.b, unit, project, NewRole::Teamlead(intent))
+    }
+
+    fn claim_worker(&self, unit: &mut B::Unit<'_>, row: &access::Row, project: &ProjectId, intent: &IntentId, new: &NewWorker, by: &AgentId, blind: &TaskId) -> Result<AgentId, Error> {
+        let machine = delegated_to(self.b, unit, intent)?;
+        claim_worker(self.b, unit, &machine, self.data, row, project, intent, new, by, Some(blind))
+    }
+}
+
+/// The machine an intent's agents run on: the one it is delegated to (data.md 2), not the
+/// machine of the daemon that claims them. Both callers establish the delegation in the same
+/// unit before they claim an agent.
+fn delegated_to<B: WorkStore>(b: &B, unit: &B::Unit<'_>, intent: &IntentId) -> Result<MachineId, Fault> {
+    work::intent(b, B::view(unit), intent)?
+        .and_then(|row| row.machine)
+        .ok_or_else(|| Fault::new(FaultKind::Broken, format!("intent {intent}, whose agent is claimed, is delegated to no machine")))
 }
 
 /// The delivery module's seam over `agents`' rows and what `inputs` holds: an answer's
@@ -182,7 +243,6 @@ pub struct Agents<'a, B: ChatStore> {
     pub data: &'a Path,
     pub runtime: &'a dyn Runtime,
     pub chat: &'a Chat<B>,
-    pub others: &'a dyn Others<B>,
     /// The delivery module, over [`AgentThings`] of this machine.
     pub delivery: &'a Deliveries<'a, B>,
 }
@@ -1239,7 +1299,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     /// none: to it, then to the manager. A worker holding none: to its teamlead, to close it.
     /// Read again in the unit that sends one, so all of it is checked there too.
     fn plan(&self, view: &B::View<'_>, a: &Agent) -> Result<Vec<Due>, Error> {
-        if a.unusable_reason.is_some() || closes(self.b, view, a)?.closed() || self.others.waits_on_user(view, &a.id)? || self.team_stopped(view, a)? {
+        if a.unusable_reason.is_some() || closes(self.b, view, a)?.closed() || waits_on_user(self.b, view, &a.id)? || self.team_stopped(view, a)? {
             return Ok(Vec::new());
         }
         let Some(intent) = a.intent() else { return Ok(Vec::new()) };

@@ -504,7 +504,7 @@ fn a_blind_worker_whose_task_is_not_here_yet_is_not_yet_never_an_ordinary_worker
     let k = Keeper::new();
     let c = k.crew();
     let (reviewer, review) = blind_reviewer(&k, &c);
-    let blind = |k: &Keeper| k.w.n.b.read(|v| Facts::blind(k.w.n.stand, v, &reviewer)).unwrap();
+    let blind = |k: &Keeper| k.w.n.b.read(|v| Facts::blind(k.w.n.access, v, &reviewer)).unwrap();
     assert!(matches!(blind(&k), workriver_unit::Read::Here(Some(t)) if t.task == review));
     set_row(&k, "task", review.as_str(), false);
     assert!(matches!(blind(&k), workriver_unit::Read::NotHere(_)), "the binding is not yet, never an ordinary worker's scope");
@@ -527,7 +527,7 @@ fn a_blind_task_an_agent_s_row_names_that_is_here_and_not_blind_is_a_fault() {
     let c = k.crew();
     let (reviewer, review) = blind_reviewer(&k, &c);
     k.w.n.raw().execute("UPDATE task SET blind = 0 WHERE id = ?1", [review.as_str()]).unwrap();
-    let r = k.w.n.b.read(|v| Facts::blind(k.w.n.stand, v, &reviewer));
+    let r = k.w.n.b.read(|v| Facts::blind(k.w.n.access, v, &reviewer));
     assert!(r.is_err(), "here and wrong: a fault, never 'not yet': {r:?}");
     let r = k.try_post(&c.team.intent, None, Who::System, Recipient::Agent(reviewer.clone()), "to it");
     assert!(matches!(r, Err(workriver::access::Error::Fault(_))), "{r:?}");
@@ -540,6 +540,6 @@ fn a_task_marked_blind_that_is_not_a_review_is_a_fault() {
     let c = k.crew();
     let (reviewer, review) = blind_reviewer(&k, &c);
     k.w.n.raw().execute("UPDATE task SET kind = 'implement' WHERE id = ?1", [review.as_str()]).unwrap();
-    let r = k.w.n.b.read(|v| Facts::blind(k.w.n.stand, v, &reviewer));
+    let r = k.w.n.b.read(|v| Facts::blind(k.w.n.access, v, &reviewer));
     assert!(r.is_err(), "a blind task is a review that is blind: {r:?}");
 }

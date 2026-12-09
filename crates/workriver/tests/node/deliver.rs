@@ -68,8 +68,8 @@ impl Keeper {
     /// `delivery` over a world the caller made.
     pub fn over(w: World) -> Keeper {
         let things: &'static Armed = Box::leak(Box::new(Armed { things: AgentThings { b: w.n.b }, panics: Panics::default() }));
-        let notices = Box::leak(Box::new(delivery::ChatNotices { b: w.n.b, chat: w.n.chat, facts: w.n.stand, things }));
-        let d: &'static Deliveries<'static, Sqlite> = Box::leak(Box::new(Deliveries { b: w.n.b, chat: w.n.chat, things, notices, facts: w.n.stand }));
+        let notices = Box::leak(Box::new(delivery::ChatNotices { b: w.n.b, chat: w.n.chat, facts: w.n.access, things }));
+        let d: &'static Deliveries<'static, Sqlite> = Box::leak(Box::new(Deliveries { b: w.n.b, chat: w.n.chat, things, notices, facts: w.n.access }));
         let told = Arc::new(Mutex::new(BTreeSet::new()));
         let t = Arc::clone(&told);
         d.on_given(Box::new(move |things| t.lock().unwrap().extend(things)));
@@ -102,7 +102,7 @@ impl Keeper {
     }
 
     pub fn d(&self) -> Deliveries<'_, Sqlite> {
-        Deliveries { b: self.w.n.b, chat: self.w.n.chat, things: self.things, notices: self.notices, facts: self.w.n.stand }
+        Deliveries { b: self.w.n.b, chat: self.w.n.chat, things: self.things, notices: self.notices, facts: self.w.n.access }
     }
 }
 

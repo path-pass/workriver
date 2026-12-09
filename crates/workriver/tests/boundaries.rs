@@ -250,56 +250,38 @@ fn hub_is_found_in_any_name_that_holds_it() {
     }
 }
 
-/// The statements by which the next code deletes rows, each whole as it is written: what a
-/// process keeps of its own, not a record.
-const DELETES: &[&str] = &["DELETE FROM stand_flag WHERE name = ?1"];
-
-/// Each `DELETE FROM` in `text`, in any case and spacing, that is not one of [`DELETES`]: its
-/// statement from the verb to the end of its string literal, so that a batch which follows a
-/// listed statement with another is not that statement.
-fn deletes_refused(text: &str) -> Vec<String> {
+/// Each `DELETE FROM` in `text`, in any case and spacing: its statement from the verb to the
+/// end of its string literal.
+fn deletes(text: &str) -> Vec<String> {
     let lower = text.to_ascii_lowercase();
     let mut out = Vec::new();
     for (at, _) in lower.match_indices("delete") {
         if lower[..at].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_') || !lower[at + "delete".len()..].trim_start().starts_with("from") {
             continue;
         }
-        let statement = &text[at..at + text[at..].find('"').unwrap_or(text.len() - at)];
-        if !DELETES.contains(&statement) {
-            out.push(statement.to_string());
-        }
+        out.push(text[at..at + text[at..].find('"').unwrap_or(text.len() - at)].to_string());
     }
     out
 }
 
 /// data.md section 1: "A row ends by a state; none is deleted". The next code's SQL (its
-/// sources, not its tests, which make what they test with any statement) deletes only by the
-/// statements of [`DELETES`], each with its `WHERE`: SQLite does not call the update hook for
-/// a `DELETE` without one (the truncate optimization), so its commit would send no notice.
+/// sources, not its tests, which make what they test with any statement) deletes no row.
 #[test]
-fn the_next_code_deletes_only_by_its_listed_statements() {
+fn the_next_code_deletes_no_row() {
     let mut found = Vec::new();
     for (rel, text) in next_code(&root()) {
         if rel.split('/').any(|d| d == "tests") {
             continue;
         }
-        found.extend(deletes_refused(&text).into_iter().map(|d| format!("{rel}: {d}")));
+        found.extend(deletes(&text).into_iter().map(|d| format!("{rel}: {d}")));
     }
-    assert!(found.is_empty(), "rows deleted by a statement not listed:\n{}", found.join("\n"));
+    assert!(found.is_empty(), "rows deleted:\n{}", found.join("\n"));
 }
 
 #[test]
-fn a_delete_is_refused_unless_it_is_a_listed_statement_whole() {
-    assert!(deletes_refused("\"DELETE FROM stand_flag WHERE name = ?1\"").is_empty());
-    assert!(deletes_refused("if on { \"INSERT\" } else { \"DELETE FROM stand_flag WHERE name = ?1\" }").is_empty());
-    for refused in [
-        "\"DELETE FROM stand_flag; SELECT 1 WHERE 1\"",
-        "\"DELETE FROM stand_flag WHERE name = ?1; DELETE FROM stand_flag\"",
-        "\"DELETE FROM stand_flag\"",
-        "\"delete\n   from  delivery WHERE thing_id = ?1\"",
-        "format!(\"DELETE FROM {table} WHERE id = ?1\")",
-    ] {
-        assert!(!deletes_refused(refused).is_empty(), "{refused}");
+fn a_delete_is_found_in_any_case_and_spacing_and_prose_is_not_one() {
+    for found in ["\"DELETE FROM stand WHERE name = ?1\"", "\"delete\n   from  delivery WHERE thing_id = ?1\"", "format!(\"DELETE FROM {table} WHERE id = ?1\")"] {
+        assert_eq!(deletes(found).len(), 1, "{found}");
     }
-    assert!(deletes_refused("the rows a deleted from list, undelete from").is_empty());
+    assert!(deletes("the rows a deleted from list, undelete from").is_empty());
 }

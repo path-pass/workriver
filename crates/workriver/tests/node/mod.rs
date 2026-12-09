@@ -10,10 +10,10 @@ use std::sync::{Arc, Mutex};
 
 use tempfile::TempDir;
 use workriver::access::{self, AgentRef, AgentRow, BlindTask, Bound, Caller, Connection, Error, Facts, Principal, Role, Standing, Who};
-use workriver::agents::AgentThings;
+use workriver::agents::{AccessFacts, AgentThings, WorkFacts};
 use workriver::delivery;
 use workriver::ids::{AgentId, Fresh, IntentId, MachineId, MessageId, ProjectId};
-use workriver_chat::{Chat, Reader, TeamOf};
+use workriver_chat::{Chat, TeamOf};
 use workriver::projects::{self, Here, Machine, ProjectView, Repository, Todo};
 use workriver_store::rusqlite;
 use workriver_store::{Schema, Sqlite, View};
@@ -31,8 +31,6 @@ pub mod deliver;
 pub mod daemon;
 pub mod procs;
 
-pub use workriver::dev::stand::Stand;
-
 pub type Calling = Caller<'static, Sqlite>;
 
 /// The id of a message nobody posted. Only chat makes a message's id, so a test that needs
@@ -45,9 +43,9 @@ pub fn mid(s: &str) -> MachineId {
     MachineId::parse(s).unwrap()
 }
 
-/// The modules' schema as `node` puts it together, with the stand-ins' tables.
+/// The modules' schema as `node` puts it together.
 pub fn schema() -> Schema {
-    workriver::dev::schema()
+    workriver::node::schema()
 }
 
 /// What `agents` and `work` will answer for a binding, until they are built: the tests
@@ -105,13 +103,16 @@ impl TestFacts {
 
 pub struct Node {
     pub dir: TempDir,
-    /// Lives as long as the test, for the stand-ins that read through the modules.
     pub b: &'static Sqlite,
+    /// The node's data directory: its store's file is in it.
+    pub data: std::path::PathBuf,
     pub me: MachineId,
     /// Lives as long as the test: every caller of this node borrows it.
     pub facts: &'static TestFacts,
-    /// The stand-ins for the modules not built yet, over this node's database.
-    pub stand: &'static Stand,
+    /// `agents`' answers to `access`, as `node` gives them to every caller.
+    pub access: &'static AccessFacts<'static, Sqlite>,
+    /// What `work` asks of `agents` and chat, as `node` gives it.
+    pub others: &'static dyn workriver::work::Others<Sqlite>,
     /// Chat over this node's backend, with `work`'s `team_of`, as `node` puts it together: it
     /// writes each post's delivery row through `delivery`.
     pub chat: &'static Chat<Sqlite>,
@@ -148,24 +149,21 @@ impl Node {
         let me = mid(machine);
         let shared = Arc::new(Sqlite::open(&dir.path().join("workriver.sqlite"), &schema()).unwrap());
         let b: &'static Sqlite = Box::leak(Box::new(Arc::clone(&shared)));
-        let stand = Node::stand(b, Box::leak(Box::new(Reader::<Sqlite>::reader(Arc::clone(&shared), TEAM_OF))), dir.path());
-        // `delivery` as `node` puts it together.
+        // `delivery` and `work`'s facts as `node` puts them together.
+        let access: &'static AccessFacts<'static, Sqlite> = Box::leak(Box::new(AccessFacts { b }));
         let things: &'static AgentThings<'static, Sqlite> = Box::leak(Box::new(AgentThings { b }));
-        let chat: &'static Chat<Sqlite> = Box::leak(Box::new(Chat::<Sqlite>::new(shared, TEAM_OF, delivery::deliverer(b, things, stand))));
+        let chat: &'static Chat<Sqlite> = Box::leak(Box::new(Chat::<Sqlite>::new(shared, TEAM_OF, delivery::deliverer(b, things, access))));
+        let data = dir.path().to_path_buf();
+        let others: &'static WorkFacts<'static, Sqlite> = Box::leak(Box::new(WorkFacts { b, chat, data: Box::leak(data.clone().into_boxed_path()) }));
         let (posts, merge_posts) = posts(b, chat);
-        Node { dir, b, me, facts: Box::leak(Box::default()), stand, chat, posts, merge_posts }
+        Node { dir, b, data, me, facts: Box::leak(Box::default()), access, others, chat, posts, merge_posts }
     }
 
-    /// A node over a store another assembly opened (`workriver::node`'s, in the process
-    /// tests): its data directory, its store and chat, and the stand-in it was given.
-    pub fn over(dir: TempDir, me: MachineId, b: &'static Sqlite, chat: &'static Chat<Sqlite>, stand: &'static Stand) -> Node {
-        let (posts, merge_posts) = posts(b, chat);
-        Node { dir, b, me, facts: Box::leak(Box::default()), stand, chat, posts, merge_posts }
-    }
-
-    /// The stand-in for the modules not built yet, over a store, reading chat.
-    pub fn stand(b: &'static Sqlite, chat: &'static Reader<Sqlite>, data: &std::path::Path) -> &'static Stand {
-        Box::leak(Box::new(Stand::new(b, chat, data.to_path_buf())))
+    /// A node over the parts `workriver::node` put together (the process tests), with a
+    /// directory of its own for what the test keeps.
+    pub fn over(dir: TempDir, me: MachineId, parts: workriver::node::Parts) -> Node {
+        let (posts, merge_posts) = posts(parts.b, parts.chat);
+        Node { dir, b: parts.b, data: parts.data.to_path_buf(), me, facts: Box::leak(Box::default()), access: parts.facts, others: parts.work.others, chat: parts.chat, posts, merge_posts }
     }
 
     /// This machine as `here`.
@@ -212,7 +210,7 @@ impl Node {
 
     /// A second connection that writes behind the store's back: damage, as a test makes it.
     pub fn raw(&self) -> rusqlite::Connection {
-        rusqlite::Connection::open(self.stand.data.join("workriver.sqlite")).unwrap()
+        rusqlite::Connection::open(self.data.join("workriver.sqlite")).unwrap()
     }
 
     /// How many notices `projects` sends from now on.

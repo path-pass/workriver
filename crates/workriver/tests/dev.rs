@@ -190,7 +190,7 @@ fn one<T: rusqlite::types::FromSql>(c: &rusqlite::Connection, sql: &str) -> T {
 
 /// The store of a stopped data directory.
 fn open(data: &Path) -> Sqlite {
-    Sqlite::open(&data.join("workriver.sqlite"), &workriver::dev::schema()).unwrap()
+    Sqlite::open(&data.join("workriver.sqlite"), &workriver::node::schema()).unwrap()
 }
 
 fn user<'a>(b: &Sqlite, facts: &'a TestFacts) -> Caller<'a, Sqlite> {
@@ -606,8 +606,8 @@ fn records(c: &rusqlite::Connection) -> Vec<String> {
 
 /// The tables that are not the records the generator makes, and never were among those
 /// digested: the store's own (`meta`), a process's memory of its sidecars (positions), the
-/// tokens (secrets drawn at random) and the test stand's flags.
-const NOT_RECORDS: &[&str] = &["agent_position", "meta", "stand_flag", "token"];
+/// tokens (secrets drawn at random).
+const NOT_RECORDS: &[&str] = &["agent_position", "meta", "token"];
 
 /// What [`earlier_rows`] leaves out: the kinds of records the generator came to write after
 /// the rows it pins were made, and the columns added since. A slice that adds a kind adds

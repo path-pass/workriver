@@ -30,8 +30,7 @@ use workriver::agents::sidecars::{self, Attach, Authenticate, Bounds, Sidecars};
 use workriver::agents::{self, ActionId, AgentState, ChildId, Conn, Detected, Event, Fail, Handle, Killed, Launch, NewWorker, OBSERVE_AGAIN, Observed, Runtime, SweepTarget, Timings};
 use workriver::delivery::{Delivery, Kind, State, reason};
 use workriver::ids::{AgentId, IntentId, MessageId, ThingId};
-use workriver::node::{self as daemon_node, Opened, Settings, Unbuilt};
-use workriver::projects::Here;
+use workriver::node::{self as daemon_node, Opened, Settings};
 use workriver_chat::{Channel, Place, Places, Recipient, Scope, Who};
 use workriver_sidecar::launch::HarnessFile;
 use workriver_sidecar::protocol::{FromDaemon, PROTOCOL};
@@ -471,14 +470,12 @@ struct Up {
     opened: Opened,
     rt: Arc<Sidecars>,
     spy: Arc<Spy>,
-    stand: &'static node::Stand,
 }
 
 /// `node`'s assembly over `data`, with the real runtime starting this executable as the
 /// sidecar.
 fn open(data: &Path, port: u16, o: &Opts) -> anyhow::Result<Up> {
     let me = node::mid(node::A);
-    let mut stand = None;
     let mut rt = None;
     let spy = Arc::new(Spy::default());
     let mut command = vec![std::env::current_exe().unwrap().into_os_string(), "--host".into()];
@@ -489,12 +486,6 @@ fn open(data: &Path, port: u16, o: &Opts) -> anyhow::Result<Up> {
     let settings = sidecars::Settings { data: data.to_path_buf(), port, path: std::env::var("PATH").unwrap_or_default(), tag: "test".into(), command, bounds: Bounds { launch: o.launch, ..o.bounds } };
     let opened = daemon_node::Node::open(
         Settings { data: data.to_path_buf(), port, me: me.clone(), timings: Timings { observe_again: o.again, ..Timings::default() }, before_listening: None },
-        node::schema(),
-        |b, chat| {
-            let st = node::Node::stand(b, chat, data);
-            stand = Some(st);
-            Unbuilt { others: st, work: st, here: Here { me: me.clone() } }
-        },
         |h, _| {
             let r = Arc::new(Sidecars::new(settings, h.clone()));
             rt = Some(Arc::clone(&r));
@@ -502,7 +493,7 @@ fn open(data: &Path, port: u16, o: &Opts) -> anyhow::Result<Up> {
             Arc::new(Spied { inner: r, spy: Arc::clone(&spy), handle: h.clone() })
         },
     )?;
-    Ok(Up { opened, rt: rt.unwrap(), spy, stand: stand.unwrap() })
+    Ok(Up { opened, rt: rt.unwrap(), spy })
 }
 
 /// The ids a case needs, kept in the data directory for a daemon started on it again.
@@ -593,7 +584,7 @@ impl Case {
     /// will not open with again (a case whose daemon is started again has none).
     fn build(up: Up, data: PathBuf, port: u16, owner: Option<Owner>, moves: bool) -> Case {
         let parts = up.opened.parts();
-        let n = node::Node::over(tempfile::tempdir_in(&data).unwrap(), node::mid(node::A), parts.b, parts.chat, up.stand);
+        let n = node::Node::over(tempfile::tempdir_in(&data).unwrap(), node::mid(node::A), parts);
         if moves {
             log_moves(&n);
         }
@@ -627,6 +618,17 @@ impl Case {
 
     fn parts(&self) -> daemon_node::Parts {
         self.node.as_ref().unwrap().parts()
+    }
+
+    /// The consumer's next pass panics: the spy's runtime panics at the next ask of a user's
+    /// sweep, and one is written (W30) of a process that is not there, which the pass asks for.
+    /// Begun again, the consumer asks it once more and the runtime ends it as it is.
+    fn panic_next_pass(&self) {
+        self.spy.panic_sweep.store(true, Ordering::SeqCst);
+        let me = node::mid(node::A);
+        let entry = agents::Entry { pid: 999_999, start: 1, boot: "not this boot".into(), found: agents::Found::Marker("WORKRIVER_AGENT=none".into()), agent: self.names.lead.clone(), sidecar: false, fence: None, command: "none".into() };
+        let listed = agents::Listed { entry, listed: agents::ListedAs::Leftover };
+        workriver::inputs::sweep(self.n.b, &self.n.user_of(), &me, vec![listed]).unwrap();
     }
 
     fn b(&self) -> &'static Sqlite {
@@ -683,7 +685,7 @@ impl Case {
     fn from_up(up: Up, data: &Path, port: u16) -> Case {
         let names = Names::read(data);
         let parts = up.opened.parts();
-        let n = node::Node::over(tempfile::tempdir_in(data).unwrap(), node::mid(node::A), parts.b, parts.chat, up.stand);
+        let n = node::Node::over(tempfile::tempdir_in(data).unwrap(), node::mid(node::A), parts);
         let node = up.opened.start().unwrap();
         Case { data: data.to_path_buf(), port, rt: up.rt, spy: up.spy, node: Some(node), n, names, users: None, _owner: None }
     }
@@ -953,6 +955,8 @@ struct Spy {
     kills_not_now: std::sync::atomic::AtomicU32,
     /// The next frame's authentication panics.
     panic_frame: AtomicBool,
+    /// The next ask of a user's sweep panics: in the consumer, which asks it in a pass.
+    panic_sweep: AtomicBool,
     /// The next frame's authentication takes this long (ms), as a slow store read would.
     slow_frame: AtomicU64,
     /// Set while such a slow authentication runs.
@@ -1082,6 +1086,9 @@ impl Runtime for Spied {
     }
 
     fn sweep(&self, action: &ActionId, target: &SweepTarget) {
+        if action.as_str().starts_with("order:") && self.spy.panic_sweep.swap(false, Ordering::SeqCst) {
+            panic!("the test's runtime panics at a user's sweep");
+        }
         if action.launch_of().is_some()
             && let Some(late) = guard(&self.spy.ask_late).take()
         {
@@ -2031,7 +2038,7 @@ fn s2() {
     assert!(!dir.join("output.sqlite").exists(), "the role has not begun its loop: no lock, no file");
     let h = c.node.as_ref().unwrap().handle().clone();
     let begun = h.begun();
-    c.n.stand.panic_once.store(true, Ordering::SeqCst);
+    c.panic_next_pass();
     c.until("the consumer begun again", || {
         h.changed();
         h.begun() > begun
@@ -2200,7 +2207,7 @@ fn a3() {
 fn a4() {
     let mut c = Case::lead(Opts::default());
     c.spy.panic_hang_up.store(true, Ordering::SeqCst);
-    c.n.stand.panic_once.store(true, Ordering::SeqCst);
+    c.panic_next_pass();
     let mut node = c.node.take().unwrap();
     let h = node.handle().clone();
     let (tx, rx) = std::sync::mpsc::channel();
@@ -3573,7 +3580,7 @@ fn v7() {
             let looked = c.spy.observed_of(&x, Observed::NotStarted);
             if case == "consumer_again" {
                 let begun = h.begun();
-                c.n.stand.panic_once.store(true, Ordering::SeqCst);
+                c.panic_next_pass();
                 c.until("the consumer begun again", || {
                     h.changed();
                     h.begun() > begun
@@ -3819,7 +3826,7 @@ fn w6() {
             // The consumer's next unit panics: its queue and memory dropped. Lost: armed while
             // the worker is held after `done`, so the `Swept` it then sends is what the
             // consumer handles, and drops, next.
-            c.n.stand.panic_once.store(true, Ordering::SeqCst);
+            c.panic_next_pass();
             if lost {
                 std::fs::write(&go, "").unwrap();
             }

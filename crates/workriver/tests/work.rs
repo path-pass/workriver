@@ -33,7 +33,7 @@ fn team_of(w: &World, id: &IntentId) -> Option<work::Team> {
 }
 
 fn task_of(w: &World, c: &Calling, id: &TaskId) -> Result<TaskDetail, Error> {
-    w.n.b.read(|v| work::show_task(w.n.b, v, w.n.stand, c, id))
+    w.n.b.read(|v| work::show_task(w.n.b, v, w.n.others, c, id))
 }
 
 fn wr() -> Calling {
@@ -536,7 +536,7 @@ fn a_blind_review_reaches_its_own_task_and_thread_only() {
     let ordinary = w.task(&t, Kind::Research, None);
     invalid(w.work().assign(&t.tl, &ordinary, &reviewer.id), "it has its one task");
     // R8: a list returns that one task; another task is refused.
-    let seen = w.n.b.read(|v| work::tasks(w.n.b, v, w.n.stand, &rc, &t.intent)).unwrap();
+    let seen = w.n.b.read(|v| work::tasks(w.n.b, v, w.n.others, &rc, &t.intent)).unwrap();
     assert_eq!(seen.iter().map(|d| d.task.id.clone()).collect::<Vec<_>>(), vec![blind.clone()]);
     not_allowed(task_of(&w, &rc, &implement));
     // What it wrote itself, whole; the teamlead's evidence on it, not.
@@ -618,11 +618,11 @@ fn the_stands_claims_take_the_agents_machine_from_the_intent() {
     // A teamlead never started, of an intent delegated to B: its first start writes B.
     let other = w.intent("two");
     w.n.raw().execute("UPDATE intent SET machine_id = ?1 WHERE id = ?2", [there.as_str(), other.as_str()]).unwrap();
-    let lead = w.n.b.write(|u| w.n.stand.claim_teamlead(u, &w.project, &other, &model("codex", None))).unwrap();
+    let lead = w.n.b.write(|u| w.n.others.claim_teamlead(u, &w.project, &other, &model("codex", None))).unwrap();
     assert_eq!(w.n.row_of(&lead).machine, Some(there.clone()), "the teamlead runs where its intent is delegated");
     let row = workriver::access::rows().iter().find(|r| r.id == "T6a").unwrap();
     let new = NewWorker { name: "reviewer".into(), harness: "claude".into(), model: None, dir: None };
-    let made = w.n.b.write(|u| w.n.stand.claim_worker(u, row, &w.project, &t.intent, &new, &t.lead.id, &blind)).unwrap();
+    let made = w.n.b.write(|u| w.n.others.claim_worker(u, row, &w.project, &t.intent, &new, &t.lead.id, &blind)).unwrap();
     assert_eq!(w.n.row_of(&made).machine, Some(there), "the blind worker runs where its intent is delegated");
 }
 
@@ -825,7 +825,7 @@ fn reads_r4_to_r7_in_their_scopes() {
         assert_eq!(w.n.b.read(|v| work::show_intent(w.n.b, v, c, &t.intent)).unwrap().id, t.intent);
         assert!(w.n.b.read(|v| work::show_team(w.n.b, v, c, &t.intent)).unwrap().is_some());
         assert!(w.n.b.read(|v| work::lines(w.n.b, v, c, &t.intent)).is_ok());
-        assert_eq!(w.n.b.read(|v| work::tasks(w.n.b, v, w.n.stand, c, &t.intent)).unwrap().len(), 1);
+        assert_eq!(w.n.b.read(|v| work::tasks(w.n.b, v, w.n.others, c, &t.intent)).unwrap().len(), 1);
         assert!(task_of(&w, c, &task).is_ok());
     }
     // A worker or a teamlead of another intent: outside its scope (substitution).
@@ -833,7 +833,7 @@ fn reads_r4_to_r7_in_their_scopes() {
         not_allowed(w.n.b.read(|v| work::show_intent(w.n.b, v, c, &t.intent)));
         not_allowed(w.n.b.read(|v| work::show_team(w.n.b, v, c, &t.intent)));
         not_allowed(w.n.b.read(|v| work::lines(w.n.b, v, c, &t.intent)));
-        not_allowed(w.n.b.read(|v| work::tasks(w.n.b, v, w.n.stand, c, &t.intent)));
+        not_allowed(w.n.b.read(|v| work::tasks(w.n.b, v, w.n.others, c, &t.intent)));
         not_allowed(task_of(&w, c, &task));
     }
     // The list of a project's intents: the user and its manager only.
@@ -1080,7 +1080,7 @@ fn r7_an_intents_tasks_come_whole_with_all_their_children() {
         w.work().add_evidence(&t.tl, &made[0], &format!("check {n}"), "ok").unwrap();
     }
     w.work().add_evidence(&t.tl, &made[2], "another check", "ok").unwrap();
-    let details = w.n.b.read(|v| work::tasks(w.n.b, v, w.n.stand, &w.user, &t.intent)).unwrap();
+    let details = w.n.b.read(|v| work::tasks(w.n.b, v, w.n.others, &w.user, &t.intent)).unwrap();
     assert_eq!(details.iter().map(|d| d.task.id.clone()).collect::<Vec<_>>(), made);
     assert_eq!(details[0].evidence.iter().map(|e| e.command.clone()).collect::<Vec<_>>(), (0..60).map(|n| format!("check {n}")).collect::<Vec<_>>());
     assert!(details[1].evidence.is_empty());
@@ -1150,7 +1150,7 @@ fn r7_reads_the_tasks_dependencies_with_their_state_at_once() {
     let first = w.task(&t, Kind::Implement, None);
     let gates: Vec<TaskId> = (0..3).map(|_| w.work().add_task(&t.tl, &t.intent, &NewTask { after: vec![first.clone()], ..new_task(Kind::Gate, "g") }).unwrap()).collect();
     w.work().drop_task(&t.tl, &first).unwrap();
-    let page = w.n.b.read(|v| work::tasks(w.n.b, v, w.n.stand, &w.user, &t.intent)).unwrap();
+    let page = w.n.b.read(|v| work::tasks(w.n.b, v, w.n.others, &w.user, &t.intent)).unwrap();
     let dropped: Vec<TaskId> = page.iter().filter(|d| d.predecessor_dropped).map(|d| d.task.id.clone()).collect();
     assert_eq!(dropped, gates);
     assert!(page.iter().filter(|d| gates.contains(&d.task.id)).all(|d| d.after == vec![first.clone()]));
