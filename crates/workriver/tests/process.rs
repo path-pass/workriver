@@ -4854,8 +4854,9 @@ trait GivenAs {
 impl GivenAs for Delivery {
     fn action(&self) -> String {
         match self.kind {
-            Kind::Message => workriver::delivery::id_text(Kind::Message, &self.thing, Some(&Recipient::Agent(self.agent.clone()).code())),
-            k => workriver::delivery::id_text(k, &self.thing, None),
+            Kind::Message => workriver::delivery::prompt_id(&self.thing, &Recipient::Agent(self.agent.clone()).code()),
+            Kind::Answer | Kind::Stop => workriver::delivery::order_id(&self.thing),
+            Kind::Close => workriver::delivery::close_id(&self.thing),
         }
     }
 }

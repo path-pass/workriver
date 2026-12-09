@@ -43,21 +43,22 @@ pub fn close_outcome(o: &p::CloseOutcome) -> CloseOutcome {
     CloseOutcome { ended: list(&o.ended), alive: list(&o.alive), unverifiable: list(&o.unverifiable), incomplete: o.incomplete.clone() }
 }
 
-/// A delivery as the item a `give` carries (sidecar.md 3.4).
+/// A delivery as the item a `give` carries (sidecar.md 3.4): its kind is the name of what it
+/// asks.
 pub fn given(g: &Given) -> p::Given {
-    let what = match &g.what {
-        What::Prompt { text } => serde_json::json!({ "prompt": { "text": text } }),
-        What::Stop { generation, turn } => serde_json::json!({ "stop": { "generation": generation, "turn": turn } }),
+    let (kind, what) = match &g.what {
+        What::Prompt { text } => ("prompt", serde_json::json!({ "prompt": { "text": text } })),
+        What::Stop { generation, turn } => ("stop", serde_json::json!({ "stop": { "generation": generation, "turn": turn } })),
         What::Answer { generation, request, answer } => {
             let answer = match answer {
                 Answer::Option(id) => serde_json::json!({ "option": id }),
                 Answer::Form(v) => v.clone(),
             };
-            serde_json::json!({ "answer": { "generation": generation, "request": request, "answer": answer } })
+            ("answer", serde_json::json!({ "answer": { "generation": generation, "request": request, "answer": answer } }))
         }
-        What::Close { generation } => serde_json::json!({ "close": { "generation": generation } }),
+        What::Close { generation } => ("close", serde_json::json!({ "close": { "generation": generation } })),
     };
-    p::Given { id: g.id.clone(), kind: g.kind.given_as().to_string(), what, order_no: g.order_no, no: g.no, void: g.void, begun: g.begun }
+    p::Given { id: g.id.clone(), kind: kind.to_string(), what, order_no: g.order_no, no: g.no, void: g.void, begun: g.begun }
 }
 
 /// The `give` of these deliveries.

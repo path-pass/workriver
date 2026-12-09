@@ -216,18 +216,27 @@ impl EntryKind {
     }
 }
 
-const NOT_DONE: &[(NotDone, &str)] = &[
-    (NotDone::Refused, "refused"),
-    (NotDone::NoOutput, "no_output"),
-    (NotDone::TurnEnded, "turn_ended"),
-    (NotDone::RequestEnded, "request_ended"),
-    (NotDone::CannotRead, "cannot_read"),
-];
-
 impl NotDone {
     /// The reason as the file and an `entry` spell it (sidecar.md 3.3).
     pub fn text(self) -> &'static str {
-        NOT_DONE.iter().find(|(n, _)| *n == self).map(|(_, t)| *t).expect("every reason is spelled")
+        match self {
+            NotDone::Refused => "refused",
+            NotDone::NoOutput => "no_output",
+            NotDone::TurnEnded => "turn_ended",
+            NotDone::RequestEnded => "request_ended",
+            NotDone::CannotRead => "cannot_read",
+        }
+    }
+
+    fn parse(s: &str) -> Option<NotDone> {
+        Some(match s {
+            "refused" => NotDone::Refused,
+            "no_output" => NotDone::NoOutput,
+            "turn_ended" => NotDone::TurnEnded,
+            "request_ended" => NotDone::RequestEnded,
+            "cannot_read" => NotDone::CannotRead,
+            _ => return None,
+        })
     }
 }
 
@@ -245,7 +254,7 @@ impl EntryResult {
     fn parse(result: &str, reason: Option<&str>) -> Option<EntryResult> {
         Some(match (result, reason) {
             ("effect", None) => EntryResult::Effect,
-            ("not_done", Some(r)) => EntryResult::NotDone(NOT_DONE.iter().find(|(_, t)| *t == r)?.0),
+            ("not_done", Some(r)) => EntryResult::NotDone(NotDone::parse(r)?),
             ("unknown", None) => EntryResult::Unknown,
             ("taken_back", None) => EntryResult::TakenBack,
             _ => return None,
@@ -809,6 +818,13 @@ pub struct Ran {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_reason_reads_back_as_it_is_spelled() {
+        for n in [NotDone::Refused, NotDone::NoOutput, NotDone::TurnEnded, NotDone::RequestEnded, NotDone::CannotRead] {
+            assert_eq!(NotDone::parse(n.text()), Some(n));
+        }
+    }
 
     /// The SQLite steps of reading the guide `session` holds, on the file at `path`.
     fn steps_of_guide(path: &Path, session: &str) -> (Option<String>, u64) {

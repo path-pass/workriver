@@ -806,7 +806,7 @@ impl Consumer {
         if matches!(a.state, AgentState::Stopped | AgentState::Closed) {
             for c in ag.b.read(|view| Ok::<_, Error>(delivery::closes_open(ag.b, view, id)?))? {
                 let generation = c.generation.ok_or_else(|| Error::Fault(Fault::new(FaultKind::Broken, format!("the close {} names no start", c.thing))))?;
-                self.ask(ag, ActionId(delivery::id_text(c.kind, &c.thing, None)), SweepTarget::Marker { agent: id.clone(), generation });
+                self.ask(ag, ActionId(delivery::close_id(&c.thing)), SweepTarget::Marker { agent: id.clone(), generation });
             }
         }
         // Read after the ask, which makes the launch's record and its time (2.7).

@@ -832,7 +832,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
             }
             let by = p.agent_id().cloned().ok_or_else(|| broken(format!("{row} allowed a principal that is no agent")))?;
             let d = self.write_local(unit, &a, generation, Order::Stop { turn }, Sender::Agent(by))?;
-            Ok(Stopping::Waits(ActionId(delivery::id_text(d.kind, &d.thing, None))))
+            Ok(Stopping::Waits(ActionId(delivery::order_id(&d.thing))))
         })
     }
 

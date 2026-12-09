@@ -642,7 +642,7 @@ pub fn up() -> T {
 
 /// The id of the frames of a message to `x`.
 pub fn prompt_id(t: &T, m: &ThingId) -> String {
-    delivery::id_text(Kind::Message, m, Some(&Recipient::Agent(t.x()).code()))
+    delivery::prompt_id(m, &Recipient::Agent(t.x()).code())
 }
 
 /// A message from the teamlead to `x`, begun and written.
@@ -665,8 +665,9 @@ pub trait Action {
 impl Action for Delivery {
     fn action(&self) -> String {
         match self.kind {
-            Kind::Message => delivery::id_text(Kind::Message, &self.thing, Some(&Recipient::Agent(self.agent.clone()).code())),
-            k => delivery::id_text(k, &self.thing, None),
+            Kind::Message => delivery::prompt_id(&self.thing, &Recipient::Agent(self.agent.clone()).code()),
+            Kind::Answer | Kind::Stop => delivery::order_id(&self.thing),
+            Kind::Close => delivery::close_id(&self.thing),
         }
     }
 }

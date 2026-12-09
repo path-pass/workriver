@@ -24,7 +24,13 @@ impl Kind {
     }
 
     pub fn from_code(s: &str) -> Option<Kind> {
-        [Kind::Message, Kind::Answer, Kind::Stop, Kind::Close].into_iter().find(|k| k.code() == s)
+        Some(match s {
+            "message" => Kind::Message,
+            "answer" => Kind::Answer,
+            "stop" => Kind::Stop,
+            "close" => Kind::Close,
+            _ => return None,
+        })
     }
 
     /// The order number of a kind (delivery.md R4); a message's is its writer's, which chat
@@ -38,15 +44,6 @@ impl Kind {
         }
     }
 
-    /// The name of the kind in a `give` (sidecar.md 3.4).
-    pub fn given_as(self) -> &'static str {
-        match self {
-            Kind::Message => "prompt",
-            Kind::Answer => "answer",
-            Kind::Stop => "stop",
-            Kind::Close => "close",
-        }
-    }
 }
 
 /// The row's state (delivery.md section 4): not ended (`waiting`, `begun`), or ended with its
@@ -61,22 +58,28 @@ pub enum State {
     TakenBack,
 }
 
-const STATES: [(State, &str); 6] = [
-    (State::Waiting, "waiting"),
-    (State::Begun, "begun"),
-    (State::Effect, "effect"),
-    (State::NotDone, "not_done"),
-    (State::Unknown, "unknown"),
-    (State::TakenBack, "taken_back"),
-];
-
 impl State {
     pub fn code(self) -> &'static str {
-        STATES.iter().find(|(s, _)| *s == self).map(|(_, c)| *c).unwrap_or("")
+        match self {
+            State::Waiting => "waiting",
+            State::Begun => "begun",
+            State::Effect => "effect",
+            State::NotDone => "not_done",
+            State::Unknown => "unknown",
+            State::TakenBack => "taken_back",
+        }
     }
 
     pub fn from_code(s: &str) -> Option<State> {
-        STATES.iter().find(|(_, c)| *c == s).map(|(s, _)| *s)
+        Some(match s {
+            "waiting" => State::Waiting,
+            "begun" => State::Begun,
+            "effect" => State::Effect,
+            "not_done" => State::NotDone,
+            "unknown" => State::Unknown,
+            "taken_back" => State::TakenBack,
+            _ => return None,
+        })
     }
 
     /// One of the four ends.
@@ -124,19 +127,40 @@ impl Sender {
     }
 }
 
-/// The id text of the frames (data.md 6.1, D5), made from the row's key and nothing else: a
-/// message's with its recipient's word, which keeps a role's word (decision recorded in the
-/// plan of (h), 7.3 item 9).
-pub fn id_text(kind: Kind, thing: &ThingId, recipient: Option<&str>) -> String {
-    match kind {
-        Kind::Message => format!("prompt:{thing}/{}", recipient.unwrap_or_default()),
-        Kind::Answer | Kind::Stop => format!("order:{thing}"),
-        Kind::Close => format!("close:{thing}"),
-    }
+/// The id text of the frames (data.md 6.1, D5), made from the row's key and nothing else, by
+/// kind: a message's with its recipient's word, which keeps a role's word (decision recorded
+/// in the plan of (h), 7.3 item 9).
+pub fn prompt_id(thing: &ThingId, recipient: &str) -> String {
+    format!("prompt:{thing}/{recipient}")
+}
+
+/// The id text of an answer or a stop (D5).
+pub fn order_id(thing: &ThingId) -> String {
+    format!("order:{thing}")
+}
+
+/// The id text of a close (D5).
+pub fn close_id(thing: &ThingId) -> String {
+    format!("close:{thing}")
 }
 
 /// The thing an id text names; none for a text this build did not make.
 pub fn thing_of(id: &str) -> Option<ThingId> {
     let t = id.strip_prefix("prompt:").and_then(|r| r.split('/').next()).or_else(|| id.strip_prefix("order:")).or_else(|| id.strip_prefix("close:"))?;
     ThingId::parse(t).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_kind_and_state_reads_back_as_it_is_spelled() {
+        for k in [Kind::Message, Kind::Answer, Kind::Stop, Kind::Close] {
+            assert_eq!(Kind::from_code(k.code()), Some(k));
+        }
+        for s in [State::Waiting, State::Begun, State::Effect, State::NotDone, State::Unknown, State::TakenBack] {
+            assert_eq!(State::from_code(s.code()), Some(s));
+        }
+    }
 }

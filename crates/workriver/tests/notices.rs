@@ -188,7 +188,7 @@ fn deliveries_are_told_of_a_message_s_end_and_not_of_others() {
     let t = k.w.team("one");
     let manager = k.w.manager.id.clone();
     let sent = k.post_at(&t.intent, None, Who::Human, Recipient::Agent(manager.clone()), "first");
-    let id = workriver::delivery::id_text(workriver::delivery::Kind::Message, &thing(&sent), Some(&Recipient::Agent(manager.clone()).code()));
+    let id = workriver::delivery::prompt_id(&thing(&sent), &Recipient::Agent(manager.clone()).code());
     let end = workriver::delivery::Statement { id, state: workriver::delivery::State::Effect, reason: None, generation: Some(1), turn: Some(1) };
     let commits = Commits::new(k.w.n.b);
     let notices = heard(|f| k.d().watch(f));

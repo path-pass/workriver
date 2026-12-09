@@ -7,7 +7,7 @@ mod node;
 
 use node::deliver::{Crew, Keeper, thing};
 use workriver::access::Role;
-use workriver::delivery::{Answer, Delivery, Error, Kind, New, Order, Origin, Sender, State, Statement, What, id_text, reason};
+use workriver::delivery::{Answer, Delivery, Error, Kind, New, Order, Origin, Sender, State, Statement, What, close_id, order_id, prompt_id, reason};
 use workriver::ids::{AgentId, MessageId, ThingId};
 use workriver_chat::{Recipient, Who};
 use workriver_store::Sqlite;
@@ -23,12 +23,16 @@ fn worker(c: &Crew) -> Who {
 
 /// The id a message to `to` is given under.
 fn msg_id(m: &MessageId, to: &Recipient) -> String {
-    id_text(Kind::Message, &thing(m), Some(&to.code()))
+    prompt_id(&thing(m), &to.code())
 }
 
 /// The id an order is given under.
 fn id_of(d: &Delivery) -> String {
-    id_text(d.kind, &d.thing, None)
+    match d.kind {
+        Kind::Answer | Kind::Stop => order_id(&d.thing),
+        Kind::Close => close_id(&d.thing),
+        Kind::Message => panic!("a message's id names its recipient: msg_id"),
+    }
 }
 
 /// An order for `agent`'s start 1, written by `by`.
@@ -225,7 +229,7 @@ fn a_statement_of_an_id_the_agent_has_no_row_for_changes_nothing() {
     // Another agent's sidecar states x's id; an id that names no thing; a thing with no row.
     state(&k, &c.y.id, &msg_id(&m, &x), State::Unknown, None, None);
     state(&k, &c.x.id, "prompt:nothing", State::Unknown, None, None);
-    state(&k, &c.x.id, &id_text(Kind::Message, &ThingId::new(), None), State::Unknown, None, None);
+    state(&k, &c.x.id, &prompt_id(&ThingId::new(), &x.code()), State::Unknown, None, None);
     assert_eq!(k.row(&thing(&m)).state, State::Waiting);
     assert!(failed_notices(&k).is_empty());
 }

@@ -498,7 +498,7 @@ impl Gen {
         let a = mc.agent(id)?;
         // Workriver's close, written as a command writes it, and ended as its sidecar states it.
         let close = New { order: Order::Close, thing: ThingId::new(), origin: Origin::Local, by: Sender::System, agent: a.id.clone(), generation: a.generation };
-        let id_text = delivery::id_text(close.order.kind(), &close.thing, None);
+        let id_text = delivery::close_id(&close.thing);
         mc.b.write(|u| -> anyhow::Result<()> {
             mc.deliveries.write(u, &close).map_err(|e| anyhow!("{e}"))?;
             let ended = Statement { id: id_text.clone(), state: DState::Effect, reason: None, generation: None, turn: None };
@@ -556,15 +556,21 @@ impl Gen {
     fn settle(&mut self, mi: usize, id: &AgentId, keep: usize) -> anyhow::Result<()> {
         let mc = &self.machines[mi];
         let generation = mc.agent(id)?.generation;
-        let waiting = mc.b.read(|v| delivery::dev::waiting(mc.b, v, id))?;
+        // Each under the id its sidecar was given it by: a message's names its recipient.
+        let waiting: Vec<String> = mc.b.read(|v| {
+            delivery::dev::waiting(mc.b, v, id)?
+                .iter()
+                .map(|d| Ok(mc.deliveries.given_one(v, &d.thing).map_err(|e| anyhow!("{e}"))?.expect("a waiting delivery is given").1.id))
+                .collect::<anyhow::Result<_>>()
+        })?;
         let n = waiting.len();
         let stated: Vec<Statement> = waiting
             .into_iter()
             .enumerate()
-            .filter_map(|(i, d)| {
+            .filter_map(|(i, given)| {
                 let left = n - i;
                 let (state, turn) = if left > keep { (DState::Effect, Some(1)) } else if left == keep && keep > 0 { (DState::Begun, None) } else { return None };
-                Some(Statement { id: delivery::id_text(d.kind, &d.thing, None), state, reason: None, generation: Some(generation), turn })
+                Some(Statement { id: given, state, reason: None, generation: Some(generation), turn })
             })
             .collect();
         // In units of a few hundred, as the consumer applies a connection's frames one by one.

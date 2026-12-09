@@ -26,7 +26,7 @@ pub mod sqlite;
 mod store;
 
 pub use posts::ChatNotices;
-pub use row::{Kind, Sender, State, id_text, reason, thing_of};
+pub use row::{Kind, Sender, State, close_id, order_id, prompt_id, reason, thing_of};
 pub use store::{Delivery, Origin};
 
 use workriver_chat::{Addressed, Author, Chat, ChatStore, Deliver, Place, Recipient, Refusal};
@@ -134,11 +134,10 @@ pub enum What {
     Close { generation: u32 },
 }
 
-/// One delivery as a `give` carries it (sidecar.md 3.4).
+/// One delivery as a `give` carries it (sidecar.md 3.4): its kind is what it asks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Given {
     pub id: String,
-    pub kind: Kind,
     pub what: What,
     pub order_no: u32,
     pub no: i64,
@@ -312,7 +311,7 @@ impl<B: DeliveryStore + ChatStore + AgentsStore> Deliveries<'_, B> {
     fn given_of(&self, view: &B::View<'_>, d: &Delivery) -> Result<Given, Error> {
         let missing = || Error::NotYet(format!("the content of {} {}", d.kind.code(), d.thing));
         let named = |what: Option<u32>, of: &str| what.ok_or_else(|| broken(format!("the {} {} names no {of}", d.kind.code(), d.thing)));
-        let (what, recipient, void) = match d.kind {
+        let (what, id, void) = match d.kind {
             Kind::Message => {
                 let m = MessageId::parse(d.thing.as_str()).map_err(|_| broken(format!("the message delivery {} names no message", d.thing)))?;
                 let a = self.chat.addressed_one(view, &m).map_err(chat_fault)?.ok_or_else(missing)?;
@@ -321,17 +320,17 @@ impl<B: DeliveryStore + ChatStore + AgentsStore> Deliveries<'_, B> {
                     _ => None,
                 };
                 let text = self.chat.form(view, &m, role).map_err(chat_fault)?.ok_or_else(missing)?;
-                (What::Prompt { text }, Some(a.recipient.code()), a.void)
+                (What::Prompt { text }, prompt_id(&d.thing, &a.recipient.code()), a.void)
             }
             Kind::Answer => {
                 let request = d.request.ok_or_else(|| broken(format!("the answer {} names no request", d.thing)))?;
                 let answer = self.things.answer(view, &d.thing)?.ok_or_else(missing)?;
-                (What::Answer { generation: named(d.generation, "start")?, request, answer }, None, false)
+                (What::Answer { generation: named(d.generation, "start")?, request, answer }, order_id(&d.thing), false)
             }
-            Kind::Stop => (What::Stop { generation: named(d.generation, "start")?, turn: named(d.turn, "turn")? }, None, false),
-            Kind::Close => (What::Close { generation: named(d.generation, "start")? }, None, false),
+            Kind::Stop => (What::Stop { generation: named(d.generation, "start")?, turn: named(d.turn, "turn")? }, order_id(&d.thing), false),
+            Kind::Close => (What::Close { generation: named(d.generation, "start")? }, close_id(&d.thing), false),
         };
-        Ok(Given { id: id_text(d.kind, &d.thing, recipient.as_deref()), kind: d.kind, what, order_no: d.order_no, no: d.no, void, begun: d.state == State::Begun })
+        Ok(Given { id, what, order_no: d.order_no, no: d.no, void, begun: d.state == State::Begun })
     }
 
     /// Every delivery of `agent` not ended, with its content, by (order number, written

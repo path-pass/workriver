@@ -23,7 +23,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use node::deliver::{Crew, Keeper, thing};
 use workriver::access::Role;
-use workriver::delivery::{Kind, New, Order, Origin, Sender, State, Statement, id_text, reason};
+use workriver::delivery::{Kind, New, Order, Origin, Sender, State, Statement, close_id, order_id, prompt_id, reason};
 use workriver::ids::{AgentId, ThingId};
 use workriver_chat::{Recipient, Who};
 use workriver_unit::Backend;
@@ -147,7 +147,7 @@ impl Sim {
         };
         let by_user = who == Who::Human;
         let m = self.k.post(&self.c, who, to.clone(), "a message");
-        let row = Row { id: id_text(Kind::Message, &thing(&m), Some(&to.code())), agent, kind: Kind::Message, told, state: State::Waiting, reason: None, generation: None, turn: None, void: false, by_user };
+        let row = Row { id: prompt_id(&thing(&m), &to.code()), agent, kind: Kind::Message, told, state: State::Waiting, reason: None, generation: None, turn: None, void: false, by_user };
         self.rows.insert(m.to_string(), row);
     }
 
@@ -167,7 +167,11 @@ impl Sim {
         let generation = 1 + self.rng.below(2) as u32;
         let new = New { order, thing: ThingId::new(), origin: Origin::Local, by, agent: agent.clone(), generation };
         let d = self.k.on(|d, u| d.write(u, &new));
-        let row = Row { id: id_text(d.kind, &d.thing, None), agent, kind: d.kind, told, state: State::Waiting, reason: None, generation: d.generation, turn: d.turn, void: false, by_user: false };
+        let id = match new.order {
+            Order::Close => close_id(&d.thing),
+            Order::Answer { .. } | Order::Stop { .. } => order_id(&d.thing),
+        };
+        let row = Row { id, agent, kind: d.kind, told, state: State::Waiting, reason: None, generation: d.generation, turn: d.turn, void: false, by_user: false };
         self.rows.insert(d.thing.to_string(), row);
     }
 
@@ -193,7 +197,7 @@ impl Sim {
             0 => "prompt:nothing".to_string(),
             1 if !all.is_empty() => self.rows[&all[self.rng.below(all.len())]].id.clone(),
             _ if !own.is_empty() => self.rows[&own[self.rng.below(own.len())]].id.clone(),
-            _ => id_text(Kind::Close, &ThingId::new(), None),
+            _ => close_id(&ThingId::new()),
         };
         let state = STATES[self.rng.below(STATES.len())];
         let reason = (state == State::NotDone).then(|| REASONS[self.rng.below(REASONS.len())].to_string());
@@ -235,7 +239,7 @@ impl Sim {
             if !self.rows.contains_key(t) {
                 assert!(is_notice(&self.k, t), "[2] a row nobody wrote: {t} {s:?}");
                 let agent = AgentId::parse(&s.agent).unwrap();
-                let id = id_text(Kind::Message, &ThingId::parse(t).unwrap(), Some(&Recipient::Agent(agent.clone()).code()));
+                let id = prompt_id(&ThingId::parse(t).unwrap(), &Recipient::Agent(agent.clone()).code());
                 self.rows.insert(t.clone(), Row { id, agent, kind: Kind::Message, told: None, state: s.state, reason: s.reason.clone(), generation: None, turn: None, void: false, by_user: false });
                 assert_eq!(s.state, State::Waiting, "[2] a notice is written waiting");
             }
