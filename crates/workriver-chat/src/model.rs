@@ -151,6 +151,15 @@ impl Recipient {
         }
     }
 
+    /// The agent it names: an agent's id; none for the user or a role, which name none
+    /// before they are resolved.
+    pub fn agent(&self) -> Option<&AgentId> {
+        match self {
+            Recipient::Agent(id) => Some(id),
+            Recipient::Human | Recipient::Manager | Recipient::Teamlead => None,
+        }
+    }
+
     pub fn from_code(code: &str) -> Option<Recipient> {
         Some(match code {
             "human" => Recipient::Human,

@@ -216,9 +216,9 @@ fn post<B: AgentsStore + WorkStore + ChatStore>(b: &B, chat: &Chat<B>, unit: &mu
         Channel::Intent(i) => work::team_of(b, view, i)?.here_or(|what| Error::Missing(format!("not here yet: {what}").into()))?,
         Channel::Project(_) => None,
     };
-    let named = match &to {
-        Recipient::Agent(id) => Some(reference(&b.agent(O, view, id)?.ok_or_else(|| broken(format!("agent {id} is not here")))?)),
-        _ => None,
+    let named = match to.agent() {
+        Some(id) => Some(reference(&b.agent(O, view, id)?.ok_or_else(|| broken(format!("agent {id} is not here")))?)),
+        None => None,
     };
     let routed = access_chat::routing(&by, place, Some(&to), &PlaceFacts { team }, named.as_ref())?;
     Ok(routed.post(chat, unit, &by, place.clone(), text, Some(record), None)?)

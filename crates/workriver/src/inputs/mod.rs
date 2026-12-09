@@ -158,9 +158,9 @@ pub fn post<B: InputsStore + WorkStore + AgentsStore + ChatStore>(b: &B, chat: &
             Channel::Intent(i) => work::team_of(b, view, i)?.here_or(|what| Error::Missing(format!("not here yet: {what}").into()))?,
             Channel::Project(_) => None,
         };
-        let named = match &p.to {
-            Some(Recipient::Agent(id)) => agents::agent(b, view, id)?.map(|a| agents::reference(&a)),
-            _ => None,
+        let named = match p.to.as_ref().and_then(Recipient::agent) {
+            Some(id) => agents::agent(b, view, id)?.map(|a| agents::reference(&a)),
+            None => None,
         };
         let routed = access_chat::routing(&scope, &p.place, p.to.as_ref(), &PlaceFacts { team }, named.as_ref())?;
         Ok(routed.post(chat, unit, &scope, p.place.clone(), &p.text, None, p.draft.as_ref().map(DraftId::as_str))?)
