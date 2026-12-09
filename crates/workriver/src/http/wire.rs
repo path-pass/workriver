@@ -324,7 +324,7 @@ pub fn message(m: &MessageParts) -> Value {
 fn said(s: &Said) -> Value {
     let beside = s.beside.as_ref().map(|b| match b {
         Beside::Agent { state, started } => json!({"kind": "agent", "state": word(state), "started": started}),
-        Beside::Unusable { reason, since } => json!({"kind": "unusable", "reason": reason, "since": ms(since)}),
+        Beside::Unusable { reason, since } => json!({"kind": "unusable", "reason": reason, "since_ms": ms(since)}),
         Beside::Place(n) => json!({"kind": "place", "place": n}),
     });
     json!({"kind": s.kind.code(), "word": s.word.code(), "reason": s.reason, "beside": beside, "since": s.since, "take_back": s.take_back.map(|t| word(&t))})
@@ -401,5 +401,16 @@ mod tests {
         for junk in ["", "zz", "ä", "€€", &"ab".repeat(3000)] {
             assert!(key(junk, "tasks", "i1").is_err(), "{junk}");
         }
+    }
+
+    /// A time beside a delivery's words that is a number is named `_ms`, as everywhere on the
+    /// wire; the row's own `since` is its text.
+    #[test]
+    fn a_harness_that_cannot_be_used_says_since_when_in_milliseconds() {
+        use crate::views::said::Word;
+        let since = std::time::UNIX_EPOCH + std::time::Duration::from_secs(7);
+        let s = Said { kind: crate::delivery::Kind::Message, word: Word::NotDelivered, reason: None, beside: Some(Beside::Unusable { reason: "quota".into(), since }), since: Some("t".into()), take_back: None };
+        let got = said(&s);
+        assert_eq!((got["beside"].clone(), got["since"].clone()), (json!({"kind": "unusable", "reason": "quota", "since_ms": 7000}), json!("t")));
     }
 }
