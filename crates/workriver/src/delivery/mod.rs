@@ -326,7 +326,7 @@ impl<B: DeliveryStore + ChatStore + AgentsStore> Deliveries<'_, B> {
         // A message is the one thing whose content the recipient is given to read. Its
         // recipient is an agent of ours: one that is not there is a fault.
         let row = self.facts.agent(view, &agent)?.ok_or_else(|| broken(format!("message {} is to agent {agent}, which is not there", a.message)))?;
-        let blind = self.facts.blind(view, &agent)?;
+        let blind = row.blind.as_ref().map(|t| self.facts.blind(view, t)).transpose()?;
         let scope = crate::access::chat::scope_of(&row.agent, blind.as_ref()).map_err(access_fault)?;
         let visible = self.chat.place_of(view, &scope, &a.message).map_err(chat_fault)?.is_some();
         let d = insert(self.b, unit, &Delivery {

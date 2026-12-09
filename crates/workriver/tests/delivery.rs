@@ -543,13 +543,21 @@ fn blind_reviewer(k: &Keeper, c: &Crew) -> (AgentId, workriver::ids::TaskId) {
     (reviewer.id, review)
 }
 
+/// The blind review `agent`'s row names, as a binding reads it: the row, then its task.
+fn blind_of(k: &Keeper, agent: &AgentId) -> Result<Option<workriver::access::BlindTask>, Fault> {
+    use workriver::access::Facts;
+    k.w.n.b.read(|v| {
+        let row = Facts::agent(k.w.n.access, v, agent)?.expect("the agent's row");
+        row.blind.as_ref().map(|t| Facts::blind(k.w.n.access, v, t)).transpose()
+    })
+}
+
 #[test]
 fn a_blind_worker_whose_task_is_not_there_is_a_fault_never_an_ordinary_worker() {
-    use workriver::access::Facts;
     let k = Keeper::new();
     let c = k.crew();
     let (reviewer, review) = blind_reviewer(&k, &c);
-    let blind = |k: &Keeper| k.w.n.b.read(|v| Facts::blind(k.w.n.access, v, &reviewer));
+    let blind = |k: &Keeper| blind_of(k, &reviewer);
     assert!(matches!(blind(&k), Ok(Some(t)) if t.task == review));
     remove_row(&k, "task", review.as_str());
     assert!(matches!(blind(&k), Err(f) if f.kind == workriver_unit::FaultKind::Broken), "a fault, never an ordinary worker's scope");
@@ -563,24 +571,22 @@ fn a_blind_worker_whose_task_is_not_there_is_a_fault_never_an_ordinary_worker() 
 
 #[test]
 fn a_blind_task_an_agent_s_row_names_that_is_here_and_not_blind_is_a_fault() {
-    use workriver::access::Facts;
     let k = Keeper::new();
     let c = k.crew();
     let (reviewer, review) = blind_reviewer(&k, &c);
     k.w.n.raw().execute("UPDATE task SET blind = 0 WHERE id = ?1", [review.as_str()]).unwrap();
-    let r = k.w.n.b.read(|v| Facts::blind(k.w.n.access, v, &reviewer));
-    assert!(r.is_err(), "here and wrong: a fault, never 'not yet': {r:?}");
+    let r = blind_of(&k, &reviewer);
+    assert!(r.is_err(), "here and wrong: a fault: {r:?}");
     let r = k.try_post(&c.team.intent, None, Who::System, Recipient::Agent(reviewer.clone()), "to it");
     assert!(matches!(r, Err(workriver::access::Error::Fault(_))), "{r:?}");
 }
 
 #[test]
 fn a_task_marked_blind_that_is_not_a_review_is_a_fault() {
-    use workriver::access::Facts;
     let k = Keeper::new();
     let c = k.crew();
     let (reviewer, review) = blind_reviewer(&k, &c);
     k.w.n.raw().execute("UPDATE task SET kind = 'implement' WHERE id = ?1", [review.as_str()]).unwrap();
-    let r = k.w.n.b.read(|v| Facts::blind(k.w.n.access, v, &reviewer));
+    let r = blind_of(&k, &reviewer);
     assert!(r.is_err(), "a blind task is a review that is blind: {r:?}");
 }

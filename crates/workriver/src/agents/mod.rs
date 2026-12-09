@@ -707,18 +707,13 @@ pub struct AccessFacts<'a, B> {
 
 impl<B: AgentsStore + WorkStore + ProjectsStore + AccessStore> access::Facts<B> for AccessFacts<'_, B> {
     fn agent(&self, view: &B::View<'_>, id: &AgentId) -> Result<Option<AgentRow>, Fault> {
-        Ok(self.b.agent(O, view, id)?.map(|a| AgentRow { agent: reference(&a), closed: a.state == AgentState::Closed && a.close_outcome.is_some() }))
+        Ok(self.b.agent(O, view, id)?.map(|a| AgentRow { agent: reference(&a), closed: a.state == AgentState::Closed && a.close_outcome.is_some(), blind: a.blind }))
     }
 
-    /// From the agent's own row: the blind review it was made for, as `work` holds it. A row
-    /// that names none is an ordinary agent's; one that names a task that is not there is a
-    /// fault, never an ordinary agent's.
-    fn blind(&self, view: &B::View<'_>, agent: &AgentId) -> Result<Option<BlindTask>, Fault> {
-        match self.b.agent(O, view, agent)? {
-            None => Err(Fault::new(FaultKind::Broken, format!("agent {agent}, whose blind review is asked, is not there"))),
-            Some(Agent { blind: None, .. }) => Ok(None),
-            Some(Agent { blind: Some(task), .. }) => Ok(Some(work::blind_review(self.b, view, &task)?)),
-        }
+    /// The blind review an agent's row names, as `work` holds it: a task that is not there is
+    /// a fault, never an ordinary agent's.
+    fn blind(&self, view: &B::View<'_>, task: &TaskId) -> Result<BlindTask, Fault> {
+        work::blind_review(self.b, view, task)
     }
 
     fn live_token(&self, view: &B::View<'_>, secret: &str) -> Result<bool, Fault> {

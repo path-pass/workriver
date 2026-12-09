@@ -12,7 +12,7 @@ use tempfile::TempDir;
 use workriver::access::{self, AgentRef, AgentRow, BlindTask, Bound, Caller, Connection, Error, Facts, Principal, Role, Standing, Who};
 use workriver::agents::{AccessFacts, AgentThings, WorkFacts};
 use workriver::delivery;
-use workriver::ids::{AgentId, Fresh, IntentId, MachineId, MessageId, ProjectId};
+use workriver::ids::{AgentId, Fresh, IntentId, MachineId, MessageId, ProjectId, TaskId};
 use workriver_chat::{Chat, TeamOf};
 use workriver::projects::{self, Here, Machine, ProjectView, Repository, Todo};
 use workriver_store::rusqlite;
@@ -57,13 +57,15 @@ pub struct TestFacts {
 }
 
 impl Facts<Sqlite> for TestFacts {
+    /// The row as put, naming the blind review set for its agent.
     fn agent(&self, _: &View<'_>, id: &AgentId) -> Result<Option<AgentRow>, Fault> {
-        Ok(self.agents.lock().unwrap().get(id).cloned())
+        let blind = self.blind.lock().unwrap().get(id).map(|b| b.task.clone());
+        Ok(self.agents.lock().unwrap().get(id).cloned().map(|r| AgentRow { blind, ..r }))
     }
 
-    fn blind(&self, v: &View<'_>, agent: &AgentId) -> Result<Option<BlindTask>, Fault> {
-        self.agent(v, agent)?.ok_or_else(|| Fault::new(FaultKind::Broken, format!("agent {agent} is not there")))?;
-        Ok(self.blind.lock().unwrap().get(agent).cloned())
+    fn blind(&self, _: &View<'_>, task: &TaskId) -> Result<BlindTask, Fault> {
+        let set = self.blind.lock().unwrap();
+        set.values().find(|b| &b.task == task).cloned().ok_or_else(|| Fault::new(FaultKind::Broken, format!("task {task} is not a blind review")))
     }
 
     /// The token table as the store holds it: the tests make real tokens.
@@ -196,14 +198,14 @@ impl Node {
 
     /// An agent's caller from a real token; its row and blind review are the facts now.
     pub fn agent_caller(&self, row: &AgentRef, blind: Option<BlindTask>) -> Calling {
-        self.facts.agents.lock().unwrap().insert(row.id.clone(), AgentRow { agent: row.clone(), closed: false });
+        self.facts.agents.lock().unwrap().insert(row.id.clone(), AgentRow { agent: row.clone(), closed: false, blind: None });
         self.facts.set_blind(&row.id, blind);
         Caller::new(access::authenticate(self.b, &self.agent_token(row)).unwrap(), Connection::default(), self.facts)
     }
 
     /// A sidecar's caller for `row`'s agent and generation, on its hello connection.
     pub fn sidecar_caller(&self, row: &AgentRef) -> Calling {
-        self.facts.agents.lock().unwrap().entry(row.id.clone()).or_insert(AgentRow { agent: row.clone(), closed: false });
+        self.facts.agents.lock().unwrap().entry(row.id.clone()).or_insert(AgentRow { agent: row.clone(), closed: false, blind: None });
         let bound = Bound::Sidecar { agent: row.id.clone(), generation: row.generation };
         let secret = self.b.write(|u| access::issue(self.b, u, &bound)).unwrap();
         Caller::new(access::authenticate(self.b, secret.expose()).unwrap(), Connection { on_hello: true }, self.facts)
