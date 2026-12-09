@@ -26,6 +26,9 @@ import { useChatText } from './text'
 /** How near either end of the list a drawn row reads the next page that way. */
 const NEAR = 10
 
+/** The keys that scroll a list that has the focus. */
+const SCROLLING_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '])
+
 /** The place whose channel is shown: a project's, or an intent's. */
 export interface ChannelOf {
   project: string
@@ -94,51 +97,47 @@ function List({ held, at, older, onward }: { held: Held; at?: string; older: (fi
   // it is put there again: at its real bottom (the scroller's own height, not the virtual list's
   // estimate of it), or with the message in the middle (the virtual list's own scroll to it,
   // by the sizes measured by then). Opened at the newest it holds its bottom; opened at a
-  // message, that message. Once the list has been at its place, a move of the view while the
-  // rows and the view keep their size is the reader's, and lets go: the virtual list moves the
-  // view itself only as sizes change (rows above measured, rows put above), as the page draws
-  // them or as it learns them (its total height, which it changes before the page draws it).
-  // The reader back at the bottom of a list that reaches the newest takes its bottom again. A
-  // page read on below a list that did not reach the newest lets go of a bottom: following it
-  // would draw its last rows and read on again, down to the newest, without the reader.
-  const place = useRef<{ is: 'bottom' | 'message' | null; been: boolean }>({ is: jumped < 0 ? 'bottom' : 'message', been: false })
+  // message, that message. The reader moving the view lets go, and that is read from the
+  // reader's input alone: a move of the view away from its place is the reader's when it
+  // follows a turn of the wheel or a touch moving on the list, or a key in the list, until that
+  // move or the list put at its place again; or while a pointer is held on it (its bar). Any
+  // other move is the page's or the virtual list's and lets nothing go. The view at the bottom
+  // of a list that reaches the newest takes its bottom again. A page read
+  // on below a list that did not reach the newest lets go of a bottom: following it would draw
+  // its last rows and read on again, down to the newest, without the reader.
+  const place = useRef<'bottom' | 'message' | null>(jumped < 0 ? 'bottom' : 'message')
   const reaches = useRef(news)
   const index = useRef(jumped)
   const virtuoso = useRef<VirtuosoHandle>(null)
-  const total = useRef(0)
   const [scroller, setScroller] = useState<HTMLElement | null>(null)
   useLayoutEffect(() => {
     given.current = shown
     if (coming.length > 0 && known && !known.put) setAbove({ ...known, put: true })
     reaches.current = news
     index.current = jumped
-    if (!news && place.current.is === 'bottom') place.current = { is: null, been: false }
+    if (!news && place.current === 'bottom') place.current = null
   })
   useEffect(() => {
     if (!scroller) return
-    const bottom = () => scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 1
-    const there = () => {
-      if (place.current.is === 'bottom') return bottom()
-      const row = at === undefined ? null : scroller.querySelector(`[data-message="${CSS.escape(at)}"]`)
-      if (row === null) return false
-      const r = row.getBoundingClientRect()
-      const view = scroller.getBoundingClientRect()
-      return r.bottom > view.top && r.top < view.bottom
+    let moved = false
+    let held = false
+    const input = () => (moved = true)
+    const key = (e: KeyboardEvent) => {
+      if (SCROLLING_KEYS.has(e.key)) moved = true
     }
-    const sizes = () => `${scroller.scrollHeight} ${scroller.clientHeight} ${total.current}`
-    let was = sizes()
+    const down = () => (held = true)
+    const up = () => (held = false)
     const scrolled = () => {
-      const same = sizes() === was
-      was = sizes()
-      if (bottom() && reaches.current) place.current = { is: 'bottom', been: true }
-      else if (place.current.been && same) place.current = { is: null, been: false }
-      else if (place.current.is !== null && there()) place.current.been = true
+      if (scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 1 && reaches.current) place.current = 'bottom'
+      else if (moved || held) {
+        place.current = null
+        moved = false
+      }
     }
     const sized = new ResizeObserver(() => {
-      const p = place.current
-      if (p.is === null) return
-      if (there()) p.been = true
-      if (p.is === 'bottom') scroller.scrollTop = scroller.scrollHeight
+      if (place.current === null) return
+      moved = false
+      if (place.current === 'bottom') scroller.scrollTop = scroller.scrollHeight
       else if (index.current >= 0) virtuoso.current?.scrollToIndex({ index: index.current, align: 'center' })
     })
     // The rows' box by its border: rows not drawn yet are the virtual list's padding.
@@ -146,11 +145,23 @@ function List({ held, at, older, onward }: { held: Held; at?: string; older: (fi
     const rows = scroller.querySelector('[data-testid="virtuoso-item-list"]')
     if (rows) sized.observe(rows, { box: 'border-box' })
     scroller.addEventListener('scroll', scrolled, { passive: true })
+    scroller.addEventListener('wheel', input, { passive: true })
+    scroller.addEventListener('touchmove', input, { passive: true })
+    scroller.addEventListener('keydown', key)
+    scroller.addEventListener('pointerdown', down)
+    window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', up)
     return () => {
       sized.disconnect()
       scroller.removeEventListener('scroll', scrolled)
+      scroller.removeEventListener('wheel', input)
+      scroller.removeEventListener('touchmove', input)
+      scroller.removeEventListener('keydown', key)
+      scroller.removeEventListener('pointerdown', down)
+      window.removeEventListener('pointerup', up)
+      window.removeEventListener('pointercancel', up)
     }
-  }, [scroller, at])
+  }, [scroller])
   if (items.length === 0) {
     return (
       <p className="px-4 py-6 text-sm text-ink-2" data-conversation-list="" data-count={0}>
@@ -198,7 +209,6 @@ function List({ held, at, older, onward }: { held: Held; at?: string; older: (fi
         defaultItemHeight={64}
         computeItemKey={(_, m) => m.id}
         scrollerRef={e => setScroller(e instanceof HTMLElement ? e : null)}
-        totalListHeightChanged={h => (total.current = h)}
         itemsRendered={rendered}
         atBottomStateChange={bottom => {
           if (bottom && !marked.current.bottom) {

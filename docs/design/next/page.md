@@ -817,8 +817,11 @@ conversation stays the one that was open.
   bottom or the message jumped to, whatever the virtual list estimated: whenever its rows or
   its view change size (rows that came, rows measured however late) it is put there again;
   no time ends it. A list opened at the newest holds its bottom; one opened at a message,
-  that message in the middle. The reader moving the view lets go; the reader back at the
-  bottom of a list that reaches the newest takes its bottom again.
+  that message in the middle. The reader moving the view lets go, and that is read from the
+  reader's input alone (a turn of the wheel, a touch moving, a key in the list, a pointer
+  held on it or its bar): a move of the view that follows none of these is the page's or the
+  virtual list's and lets go of nothing. The view back at the bottom of a list that reaches
+  the newest takes its bottom again.
 - **The input box** at the bottom: Markdown; Enter sends, Shift+Enter a new line;
   "attach" (W32). **The recipient is chosen in one place: the chip before the box**
   (chat.md section 2: a name in the text is not an @). A click on the chip, or "@" typed
