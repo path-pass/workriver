@@ -652,9 +652,10 @@ const LATER_ROWS: &[(&str, &str)] = &[
 ];
 
 /// The tables [`earlier_rows`] does not digest because they only count what another table
-/// holds: `counter`, delivery's next number, one more than the deliveries written. Its value
-/// follows from `delivery`'s rows, which are pinned, and every kind that writes a delivery
-/// moves it: taken out of the pin when the inputs came to write deliveries (A2).
+/// holds: `counter`, delivery's next number, one more than the deliveries written. Every kind
+/// that writes a delivery moves it, so it is taken out of the pin (when the inputs came to
+/// write deliveries, A2) and checked against the rows instead
+/// ([`a_kind_added_to_the_generator_moves_no_earlier_row`]).
 const COUNTS: &[&str] = &["counter"];
 
 /// A digest of each record table's rows (and of each output file's tables, by agent) of a
@@ -868,8 +869,11 @@ fn a_kind_added_to_the_generator_moves_no_earlier_row() {
     let before: BTreeMap<String, String> = DEMO_17_BEFORE_TODOS.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
     let differ: Vec<String> = before.keys().chain(now.keys()).collect::<std::collections::BTreeSet<_>>().into_iter().filter(|k| before.get(*k) != now.get(*k)).map(|k| format!("{k}: {:?} then, {:?} now", before.get(k), now.get(k))).collect();
     assert!(differ.is_empty(), "{}", differ.join("\n"));
-    // The to-dos are there beside them, with their drafts and cards.
     let c = peek(&data);
+    // The next written number, left out of the pin, is one above the last written: no later
+    // delivery can take a number one has.
+    assert_eq!(one::<i64>(&c, "SELECT next FROM counter WHERE name = 'delivery'"), one::<i64>(&c, "SELECT MAX(no) + 1 FROM delivery"), "delivery's counter");
+    // The to-dos are there beside them, with their drafts and cards.
     assert_eq!(one::<i64>(&c, "SELECT COUNT(*) FROM todo"), 9);
     assert_eq!(one::<i64>(&c, "SELECT COUNT(*) FROM message WHERE record_kind = 'todo'"), 2);
 }
