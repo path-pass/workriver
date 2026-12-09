@@ -197,7 +197,7 @@ pub fn approval_request(b: &Sqlite, c: &Caller<'_, Sqlite>, data: &std::path::Pa
 }
 
 /// `machines`: R3, each machine with its harness rows (R3 too). The output files' sizes (R13)
-/// are A4's.
+/// are `machines/{id}/processes`' (`machine::of_machine`).
 pub struct MachineParts {
     pub machine: Machine,
     pub harnesses: Vec<Harness>,

@@ -116,7 +116,7 @@ new structure; where it does not fit, it is rewritten.
 | `workriver-core/src/work/{tasks,findings,gates}.rs`, `access/blind.rs` | The rules themselves, rewritten over tables |
 | `server/files/{store,target}.rs` | Attachments on disk |
 | `server/http/{guard,assets,error,drain}.rs`, `access/auth.rs` | The entry and the page service |
-| `server/machines/metrics/`, the page's load views | The machine load module, kept as a module of its own |
+| `server/machines/metrics/`, the page's load views | The machine load module, kept as a module of its own. **Its probe is not carried over** (A4): `metrics` reads this machine in its own process (sysinfo, `statvfs`), so no child is spawned every few seconds; the probe's alerts and history file are not kept (the user, 2026-12-10) |
 | `server/http/page_load.rs`, `api/initial-requests.ts`, `common/diagnostics/`, `workriver perf` | The page performance log ([perf.md](perf.md) section 5) |
 | `cli/{client,guide}.rs`, `skills/`'s structure | The command line's client and embedded guides |
 | `frontend/web/src/{ui,content,lib,i18n,theme.ts}`, `code/`, `attachments/`, `session/` | As they are, with new read calls |
