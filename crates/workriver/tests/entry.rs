@@ -3886,7 +3886,7 @@ fn processes_are_read_from_this_machine_by_r19_with_output_files_by_r13_and_open
     };
     let items = mine["items"].as_array().unwrap();
     assert!(items.iter().all(|e| e["agent"] == json!(lead) && e["listed"] == json!("generation") && e["pid"].is_u64()), "{mine}");
-    assert!(mine["incomplete"].is_array(), "{mine}");
+    assert!(mine["incomplete"].is_array() && mine["complete"].is_boolean(), "{mine}");
     // R19: the user; a teamlead, of its intent's agents (itself too).
     assert_eq!(ok(get(s.port, &format!("/api/agents/{lead}/processes"), &fx.teamlead))["items"].as_array().unwrap().len() >= 1, true);
     for (who, token, row) in [("the manager", &fx.manager, "R19"), ("its worker", &fx.worker, "R19"), ("another intent's teamlead", &fx.other_teamlead, "R12")] {
@@ -3921,6 +3921,24 @@ fn processes_are_read_from_this_machine_by_r19_with_output_files_by_r13_and_open
         let r = get(s.port, &path, token);
         assert_eq!((r.status, r.json()["refused"]["params"]["row"].clone()), (403, json!(row)), "{who}: {}", r.body);
     }
+    // What the read could not read names any agent of the machine: whole for the user; for
+    // anyone else only that the list is not complete (P3-1).
+    let stranger = workriver::ids::AgentId::new();
+    let dir = fx.data.join("agents").join(stranger.as_str());
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("launch.json"), "{}").unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir.join("launch.json"), std::fs::Permissions::from_mode(0o000)).unwrap();
+    }
+    let all = ok(get(s.port, &path, &user));
+    assert_eq!(all["complete"], json!(false), "{all}");
+    assert!(all["incomplete"].as_array().unwrap().iter().any(|l| l.as_str().unwrap().contains(stranger.as_str())), "{all}");
+    for got in [ok(get(s.port, &path, &fx.teamlead)), ok(get(s.port, &format!("/api/agents/{lead}/processes"), &fx.teamlead))] {
+        assert_eq!(got["complete"], json!(false), "{got}");
+        assert!(got.get("incomplete").is_none() && !got.to_string().contains(stranger.as_str()), "{got}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
     // Another machine is read on it (N5); one that is not there is not found.
     let other = "0193a000-0000-7000-8000-0000000000fe";
     ok(post(s.port, "/api/machines", &user, &json!({"id": other, "name": "far"})));

@@ -172,10 +172,14 @@ async fn load(State(e): State<Arc<Entry>>, called: Called, Path(machine): Path<S
     .await
 }
 
-/// A list of processes: each entry whole, as a sweep takes it back (inputs.md 2.4), and what
-/// the read could not read.
-fn listing(l: &agents::Listing) -> serde_json::Value {
-    json!({"items": l.entries.iter().map(agents::Listed::value).collect::<Vec<_>>(), "incomplete": l.incomplete})
+/// A list of processes: each entry whole, as a sweep takes it back (inputs.md 2.4), whether the
+/// read was complete, and for the user what it could not read.
+fn listing(l: &views::machine::Shown) -> serde_json::Value {
+    let mut o = json!({"items": l.entries.iter().map(agents::Listed::value).collect::<Vec<_>>(), "complete": l.complete});
+    if let Some(lines) = &l.incomplete {
+        o["incomplete"] = json!(lines);
+    }
+    o
 }
 
 fn page_json(p: &OutputPage, of: &str) -> serde_json::Value {

@@ -8,31 +8,47 @@ use workriver_store::Sqlite;
 use workriver_unit::Backend;
 
 use super::part;
-use crate::access::{Action, Caller, Error, Target, authorize};
-use crate::agents::{self, Agent, Agents, Listing, output};
+use crate::access::{Action, Caller, Error, Target, Who, authorize};
+use crate::agents::{self, Agent, Agents, Listed, output};
 use crate::ids::{AgentId, MachineId};
 use crate::inputs::{self, Sweep};
 use crate::projects;
 
+/// A listing as a caller is shown it: the entries R19 lets it read, and whether the read was
+/// complete; what it could not read, line by line, for the user alone (a line names any agent
+/// of the machine, and pids).
+pub struct Shown {
+    pub entries: Vec<Listed>,
+    pub complete: bool,
+    pub incomplete: Option<Vec<String>>,
+}
+
+impl Shown {
+    fn of(who: Who, entries: Vec<Listed>, incomplete: Vec<String>) -> Shown {
+        Shown { entries, complete: incomplete.is_empty(), incomplete: (who == Who::User).then_some(incomplete) }
+    }
+}
+
 /// `agents/{id}/processes` (R19): the live processes of the agent, as its machine lists them
-/// now; what the list could not read is said.
-pub fn of_agent(ag: &Agents<'_, Sqlite>, c: &Caller<'_, Sqlite>, id: &AgentId) -> Result<Listing, Error> {
+/// now; that the list could not read something is said.
+pub fn of_agent(ag: &Agents<'_, Sqlite>, c: &Caller<'_, Sqlite>, id: &AgentId) -> Result<Shown, Error> {
     let b = ag.b;
-    let a = b.read(|v| {
+    let (a, who) = b.read(|v| {
         let a = agents::show_agent(b, v, c, id)?;
-        authorize(&c.principal(v)?, Action::ReadLeftovers, &Target::agent(agents::reference(&a)))?;
-        Ok::<_, Error>(a)
+        let p = c.principal(v)?;
+        authorize(&p, Action::ReadLeftovers, &Target::agent(agents::reference(&a)))?;
+        Ok::<_, Error>((a, p.who()))
     })?;
     output::here(&a, ag.me())?;
     let all = ag.processes()?;
-    Ok(Listing { entries: all.entries.into_iter().filter(|l| &l.entry.agent == id).collect(), incomplete: all.incomplete })
+    Ok(Shown::of(who, all.entries.into_iter().filter(|l| &l.entry.agent == id).collect(), all.incomplete))
 }
 
 /// `machines/{id}/processes`: R19, its agents' processes and leftovers, each by the row of
 /// its agent (a teamlead: those of its intent's agents; a process of an agent that is not
 /// there, the user's alone); R13 per agent, its output file's size; R24, its sweeps not final.
 pub struct MachineProcesses {
-    pub listing: Listing,
+    pub listing: Shown,
     pub files: Vec<(AgentId, u64)>,
     pub sweeps: Option<Vec<Sweep>>,
 }
@@ -71,7 +87,7 @@ pub fn of_machine(ag: &Agents<'_, Sqlite>, c: &Caller<'_, Sqlite>, machine: &Mac
             }
         }
         let sweeps = part(inputs::open_sweeps(b, v, c, machine))?;
-        Ok(MachineProcesses { listing: Listing { entries, incomplete: all.incomplete.clone() }, files: shown, sweeps })
+        Ok(MachineProcesses { listing: Shown::of(p.who(), entries, all.incomplete.clone()), files: shown, sweeps })
     })
 }
 
