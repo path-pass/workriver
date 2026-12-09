@@ -9,7 +9,7 @@
 //! so `delivery` registers it with its `delivery` rows until `inputs` owns it.
 
 use workriver_store::rusqlite::{self, Connection, Row, params};
-use workriver_store::{Part, Raised, Sqlite, Table, Unit, Version, View, fault};
+use workriver_store::{Part, Sqlite, Table, Unit, Version, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
 use super::row::{Kind, Sender, State};
@@ -27,8 +27,9 @@ const COUNTER: Table = Table { name: "counter", columns: &["name", "next"], key:
 /// `delivery`'s registered tables: what its notice is of.
 const TABLES: &[Table] = &[DELIVERY, COUNTER];
 
-/// The kind a unit raises for a thing that is given after the commit.
-const GIVE: &str = "give";
+/// What a unit raises for a thing that is given after the commit: its type is the kind, and
+/// the listener gets the thing as it was raised.
+struct Give(ThingId);
 
 /// `delivery`'s whole share of the store's schema: its tables at version 1 with the step
 /// that makes them.
@@ -212,13 +213,13 @@ impl Port for Sqlite {
     }
 
     fn raise(&self, _: Own, unit: &mut Unit<'_>, thing: &ThingId) -> Result<(), Fault> {
-        unit.raise(Raised { kind: GIVE, key: thing.to_string() });
+        unit.raise(Give(thing.clone()));
         Ok(())
     }
 
     fn raised(&self, _: Own, f: Box<dyn Fn(Vec<ThingId>) + Send + Sync>) {
         self.on_commit(move |_, raised| {
-            let things: std::collections::BTreeSet<ThingId> = raised.iter().filter(|r| r.kind == GIVE).filter_map(|r| ThingId::parse(&r.key).ok()).collect();
+            let things: std::collections::BTreeSet<ThingId> = raised.of::<Give>().map(|g| g.0.clone()).collect();
             if !things.is_empty() {
                 f(things.into_iter().collect());
             }

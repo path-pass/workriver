@@ -21,7 +21,7 @@ use workriver_unit::{Backend, Fault, FaultKind};
 fn listen(b: &Sqlite) -> Arc<Mutex<Vec<Vec<String>>>> {
     let calls = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&calls);
-    b.on_commit(move |tables: &[&str], _: &[Raised]| {
+    b.on_commit(move |tables: &[&str], _: &Raised| {
         let mut t: Vec<String> = tables.iter().map(|t| t.to_string()).collect();
         t.sort();
         seen.lock().unwrap().push(t);
@@ -104,7 +104,7 @@ fn a_notice_reaches_on_commit_after_the_commit_and_not_after_a_rollback() {
     let committed = Arc::new(Mutex::new(Vec::new()));
     {
         let (seen, a2) = (Arc::clone(&committed), Arc::downgrade(&a));
-        a.b.on_commit(move |_: &[&str], _: &[Raised]| {
+        a.b.on_commit(move |_: &[&str], _: &Raised| {
             // What the notice is about can already be read from outside the unit.
             let a = a2.upgrade().unwrap();
             seen.lock().unwrap().push(notes::read(&a.b, "n1").unwrap());
@@ -236,7 +236,7 @@ fn the_hook_runs_outside_the_lock() {
     let (tx, rx) = mpsc::channel();
     let first = AtomicBool::new(true);
     let weak = Arc::downgrade(&a);
-    a.b.on_commit(move |_: &[&str], _: &[Raised]| {
+    a.b.on_commit(move |_: &[&str], _: &Raised| {
         if !first.swap(false, Ordering::Relaxed) {
             return;
         }
@@ -426,30 +426,40 @@ fn nested_reads_and_writes_are_refused_inside_a_view_or_unit() {
     assert_eq!(kind(a.b.write(|_| nested_read())), FaultKind::Refused);
 }
 
-/// Every call of the hook, as what it was raised for.
-fn raises(b: &Sqlite) -> Arc<Mutex<Vec<Vec<Raised>>>> {
+/// What a test raises: the type the listeners below take.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Key(&'static str);
+
+/// Every call of the hook, as what it was raised for as a [`Key`].
+fn raises(b: &Sqlite) -> Arc<Mutex<Vec<Vec<Key>>>> {
     let calls = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&calls);
-    b.on_commit(move |_: &[&str], raised: &[Raised]| seen.lock().unwrap().push(raised.to_vec()));
+    b.on_commit(move |_: &[&str], raised: &Raised| seen.lock().unwrap().push(raised.of::<Key>().cloned().collect()));
     calls
 }
 
-fn raised(key: &str) -> Raised {
-    Raised { kind: "test", key: key.into() }
+fn raised(key: &'static str) -> Key {
+    Key(key)
 }
 
 #[test]
 fn what_a_unit_raised_is_handed_on_once_after_its_commit_in_the_order_raised() {
     let a = Db::new();
     let hook = raises(&a.b);
+    let others = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&others);
+    a.b.on_commit(move |_: &[&str], raised: &Raised| seen.lock().unwrap().extend(raised.of::<u32>().copied()));
     a.b.write(|u| {
         u.raise(raised("b"));
         notes::add(&a.b, u, &note("n1", "one"))?;
+        u.raise(7u32);
         u.raise(raised("a"));
         Ok::<_, Fault>(())
     })
     .unwrap();
+    // Each listener gets what was raised as its type, as it was raised, and nothing of another.
     assert_eq!(*hook.lock().unwrap(), vec![vec![raised("b"), raised("a")]]);
+    assert_eq!(*others.lock().unwrap(), vec![7]);
     // The next unit hands on its own, and nothing of the one before.
     notes::write(&a.b, &note("n2", "two")).unwrap();
     assert_eq!(*hook.lock().unwrap(), vec![vec![raised("b"), raised("a")], vec![]]);

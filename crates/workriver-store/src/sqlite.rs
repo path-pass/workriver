@@ -6,6 +6,7 @@
 //! transaction; a view is a connection inside a transaction: a write's or a reader's. Writes
 //! are serial, so a closure runs once.
 
+use std::any::{Any, TypeId};
 use std::cell::Cell;
 use std::io::Write;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -20,14 +21,24 @@ use crate::read::ReadHandle;
 use crate::registry::Schema;
 use crate::store::Store;
 
-type Listener = dyn Fn(&[&str], &[Raised]) + Send + Sync;
+type Listener = dyn Fn(&[&str], &Raised) + Send + Sync;
 
-/// What a unit raised for after its commit: a thing named by its kind and its key. It promises
-/// no row: what reads it afterwards finds the row or finds none.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Raised {
-    pub kind: &'static str,
-    pub key: String,
+/// What a unit raised for after its commit ([`Unit::raise`]): values of any type, in the order
+/// raised. The type is the kind: a listener takes the values raised as its own type
+/// ([`Raised::of`]) and gets them as they were raised, with no text between. It promises no
+/// row: what reads it afterwards finds the row or finds none.
+#[derive(Default)]
+pub struct Raised(Vec<(TypeId, Box<dyn Any + Send + Sync>)>);
+
+impl Raised {
+    /// The values raised as `T`, in the order raised.
+    pub fn of<T: Any>(&self) -> impl Iterator<Item = &T> {
+        self.0.iter().filter(|(t, _)| *t == TypeId::of::<T>()).map(|(_, v)| v.downcast_ref::<T>().expect("a value raised as T is a T"))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
 }
 
 thread_local! {
@@ -70,7 +81,7 @@ pub struct Unit<'a> {
     view: View<'a>,
     /// What this unit raised, handed to the listeners after its commit; dropped with the unit
     /// when it rolls back or panics.
-    raised: Vec<Raised>,
+    raised: Raised,
 }
 
 impl<'a> Unit<'a> {
@@ -79,10 +90,10 @@ impl<'a> Unit<'a> {
         self.view.conn
     }
 
-    /// Names `what` for the listeners of this unit's commit, in the order raised. A unit that
-    /// does not commit raises nothing.
-    pub fn raise(&mut self, what: Raised) {
-        self.raised.push(what);
+    /// Names `what` for the listeners of this unit's commit, in the order raised, as its own
+    /// type. A unit that does not commit raises nothing.
+    pub fn raise<T: Any + Send + Sync>(&mut self, what: T) {
+        self.raised.0.push((TypeId::of::<T>(), Box::new(what)));
     }
 }
 
@@ -116,12 +127,12 @@ impl Backend for Sqlite {
     /// Runs `f` once, in one write transaction.
     fn write<T, E: From<Fault>>(&self, f: impl Fn(&mut Unit<'_>) -> Result<T, E>) -> Result<T, E> {
         Callback::check()?;
-        let mut raised = Vec::new();
+        let mut raised = Raised::default();
         let (out, tables) = {
             let store = self.store();
             match store.write(|conn| {
                 let _callback = Callback::enter();
-                let mut unit = Unit { view: View { conn }, raised: Vec::new() };
+                let mut unit = Unit { view: View { conn }, raised: Raised::default() };
                 let out = f(&mut unit).map_err(Carried::Caller)?;
                 raised = unit.raised;
                 Ok(out)
@@ -166,7 +177,7 @@ impl Sqlite {
     /// Calls `f` after each commit, outside the lock and on the committing thread, with the
     /// names of the tables whose rows it changed and what its unit raised, in that order. A
     /// listener only passes the notice on.
-    pub fn on_commit(&self, f: impl Fn(&[&str], &[Raised]) + Send + Sync + 'static) {
+    pub fn on_commit(&self, f: impl Fn(&[&str], &Raised) + Send + Sync + 'static) {
         self.listeners.write().unwrap_or_else(PoisonError::into_inner).push(Arc::new(f));
     }
 
@@ -186,7 +197,7 @@ impl Sqlite {
 
     /// Calls every listener with `tables` and `raised`, unless nothing changed and nothing was
     /// raised. The listeners are taken out first, so one may register another.
-    fn tell(&self, tables: &[String], raised: &[Raised]) {
+    fn tell(&self, tables: &[String], raised: &Raised) {
         if tables.is_empty() && raised.is_empty() {
             return;
         }

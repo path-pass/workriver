@@ -414,8 +414,8 @@ impl InputsStore for Sqlite { … }
   it assembles, to connect the owner's reactions and the page service. Nothing else
   subscribes to storage.
 - Under SQLite each port's `watch` registers a listener with `Sqlite::on_commit`, which
-  reports the tables a unit changed, and what the unit raised (`Unit::raise`, a kind and a
-  key, handed on only after the commit); one function maps them to the owner's notice kinds.
+  reports the tables a unit changed, and what the unit raised (`Unit::raise`, a value whose
+  type is its kind, handed on as that type only after the commit); one function maps them to the owner's notice kinds.
   There is no table-to-notice registry. After commit and outside the lock, the watcher runs
   on the committing thread and only passes the notice on through a channel.
 
