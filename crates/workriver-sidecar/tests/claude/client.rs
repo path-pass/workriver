@@ -124,6 +124,8 @@ pub struct Claude {
     /// The case is about a run the rule is to kill (r8): its kill is a finding, not a fault.
     pub rule_may_kill: bool,
     exit: Option<Exit>,
+    /// The leader was reaped: its pid, and its group's, may be another's; nothing is sent to it.
+    reaped: bool,
     next: u64,
 }
 
@@ -260,6 +262,7 @@ impl Claude {
             killed_by_test: false,
             rule_may_kill: false,
             exit: None,
+            reaped: false,
             next: 0,
         }
     }
@@ -547,6 +550,7 @@ impl Claude {
         // SAFETY: a signal to the group this test's own child leads; the child is not reaped.
         unsafe { libc::kill(-(self.pid as i32), libc::SIGKILL) };
         let status = self.child.wait().ok();
+        self.reaped = true;
         let end = Instant::now() + Duration::from_secs(5);
         for _ in 0..2 {
             let left = end.saturating_duration_since(Instant::now());
@@ -562,9 +566,11 @@ impl Claude {
 
 impl Drop for Claude {
     fn drop(&mut self) {
-        if self.exit.is_none() {
+        // A case that failed after `end` reaped the leader (a pipe's fault, the rule's kill)
+        // has no exit recorded: its group is no longer ours to signal.
+        if !self.reaped {
             drop(self.stdin.take());
-            // SAFETY: as in `end`.
+            // SAFETY: as in `end`: the leader is not reaped.
             unsafe { libc::kill(-(self.pid as i32), libc::SIGKILL) };
             let _ = self.child.wait();
         }

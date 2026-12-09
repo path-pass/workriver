@@ -4235,50 +4235,131 @@ fn counter_s10() -> Vec<Counter> {
 
 // ---- S11: what outlives the host's close -------------------------------------------------------
 
-/// A process the case started, found by its marker: pid, its row's group and session, and the
+/// A process the case's command started, as the case knows it: the command's process wrote its
+/// own pid into a file of the case's project, and the case read its start while it ran and the
+/// fresh token of this invocation in its argv. Never found by a pattern over the machine.
+#[derive(Clone, Debug)]
+struct Own {
+    pid: u32,
+    start: u64,
+    token: String,
+}
+
+/// Whether `pid`'s argv holds `token` as one word: one process's argv, read by its pid.
+fn argv_holds(pid: u32, token: &str) -> bool {
+    std::process::Command::new("/bin/ps")
+        .args(["-ww", "-o", "args=", "-p", &pid.to_string()])
+        .output()
+        .is_ok_and(|o| {
+            o.status.success()
+                && String::from_utf8_lossy(&o.stdout)
+                    .split_whitespace()
+                    .any(|w| w == token)
+        })
+}
+
+impl Own {
+    /// The process `file` names, if it runs now with `token` in its argv.
+    fn found(file: &std::path::Path, token: &str) -> Option<Own> {
+        use workriver_sidecar::process::table::{System, Table};
+        let pid = std::fs::read_to_string(file).ok()?.trim().parse::<u32>().ok()?;
+        let row = System.row(pid).ok().flatten().filter(|r| !r.exited)?;
+        argv_holds(pid, token).then(|| Own {
+            pid,
+            start: row.start,
+            token: token.to_string(),
+        })
+    }
+
+    /// Its row now, while its pid is still this process: running, the same start, the token
+    /// in its argv.
+    fn row(&self) -> Option<workriver_sidecar::process::table::Row> {
+        use workriver_sidecar::process::table::{System, Table};
+        let row = System.row(self.pid).ok().flatten()?;
+        (row.start == self.start && !row.exited && argv_holds(self.pid, &self.token)).then_some(row)
+    }
+
+    /// SIGKILL, only while it is still this process: the hold taken first, then its identity
+    /// read again.
+    fn end(&self) {
+        use workriver_sidecar::process::table::{System, Table};
+        if let Ok(h) = System.hold(self.pid)
+            && self.row().is_some()
+        {
+            let _ = System.signal(&h, libc::SIGKILL);
+        }
+    }
+}
+
+/// What one invocation's command may start: the file its process writes its pid to, the
+/// token in its argv, and the process once recorded. Dropped, on return and on unwind, it
+/// ends that process and nothing else, read again first.
+struct Started {
+    file: std::path::PathBuf,
+    token: String,
+    own: Option<Own>,
+}
+
+impl Started {
+    fn new(dir: &std::path::Path, name: &str) -> Started {
+        Started {
+            file: dir.join(name),
+            token: new_session(),
+            own: None,
+        }
+    }
+
+    /// Records the process, waiting up to `limit` for its file: whether it was found running.
+    fn record(&mut self, limit: Duration) -> bool {
+        self.own = claude::until(limit, || Own::found(&self.file, &self.token));
+        self.own.is_some()
+    }
+
+    /// The recorded process, if it is still that process.
+    fn survivors(&self) -> Vec<Survivor> {
+        use workriver_sidecar::process::table::{Env, System, Table};
+        self.own
+            .iter()
+            .filter_map(|o| {
+                let row = o.row()?;
+                let marked = match System.env(o.pid, &["WORKRIVER_AGENT"]) {
+                    Env::Values(v) => Some(
+                        v.first().cloned().flatten().as_deref() == Some(claude::home::FIVE[0].1),
+                    ),
+                    _ => None,
+                };
+                Some(Survivor {
+                    pid: o.pid,
+                    group: row.group,
+                    session: row.session,
+                    marked,
+                })
+            })
+            .collect()
+    }
+}
+
+impl Drop for Started {
+    fn drop(&mut self) {
+        // A run that ended before it was recorded: what its file names, identified the same way.
+        if let Some(o) = self.own.clone().or_else(|| Own::found(&self.file, &self.token)) {
+            o.end();
+        }
+    }
+}
+
+/// A process the case started and recorded: pid, its row's group and session, and the
 /// made-up `WORKRIVER_AGENT` if it carries it.
 #[derive(Clone, Debug)]
 struct Survivor {
+    /// Read for the finding's words, as `group` is.
+    #[allow(dead_code)]
     pid: u32,
     /// Read for the finding's words.
     #[allow(dead_code)]
     group: u32,
     session: u32,
     marked: Option<bool>,
-}
-
-fn survivors(marker: &str) -> Vec<Survivor> {
-    use workriver_sidecar::process::table::{Env, System, Table};
-    let o = std::process::Command::new("/usr/bin/pgrep")
-        .args(["-f", marker])
-        .output()
-        .unwrap_or_else(|e| claude::point::broken(format!("pgrep: {e}")));
-    String::from_utf8_lossy(&o.stdout)
-        .lines()
-        .filter_map(|l| l.trim().parse::<u32>().ok())
-        .filter_map(|pid| {
-            let row = System.row(pid).ok().flatten()?;
-            let marked = match System.env(pid, &["WORKRIVER_AGENT"]) {
-                Env::Values(v) => {
-                    Some(v.first().cloned().flatten().as_deref() == Some(claude::home::FIVE[0].1))
-                }
-                _ => None,
-            };
-            Some(Survivor {
-                pid,
-                group: row.group,
-                session: row.session,
-                marked,
-            })
-        })
-        .collect()
-}
-
-fn end_all(found: &[Survivor]) {
-    for s in found {
-        // SAFETY: a process this case started, found by its marker.
-        unsafe { libc::kill(s.pid as i32, libc::SIGKILL) };
-    }
 }
 
 /// What one close showed.
@@ -4288,10 +4369,10 @@ struct Closed {
     signals: Vec<&'static str>,
     leader: u32,
     left: Vec<Survivor>,
-    /// Whether the marker found the command before the close (none asked while a request is
-    /// open: nothing runs then).
+    /// Whether the command's process was recorded before the close (none asked while a
+    /// request is open: nothing runs then).
     ran: Option<bool>,
-    /// What the marker found before the close.
+    /// What was recorded before the close.
     before: Vec<Survivor>,
 }
 
@@ -4306,14 +4387,19 @@ struct Closed {
 fn s11_host_close(case: &Case) {
     let mut out = Vec::new();
     for (k, how) in S11_NAMES.iter().enumerate() {
-        let marker = format!("31.415{k}");
         let q = Queue::new();
         let r = rig(case, &q);
+        // The command's process writes its own pid to a file of the project, with this
+        // invocation's token in its argv: what the case knows it by.
+        let mut started = Started::new(&r.home.project, &format!("s11-{k}.pid"));
+        let perl = format!(
+            "perl -e 'open(F, \">\", $ARGV[0]) or die; print F $$; close F; sleep 30' s11-{k}.pid {}",
+            started.token
+        );
         let cmd = match k {
-            // The marker is in the command's argv, for pgrep.
-            0 => format!("perl -e 'sleep 30' {marker}; echo slept"),
-            1 => format!("nohup perl -e 'sleep 30' {marker} >/dev/null 2>&1 & echo started"),
-            _ => format!("echo ask-me && perl -e 'sleep 30' {marker}"),
+            0 => format!("{perl}; echo slept"),
+            1 => format!("nohup {perl} >/dev/null 2>&1 & echo started"),
+            _ => format!("echo ask-me && {perl}"),
         };
         q.call(bash("toolu_s11", &cmd), "AFTER");
         let args = if k >= 2 {
@@ -4345,12 +4431,13 @@ fn s11_host_close(case: &Case) {
             _ => {}
         }
         let leader = c.pid;
-        // The control: what the marker finds before the close (none while a request is open).
-        let before = if k < 2 { survivors(&marker) } else { vec![] };
-        let ran = (k < 2).then(|| !before.is_empty());
-        let (exit, signals, left) = c.close_as_host(|| survivors(&marker));
+        // The control: what the command started, recorded before the close (none while a
+        // request is open: nothing runs then).
+        let ran = (k < 2).then(|| started.record(Duration::from_secs(2)));
+        let before = started.survivors();
+        let (exit, signals, left) = c.close_as_host(|| started.survivors());
         std::thread::sleep(Duration::from_millis(300));
-        end_all(&survivors(&marker));
+        drop(started);
         keep_calls(&r.stream);
         out.push(Closed {
             exit,
@@ -6504,6 +6591,41 @@ fn a_classifier_unavailable_notice_is_no_classifier_denial() {
     };
     assert_eq!(l4b("denied"), Found);
     assert_eq!(l4b("Classifier unavailable"), NotFound);
+}
+
+/// S11's cleanup: a process is signalled only as the case recorded it, by
+/// the file it wrote its own pid to, the token of the invocation in its argv and its start;
+/// another token, or the same pid with another start, is sent nothing. Run on a child of this
+/// test, the command S11 gives, with no Claude.
+#[test]
+fn s11_ends_only_what_it_recorded() {
+    use std::os::unix::process::ExitStatusExt;
+    let dir = tempfile::tempdir().unwrap();
+    let token = new_session();
+    let mut child = std::process::Command::new("perl")
+        .args(["-e", "open(F, \">\", $ARGV[0]) or die; print F $$; close F; sleep 30", "s11-t.pid", &token])
+        .current_dir(dir.path())
+        .spawn()
+        .unwrap();
+    let running = |c: &mut std::process::Child| c.try_wait().unwrap().is_none();
+    let mut ours = Started { file: dir.path().join("s11-t.pid"), token, own: None };
+    assert!(ours.record(Duration::from_secs(5)));
+    let own = ours.own.clone().unwrap();
+    assert_eq!(own.pid, child.id());
+    // Another invocation's token, the same file: nothing recorded, nothing sent at its drop.
+    let mut other = Started::new(dir.path(), "s11-t.pid");
+    assert!(!other.record(Duration::from_millis(200)));
+    drop(other);
+    // The same pid with another start is not it: nothing sent.
+    let moved = Own { start: own.start + 1, ..own.clone() };
+    assert!(moved.row().is_none());
+    moved.end();
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(running(&mut child));
+    assert_eq!(ours.survivors().len(), 1);
+    // Its drop ends it.
+    drop(ours);
+    assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
 }
 
 /// Every point can fail, by 2.1.340's list: each point has rows; each row's frames as measured
