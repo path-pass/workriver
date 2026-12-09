@@ -247,7 +247,8 @@ impl Opened {
         &self.handle
     }
 
-    /// The listener's runtime, the consumer's thread, then `http` on the bound listener.
+    /// The listener's runtime, the consumer's thread, this machine's sampling, then `http` on
+    /// the bound listener.
     pub fn start(self) -> anyhow::Result<Node> {
         let Opened { parts, handle, runtime: rt, listener, instance, timings, lock } = self;
         let server = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().thread_name("workriver-http").build().context("the listener's runtime cannot start")?;
@@ -257,7 +258,9 @@ impl Opened {
         };
         let addr = listener.local_addr()?;
         let daemon = Daemon::start_on(handle.clone(), parts.agents, timings);
-        let entry = Arc::new(crate::http::Entry::new(parts, Arc::clone(rt), instance.0, addr.port()));
+        let load = Arc::new(crate::metrics::Load::default());
+        server.spawn(crate::metrics::sample(Arc::clone(&load)));
+        let entry = Arc::new(crate::http::Entry::new(parts, Arc::clone(rt), instance.0, addr.port(), load));
         entry.changes.on_output(&handle);
         let (tx, rx) = tokio::sync::oneshot::channel::<()>();
         server.spawn(crate::http::serve(listener, entry, rx));

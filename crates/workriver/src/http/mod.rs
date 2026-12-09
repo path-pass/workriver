@@ -48,15 +48,17 @@ pub struct Entry {
     pub changes: Arc<changes::Changes>,
     pub instance: String,
     pub port: u16,
+    /// This machine's load, sampled on the listener's runtime.
+    pub load: Arc<crate::metrics::Load>,
 }
 
 impl Entry {
     /// The entry over what `node` put together, made once per daemon; the change stream is
     /// fed by the owners' `watch` from here on.
-    pub fn new(parts: Parts, runtime: Arc<dyn Attach>, instance: String, port: u16) -> Entry {
+    pub fn new(parts: Parts, runtime: Arc<dyn Attach>, instance: String, port: u16, load: Arc<crate::metrics::Load>) -> Entry {
         let changes = Arc::new(changes::Changes::default());
         changes.connect(&parts);
-        Entry { parts, runtime, codes: session::Codes::default(), changes, instance, port }
+        Entry { parts, runtime, codes: session::Codes::default(), changes, instance, port, load }
     }
 }
 

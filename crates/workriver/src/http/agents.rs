@@ -1,7 +1,8 @@
 //! Agents (page.md 14.1, 21.2): `agents` and `agents/{id}`, R12's row and what it gives,
 //! with what the agent's last close found as R19's part and the user's stops and closes as
 //! R24's (rule 1); an agent's output in pages (R13); what waits for it (R24); its processes,
-//! and a machine's with its output files and its sweeps not final (R19, R13, R24).
+//! and a machine's with its output files and its sweeps not final (R19, R13, R24); a
+//! machine's load (R20).
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -26,6 +27,7 @@ pub(super) fn routes() -> Router<Arc<Entry>> {
     Router::new().route("/api/agents", get(list)).route("/api/agents/{id}", get(one)).route("/api/agents/{id}/output", get(output)).route("/api/agents/{id}/waiting", get(waiting))
         .route("/api/agents/{id}/processes", get(processes))
         .route("/api/machines/{id}/processes", get(machine_processes))
+        .route("/api/machines/{id}/load", get(load))
 }
 
 /// `GET /api/agents?project=&intent=&state=live|closed` (R12): a project's agents, or an
@@ -131,6 +133,17 @@ async fn machine_processes(State(e): State<Arc<Entry>>, called: Called, Path(mac
             out["sweeps"] = sweeps.iter().map(wire::sweep).collect();
         }
         Ok(axum::Json(out))
+    })
+    .await
+}
+
+/// `GET /api/machines/{id}/load` (R20): its samples of the last hour, oldest first, how often
+/// it is read, and why its last reading failed when it did.
+async fn load(State(e): State<Arc<Entry>>, called: Called, Path(machine): Path<String>) -> Answer {
+    let machine = id(&machine, MachineId::parse, "machine id")?;
+    blocking(move || {
+        let (samples, error) = views::machine::load(e.parts.b, &called.caller, e.parts.me, &machine, &e.load)?;
+        Ok(axum::Json(json!({"step_seconds": crate::metrics::STEP.as_secs(), "samples": samples, "error": error})))
     })
     .await
 }

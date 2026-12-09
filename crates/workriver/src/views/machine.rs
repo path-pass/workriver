@@ -75,6 +75,20 @@ pub fn of_machine(ag: &Agents<'_, Sqlite>, c: &Caller<'_, Sqlite>, machine: &Mac
     })
 }
 
+/// `machines/{id}/load` (R20: the user, a manager): this machine's samples of the last hour,
+/// and why its last reading failed when it did.
+pub fn load(b: &Sqlite, c: &Caller<'_, Sqlite>, me: &MachineId, machine: &MachineId, load: &crate::metrics::Load) -> Result<(Vec<crate::metrics::Sample>, Option<String>), Error> {
+    b.read(|v| {
+        projects::show_machine(b, v, c, machine)?;
+        authorize(&c.principal(v)?, Action::ReadLoad, &Target::none())?;
+        Ok::<_, Error>(())
+    })?;
+    if machine != me {
+        return Err(output::elsewhere(machine));
+    }
+    Ok(load.samples())
+}
+
 /// The target of what is read of `agent`: its row; none for an agent that is not there.
 fn target(rows: &HashMap<AgentId, Agent>, agent: &AgentId) -> Target {
     rows.get(agent).map_or_else(Target::none, |a| Target::agent(agents::reference(a)))

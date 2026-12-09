@@ -672,6 +672,7 @@ fn every_route(fx: &Fx) -> Vec<(&'static str, String)> {
         ("GET", format!("/api/agents/{a}/waiting")),
         ("GET", format!("/api/agents/{a}/processes")),
         ("GET", format!("/api/machines/{m}/processes")),
+        ("GET", format!("/api/machines/{m}/load")),
         ("GET", format!("/api/chat?place=project:{p}")),
         ("POST", "/api/chat/read".into()),
         ("GET", format!("/api/messages?ids={i}")),
@@ -3843,4 +3844,32 @@ fn an_approvals_whole_request_is_read_from_its_agents_file_by_the_user_alone() {
     set("UPDATE approval SET request = request + 1, generation = generation + 1 WHERE id = ?1");
     assert_eq!(get(s.port, &path, &user).code(), "inputs.request_not_here", "another start");
     assert_eq!(get(s.port, &format!("/api/approvals/{}/request", workriver::ids::ApprovalId::new()), &user).status, 404);
+}
+
+// --- A4: a machine's load (R20) ---
+
+#[test]
+fn this_machines_load_of_the_last_hour_is_the_users_and_a_managers() {
+    let (fx, s, user) = served();
+    let path = format!("/api/machines/{}/load", fx.w.here.me.as_str());
+    let until = Instant::now() + Duration::from_secs(30);
+    let load = loop {
+        let got = ok(get(s.port, &path, &user));
+        if !got["samples"].as_array().unwrap().is_empty() {
+            break got;
+        }
+        assert!(Instant::now() < until, "no sample: {got}");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let first = &load["samples"][0];
+    assert!(first["at"].is_i64() && first["mem_total"].as_u64().unwrap() > 0 && first["disks"].is_array(), "{load}");
+    assert_eq!((load["step_seconds"].clone(), load["error"].clone()), (json!(5), Value::Null), "{load}");
+    assert_eq!(ok(get(s.port, &path, &fx.manager))["step_seconds"], json!(5), "R20: a manager");
+    for (who, token, row) in [("a teamlead", &fx.teamlead, "R20"), ("a worker", &fx.worker, "R20"), ("a blind reviewer", &fx.blind, "R3")] {
+        let r = get(s.port, &path, token);
+        assert_eq!((r.status, r.json()["refused"]["params"]["row"].clone()), (403, json!(row)), "{who}: {}", r.body);
+    }
+    let other = "0193a000-0000-7000-8000-0000000000fe";
+    ok(post(s.port, "/api/machines", &user, &json!({"id": other, "name": "far"})));
+    assert_eq!(get(s.port, &format!("/api/machines/{other}/load"), &user).code(), "machine.elsewhere");
 }

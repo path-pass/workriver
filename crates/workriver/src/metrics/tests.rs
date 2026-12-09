@@ -1,0 +1,40 @@
+use super::*;
+
+fn reading(cpu: Option<f32>) -> Reading {
+    Reading { cpu, mem_used: 1, mem_total: 2, swap_used: 0, swap_total: 0, disks: vec![Disk { path: "/".into(), free: 1, total: 2 }] }
+}
+
+/// Samples older than the hour before the newest are dropped; a failed reading keeps none and
+/// says why, until a reading again.
+#[test]
+fn the_last_hour_is_kept_and_a_failed_reading_says_why() {
+    let load = Load::default();
+    load.took(Ok(reading(None)), 0);
+    load.took(Ok(reading(Some(60.0))), 5_000);
+    let (s, error) = load.samples();
+    assert_eq!((s.iter().map(|s| (s.at, s.cpu)).collect::<Vec<_>>(), error), (vec![(0, None), (5_000, Some(60.0))], None));
+    load.took(Err("no answer".into()), 10_000);
+    assert_eq!(load.samples().1.as_deref(), Some("no answer"));
+    assert_eq!(load.samples().0.len(), 2, "a failed reading keeps no sample");
+    load.took(Ok(reading(Some(7.0))), KEEP_MS + 1);
+    let (s, error) = load.samples();
+    assert_eq!(s.iter().map(|s| s.at).collect::<Vec<_>>(), vec![5_000, KEEP_MS + 1], "the first dropped");
+    assert_eq!(error, None, "a reading again clears it");
+}
+
+/// This machine, read twice: the first reading has no CPU share, the second has one; the
+/// memory and the home folder's filesystem are there.
+#[test]
+fn reads_this_machine() {
+    let mut r = Reader::new().unwrap();
+    let first = r.read().unwrap();
+    assert_eq!(first.cpu, None);
+    std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL.max(Duration::from_millis(200)));
+    let second = r.read().unwrap();
+    let cpu = second.cpu.expect("a share after a reading before");
+    assert!((0.0..=100.0).contains(&cpu), "{second:?}");
+    assert!(second.mem_total > 0 && second.mem_used <= second.mem_total && second.swap_used <= second.swap_total.max(second.swap_used), "{second:?}");
+    let home = std::env::home_dir().unwrap().display().to_string();
+    assert_eq!(second.disks.first().map(|d| d.path.as_str()), Some(home.as_str()), "{second:?}");
+    assert!(second.disks.iter().all(|d| d.total > 0 && d.free <= d.total), "{second:?}");
+}
