@@ -4,6 +4,7 @@
 //!
 //! One line a view.
 
+pub mod agent;
 pub mod diff;
 pub mod names;
 pub mod needs;
@@ -136,6 +137,8 @@ pub struct AgentParts {
     pub close_outcome: Option<Option<CloseOutcome>>,
     /// R24's part: the user's stops and closes not ended, and the last that ended.
     pub orders: Option<Vec<Delivery>>,
+    /// R24's part (widened): the message it is held at and how many wait (page.md 5.3).
+    pub waits: Option<delivery::Hold>,
 }
 
 fn agent_parts(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, agent: Agent) -> Result<AgentParts, Error> {
@@ -143,8 +146,10 @@ fn agent_parts(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, agent: Agent
     let close_outcome = part(authorize(&p, Action::ReadLeftovers, &Target::agent(agents::reference(&agent))).map(|_| ()))?
         .map(|()| agent.close_outcome.as_deref().map(|text| CloseOutcome::of_json(text).ok_or_else(|| Error::Fault(Fault::new(FaultKind::Broken, format!("agent {}: its recorded close outcome cannot be read", agent.id))))).transpose())
         .transpose()?;
-    let orders = part(authorize(&p, Action::ReadReceipt, &Target::none()).map(|_| ()))?.map(|()| delivery::user_orders(b, view, &agent.id)).transpose()?;
-    Ok(AgentParts { agent, close_outcome, orders })
+    let receipts = part(authorize(&p, Action::ReadReceipt, &Target::none()).map(|_| ()))?;
+    let orders = receipts.map(|()| delivery::user_orders(b, view, &agent.id)).transpose()?;
+    let waits = receipts.map(|()| delivery::waiting(b, view, &agent.id).map(|rows| delivery::Hold::of(&rows))).transpose()?;
+    Ok(AgentParts { agent, close_outcome, orders, waits })
 }
 
 pub fn agent(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &AgentId) -> Result<AgentParts, Error> {

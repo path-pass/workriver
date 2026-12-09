@@ -1273,8 +1273,9 @@ fn what_a_close_found_is_r19s_part_alone() {
     assert_eq!(agent_as(&s, &fx.worker_id, &fx.teamlead).unwrap()["close_outcome"], outcome, "R19: the teamlead of its intent");
     let mut base = keys(&full);
     base.remove("close_outcome");
-    // R24's part, the user's stops and closes, is the user's alone too.
+    // R24's part, the user's stops and closes and what waits, is the user's alone too.
     assert!(base.remove("orders"), "the user reads its orders");
+    assert!(base.remove("waits"), "the user reads what waits for it");
     for (who, token) in [("the worker itself", &fx.worker), ("the manager", &fx.manager)] {
         let a = agent_as(&s, &fx.worker_id, token).unwrap();
         assert_eq!(keys(&a), base, "{who}: R12 and no more");
@@ -3647,4 +3648,65 @@ fn an_agents_output_that_grew_reaches_the_stream_and_is_read_after_the_position_
     }
     let after = ok(get(s.port, &format!("/api/agents/{lead}/output?after={held}"), &user));
     assert!(after["items"].as_array().unwrap().iter().any(|r| r["kind"] == json!("prompt")), "{after}");
+}
+
+// --- A4: what waits for an agent (R24 widened) ---
+
+#[test]
+fn what_waits_for_an_agent_is_listed_in_its_sidecars_order_for_the_user_alone() {
+    let (fx, s, user) = served();
+    let (i, lead) = (fx.team.intent.as_str(), fx.team.lead.id.as_str());
+    // The teamlead never starts here: what is sent to it waits. Written worker, manager, user.
+    let to_lead = |token: &str, text: &str| ok(post(s.port, "/api/chat/post", token, &json!({"place": format!("intent:{i}"), "to": "teamlead", "text": text})))["message"]["id"].as_str().unwrap().to_string();
+    let worker = to_lead(&fx.worker, "a worker's\nsecond line");
+    let manager = to_lead(&fx.manager, "the manager's");
+    let mine = to_lead(&user, "the user's");
+    let path = format!("/api/agents/{lead}/waiting");
+    let list = ok(get(s.port, &path, &user))["items"].clone();
+    // R4: the order number (the user 1000, a manager 2000, a worker 4000), then the written one.
+    let seen: Vec<(Value, Value, Value, Value)> = list.as_array().unwrap().iter().map(|r| (r["id"].clone(), r["kind"].clone(), r["sender"].clone(), r["first_line"].clone())).collect();
+    assert_eq!(
+        seen,
+        vec![
+            (json!(mine), json!("message"), json!("human"), json!("the user's")),
+            (json!(manager), json!("message"), json!(fx.w.manager.id.as_str()), json!("the manager's")),
+            (json!(worker), json!("message"), json!(fx.worker_id.as_str()), json!("a worker's")),
+        ],
+        "{list}"
+    );
+    assert!(list.as_array().unwrap().iter().all(|r| r["state"] == json!("waiting") && r["created_at"].is_string() && r["message"] == r["id"] && r.get("place").is_none()), "{list}");
+    let a = ok(get(s.port, &format!("/api/agents/{lead}"), &user))["agent"].clone();
+    assert_eq!(a["waits"], json!({"held": null, "waiting": 3}), "{a}");
+    // R24 widened is the user's: the list refused, the part absent, for every agent.
+    for (who, token) in [("the manager", &fx.manager), ("the teamlead itself", &fx.teamlead), ("its worker", &fx.worker)] {
+        let r = get(s.port, &path, token);
+        assert_eq!((r.status, r.json()["refused"]["params"]["row"].clone()), (403, json!("R24")), "{who}: {}", r.body);
+        assert!(ok(get(s.port, &format!("/api/agents/{lead}"), token))["agent"].get("waits").is_none(), "{who}");
+    }
+    for (who, token) in [("a blind reviewer", &fx.blind), ("another intent's worker", &fx.other_worker)] {
+        assert_eq!(get(s.port, &path, token).status, 403, "{who}");
+    }
+}
+
+#[test]
+fn an_agent_held_at_an_unconfirmed_message_says_since_when_and_how_many_wait_behind_it() {
+    let (fx, s, user) = served_up();
+    let (i, lead) = (fx.team.intent.as_str(), fx.team.lead.id.as_str());
+    let to_lead = |text: &str| ok(post(s.port, "/api/chat/post", &user, &json!({"place": format!("intent:{i}"), "to": "teamlead", "text": text})))["message"]["id"].as_str().unwrap().to_string();
+    // `silent`: the harness reads the prompt and says nothing of it, so no evidence comes.
+    let held = to_lead("say nothing silent");
+    let behind = to_lead("then this reply");
+    let until = Instant::now() + Duration::from_secs(60);
+    let waits = loop {
+        let a = ok(get(s.port, &format!("/api/agents/{lead}"), &user))["agent"].clone();
+        if !a["waits"]["held"].is_null() {
+            break a["waits"].clone();
+        }
+        assert!(Instant::now() < until, "never held: {a}");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert_eq!((waits["held"]["message"].clone(), waits["waiting"].clone()), (json!(held), json!(1)), "{waits}");
+    assert!(waits["held"]["since"].is_string(), "{waits}");
+    let list = ok(get(s.port, &format!("/api/agents/{lead}/waiting"), &user))["items"].clone();
+    assert_eq!((list[0]["id"].clone(), list[0]["state"].clone(), list[1]["id"].clone(), list[1]["state"].clone()), (json!(held), json!("begun"), json!(behind), json!("waiting")), "{list}");
 }

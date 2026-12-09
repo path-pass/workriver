@@ -342,6 +342,12 @@ pub fn agent_parts(a: &AgentParts) -> Value {
     if let Some(outcome) = &a.close_outcome {
         out["close_outcome"] = outcome.as_ref().map_or(Value::Null, |o| o.value());
     }
+    if let Some(w) = &a.waits {
+        out["waits"] = json!({
+            "held": w.held.as_ref().map(|t| json!({"message": t.row.thing.as_str(), "since": t.begun_at})),
+            "waiting": w.waiting,
+        });
+    }
     if let Some(orders) = &a.orders {
         out["orders"] = orders
             .iter()

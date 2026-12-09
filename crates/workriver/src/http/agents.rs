@@ -20,7 +20,7 @@ use crate::views;
 use workriver_sidecar::file::Item;
 
 pub(super) fn routes() -> Router<Arc<Entry>> {
-    Router::new().route("/api/agents", get(list)).route("/api/agents/{id}", get(one)).route("/api/agents/{id}/output", get(output))
+    Router::new().route("/api/agents", get(list)).route("/api/agents/{id}", get(one)).route("/api/agents/{id}/output", get(output)).route("/api/agents/{id}/waiting", get(waiting))
 }
 
 /// `GET /api/agents?project=&intent=&state=live|closed` (R12): a project's agents, or an
@@ -78,6 +78,29 @@ async fn output(State(e): State<Arc<Entry>>, called: Called, Path(agent): Path<S
         let (b, p) = (e.parts.b, &e.parts);
         let page = b.read(|v| output::output(b, v, &called.caller, p.data, p.me, &agent, &from, limit, raw))?;
         Ok(axum::Json(page_json(&page)))
+    })
+    .await
+}
+
+/// `GET /api/agents/{id}/waiting` (R12, R24 widened): everything that waits for the agent, in
+/// the order its sidecar takes it in (page.md 5.3), whole; no place number.
+async fn waiting(State(e): State<Arc<Entry>>, called: Called, Path(agent): Path<String>) -> Answer {
+    let agent = id(&agent, AgentId::parse, "agent id")?;
+    blocking(move || {
+        let (b, chat) = (e.parts.b, e.parts.chat);
+        let rows = b.read(|v| views::agent::waiting(b, v, chat, &called.caller, &agent))?;
+        let items: Vec<_> = rows
+            .iter()
+            .map(|w| {
+                let d = &w.row.row;
+                json!({
+                    "id": d.thing.as_str(), "kind": d.kind.code(), "sender": w.sender, "state": d.state.code(),
+                    "message": w.message.as_ref().map(|m| m.as_str()), "first_line": w.first_line,
+                    "generation": d.generation, "turn": d.turn, "created_at": w.row.created_at, "begun_at": w.row.begun_at,
+                })
+            })
+            .collect();
+        Ok(axum::Json(json!({"items": items})))
     })
     .await
 }
