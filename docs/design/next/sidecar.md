@@ -2239,8 +2239,8 @@ sequenceDiagram
   participant I as inputs (X5)
   participant C as the consumer
   participant W as the sweep (a thread of the runtime)
-  U->>I: agent_order sweep, the list as shown
-  I->>I: order_receipt accepted
+  U->>I: a sweep, the list as shown
+  I->>I: the sweep's row, accepted
   C->>W: Runtime::sweep(action, Processes(list)), whenever the receipt is owed, one execution per action id
   W->>W: machine.sqlite, accepted (the list as asked), then possibly_issued with the outcome if it is never heard of again
   W->>W: each process, by its entry's need, check again, TERM, 2 s, check again, KILL, 3 s

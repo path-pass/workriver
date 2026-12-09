@@ -17,26 +17,32 @@ the gate answer and the sweep.
 ## 1. The shared shape
 
 **Every row here is written by the data service** ([services.md](services.md) S1), and an
-input and its other row (a delivery `waiting`, or a receipt) are written in one unit. A
+input and what became of it (a delivery `waiting`, or a receipt) are written in one unit. A
 delivery's state then follows its sidecar's statements ([delivery.md](delivery.md) R6).
 
-### 1.1 One row for the input, one row for what became of it **[one-way]**
+### 1.1 What became of an input: a delivery, or a receipt on the input's own row **[one-way]**
 
-| The input | Is it sent to an agent | The other row |
+| The input | Is it sent to an agent | Its row, and what became of it |
 |---|---|---|
-| A message | Yes | A **delivery** ([delivery.md](delivery.md)) |
-| An approval answer | Yes | A delivery, kind `answer` |
-| A stop, a close | Yes | A delivery, kind `stop` or `close` |
-| A gate answer | No: it completes a task | A **receipt**, `gate_receipt` (2.2) |
-| A sweep | No: the machine's service ends processes | A receipt, `order_receipt` (2.4) |
+| A message | Yes | `message` ([chat.md](chat.md)); a **delivery** ([delivery.md](delivery.md)) |
+| An approval answer | Yes | `approval_answer` (2.3); a delivery, kind `answer` |
+| A stop, a close | Yes | **The delivery alone**, kind `stop` or `close`, `origin` `local` (2.4) |
+| A gate answer | No: it completes a task | `gate_answer`, with its **receipt** in its own columns (2.2) |
+| A sweep | No: the machine's service ends processes | `sweep`, with its receipt in its own columns (2.4) |
 
-Every input carries: **[one-way]**
+**A gate answer and a sweep are one row each**, the input and its receipt together. They
+were two rows (the input, and `gate_receipt` or `order_receipt` beside it) when the input
+and what became of it were written on two sides, by different machines; with one store
+([services.md](services.md) 11.3 step 4) both are written by the data service in one unit,
+one to one, and that reason is gone (the manager's decision of 2026-12-09).
 
-| Column | |
-|---|---|
-| The machine it names | For a gate answer, an approval answer, an operation: `machine_id`, the machine of the target |
-| `order_no` INTEGER | On what is sent to an agent: the order number, computed once in the writing transaction ([delivery.md](delivery.md) section 5). A close 100, a stop 200, an answer 300, the user's message 1000. A gate answer and a sweep have none |
-| `void_at?` | A message only: the user's request to take it back (1.5) |
+**What a delivery holds is not repeated on an input row**: the agent, the start, the turn or
+the request, the sender (`by`) and the order number are the `delivery` row's ([data.md](data.md)
+6.1), computed once in the unit that writes it ([delivery.md](delivery.md) section 5: a
+close 100, a stop 200, an answer 300, the user's message 1000). So a stop and a close have
+no row but their delivery, as a teamlead's have none, and no input row names a machine: the
+agent's row does. A sweep names its machine (`machine_id`): the processes are that
+machine's. A message alone has `void_at?`, the user's request to take it back (1.5).
 
 - Every such row carries the input's id and the exact target it acted on.
 
@@ -52,7 +58,8 @@ Every input carries: **[one-way]**
 
 `taken_back` is shown as "taken back". Nothing is sent again.
 
-**A receipt has two columns**, and only a gate answer and a sweep have a receipt:
+**A receipt is two columns of its input's row**, and only a gate answer and a sweep have
+a receipt:
 
 | `progress` | `reason` | Means |
 |---|---|---|
@@ -150,15 +157,14 @@ message whose recipient is the user has no delivery.
 
 ### 2.2 Gate answer
 
-**`gate_answer`**: `task_id`, `machine_id`, `result`: `pass` / `fail`, `text?`
-(required for `fail`).
-
-**`gate_receipt`** — key: `answer_id`. `task_id`, `progress`, `reason?`,
-`result?`.
+**`gate_answer`** — key: `id` (the task's `answer_id` when accepted). `task_id`, `result`:
+`pass` / `fail`, `text?` (required for `fail`); its receipt: `progress`: `confirmed` /
+`not_accepted`, `reason?`. The receipt's result is the answer's own `result`: a gate
+answer is never `accepted` without being `confirmed`.
 
 Accepted when: the gate is `waiting`, the team is `working`. Then in the
 same transaction: `task.state = answered`, `task.result`, `task.answer_id`; a message in the
-task's thread to the teamlead (a system message: order number 1000); the receipt
+task's thread to the teamlead (a system message: order number 1000); the row
 `confirmed`. All or nothing.
 
 Not accepted: `already_answered`, `not_waiting`, `intent_abandoned`, `no_target`.
@@ -167,11 +173,14 @@ Not accepted: `already_answered`, `not_waiting`, `intent_abandoned`, `no_target`
 
 **`approval`** (the request) — key: `id`; `agent_id`, `generation` (the start's number), `request` name it and
 are unique. `turn?`, `source?`, `kind`, `summary`, `why?`, `why_kind?`,
-`shape`: `options` / `form`, `state`: `pending` / `settled`,
-`settled_how?`: `answered` / `withdrawn` / `gone`.
+`shape`: `options` / `form`, `expires?` (a `denied` request's time limit, as the sidecar
+gives it with the request: sidecar.md 5.5), `state`: `pending` / `settled`,
+`settled_how?`: `answered` / `withdrawn` / `gone`, **`card`**: the message that shows the
+request to the user (X9's), written in the request's own unit. An answer's failure notice
+is posted where the card is ([delivery.md](delivery.md) section 9), read from this column.
 
-**`approval_answer`**: `approval_id`, `machine_id`, `order_no` (300), `option?`
-or `answer?`.
+**`approval_answer`** — key: `id` (its delivery's `thing_id`). `approval_id`, `option?`
+or `answer?`. Its order number (300), its start and its request are its delivery's.
 
 An answer is a delivery of kind `answer` ([delivery.md](delivery.md)); there is no
 `approval_receipt`. Its object is the request: `(agent, start, request)`.
@@ -256,37 +265,35 @@ is the user's alone. A teamlead does the first two to its own workers with a com
 **A stop and a close are deliveries** ([delivery.md](delivery.md) sections 5 and 7): order
 numbers 200 and 100, so they go before any message. A stop is carried out while the turn
 it names runs; a close always. **With no sidecar connected a stop waits, and a close waits
-unless its sidecar is known dead: then the machine's service carries it out.** A teamlead's
-command writes its delivery row itself (`origin` `local`) in the command's own unit, and
-answers from it there, without waiting for any delivery; while its machine is cut off the
-command is kept like any other ([services.md](services.md) section 7). **That row is what
+unless its sidecar is known dead: then the machine's service carries it out.** **The
+delivery row is the whole of a stop and of a close, the user's as a teamlead's** (`origin`
+`local`, `by` the user or the teamlead; 1.1): the user's is written by the page's request,
+a teamlead's by its command, each in its own unit, which answers from it without waiting
+for any delivery; while a teamlead's machine is cut off its command is kept like any other
+([services.md](services.md) section 7). **That row is what
 says a close of that start was asked**: a close of (agent, start) that is `waiting`,
 `begun` or `effect`. There is no fence beside it (the manager's decision from the base
 rules, 2026-12-03; [README](README.md) 3.4). A close is a fact written once: it is not
 taken back.
 
 **A sweep is not a delivery.** It names processes, not an agent's sidecar; the machine's
-service carries it out and its report is `order_receipt`.
+service carries it out and its report is the receipt in the sweep's row.
 
-**`agent_order`**
+**`sweep`** — key: `id` (the order's id, which the machine acts on once).
 
 | Column | |
 |---|---|
-| `kind` | `stop` / `close` / `sweep` |
-| `machine_id` | |
-| `order_no?` | 200 for a stop, 100 for a close; none for a sweep |
-| `agent_id?`, `generation?` | **Required for `stop` and `close`**: the start the user saw |
-| `turn?` | **Required for `stop`** |
-| `processes?` | **Required for `sweep`, not empty**: the list the page showed, each entry whole as the machine gave it ([sidecar.md](sidecar.md) 6.3): pid, start time, boot, how it was found (one field with two forms: the marker read, as `name=value`, or the `harness.json` record its maker wrote; the second has no marker and needs none), as what it was listed, its agent, whether the list marked it as the sidecar, and the fence (the number the machine's `launch.json` gave when it was listed; attribution and fence are read as one fact). There is no "all". The entry is what gives the right to end the process, so the order carries it unchanged into the receipt and the machine's action record; one without these is `unverifiable` |
+| `machine_id` | The machine whose processes it names |
+| `processes` | **Not empty**: the list the page showed, each entry whole as the machine gave it ([sidecar.md](sidecar.md) 6.3): pid, start time, boot, how it was found (one field with two forms: the marker read, as `name=value`, or the `harness.json` record its maker wrote; the second has no marker and needs none), as what it was listed, its agent, whether the list marked it as the sidecar, and the fence (the number the machine's `launch.json` gave when it was listed; attribution and fence are read as one fact). There is no "all". The entry is what gives the right to end the process, so the order carries it unchanged into the receipt and the machine's action record; one without these is `unverifiable` |
+| `progress`, `reason?` | The receipt (1.2): `accepted` when written, then `confirmed` |
+| `result?` | Per process of the list: `ended` / `alive` / `unverifiable` |
+| `detail?` | What the machine said beside it: that the list was cut short ("interrupted"), or why a process is `unverifiable` |
 
-**`order_receipt`** — **a sweep's only.** Key: `order_id`. The list as named,
-`progress`, `reason?`, `result?`, `detail?`.
-
-**The writing unit writes a stop and a close `waiting`, always**, and a sweep's receipt
-`accepted`. It ends none of them: a stop whose turn is over is `not_done`, `turn_ended`,
-and a close of a start that is over is `effect`, as the sidecar states them
-([delivery.md](delivery.md) section 5). A sweep acts only on the processes it names, each
-checked again at the signal.
+**The writing unit writes a stop and a close `waiting`**, and a sweep `accepted`. It ends
+none of them but a close of a start that is over, which is `effect` in that unit, what it
+asks being so ([delivery.md](delivery.md) R8); a stop whose turn is over is `not_done`,
+`turn_ended`, as the sidecar states it ([delivery.md](delivery.md) section 5). A sweep acts
+only on the processes it names, each checked again at the signal.
 
 **A close of an agent that is starting waits as a row** (the user's
 decision 86, replacing decision 80: the code `agent_starting` is gone and the page does

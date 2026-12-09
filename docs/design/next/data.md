@@ -36,7 +36,7 @@ names it. **[one-way]**
 | `intent` | `machine_id`: where its team runs | At its delegation, and not changed after. An intent whose machine is removed is superseded and its successor delegated (permissions.md W15, W12; [services.md](services.md) 6.5) |
 | `agent` | `machine_id`: where it runs | A manager's: its own field, the always-on machine when its row is made, changed by the user while it is closed or stopped (decision 185; [permissions.md](permissions.md) W2a). A teamlead's and a worker's: its intent's |
 | `machine_harness` | `machine_id`, in its key | By what that machine reports |
-| An input that acts on a target | `machine_id`, the machine of the target ([inputs.md](inputs.md) section 1.1) | When written |
+| `sweep` | `machine_id`, the machine whose processes it names ([inputs.md](inputs.md) section 2.4). No other input row names a machine: its target's row does (inputs.md 1.1) | When written |
 | `repository` with a local path | `source_machine` | When the repository is made |
 
 - A team, its lines and worktrees, its tasks' agents and a merge's result are on its
@@ -320,7 +320,7 @@ request.
 | Column | | Written by, and when |
 |---|---|---|
 | `kind` | `message` / `answer` / `stop` / `close` | When written. Never changes |
-| `thing_id` | The id of the `message`, the `approval_answer` or the `agent_order`. For a thing with no input row (a teamlead's stop or close, workriver's own close): an id made for it. **The `id` of the frames** (`give`, `entry`) is made from the row's key and from nothing else, in the one function that writes a `give`: `prompt:<thing_id>/<the message's recipient>` for a message, `order:<thing_id>` for a stop or an answer, `close:<thing_id>` for a close ([sidecar.md](sidecar.md) 3.4); an `entry` is matched to its row by `agent_id` and that text | When written. Never changes |
+| `thing_id` | The id of the `message` or the `approval_answer`. For a thing with no input row (a stop or a close, the user's, a teamlead's or workriver's own): an id made for it. **The `id` of the frames** (`give`, `entry`) is made from the row's key and from nothing else, in the one function that writes a `give`: `prompt:<thing_id>/<the message's recipient>` for a message, `order:<thing_id>` for a stop or an answer, `close:<thing_id>` for a close ([sidecar.md](sidecar.md) 3.4); an `entry` is matched to its row by `agent_id` and that text | When written. Never changes |
 | `origin` | `row`: the thing has a row of its own. `local`: this row is the whole thing | When written |
 | `by?` | Who asked a stop, an answer or a close: `human`, an agent's id, `workriver`. Empty for a message, whose sender is its author | When written |
 | `agent_id` | The agent. Never empty: a role is one agent for its life ([delivery.md](delivery.md) section 4) | When written. Never changes |
@@ -339,8 +339,9 @@ Indexes (the SQLite backend's; **[two-way]**):
 | (`agent_id`) where `state in ('waiting', 'begun')` | **What is not ended for an agent**: what a `give` carries, and the closes not ended, among them the one the machine service carries out for a start whose sidecar is dead ([runtime.md](runtime.md) sections 12.4, 12.6) |
 | (`agent_id`, `generation`) where `kind = 'close'` | **The closes of a start, ended or not**: who closed it, the user's close counting over the others ([runtime.md](runtime.md) 12.4), read where "closed by the user" decides a start (X1, X12; "Closed by the user, and the start requests" below). A start has one or two closes |
 
-`gate_receipt` and `order_receipt` (a sweep's only) are the inputs' ([inputs.md](inputs.md)
-section 1.2); an answer, a stop and a close have no receipt: their row is `delivery`.
+A gate answer's and a sweep's receipt are columns of their own rows, `gate_answer` and
+`sweep` ([inputs.md](inputs.md) section 1.1); an answer, a stop and a close have no
+receipt: their row is `delivery`.
 
 **`agent`** `+u`. A manager's row is made with its project and a teamlead's with its
 intent (decision 176), before any start: a role is one row for its life, and replacing

@@ -260,8 +260,13 @@ on a running task is waiting for something. Thresholds: **10 minutes**, then **3
   intent's channel what the task records. Delivered: keep the worker for questions and
   close it when none remain. Dropped: its review was dropped; close the worker.
 - Not sent when the agent is waiting on the user (a gate of its task is waiting, an approval
-  is pending; the card of a denial by Codex's automatic review counts for at most its 1
-  minute, [sidecar.md](sidecar.md) section 5.5), nor while its `unusable_reason` is set;
+  of it is pending. **A gate is of its task** when a task assigned to the agent, `todo` or
+  `doing`, comes after that gate in its unit's graph; a gate that comes after a task the
+  agent delivered is not. This reading is the manager's, 2026-12-09, not the user's: the
+  user shelved the idle reminders until after main's cutover, and it is one function of
+  `work`, changed there if the user decides otherwise; the card of a denial by Codex's
+  automatic review counts for at most its 1 minute, [sidecar.md](sidecar.md) section 5.5),
+  nor while its `unusable_reason` is set;
   **nor when a close of it was written, or its team is `stopped`**.
 - One row in `reminder` per reminder sent (`subject_id`, `kind`, `stage`, `idle_since`), so
   none is sent twice for one idle period. The subject is the task for the first row of the
@@ -956,8 +961,8 @@ section 7).
 | A teamlead's `agent stop` (T15) | A `delivery` of kind `stop` with `origin = local`, the target as named (agent, start, turn), order number 200, its written number; `waiting` | The delivery's id and the row as written | `give`. The stop's life is [delivery.md](delivery.md) section 7 |
 | A teamlead's `agent close` (T16) | A `delivery` of kind `close`, order number 100. The row is all that says the close was asked: there is no fence. For a row `starting` too, where it waits for the binding or the launch's failure (decision 86) | The delivery's id and the row as written | `give`; a connected sidecar closes at once and states the close `effect`; the `closed` notice records the outcome on the agent's row |
 | workriver's own close (X2, X3, X12) | The same row, with `by` `workriver`. The outcome is `agent.close_outcome`, written with `closed_generation` when the close is accounted for. A project's close is carried out the same way | — | The same |
-| The user's stop or close | Its `agent_order` and its delivery row, in one unit ([inputs.md](inputs.md) section 2.4): the page answers from it | The page shows "not delivered" until its sidecar states it begun | The same |
-| The user's sweep | Its `agent_order` and `order_receipt`. It names processes, not an agent, and is the machine service's own | As above | 12.2 |
+| The user's stop or close (W28, W29) | Its delivery row alone, `origin = local`, `by` the user, as T15's and T16's ([inputs.md](inputs.md) sections 1.1, 2.4): the page answers from it | The page shows "not delivered" until its sidecar states it begun | The same |
+| The user's sweep | Its `sweep` row, `accepted`. It names processes, not an agent, and is the machine service's own | As above | 12.2 |
 
 T15 and T16 write a delivery as any other writer does
 ([delivery.md](delivery.md) R1). What the page shows is one of the page's words
