@@ -6,7 +6,7 @@
 use std::time::{Duration, UNIX_EPOCH};
 
 use workriver::access::{AgentRef, Caller, Connection, Role};
-use workriver::agents::{self, Agent, AgentState, By, Start};
+use workriver::agents::{self, Agent, AgentState, By, RoleScope, Start};
 use workriver::delivery;
 use workriver::ids::{AgentId, IntentId, MachineId, MessageId, ProjectId};
 use workriver::merges::Merges;
@@ -112,8 +112,12 @@ impl Node {
                 id: a.id.clone(),
                 machine: Some(machine.clone()),
                 project: a.project.clone(),
-                intent: a.intent.clone(),
-                role: a.role,
+                scope: match (a.role, a.intent.clone()) {
+                    (Role::Manager, None) => RoleScope::Manager,
+                    (Role::Teamlead, Some(i)) => RoleScope::Teamlead(i),
+                    (Role::Worker, Some(i)) => RoleScope::Worker(i),
+                    other => panic!("an agent of the stand with another's scope: {other:?}"),
+                },
                 name: a.id.to_string(),
                 start: Some(Start { harness: model.harness.clone(), model: model.model.clone(), dir: place.display().to_string(), started_by: By::Workriver }),
                 runs_model: None,

@@ -62,9 +62,8 @@ pub struct Agent {
     /// teamlead has one exactly when it has a start.
     pub machine: Option<MachineId>,
     pub project: ProjectId,
-    /// A manager has none.
-    pub intent: Option<IntentId>,
-    pub role: Role,
+    /// Its role with what it serves, one fact (data.md 6.1).
+    pub scope: RoleScope,
     pub name: String,
     /// What its present start was claimed with; none only for a role's row never started
     /// (data.md 6.1: `generation` 0). Read whole or not at all.
@@ -119,7 +118,32 @@ pub struct Start {
     pub started_by: By,
 }
 
+/// An agent's role with what it serves: a manager its project alone, a teamlead and a worker
+/// an intent (data.md 6.1). Read and written as one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RoleScope {
+    Manager,
+    Teamlead(IntentId),
+    Worker(IntentId),
+}
+
 impl Agent {
+    pub fn role(&self) -> Role {
+        match self.scope {
+            RoleScope::Manager => Role::Manager,
+            RoleScope::Teamlead(_) => Role::Teamlead,
+            RoleScope::Worker(_) => Role::Worker,
+        }
+    }
+
+    /// The intent it serves; a manager serves none.
+    pub fn intent(&self) -> Option<&IntentId> {
+        match &self.scope {
+            RoleScope::Manager => None,
+            RoleScope::Teamlead(i) | RoleScope::Worker(i) => Some(i),
+        }
+    }
+
     /// The close of this generation is accounted for: its outcome is recorded.
     pub fn accounted(&self) -> bool {
         self.closed_generation == Some(self.generation) && self.close_outcome.is_some()

@@ -658,6 +658,24 @@ fn an_agents_start_reads_whole_or_not_at_all() {
     assert!(read().unwrap_err().to_string().contains("a machine its role does not have"));
 }
 
+/// data.md 6.1: a role and what it serves are one fact: a manager its project alone, a
+/// teamlead and a worker an intent. A row that pairs them otherwise is a broken store, never
+/// read as a role its callers would pass over. Red: both rows read.
+#[test]
+fn an_agents_role_reads_with_its_scope_or_not_at_all() {
+    let n = Node::new(A);
+    let p = projects::add_project(n.b, &n.here(), &n.user_caller(), &workriver::agents::RoleRows(n.b), &new_project("one")).unwrap();
+    let m = n.b.read(|v| workriver::agents::role(n.b, v, &p, None)).unwrap().expect("the manager's row").id;
+    let read = |a: &workriver::ids::AgentId| n.b.read(|v| workriver::agents::agent(n.b, v, a)).map(|a| a.expect("the row"));
+    let i = IntentId::new();
+    n.raw().execute("UPDATE agent SET intent_id = ?1 WHERE id = ?2", [i.as_str(), m.as_str()]).unwrap();
+    assert!(read(&m).unwrap_err().to_string().contains("a role with another's scope"), "a manager with an intent");
+    n.raw().execute("UPDATE agent SET intent_id = NULL, role = 'teamlead', machine_id = NULL, generation = 0 WHERE id = ?1", [m.as_str()]).unwrap();
+    assert!(read(&m).unwrap_err().to_string().contains("a role with another's scope"), "a teamlead without one");
+    n.raw().execute("UPDATE agent SET intent_id = ?1 WHERE id = ?2", [i.as_str(), m.as_str()]).unwrap();
+    assert_eq!(read(&m).unwrap().intent(), Some(&i), "a teamlead of its intent");
+}
+
 /// W1 makes the project's manager's row in its unit: `closed` at start 0, on the project's
 /// machine, with no harness, directory or starter; a row that cannot be written fails the
 /// project with it. A second manager's row of a project is refused by the store (its unique
@@ -676,13 +694,13 @@ fn a_project_is_made_with_its_managers_row_and_one_only() {
     let p = projects::add_project(n.b, &here, &user, &workriver::agents::RoleRows(n.b), &new_project("one")).unwrap();
     let m = n.b.read(|v| workriver::agents::role(n.b, v, &p, None)).unwrap().expect("the manager's row");
     assert_eq!(
-        (m.role, m.state, m.generation, m.machine.as_ref(), m.start.clone()),
+        (m.role(), m.state, m.generation, m.machine.as_ref(), m.start.clone()),
         (Role::Manager, workriver::agents::AgentState::Closed, 0, Some(&n.me), None)
     );
     let second = workriver::agents::Agent { id: workriver::ids::AgentId::new(), ..m.clone() };
     assert!(n.b.write(|u| workriver::agents::dev::put_agent(n.b, u, &second)).is_err(), "a second manager of the project");
     let intent = IntentId::new();
-    let lead = workriver::agents::Agent { id: workriver::ids::AgentId::new(), role: Role::Teamlead, intent: Some(intent.clone()), machine: None, ..m };
+    let lead = workriver::agents::Agent { id: workriver::ids::AgentId::new(), scope: workriver::agents::RoleScope::Teamlead(intent.clone()), machine: None, ..m };
     n.b.write(|u| workriver::agents::dev::put_agent(n.b, u, &lead)).unwrap();
     let again = workriver::agents::Agent { id: workriver::ids::AgentId::new(), ..lead };
     assert!(n.b.write(|u| workriver::agents::dev::put_agent(n.b, u, &again)).is_err(), "a second teamlead of the intent");

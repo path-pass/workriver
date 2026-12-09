@@ -359,7 +359,7 @@ it that is not ended ([runtime.md](runtime.md) section 12.4). A role's row is wr
 
 | Column | |
 |---|---|
-| `project_id`, `intent_id?` | A manager has no intent |
+| `project_id`, `intent_id?` | A manager has no intent; a teamlead and a worker have one. The role and its intent are one fact, read together: a row that pairs them otherwise is broken |
 | `role` | `manager` / `teamlead` / `worker` |
 | `machine_id?` | The machine it runs on, and the one that claims its starts (X10, X12): no other machine starts it. A manager's is the one place that holds it: set by the user (W2a), the always-on machine by default (section 2). A teamlead's and a worker's is its intent's; a teamlead's is written by its first start |
 | `blind_task_id?` | **The blind review this worker was made for.** Written with the row by `task assign --new` ([permissions.md](permissions.md) T6a) and never changed or emptied, by a new start, a resume, the task's delivery or its drop. Empty for every other agent. It is what makes the agent a blind worker: the column identifies its principal and names the task whose thread it can read, and no other task can be assigned to it |

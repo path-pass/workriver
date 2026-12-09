@@ -46,8 +46,8 @@ use workriver_unit::Backend;
 
 use super::stand::Stand;
 use crate::access::chat::Routed;
-use crate::access::{self, AgentRef, Bound, Caller, Connection, Role, Standing};
-use crate::agents::{self, Agent, AgentState, AgentThings, By, Start};
+use crate::access::{self, AgentRef, Bound, Caller, Connection, Standing};
+use crate::agents::{self, Agent, AgentState, AgentThings, By, RoleScope, Start};
 use crate::delivery::{self, ChatNotices, Deliveries, New, Order, Origin, Sender, State as DState, Statement};
 use crate::ids::{AgentId, IntentId, LineId, MachineId, ProjectId, RepositoryId, TaskId, ThingId};
 use crate::merges::{self, Merges, Way};
@@ -425,34 +425,33 @@ impl Gen {
             }
             // The manager's row the project was made with, started.
             let row = m("the manager's row", a.b.read(|v| agents::role(a.b, v, &project, None)))?.ok_or_else(|| anyhow!("project {project} has no manager's row"))?;
-            let manager = self.put_new_agent(0, row.id, &project, None, Role::Manager, "manager", "claude", AgentState::Idle, None)?;
+            let manager = self.put_new_agent(0, row.id, &project, RoleScope::Manager, "manager", "claude", AgentState::Idle, None)?;
             self.projects.push((project, repos, manager));
         }
         Ok(())
     }
 
     /// A new agent's row on machine `mi`, written by `agents` itself, and its caller.
-    fn new_agent(&mut self, mi: usize, project: &ProjectId, intent: Option<&IntentId>, role: Role, name: &str, state: AgentState, blind: Option<&TaskId>) -> anyhow::Result<Member> {
-        let harness = if role == Role::Manager { "claude" } else { ["codex", "claude"][self.r.usize(..2)] };
-        self.put_new_agent(mi, <AgentId as crate::ids::Fresh>::new(), project, intent, role, name, harness, state, blind)
+    fn new_agent(&mut self, mi: usize, project: &ProjectId, scope: RoleScope, name: &str, state: AgentState, blind: Option<&TaskId>) -> anyhow::Result<Member> {
+        let harness = if scope == RoleScope::Manager { "claude" } else { ["codex", "claude"][self.r.usize(..2)] };
+        self.put_new_agent(mi, <AgentId as crate::ids::Fresh>::new(), project, scope, name, harness, state, blind)
     }
 
     /// The row of a new agent `id` on machine `mi` as the generator has every agent (started by
     /// workriver, a made-up model, version and session), written by `agents` itself whole
     /// (made, or put over the row a claim made), and its caller.
     #[allow(clippy::too_many_arguments)]
-    fn put_new_agent(&mut self, mi: usize, id: AgentId, project: &ProjectId, intent: Option<&IntentId>, role: Role, name: &str, harness: &str, state: AgentState, blind: Option<&TaskId>) -> anyhow::Result<Member> {
+    fn put_new_agent(&mut self, mi: usize, id: AgentId, project: &ProjectId, scope: RoleScope, name: &str, harness: &str, state: AgentState, blind: Option<&TaskId>) -> anyhow::Result<Member> {
         let mc = &self.machines[mi];
-        let dir = match role {
-            Role::Manager => projects::manager_dir(&mc.root, project),
-            _ => projects::project_dir(&mc.root, project),
+        let dir = match scope {
+            RoleScope::Manager => projects::manager_dir(&mc.root, project),
+            RoleScope::Teamlead(_) | RoleScope::Worker(_) => projects::project_dir(&mc.root, project),
         };
         let a = Agent {
             id,
             machine: Some(mc.me.clone()),
             project: project.clone(),
-            intent: intent.cloned(),
-            role,
+            scope,
             name: name.to_string(),
             start: Some(Start { harness: harness.into(), model: None, dir: dir.display().to_string(), started_by: By::Workriver }),
             runs_model: Some("made-up-model-2".into()),
@@ -696,7 +695,7 @@ impl Gen {
         let tl = Member { c: mx.caller(&lr)?, a: lr };
         let mut workers = Vec::new();
         for w in 0..plan.workers {
-            workers.push(self.new_agent(x, &project, Some(&intent), Role::Worker, &format!("worker-{}", w + 1), AgentState::Idle, None)?);
+            workers.push(self.new_agent(x, &project, RoleScope::Worker(intent.clone()), &format!("worker-{}", w + 1), AgentState::Idle, None)?);
         }
         // Lines, in the project's repositories (a local one only on its machine).
         let mut lines: Vec<(LineId, Option<RepositoryId>)> = Vec::new();
@@ -778,7 +777,7 @@ impl Gen {
                 let harness = ["codex", "claude"][self.r.usize(..2)];
                 let new = work::NewWorker { name: name.clone(), harness: harness.into(), model: None, dir: None };
                 let id = m("review assign", self.machines[x].work().assign_new(&tl.c, &review, &new))?;
-                made_for = self.put_new_agent(x, id, &project, Some(intent), Role::Worker, &name, harness, AgentState::Idle, Some(&review))?;
+                made_for = self.put_new_agent(x, id, &project, RoleScope::Worker(intent.clone()), &name, harness, AgentState::Idle, Some(&review))?;
                 &made_for
             } else {
                 m("review assign", self.machines[x].work().assign(&tl.c, &review, &reviewer.a.id))?;

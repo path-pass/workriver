@@ -584,7 +584,7 @@ fn t6a_makes_a_blind_reviews_worker_and_gives_it_the_review_in_one_unit() {
     // review its; "assigned to you" in its thread, to it.
     let made = w.work().assign_new(&t.tl, &blind, &new).unwrap();
     let row = w.n.row_of(&made);
-    assert_eq!((row.role, row.intent.as_ref(), row.blind.as_ref(), row.state), (Role::Worker, Some(&t.intent), Some(&blind), workriver::agents::AgentState::Starting));
+    assert_eq!((row.role(), row.intent(), row.blind.as_ref(), row.state), (Role::Worker, Some(&t.intent), Some(&blind), workriver::agents::AgentState::Starting));
     let start = row.start.clone().expect("a worker is made started");
     assert_eq!((start.harness.as_str(), start.model.as_deref(), start.started_by), ("claude", Some("opus"), workriver::agents::By::Agent(t.lead.id.clone())));
     let d = task_of(&w, &t.tl, &blind).unwrap();
@@ -1309,7 +1309,7 @@ fn each_maker_of_an_intent_makes_its_teamleads_row_in_its_unit() {
         let id = make().unwrap_or_else(|e| panic!("{name}: {e}"));
         let r = lead_row(&w, &id).unwrap_or_else(|| panic!("{name}: the teamlead's row"));
         assert_eq!(
-            (r.role, r.state, r.generation, r.machine, r.start, r.session),
+            (r.role(), r.state, r.generation, r.machine, r.start, r.session),
             (Role::Teamlead, workriver::agents::AgentState::Closed, 0, None, None, None),
             "{name}"
         );

@@ -253,7 +253,7 @@ async fn start_again(State(e): State<Arc<Entry>>, called: Called, Path(id): Path
                 crate::access::Error::Fault(f) => f,
                 other => Fault::new(workriver_unit::FaultKind::Refused, other.to_string()),
             })?;
-            Ok(!live.iter().any(|a| a.role == Role::Manager && a.machine.as_ref() == Some(me) && !matches!(a.state, AgentState::Closed | AgentState::Stopped)))
+            Ok(!live.iter().any(|a| a.role() == Role::Manager && a.machine.as_ref() == Some(me) && !matches!(a.state, AgentState::Closed | AgentState::Stopped)))
         };
         let tried = projects::start_manager_again(b, caller, &id, ended)?;
         let read = project_now(&e, &called, &id).map(|mut out| {

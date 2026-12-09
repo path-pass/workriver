@@ -869,9 +869,9 @@ impl Consumer {
             Ok::<_, Error>(Some(Launch {
                 agent: id.clone(),
                 generation: g,
-                role: now.role,
+                role: now.role(),
                 project: now.project.clone(),
-                intent: now.intent.clone(),
+                intent: now.intent().cloned(),
                 name: now.name.clone(),
                 harness: start.harness,
                 harness_path,
@@ -1199,9 +1199,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
                 self.tell(unit, &a, &format!("Agent {} ({}) could not start: {why}", a.name, a.id))?;
             }
         }
-        if a.role == Role::Teamlead
-            && let Some(i) = &a.intent
-        {
+        if let RoleScope::Teamlead(i) = &a.scope {
             work::launched(self.b, unit, me, i, outcome.as_ref().map(|_| ()).map_err(String::as_str))?;
         }
         Ok(())

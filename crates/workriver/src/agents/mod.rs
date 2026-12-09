@@ -58,7 +58,7 @@ use std::time::{Duration, SystemTime};
 pub use consumer::{Consumer, Handled, PASS_AGAIN};
 pub use daemon::{Daemon, Handle, Queue, SHARE, Timings};
 pub use runtime::{ActionId, ChildId, CloseOutcome, Conn, DirSeen, Entry, Event, Fail, Found, Killed, Launch, ListedAs, Listed, Listing, Observed, Process, ProcessOutcome, Runtime, Seen, SeenBy, SweepTarget, Swept};
-pub use store::{Agent, AgentState, By, Harness, Position, Reminder, Start};
+pub use store::{Agent, AgentState, By, Harness, Position, Reminder, RoleScope, Start};
 
 use store::{Own, Port};
 use workriver_chat::{Chat, ChatStore};
@@ -142,9 +142,12 @@ impl<B: AgentsStore + WorkStore> Things<B> for AgentThings<'_, B> {
 /// task's thread, else its intent's channel, to its teamlead (a teamlead's: to the
 /// manager); a manager's, the project's channel, to the user.
 pub fn place_for<B: WorkStore>(b: &B, view: &B::View<'_>, a: &Agent) -> Result<(Place, Recipient), Fault> {
-    let Some(intent) = &a.intent else { return Ok((Place::main(Channel::Project(a.project.clone())), Recipient::Human)) };
+    let (intent, to) = match &a.scope {
+        RoleScope::Manager => return Ok((Place::main(Channel::Project(a.project.clone())), Recipient::Human)),
+        RoleScope::Teamlead(i) => (i, Recipient::Manager),
+        RoleScope::Worker(i) => (i, Recipient::Teamlead),
+    };
     let channel = Channel::Intent(intent.clone());
-    let to = if a.role == Role::Teamlead { Recipient::Manager } else { Recipient::Teamlead };
     Ok(match work::doing_of(b, view, &a.id)?.into_iter().next() {
         Some(t) => (Place::thread(channel, t.thread_root), to),
         None => (Place::main(channel), to),
@@ -249,7 +252,7 @@ fn each<K: std::fmt::Display, T>(pass: &str, key: K, r: Result<T, Error>) -> (K,
 
 /// An agent as a target names it.
 pub fn reference(a: &Agent) -> AgentRef {
-    AgentRef { id: a.id.clone(), role: a.role, project: a.project.clone(), intent: a.intent.clone(), generation: a.generation, machine: a.machine.clone() }
+    AgentRef { id: a.id.clone(), role: a.role(), project: a.project.clone(), intent: a.intent().cloned(), generation: a.generation, machine: a.machine.clone() }
 }
 
 /// An agent as `work` needs to know it: its state, the close that arrived for its present
@@ -274,8 +277,7 @@ fn new_worker(machine: &MachineId, project: &ProjectId, intent: &IntentId, name:
         id: AgentId::new(),
         machine: Some(machine.clone()),
         project: project.clone(),
-        intent: Some(intent.clone()),
-        role: Role::Worker,
+        scope: RoleScope::Worker(intent.clone()),
         name: name.to_string(),
         start: Some(start),
         runs_model: None,
@@ -339,17 +341,14 @@ pub fn close_by_user<B: AgentsStore + WorkStore + ProjectsStore + DeliveryStore>
 fn user_closes<B: AgentsStore + WorkStore + ProjectsStore>(b: &B, unit: &mut B::Unit<'_>, agent: &AgentId) -> Result<(), Error> {
     let view = B::view(unit);
     let a = b.agent(O, view, agent)?.ok_or_else(|| broken(format!("agent {agent} is not here")))?;
-    match a.role {
-        Role::Manager => {
+    match &a.scope {
+        RoleScope::Manager => {
             let pr = projects::project(b, view, &a.project)?.ok_or_else(|| broken(format!("the project of manager {} is not here", a.id)))?;
             b.update_agent(O, unit, &Agent { launch_try: Some(pr.start_try), ..a })?;
         }
-        Role::Teamlead => {
-            let intent = a.intent.as_ref().ok_or_else(|| broken(format!("teamlead {} has no intent", a.id)))?;
-            work::take_tried_up(b, unit, intent)?;
-        }
+        RoleScope::Teamlead(intent) => work::take_tried_up(b, unit, intent)?,
         // No request starts a worker (its teamlead does, T14): its close takes no mark.
-        Role::Worker => {}
+        RoleScope::Worker(_) => {}
     }
     Ok(())
 }
@@ -471,16 +470,15 @@ pub enum NewRole<'a> {
 /// (the teamlead), through `agents`' own function (data.md 6.1): `closed`, start 0, with no
 /// start (harness, directory, starter) and no session. Its id.
 pub fn make_role<B: AgentsStore>(b: &B, unit: &mut B::Unit<'_>, project: &ProjectId, role: NewRole<'_>) -> Result<AgentId, Fault> {
-    let (kind, name, machine, intent) = match role {
-        NewRole::Manager(m) => (Role::Manager, "manager", Some(m.clone()), None),
-        NewRole::Teamlead(i) => (Role::Teamlead, "teamlead", None, Some(i.clone())),
+    let (scope, name, machine) = match role {
+        NewRole::Manager(m) => (RoleScope::Manager, "manager", Some(m.clone())),
+        NewRole::Teamlead(i) => (RoleScope::Teamlead(i.clone()), "teamlead", None),
     };
     let a = Agent {
         id: AgentId::new(),
         machine,
         project: project.clone(),
-        intent,
-        role: kind,
+        scope,
         name: name.to_string(),
         start: None,
         runs_model: None,
@@ -565,10 +563,10 @@ pub fn claim_worker<B: AgentsStore>(b: &B, unit: &mut B::Unit<'_>, me: &MachineI
 /// there at each claim from the project, never carried from a start on another machine. A
 /// worker's is its teamlead's word, written with its row.
 fn role_dir(data: &Path, a: &Agent) -> String {
-    let dir = match a.role {
-        Role::Manager => projects::manager_dir(data, &a.project),
-        Role::Teamlead => projects::project_dir(data, &a.project),
-        Role::Worker => unreachable!("a worker's directory is its teamlead's word, never derived: no claim of a role is a worker's"),
+    let dir = match a.scope {
+        RoleScope::Manager => projects::manager_dir(data, &a.project),
+        RoleScope::Teamlead(_) => projects::project_dir(data, &a.project),
+        RoleScope::Worker(_) => unreachable!("a worker's directory is its teamlead's word, never derived: no claim of a role is a worker's"),
     };
     dir.display().to_string()
 }
@@ -787,7 +785,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     }
 
     fn team_stopped(&self, view: &B::View<'_>, a: &Agent) -> Result<bool, Error> {
-        Ok(match &a.intent {
+        Ok(match a.intent() {
             Some(i) => work::team(self.b, view, i, self.me())?.is_some_and(|t| t.state == TeamState::Stopped),
             None => false,
         })
@@ -828,8 +826,8 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
             if a.machine.as_ref() != Some(me) {
                 return Err(Error::Invalid(format!("{row}: agent {id} is not on this machine").into()));
             }
-            let intent = a.intent.clone().ok_or_else(|| broken(format!("worker {id} has no intent")))?;
-            work::require_working(self.b, view, me, row, &intent)?;
+            let intent = a.intent().ok_or_else(|| broken(format!("{row} allowed agent {id}, a manager")))?;
+            work::require_working(self.b, view, me, row, intent)?;
             if a.state == AgentState::Closed || closes(self.b, view, &a)?.closed() {
                 return Err(Error::Invalid(format!("{row}: agent {id} is closed").into()));
             }
@@ -945,16 +943,17 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
                 if a.state != AgentState::Stopped || !may_claim(self.b, view, &a)? || closes(self.b, view, &a)?.closed() || a.start_error.is_some() {
                     return Ok(false);
                 }
-                let launch_try = match (&a.role, &a.intent) {
-                    (Role::Teamlead, Some(i)) => match work::team(self.b, view, i, self.me())? {
+                let launch_try = match &a.scope {
+                    RoleScope::Teamlead(i) => match work::team(self.b, view, i, self.me())? {
                         Some(t) if t.state == TeamState::Working && t.fail_reason.is_none() => None,
                         _ => return Ok(false),
                     },
-                    (Role::Manager, None) => match projects::project(self.b, view, &a.project)? {
+                    RoleScope::Manager => match projects::project(self.b, view, &a.project)? {
                         Some(pr) if pr.state == ProjectState::Open => Some(pr.start_try),
                         _ => return Ok(false),
                     },
-                    _ => return Ok(false),
+                    // Its teamlead starts a worker again (T17), never the recovery.
+                    RoleScope::Worker(_) => return Ok(false),
                 };
                 let start = a.start.clone().expect("a stopped row was started: only a row at generation 0 has no start (checked at its read)");
                 let start = Start { dir: role_dir(self.data, &a), ..start };
@@ -967,7 +966,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
                 Ok::<_, Error>(true)
             })
         };
-        Ok(dead.into_iter().filter(|a| a.role != Role::Worker).map(|a| each("recover", a.id.clone(), one(&a.id))).collect())
+        Ok(dead.into_iter().filter(|a| a.role() != Role::Worker).map(|a| each("recover", a.id.clone(), one(&a.id))).collect())
     }
 
     /// X12, the start: each manager whose row names this machine (its `machine_id`, which
@@ -1199,7 +1198,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
         if a.unusable_reason.is_some() || closes(self.b, view, a)?.closed() || self.others.waits_on_user(view, &a.id)? || self.team_stopped(view, a)? {
             return Ok(Vec::new());
         }
-        let Some(intent) = &a.intent else { return Ok(Vec::new()) };
+        let Some(intent) = a.intent() else { return Ok(Vec::new()) };
         let channel = Channel::Intent(intent.clone());
         let me = Recipient::Agent(a.id.clone());
         let held: Vec<WorkTask> = work::held_by(self.b, view, &a.id)?;
@@ -1207,13 +1206,13 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
         for t in &held {
             let thread = Place::thread(channel.clone(), t.thread_root.clone());
             out.push(Due { subject: t.id.to_string(), kind: "task", stage: 1, wait: FIRST_REMINDER, place: thread.clone(), to: me.clone() });
-            let (place, to) = if a.role == Role::Teamlead { (Place::main(channel.clone()), Recipient::Manager) } else { (thread, Recipient::Teamlead) };
+            let (place, to) = if a.role() == Role::Teamlead { (Place::main(channel.clone()), Recipient::Manager) } else { (thread, Recipient::Teamlead) };
             out.push(Due { subject: t.id.to_string(), kind: "task", stage: 2, wait: SECOND_REMINDER, place, to });
         }
         if !held.is_empty() {
             return Ok(out);
         }
-        match a.role {
+        match a.role() {
             Role::Teamlead if work::team(self.b, view, intent, self.me())?.is_some_and(|t| t.state == TeamState::Working) => {
                 out.push(Due { subject: a.id.to_string(), kind: "lead", stage: 1, wait: FIRST_REMINDER, place: Place::main(channel.clone()), to: me });
                 out.push(Due { subject: a.id.to_string(), kind: "lead", stage: 2, wait: SECOND_REMINDER, place: Place::main(channel), to: Recipient::Manager });

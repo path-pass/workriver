@@ -9,7 +9,7 @@ use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResu
 use workriver_store::{Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
-use super::store::{Agent, AgentState, By, Harness, Own, Port, Position, Reminder, Start};
+use super::store::{Agent, AgentState, By, Harness, Own, Port, Position, Reminder, RoleScope, Start};
 use crate::access::Role;
 use crate::ids::{AgentId, IntentId, MachineId, ProjectId, TaskId};
 
@@ -184,10 +184,13 @@ fn agent(r: AgentRow) -> Result<Agent, Fault> {
     let v = &r.0;
     let state = text(T, &v[14])?;
     let state = state_of(&state).ok_or_else(|| broken(T, "a state"))?;
-    let role = match text(T, &v[4])?.as_str() {
-        "manager" => Role::Manager,
-        "teamlead" => Role::Teamlead,
-        "worker" => Role::Worker,
+    // A role and what it serves are one fact (data.md 6.1).
+    let intent = opt_text(T, &v[3])?.map(|i| id(T, &i, IntentId::parse)).transpose()?;
+    let scope = match (text(T, &v[4])?.as_str(), intent) {
+        ("manager", None) => RoleScope::Manager,
+        ("teamlead", Some(i)) => RoleScope::Teamlead(i),
+        ("worker", Some(i)) => RoleScope::Worker(i),
+        ("manager" | "teamlead" | "worker", _) => return Err(broken(T, "a role with another's scope")),
         _ => return Err(broken(T, "a role")),
     };
     let machine = opt_text(T, &v[1])?.map(|m| MachineId::parse(&m).map_err(|_| broken(T, "a machine that is not one"))).transpose()?;
@@ -202,10 +205,10 @@ fn agent(r: AgentRow) -> Result<Agent, Fault> {
     if (generation == 0) != start.is_none() {
         return Err(broken(T, "a start that does not match its generation"));
     }
-    let machine_ok = match role {
-        Role::Manager => machine.is_some(),
-        Role::Teamlead => machine.is_some() == start.is_some(),
-        Role::Worker => machine.is_some() && start.is_some(),
+    let machine_ok = match scope {
+        RoleScope::Manager => machine.is_some(),
+        RoleScope::Teamlead(_) => machine.is_some() == start.is_some(),
+        RoleScope::Worker(_) => machine.is_some() && start.is_some(),
     };
     if !machine_ok {
         return Err(broken(T, "a machine its role does not have"));
@@ -214,8 +217,7 @@ fn agent(r: AgentRow) -> Result<Agent, Fault> {
         id: id(T, &text(T, &v[0])?, AgentId::parse)?,
         machine,
         project: id(T, &text(T, &v[2])?, ProjectId::parse)?,
-        intent: opt_text(T, &v[3])?.map(|i| id(T, &i, IntentId::parse)).transpose()?,
-        role,
+        scope,
         name: text(T, &v[5])?,
         start,
         runs_model: opt_text(T, &v[9])?,
@@ -289,8 +291,8 @@ impl Port for Sqlite {
                 params![
                     a.id.as_str(),
                     a.project.as_str(),
-                    a.intent.as_ref().map(|i| i.as_str()),
-                    role_text(a.role),
+                    a.intent().map(|i| i.as_str()),
+                    role_text(a.role()),
                     a.name,
                     a.start.as_ref().map(|s| s.harness.as_str()),
                     a.start.as_ref().and_then(|s| s.model.as_deref()),
