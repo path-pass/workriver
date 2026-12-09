@@ -54,37 +54,70 @@ fn ledger() -> PathBuf {
 
 /// Refuses to go on when an earlier live case stopped the list.
 pub fn not_stopped() {
-    let p = ledger().join("claude-live-stopped");
-    if p.exists() {
-        super::point::broken(format!(
-            "the live list was stopped: {}",
-            std::fs::read_to_string(&p).unwrap_or_default()
-        ));
+    not_stopped_in(&ledger())
+}
+
+fn not_stopped_in(dir: &Path) {
+    if let Some(why) = read_or_none(&dir.join("claude-live-stopped")) {
+        super::point::broken(format!("the live list was stopped: {why}"));
+    }
+}
+
+/// A file of the ledger's directory; none only when it is not there. Any other failure (it
+/// cannot be read, it is not UTF-8) breaks the case: never taken for a file not yet written.
+fn read_or_none(p: &Path) -> Option<String> {
+    match std::fs::read_to_string(p) {
+        Ok(t) => Some(t),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => super::point::broken(format!("{} cannot be read: {e}", p.display())),
     }
 }
 
 /// Stops the live list (budget, quota or authentication) and breaks the case.
 pub fn stop(why: &str) -> ! {
-    std::fs::write(ledger().join("claude-live-stopped"), why).unwrap();
+    stop_in(&ledger(), why)
+}
+
+fn stop_in(dir: &Path, why: &str) -> ! {
+    std::fs::write(dir.join("claude-live-stopped"), why).unwrap();
     super::point::broken(format!("the live list stops: {why}"))
 }
 
 /// Counts one prompt about to be sent; refuses past the budget. The count after it.
 pub fn spend(case: &str) -> u32 {
-    not_stopped();
-    let p = ledger().join("claude-live-prompts");
-    let text = std::fs::read_to_string(&p).unwrap_or_default();
+    spend_in(&ledger(), case)
+}
+
+/// [`spend`] on the ledger in `dir`. One reservation at a time across every caller sharing the
+/// ledger: the file is locked from the read of the count to the write of the new line. A
+/// ledger not there is a new one; one that cannot be read breaks the case and is left as it is.
+pub fn spend_in(dir: &Path, case: &str) -> u32 {
+    use std::io::{Read, Write};
+    let p = dir.join("claude-live-prompts");
+    let mut f = std::fs::OpenOptions::new()
+        .read(true)
+        .append(true)
+        .create(true)
+        .open(&p)
+        .unwrap_or_else(|e| super::point::broken(format!("the prompt ledger cannot be opened: {e}")));
+    f.lock()
+        .unwrap_or_else(|e| super::point::broken(format!("the prompt ledger cannot be locked: {e}")));
+    not_stopped_in(dir);
+    let mut text = String::new();
+    f.read_to_string(&mut text)
+        .unwrap_or_else(|e| super::point::broken(format!("the prompt ledger cannot be read: {e}")));
     let n = text.lines().count() as u32;
     if n >= BUDGET {
-        stop(&format!("the budget of {BUDGET} prompts is spent"));
+        stop_in(dir, &format!("the budget of {BUDGET} prompts is spent"));
     }
-    std::fs::write(&p, format!("{text}{case}\n")).unwrap();
+    f.write_all(format!("{case}\n").as_bytes())
+        .unwrap_or_else(|e| super::point::broken(format!("the prompt ledger cannot be written: {e}")));
     n + 1
 }
 
 /// What the ledger counted, by case.
 pub fn spent() -> Vec<(String, u32)> {
-    let text = std::fs::read_to_string(ledger().join("claude-live-prompts")).unwrap_or_default();
+    let text = read_or_none(&ledger().join("claude-live-prompts")).unwrap_or_default();
     let mut out: Vec<(String, u32)> = Vec::new();
     for l in text.lines() {
         match out.iter_mut().find(|(c, _)| c == l) {

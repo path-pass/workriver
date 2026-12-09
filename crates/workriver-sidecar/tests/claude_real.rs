@@ -6606,6 +6606,47 @@ fn a_private_word_is_named_by_what_it_is_never_shown() {
 
 /// The machine's proxy log: one line a request, the host and whether it passed; a
 /// line of another shape is no host.
+/// The prompt ledger: a ledger that cannot be read is never taken for a new one, and is left
+/// as it is.
+#[test]
+fn an_unreadable_ledger_is_no_new_ledger() {
+    quiet_panics();
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("claude-live-prompts");
+    std::fs::write(&p, [0xffu8]).unwrap();
+    let got = std::panic::catch_unwind(|| live::spend_in(dir.path(), "l0_preflight"));
+    assert!(got.is_err(), "spent {got:?} on a ledger it could not read");
+    assert_eq!(std::fs::read(&p).unwrap(), vec![0xffu8]);
+}
+
+/// The prompt ledger: callers that share it reserve one at a time; no more than the budget is
+/// given and no count is lost.
+#[test]
+fn callers_sharing_the_ledger_spend_no_more_than_the_budget() {
+    quiet_panics();
+    let dir = tempfile::tempdir().unwrap();
+    let left = 4usize;
+    let before = "l0_preflight\n".repeat(live::BUDGET as usize - left);
+    std::fs::write(dir.path().join("claude-live-prompts"), &before).unwrap();
+    let callers = 16;
+    let start = Arc::new(std::sync::Barrier::new(callers));
+    let given: Vec<bool> = (0..callers)
+        .map(|_| {
+            let (start, d) = (start.clone(), dir.path().to_path_buf());
+            std::thread::spawn(move || {
+                start.wait();
+                std::panic::catch_unwind(|| live::spend_in(&d, "l1_compare")).is_ok()
+            })
+        })
+        .collect::<Vec<_>>()
+        .into_iter()
+        .map(|t| t.join().unwrap())
+        .collect();
+    let text = std::fs::read_to_string(dir.path().join("claude-live-prompts")).unwrap();
+    assert_eq!(given.iter().filter(|g| **g).count(), left, "{given:?}");
+    assert_eq!(text.lines().count(), live::BUDGET as usize);
+}
+
 #[test]
 fn the_machine_proxy_log_reads_host_and_verdict() {
     let got = live::parse_log(b"api.anthropic.com\tyes\nexample.com\tno\nnot a line\n");
