@@ -883,7 +883,7 @@ start of it** ([services.md](services.md) section 2; [delivery.md](delivery.md) 
 and has no rules of its own: its tokens, the marker on its processes and the once of its
 order to start name it.
 
-- **A new start is claimed only when the present one is known dead with no close of it that is not ended, or closed with its close accounted for; a role's row never started ([data.md](data.md) 6.1: `closed`, start 0) has no close and is claimed as one closed.** Known dead: the row is `stopped`, or it
+- **A new start is claimed only when the present one is known dead with no close of it that is not ended, or closed with its close accounted for; a role's row never started ([data.md](data.md) 6.1: `closed`, start 0) has no close and is claimed as one closed; and in every case no close of the agent is not ended** (two closes of one start whose sidecar is dead are swept one by one, and the first sweep's end accounts for the start; [delivery.md](delivery.md) R8). Known dead: the row is `stopped`, or it
   is `starting` and the observation answers `dead` for its spawn. Accounted for:
   `closed_generation` is the present start and `close_outcome` is set. One function
   records a death, on every path (an observation from any state; a launch that failed; the

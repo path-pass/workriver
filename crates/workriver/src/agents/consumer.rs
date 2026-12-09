@@ -630,8 +630,9 @@ impl Consumer {
     /// position that names another file is at this one's start; an `entry` has none and moves
     /// none. A frame of a generation the row has left is refused and the binding ends, before
     /// any other exit and in the unit that writes; one after the close is accounted for is
-    /// evidence of nothing and only moves the position. The report three bindings in a row
-    /// ended on is passed over: not applied, the position moved past it.
+    /// evidence of nothing of the agent, and what it states of a delivery is taken as any
+    /// other (R6). The report three bindings in a row ended on is passed over: not applied,
+    /// the position moved past it.
     fn apply<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, generation: u32, file: &str, frame: &Decoded<ToDaemon>) -> Result<(), Step>
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
@@ -682,20 +683,21 @@ impl Consumer {
             }
         };
         let statement = known.and_then(seam::statement);
-        // Whether the frame is evidence, in the writing unit: of the present generation, before
-        // that generation's close is accounted for.
-        let eligible = |view: &B::View<'_>| -> Result<bool, Step> { Ok(present(view)? && !ag.row(view, id)?.accounted()) };
         ag.b.write(|unit| {
             if applied(B::view(unit))? {
                 return Ok(());
             }
-            if eligible(B::view(unit))? {
-                if let Some(f) = known {
-                    ag.rule_in(unit, id, generation, f)?;
-                }
-                if let Some(st) = &statement {
-                    ag.delivery.stated(unit, id, st)?;
-                }
+            present(B::view(unit))?;
+            // What it says of the agent is evidence only before that generation's close is
+            // accounted for (permissions.md 7.1); an `entry` is taken whatever start made it,
+            // and R6 alone answers it.
+            if let Some(f) = known
+                && !ag.row(B::view(unit), id)?.accounted()
+            {
+                ag.rule_in(unit, id, generation, f)?;
+            }
+            if let Some(st) = &statement {
+                ag.delivery.stated(unit, id, st)?;
             }
             moved(unit)?;
             Ok::<_, Step>(())
