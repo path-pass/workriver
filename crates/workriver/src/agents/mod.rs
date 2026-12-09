@@ -39,8 +39,7 @@
 //!
 //! What it needs of records it does not own it reads through their owners' functions
 //! (`work`, `projects`, `access`, the chat crate, `delivery`), and the facts of modules not
-//! built yet through [`Others`]: whether an agent waits on the user, and what `inputs` holds
-//! of an answer and of a take-back.
+//! built yet through [`Others`]: whether an agent waits on the user.
 
 #[cfg(feature = "dev")]
 pub mod dev;
@@ -109,28 +108,21 @@ pub trait Others<B: Backend>: Send + Sync {
     /// `work` and `inputs`: the agent waits on the user: a gate of its task is waiting, or
     /// an approval of it is pending (runtime.md 6).
     fn waits_on_user(&self, view: &B::View<'_>, agent: &AgentId) -> Result<bool, Fault>;
-    /// `inputs`: the answer an answer's row holds; none when that row is not in this copy
-    /// yet.
-    fn answer(&self, view: &B::View<'_>, thing: &ThingId) -> Result<Option<delivery::Answer>, Fault>;
-    /// `inputs`: where the request an answer answers was asked to `agent` (its card's place);
-    /// none when that row is not in this copy yet.
-    fn asked_at(&self, view: &B::View<'_>, thing: &ThingId, agent: &AgentId) -> Result<Option<Place>, Fault>;
 }
 
 /// The delivery module's seam over `agents`' rows and what `inputs` holds: an answer's
-/// content and place, where an agent is. It only reads.
+/// content and its request's card, where an agent is. It only reads.
 pub struct AgentThings<'a, B: Backend> {
     pub b: &'a B,
-    pub others: &'a dyn Others<B>,
 }
 
 impl<B: AgentsStore + WorkStore> Things<B> for AgentThings<'_, B> {
-    fn answer(&self, view: &B::View<'_>, thing: &ThingId) -> Result<Option<delivery::Answer>, Fault> {
-        self.others.answer(view, thing)
+    fn answer(&self, view: &B::View<'_>, thing: &ThingId) -> Result<delivery::Answer, Fault> {
+        inputs::answer_of(self.b, view, thing)
     }
 
-    fn asked_at(&self, view: &B::View<'_>, thing: &ThingId, agent: &AgentId) -> Result<Place, delivery::Error> {
-        self.others.asked_at(view, thing, agent)?.ok_or_else(|| delivery::Error::NotYet(format!("the request answer {thing} answers")))
+    fn card(&self, view: &B::View<'_>, thing: &ThingId) -> Result<MessageId, Fault> {
+        inputs::card_of(self.b, view, thing)
     }
 
     fn place_for(&self, view: &B::View<'_>, agent: &AgentId) -> Result<Place, delivery::Error> {

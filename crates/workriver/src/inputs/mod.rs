@@ -14,12 +14,16 @@
 pub mod sqlite;
 mod store;
 
-pub use store::{Approval, ApprovalState, Choice, Offer, Settled};
+pub use store::{Answered, Approval, ApprovalState, Choice, Offer, Settled};
 
+use serde_json::Value;
 use store::{Own, Port};
 use workriver_unit::{Fault, FaultKind};
 
-use crate::ids::{AgentId, ApprovalId, IntentId, MessageId};
+use crate::access::{Action, Caller, Error, Target, Why, authorize};
+use crate::agents::{self, AgentsStore};
+use crate::delivery::{self, Answer, Delivery, DeliveryStore, New, Order, Origin, Sender};
+use crate::ids::{AgentId, ApprovalId, IntentId, MessageId, ThingId};
 
 /// `inputs`' storage port, as a bound: every backend that implements the port, inside
 /// `inputs`, has it. Its methods are not reachable through it (code.md 4.5 item 2): each
@@ -95,6 +99,109 @@ pub fn settle<B: InputsStore>(b: &B, unit: &mut B::Unit<'_>, agent: &AgentId, ge
         .ok_or_else(|| Fault::new(FaultKind::Broken, format!("request {request} of agent {agent} generation {generation} is settled and was never stated")))?;
     b.settle(O, unit, &a.id, how)?;
     Ok(())
+}
+
+/// W27: the user's answer to request `id`, in one unit: the answer's row and its delivery,
+/// `waiting`, to the request's agent and start. Refused when it is written, with nothing
+/// written, when it is not an option the request offers or does not fit its recorded form
+/// (inputs.md 2.3: the one place that is checked). The request's state is not looked at: an
+/// answer to a request that ended is `not_done`, `request_ended`, as the sidecar states it.
+/// Returns the answer's id, its delivery's thing.
+pub fn answer_approval<B: InputsStore + AgentsStore + DeliveryStore>(b: &B, c: &Caller<'_, B>, id: &ApprovalId, answer: Answer) -> Result<ThingId, Error> {
+    b.write(|unit| {
+        let view = B::view(unit);
+        let p = c.principal(view)?;
+        let a = b.approval(O, view, id)?.ok_or_else(|| Error::Missing(Why::new("inputs.no_approval", format!("approval {id} is not here")).with("approval", id)))?;
+        let agent = agents::agent(b, view, &a.agent)?.ok_or_else(|| Fault::new(FaultKind::Broken, format!("the agent of approval {id} is not here")))?;
+        authorize(&p, Action::ApprovalAnswer, &Target::agent(agents::reference(&agent)))?;
+        fits(&a, &answer)?;
+        let thing = ThingId::new();
+        b.insert_answer(O, unit, &Answered { id: thing.clone(), approval: a.id.clone(), answer: answer.clone() })?;
+        delivery::write(b, unit, &New { order: Order::Answer { request: a.request }, thing: thing.clone(), origin: Origin::Row, by: Sender::User, agent: a.agent.clone(), generation: a.generation })?;
+        Ok(thing)
+    })
+}
+
+/// Whether `answer` is one the request takes: an option it offers, or a form's answer that
+/// fits its recorded form (sidecar.md 5.5, a model's question): an object that answers each
+/// question by its id and nothing else, each with one text or more, each of them one of the
+/// question's choices unless another answer may be typed.
+fn fits(a: &Approval, answer: &Answer) -> Result<(), Error> {
+    let not = |code: &'static str, why: String| Err(Error::Invalid(Why::new(code, why).with("approval", &a.id)));
+    match (&a.offer, answer) {
+        (Offer::Options(choices), Answer::Option(o)) => match choices.iter().any(|c| c.id == *o) {
+            true => Ok(()),
+            false => not("inputs.option_not_offered", format!("approval {}: {o:?} is not one of its options", a.id)),
+        },
+        (Offer::Form(form), Answer::Form(given)) => {
+            let broken = || Error::Fault(Fault::new(FaultKind::Broken, format!("approval {}: its recorded form is not a list of questions", a.id)));
+            let questions = form["questions"].as_array().ok_or_else(broken)?;
+            let Some(given) = given.as_object() else { return not("inputs.answer_does_not_fit", format!("approval {}: the answer is not an object of answers", a.id)) };
+            let mut answered = 0;
+            for q in questions {
+                let qid = q["id"].as_str().ok_or_else(broken)?;
+                let Some(texts) = given.get(qid) else { return not("inputs.answer_does_not_fit", format!("approval {}: question {qid} is not answered", a.id)) };
+                let texts: Option<Vec<&str>> = texts.as_array().and_then(|l| l.iter().map(Value::as_str).collect());
+                let Some(texts) = texts.filter(|t| !t.is_empty()) else {
+                    return not("inputs.answer_does_not_fit", format!("approval {}: question {qid}'s answer is not a list of texts", a.id));
+                };
+                if q["other"] != Value::Bool(true) {
+                    let labels: Vec<&str> = q["options"].as_array().ok_or_else(broken)?.iter().map(|o| o["label"].as_str().ok_or_else(broken)).collect::<Result<_, _>>()?;
+                    if let Some(t) = texts.iter().find(|t| !labels.contains(t)) {
+                        return not("inputs.answer_does_not_fit", format!("approval {}: {t:?} is not one of question {qid}'s choices", a.id));
+                    }
+                }
+                answered += 1;
+            }
+            match answered == given.len() {
+                true => Ok(()),
+                false => not("inputs.answer_does_not_fit", format!("approval {}: the answer names a question the form does not ask", a.id)),
+            }
+        }
+        (Offer::Options(_), Answer::Form(_)) => not("inputs.answer_does_not_fit", format!("approval {} offers options, and the answer is a form's", a.id)),
+        (Offer::Form(_), Answer::Option(_)) => not("inputs.answer_does_not_fit", format!("approval {} asks a form, and the answer is an option", a.id)),
+    }
+}
+
+/// A request with its answers, each with its delivery: R10's part (inputs.md 2.3).
+#[derive(Debug)]
+pub struct ApprovalView {
+    pub approval: Approval,
+    pub answers: Vec<(Answered, Delivery)>,
+}
+
+/// R10: request `id` with its answers and their deliveries, as the caller may read it.
+pub fn show_approval<B: InputsStore + AgentsStore + DeliveryStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, id: &ApprovalId) -> Result<ApprovalView, Error> {
+    let p = c.principal(view)?;
+    let approval = b.approval(O, view, id)?.ok_or_else(|| Error::Missing(Why::new("inputs.no_approval", format!("approval {id} is not here")).with("approval", id)))?;
+    let agent = agents::agent(b, view, &approval.agent)?.ok_or_else(|| Fault::new(FaultKind::Broken, format!("the agent of approval {id} is not here")))?;
+    authorize(&p, Action::ReadApproval, &Target::agent(agents::reference(&agent)))?;
+    let answers = b
+        .answers_of(O, view, id)?
+        .into_iter()
+        .map(|a| {
+            let d = delivery::of_thing(b, view, &a.id)?.ok_or_else(|| Fault::new(FaultKind::Broken, format!("answer {} has no delivery", a.id)))?;
+            Ok((a, d))
+        })
+        .collect::<Result<_, Fault>>()?;
+    Ok(ApprovalView { approval, answers })
+}
+
+/// What an answer's delivery gives (delivery's `Things`): the answer its row holds. Its row is
+/// written in the unit of its delivery, so a delivery of an answer has it.
+pub fn answer_of<B: InputsStore>(b: &B, view: &B::View<'_>, thing: &ThingId) -> Result<Answer, Fault> {
+    Ok(answered(b, view, thing)?.answer)
+}
+
+/// The card of the request an answer answers: where its failure notice is posted (delivery.md
+/// section 9).
+pub fn card_of<B: InputsStore>(b: &B, view: &B::View<'_>, thing: &ThingId) -> Result<MessageId, Fault> {
+    let a = answered(b, view, thing)?;
+    Ok(b.approval(O, view, &a.approval)?.ok_or_else(|| Fault::new(FaultKind::Broken, format!("answer {thing} answers approval {}, which is not here", a.approval)))?.card)
+}
+
+fn answered<B: InputsStore>(b: &B, view: &B::View<'_>, thing: &ThingId) -> Result<Answered, Fault> {
+    b.answered(O, view, thing)?.ok_or_else(|| Fault::new(FaultKind::Broken, format!("the answer delivery {thing} has no answer row")))
 }
 
 /// X16, in the caller's unit: `agent`'s requests of its starts up to `through` that are still

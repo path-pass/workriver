@@ -88,9 +88,8 @@ impl World {
     }
 
     fn order(&self, name: &str, order: Order) {
-        let thing = ThingId::new();
-        self.names.borrow_mut().insert(name.to_string(), thing.clone());
-        self.t.order_of(&self.a, self.g.get(), order, thing);
+        let thing = self.t.order(&self.a, self.g.get(), order);
+        self.names.borrow_mut().insert(name.to_string(), thing);
         self.check();
     }
 

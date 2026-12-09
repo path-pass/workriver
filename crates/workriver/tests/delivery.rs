@@ -139,7 +139,7 @@ fn a_give_carries_every_delivery_not_ended_by_order_number_then_written_number()
     let from_user = k.post(&c, Who::Human, x.clone(), "from the user");
     let done = k.post(&c, Who::Human, x.clone(), "carried out");
     state(&k, &c.x.id, &msg_id(&done, &x), State::Effect, None, Some(1));
-    let answer = order(&k, &new(&c.x.id, Order::Answer { request: 9 }, Sender::User));
+    let answer = k.row(&k.w.n.answer(&c.x.id, 1, 9, "accept"));
     let stop = order(&k, &new(&c.x.id, Order::Stop { turn: 4 }, Sender::User));
     let close = order(&k, &new(&c.x.id, Order::Close, Sender::User));
     state(&k, &c.x.id, &msg_id(&from_worker, &x), State::Begun, None, None);
@@ -314,10 +314,10 @@ fn a_message_s_notice_is_in_its_own_thread() {
 
 #[test]
 fn an_answer_s_notice_is_where_its_request_was_asked() {
-    // The stand-in `inputs` asks a request where its agent is: the intent's channel.
+    // The request's card is posted where its agent is: the intent's channel.
     let k = Keeper::new();
     let c = k.crew();
-    let answer = order(&k, &new(&c.x.id, Order::Answer { request: 3 }, Sender::User));
+    let answer = k.row(&k.w.n.answer(&c.x.id, 1, 3, "accept"));
     state(&k, &c.x.id, &id_of(&answer), State::NotDone, Some(reason::REQUEST_ENDED), None);
     let n = failed_notices(&k);
     assert_eq!(n.len(), 1, "{n:?}");

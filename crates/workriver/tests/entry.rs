@@ -676,6 +676,8 @@ fn every_route(fx: &Fx) -> Vec<(&'static str, String)> {
         ("GET", "/api/unread".into()),
         ("GET", format!("/api/lines/{}/diff", fx.line.as_str())),
         ("GET", "/api/changes".into()),
+        ("GET", format!("/api/approvals/{}", workriver::ids::ApprovalId::new())),
+        ("POST", format!("/api/approvals/{}/answer", workriver::ids::ApprovalId::new())),
     ]
 }
 
@@ -2812,4 +2814,67 @@ fn is_refused_what_is_not_its_own() {
     let t = task_until(&s, &user, &theirs, "the scripted teamlead's last call", |t| t["notes"].as_array().is_some_and(|n| !n.is_empty()));
     assert_eq!((t["state"].clone(), t["agent"].clone(), t["notes"][0]["by"].clone()), (json!("todo"), json!(fx.worker_id.as_str()), json!(fx.team.lead.id.as_str())), "{t}");
     assert_eq!(ok(get(s.port, &format!("/api/intents/{o}"), &user))["lines"].as_array().unwrap().len(), lines_before);
+}
+
+// --- approvals (R10, W27) ---
+
+/// The worker's request, as the store holds it: its id and its card.
+fn the_request(fx: &Fx) -> (String, String) {
+    store(fx).query_row("SELECT id, card FROM approval", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap()
+}
+
+#[test]
+fn an_approval_is_read_by_its_rows_answered_by_the_user_and_its_answer_reaches_the_stream() {
+    let (fx, s, user) = serve_fx(Fx::with(|w, _, worker| w.n.ask(&worker.0.id, 1)));
+    let (id, card) = the_request(&fx);
+    let path = format!("/api/approvals/{id}");
+    let whole = ok(get(s.port, &path, &user));
+    let a = &whole["approval"];
+    assert_eq!((a["state"].clone(), a["request"].clone(), a["card"].clone(), a["answers"].clone()), (json!("pending"), json!(1), json!(card), json!([])));
+    assert_eq!(a["options"], json!([{"id": "accept", "label": null}, {"id": "decline", "label": null}]));
+    assert!(a.get("expires").is_none(), "the sidecar's frame does not carry it (page.md 14.1)");
+    // R10 over the route: the same base for whom it allows; 403 with its row for the rest.
+    for (who, token) in [("the manager", &fx.manager), ("the teamlead", &fx.teamlead), ("the worker that raised it", &fx.worker)] {
+        assert_eq!(ok(get(s.port, &path, token)), whole, "{who}");
+    }
+    for (who, token) in [("a blind reviewer", &fx.blind), ("another intent's worker", &fx.other_worker), ("another intent's teamlead", &fx.other_teamlead)] {
+        let r = get(s.port, &path, token);
+        assert_eq!((r.status, r.json()["refused"]["params"]["row"].clone()), (403, json!("R10")), "{who}: {}", r.body);
+    }
+    // The card: R14's base, with the request as R10's part, on each route that carries it:
+    // one message, a batch, a page of its channel.
+    let place: String = store(&fx).query_row("SELECT intent_id FROM message WHERE id = ?1", [&card], |r| r.get(0)).unwrap();
+    for (who, token) in [("the user", &user), ("the manager", &fx.manager), ("the teamlead", &fx.teamlead), ("the worker that raised it", &fx.worker)] {
+        let one = ok(get(s.port, &format!("/api/messages/{card}"), token));
+        assert_eq!((one["message"]["record"]["kind"].clone(), one["message"]["record"]["approval"].clone()), (json!("approval"), whole["approval"].clone()), "{who}");
+        let batch = ok(get(s.port, &format!("/api/messages?ids={card}"), token));
+        assert_eq!(batch["items"][0]["record"]["approval"], whole["approval"], "{who}: the batch");
+        let page = ok(get(s.port, &format!("/api/chat?place=intent:{place}"), token));
+        let shown = page["messages"].as_array().unwrap().iter().find(|m| m["id"] == json!(card)).cloned().unwrap_or_else(|| panic!("{who}: the card is on the page"));
+        assert_eq!(shown["record"]["approval"], whole["approval"], "{who}: the page");
+    }
+    for (who, token) in [("another intent's worker", &fx.other_worker), ("another intent's teamlead", &fx.other_teamlead)] {
+        assert_eq!(get(s.port, &format!("/api/messages/{card}"), token).status, 403, "{who}: R14 refuses the base");
+    }
+    // W27: the user's alone; a body that is not one of the two, and an option not offered, refused.
+    let answer = format!("/api/approvals/{id}/answer");
+    for (who, token) in [("the manager", &fx.manager), ("the teamlead", &fx.teamlead), ("the worker that raised it", &fx.worker)] {
+        let r = post(s.port, &answer, token, &json!({"option": "accept"}));
+        assert_eq!((r.status, r.json()["refused"]["params"]["row"].clone()), (403, json!("W27")), "{who}: {}", r.body);
+    }
+    for body in [json!({}), json!({"option": "accept", "answer": {}}), json!({"option": 1})] {
+        assert_eq!(post(s.port, &answer, &user, &body).code(), "http.bad_body", "{body}");
+    }
+    let r = post(s.port, &answer, &user, &json!({"option": "maybe"}));
+    assert_eq!((r.status, r.code().as_str()), (422, "inputs.option_not_offered"), "{}", r.body);
+    assert_eq!(ok(get(s.port, &path, &user))["approval"]["answers"], json!([]), "a refusal writes nothing");
+    let mut stream = Stream::open(s.port, &user).ok().unwrap();
+    stream.next();
+    drain(&mut stream, Duration::from_millis(1500));
+    let got = ok(post(s.port, &answer, &user, &json!({"option": "accept"})));
+    let answers = got["approval"]["answers"].as_array().unwrap();
+    assert_eq!((answers.len(), answers[0]["id"].clone(), answers[0]["option"].clone()), (1, got["answer"].clone(), json!("accept")), "{got}");
+    assert!(answers[0]["delivery"]["state"].is_string(), "{got}");
+    let kinds: BTreeSet<String> = drain(&mut stream, Duration::from_millis(1500)).iter().flat_map(|n| n["kinds"].as_array().unwrap().iter().map(|k| k.as_str().unwrap().to_string()).collect::<Vec<_>>()).collect();
+    assert!(kinds.contains("inputs") && kinds.contains("deliveries"), "{kinds:?}");
 }

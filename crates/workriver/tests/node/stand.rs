@@ -9,7 +9,7 @@ use workriver::access::{AgentRef, Caller, Connection, Role};
 use workriver::agents::{self, Agent, AgentState, By, RoleScope, Start};
 use workriver::delivery;
 use workriver::inputs;
-use workriver::ids::{AgentId, IntentId, MachineId, MessageId, ProjectId};
+use workriver::ids::{AgentId, IntentId, MachineId, MessageId, ProjectId, ThingId};
 use workriver::merges::Merges;
 use workriver::projects::{Here, Model};
 use workriver::work::{AgentFacts, Life, Work};
@@ -226,7 +226,16 @@ impl Node {
     /// Request `request` of `agent`'s present start, stated as S3 states one: X19 opens it,
     /// with its card (X9).
     pub fn ask(&self, agent: &AgentId, request: u64) {
-        let g = self.row_of(agent).generation;
+        self.ask_at(agent, self.row_of(agent).generation, request);
+    }
+
+    /// The same for start `g`; stated again, it adds nothing.
+    pub fn ask_at(&self, agent: &AgentId, g: u32, request: u64) {
+        self.ask_offer(agent, g, request, inputs::Offer::Options(vec![inputs::Choice { id: "accept".into(), label: None }, inputs::Choice { id: "decline".into(), label: None }]));
+    }
+
+    /// The same, offering `offer`. Returns the request's id.
+    pub fn ask_offer(&self, agent: &AgentId, g: u32, request: u64, offer: inputs::Offer) -> workriver::ids::ApprovalId {
         let r = inputs::Request {
             request,
             turn: 1,
@@ -235,9 +244,25 @@ impl Node {
             summary: format!("run request {request}"),
             why: None,
             why_kind: None,
-            offer: inputs::Offer::Options(vec![inputs::Choice { id: "accept".into(), label: None }, inputs::Choice { id: "decline".into(), label: None }]),
+            offer,
         };
         self.b.write(|u| inputs::raise(self.b, u, agent, g, r.clone(), |u, id, text| agents::card(self.b, self.chat, u, agent, id, text))).unwrap();
+        self.approval_id(agent, g, request)
+    }
+
+    /// The id of request `request` of `agent`'s start `g`.
+    pub fn approval_id(&self, agent: &AgentId, g: u32, request: u64) -> workriver::ids::ApprovalId {
+        let id: String = self.raw().query_row("SELECT id FROM approval WHERE agent_id = ?1 AND generation = ?2 AND request = ?3", rusqlite::params![agent.as_str(), g, request as i64], |r| r.get(0)).unwrap();
+        workriver::ids::ApprovalId::parse(&id).unwrap()
+    }
+
+    /// The user's answer `option` to request `request` of `agent`'s start `g`, through W27 as
+    /// the page gives it; the request is stated first if it was not. Returns the answer's
+    /// thing, its delivery's.
+    pub fn answer(&self, agent: &AgentId, g: u32, request: u64, option: &str) -> ThingId {
+        self.ask_at(agent, g, request);
+        let id = self.approval_id(agent, g, request);
+        inputs::answer_approval(self.b, &self.user_caller(), &id, workriver::delivery::Answer::Option(option.into())).unwrap()
     }
 
     /// The same request settled, as S4 settles it.

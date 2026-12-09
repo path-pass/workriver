@@ -75,7 +75,7 @@ impl<B: ChatStore + WorkStore + ProjectsStore> Notices<B> for ChatNotices<'_, B>
                 };
                 (sender, found(&m)?)
             }
-            Kind::Answer => (by(d)?, self.things.asked_at(view, &d.thing, &d.agent)?),
+            Kind::Answer => (by(d)?, found(&self.things.card(view, &d.thing)?)?),
             Kind::Stop | Kind::Close => (by(d)?, self.things.place_for(view, &d.agent)?),
         };
         let (to, agent) = match &sender {

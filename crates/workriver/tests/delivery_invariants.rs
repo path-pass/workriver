@@ -165,11 +165,18 @@ impl Sim {
             _ => (Sender::User, Some("user".to_string())),
         };
         let generation = 1 + self.rng.below(2) as u32;
-        let new = New { order, thing: ThingId::new(), origin: Origin::Local, by, agent: agent.clone(), generation };
-        let d = self.k.on(|d, u| d.write(u, &new));
-        let id = match new.order {
-            Order::Close => close_id(&d.thing),
-            Order::Answer { .. } | Order::Stop { .. } => order_id(&d.thing),
+        // An answer is the user's alone, written through W27 with its request's row.
+        let (d, told) = match order {
+            Order::Answer { request } => (self.k.row(&self.k.w.n.answer(&agent, generation, request, "accept")), Some("user".to_string())),
+            _ => {
+                let new = New { order, thing: ThingId::new(), origin: Origin::Local, by, agent: agent.clone(), generation };
+                (self.k.on(|d, u| d.write(u, &new)), told)
+            }
+        };
+        let id = match d.kind {
+            Kind::Close => close_id(&d.thing),
+            Kind::Answer | Kind::Stop => order_id(&d.thing),
+            Kind::Message => unreachable!("an order's row is never a message's"),
         };
         let row = Row { id, agent, kind: d.kind, told, state: State::Waiting, reason: None, generation: d.generation, turn: d.turn, void: false, by_user: false };
         self.rows.insert(d.thing.to_string(), row);

@@ -9,8 +9,9 @@ use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResu
 use workriver_store::{Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
-use super::store::{Approval, ApprovalState, Choice, Offer, Own, Port, Settled};
-use crate::ids::{AgentId, ApprovalId, IntentId, MessageId};
+use super::store::{Answered, Approval, ApprovalState, Choice, Offer, Own, Port, Settled};
+use crate::delivery::Answer;
+use crate::ids::{AgentId, ApprovalId, IntentId, MessageId, ThingId};
 
 const APPROVAL: Table = Table {
     name: "approval",
@@ -145,8 +146,28 @@ fn offer_columns(o: &Offer) -> (&'static str, String) {
     }
 }
 
+// --- approval_answer ---
+
+/// An answer's columns as read: id, request, option, answer.
+type AnswerRow = (String, String, Option<String>, Option<String>);
+
+fn answer_row(r: &Row<'_>) -> SqlResult<AnswerRow> {
+    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+}
+
+fn answered((i, approval, option, answer): AnswerRow) -> Result<Answered, Fault> {
+    const T: &str = "approval_answer";
+    let answer = match (option, answer) {
+        (Some(o), None) => Answer::Option(o),
+        (None, Some(a)) => Answer::Form(serde_json::from_str(&a).map_err(|_| broken(T, "an answer that is not JSON"))?),
+        _ => return Err(broken(T, "an option and an answer, or neither")),
+    };
+    Ok(Answered { id: id(T, &i, ThingId::parse)?, approval: id(T, &approval, ApprovalId::parse)?, answer })
+}
+
 const PENDING_OF: &str = "SELECT id, agent_id, generation, request, turn, source, kind, summary, why, why_kind, shape, offer, state, settled_how, card
                             FROM approval WHERE agent_id = ?1 AND state = 'pending' ORDER BY id";
+const ANSWERS_OF: &str = "SELECT id, approval_id, option, answer FROM approval_answer WHERE approval_id = ?1 ORDER BY id";
 const PENDING_IN: &str = "SELECT 1 FROM agent g JOIN approval a ON a.agent_id = g.id AND a.state = 'pending' WHERE g.intent_id = ?1 LIMIT 1";
 
 impl Port for Sqlite {
@@ -199,6 +220,44 @@ impl Port for Sqlite {
             .transpose()
     }
 
+    fn approval(&self, _: Own, view: &View<'_>, id: &ApprovalId) -> Result<Option<Approval>, Fault> {
+        view.conn()
+            .query_row(&format!("SELECT {APPROVAL_COLUMNS} FROM approval WHERE id = ?1"), params![id.as_str()], approval_row)
+            .optional()
+            .map_err(fault)?
+            .map(approval)
+            .transpose()
+    }
+
+    fn insert_answer(&self, _: Own, unit: &mut Unit<'_>, a: &Answered) -> Result<(), Fault> {
+        let (option, answer) = match &a.answer {
+            Answer::Option(o) => (Some(o.as_str()), None),
+            Answer::Form(v) => (None, Some(v.to_string())),
+        };
+        unit.conn()
+            .execute(
+                &format!("INSERT INTO approval_answer(id, approval_id, option, answer, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, {NOW}, {NOW})"),
+                params![a.id.as_str(), a.approval.as_str(), option, answer],
+            )
+            .map_err(fault)?;
+        Ok(())
+    }
+
+    fn answered(&self, _: Own, view: &View<'_>, thing: &ThingId) -> Result<Option<Answered>, Fault> {
+        view.conn()
+            .query_row("SELECT id, approval_id, option, answer FROM approval_answer WHERE id = ?1", params![thing.as_str()], answer_row)
+            .optional()
+            .map_err(fault)?
+            .map(answered)
+            .transpose()
+    }
+
+    fn answers_of(&self, _: Own, view: &View<'_>, approval: &ApprovalId) -> Result<Vec<Answered>, Fault> {
+        let mut st = view.conn().prepare_cached(ANSWERS_OF).map_err(fault)?;
+        let rows = st.query_map(params![approval.as_str()], answer_row).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
+        rows.into_iter().map(answered).collect()
+    }
+
     fn settle(&self, _: Own, unit: &mut Unit<'_>, id: &ApprovalId, how: Settled) -> Result<bool, Fault> {
         let n = unit
             .conn()
@@ -236,14 +295,14 @@ impl Port for Sqlite {
 mod tests {
     use super::*;
 
-    /// The reads of pending requests seek by an index and never scan a table (README 9.1
+    /// The reads of requests and their answers seek by an index and never scan a table (README 9.1
     /// item 34: query plans asserted).
     #[test]
-    fn the_reads_of_pending_requests_seek_and_never_scan_a_table() {
+    fn the_reads_of_requests_and_answers_seek_and_never_scan_a_table() {
         let conn = Connection::open_in_memory().unwrap();
         v1(&conn).unwrap();
         crate::agents::sqlite::v1(&conn).unwrap();
-        for (name, sql) in [("pending_of", PENDING_OF), ("pending_in", PENDING_IN)] {
+        for (name, sql) in [("pending_of", PENDING_OF), ("pending_in", PENDING_IN), ("answers_of", ANSWERS_OF)] {
             let mut st = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
             let plan = st.query_map(["x"], |r| r.get::<_, String>(3)).unwrap().collect::<SqlResult<Vec<_>>>().unwrap();
             let bad: Vec<&String> = plan.iter().filter(|l| l.starts_with("SCAN") || l.contains("TEMP B-TREE")).collect();

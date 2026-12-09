@@ -150,7 +150,7 @@ impl Node {
         let b: &'static Sqlite = Box::leak(Box::new(Arc::clone(&shared)));
         let stand = Node::stand(b, Box::leak(Box::new(Reader::<Sqlite>::reader(Arc::clone(&shared), TEAM_OF))), dir.path());
         // `delivery` as `node` puts it together.
-        let things: &'static AgentThings<'static, Sqlite> = Box::leak(Box::new(AgentThings { b, others: stand }));
+        let things: &'static AgentThings<'static, Sqlite> = Box::leak(Box::new(AgentThings { b }));
         let chat: &'static Chat<Sqlite> = Box::leak(Box::new(Chat::<Sqlite>::new(shared, TEAM_OF, delivery::deliverer(b, things, stand))));
         let (posts, merge_posts) = posts(b, chat);
         Node { dir, b, me, facts: Box::leak(Box::default()), stand, chat, posts, merge_posts }

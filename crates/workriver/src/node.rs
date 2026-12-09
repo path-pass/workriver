@@ -231,7 +231,7 @@ impl Node {
         let data: &'static Path = leak(s.data.clone());
         let here: &'static Here = leak(un.here);
         let facts: &'static AccessFacts<'static, Sqlite> = leak(AccessFacts { b });
-        let things: &'static AgentThings<'static, Sqlite> = leak(AgentThings { b, others: un.others });
+        let things: &'static AgentThings<'static, Sqlite> = leak(AgentThings { b });
         let chat: &'static Chat<Sqlite> = leak(Chat::<Sqlite>::new(shared, team_of, delivery::deliverer(b, things, facts)));
         let notices: &'static delivery::ChatNotices<'static, Sqlite> = leak(delivery::ChatNotices { b, chat, facts, things });
         let deliveries: &'static Deliveries<'static, Sqlite> = leak(Deliveries { b, chat, things, notices, facts });

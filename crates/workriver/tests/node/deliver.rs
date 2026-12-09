@@ -1,5 +1,5 @@
 //! `delivery` over a [`World`], with its seams as `node` puts them together (`agents`' rows
-//! and the stand-in `inputs`) and its notices through chat. The world's posts write their
+//! and `inputs`) and its notices through chat. The world's posts write their
 //! delivery rows through it too. A switch makes a unit that reads a thing's place panic.
 
 use std::collections::BTreeSet;
@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use workriver::agents::AgentThings;
 use workriver::delivery::{self, Answer, Deliveries, Delivery, State, Things};
-use workriver::ids::{AgentId, ThingId};
+use workriver::ids::{AgentId, MessageId, ThingId};
 use workriver_chat::{Place, Recipient};
 use workriver_store::{Sqlite, Unit, View};
 use workriver_unit::{Backend, Fault};
@@ -36,13 +36,13 @@ pub struct Armed {
 }
 
 impl Things<Sqlite> for Armed {
-    fn answer(&self, view: &View<'_>, thing: &ThingId) -> Result<Option<Answer>, Fault> {
+    fn answer(&self, view: &View<'_>, thing: &ThingId) -> Result<Answer, Fault> {
         self.things.answer(view, thing)
     }
 
-    fn asked_at(&self, view: &View<'_>, thing: &ThingId, agent: &AgentId) -> Result<Place, delivery::Error> {
+    fn card(&self, view: &View<'_>, thing: &ThingId) -> Result<MessageId, Fault> {
         self.panics.hit();
-        self.things.asked_at(view, thing, agent)
+        self.things.card(view, thing)
     }
 
     fn place_for(&self, view: &View<'_>, agent: &AgentId) -> Result<Place, delivery::Error> {
@@ -67,7 +67,7 @@ impl Keeper {
 
     /// `delivery` over a world the caller made.
     pub fn over(w: World) -> Keeper {
-        let things: &'static Armed = Box::leak(Box::new(Armed { things: AgentThings { b: w.n.b, others: w.n.stand }, panics: Panics::default() }));
+        let things: &'static Armed = Box::leak(Box::new(Armed { things: AgentThings { b: w.n.b }, panics: Panics::default() }));
         let notices = Box::leak(Box::new(delivery::ChatNotices { b: w.n.b, chat: w.n.chat, facts: w.n.stand, things }));
         let d: &'static Deliveries<'static, Sqlite> = Box::leak(Box::new(Deliveries { b: w.n.b, chat: w.n.chat, things, notices, facts: w.n.stand }));
         let told = Arc::new(Mutex::new(BTreeSet::new()));

@@ -602,17 +602,20 @@ impl T {
         Who::Agent { id: self.crew.team.lead.id.clone(), role: Role::Teamlead }
     }
 
-    /// An order is written as its owner (`inputs`) would write it, and given.
+    /// The user's order, written as its owner writes it, and given: an answer through W27
+    /// (`inputs`, option `accept`, its request stated first if it was not), a stop or a close
+    /// as the user's delivery row.
     pub fn order(&self, a: &AgentId, g: u32, order: Order) -> ThingId {
-        self.order_of(a, g, order, ThingId::new())
-    }
-
-    /// The same, for a thing the test named before.
-    pub fn order_of(&self, a: &AgentId, g: u32, order: Order, thing: ThingId) -> ThingId {
-        let new = New { order, thing, origin: Origin::Row, by: Sender::User, agent: a.clone(), generation: g };
-        self.k.w.n.b.write(|u| self.d.write(u, &new)).unwrap();
+        let thing = match order {
+            Order::Answer { request } => self.k.w.n.answer(a, g, request, "accept"),
+            Order::Stop { .. } | Order::Close => {
+                let new = New { order, thing: ThingId::new(), origin: Origin::Row, by: Sender::User, agent: a.clone(), generation: g };
+                self.k.w.n.b.write(|u| self.d.write(u, &new)).unwrap();
+                new.thing
+            }
+        };
         self.run();
-        new.thing
+        thing
     }
 
     pub fn card(&self) -> MessageId {

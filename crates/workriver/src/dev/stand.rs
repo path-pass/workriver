@@ -1,22 +1,22 @@
 //! Stand-ins for the modules not built yet (moved here from the tests, page.md 21.3, A0):
-//! `inputs`' answers to `agents` (an answer's option, where its request was asked); whether a
-//! request is pending is `inputs`' own now. The tests and the development daemon
-//! (`workriver-next serve`) give them to `node` alike; A2 deletes them. An answer's option is
-//! a row of a local table of the node's own database (`stand_flag`). What `work` asks of chat ([`work::Others::texts`]) the real chat answers.
+//! the facts `agents` and `work` ask through `Others`, each answered by its owner's function
+//! (whether a request is pending is `inputs`' own). The tests and the development daemon
+//! (`workriver-next serve`) give them to `node` alike; A2 deletes them, and their local table
+//! (`stand_flag`), which nothing writes any more. What `work` asks of chat
+//! ([`work::Others::texts`]) the real chat answers.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use workriver_chat::{self as wc, Reader};
-use workriver_store::rusqlite::{self, OptionalExtension, Result as SqlResult};
-use workriver_store::{Sqlite, Unit, View, fault};
+use workriver_store::rusqlite::{self, Result as SqlResult};
+use workriver_store::{Sqlite, Unit, View};
 use workriver_unit::{Backend, Fault, FaultKind, Read};
 
-use crate::access::chat::{Place, Scope};
+use crate::access::chat::Scope;
 use crate::access::{AgentRow, BlindTask, Error, Facts, Row};
 use crate::agents::{self, AccessFacts};
-use crate::delivery::Answer;
-use crate::ids::{AgentId, IntentId, MachineId, MessageId, ProjectId, TaskId, ThingId};
+use crate::ids::{AgentId, IntentId, MachineId, MessageId, ProjectId, TaskId};
 use crate::projects::Model;
 use crate::work::{self, AgentFacts};
 
@@ -68,20 +68,6 @@ impl agents::Others<Sqlite> for Stand {
             panic!("the stand was told to panic in the consumer");
         }
         crate::inputs::pending_of(self.b, view, agent)
-    }
-
-    /// The stand-in `inputs`: an answer is the option a test set (`option:<thing>:<id>`), or
-    /// `accept`.
-    fn answer(&self, view: &View<'_>, thing: &ThingId) -> Result<Option<Answer>, Fault> {
-        let prefix = format!("option:{thing}:");
-        let set: Option<String> = view.conn().query_row("SELECT name FROM stand_flag WHERE substr(name, 1, length(?1)) = ?1", [&prefix], |r| r.get(0)).optional().map_err(fault)?;
-        Ok(Some(Answer::Option(set.map_or_else(|| "accept".to_string(), |n| n[prefix.len()..].to_string()))))
-    }
-
-    /// The stand-in `inputs`: a request is asked where its agent is.
-    fn asked_at(&self, view: &View<'_>, _: &ThingId, agent: &AgentId) -> Result<Option<Place>, Fault> {
-        let Some(a) = agents::agent(self.b, view, agent)? else { return Ok(None) };
-        Ok(Some(agents::place_for(self.b, view, &a)?.0))
     }
 }
 

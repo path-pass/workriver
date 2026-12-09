@@ -170,3 +170,68 @@ fn x16_a_close_of_a_dead_start_accounted_by_its_sweep_leaves_no_request_pending(
     assert!(!waits(&t, &x));
     t.no_failures();
 }
+
+fn approval_id(t: &T) -> workriver::ids::ApprovalId {
+    let id: String = t.k.w.n.raw().query_row("SELECT id FROM approval ORDER BY id DESC LIMIT 1", [], |r| r.get(0)).unwrap();
+    workriver::ids::ApprovalId::parse(&id).unwrap()
+}
+
+/// What the harness was written of answers: each answer's payload.
+fn answers_written(t: &T) -> Vec<serde_json::Value> {
+    t.rig(&t.x(), |r| r.written.iter().filter(|(v, _)| v["t"] == json!("answer")).map(|(v, _)| v["payload"].clone()).collect())
+}
+
+#[test]
+fn w27_a_form_s_answer_reaches_the_harness_whole_and_the_request_settles_by_the_sidecar_s_report_alone() {
+    let t = up();
+    let x = t.x();
+    started(&t, "h1");
+    let form = json!({"questions": [{"id": "q1", "text": "which?", "options": [{"label": "A"}, {"label": "B"}], "other": false}, {"id": "q2", "text": "why?", "options": [{"label": "so"}], "other": true}]});
+    t.line(&x, json!({"t": "request", "req": 5, "turn": "h1", "kind": "question", "summary": "asks", "form": form}));
+    let id = approval_id(&t);
+    // Held: the answer is written and not given yet. It does not settle the request.
+    t.hold.set(true);
+    let given = json!({"q1": ["B"], "q2": ["typed"]});
+    let thing = inputs::answer_approval(t.k.w.n.b, &t.k.w.n.user_caller(), &id, workriver::delivery::Answer::Form(given.clone())).unwrap();
+    t.run();
+    assert_eq!(rows(&t)[0].2, "pending", "an answer written settles nothing");
+    t.hold.set(false);
+    t.deliver();
+    assert_eq!(answers_written(&t), vec![given], "the form's answer, whole, as the harness got it");
+    assert_eq!(t.state(&thing).0, workriver::delivery::State::Effect);
+    let r = rows(&t);
+    assert_eq!((r[0].2.as_str(), r[0].3.as_deref()), ("settled", Some("answered")), "settled by the sidecar's report");
+    t.no_failures();
+}
+
+#[test]
+fn w27_an_answer_to_a_request_that_ended_is_request_ended_and_its_notice_is_where_the_card_is() {
+    let t = up();
+    let x = t.x();
+    // The request is asked while `x` does a task: its card is in that task's thread. The task
+    // is delivered before the answer, so where `x` is now is the intent's channel.
+    let w = &t.k.w;
+    let xc = w.n.agent_caller(&t.crew.x, None);
+    let task = w.task(&t.crew.team, workriver::work::Kind::Implement, None);
+    let _ = w.work().assign(&t.crew.team.tl, &task, &x).unwrap();
+    let _ = w.work().start_task(&xc, &task).unwrap();
+    t.run();
+    started(&t, "h1");
+    let _ = ask(&t, 7);
+    t.line(&x, json!({"t": "resolved", "req": 7}));
+    let _ = w.work().deliver(&xc, &task, &workriver::work::Delivery { note: "done".into(), findings: Vec::new(), reviewed_sha: None }).unwrap();
+    t.run();
+    let id = approval_id(&t);
+    let thing = inputs::answer_approval(t.k.w.n.b, &t.k.w.n.user_caller(), &id, workriver::delivery::Answer::Option("accept".into())).unwrap();
+    t.run();
+    assert_eq!(t.state(&thing), (workriver::delivery::State::NotDone, Some(workriver::delivery::reason::REQUEST_ENDED.to_string())));
+    assert!(answers_written(&t).is_empty(), "nothing written to the harness");
+    let raw = t.k.w.n.raw();
+    let place = |sql: &str, id: &str| raw.query_row(sql, [id], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?))).unwrap();
+    let card: String = raw.query_row("SELECT card FROM approval WHERE id = ?1", [id.as_str()], |r| r.get(0)).unwrap();
+    let card_at = place("SELECT project_id, intent_id, thread_root FROM message WHERE id = ?1", &card);
+    let notice_at = place("SELECT project_id, intent_id, thread_root FROM message WHERE record_kind = 'delivery_failed' AND record_id = ?1", thing.as_str());
+    assert!(card_at.2.is_some(), "the card is in the task's thread");
+    assert_eq!(notice_at, card_at, "the notice is posted where the card is, not where the agent is now");
+    t.no_failures();
+}

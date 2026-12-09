@@ -880,7 +880,7 @@ numbers are on the left's rows (section 4). Each group's head counts its rows in
 | Kind | A row | Read from | A click |
 |---|---|---|---|
 | A gate | A gate `waiting`: its name and title, its line, since when; "pass" / "fail…" on the row | `task` (the waiting-gate index) | The task's thread at the gate's card |
-| An approval | An approval `pending` of any kind (command, file, permissions, question, denied): the agent, the task's name, since when; a denied card's time left, after which it leaves by itself ("not approved in time") | `approval` (the pending index) | Its thread at the card |
+| An approval | An approval `pending` of any kind (command, file, permissions, question, denied): the agent, the task's name, since when; a denied card leaves by itself when the sidecar settles it at its limit ("not approved in time") | `approval` (the pending index) | Its thread at the card |
 | A message to you | A message that @s the user, unread: first line, author, place; "mark read". **This includes the notice that something you sent did not get through** (7.1): it is a message to you like any other | Chat's unread list (section 14.1) | Its place at the message |
 | A machine cut off | A machine cut off for more than 2 minutes with agents not closed: its name, "cut off since 14:02" (the time it was last heard), how many of its agents are not closed. workriver cannot know why and says nothing of it | The machines' connection and when each was last heard (section 14.1) | The machine's card (6.2) |
 | A sign-in expired | One row per machine and harness while some agent there, not closed, carries `unusable_reason` `sign_in` (a turn of it failed for an expired sign-in): the machine, the harness, since when (the earliest), how many agents carry it. **No control**: the user authenticates on that machine. The row leaves when no agent there carries the fact; each agent's is ended by its own sidecar ([runtime.md](runtime.md) section 6) | Agents not closed with `unusable_reason` `sign_in`, by machine and harness (section 14.1) | The machine's card (6.2) |
@@ -988,11 +988,11 @@ still answerable.
 - **Body**: the command, its cwd, the reviewer's rationale ("no reason given"). One
   sentence: "Approving lets the agent try once more. The original command stays declined;
   a retry is reviewed again and may be denied again."
-- **One button**, "approve one retry", and "ends in 0:42", counting down to `expires`. For
-  display only: the sidecar's timer decides.
-- **At zero, still pending** (the agent's machine not heard): "time is up; waiting for the
-  agent's machine"; the button stays; a click is written as any answer and ends `not_done`, `request_ended`, when the machine is back ("this
-  offer had ended; nothing was sent").
+- **One button**, "approve one retry". No count-down (the user, 2026-12-09): the page is
+  not told when the request expires (14.1's `approvals/{id}`); the sidecar's timer decides.
+- **While it is pending the button stays**, past the limit too when the agent's machine is
+  not heard: a click is written as any answer and, after the limit, ends `not_done`,
+  `request_ended` when the machine is back ("this offer had ended; nothing was sent").
 - **After the click**: "in progress", then "answered: approve one retry", as on any card
   (8.3; inputs.md 2.3). The card's own text says beforehand that the agent sees the
   approval at its next step and that a retry is reviewed again. What came of the retry is not
@@ -1198,7 +1198,7 @@ not designs of this file.
 | `GET /api/unread?place=&after=` | R15 (which), R14 (each row) | The user's unread messages in a place (rows, not counts), for "needs you" and for 7.1's read rule, in 21.2 rule 4's order | 50 | **Requirement** (19, item 1); chat has `unread` as counts only |
 | `GET /api/needs` | R1, R3, R10, R12, R15 | Section 7.2's five kinds | Gates, approvals and the two of a machine whole; messages as the line above | Gates, approvals: their indexes; messages: the line above; a machine cut off: each machine's connection and when it was last heard, and the 2 minutes' timer ([services.md](services.md) 5.1, 6.3), with its agents not closed; a sign-in expired: agents not closed with `unusable_reason` `sign_in`, grouped by machine and harness (`agents`) |
 | `GET /api/inputs/{id}` | R24 | One input with its state: its delivery's, or its receipt's | — | `inputs`, `delivery` |
-| `GET /api/approvals/{id}` | R10 | The approval, its answers with their deliveries' states, options or form, `expires` | — | `inputs`, `delivery` |
+| `GET /api/approvals/{id}` | R10 | The approval, its answers with their deliveries' states, options or form. **Not `expires`** (the user, 2026-12-09): the card does not show when a request expires, and the protocol is not changed for it; the sidecar's `pending_added` frame and `hello.pending` do not carry it (sidecar.md 3.3; only the output file's `request` row has it), so `inputs` has no column for it | — | `inputs`, `delivery` |
 | `GET /api/approvals/{id}/request` | R11 | The whole request as text, or "not arrived yet" while the output row that holds it has not reached the data service ([services.md](services.md) 8.1) | One | The data service's output file ([services.md](services.md) 6.4) |
 | `GET /api/agents?project=&intent=` | R12, R24 widened (19, item 14) | Agent lines with section 5.3's situation and, while its machine is cut off, since when; **the user's stops and closes that have not ended, and the last that ended, each with its state**; what waits for it (5.3: the message it is held at and since when, the count waiting); the previous run's leftovers count from the recorded sweep outcome | Whole, live and closed apart | `agents`; orders: **requirement**, the user's stops and closes by agent (a named read of `delivery`); what waits: `delivery`'s two indexes (data.md 6.1) |
 | `GET /api/agents/{id}/waiting` | R12, R24 widened (19, item 14) | The waiting list of 5.3, in the order of [delivery.md](delivery.md) R4: kind, sender, first line, place, wait, a link to the thing | Whole | `delivery`'s index of what is not ended for an agent (data.md 6.1), sorted by order number and written number; the first lines by `beginnings` |

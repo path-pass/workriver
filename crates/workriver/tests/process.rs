@@ -28,7 +28,7 @@ use serde_json::json;
 use workriver::access::{self, Bound, Role};
 use workriver::agents::sidecars::{self, Attach, Authenticate, Bounds, Sidecars};
 use workriver::agents::{self, ActionId, AgentState, ChildId, Conn, Detected, Event, Fail, Handle, Killed, Launch, NewWorker, OBSERVE_AGAIN, Observed, Runtime, SweepTarget, Timings};
-use workriver::delivery::{Delivery, Kind, New, Order, Origin, Sender, State, reason};
+use workriver::delivery::{Delivery, Kind, State, reason};
 use workriver::ids::{AgentId, IntentId, MessageId, ThingId};
 use workriver::node::{self as daemon_node, Opened, Settings, Unbuilt};
 use workriver::projects::Here;
@@ -817,12 +817,9 @@ impl Case {
         .unwrap()
     }
 
-    /// An answer to request `request` of `a`, as `inputs` will arrive it.
+    /// The user's answer to request `request` of `a`, through W27.
     fn answer(&self, a: &AgentId, request: u64) -> ThingId {
-        let new = New { order: Order::Answer { request }, thing: ThingId::new(), origin: Origin::Row, by: Sender::User, agent: a.clone(), generation: self.agent(a).generation };
-        let d = self.parts().deliveries;
-        self.b().write(|u| d.write(u, &new)).unwrap();
-        new.thing
+        self.n.answer(a, self.agent(a).generation, request, "accept")
     }
 
     fn dir(&self, a: &AgentId) -> PathBuf {

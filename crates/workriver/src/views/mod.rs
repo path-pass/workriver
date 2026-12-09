@@ -13,7 +13,8 @@ use workriver_chat::Message;
 
 use crate::access::{Action, Caller, Error, Target, authorize};
 use crate::agents::{self, Agent, CloseOutcome, Harness};
-use crate::ids::{AgentId, IntentId, MachineId, ProjectId, TaskId, TodoId};
+use crate::ids::{AgentId, ApprovalId, IntentId, MachineId, ProjectId, TaskId, TodoId};
+use crate::inputs::{self, ApprovalView};
 use crate::merges::{self, MergeView};
 use crate::projects::{self, Machine, ProjectView, Repository, Todo};
 use crate::work::{self, Intent, Line, TaskDetail, Team};
@@ -98,6 +99,12 @@ pub fn agents(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, project: &Pro
     agents::list_agents(b, view, c, project, intent, closed)?.into_iter().map(|a| agent_parts(view, c, a)).collect()
 }
 
+/// `approvals/{id}`: R10, the request with its answers and their deliveries' states. Its
+/// whole request (R11) is its own route.
+pub fn approval(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &ApprovalId) -> Result<ApprovalView, Error> {
+    inputs::show_approval(b, view, c, id)
+}
+
 /// `machines`: R3, each machine with its harness rows (R3 too). The output files' sizes (R13)
 /// are A4's.
 pub struct MachineParts {
@@ -118,11 +125,13 @@ pub fn machine(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &Machine
 /// `chat`, `messages/{id}`, `messages?ids=`: R14, what each message holds; for a card of a
 /// task, the task by its own row (R7; R8 for a blind worker's own); for a card of a started
 /// to-do, the to-do by its own row (R21), which names the intent it became; each absent when
-/// its row refuses the caller. A2 adds a gate's answers (R24) and an approval's row (R10).
+/// its row refuses the caller; for a card of a request, the request with its answers by its
+/// own row (R10). A2 adds a gate's answers (R24).
 pub struct MessageParts {
     pub message: Message,
     pub task: Option<TaskDetail>,
     pub todo: Option<Todo>,
+    pub approval: Option<ApprovalView>,
 }
 
 pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, c: &Caller<'_, Sqlite>, messages: Vec<Message>) -> Result<Vec<MessageParts>, Error> {
@@ -137,7 +146,14 @@ pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, 
                 Some(Ok(id)) => card(projects::show_todo(b, view, c, &id))?,
                 _ => None,
             };
-            Ok(MessageParts { message, task, todo })
+            let approval = match message.record.as_ref().filter(|r| r.kind == "approval") {
+                Some(r) => {
+                    let id = ApprovalId::parse(&r.id).map_err(|_| Fault::new(FaultKind::Broken, format!("message {}: the request it shows is named {:?}", message.id, r.id)))?;
+                    card(inputs::show_approval(b, view, c, &id))?
+                }
+                None => None,
+            };
+            Ok(MessageParts { message, task, todo, approval })
         })
         .collect()
 }

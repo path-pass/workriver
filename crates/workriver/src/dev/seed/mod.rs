@@ -119,7 +119,7 @@ impl Mach {
         let root = if first { data.to_path_buf() } else { Path::new("/srv/workriver").join(name) };
         let stand: &'static Stand = leak(Stand::new(b, leak(Reader::<Sqlite>::reader(std::sync::Arc::clone(&shared), team_of)), root.clone()));
         let here: &'static Here = leak(Here { me: me.clone() });
-        let things: &'static AgentThings<'static, Sqlite> = leak(AgentThings { b, others: stand });
+        let things: &'static AgentThings<'static, Sqlite> = leak(AgentThings { b });
         let chat: &'static Chat<Sqlite> = leak(Chat::<Sqlite>::new(shared, team_of, delivery::deliverer(b, things, stand)));
         let notices = leak(ChatNotices { b, chat, facts: stand, things });
         let deliveries = leak(Deliveries { b, chat, things, notices, facts: stand });

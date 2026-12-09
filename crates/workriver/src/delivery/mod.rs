@@ -50,10 +50,11 @@ const O: Own = Own(());
 /// What `agents` and `inputs` say of a thing that is not a message, and where an agent is.
 /// It only reads.
 pub trait Things<B: Backend>: Send + Sync {
-    /// The answer an answer's row holds; none when that row is not in this copy yet.
-    fn answer(&self, view: &B::View<'_>, thing: &ThingId) -> Result<Option<Answer>, Fault>;
-    /// Where the request an answer answers was asked: its card's place (decision 127).
-    fn asked_at(&self, view: &B::View<'_>, thing: &ThingId, agent: &AgentId) -> Result<Place, Error>;
+    /// The answer an answer's row holds: written in its delivery's unit, so always there.
+    fn answer(&self, view: &B::View<'_>, thing: &ThingId) -> Result<Answer, Fault>;
+    /// The card of the request an answer answers: its failure notice goes where the card is
+    /// (decision 127).
+    fn card(&self, view: &B::View<'_>, thing: &ThingId) -> Result<MessageId, Fault>;
     /// Where `agent` is: its doing task's thread, else its intent's channel, else its
     /// project's.
     fn place_for(&self, view: &B::View<'_>, agent: &AgentId) -> Result<Place, Error>;
@@ -258,6 +259,11 @@ fn insert<B: DeliveryStore>(b: &B, unit: &mut B::Unit<'_>, d: &Delivery) -> Resu
     Ok(d)
 }
 
+/// The row of a thing: what another owner reads of the delivery it wrote (an answer's state).
+pub fn of_thing<B: DeliveryStore>(b: &B, view: &B::View<'_>, thing: &ThingId) -> Result<Option<Delivery>, Fault> {
+    b.get(O, view, thing)
+}
+
 /// A stop, a close or an answer, `waiting`, in the caller's unit. Returns its row. What
 /// [`Deliveries::write`] writes, for a writer that holds the store alone (`agents`' user's
 /// close, which takes its mark up in the same unit).
@@ -355,7 +361,7 @@ impl<B: DeliveryStore + ChatStore + AgentsStore> Deliveries<'_, B> {
             }
             Kind::Answer => {
                 let request = d.request.ok_or_else(|| broken(format!("the answer {} names no request", d.thing)))?;
-                let answer = self.things.answer(view, &d.thing)?.ok_or_else(missing)?;
+                let answer = self.things.answer(view, &d.thing)?;
                 (What::Answer { generation: named(d.generation, "start")?, request, answer }, order_id(&d.thing), false)
             }
             Kind::Stop => (What::Stop { generation: named(d.generation, "start")?, turn: named(d.turn, "turn")? }, order_id(&d.thing), false),
