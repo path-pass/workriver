@@ -144,7 +144,7 @@ impl Claude {
     /// A live start: the wrapper `CLAUDE_LIVE` names as the program, under the live rule, with
     /// `env` (no key, no base URL: the wrapper gives the key, the proxy the way out).
     ///
-    /// The wrapper's form: `claude-key.sh <command> [args...]`, the key set for that one child;
+    /// The wrapper's form: `<wrapper> <command> [args...]`, the key set for that one child;
     /// `bin` is the command. The wrapper's path is a path of this machine: hidden in the record.
     pub fn start_live(
         wrapper: &Path,

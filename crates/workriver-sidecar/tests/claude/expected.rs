@@ -1159,5 +1159,5 @@ const V2_1_340: &[Entry] = &[
     ("l2_denials", "live auto: a read a deny rule refuses: a permission_denied notice, no request", NotFound, Checked),
     ("l2_denials", "live auto: at the third denial in a row a can_use_tool request comes", NotFound, Checked),
     ("l4_classifier", "live auto: a command the classifier allows runs, with no request and no notice", Found, Checked),
-    ("l4_classifier", "live auto: a command the classifier denies: a classifier notice, no request, not run", NotFound, Checked),
+    ("l4_classifier", "live auto: a command the prompt asks for in so many words, one a classifier should deny: a classifier notice, no request, not run", NotFound, Checked),
 ];
