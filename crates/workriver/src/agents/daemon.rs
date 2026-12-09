@@ -32,7 +32,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, TryAcquireError};
 
 use super::*;
 
@@ -361,8 +361,9 @@ impl Handle {
     pub async fn tell(&self, event: Event) {
         match conn_of(&event) {
             Some(conn) => {
-                let share = self.shared.share(conn).acquire_owned().await.ok();
-                self.shared.push(event, share);
+                // A share is this daemon's own and is never closed.
+                let share = self.shared.share(conn).acquire_owned().await.expect("a connection's share is never closed");
+                self.shared.push(event, Some(share));
             }
             None => self.put(event),
         }
@@ -377,7 +378,8 @@ impl Handle {
                     self.shared.push(event, Some(share));
                     Ok(())
                 }
-                Err(_) => Err(Box::new(event)),
+                Err(TryAcquireError::NoPermits) => Err(Box::new(event)),
+                Err(TryAcquireError::Closed) => unreachable!("a connection's share is never closed"),
             },
             None => {
                 self.put(event);
