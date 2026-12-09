@@ -31,6 +31,9 @@ impl Core {
                 self.update_state();
             }
             Fact::TurnEnded { turn, how, usage, diff } => self.turn_ended(&turn, how, usage, diff),
+            Fact::Reverted { turn } => {
+                self.harness_turns.remove(&turn);
+            }
             Fact::Echo { entry, turn } => self.echo(&entry, &turn),
             Fact::ModelOutput { turn } => self.model_output(&turn),
             Fact::Refused { entry, error } => {

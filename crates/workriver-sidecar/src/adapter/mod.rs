@@ -148,6 +148,9 @@ pub enum Fact {
     TurnStarted { turn: String },
     /// `usage` and `diff`: the last of each the harness gave for that turn.
     TurnEnded { turn: String, how: HarnessEnd, usage: Option<Value>, diff: Option<Value> },
+    /// The harness removed that turn, which had ended (a revert it took, section 10): its id
+    /// names nothing any more.
+    Reverted { turn: String },
     /// A frame of the harness that names the turn of the prompt with entry id `entry`: its
     /// echo, the harness's own item that carries the id, or the harness's answer to the
     /// prompt's write that names a turn (for Codex the success reply to `turn/start`, 5.2).

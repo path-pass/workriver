@@ -26,8 +26,9 @@ pub(super) struct Turns {
     spoke: HashSet<String>,
     /// The turn an error of the list was read for (8.2).
     unusable: Option<String>,
-    /// A revert is written and its reply not read: no `turn/start` is written meanwhile.
-    reverting: bool,
+    /// The turn whose revert is written and its reply not read: no `turn/start` is written
+    /// meanwhile.
+    reverting: Option<String>,
     /// The `turn/start` asked for while a revert had no reply: its entry and its parameters.
     held: Option<(String, Value)>,
     /// The last usage and diff each running turn reported (5.4).
@@ -65,7 +66,7 @@ impl Codex {
             None => text.to_owned(),
         };
         let params = json!({"threadId": self.session.thread(), "input": [{"type": "text", "text": text}], "clientUserMessageId": entry});
-        if self.turns.reverting {
+        if self.turns.reverting.is_some() {
             self.turns.held = Some((entry.to_owned(), params));
         } else {
             self.calls.call("turn/start", params, Call::Prompt { entry: entry.to_owned() }, out);
@@ -126,8 +127,8 @@ impl Codex {
                     && self.turns.tip.as_deref() == Some(turn.as_str())
                     && let Some(thread) = self.session.given()
                 {
-                    self.turns.reverting = true;
                     self.calls.call("thread/revert", json!({"threadId": thread, "beforeTurnId": turn}), Call::Revert, out);
+                    self.turns.reverting = Some(turn.clone());
                 }
                 facts.push(Fact::TurnEnded { turn, how, usage, diff });
                 facts
@@ -144,13 +145,21 @@ impl Codex {
         })
     }
 
-    /// The revert's reply, whatever it says: the `turn/start` held meanwhile is written now.
-    pub(super) fn reverted(&mut self, out: &mut Out) -> Vec<Fact> {
-        self.turns.reverting = false;
+    /// The revert's reply: whatever it says, the `turn/start` held meanwhile is written now. A
+    /// success removed the turn from the thread: its id names nothing any more, here or in
+    /// the core (`Reverted`).
+    pub(super) fn reverted(&mut self, result: Result<&Value, &Value>, out: &mut Out) -> Vec<Fact> {
+        let turn = self.turns.reverting.take().expect("a revert written");
         if let Some((entry, params)) = self.turns.held.take() {
             self.calls.call("turn/start", params, Call::Prompt { entry }, out);
         }
-        Vec::new()
+        match result {
+            Ok(_) => {
+                self.turns.named.remove(&turn);
+                vec![Fact::Reverted { turn }]
+            }
+            Err(_) => Vec::new(),
+        }
     }
 
     /// The echo: the user's item that carries an entry's id, at its start or its end. It names

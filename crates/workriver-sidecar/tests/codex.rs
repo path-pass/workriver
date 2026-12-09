@@ -726,6 +726,42 @@ fn a_failed_turn_without_output_is_reverted_and_the_retry_has_one_copy() {
     }
 }
 
+/// Section 10 (Lines; the retry's turn id chosen here): a revert Codex took removes the turn,
+/// so its id names nothing any more, in the adapter or in the core. A try whose turn Codex
+/// names with the reverted id runs as that try's turn: a stop is written for it, its first item
+/// is the message's `effect`, and its end ends the span. And a turn Codex starts by itself with
+/// that id, before any try: the agent works. Red: the reverted id kept as named, in the core
+/// (no interrupt written) or in the adapter (the turn of its own not seen).
+#[test]
+fn a_reverted_turn_s_id_names_nothing_any_more() {
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    l.prompt("p1", "hello");
+    fails(&mut l, "p1", "t1", expired());
+    l.reply("thread/revert", json!({"thread": {"id": "th1"}}));
+    l.minute();
+    assert_eq!(l.calls("turn/start").len(), 2, "the try");
+    l.started_as("t1");
+    l.line(echo("started", "p1", "t1"));
+    l.line(spoke("t1"));
+    assert_eq!(l.state("p1"), "effect");
+    let span = l.r.last("p1").unwrap().turn.unwrap();
+    l.r.give(vec![workriver_sidecar::testing::stop("s1", 1, span)]);
+    assert_eq!(l.calls("turn/interrupt").len(), 1, "the try's turn runs: its interrupt is written");
+    l.line(completed("t1", "interrupted"));
+    assert_eq!(state_rows(&l).last().map(String::as_str), Some("idle"), "its end ends the span");
+
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    l.prompt("p1", "hello");
+    fails(&mut l, "p1", "t1", expired());
+    l.reply("thread/revert", json!({"thread": {"id": "th1"}}));
+    let spans = |l: &Lines| l.rows("turn").iter().filter(|r| r.body["phase"] == "started").count();
+    let before = spans(&l);
+    l.line(started("t1"));
+    assert_eq!(spans(&l), before + 1, "a turn of its own runs");
+}
+
 /// A turn in which the model began an item is never reverted, whatever its error: the output
 /// stays in the thread. Red: a revert of a turn with output.
 #[test]

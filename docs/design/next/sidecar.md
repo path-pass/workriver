@@ -2607,6 +2607,7 @@ pub enum Fact {
     Up { session, model, version, guide }, Failed { reason },
                                     // guide: the hash of the guide a new session was given
     TurnStarted { turn }, TurnEnded { turn, how, why, usage, diff },
+    Reverted { turn },              // a revert the harness took removed that ended turn
                                     // why: failed, or none (3.3)
     Echo { action, turn },          // the harness names a prompt's turn; it ends nothing (5.2)
     Refused { action, error },      // the write answered with an error that is not Unusable
@@ -2629,7 +2630,8 @@ pub enum Fact {
 **An adapter's own, behind the seam: Codex's revert** (delivery.md section 10, row 1a;
 measured with 0.174.0 on a local stand-in of the model). A failed prompt stays in Codex's
 thread, so each try after it would put one more copy of the message before the model. The
-Codex adapter removes it, and nothing of the core, the frames or the trait knows:
+Codex adapter removes it, and nothing of the core, the frames or the trait knows but the
+fact `Reverted`:
 
 - **When.** A turn ended failed with an error of the list (8.2) read for that turn (the
   end of another turn leaves it), no item but the user's own (`userMessage`) started or
@@ -2656,6 +2658,9 @@ Codex adapter removes it, and nothing of the core, the frames or the trait knows
   the agent is not free. The way out is the close (decision 87); no timer is added.
 - **After a restart** nothing of a start before it is reverted: what failed is known in
   that start's memory only. A turn left unreverted that way costs one copy, once.
+- **A revert Codex took** removed the turn: its id names nothing any more, in the adapter
+  (a frame that names it names it anew) or in the core (the fact `Reverted {turn}`, and the
+  core forgets that harness turn). Nothing else of the turn is undone.
 - **A revert refused or failed** is in the agent's file as the frame it is, and changes
   nothing else: the next try adds a copy. Codex refuses it on a thread of the legacy
   history (-32600); workriver makes no such thread (0.174.0, the oldest version the adapter
