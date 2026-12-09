@@ -562,7 +562,8 @@ impl Consumer {
         // sidecar.md 3.5: the position a frame that is an event row moves; none for `hello`,
         // `head` and `entry`.
         let seq = frame.seq();
-        let Some(a) = ag.b.read(|view| Ok::<_, Error>(ag.b.agent(O, view, id)?))? else { return Ok(()) };
+        // The bound agent's row is there: one that is not is a fault, which ends the binding.
+        let a = ag.b.read(|view| ag.row(view, id))?;
         let left = || Step::Failed(Error::Invalid(format!("a frame of generation {generation} of agent {id}, which is not its present one").into()));
         // permissions.md 7.1 and runtime.md 12.3: whether the row is still of this
         // generation, read where it is used. A frame of another fails.

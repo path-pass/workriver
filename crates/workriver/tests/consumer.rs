@@ -267,6 +267,22 @@ fn a_deadline_of_an_agent_with_no_sidecar_observes_it() {
     t.no_failures();
 }
 
+/// A report of a bound agent whose row is not there cannot be applied: a fault, logged, and
+/// the binding ends (sidecar.md 3.5), never applied as nothing with the binding left up. Red:
+/// the frame passed over and the binding kept.
+#[test]
+fn a_report_of_a_bound_agent_whose_row_is_gone_is_a_fault_and_ends_the_binding() {
+    let t = up();
+    let x = t.x();
+    assert!(t.consumer.borrow().bound(&x).is_some());
+    let raw = t.k.w.n.raw();
+    raw.execute("DELETE FROM agent WHERE id = ?1", [x.as_str()]).unwrap();
+    let conn = t.consumer.borrow().bound(&x).unwrap().0;
+    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::Frame { conn, frame: ToDaemon::Compacted { seq: 100 } });
+    assert!(h.failures.iter().any(|f| f.contains(x.as_str())), "a fault that names the agent: {:?}", h.failures);
+    assert!(t.consumer.borrow().bound(&x).is_none(), "the binding ends");
+}
+
 #[test]
 fn a_frame_whose_entry_waits_for_a_stream_is_held_with_those_after_it_until_the_store_changes() {
     let t = up();
