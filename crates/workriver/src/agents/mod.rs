@@ -972,9 +972,9 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
 
 
     /// T15 `agent stop --generation G --turn N`: the teamlead, a worker of its intent; no team
-    /// state. The stop arrives as a delivery written in the command's unit
-    /// (delivery.md section 4) and waits, under the id it returns. Whether that turn runs is the
-    /// sidecar's to say (delivery.md 7).
+    /// state; a start the agent has reached, as a close's (W28 the same). The stop arrives as a
+    /// delivery written in the command's unit (delivery.md section 4) and waits, under the id it
+    /// returns. Whether that turn runs is the sidecar's to say (delivery.md 7).
     pub fn stop_turn(&self, c: &Caller<'_, B>, id: &AgentId, generation: u32, turn: u32) -> Result<ActionId, Error> {
         let me = self.me();
         self.b.write(|unit| {
@@ -982,21 +982,21 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
             let p = c.principal(view)?;
             let a = self.row(view, id)?;
             let target = Target::agent(reference(&a));
-            let by = match p.who() {
+            let (row, by) = match p.who() {
                 // W28: the user stops any agent's turn, wherever it runs (inputs.md 2.4).
-                Who::User => {
-                    authorize(&p, Action::AgentOrderStop, &target)?;
-                    Sender::User
-                }
+                Who::User => (authorize(&p, Action::AgentOrderStop, &target)?, Sender::User),
                 Who::Manager | Who::Teamlead | Who::Worker | Who::BlindWorker | Who::Sidecar | Who::Workriver => {
                     let row = authorize(&p, Action::AgentStop, &target)?;
                     work::require_on_machine(&p, me, row)?;
                     if a.machine.as_ref() != Some(me) {
                         return Err(Error::Invalid(format!("{row}: agent {id} is not on this machine").into()));
                     }
-                    Sender::Agent(p.agent_id().cloned().ok_or_else(|| broken(format!("{row} allowed a principal that is no agent")))?)
+                    (row, Sender::Agent(p.agent_id().cloned().ok_or_else(|| broken(format!("{row} allowed a principal that is no agent")))?))
                 }
             };
+            if generation > a.generation {
+                return Err(Error::Invalid(format!("{row}: agent {id} has no generation {generation} on this machine").into()));
+            }
             let d = self.write_local(unit, &a, generation, Order::Stop { turn }, by)?;
             Ok(ActionId(delivery::order_id(&d.thing)))
         })

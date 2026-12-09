@@ -91,6 +91,23 @@ fn w28_the_user_stops_a_running_turn_and_not_one_that_ended() {
     t.no_failures();
 }
 
+/// W28 and T15 on one route function: a stop of a start the agent has not reached is
+/// refused, as W29 and T16 refuse its close, for the user and the teamlead alike, and nothing
+/// is written. The reviewer's probe: the user's stop of the present start + 50 answered and
+/// stayed `waiting` for ever.
+#[test]
+fn a_stop_of_a_start_that_does_not_exist_is_refused_and_writes_nothing() {
+    let t = up();
+    started(&t, "h1");
+    let g = t.agent(&t.x()).generation;
+    assert!(t.ag().stop_turn(&t.k.w.user, &t.x(), g + 50, 1).is_err(), "the user's");
+    assert!(t.ag().stop_turn(&t.crew.team.tl, &t.x(), g + 1, 1).is_err(), "the teamlead's");
+    let raw = t.k.w.n.raw();
+    let stops: i64 = raw.query_row("SELECT COUNT(*) FROM delivery WHERE kind = 'stop'", [], |r| r.get(0)).unwrap();
+    assert_eq!(stops, 0, "nothing written");
+    t.no_failures();
+}
+
 /// W29 on T16's route function, a start that is over and not accounted for (its process died
 /// and the manager was started again, X10): the user's close of it is `effect` at its write
 /// (delivery.md R8), looked at as its unit commits, before any step of the consumer; no sweep
