@@ -67,7 +67,7 @@ impl agents::Others<Sqlite> for Stand {
         if self.panic_once.swap(false, Ordering::SeqCst) {
             panic!("the stand was told to panic in the consumer");
         }
-        crate::inputs::pending_of(self.b, view, agent)
+        Ok(crate::inputs::pending_of(self.b, view, agent)? || work::waits_on_gate(self.b, view, agent)?)
     }
 }
 

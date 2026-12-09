@@ -2,7 +2,9 @@
 //! functions over a real store (inputs.md 2.3; permissions.md W27, R10): who may read and
 //! answer a request, by role and by scope; an answer that is not an option offered or does
 //! not fit the recorded form writes nothing; an answer is written with its delivery or not at
-//! all; a card shows the request only to whom R10 allows.
+//! all; a card shows the request only to whom R10 allows. A gate's answer (W26; inputs.md
+//! 2.2): the user's alone, its receipt `confirmed` or `not_accepted` by what the gate's rows
+//! say in the writing unit, whole or not at all, and its answers shown only to the user (R24).
 
 mod node;
 
@@ -14,7 +16,8 @@ use workriver::delivery::{Answer, State};
 use workriver::ids::ApprovalId;
 use workriver::inputs::{self, Choice, Offer};
 use workriver::projects::{self, NewProject};
-use workriver::work::{Kind, NewTask};
+use workriver::ids::TaskId;
+use workriver::work::{GateRefusal, Kind, NewTask, TaskState, Verdict};
 use workriver_unit::Backend;
 
 fn read(w: &World, c: &Calling, id: &ApprovalId) -> Result<inputs::ApprovalView, Error> {
@@ -203,4 +206,170 @@ fn a_card_shows_its_request_to_whom_r10_allows_and_to_another_worker_its_kind_an
     let other = parts(&c.yc);
     assert_eq!(other.message.record.as_ref().map(|r| (r.kind.as_str(), r.id.as_str())), Some(("approval", id.as_str())), "the card's kind and id");
     assert!(other.approval.is_none(), "another worker of the intent reads the card, not the request");
+}
+
+// ---- W26: a gate's answer ----------------------------------------------------------------
+
+fn answer_gate(w: &World, c: &Calling, gate: &TaskId, v: Verdict) -> Result<inputs::GateAnswer, Error> {
+    inputs::answer_gate(w.n.b, &w.work(), c, gate, v)
+}
+
+/// A gate of `t` made to wait, with nothing before it.
+fn waiting_gate(w: &World, t: &Team) -> TaskId {
+    let gate = w.task(t, Kind::Gate, None);
+    assert!(w.work().make_gate_wait(&gate).unwrap());
+    gate
+}
+
+/// What the writes of gate answers left: the rows, and the messages about `gate` in its thread
+/// with their deliveries to the teamlead.
+fn gate_written(w: &World, gate: &TaskId) -> (i64, i64, i64) {
+    let raw = w.n.raw();
+    let n = |sql: &str| raw.query_row(sql, [gate.as_str()], |r| r.get::<_, i64>(0)).unwrap();
+    (
+        n("SELECT count(*) FROM gate_answer WHERE task_id = ?1"),
+        n("SELECT count(*) FROM message WHERE record_kind = 'task' AND record_id = ?1 AND thread_root IS NOT NULL AND text LIKE 'The user answered%'"),
+        n("SELECT count(*) FROM delivery d JOIN message m ON m.id = d.thing_id WHERE m.record_kind = 'task' AND m.record_id = ?1 AND m.text LIKE 'The user answered%'"),
+    )
+}
+
+fn task_now(w: &World, id: &TaskId) -> workriver::work::Task {
+    w.n.b.read(|v| Ok::<_, Error>(workriver::work::show_task(w.n.b, v, w.n.stand, &w.user, id))).unwrap().unwrap().task
+}
+
+#[test]
+fn w26_only_the_user_answers_a_gate_and_its_answer_completes_it_with_its_message_to_the_teamlead() {
+    let c = cast();
+    let w = &c.w;
+    let gate = waiting_gate(w, &c.t);
+    for (who, by) in [("the manager", &w.mc), ("the teamlead", &c.t.tl), ("a worker of the intent", &c.xc), ("a blind worker", &c.bc)] {
+        match answer_gate(w, by, &gate, Verdict::Pass) {
+            Err(Error::NotAllowed(why)) => assert_eq!(why.params().iter().find(|(k, _)| *k == "row").map(|(_, v)| v.as_str()), Some("W26"), "{who}"),
+            other => panic!("{who}: {other:?}"),
+        }
+    }
+    assert_eq!(gate_written(w, &gate), (0, 0, 0), "a refusal writes nothing");
+    let row = answer_gate(w, &w.user, &gate, Verdict::Fail("the login page is blank".into())).unwrap();
+    assert_eq!((row.receipt, row.verdict.clone()), (Ok(()), Verdict::Fail("the login page is blank".into())));
+    let t = task_now(w, &gate);
+    assert_eq!((t.state, t.result, t.answer), (TaskState::Answered, Some(workriver::work::GateResult::Fail), Some(row.id.clone())));
+    assert_eq!(gate_written(w, &gate), (1, 1, 1), "the row, and one message in the gate's thread with its delivery");
+    let (to, recipient, by, text): (String, String, String, String) = w
+        .n
+        .raw()
+        .query_row("SELECT d.agent_id, m.recipient, m.author, m.text FROM delivery d JOIN message m ON m.id = d.thing_id WHERE m.record_id = ?1 AND m.text LIKE 'The user answered%'", [gate.as_str()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .unwrap();
+    assert_eq!((to.as_str(), recipient.as_str(), by.as_str()), (c.t.lead.id.as_str(), "teamlead", "system"), "to the teamlead, from workriver");
+    assert!(text.contains("fail") && text.contains("the login page is blank"), "{text}");
+}
+
+#[test]
+fn w26_a_failure_says_why_or_nothing_is_written() {
+    let c = cast();
+    let w = &c.w;
+    let gate = waiting_gate(w, &c.t);
+    for why in ["", "  \n"] {
+        invalid(answer_gate(w, &w.user, &gate, Verdict::Fail(why.into())), "inputs.fail_without_text");
+    }
+    assert_eq!(gate_written(w, &gate), (0, 0, 0));
+    assert_eq!(task_now(w, &gate).state, TaskState::Waiting);
+}
+
+#[test]
+fn w26_each_refusal_is_a_row_not_accepted_with_its_reason_and_nothing_else_changes() {
+    let c = cast();
+    let w = &c.w;
+    let refused = |gate: &TaskId, why: GateRefusal| {
+        let before = w.n.raw().query_row("SELECT count(*) FROM message", [], |r| r.get::<_, i64>(0)).unwrap();
+        let row = answer_gate(w, &w.user, gate, Verdict::Pass).unwrap();
+        assert_eq!(row.receipt, Err(why), "{why:?}");
+        assert_eq!(w.n.raw().query_row("SELECT count(*) FROM message", [], |r| r.get::<_, i64>(0)).unwrap(), before, "{why:?}: no message");
+        let stored: (String, Option<String>) = w.n.raw().query_row("SELECT progress, reason FROM gate_answer WHERE id = ?1", [row.id.as_str()], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!(stored, ("not_accepted".to_string(), Some(why.code().to_string())));
+    };
+    // No such gate: no task, or a task that is not a gate.
+    refused(&TaskId::new(), GateRefusal::NoTarget);
+    refused(&w.task(&c.t, Kind::Implement, None), GateRefusal::NoTarget);
+    // Not waiting: one still `todo` behind a task not delivered, and one dropped.
+    let before = w.task(&c.t, Kind::Implement, None);
+    let todo = w.work().add_task(&c.t.tl, &c.t.intent, &NewTask { after: vec![before], ..new_task(Kind::Gate, "later") }).unwrap();
+    assert!(!w.work().make_gate_wait(&todo).unwrap());
+    refused(&todo, GateRefusal::NotWaiting);
+    let dropped = waiting_gate(w, &c.t);
+    w.work().drop_task(&c.t.tl, &dropped).unwrap();
+    refused(&dropped, GateRefusal::NotWaiting);
+    // Answered: the second answer of two; the first stays the gate's.
+    let gate = waiting_gate(w, &c.t);
+    let first = answer_gate(w, &w.user, &gate, Verdict::Pass).unwrap();
+    refused(&gate, GateRefusal::AlreadyAnswered);
+    assert_eq!(task_now(w, &gate).answer, Some(first.id));
+    assert_eq!(gate_written(w, &gate), (2, 1, 1), "two rows, one message");
+}
+
+/// P1-4: a waiting gate of an abandoned intent is not completed and its teamlead is not told,
+/// whether its team is still working (before X2) or stopped.
+#[test]
+fn w26_a_waiting_gate_of_an_abandoned_intent_is_intent_abandoned_before_and_after_its_team_stops() {
+    let c = cast();
+    let w = &c.w;
+    let gate = waiting_gate(w, &c.t);
+    w.work().abandon(&w.mc, &c.t.intent, None).unwrap();
+    let row = answer_gate(w, &w.user, &gate, Verdict::Pass).unwrap();
+    assert_eq!(row.receipt, Err(GateRefusal::IntentAbandoned), "the team still working");
+    let _ = w.work().stop_team(&c.t.intent).unwrap();
+    let team: String = w.n.raw().query_row("SELECT state FROM team WHERE intent_id = ?1", [c.t.intent.as_str()], |r| r.get(0)).unwrap();
+    assert_eq!(team, "stopped");
+    let row = answer_gate(w, &w.user, &gate, Verdict::Fail("too late".into())).unwrap();
+    assert_eq!(row.receipt, Err(GateRefusal::IntentAbandoned), "the team stopped");
+    assert_eq!(task_now(w, &gate).state, TaskState::Waiting);
+    assert_eq!(gate_written(w, &gate), (2, 0, 0), "two refusals; the teamlead is told nothing");
+}
+
+/// The answer, the gate and the message are one unit: the message's delivery made to fail
+/// leaves no row and the gate waiting.
+#[test]
+fn w26_a_gate_s_answer_is_written_whole_or_not_at_all() {
+    let c = cast();
+    let w = &c.w;
+    let gate = waiting_gate(w, &c.t);
+    w.n.raw().execute_batch("CREATE TRIGGER fail_message BEFORE INSERT ON delivery WHEN NEW.kind = 'message' BEGIN SELECT RAISE(ABORT, 'the test fails the delivery'); END;").unwrap();
+    assert!(matches!(answer_gate(w, &w.user, &gate, Verdict::Pass), Err(Error::Fault(_))));
+    w.n.raw().execute_batch("DROP TRIGGER fail_message;").unwrap();
+    assert_eq!(gate_written(w, &gate), (0, 0, 0));
+    let t = task_now(w, &gate);
+    assert_eq!((t.state, t.answer), (TaskState::Waiting, None));
+}
+
+/// R24: a gate's answers, on the task and on its card, are the user's alone.
+#[test]
+fn r24_a_gate_s_answers_are_shown_to_the_user_alone() {
+    let c = cast();
+    let w = &c.w;
+    let gate = waiting_gate(w, &c.t);
+    let first = answer_gate(w, &w.user, &gate, Verdict::Pass).unwrap();
+    let second = answer_gate(w, &w.user, &gate, Verdict::Fail("again".into())).unwrap();
+    let parts = |by: &Calling| w.n.b.read(|v| Ok::<_, Error>(workriver::views::task(w.n.b, v, w.n.stand, by, &gate))).unwrap().unwrap();
+    assert_eq!(parts(&w.user).answers, Some(vec![first.clone(), second]), "in the order written");
+    for (who, by) in [("the manager", &w.mc), ("the teamlead", &c.t.tl), ("a worker of the intent", &c.xc)] {
+        let p = parts(by);
+        assert_eq!((p.detail.task.id.clone(), p.answers), (gate.clone(), None), "{who}: the task, without its answers");
+    }
+    let card: String = w.n.raw().query_row("SELECT id FROM message WHERE record_kind = 'task' AND record_id = ?1 AND text = 'A gate waits for you.'", [gate.as_str()], |r| r.get(0)).unwrap();
+    let card = workriver::ids::MessageId::parse(&card).unwrap();
+    let on_card = |by: &Calling| {
+        w.n.b
+            .read(|v| {
+                let p = by.principal(v)?;
+                let scope = workriver::access::chat::scope(&p)?;
+                let m = w.n.chat.full(v, &scope, card.clone()).map_err(|e| Error::Fault(workriver_unit::Fault::new(workriver_unit::FaultKind::Refused, e.to_string())))?;
+                workriver::views::messages(w.n.b, v, w.n.stand, by, vec![m])
+            })
+            .unwrap()
+            .remove(0)
+            .task
+            .expect("the card's task, by R7")
+            .answers
+    };
+    assert_eq!(on_card(&w.user).map(|a| a.len()), Some(2));
+    assert_eq!(on_card(&c.t.tl), None, "the teamlead reads the card and the task, not the answers");
 }

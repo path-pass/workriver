@@ -32,7 +32,7 @@ pub mod sqlite;
 mod store;
 
 pub use posts::ChatPosts;
-pub use store::{Evidence, Finding, FindingState, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Phase, StartBy, Task, TaskState, Team, TeamState};
+pub use store::{Evidence, Finding, FindingState, GateRefusal, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Phase, StartBy, Task, TaskState, Team, TeamState, Verdict};
 
 use std::collections::HashMap;
 
@@ -188,6 +188,8 @@ pub trait Posts<B: Backend>: Send + Sync {
     fn team_finished(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, team: &TeamId, handoff: &str) -> Result<MessageId, Error>;
     /// A gate that waits, in its thread, to the user.
     fn gate_waits(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId) -> Result<MessageId, Error>;
+    /// The user's answer to a gate, in its thread, to the teamlead (W26).
+    fn gate_answered(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, text: &str) -> Result<MessageId, Error>;
     /// A delegated intent abandoned, or superseded by `superseded_by`, in its channel, to
     /// the teamlead (W14, W15).
     fn intent_ended(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, intent: &IntentId, superseded_by: Option<&IntentId>) -> Result<MessageId, Error>;
@@ -1271,6 +1273,43 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         })
     }
 
+    /// W26's part in `work`, in the unit `inputs` opened to write the answer `answer`: the
+    /// gate's rows classified there (inputs.md 1.2). Accepted, the gate `waiting` becomes
+    /// `answered` with its result and the answer, and the message of it goes to the teamlead
+    /// in the gate's thread (a system message, order 1000); nothing is written otherwise. A
+    /// waiting gate's intent is delegated with its team working, or abandoned: X17 makes it
+    /// wait only so, `team finish` is refused while it waits, and only abandoning stops a
+    /// team (README 5.2). Anything else is a fault.
+    pub fn answer_gate(&self, unit: &mut B::Unit<'_>, id: &TaskId, verdict: &Verdict, answer: &InputId) -> Result<Result<(), GateRefusal>, Error> {
+        let view = B::view(unit);
+        let Some(mut task) = self.b.task(O, view, id)?.filter(|t| t.kind == Kind::Gate) else { return Ok(Err(GateRefusal::NoTarget)) };
+        match task.state {
+            TaskState::Waiting => {}
+            TaskState::Answered => return Ok(Err(GateRefusal::AlreadyAnswered)),
+            TaskState::Todo | TaskState::Dropped => return Ok(Err(GateRefusal::NotWaiting)),
+            TaskState::Doing | TaskState::Delivered => return Err(broken(format!("gate {id} is {:?}, which a gate never is", task.state))),
+        }
+        let intent = self.intent(view, &task.intent)?;
+        if intent.state == IntentState::Abandoned {
+            return Ok(Err(GateRefusal::IntentAbandoned));
+        }
+        let machine = intent.machine.as_ref().ok_or_else(|| broken(format!("intent {} of the waiting gate {id} is delegated to no machine", intent.id)))?;
+        let team = self.b.team(O, view, &intent.id, machine)?.ok_or_else(|| broken(format!("intent {} of the waiting gate {id} has no team on {machine}", intent.id)))?;
+        if intent.state != IntentState::Delegated || team.state != TeamState::Working {
+            return Err(broken(format!("the waiting gate {id}'s intent is {:?} and its team {:?}", intent.state, team.state)));
+        }
+        task.state = TaskState::Answered;
+        task.result = Some(verdict.result());
+        task.answer = Some(answer.clone());
+        self.b.update_task(O, unit, &task)?;
+        let text = match verdict {
+            Verdict::Pass => "The user answered the gate: pass.".to_string(),
+            Verdict::Fail(why) => format!("The user answered the gate: fail.\n\n{why}"),
+        };
+        self.posts.gate_answered(unit, &system()?, &thread(&intent, &task), id, &text)?;
+        Ok(Ok(()))
+    }
+
     /// X17, make a gate wait: a `todo` gate whose intent is delegated to this machine and
     /// whose team is `working`, every task it comes after delivered, all checked in the unit
     /// that writes. Sets it `waiting` and posts to the user in its thread. A gate with a
@@ -1299,23 +1338,6 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             Ok(true)
         })
     }
-}
-
-/// The gate's part of X5, in the unit `inputs` opened for this machine to accept a gate's
-/// answer: the gate `waiting` becomes `answered`, with its result and the answer. `inputs`
-/// posts the answer's message.
-pub fn answer_gate<B: WorkStore>(b: &B, unit: &mut B::Unit<'_>, id: &TaskId, result: GateResult, answer: &InputId) -> Result<(), Error> {
-    let view = B::view(unit);
-    let mut task = found("task", id, b.task(O, view, id)?)?;
-    found("intent", &task.intent, b.intent(O, view, &task.intent)?)?;
-    if task.kind != Kind::Gate || task.state != TaskState::Waiting {
-        return Err(Error::Invalid(format!("X5: task {} is a {:?} that is {:?}, not a waiting gate", task.no, task.kind, task.state).into()));
-    }
-    task.state = TaskState::Answered;
-    task.result = Some(result);
-    task.answer = Some(answer.clone());
-    b.update_task(O, unit, &task)?;
-    Ok(())
 }
 
 /// The team's part of X11, in the unit `agents` opened for this machine to complete or fail
@@ -1635,6 +1657,27 @@ pub fn take_tried_up<B: WorkStore>(b: &B, unit: &mut B::Unit<'_>, intent: &Inten
 /// The tasks `agent` holds that are `doing` (`agents`' idle reminders).
 pub fn doing_of<B: WorkStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Result<Vec<Task>, Fault> {
     b.doing_of(O, view, agent)
+}
+
+/// Whether a gate of `agent`'s task waits (runtime.md 6, the manager's reading): a task
+/// assigned to it, `todo` or `doing`, comes after a gate that is `waiting`. A gate after a
+/// task it delivered is not of its task.
+pub fn waits_on_gate<B: WorkStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Result<bool, Fault> {
+    let held: Vec<TaskId> = b.held_by(O, view, agent)?.into_iter().map(|t| t.id).collect();
+    for (_, after, state) in b.deps_of(O, view, &held)? {
+        if state == Some(TaskState::Waiting) && b.task(O, view, &after)?.is_some_and(|t| t.kind == Kind::Gate) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// What W26 is checked against: the gate's task as a target, or no scope when there is no
+/// such task (its answer is then `no_target`, inputs.md 1.2).
+pub fn gate_target<B: WorkStore>(b: &B, view: &B::View<'_>, id: &TaskId) -> Result<Target, Error> {
+    let Some(task) = b.task(O, view, id)? else { return Ok(Target::none()) };
+    let intent = found("intent", &task.intent, b.intent(O, view, &task.intent)?)?;
+    Ok(task_target(&intent, &task))
 }
 
 /// `agents`' read for the idle reminders (runtime.md 6): the tasks `agent` holds that are

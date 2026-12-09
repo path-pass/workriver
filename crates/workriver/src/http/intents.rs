@@ -89,8 +89,8 @@ async fn task(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String
     let id = id_task(&id)?;
     blocking(move || {
         let b = e.parts.b;
-        let t = b.read(|v| work::show_task(b, v, e.parts.work.others, &called.caller, &id))?;
-        Ok(axum::Json(json!({"task": wire::task(&t)})))
+        let t = b.read(|v| views::task(b, v, e.parts.work.others, &called.caller, &id))?;
+        Ok(axum::Json(json!({"task": wire::task_parts(&t)})))
     })
     .await
 }

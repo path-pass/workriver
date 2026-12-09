@@ -645,13 +645,16 @@ fn x17_a_gate_waits_when_its_predecessors_are_delivered_and_x5_answers_it() {
     let posted = w.n.posted("gate_waits");
     assert_eq!((posted.len(), posted[0].recipient.as_deref()), (1, Some("user")));
     assert_eq!(task_of(&w, &w.user, &gate).unwrap().task.state, TaskState::Waiting);
-    // inputs' X5, in its unit: waiting → answered, with the answer.
+    // W26's part in `work`, in the unit `inputs` opens: waiting → answered, with the answer;
+    // a second answer is not accepted and leaves the first.
     let answer = InputId::new();
-    w.n.b.write(|u| work::answer_gate(w.n.b, u, &gate, GateResult::Pass, &answer)).unwrap();
+    assert_eq!(w.n.b.write(|u| w.work().answer_gate(u, &gate, &Verdict::Pass, &answer)).unwrap(), Ok(()));
     let d = task_of(&w, &w.user, &gate).unwrap();
     assert_eq!((d.task.state, d.task.result, d.task.answer), (TaskState::Answered, Some(GateResult::Pass), Some(answer.clone())));
-    let again = w.n.b.write(|u| work::answer_gate(w.n.b, u, &gate, GateResult::Fail, &answer));
-    invalid(again, "not a waiting gate");
+    let again = w.n.b.write(|u| w.work().answer_gate(u, &gate, &Verdict::Fail("no".into()), &InputId::new())).unwrap();
+    assert_eq!(again, Err(GateRefusal::AlreadyAnswered));
+    let d = task_of(&w, &w.user, &gate).unwrap();
+    assert_eq!((d.task.result, d.task.answer), (Some(GateResult::Pass), Some(answer)));
 }
 
 #[test]

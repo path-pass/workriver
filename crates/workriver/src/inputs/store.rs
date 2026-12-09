@@ -6,7 +6,8 @@
 use workriver_unit::{Backend, Fault};
 
 use crate::delivery::Answer;
-use crate::ids::{AgentId, ApprovalId, IntentId, MessageId, ThingId};
+use crate::ids::{AgentId, ApprovalId, InputId, IntentId, MessageId, TaskId, ThingId};
+use crate::work::{GateRefusal, Verdict};
 
 /// The witness of a call from inside `inputs`.
 #[derive(Clone, Copy)]
@@ -70,6 +71,16 @@ pub struct Answered {
     pub answer: Answer,
 }
 
+/// A gate answer and its receipt, one row (inputs.md 2.2): `Ok` is `confirmed`, its result
+/// the answer's own; `Err` is `not_accepted` with its reason.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GateAnswer {
+    pub id: InputId,
+    pub task: TaskId,
+    pub verdict: Verdict,
+    pub receipt: Result<(), GateRefusal>,
+}
+
 /// `inputs`' port: its reads and writes, in its own terms. Only `inputs` names it.
 pub trait Port: Backend {
     /// Writes a request.
@@ -85,6 +96,10 @@ pub trait Port: Backend {
     fn answered(&self, own: Own, view: &Self::View<'_>, thing: &ThingId) -> Result<Option<Answered>, Fault>;
     /// The answers to the request `approval`, in the order written.
     fn answers_of(&self, own: Own, view: &Self::View<'_>, approval: &ApprovalId) -> Result<Vec<Answered>, Fault>;
+    /// Writes a gate answer with its receipt.
+    fn insert_gate_answer(&self, own: Own, unit: &mut Self::Unit<'_>, a: &GateAnswer) -> Result<(), Fault>;
+    /// The answers to the task `task`, in the order written.
+    fn gate_answers_of(&self, own: Own, view: &Self::View<'_>, task: &TaskId) -> Result<Vec<GateAnswer>, Fault>;
     /// Settles a request that is pending; whether it was.
     fn settle(&self, own: Own, unit: &mut Self::Unit<'_>, id: &ApprovalId, how: Settled) -> Result<bool, Fault>;
     /// `agent`'s pending requests, by id.

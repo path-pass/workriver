@@ -129,9 +129,23 @@ pub fn machine(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &Machine
 /// own row (R10). A2 adds a gate's answers (R24).
 pub struct MessageParts {
     pub message: Message,
-    pub task: Option<TaskDetail>,
+    pub task: Option<TaskParts>,
     pub todo: Option<Todo>,
     pub approval: Option<ApprovalView>,
+}
+
+/// A task by R7 (R8), and a gate's answers with their receipts as R24's part: the user's
+/// alone, absent for anyone else (rule 1).
+#[derive(Debug)]
+pub struct TaskParts {
+    pub detail: TaskDetail,
+    pub answers: Option<Vec<inputs::GateAnswer>>,
+}
+
+pub fn task(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, c: &Caller<'_, Sqlite>, id: &TaskId) -> Result<TaskParts, Error> {
+    let detail = work::show_task(b, view, others, c, id)?;
+    let answers = if detail.task.kind == work::Kind::Gate { card(inputs::gate_answers(b, view, c, id))? } else { None };
+    Ok(TaskParts { detail, answers })
 }
 
 pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, c: &Caller<'_, Sqlite>, messages: Vec<Message>) -> Result<Vec<MessageParts>, Error> {
@@ -139,7 +153,7 @@ pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, 
         .into_iter()
         .map(|message| {
             let task = match message.record.as_ref().filter(|r| r.kind == "task").map(|r| TaskId::parse(&r.id)) {
-                Some(Ok(id)) => card(work::show_task(b, view, others, c, &id))?,
+                Some(Ok(id)) => card(task(b, view, others, c, &id))?,
                 _ => None,
             };
             let todo = match message.record.as_ref().filter(|r| r.kind == "todo").map(|r| TodoId::parse(&r.id)) {

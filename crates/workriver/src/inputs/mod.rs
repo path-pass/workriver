@@ -14,7 +14,7 @@
 pub mod sqlite;
 mod store;
 
-pub use store::{Answered, Approval, ApprovalState, Choice, Offer, Settled};
+pub use store::{Answered, Approval, ApprovalState, Choice, GateAnswer, Offer, Settled};
 
 use serde_json::Value;
 use store::{Own, Port};
@@ -23,7 +23,10 @@ use workriver_unit::{Fault, FaultKind};
 use crate::access::{Action, Caller, Error, Target, Why, authorize};
 use crate::agents::{self, AgentsStore};
 use crate::delivery::{self, Answer, Delivery, DeliveryStore, New, Order, Origin, Sender};
-use crate::ids::{AgentId, ApprovalId, IntentId, MessageId, ThingId};
+use crate::ids::{AgentId, ApprovalId, InputId, IntentId, MessageId, TaskId, ThingId};
+use crate::merges::MergesStore;
+use crate::projects::ProjectsStore;
+use crate::work::{self, Verdict, Work, WorkStore};
 
 /// `inputs`' storage port, as a bound: every backend that implements the port, inside
 /// `inputs`, has it. Its methods are not reachable through it (code.md 4.5 item 2): each
@@ -120,6 +123,36 @@ pub fn answer_approval<B: InputsStore + AgentsStore + DeliveryStore>(b: &B, c: &
         delivery::write(b, unit, &New { order: Order::Answer { request: a.request }, thing: thing.clone(), origin: Origin::Row, by: Sender::User, agent: a.agent.clone(), generation: a.generation })?;
         Ok(thing)
     })
+}
+
+/// W26: the user's answer to the gate `task`, with its receipt, in one unit (inputs.md 2.2):
+/// accepted, the gate answered and its message to the teamlead (`work`'s part) and the row
+/// `confirmed`; else the row `not_accepted` with the reason `work` found, and nothing else. A
+/// failure without its text is refused and nothing is written. Returns the row.
+pub fn answer_gate<B: InputsStore + WorkStore + ProjectsStore + MergesStore>(b: &B, work: &Work<'_, B>, c: &Caller<'_, B>, task: &TaskId, verdict: Verdict) -> Result<GateAnswer, Error> {
+    if let Verdict::Fail(why) = &verdict
+        && why.trim().is_empty()
+    {
+        return Err(Error::Invalid(Why::new("inputs.fail_without_text", format!("a failed gate {task} says why")).with("task", task)));
+    }
+    let id = InputId::new();
+    b.write(|unit| {
+        let view = B::view(unit);
+        let p = c.principal(view)?;
+        authorize(&p, Action::GateAnswer, &work::gate_target(b, view, task)?)?;
+        let receipt = work.answer_gate(unit, task, &verdict, &id)?;
+        let row = GateAnswer { id: id.clone(), task: task.clone(), verdict: verdict.clone(), receipt };
+        b.insert_gate_answer(O, unit, &row)?;
+        Ok(row)
+    })
+}
+
+/// The answers to the gate `task` with their receipts, in the order written: the user's
+/// alone (R24).
+pub fn gate_answers<B: InputsStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, task: &TaskId) -> Result<Vec<GateAnswer>, Error> {
+    let p = c.principal(view)?;
+    authorize(&p, Action::ReadReceipt, &Target::none())?;
+    Ok(b.gate_answers_of(O, view, task)?)
 }
 
 /// Whether `answer` is one the request takes: an option it offers, or a form's answer that

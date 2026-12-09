@@ -213,8 +213,8 @@ fn w27_an_answer_to_a_request_that_ended_is_request_ended_and_its_notice_is_wher
     let w = &t.k.w;
     let xc = w.n.agent_caller(&t.crew.x, None);
     let task = w.task(&t.crew.team, workriver::work::Kind::Implement, None);
-    let _ = w.work().assign(&t.crew.team.tl, &task, &x).unwrap();
-    let _ = w.work().start_task(&xc, &task).unwrap();
+    w.work().assign(&t.crew.team.tl, &task, &x).unwrap();
+    w.work().start_task(&xc, &task).unwrap();
     t.run();
     started(&t, "h1");
     let _ = ask(&t, 7);
@@ -233,5 +233,26 @@ fn w27_an_answer_to_a_request_that_ended_is_request_ended_and_its_notice_is_wher
     let notice_at = place("SELECT project_id, intent_id, thread_root FROM message WHERE record_kind = 'delivery_failed' AND record_id = ?1", thing.as_str());
     assert!(card_at.2.is_some(), "the card is in the task's thread");
     assert_eq!(notice_at, card_at, "the notice is posted where the card is, not where the agent is now");
+    t.no_failures();
+}
+
+/// W26 through the consumer: the message of a gate's answer reaches the teamlead's harness.
+#[test]
+fn w26_the_message_of_a_gate_s_answer_is_written_to_the_teamlead_s_harness() {
+    let t = up();
+    let lead = t.crew.team.lead.id.clone();
+    t.sidecar(&lead, t.agent(&lead).generation);
+    t.run();
+    let w = &t.k.w;
+    let gate = w.task(&t.crew.team, workriver::work::Kind::Gate, None);
+    assert!(w.work().make_gate_wait(&gate).unwrap());
+    inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, workriver::work::Verdict::Fail("the button does nothing".into())).unwrap();
+    t.tell(Event::Changed);
+    t.run();
+    let thing: String = t.k.w.n.raw().query_row("SELECT id FROM message WHERE record_id = ?1 AND text LIKE 'The user answered%'", [gate.as_str()], |r| r.get(0)).unwrap();
+    let id = workriver::delivery::prompt_id(&workriver::ids::ThingId::parse(&thing).unwrap(), &workriver_chat::Recipient::Teamlead.code());
+    let prompts: Vec<String> = t.rig(&lead, |r| r.written.iter().filter(|(v, _)| v["t"] == json!("prompt") && v["id"] == json!(id)).map(|(v, _)| v.to_string()).collect());
+    assert_eq!(prompts.len(), 1, "written once to the teamlead's harness");
+    assert!(prompts[0].contains("the button does nothing"), "{}", prompts[0]);
     t.no_failures();
 }

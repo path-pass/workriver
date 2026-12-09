@@ -676,6 +676,7 @@ fn every_route(fx: &Fx) -> Vec<(&'static str, String)> {
         ("GET", "/api/unread".into()),
         ("GET", format!("/api/lines/{}/diff", fx.line.as_str())),
         ("GET", "/api/changes".into()),
+        ("POST", format!("/api/tasks/{}/answer", fx.gate.as_str())),
         ("GET", format!("/api/approvals/{}", workriver::ids::ApprovalId::new())),
         ("POST", format!("/api/approvals/{}/answer", workriver::ids::ApprovalId::new())),
     ]
@@ -1906,7 +1907,20 @@ fn a3a_pages_are_read_part_by_part_by_each_principal() {
             assert_eq!(m, &alone, "a message of a page is the message read alone");
         }
     }
-    assert_eq!(ok(get(s.port, &around, &user))["messages"], ok(get(s.port, &around, &fx.worker))["messages"], "the same parts for the user and the intent's worker");
+    // The same parts for the user and the intent's worker, but R24's: a gate card's answers
+    // are the user's alone.
+    let mut as_user = ok(get(s.port, &around, &user))["messages"].clone();
+    let as_worker = ok(get(s.port, &around, &fx.worker))["messages"].clone();
+    let mut gates = 0;
+    for (u, w) in as_user.as_array_mut().unwrap().iter_mut().zip(as_worker.as_array().unwrap()) {
+        if u["record"]["task"]["kind"] == json!("gate") {
+            gates += 1;
+            assert!(u["record"]["task"]["answers"].is_array() && w["record"]["task"].get("answers").is_none(), "{u} {w}");
+            u["record"]["task"].as_object_mut().unwrap().remove("answers");
+        }
+    }
+    assert_eq!(gates, 1, "the page holds the gate's card");
+    assert_eq!(as_user, as_worker, "the same parts for the user and the intent's worker");
     for token in [&fx.other_worker, &fx.blind] {
         let a = get(s.port, &around, token);
         assert_eq!((a.status, a.json()["refused"]["params"]["row"].clone()), (403, json!("R14")), "{}", a.body);
@@ -2877,4 +2891,56 @@ fn an_approval_is_read_by_its_rows_answered_by_the_user_and_its_answer_reaches_t
     assert!(answers[0]["delivery"]["state"].is_string(), "{got}");
     let kinds: BTreeSet<String> = drain(&mut stream, Duration::from_millis(1500)).iter().flat_map(|n| n["kinds"].as_array().unwrap().iter().map(|k| k.as_str().unwrap().to_string()).collect::<Vec<_>>()).collect();
     assert!(kinds.contains("inputs") && kinds.contains("deliveries"), "{kinds:?}");
+}
+
+// --- a gate's answer (W26, R24) ---
+
+#[test]
+fn a_gate_is_answered_by_the_user_alone_with_its_receipt_and_its_answers_are_the_user_s_to_read() {
+    let (fx, s, user) = serve_fx(Fx::new());
+    let answer = format!("/api/tasks/{}/answer", fx.gate.as_str());
+    for (who, token) in [("the manager", &fx.manager), ("the teamlead", &fx.teamlead), ("a worker", &fx.worker)] {
+        let r = post(s.port, &answer, token, &json!({"result": "pass"}));
+        assert_eq!((r.status, r.json()["refused"]["params"]["row"].clone()), (403, json!("W26")), "{who}: {}", r.body);
+    }
+    for body in [json!({}), json!({"result": "fail"}), json!({"result": "maybe"}), json!({"result": "pass", "text": "why"}), json!({"result": "fail", "text": "why", "more": 1})] {
+        assert_eq!(post(s.port, &answer, &user, &body).code(), "http.bad_body", "{body}");
+    }
+    let r = post(s.port, &answer, &user, &json!({"result": "fail", "text": "  "}));
+    assert_eq!((r.status, r.code().as_str()), (422, "inputs.fail_without_text"), "{}", r.body);
+    let task = format!("/api/tasks/{}", fx.gate.as_str());
+    assert_eq!(ok(get(s.port, &task, &user))["task"]["answers"], json!([]), "nothing written by a refusal");
+    let mut stream = Stream::open(s.port, &user).ok().unwrap();
+    stream.next();
+    drain(&mut stream, Duration::from_millis(1500));
+    let got = ok(post(s.port, &answer, &user, &json!({"result": "fail", "text": "the page is blank"})));
+    assert_eq!((got["answer"]["progress"].clone(), got["answer"]["reason"].clone(), got["answer"]["result"].clone()), (json!("confirmed"), Value::Null, json!("fail")), "{got}");
+    assert_eq!((got["task"]["state"].clone(), got["task"]["answers"][0]["id"].clone()), (json!("answered"), got["answer"]["id"].clone()), "{got}");
+    let kinds: BTreeSet<String> = drain(&mut stream, Duration::from_millis(1500)).iter().flat_map(|n| n["kinds"].as_array().unwrap().iter().map(|k| k.as_str().unwrap().to_string()).collect::<Vec<_>>()).collect();
+    assert!(kinds.contains("inputs"), "{kinds:?}");
+    // A second answer is a receipt too: not accepted, the gate's answer the first.
+    let again = ok(post(s.port, &answer, &user, &json!({"result": "pass"})));
+    assert_eq!((again["answer"]["progress"].clone(), again["answer"]["reason"].clone()), (json!("not_accepted"), json!("already_answered")), "{again}");
+    let whole = ok(get(s.port, &task, &user));
+    assert_eq!(whole["task"]["answers"].as_array().unwrap().len(), 2);
+    // R24 on each route that carries the part: the task, its card on one message, a batch and
+    // its thread's page.
+    let card: String = store(&fx).query_row("SELECT id FROM message WHERE record_kind = 'task' AND record_id = ?1 AND text = 'A gate waits for you.'", [fx.gate.as_str()], |r| r.get(0)).unwrap();
+    let (place, root): (String, String) = store(&fx).query_row("SELECT intent_id, thread_root FROM message WHERE id = ?1", [&card], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    let shown = |token: &str| {
+        let one = ok(get(s.port, &format!("/api/messages/{card}"), token))["message"]["record"]["task"].clone();
+        let batch = ok(get(s.port, &format!("/api/messages?ids={card}"), token))["items"][0]["record"]["task"].clone();
+        let page = ok(get(s.port, &format!("/api/chat?place=intent:{place}&root={root}"), token));
+        let on_page = page["messages"].as_array().unwrap().iter().find(|m| m["id"] == json!(card)).map(|m| m["record"]["task"].clone()).expect("the card on its thread's page");
+        let t = ok(get(s.port, &task, token))["task"].clone();
+        [t, one, batch, on_page]
+    };
+    for t in shown(&user) {
+        assert_eq!(t["answers"], whole["task"]["answers"]);
+    }
+    for (who, token) in [("the manager", &fx.manager), ("the teamlead", &fx.teamlead), ("a worker", &fx.worker)] {
+        for t in shown(token) {
+            assert_eq!((t["id"].clone(), t.get("answers")), (json!(fx.gate.as_str()), None), "{who}: the task without its answers");
+        }
+    }
 }

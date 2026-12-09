@@ -26,8 +26,8 @@ use crate::agents::Harness;
 use crate::projects::{AddedBy, Model, ProjectView, Repository, Size, Source, Todo, TodoState};
 use crate::delivery::{Answer, Delivery};
 use crate::inputs::{ApprovalState, ApprovalView, Offer};
-use crate::views::{AgentParts, MachineParts, MessageParts};
-use crate::work::{Evidence, Finding, Intent, Line, Note, TaskDetail, Team};
+use crate::views::{AgentParts, MachineParts, MessageParts, TaskParts};
+use crate::work::{Evidence, Finding, Intent, Line, Note, TaskDetail, Team, Verdict};
 
 /// A unit-like enum's name as the wire spells it: its variant in snake case.
 pub fn word<T: std::fmt::Debug>(t: &T) -> String {
@@ -228,6 +228,27 @@ fn note(n: &Note) -> Value {
 }
 
 /// A task as R7 returns it (R8 for a blind worker: what `work` left of it is what is here).
+/// A task, and a gate's answers when they are its part (R24): each with its receipt.
+pub fn task_parts(t: &TaskParts) -> Value {
+    let mut out = task(&t.detail);
+    if let Some(answers) = &t.answers {
+        out["answers"] = answers.iter().map(gate_answer).collect();
+    }
+    out
+}
+
+pub fn gate_answer(a: &crate::inputs::GateAnswer) -> Value {
+    let (result, text) = match &a.verdict {
+        Verdict::Pass => ("pass", None),
+        Verdict::Fail(t) => ("fail", Some(t.as_str())),
+    };
+    let (progress, reason) = match a.receipt {
+        Ok(()) => ("confirmed", None),
+        Err(r) => ("not_accepted", Some(r.code())),
+    };
+    json!({"id": a.id.as_str(), "task": a.task.as_str(), "result": result, "text": text, "progress": progress, "reason": reason})
+}
+
 pub fn task(d: &TaskDetail) -> Value {
     let t = &d.task;
     json!({
@@ -309,7 +330,7 @@ pub fn agent_parts(a: &AgentParts) -> Value {
 pub fn message(m: &MessageParts) -> Value {
     let mut out = super::chat::message(&m.message);
     if let Some(t) = &m.task {
-        out["record"]["task"] = task(t);
+        out["record"]["task"] = task_parts(t);
     }
     if let Some(t) = &m.todo {
         out["record"]["todo"] = todo(t);

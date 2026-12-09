@@ -140,6 +140,45 @@ pub enum GateResult {
     Fail,
 }
 
+/// The user's answer to a gate as given (inputs.md 2.2): a failure says why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    Pass,
+    Fail(String),
+}
+
+impl Verdict {
+    pub fn result(&self) -> GateResult {
+        match self {
+            Verdict::Pass => GateResult::Pass,
+            Verdict::Fail(_) => GateResult::Fail,
+        }
+    }
+}
+
+/// Why a gate answer is not accepted (inputs.md 1.2): what the gate's rows say in the unit
+/// that writes the answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GateRefusal {
+    NoTarget,
+    IntentAbandoned,
+    AlreadyAnswered,
+    NotWaiting,
+}
+
+impl GateRefusal {
+    pub const ALL: [GateRefusal; 4] = [GateRefusal::NoTarget, GateRefusal::IntentAbandoned, GateRefusal::AlreadyAnswered, GateRefusal::NotWaiting];
+
+    pub fn code(self) -> &'static str {
+        match self {
+            GateRefusal::NoTarget => "no_target",
+            GateRefusal::IntentAbandoned => "intent_abandoned",
+            GateRefusal::AlreadyAnswered => "already_answered",
+            GateRefusal::NotWaiting => "not_waiting",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Task {
     pub id: TaskId,

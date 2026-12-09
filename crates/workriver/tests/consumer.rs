@@ -1436,6 +1436,40 @@ fn an_idle_agent_whose_harness_cannot_be_used_is_reminded_of_nothing_until_it_ca
     assert_eq!(reminded(&t, back + agents::FIRST_REMINDER), vec![(x.to_string(), agents::ReminderKind::Free)]);
 }
 
+/// runtime.md 6, the manager's reading: an agent whose task comes after a waiting gate waits
+/// on the user and is not reminded; once the user answers, its task is.
+#[test]
+fn an_agent_whose_task_comes_after_a_waiting_gate_is_reminded_only_once_the_gate_is_answered() {
+    let t = up();
+    let x = t.x();
+    let w = &t.k.w;
+    let team = &t.crew.team;
+    let gate = w.task(team, workriver::work::Kind::Gate, None);
+    assert!(w.work().make_gate_wait(&gate).unwrap());
+    let after = w.work().add_task(&team.tl, &team.intent, &workriver::work::NewTask { after: vec![gate.clone()], ..node::world::new_task(workriver::work::Kind::Implement, "after the gate") }).unwrap();
+    w.work().assign(&team.tl, &after, &x).unwrap();
+    let since = t.agent(&x).state_since;
+    let r = t.ag().remind(since + agents::FIRST_REMINDER * 4).unwrap();
+    assert!(r.sent.is_empty(), "waiting on the user: {r:?}");
+    workriver::inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, workriver::work::Verdict::Pass).unwrap();
+    assert_eq!(reminded(&t, since + agents::FIRST_REMINDER), vec![(after.to_string(), agents::ReminderKind::Task(agents::Stage::First))]);
+}
+
+/// A gate after a task the agent delivered is not of its task: the agent is reminded.
+#[test]
+fn a_waiting_gate_after_a_task_the_agent_delivered_does_not_hold_its_reminder() {
+    let t = up();
+    let x = t.x();
+    let w = &t.k.w;
+    let team = &t.crew.team;
+    let xc = w.n.agent_caller(&t.crew.x, None);
+    let done = w.delivered(team, workriver::work::Kind::Implement, None, &x, &xc, None);
+    let gate = w.work().add_task(&team.tl, &team.intent, &workriver::work::NewTask { after: vec![done], ..node::world::new_task(workriver::work::Kind::Gate, "try it") }).unwrap();
+    assert!(w.work().make_gate_wait(&gate).unwrap());
+    let since = t.agent(&x).state_since;
+    assert_eq!(reminded(&t, since + agents::FIRST_REMINDER), vec![(x.to_string(), agents::ReminderKind::Free)]);
+}
+
 // ---- delivery.md R2, R6 and R8 through the consumer ------------------------------------------
 
 /// The ids of the `give`s published to `a`, each as one list, from the `from`th publish on.

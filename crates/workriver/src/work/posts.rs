@@ -77,6 +77,10 @@ impl<B: ChatStore + WorkStore + ProjectsStore> Posts<B> for ChatPosts<'_, B> {
         self.card(unit, by, Quiet::Human, Post { place: thread, agent: None, text: "A gate waits for you.", kind: "task", id: task.to_string() })
     }
 
+    fn gate_answered(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, text: &str) -> Result<MessageId, Error> {
+        self.post(unit, by, Recipient::Teamlead, Post { place: thread, agent: None, text, kind: "task", id: task.to_string() })
+    }
+
     fn intent_ended(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, intent: &IntentId, superseded_by: Option<&IntentId>) -> Result<MessageId, Error> {
         let text = match superseded_by {
             Some(n) => format!("The intent is superseded by intent {n}."),

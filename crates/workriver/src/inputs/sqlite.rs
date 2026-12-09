@@ -9,9 +9,10 @@ use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResu
 use workriver_store::{Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
-use super::store::{Answered, Approval, ApprovalState, Choice, Offer, Own, Port, Settled};
+use super::store::{Answered, Approval, ApprovalState, Choice, GateAnswer, Offer, Own, Port, Settled};
+use crate::work::{GateRefusal, Verdict};
 use crate::delivery::Answer;
-use crate::ids::{AgentId, ApprovalId, IntentId, MessageId, ThingId};
+use crate::ids::{AgentId, ApprovalId, InputId, IntentId, MessageId, TaskId, ThingId};
 
 const APPROVAL: Table = Table {
     name: "approval",
@@ -165,6 +166,32 @@ fn answered((i, approval, option, answer): AnswerRow) -> Result<Answered, Fault>
     Ok(Answered { id: id(T, &i, ThingId::parse)?, approval: id(T, &approval, ApprovalId::parse)?, answer })
 }
 
+// --- gate_answer ---
+
+/// A gate answer's columns as read: id, task, result, text, progress, reason.
+type GateRow = (String, String, String, Option<String>, String, Option<String>);
+
+fn gate_row(r: &Row<'_>) -> SqlResult<GateRow> {
+    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+}
+
+fn gate_answer((i, task, result, text, progress, reason): GateRow) -> Result<GateAnswer, Fault> {
+    const T: &str = "gate_answer";
+    let verdict = match (result.as_str(), text) {
+        ("pass", None) => Verdict::Pass,
+        ("fail", Some(t)) => Verdict::Fail(t),
+        _ => return Err(broken(T, "a result and a text that do not go together")),
+    };
+    let receipt = match (progress.as_str(), reason) {
+        ("confirmed", None) => Ok(()),
+        ("not_accepted", Some(r)) => Err(GateRefusal::ALL.into_iter().find(|x| x.code() == r).ok_or_else(|| broken(T, "an unknown reason"))?),
+        _ => return Err(broken(T, "a progress and a reason that do not go together")),
+    };
+    Ok(GateAnswer { id: id(T, &i, InputId::parse)?, task: id(T, &task, TaskId::parse)?, verdict, receipt })
+}
+
+const GATE_ANSWERS_OF: &str = "SELECT id, task_id, result, text, progress, reason FROM gate_answer WHERE task_id = ?1 ORDER BY id";
+
 const PENDING_OF: &str = "SELECT id, agent_id, generation, request, turn, source, kind, summary, why, why_kind, shape, offer, state, settled_how, card
                             FROM approval WHERE agent_id = ?1 AND state = 'pending' ORDER BY id";
 const ANSWERS_OF: &str = "SELECT id, approval_id, option, answer FROM approval_answer WHERE approval_id = ?1 ORDER BY id";
@@ -258,6 +285,30 @@ impl Port for Sqlite {
         rows.into_iter().map(answered).collect()
     }
 
+    fn insert_gate_answer(&self, _: Own, unit: &mut Unit<'_>, a: &GateAnswer) -> Result<(), Fault> {
+        let (result, text) = match &a.verdict {
+            Verdict::Pass => ("pass", None),
+            Verdict::Fail(t) => ("fail", Some(t.as_str())),
+        };
+        let (progress, reason) = match a.receipt {
+            Ok(()) => ("confirmed", None),
+            Err(r) => ("not_accepted", Some(r.code())),
+        };
+        unit.conn()
+            .execute(
+                &format!("INSERT INTO gate_answer(id, task_id, result, text, progress, reason, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, {NOW}, {NOW})"),
+                params![a.id.as_str(), a.task.as_str(), result, text, progress, reason],
+            )
+            .map_err(fault)?;
+        Ok(())
+    }
+
+    fn gate_answers_of(&self, _: Own, view: &View<'_>, task: &TaskId) -> Result<Vec<GateAnswer>, Fault> {
+        let mut st = view.conn().prepare_cached(GATE_ANSWERS_OF).map_err(fault)?;
+        let rows = st.query_map(params![task.as_str()], gate_row).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
+        rows.into_iter().map(gate_answer).collect()
+    }
+
     fn settle(&self, _: Own, unit: &mut Unit<'_>, id: &ApprovalId, how: Settled) -> Result<bool, Fault> {
         let n = unit
             .conn()
@@ -302,7 +353,7 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         v1(&conn).unwrap();
         crate::agents::sqlite::v1(&conn).unwrap();
-        for (name, sql) in [("pending_of", PENDING_OF), ("pending_in", PENDING_IN), ("answers_of", ANSWERS_OF)] {
+        for (name, sql) in [("pending_of", PENDING_OF), ("pending_in", PENDING_IN), ("answers_of", ANSWERS_OF), ("gate_answers_of", GATE_ANSWERS_OF)] {
             let mut st = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
             let plan = st.query_map(["x"], |r| r.get::<_, String>(3)).unwrap().collect::<SqlResult<Vec<_>>>().unwrap();
             let bad: Vec<&String> = plan.iter().filter(|l| l.starts_with("SCAN") || l.contains("TEMP B-TREE")).collect();
