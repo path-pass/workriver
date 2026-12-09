@@ -613,8 +613,8 @@ const NOT_RECORDS: &[&str] = &["agent_position", "meta", "token"];
 /// the rows it pins were made, and the columns added since. A slice that adds a kind adds
 /// its rows here (a whole table, or a filter on a table that existed) and its new columns;
 /// the pinned digests never change.
-// The inputs' tables (A2).
-const LATER_TABLES: &[&str] = &["todo", "approval", "approval_answer", "gate_answer", "sweep"];
+// The inputs' tables (A2); the attachments' (A5b).
+const LATER_TABLES: &[&str] = &["todo", "approval", "approval_answer", "gate_answer", "sweep", "attachment"];
 const LATER_COLUMNS: &[(&str, &str)] = &[
     ("intent", "size"),
     // An agent's and a project's machine as columns (data.md 2; services.md 11.3 step 1).

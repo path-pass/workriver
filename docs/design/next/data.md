@@ -426,8 +426,9 @@ the task for a reminder about a task its agent has (`todo` and assigned, or `doi
 agent for the others
 ([runtime.md](runtime.md) section 6).
 
-**`attachment`** — `id`, `created_at`, `sha256`, `name`, `mime`, `size`, and the message
-it was posted with: `message_id`; indexes `(message_id, id)` (a page's rows) and
+**`attachment`** — `id`, `created_at`, `sha256`, `name`, `mime`, `size`, the message it
+was posted with: `message_id`, and `no`, its place among that message's files from 0 (the
+order posted); indexes `(message_id, no)` (a page's rows) and
 `(sha256)` (the start's removal below). A reader may fetch it when it may read that
 message; the hash alone gives nothing. The same bytes under two messages are two rows and
 one file. `mime` is taken from the name's extension when the row is written, never from

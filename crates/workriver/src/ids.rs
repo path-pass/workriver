@@ -76,6 +76,10 @@ id!(
     InputId: "input id"
 );
 id!(
+    /// A file posted with a message (data.md 6.1): its row, never its bytes' hash.
+    AttachmentId: "attachment id"
+);
+id!(
     /// A thing sent to an agent, as its delivery names it (delivery.md 1): the id of its
     /// message, answer or order row, or one made for a thing that has no row of its own.
     ThingId: "thing id"

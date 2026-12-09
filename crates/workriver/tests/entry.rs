@@ -3547,3 +3547,18 @@ fn a_messages_delivery_is_served_to_the_user_alone() {
         assert!(of(token).get("delivery").is_none());
     }
 }
+
+// --- files (A5b) ---
+
+/// The start removes the bytes no row names (page.md 21.2: a post refused or lost), before
+/// it listens: a file of a post that was never written, and a temporary file a stop left.
+#[test]
+fn the_start_removes_the_attachments_no_row_names() {
+    let fx = Fx::new();
+    let dir = workriver::files::dir(&fx.data);
+    let lost = workriver::files::store(&dir, b"a post refused").unwrap();
+    std::fs::write(dir.join(".tmpLeft1"), b"half").unwrap();
+    let (_fx, s, _user) = serve_fx(fx);
+    assert!(!dir.join(lost.sha256()).exists(), "{}", s.log());
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+}

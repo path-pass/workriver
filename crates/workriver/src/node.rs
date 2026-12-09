@@ -1,6 +1,7 @@
 //! `node` (code.md 4.3): assembly only, no decision and no recovery logic. In this order
 //! (sidecar.md 14.1.1): `<data>/lock` (2.1: a second daemon on that directory says so and
-//! stops), and the daemon's identity written into it (2.1, 6.0 A2); the store; this start's
+//! stops), and the daemon's identity written into it (2.1, 6.0 A2); the store; the
+//! attachments no row names removed (`files`); this start's
 //! instance secret; what its caller does before the port is listened on
 //! ([`Settings::before_listening`]: the user's token file, the end of an earlier start's
 //! sessions);
@@ -83,6 +84,7 @@ const MODULES: &[(&[Table], workriver_store::Step)] = &[
     (crate::merges::sqlite::V1, crate::merges::sqlite::v1),
     (agents::sqlite::V1, agents::sqlite::v1),
     (crate::inputs::sqlite::V1, crate::inputs::sqlite::v1),
+    (crate::files::sqlite::V1, crate::files::sqlite::v1),
 ];
 
 /// The tables the modules register at version 1.
@@ -202,6 +204,8 @@ impl Node {
             .context("the daemon's identity cannot be written into its lock")?;
         let shared = Arc::new(Sqlite::open(&s.data.join("workriver.sqlite"), &schema()).context("the store cannot be opened")?);
         let b: &'static Sqlite = leak::<Arc<Sqlite>>(Arc::clone(&shared));
+        // Before anything could post: the bytes of a post refused or lost (page.md 21.2).
+        crate::files::remove_unnamed(b, &crate::files::dir(&s.data)).context("the attachments no row names cannot be removed")?;
         let instance = Instance::new();
         if let Some(before) = s.before_listening {
             before(b, &instance)?;
