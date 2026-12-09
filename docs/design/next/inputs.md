@@ -157,8 +157,10 @@ message whose recipient is the user has no delivery.
 
 ### 2.2 Gate answer
 
-**`gate_answer`** — key: `id` (the task's `answer_id` when accepted). `task_id`, `result`:
-`pass` / `fail`, `text?` (required for `fail`); its receipt: `progress`: `confirmed` /
+**`gate_answer`** — key: `id` (the task's `answer_id` when accepted). `task_id`, `no` (its
+written number among the task's answers, given by the unit that writes it: the order they
+were written, [data.md](data.md) section 3), `result`: `pass` / `fail`, `text?` (required
+for `fail`); its receipt: `progress`: `confirmed` /
 `not_accepted`, `reason?`. The receipt's result is the answer's own `result`: a gate
 answer is never `accepted` without being `confirmed`.
 
@@ -283,6 +285,7 @@ service carries it out and its report is the receipt in the sweep's row.
 | Column | |
 |---|---|
 | `machine_id` | The machine whose processes it names |
+| `no` | Its written number among the machine's sweeps, given by the unit that writes it: the order they are asked in ([data.md](data.md) section 3) |
 | `processes` | **Not empty**: the list the page showed, each entry whole as the machine gave it ([sidecar.md](sidecar.md) 6.3): pid, start time, boot, how it was found (one field with two forms: the marker read, as `name=value`, or the `harness.json` record its maker wrote; the second has no marker and needs none), as what it was listed, its agent, whether the list marked it as the sidecar, and the fence (the number the machine's `launch.json` gave when it was listed; attribution and fence are read as one fact). There is no "all". The entry is what gives the right to end the process, so the order carries it unchanged into the receipt and the machine's action record; one without these is `unverifiable` |
 | `progress` | The receipt (1.2): `accepted` when written, then `confirmed`. A sweep is never `not_accepted`: one that names no process is refused before anything is written |
 | `result?` | The machine's report, written with `confirmed`, in the form of an agent's `close_outcome` ([data.md](data.md) 6.1): each process of the list `ended`, `alive` or `unverifiable` with why, and what it needed and could not read (the list cut short). A report that failed is none: the sweep stays `accepted` and its machine's pass asks for it again after the pause ([sidecar.md](sidecar.md) 12.2) |

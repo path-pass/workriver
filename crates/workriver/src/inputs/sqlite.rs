@@ -24,14 +24,17 @@ const APPROVAL: Table = Table {
     key: &["id"],
 };
 const APPROVAL_ANSWER: Table = Table { name: "approval_answer", columns: &["id", "created_at", "updated_at", "approval_id", "option", "answer"], key: &["id"] };
-const GATE_ANSWER: Table = Table { name: "gate_answer", columns: &["id", "created_at", "updated_at", "task_id", "result", "text", "progress", "reason"], key: &["id"] };
-const SWEEP: Table = Table { name: "sweep", columns: &["id", "created_at", "updated_at", "machine_id", "processes", "progress", "result"], key: &["id"] };
+const GATE_ANSWER: Table = Table { name: "gate_answer", columns: &["id", "created_at", "updated_at", "task_id", "no", "result", "text", "progress", "reason"], key: &["id"] };
+const SWEEP: Table = Table { name: "sweep", columns: &["id", "created_at", "updated_at", "machine_id", "no", "processes", "progress", "result"], key: &["id"] };
 
 /// The tables `inputs` registers at schema version 1.
 pub const V1: &[Table] = &[APPROVAL, APPROVAL_ANSWER, GATE_ANSWER, SWEEP];
 
 /// Schema version 1 of `inputs`' tables. `offer` is a request's options or its form, as JSON,
-/// by `shape`; a sweep's `processes` and `result` are JSON lists.
+/// by `shape`; a sweep's `processes` and `result` are JSON lists. A gate answer's `no` is its
+/// written number among its task's, a sweep's among its machine's: given in the unit that
+/// writes the row, one above the highest, so it is the order written (data.md 3: no order is
+/// taken from ids).
 pub fn v1(conn: &Connection) -> SqlResult<()> {
     conn.execute_batch(
         "CREATE TABLE approval(
@@ -47,12 +50,13 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
          CREATE INDEX approval_answer_of ON approval_answer(approval_id, id);
          CREATE TABLE gate_answer(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-            task_id TEXT NOT NULL, result TEXT NOT NULL, text TEXT, progress TEXT NOT NULL, reason TEXT);
-         CREATE INDEX gate_answer_task ON gate_answer(task_id, id);
+            task_id TEXT NOT NULL, no INTEGER NOT NULL, result TEXT NOT NULL, text TEXT, progress TEXT NOT NULL, reason TEXT);
+         CREATE UNIQUE INDEX gate_answer_task ON gate_answer(task_id, no);
          CREATE TABLE sweep(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-            machine_id TEXT NOT NULL, processes TEXT NOT NULL, progress TEXT NOT NULL, result TEXT);
-         CREATE INDEX sweep_owed ON sweep(machine_id, id) WHERE progress = 'accepted';",
+            machine_id TEXT NOT NULL, no INTEGER NOT NULL, processes TEXT NOT NULL, progress TEXT NOT NULL, result TEXT);
+         CREATE UNIQUE INDEX sweep_machine ON sweep(machine_id, no);
+         CREATE INDEX sweep_owed ON sweep(machine_id, no) WHERE progress = 'accepted';",
     )
 }
 
@@ -217,9 +221,9 @@ fn sweep((i, machine, processes, progress, result): SweepRow) -> Result<Sweep, F
 }
 
 const SWEEP_BY_ID: &str = "SELECT id, machine_id, processes, progress, result FROM sweep WHERE id = ?1";
-const OWED: &str = "SELECT id, machine_id, processes, progress, result FROM sweep WHERE machine_id = ?1 AND progress = 'accepted' ORDER BY id";
+const OWED: &str = "SELECT id, machine_id, processes, progress, result FROM sweep INDEXED BY sweep_owed WHERE machine_id = ?1 AND progress = 'accepted' ORDER BY no";
 
-const GATE_ANSWERS_OF: &str = "SELECT id, task_id, result, text, progress, reason FROM gate_answer WHERE task_id = ?1 ORDER BY id";
+const GATE_ANSWERS_OF: &str = "SELECT id, task_id, result, text, progress, reason FROM gate_answer WHERE task_id = ?1 ORDER BY no";
 
 const PENDING_OF: &str = "SELECT id, agent_id, generation, request, turn, source, kind, summary, why, why_kind, shape, offer, state, settled_how, card
                             FROM approval WHERE agent_id = ?1 AND state = 'pending' ORDER BY id";
@@ -333,7 +337,10 @@ impl Port for Sqlite {
         };
         unit.conn()
             .execute(
-                &format!("INSERT INTO gate_answer(id, task_id, result, text, progress, reason, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, {NOW}, {NOW})"),
+                &format!(
+                    "INSERT INTO gate_answer(id, task_id, no, result, text, progress, reason, created_at, updated_at)
+                     VALUES (?1, ?2, (SELECT COALESCE(MAX(no), 0) + 1 FROM gate_answer WHERE task_id = ?2), ?3, ?4, ?5, ?6, {NOW}, {NOW})"
+                ),
                 params![a.id.as_str(), a.task.as_str(), result, text, progress, reason],
             )
             .map_err(fault)?;
@@ -359,7 +366,10 @@ impl Port for Sqlite {
         };
         unit.conn()
             .execute(
-                &format!("INSERT INTO sweep(id, machine_id, processes, progress, result, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, {NOW}, {NOW})"),
+                &format!(
+                    "INSERT INTO sweep(id, machine_id, no, processes, progress, result, created_at, updated_at)
+                     VALUES (?1, ?2, (SELECT COALESCE(MAX(no), 0) + 1 FROM sweep WHERE machine_id = ?2), ?3, ?4, ?5, {NOW}, {NOW})"
+                ),
                 params![s.id.as_str(), s.machine.as_str(), processes, progress, result],
             )
             .map_err(fault)
@@ -440,6 +450,39 @@ impl Port for Sqlite {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agents::{Entry, Found, ListedAs};
+    use crate::ids::Fresh;
+    use workriver_store::{Schema, Version};
+    use workriver_unit::Backend;
+
+    /// The gate answers of a task and the sweeps owed to a machine are read in the order they
+    /// were written, whatever their ids say (data.md 3: no order is taken from ids). Each
+    /// second row here has an id that sorts before the first's, as an id made before a writer
+    /// that took the store after another would. Red: read by id.
+    #[test]
+    fn gate_answers_and_sweeps_are_read_in_the_order_written_not_by_id() {
+        const O: Own = Own(());
+        let dir = tempfile::TempDir::new().unwrap();
+        let schema = Schema::new(vec![Version { tables: V1.to_vec(), step: v1 }]).unwrap();
+        let b = Sqlite::open(&dir.path().join("db.sqlite"), &schema).unwrap();
+        let (late, early) = (InputId::parse("0193a000-0000-7000-8000-0000000000ff").unwrap(), InputId::parse("0193a000-0000-7000-8000-000000000001").unwrap());
+        let task = TaskId::parse("0193a000-0000-7000-8000-0000000000aa").unwrap();
+        let machine = MachineId::parse("0193a000-0000-7000-8000-0000000000bb").unwrap();
+        let listed = Listed { entry: Entry { pid: 7, start: 1, boot: "b".into(), found: Found::Record, agent: AgentId::new(), sidecar: false, fence: None, command: "codex".into() }, listed: ListedAs::Leftover };
+        for id in [&late, &early] {
+            let gate = GateAnswer { id: id.clone(), task: task.clone(), verdict: Verdict::Pass, receipt: Ok(()) };
+            let sweep = Sweep { id: id.clone(), machine: machine.clone(), processes: vec![listed.clone()], report: None };
+            b.write(|u| {
+                b.insert_gate_answer(O, u, &gate)?;
+                b.insert_sweep(O, u, &sweep)
+            })
+            .unwrap();
+        }
+        let gates = b.read(|v| b.gate_answers_of(O, v, &task)).unwrap();
+        assert_eq!(gates.iter().map(|g| &g.id).collect::<Vec<_>>(), vec![&late, &early], "gate answers as written");
+        let owed = b.read(|v| b.owed(O, v, &machine)).unwrap();
+        assert_eq!(owed.iter().map(|s| &s.id).collect::<Vec<_>>(), vec![&late, &early], "sweeps owed as written");
+    }
 
     /// The reads of requests and their answers seek by an index and never scan a table (README 9.1
     /// item 34: query plans asserted).

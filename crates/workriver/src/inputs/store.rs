@@ -121,7 +121,7 @@ pub trait Port: Backend {
     fn answers_of(&self, own: Own, view: &Self::View<'_>, approval: &ApprovalId) -> Result<Vec<Answered>, Fault>;
     /// Writes a gate answer with its receipt.
     fn insert_gate_answer(&self, own: Own, unit: &mut Self::Unit<'_>, a: &GateAnswer) -> Result<(), Fault>;
-    /// The answers to the task `task`, in the order written.
+    /// The answers to the task `task`, in the order written (their written number).
     fn gate_answers_of(&self, own: Own, view: &Self::View<'_>, task: &TaskId) -> Result<Vec<GateAnswer>, Fault>;
     /// The gate answer `id`.
     fn gate_answer(&self, own: Own, view: &Self::View<'_>, id: &InputId) -> Result<Option<GateAnswer>, Fault>;
@@ -129,7 +129,7 @@ pub trait Port: Backend {
     fn insert_sweep(&self, own: Own, unit: &mut Self::Unit<'_>, s: &Sweep) -> Result<(), Fault>;
     /// The sweep `id`.
     fn sweep(&self, own: Own, view: &Self::View<'_>, id: &InputId) -> Result<Option<Sweep>, Fault>;
-    /// `machine`'s sweeps still `accepted`, by id.
+    /// `machine`'s sweeps still `accepted`, in the order written (their written number).
     fn owed(&self, own: Own, view: &Self::View<'_>, machine: &MachineId) -> Result<Vec<Sweep>, Fault>;
     /// Confirms the sweep `id` with the machine's report if it is `accepted`; whether it was.
     fn confirm(&self, own: Own, unit: &mut Self::Unit<'_>, id: &InputId, report: &CloseOutcome) -> Result<bool, Fault>;
