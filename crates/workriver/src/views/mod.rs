@@ -214,7 +214,7 @@ pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, 
 
 /// R24, the user's alone: what each of these messages that has a delivery says (page.md
 /// section 9), by message id; nothing for anyone else. One read of the rows, and per agent
-/// they name its row and its line (page.md 19 item 6).
+/// they name its row; per agent of a waiting message, its line (page.md 19 item 6).
 fn deliveries(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, messages: &[Message]) -> Result<BTreeMap<String, said::Said>, Error> {
     let p = c.principal(view)?;
     match authorize(&p, Action::ReadReceipt, &Target::none()) {
@@ -232,14 +232,18 @@ fn deliveries(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, messages: &[M
     ids.sort();
     ids.dedup();
     let agents: BTreeMap<AgentId, Agent> = agents::agents_in(b, view, &ids)?.into_iter().map(|a| (a.id.clone(), a)).collect();
-    let lines = ids.iter().map(|id| Ok((id.clone(), delivery::line(b, view, id)?))).collect::<Result<BTreeMap<_, _>, Fault>>()?;
+    let mut waiting: Vec<&AgentId> = rows.iter().filter(|t| delivery::Line::has_place(&t.row)).map(|t| &t.row.agent).collect();
+    waiting.sort();
+    waiting.dedup();
+    let lines = waiting.into_iter().map(|id| Ok((id.clone(), delivery::line(b, view, id)?))).collect::<Result<BTreeMap<_, _>, Fault>>()?;
     let by_id: BTreeMap<&str, &Message> = messages.iter().map(|m| (m.id.as_str(), m)).collect();
     let mut out = BTreeMap::new();
     for t in &rows {
         let thing = t.row.thing.as_str();
         let m = by_id.get(thing).ok_or_else(|| Fault::new(FaultKind::Broken, format!("the delivery of {thing} was read for no message asked")))?;
         let agent = agents.get(&t.row.agent).ok_or_else(|| Fault::new(FaultKind::Broken, format!("agent {} of the delivery of {thing} is not here", t.row.agent)))?;
-        out.insert(thing.to_string(), said::said(t, &lines[&t.row.agent], agent, m.author == Author::Human, m.void_requested)?);
+        let place = lines.get(&t.row.agent).and_then(|l| l.place(&t.row.thing));
+        out.insert(thing.to_string(), said::said(t, place, agent, m.author == Author::Human, m.void_requested)?);
     }
     Ok(out)
 }

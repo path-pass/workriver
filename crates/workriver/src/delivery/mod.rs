@@ -30,6 +30,8 @@ pub use posts::ChatNotices;
 pub use row::{Kind, Sender, State, close_id, order_id, prompt_id, reason, thing_of};
 pub use store::{Delivery, Origin, Timed};
 
+use std::collections::HashMap;
+
 use workriver_chat::{Addressed, Author, Chat, ChatStore, Deliver, Place, Recipient, Refusal};
 use workriver_unit::{Backend, Fault, FaultKind};
 
@@ -212,40 +214,29 @@ pub fn of_things<B: DeliveryStore>(b: &B, view: &B::View<'_>, things: &[ThingId]
     b.of_things(O, view, things)
 }
 
-/// What is not ended for one agent, in the order of R4's two numbers (delivery.md section 9;
-/// page.md 5.3): what it is held at, and the place of each waiting message.
+/// The places of one agent's waiting messages, from its rows not ended in the order of R4's
+/// two numbers (delivery.md section 9; page.md 5.3), each computed once.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
-    rows: Vec<Timed>,
+    places: HashMap<ThingId, u32>,
 }
 
 impl Line {
-    /// The line of an agent's rows not ended, put in R4's numbers' order.
-    pub fn new(mut rows: Vec<Timed>) -> Line {
-        rows.sort_by_key(|t| (t.row.order_no, t.row.no));
-        Line { rows }
+    /// The line of an agent's rows not ended, by (order number, written number): among the
+    /// waiting messages the sidecar's condition is one (the agent is free), so R4's numbers
+    /// are their order.
+    pub fn new(rows: Vec<Timed>) -> Line {
+        Line { places: rows.into_iter().map(|t| t.row).filter(Line::has_place).map(|d| d.thing).zip(1..).collect() }
     }
 
-    /// Every row not ended, by (order number, written number).
-    pub fn rows(&self) -> &[Timed] {
-        &self.rows
+    /// Whether a row has a place in its agent's line: a waiting message.
+    pub fn has_place(d: &Delivery) -> bool {
+        d.kind == Kind::Message && d.state == State::Waiting
     }
 
-    /// The message begun and not ended: what the agent is held at until its evidence comes.
-    pub fn held(&self) -> Option<&Timed> {
-        self.rows.iter().find(|t| t.row.kind == Kind::Message && t.row.state == State::Begun)
-    }
-
-    /// A waiting message's place among the agent's waiting messages, from 1: among them the
-    /// sidecar's condition is one (the agent is free), so R4's numbers are its order.
+    /// A waiting message's place among the agent's waiting messages, from 1.
     pub fn place(&self, thing: &ThingId) -> Option<u32> {
-        let waiting = self.rows.iter().filter(|t| t.row.kind == Kind::Message && t.row.state == State::Waiting);
-        waiting.zip(1..).find(|(t, _)| &t.row.thing == thing).map(|(_, n)| n)
-    }
-
-    /// How many messages wait.
-    pub fn waiting_messages(&self) -> u32 {
-        self.rows.iter().filter(|t| t.row.kind == Kind::Message && t.row.state == State::Waiting).count() as u32
+        self.places.get(thing).copied()
     }
 }
 

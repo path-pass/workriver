@@ -441,20 +441,16 @@ fn a_line_places_the_waiting_messages_by_order_number_then_written_number() {
     let places: Vec<_> = [&first, &by_user, &by_worker].iter().map(|m| l.place(&thing(m))).collect();
     assert_eq!(places, [Some(1), Some(2), Some(3)]);
     assert_eq!(l.place(&stop.thing), None, "a stop is not among the messages");
-    assert_eq!(l.rows().first().map(|t| t.row.thing.clone()), Some(stop.thing.clone()), "every row, by R4's numbers: the stop's 200 first");
-    assert_eq!((l.held(), l.waiting_messages()), (None, 3));
-    // The first is begun: the agent is held at it, and the others move up.
+    // The first is begun: it has no place, and the others move up.
     state(&k, &c.x.id, &msg_id(&first, &x), State::Begun, None, None);
     let l = line(&k);
-    assert_eq!(l.held().map(|t| t.row.thing.clone()), Some(thing(&first)));
     assert_eq!([l.place(&thing(&first)), l.place(&thing(&by_user)), l.place(&thing(&by_worker))], [None, Some(1), Some(2)]);
-    assert_eq!(l.waiting_messages(), 2);
-    // Ended rows leave the line.
+    // An ended row has none either.
     state(&k, &c.x.id, &msg_id(&first, &x), State::Effect, None, Some(1));
     let l = line(&k);
-    assert_eq!((l.held(), l.rows().len()), (None, 3));
+    assert_eq!([l.place(&thing(&first)), l.place(&thing(&by_user)), l.place(&thing(&by_worker))], [None, Some(1), Some(2)]);
     let other = k.w.n.b.read(|v| workriver::delivery::line(k.w.n.b, v, &c.y.id)).unwrap();
-    assert!(other.rows().is_empty(), "another agent's line is its own");
+    assert_eq!(other.place(&thing(&by_user)), None, "another agent's line is its own");
 }
 
 // R8 and the closes of a start.
