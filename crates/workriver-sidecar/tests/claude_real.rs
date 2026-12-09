@@ -3839,14 +3839,25 @@ fn counter_s7() -> Vec<Counter> {
 /// multi-select, answered with one label, two labels joined by ", ", a free text, a label; then
 /// a question left open and the turn interrupted. Expected (DOC, the user-input page): one
 /// request with the questions as written; the answers taken; the open one withdrawn.
-fn s8_questions(case: &Case) {
-    let opt = |a: &str, b: &str| json!([{"label": a, "description": "first"}, {"label": b, "description": "second"}]);
-    let qs = json!({"questions": [
+/// Two options of a scripted question.
+fn s8_options(a: &str, b: &str) -> Value {
+    json!([{"label": a, "description": "first"}, {"label": b, "description": "second"}])
+}
+
+/// S8's four scripted questions, the second a multi-select.
+fn s8_four() -> Value {
+    let opt = s8_options;
+    json!([
         {"question": "Q1 colour?", "header": "Colour", "options": opt("Red", "Blue"), "multiSelect": false},
         {"question": "Q2 which parts?", "header": "Parts", "options": opt("A", "B"), "multiSelect": true},
         {"question": "Q3 a name?", "header": "Name", "options": opt("X", "Y"), "multiSelect": false},
         {"question": "Q4 go on?", "header": "Go", "options": opt("Yes", "No"), "multiSelect": false}
-    ]});
+    ])
+}
+
+fn s8_questions(case: &Case) {
+    let opt = s8_options;
+    let qs = json!({"questions": s8_four()});
     let q = Queue::new();
     q.call(tool("toolu_q4", "AskUserQuestion", qs), "DONE FOUR");
     q.push(stream::message(vec![tool("toolu_q1", "AskUserQuestion", json!({"questions": [{"question": "Left open?", "header": "Open", "options": opt("Yes", "No"), "multiSelect": false}]}))])).push(says("AFTER OPEN"));
@@ -3873,11 +3884,11 @@ fn s8_questions(case: &Case) {
     std::thread::sleep(Duration::from_secs(1));
     let cancelled = cancel_of(&c.frames()[from..], &id).is_some();
     c.close(Duration::from_secs(10));
-    case.points(judge_s8(&four, cancelled, res.as_ref()));
+    case.points(judge_s8(&s8_four(), &four, cancelled, res.as_ref()));
     common(case, &r.stream);
 }
 
-fn judge_s8(four: &Asked, cancelled: bool, open: Option<&Value>) -> Vec<Point> {
+fn judge_s8(written: &Value, four: &Asked, cancelled: bool, open: Option<&Value>) -> Vec<Point> {
     let qs = four
         .request
         .pointer("/request/input/questions")
@@ -3896,6 +3907,10 @@ fn judge_s8(four: &Asked, cancelled: bool, open: Option<&Value>) -> Vec<Point> {
                         .and_then(Value::as_bool),
                     true,
                 ),
+            )
+            .part(
+                "each question, header, option and multiSelect as scripted",
+                Seen::eq(Some(Value::Array(qs.clone())), written.clone()),
             ),
         Point::new("the answers are taken: two labels joined, a free text")
             .part(
@@ -3919,7 +3934,7 @@ fn judge_s8(four: &Asked, cancelled: bool, open: Option<&Value>) -> Vec<Point> {
 fn counter_s8() -> Vec<Counter> {
     type B = (Asked, bool, Option<Value>);
     let base = || -> B {
-        let qs = json!({"questions": [{}, {"multiSelect": true}, {}, {}]});
+        let qs = json!({"questions": s8_four()});
         (
             Asked {
                 request: json!({"request": {"input": qs}}),
@@ -3941,13 +3956,31 @@ fn counter_s8() -> Vec<Counter> {
     rows_of(
         "s8",
         base,
-        |b: &B| judge_s8(&b.0, b.1, b.2.as_ref()),
+        |b: &B| judge_s8(&s8_four(), &b.0, b.1, b.2.as_ref()),
         vec![
             ch(
                 "four questions, one a multi-select, come in one request as written",
                 "one request a question",
                 NotFound,
                 |b: &mut B| b.0.request["request"]["input"]["questions"] = json!([{}]),
+            ),
+            ch(
+                "four questions, one a multi-select, come in one request as written",
+                "their texts and choices lost",
+                NotFound,
+                |b: &mut B| {
+                    b.0.request["request"]["input"]["questions"] =
+                        json!([{}, {"multiSelect": true}, {}, {}])
+                },
+            ),
+            ch(
+                "four questions, one a multi-select, come in one request as written",
+                "an option's label changed",
+                NotFound,
+                |b: &mut B| {
+                    b.0.request["request"]["input"]["questions"][2]["options"][1]["label"] =
+                        json!("Z")
+                },
             ),
             ch(
                 "the answers are taken: two labels joined, a free text",
