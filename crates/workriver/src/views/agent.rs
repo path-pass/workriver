@@ -45,10 +45,11 @@ pub fn waiting(b: &Sqlite, view: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, 
         .map(|(row, message)| {
             let m = message.as_ref().map(|m| read.iter().find(|r| &r.id == m).ok_or_else(|| Fault::new(FaultKind::Broken, format!("message {m}, which agent {id} waits on, is not here")))).transpose()?;
             // A message's sender is its author; a `local` row's, its `by`.
-            let sender = match (row.row.kind, m) {
-                (Kind::Message, Some(m)) => author(&m.author),
-                _ => row.row.by.as_ref().map(Sender::code).ok_or_else(|| Fault::new(FaultKind::Broken, format!("delivery {} names no sender", row.row.thing)))?,
-            };
+            let sender = match row.row.kind {
+                Kind::Message => m.map(|m| author(&m.author)),
+                Kind::Answer | Kind::Stop | Kind::Close => row.row.by.as_ref().map(Sender::code),
+            }
+            .ok_or_else(|| Fault::new(FaultKind::Broken, format!("delivery {} names no sender", row.row.thing)))?;
             let first_line = m.map(|m| m.text.lines().next().unwrap_or("").to_string());
             Ok(WaitingRow { row, sender, message, first_line })
         })

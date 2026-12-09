@@ -154,25 +154,38 @@ fn room(path: &Path) -> Result<Disk, String> {
 
 /// Reads this machine every [`STEP`] for as long as the runtime it is spawned on runs, each
 /// reading off the runtime's threads (a filesystem may be slow to answer). A reader that
-/// could not be made is a failed reading, and made again at the next.
+/// could not be made, a reading that panicked, and one that has not answered by a step are
+/// each a failed reading; the reader is made again at the next.
 pub async fn sample(load: Arc<Load>) {
-    let mut reader: Option<Reader> = None;
-    let mut every = tokio::time::interval(STEP);
+    every(load, STEP, |had: Option<Reader>| match had.map_or_else(Reader::new, Ok) {
+        Ok(mut r) => {
+            let read = r.read();
+            (Some(r), read)
+        }
+        Err(why) => (None, Err(why)),
+    })
+    .await
+}
+
+/// One `read` every `step`, given back what the reading before gave back to read with. While
+/// a reading has not answered, each step says so and no other is begun.
+async fn every<S: Send + 'static>(load: Arc<Load>, step: Duration, read: fn(Option<S>) -> (Option<S>, Result<Reading, String>)) {
+    let mut kept: Option<S> = None;
+    let mut every = tokio::time::interval(step);
     every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         every.tick().await;
-        let had = reader.take();
-        let (back, read) = tokio::task::spawn_blocking(move || match had.map_or_else(Reader::new, Ok) {
-            Ok(mut r) => {
-                let read = r.read();
-                (Some(r), read)
+        let had = kept.take();
+        let mut reading = tokio::task::spawn_blocking(move || read(had));
+        let begun = std::time::Instant::now();
+        let (back, got) = loop {
+            tokio::select! {
+                done = &mut reading => break done.unwrap_or_else(|e| (None, Err(format!("a reading of this machine failed: {e}")))),
+                _ = every.tick() => load.took(Err(format!("a reading of this machine has not answered in {} ms", begun.elapsed().as_millis())), now_ms()),
             }
-            Err(why) => (None, Err(why)),
-        })
-        .await
-        .expect("a reading of this machine panicked");
-        reader = back;
-        load.took(read, now_ms());
+        };
+        kept = back;
+        load.took(got, now_ms());
     }
 }
 

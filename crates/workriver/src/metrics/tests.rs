@@ -38,3 +38,26 @@ fn reads_this_machine() {
     assert_eq!(second.disks.first().map(|d| d.path.as_str()), Some(home.as_str()), "{second:?}");
     assert!(second.disks.iter().all(|d| d.total > 0 && d.free <= d.total), "{second:?}");
 }
+
+/// A reading that panics, and one that does not answer, are each said as a failed reading:
+/// the sampler neither ends nor waits in silence (P3-3).
+#[tokio::test]
+async fn a_reading_that_panics_or_does_not_answer_is_said() {
+    let step = Duration::from_millis(20);
+    let panics = Arc::new(Load::default());
+    let run = tokio::spawn(every(Arc::clone(&panics), step, |_: Option<()>| panic!("broken")));
+    tokio::time::sleep(step * 5).await;
+    assert!(panics.samples().1.is_some_and(|why| why.contains("broken")), "{:?}", panics.samples().1);
+    assert!(!run.is_finished(), "the sampler goes on");
+    run.abort();
+    let hangs = Arc::new(Load::default());
+    let run = tokio::spawn(every(Arc::clone(&hangs), step, |_: Option<()>| {
+        std::thread::sleep(Duration::from_millis(400));
+        (None, Ok(reading(None)))
+    }));
+    tokio::time::sleep(step * 5).await;
+    assert!(hangs.samples().1.is_some_and(|why| why.contains("not answered")), "{:?}", hangs.samples().1);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(hangs.samples().0.len(), 1, "its answer, when it comes, is kept");
+    run.abort();
+}
