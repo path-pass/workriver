@@ -3752,7 +3752,6 @@ fn judge_s7(runs: &[(Vec<Value>, String, String, bool)]) -> Vec<Point> {
             .filter(|f| ty(f) == "result")
             .map(|f| s_at(f, "/user_message_uuid"))
             .collect();
-        let _ = one;
         out.push(
             Point::new(format!(
                 "{name}: the second prompt's echo comes after the running turn's result"
@@ -3761,7 +3760,10 @@ fn judge_s7(runs: &[(Vec<Value>, String, String, bool)]) -> Vec<Point> {
         );
         out.push(
             Point::new(format!("{name}: each prompt gets a result of its own"))
-                .part("two results", Seen::eq(Some(results.len()), 2)),
+                .part(
+                    "two results, the first prompt's then the second's",
+                    Seen::eq(Some(results), vec![one.as_str(), two.as_str()]),
+                ),
         );
     }
     out
@@ -3821,6 +3823,12 @@ fn counter_s7() -> Vec<Counter> {
         |b: &mut B| {
             b[1].0.pop();
         },
+    ));
+    changes.push(ch(
+        "priority later: each prompt gets a result of its own",
+        "two results, both the first prompt's",
+        NotFound,
+        |b: &mut B| b[1].0[3] = fr_result("success", false, json!([]), Some("one"), (1, 1)),
     ));
     rows_of("s7", base, |b: &B| judge_s7(b), changes)
 }
