@@ -1142,4 +1142,22 @@ const V2_1_340: &[Entry] = &[
         Found,
         Checked,
     ),
+    // MEASURED live, 2026-12-10, through the wrapper's key, on claude-haiku-5-5 (l0, l1, l2) and
+    // claude-sonnet-5-5 (l4: on the small model two commands meant to be denied both ran, so
+    // the case could not be made there). Run again only by the user's word: each costs prompts.
+    ("l0_preflight", "the live control: another host through the proxy refused, a direct connection killed, the API host let through", Found, Checked),
+    ("l0_preflight", "live preflight: system/init says the key is ANTHROPIC_API_KEY", Found, Checked),
+    ("l0_preflight", "live: the binary the wrapper runs is the version measured", Found, Checked),
+    ("l0_preflight", "live: the model asked for is the one system/init names", Found, Checked),
+    ("l0_preflight", "live: a plain turn completes", Found, Checked),
+    ("l0_preflight", "live, with the rig's three: no host but the API is asked", Found, Checked),
+    ("l1_compare", "live: a plain turn's frames come in the scripted order (S1)", Found, Checked),
+    ("l1_compare", "live: a text block's deltas join to its assistant frame's text (S1)", Found, Checked),
+    ("l1_compare", "live auto: a plain Bash command inside the project runs with no request and no notice (S0b)", Found, Checked),
+    ("l1_compare", "live: after a resume with the guide argument the model answers with the guide's word (S3)", Found, Checked),
+    ("l1_compare", "live, without the rig's three: no host but the API is asked", NotFound, Checked),
+    ("l2_denials", "live auto: a read a deny rule refuses: a permission_denied notice, no request", NotFound, Checked),
+    ("l2_denials", "live auto: at the third denial in a row a can_use_tool request comes", NotFound, Checked),
+    ("l4_classifier", "live auto: a command the classifier allows runs, with no request and no notice", Found, Checked),
+    ("l4_classifier", "live auto: a command the classifier denies: a classifier notice, no request, not run", NotFound, Checked),
 ];
