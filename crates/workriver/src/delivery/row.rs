@@ -33,16 +33,6 @@ impl Kind {
         })
     }
 
-    /// The order number of a kind (delivery.md R4); a message's is its writer's, which chat
-    /// writes with the message.
-    pub fn order_no(self) -> Option<u32> {
-        match self {
-            Kind::Close => Some(100),
-            Kind::Stop => Some(200),
-            Kind::Answer => Some(300),
-            Kind::Message => None,
-        }
-    }
 
 }
 

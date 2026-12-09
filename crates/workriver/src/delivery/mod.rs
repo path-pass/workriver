@@ -163,6 +163,16 @@ impl Order {
             Order::Close => Kind::Close,
         }
     }
+
+    /// Its order number (delivery.md R4). A message's is its writer's, which chat writes with
+    /// the message.
+    pub fn order_no(&self) -> u32 {
+        match self {
+            Order::Close => 100,
+            Order::Stop { .. } => 200,
+            Order::Answer { .. } => 300,
+        }
+    }
 }
 
 /// A stop, a close or an answer, as it is written: for `agent`'s start `generation`.
@@ -242,7 +252,6 @@ impl<B: DeliveryStore + ChatStore + AgentsStore> Deliveries<'_, B> {
             Order::Stop { turn } => (Some(turn), None),
             Order::Close => (None, None),
         };
-        let order_no = kind.order_no().ok_or_else(|| broken(format!("{} {} written as an order", kind.code(), t.thing)))?;
         self.insert(unit, &Delivery {
             kind,
             thing: t.thing.clone(),
@@ -252,7 +261,7 @@ impl<B: DeliveryStore + ChatStore + AgentsStore> Deliveries<'_, B> {
             generation: Some(t.generation),
             turn,
             request,
-            order_no,
+            order_no: t.order.order_no(),
             no: 0,
             state: State::Waiting,
             reason: None,

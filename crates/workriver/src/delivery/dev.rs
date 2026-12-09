@@ -6,7 +6,7 @@ use workriver_unit::Fault;
 
 use super::row::{Kind, Sender, State};
 use super::store::{Delivery, Origin};
-use super::{DeliveryStore, O};
+use super::{DeliveryStore, O, Order};
 use crate::ids::{AgentId, ThingId};
 
 /// The `waiting` messages of `agent`, in the order they are taken.
@@ -23,7 +23,6 @@ pub fn not_ended<B: DeliveryStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -
 /// fixture of a start closed (data.md 6.1: who closed a start is its closes).
 pub fn closed<B: DeliveryStore>(b: &B, unit: &mut B::Unit<'_>, agent: &AgentId, generation: u32, by: Sender) -> Result<ThingId, Fault> {
     let thing = ThingId::new();
-    let order_no = Kind::Close.order_no().unwrap_or_default();
-    b.put(O, unit, &Delivery { kind: Kind::Close, thing: thing.clone(), origin: Origin::Local, by: Some(by), agent: agent.clone(), generation: Some(generation), turn: None, request: None, order_no, no: 0, state: State::Effect, reason: None })?;
+    b.put(O, unit, &Delivery { kind: Kind::Close, thing: thing.clone(), origin: Origin::Local, by: Some(by), agent: agent.clone(), generation: Some(generation), turn: None, request: None, order_no: Order::Close.order_no(), no: 0, state: State::Effect, reason: None })?;
     Ok(thing)
 }
