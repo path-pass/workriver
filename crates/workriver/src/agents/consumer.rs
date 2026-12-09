@@ -56,7 +56,7 @@ struct Entry {
     bound: Option<Binding>,
     /// Frames of the bound connection whose entry waits for a record that is not there (the
     /// first) and those that came after it, in order.
-    held: VecDeque<Decoded<ToDaemon>>,
+    held: VecDeque<ToDaemon>,
     /// The sidecar child it holds, and its generation.
     child: Option<(ChildId, u32)>,
     /// The generation it spawned in its life, whether or not its child still runs.
@@ -525,7 +525,7 @@ impl Consumer {
     }
 
     /// One frame of `id`'s bound connection, in order behind any held.
-    fn frame<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, frame: Decoded<ToDaemon>) -> Result<(), Step>
+    fn frame<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, frame: ToDaemon) -> Result<(), Step>
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
@@ -562,11 +562,13 @@ impl Consumer {
     /// any other exit and in the unit that writes; one after the close is accounted for is
     /// evidence of nothing of the agent, and what it states of a delivery is taken as any
     /// other (R6).
-    fn apply<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, generation: u32, file: &str, frame: &Decoded<ToDaemon>) -> Result<(), Step>
+    fn apply<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, generation: u32, file: &str, frame: &ToDaemon) -> Result<(), Step>
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
-        let seq = seam::position(frame);
+        // sidecar.md 3.5: the position a frame that is an event row moves; none for `hello`,
+        // `head` and `entry`.
+        let seq = frame.seq();
         let Some(a) = ag.b.read(|view| Ok::<_, Error>(ag.b.agent(O, view, id)?))? else { return Ok(()) };
         let left = || Step::Failed(Error::Invalid(format!("a frame of generation {generation} of agent {id}, which is not its present one").into()));
         // permissions.md 7.1 and runtime.md 12.3: whether the row is still of this
@@ -597,14 +599,7 @@ impl Consumer {
         if ag.b.read(|view| Ok::<_, Error>(applied(view)?))? {
             return Ok(());
         }
-        let known = match frame {
-            Decoded::Known(f) => Some(f),
-            Decoded::Unknown { method, .. } => {
-                tracing::info!(agent = %id, method, "a frame the daemon cannot read moves the position only");
-                None
-            }
-        };
-        let statement = known.and_then(seam::statement);
+        let statement = seam::statement(frame);
         ag.b.write(|unit| {
             if applied(B::view(unit))? {
                 return Ok(());
@@ -613,10 +608,8 @@ impl Consumer {
             // What it says of the agent is evidence only before that generation's close is
             // accounted for (permissions.md 7.1); an `entry` is taken whatever start made it,
             // and R6 alone answers it.
-            if let Some(f) = known
-                && !ag.row(B::view(unit), id)?.accounted()
-            {
-                ag.rule_in(unit, id, generation, f)?;
+            if !ag.row(B::view(unit), id)?.accounted() {
+                ag.rule_in(unit, id, generation, frame)?;
             }
             if let Some(st) = &statement {
                 ag.delivery.stated(unit, id, st)?;

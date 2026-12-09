@@ -523,7 +523,6 @@ fn the_fixture_frames_drive_a_real_sidecar() {
     // A new generation's position is 0 (3.5); the fixture's `events` names another.
     d.send(&FromDaemon::Events { after: 0 });
     up(&mut d);
-    d.send_text(&fixture("unknown", "from_daemon_unknown_method"));
     d.send_text(&fixture("give", "unknown_kind"));
     assert_eq!(ended(&mut d, "order:o20"), "not_done:cannot_read");
     d.send_text(&fixture("from_daemon", "give"));
@@ -864,20 +863,28 @@ fn a_tool_row_holds_its_process_as_the_loop_read_it() {
     assert!(!d.frames().iter().any(|f| f.encode().contains("\"sid\"")));
 }
 
-/// A refusal this version cannot read whole is still a refusal: the sidecar closes (3.2).
-fn a_refusal_it_cannot_read_whole_closes_the_real_sidecar() {
-    let fixture = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/__fixtures__/frames/unknown/from_daemon_refused_unreadable.json")).unwrap();
+/// A frame of the data service that does not decode is a program error (3.2): the sidecar
+/// says so in one line of its log and ends the connection as a lost one, reading nothing after
+/// it, and connects again. What came after it on that connection is not acted on: a `give`
+/// whose outer part does not parse makes no entry, and the prompt sent behind it none either.
+fn a_frame_that_does_not_decode_ends_the_connection_of_the_real_sidecar() {
+    let fixture = |name: &str| std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/__fixtures__/frames/undecodable").join(format!("{name}.json"))).unwrap();
     let mut d = Daemon::start(TOKEN);
     let i = Instance::new(1, &d.url);
     let mut child = i.spawn(None);
     bind(&mut d, vec![]);
     up(&mut d);
-    d.send_text(&fixture);
-    d.close();
+    d.send_text(&fixture("from_daemon_give_outer_part_missing"));
+    d.send(&FromDaemon::Give { deliveries: vec![prompt("prompt:m1/human", 1, "quick")] });
+    assert!(d.wait(WAIT, |g| matches!(g, Got::Closed(1))).is_some(), "the connection ended");
+    assert!(d.wait(WAIT, |g| matches!(g, Got::Frame(2, f) if matches!(**f, ToDaemon::Hello(_)))).is_some(), "it connected again: {:?}", d.log);
+    let log = std::fs::read_to_string(i.dir.join("sidecar.log")).unwrap();
+    assert_eq!(log.matches("a frame of the data service does not decode").count(), 1, "{log}");
+    assert_eq!(kept(&i.file(), "prompt:m9/human"), None, "the frame that does not decode makes no entry");
+    assert_eq!(kept(&i.file(), "prompt:m1/human"), None, "nothing after it on that connection is read");
+    assert!(!d.frames().iter().any(|f| matches!(f, ToDaemon::Entry(_))), "nothing stated: {:?}", d.log);
+    d.send(&FromDaemon::Refused { reason: "protocol".into() });
     assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
-    assert!(i.rows().iter().any(|r| r.kind == "closed"));
-    d.drain();
-    assert_eq!(d.connections(), 1, "it connected again");
 }
 
 /// A test daemon that is dropped stops listening, and its thread ends.
@@ -1552,7 +1559,7 @@ fn main() {
         ("a_harness_that_closes_its_input_is_ended", a_harness_that_closes_its_input_is_ended),
         ("a_sidecar_started_with_sigchld_ignored_holds_its_harness", a_sidecar_started_with_sigchld_ignored_holds_its_harness),
         ("a_tool_row_holds_its_process_as_the_loop_read_it", a_tool_row_holds_its_process_as_the_loop_read_it),
-        ("a_refusal_it_cannot_read_whole_closes_the_real_sidecar", a_refusal_it_cannot_read_whole_closes_the_real_sidecar),
+        ("a_frame_that_does_not_decode_ends_the_connection_of_the_real_sidecar", a_frame_that_does_not_decode_ends_the_connection_of_the_real_sidecar),
         ("a_dropped_test_daemon_listens_no_more", a_dropped_test_daemon_listens_no_more),
         ("a_failing_test_leaves_no_process_behind", a_failing_test_leaves_no_process_behind),
         ("a_guard_never_ends_a_process_it_only_remembers", a_guard_never_ends_a_process_it_only_remembers),

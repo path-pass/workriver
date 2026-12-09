@@ -20,7 +20,7 @@ use workriver::ids::{AgentId, MessageId, ThingId};
 use workriver_chat::{Recipient, Who};
 use workriver_sidecar::core::{Effect, Input};
 use workriver_sidecar::file::EntryWrite;
-use workriver_sidecar::protocol::{self as p, Decoded, FromDaemon, ToDaemon};
+use workriver_sidecar::protocol::{self as p, FromDaemon, ToDaemon};
 use workriver_sidecar::testing::Rig;
 use workriver_store::Sqlite;
 use workriver_unit::Backend;
@@ -447,7 +447,7 @@ impl T {
             for f in &car.r.sent[car.seen..] {
                 let e = match f {
                     ToDaemon::Hello(h) => Event::Connected { conn, agent: a.clone(), generation: car.g, hello: Box::new(h.clone()) },
-                    f => Event::Frame { conn, frame: Decoded::Known(f.clone()) },
+                    f => Event::Frame { conn, frame: f.clone() },
                 };
                 self.queue.borrow_mut().push_back(e);
             }

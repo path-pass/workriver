@@ -43,9 +43,42 @@ use workriver_unit::Backend;
 const LOOK: Duration = Duration::from_secs(1);
 const BOUND: Duration = Duration::from_secs(10);
 
+/// What this process's daemon logged of its sidecars' connections, at info and above: a case
+/// reads the line a path of the entry is to write.
+static CONNECTION_LOG: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+
+/// The writer of [`CONNECTION_LOG`].
+struct ConnectionLog;
+
+impl std::io::Write for ConnectionLog {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        CONNECTION_LOG.lock().unwrap_or_else(PoisonError::into_inner).extend_from_slice(b);
+        Ok(b.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// [`CONNECTION_LOG`] as text.
+fn connection_log() -> String {
+    String::from_utf8_lossy(&CONNECTION_LOG.lock().unwrap_or_else(PoisonError::into_inner)).into_owned()
+}
+
 fn main() {
-    // `RUST_LOG` shows what the daemon logs (its failures among it), on standard error.
-    let _ = tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env()).with_writer(std::io::stderr).try_init();
+    // `RUST_LOG` shows what the daemon logs (its failures among it), on standard error; what
+    // it logs of its sidecars' connections is kept too (`CONNECTION_LOG`).
+    {
+        use tracing_subscriber::Layer as _;
+        use tracing_subscriber::layer::SubscriberExt as _;
+        use tracing_subscriber::util::SubscriberInitExt as _;
+        let connections = tracing_subscriber::filter::Targets::new().with_target("workriver::agents::sidecars::connection", tracing_subscriber::filter::LevelFilter::INFO);
+        let _ = tracing_subscriber::registry()
+            .with(tracing_subscriber::fmt::layer().with_writer(std::io::stderr).with_filter(tracing_subscriber::EnvFilter::from_default_env()))
+            .with(tracing_subscriber::fmt::layer().with_ansi(false).with_writer(|| ConnectionLog).with_filter(connections))
+            .try_init();
+    }
     let args: Vec<String> = std::env::args().collect();
     let code = match args.get(1).map(String::as_str) {
         Some("--fake-harness") => {
@@ -2629,6 +2662,32 @@ fn frame_panic_ends_the_connection() {
     std::fs::remove_file(&hold).unwrap();
 }
 
+/// A sidecar's frame that does not decode is a program error (sidecar.md 3.2): the entry logs
+/// one line and closes the connection, and nothing of it, nor of what came after it, is
+/// applied: the binding ends as any connection's end does (the row lost), the `stopped` sent
+/// behind it is not read, and the position does not move.
+fn a_frame_that_does_not_decode_ends_the_connection() {
+    let fixture = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../workriver-sidecar/tests/__fixtures__/frames/undecodable/to_daemon_unknown_state.json")).unwrap();
+    let hold_dir = tempfile::tempdir().unwrap();
+    let hold = hold_dir.path().join("hold");
+    let mut c = Case::lead(Opts { hold: Some(hold.clone()), ..Opts::default() });
+    std::fs::write(&hold, "").unwrap();
+    let x = c.start_x_held();
+    let mut w = Ws::connect(c.port, &c.sidecar_token(&x));
+    w.bind(&x, c.agent(&x).generation);
+    c.until("x bound", || c.state(&x) == AgentState::Idle);
+    let line = "a sidecar's frame does not decode: its connection is closed";
+    let logged = connection_log().matches(line).count();
+    assert!(w.send(fixture));
+    assert!(w.send(json!({"jsonrpc": "2.0", "method": "stopped", "params": {"seq": 82, "reason": "after it"}}).to_string()));
+    assert!(w.closed_within(BOUND), "the socket closes");
+    c.until("its end told: the row lost", || c.state(&x) == AgentState::Lost);
+    c.holds("the frame after it not read", || c.state(&x) == AgentState::Lost);
+    assert_eq!(c.count(&format!("SELECT count(*) FROM agent_position WHERE agent_id = '{x}' AND seq > 1")), 0, "no position moved past the bound one");
+    assert_eq!(connection_log().matches(line).count(), logged + 1, "one line: {}", connection_log());
+    std::fs::remove_file(&hold).unwrap();
+}
+
 /// Y3: at a hang-up the writer has 2 s from that moment to write what was published, then it
 /// is cut: a peer that reads nothing does not hold the end up.
 fn hang_up_writes_out_within_its_bound() {
@@ -4819,7 +4878,7 @@ fn h3() {
     none_left();
 }
 
-const CASES: &[(&str, fn())] = &[("e1", e1), ("e1s", e1s), ("e2", e2), ("e3", e3), ("e3a", e3a), ("e3b", e3b), ("e4", e4), ("e5", e5), ("r1", r1), ("r3", r3), ("a1", a1), ("c1", c1), ("c2", c2), ("k1", k1), ("l1", l1), ("r2", r2), ("k1x", k1x), ("k2", k2), ("k3", k3), ("k4", k4), ("b1", b1), ("b2", b2), ("s1", s1), ("s2", s2), ("l2", l2), ("l3", l3), ("w1", l4), ("a2", a2), ("a3", a3), ("a4", a4), ("private_data", private_data), ("auto_reaping", auto_reaping), ("sentinel_fd", sentinel_fd), ("refused_then_closed", refused_then_closed), ("ends_under_backpressure", ends_under_backpressure), ("store_fault_is_not_refused", store_fault_is_not_refused), ("taken_port", taken_port), ("frame_panic_ends_the_connection", frame_panic_ends_the_connection), ("hang_up_writes_out_within_its_bound", hang_up_writes_out_within_its_bound), ("deadline_kill_not_now", deadline_kill_not_now), ("harness_keeps_the_callers_mask", harness_keeps_the_callers_mask), ("hang_up_bound_while_a_frame_is_read", hang_up_bound_while_a_frame_is_read), ("sentinel_above_the_limit", sentinel_above_the_limit), ("cleanup_without_identities", cleanup_without_identities), ("w8", daemon_hands_no_marker_on), ("n1", n1), ("t7", t7), ("lock_link", lock_link), ("lock_hardlink", lock_hardlink), ("g1", g1), ("g2", g2), ("harness_left", harness_left), ("w2", w2), ("w4", w4), ("w5", w5), ("v1", v1), ("v2", v2), ("v4", v4), ("v6", v6), ("v7", v7), ("v10", v10), ("w6", w6), ("w7", w7), ("v3", v3), ("u1", u1), ("u2", u2), ("u3", u3), ("v5", v5), ("v9", v9), ("u4", u4), ("v8", v8), ("v5b", v5b), ("h1", h1), ("h2", h2), ("h3", h3)];
+const CASES: &[(&str, fn())] = &[("e1", e1), ("e1s", e1s), ("e2", e2), ("e3", e3), ("e3a", e3a), ("e3b", e3b), ("e4", e4), ("e5", e5), ("r1", r1), ("r3", r3), ("a1", a1), ("c1", c1), ("c2", c2), ("k1", k1), ("l1", l1), ("r2", r2), ("k1x", k1x), ("k2", k2), ("k3", k3), ("k4", k4), ("b1", b1), ("b2", b2), ("s1", s1), ("s2", s2), ("l2", l2), ("l3", l3), ("w1", l4), ("a2", a2), ("a3", a3), ("a4", a4), ("private_data", private_data), ("auto_reaping", auto_reaping), ("sentinel_fd", sentinel_fd), ("refused_then_closed", refused_then_closed), ("ends_under_backpressure", ends_under_backpressure), ("store_fault_is_not_refused", store_fault_is_not_refused), ("taken_port", taken_port), ("frame_panic_ends_the_connection", frame_panic_ends_the_connection), ("a_frame_that_does_not_decode_ends_the_connection", a_frame_that_does_not_decode_ends_the_connection), ("hang_up_writes_out_within_its_bound", hang_up_writes_out_within_its_bound), ("deadline_kill_not_now", deadline_kill_not_now), ("harness_keeps_the_callers_mask", harness_keeps_the_callers_mask), ("hang_up_bound_while_a_frame_is_read", hang_up_bound_while_a_frame_is_read), ("sentinel_above_the_limit", sentinel_above_the_limit), ("cleanup_without_identities", cleanup_without_identities), ("w8", daemon_hands_no_marker_on), ("n1", n1), ("t7", t7), ("lock_link", lock_link), ("lock_hardlink", lock_hardlink), ("g1", g1), ("g2", g2), ("harness_left", harness_left), ("w2", w2), ("w4", w4), ("w5", w5), ("v1", v1), ("v2", v2), ("v4", v4), ("v6", v6), ("v7", v7), ("v10", v10), ("w6", w6), ("w7", w7), ("v3", v3), ("u1", u1), ("u2", u2), ("u3", u3), ("v5", v5), ("v9", v9), ("u4", u4), ("v8", v8), ("v5b", v5b), ("h1", h1), ("h2", h2), ("h3", h3)];
 
 fn cases(args: &[String]) -> i32 {
     let filters: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();

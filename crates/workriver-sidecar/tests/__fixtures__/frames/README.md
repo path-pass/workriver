@@ -5,10 +5,9 @@ sidecar's (`crates/workriver-sidecar/tests/frames.rs`) and the daemon's.
 - `to_daemon/`: what a sidecar sends. Each decodes as a known frame and encodes back to the
   same JSON.
 - `from_daemon/`: what a daemon sends. The same.
-- `unknown/`: what a side does not know, and must still handle by 3.2's table: a
-  `to_daemon_*` decodes as unknown with its `seq` (the daemon moves its position past it); a
-  `from_daemon_*` is ignored (unknown method), read with the unknown field ignored, or, for
-  a `refused` whose reason is not text, read as a refusal all the same.
+- `undecodable/`: frames of no build of this protocol (a method or a value it does not
+  have, a `refused` whose reason is not text, a `give` whose outer part does not parse):
+  each does not decode on its side (3.2), and a side that meets one ends its connection.
 - `give/` and `entry/`: the rule of reading of the delivery frames (3.4): a delivery of a
   kind this build does not have, and one with fields it does not have, are read as they
   came (their entry ends `not_done`, `cannot_read` in the core, never the frame); an entry

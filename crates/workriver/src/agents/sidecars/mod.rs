@@ -37,7 +37,7 @@ use axum::extract::ws::WebSocket;
 use workriver_sidecar::dir::{self, Policy};
 use workriver_sidecar::host::lock;
 use workriver_sidecar::launch::{self as wl, HarnessFile};
-use workriver_sidecar::protocol::{Decoded, FromDaemon, ToDaemon};
+use workriver_sidecar::protocol::{FromDaemon, ToDaemon};
 
 use super::runtime::{ActionId, ChildId, Conn, Event, Fail, Killed, Launch, Observed, Runtime, Seen, SweepTarget};
 use super::daemon::Handle;
@@ -125,7 +125,7 @@ pub struct Settings {
 
 /// How a frame of a connection becomes an event of the queue: the entry's authentication
 /// (`Agents::frame`, permissions.md 7.1), with why when it refuses.
-pub type Authenticate = Box<dyn Fn(Conn, Decoded<ToDaemon>) -> Result<Event, String> + Send + Sync>;
+pub type Authenticate = Box<dyn Fn(Conn, ToDaemon) -> Result<Event, String> + Send + Sync>;
 
 /// A runtime the entry can hand a sidecar's socket to: the real one, or one of a test that
 /// stands on it.

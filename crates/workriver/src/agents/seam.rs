@@ -3,7 +3,7 @@
 //! written as the item a `give` carries ([`given`]). Nothing here decides a delivery's
 //! state: the sidecar states it, and the delivery module records it (delivery.md R6).
 
-use workriver_sidecar::protocol::{self as p, Decoded, ToDaemon};
+use workriver_sidecar::protocol::{self as p, ToDaemon};
 
 use super::runtime::{CloseOutcome, Process};
 use crate::delivery::{Answer, Given, State, Statement, What};
@@ -25,16 +25,6 @@ pub fn statement(frame: &ToDaemon) -> Option<Statement> {
         }
     };
     Some(Statement { id: e.id.clone(), state, reason: e.reason.clone(), generation: e.generation, turn: e.turn })
-}
-
-/// The event position a frame moves (sidecar.md 3.5): its `seq`, for a frame that is an event
-/// row; none for `hello`, `head` and `entry`. A frame the daemon cannot read moves it past
-/// the `seq` it carries.
-pub fn position(frame: &Decoded<ToDaemon>) -> Option<u64> {
-    match frame {
-        Decoded::Known(f) => f.seq(),
-        Decoded::Unknown { seq, .. } => *seq,
-    }
 }
 
 /// A close's outcome as the frame carries it, in `agents`' terms.

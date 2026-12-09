@@ -1,16 +1,10 @@
 //! The frames between a sidecar and its daemon (sidecar.md 3.2 to 3.4), version 2.
 //!
 //! Every frame is one JSON-RPC 2.0 notification in a text frame: `{"jsonrpc":"2.0",
-//! "method":…,"params":…}`. No frame has an id and none is answered. **[one-way]**: a sidecar
-//! outlives its daemon's upgrade, so what is written here, and what each side does with
-//! what it does not know (3.2), is read by binaries of other versions. A new field, method,
-//! kind of request or value of an enumeration does not change [`PROTOCOL`]; only a change
-//! in the meaning of something existing does.
-//!
-//! Both sides decode with a rule for what they do not know: an unknown field is ignored
-//! (serde's default); an unknown method, or a known one with a value this version cannot
-//! read, decodes as `Unknown` with the `seq` its params carry, so the daemon can move its
-//! position past it (3.2).
+//! "method":…,"params":…}`. No frame has an id and none is answered. A difference of builds
+//! is [`PROTOCOL`]'s, refused at `hello` (3.2): a field a side does not know is ignored
+//! (serde's default), and a frame that does not decode is a program error, which each side
+//! meets by ending its connection.
 //!
 //! **The rule of reading the delivery frames** (sidecar.md 3.2 and 3.4): no frame's struct
 //! refuses a field it does not know (none has `deny_unknown_fields`). A delivery of a `give`
@@ -305,10 +299,9 @@ impl ToDaemon {
         frame(self)
     }
 
-    /// What the daemon reads (3.2): a frame it knows, or `Unknown` with the `seq` the
-    /// params carry, which it moves its position past.
-    pub fn decode(text: &str) -> Decoded<ToDaemon> {
-        decode(text)
+    /// The frame `text` is; an error for one that does not decode (3.2).
+    pub fn decode(text: &str) -> Result<ToDaemon, serde_json::Error> {
+        serde_json::from_str(text)
     }
 }
 
@@ -331,32 +324,10 @@ impl FromDaemon {
         frame(self)
     }
 
-    /// What the sidecar reads; an unknown method decodes as `Unknown`. `refused` is read
-    /// leniently: whatever its `reason` is, the frame is a refusal (3.2): a refusal this
-    /// version cannot read whole is still carried out.
-    pub fn decode(text: &str) -> Decoded<FromDaemon> {
-        let Ok(v) = serde_json::from_str::<Value>(text) else {
-            return Decoded::Unknown { method: None, seq: None };
-        };
-        if v.get("method").and_then(Value::as_str) == Some("refused") {
-            let reason = match v.pointer("/params/reason") {
-                Some(Value::String(r)) => r.clone(),
-                Some(other) => other.to_string(),
-                None => String::new(),
-            };
-            return Decoded::Known(FromDaemon::Refused { reason });
-        }
-        decode_value(v)
+    /// The frame `text` is; an error for one that does not decode (3.2).
+    pub fn decode(text: &str) -> Result<FromDaemon, serde_json::Error> {
+        serde_json::from_str(text)
     }
-}
-
-/// A frame as a side reads it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Decoded<T> {
-    Known(T),
-    /// A method this version does not know, or a known one it cannot read: the method if
-    /// there was one, and the `seq` its params carry.
-    Unknown { method: Option<String>, seq: Option<u64> },
 }
 
 fn frame<T: Serialize>(t: &T) -> String {
@@ -365,21 +336,4 @@ fn frame<T: Serialize>(t: &T) -> String {
         m.insert("jsonrpc".into(), json!("2.0"));
     }
     v.to_string()
-}
-
-fn decode<T: for<'de> Deserialize<'de>>(text: &str) -> Decoded<T> {
-    match serde_json::from_str::<Value>(text) {
-        Ok(v) => decode_value(v),
-        Err(_) => Decoded::Unknown { method: None, seq: None },
-    }
-}
-
-fn decode_value<T: for<'de> Deserialize<'de>>(v: Value) -> Decoded<T> {
-    let method = v.get("method").and_then(Value::as_str).map(str::to_owned);
-    let seq = v.pointer("/params/seq").and_then(Value::as_u64);
-    // `jsonrpc` is not a field of the enum: serde ignores it with the other unknown fields.
-    match serde_json::from_value::<T>(v) {
-        Ok(t) => Decoded::Known(t),
-        Err(_) => Decoded::Unknown { method, seq },
-    }
 }

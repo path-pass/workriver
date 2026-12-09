@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use axum::extract::ws::{Message, WebSocket};
 use futures_util::{SinkExt, StreamExt};
 use tokio::sync::{Notify, mpsc};
-use workriver_sidecar::protocol::{Decoded, FromDaemon, ToDaemon};
+use workriver_sidecar::protocol::{FromDaemon, ToDaemon};
 
 use super::{Authenticate, Sidecars, lock};
 use crate::agents::runtime::{Conn, Event};
@@ -176,8 +176,16 @@ impl Sidecars {
                 // A ping or a pong: something was received.
                 _ => continue,
             };
-            let frame = ToDaemon::decode(text.as_str());
-            if !hello && !matches!(frame, Decoded::Known(ToDaemon::Hello(_))) {
+            let frame = match ToDaemon::decode(text.as_str()) {
+                Ok(f) => f,
+                Err(e) => {
+                    // A program error (sidecar.md 3.2): logged where, not what (the error's
+                    // text may quote the frame); nothing of it is applied.
+                    tracing::warn!(?conn, class = ?e.classify(), column = e.column(), "a sidecar's frame does not decode: its connection is closed");
+                    break How::WriteOut;
+                }
+            };
+            if !hello && !matches!(frame, ToDaemon::Hello(_)) {
                 tracing::info!(?conn, "a sidecar's first frame is not hello: its connection is closed");
                 break How::WriteOut;
             }

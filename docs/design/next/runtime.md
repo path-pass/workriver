@@ -1007,7 +1007,7 @@ a value is an order and a report** ([services.md](services.md) 6.2); `sweep` and
 
 | An event of the one queue (12.1 item 4) | From |
 |---|---|
-| `Connected`, `Frame` | A sidecar's frames, passed up by its machine service; the entry makes them from an authenticated connection. The frames are the sidecar crate's protocol types (sidecar.md 3.3, 3.4). **As the data service has them they are under `/api/v1/` and follow its rule: additions only, what is not known is ignored** ([services.md](services.md) section 2) |
+| `Connected`, `Frame` | A sidecar's frames, passed up by its machine service; the entry makes them from an authenticated connection. The frames are the sidecar crate's protocol types (sidecar.md 3.3, 3.4). **As the data service has them they are under `/api/v1/` and follow its rule: a field that is not known is ignored, another protocol is refused at `hello`, and a frame that does not decode ends its connection** ([services.md](services.md) section 2; [sidecar.md](sidecar.md) 3.2) |
 | `Disconnected` | The machine service: that a sidecar's connection to it ended (a snapshot) |
 | `ChildExited`, and a look's answer | The machine service's observation of a start |
 | `Swept`, and every other order's outcome | The machine service's report, by the order's id |

@@ -8,7 +8,7 @@ use common::*;
 use serde_json::json;
 use workriver_sidecar::core::{EXIT_UNAUTHORIZED, Effect, Input, MINUTE, Retry, Timer, WINDOW};
 use workriver_sidecar::file::{EntryKind, EntryWrite, Reader, Tx};
-use workriver_sidecar::protocol::{CloseOutcome, Decoded, FromDaemon, Given, Live, Settled, ToDaemon, TurnHow};
+use workriver_sidecar::protocol::{CloseOutcome, FromDaemon, Given, Live, Settled, ToDaemon, TurnHow};
 
 const M1: &str = "prompt:m1/human";
 const M2: &str = "prompt:m2/human";
@@ -109,19 +109,6 @@ fn runs(r: &mut Rig, h: &str, id: &str) {
     r.harness(json!({"t": "ended", "turn": h, "how": "completed"}));
 }
 
-trait Known {
-    fn known(self) -> Option<FromDaemon>;
-}
-
-impl Known for Decoded<FromDaemon> {
-    fn known(self) -> Option<FromDaemon> {
-        match self {
-            Decoded::Known(f) => Some(f),
-            Decoded::Unknown { .. } => None,
-        }
-    }
-}
-
 // ---- a `give` (delivery.md R3; sidecar.md 3.4) ------------------------------------------
 
 /// N1.
@@ -191,12 +178,12 @@ fn a_delivery_of_a_kind_this_build_does_not_know_ends_cannot_read() {
     let text = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/__fixtures__/frames/give/unknown_kind.json")).unwrap();
     let mut r = Rig::new(2);
     r.up();
-    r.frame(FromDaemon::decode(&text).known().unwrap());
+    r.frame(FromDaemon::decode(&text).unwrap());
     assert_eq!(r.states("order:o20"), vec!["not_done:cannot_read"]);
     // The file keeps the four kinds it has: an unknown kind has no entry, and is stated so
     // each time it is given.
     assert_eq!(r.kept("order:o20"), None);
-    r.frame(FromDaemon::decode(&text).known().unwrap());
+    r.frame(FromDaemon::decode(&text).unwrap());
     assert_eq!(r.states("order:o20"), vec!["not_done:cannot_read", "not_done:cannot_read"]);
     // A known kind whose `what` is another's, or not what its kind reads.
     r.give(vec![given("order:x", "stop", json!({"rewind": {"to": 3}}), 200, 0), given("order:y", "stop", json!({"close": {"generation": 2}}), 200, 0)]);

@@ -8,7 +8,7 @@
 
 use std::fmt;
 
-use workriver_sidecar::protocol::{Decoded, FromDaemon, Hello, ToDaemon};
+use workriver_sidecar::protocol::{FromDaemon, Hello, ToDaemon};
 
 use crate::access::Role;
 use crate::ids::{AgentId, IntentId, ProjectId, ThingId};
@@ -342,9 +342,8 @@ pub enum Event {
     /// A sidecar said `hello` on `conn`; its agent and generation are its token's, as the
     /// entry authenticated it, never the frame's word.
     Connected { conn: Conn, agent: AgentId, generation: u32, hello: Box<Hello> },
-    /// A frame that came on `conn` after its `hello`, as the daemon decodes it (sidecar.md
-    /// 3.2). Whose it is, is the binding's.
-    Frame { conn: Conn, frame: Decoded<ToDaemon> },
+    /// A frame that came on `conn` after its `hello`. Whose it is, is the binding's.
+    Frame { conn: Conn, frame: ToDaemon },
     Disconnected { conn: Conn },
     /// A sidecar child this daemon spawned exited.
     ChildExited { agent: AgentId, child: ChildId, generation: u32, error: Option<String> },

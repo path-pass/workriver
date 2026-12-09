@@ -62,7 +62,7 @@ pub use store::{Agent, AgentState, By, Harness, Position, Reminder, Start};
 
 use store::{Own, Port};
 use workriver_chat::{Chat, ChatStore};
-use workriver_sidecar::protocol::{Decoded, ToDaemon};
+use workriver_sidecar::protocol::ToDaemon;
 use workriver_unit::{Backend, Fault, FaultKind, Read};
 
 use crate::access::chat::{self as access_chat, Channel, Place, PlaceFacts, Recipient, Scope};
@@ -1049,13 +1049,21 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     /// event for the daemon's queue: a `Connected` names the token's agent and generation. It
     /// applies nothing: the consumer does, in the order the frames arrived. A frame that does
     /// not authenticate is refused, with why.
-    pub fn frame(&self, c: &Caller<'_, B>, conn: Conn, frame: Decoded<ToDaemon>) -> Result<(AgentId, Event), Error> {
+    pub fn frame(&self, c: &Caller<'_, B>, conn: Conn, frame: ToDaemon) -> Result<(AgentId, Event), Error> {
         let action = match &frame {
-            Decoded::Known(ToDaemon::Hello(_)) => Action::SidecarHello,
-            Decoded::Known(ToDaemon::Entry(_)) => Action::SidecarEntry,
-            Decoded::Known(ToDaemon::TurnEnded { .. }) => Action::SidecarTurnEnded,
-            Decoded::Known(ToDaemon::Closed { .. }) => Action::SidecarClosed,
-            Decoded::Known(_) | Decoded::Unknown { .. } => Action::SidecarState,
+            ToDaemon::Hello(_) => Action::SidecarHello,
+            ToDaemon::Entry(_) => Action::SidecarEntry,
+            ToDaemon::TurnEnded { .. } => Action::SidecarTurnEnded,
+            ToDaemon::Closed { .. } => Action::SidecarClosed,
+            ToDaemon::State { .. }
+            | ToDaemon::Stopped { .. }
+            | ToDaemon::Unusable { .. }
+            | ToDaemon::Usable { .. }
+            | ToDaemon::PendingAdded(_)
+            | ToDaemon::PendingSettled { .. }
+            | ToDaemon::Notice { .. }
+            | ToDaemon::Compacted { .. }
+            | ToDaemon::Head { .. } => Action::SidecarState,
         };
         let (agent, generation) = self.b.read(|view| {
             let p = c.principal(view)?;
@@ -1065,7 +1073,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
             Ok::<_, Error>((agent, generation))
         })?;
         let event = match frame {
-            Decoded::Known(ToDaemon::Hello(hello)) => Event::Connected { conn, agent: agent.clone(), generation, hello: Box::new(hello) },
+            ToDaemon::Hello(hello) => Event::Connected { conn, agent: agent.clone(), generation, hello: Box::new(hello) },
             // Whose a frame is, is the binding's: the consumer's map of connections.
             frame => Event::Frame { conn, frame },
         };

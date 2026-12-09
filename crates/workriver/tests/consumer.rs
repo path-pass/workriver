@@ -19,7 +19,7 @@ use workriver::delivery::{self, Order, State, reason};
 use workriver::ids::{AgentId, ThingId};
 use workriver_chat::{Recipient, Who};
 use workriver_sidecar::core::Input;
-use workriver_sidecar::protocol::{self as p, Decoded, ToDaemon};
+use workriver_sidecar::protocol::{self as p, ToDaemon};
 use workriver_unit::Backend;
 
 // ---- frame → entry → row: one case per row of delivery.md 5.1 ------------------------------
@@ -98,7 +98,7 @@ fn a_frame_below_the_position_changes_nothing_and_the_position_moves_with_each_e
     let conn = t.consumer.borrow().bound(&t.x()).unwrap().0;
     let again: Vec<ToDaemon> = t.rig(&t.x(), |r| r.sent.iter().filter(|f| f.seq().is_some()).cloned().collect());
     for f in again {
-        t.tell(Event::Frame { conn, frame: Decoded::Known(f) });
+        t.tell(Event::Frame { conn, frame: f });
     }
     t.run();
     assert_eq!(t.state(&m).0, State::Effect);
@@ -118,21 +118,10 @@ fn a_frame_of_a_superseded_connection_changes_nothing() {
     assert_ne!(old, new);
     let m = message(&t, "one");
     let action = t.row(&m).action();
-    t.tell(Event::Frame { conn: old, frame: Decoded::Known(ended(action, p::EntryResult::NotDone, Some(reason::REFUSED), None)) });
+    t.tell(Event::Frame { conn: old, frame: ended(action, p::EntryResult::NotDone, Some(reason::REFUSED), None) });
     t.run();
     assert_eq!(t.state(&m).0, State::Begun, "a frame of the old connection is no report");
     assert_eq!(t.consumer.borrow().bound(&t.x()).unwrap().0, new);
-}
-
-#[test]
-fn an_unknown_frame_moves_the_position_only() {
-    let t = up();
-    let conn = t.consumer.borrow().bound(&t.x()).unwrap().0;
-    let at = t.position(&t.x()).map_or(0, |p| p.1);
-    t.tell(Event::Frame { conn, frame: Decoded::Unknown { method: Some("later".into()), seq: Some(at + 1) } });
-    t.run();
-    assert_eq!(t.position(&t.x()), Some((1, at + 1)));
-    t.no_failures();
 }
 
 // ---- one test per kind, from its post to its end -----------------------------------------
@@ -599,7 +588,7 @@ fn a_live_frame_of_a_generation_the_row_has_left_changes_nothing() {
     // The store's row moves on to generation 2 while the frame of generation 1 is on its way.
     t.k.w.n.raw().execute("UPDATE agent SET generation = 2, state = 'starting' WHERE id = ?1", [x.as_str()]).unwrap();
     let conn = t.consumer.borrow().bound(&x).unwrap().0;
-    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::Frame { conn, frame: Decoded::Known(ended(t.row(&m).action(), p::EntryResult::Effect, None, Some(1))) });
+    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::Frame { conn, frame: ended(t.row(&m).action(), p::EntryResult::Effect, None, Some(1)) });
     assert!(!h.failures.is_empty(), "refused in its unit");
     assert_eq!(t.state(&m).0, State::Waiting, "nothing is stated by a generation the row has left");
     assert_eq!(t.position(&x), at);
@@ -723,7 +712,7 @@ fn unusable_and_usable_set_and_empty_the_fact_and_leave_the_state() {
     let x = t.x();
     let conn = t.consumer.borrow().bound(&x).unwrap().0;
     let before = t.agent(&x);
-    let frame = |f: ToDaemon| t.handle(Event::Frame { conn, frame: Decoded::Known(f) });
+    let frame = |f: ToDaemon| t.handle(Event::Frame { conn, frame: f });
     frame(ToDaemon::Unusable { seq: 100, reason: "sign_in".into(), text: Some("expired".into()) });
     let a = t.agent(&x);
     assert_eq!((a.state, a.state_since, a.unusable_reason.as_deref()), (before.state, before.state_since, Some("sign_in")));
@@ -869,7 +858,7 @@ fn an_entry_after_its_start_s_close_is_accounted_is_taken_and_an_ended_row_takes
     let conn = t.consumer.borrow().bound(&x).expect("the binding stands until its connection's end is consumed").0;
     let before = t.state(&m);
     assert!(before.0.ended(), "the close ended what was begun with no evidence");
-    t.handle(Event::Frame { conn, frame: Decoded::Known(ended(t.row(&m).action(), p::EntryResult::Effect, None, Some(1))) });
+    t.handle(Event::Frame { conn, frame: ended(t.row(&m).action(), p::EntryResult::Effect, None, Some(1)) });
     assert_eq!(t.state(&m), before, "an ended row takes nothing (R6)");
     t.no_failures();
 }
@@ -1037,7 +1026,7 @@ fn a_hello_of_the_same_file_writes_no_position() {
     let t = up();
     let x = t.x();
     let conn = t.consumer.borrow().bound(&x).unwrap().0;
-    t.handle(Event::Frame { conn, frame: Decoded::Unknown { method: Some("later".into()), seq: Some(100) } });
+    t.handle(Event::Frame { conn, frame: ToDaemon::Compacted { seq: 100 } });
     let before = position(&t, &x);
     hello_again(&t, &x, agents::Conn(8010), 5, None);
     assert_eq!(position(&t, &x), before);
@@ -1052,14 +1041,14 @@ fn a_failed_unit_leaves_the_position_before_the_frame() {
     let conn = t.consumer.borrow().bound(&a).unwrap().0;
     let frame = ToDaemon::Unusable { seq: 100, reason: "quota".into(), text: None };
     fault_on(&t, "agent", "fail_quota", Some("NEW.unusable_reason='quota'"));
-    t.handle(Event::Frame { conn, frame: Decoded::Known(frame.clone()) });
+    t.handle(Event::Frame { conn, frame: frame.clone() });
     assert!(position(&t, &a).is_none_or(|p| p.1 < 100));
     assert_eq!(posted(), before);
     fault_on(&t, "agent", "fail_quota", None);
     let conn = agents::Conn(8400);
     hello_again(&t, &a, conn, 100, None);
     for _ in 0..2 {
-        t.handle(Event::Frame { conn, frame: Decoded::Known(frame.clone()) });
+        t.handle(Event::Frame { conn, frame: frame.clone() });
     }
     assert_eq!(posted(), before + 1);
     assert_eq!(position(&t, &a).map(|p| p.1), Some(100));
@@ -1077,7 +1066,7 @@ fn a_quota_report_of_a_harness_with_no_row_here_is_a_fault() {
     assert!(rows(&t) > 0, "the world records its harnesses");
     t.k.w.n.raw().execute("DELETE FROM machine_harness", []).unwrap();
     let conn = t.consumer.borrow().bound(&x).unwrap().0;
-    t.handle(Event::Frame { conn, frame: Decoded::Known(ToDaemon::Unusable { seq: 100, reason: "quota".into(), text: None }) });
+    t.handle(Event::Frame { conn, frame: ToDaemon::Unusable { seq: 100, reason: "quota".into(), text: None } });
     assert_eq!(t.agent(&x).unusable_reason, None, "the report is not recorded");
     assert_eq!(posted(), 0, "nor posted");
     assert_eq!(rows(&t), 0, "no row is made up");
@@ -1116,7 +1105,7 @@ fn an_applied_frame_of_a_generation_the_row_has_left_ends_its_binding() {
     let t = up();
     let x = t.x();
     let conn = t.consumer.borrow().bound(&x).unwrap().0;
-    let frame = Decoded::Unknown { method: Some("later".into()), seq: Some(100) };
+    let frame = ToDaemon::Compacted { seq: 100 };
     t.handle(Event::Frame { conn, frame: frame.clone() });
     t.k.w.n.raw().execute("UPDATE agent SET generation = 2, state = 'starting' WHERE id = ?1", [x.as_str()]).unwrap();
     t.handle(Event::Frame { conn, frame });
@@ -1131,7 +1120,7 @@ fn a_failed_launch_may_be_claimed_again_at_once() {
     let x = t.x();
     let conn = t.consumer.borrow().bound(&x).unwrap().0;
     t.k.w.n.raw().execute("UPDATE agent SET state = 'starting' WHERE id = ?1", [x.as_str()]).unwrap();
-    t.handle(Event::Frame { conn, frame: Decoded::Known(ToDaemon::Stopped { seq: 100, reason: Some("no harness".into()) }) });
+    t.handle(Event::Frame { conn, frame: ToDaemon::Stopped { seq: 100, reason: Some("no harness".into()) } });
     assert_eq!(t.agent(&x).state, AgentState::Stopped);
     assert_eq!(t.agent(&x).start_error.as_deref(), Some("no harness"));
     assert_eq!(t.ag().resume(&t.crew.team.tl, &x).unwrap(), 2);
@@ -1145,7 +1134,7 @@ fn a_unit_that_finds_the_row_moved_on_moves_no_position() {
     let x = t.x();
     let conn = t.consumer.borrow().bound(&x).unwrap().0;
     t.k.w.n.raw().execute_batch("CREATE TRIGGER claim_between AFTER UPDATE ON agent WHEN NEW.unusable_reason IS NOT NULL BEGIN UPDATE agent SET generation = generation + 1 WHERE id = NEW.id; END").unwrap();
-    t.handle(Event::Frame { conn, frame: Decoded::Known(ToDaemon::Unusable { seq: 100, reason: "quota".into(), text: None }) });
+    t.handle(Event::Frame { conn, frame: ToDaemon::Unusable { seq: 100, reason: "quota".into(), text: None } });
     t.k.w.n.raw().execute_batch("DROP TRIGGER claim_between").unwrap();
     assert!(position(&t, &x).is_none_or(|p| p.1 < 100), "{:?}", position(&t, &x));
     assert!(t.consumer.borrow().bound(&x).is_none());
@@ -1164,7 +1153,7 @@ fn the_sidecar_s_own_live_stopped_may_be_claimed_again_at_once() {
     let t = up();
     let x = t.x();
     let conn = t.consumer.borrow().bound(&x).unwrap().0;
-    t.handle(Event::Frame { conn, frame: Decoded::Known(ToDaemon::Stopped { seq: 100, reason: Some("the harness ended".into()) }) });
+    t.handle(Event::Frame { conn, frame: ToDaemon::Stopped { seq: 100, reason: Some("the harness ended".into()) } });
     assert_eq!(t.agent(&x).state, AgentState::Stopped);
     assert_eq!(t.ag().resume(&t.crew.team.tl, &x).unwrap(), 2);
 }
@@ -1283,7 +1272,7 @@ fn a_system_post_to_a_bound_teamlead_is_given_to_its_sidecar_on_the_queue_s_next
     // row, which raises its thing; the commit puts `Event::Give` on the queue, and its
     // handling gives it to the teamlead's sidecar.
     let conn = t.consumer.borrow().bound(&x).unwrap().0;
-    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::Frame { conn, frame: Decoded::Known(ToDaemon::Stopped { seq: 100, reason: Some("the harness ended".into()) }) });
+    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::Frame { conn, frame: ToDaemon::Stopped { seq: 100, reason: Some("the harness ended".into()) } });
     assert!(h.failures.is_empty(), "{:?}", h.failures);
     assert_eq!(t.agent(&x).state, AgentState::Stopped);
     let told: i64 = t.k.w.n.raw().query_row("SELECT count(*) FROM message WHERE recipient = 'teamlead' AND text LIKE '%stopped: its harness exited.'", [], |r| r.get(0)).unwrap();
@@ -1343,11 +1332,11 @@ fn an_idle_agent_whose_harness_cannot_be_used_is_reminded_of_nothing_until_it_ca
     let conn = t.consumer.borrow().bound(&x).unwrap().0;
     let a = t.agent(&x);
     assert_eq!(a.state, AgentState::Idle);
-    t.handle(Event::Frame { conn, frame: Decoded::Known(ToDaemon::Unusable { seq: 100, reason: "quota".into(), text: None }) });
+    t.handle(Event::Frame { conn, frame: ToDaemon::Unusable { seq: 100, reason: "quota".into(), text: None } });
     let late = a.state_since + agents::FIRST_REMINDER * 4;
     let r = t.ag().remind(late).unwrap();
     assert!(r.sent.is_empty() && r.next.is_none(), "{r:?}");
-    t.handle(Event::Frame { conn, frame: Decoded::Known(ToDaemon::Usable { seq: 101 }) });
+    t.handle(Event::Frame { conn, frame: ToDaemon::Usable { seq: 101 } });
     let back = t.agent(&x).state_since;
     assert!(back > a.state_since);
     let r = t.ag().remind(back + agents::FIRST_REMINDER - std::time::Duration::from_secs(1)).unwrap();
@@ -1472,12 +1461,12 @@ fn an_entry_is_taken_from_the_bound_connection_whatever_start_made_it() {
     let conn = t.consumer.borrow().bound(&x).unwrap().0;
     // The statement names another start (the file's earlier one, R7): the row takes it.
     let e = ToDaemon::Entry(p::Entry { id: t.row(&m).action(), state: p::EntryState::Ended, result: Some(p::EntryResult::Effect), reason: None, generation: Some(7), turn: Some(2) });
-    t.handle(Event::Frame { conn, frame: Decoded::Known(e.clone()) });
+    t.handle(Event::Frame { conn, frame: e.clone() });
     let row = t.row(&m);
     assert_eq!((row.state, row.generation, row.turn), (State::Effect, Some(7), Some(2)));
     // Of another connection, not bound: nothing.
     let n = t.post(t.lead(), &x, "two");
     let other = ToDaemon::Entry(p::Entry { id: t.row(&n).action(), ..match e { ToDaemon::Entry(e) => e, _ => unreachable!() } });
-    t.handle(Event::Frame { conn: agents::Conn(9999), frame: Decoded::Known(other) });
+    t.handle(Event::Frame { conn: agents::Conn(9999), frame: other });
     assert_eq!(t.state(&n).0, State::Waiting);
 }

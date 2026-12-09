@@ -78,7 +78,9 @@ sidecar that died is replaced by a new start, and an old one that appears is ref
 entry belongs to the agent** ([delivery.md](delivery.md) R7).
 
 **A sidecar's frame that travels on to the data service is under `/api/v1/` and belongs
-to that API** (U13): additions only, and what is not known is ignored. A machine and the
+to that API** (U13): a field that is not known is ignored, and every other difference of
+builds is a new protocol number, refused at `hello`; a frame that does not decode is a
+program error that ends its connection ([sidecar.md](sidecar.md) 3.2). A machine and the
 data service can be of different versions, and these frames are what they exchange. A
 delivery's outer part, `{id, kind, what, order_no, no, void, begun}`, is fixed, so a
 sidecar can always read its id and state it: when `what` does not read, or is of a kind it

@@ -30,7 +30,7 @@ use crate::adapter::{Adapter, Environment};
 use crate::core::{Core, Effect, Input, Retry, Timer};
 use crate::file::{EntryKind, EntryWrite, Tx, Writer};
 use crate::launch::{AGENT_TOKEN, Launch, SIDECAR_TOKEN};
-use crate::protocol::{Decoded, FromDaemon};
+use crate::protocol::FromDaemon;
 
 /// Exit status: the instance lock was not taken (2.3).
 pub const EXIT_LOCKED: i32 = 75;
@@ -94,7 +94,7 @@ pub(crate) enum Ev {
 
 pub(crate) enum Ws {
     Up(UnboundedSender<Message>),
-    Text(String),
+    Frame(FromDaemon),
     /// The writer has sent everything handed to it: this many frames on this connection.
     Drained(u64),
     Down,
@@ -356,12 +356,7 @@ impl Host {
                     self.retry = RECONNECT_FIRST;
                     self.inputs.push_back(Input::Connected);
                 }
-                Ws::Text(t) => {
-                    match FromDaemon::decode(&t) {
-                        Decoded::Known(f) => self.inputs.push_back(Input::Frame(f)),
-                        Decoded::Unknown { method, .. } => self.log(&format!("a frame this version does not know ignored: {method:?}")),
-                    }
-                }
+                Ws::Frame(f) => self.inputs.push_back(Input::Frame(f)),
                 Ws::Drained(taken) => self.inputs.push_back(Input::Drained { taken }),
                 Ws::Down => {
                     self.ws = None;
@@ -611,6 +606,7 @@ impl Host {
         let url = self.launch.daemon.clone();
         let token = self.sidecar_token.clone();
         let early = self.fail.as_deref() == Some("early:drained");
+        let who = format!("sidecar {}/{}", self.launch.agent, self.launch.generation);
         tokio::spawn(async move {
             let ws = async {
                 let mut req = url.into_client_request()?;
@@ -671,9 +667,18 @@ impl Host {
             loop {
                 tokio::select! {
                     next = tokio::time::timeout(SILENCE, source.next()) => match next {
-                        Ok(Some(Ok(Message::Text(t)))) => {
-                            let _ = tx.send(Ev::Ws(conn, Ws::Text(t.to_string())));
-                        }
+                        // A frame that does not decode is a program error (3.2): the connection
+                        // ends as a lost one does, and nothing after it is read.
+                        Ok(Some(Ok(Message::Text(t)))) => match FromDaemon::decode(&t) {
+                            Ok(f) => {
+                                let _ = tx.send(Ev::Ws(conn, Ws::Frame(f)));
+                            }
+                            Err(e) => {
+                                // Where, not what: the error's text may quote the frame.
+                                eprintln!("{who}: a frame of the data service does not decode ({:?} at column {}): the connection is ended", e.classify(), e.column());
+                                break;
+                            }
+                        },
                         Ok(Some(Ok(Message::Close(_)))) | Ok(Some(Err(_))) | Ok(None) | Err(_) => break,
                         Ok(Some(Ok(_))) => {}
                     },

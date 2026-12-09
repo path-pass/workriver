@@ -561,13 +561,15 @@ field, method, kind of request or value is simply added.
 
 **A frame that travels on to the data service belongs to `/api/v1/`**
 ([services.md](services.md) section 2, U13). A machine and the data service can be of
-different versions, and these frames are what they exchange, so they follow that API's
-rule: additions only, and what is not known is ignored.
+different versions, and these frames are what they exchange: a field that is not known is
+ignored, and every other difference of builds is a new `hello.protocol`, refused at
+`hello`. **A frame that does not decode is a program error**, met by the fault path of the
+side that reads it: the data service logs one line and closes the connection, nothing of
+the frame is applied and nothing after it on that connection is read; the sidecar writes one line on its standard error and
+ends the connection as a lost one, which it makes again as after any.
 
-- What the data service reads in a sidecar's frame that it does not know, a field or a
-  kind, is ignored: it is logged and changes nothing, and a notice with a `seq` still
-  moves the position past it (3.5). A field of a delivery that the sidecar does not know
-  is ignored the same way. **A delivery whose `kind` the sidecar does not know** is stated
+- A field of a delivery that the sidecar does not know is ignored, as any field.
+  **A delivery whose `kind` the sidecar does not know** is stated
   ended `not_done`, `cannot_read`, each time it is given, and no entry is made of it: the
   file holds the four kinds the sidecar knows (3.4: the outer part is fixed, so the id can
   always be read).
@@ -645,8 +647,8 @@ that does not read as its kind is the delivery's entry ended `not_done`, `cannot
 `kind` it does not know makes no entry and is stated ended `not_done`, `cannot_read`, each
 time it is given (3.2). Either is stated as any entry, never a frame refused. A delivery's outer part (`id`,
 `kind`, `order_no`, `no`, `void`, `begun`) is typed in the frame, each field required, and a change of its form is a new protocol,
-refused at `hello`: a `give` whose outer part does not parse is an unreadable frame, as any
-other. An entry's `reason`, and `unusable`'s, is text to the data service.
+refused at `hello`: a `give` whose outer part does not parse is a frame that does not decode
+(3.2), as any other. An entry's `reason`, and `unusable`'s, is text to the data service.
 
 ### 3.5 The event position: nothing lost, nothing twice
 
@@ -2891,7 +2893,7 @@ above, and no rule of [delivery.md](delivery.md) rests on any of them.
 | # | The door | Why it is one |
 |---|---|---|
 | D1 | One sidecar process per start; a dead sidecar is a dead start; no reattaching to a harness (section 1) | "Begun, and the harness process gone, is `unknown`" ([delivery.md](delivery.md) R5), `turn_ended` `unknown` and every recovery path are built on it. Reattaching later would need a harness that survives its pipes and a new meaning for an entry found begun at a start |
-| D2 | The spelling of `how`, of an entry's result and reason and of a delivery's `what` (3.3, 3.4) | They are kept in the file (4.1), which every later version reads (D4). Between a sidecar and its machine service the frames are no door: a sidecar is never served by another version of its machine service. What travels on to the data service is `/api/v1/`'s, and changes as that API does: additions only, what is not known ignored, and a delivery whose `what` is of a kind the sidecar does not know ended `not_done`, `cannot_read` (3.2) |
+| D2 | The spelling of `how`, of an entry's result and reason and of a delivery's `what` (3.3, 3.4) | They are kept in the file (4.1), which every later version reads (D4). Between a sidecar and its machine service the frames are no door: a sidecar is never served by another version of its machine service. What travels on to the data service is `/api/v1/`'s, and changes as that API does: a field not known ignored, any other difference a new protocol refused at `hello` (a frame that does not decode ends its connection), and a delivery whose `what` is of a kind the sidecar does not know ended `not_done`, `cannot_read` (3.2) |
 | D3 | The instance directory's lock and `harness.json` are what `dead` is (2.6) | A later version that observed otherwise would call a living old sidecar dead and start a second harness on the same session |
 | D4 | The file: `output.sqlite`'s events and entries, `format`, **`event.raw` holding each frame of the harness as received, a streamed delta's excepted**, and the event kinds with the bodies 4.3 lists, the first `state` after "up" with its session, model and version among them (4.1, 4.3) | Nothing is deleted, so every later version reads every earlier file |
 | D5 | A delivery's id as text (3.4); and `launch:<agent id>/<generation>` in `machine.sqlite` (6.4) | It is in files and in the machine service's parsing of them |
