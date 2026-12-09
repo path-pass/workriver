@@ -395,16 +395,21 @@ fn a_notice_to_a_sender_of_another_intent_than_its_channel_is_a_fault_not_not_ye
 
 // R8 and the closes of a start.
 
+/// A sweep's close is read, not written: the unit that accounts for its start ends it with
+/// every other close of that start (`start_over`), and then the sweep finds it ended.
 #[test]
-fn a_sweep_ends_its_close_effect_once() {
+fn a_sweep_finds_its_close_open_until_its_start_is_accounted_for() {
     let k = Keeper::new();
     let c = k.crew();
     let close = order(&k, &new(&c.x.id, Order::Close, Sender::System));
-    assert!(k.on(|d, u| d.swept(u, &c.x.id, &close.thing)));
+    let swept = |agent: &AgentId, thing: &ThingId| k.w.n.b.read(|v| k.d().swept(v, agent, thing)).unwrap();
+    assert!(swept(&c.x.id, &close.thing));
+    assert_eq!(k.row(&close.thing).state, State::Waiting, "a read");
+    k.on(|d, u| d.start_over(u, &c.x.id, 1));
     assert_eq!(k.row(&close.thing).state, State::Effect);
-    assert!(!k.on(|d, u| d.swept(u, &c.x.id, &close.thing)), "an ended row takes nothing");
+    assert!(!swept(&c.x.id, &close.thing), "ended");
     let other = order(&k, &new(&c.x.id, Order::Close, Sender::System));
-    assert!(!k.on(|d, u| d.swept(u, &c.y.id, &other.thing)), "nor a row of another agent");
+    assert!(!swept(&c.y.id, &other.thing), "nor a row of another agent");
     assert!(failed_notices(&k).is_empty());
 }
 

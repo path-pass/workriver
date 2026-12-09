@@ -977,8 +977,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     /// generation of the row made with the project, working where this machine's data puts
     /// it, when it was never started or is closed with its close accounted for, or of one whose
     /// launch failed once `project start-again` raised the try past that launch's. One that
-    /// runs, starts, is lost, owes a close or died, or whose last generation has deliveries
-    /// not settled, is left to itself and to X10.
+    /// runs, starts, is lost, owes a close or died is left to itself and to X10.
     pub fn start_managers(&self) -> Result<Each<ProjectId, Option<AgentId>>, Error> {
         let me = self.me();
         let here = self.b.read(|view| Ok::<_, Error>(self.b.managers(O, view, me)?))?;
@@ -1000,7 +999,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
                     Ok(Some(claimed.id))
                 };
                 match m {
-                    // Its present start claimable and no close of it not ended first (12.4).
+                    // Its present start claimable (12.4).
                     m if !may_claim(self.b, view, &m)? => Ok(None),
                     m if m.state == AgentState::Closed && user_closed_since(self.b, view, &m, &pr)? => Ok(None),
                     m if m.state == AgentState::Closed => again(m, unit),

@@ -567,8 +567,8 @@ impl Consumer {
         let left = || Step::Failed(Error::Invalid(format!("a frame of generation {generation} of agent {id}, which is not its present one").into()));
         // permissions.md 7.1 and runtime.md 12.3: whether the row is still of this
         // generation, read where it is used. A frame of another fails.
-        let present = |view: &B::View<'_>| -> Result<bool, Step> {
-            if ag.row(view, id)?.generation == generation { Ok(true) } else { Err(left()) }
+        let present = |view: &B::View<'_>| -> Result<(), Step> {
+            if ag.row(view, id)?.generation == generation { Ok(()) } else { Err(left()) }
         };
         let applied = |view: &B::View<'_>| -> Result<bool, Fault> {
             Ok(match seq {
@@ -577,9 +577,7 @@ impl Consumer {
             })
         };
         let moved = |unit: &mut B::Unit<'_>| -> Result<(), Step> {
-            if !present(B::view(unit))? {
-                return Ok(());
-            }
+            present(B::view(unit))?;
             match seq {
                 Some(s) if at(ag, B::view(unit), id, generation, file)? < s => {
                     Ok(ag.b.put_position(O, unit, id, &Position { generation, file: file.to_string(), seq: s })?)
@@ -600,11 +598,9 @@ impl Consumer {
             }
             present(B::view(unit))?;
             // What it says of the agent is evidence only before that generation's close is
-            // accounted for (permissions.md 7.1); an `entry` is taken whatever start made it,
-            // and R6 alone answers it.
-            if !ag.row(B::view(unit), id)?.accounted() {
-                ag.rule_in(unit, id, generation, frame)?;
-            }
+            // accounted for (permissions.md 7.1: rule_in's arms ask `live`); an `entry` is
+            // taken whatever start made it, and R6 alone answers it.
+            ag.rule_in(unit, id, generation, frame)?;
             if let Some(st) = &statement {
                 ag.delivery.stated(unit, id, st)?;
             }
@@ -794,10 +790,10 @@ impl Consumer {
         }
     }
 
-    /// A dead start's marker was swept for a close (R8): in one unit, the close the sweep's
-    /// action id names takes `effect` if it was not ended, and then, if that start is the
-    /// row's, the agent's row is closed with what the sweep found and every other close of
-    /// that start ends `effect` with it. A sweep that ends no close changes nothing.
+    /// A dead start's marker was swept for a close (R8): in one unit, when the close the
+    /// sweep's action id names is still open, that start is accounted for (`closed_in`): the
+    /// agent's row closed with what the sweep found, and every close of that start, the named
+    /// one among them, ended `effect`. A sweep for a close already ended changes nothing.
     fn swept<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, g: u32, s: &Swept) -> Result<(), Step>
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
@@ -808,7 +804,7 @@ impl Consumer {
         }
         let outcome = s.as_close();
         ag.b.write(|unit| {
-            if ag.delivery.swept(unit, id, &thing)? {
+            if ag.delivery.swept(B::view(unit), id, &thing)? {
                 let a = ag.row(B::view(unit), id)?;
                 ag.closed_in(unit, a, g, &outcome)?;
             }

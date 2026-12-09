@@ -390,9 +390,10 @@ impl<B: DeliveryStore + ChatStore + AgentsStore> Deliveries<'_, B> {
     }
 
     /// R8: the machine service ended what `agent`'s dead start left, under the close
-    /// `thing`'s id: that close is `effect` if it was not ended. Whether it changed.
-    pub fn swept(&self, unit: &mut B::Unit<'_>, agent: &AgentId, thing: &ThingId) -> Result<bool, Error> {
-        Ok(self.b.change(O, unit, agent, thing, &EFFECT)?)
+    /// `thing`'s id: whether that close is `agent`'s and not ended. The unit that accounts for
+    /// the start ends it ([`Deliveries::start_over`]).
+    pub fn swept(&self, view: &B::View<'_>, agent: &AgentId, thing: &ThingId) -> Result<bool, Fault> {
+        Ok(self.b.get(O, view, thing)?.is_some_and(|d| d.agent == *agent && !d.state.ended()))
     }
 
     /// R8: in the unit that accounts for `agent`'s start `generation`, every close of that

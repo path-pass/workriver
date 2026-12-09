@@ -224,11 +224,21 @@ impl Sim {
             return;
         }
         let t = closes[self.rng.below(closes.len())].clone();
-        let r = self.rows.get_mut(&t).unwrap();
-        let changed = self.k.on(|d, u| d.swept(u, &r.agent, &ThingId::parse(&t).unwrap()));
-        assert_eq!(changed, !r.state.ended(), "[R8] a sweep ends a close not ended, and only that");
-        if changed {
-            (r.state, r.reason) = (State::Effect, None);
+        let r = &self.rows[&t];
+        let (agent, g) = (r.agent.clone(), r.generation.expect("a close names its start"));
+        // As the consumer does: a sweep for an open close accounts for its start (R8).
+        let open = self.k.on(|d, u| {
+            let open = d.swept(workriver_store::Sqlite::view(u), &agent, &ThingId::parse(&t).unwrap())?;
+            if open {
+                d.start_over(u, &agent, g)?;
+            }
+            Ok(open)
+        });
+        assert_eq!(open, !r.state.ended(), "[R8] a sweep's close is open while it is not ended");
+        if open {
+            for r in self.rows.values_mut().filter(|r| r.kind == Kind::Close && r.agent == agent && r.generation == Some(g) && !r.state.ended()) {
+                (r.state, r.reason) = (State::Effect, None);
+            }
         }
     }
 
