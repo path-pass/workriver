@@ -123,7 +123,7 @@ pub fn notice_of(row: &Row) -> Option<ToDaemon> {
     })
 }
 
-/// A `request` row as `pending_added` and `hello.pending` carry it (3.3).
+/// A `request` row as `pending_added` carries it (3.3).
 pub fn pending_of(row: &Row) -> Option<Pending> {
     let b: RequestBody = body(row)?;
     Some(Pending { request: row.seq, turn: row.turn, kind: b.kind, summary: b.summary, why: b.why, why_kind: b.why_kind, source: b.source, options: b.options, form: b.form.filter(|f| !f.is_null()) })

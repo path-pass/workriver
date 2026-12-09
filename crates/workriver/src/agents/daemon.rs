@@ -415,7 +415,7 @@ impl Daemon {
     /// observes, runs a pass) and then takes events.
     pub fn start<B>(agents: Agents<'static, B>) -> Daemon
     where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore + 'static,
+        B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore + 'static,
         Agents<'static, B>: Send,
     {
         Daemon::start_with(agents, Timings::default())
@@ -423,7 +423,7 @@ impl Daemon {
 
     pub fn start_with<B>(agents: Agents<'static, B>, timings: Timings) -> Daemon
     where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore + 'static,
+        B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore + 'static,
         Agents<'static, B>: Send,
     {
         Daemon::start_on(Handle::new(), agents, timings)
@@ -432,7 +432,7 @@ impl Daemon {
     /// Starts the consumer's thread on the queue `handle`, which the runtime was made with.
     pub fn start_on<B>(handle: Handle, agents: Agents<'static, B>, timings: Timings) -> Daemon
     where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore + 'static,
+        B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore + 'static,
         Agents<'static, B>: Send,
     {
         let shared = Arc::clone(&handle.shared);
@@ -524,7 +524,7 @@ fn conn_of(e: &Event) -> Option<Conn> {
 /// begins or as it handles, is caught here and the consumer begun again the one way.
 fn run<B>(shared: &Shared, agents: Agents<'static, B>, t: Timings)
 where
-    B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore + 'static,
+    B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore + 'static,
 {
     let mut consumer: Option<Consumer> = None;
     let mut pause = t.begin_again;
@@ -555,7 +555,7 @@ where
         let Some(event) = shared.next() else { return };
         let pass = matches!(event, Event::Changed);
         let c = consumer.as_mut().expect("a consumer has begun");
-        match catch_unwind(AssertUnwindSafe(|| c.handle(&agents, event))) {
+        match catch_unwind(AssertUnwindSafe(|| c.handle(&agents, event, Instant::now()))) {
             Ok(h) => {
                 if pass {
                     shared.passes.fetch_add(1, Ordering::SeqCst);
@@ -578,7 +578,7 @@ where
 /// consumer, which gives it every delivery not ended); then a pause.
 fn restart<B>(shared: &Shared, agents: &Agents<'static, B>, pause: &mut Duration)
 where
-    B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore + 'static,
+    B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore + 'static,
 {
     shared.drop_all();
     agents.runtime.hang_up_all();

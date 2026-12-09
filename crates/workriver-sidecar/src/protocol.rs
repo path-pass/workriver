@@ -120,7 +120,7 @@ pub struct Choice {
     pub label: Option<String>,
 }
 
-/// An open request of the harness (`pending_added`, and each of `hello.pending`). Its id is
+/// An open request of the harness (`pending_added`). Its id is
 /// the `seq` of its `request` event (5.5, D7); the whole request is that event's row.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pending {
@@ -158,8 +158,6 @@ pub struct Hello {
     pub runs_model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runs_version: Option<String>,
-    #[serde(default)]
-    pub pending: Vec<Pending>,
     /// The `seq` of the file's last committed row (0 for an empty file).
     pub head: u64,
     /// The file's identity, made with the file (4.1): a `seq` is a position in this file.

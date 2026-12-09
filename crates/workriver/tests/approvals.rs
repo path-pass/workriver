@@ -1,0 +1,261 @@
+//! A harness's requests as `inputs` records them (inputs.md 2.3; permissions.md X16, X19,
+//! X9), through the real sidecar core over a real file with the fake harness, its frames
+//! through the daemon's consumer (`node::daemon`): a request stated opens one row with its
+//! card, settled once; a request opened while the connection is down comes with the replay;
+//! the requests of a start that is over are gone with it; a request of a start whose close is
+//! accounted is not recorded. The user's other inputs through the consumer: a gate's
+//! answer reaches the teamlead; a post is written to its agent's harness once per draft.
+
+mod node;
+
+use node::daemon::*;
+use serde_json::json;
+use workriver::agents::Event;
+use workriver::ids::AgentId;
+use workriver::inputs;
+use workriver_unit::Backend;
+
+/// An approval row as the test reads it: request, generation, state, how it settled, card.
+type Row = (i64, u32, String, Option<String>, String);
+
+fn rows(t: &T) -> Vec<Row> {
+    let raw = t.k.w.n.raw();
+    let mut st = raw.prepare("SELECT request, generation, state, settled_how, card FROM approval ORDER BY request, generation").unwrap();
+    st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).unwrap().map(Result::unwrap).collect()
+}
+
+/// The cards chat holds: (id, the record it shows, its recipient).
+fn cards(t: &T) -> Vec<(String, String, Option<String>)> {
+    let raw = t.k.w.n.raw();
+    let mut st = raw.prepare("SELECT id, record_id, recipient FROM message WHERE record_kind = 'approval' ORDER BY id").unwrap();
+    st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().map(Result::unwrap).collect()
+}
+
+fn waits(t: &T, a: &AgentId) -> bool {
+    t.k.w.n.b.read(|v| inputs::pending_of(t.k.w.n.b, v, a)).unwrap()
+}
+
+fn ask(t: &T, req: u64) -> u64 {
+    t.line(&t.x(), json!({"t": "request", "req": req, "turn": "h1", "kind": "command", "summary": "run it", "options": ["accept", "decline"]}));
+    t.request(&t.x())
+}
+
+#[test]
+fn a_request_stated_opens_one_row_with_its_card_and_its_settling_ends_it() {
+    let t = up();
+    let x = t.x();
+    started(&t, "h1");
+    let seq = ask(&t, 7);
+    let r = rows(&t);
+    assert_eq!(r.len(), 1, "{r:?}");
+    assert_eq!((r[0].0 as u64, r[0].1, r[0].2.as_str(), r[0].3.as_deref()), (seq, 1, "pending", None));
+    let c = cards(&t);
+    assert_eq!(c.len(), 1, "one card, to the user");
+    assert_eq!((&c[0].0, c[0].2.as_deref()), (&r[0].4, Some("human")));
+    let id: String = t.k.w.n.raw().query_row("SELECT id FROM approval", [], |r| r.get(0)).unwrap();
+    assert_eq!(c[0].1, id, "the card shows the request");
+    assert!(waits(&t, &x), "the agent waits on the user");
+    // The harness withdraws it (it ended with nobody answering).
+    t.line(&x, json!({"t": "resolved", "req": 7}));
+    let r = rows(&t);
+    assert_eq!((r[0].2.as_str(), r[0].3.as_deref()), ("settled", Some("withdrawn")));
+    assert!(!waits(&t, &x));
+    assert_eq!(cards(&t).len(), 1, "settling posts nothing");
+    t.no_failures();
+}
+
+#[test]
+fn a_request_opened_while_the_connection_is_down_gets_its_row_at_the_next_hello_and_the_others_nothing_more() {
+    let t = up();
+    let x = t.x();
+    started(&t, "h1");
+    let _ = ask(&t, 1);
+    t.cut(&x);
+    t.cars.borrow_mut().get_mut(&x).unwrap().r.harness(json!({"t": "request", "req": 2, "turn": "h1", "kind": "command", "summary": "and this", "options": ["accept"]}));
+    t.run();
+    assert_eq!(rows(&t).len(), 1, "nothing reaches the daemon while the connection is down");
+    t.connect(&x);
+    t.run();
+    let r = rows(&t);
+    assert_eq!(r.len(), 2, "the replay adds the second only: {r:?}");
+    assert!(r.iter().all(|r| r.2 == "pending"));
+    assert_eq!(cards(&t).len(), 2, "one card each");
+    t.no_failures();
+}
+
+#[test]
+fn x16_the_requests_of_a_start_that_died_are_gone_at_the_next_start() {
+    let t = up();
+    let x = t.x();
+    started(&t, "h1");
+    let _ = ask(&t, 1);
+    t.held.borrow_mut().clear();
+    t.kill(&x);
+    t.tell(Event::Changed);
+    t.run();
+    assert_eq!(rows(&t)[0].2, "pending", "nobody settles it at the death");
+    t.ag().resume(&t.crew.team.tl, &x).expect("the agent resumes");
+    t.tell(Event::Changed);
+    t.run();
+    assert_eq!(t.agent(&x).generation, 2);
+    let r = rows(&t);
+    assert_eq!((r[0].2.as_str(), r[0].3.as_deref()), ("settled", Some("gone")));
+    assert!(!waits(&t, &x));
+    t.no_failures();
+}
+
+#[test]
+fn x16_a_close_accounted_leaves_no_request_pending_and_a_late_request_of_that_start_is_not_recorded() {
+    let t = up();
+    let x = t.x();
+    started(&t, "h1");
+    let seq = ask(&t, 1);
+    let _ = t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
+    t.run();
+    assert!(t.agent(&x).accounted(), "the close's outcome is recorded");
+    let r = rows(&t);
+    assert_eq!((r.len(), r[0].2.as_str(), r[0].3.as_deref()), (1, "settled", Some("gone")));
+    // A request of that start arrives after its close is accounted: dropped, not a fault.
+    let pending = workriver_sidecar::protocol::Pending {
+        request: seq + 10,
+        turn: 1,
+        kind: "command".into(),
+        summary: "late".into(),
+        why: None,
+        why_kind: None,
+        source: None,
+        options: Some(vec![workriver_sidecar::protocol::Choice { id: "accept".into(), label: None }]),
+        form: None,
+    };
+    let frame = workriver_sidecar::protocol::ToDaemon::PendingAdded(workriver_sidecar::protocol::Added { seq: seq + 10, pending });
+    let conn = t.consumer.borrow().bound(&x).expect("the sidecar is bound still after its close").0;
+    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::Frame { conn, frame }, t.clock.get());
+    assert!(h.failures.is_empty(), "{:?}", h.failures);
+    assert_eq!(rows(&t).len(), 1, "no row for a request of a start that is over");
+    assert!(!waits(&t, &x));
+    t.no_failures();
+}
+
+#[test]
+fn x16_a_close_of_a_dead_start_accounted_by_its_sweep_leaves_no_request_pending() {
+    let t = up();
+    let x = t.x();
+    started(&t, "h1");
+    let _ = ask(&t, 1);
+    t.cars.borrow_mut().get_mut(&x).unwrap().reconnects = false;
+    t.kill(&x);
+    let _ = t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
+    t.run();
+    assert!(t.agent(&x).accounted(), "the sweep accounts for the close");
+    let r = rows(&t);
+    assert_eq!((r[0].2.as_str(), r[0].3.as_deref()), ("settled", Some("gone")), "no sidecar settled it: the close did");
+    assert!(!waits(&t, &x));
+    t.no_failures();
+}
+
+fn approval_id(t: &T) -> workriver::ids::ApprovalId {
+    let id: String = t.k.w.n.raw().query_row("SELECT id FROM approval ORDER BY id DESC LIMIT 1", [], |r| r.get(0)).unwrap();
+    workriver::ids::ApprovalId::parse(&id).unwrap()
+}
+
+/// What the harness was written of answers: each answer's payload.
+fn answers_written(t: &T) -> Vec<serde_json::Value> {
+    t.rig(&t.x(), |r| r.written.iter().filter(|(v, _)| v["t"] == json!("answer")).map(|(v, _)| v["payload"].clone()).collect())
+}
+
+#[test]
+fn w27_a_form_s_answer_reaches_the_harness_whole_and_the_request_settles_by_the_sidecar_s_report_alone() {
+    let t = up();
+    let x = t.x();
+    started(&t, "h1");
+    let form = json!({"questions": [{"id": "q1", "text": "which?", "options": [{"label": "A"}, {"label": "B"}], "other": false}, {"id": "q2", "text": "why?", "options": [{"label": "so"}], "other": true}]});
+    t.line(&x, json!({"t": "request", "req": 5, "turn": "h1", "kind": "question", "summary": "asks", "form": form}));
+    let id = approval_id(&t);
+    // Held: the answer is written and not given yet. It does not settle the request.
+    t.hold.set(true);
+    let given = json!({"q1": ["B"], "q2": ["typed"]});
+    let thing = inputs::answer_approval(t.k.w.n.b, &t.k.w.n.user_caller(), &id, workriver::delivery::Answer::Form(given.clone())).unwrap();
+    t.run();
+    assert_eq!(rows(&t)[0].2, "pending", "an answer written settles nothing");
+    t.hold.set(false);
+    t.deliver();
+    assert_eq!(answers_written(&t), vec![given], "the form's answer, whole, as the harness got it");
+    assert_eq!(t.state(&thing).0, workriver::delivery::State::Effect);
+    let r = rows(&t);
+    assert_eq!((r[0].2.as_str(), r[0].3.as_deref()), ("settled", Some("answered")), "settled by the sidecar's report");
+    t.no_failures();
+}
+
+#[test]
+fn w27_an_answer_to_a_request_that_ended_is_request_ended_and_its_notice_is_where_the_card_is() {
+    let t = up();
+    let x = t.x();
+    // The request is asked while `x` does a task: its card is in that task's thread. The task
+    // is delivered before the answer, so where `x` is now is the intent's channel.
+    let w = &t.k.w;
+    let xc = w.n.agent_caller(&t.crew.x, None);
+    let task = w.task(&t.crew.team, workriver::work::Kind::Implement, None);
+    w.work().assign(&t.crew.team.tl, &task, &x).unwrap();
+    w.work().start_task(&xc, &task).unwrap();
+    t.run();
+    started(&t, "h1");
+    let _ = ask(&t, 7);
+    t.line(&x, json!({"t": "resolved", "req": 7}));
+    let _ = w.work().deliver(&xc, &task, &workriver::work::Delivery { note: "done".into(), findings: Vec::new(), reviewed_sha: None }).unwrap();
+    t.run();
+    let id = approval_id(&t);
+    let thing = inputs::answer_approval(t.k.w.n.b, &t.k.w.n.user_caller(), &id, workriver::delivery::Answer::Option("accept".into())).unwrap();
+    t.run();
+    assert_eq!(t.state(&thing), (workriver::delivery::State::NotDone, Some(workriver::delivery::reason::REQUEST_ENDED.to_string())));
+    assert!(answers_written(&t).is_empty(), "nothing written to the harness");
+    let raw = t.k.w.n.raw();
+    let place = |sql: &str, id: &str| raw.query_row(sql, [id], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?))).unwrap();
+    let card: String = raw.query_row("SELECT card FROM approval WHERE id = ?1", [id.as_str()], |r| r.get(0)).unwrap();
+    let card_at = place("SELECT project_id, intent_id, thread_root FROM message WHERE id = ?1", &card);
+    let notice_at = place("SELECT project_id, intent_id, thread_root FROM message WHERE record_kind = 'delivery_failed' AND record_id = ?1", thing.as_str());
+    assert!(card_at.2.is_some(), "the card is in the task's thread");
+    assert_eq!(notice_at, card_at, "the notice is posted where the card is, not where the agent is now");
+    t.no_failures();
+}
+
+/// W26 through the consumer: the message of a gate's answer reaches the teamlead's harness.
+#[test]
+fn w26_the_message_of_a_gate_s_answer_is_written_to_the_teamlead_s_harness() {
+    let t = up();
+    let lead = t.crew.team.lead.id.clone();
+    t.sidecar(&lead, t.agent(&lead).generation);
+    t.run();
+    let w = &t.k.w;
+    let gate = w.task(&t.crew.team, workriver::work::Kind::Gate, None);
+    assert!(w.work().make_gate_wait(&gate).unwrap());
+    inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, workriver::work::Verdict::Fail("the button does nothing".into())).unwrap();
+    t.tell(Event::Changed);
+    t.run();
+    let thing: String = t.k.w.n.raw().query_row("SELECT id FROM message WHERE record_id = ?1 AND text LIKE 'The user answered%'", [gate.as_str()], |r| r.get(0)).unwrap();
+    let id = workriver::delivery::prompt_id(&workriver::ids::ThingId::parse(&thing).unwrap(), &workriver_chat::Recipient::Teamlead.code());
+    let prompts: Vec<String> = t.rig(&lead, |r| r.written.iter().filter(|(v, _)| v["t"] == json!("prompt") && v["id"] == json!(id)).map(|(v, _)| v.to_string()).collect());
+    assert_eq!(prompts.len(), 1, "written once to the teamlead's harness");
+    assert!(prompts[0].contains("the button does nothing"), "{}", prompts[0]);
+    t.no_failures();
+}
+
+/// The user's post, through the one post function, is written to the agent's harness; the
+/// same draft posted again (the first answer lost) is the same message, given once.
+#[test]
+fn w22_the_user_s_post_reaches_the_agent_s_harness_once_per_draft() {
+    let t = up();
+    let x = t.x();
+    let place = workriver_chat::Place::main(workriver_chat::Channel::Intent(t.crew.team.intent.clone()));
+    let p = inputs::Post { place, to: Some(workriver_chat::Recipient::Agent(x.clone())), text: "look at the login page".into(), draft: Some(workriver::ids::DraftId::new()) };
+    let w = &t.k.w;
+    let m = inputs::post(w.n.b, w.n.chat, &w.user, &p).unwrap();
+    t.tell(Event::Changed);
+    t.run();
+    assert_eq!(inputs::post(w.n.b, w.n.chat, &w.user, &p).unwrap(), m);
+    t.tell(Event::Changed);
+    t.run();
+    let thing = workriver::ids::ThingId::parse(m.as_str()).unwrap();
+    assert_eq!(t.state(&thing).0, workriver::delivery::State::Begun, "given and begun on the idle agent");
+    assert_eq!(t.rig(&x, |r| r.prompt_writes(&prompt_id(&t, &thing))), 1, "written once");
+    t.no_failures();
+}

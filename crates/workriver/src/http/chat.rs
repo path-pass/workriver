@@ -26,7 +26,8 @@ use super::wire::{self, id};
 use crate::access::chat;
 use crate::access::{self, Action, Target};
 use crate::views;
-use crate::ids::{IntentId, MessageId, ProjectId};
+use crate::ids::{DraftId, IntentId, MessageId, ProjectId};
+use crate::inputs;
 
 pub(super) fn routes() -> Router<Arc<Entry>> {
     Router::new()
@@ -35,6 +36,8 @@ pub(super) fn routes() -> Router<Arc<Entry>> {
         .route("/api/unread", get(unread))
         .route("/api/messages", get(beginnings))
         .route("/api/messages/{id}", get(full))
+        .route("/api/chat/post", post(write))
+        .route("/api/messages/{id}/take-back", post(take_back))
 }
 
 fn place(kind_id: Option<&String>, root: Option<&String>) -> Result<Place, Refusal> {
@@ -70,7 +73,7 @@ pub fn message(m: &Message) -> Value {
         "kind": match m.kind { wc::Kind::Text => "text", wc::Kind::System => "system" },
         "text": m.text, "long": m.long, "record": m.record.as_ref().map(|r| json!({"kind": r.kind, "id": r.id})),
         "recipient": m.recipient.as_ref().map(|r| r.code()), "created_at": m.created_at, "pos": m.pos,
-        "replies": m.replies,
+        "replies": m.replies, "draft": m.draft,
     })
 }
 
@@ -254,6 +257,60 @@ async fn mark_read(State(e): State<Arc<Entry>>, called: Called, b: Bytes) -> Ans
             Ok::<_, Refusal>(e.parts.chat.mark_read(unit, &scope, at.clone(), m.upto)?)
         })?;
         Ok(axum::Json(json!({"read": true})))
+    })
+    .await
+}
+
+/// A post's body (page.md 14.2): its place, at most one recipient (`human`, `manager`,
+/// `teamlead`, `agent:<id>`), its text, and the page's draft id.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PostIn {
+    place: String,
+    root: Option<String>,
+    to: Option<String>,
+    text: String,
+    draft: Option<String>,
+}
+
+/// The message as the caller reads it now, or, when that read fails, that it was written.
+fn message_now(e: &Entry, called: &Called, m: &MessageId) -> Answer {
+    let b = e.parts.b;
+    let read = b
+        .read(|v| {
+            let scope = scope(v, called)?;
+            let got = e.parts.chat.full(v, &scope, m.clone())?;
+            Ok::<_, Refusal>(views::messages(b, v, e.parts.work.others, &called.caller, vec![got])?)
+        })
+        .map(|got| {
+            let mut out = json!({"message": wire::message(&got.items[0])});
+            wire::names_into(&mut out, &got);
+            out
+        });
+    super::answer::receipt(json!({"message": m.as_str()}), read)
+}
+
+/// `POST /api/chat/post` (W22, W23, T18, T19): the one post function; answers the message as
+/// the caller reads it.
+async fn write(State(e): State<Arc<Entry>>, called: Called, b: Bytes) -> Answer {
+    let p: PostIn = body(&b)?;
+    let place = place(Some(&p.place), p.root.as_ref())?;
+    let to = p.to.map(|t| wc::Recipient::from_code(&t).ok_or_else(|| Refusal::invalid("http.bad_recipient", format!("{t:?} is not human, manager, teamlead or agent:<id>")))).transpose()?;
+    let draft = p.draft.map(|d| id(&d, DraftId::parse, "draft id")).transpose()?;
+    let post = inputs::Post { place, to, text: p.text, draft };
+    blocking(move || {
+        let m = inputs::post(e.parts.b, e.parts.chat, &called.caller, &post)?;
+        message_now(&e, &called, &m)
+    })
+    .await
+}
+
+/// `POST /api/messages/{id}/take-back` (W25): answers the message as the user reads it now.
+async fn take_back(State(e): State<Arc<Entry>>, called: Called, Path(m): Path<String>) -> Answer {
+    let m = id(&m, MessageId::parse, "message id")?;
+    blocking(move || {
+        inputs::take_back(e.parts.b, e.parts.chat, &called.caller, &m)?;
+        message_now(&e, &called, &m)
     })
     .await
 }

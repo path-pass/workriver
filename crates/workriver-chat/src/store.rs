@@ -33,6 +33,8 @@ pub struct NewMessage<'a> {
     pub recipient: Option<&'a Recipient>,
     /// The order number, for a message to an agent or a role (chat.md 2).
     pub order_no: Option<u32>,
+    /// The page's draft id, for the user's post (page.md P5): one message per author and draft.
+    pub draft: Option<&'a str>,
 }
 
 /// How a list reads a long text: whole up to `whole_up_to` bytes; past that its first
@@ -73,6 +75,9 @@ pub trait Port: Backend {
     /// error) when a root is given that is not a main-line message of the same channel here.
     /// Needs: serial with every other post in the channel.
     fn put_message(&self, own: Own, unit: &mut Self::Unit<'_>, m: &NewMessage<'_>) -> Result<MessageId, Fault>;
+    /// The message `author` posted under `draft`.
+    /// Needs: read in the unit that would post it, no other unit posts before it commits.
+    fn drafted(&self, own: Own, view: &Self::View<'_>, author: &Author, draft: &str) -> Result<Option<MessageId>, Fault>;
 
     /// One message, whole.
     fn message(&self, own: Own, view: &Self::View<'_>, id: &MessageId) -> Result<Option<Message>, Fault>;

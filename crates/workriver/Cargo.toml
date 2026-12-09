@@ -96,8 +96,7 @@ procfs = { version = "0.18.0", default-features = false }
 # crate's own tests turn it on (below).
 stand-in = ["workriver-sidecar/testing"]
 # The development build (docs/design/next/page.md 21.3, A0): the executable `workriver-next`
-# (`serve` on the fake harness, `seed`), the stand-ins for the modules not built yet, and the
-# source of ids and time a generator sets. Never in the product.
+# (`serve` on the fake harness, `seed`) and the source of ids and time a generator sets. Never in the product.
 dev = ["stand-in", "workriver-unit/seeded", "dep:rusqlite", "dep:fastrand"]
 
 # The development build's executable (src/bin/workriver-next.rs).

@@ -88,9 +88,8 @@ impl World {
     }
 
     fn order(&self, name: &str, order: Order) {
-        let thing = ThingId::new();
-        self.names.borrow_mut().insert(name.to_string(), thing.clone());
-        self.t.order_of(&self.a, self.g.get(), order, thing);
+        let thing = self.t.order(&self.a, self.g.get(), order);
+        self.names.borrow_mut().insert(name.to_string(), thing);
         self.check();
     }
 
@@ -98,8 +97,7 @@ impl World {
     fn take_back(&self, name: &str) {
         let n = &self.t.k.w.n;
         let m = workriver::ids::MessageId::parse(self.thing(name).as_str()).unwrap();
-        let scope = workriver_chat::Scope { who: Who::Human, read: workriver_chat::Places::All, post: workriver_chat::Places::All };
-        n.b.write(|u| n.chat.request_void(u, &scope, m.clone()).map_err(|e| workriver_unit::Fault::new(workriver_unit::FaultKind::Refused, e.to_string()))).unwrap();
+        workriver::inputs::take_back(n.b, n.chat, &n.user_caller(), &m).unwrap();
         self.t.run();
         self.check();
     }

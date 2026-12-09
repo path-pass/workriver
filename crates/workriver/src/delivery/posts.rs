@@ -75,7 +75,7 @@ impl<B: ChatStore + WorkStore + ProjectsStore> Notices<B> for ChatNotices<'_, B>
                 };
                 (sender, found(&m)?)
             }
-            Kind::Answer => (by(d)?, self.things.asked_at(view, &d.thing, &d.agent)?),
+            Kind::Answer => (by(d)?, found(&self.things.card(view, &d.thing)?)?),
             Kind::Stop | Kind::Close => (by(d)?, self.things.place_for(view, &d.agent)?),
         };
         let (to, agent) = match &sender {
@@ -94,7 +94,7 @@ impl<B: ChatStore + WorkStore + ProjectsStore> Notices<B> for ChatNotices<'_, B>
         // Every row routing reads is here: what it refuses is wrong.
         let routed = chat::routing(&scope, &place, Some(&to), &PlaceFacts { team }, agent.as_ref()).map_err(fault)?;
         let record = RecordRef { kind: "delivery_failed".into(), id: d.thing.to_string() };
-        match routed.post(self.chat, unit, &scope, place, &text(d), Some(record)) {
+        match routed.post(self.chat, unit, &scope, place, &text(d), Some(record), None) {
             Ok(_) => Ok(()),
             // The notice's own delivery could not resolve its place in this copy yet.
             Err(wc::Error::Refused(Refusal::NotHere)) => Err(Error::NotYet(format!("the place of the notice of {}", d.thing))),

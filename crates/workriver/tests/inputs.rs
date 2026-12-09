@@ -1,0 +1,543 @@
+//! `inputs`' answer to a request (W27) and its read (R10), through the module's own
+//! functions over a real store (inputs.md 2.3; permissions.md W27, R10): who may read and
+//! answer a request, by role and by scope; an answer that is not an option offered or does
+//! not fit the recorded form writes nothing; an answer is written with its delivery or not at
+//! all; a card shows the request only to whom R10 allows. A gate's answer (W26; inputs.md
+//! 2.2): the user's alone, its receipt `confirmed` or `not_accepted` by what the gate's rows
+//! say in the writing unit, whole or not at all, and its answers shown only to the user (R24).
+
+mod node;
+
+use node::world::*;
+use node::*;
+use serde_json::{Value, json};
+use workriver::access::{Error, Role};
+use workriver::delivery::{Answer, State};
+use workriver::ids::ApprovalId;
+use workriver::inputs::{self, Choice, Offer};
+use workriver::projects::{self, NewProject};
+use workriver::ids::TaskId;
+use workriver::work::{GateRefusal, Kind, NewTask, TaskState, Verdict};
+use workriver_unit::Backend;
+
+fn read(w: &World, c: &Calling, id: &ApprovalId) -> Result<inputs::ApprovalView, Error> {
+    w.n.b.read(|v| Ok::<_, Error>(inputs::show_approval(w.n.b, v, c, id))).unwrap()
+}
+
+fn answer(w: &World, c: &Calling, id: &ApprovalId, a: Answer) -> Result<workriver::ids::ThingId, Error> {
+    inputs::answer_approval(w.n.b, c, id, a)
+}
+
+/// The rows an answer writes: its own and its delivery.
+fn written(w: &World) -> (i64, i64) {
+    let raw = w.n.raw();
+    let n = |sql: &str| raw.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+    (n("SELECT count(*) FROM approval_answer"), n("SELECT count(*) FROM delivery WHERE kind = 'answer'"))
+}
+
+fn refused(r: Result<impl std::fmt::Debug, Error>, row: &str, who: &str) {
+    match r {
+        Err(Error::NotAllowed(why)) => assert_eq!(why.params().iter().find(|(k, _)| *k == "row").map(|(_, v)| v.as_str()), Some(row), "{who}"),
+        other => panic!("{who}: {other:?}"),
+    }
+}
+
+fn invalid(r: Result<impl std::fmt::Debug, Error>, code: &str) {
+    match r {
+        Err(e @ Error::Invalid(_)) => assert_eq!(e.code(), code),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// One project with two teams and a second project with its manager: who is who.
+struct Cast {
+    w: World,
+    t: Team,
+    x: workriver::access::AgentRef,
+    xc: Calling,
+    yc: Calling,
+    blind: workriver::access::AgentRef,
+    bc: Calling,
+    other_tl: Calling,
+    other_worker: Calling,
+    elsewhere: Calling,
+}
+
+fn cast() -> Cast {
+    let w = World::new();
+    let t = w.team("first");
+    let o = w.team("second");
+    let (x, xc) = w.worker(&t, &model("codex", None));
+    let (_, yc) = w.worker(&t, &model("codex", None));
+    let implement = w.task(&t, Kind::Implement, None);
+    let review = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, reviews: Some(implement), ..new_task(Kind::Review, "blind review") }).unwrap();
+    let (blind, bc) = w.blind_worker(&t, &review, &model("claude", None));
+    let (_, other_worker) = w.worker(&o, &model("codex", None));
+    let p2 = projects::add_project(w.n.b, &w.here, &w.user, &workriver::agents::RoleRows(w.n.b), &NewProject { title: "another".into(), manager: model("claude", None), lead: model("codex", None) }).unwrap();
+    let m2 = w.n.put_agent(Role::Manager, &p2, None, &w.n.me, &model("claude", None));
+    let elsewhere = w.n.agent_caller(&m2, None);
+    let other_tl = o.tl.clone();
+    Cast { w, t, x, xc, yc, blind, bc, other_tl, other_worker, elsewhere }
+}
+
+#[test]
+fn r10_and_w27_a_request_is_read_by_its_rows_and_answered_by_the_user_alone() {
+    let c = cast();
+    let w = &c.w;
+    let id = w.n.ask_offer(&c.x.id, c.x.generation, 1, Offer::Options(vec![Choice { id: "accept".into(), label: None }]));
+    // R10: the user; the manager of its project; the teamlead of its intent; the agent that
+    // raised it. Nobody else: another worker of its intent, a blind reviewer of it, the
+    // teamlead and a worker of another intent, the manager of another project.
+    let whole = read(w, &w.user, &id).unwrap();
+    for (who, caller) in [("the manager", &w.mc), ("the teamlead", &c.t.tl), ("the worker that raised it", &c.xc)] {
+        let got = read(w, caller, &id).unwrap_or_else(|e| panic!("{who}: {e:?}"));
+        assert_eq!((got.approval, got.answers.len()), (whole.approval.clone(), 0), "{who}");
+    }
+    for (who, caller) in [("another worker of the intent", &c.yc), ("a blind reviewer", &c.bc), ("another intent's teamlead", &c.other_tl), ("another intent's worker", &c.other_worker), ("another project's manager", &c.elsewhere)] {
+        refused(read(w, caller, &id), "R10", who);
+    }
+    // W27: the user's alone; a refusal writes nothing.
+    for (who, caller) in [("the manager", &w.mc), ("the teamlead", &c.t.tl), ("the worker that raised it", &c.xc), ("a blind reviewer", &c.bc), ("another project's manager", &c.elsewhere)] {
+        refused(answer(w, caller, &id, Answer::Option("accept".into())), "W27", who);
+    }
+    assert_eq!(written(w), (0, 0));
+    let thing = answer(w, &w.user, &id, Answer::Option("accept".into())).unwrap();
+    assert_eq!(written(w), (1, 1));
+    let got = read(w, &w.user, &id).unwrap();
+    assert_eq!(got.answers.len(), 1);
+    let (a, d) = &got.answers[0];
+    assert_eq!((&a.id, &a.answer, &d.thing, d.state, d.request, d.generation), (&thing, &Answer::Option("accept".into()), &thing, State::Waiting, Some(1), Some(c.x.generation)));
+    // The request is not settled by its answer: the sidecar's report settles it.
+    assert_eq!(got.approval.state, inputs::ApprovalState::Pending);
+}
+
+#[test]
+fn r10_a_managers_and_a_blind_reviewers_own_requests() {
+    let c = cast();
+    let w = &c.w;
+    let m = w.n.ask_offer(&w.manager.id, w.manager.generation, 1, Offer::Options(vec![Choice { id: "accept".into(), label: None }]));
+    read(w, &w.mc, &m).expect("the manager raised it");
+    refused(read(w, &c.t.tl, &m), "R10", "a teamlead: a manager is no agent of its intent");
+    refused(read(w, &c.xc, &m), "R10", "a worker");
+    let b = w.n.ask_offer(&c.blind.id, c.blind.generation, 1, Offer::Options(vec![Choice { id: "accept".into(), label: None }]));
+    read(w, &c.bc, &b).expect("the blind reviewer raised it");
+    read(w, &c.t.tl, &b).expect("its intent's teamlead");
+    refused(read(w, &c.xc, &b), "R10", "the worker it reviews");
+}
+
+/// X9 for a blind reviewer's request: its card is in its review's thread, the one place its
+/// things live, whatever its task's state (here not started), and the reviewer reads it. The
+/// reviewer's probe: the card went to the intent's main channel, and its own reader was
+/// refused it (R14, chat.out_of_scope).
+#[test]
+fn x9_a_blind_reviewer_s_card_is_in_its_review_s_thread_before_its_task_starts() {
+    let c = cast();
+    let w = &c.w;
+    let id = w.n.ask_offer(&c.blind.id, c.blind.generation, 1, Offer::Options(vec![Choice { id: "accept".into(), label: None }]));
+    let card = read(w, &w.user, &id).unwrap().approval.card;
+    let review = w.n.b.read(|v| workriver::agents::agent(w.n.b, v, &c.blind.id)).unwrap().unwrap().blind.unwrap();
+    let task = w.n.b.read(|v| workriver::work::blind_review(w.n.b, v, &review)).unwrap();
+    let workriver_unit::Read::Here(task) = task else { panic!("the review is here") };
+    let m = w
+        .n
+        .b
+        .read(|v| {
+            let p = c.bc.principal(v)?;
+            let scope = workriver::access::chat::scope(&p)?;
+            w.n.chat.full(v, &scope, card.clone()).map_err(|e| Error::Fault(workriver_unit::Fault::new(workriver_unit::FaultKind::Refused, e.to_string())))
+        })
+        .expect("the blind reviewer reads its own card");
+    assert_eq!(m.place, workriver_chat::Place::thread(workriver_chat::Channel::Intent(task.intent), task.thread_root), "in its review's thread");
+}
+
+/// The SQLite VM steps of `f` on the view's connection.
+fn steps(v: &workriver_store::View<'_>, f: impl FnOnce()) -> u64 {
+    use workriver_store::rusqlite::ffi;
+    unsafe extern "C" fn tick(n: *mut std::ffi::c_void) -> std::ffi::c_int {
+        unsafe { *(n as *mut u64) += 1 };
+        0
+    }
+    let mut n: u64 = 0;
+    unsafe { ffi::sqlite3_progress_handler(v.conn().handle(), 1, Some(tick), (&mut n as *mut u64).cast()) };
+    f();
+    unsafe { ffi::sqlite3_progress_handler(v.conn().handle(), 0, None, std::ptr::null_mut()) };
+    n
+}
+
+/// The pending requests that need the user cost what is pending, not the agents' history:
+/// the numbers on the left (which read them as "needs you" does, by `views::needs`' one
+/// read) do the same work with a project of 3 agents and of 300 more that hold no request,
+/// and "needs you" lists the same two. The reviewer's probe: the read of pending requests
+/// started at the agents of each project and probed each for a request (62,104 vs 2,034 VM
+/// steps on the year profile). "Needs you" as a whole is not measured here: its sign-in rows
+/// read every agent of a machine that is not closed (`agents::unusable_on`, before A2).
+#[test]
+fn the_requests_that_need_the_user_cost_the_same_whatever_the_agents_history() {
+    let c = cast();
+    let w = &c.w;
+    w.n.ask_offer(&c.x.id, c.x.generation, 1, Offer::Options(vec![Choice { id: "accept".into(), label: None }]));
+    w.n.ask_offer(&w.manager.id, w.manager.generation, 1, Offer::Options(vec![Choice { id: "accept".into(), label: None }]));
+    let measure = || {
+        w.n.b
+            .read(|v| {
+                let open = workriver::views::needs::open(w.n.b, v, &w.user)?;
+                let mut counts = None;
+                let n = steps(v, || counts = Some(workriver::views::needs::counts(w.n.b, v, w.n.chat, &w.user, &open).map(|k| (k.of_project(&w.project), k.of_intent(&c.t.intent)))));
+                let needs = workriver::views::needs::needs(w.n.b, v, w.n.others, w.n.chat, &w.user, 50)?;
+                let listed: Vec<String> = needs.approvals.iter().map(|p| p.request.approval.id.to_string()).collect();
+                assert!(needs.next.is_none(), "the fixture's unread list fits on one page");
+                let messages = &needs.messages.items;
+                let project = needs.gates.iter().filter(|g| g.project == w.project).count()
+                    + needs.approvals.iter().filter(|a| a.project == w.project).count()
+                    + messages.iter().filter(|m| m.message.project == w.project).count();
+                let channel = workriver_chat::Channel::Intent(c.t.intent.clone());
+                let intent = needs.gates.iter().filter(|g| g.task.intent == c.t.intent).count()
+                    + needs.approvals.iter().filter(|a| a.intent.as_ref() == Some(&c.t.intent)).count()
+                    + messages.iter().filter(|m| m.message.place.channel == channel).count();
+                let counts = counts.unwrap()?;
+                assert_eq!(counts, (project as u32, intent as u32));
+                Ok::<_, Error>((n, counts, listed))
+            })
+            .unwrap()
+    };
+    let before = measure();
+    assert_eq!(before.2.len(), 2, "both requests need the user");
+    for _ in 0..300 {
+        w.n.put_agent(Role::Worker, &w.project, Some(&c.t.intent), &w.n.me, &model("codex", None));
+    }
+    assert_eq!(measure(), before);
+    w.work().abandon(&w.user, &c.t.intent, None).unwrap();
+    assert_eq!(measure().2.len(), 1, "only the manager's request still counts");
+}
+
+/// A question's recorded form (sidecar.md 5.5): one question with choices only, one where
+/// another answer may be typed.
+fn question() -> Value {
+    json!({"questions": [
+        {"id": "q1", "text": "which one?", "options": [{"label": "A"}, {"label": "B"}], "other": false},
+        {"id": "q2", "text": "and why?", "options": [{"label": "because"}], "other": true},
+    ]})
+}
+
+#[test]
+fn an_answer_that_is_not_offered_or_does_not_fit_the_form_writes_nothing() {
+    let c = cast();
+    let w = &c.w;
+    let options = w.n.ask_offer(&c.x.id, c.x.generation, 1, Offer::Options(vec![Choice { id: "accept".into(), label: None }, Choice { id: "decline".into(), label: None }]));
+    invalid(answer(w, &w.user, &options, Answer::Option("maybe".into())), "inputs.option_not_offered");
+    invalid(answer(w, &w.user, &options, Answer::Form(json!({"q1": ["A"]}))), "inputs.answer_does_not_fit");
+    let form = w.n.ask_offer(&c.x.id, c.x.generation, 2, Offer::Form(question()));
+    for wrong in [
+        json!({"q1": ["A"]}),
+        json!({"q1": ["A"], "q2": ["x"], "q3": ["y"]}),
+        json!({"q1": ["C"], "q2": ["x"]}),
+        json!({"q1": "A", "q2": ["x"]}),
+        json!({"q1": [], "q2": ["x"]}),
+        json!({"q1": ["A", 1], "q2": ["x"]}),
+        json!(["A"]),
+    ] {
+        match answer(w, &w.user, &form, Answer::Form(wrong.clone())) {
+            Err(e @ Error::Invalid(_)) => assert_eq!(e.code(), "inputs.answer_does_not_fit", "{wrong}"),
+            other => panic!("{wrong}: {other:?}"),
+        }
+    }
+    invalid(answer(w, &w.user, &form, Answer::Option("A".into())), "inputs.answer_does_not_fit");
+    assert_eq!(written(w), (0, 0), "no row and no delivery for any of them");
+    // Each question answered, one by a choice, the other by a text typed.
+    let fits = json!({"q1": ["A", "B"], "q2": ["typed here"]});
+    let thing = answer(w, &w.user, &form, Answer::Form(fits.clone())).unwrap();
+    assert_eq!(written(w), (1, 1));
+    let got = read(w, &w.user, &form).unwrap();
+    assert_eq!((&got.answers[0].0.id, &got.answers[0].0.answer), (&thing, &Answer::Form(fits)));
+}
+
+#[test]
+fn an_answer_whose_delivery_cannot_be_written_leaves_no_row() {
+    let c = cast();
+    let w = &c.w;
+    let id = w.n.ask_offer(&c.x.id, c.x.generation, 1, Offer::Options(vec![Choice { id: "accept".into(), label: None }]));
+    w.n.raw().execute_batch("CREATE TRIGGER fail_answer BEFORE INSERT ON delivery WHEN NEW.kind = 'answer' BEGIN SELECT RAISE(ABORT, 'the test fails the delivery'); END;").unwrap();
+    match answer(w, &w.user, &id, Answer::Option("accept".into())) {
+        Err(Error::Fault(_)) => {}
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(written(w), (0, 0), "read fresh: the answer's row went with its delivery");
+    w.n.raw().execute_batch("DROP TRIGGER fail_answer;").unwrap();
+    answer(w, &w.user, &id, Answer::Option("accept".into())).unwrap();
+    assert_eq!(written(w), (1, 1));
+}
+
+#[test]
+fn a_card_shows_its_request_to_whom_r10_allows_and_to_another_worker_its_kind_and_id_alone() {
+    let c = cast();
+    let w = &c.w;
+    let id = w.n.ask_offer(&c.x.id, c.x.generation, 1, Offer::Options(vec![Choice { id: "accept".into(), label: None }]));
+    let card = read(w, &w.user, &id).unwrap().approval.card;
+    let parts = |caller: &Calling| {
+        w.n.b
+            .read(|v| {
+                let p = caller.principal(v)?;
+                let scope = workriver::access::chat::scope(&p)?;
+                let m = w.n.chat.full(v, &scope, card.clone()).map_err(|e| Error::Fault(workriver_unit::Fault::new(workriver_unit::FaultKind::Refused, e.to_string())))?;
+                workriver::views::messages(w.n.b, v, w.n.others, caller, vec![m])
+            })
+            .unwrap()
+            .items
+            .remove(0)
+    };
+    for (who, caller) in [("the user", &w.user), ("the worker that raised it", &c.xc), ("the teamlead", &c.t.tl)] {
+        let got = parts(caller);
+        assert_eq!(got.approval.map(|a| a.approval.id), Some(id.clone()), "{who}");
+    }
+    let other = parts(&c.yc);
+    assert_eq!(other.message.record.as_ref().map(|r| (r.kind.as_str(), r.id.as_str())), Some(("approval", id.as_str())), "the card's kind and id");
+    assert!(other.approval.is_none(), "another worker of the intent reads the card, not the request");
+}
+
+// ---- W26: a gate's answer ----------------------------------------------------------------
+
+fn answer_gate(w: &World, c: &Calling, gate: &TaskId, v: Verdict) -> Result<inputs::GateAnswer, Error> {
+    inputs::answer_gate(w.n.b, &w.work(), c, gate, v)
+}
+
+/// A gate of `t` made to wait, with nothing before it.
+fn waiting_gate(w: &World, t: &Team) -> TaskId {
+    let gate = w.task(t, Kind::Gate, None);
+    assert!(w.work().make_gate_wait(&gate).unwrap());
+    gate
+}
+
+/// What the writes of gate answers left: the rows, and the messages about `gate` in its thread
+/// with their deliveries to the teamlead.
+fn gate_written(w: &World, gate: &TaskId) -> (i64, i64, i64) {
+    let raw = w.n.raw();
+    let n = |sql: &str| raw.query_row(sql, [gate.as_str()], |r| r.get::<_, i64>(0)).unwrap();
+    (
+        n("SELECT count(*) FROM gate_answer WHERE task_id = ?1"),
+        n("SELECT count(*) FROM message WHERE record_kind = 'task' AND record_id = ?1 AND thread_root IS NOT NULL AND text LIKE 'The user answered%'"),
+        n("SELECT count(*) FROM delivery d JOIN message m ON m.id = d.thing_id WHERE m.record_kind = 'task' AND m.record_id = ?1 AND m.text LIKE 'The user answered%'"),
+    )
+}
+
+fn task_now(w: &World, id: &TaskId) -> workriver::work::Task {
+    w.n.b.read(|v| Ok::<_, Error>(workriver::work::show_task(w.n.b, v, w.n.others, &w.user, id))).unwrap().unwrap().task
+}
+
+#[test]
+fn w26_only_the_user_answers_a_gate_and_its_answer_completes_it_with_its_message_to_the_teamlead() {
+    let c = cast();
+    let w = &c.w;
+    let gate = waiting_gate(w, &c.t);
+    for (who, by) in [("the manager", &w.mc), ("the teamlead", &c.t.tl), ("a worker of the intent", &c.xc), ("a blind worker", &c.bc)] {
+        match answer_gate(w, by, &gate, Verdict::Pass) {
+            Err(Error::NotAllowed(why)) => assert_eq!(why.params().iter().find(|(k, _)| *k == "row").map(|(_, v)| v.as_str()), Some("W26"), "{who}"),
+            other => panic!("{who}: {other:?}"),
+        }
+    }
+    assert_eq!(gate_written(w, &gate), (0, 0, 0), "a refusal writes nothing");
+    let row = answer_gate(w, &w.user, &gate, Verdict::Fail("the login page is blank".into())).unwrap();
+    assert_eq!((row.receipt, row.verdict.clone()), (Ok(()), Verdict::Fail("the login page is blank".into())));
+    let t = task_now(w, &gate);
+    assert_eq!((t.state, t.result, t.answer), (TaskState::Answered, Some(workriver::work::GateResult::Fail), Some(row.id.clone())));
+    assert_eq!(gate_written(w, &gate), (1, 1, 1), "the row, and one message in the gate's thread with its delivery");
+    let (to, recipient, by, text): (String, String, String, String) = w
+        .n
+        .raw()
+        .query_row("SELECT d.agent_id, m.recipient, m.author, m.text FROM delivery d JOIN message m ON m.id = d.thing_id WHERE m.record_id = ?1 AND m.text LIKE 'The user answered%'", [gate.as_str()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .unwrap();
+    assert_eq!((to.as_str(), recipient.as_str(), by.as_str()), (c.t.lead.id.as_str(), "teamlead", "system"), "to the teamlead, from workriver");
+    assert!(text.contains("fail") && text.contains("the login page is blank"), "{text}");
+}
+
+#[test]
+fn w26_a_failure_says_why_or_nothing_is_written() {
+    let c = cast();
+    let w = &c.w;
+    let gate = waiting_gate(w, &c.t);
+    for why in ["", "  \n"] {
+        invalid(answer_gate(w, &w.user, &gate, Verdict::Fail(why.into())), "inputs.fail_without_text");
+    }
+    assert_eq!(gate_written(w, &gate), (0, 0, 0));
+    assert_eq!(task_now(w, &gate).state, TaskState::Waiting);
+}
+
+#[test]
+fn w26_each_refusal_is_a_row_not_accepted_with_its_reason_and_nothing_else_changes() {
+    let c = cast();
+    let w = &c.w;
+    let refused = |gate: &TaskId, why: GateRefusal| {
+        let before = w.n.raw().query_row("SELECT count(*) FROM message", [], |r| r.get::<_, i64>(0)).unwrap();
+        let row = answer_gate(w, &w.user, gate, Verdict::Pass).unwrap();
+        assert_eq!(row.receipt, Err(why), "{why:?}");
+        assert_eq!(w.n.raw().query_row("SELECT count(*) FROM message", [], |r| r.get::<_, i64>(0)).unwrap(), before, "{why:?}: no message");
+        let stored: (String, Option<String>) = w.n.raw().query_row("SELECT progress, reason FROM gate_answer WHERE id = ?1", [row.id.as_str()], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!(stored, ("not_accepted".to_string(), Some(why.code().to_string())));
+    };
+    // No such gate: no task, or a task that is not a gate.
+    refused(&TaskId::new(), GateRefusal::NoTarget);
+    refused(&w.task(&c.t, Kind::Implement, None), GateRefusal::NoTarget);
+    // Not waiting: one still `todo` behind a task not delivered, and one dropped.
+    let before = w.task(&c.t, Kind::Implement, None);
+    let todo = w.work().add_task(&c.t.tl, &c.t.intent, &NewTask { after: vec![before], ..new_task(Kind::Gate, "later") }).unwrap();
+    assert!(!w.work().make_gate_wait(&todo).unwrap());
+    refused(&todo, GateRefusal::NotWaiting);
+    let dropped = waiting_gate(w, &c.t);
+    w.work().drop_task(&c.t.tl, &dropped).unwrap();
+    refused(&dropped, GateRefusal::NotWaiting);
+    // Answered: the second answer of two; the first stays the gate's.
+    let gate = waiting_gate(w, &c.t);
+    let first = answer_gate(w, &w.user, &gate, Verdict::Pass).unwrap();
+    refused(&gate, GateRefusal::AlreadyAnswered);
+    assert_eq!(task_now(w, &gate).answer, Some(first.id));
+    assert_eq!(gate_written(w, &gate), (2, 1, 1), "two rows, one message");
+}
+
+/// P1-4: a waiting gate of an abandoned intent is not completed and its teamlead is not told,
+/// whether its team is still working (before X2) or stopped.
+#[test]
+fn w26_a_waiting_gate_of_an_abandoned_intent_is_intent_abandoned_before_and_after_its_team_stops() {
+    let c = cast();
+    let w = &c.w;
+    let gate = waiting_gate(w, &c.t);
+    w.work().abandon(&w.mc, &c.t.intent, None).unwrap();
+    let row = answer_gate(w, &w.user, &gate, Verdict::Pass).unwrap();
+    assert_eq!(row.receipt, Err(GateRefusal::IntentAbandoned), "the team still working");
+    let _ = w.work().stop_team(&c.t.intent).unwrap();
+    let team: String = w.n.raw().query_row("SELECT state FROM team WHERE intent_id = ?1", [c.t.intent.as_str()], |r| r.get(0)).unwrap();
+    assert_eq!(team, "stopped");
+    let row = answer_gate(w, &w.user, &gate, Verdict::Fail("too late".into())).unwrap();
+    assert_eq!(row.receipt, Err(GateRefusal::IntentAbandoned), "the team stopped");
+    assert_eq!(task_now(w, &gate).state, TaskState::Waiting);
+    assert_eq!(gate_written(w, &gate), (2, 0, 0), "two refusals; the teamlead is told nothing");
+}
+
+/// The answer, the gate and the message are one unit: the message's delivery made to fail
+/// leaves no row and the gate waiting.
+#[test]
+fn w26_a_gate_s_answer_is_written_whole_or_not_at_all() {
+    let c = cast();
+    let w = &c.w;
+    let gate = waiting_gate(w, &c.t);
+    w.n.raw().execute_batch("CREATE TRIGGER fail_message BEFORE INSERT ON delivery WHEN NEW.kind = 'message' BEGIN SELECT RAISE(ABORT, 'the test fails the delivery'); END;").unwrap();
+    assert!(matches!(answer_gate(w, &w.user, &gate, Verdict::Pass), Err(Error::Fault(_))));
+    w.n.raw().execute_batch("DROP TRIGGER fail_message;").unwrap();
+    assert_eq!(gate_written(w, &gate), (0, 0, 0));
+    let t = task_now(w, &gate);
+    assert_eq!((t.state, t.answer), (TaskState::Waiting, None));
+}
+
+/// R24: a gate's answers, on the task and on its card, are the user's alone.
+#[test]
+fn r24_a_gate_s_answers_are_shown_to_the_user_alone() {
+    let c = cast();
+    let w = &c.w;
+    let gate = waiting_gate(w, &c.t);
+    let first = answer_gate(w, &w.user, &gate, Verdict::Pass).unwrap();
+    let second = answer_gate(w, &w.user, &gate, Verdict::Fail("again".into())).unwrap();
+    let parts = |by: &Calling| w.n.b.read(|v| Ok::<_, Error>(workriver::views::task(w.n.b, v, w.n.others, by, &gate))).unwrap().unwrap();
+    assert_eq!(parts(&w.user).answers, Some(vec![first.clone(), second]), "in the order written");
+    for (who, by) in [("the manager", &w.mc), ("the teamlead", &c.t.tl), ("a worker of the intent", &c.xc)] {
+        let p = parts(by);
+        assert_eq!((p.detail.task.id.clone(), p.answers), (gate.clone(), None), "{who}: the task, without its answers");
+    }
+    let card: String = w.n.raw().query_row("SELECT id FROM message WHERE record_kind = 'task' AND record_id = ?1 AND text = 'A gate waits for you.'", [gate.as_str()], |r| r.get(0)).unwrap();
+    let card = workriver::ids::MessageId::parse(&card).unwrap();
+    let on_card = |by: &Calling| {
+        w.n.b
+            .read(|v| {
+                let p = by.principal(v)?;
+                let scope = workriver::access::chat::scope(&p)?;
+                let m = w.n.chat.full(v, &scope, card.clone()).map_err(|e| Error::Fault(workriver_unit::Fault::new(workriver_unit::FaultKind::Refused, e.to_string())))?;
+                workriver::views::messages(w.n.b, v, w.n.others, by, vec![m])
+            })
+            .unwrap()
+            .items
+            .remove(0)
+            .task
+            .expect("the card's task, by R7")
+            .answers
+    };
+    assert_eq!(on_card(&w.user).map(|a| a.len()), Some(2));
+    assert_eq!(on_card(&c.t.tl), None, "the teamlead reads the card and the task, not the answers");
+}
+
+// ---- the post (W22, W23, T18, T19) and the take-back (W25) --------------------------------
+
+fn place_of(w: &World, intent: &workriver::ids::IntentId, kind: &str) -> workriver_chat::Place {
+    let root: String = w.n.raw().query_row("SELECT thread_root FROM task WHERE intent_id = ?1 AND kind = ?2 ORDER BY no LIMIT 1", [intent.as_str(), kind], |r| r.get(0)).unwrap();
+    workriver_chat::Place::thread(workriver_chat::Channel::Intent(intent.clone()), workriver::ids::MessageId::parse(&root).unwrap())
+}
+
+fn channel(intent: &workriver::ids::IntentId) -> workriver_chat::Place {
+    workriver_chat::Place::main(workriver_chat::Channel::Intent(intent.clone()))
+}
+
+fn post(w: &World, c: &Calling, place: workriver_chat::Place, to: Option<workriver_chat::Recipient>, text: &str, draft: Option<&workriver::ids::DraftId>) -> Result<workriver::ids::MessageId, Error> {
+    inputs::post(w.n.b, w.n.chat, c, &inputs::Post { place, to, text: text.into(), draft: draft.cloned() })
+}
+
+/// (messages, deliveries) of `text`.
+fn posted(w: &World, text: &str) -> (i64, i64) {
+    let raw = w.n.raw();
+    let n = |sql: &str| raw.query_row(sql, [text], |r| r.get::<_, i64>(0)).unwrap();
+    (n("SELECT count(*) FROM message WHERE text = ?1"), n("SELECT count(*) FROM delivery d JOIN message m ON m.id = d.thing_id WHERE m.text = ?1"))
+}
+
+#[test]
+fn a_draft_is_posted_once_whatever_routes_it() {
+    let c = cast();
+    let w = &c.w;
+    // Addressed: the user's post without an @ goes to the teamlead, with its delivery.
+    let draft = workriver::ids::DraftId::new();
+    let first = post(w, &w.user, channel(&c.t.intent), None, "to the owner", Some(&draft)).unwrap();
+    let again = post(w, &w.user, channel(&c.t.intent), None, "to the owner", Some(&draft)).unwrap();
+    assert_eq!((again, posted(w, "to the owner")), (first.clone(), (1, 1)), "the first answer lost, the same message");
+    // Quiet: the manager's post to the user has no delivery.
+    let quiet = workriver::ids::DraftId::new();
+    let q1 = post(w, &w.mc, channel(&c.t.intent), Some(workriver_chat::Recipient::Human), "to the user", Some(&quiet)).unwrap();
+    let q2 = post(w, &w.mc, channel(&c.t.intent), Some(workriver_chat::Recipient::Human), "to the user", Some(&quiet)).unwrap();
+    assert_eq!((q2, posted(w, "to the user")), (q1, (1, 0)));
+    // A draft is its author's: another author's post under it is a post of its own.
+    let theirs = post(w, &w.mc, channel(&c.t.intent), Some(workriver_chat::Recipient::Teamlead), "to the owner", Some(&draft)).unwrap();
+    assert_ne!(theirs, first);
+    // No draft: two posts.
+    let _ = post(w, &w.user, channel(&c.t.intent), None, "twice", None).unwrap();
+    let _ = post(w, &w.user, channel(&c.t.intent), None, "twice", None).unwrap();
+    assert_eq!(posted(w, "twice"), (2, 2));
+}
+
+#[test]
+fn a_post_is_authorized_at_its_place_before_it_is_routed() {
+    let c = cast();
+    let w = &c.w;
+    // Each under its row.
+    post(w, &w.mc, channel(&c.t.intent), Some(workriver_chat::Recipient::Teamlead), "the manager's", None).unwrap();
+    post(w, &c.xc, channel(&c.t.intent), Some(workriver_chat::Recipient::Teamlead), "a worker's", None).unwrap();
+    assert_eq!((posted(w, "the manager's").1, posted(w, "a worker's").1), (1, 1));
+    // Outside their scope: refused by their row, nothing written.
+    refused(post(w, &c.other_worker, channel(&c.t.intent), Some(workriver_chat::Recipient::Teamlead), "not mine", None), "T18", "another intent's worker");
+    refused(post(w, &c.elsewhere, channel(&c.t.intent), Some(workriver_chat::Recipient::Teamlead), "not mine", None), "W23", "another project's manager");
+    // One blind token: its review's thread is written; another thread of its intent is not.
+    let review = place_of(w, &c.t.intent, "review");
+    post(w, &c.bc, review, Some(workriver_chat::Recipient::Teamlead), "in my thread", None).unwrap();
+    refused(post(w, &c.bc, place_of(w, &c.t.intent, "implement"), Some(workriver_chat::Recipient::Teamlead), "not mine", None), "T19", "a blind worker elsewhere");
+    refused(post(w, &c.bc, channel(&c.t.intent), Some(workriver_chat::Recipient::Teamlead), "not mine", None), "T19", "a blind worker in the channel");
+    assert_eq!((posted(w, "in my thread").1, posted(w, "not mine")), (1, (0, 0)));
+}
+
+#[test]
+fn w25_the_user_takes_back_their_own_message_alone() {
+    let c = cast();
+    let w = &c.w;
+    let mine = post(w, &w.user, channel(&c.t.intent), None, "mine", None).unwrap();
+    let theirs = post(w, &w.mc, channel(&c.t.intent), Some(workriver_chat::Recipient::Teamlead), "theirs", None).unwrap();
+    refused(inputs::take_back(w.n.b, w.n.chat, &w.mc, &mine), "W25", "the manager");
+    assert!(inputs::take_back(w.n.b, w.n.chat, &w.user, &theirs).is_err(), "another author's message");
+    let void = |m: &workriver::ids::MessageId| w.n.raw().query_row("SELECT void_at IS NOT NULL FROM message WHERE id = ?1", [m.as_str()], |r| r.get::<_, bool>(0)).unwrap();
+    assert_eq!((void(&mine), void(&theirs)), (false, false));
+    inputs::take_back(w.n.b, w.n.chat, &w.user, &mine).unwrap();
+    let state: String = w.n.raw().query_row("SELECT state FROM delivery WHERE thing_id = ?1", [mine.as_str()], |r| r.get(0)).unwrap();
+    // What becomes of it is the sidecar's to state (delivery.md 7, a take-back; its lives are
+    // sidecar_delivery.rs's, through this function): here only asked.
+    assert_eq!((void(&mine), state.as_str()), (true, "waiting"));
+}

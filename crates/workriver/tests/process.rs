@@ -28,10 +28,9 @@ use serde_json::json;
 use workriver::access::{self, Bound, Role};
 use workriver::agents::sidecars::{self, Attach, Authenticate, Bounds, Sidecars};
 use workriver::agents::{self, ActionId, AgentState, ChildId, Conn, Detected, Event, Fail, Handle, Killed, Launch, NewWorker, OBSERVE_AGAIN, Observed, Runtime, SweepTarget, Timings};
-use workriver::delivery::{Delivery, Kind, New, Order, Origin, Sender, State, reason};
+use workriver::delivery::{Delivery, Kind, State, reason};
 use workriver::ids::{AgentId, IntentId, MessageId, ThingId};
-use workriver::node::{self as daemon_node, Opened, Settings, Unbuilt};
-use workriver::projects::Here;
+use workriver::node::{self as daemon_node, Opened, Settings};
 use workriver_chat::{Channel, Place, Places, Recipient, Scope, Who};
 use workriver_sidecar::launch::HarnessFile;
 use workriver_sidecar::protocol::{FromDaemon, PROTOCOL};
@@ -471,14 +470,12 @@ struct Up {
     opened: Opened,
     rt: Arc<Sidecars>,
     spy: Arc<Spy>,
-    stand: &'static node::Stand,
 }
 
 /// `node`'s assembly over `data`, with the real runtime starting this executable as the
 /// sidecar.
 fn open(data: &Path, port: u16, o: &Opts) -> anyhow::Result<Up> {
     let me = node::mid(node::A);
-    let mut stand = None;
     let mut rt = None;
     let spy = Arc::new(Spy::default());
     let mut command = vec![std::env::current_exe().unwrap().into_os_string(), "--host".into()];
@@ -489,12 +486,6 @@ fn open(data: &Path, port: u16, o: &Opts) -> anyhow::Result<Up> {
     let settings = sidecars::Settings { data: data.to_path_buf(), port, path: std::env::var("PATH").unwrap_or_default(), tag: "test".into(), command, bounds: Bounds { launch: o.launch, ..o.bounds } };
     let opened = daemon_node::Node::open(
         Settings { data: data.to_path_buf(), port, me: me.clone(), timings: Timings { observe_again: o.again, ..Timings::default() }, before_listening: None },
-        node::schema(),
-        |b, chat| {
-            let st = node::Node::stand(b, chat, data);
-            stand = Some(st);
-            Unbuilt { others: st, work: st, here: Here { me: me.clone() } }
-        },
         |h, _| {
             let r = Arc::new(Sidecars::new(settings, h.clone()));
             rt = Some(Arc::clone(&r));
@@ -502,7 +493,7 @@ fn open(data: &Path, port: u16, o: &Opts) -> anyhow::Result<Up> {
             Arc::new(Spied { inner: r, spy: Arc::clone(&spy), handle: h.clone() })
         },
     )?;
-    Ok(Up { opened, rt: rt.unwrap(), spy, stand: stand.unwrap() })
+    Ok(Up { opened, rt: rt.unwrap(), spy })
 }
 
 /// The ids a case needs, kept in the data directory for a daemon started on it again.
@@ -593,7 +584,7 @@ impl Case {
     /// will not open with again (a case whose daemon is started again has none).
     fn build(up: Up, data: PathBuf, port: u16, owner: Option<Owner>, moves: bool) -> Case {
         let parts = up.opened.parts();
-        let n = node::Node::over(tempfile::tempdir_in(&data).unwrap(), node::mid(node::A), parts.b, parts.chat, up.stand);
+        let n = node::Node::over(tempfile::tempdir_in(&data).unwrap(), node::mid(node::A), parts);
         if moves {
             log_moves(&n);
         }
@@ -627,6 +618,17 @@ impl Case {
 
     fn parts(&self) -> daemon_node::Parts {
         self.node.as_ref().unwrap().parts()
+    }
+
+    /// The consumer's next pass panics: the spy's runtime panics at the next ask of a user's
+    /// sweep, and one is written (W30) of a process that is not there, which the pass asks for.
+    /// Begun again, the consumer asks it once more and the runtime ends it as it is.
+    fn panic_next_pass(&self) {
+        self.spy.panic_sweep.store(true, Ordering::SeqCst);
+        let me = node::mid(node::A);
+        let entry = agents::Entry { pid: 999_999, start: 1, boot: "not this boot".into(), found: agents::Found::Marker("WORKRIVER_AGENT=none".into()), agent: self.names.lead.clone(), sidecar: false, fence: None, command: "none".into() };
+        let listed = agents::Listed { entry, listed: agents::ListedAs::Leftover };
+        workriver::inputs::sweep(self.n.b, &self.n.user_of(), &me, vec![listed]).unwrap();
     }
 
     fn b(&self) -> &'static Sqlite {
@@ -683,7 +685,7 @@ impl Case {
     fn from_up(up: Up, data: &Path, port: u16) -> Case {
         let names = Names::read(data);
         let parts = up.opened.parts();
-        let n = node::Node::over(tempfile::tempdir_in(data).unwrap(), node::mid(node::A), parts.b, parts.chat, up.stand);
+        let n = node::Node::over(tempfile::tempdir_in(data).unwrap(), node::mid(node::A), parts);
         let node = up.opened.start().unwrap();
         Case { data: data.to_path_buf(), port, rt: up.rt, spy: up.spy, node: Some(node), n, names, users: None, _owner: None }
     }
@@ -817,12 +819,9 @@ impl Case {
         .unwrap()
     }
 
-    /// An answer to request `request` of `a`, as `inputs` will arrive it.
+    /// The user's answer to request `request` of `a`, through W27.
     fn answer(&self, a: &AgentId, request: u64) -> ThingId {
-        let new = New { order: Order::Answer { request }, thing: ThingId::new(), origin: Origin::Row, by: Sender::User, agent: a.clone(), generation: self.agent(a).generation };
-        let d = self.parts().deliveries;
-        self.b().write(|u| d.write(u, &new)).unwrap();
-        new.thing
+        self.n.answer(a, self.agent(a).generation, request, "accept")
     }
 
     fn dir(&self, a: &AgentId) -> PathBuf {
@@ -957,6 +956,8 @@ struct Spy {
     /// The authentication of the next frame on this connection panics; another connection's
     /// frames (the lead's own sidecar's among them) are judged as ever.
     panic_frame: Mutex<Option<Conn>>,
+    /// The next ask of a user's sweep panics: in the consumer, which asks it in a pass.
+    panic_sweep: AtomicBool,
     /// The next frame's authentication takes this long (ms), as a slow store read would.
     slow_frame: AtomicU64,
     /// Set while such a slow authentication runs.
@@ -1086,6 +1087,9 @@ impl Runtime for Spied {
     }
 
     fn sweep(&self, action: &ActionId, target: &SweepTarget) {
+        if action.as_str().starts_with("order:") && self.spy.panic_sweep.swap(false, Ordering::SeqCst) {
+            panic!("the test's runtime panics at a user's sweep");
+        }
         if action.launch_of().is_some()
             && let Some(late) = guard(&self.spy.ask_late).take()
         {
@@ -1257,7 +1261,7 @@ fn hello(agent: &AgentId, g: u32) -> String {
     json!({"jsonrpc": "2.0", "method": "hello", "params": {
         "protocol": PROTOCOL, "agent": agent.as_str(), "generation": g, "harness": "codex", "state": "idle", "turn": 0,
         "session": "s-by-hand", "runs_model": "fake-1", "runs_version": "0.1",
-        "pending": [], "head": 1, "file": "by-hand"
+        "head": 1, "file": "by-hand"
     }})
     .to_string()
 }
@@ -2035,7 +2039,7 @@ fn s2() {
     assert!(!dir.join("output.sqlite").exists(), "the role has not begun its loop: no lock, no file");
     let h = c.node.as_ref().unwrap().handle().clone();
     let begun = h.begun();
-    c.n.stand.panic_once.store(true, Ordering::SeqCst);
+    c.panic_next_pass();
     c.until("the consumer begun again", || {
         h.changed();
         h.begun() > begun
@@ -2206,7 +2210,7 @@ fn a3() {
 fn a4() {
     let mut c = Case::lead(Opts::default());
     c.spy.panic_hang_up.store(true, Ordering::SeqCst);
-    c.n.stand.panic_once.store(true, Ordering::SeqCst);
+    c.panic_next_pass();
     let mut node = c.node.take().unwrap();
     let h = node.handle().clone();
     let (tx, rx) = std::sync::mpsc::channel();
@@ -3605,7 +3609,7 @@ fn v7() {
             let looked = c.spy.observed_of(&x, Observed::NotStarted);
             if case == "consumer_again" {
                 let begun = h.begun();
-                c.n.stand.panic_once.store(true, Ordering::SeqCst);
+                c.panic_next_pass();
                 c.until("the consumer begun again", || {
                     h.changed();
                     h.begun() > begun
@@ -3820,7 +3824,8 @@ fn v4() {
 /// W6: a worker held between `possibly_issued` and `done`, and the consumer begun again (a
 /// panic made by the test): the new consumer asks for the action and no second worker starts;
 /// released, one outcome, applied once. Then the same with the worker ended and its `Swept`
-/// lost with the queue: the recorded outcome is given and applied.
+/// lost (the test's panic as it goes, before the queue has it): the consumer begun again asks
+/// for the action, and the outcome recorded is given by that ask alone and applied.
 fn w6() {
     for lost in [false, true] {
         {
@@ -3836,6 +3841,9 @@ fn w6() {
                 c.sweeps(&held, &taps, move |p, a| {
                     if p == point && a.0.starts_with("close:") && !at.exists() {
                         std::fs::write(&at, "").unwrap();
+                        if lost {
+                            panic!("the test's panic: the first end of the close is lost");
+                        }
                         let until = Instant::now() + BOUND;
                         while !go.exists() && Instant::now() < until {
                             std::thread::sleep(Duration::from_millis(10));
@@ -3848,13 +3856,10 @@ fn w6() {
             c.until("the worker held", || at.exists());
             let h = c.node.as_ref().unwrap().handle().clone();
             let begun = h.begun();
-            // The consumer's next unit panics: its queue and memory dropped. Lost: armed while
-            // the worker is held after `done`, so the `Swept` it then sends is what the
-            // consumer handles, and drops, next.
-            c.n.stand.panic_once.store(true, Ordering::SeqCst);
-            if lost {
-                std::fs::write(&go, "").unwrap();
-            }
+            // The consumer's next unit panics: its queue and memory dropped. Lost: the consumer
+            // waits for the end it asked for, which never comes; only its memory dropped asks
+            // again.
+            c.panic_next_pass();
             c.until("the consumer begun again", || {
                 h.changed();
                 h.begun() > begun
@@ -3868,6 +3873,9 @@ fn w6() {
             c.until("the row closed", || c.state(&x) == AgentState::Closed);
             c.settle();
             assert_eq!(taps.at_of("lock", "close:"), 1, "lost {lost}: never a second worker");
+            // Lost: the first end went no further than the test's panic; the one applied is the
+            // second ask's.
+            assert_eq!(taps.swept_of("close:"), if lost { vec![false, false] } else { vec![false] }, "lost {lost}: the ends sent");
             assert_eq!(c.dstate(&close).0, State::Effect);
             let rec: Vec<Action> = machine(&c.data).into_iter().filter(|a| a.kind == "marker").collect();
             assert_eq!(rec.len(), 1);

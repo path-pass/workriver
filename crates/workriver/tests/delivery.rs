@@ -139,7 +139,7 @@ fn a_give_carries_every_delivery_not_ended_by_order_number_then_written_number()
     let from_user = k.post(&c, Who::Human, x.clone(), "from the user");
     let done = k.post(&c, Who::Human, x.clone(), "carried out");
     state(&k, &c.x.id, &msg_id(&done, &x), State::Effect, None, Some(1));
-    let answer = order(&k, &new(&c.x.id, Order::Answer { request: 9 }, Sender::User));
+    let answer = k.row(&k.w.n.answer(&c.x.id, 1, 9, "accept"));
     let stop = order(&k, &new(&c.x.id, Order::Stop { turn: 4 }, Sender::User));
     let close = order(&k, &new(&c.x.id, Order::Close, Sender::User));
     state(&k, &c.x.id, &msg_id(&from_worker, &x), State::Begun, None, None);
@@ -166,8 +166,7 @@ fn a_take_back_gives_the_message_again_void_and_its_end_tells_nobody() {
     let x = Recipient::Agent(c.x.id.clone());
     let m = k.post(&c, Who::Human, x.clone(), "taken back");
     k.told();
-    let scope = workriver_chat::Scope { who: Who::Human, read: workriver_chat::Places::All, post: workriver_chat::Places::All };
-    k.w.n.b.write(|u| k.w.n.chat.request_void(u, &scope, m.clone()).map_err(|_| rollback())).unwrap();
+    workriver::inputs::take_back(k.w.n.b, k.w.n.chat, &k.w.n.user_caller(), &m).unwrap();
     assert_eq!(k.told(), [thing(&m)].into(), "raised again");
     let given = k.w.n.b.read(|v| k.d().given(v, &c.x.id)).unwrap();
     assert_eq!(given.iter().map(|g| (g.id.clone(), g.void)).collect::<Vec<_>>(), vec![(msg_id(&m, &x), true)]);
@@ -314,10 +313,10 @@ fn a_message_s_notice_is_in_its_own_thread() {
 
 #[test]
 fn an_answer_s_notice_is_where_its_request_was_asked() {
-    // The stand-in `inputs` asks a request where its agent is: the intent's channel.
+    // The request's card is posted where its agent is: the intent's channel.
     let k = Keeper::new();
     let c = k.crew();
-    let answer = order(&k, &new(&c.x.id, Order::Answer { request: 3 }, Sender::User));
+    let answer = k.row(&k.w.n.answer(&c.x.id, 1, 3, "accept"));
     state(&k, &c.x.id, &id_of(&answer), State::NotDone, Some(reason::REQUEST_ENDED), None);
     let n = failed_notices(&k);
     assert_eq!(n.len(), 1, "{n:?}");
@@ -555,7 +554,7 @@ fn a_blind_worker_whose_task_is_not_here_yet_is_not_yet_never_an_ordinary_worker
     let k = Keeper::new();
     let c = k.crew();
     let (reviewer, review) = blind_reviewer(&k, &c);
-    let blind = |k: &Keeper| k.w.n.b.read(|v| Facts::blind(k.w.n.stand, v, &reviewer)).unwrap();
+    let blind = |k: &Keeper| k.w.n.b.read(|v| Facts::blind(k.w.n.access, v, &reviewer)).unwrap();
     assert!(matches!(blind(&k), workriver_unit::Read::Here(Some(t)) if t.task == review));
     set_row(&k, "task", review.as_str(), false);
     assert!(matches!(blind(&k), workriver_unit::Read::NotHere(_)), "the binding is not yet, never an ordinary worker's scope");
@@ -578,7 +577,7 @@ fn a_blind_task_an_agent_s_row_names_that_is_here_and_not_blind_is_a_fault() {
     let c = k.crew();
     let (reviewer, review) = blind_reviewer(&k, &c);
     k.w.n.raw().execute("UPDATE task SET blind = 0 WHERE id = ?1", [review.as_str()]).unwrap();
-    let r = k.w.n.b.read(|v| Facts::blind(k.w.n.stand, v, &reviewer));
+    let r = k.w.n.b.read(|v| Facts::blind(k.w.n.access, v, &reviewer));
     assert!(r.is_err(), "here and wrong: a fault, never 'not yet': {r:?}");
     let r = k.try_post(&c.team.intent, None, Who::System, Recipient::Agent(reviewer.clone()), "to it");
     assert!(matches!(r, Err(workriver::access::Error::Fault(_))), "{r:?}");
@@ -591,6 +590,6 @@ fn a_task_marked_blind_that_is_not_a_review_is_a_fault() {
     let c = k.crew();
     let (reviewer, review) = blind_reviewer(&k, &c);
     k.w.n.raw().execute("UPDATE task SET kind = 'implement' WHERE id = ?1", [review.as_str()]).unwrap();
-    let r = k.w.n.b.read(|v| Facts::blind(k.w.n.stand, v, &reviewer));
+    let r = k.w.n.b.read(|v| Facts::blind(k.w.n.access, v, &reviewer));
     assert!(r.is_err(), "a blind task is a review that is blind: {r:?}");
 }

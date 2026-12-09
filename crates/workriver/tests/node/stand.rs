@@ -1,19 +1,19 @@
-//! The tests' helpers over the stand-ins for the modules not built yet
-//! (`workriver::dev::stand`, moved there so the development daemon has them too): set an
-//! agent's row up through `agents::dev`, the one writer of agents' rows in any state, and
-//! its close's row through `delivery::dev`; set the stand-ins' flags; read what chat stored.
+//! The tests' helpers over the modules as `node` wires them: set an agent's row up through
+//! `agents::dev`, the one writer of agents' rows in any state, and its close's row through
+//! `delivery::dev`; read what chat stored.
 
 use std::time::{Duration, UNIX_EPOCH};
 
 use workriver::access::{AgentRef, Caller, Connection, Role};
 use workriver::agents::{self, Agent, AgentState, By, RoleScope, Start};
 use workriver::delivery;
-use workriver::ids::{AgentId, IntentId, MachineId, MessageId, ProjectId};
+use workriver::inputs;
+use workriver::ids::{AgentId, IntentId, MachineId, MessageId, ProjectId, ThingId};
 use workriver::merges::Merges;
 use workriver::projects::{Here, Model};
 use workriver::work::{AgentFacts, Life, Work};
 use workriver_store::rusqlite::{self, Result as SqlResult};
-use workriver_store::{Sqlite, fault};
+use workriver_store::Sqlite;
 use workriver_unit::{Backend, Fault};
 
 use super::{Calling, Node};
@@ -24,7 +24,7 @@ pub struct Msg {
     pub id: MessageId,
     /// Which of the posts of `work` and `merges` wrote it: `task_made`, `assigned`,
     /// `delivered`, `gate_waits`, `finding`, `line_closed`, `team_finished`,
-    /// `intent_ended`, `merge_requested`, `merge_result`; read from its record's kind and its
+    /// `intent_ended`, `merge_requested`, `merge_result`, and `inputs`' `approval` (a request's card); read from its record's kind and its
     /// recipient; `text` for a message with no record.
     pub kind: String,
     pub intent: Option<IntentId>,
@@ -52,6 +52,7 @@ fn post_kind(record: Option<&str>, recipient: Option<&str>) -> &'static str {
         (Some("merge_request"), _) => "merge_requested",
         (Some("merge_result"), _) => "merge_result",
         (Some("delivery_failed"), _) => "delivery_failed",
+        (Some("approval"), _) => "approval",
         (Some(other), _) => panic!("a record kind no post writes: {other}"),
         (None, _) => "text",
     }
@@ -61,17 +62,17 @@ impl Node {
     /// `work` as `node` will put it together: posting through chat, the modules not built
     /// yet stood in.
     pub fn work<'a>(&'a self, here: &'a Here) -> Work<'a, Sqlite> {
-        Work { b: self.b, here, others: self.stand, posts: self.posts }
+        Work { b: self.b, here, others: self.others, posts: self.posts }
     }
 
     pub fn merges<'a>(&'a self, here: &'a Here) -> Merges<'a, Sqlite> {
         Merges { b: self.b, here, posts: self.merge_posts }
     }
 
-    /// The user's caller, bound with the stand-ins' facts.
+    /// The user's caller, bound with `agents`' facts.
     pub fn user_of(&self) -> Calling {
         let secret = workriver::access::standing(self.b, workriver::access::Standing::User).unwrap();
-        Caller::new(workriver::access::authenticate(self.b, secret.expose()).unwrap(), Connection::default(), self.stand)
+        Caller::new(workriver::access::authenticate(self.b, secret.expose()).unwrap(), Connection::default(), self.access)
     }
 
     /// Writes an agent's row, idle, through `agents::dev` (on another machine: as that
@@ -158,11 +159,11 @@ impl Node {
         self.b.write(|u| agents::dev::put_agent(self.b, u, a)).unwrap();
     }
 
-    /// An agent's caller from a real token, bound with the stand-ins' facts (its row and
+    /// An agent's caller from a real token, bound with `agents`' facts (its row and
     /// blind review as they are when the call binds).
     pub fn caller_of(&self, a: &AgentRef) -> Calling {
         let row = self.stand_agent(&a.id);
-        Caller::new(workriver::access::authenticate(self.b, &self.agent_token(&row)).unwrap(), Connection::default(), self.stand)
+        Caller::new(workriver::access::authenticate(self.b, &self.agent_token(&row)).unwrap(), Connection::default(), self.access)
     }
 
     /// The agent's row as `agents` holds it now.
@@ -177,7 +178,8 @@ impl Node {
     /// Sets an agent's life through `agents::dev`: `running` (idle), `starting`, `stopped`,
     /// `lost`, or `closed` (by the user or by workriver), with the close's own row through
     /// `delivery::dev`. The user's close takes the mark up to the request, as the unit that
-    /// writes it does (`agents::close_by_user`).
+    /// writes it does (`agents::close_by_user`), and is ended as the unit that accounts for
+    /// the start ends it.
     pub fn set_life(&self, id: &AgentId, life: &str, by_human: bool) {
         let state = match life {
             "running" => AgentState::Idle,
@@ -202,17 +204,23 @@ impl Node {
             self.put_row(&a);
             return;
         }
+        let broken = |e: String| Fault::new(workriver_unit::FaultKind::Broken, e);
         self.b
             .write(|u| {
-                agents::dev::put_agent(self.b, u, &a)?;
-                if by_human {
-                    // The one writer of a user's close, its mark with it: of a start already
-                    // accounted for, it ends it `effect` itself (delivery.md R8).
-                    agents::close_by_user(self.b, u, workriver::ids::ThingId::new(), id, a.generation).map_err(|e| Fault::new(workriver_unit::FaultKind::Broken, e.to_string()))?;
-                } else {
+                if !by_human {
+                    agents::dev::put_agent(self.b, u, &a)?;
                     delivery::dev::closed(self.b, u, id, a.generation, delivery::Sender::System)?;
+                    return Ok::<_, Fault>(());
                 }
-                Ok::<_, Fault>(())
+                // The one writer of a user's close, its mark with it, writes it of the start
+                // before it is accounted for; then the row accounts for it, and that unit ends
+                // the close `effect` (delivery.md R8).
+                agents::dev::put_agent(self.b, u, &Agent { closed_generation: None, close_outcome: None, ..a.clone() })?;
+                agents::close_by_user(self.b, u, workriver::ids::ThingId::new(), id, a.generation).map_err(|e| broken(e.to_string()))?;
+                let marked = agents::agent(self.b, Sqlite::view(u), id)?.ok_or_else(|| broken(format!("agent {id} is not here")))?;
+                agents::dev::put_agent(self.b, u, &Agent { closed_generation: a.closed_generation, close_outcome: a.close_outcome.clone(), ..marked })?;
+                delivery::start_over(self.b, u, id, a.generation).map_err(|e| broken(format!("{e:?}")))?;
+                Ok(())
             })
             .unwrap();
     }
@@ -221,13 +229,52 @@ impl Node {
         self.put_row(&Agent { runs_model: runs.map(str::to_string), ..self.row_of(id) });
     }
 
-    /// Sets or clears a stand-in flag: `pending:<intent>`.
-    pub fn flag(&self, name: &str, on: bool) {
-        if on {
-            self.local("INSERT OR IGNORE INTO stand_flag(name) VALUES (?1)", &[&name]);
-        } else {
-            self.local("DELETE FROM stand_flag WHERE name = ?1", &[&name]);
-        }
+    /// Request `request` of `agent`'s present start, stated as S3 states one: X19 opens it,
+    /// with its card (X9).
+    pub fn ask(&self, agent: &AgentId, request: u64) {
+        self.ask_at(agent, self.row_of(agent).generation, request);
+    }
+
+    /// The same for start `g`; stated again, it adds nothing.
+    pub fn ask_at(&self, agent: &AgentId, g: u32, request: u64) {
+        self.ask_offer(agent, g, request, inputs::Offer::Options(vec![inputs::Choice { id: "accept".into(), label: None }, inputs::Choice { id: "decline".into(), label: None }]));
+    }
+
+    /// The same, offering `offer`. Returns the request's id.
+    pub fn ask_offer(&self, agent: &AgentId, g: u32, request: u64, offer: inputs::Offer) -> workriver::ids::ApprovalId {
+        let r = inputs::Request {
+            request,
+            turn: 1,
+            source: None,
+            kind: "command".into(),
+            summary: format!("run request {request}"),
+            why: None,
+            why_kind: None,
+            offer,
+        };
+        self.b.write(|u| inputs::raise(self.b, u, agent, g, r.clone(), |u, id, text| agents::card(self.b, self.chat, u, agent, id, text))).unwrap();
+        self.approval_id(agent, g, request)
+    }
+
+    /// The id of request `request` of `agent`'s start `g`.
+    pub fn approval_id(&self, agent: &AgentId, g: u32, request: u64) -> workriver::ids::ApprovalId {
+        let id: String = self.raw().query_row("SELECT id FROM approval WHERE agent_id = ?1 AND generation = ?2 AND request = ?3", rusqlite::params![agent.as_str(), g, request as i64], |r| r.get(0)).unwrap();
+        workriver::ids::ApprovalId::parse(&id).unwrap()
+    }
+
+    /// The user's answer `option` to request `request` of `agent`'s start `g`, through W27 as
+    /// the page gives it; the request is stated first if it was not. Returns the answer's
+    /// thing, its delivery's.
+    pub fn answer(&self, agent: &AgentId, g: u32, request: u64, option: &str) -> ThingId {
+        self.ask_at(agent, g, request);
+        let id = self.approval_id(agent, g, request);
+        inputs::answer_approval(self.b, &self.user_caller(), &id, workriver::delivery::Answer::Option(option.into())).unwrap()
+    }
+
+    /// The same request settled, as S4 settles it.
+    pub fn settle(&self, agent: &AgentId, request: u64) {
+        let g = self.row_of(agent).generation;
+        self.b.write(|u| inputs::settle(self.b, u, agent, g, request, inputs::Settled::Answered)).unwrap();
     }
 
     /// Every message chat holds, in the order written.
@@ -267,8 +314,4 @@ impl Node {
         self.b.read(|v| agents::facts_of(self.b, v, intent)).unwrap().into_iter().filter(|a| a.agent.role == Role::Teamlead).map(|a| (a.agent.id, a.agent.generation, a.life)).collect()
     }
 
-    /// A write to the stand-ins' local tables, in a unit of this machine.
-    fn local(&self, sql: &str, args: &[&dyn rusqlite::ToSql]) {
-        self.b.write(|u| u.conn().execute(sql, args).map_err(fault)).unwrap();
-    }
 }

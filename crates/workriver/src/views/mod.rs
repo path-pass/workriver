@@ -18,8 +18,9 @@ use workriver_chat::{Author, Message};
 
 use crate::access::{Action, Caller, Error, Target, authorize};
 use crate::agents::{self, Agent, CloseOutcome, Harness};
-use crate::delivery;
-use crate::ids::{AgentId, IntentId, MachineId, ProjectId, TaskId, ThingId, TodoId};
+use crate::delivery::{self, Delivery};
+use crate::ids::{AgentId, ApprovalId, IntentId, MachineId, ProjectId, TaskId, ThingId, TodoId};
+use crate::inputs::{self, ApprovalView};
 use crate::merges::{self, MergeView};
 use crate::projects::{self, Machine, ProjectView, Repository, Todo};
 use crate::work::{self, Intent, Line, TaskDetail, TaskState, Team};
@@ -133,25 +134,34 @@ pub fn intent(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &IntentId
 pub struct AgentParts {
     pub agent: Agent,
     pub close_outcome: Option<Option<CloseOutcome>>,
+    /// R24's part: the user's stops and closes not ended, and the last that ended.
+    pub orders: Option<Vec<Delivery>>,
 }
 
-fn agent_parts(view: &View<'_>, c: &Caller<'_, Sqlite>, agent: Agent) -> Result<AgentParts, Error> {
+fn agent_parts(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, agent: Agent) -> Result<AgentParts, Error> {
     let p = c.principal(view)?;
     let close_outcome = part(authorize(&p, Action::ReadLeftovers, &Target::agent(agents::reference(&agent))).map(|_| ()))?
         .map(|()| agent.close_outcome.as_deref().map(|text| CloseOutcome::of_json(text).ok_or_else(|| Error::Fault(Fault::new(FaultKind::Broken, format!("agent {}: its recorded close outcome cannot be read", agent.id))))).transpose())
         .transpose()?;
-    Ok(AgentParts { agent, close_outcome })
+    let orders = part(authorize(&p, Action::ReadReceipt, &Target::none()).map(|_| ()))?.map(|()| delivery::user_orders(b, view, &agent.id)).transpose()?;
+    Ok(AgentParts { agent, close_outcome, orders })
 }
 
 pub fn agent(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &AgentId) -> Result<AgentParts, Error> {
     let a = agents::show_agent(b, view, c, id)?;
-    agent_parts(view, c, a)
+    agent_parts(b, view, c, a)
 }
 
 /// A project's (or an intent's) live agents, or its closed ones (`closed`), each as
 /// [`agent`].
 pub fn agents(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, project: &ProjectId, intent: Option<&IntentId>, closed: bool) -> Result<Vec<AgentParts>, Error> {
-    agents::list_agents(b, view, c, project, intent, closed)?.into_iter().map(|a| agent_parts(view, c, a)).collect()
+    agents::list_agents(b, view, c, project, intent, closed)?.into_iter().map(|a| agent_parts(b, view, c, a)).collect()
+}
+
+/// `approvals/{id}`: R10, the request with its answers and their deliveries' states. Its
+/// whole request (R11) is its own route.
+pub fn approval(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &ApprovalId) -> Result<ApprovalView, Error> {
+    inputs::show_approval(b, view, c, id)
 }
 
 /// `machines`: R3, each machine with its harness rows (R3 too). The output files' sizes (R13)
@@ -174,14 +184,30 @@ pub fn machine(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &Machine
 /// `chat`, `messages/{id}`, `messages?ids=`: R14, what each message holds; for a card of a
 /// task, the task by its own row (R7; R8 for a blind worker's own); for a card of a started
 /// to-do, the to-do by its own row (R21), which names the intent it became; each absent when
-/// its row refuses the caller. For the user, what became of a message sent to an agent (R24,
-/// page.md section 9): absent for anyone else and for a message with no delivery. A2 adds a
-/// gate's answers (R24) and an approval's row (R10).
+/// its row refuses the caller; for a card of a request, the request with its answers by its
+/// own row (R10). For the user, what became of a message sent to an agent (R24, page.md
+/// section 9): absent for anyone else and for a message with no delivery. A2 adds a gate's
+/// answers (R24).
 pub struct MessageParts {
     pub message: Message,
-    pub task: Option<TaskDetail>,
+    pub task: Option<TaskParts>,
     pub todo: Option<Todo>,
+    pub approval: Option<ApprovalView>,
     pub delivery: Option<said::Said>,
+}
+
+/// A task by R7 (R8), and a gate's answers with their receipts as R24's part: the user's
+/// alone, absent for anyone else (rule 1).
+#[derive(Debug)]
+pub struct TaskParts {
+    pub detail: TaskDetail,
+    pub answers: Option<Vec<inputs::GateAnswer>>,
+}
+
+pub fn task(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, c: &Caller<'_, Sqlite>, id: &TaskId) -> Result<TaskParts, Error> {
+    let detail = work::show_task(b, view, others, c, id)?;
+    let answers = if detail.task.kind == work::Kind::Gate { part(inputs::gate_answers(b, view, c, id))? } else { None };
+    Ok(TaskParts { detail, answers })
 }
 
 /// A list of messages with what is read for the list as a whole: the names of the ids in
@@ -198,16 +224,24 @@ pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, 
         .into_iter()
         .map(|message| {
             let task = match message.record.as_ref().filter(|r| r.kind == "task").map(|r| TaskId::parse(&r.id)) {
-                Some(Ok(id)) => card(work::show_task(b, view, others, c, &id))?,
+                Some(Ok(id)) => card(task(b, view, others, c, &id))?,
                 _ => None,
             };
             let todo = match message.record.as_ref().filter(|r| r.kind == "todo").map(|r| TodoId::parse(&r.id)) {
                 Some(Ok(id)) => card(projects::show_todo(b, view, c, &id))?,
                 _ => None,
             };
+            let approval = match message.record.as_ref().filter(|r| r.kind == "approval") {
+                Some(r) => {
+                    let id = ApprovalId::parse(&r.id).map_err(|_| Fault::new(FaultKind::Broken, format!("message {}: the request it shows is named {:?}", message.id, r.id)))?;
+                    // Written in its card's unit: a request missing is a fault, not an absence.
+                    part(inputs::show_approval(b, view, c, &id))?
+                }
+                None => None,
+            };
             // A message named twice is answered twice, each whole.
             let delivery = said.get(message.id.as_str()).cloned();
-            Ok(MessageParts { message, task, todo, delivery })
+            Ok(MessageParts { message, task, todo, approval, delivery })
         })
         .collect::<Result<_, Error>>()?;
     Ok(Messages { items, names })

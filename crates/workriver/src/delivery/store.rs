@@ -81,6 +81,9 @@ pub trait Port: Backend {
     fn not_ended(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Vec<Timed>, Fault>;
     /// The closes of a start, ended or not, the user's first, then by written number.
     fn closes_of(&self, own: Own, view: &Self::View<'_>, agent: &AgentId, generation: u32) -> Result<Vec<Delivery>, Fault>;
+    /// The user's stops and closes of the agent not ended, then the last that ended, by
+    /// written number.
+    fn user_orders(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Vec<Delivery>, Fault>;
     /// Raises `thing` on the unit: it is given after the unit commits, and not at all if the
     /// unit rolls back.
     fn raise(&self, own: Own, unit: &mut Self::Unit<'_>, thing: &ThingId) -> Result<(), Fault>;

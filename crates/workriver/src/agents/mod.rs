@@ -38,9 +38,7 @@
 //!   and returned with it, and the others are still done.
 //!
 //! What it needs of records it does not own it reads through their owners' functions
-//! (`work`, `projects`, `access`, the chat crate, `delivery`), and the facts of modules not
-//! built yet through [`Others`]: whether an agent waits on the user, and what `inputs` holds
-//! of an answer and of a take-back.
+//! (`work`, `projects`, `access`, `inputs`, the chat crate, `delivery`).
 
 #[cfg(feature = "dev")]
 pub mod dev;
@@ -67,8 +65,9 @@ use workriver_unit::{Backend, Fault, FaultKind, Read};
 
 use crate::access::chat::{self as access_chat, Channel, Place, PlaceFacts, Recipient, Scope};
 use crate::delivery::{self, Deliveries, DeliveryStore, New, Order, Origin, Sender, Things};
-use crate::access::{self, AccessStore, Action, AgentRef, AgentRow, BlindTask, Caller, End, Error, Principal, Role, Target, authorize};
-use crate::ids::{AgentId, Fresh, IntentId, MachineId, ProjectId, TaskId, ThingId};
+use crate::access::{self, AccessStore, Action, AgentRef, AgentRow, BlindTask, Caller, End, Error, Principal, Role, Target, Who, authorize};
+use crate::ids::{AgentId, ApprovalId, Fresh, IntentId, MachineId, MessageId, ProjectId, TaskId, ThingId};
+use crate::inputs::{self, InputsStore};
 use crate::projects::{self, Here, Model, Project, ProjectState, ProjectsStore};
 use crate::work::{self, AgentFacts, CloseArrived, Life, Task as WorkTask, TeamState, WorkStore};
 pub use crate::work::NewWorker;
@@ -103,33 +102,92 @@ pub const SECOND_REMINDER: Duration = Duration::from_secs(30 * 60);
 /// (runtime.md 12.2; two-way: N2 sets it).
 pub const OBSERVE_AGAIN: Duration = Duration::from_secs(30);
 
-/// What `agents` needs of modules not built yet, in the operation's view or unit.
-pub trait Others<B: Backend>: Send + Sync {
-    /// `work` and `inputs`: the agent waits on the user: a gate of its task is waiting, or
-    /// an approval of it is pending (runtime.md 6).
-    fn waits_on_user(&self, view: &B::View<'_>, agent: &AgentId) -> Result<bool, Fault>;
-    /// `inputs`: the answer an answer's row holds; none when that row is not in this copy
-    /// yet.
-    fn answer(&self, view: &B::View<'_>, thing: &ThingId) -> Result<Option<delivery::Answer>, Fault>;
-    /// `inputs`: where the request an answer answers was asked to `agent` (its card's place);
-    /// none when that row is not in this copy yet.
-    fn asked_at(&self, view: &B::View<'_>, thing: &ThingId, agent: &AgentId) -> Result<Option<Place>, Fault>;
+/// The agent waits on the user (runtime.md 6): an approval of it is pending (`inputs`), or a
+/// gate its held task depends on waits (`work`).
+fn waits_on_user<B: InputsStore + WorkStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Result<bool, Fault> {
+    Ok(inputs::pending_of(b, view, agent)? || work::waits_on_gate(b, view, agent)?)
+}
+
+/// What `work` asks of `agents` and chat (`work::Others`): `work` does not depend on `agents`,
+/// so `node` hands it this. Its agents are claimed on the machine their intent is delegated to,
+/// working under `data`.
+pub struct WorkFacts<'a, B: ChatStore> {
+    pub b: &'a B,
+    pub chat: &'a Chat<B>,
+    pub data: &'a Path,
+}
+
+impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + DeliveryStore + ChatStore> work::Others<B> for WorkFacts<'_, B> {
+    fn agent(&self, view: &B::View<'_>, id: &AgentId) -> Result<Option<AgentFacts>, Fault> {
+        facts(self.b, view, id)
+    }
+
+    fn agents_of(&self, view: &B::View<'_>, intent: &IntentId) -> Result<Vec<AgentFacts>, Fault> {
+        facts_of(self.b, view, intent)
+    }
+
+    fn teamlead(&self, view: &B::View<'_>, project: &ProjectId, intent: &IntentId) -> Result<AgentFacts, Fault> {
+        role_facts(self.b, view, project, Some(intent))
+    }
+
+    fn pending_approval(&self, view: &B::View<'_>, intent: &IntentId) -> Result<bool, Fault> {
+        for f in facts_of(self.b, view, intent)? {
+            if inputs::pending_of(self.b, view, &f.agent.id)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn texts(&self, view: &B::View<'_>, scope: &Scope, messages: &[MessageId]) -> Result<Vec<(MessageId, String)>, Fault> {
+        let mut out = Vec::new();
+        for batch in messages.chunks(workriver_chat::MOST_PER_PAGE as usize) {
+            match self.chat.beginnings(view, scope, batch) {
+                Ok(got) => out.extend(got.into_iter().map(|m| (m.id, m.text))),
+                Err(workriver_chat::Error::Refused(r)) => return Err(Fault::new(FaultKind::Refused, r.to_string())),
+                Err(workriver_chat::Error::Fault(f)) => return Err(f),
+            }
+        }
+        Ok(out)
+    }
+
+    fn claim_teamlead(&self, unit: &mut B::Unit<'_>, project: &ProjectId, intent: &IntentId, lead: &Model) -> Result<AgentId, Fault> {
+        let machine = delegated_to(self.b, unit, intent)?;
+        claim_teamlead(self.b, unit, &machine, self.data, project, intent, lead)
+    }
+
+    fn make_teamlead(&self, unit: &mut B::Unit<'_>, project: &ProjectId, intent: &IntentId) -> Result<AgentId, Fault> {
+        make_role(self.b, unit, project, NewRole::Teamlead(intent))
+    }
+
+    fn claim_worker(&self, unit: &mut B::Unit<'_>, row: &access::Row, project: &ProjectId, intent: &IntentId, new: &NewWorker, by: &AgentId, blind: &TaskId) -> Result<AgentId, Error> {
+        let machine = delegated_to(self.b, unit, intent)?;
+        claim_worker(self.b, unit, &machine, self.data, row, project, intent, new, by, Some(blind))
+    }
+}
+
+/// The machine an intent's agents run on: the one it is delegated to (data.md 2), not the
+/// machine of the daemon that claims them. Both callers establish the delegation in the same
+/// unit before they claim an agent.
+fn delegated_to<B: WorkStore>(b: &B, unit: &B::Unit<'_>, intent: &IntentId) -> Result<MachineId, Fault> {
+    work::intent(b, B::view(unit), intent)?
+        .and_then(|row| row.machine)
+        .ok_or_else(|| Fault::new(FaultKind::Broken, format!("intent {intent}, whose agent is claimed, is delegated to no machine")))
 }
 
 /// The delivery module's seam over `agents`' rows and what `inputs` holds: an answer's
-/// content and place, where an agent is. It only reads.
+/// content and its request's card, where an agent is. It only reads.
 pub struct AgentThings<'a, B: Backend> {
     pub b: &'a B,
-    pub others: &'a dyn Others<B>,
 }
 
-impl<B: AgentsStore + WorkStore> Things<B> for AgentThings<'_, B> {
-    fn answer(&self, view: &B::View<'_>, thing: &ThingId) -> Result<Option<delivery::Answer>, Fault> {
-        self.others.answer(view, thing)
+impl<B: AgentsStore + InputsStore + WorkStore> Things<B> for AgentThings<'_, B> {
+    fn answer(&self, view: &B::View<'_>, thing: &ThingId) -> Result<delivery::Answer, Fault> {
+        inputs::answer_of(self.b, view, thing)
     }
 
-    fn asked_at(&self, view: &B::View<'_>, thing: &ThingId, agent: &AgentId) -> Result<Place, delivery::Error> {
-        self.others.asked_at(view, thing, agent)?.ok_or_else(|| delivery::Error::NotYet(format!("the request answer {thing} answers")))
+    fn card(&self, view: &B::View<'_>, thing: &ThingId) -> Result<MessageId, Fault> {
+        inputs::card_of(self.b, view, thing)
     }
 
     fn place_for(&self, view: &B::View<'_>, agent: &AgentId) -> Result<Place, delivery::Error> {
@@ -154,6 +212,42 @@ pub fn place_for<B: WorkStore>(b: &B, view: &B::View<'_>, a: &Agent) -> Result<(
     })
 }
 
+/// A system message in `place` to `to` showing `record`, in the caller's unit; chat writes
+/// its delivery. Returns its id.
+fn post<B: AgentsStore + WorkStore + ChatStore>(b: &B, chat: &Chat<B>, unit: &mut B::Unit<'_>, place: &Place, to: Recipient, text: &str, record: workriver_chat::RecordRef) -> Result<MessageId, Error> {
+    let view = B::view(unit);
+    let by: Scope = access_chat::scope(&Principal::workriver())?;
+    let team = match &place.channel {
+        Channel::Intent(i) => work::team_of(b, view, i)?.here_or(|what| Error::Missing(format!("not here yet: {what}").into()))?,
+        Channel::Project(_) => None,
+    };
+    let named = match to.agent() {
+        Some(id) => Some(reference(&b.agent(O, view, id)?.ok_or_else(|| broken(format!("agent {id} is not here")))?)),
+        None => None,
+    };
+    let routed = access_chat::routing(&by, place, Some(&to), &PlaceFacts { team }, named.as_ref())?;
+    Ok(routed.post(chat, unit, &by, place.clone(), text, Some(record), None)?)
+}
+
+/// X9 for a request of agent `agent` (S3): its card, to the user, where the agent is (a blind
+/// worker: its review's thread, whatever its task's state), showing the request `approval`,
+/// in the caller's unit, which writes the request. Returns the card's id.
+pub fn card<B: AgentsStore + WorkStore + ChatStore>(b: &B, chat: &Chat<B>, unit: &mut B::Unit<'_>, agent: &AgentId, approval: &ApprovalId, text: &str) -> Result<MessageId, Error> {
+    let view = B::view(unit);
+    let a = b.agent(O, view, agent)?.ok_or_else(|| broken(format!("agent {agent} is not here")))?;
+    let place = match &a.blind {
+        // Its review's thread, from the task its row names, as access reads it: whatever the
+        // task's state, it is the one place a blind worker's things live.
+        Some(task) => {
+            let t = work::blind_review(b, view, task)?.here_or(|what| broken(format!("{what} is not here")))?;
+            Place::thread(Channel::Intent(t.intent), t.thread_root)
+        }
+        None => place_for(b, view, &a)?.0,
+    };
+    let record = workriver_chat::RecordRef { kind: "approval".into(), id: approval.to_string() };
+    post(b, chat, unit, &place, Recipient::Human, text, record)
+}
+
 /// `agents` over one backend, with what `node` gives it.
 pub struct Agents<'a, B: ChatStore> {
     pub b: &'a B,
@@ -162,7 +256,6 @@ pub struct Agents<'a, B: ChatStore> {
     pub data: &'a Path,
     pub runtime: &'a dyn Runtime,
     pub chat: &'a Chat<B>,
-    pub others: &'a dyn Others<B>,
     /// The delivery module, over [`AgentThings`] of this machine.
     pub delivery: &'a Deliveries<'a, B>,
 }
@@ -302,10 +395,12 @@ fn new_worker(machine: &MachineId, project: &ProjectId, intent: &IntentId, name:
 /// present one is known dead with no close owed, or closed with its close accounted for; the
 /// row `starting` at turn 0, what the earlier generation's harness said emptied, its session
 /// kept for the resume, and the earlier generations' tokens ended. The spawn is X25's.
-fn new_generation<B: AgentsStore + AccessStore + DeliveryStore>(b: &B, unit: &mut B::Unit<'_>, mut a: Agent) -> Result<Agent, Error> {
+fn new_generation<B: AgentsStore + InputsStore + AccessStore + DeliveryStore>(b: &B, unit: &mut B::Unit<'_>, mut a: Agent) -> Result<Agent, Error> {
     if !may_claim(b, B::view(unit), &a)? {
         return Err(Error::Fault(Fault::new(FaultKind::Refused, format!("agent {} generation {} may still run: no new generation beside it", a.id, a.generation))));
     }
+    // X16: the requests of the start it leaves are gone with it.
+    inputs::gone(b, unit, &a.id, a.generation)?;
     a.generation = after(a.generation, "the agent's generation")?;
     a.turn = 0;
     a.ended_turn = None;
@@ -323,25 +418,31 @@ fn new_generation<B: AgentsStore + AccessStore + DeliveryStore>(b: &B, unit: &mu
 
 /// The user's close of start `generation` of `agent` (W29), in the caller's unit: its
 /// delivery written with the user as its sender, the thing `thing` being the input that asks
-/// it, and the mark taken up to the request in the same unit (`user_closes`). The one writer
-/// of a user's close: W29's handler calls this, and nothing else writes the two apart.
-/// A close of a start that is over (an older generation, or the present one accounted for)
-/// is ended `effect` in the same unit, what it asks being so (delivery.md R8); one written
-/// before the start is over is ended by the unit that accounts for it. T16 refuses a close of
-/// an older generation where this writes and ends it: whether the user's close of an older
-/// start is refused the same way is for the slice that builds W29 to say.
-/// Returns the close's row as written.
+/// it, and for the present start the mark taken up to the request in the same unit
+/// (`user_closes`). The one writer of a user's close: W29's handler calls this, and nothing
+/// else writes the two apart. A close of an older start is over at its write: it is ended
+/// `effect` in the same unit, what it asks being so (delivery.md R8); one of the present
+/// start is ended by the unit that accounts for it. The caller has refused a close of a start
+/// whose close is accounted for (`already_closed`) in the same unit, and T16 refuses a close
+/// of an older generation where this writes and ends it: the user's is only a race with the
+/// page (the manager, 2026-12-09).
+/// Returns the close's row as the unit leaves it.
 pub fn close_by_user<B: AgentsStore + WorkStore + ProjectsStore + DeliveryStore>(b: &B, unit: &mut B::Unit<'_>, thing: ThingId, agent: &AgentId, generation: u32) -> Result<delivery::Delivery, Error> {
-    let d = delivery::write(b, unit, &New { order: Order::Close, thing, origin: Origin::Row, by: Sender::User, agent: agent.clone(), generation })?;
+    let d = delivery::write(b, unit, &New { order: Order::Close, thing, origin: Origin::Local, by: Sender::User, agent: agent.clone(), generation })?;
+    let thing = d.thing;
     let a = b.agent(O, B::view(unit), agent)?.ok_or_else(|| broken(format!("agent {agent} is not here")))?;
-    if generation < a.generation || (generation == a.generation && a.accounted()) {
+    if generation < a.generation {
         delivery::start_over(b, unit, agent, generation)?;
     }
-    user_closes(b, unit, agent)?;
-    Ok(d)
+    // The mark belongs to closing the present start: a close of an older one is R8's alone,
+    // and the start request a newer start has not taken up stays its.
+    if generation == a.generation {
+        user_closes(b, unit, agent)?;
+    }
+    delivery::of_thing(b, B::view(unit), &thing)?.ok_or_else(|| broken(format!("the close {thing} just written is not here")))
 }
 
-/// The user's close of `a`, in the unit that writes it, takes the mark up to the request
+/// The user's close of `a`'s present start, in the unit that writes it, takes the mark up to the request
 /// (data.md 6.1, "Closed by the user, and the start requests"): a manager's `launch_try` to
 /// its project's `start_try`, a teamlead's team's `tried` to its intent's `start_try`. So
 /// what the user closed is started again only by a request newer than the close, which
@@ -532,7 +633,7 @@ fn role_row<B: AgentsStore>(b: &B, view: &B::View<'_>, project: &ProjectId, inte
 /// the caller's unit, opened for this machine `me`: a new generation of the row made with the
 /// intent, only when it may be claimed (runtime.md 12.4), with what it is started with.
 /// Spawns nothing: X25 finds the claim. Returns its id.
-pub fn claim_teamlead<B: AgentsStore + AccessStore + DeliveryStore>(b: &B, unit: &mut B::Unit<'_>, me: &MachineId, data: &Path, project: &ProjectId, intent: &IntentId, lead: &Model) -> Result<AgentId, Fault> {
+pub fn claim_teamlead<B: AgentsStore + InputsStore + AccessStore + DeliveryStore>(b: &B, unit: &mut B::Unit<'_>, me: &MachineId, data: &Path, project: &ProjectId, intent: &IntentId, lead: &Model) -> Result<AgentId, Fault> {
     let mut a = role_row(b, B::view(unit), project, Some(intent))?;
     // It runs on the machine that claims it, its intent's (data.md 2), and works where that
     // machine's data puts the project.
@@ -746,7 +847,7 @@ pub fn list_agents<B: AgentsStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Ca
 /// Calls `f` after every committed change to `agents`' records, outside the unit: `node`
 /// connects the reactions and the page service once.
 pub fn watch<B: AgentsStore>(b: &B, f: Box<dyn Fn() + Send + Sync>) {
-    b.watch(O, f)
+    Port::watch(b, O, f)
 }
 
 /// Connects to `put` (the daemon's queue) the deliveries a committed unit wrote or voided,
@@ -758,12 +859,12 @@ pub fn tell_on_commits<B: DeliveryStore + ChatStore + AgentsStore>(deliveries: &
 
 /// Connects to `wake` (the daemon's [`Daemon::changed`]) the commit notice of every owner
 /// whose records a pass reads or an entry waits for (runtime.md 12.1 item 4, "rows changed";
-/// code.md 2): `agents`' own, chat's messages, `delivery`'s rows, `work`'s and `projects`'.
-/// `node` calls it once when it assembles; `inputs`' notice joins it when `inputs` has its
-/// port. The event position is a table no module registers, whose writes notify nobody.
+/// code.md 2): `agents`' own, chat's messages, `delivery`'s rows, `work`'s, `projects`' and
+/// `inputs`' (a pending request holds a reminder back; a sweep written is asked by the pass). `node` calls it once when it
+/// assembles. The event position is a table no module registers, whose writes notify nobody.
 pub fn wake_on_commits<B>(b: &B, deliveries: &Deliveries<'_, B>, wake: std::sync::Arc<dyn Fn() + Send + Sync>)
 where
-    B: AgentsStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+    B: AgentsStore + InputsStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
 {
     let w = std::sync::Arc::clone(&wake);
     watch(b, Box::new(move || w()));
@@ -773,6 +874,8 @@ where
     deliveries.watch(Box::new(move || w()));
     let w = std::sync::Arc::clone(&wake);
     work::watch(b, Box::new(move || w()));
+    let w = std::sync::Arc::clone(&wake);
+    inputs::watch(b, Box::new(move || w()));
     ProjectsStore::watch(b, Box::new(move || wake()));
 }
 
@@ -787,6 +890,8 @@ pub enum CloseAccepted {
     Waits,
     /// That generation is already closed, its close accounted for.
     AlreadyClosed,
+    /// The user's close of a start that is over: `effect` at its write (R8).
+    Over,
 }
 
 /// One reminder sent.
@@ -815,7 +920,7 @@ struct Due {
     to: Recipient,
 }
 
-impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore> Agents<'_, B> {
+impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore> Agents<'_, B> {
     fn me(&self) -> &MachineId {
         &self.here.me
     }
@@ -880,22 +985,32 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
 
 
     /// T15 `agent stop --generation G --turn N`: the teamlead, a worker of its intent; no team
-    /// state. The stop arrives as a delivery written in the command's unit
-    /// (delivery.md section 4) and waits, under the id it returns. Whether that turn runs is the
-    /// sidecar's to say (delivery.md 7).
+    /// state; a start the agent has reached, as a close's (W28 the same). The stop arrives as a
+    /// delivery written in the command's unit (delivery.md section 4) and waits, under the id it
+    /// returns. Whether that turn runs is the sidecar's to say (delivery.md 7).
     pub fn stop_turn(&self, c: &Caller<'_, B>, id: &AgentId, generation: u32, turn: u32) -> Result<ActionId, Error> {
         let me = self.me();
         self.b.write(|unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let a = self.row(view, id)?;
-            let row = authorize(&p, Action::AgentStop, &Target::agent(reference(&a)))?;
-            work::require_on_machine(&p, me, row)?;
-            if a.machine.as_ref() != Some(me) {
-                return Err(Error::Invalid(format!("{row}: agent {id} is not on this machine").into()));
+            let target = Target::agent(reference(&a));
+            let (row, by) = match p.who() {
+                // W28: the user stops any agent's turn, wherever it runs (inputs.md 2.4).
+                Who::User => (authorize(&p, Action::AgentOrderStop, &target)?, Sender::User),
+                Who::Manager | Who::Teamlead | Who::Worker | Who::BlindWorker | Who::Sidecar | Who::Workriver => {
+                    let row = authorize(&p, Action::AgentStop, &target)?;
+                    work::require_on_machine(&p, me, row)?;
+                    if a.machine.as_ref() != Some(me) {
+                        return Err(Error::Invalid(format!("{row}: agent {id} is not on this machine").into()));
+                    }
+                    (row, Sender::Agent(p.agent_id().cloned().ok_or_else(|| broken(format!("{row} allowed a principal that is no agent")))?))
+                }
+            };
+            if generation > a.generation {
+                return Err(Error::Invalid(format!("{row}: agent {id} has no generation {generation} on this machine").into()));
             }
-            let by = p.agent_id().cloned().ok_or_else(|| broken(format!("{row} allowed a principal that is no agent")))?;
-            let d = self.write_local(unit, &a, generation, Order::Stop { turn }, Sender::Agent(by))?;
+            let d = self.write_local(unit, &a, generation, Order::Stop { turn }, by)?;
             Ok(ActionId(delivery::order_id(&d.thing)))
         })
     }
@@ -910,17 +1025,31 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
             let view = B::view(unit);
             let p = c.principal(view)?;
             let a = self.row(view, id)?;
-            let row = authorize(&p, Action::AgentClose, &Target::agent(reference(&a)))?;
-            work::require_on_machine(&p, me, row)?;
-            let by = p.agent_id().cloned().ok_or_else(|| broken(format!("{row} allowed a principal that is no agent")))?;
+            let target = Target::agent(reference(&a));
+            let row = match p.who() {
+                Who::User => authorize(&p, Action::AgentOrderClose, &target)?,
+                Who::Manager | Who::Teamlead | Who::Worker | Who::BlindWorker | Who::Sidecar | Who::Workriver => {
+                    let row = authorize(&p, Action::AgentClose, &target)?;
+                    work::require_on_machine(&p, me, row)?;
+                    row
+                }
+            };
             if a.closed_generation == Some(generation) && a.close_outcome.is_some() {
                 return Ok(CloseAccepted::AlreadyClosed);
             }
+            if generation > a.generation {
+                return Err(Error::Invalid(format!("{row}: agent {id} has no generation {generation} on this machine").into()));
+            }
+            // W29: the user closes the present start, or an older one, whose close is R8's
+            // alone: `effect` at its write, the newer start untouched (the manager, 2026-12-09:
+            // the page follows changes, so it is only a race).
+            if p.who() == Who::User {
+                let d = close_by_user(self.b, unit, ThingId::new(), id, generation)?;
+                return Ok(if d.state.ended() { CloseAccepted::Over } else { CloseAccepted::Waits });
+            }
+            let by = p.agent_id().cloned().ok_or_else(|| broken(format!("{row} allowed a principal that is no agent")))?;
             if generation < a.generation {
                 return Err(Error::Invalid(format!("{row}: agent {id} has moved to generation {}; look at it as it is now", a.generation).into()));
-            }
-            if generation != a.generation {
-                return Err(Error::Invalid(format!("{row}: agent {id} has no generation {generation} on this machine").into()));
             }
             self.write_local(unit, &a, generation, Order::Close, Sender::Agent(by))?;
             Ok(CloseAccepted::Waits)
@@ -932,17 +1061,6 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     fn write_local(&self, unit: &mut B::Unit<'_>, a: &Agent, generation: u32, order: Order, by: Sender) -> Result<delivery::Delivery, Error> {
         let t = New { order, thing: ThingId::new(), origin: Origin::Local, by, agent: a.id.clone(), generation };
         Ok(self.delivery.write(unit, &t)?)
-    }
-
-    /// X6 for a sweep: the processes named, each checked again at the signal by the runtime.
-    /// The user's alone (W30); its acceptance and receipt are `inputs`', and its outcome comes
-    /// to the machine as a [`Swept`]. An empty list is refused: there is no "all".
-    pub fn dispatch_sweep(&self, action: &ActionId, entries: &[Entry]) -> Result<(), Error> {
-        if entries.is_empty() {
-            return Err(Error::Invalid("a sweep names its processes; there is no \"all\"".into()));
-        }
-        self.runtime.sweep(action, &SweepTarget::Processes(entries.to_vec()));
-        Ok(())
     }
 
     // --- closes and managers ---
@@ -1128,24 +1246,11 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
         self.post(unit, &place, to, text, a)
     }
 
-
     /// A system message about `a` in `place` to `to`, in the caller's unit; chat writes its
     /// delivery.
     fn post(&self, unit: &mut B::Unit<'_>, place: &Place, to: Recipient, text: &str, a: &Agent) -> Result<(), Error> {
-        let view = B::view(unit);
-        let by: Scope = access_chat::scope(&Principal::workriver())?;
-        let team = match &place.channel {
-            Channel::Intent(i) => work::team_of(self.b, view, i)?.here_or(|what| Error::Missing(format!("not here yet: {what}").into()))?,
-            Channel::Project(_) => None,
-        };
-        let named = match &to {
-            Recipient::Agent(id) => Some(reference(&self.row(view, id)?)),
-            _ => None,
-        };
-        let routed = access_chat::routing(&by, place, Some(&to), &PlaceFacts { team }, named.as_ref())?;
         let record = workriver_chat::RecordRef { kind: "agent".into(), id: a.id.to_string() };
-        routed.post(self.chat, unit, &by, place.clone(), text, Some(record))?;
-        Ok(())
+        post(self.b, self.chat, unit, place, to, text, record).map(drop)
     }
 
     // --- the list (sidecar.md 6.3) ---
@@ -1235,7 +1340,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     /// none: to it, then to the manager. A worker holding none: to its teamlead, to close it.
     /// Read again in the unit that sends one, so all of it is checked there too.
     fn plan(&self, view: &B::View<'_>, a: &Agent) -> Result<Vec<Due>, Error> {
-        if a.unusable_reason.is_some() || closes(self.b, view, a)?.closed() || self.others.waits_on_user(view, &a.id)? || self.team_stopped(view, a)? {
+        if a.unusable_reason.is_some() || closes(self.b, view, a)?.closed() || waits_on_user(self.b, view, &a.id)? || self.team_stopped(view, a)? {
             return Ok(Vec::new());
         }
         let Some(intent) = a.intent() else { return Ok(Vec::new()) };

@@ -64,6 +64,14 @@ id!(EvidenceId: "evidence id");
 id!(NoteId: "note id");
 id!(MergeRequestId: "merge request id");
 id!(
+    /// A request of an agent's start, asked of the user (inputs.md 2.3).
+    ApprovalId: "approval id"
+);
+id!(
+    /// The page's id of a draft (page.md P5): its author's one message.
+    DraftId: "draft id"
+);
+id!(
     /// An input's id (inputs.md 1.1): a gate's answer names it.
     InputId: "input id"
 );

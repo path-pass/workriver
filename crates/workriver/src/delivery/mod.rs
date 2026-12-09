@@ -52,10 +52,11 @@ const O: Own = Own(());
 /// What `agents` and `inputs` say of a thing that is not a message, and where an agent is.
 /// It only reads.
 pub trait Things<B: Backend>: Send + Sync {
-    /// The answer an answer's row holds; none when that row is not in this copy yet.
-    fn answer(&self, view: &B::View<'_>, thing: &ThingId) -> Result<Option<Answer>, Fault>;
-    /// Where the request an answer answers was asked: its card's place (decision 127).
-    fn asked_at(&self, view: &B::View<'_>, thing: &ThingId, agent: &AgentId) -> Result<Place, Error>;
+    /// The answer an answer's row holds: written in its delivery's unit, so always there.
+    fn answer(&self, view: &B::View<'_>, thing: &ThingId) -> Result<Answer, Fault>;
+    /// The card of the request an answer answers: its failure notice goes where the card is
+    /// (decision 127).
+    fn card(&self, view: &B::View<'_>, thing: &ThingId) -> Result<MessageId, Fault>;
     /// Where `agent` is: its doing task's thread, else its intent's channel, else its
     /// project's.
     fn place_for(&self, view: &B::View<'_>, agent: &AgentId) -> Result<Place, Error>;
@@ -256,6 +257,12 @@ pub fn start_over<B: DeliveryStore>(b: &B, unit: &mut B::Unit<'_>, agent: &Agent
     Ok(())
 }
 
+/// The user's stops and closes of `agent` that are not ended, then the last that ended
+/// (R24's part of an agent, page.md 14.1), by written number.
+pub fn user_orders<B: DeliveryStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Result<Vec<Delivery>, Fault> {
+    b.user_orders(O, view, agent)
+}
+
 /// The closes of `agent`'s start `generation`, ended or not, the user's first, then by
 /// written number: who closed that start (runtime.md 12.4).
 pub fn closes_of<B: DeliveryStore>(b: &B, view: &B::View<'_>, agent: &AgentId, generation: u32) -> Result<Vec<Delivery>, Fault> {
@@ -295,6 +302,11 @@ fn insert<B: DeliveryStore>(b: &B, unit: &mut B::Unit<'_>, d: &Delivery) -> Resu
     let d = b.put(O, unit, d)?;
     b.raise(O, unit, &d.thing)?;
     Ok(d)
+}
+
+/// The row of a thing: what another owner reads of the delivery it wrote (an answer's state).
+pub fn of_thing<B: DeliveryStore>(b: &B, view: &B::View<'_>, thing: &ThingId) -> Result<Option<Delivery>, Fault> {
+    b.get(O, view, thing)
 }
 
 /// A stop, a close or an answer, `waiting`, in the caller's unit. Returns its row. What
@@ -394,7 +406,7 @@ impl<B: DeliveryStore + ChatStore + AgentsStore> Deliveries<'_, B> {
             }
             Kind::Answer => {
                 let request = d.request.ok_or_else(|| broken(format!("the answer {} names no request", d.thing)))?;
-                let answer = self.things.answer(view, &d.thing)?.ok_or_else(missing)?;
+                let answer = self.things.answer(view, &d.thing)?;
                 (What::Answer { generation: named(d.generation, "start")?, request, answer }, order_id(&d.thing), false)
             }
             Kind::Stop => (What::Stop { generation: named(d.generation, "start")?, turn: named(d.turn, "turn")? }, order_id(&d.thing), false),

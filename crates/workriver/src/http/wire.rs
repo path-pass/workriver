@@ -24,10 +24,12 @@ use crate::ids;
 use crate::merges::{MergeResult, MergeView, Outcome, RequestState, Shows, Showing, Way};
 use crate::agents::Harness;
 use crate::projects::{AddedBy, Model, ProjectView, Repository, Size, Source, Todo, TodoState};
+use crate::delivery::{Answer, Delivery};
+use crate::inputs::{ApprovalState, ApprovalView, Offer};
 use crate::views::names::{Named, Resolved};
-use crate::views::said::{Beside, Said};
-use crate::views::{AgentParts, MachineParts, MessageParts, Messages};
-use crate::work::{Evidence, Finding, Intent, Line, Note, TaskDetail, TaskState, Team};
+use crate::views::said::{self, Beside, Said};
+use crate::views::{AgentParts, MachineParts, MessageParts, Messages, TaskParts};
+use crate::work::{Evidence, Finding, Intent, Line, Note, TaskDetail, TaskState, Team, Verdict};
 
 /// A unit-like enum's name as the wire spells it: its variant in snake case.
 pub fn word<T: std::fmt::Debug>(t: &T) -> String {
@@ -228,6 +230,47 @@ fn note(n: &Note) -> Value {
 }
 
 /// A task as R7 returns it (R8 for a blind worker: what `work` left of it is what is here).
+/// A task, and a gate's answers when they are its part (R24): each with its receipt.
+pub fn task_parts(t: &TaskParts) -> Value {
+    let mut out = task(&t.detail);
+    if let Some(answers) = &t.answers {
+        out["answers"] = answers.iter().map(gate_answer).collect();
+    }
+    out
+}
+
+pub fn gate_answer(a: &crate::inputs::GateAnswer) -> Value {
+    let (result, text) = match &a.verdict {
+        Verdict::Pass => ("pass", None),
+        Verdict::Fail(t) => ("fail", Some(t.as_str())),
+    };
+    let (progress, reason) = match a.receipt {
+        Ok(()) => ("confirmed", None),
+        Err(r) => ("not_accepted", Some(r.code())),
+    };
+    json!({"id": a.id.as_str(), "task": a.task.as_str(), "result": result, "text": text, "progress": progress, "reason": reason, "word": said::gate_answer(a).code()})
+}
+
+/// A user's sweep with its receipt (inputs.md 2.4): the entries as ordered, and the
+/// machine's report once `confirmed`.
+pub fn sweep(s: &crate::inputs::Sweep) -> Value {
+    let processes: Vec<Value> = s.processes.iter().map(crate::agents::Listed::value).collect();
+    let (progress, report) = match &s.report {
+        None => ("accepted", Value::Null),
+        Some(r) => ("confirmed", r.value()),
+    };
+    json!({"id": s.id.as_str(), "machine": s.machine.as_str(), "processes": processes, "progress": progress, "report": report, "word": said::sweep(s).code()})
+}
+
+/// One input as R24 gives it: its kind and its state, a delivery's or a receipt's, as codes.
+pub fn input(v: &crate::inputs::InputView) -> Value {
+    match v {
+        crate::inputs::InputView::Delivery(d) => json!({"kind": d.kind.code(), "id": d.thing.as_str(), "state": d.state.code(), "reason": d.reason}),
+        crate::inputs::InputView::Gate(g) => json!({"kind": "gate_answer", "gate_answer": gate_answer(g)}),
+        crate::inputs::InputView::Sweep(s) => json!({"kind": "sweep", "sweep": sweep(s)}),
+    }
+}
+
 pub fn task(d: &TaskDetail) -> Value {
     let t = &d.task;
     json!({
@@ -299,6 +342,12 @@ pub fn agent_parts(a: &AgentParts) -> Value {
     if let Some(outcome) = &a.close_outcome {
         out["close_outcome"] = outcome.as_ref().map_or(Value::Null, |o| o.value());
     }
+    if let Some(orders) = &a.orders {
+        out["orders"] = orders
+            .iter()
+            .map(|d| json!({"id": d.thing.as_str(), "kind": d.kind.code(), "generation": d.generation, "turn": d.turn, "state": d.state.code(), "reason": d.reason}))
+            .collect();
+    }
     out
 }
 
@@ -309,14 +358,56 @@ pub fn agent_parts(a: &AgentParts) -> Value {
 pub fn message(m: &MessageParts) -> Value {
     let mut out = super::chat::message(&m.message);
     if let Some(t) = &m.task {
-        out["record"]["task"] = task(t);
+        out["record"]["task"] = task_parts(t);
     }
     if let Some(t) = &m.todo {
         out["record"]["todo"] = todo(t);
     }
+    if let Some(a) = &m.approval {
+        out["record"]["approval"] = approval(a);
+    }
     if let Some(d) = &m.delivery {
         out["delivery"] = said(d);
     }
+    out
+}
+
+/// A delivery's state as its codes (inputs.md 1.2): the page's words are `views`' (A3b).
+pub fn delivery(d: &Delivery) -> Value {
+    json!({"state": d.state.code(), "reason": d.reason})
+}
+
+/// A request as R10 gives it: its options or its form, its state, its card, and its answers,
+/// each with its delivery's state. No `expires`: the sidecar's frame does not carry it
+/// (page.md 14.1).
+pub fn approval(v: &ApprovalView) -> Value {
+    let a = &v.approval;
+    let (state, settled_how) = match a.state {
+        ApprovalState::Pending => ("pending", None),
+        ApprovalState::Settled(how) => ("settled", Some(word(&how))),
+    };
+    let mut out = json!({
+        "id": a.id.as_str(), "agent": a.agent.as_str(), "generation": a.generation, "request": a.request, "turn": a.turn,
+        "source": a.source, "kind": a.kind, "summary": a.summary, "why": a.why, "why_kind": a.why_kind,
+        "state": state, "settled_how": settled_how, "card": a.card.as_str(),
+    });
+    match &a.offer {
+        Offer::Options(cs) => out["options"] = Value::Array(cs.iter().map(|c| json!({"id": c.id, "label": c.label})).collect()),
+        Offer::Form(f) => out["form"] = f.clone(),
+    }
+    out["answers"] = Value::Array(
+        v.answers
+            .iter()
+            .map(|(x, d)| {
+                let mut one = json!({"id": x.id.as_str(), "delivery": delivery(d)});
+                match &x.answer {
+                    Answer::Option(o) => one["option"] = json!(o),
+                    Answer::Form(f) => one["answer"] = f.clone(),
+                }
+                one
+            })
+            .collect(),
+    );
     out
 }
 

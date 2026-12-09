@@ -30,7 +30,10 @@
 //! The to-dos are the first such kind. The machines' harnesses are the second; they are
 //! written at the setup, before any agent, since a blind review's worker is claimed only with a
 //! harness installed (T6a): their own stream keeps that order from moving the run's rows.
+//! The receipts (`receipts` below) are the third, after the to-dos; the inputs (`inputs.rs`)
+//! the fourth, after the receipts.
 
+mod inputs;
 mod output;
 pub mod profile;
 mod words;
@@ -40,14 +43,13 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, anyhow, bail};
 use fastrand::Rng;
-use workriver_chat::{Addressee, Channel, Chat, Place, Quiet, Reader, Recipient};
+use workriver_chat::{Addressee, Channel, Chat, Place, Quiet, Recipient};
 use workriver_store::Sqlite;
 use workriver_unit::Backend;
 
-use super::stand::Stand;
 use crate::access::chat::Routed;
 use crate::access::{self, AgentRef, Bound, Caller, Connection, Standing};
-use crate::agents::{self, Agent, AgentState, AgentThings, By, RoleScope, Start};
+use crate::agents::{self, AccessFacts, Agent, AgentState, AgentThings, By, RoleScope, Start, WorkFacts};
 use crate::delivery::{self, ChatNotices, Deliveries, New, Order, Origin, Sender, State as DState, Statement};
 use crate::ids::{AgentId, IntentId, LineId, MachineId, MessageId, ProjectId, RepositoryId, TaskId, ThingId};
 use crate::merges::{self, Merges, Way};
@@ -94,7 +96,8 @@ struct Mach {
     root: PathBuf,
     b: &'static Sqlite,
     chat: &'static Chat<Sqlite>,
-    stand: &'static Stand,
+    facts: &'static AccessFacts<'static, Sqlite>,
+    others: &'static WorkFacts<'static, Sqlite>,
     here: &'static Here,
     posts: &'static work::ChatPosts<'static, Sqlite>,
     merge_posts: &'static merges::ChatPosts<'static, Sqlite>,
@@ -117,26 +120,27 @@ impl Mach {
         // them; another machine's are under a made-up one, the same in every run and nobody's
         // path (nothing starts them here).
         let root = if first { data.to_path_buf() } else { Path::new("/srv/workriver").join(name) };
-        let stand: &'static Stand = leak(Stand::new(b, leak(Reader::<Sqlite>::reader(std::sync::Arc::clone(&shared), team_of)), root.clone()));
+        let facts: &'static AccessFacts<'static, Sqlite> = leak(AccessFacts { b });
         let here: &'static Here = leak(Here { me: me.clone() });
-        let things: &'static AgentThings<'static, Sqlite> = leak(AgentThings { b, others: stand });
-        let chat: &'static Chat<Sqlite> = leak(Chat::<Sqlite>::new(shared, team_of, delivery::deliverer(b, things, stand)));
-        let notices = leak(ChatNotices { b, chat, facts: stand, things });
-        let deliveries = leak(Deliveries { b, chat, things, notices, facts: stand });
+        let things: &'static AgentThings<'static, Sqlite> = leak(AgentThings { b });
+        let chat: &'static Chat<Sqlite> = leak(Chat::<Sqlite>::new(shared, team_of, delivery::deliverer(b, things, facts)));
+        let notices = leak(ChatNotices { b, chat, facts, things });
+        let deliveries = leak(Deliveries { b, chat, things, notices, facts });
+        let others: &'static WorkFacts<'static, Sqlite> = leak(WorkFacts { b, chat, data: leak(root.clone()) });
         let posts = leak(work::ChatPosts { b, chat });
         let merge_posts = leak(merges::ChatPosts { b, chat });
-        Ok(Mach { me, name, data: data.to_path_buf(), root, b, chat, stand, here, posts, merge_posts, deliveries })
+        Ok(Mach { me, name, data: data.to_path_buf(), root, b, chat, facts, others, here, posts, merge_posts, deliveries })
     }
 
     /// A message posted in the caller's unit, as a route posts one; chat writes its delivery
     /// row. No daemon runs while the generator writes: no sidecar is there to be told `more`.
     fn post(&self, u: &mut workriver_store::Unit<'_>, scope: &workriver_chat::Scope, place: Place, text: &str, routed: Routed) -> anyhow::Result<()> {
-        routed.post(self.chat, u, scope, place, text, None).map_err(|e| anyhow!("post: {e}"))?;
+        routed.post(self.chat, u, scope, place, text, None, None).map_err(|e| anyhow!("post: {e}"))?;
         Ok(())
     }
 
     fn work(&self) -> Work<'_, Sqlite> {
-        Work { b: self.b, here: self.here, others: self.stand, posts: self.posts }
+        Work { b: self.b, here: self.here, others: self.others, posts: self.posts }
     }
 
     fn merges(&self) -> Merges<'_, Sqlite> {
@@ -148,7 +152,7 @@ impl Mach {
         let bound = Bound::Agent { agent: a.id.clone(), generation: a.generation };
         let secret = self.b.write(|u| access::issue(self.b, u, &bound)).map_err(|e| anyhow!("a token for {}: {e}", a.id))?;
         let cred = access::authenticate(self.b, secret.expose()).map_err(|e| anyhow!("{e}"))?;
-        Ok(Caller::new(cred, Connection::default(), self.stand))
+        Ok(Caller::new(cred, Connection::default(), self.facts))
     }
 
     fn agent(&self, id: &AgentId) -> anyhow::Result<Agent> {
@@ -286,7 +290,7 @@ fn count(b: &Sqlite) -> anyhow::Result<Vec<(String, i64)>> {
 }
 
 fn generate(data: &Path, me: MachineId, p: Profile, seed: u64, at: SystemTime) -> anyhow::Result<(Profile, usize, usize, Vec<(String, i64)>, Spent)> {
-    let shared = std::sync::Arc::new(Sqlite::open(&data.join("workriver.sqlite"), &super::schema()).context("the store cannot be opened")?);
+    let shared = std::sync::Arc::new(Sqlite::open(&data.join("workriver.sqlite"), &crate::node::schema()).context("the store cannot be opened")?);
     // The seeded clock on the store's one write connection.
     shared.write(|u| super::clock::install(u.conn()).map_err(workriver_store::fault))?;
     let mut machines = Vec::new();
@@ -296,7 +300,7 @@ fn generate(data: &Path, me: MachineId, p: Profile, seed: u64, at: SystemTime) -
     }
     let a = &machines[0];
     let secret = m("the user's standing", access::standing(a.b, Standing::User))?;
-    let user = Caller::new(m("the user", access::authenticate(a.b, secret.expose()))?, Connection::default(), a.stand);
+    let user = Caller::new(m("the user", access::authenticate(a.b, secret.expose()))?, Connection::default(), a.facts);
     let mut g = Gen { seed, r: Rng::with_seed(seed), machines, user, projects: Vec::new(), now: at, output_files: 0, output_rows: 0, blind_done: Vec::new(), spent: Spent::default(), p, pace: 60.0, live_workers: 0, held: false };
     g.setup()?;
     g.intents()?;
@@ -311,6 +315,7 @@ fn generate(data: &Path, me: MachineId, p: Profile, seed: u64, at: SystemTime) -
     // The kinds added later, each on its own stream, after every kind before them.
     g.todos()?;
     g.receipts()?;
+    g.inputs()?;
     met(g.page().b, &g.p)?;
     let counted = count(g.page().b)?;
     Ok((g.p, g.output_files, g.output_rows, counted, g.spent))
@@ -321,6 +326,12 @@ fn generate(data: &Path, me: MachineId, p: Profile, seed: u64, at: SystemTime) -
 /// is one. No kind before it ends a message's row so.
 pub const NOT_A_RECEIPT: &str = "id NOT IN (SELECT thing_id FROM delivery WHERE state IN ('not_done', 'unknown', 'taken_back')) \
      AND NOT (record_kind IS 'delivery_failed' AND record_id IN (SELECT thing_id FROM delivery WHERE state IN ('not_done', 'unknown', 'taken_back')))";
+
+/// The posts of the inputs' kind (`inputs.rs`) are beside the profile's messages: the
+/// requests' cards, and the posts of the gates it makes to answer, which it never leaves
+/// waiting (every gate of the kinds before waits). The notices of what did not get through
+/// are [`NOT_A_RECEIPT`]'s.
+pub const NOT_AN_INPUT: &str = "record_kind IS NOT 'approval' AND coalesce(record_id, '') NOT IN (SELECT id FROM task WHERE kind = 'gate' AND state <> 'waiting')";
 
 /// The ends the receipts' kind gives a message, one message each: what the kinds before it
 /// never reach (page.md section 9).
@@ -344,9 +355,11 @@ fn met(b: &Sqlite, p: &Profile) -> anyhow::Result<()> {
         ("live intents", "SELECT COUNT(*) FROM intent WHERE state = 'delegated'".to_string(), p.live),
         ("intents needing the user", "SELECT COUNT(DISTINCT intent_id) FROM task WHERE kind = 'gate' AND state = 'waiting'".to_string(), p.needing_you),
         ("lines", "SELECT COUNT(*) FROM line".to_string(), p.lines),
-        ("tasks", "SELECT COUNT(*) FROM task".to_string(), p.tasks),
+        // The gates the inputs make to answer (none of them left waiting) come beside the
+        // profile's tasks.
+        ("tasks", "SELECT COUNT(*) FROM task WHERE NOT (kind = 'gate' AND state <> 'waiting')".to_string(), p.tasks),
         ("findings", "SELECT COUNT(*) FROM finding".to_string(), p.findings),
-        ("messages", format!("SELECT COUNT(*) FROM message WHERE record_kind IS NOT 'todo' AND {NOT_A_RECEIPT}"), p.messages),
+        ("messages", format!("SELECT COUNT(*) FROM message WHERE record_kind IS NOT 'todo' AND {NOT_A_RECEIPT} AND {NOT_AN_INPUT}"), p.messages),
         // The agents ever started: a role's row never started (start 0) is not one.
         // The receipts' kind's workers, whose harness cannot be used, are beside the profile's.
         ("agents", "SELECT COUNT(*) FROM agent WHERE generation > 0 AND unusable_reason IS NULL".to_string(), p.agents),
@@ -356,6 +369,8 @@ fn met(b: &Sqlite, p: &Profile) -> anyhow::Result<()> {
         ("started to-dos", "SELECT COUNT(*) FROM todo WHERE state = 'started'".to_string(), p.started_todos),
         ("started to-dos' drafts", "SELECT COUNT(*) FROM todo t JOIN intent i ON i.id = t.intent_id AND i.state = 'draft' WHERE t.state = 'started'".to_string(), p.started_todos),
         ("started to-dos' cards", "SELECT COUNT(*) FROM message WHERE record_kind = 'todo'".to_string(), p.started_todos),
+        // Each intent that needs the user has a request waiting beside its gate.
+        ("requests waiting", "SELECT COUNT(*) FROM approval WHERE state = 'pending'".to_string(), p.needing_you),
     ];
     let mut missed = Vec::new();
     for (what, sql, n) in want {
@@ -841,7 +856,7 @@ impl Gen {
     fn chatter(&mut self, plan: &Plan, x: usize, intent: &IntentId, tl: &Member, workers: &[Member]) -> anyhow::Result<()> {
         let thread_root = if plan.thread > 0 {
             let mx = &self.machines[x];
-            let tasks = mx.b.read(|v| work::tasks(mx.b, v, mx.stand, &tl.c, intent)).map_err(|e| anyhow!("{e}"))?;
+            let tasks = mx.b.read(|v| work::tasks(mx.b, v, mx.others, &tl.c, intent)).map_err(|e| anyhow!("{e}"))?;
             tasks.first().map(|t| t.task.thread_root.clone())
         } else {
             None
@@ -1122,7 +1137,9 @@ impl Gen {
         // Three workers made by this kind, of the first intent under way on the first machine
         // (by id), which is theirs too: the first two cannot use their harness because its
         // sign-in expired, the third because of its quota (runtime.md 6). Rows of their own:
-        // no earlier agent's row moves.
+        // no earlier agent's row moves. The third is on its second start: its first was lost
+        // and never closed (the inputs' kind closes it, the user's close of a start that is
+        // over).
         let (project, intent) = a.b.read(|v| -> Result<(String, String), workriver_unit::Fault> {
             v.conn().query_row("SELECT project_id, id FROM intent WHERE state = 'delegated' AND machine_id = ?1 ORDER BY id LIMIT 1", [a.me.as_str()], |r| Ok((r.get(0)?, r.get(1)?))).map_err(workriver_store::fault)
         })?;
@@ -1142,7 +1159,7 @@ impl Gen {
                 runs_model: Some("made-up-model-2".into()),
                 runs_version: Some("0.9.1".into()),
                 session: Some(format!("session-out-{}", r.u32(..))),
-                generation: 1,
+                generation: if i == 2 { 2 } else { 1 },
                 turn: 0,
                 ended_turn: None,
                 state: AgentState::Idle,

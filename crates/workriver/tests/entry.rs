@@ -676,6 +676,13 @@ fn every_route(fx: &Fx) -> Vec<(&'static str, String)> {
         ("GET", "/api/unread".into()),
         ("GET", format!("/api/lines/{}/diff", fx.line.as_str())),
         ("GET", "/api/changes".into()),
+        ("POST", format!("/api/tasks/{}/answer", fx.gate.as_str())),
+        ("POST", "/api/chat/post".into()),
+        ("POST", format!("/api/messages/{}/take-back", workriver::ids::ApprovalId::new())),
+        ("GET", format!("/api/approvals/{}", workriver::ids::ApprovalId::new())),
+        ("POST", format!("/api/approvals/{}/answer", workriver::ids::ApprovalId::new())),
+        ("POST", format!("/api/machines/{}/sweep", fx.w.here.me.as_str())),
+        ("GET", format!("/api/inputs/{}", workriver::ids::InputId::new())),
         ("GET", "/api/needs".into()),
         ("GET", format!("/api/names?project={p}&names=i1")),
     ]
@@ -1203,7 +1210,7 @@ fn each_response_with_parts_is_read_whole_by_each_principal() {
     let t = fx.blind_task.as_str();
     let full = ok(get(s.port, &format!("/api/tasks/{t}"), &user));
     let mine = ok(get(s.port, &format!("/api/tasks/{t}"), &fx.blind));
-    let expected = fx.w.n.b.read(|v| workriver::work::show_task(fx.w.n.b, v, fx.w.n.stand, &fx.blind_caller, &fx.blind_task)).unwrap();
+    let expected = fx.w.n.b.read(|v| workriver::work::show_task(fx.w.n.b, v, fx.w.n.others, &fx.blind_caller, &fx.blind_task)).unwrap();
     assert_eq!(mine["task"]["after"].as_array().unwrap().len(), expected.after.len());
     assert_eq!(keys(&mine["task"]), keys(&full["task"]));
     assert_eq!(get(s.port, &format!("/api/tasks/{}", fx.implement.as_str()), &fx.blind).status, 403);
@@ -1266,6 +1273,8 @@ fn what_a_close_found_is_r19s_part_alone() {
     assert_eq!(agent_as(&s, &fx.worker_id, &fx.teamlead).unwrap()["close_outcome"], outcome, "R19: the teamlead of its intent");
     let mut base = keys(&full);
     base.remove("close_outcome");
+    // R24's part, the user's stops and closes, is the user's alone too.
+    assert!(base.remove("orders"), "the user reads its orders");
     for (who, token) in [("the worker itself", &fx.worker), ("the manager", &fx.manager)] {
         let a = agent_as(&s, &fx.worker_id, token).unwrap();
         assert_eq!(keys(&a), base, "{who}: R12 and no more");
@@ -1791,7 +1800,7 @@ fn to_the_user(n: usize) -> Fx {
                 let scope = workriver::access::chat::scope(&team.tl.principal(v)?)?;
                 let place = workriver_chat::Place::main(workriver_chat::Channel::Intent(team.intent.clone()));
                 for k in 1..=n {
-                    w.n.chat.post_quiet(u, &scope, place.clone(), &format!("for the user {k}"), workriver_chat::Quiet::Human, None)?;
+                    w.n.chat.post_quiet(u, &scope, place.clone(), &format!("for the user {k}"), workriver_chat::Quiet::Human, None, None)?;
                 }
                 Ok(())
             })
@@ -1911,13 +1920,22 @@ fn a3a_pages_are_read_part_by_part_by_each_principal() {
             assert_eq!(m, &alone, "a message of a page is the message read alone");
         }
     }
-    // The same parts for the user and the intent's worker, but what became of a message sent
-    // to an agent, which is the user's alone (R24, page.md 21.2 rule 1).
+    // The same parts for the user and the intent's worker, but R24's, the user's alone (page.md
+    // 21.2 rule 1): what became of a message sent to an agent, and a gate card's answers.
     let mut users = ok(get(s.port, &around, &user))["messages"].clone();
     let workers = ok(get(s.port, &around, &fx.worker))["messages"].clone();
     let delivered = users.as_array_mut().unwrap().iter_mut().filter_map(|m| m.as_object_mut().unwrap().remove("delivery")).count();
     assert!(delivered > 0, "the page holds a message sent to an agent");
     assert!(workers.as_array().unwrap().iter().all(|m| m.get("delivery").is_none()));
+    let mut gates = 0;
+    for (u, w) in users.as_array_mut().unwrap().iter_mut().zip(workers.as_array().unwrap()) {
+        if u["record"]["task"]["kind"] == json!("gate") {
+            gates += 1;
+            assert!(u["record"]["task"]["answers"].is_array() && w["record"]["task"].get("answers").is_none(), "{u} {w}");
+            u["record"]["task"].as_object_mut().unwrap().remove("answers");
+        }
+    }
+    assert_eq!(gates, 1, "the page holds the gate's card");
     assert_eq!(users, workers, "the same parts for the user and the intent's worker");
     for token in [&fx.other_worker, &fx.blind] {
         let a = get(s.port, &around, token);
@@ -2719,7 +2737,8 @@ fn t14_to_t17_and_t1_a_teamleads_agents_and_its_finish_through_http() {
     let (g, turn) = (row["generation"].as_u64().unwrap(), row["turn"].as_u64().unwrap());
     let path = format!("/api/agents/{w}/stop");
     let stop = json!({"generation": g, "turn": turn});
-    refused_but(&fx, &s, &user, &path, &stop, &lead, "T15");
+    // The user stops on this route too, by W28 (its own test): every other caller is T15's.
+    refused_but(&fx, &s, &user, &path, &stop, &["the teamlead", "the user"], "T15");
     let a = ok(post(s.port, &path, tl, &stop));
     assert!(a["stopping"].is_object() && a["agent"]["id"] == json!(w), "{a}");
     // T17 agent resume: a stopped worker; once resumed it is not stopped any more.
@@ -2732,7 +2751,8 @@ fn t14_to_t17_and_t1_a_teamleads_agents_and_its_finish_through_http() {
     // T16 agent close: the generation named, then its close is told to the sidecar, which
     // carries it out.
     let path = format!("/api/agents/{w}/close");
-    refused_but(&fx, &s, &user, &path, &json!({"generation": g}), &lead, "T16");
+    // The user closes on this route too, by W29 (its own test): every other caller is T16's.
+    refused_but(&fx, &s, &user, &path, &json!({"generation": g}), &["the teamlead", "the user"], "T16");
     refused_in_state(post(s.port, &path, tl, &json!({"generation": g + 5})), &format!("has no generation {}", g + 5));
     let a = ok(post(s.port, &path, tl, &json!({"generation": g})));
     assert_eq!(a["closing"], json!("waits"), "{a}");
@@ -2828,6 +2848,267 @@ fn is_refused_what_is_not_its_own() {
     assert_eq!(ok(get(s.port, &format!("/api/intents/{o}"), &user))["lines"].as_array().unwrap().len(), lines_before);
 }
 
+// --- approvals (R10, W27) ---
+
+/// The worker's request, as the store holds it: its id and its card.
+fn the_request(fx: &Fx) -> (String, String) {
+    store(fx).query_row("SELECT id, card FROM approval", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap()
+}
+
+#[test]
+fn an_approval_is_read_by_its_rows_answered_by_the_user_and_its_answer_reaches_the_stream() {
+    let (fx, s, user) = serve_fx(Fx::with(|w, _, worker| w.n.ask(&worker.0.id, 1)));
+    let (id, card) = the_request(&fx);
+    let path = format!("/api/approvals/{id}");
+    let whole = ok(get(s.port, &path, &user));
+    let a = &whole["approval"];
+    assert_eq!((a["state"].clone(), a["request"].clone(), a["card"].clone(), a["answers"].clone()), (json!("pending"), json!(1), json!(card), json!([])));
+    assert_eq!(a["options"], json!([{"id": "accept", "label": null}, {"id": "decline", "label": null}]));
+    assert!(a.get("expires").is_none(), "the sidecar's frame does not carry it (page.md 14.1)");
+    // R10 over the route: the same base for whom it allows; 403 with its row for the rest.
+    for (who, token) in [("the manager", &fx.manager), ("the teamlead", &fx.teamlead), ("the worker that raised it", &fx.worker)] {
+        assert_eq!(ok(get(s.port, &path, token)), whole, "{who}");
+    }
+    for (who, token) in [("a blind reviewer", &fx.blind), ("another intent's worker", &fx.other_worker), ("another intent's teamlead", &fx.other_teamlead)] {
+        let r = get(s.port, &path, token);
+        assert_eq!((r.status, r.json()["refused"]["params"]["row"].clone()), (403, json!("R10")), "{who}: {}", r.body);
+    }
+    // The card: R14's base, with the request as R10's part, on each route that carries it:
+    // one message, a batch, a page of its channel.
+    let place: String = store(&fx).query_row("SELECT intent_id FROM message WHERE id = ?1", [&card], |r| r.get(0)).unwrap();
+    for (who, token) in [("the user", &user), ("the manager", &fx.manager), ("the teamlead", &fx.teamlead), ("the worker that raised it", &fx.worker)] {
+        let one = ok(get(s.port, &format!("/api/messages/{card}"), token));
+        assert_eq!((one["message"]["record"]["kind"].clone(), one["message"]["record"]["approval"].clone()), (json!("approval"), whole["approval"].clone()), "{who}");
+        let batch = ok(get(s.port, &format!("/api/messages?ids={card}"), token));
+        assert_eq!(batch["items"][0]["record"]["approval"], whole["approval"], "{who}: the batch");
+        let page = ok(get(s.port, &format!("/api/chat?place=intent:{place}"), token));
+        let shown = page["messages"].as_array().unwrap().iter().find(|m| m["id"] == json!(card)).cloned().unwrap_or_else(|| panic!("{who}: the card is on the page"));
+        assert_eq!(shown["record"]["approval"], whole["approval"], "{who}: the page");
+    }
+    for (who, token) in [("another intent's worker", &fx.other_worker), ("another intent's teamlead", &fx.other_teamlead)] {
+        assert_eq!(get(s.port, &format!("/api/messages/{card}"), token).status, 403, "{who}: R14 refuses the base");
+    }
+    // W27: the user's alone; a body that is not one of the two, and an option not offered, refused.
+    let answer = format!("/api/approvals/{id}/answer");
+    for (who, token) in [("the manager", &fx.manager), ("the teamlead", &fx.teamlead), ("the worker that raised it", &fx.worker)] {
+        let r = post(s.port, &answer, token, &json!({"option": "accept"}));
+        assert_eq!((r.status, r.json()["refused"]["params"]["row"].clone()), (403, json!("W27")), "{who}: {}", r.body);
+    }
+    for body in [json!({}), json!({"option": "accept", "answer": {}}), json!({"option": 1})] {
+        assert_eq!(post(s.port, &answer, &user, &body).code(), "http.bad_body", "{body}");
+    }
+    let r = post(s.port, &answer, &user, &json!({"option": "maybe"}));
+    assert_eq!((r.status, r.code().as_str()), (422, "inputs.option_not_offered"), "{}", r.body);
+    assert_eq!(ok(get(s.port, &path, &user))["approval"]["answers"], json!([]), "a refusal writes nothing");
+    let mut stream = Stream::open(s.port, &user).ok().unwrap();
+    stream.next();
+    drain(&mut stream, Duration::from_millis(1500));
+    let got = ok(post(s.port, &answer, &user, &json!({"option": "accept"})));
+    let answers = got["approval"]["answers"].as_array().unwrap();
+    assert_eq!((answers.len(), answers[0]["id"].clone(), answers[0]["option"].clone()), (1, got["answer"].clone(), json!("accept")), "{got}");
+    assert!(answers[0]["delivery"]["state"].is_string(), "{got}");
+    let kinds: BTreeSet<String> = drain(&mut stream, Duration::from_millis(1500)).iter().flat_map(|n| n["kinds"].as_array().unwrap().iter().map(|k| k.as_str().unwrap().to_string()).collect::<Vec<_>>()).collect();
+    assert!(kinds.contains("inputs") && kinds.contains("deliveries"), "{kinds:?}");
+}
+
+// --- a gate's answer (W26, R24) ---
+
+#[test]
+fn a_gate_is_answered_by_the_user_alone_with_its_receipt_and_its_answers_are_the_user_s_to_read() {
+    let (fx, s, user) = serve_fx(Fx::new());
+    let answer = format!("/api/tasks/{}/answer", fx.gate.as_str());
+    for (who, token) in [("the manager", &fx.manager), ("the teamlead", &fx.teamlead), ("a worker", &fx.worker)] {
+        let r = post(s.port, &answer, token, &json!({"result": "pass"}));
+        assert_eq!((r.status, r.json()["refused"]["params"]["row"].clone()), (403, json!("W26")), "{who}: {}", r.body);
+    }
+    for body in [json!({}), json!({"result": "fail"}), json!({"result": "maybe"}), json!({"result": "pass", "text": "why"}), json!({"result": "fail", "text": "why", "more": 1})] {
+        assert_eq!(post(s.port, &answer, &user, &body).code(), "http.bad_body", "{body}");
+    }
+    let r = post(s.port, &answer, &user, &json!({"result": "fail", "text": "  "}));
+    assert_eq!((r.status, r.code().as_str()), (422, "inputs.fail_without_text"), "{}", r.body);
+    let task = format!("/api/tasks/{}", fx.gate.as_str());
+    assert_eq!(ok(get(s.port, &task, &user))["task"]["answers"], json!([]), "nothing written by a refusal");
+    let mut stream = Stream::open(s.port, &user).ok().unwrap();
+    stream.next();
+    drain(&mut stream, Duration::from_millis(1500));
+    let got = ok(post(s.port, &answer, &user, &json!({"result": "fail", "text": "the page is blank"})));
+    assert_eq!((got["answer"]["progress"].clone(), got["answer"]["reason"].clone(), got["answer"]["result"].clone()), (json!("confirmed"), Value::Null, json!("fail")), "{got}");
+    assert_eq!((got["task"]["state"].clone(), got["task"]["answers"][0]["id"].clone()), (json!("answered"), got["answer"]["id"].clone()), "{got}");
+    let kinds: BTreeSet<String> = drain(&mut stream, Duration::from_millis(1500)).iter().flat_map(|n| n["kinds"].as_array().unwrap().iter().map(|k| k.as_str().unwrap().to_string()).collect::<Vec<_>>()).collect();
+    assert!(kinds.contains("inputs"), "{kinds:?}");
+    // A second answer is a receipt too: not accepted, the gate's answer the first.
+    let again = ok(post(s.port, &answer, &user, &json!({"result": "pass"})));
+    assert_eq!((again["answer"]["progress"].clone(), again["answer"]["reason"].clone()), (json!("not_accepted"), json!("already_answered")), "{again}");
+    let whole = ok(get(s.port, &task, &user));
+    assert_eq!(whole["task"]["answers"].as_array().unwrap().len(), 2);
+    // R24 on each route that carries the part: the task, its card on one message, a batch and
+    // its thread's page.
+    let card: String = store(&fx).query_row("SELECT id FROM message WHERE record_kind = 'task' AND record_id = ?1 AND text = 'A gate waits for you.'", [fx.gate.as_str()], |r| r.get(0)).unwrap();
+    let (place, root): (String, String) = store(&fx).query_row("SELECT intent_id, thread_root FROM message WHERE id = ?1", [&card], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    let shown = |token: &str| {
+        let one = ok(get(s.port, &format!("/api/messages/{card}"), token))["message"]["record"]["task"].clone();
+        let batch = ok(get(s.port, &format!("/api/messages?ids={card}"), token))["items"][0]["record"]["task"].clone();
+        let page = ok(get(s.port, &format!("/api/chat?place=intent:{place}&root={root}"), token));
+        let on_page = page["messages"].as_array().unwrap().iter().find(|m| m["id"] == json!(card)).map(|m| m["record"]["task"].clone()).expect("the card on its thread's page");
+        let t = ok(get(s.port, &task, token))["task"].clone();
+        [t, one, batch, on_page]
+    };
+    for t in shown(&user) {
+        assert_eq!(t["answers"], whole["task"]["answers"]);
+    }
+    for (who, token) in [("the manager", &fx.manager), ("the teamlead", &fx.teamlead), ("a worker", &fx.worker)] {
+        for t in shown(token) {
+            assert_eq!((t["id"].clone(), t.get("answers")), (json!(fx.gate.as_str()), None), "{who}: the task without its answers");
+        }
+    }
+}
+
+// --- the post and the take-back (W22, W23, T18, T19, W25) ---
+
+/// page.md 15 item 6: the page draws its own message from the draft at send and replaces it
+/// by the written row by its draft id, also from a read that comes before the post's answer.
+/// Two posts of the same text under two drafts in one channel are told apart by the read.
+#[test]
+fn a_read_names_each_posted_message_s_draft() {
+    let (fx, s, user) = serve_fx(Fx::new());
+    let i = fx.team.intent.as_str();
+    let drafts = [workriver::ids::DraftId::new(), workriver::ids::DraftId::new()];
+    let ids: Vec<Value> = drafts
+        .iter()
+        .map(|d| ok(post(s.port, "/api/chat/post", &user, &json!({"place": format!("intent:{i}"), "text": "the same", "draft": d.as_str()})))["message"]["id"].clone())
+        .collect();
+    assert_ne!(ids[0], ids[1]);
+    let page = ok(get(s.port, &format!("/api/chat?place=intent:{i}"), &user));
+    for (d, id) in drafts.iter().zip(&ids) {
+        let m = page["messages"].as_array().unwrap().iter().find(|m| m["id"] == *id).unwrap_or_else(|| panic!("{id} in {page}"));
+        assert_eq!(m["draft"], json!(d.as_str()), "{m}");
+    }
+}
+
+#[test]
+fn a_post_is_written_once_per_draft_under_each_caller_s_row_and_taken_back_by_the_user_alone() {
+    let (fx, s, user) = serve_fx(Fx::new());
+    let i = fx.team.intent.as_str();
+    let draft = workriver::ids::DraftId::new();
+    let body = json!({"place": format!("intent:{i}"), "text": "from the page", "draft": draft.as_str()});
+    let first = ok(post(s.port, "/api/chat/post", &user, &body));
+    let id = first["message"]["id"].clone();
+    assert_eq!((first["message"]["recipient"].clone(), first["message"]["text"].clone()), (json!("teamlead"), json!("from the page")), "{first}");
+    // The first answer lost: the same draft again is the same message, and nothing more.
+    let again = ok(post(s.port, "/api/chat/post", &user, &body));
+    assert_eq!(again["message"]["id"], id);
+    let count = |text: &str| store(&fx).query_row("SELECT count(*) FROM message WHERE text = ?1", [text], |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(count("from the page"), 1);
+    // Each under its row; out of scope refused with it.
+    let to_lead = |text: &str| json!({"place": format!("intent:{i}"), "to": "teamlead", "text": text});
+    ok(post(s.port, "/api/chat/post", &fx.manager, &to_lead("the manager's")));
+    ok(post(s.port, "/api/chat/post", &fx.worker, &to_lead("a worker's")));
+    for (who, token, row) in [("another intent's worker", &fx.other_worker, "T18"), ("a blind worker in the channel", &fx.blind, "T19")] {
+        let r = post(s.port, "/api/chat/post", token, &to_lead("not mine"));
+        assert_eq!((r.status, r.json()["refused"]["params"]["row"].clone()), (403, json!(row)), "{who}: {}", r.body);
+    }
+    assert_eq!(count("not mine"), 0);
+    for bad in [json!({"place": format!("intent:{i}"), "text": "x", "to": "somebody"}), json!({"place": format!("intent:{i}"), "text": "x", "draft": "d1"}), json!({"place": format!("intent:{i}"), "text": "x", "more": 1})] {
+        let r = post(s.port, "/api/chat/post", &user, &bad);
+        assert!(r.status == 400 || r.status == 422, "{bad}: {}", r.body);
+    }
+    // W25: the user's own message alone.
+    let back = format!("/api/messages/{}/take-back", id.as_str().unwrap());
+    let r = post(s.port, &back, &fx.manager, &json!({}));
+    assert_eq!((r.status, r.json()["refused"]["params"]["row"].clone()), (403, json!("W25")), "{}", r.body);
+    let got = ok(post(s.port, &back, &user, &json!({})));
+    assert_eq!(got["message"]["id"], id);
+    let void: bool = store(&fx).query_row("SELECT void_at IS NOT NULL FROM message WHERE id = ?1", [id.as_str().unwrap()], |r| r.get(0)).unwrap();
+    assert!(void);
+}
+
+// --- the user's stop and close on T15's and T16's routes (W28, W29), and R24's part ---
+
+#[test]
+fn the_user_stops_and_closes_an_agent_on_the_teamlead_s_routes_and_reads_its_orders_alone() {
+    let (fx, s, user) = serve_fx(Fx::new());
+    let w = fx.worker_id.as_str();
+    let one = format!("/api/agents/{w}");
+    let g = ok(get(s.port, &one, &user))["agent"]["generation"].as_u64().unwrap();
+    assert_eq!(ok(get(s.port, &one, &user))["agent"]["orders"], json!([]));
+    ok(post(s.port, &format!("/api/agents/{w}/stop"), &user, &json!({"generation": g, "turn": 1})));
+    let closed = ok(post(s.port, &format!("/api/agents/{w}/close"), &user, &json!({"generation": g})));
+    assert_eq!(closed["closing"], json!("waits"), "{closed}");
+    let orders = ok(get(s.port, &one, &user))["agent"]["orders"].clone();
+    let kinds: Vec<&str> = orders.as_array().unwrap().iter().map(|o| o["kind"].as_str().unwrap()).collect();
+    assert!(kinds.contains(&"close") && orders.as_array().unwrap().iter().all(|o| o["generation"] == json!(g)), "{orders}");
+    for (who, token) in [("the manager", &fx.manager), ("the teamlead", &fx.teamlead)] {
+        let a = ok(get(s.port, &one, token));
+        assert!(a["agent"].get("orders").is_none(), "{who}: {a}");
+        for state in ["live", "closed"] {
+            let list = ok(get(s.port, &format!("/api/agents?project={}&intent={}&state={state}", fx.w.project.as_str(), fx.team.intent.as_str()), token));
+            assert!(list["items"].as_array().unwrap().iter().all(|a| a.get("orders").is_none()), "{who}");
+        }
+    }
+    let mine = ["live", "closed"]
+        .iter()
+        .flat_map(|state| ok(get(s.port, &format!("/api/agents?project={}&intent={}&state={state}", fx.w.project.as_str(), fx.team.intent.as_str()), &user))["items"].as_array().unwrap().clone())
+        .find(|a| a["id"] == json!(w))
+        .unwrap();
+    assert_eq!(mine["orders"], orders, "the list carries the same part");
+}
+
+// --- a sweep (W30) and one input with its state (R24) ---
+
+fn entry_json(agent: &str, pid: u32) -> Value {
+    json!({"pid": pid, "start": 1_700_000_000u64, "boot": "boot-1", "found": {"marker": format!("WORKRIVER_AGENT=x-{pid}")}, "agent": agent, "sidecar": false, "fence": 1, "command": "codex", "listed": "leftover"})
+}
+
+#[test]
+fn a_sweep_is_the_user_s_alone_names_its_processes_whole_and_each_input_is_read_with_its_state_by_the_user_alone() {
+    let (fx, s, user) = serve_fx(Fx::new());
+    let w = fx.worker_id.as_str();
+    let machine = fx.w.here.me.as_str().to_string();
+    let path = format!("/api/machines/{machine}/sweep");
+    let one = entry_json(w, 4242);
+    let by_record = json!({"pid": 4243, "start": 1_700_000_001u64, "boot": "boot-1", "found": "record", "agent": w, "sidecar": false, "fence": 1, "command": "codex", "listed": "harness_left"});
+    let body = json!({"processes": [one, by_record]});
+    refused_but(&fx, &s, &user, &path, &body, &["the user"], "W30");
+    let rows = || store(&fx).query_row("SELECT count(*) FROM sweep", [], |r| r.get::<_, i64>(0)).unwrap();
+    // Refused before anything is written: no process, an entry not as the list gave it, no such machine.
+    let r = post(s.port, &path, &user, &json!({"processes": []}));
+    assert_eq!((r.status, r.code().as_str()), (422, "inputs.sweep_names_none"), "{}", r.body);
+    let mut partial = one.clone();
+    partial.as_object_mut().unwrap().remove("fence");
+    for bad in [json!({"processes": [partial]}), json!({"processes": [{"pid": 1}]}), json!({"processes": [entry_json("not an id", 1)]})] {
+        assert_eq!(post(s.port, &path, &user, &bad).code(), "http.bad_entry", "{bad}");
+    }
+    assert_eq!(post(s.port, &path, &user, &json!({"processes": [one], "all": true})).code(), "http.bad_body");
+    let r = post(s.port, &format!("/api/machines/{}/sweep", "0193a000-0000-7000-8000-0000000000ff"), &user, &body);
+    assert_eq!(r.status, 404, "{}", r.body);
+    assert_eq!(rows(), 0, "nothing written by a refusal");
+    let got = ok(post(s.port, &path, &user, &body));
+    let sweep = &got["sweep"];
+    assert_eq!((sweep["progress"].clone(), sweep["report"].clone(), sweep["machine"].clone(), sweep["processes"].clone()), (json!("accepted"), Value::Null, json!(machine), body["processes"].clone()), "{got}");
+    assert_eq!(sweep["word"], json!("in_progress"), "accepted: section 9's words");
+    assert_eq!(rows(), 1);
+    // R24: one input with its state, a sweep's receipt, a gate answer's, a stop's delivery.
+    let sid = sweep["id"].as_str().unwrap();
+    let input = ok(get(s.port, &format!("/api/inputs/{sid}"), &user));
+    assert_eq!((input["input"]["kind"].clone(), input["input"]["sweep"]["id"].clone()), (json!("sweep"), json!(sid)), "{input}");
+    let gate = ok(post(s.port, &format!("/api/tasks/{}/answer", fx.gate.as_str()), &user, &json!({"result": "pass"})));
+    let gid = gate["answer"]["id"].as_str().unwrap();
+    let input = ok(get(s.port, &format!("/api/inputs/{gid}"), &user));
+    assert_eq!((input["input"]["kind"].clone(), input["input"]["gate_answer"]["progress"].clone()), (json!("gate_answer"), json!("confirmed")), "{input}");
+    assert_eq!(input["input"]["gate_answer"]["word"], json!("took_effect"), "confirmed: section 9's words");
+    let g = ok(get(s.port, &format!("/api/agents/{w}"), &user))["agent"]["generation"].clone();
+    let stopping = ok(post(s.port, &format!("/api/agents/{w}/stop"), &user, &json!({"generation": g, "turn": 1})));
+    let thing = stopping["stopping"]["waits"].as_str().unwrap().strip_prefix("order:").unwrap().to_string();
+    let input = ok(get(s.port, &format!("/api/inputs/{thing}"), &user));
+    assert_eq!((input["input"]["kind"].clone(), input["input"]["id"].clone()), (json!("stop"), json!(thing)), "{input}");
+    assert!(input["input"]["state"].is_string(), "{input}");
+    for (who, token) in everyone(&fx, &user).into_iter().filter(|(who, _)| *who != "the user") {
+        let r = get(s.port, &format!("/api/inputs/{sid}"), token);
+        assert_eq!((r.status, r.json()["refused"]["params"]["row"].clone()), (403, json!("R24")), "{who}: {}", r.body);
+    }
+    let r = get(s.port, &format!("/api/inputs/{}", workriver::ids::InputId::new()), &user);
+    assert_eq!((r.status, r.code().as_str()), (404, "inputs.no_input"), "{}", r.body);
+}
 
 // --- names, needs-you and the counts (page.md 3.4, 7.2, 4) ---
 
@@ -2866,7 +3147,7 @@ fn with_names() -> (Fx, Named) {
                 let v = <workriver_store::Sqlite as Backend>::view(u);
                 let scope = workriver::access::chat::scope(&team.tl.principal(v)?)?;
                 let place = workriver_chat::Place::main(workriver_chat::Channel::Intent(team.intent.clone()));
-                w.n.chat.post_quiet(u, &scope, place, &text, workriver_chat::Quiet::Human, None)?;
+                w.n.chat.post_quiet(u, &scope, place, &text, workriver_chat::Quiet::Human, None, None)?;
                 Ok(())
             })
             .unwrap();
@@ -2965,7 +3246,7 @@ fn waiting_for_the_user() -> Fx {
                     let v = <workriver_store::Sqlite as Backend>::view(u);
                     let scope = workriver::access::chat::scope(&team.tl.principal(v)?)?;
                     let place = workriver_chat::Place::main(workriver_chat::Channel::Intent(team.intent.clone()));
-                    w.n.chat.post_quiet(u, &scope, place, text, workriver_chat::Quiet::Human, None)?;
+                    w.n.chat.post_quiet(u, &scope, place, text, workriver_chat::Quiet::Human, None, None)?;
                     Ok(())
                 })
                 .unwrap()
@@ -3083,8 +3364,8 @@ fn what_waits_in_an_archived_project_needs_nobody() {
                 let v = <workriver_store::Sqlite as Backend>::view(u);
                 let scope = workriver::access::chat::scope(&team.tl.principal(v)?)?;
                 for k in 1..=2 {
-                    w.n.chat.post_quiet(u, &scope, place.clone(), &format!("here {k}"), workriver_chat::Quiet::Human, None)?;
-                    w.n.chat.post_quiet(u, &system, there.clone(), &format!("there {k}"), workriver_chat::Quiet::Human, None)?;
+                    w.n.chat.post_quiet(u, &scope, place.clone(), &format!("here {k}"), workriver_chat::Quiet::Human, None, None)?;
+                    w.n.chat.post_quiet(u, &system, there.clone(), &format!("there {k}"), workriver_chat::Quiet::Human, None, None)?;
                 }
                 Ok(())
             })
@@ -3121,6 +3402,67 @@ fn what_waits_in_an_archived_project_needs_nobody() {
     assert_eq!(rest, after, "the rest, whole and once");
 }
 
+/// [`Fx`] with a request pending of the worker, asked while it does a task of the first
+/// intent: the worker's task.
+fn with_requests() -> (Fx, TaskId) {
+    let got = std::cell::RefCell::new(None);
+    let fx = Fx::with(|w, team, worker| {
+        let task = w.task(team, Kind::Implement, None);
+        w.work().assign(&team.tl, &task, &worker.0.id).unwrap();
+        w.work().start_task(&worker.1, &task).unwrap();
+        w.n.ask(&worker.0.id, 1);
+        *got.borrow_mut() = Some(task);
+    });
+    (fx, got.into_inner().unwrap())
+}
+
+/// An approval pending is a row of "needs you" (page.md 7.2), the user's alone (R1): the
+/// request with its answers (R10), its agent, the task its agent is doing by its page name,
+/// since when, oldest first. It counts on the left (page.md 4) for its intent and its project;
+/// a manager's, which has no intent, for its project alone. What waits in an abandoned intent
+/// needs nobody (the user, 2026-12-09): abandoning the intent takes the worker's out of the
+/// rows and the numbers, and the manager's stays.
+#[test]
+fn an_approval_pending_needs_the_user_and_counts_where_its_agent_is() {
+    let (fx, task) = with_requests();
+    let (fx, s, user) = serve_fx(fx);
+    let (p, i) = (fx.w.project.as_str(), fx.team.intent.as_str());
+    // The manager's, of the start the daemon gave it: its harness asks when told to.
+    ok(post(s.port, "/api/chat/post", &user, &json!({"place": format!("project:{p}"), "text": "ask", "draft": workriver::ids::DraftId::new().as_str()})));
+    let until = Instant::now() + Duration::from_secs(60);
+    while ok(get(s.port, "/api/needs", &user))["approvals"].as_array().unwrap().len() < 2 {
+        assert!(Instant::now() < until, "the manager's request in time");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let pending: Vec<(String, String)> = {
+        let db = store(&fx);
+        let mut st = db.prepare("SELECT id, agent_id FROM approval WHERE state = 'pending' ORDER BY created_at, id").unwrap();
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(Result::unwrap).collect()
+    };
+    let (worker, manager) = (fx.worker_id.as_str(), fx.w.manager.id.as_str());
+    assert_eq!(pending.iter().map(|(_, a)| a.as_str()).collect::<Vec<_>>(), [worker, manager], "both wait, the worker's first");
+    let needs = ok(get(s.port, "/api/needs", &user));
+    let rows = needs["approvals"].as_array().unwrap();
+    let task_no = ok(get(s.port, &format!("/api/tasks/{}", task.as_str()), &user))["task"]["no"].as_i64().unwrap();
+    let name = |a: &str| ok(get(s.port, &format!("/api/agents/{a}"), &user))["agent"]["name"].clone();
+    for (row, (id, agent)) in rows.iter().zip(&pending) {
+        assert_eq!(row["approval"], ok(get(s.port, &format!("/api/approvals/{id}"), &user))["approval"], "the request as R10 gives it");
+        assert_eq!((row["agent"].as_str(), row["agent_name"].clone(), row["project"].as_str()), (Some(agent.as_str()), name(agent), Some(p)), "{row}");
+        assert!(row["since"].is_string(), "{row}");
+    }
+    assert_eq!(rows.len(), 2, "{needs}");
+    assert_eq!((rows[0]["intent"].as_str(), rows[0]["task"].clone()), (Some(i), json!({"id": task.as_str(), "name": format!("i{}#{task_no}", intent_no(&s, &user, &fx.team.intent))})));
+    assert_eq!((rows[1]["intent"].clone(), rows[1]["task"].clone()), (Value::Null, Value::Null), "the manager's: no intent, no task");
+    for token in [&fx.manager, &fx.worker] {
+        let r = get(s.port, "/api/needs", token);
+        assert_eq!((r.status, r.json()["refused"]["params"]["row"].clone()), (403, json!("R1")), "{}", r.body);
+    }
+    ok(post(s.port, &format!("/api/intents/{i}/abandon"), &user, &json!({})));
+    let needs = ok(get(s.port, "/api/needs", &user));
+    let rows = needs["approvals"].as_array().unwrap();
+    assert_eq!(rows.iter().map(|r| r["agent"].as_str().unwrap()).collect::<Vec<_>>(), [manager], "{needs}");
+}
+
 /// What became of a message the user sent to an agent (R24, page.md section 9) is part of the
 /// message for the user alone: the word, beside a waiting message its place among those that
 /// wait (behind the one in progress), "take back" on a waiting one and "asked" once asked; in
@@ -3146,7 +3488,7 @@ fn the_user_reads_what_became_of_each_message_sent_to_an_agent() {
         let items = w.n.b.read(|v| {
             let scope = workriver::access::chat::scope(&caller.principal(v)?)?;
             let page = w.n.chat.read(v, &scope, place.clone(), None, 50).unwrap();
-            views::messages(w.n.b, v, w.n.stand, caller, page.messages)
+            views::messages(w.n.b, v, w.n.others, caller, page.messages)
         });
         let items = items.unwrap().items;
         sent.iter().map(|id| items.iter().find(|m| &m.message.id == id).expect("in its channel").delivery.clone()).collect()

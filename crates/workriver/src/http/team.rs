@@ -521,7 +521,7 @@ struct StopIn {
     turn: u32,
 }
 
-/// T15 `agent stop`: the turn named.
+/// T15 `agent stop`, and W28 the user's: the turn named.
 async fn stop(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer {
     let id = agent_id(&id)?;
     let x: StopIn = body(&b)?;
@@ -539,7 +539,7 @@ struct CloseIn {
     generation: u32,
 }
 
-/// T16 `agent close`: the generation named.
+/// T16 `agent close`, and W29 the user's: the generation named.
 async fn close(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer {
     let id = agent_id(&id)?;
     let x: CloseIn = body(&b)?;
@@ -548,6 +548,7 @@ async fn close(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Strin
         let closing = match accepted {
             CloseAccepted::Waits => "waits",
             CloseAccepted::AlreadyClosed => "already_closed",
+            CloseAccepted::Over => "over",
         };
         agent_now(&e, &called, &id, json!({"closing": closing}))
     })

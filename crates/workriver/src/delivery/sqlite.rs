@@ -5,8 +5,7 @@
 //! A message's row copies its order number from chat's `message`, in this same database, in
 //! the statement that writes it (data.md 6.1: the port's write does not take it).
 //!
-//! `counter` is the inputs' table (data.md 6.2: `ord` and `delivery`); its slice is not built,
-//! so `delivery` registers it with its `delivery` rows until `inputs` owns it.
+//! `counter` holds one row, `delivery`: the written numbers (code.md 4.3, `delivery`'s state).
 
 use workriver_store::rusqlite::{self, Connection, Row, params};
 use workriver_store::{Part, Sqlite, Table, Unit, Version, View, fault};
@@ -48,6 +47,7 @@ fn create(c: &Connection) -> rusqlite::Result<()> {
              state TEXT NOT NULL, reason TEXT, begun_at TEXT);
          CREATE INDEX delivery_open ON delivery(agent_id) WHERE state IN ('waiting', 'begun');
          CREATE INDEX delivery_closes ON delivery(agent_id, generation) WHERE kind = 'close';
+         CREATE INDEX delivery_user_orders ON delivery(agent_id, no) WHERE by = 'human' AND kind IN ('stop', 'close');
          CREATE TABLE counter(name TEXT NOT NULL PRIMARY KEY, next INTEGER NOT NULL);",
     )
 }
@@ -143,8 +143,24 @@ const OF_THINGS: &str = concat!("SELECT ", columns!(), " FROM delivery WHERE thi
 /// An agent's rows not ended, in R4's numbers' order.
 const NOT_ENDED: &str = concat!("SELECT ", columns!(), " FROM delivery INDEXED BY delivery_open WHERE agent_id = ?1 AND state IN ('waiting', 'begun') ORDER BY order_no, no");
 
+/// The user's stops and closes of an agent not ended (R24's part of an agent): among its rows
+/// not ended, which are few whatever its history.
+const USER_ORDERS_OPEN: &str = concat!("SELECT ", columns!(), " FROM delivery INDEXED BY delivery_open WHERE agent_id = ?1 AND state IN ('waiting', 'begun') AND by = 'human' AND kind IN ('stop', 'close')");
+
+/// The last of them that ended: sought from the newest written number down, past the open
+/// ones alone.
+const USER_ORDER_LAST_ENDED: &str = concat!("SELECT ", columns!(), " FROM delivery INDEXED BY delivery_user_orders WHERE agent_id = ?1 AND by = 'human' AND kind IN ('stop', 'close') AND state NOT IN ('waiting', 'begun') ORDER BY no DESC LIMIT 1");
+
 /// A close's rows of a start, the user's first.
 const CLOSES_OF: &str = concat!("SELECT ", columns!(), " FROM delivery INDEXED BY delivery_closes WHERE agent_id = ?1 AND generation = ?2 AND kind = 'close' ORDER BY by = 'human' DESC, no");
+
+/// The user's stops and closes of `agent` not ended, then the last that ended, by written
+/// number.
+fn user_orders(conn: &Connection, agent: &AgentId) -> Result<Vec<Delivery>, Fault> {
+    let mut out: Vec<Delivery> = rows(conn, USER_ORDERS_OPEN, params![agent.as_str()])?.into_iter().chain(rows(conn, USER_ORDER_LAST_ENDED, params![agent.as_str()])?).map(|t| t.row).collect();
+    out.sort_by_key(|d| d.no);
+    Ok(out)
+}
 
 impl Port for Sqlite {
     fn put(&self, _: Own, unit: &mut Unit<'_>, d: &Delivery) -> Result<Delivery, Fault> {
@@ -214,6 +230,10 @@ impl Port for Sqlite {
         Ok(rows(view.conn(), CLOSES_OF, params![agent.as_str(), generation])?.into_iter().map(|t| t.row).collect())
     }
 
+    fn user_orders(&self, _: Own, view: &View<'_>, agent: &AgentId) -> Result<Vec<Delivery>, Fault> {
+        user_orders(view.conn(), agent)
+    }
+
     fn watch(&self, _: Own, f: Box<dyn Fn() + Send + Sync>) {
         self.on_commit(move |tables, _| {
             if Table::any_changed(TABLES, tables) {
@@ -240,6 +260,7 @@ impl Port for Sqlite {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ids::Fresh;
 
     fn plan(sql: &str) -> String {
         let c = Connection::open_in_memory().unwrap();
@@ -250,12 +271,60 @@ mod tests {
         rows.join("\n")
     }
 
+    /// The SQLite VM steps of `f` on `c`.
+    fn steps(c: &Connection, f: impl FnOnce()) -> u64 {
+        unsafe extern "C" fn tick(n: *mut std::ffi::c_void) -> std::ffi::c_int {
+            unsafe { *(n as *mut u64) += 1 };
+            0
+        }
+        let mut n: u64 = 0;
+        unsafe { rusqlite::ffi::sqlite3_progress_handler(c.handle(), 1, Some(tick), (&mut n as *mut u64).cast()) };
+        f();
+        unsafe { rusqlite::ffi::sqlite3_progress_handler(c.handle(), 0, None, std::ptr::null_mut()) };
+        n
+    }
+
+    /// R24's part of an agent costs what it returns, not the agent's history of orders: the
+    /// same work with 10 or 1,000 of the user's stops and closes ended before the open ones
+    /// and the last ended. The reviewer's probe: 205 vs 190,010 VM steps for one row.
+    #[test]
+    fn the_user_s_orders_of_an_agent_cost_the_same_whatever_its_history() {
+        let measure = |ended: usize| {
+            let c = Connection::open_in_memory().unwrap();
+            create(&c).unwrap();
+            let agent = AgentId::new();
+            let put = |no: usize, kind: &str, state: &str| {
+                c.execute(
+                    "INSERT INTO delivery(thing_id, created_at, updated_at, kind, origin, by, agent_id, generation, turn, order_no, no, state)
+                     VALUES (?1, 'now', 'now', ?2, 'local', 'human', ?3, 1, 1, 100, ?4, ?5)",
+                    params![ThingId::new().as_str(), kind, agent.as_str(), no as i64, state],
+                )
+                .unwrap();
+            };
+            for no in 1..=ended {
+                put(no, if no % 2 == 0 { "close" } else { "stop" }, "effect");
+            }
+            put(ended + 1, "stop", "waiting");
+            put(ended + 2, "close", "begun");
+            let mut got = Vec::new();
+            let n = steps(&c, || got = user_orders(&c, &agent).unwrap());
+            let shape: Vec<(i64, &'static str)> = got.iter().map(|d| (d.no - ended as i64, d.state.code())).collect();
+            assert_eq!(shape, vec![(0, "effect"), (1, "waiting"), (2, "begun")], "the open ones and the last ended, by written number");
+            n
+        };
+        assert_eq!(measure(10), measure(1_000));
+    }
+
     #[test]
     fn the_reads_search_their_indexes() {
         let p = plan(NOT_ENDED);
         assert!(p.contains("SEARCH delivery USING INDEX delivery_open (agent_id=?)"), "{p}");
         let p = plan(OF_THINGS);
         assert!(p.contains("SEARCH delivery USING INDEX sqlite_autoindex_delivery_1 (thing_id=?)"), "{p}");
+        let p = plan(USER_ORDERS_OPEN);
+        assert!(p.contains("SEARCH delivery USING INDEX delivery_open (agent_id=?)"), "{p}");
+        let p = plan(USER_ORDER_LAST_ENDED);
+        assert!(p.contains("SEARCH delivery USING INDEX delivery_user_orders (agent_id=?)") && !p.contains("TEMP B-TREE"), "{p}");
         let p = plan(CLOSES_OF);
         assert!(p.contains("SEARCH delivery USING INDEX delivery_closes (agent_id=? AND generation=?)"), "{p}");
     }

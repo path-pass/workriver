@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::deliver::{Crew, Keeper, thing};
 use serde_json::{Value, json};
@@ -118,6 +118,8 @@ pub struct T {
     pub m: &'static Machine,
     pub d: &'static Deliveries<'static, Sqlite>,
     pub consumer: RefCell<Consumer>,
+    /// The loop's time each event is handled at: moved by the test alone ([`T::handle`]).
+    pub clock: Cell<Instant>,
     pub queue: RefCell<VecDeque<Event>>,
     // Reconnects and queued frames follow the same agent order on every seed replay.
     pub cars: RefCell<BTreeMap<AgentId, Car>>,
@@ -163,7 +165,7 @@ impl T {
     pub fn new() -> T {
         let kept = Keeper::new();
         let n = &kept.w.n;
-        let d: &'static Deliveries<'static, Sqlite> = Box::leak(Box::new(Deliveries { b: n.b, chat: n.chat, things: kept.things, notices: kept.notices, facts: n.stand }));
+        let d: &'static Deliveries<'static, Sqlite> = Box::leak(Box::new(Deliveries { b: n.b, chat: n.chat, things: kept.things, notices: kept.notices, facts: n.access }));
         let k: &'static Keeper = Box::leak(Box::new(kept));
         let crew: &'static Crew = Box::leak(Box::new(k.crew()));
         let m: &'static Machine = Box::leak(Box::default());
@@ -180,6 +182,7 @@ impl T {
             m,
             d,
             consumer: RefCell::new(Consumer::default()),
+            clock: Cell::new(Instant::now()),
             queue: RefCell::default(),
             cars: RefCell::default(),
             conns: AtomicU64::new(1),
@@ -211,7 +214,7 @@ impl T {
 
     pub fn ag(&self) -> Agents<'_, Sqlite> {
         let n = &self.k.w.n;
-        Agents { b: n.b, here: &self.k.w.here, data: n.dir.path(), runtime: self.m, chat: n.chat, others: n.stand, delivery: self.d }
+        Agents { b: n.b, here: &self.k.w.here, data: n.dir.path(), runtime: self.m, chat: n.chat, delivery: self.d }
     }
 
     pub fn x(&self) -> AgentId {
@@ -238,7 +241,7 @@ impl T {
     /// One event handled as the daemon's loop handles it: a panic is caught, every connection
     /// hung up and a new consumer begun (runtime.md 12.7).
     pub fn handle(&self, e: Event) {
-        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.consumer.borrow_mut().handle(&self.ag(), e)));
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.consumer.borrow_mut().handle(&self.ag(), e, self.clock.get())));
         match r {
             Ok(h) => self.after(h),
             Err(_) => {
@@ -602,17 +605,20 @@ impl T {
         Who::Agent { id: self.crew.team.lead.id.clone(), role: Role::Teamlead }
     }
 
-    /// An order is written as its owner (`inputs`) would write it, and given.
+    /// The user's order, written as its owner writes it, and given: an answer through W27
+    /// (`inputs`, option `accept`, its request stated first if it was not), a stop or a close
+    /// as the user's delivery row.
     pub fn order(&self, a: &AgentId, g: u32, order: Order) -> ThingId {
-        self.order_of(a, g, order, ThingId::new())
-    }
-
-    /// The same, for a thing the test named before.
-    pub fn order_of(&self, a: &AgentId, g: u32, order: Order, thing: ThingId) -> ThingId {
-        let new = New { order, thing, origin: Origin::Row, by: Sender::User, agent: a.clone(), generation: g };
-        self.k.w.n.b.write(|u| self.d.write(u, &new)).unwrap();
+        let thing = match order {
+            Order::Answer { request } => self.k.w.n.answer(a, g, request, "accept"),
+            Order::Stop { .. } | Order::Close => {
+                let new = New { order, thing: ThingId::new(), origin: Origin::Row, by: Sender::User, agent: a.clone(), generation: g };
+                self.k.w.n.b.write(|u| self.d.write(u, &new)).unwrap();
+                new.thing
+            }
+        };
         self.run();
-        new.thing
+        thing
     }
 
     pub fn card(&self) -> MessageId {

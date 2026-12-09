@@ -38,13 +38,13 @@ impl<B: ChatStore + WorkStore + ProjectsStore> ChatPosts<'_, B> {
         };
         let routed = chat::routing(&by.scope, p.place, Some(&to), &PlaceFacts { team }, p.agent)?;
         let record = RecordRef { kind: p.kind.into(), id: p.id };
-        Ok(routed.post(self.chat, unit, &by.scope, p.place.clone(), p.text, Some(record))?)
+        Ok(routed.post(self.chat, unit, &by.scope, p.place.clone(), p.text, Some(record), None)?)
     }
 
     /// A record card, to the user or to nobody: no delivery.
     fn card(&self, unit: &mut B::Unit<'_>, by: &Poster, to: Quiet, p: Post<'_>) -> Result<MessageId, Error> {
         let record = RecordRef { kind: p.kind.into(), id: p.id };
-        Ok(self.chat.post_quiet(unit, &by.scope, p.place.clone(), p.text, to, Some(record))?)
+        Ok(self.chat.post_quiet(unit, &by.scope, p.place.clone(), p.text, to, Some(record), None)?)
     }
 }
 
@@ -75,6 +75,10 @@ impl<B: ChatStore + WorkStore + ProjectsStore> Posts<B> for ChatPosts<'_, B> {
 
     fn gate_waits(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId) -> Result<MessageId, Error> {
         self.card(unit, by, Quiet::Human, Post { place: thread, agent: None, text: "A gate waits for you.", kind: "task", id: task.to_string() })
+    }
+
+    fn gate_answered(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, text: &str) -> Result<MessageId, Error> {
+        self.post(unit, by, Recipient::Teamlead, Post { place: thread, agent: None, text, kind: "task", id: task.to_string() })
     }
 
     fn intent_ended(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, intent: &IntentId, superseded_by: Option<&IntentId>) -> Result<MessageId, Error> {

@@ -1441,8 +1441,8 @@ fn children() -> Result<Vec<u32>, String> {
 
 /// H6 (sidecar.md 14.1.3): a request that holds nothing, with a limit of 300 ms, settles at
 /// its limit with the daemon connected and with the endpoint shut until after it: the
-/// `settled` row is in the file without the endpoint, its notice comes with the replay, and
-/// `hello.pending` after the limit does not list it. The test waits for the row, not a time.
+/// `settled` row is in the file without the endpoint, and its notice comes with the replay.
+/// The test waits for the row, not a time.
 fn h6_a_limit_is_the_sidecars_whatever_its_connection() {
     for shut in [false, true] {
         let mut d = Daemon::start(TOKEN);
@@ -1468,13 +1468,7 @@ fn h6_a_limit_is_the_sidecars_whatever_its_connection() {
             d.drain();
             d.shut(false);
             // The next connection the endpoint takes is its second.
-            match d.wait(WAIT, |g| matches!(g, Got::Frame(2, f) if matches!(**f, ToDaemon::Hello(_)))) {
-                Some(Got::Frame(_, f)) => match *f {
-                    ToDaemon::Hello(h) => assert!(h.pending.iter().all(|p| p.request != seq), "hello.pending after the limit: {:?}", h.pending),
-                    _ => unreachable!(),
-                },
-                other => panic!("no hello again: {other:?}"),
-            }
+            d.wait(WAIT, |g| matches!(g, Got::Frame(2, f) if matches!(**f, ToDaemon::Hello(_)))).unwrap_or_else(|| panic!("no hello again"));
             d.send(&FromDaemon::Give { deliveries: vec![] });
             d.send(&FromDaemon::Events { after: 0 });
         }

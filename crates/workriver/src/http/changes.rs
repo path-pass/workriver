@@ -29,7 +29,7 @@ use super::Entry;
 use super::answer::{Called, Refusal, blocking};
 use crate::access::{self, Action, Target};
 use crate::node::Parts;
-use crate::{agents, ids, merges, projects, work};
+use crate::{agents, ids, inputs, merges, projects, work};
 
 /// How many streams one session (one token) holds open at once: a tab is a stream, and a
 /// browser holds about six connections to one origin.
@@ -123,6 +123,7 @@ impl Changes {
         };
         work::watch(b, Box::new(to("work")));
         merges::watch(b, Box::new(to("merges")));
+        inputs::watch(b, Box::new(to("inputs")));
         agents::watch(b, Box::new(to("agents")));
         let f = to("chat");
         workriver_chat::watch(b, Box::new(move |_| f()));

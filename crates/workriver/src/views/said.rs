@@ -1,6 +1,7 @@
 //! What a delivery says on the page (page.md section 9): one function from a delivery's row,
 //! its place in its agent's line and its agent's row to the words of section 9 and what
-//! stands beside them, as codes; the dictionaries hold the text (page.md 21.2, `views`).
+//! stands beside them, as codes; the dictionaries hold the text (page.md 21.2, `views`). A
+//! receipt's rows (a gate answer, a sweep: inputs.md 1.2) have their words here too.
 
 use std::time::SystemTime;
 
@@ -9,6 +10,7 @@ use workriver_unit::{Fault, FaultKind};
 use crate::agents::{Agent, AgentState};
 use crate::delivery::{Kind, State, Timed, reason};
 use crate::ids::AgentId;
+use crate::inputs::{GateAnswer, Sweep};
 
 /// Section 9's words, one per state of a delivery.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,6 +120,24 @@ pub fn said(t: &Timed, place: Option<u32>, agent: &Agent, own: bool, void: bool)
         State::TakenBack => (Word::TakenBack, None, None, None),
     };
     Ok(Said { kind: d.kind, agent: d.agent.clone(), word, reason: d.reason.clone(), beside, since, take_back })
+}
+
+/// A gate answer's words (section 9): `confirmed`, it took effect ("answered: pass"); else
+/// `not_accepted`, it did not, with its receipt's reason.
+pub fn gate_answer(a: &GateAnswer) -> Word {
+    match a.receipt {
+        Ok(()) => Word::TookEffect,
+        Err(_) => Word::DidNotTakeEffect,
+    }
+}
+
+/// A sweep's words (section 9): `accepted`, in progress, until the machine's report confirms
+/// it; then it took effect, per process as the report says.
+pub fn sweep(s: &Sweep) -> Word {
+    match s.report {
+        None => Word::InProgress,
+        Some(_) => Word::TookEffect,
+    }
 }
 
 #[cfg(test)]
@@ -231,6 +251,22 @@ mod tests {
         r.begun_at = Some("b1".into());
         let unknown = said(&r, None, &a, false, false).unwrap();
         assert_eq!((unknown.beside, unknown.agent, unknown.since.as_deref()), (Some(Beside::Agent { state: AgentState::Idle, started: true }), a.id.clone(), Some("b1")));
+    }
+
+    #[test]
+    fn a_receipt_has_the_words_of_its_progress() {
+        use crate::agents::CloseOutcome;
+        use crate::ids::{InputId, MachineId, TaskId};
+        use crate::work::{GateRefusal, Verdict};
+        let answer = |receipt| GateAnswer { id: InputId::new(), task: TaskId::new(), verdict: Verdict::Pass, receipt };
+        assert_eq!(gate_answer(&answer(Ok(()))), Word::TookEffect, "confirmed");
+        for r in [GateRefusal::NoTarget, GateRefusal::IntentAbandoned, GateRefusal::AlreadyAnswered, GateRefusal::NotWaiting] {
+            assert_eq!(gate_answer(&answer(Err(r))), Word::DidNotTakeEffect, "not_accepted: {r:?}");
+        }
+        let mut s = Sweep { id: InputId::new(), machine: MachineId::parse("0193a000-0000-7000-8000-0000000000aa").unwrap(), processes: Vec::new(), report: None };
+        assert_eq!(sweep(&s), Word::InProgress, "accepted");
+        s.report = Some(CloseOutcome::default());
+        assert_eq!(sweep(&s), Word::TookEffect, "confirmed");
     }
 
     #[test]

@@ -151,6 +151,15 @@ impl Recipient {
         }
     }
 
+    /// The agent it names: an agent's id; none for the user or a role, which name none
+    /// before they are resolved.
+    pub fn agent(&self) -> Option<&AgentId> {
+        match self {
+            Recipient::Agent(id) => Some(id),
+            Recipient::Human | Recipient::Manager | Recipient::Teamlead => None,
+        }
+    }
+
     pub fn from_code(code: &str) -> Option<Recipient> {
         Some(match code {
             "human" => Recipient::Human,
@@ -230,6 +239,9 @@ pub struct Message {
     pub created_at: String,
     /// Its place in its channel, given when it was written.
     pub pos: Pos,
+    /// The page's draft id it was posted under (page.md P5): the page replaces the message it
+    /// drew at send by the written one by it (page.md 15 item 6).
+    pub draft: Option<String>,
     /// For a root in a page: how many replies its thread has (chat.md 4). None for a reply,
     /// and outside a page (`full`, `beginnings`).
     pub replies: Option<u32>,

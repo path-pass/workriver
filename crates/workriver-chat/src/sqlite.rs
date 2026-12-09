@@ -22,7 +22,7 @@ use crate::store::{ChannelKey, ChatChanged, Cut, MentionFrom, MentionPlace, NewM
 const MESSAGE: Table = Table {
     name: "message",
     columns: &[
-        "id", "created_at", "project_id", "intent_id", "thread_root", "author", "kind", "text", "record_kind", "record_id", "recipient", "void_at", "order_no", "pos",
+        "id", "created_at", "project_id", "intent_id", "thread_root", "author", "kind", "text", "record_kind", "record_id", "recipient", "void_at", "order_no", "pos", "draft",
     ],
     key: &["id"],
 };
@@ -49,6 +49,7 @@ pub fn part() -> Part {
 ///   page's rows) and a thread's reply counts.
 /// - `message_unread`: the same key, of the messages to the user only (chat.md 3.3).
 /// - `message_channel`: a channel's highest `pos`, for the next post.
+/// - `message_draft`: one message per author and draft (page.md P5), and the read of it.
 fn create(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch(
         "CREATE TABLE message(
@@ -57,10 +58,11 @@ fn create(c: &Connection) -> rusqlite::Result<()> {
              author TEXT NOT NULL,
              kind TEXT NOT NULL, text TEXT NOT NULL, record_kind TEXT, record_id TEXT,
              recipient TEXT, void_at TEXT,
-             order_no INTEGER, pos INTEGER NOT NULL);
+             order_no INTEGER, pos INTEGER NOT NULL, draft TEXT);
          CREATE INDEX message_place ON message(project_id, intent_id, thread_root, pos);
          CREATE INDEX message_unread ON message(project_id, intent_id, thread_root, pos) WHERE recipient = 'human';
          CREATE INDEX message_channel ON message(project_id, intent_id, pos);
+         CREATE UNIQUE INDEX message_draft ON message(author, draft) WHERE draft IS NOT NULL;
          CREATE TABLE chat_read(
              project_id TEXT NOT NULL, intent_id TEXT NOT NULL, thread_root TEXT NOT NULL,
              created_at TEXT NOT NULL, updated_at TEXT NOT NULL, upto INTEGER NOT NULL,
@@ -121,7 +123,7 @@ fn recipient_of(code: &str) -> Result<Recipient, Fault> {
 const COLUMNS: &str = "m.id, m.project_id, m.intent_id, m.thread_root, m.author, m.kind,
      CASE WHEN length(CAST(m.text AS BLOB)) > ?2 THEN substr(CAST(m.text AS BLOB), 1, ?1) ELSE CAST(m.text AS BLOB) END,
      length(CAST(m.text AS BLOB)) > ?2, m.record_kind, m.record_id, m.recipient, m.void_at,
-     m.created_at, m.pos, m.order_no";
+     m.created_at, m.pos, m.order_no, m.draft";
 
 /// The values of a message row before its codes are checked.
 struct Raw {
@@ -139,6 +141,7 @@ struct Raw {
     created_at: String,
     pos: Pos,
     order_no: Option<u32>,
+    draft: Option<String>,
 }
 
 fn message_row(r: &Row<'_>) -> rusqlite::Result<Raw> {
@@ -161,6 +164,7 @@ fn message_row(r: &Row<'_>) -> rusqlite::Result<Raw> {
         created_at: r.get(12)?,
         pos: r.get(13)?,
         order_no: r.get(14)?,
+        draft: r.get(15)?,
     })
 }
 
@@ -195,6 +199,7 @@ fn complete(raw: Raw) -> Result<Message, Fault> {
         void_requested: raw.void,
         created_at: raw.created_at,
         pos: raw.pos,
+        draft: raw.draft,
         replies: None,
     })
 }
@@ -285,9 +290,9 @@ impl Port for Sqlite {
         let at = now(conn)?;
         conn.prepare_cached(
             "INSERT INTO message(id, created_at, project_id, intent_id, thread_root, author,
-                                 kind, text, record_kind, record_id, recipient, void_at, order_no, pos)
+                                 kind, text, record_kind, record_id, recipient, void_at, order_no, pos, draft)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, NULL, ?12,
-                     (SELECT coalesce(max(pos), 0) + 1 FROM message INDEXED BY message_channel WHERE project_id = ?3 AND intent_id IS ?4))",
+                     (SELECT coalesce(max(pos), 0) + 1 FROM message INDEXED BY message_channel WHERE project_id = ?3 AND intent_id IS ?4), ?13)",
         )
         .and_then(|mut st| {
             st.execute(params![
@@ -303,10 +308,20 @@ impl Port for Sqlite {
                 m.record.map(|r| r.id.as_str()),
                 m.recipient.map(Recipient::code),
                 m.order_no,
+                m.draft,
             ])
         })
         .map_err(fault)?;
         Ok(id)
+    }
+
+    fn drafted(&self, _: Own, view: &View<'_>, author: &Author, draft: &str) -> Result<Option<MessageId>, Fault> {
+        let got: Option<String> = view
+            .conn()
+            .prepare_cached("SELECT id FROM message INDEXED BY message_draft WHERE author = ?1 AND draft = ?2")
+            .and_then(|mut st| st.query_row(params![author_code(author), draft], |r| r.get(0)).optional())
+            .map_err(fault)?;
+        got.map(|s| id(MessageId::parse, &s)).transpose()
     }
 
     fn message(&self, _: Own, view: &View<'_>, id: &MessageId) -> Result<Option<Message>, Fault> {

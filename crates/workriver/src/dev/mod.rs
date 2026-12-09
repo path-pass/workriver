@@ -6,7 +6,6 @@
 pub mod clock;
 pub mod seed;
 pub mod serve;
-pub mod stand;
 pub mod user;
 
 use std::ffi::OsString;
@@ -16,25 +15,10 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
-use workriver_store::rusqlite;
-use workriver_store::{Schema, Version};
 
 use crate::agents::sidecars::{self, Bounds};
 use crate::ids::MachineId;
 use crate::node;
-
-/// The node's schema with the stand-ins' tables: what `serve`, `seed` and the tests open
-/// (`node::schema`'s modules, and `stand::v1` in the same step).
-pub fn schema() -> Schema {
-    fn v1(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
-        node::v1(conn)?;
-        stand::v1(conn)
-    }
-    Schema::new(vec![Version { tables: node::tables(), step: v1 }])
-        .and_then(|s| s.with_part(workriver_chat::sqlite::part()))
-        .and_then(|s| s.with_part(crate::delivery::sqlite::part()))
-        .expect("the modules' schema is well formed")
-}
 
 /// The file in a data directory that names its machine: the store keeps the machine it was
 /// made for and opens for no other.

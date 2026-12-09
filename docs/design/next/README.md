@@ -118,7 +118,7 @@ One term per concept, used in every file.
 | entry | The sidecar's record, in its agent's file, of one delivery it was given: to do, begun, or ended with its result | the agent's file |
 | give | The data service sends a delivery to its agent's sidecar, when it is written and at every `hello`; the sidecar states each entry back | the frames `give`, `entry` |
 | to do, begun | An entry nothing of which was written to the harness; one about to be written, or written with its evidence awaited. "Begun" is durable before the first byte | the entry's state |
-| receipt | The one row about a gate answer or a sweep: its progress and its result | `gate_receipt`, `order_receipt` |
+| receipt | What became of a gate answer or a sweep: its progress and its result, columns of its own row | `gate_answer`, `sweep` |
 | approval | A harness's request that the user allow an operation | `approval` |
 | delegate / supersede / split | Give an intent to a machine / a new intent replaces an abandoned one / a new intent takes part of another | columns of `intent` |
 | to-do | One item of a project's roadmap: something that has not started. A title, a few sentences, a size, a place in the order. Starting it makes an intent draft and the to-do is gone | `todo` |
