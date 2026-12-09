@@ -2152,13 +2152,15 @@ fn a2() {
     assert_eq!(c.state(&lead), AgentState::Idle, "the lead's own binding untouched");
     // A frame after its token was ended: the connection ended. Its tokens end the way they
     // do, when its close is accounted for: the lead closes x, the close is handed on this
-    // connection, and it reports `closed`.
+    // connection, and it reports `closed`. Nothing follows `closed` until the close is
+    // accounted for: a frame read after that is one after the token ended, whatever the case
+    // meant it to be (each frame is judged when it is read, not after the one before it is
+    // applied).
     let _ = c.parts().agents.close(&c.tl(), &x, g).unwrap();
     assert!(w.send(frame()));
     assert!(w.text_with("\"close\"", BOUND).is_some(), "the close handed on that connection");
     let closed = json!({"jsonrpc": "2.0", "method": "closed", "params": {"seq": 2, "outcome": {"ended": [], "alive": [], "unverifiable": []}}});
     assert!(w.send(closed.to_string()));
-    assert!(w.send(json!({"jsonrpc": "2.0", "method": "head", "params": {"head": 2}}).to_string()));
     c.until("the close accounted for", || c.state(&x) == AgentState::Closed);
     assert!(!w.closed_within(LOOK), "the connection is not ended for its `closed` alone");
     assert!(w.send(frame()));
