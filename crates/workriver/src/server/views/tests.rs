@@ -1233,3 +1233,66 @@ fn a_remote_answer_not_in_its_form_is_a_machine_not_read() {
     let (_, _, skipped, after) = b.round();
     assert!(!skipped && after[0].contains("Edited again"), "{after:?}");
 }
+
+/// Two machines, "box" and "far", whose repositories and work trees have the same paths (the
+/// user's machines do): one repository with a unit's work tree on each, an uncommitted change
+/// in each that differs. "far" is a stand-in that maps the paths it is given to its own folder
+/// and back in what it answers, so both answer with the same paths. The units: u1 on "box", u2
+/// on "far", the same repository path and branch; the cache; each machine's work tree.
+fn same_paths() -> (tempfile::TempDir, core::State, Cache, [std::path::PathBuf; 2]) {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let (a, b) = (tmp.path().join("rootAAAA"), tmp.path().join("rootBBBB"));
+    for (root, text) in [(&a, "Changed on box\n"), (&b, "Changed on far\n")] {
+        std::fs::create_dir(root).unwrap();
+        units_in(&root.join("repo"), 1);
+        git_in(&root.join("repo"), &["worktree", "add", "-q", root.join("tree").to_str().unwrap(), "feat/1"]);
+        std::fs::write(root.join("tree/root.txt"), text).unwrap();
+    }
+    let stand_in = |name: &str, map: Option<(&str, &str)>| {
+        let fake = tmp.path().join(name);
+        let run = match map {
+            None => "exec sh -c \"$1\"".to_string(),
+            Some((from, to)) => format!("c=$(printf %s \"$1\" | perl -pe 's/{from}/{to}/g')\nperl -0777 -pe 's/{from}/{to}/g' | sh -c \"$c\" | perl -0777 -pe 's/{to}/{from}/g'"),
+        };
+        std::fs::write(&fake, format!("#!/bin/sh\nwhile [ \"$1\" != \"--\" ]; do shift; done\nshift; shift\n{run}\n")).unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        scan::Runner::Ssh { program: fake.to_string_lossy().into_owned(), options: vec![], target: name.into() }
+    };
+    let fake_runtime = || std::sync::Arc::new(crate::server::tests::support::Fake::default()) as std::sync::Arc<dyn workriver_core::runtime::Runtime>;
+    let all = crate::runtime::follow::Machines::with(fake_runtime(), vec![("box", fake_runtime()), ("far", fake_runtime())]);
+    all.set_runner("box", stand_in("box-ssh", None));
+    all.set_runner("far", stand_in("far-ssh", Some(("rootAAAA", "rootBBBB"))));
+    let unit = |id: &str, machine: &str| core::Unit { id: id.into(), branch: "feat/1".into(), machine: Some(machine.into()), ..unit_in(&a.join("repo")) };
+    let mut cache = Cache::default();
+    (cache.machines, cache.remote_reads) = (Some(all), true);
+    let state = core::State { units: vec![unit("u1", "box"), unit("u2", "far")], ..Default::default() };
+    (tmp, state, cache, [a.join("tree"), b.join("tree")])
+}
+
+/// What is shared of each unit after a background read of `state` with `cache`.
+fn shared_after(state: &core::State, cache: &mut Cache) -> Vec<String> {
+    super::code::refresh_remote(state, cache);
+    let shared = cache.shared.lock().unwrap();
+    let mut units: Vec<String> = shared.units.iter().map(|(id, x)| format!("{id}: {x:?}")).collect();
+    units.sort();
+    units
+}
+
+/// Two machines with the same paths are read apart: an edit on one shows on its unit, and
+/// what is shared is what a read of everything anew gives.
+#[test]
+fn two_machines_with_the_same_paths_are_read_apart() {
+    let (_tmp, state, mut cache, [on_box, _]) = same_paths();
+    shared_after(&state, &mut cache);
+    let first = shared_after(&state, &mut cache);
+    assert!(first[0].contains("Changed on box") && first[1].contains("Changed on far"), "{first:?}");
+    std::fs::write(on_box.join("root.txt"), "Edited on box\n").unwrap();
+    for round in 0..2 {
+        let now = shared_after(&state, &mut cache);
+        assert!(now[0].contains("Edited on box") && now[1] == first[1], "round {round}: {now:?}");
+        let mut fresh = Cache::default();
+        (fresh.machines, fresh.remote_reads) = (cache.machines.clone(), true);
+        assert_eq!(shared_after(&state, &mut fresh), now, "round {round}: as read anew");
+    }
+}

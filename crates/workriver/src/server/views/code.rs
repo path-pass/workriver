@@ -220,7 +220,7 @@ pub(in crate::server) fn refresh_remote(state: &core::State, cache: &mut Cache) 
         let Some(at) = cache.runner(Some(m)) else { continue };
         let on: Vec<&&core::Unit> = remote.iter().filter(|u| u.machine.as_deref() == Some(m)).collect();
         let repos: Vec<std::path::PathBuf> = on.iter().map(|u| u.repo.as_str()).collect::<BTreeSet<_>>().into_iter().map(Into::into).collect();
-        let trees: Vec<std::path::PathBuf> = on.iter().filter_map(|u| cache.kept_work.get(&u.id).map(|(d, _)| d.clone())).collect::<BTreeSet<_>>().into_iter().collect();
+        let trees: Vec<std::path::PathBuf> = on.iter().filter_map(|u| cache.kept_work.get(&u.id).map(|((_, d), _)| d.clone())).collect::<BTreeSet<_>>().into_iter().collect();
         match scan::look(&at, &repos, &trees) {
             Ok(look) => {
                 for (r, l) in repos.iter().zip(look.repos) {
@@ -229,7 +229,7 @@ pub(in crate::server) fn refresh_remote(state: &core::State, cache: &mut Cache) 
                     cache.worktrees.insert(key.clone(), l.worktrees);
                     cache.heads.insert(key, l.head);
                 }
-                cache.looks.extend(trees.into_iter().zip(look.trees));
+                cache.looks.extend(trees.into_iter().map(|d| (m.to_string(), d)).zip(look.trees));
             }
             Err(e) => {
                 tracing::warn!("machine {m}: {e}");
@@ -406,21 +406,22 @@ pub(super) fn read_unit(at: &scan::Runner, u: &core::Unit, cache: &mut Cache, re
 /// else read again, whole. Unchanged rests on the look alone: the work tree's HEAD, its
 /// `diff HEAD --raw`, its untracked files and git's id of what each of those files holds.
 fn remote_work(at: &scan::Runner, u: &core::Unit, dir: &Path, cache: &mut Cache) -> Vec<scan::FileChange> {
-    let now = cache.looks.get(dir).cloned().flatten();
+    let at_dir = (u.machine.clone().unwrap_or_default(), dir.to_path_buf());
+    let now = cache.looks.get(&at_dir).cloned().flatten();
     if let Some(now) = &now
-        && cache.kept_work.get(&u.id).is_some_and(|(d, then)| d == dir && then.as_ref() == Some(now))
+        && cache.kept_work.get(&u.id).is_some_and(|(d, then)| *d == at_dir && then.as_ref() == Some(now))
         && let Some((_, files, _, _)) = cache.shared.lock().unwrap().units.get(&u.id)
     {
         return files.clone();
     }
     match scan::live_in(at, dir) {
         Ok(files) => {
-            cache.kept_work.insert(u.id.clone(), (dir.to_path_buf(), now));
+            cache.kept_work.insert(u.id.clone(), (at_dir, now));
             files
         }
         Err(e) => {
             tracing::warn!("unit {}: {e}", u.id);
-            cache.kept_work.insert(u.id.clone(), (dir.to_path_buf(), None));
+            cache.kept_work.insert(u.id.clone(), (at_dir, None));
             vec![]
         }
     }

@@ -47,10 +47,11 @@ pub(in crate::server) struct Cache {
     /// This read of other machines: each repository's HEAD and each work tree's look, as one
     /// look per machine found them (`scan::look`).
     pub(super) heads: HashMap<String, String>,
-    pub(super) looks: HashMap<std::path::PathBuf, Option<scan::TreeLook>>,
-    /// Each remote unit's work tree as last read, with the look it was read under (None: read
-    /// with none, so asked for at the next read): its files are what is shared of it.
-    pub(super) kept_work: HashMap<String, (std::path::PathBuf, Option<scan::TreeLook>)>,
+    pub(super) looks: HashMap<(String, std::path::PathBuf), Option<scan::TreeLook>>,
+    /// Each remote unit's work tree as last read, by machine and folder (two machines may
+    /// have the same paths), with the look it was read under (None: read with none, so asked
+    /// for at the next read): its files are what is shared of it.
+    pub(super) kept_work: HashMap<String, ((String, std::path::PathBuf), Option<scan::TreeLook>)>,
     /// This build: the files each open code unit changes (`changed_paths`, `open_work`), by unit.
     pub(super) changed: HashMap<String, BTreeSet<String>>,
     /// Units found merged in git and not yet recorded so: (unit, its commits).
