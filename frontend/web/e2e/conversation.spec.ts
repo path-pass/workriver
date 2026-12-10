@@ -11,6 +11,7 @@ interface Agent {
   intent: string | null
   role: string
   state: string
+  waits?: { held: { message: string } | null; waiting: number }
 }
 interface Message {
   id: string
@@ -23,14 +24,18 @@ interface Message {
   attachments: { name: string }[]
 }
 
-/** An intent of harbor's whose teamlead is idle, once the daemon has started it again (`small`: each live intent has one). */
+/**
+ * An intent of harbor's whose teamlead is idle with nothing waiting for it, once the daemon has
+ * started it again (`small`: each live intent has one): a message sent to it is the first in
+ * line, not behind what the seed left for it.
+ */
 async function busy(d: Daemon) {
   const harbor = await project(d, 'harbor')
   let lead: Agent | undefined
   await expect
     .poll(async () => {
       const agents = await d.api.get<{ items: Agent[] }>(`/api/agents?project=${harbor.id}&state=live`)
-      lead = agents.items.find(a => a.role === 'teamlead' && a.state === 'idle')
+      lead = agents.items.find(a => a.role === 'teamlead' && a.state === 'idle' && a.waits?.held == null && (a.waits?.waiting ?? 0) === 0)
       return lead !== undefined
     }, { timeout: 30_000 })
     .toBe(true)
