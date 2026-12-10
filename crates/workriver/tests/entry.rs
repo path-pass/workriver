@@ -2418,7 +2418,7 @@ fn the_diff_pages_by_file_in_one_snapshot() {
     assert_eq!(paths(&second["files"]), vec!["b.txt"]);
     assert!(patch(&second["files"]["items"][0]).ends_with("@@ -0,0 +1 @@\n+b\n"), "the first page's b.txt: {second}");
     assert_eq!(second["files"].get("next"), None, "the end");
-    for listed in ["commits", "more_commits", "paths"] {
+    for listed in ["commits", "more_commits", "paths", "more_paths"] {
         assert_eq!(second.get(listed), None, "a page after the first lists no {listed}: {second}");
     }
     let fresh = ok(get(s.port, &path, &user));
@@ -2560,7 +2560,7 @@ fn every_kind_of_change_through_the_route() {
     git(&dir, &["commit", "-q", "-m", "every kind"]);
     git(&dir, &["switch", "-q", "main"]);
     let d = ok(get(s.port, &format!("/api/lines/{}/diff", fx.line.as_str()), &user));
-    let got = json!({"paths": d["paths"], "files": d["files"]});
+    let got = json!({"paths": d["paths"], "more_paths": d["more_paths"], "files": d["files"]});
     let items = got["files"]["items"].as_array().unwrap();
     let by = |p: &str| items.iter().find(|f| f["path"] == json!(p)).unwrap_or_else(|| panic!("{p}: {got}"));
     let shape = |p: &str| (by(p)["status"].as_str().unwrap().to_string(), by(p)["add"].as_u64().unwrap(), by(p)["del"].as_u64().unwrap(), by(p)["omitted"].as_bool().unwrap());
@@ -2680,6 +2680,29 @@ fn one_request_reads_a_bounded_amount() {
     assert_eq!(first["more_commits"], json!(true));
     let old = ok(get(s.port, &format!("{path}?commit={}", r.c1), &user));
     assert_eq!((old["commit"].clone(), paths(&old["files"])), (json!(r.c1), vec!["a.txt".to_string()]), "an older commit than those listed is the line's still");
+}
+
+/// The first page lists the changed files up to what the tree draws: 1,000 rows, a file and
+/// each folder it opens counted; those left out are counted ("N more files not listed"), and
+/// the files themselves still page to the end.
+#[test]
+fn the_first_page_lists_paths_up_to_a_thousand_rows_of_the_tree() {
+    let (fx, s, user) = served();
+    let r = repo(&fx);
+    git(&r.dir, &["switch", "-q", "feat/x"]);
+    let blob = git(&r.dir, &["hash-object", "-w", "--stdin"]);
+    // a.txt and b.txt (2 rows), 995 files (997), d/e/f.txt (its two folders and itself: 1,000),
+    // then z.txt, which would be the 1,001st.
+    let mut index: String = (0..995).map(|k| format!("100644 {blob}\tc{k:04}.txt\n")).collect();
+    index += &format!("100644 {blob}\td/e/f.txt\n100644 {blob}\tz.txt\n");
+    let mut put = Command::new("git").arg("-C").arg(&r.dir).args(["update-index", "--index-info"]).stdin(std::process::Stdio::piped()).spawn().unwrap();
+    std::io::Write::write_all(&mut put.stdin.take().unwrap(), index.as_bytes()).unwrap();
+    assert!(put.wait().unwrap().success());
+    git(&r.dir, &["commit", "-q", "-m", "many"]);
+    git(&r.dir, &["switch", "-q", "main"]);
+    let first = ok(get(s.port, &format!("/api/lines/{}/diff", fx.line.as_str()), &user));
+    let listed = first["paths"].as_array().unwrap();
+    assert_eq!((listed.len(), listed.last().unwrap()["path"].clone(), first["more_paths"].clone()), (998, json!("d/e/f.txt"), json!(1)), "z.txt is the one left out");
 }
 
 /// Rule 4 with git's own paths: a position names the place in the diff's list, not a path, so

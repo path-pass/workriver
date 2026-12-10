@@ -17,6 +17,7 @@ const ja: OneForm<typeof en> = {
     label: '変更されたファイル',
     filter: 'ファイルを絞り込む',
     noMatch: '一致するファイルはありません。',
+    morePaths_other: 'ほかに {{count}} ファイルは一覧にありません',
     show: 'ファイルを表示',
     hide: 'ファイルを隠す',
     menu: '{{path}} の操作',

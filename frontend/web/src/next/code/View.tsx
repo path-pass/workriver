@@ -129,7 +129,7 @@ function LineCode({ line, lines, names, pick }: { line: Line; lines: Line[]; nam
         <span className="ml-auto flex items-center gap-2 text-ink-2">
           {r && (
             <>
-              <span>{t('files', { count: paths.length })}</span>
+              <span>{t('files', { count: paths.length + (r.first.more_paths ?? 0) })}</span>
               <span>·</span>
               <span data-read-at="">{t('readAt', { time: when(r.at) })}</span>
             </>
@@ -151,6 +151,7 @@ function LineCode({ line, lines, names, pick }: { line: Line; lines: Line[]; nam
             <aside aria-label={t('tree.label')} className={cn('flex w-[clamp(180px,26%,320px)] flex-none flex-col border-r border-line')}>
               <FileTree
                 paths={paths}
+                more={r.first.more_paths ?? 0}
                 picked={alone !== null ? paths[alone]!.path : file}
                 onFile={toAlone}
               />

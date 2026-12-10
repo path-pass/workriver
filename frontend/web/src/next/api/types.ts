@@ -440,7 +440,9 @@ export interface LineDiff {
   commit?: string
   commits?: LineCommit[]
   more_commits?: boolean
+  /** The first page's: the changed files, as many as make 1,000 rows of the tree, and how many more. */
   paths?: { path: string; status: string }[]
+  more_paths?: number
   /** The first page's: where this reading is, for a file read whole in it (`lineWhole`). */
   reading?: string
   files: { items: FilePatch[]; next?: string }

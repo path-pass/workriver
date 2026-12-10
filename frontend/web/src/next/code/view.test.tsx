@@ -12,7 +12,7 @@ import { Live } from '../api/live'
 import type { IntentParts, LineDiff, Line } from '../api/types'
 import { LiveContext } from '../api/useLive'
 import { OpenBox, OpenBoxContext } from '../chat/openBox'
-import { C1, EXPANDING, FIRST, ONE, SECOND, WHOLE, WHOLE_FILES } from './__fixtures__/diff'
+import { C1, EXPANDING, FIRST, ONE, ROUTE, SECOND, WHOLE, WHOLE_FILES } from './__fixtures__/diff'
 import { CodeView } from './View'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -134,6 +134,16 @@ describe('a reading', () => {
       ['insert', '4+4'],
     ])
     expect($('[data-read-at]')!.textContent).toMatch(/^read /)
+  })
+
+  it('a first page that lists some of the paths: the tree says how many more are not listed; the count of files is all of them', async () => {
+    const left = ROUTE.paths.length - 3
+    svc.answer = answering({ first: { ...WHOLE, paths: ROUTE.paths.slice(0, 3), more_paths: left } })
+    await show(LINES)
+    await settle()
+    expect($$('[data-file-row]')).toHaveLength(3)
+    expect($('[data-more-paths]')!.textContent).toBe(`${left} more files not listed`)
+    expect(host.textContent).toContain(`${ROUTE.paths.length} files`)
   })
 
   it('every file in one list first; a file picked in the tree, not read yet, is read up to a page at a time and shown alone, its head held above it', async () => {

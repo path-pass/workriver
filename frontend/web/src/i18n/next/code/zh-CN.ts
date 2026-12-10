@@ -17,6 +17,7 @@ const zhCN: OneForm<typeof en> = {
     label: '改动的文件',
     filter: '筛选文件',
     noMatch: '没有匹配的文件。',
+    morePaths_other: '另有 {{count}} 个文件没有列出',
     show: '显示文件',
     hide: '隐藏文件',
     menu: '{{path}} 的操作',

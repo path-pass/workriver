@@ -1,7 +1,8 @@
 //! A line's code (page.md 5.2, 14.1 and 21.2's A5a row): `lines/{id}/diff`, R17, the line's
 //! change against its base or one commit's (`?commit=`); its files paged in one snapshot
 //! (rule 4: a position carries the two commits the reading is between). The first page also
-//! lists the line's commits and every changed file's path and state, and names the reading; a
+//! lists the line's commits and the changed files' paths and states (as many as the tree
+//! draws, and how many more), and names the reading; a
 //! page after it does not. `lines/{id}/whole`: one changed file of a reading with every line
 //! as context (page.md 5.2: show between hunks, whole file).
 
@@ -64,6 +65,7 @@ async fn line(State(e): State<Arc<Entry>>, called: Called, Path(line): Path<Stri
             out["commits"] = json!(l.commits.iter().map(wire::named).collect::<Vec<_>>());
             out["more_commits"] = json!(l.more_commits);
             out["paths"] = json!(l.paths.into_iter().map(|(path, status)| json!({"path": path, "status": status})).collect::<Vec<_>>());
+            out["more_paths"] = json!(l.more_paths);
         }
         if let Some(c) = d.commit {
             out["commit"] = json!(c);

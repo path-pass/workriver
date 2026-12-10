@@ -19,9 +19,10 @@
 //! its hunks: the page draws it as it is, and no line diff is run anywhere else.
 //!
 //! **The first page names the whole reading, a page after it only its own files**: the
-//! first page lists the line's commits and every changed file's path and state (the list
-//! is made for the window anyway: no git call more), so the page's tree is whole from the
-//! start; a page read on from a position gives its files alone, and lists no commits.
+//! first page lists the line's commits and the changed files' paths and states, as many as
+//! make [`TREE_ROWS`] rows of the tree and how many more (the list is made for the window
+//! anyway: no git call more), so the page's tree is whole from the start up to that bound; a
+//! page read on from a position gives its files alone, and lists no commits.
 
 use std::path::{Path, PathBuf};
 
@@ -43,6 +44,11 @@ pub const PAGE_BYTES: u64 = 4 << 20;
 /// How many of the line's commits an answer lists, the newest; any of the line's commits can
 /// be asked for.
 pub const COMMITS_LISTED: usize = 200;
+/// How many rows of the tree of changed files the first page's paths make at most: a file and
+/// each folder it opens are a row each. The page draws the tree whole (page.md 5.2): 1,000
+/// rows took 31 ms to build and lay out in Chromium and 100 ms in WebKit (10 cores, load 158);
+/// 2,000, 65 and 210 ms.
+pub const TREE_ROWS: usize = 1000;
 
 /// Where a reading of a line's diff is: the two commits it is read between, and how many of
 /// its changed files were given.
@@ -57,8 +63,10 @@ pub struct DiffAt {
 pub struct Listed {
     pub commits: Vec<Named>,
     pub more_commits: bool,
-    /// `(path, state)` of every changed file, in the reading's order.
+    /// `(path, state)` of the changed files, in the reading's order, from the first, as many
+    /// as make [`TREE_ROWS`] rows of the tree; and how many after them are not listed.
     pub paths: Vec<(String, String)>,
+    pub more_paths: usize,
 }
 
 /// A page of a line's diff.
@@ -69,9 +77,9 @@ pub struct Diff {
     /// The one commit read, when one was asked for.
     pub commit: Option<String>,
     /// The first page's: the line's newest commits between `from` and `to`, newest first,
-    /// at most [`COMMITS_LISTED`], and whether older ones are not listed; and every changed
-    /// file of the reading, in its order, by its path and state. None on a page read on from
-    /// a position.
+    /// at most [`COMMITS_LISTED`], and whether older ones are not listed; and the reading's
+    /// changed files, in its order, by their paths and states, up to [`TREE_ROWS`] rows of the
+    /// tree, and how many more. None on a page read on from a position.
     pub listed: Option<Listed>,
     /// The changed files with git's patch of each: from `from` to `to`, or the commit's own.
     pub files: Vec<FilePatch>,
@@ -103,6 +111,7 @@ pub fn line(b: &Sqlite, c: &Caller<'_, Sqlite>, me: &MachineId, data: &Path, id:
     let of = diffed(&from, &to, commit);
     let items = scan::patches(&git, repo, of, &entries, given, limit as usize, PAGE_BYTES).map_err(unreadable)?;
     let reached = given + items.len();
+    let total = entries.len();
     let next = (reached < entries.len()).then(|| DiffAt { from: from.clone(), to: to.clone(), given: reached as u64 });
     let listed = match at {
         Some(_) => None,
@@ -110,7 +119,9 @@ pub fn line(b: &Sqlite, c: &Caller<'_, Sqlite>, me: &MachineId, data: &Path, id:
             let mut commits = scan::newest(&git, repo, &from, &to, COMMITS_LISTED + 1).map_err(unreadable)?;
             let more_commits = commits.len() > COMMITS_LISTED;
             commits.truncate(COMMITS_LISTED);
-            Some(Listed { commits, more_commits, paths: entries.into_iter().map(|e| (e.path, e.status)).collect() })
+            let paths = listed(entries);
+            let more_paths = total - paths.len();
+            Some(Listed { commits, more_commits, paths, more_paths })
         }
     };
     Ok(Diff { from, to, commit: commit.map(str::to_string), listed, files: items, next })
@@ -129,6 +140,24 @@ pub fn whole(b: &Sqlite, c: &Caller<'_, Sqlite>, me: &MachineId, data: &Path, id
     let entries = changed(&git, repo, id, &at.from, &at.to, commit)?;
     let k = entries.iter().position(|e| e.path == path).ok_or_else(|| Error::Missing(Why::new("diff.not_changed", format!("{path:?} is not a changed file of line {id}'s reading")).with("line", id).with("path", &path)))?;
     scan::whole(&git, repo, diffed(&at.from, &at.to, commit), &entries, k).map_err(|e| unreadable(id, e))
+}
+
+/// The first of `entries` that make at most [`TREE_ROWS`] rows of the tree: each a row, and
+/// each folder of its path not opened before it.
+fn listed(entries: Vec<scan::Raw>) -> Vec<(String, String)> {
+    let mut folders = std::collections::HashSet::new();
+    let mut rows = 0;
+    let mut out = Vec::new();
+    for e in entries {
+        let opened: Vec<&str> = e.path.match_indices('/').map(|(k, _)| &e.path[..=k]).filter(|f| !folders.contains(*f)).collect();
+        rows += opened.len() + 1;
+        if rows > TREE_ROWS {
+            break;
+        }
+        folders.extend(opened.into_iter().map(str::to_string));
+        out.push((e.path, e.status));
+    }
+    out
 }
 
 /// The refusal of a line's code git could not read here.

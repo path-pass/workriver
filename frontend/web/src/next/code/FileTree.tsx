@@ -47,7 +47,8 @@ function FileMenu({ path }: { path: string }) {
 /** A node asked for after the tree changed shape: none of its own. */
 const gone = (id: string): TreeNode => ({ id, name: '', folder: false, children: [] })
 
-export function FileTree({ paths, picked, onFile }: { paths: { path: string; status: string }[]; picked: string | null; onFile: (file: number) => void }) {
+/** `more`: how many changed files after `paths` the first page does not list (a bound of the tree's rows). */
+export function FileTree({ paths, more, picked, onFile }: { paths: { path: string; status: string }[]; more: number; picked: string | null; onFile: (file: number) => void }) {
   const { t } = useCodeText()
   const [q, setQ] = useState('')
   const tree = useMemo(() => treeOf(paths, q), [paths, q])
@@ -106,6 +107,11 @@ export function FileTree({ paths, picked, onFile }: { paths: { path: string; sta
             )
           })}
         </div>
+      )}
+      {more > 0 && (
+        <p className="flex-none border-t border-line px-3 py-1.5 text-xs text-ink-2" data-more-paths="">
+          {t('tree.morePaths', { count: more })}
+        </p>
       )}
     </div>
   )

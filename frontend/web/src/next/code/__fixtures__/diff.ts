@@ -8,7 +8,7 @@ import type { FilePatch, LineDiff } from '../../api/types'
 import route from './route.json'
 import whole from './whole.json'
 
-export const ROUTE = route as { paths: { path: string; status: string }[]; files: { items: FilePatch[] } }
+export const ROUTE = route as { paths: { path: string; status: string }[]; more_paths: number; files: { items: FilePatch[] } }
 
 /** A file of the route's answer, by its path. */
 export const file = (path: string): FilePatch => ROUTE.files.items.find(f => f.path === path)!
@@ -23,7 +23,7 @@ export const COMMITS = [
 ]
 
 /** The whole line in one page: every kind of change. */
-export const WHOLE: LineDiff = { line: 'l1', from: FORK, to: C2, commits: COMMITS, more_commits: false, paths: ROUTE.paths, files: { items: ROUTE.files.items } }
+export const WHOLE: LineDiff = { line: 'l1', from: FORK, to: C2, commits: COMMITS, more_commits: false, paths: ROUTE.paths, more_paths: ROUTE.more_paths, files: { items: ROUTE.files.items } }
 
 /** The same, two files a page: the first page (with the commits and every path), then the one read on from it. */
 export const FIRST: LineDiff = { ...WHOLE, files: { items: ROUTE.files.items.slice(0, 2), next: 'p1' } }

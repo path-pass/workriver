@@ -17,6 +17,8 @@ const en = {
     label: 'Changed files',
     filter: 'Filter files',
     noMatch: 'No file matches.',
+    morePaths_one: '{{count}} more file not listed',
+    morePaths_other: '{{count}} more files not listed',
     show: 'Show the files',
     hide: 'Hide the files',
     menu: 'Actions on {{path}}',
