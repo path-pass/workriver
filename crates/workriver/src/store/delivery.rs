@@ -1,5 +1,5 @@
-//! The SQLite adapter of `delivery`: the only code of `delivery` that names the store, SQL,
-//! a table or a column. Its share of the schema is [`part`]: `delivery` and `counter`
+//! The SQLite adapter of `delivery`'s port, in the store (code.md 4.1 rule 2): what of
+//! `delivery` names SQL, a table or a column. Its share of the schema is [`part`]: `delivery` and `counter`
 //! (data.md 6.1), both made by schema version 1.
 //!
 //! A message's row copies its order number from chat's `message`, in this same database, in
@@ -11,8 +11,8 @@ use crate::store::rusqlite::{self, Connection, Row, params};
 use crate::store::{Part, Sqlite, Table, Unit, Version, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
-use super::row::{Kind, Sender, State};
-use super::store::{Change, Delivery, Origin, Own, Port, Timed};
+use crate::delivery::row::{Kind, Sender, State};
+use crate::delivery::store::{Change, Delivery, Origin, Own, Port, Timed};
 use crate::ids::{AgentId, ThingId};
 
 const DELIVERY: Table = Table {

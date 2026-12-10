@@ -100,7 +100,7 @@ pub fn v1(conn: &crate::store::rusqlite::Connection) -> crate::store::rusqlite::
 pub fn schema() -> Schema {
     Schema::new(vec![Version { tables: tables(), step: v1 }])
         .and_then(|s| s.with_part(crate::store::chat::part()))
-        .and_then(|s| s.with_part(delivery::sqlite::part()))
+        .and_then(|s| s.with_part(crate::store::delivery::part()))
         .expect("the modules' schema is well formed")
 }
 

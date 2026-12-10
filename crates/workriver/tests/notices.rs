@@ -195,7 +195,7 @@ fn deliveries_are_told_of_a_message_s_end_and_not_of_others() {
     holds(
         &notices,
         &commits,
-        &workriver::delivery::sqlite::part().versions[0].tables,
+        &workriver::store::delivery::part().versions[0].tables,
         || {
             k.on(|d, u| d.stated(u, &manager, &end));
         },
