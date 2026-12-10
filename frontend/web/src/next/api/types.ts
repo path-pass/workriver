@@ -110,6 +110,8 @@ export interface Agent {
   /** None for a role never started. */
   started_by: { kind: 'user' } | { kind: 'agent'; agent: string } | { kind: 'workriver' } | null
   start_error: string | null
+  /** A blind worker's one task (R8): it sees only that task's thread. */
+  blind?: string | null
 }
 
 /** A merge request of a line as the page reads it (R9): never its queue or its turn. */

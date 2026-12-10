@@ -7,7 +7,7 @@
 // shown only as an image (Diagram.tsx). Loaded only when one is shown (react-markdown with
 // remark-gfm, about 50 kB gzip), so the main bundle does not carry it.
 import { useContext, type ComponentProps } from 'react'
-import Markdown, { type ExtraProps } from 'react-markdown'
+import Markdown, { type Components, type ExtraProps, type Options } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { contentLang, useT } from '@/i18n'
 import { CopyButton } from '@/ui/CopyButton'
@@ -125,15 +125,22 @@ function Pre({ node, children }: ComponentProps<'pre'> & ExtraProps) {
   )
 }
 
-export default function MarkdownView({ text, compact = false, onFile }: { text: string; compact?: boolean; onFile?: (path: string) => void }) {
+/** What a page adds to the rendering: remark plugins after the shared ones, and components (stable: defined once). */
+export interface Extend {
+  remarkPlugins: NonNullable<Options['remarkPlugins']>
+  components: Components
+}
+
+export default function MarkdownView({ text, compact = false, onFile, extend }: { text: string; compact?: boolean; onFile?: (path: string) => void; extend?: Extend }) {
   const { t } = useT()
   const navigate = useContext(NavigateContext)
   return (
     <div className={compact ? 'md md-sm' : 'md'} lang={contentLang(text)}>
       <Markdown
-        remarkPlugins={onFile ? [remarkGfm, bareUrls, filePaths] : [remarkGfm, bareUrls]}
+        remarkPlugins={[remarkGfm, bareUrls, ...(onFile ? [filePaths] : []), ...(extend?.remarkPlugins ?? [])]}
         skipHtml
         components={{
+          ...extend?.components,
           pre: Pre,
           a: ({ href, children }) => {
             if (onFile && href?.startsWith(FILE)) {

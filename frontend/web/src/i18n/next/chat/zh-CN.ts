@@ -6,6 +6,11 @@ const zhCN: OneForm<typeof en> = {
   empty: '还没有消息。',
   you: '你',
   workriver: 'workriver',
+  chip: { notHere: '不在这里', earlier: '以前的尝试' },
+  role: { manager: 'manager', teamlead: 'teamlead', worker: 'worker', blind: '盲审 worker' },
+  showAll: '显示全部',
+  reply: '在线程里回复',
+  replies_other: '{{count}} 条回复',
   word: {
     not_delivered: '未送达',
     not_delivered_ended: '未送达',

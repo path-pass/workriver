@@ -1,25 +1,25 @@
 // A conversation's list (page.md 3.4, 21.4's P2a): its messages, windowed (chat.md 9), opened
 // at the newest and aligned to the bottom, or around the message the address jumps to (3.3);
 // near the top it pages up, near the bottom of a list that does not reach the newest it goes
-// on, and a list that reaches the newest catches up by the reader (reads.ts). Messages are
-// drawn plain: what a message shows beyond its author, time and text (its state line, its
-// thread, its chips) is P2b's.
+// on, and a list that reaches the newest catches up by the reader (reads.ts). Each row is a
+// message as Message.tsx draws it, its chips looked up in the names its pages came with and in
+// the conversation's agents (agents.ts).
 //
 // The page's marks (perf.md 5, `?perf=1`): `chat:mount` when the list first draws messages,
 // `chat:bottom` when it is first aligned to the bottom, `chat:at` when the message jumped to is
 // drawn, `chat:older` when an older page is drawn above.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Virtuoso, type ListItem, type VirtuosoHandle } from 'react-virtuoso'
-import { cn } from '@/lib/utils'
-import { contentLang } from '@/i18n'
 import * as calls from '../api/calls'
 import type { Reader } from '../api/live'
 import type { Message } from '../api/types'
 import { useLiveContext } from '../api/useLive'
 import { FailedRead, isNotHere, NotHere, Placeholder } from '../app/frames'
 import { perfMark } from '../app/perf'
-import { PICKED } from '../app/roles'
+import { useAgents } from './agents'
 import type { Held } from './list'
+import { MessageRow } from './Message'
+import { RefsContext, type Lookup } from './refs'
 import { Reads } from './reads'
 import { useChatText } from './text'
 
@@ -58,13 +58,20 @@ export function Channel({ of, at }: { of: ChannelOf; at?: string }) {
       reader.current = null
     }
   }, [live, of.project, of.intent, at])
+  const agents = useAgents(of.project, of.intent)
   const { held, error, made } = shown
+  const lookup = useMemo<Lookup>(() => ({ project: of.project, names: held?.names, agents: agents.byId }), [of.project, held?.names, agents.byId])
   if (held === undefined) {
     if (error === undefined) return <Placeholder />
     return isNotHere(error) ? <NotHere /> : <FailedRead error={error} retry={() => reader.current?.poke()} />
   }
   // A list read anew (from the newest, after a position was refused) is drawn anew.
-  return <List key={made} held={held} at={at} older={first => void reads.current?.older(first)} onward={last => void reads.current?.onward(last)} />
+  return (
+    <RefsContext.Provider value={lookup}>
+      {agents.error !== undefined && <FailedRead error={agents.error} retry={agents.retry} />}
+      <List key={made} held={held} at={at} older={first => void reads.current?.older(first)} onward={last => void reads.current?.onward(last)} />
+    </RefsContext.Provider>
+  )
 }
 
 function List({ held, at, older, onward }: { held: Held; at?: string; older: (first: string) => void; onward: (last: string) => void }) {
@@ -216,7 +223,7 @@ function List({ held, at, older, onward }: { held: Held; at?: string; older: (fi
             perfMark('chat:bottom')
           }
         }}
-        itemContent={(_, m) => <Row m={m} at={m.id === at} />}
+        itemContent={(_, m) => <MessageRow m={m} at={m.id === at} />}
       />
     </div>
   )
@@ -233,25 +240,8 @@ function Measure({ context: { of, coming, at, took } }: { context: { of: Held; c
   return (
     <div ref={box} className="invisible h-0 overflow-hidden" aria-hidden>
       {coming.map(m => (
-        <Row key={m.id} m={m} at={m.id === at} />
+        <MessageRow key={m.id} m={m} at={m.id === at} />
       ))}
-    </div>
-  )
-}
-
-/** A message, plain: its author, its time, its text. */
-function Row({ m, at }: { m: Message; at: boolean }) {
-  const { t, date } = useChatText()
-  const who = m.author.kind === 'user' ? t('you') : m.author.kind === 'system' ? t('workriver') : m.author.agent
-  return (
-    <div className={cn('px-4 py-2', at && PICKED)} data-message={m.id} data-at={at ? '' : undefined}>
-      <div className="flex items-baseline gap-2 text-xs text-ink-2">
-        <b className={cn('font-[600] text-ink', m.author.kind === 'agent' && 'font-mono')}>{who}</b>
-        <span>{date(m.created_at)}</span>
-      </div>
-      <p className="text-sm break-words whitespace-pre-wrap" lang={contentLang(m.text)}>
-        {m.text}
-      </p>
     </div>
   )
 }

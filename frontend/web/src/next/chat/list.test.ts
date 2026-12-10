@@ -77,3 +77,14 @@ describe('the list of a conversation', () => {
     expect(g.items[1]!.text).toBe('edited')
   })
 })
+
+describe('the names of the ids in the held texts (page.md 3.4)', () => {
+  it('every page brings its map, joined into one; a later page wins', () => {
+    const at = (n: number) => m(`m${n}`, n)
+    let h = start(page([at(5), at(6)], { older: 'o', names: { a: { kind: 'agent', name: 'w1' } } }))
+    h = before(h, page([at(3), at(4)], { names: { b: { kind: 'not_here' } } }))
+    h = after(h, page([at(7)], { names: { a: { kind: 'agent', name: 'w2' } } }))
+    expect(h.names).toEqual({ a: { kind: 'agent', name: 'w2' }, b: { kind: 'not_here' } })
+    expect(start(page([at(1)])).names).toBeUndefined()
+  })
+})

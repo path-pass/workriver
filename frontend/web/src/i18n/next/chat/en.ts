@@ -4,6 +4,12 @@ const en = {
   empty: 'No messages yet.',
   you: 'You',
   workriver: 'workriver',
+  chip: { notHere: 'not here', earlier: 'earlier attempt' },
+  role: { manager: 'manager', teamlead: 'teamlead', worker: 'worker', blind: 'blind worker' },
+  showAll: 'show all',
+  reply: 'reply in thread',
+  replies_one: '{{count}} reply',
+  replies_other: '{{count}} replies',
   // Section 9's words, by the delivery's word.
   word: {
     not_delivered: 'not delivered',

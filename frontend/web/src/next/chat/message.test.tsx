@@ -1,0 +1,147 @@
+// A message's row (page.md 7.1) and the page's drawing of the ids in its text (3.4).
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import '@/i18n'
+import '@/i18n/next'
+import { TooltipProvider } from '@/ui/primitives/tooltip'
+import type { Agent, Message, Names } from '../api/types'
+import { MessageRow, RowContext } from './Message'
+import { RefsContext, type Lookup } from './refs'
+
+const full = vi.fn()
+vi.mock('../api/calls', () => ({ message: (id: string) => full(id) }))
+const moved: unknown[] = []
+vi.mock('../app/route', () => ({ go: (a: unknown) => void moved.push(a) }))
+
+const T = 'aaaaaaaa-0000-7000-8000-000000000001'
+const I = 'bbbbbbbb-0000-7000-8000-000000000002'
+const A = 'cccccccc-0000-7000-8000-000000000003'
+const GONE = 'dddddddd-0000-7000-8000-000000000004'
+const OLD = 'eeeeeeee-0000-7000-8000-000000000005'
+
+const names: Names = {
+  [T]: { kind: 'task', name: 'i14#5', title: '冲突提示', intent: I, earlier: false },
+  [I]: { kind: 'intent', name: 'i14', title: 'offline', earlier: false },
+  [A]: { kind: 'agent', name: 'worker-3' },
+  [GONE]: { kind: 'not_here' },
+  [OLD]: { kind: 'task', name: 'i9#2', title: 'old', intent: I, earlier: true },
+}
+const agent = (id: string, name: string, role: Agent['role'], intent: string | null): Agent => ({
+  id, machine: 'm', project: 'p1', intent, role, name, harness: 'codex', model: null, generation: 1, turn: null, state: 'idle', state_since_ms: 0,
+  unusable_reason: null, unusable_since_ms: null, started_by: null, start_error: null,
+})
+const agents = new Map([[A, agent(A, 'worker-3', 'worker', I)], ['lead', agent('lead', 'lead-1', 'teamlead', I)]])
+
+function message(over: Partial<Message>): Message {
+  return {
+    id: 'm1', project: 'p1', place: { channel: { kind: 'intent', id: I }, root: null }, author: { kind: 'user' }, kind: 'text', text: 'x', long: false,
+    record: null, recipient: 'teamlead', created_at: new Date().toISOString(), pos: 1, draft: null, attachments: [], ...over,
+  }
+}
+
+let host: HTMLDivElement, root: Root
+beforeEach(() => {
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+  moved.splice(0)
+  full.mockReset()
+})
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+})
+
+async function draw(m: Message, lookup: Partial<Lookup> = {}, openThread?: (r: string) => void) {
+  await act(async () => {
+    root.render(
+      <TooltipProvider>
+        <RefsContext.Provider value={{ project: 'p1', names, agents, ...lookup }}>
+          <RowContext.Provider value={{ openThread }}>
+            <MessageRow m={m} at={false} />
+          </RowContext.Provider>
+        </RefsContext.Provider>
+      </TooltipProvider>,
+    )
+  })
+  // The Markdown renderer is loaded when first shown.
+  await vi.waitFor(() => expect(host.querySelector('.md')).not.toBeNull())
+}
+
+describe("the page's drawing of an id (3.4)", () => {
+  it('draws every reference and bare id in prose as its chip; a click goes where the chip leads', async () => {
+    await draw(message({ text: `see <#task:${T}>, ${I} and <@agent:${A}>; ask <@human>` }))
+    const chips = [...host.querySelectorAll('[data-chip]')].map(c => [c.getAttribute('data-chip'), c.textContent])
+    expect(chips).toEqual([['task', 'i14#5 冲突提示'], ['intent', 'i14 offline'], ['agent', 'W3worker-3'], ['human', 'You']])
+    expect(host.querySelector('.md')!.textContent).not.toContain(T)
+    ;(host.querySelector('[data-chip="task"]') as HTMLButtonElement).click()
+    ;(host.querySelector('[data-chip="agent"]') as HTMLButtonElement).click()
+    expect(moved).toEqual([
+      { kind: 'intent', project: 'p1', intent: I, task: T },
+      { kind: 'intent', project: 'p1', intent: I, view: 'agents', agent: A },
+    ])
+  })
+
+  it('an earlier attempt keeps its name, marked; an id it may not read is "not here": 8 characters, no title, no link', async () => {
+    await draw(message({ text: `${OLD} and ${GONE}` }))
+    expect(host.querySelector('[data-chip="task"]')!.textContent).toBe('i9#2 old · earlier attempt')
+    const gone = host.querySelector('[data-chip="not_here"]')!
+    expect(gone.textContent).toBe('dddddddd not here')
+    expect(gone.tagName).toBe('SPAN')
+    expect(gone.querySelector('a, button, [title]')).toBeNull()
+  })
+
+  it('an id inside code is shown as written, with what it names as its hint on hover and focus', async () => {
+    await draw(message({ text: `run \`workriver task show ${T}\`\n\n\`\`\`\nx ${GONE}\n\`\`\`` }))
+    const hints = [...host.querySelectorAll('.id-hint')]
+    expect(hints.map(h => [h.textContent, h.getAttribute('data-hint'), h.getAttribute('tabindex')])).toEqual([
+      [T, 'task', '0'],
+      [GONE, 'not_here', '0'],
+    ])
+    expect(host.querySelector('[data-chip]')).toBeNull()
+  })
+
+  it('a reader with no map (a blind worker) sees the ids as written', async () => {
+    await draw(message({ text: `see <#task:${T}> and ${I}` }), { names: undefined })
+    expect(host.querySelector('[data-chip]')).toBeNull()
+    expect(host.querySelector('.md')!.textContent).toBe(`see <#task:${T}> and ${I}`)
+  })
+})
+
+describe('a message (7.1)', () => {
+  it("names an agent author by its mark, name and role, and its recipient as a chip", async () => {
+    await draw(message({ author: { kind: 'agent', agent: A }, recipient: 'human' }))
+    const head = host.querySelector('[data-message] > div')!.textContent!
+    expect(head).toContain('worker-3worker')
+    expect(host.querySelector('[data-recipient]')!.textContent).toBe('→ You')
+  })
+
+  it('the user is "you"; the system a quieter line with no mark', async () => {
+    await draw(message({ author: { kind: 'system' }, recipient: null }))
+    expect(host.querySelector('[data-message]')!.className).toContain('text-ink-2')
+    expect(host.querySelector('.who')).toBeNull()
+    expect(host.querySelector('[data-recipient]')).toBeNull()
+  })
+
+  it('a long message shows its beginning and "show all", which reads it whole', async () => {
+    full.mockResolvedValue({ message: message({ text: `the whole ${T}`, long: false }), names })
+    await draw(message({ text: 'the beginning', long: true }))
+    expect(host.querySelector('.md')!.textContent).toBe('the beginning')
+    await act(async () => (host.querySelector('[data-show-all]') as HTMLButtonElement).click())
+    expect(full).toHaveBeenCalledWith('m1')
+    await vi.waitFor(() => expect(host.querySelector('.md')!.textContent).toBe('the whole i14#5 冲突提示'))
+    expect(host.querySelector('[data-show-all]')).toBeNull()
+  })
+
+  it('"reply in thread" with the count, on a channel\'s message only', async () => {
+    const opened: string[] = []
+    await draw(message({ replies: 3 }), {}, r => void opened.push(r))
+    const b = host.querySelector('[data-reply]') as HTMLButtonElement
+    expect(b.textContent).toBe('3 replies')
+    b.click()
+    expect(opened).toEqual(['m1'])
+    await draw(message({ place: { channel: { kind: 'intent', id: I }, root: 'r' } }), {}, r => void opened.push(r))
+    expect(host.querySelector('[data-reply]')).toBeNull()
+  })
+})

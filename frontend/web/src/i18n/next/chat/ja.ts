@@ -6,6 +6,11 @@ const ja: OneForm<typeof en> = {
   empty: 'まだメッセージはありません。',
   you: 'あなた',
   workriver: 'workriver',
+  chip: { notHere: 'ここにはありません', earlier: '以前の試み' },
+  role: { manager: 'manager', teamlead: 'teamlead', worker: 'worker', blind: 'ブラインド worker' },
+  showAll: 'すべて表示',
+  reply: 'スレッドで返信',
+  replies_other: '返信 {{count}} 件',
   word: {
     not_delivered: '未配信',
     not_delivered_ended: '未配信',
