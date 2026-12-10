@@ -1,7 +1,7 @@
 // A message's files (page.md 7.1 "its attachments"), in the order posted: pictures as small
 // pictures, other files as chips with their size. A click on one the page shows (a picture, a
 // text kind) opens the viewer over all of those; any other file downloads (bytes.ts).
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Download, FileText } from 'lucide-react'
 import { ChipName } from '@/content/Chips'
 import { RefusalLine } from '../app/frames'
@@ -56,23 +56,43 @@ function FileChip({ a, onClick }: { a: Attachment; onClick: () => void }) {
   )
 }
 
-/** A picture, small; its bytes read when it is drawn, its URL let go when it is not. */
+/** A picture, small. */
 function Thumb({ a, onClick }: { a: Attachment; onClick: () => void }) {
   const { t } = useFilesText()
-  const r = useRead(() => picture(a), url => URL.revokeObjectURL(url))
-  if (r.error !== undefined)
-    return (
-      <button type="button" className="ctx text-del" onClick={r.retry} data-file={a.id} data-failed="">
-        {t('failed', { name: a.name })}
-      </button>
-    )
   return (
-    <span className="thumb">
-      <button type="button" aria-label={t('open', { name: a.name })} onClick={onClick} data-file={a.id}>
-        {r.got === undefined ? <span className="block size-14 rounded-md bg-sunken" /> : <img src={r.got} alt="" />}
-      </button>
-    </span>
+    <Picture
+      a={a}
+      alt=""
+      waiting={<span className="thumb"><span className="block size-14 rounded-md bg-sunken" /></span>}
+      failed={retry => (
+        <button type="button" className="ctx text-del" onClick={retry} data-file={a.id} data-failed="">
+          {t('failed', { name: a.name })}
+        </button>
+      )}
+    >
+      {img => (
+        <span className="thumb">
+          <button type="button" aria-label={t('open', { name: a.name })} onClick={onClick} data-file={a.id}>
+            {img}
+          </button>
+        </span>
+      )}
+    </Picture>
   )
+}
+
+/**
+ * A picture in `<img>`, its bytes read when it is drawn. Its URL is let go as soon as the image
+ * has loaded or failed (the picture stays drawn): a URL of the stored type that lived on could be
+ * opened by the browser itself ("open image in a new tab") as a document of the page's origin,
+ * an SVG's script with the user's session. One that never loaded is let go when it is not drawn.
+ */
+export function Picture({ a, alt, className, waiting, failed, children }: { a: Attachment; alt: string; className?: string; waiting: ReactNode; failed: (retry: () => void) => ReactNode; children: (img: ReactNode) => ReactNode }) {
+  const r = useRead(() => picture(a), url => URL.revokeObjectURL(url))
+  if (r.error !== undefined) return failed(r.retry)
+  if (r.got === undefined) return waiting
+  const done = () => URL.revokeObjectURL(r.got!)
+  return children(<img src={r.got} alt={alt} className={className} onLoad={done} onError={done} />)
 }
 
 /** Reads once, again on "try again"; what it read, or why it could not. */

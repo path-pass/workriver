@@ -8,8 +8,6 @@ const ja: OneForm<typeof en> = {
   prev: '前のファイル（←）',
   next: '次のファイル（→）',
   counter: '{{n}} / {{count}}',
-  zoomIn: '全幅で表示',
-  zoomOut: '全体を表示',
   close: '閉じる',
   loading: '読み込み中…',
   failed: '{{name}} を読めませんでした。もう一度試す',

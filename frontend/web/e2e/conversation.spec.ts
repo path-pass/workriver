@@ -119,6 +119,35 @@ test('W32_files_go_with_their_message_and_open_without_running', async ({ page, 
   expect(opened).toEqual([])
 })
 
+test("a_picture's_URL_opens_nothing_once_it_has_loaded", async ({ page, d }) => {
+  const b = await busy(d)
+  await open(page, d, `/p/${b.project}/i/${b.intent}`)
+  // An agent's SVG with a script: in <img> it runs nothing; opened as a document it would.
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="red"/><script>document.title="ran"</script></svg>'
+  await page.locator('[data-attach]').setInputFiles([{ name: 'mark.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(svg) }])
+  await box(page).fill('a picture')
+  await box(page).press('Enter')
+  const img = row(page, 'a picture').locator('[data-files] img')
+  await expect(img).toHaveAttribute('src', /^blob:/)
+  await expect.poll(() => img.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth)).toBe(8)
+  /** What a tab opened at `url` by the page shows: the document's root, or none. */
+  const tab = async (url: string) => {
+    const opened = page.waitForEvent('popup')
+    await page.evaluate(u => void window.open(u), url)
+    const p = await opened
+    await p.waitForLoadState().catch(() => undefined)
+    const root = await p.evaluate(() => document.documentElement?.localName ?? 'none').catch(() => 'none')
+    await p.close()
+    return root
+  }
+  // The control: a blob of the same bytes and type that is still alive opens as an SVG document.
+  const alive = await page.evaluate(s => URL.createObjectURL(new Blob([s], { type: 'image/svg+xml' })), svg)
+  expect(await tab(alive)).toBe('svg')
+  // The picture's own URL was let go when it loaded: a tab at it opens nothing, and the picture stays.
+  expect(await tab((await img.getAttribute('src'))!)).not.toBe('svg')
+  expect(await img.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(8)
+})
+
 test('W24_a_place_is_read_only_up_to_what_has_been_on_screen', async ({ page, d }) => {
   // The channel of the project with the most unread messages to the user.
   const harbor = await project(d, 'harbor')

@@ -1,9 +1,9 @@
 // The viewer of a message's files (page.md 7.1): the ones the page shows (pictures, text kinds)
-// one at a time, with previous / next (← →), a picture whole or at full width, and "download".
-// A picture is drawn in `<img>`; a text kind as text the page renders (Markdown through the
-// shared renderer, which draws no HTML; JSON indented); nothing else is opened (bytes.ts).
-import { lazy, Suspense, useEffect, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { ChevronLeft, ChevronRight, Download, ZoomIn, ZoomOut } from 'lucide-react'
+// one at a time, with previous / next (← →) and "download". A picture is drawn in `<img>`
+// (Files.tsx `Picture`); a text kind as text the page renders (Markdown through the shared
+// renderer, which draws no HTML); nothing else is opened (bytes.ts).
+import { lazy, Suspense, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { ChevronLeft, ChevronRight, Download } from 'lucide-react'
 import { contentLang } from '@/i18n'
 import { isField } from '@/lib/isField'
 import { Button } from '@/ui/primitives/button'
@@ -11,8 +11,8 @@ import { Dialog, DialogContent, DialogTitle } from '@/ui/primitives/dialog'
 import { Tip } from '@/ui/Tip'
 import { RefusalLine } from '../app/frames'
 import type { Attachment } from '../api/types'
-import { CAP, download, kindOf, picture, text, type Kind } from './bytes'
-import { size, useRead } from './Files'
+import { CAP, download, kindOf, text, type Kind } from './bytes'
+import { Picture, size, useRead } from './Files'
 import { useFilesText } from './text'
 
 const MarkdownView = lazy(() => import('@/content/Markdown'))
@@ -21,9 +21,7 @@ export function Viewer({ list, at, onAt, onClose }: { list: Attachment[]; at: nu
   const { t } = useFilesText()
   const a = list[at]!
   const kind = kindOf(a)!
-  const [wide, setWide] = useState(false)
   const [failed, setFailed] = useState<unknown>(undefined)
-  useEffect(() => setWide(false), [a.id])
   const many = list.length > 1
   const go = (k: number) => onAt((k + list.length) % list.length)
   const onKeyDown = (e: KeyboardEvent) => {
@@ -37,9 +35,9 @@ export function Viewer({ list, at, onAt, onClose }: { list: Attachment[]; at: nu
       go(at + 1)
     }
   }
-  const tool = (label: string, icon: ReactNode, onClick: () => void, pressed?: boolean) => (
+  const tool = (label: string, icon: ReactNode, onClick: () => void) => (
     <Tip text={label}>
-      <Button variant="ghost" size="icon-sm" aria-label={label} aria-pressed={pressed} onClick={onClick}>
+      <Button variant="ghost" size="icon-sm" aria-label={label} onClick={onClick}>
         {icon}
       </Button>
     </Tip>
@@ -64,7 +62,6 @@ export function Viewer({ list, at, onAt, onClose }: { list: Attachment[]; at: nu
               {tool(t('next'), <ChevronRight aria-hidden />, () => go(at + 1))}
             </>
           )}
-          {kind === 'image' && tool(t(wide ? 'zoomOut' : 'zoomIn'), wide ? <ZoomOut aria-hidden /> : <ZoomIn aria-hidden />, () => setWide(w => !w), wide)}
           {tool(t('download'), <Download aria-hidden />, () => {
             setFailed(undefined)
             download(a).catch(setFailed)
@@ -72,19 +69,21 @@ export function Viewer({ list, at, onAt, onClose }: { list: Attachment[]; at: nu
         </div>
         {failed !== undefined && <RefusalLine error={failed} />}
         <div tabIndex={0} aria-label={a.name} className="min-h-0 flex-1 overflow-auto overscroll-contain rounded-md outline-none focus-visible:ring-2 focus-visible:ring-you">
-          {kind === 'image' ? <Picture key={a.id} a={a} wide={wide} onClick={() => setWide(w => !w)} /> : <TextBody key={a.id} a={a} kind={kind} />}
+          {kind === 'image' ? <Whole key={a.id} a={a} /> : <TextBody key={a.id} a={a} kind={kind} />}
         </div>
       </DialogContent>
     </Dialog>
   )
 }
 
-function Picture({ a, wide, onClick }: { a: Attachment; wide: boolean; onClick: () => void }) {
+/** A picture whole, in the viewer's box. */
+function Whole({ a }: { a: Attachment }) {
   const { t } = useFilesText()
-  const r = useRead(() => picture(a), url => URL.revokeObjectURL(url))
-  if (r.error !== undefined) return <Failed a={a} retry={r.retry} />
-  if (r.got === undefined) return <p className="text-sm text-ink-2">{t('loading')}</p>
-  return <img src={r.got} alt={a.name} onClick={onClick} className={wide ? 'h-auto w-full max-w-none cursor-zoom-out' : 'h-full w-full cursor-zoom-in object-contain'} />
+  return (
+    <Picture a={a} alt={a.name} className="h-full w-full object-contain" waiting={<p className="text-sm text-ink-2">{t('loading')}</p>} failed={retry => <Failed a={a} retry={retry} />}>
+      {img => img}
+    </Picture>
+  )
 }
 
 function TextBody({ a, kind }: { a: Attachment; kind: Exclude<Kind, 'image'> }) {
@@ -95,15 +94,7 @@ function TextBody({ a, kind }: { a: Attachment; kind: Exclude<Kind, 'image'> }) 
   if (r.error !== undefined) return <Failed a={a} retry={r.retry} />
   if (r.got === undefined) return loading
   const cut = r.got.size > cap
-  let body = r.got.text
-  // Whole JSON reads better indented; JSON that does not parse is shown as it is.
-  if (kind === 'text' && !cut && /json$/i.test(a.mime + a.name)) {
-    try {
-      body = JSON.stringify(JSON.parse(body), null, 2)
-    } catch {
-      // as it is
-    }
-  }
+  const body = r.got.text
   return (
     <div className="p-1" data-text-kind={kind}>
       {cut && <p className="mb-3 text-xs text-ink-2">{t('cut', { shown: size(cap, lang), size: size(r.got.size, lang) })}</p>}

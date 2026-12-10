@@ -22,7 +22,9 @@ pub(super) fn routes() -> Router<Arc<Entry>> {
 
 /// `GET /api/attachments/{id}` (R16): the bytes, when the caller may read the file's message
 /// (R14). The row's type, its size; nothing a browser would sniff or run (page.md 14.1): the
-/// guard sets `nosniff`, and the sandbox gives a document opened from it no origin.
+/// guard sets `nosniff`, and the sandbox gives a document opened from it no origin. A file's
+/// bytes never change under its id, so the browser's own cache may keep them, for the browser
+/// that read them alone (`private`): the page reads a picture again each time it is drawn.
 async fn attachment(State(e): State<Arc<Entry>>, called: Called, Path(a): Path<String>) -> Result<Response, Refusal> {
     let a = id(&a, AttachmentId::parse, "attachment id")?;
     blocking(move || {
@@ -30,7 +32,7 @@ async fn attachment(State(e): State<Arc<Entry>>, called: Called, Path(a): Path<S
         let row = p.b.read(|v| Ok::<_, Refusal>(files::read(p.b, v, p.chat, &called.caller, &a)?))?;
         let bytes = files::bytes(&files::dir(p.data), &row)?;
         let mime = HeaderValue::from_str(&row.mime).map_err(|_| Refusal::from(workriver_unit::Fault::new(workriver_unit::FaultKind::Broken, format!("attachment {a}: its type {:?} is no header", row.mime))))?;
-        Ok(([(header::CONTENT_TYPE, mime), (header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("sandbox"))], bytes).into_response())
+        Ok(([(header::CONTENT_TYPE, mime), (header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("sandbox")), (header::CACHE_CONTROL, HeaderValue::from_static("private, max-age=31536000, immutable"))], bytes).into_response())
     })
     .await
 }

@@ -6,8 +6,6 @@ const en = {
   prev: 'Previous file (←)',
   next: 'Next file (→)',
   counter: '{{n}} / {{count}}',
-  zoomIn: 'Show at full width',
-  zoomOut: 'Show whole',
   close: 'Close',
   loading: 'Reading…',
   failed: 'Could not read {{name}}. Try again',

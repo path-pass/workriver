@@ -81,14 +81,24 @@ describe("a message's files", () => {
     noDocument()
   })
 
-  it('a picture\'s URL is let go when it is no longer drawn', async () => {
+  it("a picture's URL is let go as soon as its <img> has loaded or failed: the picture stays drawn, the URL opens nothing", async () => {
+    await draw()
+    await flush()
+    const [png, svg] = [...host.querySelectorAll('img')]
+    act(() => void png!.dispatchEvent(new Event('load')))
+    act(() => void svg!.dispatchEvent(new Event('error')))
+    expect(revoked.sort()).toEqual(['blob:page/1', 'blob:page/2'])
+    expect([...host.querySelectorAll('img')].map(i => i.getAttribute('src'))).toEqual(['blob:page/1', 'blob:page/2'])
+  })
+
+  it('a picture\'s URL is let go when it is no longer drawn, loaded or not', async () => {
     await draw()
     await flush()
     act(() => root.render(<></>))
     expect(revoked.sort()).toEqual(['blob:page/1', 'blob:page/2'])
   })
 
-  it('Markdown is drawn by the page with no HTML; JSON indented; HTML shown as its text', async () => {
+  it('Markdown is drawn by the page with no HTML; JSON and HTML shown as their text', async () => {
     await draw()
     await flush()
     await act(async () => (host.querySelector('[data-file="md"]') as HTMLButtonElement).click())
@@ -96,7 +106,7 @@ describe("a message's files", () => {
     await vi.waitFor(() => expect(viewer().querySelector('.md h1')?.textContent).toBe('Title'))
     expect(viewer().querySelector('script')).toBeNull()
     await act(async () => (viewer().querySelector('[aria-label="Next file (→)"]') as HTMLButtonElement).click())
-    await vi.waitFor(() => expect(viewer().querySelector('pre')?.textContent).toBe('{\n  "a": 1\n}'))
+    await vi.waitFor(() => expect(viewer().querySelector('pre')?.textContent).toBe(BODY.json))
     await act(async () => (viewer().querySelector('[aria-label="Next file (→)"]') as HTMLButtonElement).click())
     await vi.waitFor(() => expect(viewer().querySelector('pre')?.textContent).toBe(BODY.html))
     expect(viewer().querySelector('script, iframe')).toBeNull()
@@ -137,11 +147,13 @@ describe("a message's files", () => {
   })
 })
 
-it('no code of the new page opens a document: no window.open, iframe, object, embed or target', () => {
+it('the new page makes a URL of stored bytes in one file alone, and writes no markup of its own', () => {
+  // What the rule stands on: every `blob:` URL is made by bytes.ts, whose tests say what each one
+  // is (a picture's for <img>, a download's of application/octet-stream); no HTML is written as
+  // a string anywhere, so nothing else can make a document of the page's origin.
   const sources = (dir: string): string[] =>
     readdirSync(dir, { withFileTypes: true }).flatMap(e => (e.isDirectory() ? sources(`${dir}/${e.name}`) : /\.tsx?$/.test(e.name) && !/\.test\.tsx?$/.test(e.name) ? [`${dir}/${e.name}`] : []))
-  for (const f of sources('src/next')) {
-    const code = readFileSync(f, 'utf8')
-    expect(code, f).not.toMatch(/window\.open|<iframe|<object|<embed|target=["{]/)
-  }
+  const all = sources('src/next')
+  expect(all.filter(f => readFileSync(f, 'utf8').includes('createObjectURL'))).toEqual(['src/next/attachments/bytes.ts'])
+  for (const f of all) expect(readFileSync(f, 'utf8'), f).not.toMatch(/innerHTML|outerHTML|srcdoc|dangerouslySetInnerHTML|insertAdjacentHTML|document\.write/)
 })

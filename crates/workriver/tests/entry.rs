@@ -3642,6 +3642,9 @@ fn a_posts_files_are_read_by_whoever_reads_its_message() {
     let a = read(&user, &pic.0);
     assert_eq!((a.status, a.body.as_str()), (200, "PNG-ish bytes"));
     assert_eq!((a.header("content-type"), a.header("content-length"), a.header("x-content-type-options"), a.header("content-security-policy")), (Some("image/png"), Some("13"), Some("nosniff"), Some("sandbox")));
+    // A file's bytes never change under its id: the browser's own cache may hold them, for the
+    // user's browser alone (the page reads a picture again each time its row is drawn).
+    assert_eq!(a.header("cache-control"), Some("private, max-age=31536000, immutable"));
     assert_eq!(read(&user, &md.0).header("content-type"), Some("text/markdown"));
     // Who reads which, by its message's right (R14): the user all; the intent's worker its
     // intent's, threads too; the blind reviewer its thread alone; the other intent's worker
