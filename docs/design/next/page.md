@@ -502,11 +502,23 @@ The present code view, reused for a line:
   today: the tree toggles, is filtered, sticks while the diff scrolls. The picked file is
   drawn with the ink mark (section 4), not in violet as today. The diff is one windowed
   list of rows of one height (a file's head, a mode it changed or why it has no lines, git's
-  hunk heads, each line with its old and new numbers), never wrapped: **a long line scrolls
-  the diff sideways**, the list as wide as its widest line. A file not read yet, picked in
-  the tree, is read up to a page at a time; the next page is read as the list nears its end.
-  Every text of the repository (names, subjects, lines) is drawn as text nodes through
-  `visible`.
+  hunk heads, each line with its old and new numbers, the lines not shown between them),
+  never wrapped: **a long line scrolls the diff sideways**, the list as wide as its widest
+  line, its height known (`fixedItemHeight`), never measured. The next page is read as the
+  list nears its end; a file picked in the tree is shown alone (below), read up to a page at
+  a time when it is not read yet. Every text of the repository (names, subjects, lines) is
+  drawn as text nodes through `visible`.
+- **Measured** (perf/code.perf.ts, perf/idle.perf.ts): a file opened whole, five fresh
+  readings each after three not counted, in alone, `small` data, the service a debug build;
+  the median and the most. A file just under 512 KiB (9,400 lines, too large to colour; the
+  answer 536 KB): the service's answer in 111 / 178 ms in Chromium and 154 / 168 ms in
+  WebKit; the press to every line a row and drawn 151 / 217 ms and 202 / 212 ms; a jump to
+  its end drawn in 33 and 45 ms; no task over 50 ms (Chromium; WebKit does not report
+  them); load 84 and 68. A file just under 128 KiB, coloured whole (2,300 lines): 57 / 65 and
+  75 / 79 ms; 123 / 138 and 159 / 162 ms; the longest task 51 / 58 ms, its colouring on
+  first draw; load 79 and 66. Left idle in WebKit with that file shown whole and coloured
+  and lines picked: 0.2 % of one core (the method's floor, a blank page 0 %, an animation
+  8.1 %), no request; load 57 to 7.
 - **Words that differ**: a removed line and the added line it pairs with (inside a hunk, a
   run of removed lines directly followed by a run of added lines, the k-th with the k-th)
   have the words that differ marked in their line's hue, stronger (the tone an output's diff

@@ -41,7 +41,7 @@ test('the page left idle (level two, an intent picked)', async ({ page }) => {
   }
 })
 
-test("the code view left idle (a line's diff shown, lines picked)", async ({ page }) => {
+test("the code view left idle (a file alone, shown whole and coloured, lines picked)", async ({ page }) => {
   const t = await target()
   try {
     // A repository made for one line at its place in the run's data (e2e/code.ts); kept for the next run.
@@ -51,6 +51,9 @@ test("the code view left idle (a line's diff shown, lines picked)", async ({ pag
     await expect(page.locator('[data-level="one"]')).toBeVisible()
     await page.goto(`${new URL(page.url()).origin}/p/${c.project}/i/${c.intent}?view=code`)
     await expect(page.locator('[data-diff-file]').first()).toBeVisible()
+    await page.locator('[data-file-row="src/mid.ts"] button').first().click()
+    await page.locator('[data-alone="src/mid.ts"] [data-whole="true"]').click()
+    await expect(page.locator('[data-alone="src/mid.ts"] .tok-keyword').first()).toBeVisible()
     await page.locator('[data-line] [data-gutter]').nth(2).click()
     await expect(page.locator('[data-pick-actions]')).toBeVisible()
     await settledPage(page)
