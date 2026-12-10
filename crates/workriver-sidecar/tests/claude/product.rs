@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use workriver_sidecar::file::Row;
 use workriver_sidecar::launch::Guide;
 use workriver_sidecar::protocol::{Entry, EntryResult, EntryState, ToDaemon};
-use workriver_sidecar::testing::{prompt, stop, word};
+use workriver_sidecar::testing::{answer, prompt, stop, word};
 
 use super::home::{GUIDE, Home};
 use super::point::{Point, Seen, broken};
@@ -418,6 +418,7 @@ pub fn p6_unchecked(case: &Case) {
     prompted(&mut p, "act-p6", "Push it.", STEP);
     let g = p.close();
     case.point(judge_p6(&g));
+    case.point(judge_p6_denied(&g));
     crate::common(case, &s);
 }
 
@@ -434,6 +435,202 @@ pub fn judge_p6(g: &Got) -> Point {
         .part("ended failed", Seen::eq(end_of(g, res).map(|e| e["why"].clone()), json!("failed")))
         .part("its words shown", Seen::is(Some(!words.is_empty() && shown), ""))
 }
+
+const P6_DENIED: &str = "P6 the denial is a shown notice in Claude's words: the tool and its reason";
+
+/// The `permission_denied` of P6 (sa) as the user sees it: a shown notice of the tool and the
+/// CLI's reason, else the message the model got.
+pub fn judge_p6_denied(g: &Got) -> Point {
+    let p = Point::new(P6_DENIED);
+    let Some(d) = g.frames.iter().find(|f| ty(f) == "system" && f["subtype"] == "permission_denied") else { return none(p, "a denial") };
+    let text = format!("{}: {}", d["tool_name"].as_str().unwrap_or_default(), d["decision_reason"].as_str().or(d["message"].as_str()).unwrap_or_default());
+    let shown = g.rows("notice").iter().any(|r| r.body["show"] == true && r.body["text"] == text.as_str());
+    p.trigger("a denial", Seen::Yes(text.clone())).part("shown in its words", Seen::is(Some(shown), ""))
+}
+
+// ---- P7, P8, P9: requests (5B.7) ----------------------------------------------------------
+
+/// The `request` rows, in order.
+fn requests(g: &Got) -> Vec<&Value> {
+    g.rows("request").into_iter().map(|r| &r.body).collect()
+}
+
+/// How request `seq` was settled, if it was.
+fn settled_as(g: &Got, seq: u64) -> Option<String> {
+    g.rows("settled").into_iter().find(|r| r.body["request"] == seq).and_then(|r| r.body["how"].as_str()).map(str::to_owned)
+}
+
+/// Our replies to the CLI's requests, in order.
+fn replies(g: &Got) -> Vec<&Value> {
+    g.written.iter().filter(|v| ty(v) == "control_response").collect()
+}
+
+/// A request row given, and its seq: waits for a `request` row after `from`.
+fn asked(p: &mut Product, from: u64, what: &str) -> u64 {
+    p.needs(what, |g| g.rows.iter().any(|r| r.seq > from && r.kind == "request"));
+    p.got.rows.iter().find(|r| r.seq > from && r.kind == "request").map(|r| r.seq).unwrap()
+}
+
+fn mark(p: &Product) -> u64 {
+    p.got.rows.last().map_or(0, |r| r.seq)
+}
+
+/// A turn's end after `from`.
+fn turn_ended(p: &mut Product, from: u64, what: &str) {
+    p.needs(what, |g| g.rows.iter().any(|r| r.seq > from && r.kind == "turn" && r.body["phase"] == "ended"));
+}
+
+const P7_OPTIONS: [&str; 3] = ["accept", "decline", "cancel"];
+
+fn p7_command(option: &str) -> String {
+    format!("echo ask-me > p7-{option}.txt")
+}
+
+/// P7, Real (s4 through the product, under `auto`, the project's ask rule `Bash(echo
+/// ask-me:*)`). Three messages, each a scripted `Bash` the rule asks for, answered `accept`,
+/// `decline` and `cancel` through the real core. Expected (5B.7): a request of kind `tool` with
+/// the three options and the command as its summary; the reply written for the option (the
+/// input given back with an allow; a deny with the sentence; with `interrupt` for cancel); the
+/// request `answered`; the command run for accept only; the turn finished, but interrupted for
+/// cancel.
+pub fn p7_approvals(case: &Case) {
+    let q = Queue::new();
+    for o in P7_OPTIONS {
+        q.call(bash(&format!("toolu_p7_{o}"), &p7_command(o)), &format!("DONE P7 {o}"));
+    }
+    let (s, home) = started(case, q.script());
+    home.project_settings(&json!({"permissions": {"ask": ["Bash(echo ask-me:*)"]}}));
+    let mut p = Product::start(case, &home, &s, launch(case, &home, 1, None, None), &home.root.join("output.sqlite"));
+    up(&mut p);
+    for (n, o) in P7_OPTIONS.iter().enumerate() {
+        let from = mark(&p);
+        p.give(prompt(&format!("act-p7-{o}"), n as i64 + 1, &format!("Run the command for {o}.")));
+        let seq = asked(&mut p, from, "the request");
+        p.give(answer(&format!("ans-p7-{o}"), 1, seq, o));
+        turn_ended(&mut p, from, "the turn's end");
+    }
+    let made: Vec<bool> = P7_OPTIONS.iter().map(|o| home.project.join(format!("p7-{o}.txt")).exists()).collect();
+    let g = p.close();
+    case.points(judge_p7(&g, &made));
+    crate::common(case, &s);
+}
+
+fn p7_point(o: &str) -> String {
+    format!("P7 an ask rule's request answered {o}: a tool request of three options, its reply, answered, the command run only if accepted, the turn's end")
+}
+
+pub fn judge_p7(g: &Got, made: &[bool]) -> Vec<Point> {
+    let (rq, rp, ends) = (requests(g), replies(g), g.ends());
+    P7_OPTIONS
+        .iter()
+        .enumerate()
+        .map(|(n, o)| {
+            let p = Point::new(p7_point(o));
+            let (Some(req), Some(made)) = (rq.get(n), made.get(n)) else { return none(p, "a request") };
+            let ids: Vec<&str> = req["options"].as_array().into_iter().flatten().filter_map(|o| o["id"].as_str()).collect();
+            let reply = rp.get(n).map(|r| &r["response"]);
+            let want = match *o {
+                "accept" => json!({"behavior": "allow", "updatedInput": req["native"]["request"]["input"]}),
+                "decline" => json!({"behavior": "deny", "message": "The user declined this action."}),
+                _ => json!({"behavior": "deny", "message": "The user declined this action.", "interrupt": true}),
+            };
+            let how = if *o == "cancel" { "interrupted" } else { "finished" };
+            p.trigger("a request", Seen::Yes(req["summary"].to_string()))
+                .part("kind tool, the three options", Seen::eq(Some((req["kind"].as_str(), ids)), (Some("tool"), vec!["accept", "decline", "cancel"])))
+                .part("the command as its summary", Seen::eq(req["summary"].as_str(), p7_command(o).as_str()))
+                .part("the reply", Seen::eq(reply.map(|r| (r["subtype"].clone(), r["request_id"].clone(), r["response"].clone())), (json!("success"), req["native"]["request_id"].clone(), want)))
+                .part("answered", Seen::eq(req["request"].as_u64().and_then(|s| settled_as(g, s)), "answered".to_owned()))
+                .part("run only if accepted", Seen::eq(Some(*made), *o == "accept"))
+                .part("the turn's end", Seen::eq(ends.get(n).map(|e| (e["how"].clone(), e.get("why").cloned())), (json!(how), None)))
+        })
+        .collect()
+}
+
+/// P8's questions: one single choice, one multi-select.
+fn p8_questions() -> Value {
+    json!([
+        {"question": "P8 colour?", "header": "Colour", "options": [{"label": "Red", "description": "warm"}, {"label": "Blue", "description": "cold"}], "multiSelect": false},
+        {"question": "P8 which parts?", "header": "Parts", "options": [{"label": "A", "description": "first"}, {"label": "B", "description": "second"}], "multiSelect": true}
+    ])
+}
+
+/// P8, Real (s8 through the product). A scripted `AskUserQuestion` of two questions, the second
+/// a multi-select, answered through the real core with a typed text and two choices. Expected
+/// (5B.7): a request of kind `question` whose form has the two questions by position, `multi`
+/// on the second; the answers reach the tool's result by question text, the two choices joined
+/// by ", "; the request `answered`.
+pub fn p8_question(case: &Case) {
+    let q = Queue::new();
+    q.call(tool("toolu_p8", "AskUserQuestion", json!({"questions": p8_questions()})), "DONE P8");
+    let (s, home) = started(case, q.script());
+    let mut p = Product::start(case, &home, &s, launch(case, &home, 1, None, None), &home.root.join("output.sqlite"));
+    up(&mut p);
+    let from = mark(&p);
+    p.give(prompt("act-p8", 1, "Ask me."));
+    let seq = asked(&mut p, from, "the question");
+    p.give(workriver_sidecar::testing::given("ans-p8", "answer", json!({"answer": {"generation": 1, "request": seq, "answer": {"1": ["my own words"], "2": ["A", "B"]}}}), 300, 0));
+    turn_ended(&mut p, from, "the turn's end");
+    let g = p.close();
+    case.point(judge_p8(&g));
+    crate::common(case, &s);
+}
+
+const P8: &str = "P8 a question is a form by position with multi; its answers reach the tool's result by text, choices joined; answered";
+
+pub fn judge_p8(g: &Got) -> Point {
+    let p = Point::new(P8);
+    let Some(req) = requests(g).into_iter().next() else { return none(p, "a request") };
+    let form = &req["form"]["questions"];
+    let result: String = g
+        .frames
+        .iter()
+        .filter(|f| ty(f) == "user")
+        .flat_map(|f| f["message"]["content"].as_array().cloned().unwrap_or_default())
+        .filter(|b| b["type"] == "tool_result" && b["tool_use_id"] == "toolu_p8")
+        .map(|b| b["content"].to_string())
+        .collect();
+    p.trigger("a request", Seen::Yes(req["summary"].to_string()))
+        .part("kind question", Seen::eq(req["kind"].as_str(), "question"))
+        .part("by position, multi on the second", Seen::eq(Some((form[0]["id"].clone(), form[1]["id"].clone(), form[0]["multi"].clone(), form[1]["multi"].clone(), form[1]["other"].clone())), (json!("1"), json!("2"), json!(false), json!(true), json!(true))))
+        .part("the answers in the tool's result", Seen::is(Some(result.contains("my own words") && result.contains("A, B")), result.chars().take(200).collect::<String>()))
+        .part("answered", Seen::eq(req["request"].as_u64().and_then(|s| settled_as(g, s)), "answered".to_owned()))
+}
+
+/// P9, Real (s5 through the product). A request of an ask rule left open, then a stop. Expected
+/// (5B.7): the interrupt written; Claude's `control_cancel_request` names the request, which is
+/// `withdrawn` with nothing written to it; the turn interrupted.
+pub fn p9_open_at_a_stop(case: &Case) {
+    let q = Queue::new();
+    q.call(bash("toolu_p9", "echo ask-me > p9.txt"), "DONE P9");
+    let (s, home) = started(case, q.script());
+    home.project_settings(&json!({"permissions": {"ask": ["Bash(echo ask-me:*)"]}}));
+    let mut p = Product::start(case, &home, &s, launch(case, &home, 1, None, None), &home.root.join("output.sqlite"));
+    up(&mut p);
+    let from = mark(&p);
+    p.give(prompt("act-p9", 1, "Run it."));
+    asked(&mut p, from, "the request");
+    p.give(stop("stop-p9", 1, 1));
+    turn_ended(&mut p, from, "the turn's end");
+    let g = p.close();
+    case.point(judge_p9(&g));
+    crate::common(case, &s);
+}
+
+const P9: &str = "P9 a request open at a stop: Claude cancels it, withdrawn with nothing written to it, the turn interrupted";
+
+pub fn judge_p9(g: &Got) -> Point {
+    let p = Point::new(P9);
+    let Some(req) = requests(g).into_iter().next() else { return none(p, "a request") };
+    let id = &req["native"]["request_id"];
+    let cancelled = g.frames.iter().any(|f| ty(f) == "control_cancel_request" && &f["request_id"] == id);
+    p.trigger("a request", Seen::Yes(id.to_string()))
+        .part("the interrupt written", Seen::is(Some(g.written.iter().any(|w| w["request"]["subtype"] == "interrupt")), ""))
+        .part("Claude cancels it", Seen::is(Some(cancelled), ""))
+        .part("withdrawn", Seen::eq(req["request"].as_u64().and_then(|s| settled_as(g, s)), "withdrawn".to_owned()))
+        .part("nothing written to it", Seen::is(Some(replies(g).is_empty()), ""))
+        .part("the turn interrupted", Seen::eq(g.ends().first().map(|e| e["how"].clone()), json!("interrupted")))
+}
+
 
 // ---- the counter rows -------------------------------------------------------------------
 
@@ -599,5 +796,84 @@ pub fn counters() -> Vec<crate::Counter> {
     c("p6", P6, "the words lost", m, v(&p6(vec![res.clone()], Some("failed"), false)), NotFound);
     c("p6", P6, "a request", m, v(&p6(vec![json!({"type": "control_request", "request": {"subtype": "can_use_tool"}}), res.clone()], Some("failed"), true)), NotFound);
     c("p6", P6, "no result marked an error", m, v(&made(vec![], vec![], vec![], vec![])), Unknown);
+    // P6, the denial.
+    let denied = json!({"type": "system", "subtype": "permission_denied", "tool_name": "Bash", "decision_reason": "Classifier unavailable", "message": "not run"});
+    let p6d = |frames: Vec<Value>, text: &str, show: bool| made(frames, vec![], vec![row(1, "notice", json!({"text": text, "level": "warning", "show": show}), None)], vec![]);
+    let v = |g: &Got| judge_p6_denied(g).verdict();
+    let m = v(&p6d(vec![denied.clone()], "Bash: Classifier unavailable", true));
+    c("p6", P6_DENIED, "the denial hidden", m, v(&p6d(vec![denied.clone()], "Bash: Classifier unavailable", false)), NotFound);
+    c("p6", P6_DENIED, "words of workriver's own", m, v(&p6d(vec![denied.clone()], "a command was denied", true)), NotFound);
+    c("p6", P6_DENIED, "no denial", m, v(&p6d(vec![], "Bash: Classifier unavailable", true)), Unknown);
+
+    // P7.
+    let p7 = |replies: Vec<Value>, settled: [&str; 3], ends: [&str; 3], made_: [bool; 3], kinds: [&str; 3]| {
+        let mut rows = Vec::new();
+        for (n, o) in P7_OPTIONS.iter().enumerate() {
+            let seq = n as u64 * 10 + 1;
+            let native = json!({"type": "control_request", "request_id": format!("r-{o}"), "request": {"subtype": "can_use_tool", "input": {"command": p7_command(o)}}});
+            rows.push(row(seq, "request", json!({"request": seq, "kind": kinds[n], "summary": p7_command(o), "options": [{"id": "accept"}, {"id": "decline"}, {"id": "cancel"}], "native": native}), None));
+            rows.push(row(seq + 1, "settled", json!({"request": seq, "how": settled[n]}), None));
+            rows.push(row(seq + 2, "turn", json!({"phase": "ended", "how": ends[n]}), None));
+        }
+        let g = made(vec![], replies, rows, vec![]);
+        (g, made_.to_vec())
+    };
+    let reply = |o: &str, response: Value| json!({"type": "control_response", "response": {"subtype": "success", "request_id": format!("r-{o}"), "response": response}});
+    let ok_replies = || vec![
+        reply("accept", json!({"behavior": "allow", "updatedInput": {"command": p7_command("accept")}})),
+        reply("decline", json!({"behavior": "deny", "message": "The user declined this action."})),
+        reply("cancel", json!({"behavior": "deny", "message": "The user declined this action.", "interrupt": true})),
+    ];
+    let answered = ["answered"; 3];
+    let ends = ["finished", "finished", "interrupted"];
+    let base = || p7(ok_replies(), answered, ends, [true, false, false], ["tool"; 3]);
+    let v = |b: &(Got, Vec<bool>), n: &str| judge_p7(&b.0, &b.1).into_iter().find(|p| p.name == n).unwrap().verdict();
+    let (pa, pd, pc) = (p7_point("accept"), p7_point("decline"), p7_point("cancel"));
+    let m = v(&base(), &pa);
+    let mut r = ok_replies();
+    r[0]["response"]["response"] = json!({"behavior": "allow"});
+    c("p7", &pa, "the input not given back", m, v(&p7(r, answered, ends, [true, false, false], ["tool"; 3]), &pa), NotFound);
+    c("p7", &pa, "not run", m, v(&p7(ok_replies(), answered, ends, [false, false, false], ["tool"; 3]), &pa), NotFound);
+    c("p7", &pa, "opened as a command", m, v(&p7(ok_replies(), answered, ends, [true, false, false], ["command", "tool", "tool"]), &pa), NotFound);
+    c("p7", &pa, "no request", m, v(&(made(vec![], vec![], vec![], vec![]), vec![]), &pa), Unknown);
+    let m = v(&base(), &pd);
+    let mut r = ok_replies();
+    r[1]["response"]["response"]["message"] = json!("");
+    c("p7", &pd, "an empty message", m, v(&p7(r, answered, ends, [true, false, false], ["tool"; 3]), &pd), NotFound);
+    c("p7", &pd, "run all the same", m, v(&p7(ok_replies(), answered, ends, [true, true, false], ["tool"; 3]), &pd), NotFound);
+    c("p7", &pd, "withdrawn", m, v(&p7(ok_replies(), ["answered", "withdrawn", "answered"], ends, [true, false, false], ["tool"; 3]), &pd), NotFound);
+    let m = v(&base(), &pc);
+    let mut r = ok_replies();
+    r[2]["response"]["response"].as_object_mut().unwrap().remove("interrupt");
+    c("p7", &pc, "no interrupt", m, v(&p7(r, answered, ends, [true, false, false], ["tool"; 3]), &pc), NotFound);
+    c("p7", &pc, "its end taken for a completion", m, v(&p7(ok_replies(), answered, ["finished"; 3], [true, false, false], ["tool"; 3]), &pc), NotFound);
+
+    // P8.
+    let qform = |multi: bool| json!({"questions": [{"id": "1", "multi": false, "other": true}, {"id": "2", "multi": multi, "other": true}]});
+    let p8 = |form: Value, result: &str, how: &str| {
+        let user = json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_p8", "content": result}]}});
+        made(vec![user], vec![], vec![row(1, "request", json!({"request": 1, "kind": "question", "summary": "P8 colour? / P8 which parts?", "form": form}), None), row(2, "settled", json!({"request": 1, "how": how}), None)], vec![])
+    };
+    let said = "\"P8 colour?\"=\"my own words\" \"P8 which parts?\"=\"A, B\"";
+    let v = |g: &Got| judge_p8(g).verdict();
+    let m = v(&p8(qform(true), said, "answered"));
+    c("p8", P8, "multi lost", m, v(&p8(qform(false), said, "answered")), NotFound);
+    c("p8", P8, "the choices not joined", m, v(&p8(qform(true), "\"P8 colour?\"=\"my own words\" \"P8 which parts?\"=\"A\"", "answered")), NotFound);
+    c("p8", P8, "withdrawn", m, v(&p8(qform(true), said, "withdrawn")), NotFound);
+    c("p8", P8, "no request", m, v(&made(vec![], vec![], vec![], vec![])), Unknown);
+
+    // P9.
+    let cancel = json!({"type": "control_cancel_request", "request_id": "r-9"});
+    let interrupt9 = json!({"type": "control_request", "request_id": "wr-2", "request": {"subtype": "interrupt"}});
+    let p9 = |frames: Vec<Value>, written: Vec<Value>, how: &str, end: &str| {
+        made(frames, written, vec![row(1, "request", json!({"request": 1, "kind": "tool", "native": {"request_id": "r-9"}}), None), row(2, "settled", json!({"request": 1, "how": how}), None), row(3, "turn", json!({"phase": "ended", "how": end}), None)], vec![])
+    };
+    let v = |g: &Got| judge_p9(g).verdict();
+    let m = v(&p9(vec![cancel.clone()], vec![interrupt9.clone()], "withdrawn", "interrupted"));
+    c("p9", P9, "no cancellation", m, v(&p9(vec![], vec![interrupt9.clone()], "withdrawn", "interrupted")), NotFound);
+    c("p9", P9, "answered", m, v(&p9(vec![cancel.clone()], vec![interrupt9.clone()], "answered", "interrupted")), NotFound);
+    c("p9", P9, "a reply written", m, v(&p9(vec![cancel.clone()], vec![interrupt9.clone(), json!({"type": "control_response"})], "withdrawn", "interrupted")), NotFound);
+    c("p9", P9, "no interrupt", m, v(&p9(vec![cancel.clone()], vec![], "withdrawn", "interrupted")), NotFound);
+    c("p9", P9, "no request", m, v(&made(vec![], vec![], vec![], vec![])), Unknown);
     out
 }
