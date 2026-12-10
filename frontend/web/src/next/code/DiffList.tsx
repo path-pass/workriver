@@ -10,10 +10,14 @@ import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso'
 import { cn } from '@/lib/utils'
 import { visible } from '@/content/visible'
 import { Button } from '@/ui/primitives/button'
+import { CopyButton } from '@/ui/CopyButton'
 import { useRefusalWords } from '../app/frames'
+import { useOpenBox } from '../chat/openBox'
 import { MARK_TONE, TINT } from '../lib/diffTone'
 import type { FilePatch } from '../api/types'
 import type { ReadingState } from './reading'
+import { linesText } from './pick'
+import { usePick } from './picking'
 import { TAB, widest, type Row } from './rows'
 import { useCodeText } from './text'
 
@@ -46,7 +50,32 @@ const FileHead = memo(function FileHead({ f }: { f: FilePatch }) {
   )
 })
 
-function RowView({ row, files }: { row: Row; files: readonly FilePatch[] }) {
+/** The pick's two buttons, at the right end of its last line, kept in view when the diff scrolls sideways. */
+function PickActions({ text, done }: { text: string; done: () => void }) {
+  const { t } = useCodeText()
+  const add = useOpenBox()
+  return (
+    <span className="sticky right-1 ml-auto flex flex-none items-center gap-1 rounded-sm border border-line bg-surface px-0.5 font-sans shadow-sm" data-pick-actions="" role="group" aria-label={t('picked')}>
+      {add && (
+        <Button variant="ghost" size="xs" className="h-4 rounded-sm px-1" onClick={() => (add(text), done())}>
+          {t('addToMessage')}
+        </Button>
+      )}
+      <CopyButton text={text} label={t('copy')} />
+    </span>
+  )
+}
+
+interface Picking {
+  picked: boolean
+  /** The pick's text, on its last line alone. */
+  actions?: string
+  down: (shift: boolean) => void
+  over: () => void
+  done: () => void
+}
+
+function RowView({ row, files, picking }: { row: Row; files: readonly FilePatch[]; picking: Picking }) {
   const { t } = useCodeText()
   switch (row.kind) {
     case 'file':
@@ -63,11 +92,27 @@ function RowView({ row, files }: { row: Row; files: readonly FilePatch[] }) {
       return <p className="bg-sunken/60 pl-[calc(var(--ln)*2+3ch)] font-mono text-xs whitespace-pre text-ink-2">{visible(row.text)}</p>
     case 'line':
       return (
-        <p className={cn('flex font-mono text-xs whitespace-pre', TINT[row.type])} data-line={row.type}>
-          <span className="w-[calc(var(--ln)+1ch)] flex-none pr-[1ch] text-right text-ink-2 select-none">{row.old ?? ''}</span>
-          <span className="w-[calc(var(--ln)+1ch)] flex-none pr-[1ch] text-right text-ink-2 select-none">{row.new ?? ''}</span>
-          <span className={cn('w-[2ch] flex-none select-none', MARK_TONE[row.type])}>{MARK[row.type]}</span>
+        <p
+          className={cn('flex h-full font-mono text-xs whitespace-pre', TINT[row.type], picking.picked && 'shadow-[inset_3px_0_0_var(--mark)]')}
+          data-line={row.type}
+          data-picked={picking.picked || undefined}
+          onMouseEnter={picking.over}
+        >
+          <span
+            className="flex flex-none cursor-pointer select-none"
+            data-gutter=""
+            onMouseDown={e => {
+              if (e.button !== 0) return
+              e.preventDefault()
+              picking.down(e.shiftKey)
+            }}
+          >
+            <span className="w-[calc(var(--ln)+1ch)] pr-[1ch] text-right text-ink-2">{row.old ?? ''}</span>
+            <span className="w-[calc(var(--ln)+1ch)] pr-[1ch] text-right text-ink-2">{row.new ?? ''}</span>
+            <span className={cn('w-[2ch]', MARK_TONE[row.type])}>{MARK[row.type]}</span>
+          </span>
           <span>{visible(row.text)}</span>
+          {picking.actions !== undefined && <PickActions text={picking.actions} done={picking.done} />}
         </p>
       )
   }
@@ -96,8 +141,10 @@ export const DiffList = forwardRef<VirtuosoHandle, { state: ReadingState & { mor
   const { t } = useCodeText()
   const r = state.reading!
   const width = `calc(${widest(r.rows)}ch + ${digits(r.rows)}ch * 2 + 5ch)`
+  const pick = usePick(r.rows)
+  const words = pick.last === null ? undefined : linesText(r.files[pick.file!]!.path, pick.lines(), t('removed'))
   return (
-    <div className="min-h-0 min-w-0 flex-1" style={{ '--ln': `${digits(r.rows)}ch`, '--w': width, tabSize: TAB } as CSSProperties} data-diff-list="" data-rows={r.rows.length} role="region" aria-label={t('tree.label')}>
+    <div className="min-h-0 min-w-0 flex-1" style={{ '--ln': `${digits(r.rows)}ch`, '--w': width, tabSize: TAB } as CSSProperties} data-diff-list="" data-rows={r.rows.length} role="region" aria-label={t('diff')}>
       <Virtuoso
         ref={ref}
         style={{ height: '100%' }}
@@ -105,9 +152,13 @@ export const DiffList = forwardRef<VirtuosoHandle, { state: ReadingState & { mor
         fixedItemHeight={ROW_PX}
         computeItemKey={(k, row) => `${row.file}:${row.kind}:${k}`}
         endReached={() => state.more()}
-        itemContent={(_, row) => (
+        itemContent={(k, row) => (
           <div className="h-5 min-w-[max(100%,var(--w))] leading-5">
-            <RowView row={row} files={r.files} />
+            <RowView
+              row={row}
+              files={r.files}
+              picking={{ picked: pick.isPicked(k), actions: k === pick.last ? words : undefined, down: shift => pick.down(k, shift), over: () => pick.over(k), done: pick.clear }}
+            />
           </div>
         )}
         context={state}

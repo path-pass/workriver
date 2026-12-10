@@ -511,15 +511,20 @@ The present code view, reused for a line:
   timer: the bar says when the reading was made ("read 14:02") and "read again" reads it
   afresh. (A "newer commits" line instead, which would need the line's head known without
   git, is the user's open choice.)
-- **Picked lines** (a drag over the diff's lines, or Shift+click), framed with the ink
-  mark (section 4). The user's input on the
+- **Picked lines** (a press on a line's numbers, a drag over the numbers, Shift and a press
+  to extend from where the pick began; a pick stays in one file; dragging over the code
+  selects its text as a page does), framed with the ink mark (section 4). The user's input on the
   third draft: «代码的已选中做成只有选中的时候出来的悬浮按钮». There is no fixed bar: **while lines
   are picked, and only then**, a small floating button group stands next to the picked
   lines, at the right end of the last one: "add to message" and "copy". It goes away when
   the pick is cleared (a click elsewhere, Esc) and moves with the lines when the diff
   scrolls. "Add to message" pastes them into the input box of the open conversation (7.1)
-  as text and clears the pick. A file's own "add to message", in the file tree's row menu,
-  pastes its path alone.
+  as text and clears the pick; with no conversation open, "copy" alone is shown. "Copy"
+  copies the same text: the file as a code span and the lines' numbers now, then a fenced
+  block whose language is the file's extension; with a removed line among them, a `diff`
+  block that keeps each line's mark; removed lines alone are named by their numbers before
+  and "(removed)". A file's own "add to message", in the file tree's row menu, pastes its
+  path alone (and "copy the path" beside it).
 - A manager never reads code (R17); the user does.
 
 ### 5.3 Agents (decision 128)

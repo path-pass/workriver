@@ -12,6 +12,7 @@ const en = {
   files_one: '{{count}} file',
   files_other: '{{count}} files',
   noFiles: 'Nothing changed.',
+  diff: 'Changes',
   tree: {
     label: 'Changed files',
     filter: 'Filter files',
@@ -19,6 +20,8 @@ const en = {
     show: 'Show the files',
     hide: 'Hide the files',
     menu: 'Actions on {{path}}',
+    addPath: 'Add the path to message',
+    copyPath: 'Copy the path',
   },
   status: { A: 'added', M: 'changed', D: 'deleted', T: 'type changed' },
   note: {
@@ -30,7 +33,6 @@ const en = {
   reading: 'Reading the next files…',
   addToMessage: 'Add to message',
   copy: 'Copy',
-  copied: 'Copied',
   removed: 'removed',
   picked: 'Picked lines',
 }

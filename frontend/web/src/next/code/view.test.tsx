@@ -11,6 +11,7 @@ import { Refused } from '../api/client'
 import { Live } from '../api/live'
 import type { IntentParts, LineDiff, Line } from '../api/types'
 import { LiveContext } from '../api/useLive'
+import { OpenBox, OpenBoxContext } from '../chat/openBox'
 import { C1, FIRST, ONE, SECOND, WHOLE } from './__fixtures__/diff'
 import { CodeView } from './View'
 
@@ -37,8 +38,9 @@ const parts = (lines: Line[]): IntentParts => ({ intent: { id: 'i', no: 14 } as 
 const answering = (pages: { first: LineDiff; second?: LineDiff; commit?: LineDiff }) => (a: { commit?: string; after?: string }) =>
   Promise.resolve(a.commit ? pages.commit : a.after ? pages.second : pages.first)
 
-let root: Root, host: HTMLDivElement
+let root: Root, host: HTMLDivElement, box: OpenBox
 beforeEach(() => {
+  box = new OpenBox()
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -55,9 +57,11 @@ const show = (lines: Line[], rows = 200) =>
   act(async () =>
     root.render(
       <LiveContext.Provider value={live}>
-        <VirtuosoMockContext.Provider value={{ viewportHeight: rows * 20, itemHeight: 20 }}>
-          <CodeView address={{ kind: 'intent', project: 'p', intent: 'i', view: 'code' }} parts={parts(lines)} />
-        </VirtuosoMockContext.Provider>
+        <OpenBoxContext.Provider value={box}>
+          <VirtuosoMockContext.Provider value={{ viewportHeight: rows * 20, itemHeight: 20 }}>
+            <CodeView address={{ kind: 'intent', project: 'p', intent: 'i', view: 'code' }} parts={parts(lines)} />
+          </VirtuosoMockContext.Provider>
+        </OpenBoxContext.Provider>
       </LiveContext.Provider>,
     ),
   )
@@ -171,5 +175,92 @@ describe('a reading', () => {
     await settle()
     expect($('[data-failed]')).toBeNull()
     expect($$('[data-diff-file]').length).toBe(WHOLE.files.items.length)
+  })
+})
+
+describe('picked lines (5.2, 7.1)', () => {
+  /** The first line of the diff whose code is `text` (a line is its numbers, its code, and the pick's buttons on the last). */
+  const lineOf = (text: string) => $$('[data-line]').find(l => l.children[1]?.textContent === text)!
+  const press = (line: HTMLElement, shift = false) =>
+    act(async () => void line.querySelector('[data-gutter]')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, shiftKey: shift })))
+  const enter = (line: HTMLElement) => act(async () => void line.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })))
+  const release = () => act(async () => void window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })))
+  const picked = () => $$('[data-picked]').map(l => l.children[1]!.textContent)
+  const actions = () => $$('[data-pick-actions] button').map(b => b.textContent)
+  const added: string[] = []
+  const reading = async () => {
+    added.length = 0
+    svc.answer = answering({ first: WHOLE })
+    await show(LINES)
+    await settle()
+  }
+
+  it('a press on the numbers, then Shift and a press: the lines between, the buttons on the last; "add to message" adds their text and clears the pick', async () => {
+    box.open(t => added.push(t))
+    await reading()
+    await press(lineOf('two'))
+    await release()
+    await press(lineOf('4'), true)
+    await release()
+    expect(picked()).toEqual(['two', '3', '4'])
+    expect(lineOf('4').querySelector('[data-pick-actions]')).not.toBeNull()
+    expect($$('[data-pick-actions]').length).toBe(1)
+    expect(actions()).toEqual(['Add to message', 'Copy'])
+    await act(async () => $$('[data-pick-actions] button')[0]!.click())
+    expect(added).toEqual(['`a.txt` L2-4\n```txt\ntwo\n3\n4\n```'])
+    expect(picked()).toEqual([])
+  })
+
+  it('a drag over the numbers picks what it passes; a removed line keeps its mark in a diff block; removed lines alone are named by their old numbers', async () => {
+    box.open(t => added.push(t))
+    await reading()
+    await press(lineOf('2'))
+    await enter(lineOf('two'))
+    await enter(lineOf('3'))
+    await release()
+    await enter(lineOf('4'))
+    expect(picked()).toEqual(['2', 'two', '3'])
+    await act(async () => $$('[data-pick-actions] button')[0]!.click())
+    await press(lineOf('bye'))
+    await release()
+    await act(async () => $$('[data-pick-actions] button')[0]!.click())
+    expect(added).toEqual(['`a.txt` L2-3\n```diff\n-2\n+two\n 3\n```', '`gone.txt` L1 (removed)\n```diff\n-bye\n```'])
+  })
+
+  it('a pick stays in one file: Shift and a press in another starts a new one; Esc clears it, and a press elsewhere', async () => {
+    await reading()
+    await press(lineOf('two'))
+    await release()
+    await press(lineOf('bye'), true)
+    await release()
+    expect(picked()).toEqual(['bye'])
+    await act(async () => void document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })))
+    expect(picked()).toEqual([])
+    await press(lineOf('two'))
+    await release()
+    await act(async () => void $('[data-diff-file]')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })))
+    expect(picked()).toEqual([])
+  })
+
+  it('no conversation open: "copy" alone, and it copies the same text', async () => {
+    const copied: string[] = []
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: async (t: string) => void copied.push(t) } })
+    await reading()
+    await press(lineOf('two'))
+    await release()
+    expect(actions()).toEqual(['Copy'])
+    await act(async () => $$('[data-pick-actions] button')[0]!.click())
+    expect(copied).toEqual(['`a.txt` L2\n```txt\ntwo\n```'])
+    vi.unstubAllGlobals()
+  })
+
+  it("a file's menu in the tree adds its path alone, as a code span that keeps its characters", async () => {
+    box.open(t => added.push(t))
+    await reading()
+    const row = $$('[data-file-row]').find(r => r.getAttribute('data-file-row') === '名 "q".txt')!
+    await act(async () => row.querySelector<HTMLButtonElement>('[data-file-menu]')!.click())
+    const item = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(b => b.textContent === 'Add the path to message')!
+    await act(async () => item.click())
+    expect(added).toEqual(['`名 "q".txt`'])
   })
 })

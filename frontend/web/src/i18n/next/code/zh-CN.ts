@@ -12,6 +12,7 @@ const zhCN: OneForm<typeof en> = {
   readAgain: '重新读取',
   files_other: '{{count}} 个文件',
   noFiles: '没有改动。',
+  diff: '改动',
   tree: {
     label: '改动的文件',
     filter: '筛选文件',
@@ -19,6 +20,8 @@ const zhCN: OneForm<typeof en> = {
     show: '显示文件',
     hide: '隐藏文件',
     menu: '{{path}} 的操作',
+    addPath: '把路径加入消息',
+    copyPath: '复制路径',
   },
   status: { A: '新增', M: '修改', D: '删除', T: '类型改变' },
   note: {
@@ -30,7 +33,6 @@ const zhCN: OneForm<typeof en> = {
   reading: '正在读后面的文件…',
   addToMessage: '加入消息',
   copy: '复制',
-  copied: '已复制',
   removed: '已删除',
   picked: '选中的行',
 }

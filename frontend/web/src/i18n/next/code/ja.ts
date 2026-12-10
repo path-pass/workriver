@@ -12,6 +12,7 @@ const ja: OneForm<typeof en> = {
   readAgain: '読み直す',
   files_other: '{{count}} ファイル',
   noFiles: '変更はありません。',
+  diff: '変更',
   tree: {
     label: '変更されたファイル',
     filter: 'ファイルを絞り込む',
@@ -19,6 +20,8 @@ const ja: OneForm<typeof en> = {
     show: 'ファイルを表示',
     hide: 'ファイルを隠す',
     menu: '{{path}} の操作',
+    addPath: 'パスをメッセージに追加',
+    copyPath: 'パスをコピー',
   },
   status: { A: '追加', M: '変更', D: '削除', T: '種類の変更' },
   note: {
@@ -30,7 +33,6 @@ const ja: OneForm<typeof en> = {
   reading: '次のファイルを読み込み中…',
   addToMessage: 'メッセージに追加',
   copy: 'コピー',
-  copied: 'コピーしました',
   removed: '削除',
   picked: '選択した行',
 }

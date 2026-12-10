@@ -5,15 +5,44 @@
 import { useEffect, useMemo, useState } from 'react'
 import { hotkeysCoreFeature, selectionFeature, syncDataLoaderFeature } from '@headless-tree/core'
 import { useTree } from '@headless-tree/react'
-import { ChevronRight } from 'lucide-react'
+import { ChevronRight, Ellipsis } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { visible } from '@/content/visible'
+import { CopyButton } from '@/ui/CopyButton'
 import { Input } from '@/ui/primitives/input'
+import { Popover, PopoverContent, PopoverTrigger } from '@/ui/primitives/popover'
 import { PICKED } from '../app/roles'
+import { useOpenBox } from '../chat/openBox'
+import { pathText } from './pick'
 import { useCodeText } from './text'
 import { ROOT, treeOf, type TreeNode } from './tree'
 
 const STATUS_TONE: Record<string, string> = { A: 'text-[color:var(--add)]', D: 'text-[color:var(--del)]' }
+
+/** A file's menu (5.2): its path alone, into the open box or copied, as a code span. */
+function FileMenu({ path }: { path: string }) {
+  const { t } = useCodeText()
+  const add = useOpenBox()
+  const [open, setOpen] = useState(false)
+  const text = pathText(path)
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button type="button" aria-label={t('tree.menu', { path: visible(path) })} className="mr-1 flex h-4 w-5 flex-none items-center justify-center rounded-sm text-ink-2 opacity-0 group-hover:opacity-100 hover:bg-sunken focus-visible:opacity-100 aria-expanded:opacity-100" data-file-menu="">
+          <Ellipsis aria-hidden size={12} />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="flex w-52 flex-col p-1 text-xs">
+        {add && (
+          <button type="button" className="rounded-sm px-2 py-1.5 text-left hover:bg-sunken" onClick={() => (add(text), setOpen(false))}>
+            {t('tree.addPath')}
+          </button>
+        )}
+        <CopyButton text={text} label={t('tree.copyPath')} />
+      </PopoverContent>
+    </Popover>
+  )
+}
 
 /** A node asked for after the tree changed shape: none of its own. */
 const gone = (id: string): TreeNode => ({ id, name: '', folder: false, children: [] })
@@ -72,6 +101,7 @@ export function FileTree({ paths, picked, onFile }: { paths: { path: string; sta
                   )}
                   <span className="min-w-0 truncate font-mono">{visible(n.name)}{n.folder && '/'}</span>
                 </button>
+                {!n.folder && <FileMenu path={n.id} />}
               </div>
             )
           })}
