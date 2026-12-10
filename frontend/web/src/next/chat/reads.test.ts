@@ -26,18 +26,25 @@ function m(id: string, pos: number): Message {
 const page = (ids: string[], p: Partial<ChatPage> = {}): ChatPage => ({ messages: ids.map((id, k) => m(id, k + 1)), upto: 'u0', ...p })
 const refused = (code: string) => new Refused(422, { kind: 'invalid', code, params: {}, message: code })
 
-/** A service the test answers by hand, request by request. */
+/** A service the test answers by hand, request by request: pages, and messages by id. */
 function service() {
   const asked: Way[] = []
-  const waiting: { resolve: (p: ChatPage) => void; reject: (e: unknown) => void }[] = []
+  const byIds: string[][] = []
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a page or messages, as asked
+  const waiting: { resolve: (p: any) => void; reject: (e: unknown) => void }[] = []
   return {
     asked,
+    byIds,
     read: (way: Way) => {
       asked.push(way)
       return new Promise<ChatPage>((resolve, reject) => waiting.push({ resolve, reject }))
     },
+    byId: (ids: string[]) => {
+      byIds.push(ids)
+      return new Promise<Message[]>((resolve, reject) => waiting.push({ resolve, reject }))
+    },
     /** Answers the `k`th request waiting (the oldest by default), then lets the reader go on. */
-    async answer(p: ChatPage | Error, k = 0) {
+    async answer(p: ChatPage | Message[] | Error, k = 0) {
       const w = waiting.splice(k, 1)[0]!
       if (p instanceof Error) w.reject(p)
       else w.resolve(p)
@@ -58,7 +65,7 @@ function service() {
 function reads(s: ReturnType<typeof service>, at?: string) {
   const seen: { held?: Held; error?: unknown }[] = []
   // The reader's read once more, as `Live`'s reader does after the one in flight.
-  const r: Reads = new Reads({ read: s.read, again: () => void r.read(ALWAYS) }, at, (held, error) => seen.push({ held, error }))
+  const r: Reads = new Reads({ read: s.read, byId: s.byId, again: () => void r.read(ALWAYS) }, at, (held, error) => seen.push({ held, error }))
   return { r, seen, last: () => seen[seen.length - 1]! }
 }
 const ids = (h?: Held) => h?.items.map(x => x.id)
@@ -90,9 +97,12 @@ describe("a read's answer (page.md 21.2 rule 4)", () => {
     void c.r.read(ALWAYS)
     await s.answer(page(['x'], { newer: 'n1', upto: 'n1' }))
     void c.r.onward('x')
-    // A notice while that page is on its way: nothing to read yet, but it is not forgotten.
-    await c.r.read(ALWAYS)
+    // A notice while that page is on its way: no page to read yet, but it is not forgotten
+    // (and the row drawn is read again).
+    void c.r.read(ALWAYS)
+    await new Promise(r => setTimeout(r, 0))
     expect(s.asked).toHaveLength(2)
+    expect(s.byIds).toEqual([['x']])
     await s.answer(page(['y'], { upto: 'u2' }))
     expect(s.asked[2]).toEqual({ after: 'u2' })
   })
@@ -178,8 +188,11 @@ describe("a conversation's reads (page.md 21.2 rule 4)", () => {
     await s.answer(page(['b'], { newer: 'n2', upto: 'n2' }))
     await s.answer(page(['c'], { newer: 'n3', upto: 'n3' }))
     await s.answer(page(['d'], { upto: 'u4' }))
+    // Then the rows drawn, read again by id.
+    await s.answer([])
     await done
     expect(s.asked.slice(1)).toEqual([{ after: 'u1' }, { after: 'n2' }, { after: 'n3' }])
+    expect(s.byIds).toEqual([['a']])
     expect(ids(c.last().held)).toEqual(['a', 'b', 'c', 'd'])
     expect(c.last().held).toMatchObject({ upto: 'u4', end: true })
   })
@@ -200,13 +213,16 @@ describe("a conversation's reads (page.md 21.2 rule 4)", () => {
     expect(s.asked[s.asked.length - 1]).toEqual({ after: 'n2' })
   })
 
-  it('a list that does not reach the newest reads nothing on a notice, and goes on one page at its bottom', async () => {
+  it('a list that does not reach the newest reads no page on a notice (its rows drawn read again), and goes on one page at its bottom', async () => {
     const s = service()
     const c = reads(s, 'x')
     void c.r.read(ALWAYS)
     await s.answer(page(['x'], { newer: 'n1', upto: 'n1' }))
-    await c.r.read(ALWAYS)
+    const notice = c.r.read(ALWAYS)
+    await s.answer([m('x', 1)])
+    await notice
     expect(s.asked).toHaveLength(1)
+    expect(s.byIds).toEqual([['x']])
     void c.r.onward('x')
     void c.r.onward('x')
     expect(s.asked.slice(1)).toEqual([{ after: 'n1' }])
@@ -281,5 +297,37 @@ describe("a conversation's reads (page.md 21.2 rule 4)", () => {
     expect(c.last().error).toBeInstanceOf(Refused)
     void c.r.read(ALWAYS)
     expect(s.asked[1]).toEqual({})
+  })
+})
+
+describe('a notice of chat, deliveries or agents (page.md 21.2 rule 4)', () => {
+  const said = (word: NonNullable<Message['delivery']>['word']) => ({ kind: 'message', agent: 'a', word, reason: null, beside: null, since: null, take_back: null }) as const
+
+  it('a notice during the first read: the read after it reads the rows drawn again by id, in one request, each replaced whole', async () => {
+    const s = service()
+    const c = reads(s)
+    const a = { ...m('a', 1), delivery: said('not_delivered') }
+    void c.r.read(ALWAYS)
+    // The notice comes now, with the first page on its way: its view reads once more after it.
+    await s.answer({ messages: [a, m('b', 2)], upto: 'u1' })
+    void c.r.read(ALWAYS)
+    await s.answer(page([], { upto: 'u1' }))
+    // Until the list says which rows it draws, the rows of the page it was given.
+    expect(s.byIds).toEqual([['a', 'b']])
+    await s.answer([{ ...a, delivery: said('in_progress') }, m('b', 2)])
+    expect(c.last().held!.items.map(x => x.delivery?.word)).toEqual(['in_progress', undefined])
+  })
+
+  it("only the rows drawn, and a root's count of replies with them", async () => {
+    const s = service()
+    const c = reads(s)
+    void c.r.read(ALWAYS)
+    await s.answer(page(['a', 'b', 'c'], { upto: 'u1' }))
+    c.r.drawn(['b', 'c', 'draft:d1'])
+    void c.r.read(ALWAYS)
+    await s.answer(page([], { upto: 'u1' }))
+    expect(s.byIds).toEqual([['b', 'c']])
+    await s.answer([{ ...m('b', 2), replies: 3 }, m('c', 3)])
+    expect(c.last().held!.items.map(x => x.replies)).toEqual([undefined, 3, undefined])
   })
 })

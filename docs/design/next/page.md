@@ -781,6 +781,12 @@ conversation stays the one that was open.
   starts with none of it, and an answer is checked and used in one step; an ask made of a
   list drawn before the last page came reads nothing. A notice that comes while a list that
   does not reach the newest goes on is kept, and read once a page reaches the newest.
+- **A notice of chat, deliveries or agents** reads the list as its reader does (catching up,
+  or kept as above), and then **the rows it draws again by id, in one request**
+  (`GET /api/messages?ids=`): a delivery's word, a place in the line, a root's count of
+  replies change with no new message. A held message is replaced whole by a later reading
+  of it, whichever read it came by. A notice that comes while a read is in flight makes that
+  read stale: the view reads once more when it returns (the reader's rule, 14.3).
 - **When a page comes above**, its rows have their real heights before they are put above
   the view: they are drawn first, hidden, inside the list's scroller above its rows (the same
   layout, so the same width, fractions and scrollbar included), measured once (once their
@@ -1290,7 +1296,8 @@ in a page carries `attachments`, each `{id, name, mime, size}`, in the order pos
   repositories, machines, to-dos). An agent's
   output has no kind yet: it comes with the output's slice. **A view names every kind of what
   it draws and reads again on a notice of one**: what only grows (a conversation, an output)
-  after the last position it has; a bounded list whole. **A view reads at most once per
+  after the last position it has, a conversation its rows drawn by id as well (7.1); a
+  bounded list whole. **A view reads at most once per
   0.2 s, the first time at once, and never twice at once**; a notice during a read or within
   the 0.2 s makes one read when both are over, however many came. A hidden tab reads
   nothing; shown again it reads forward from its position until it reaches the end (21.2

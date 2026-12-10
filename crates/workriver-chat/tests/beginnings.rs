@@ -29,17 +29,17 @@ fn each_message_is_given_as_a_page_gives_it_in_the_order_asked() {
     assert_eq!(got.iter().map(|m| m.id.clone()).collect::<Vec<_>>(), [c.clone(), d.clone(), a.clone(), b.clone()]);
     // Each is what a page of its place gives: the beginning of a long text marked long, its
     // `pos`.
+    // and a root's count of replies (none for a reply).
     let mut paged = x.page(&user(), intent_main()).messages;
     paged.extend(x.page(&user(), in_thread(&root)).messages);
-    // But a root's reply count, which a page gives and `beginnings` does not (chat.md 4).
-    for p in &mut paged {
-        p.replies = None;
-    }
     for m in &got {
         assert_eq!(Some(m), paged.iter().find(|p| p.id == m.id), "{}", m.id);
     }
     assert!(got[2].long && got[2].text.lines().count() == 12);
     assert_eq!(got.iter().map(|m| m.pos).collect::<Vec<_>>(), [4, 5, 1, 2], "each with the pos it was written at");
+    assert_eq!(got.iter().map(|m| m.replies).collect::<Vec<_>>(), [None, Some(0), Some(0), Some(0)]);
+    // The root of a thread with a reply, as a page gives it.
+    assert_eq!(beginnings(&x, &user(), std::slice::from_ref(&root)).unwrap()[0].replies, Some(1));
     // Asked again, a message comes again.
     assert_eq!(beginnings(&x, &user(), &[b.clone(), b.clone()]).unwrap().len(), 2);
     assert!(beginnings(&x, &user(), &[]).unwrap().is_empty());

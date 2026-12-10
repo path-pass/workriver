@@ -323,12 +323,13 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
   of the last row given; `next` is there only when more remains. Each row as a
   page gives it (a long text as its beginning). Limit clamped to 1..=200.
 - **A root carries `replies` in every page** (`read`, `read_around`, `read_after`,
-  `unread_messages`): the count of its thread's replies. A reply has none, and `full` and
-  `beginnings` give none.
+  `unread_messages`) and in `beginnings`: the count of its thread's replies. A reply has
+  none, and `full` gives none.
 - A long text (over 4096 bytes) comes in a page as its beginning, the first 1,200
   characters and at most 12 lines, marked long; `full` returns it whole.
 - **`beginnings`** returns the messages named, each as `read` gives it in a page (a long
-  text as its beginning, marked long; `full` returns it whole). **The scope is checked for
+  text as its beginning, marked long; `full` returns it whole; a root with its count of
+  replies). **The scope is checked for
   each message on its own**: a message the scope may not read, and one that does not
   exist, are left out, and nothing says which of the two it was; neither is an error. The
   answer is in the order asked, without the ones left out. At most 200 ids; more is

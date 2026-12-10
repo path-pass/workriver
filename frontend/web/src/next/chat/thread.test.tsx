@@ -23,6 +23,7 @@ vi.mock('../api/calls', () => ({
   tasks: async () => [dep],
   chat: async (c: unknown) => (got.chat.push(c), { messages: [], upto: 'u' } satisfies ChatPage),
   unread: async () => ({ items: [] }),
+  beginnings: async () => [],
 }))
 
 const dep: Task = { id: 'dep', intent: 'i1', no: 3, line: 'l1', kind: 'implement', title: 'the schema', state: 'delivered', agent: null, blind: false, after: [] }

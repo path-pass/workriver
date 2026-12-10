@@ -1,6 +1,7 @@
 // The messages a conversation's list holds, and where it stands both ways (page.md 21.2
 // rule 4; chat.md 4). One rule puts every page in: the messages held and the page's are one
-// list by id, in the conversation's order, by `pos`. A message given again is held once.
+// list by id, in the conversation's order, by `pos`. A message given again is held once, as it
+// was given last: a later reading of a message replaces it whole (reads.ts).
 import type { ChatPage, Message, Names } from '../api/types'
 
 /** The list's first index when it is made: the virtual list's indexes go down from it as older pages come above. */
@@ -52,23 +53,20 @@ function named(h: Held, p: ChatPage): Names | undefined {
   return h.names === undefined && p.names === undefined ? undefined : { ...h.names, ...p.names }
 }
 
-/** The list with `items`, its first index moved so that the row that was first keeps its index. */
-/** A delivery that may still change: not ended, or one that cannot be confirmed yet (section 9). */
-export const open = (m: Message) => m.delivery !== undefined && (m.delivery.word === 'not_delivered' || m.delivery.word === 'in_progress' || m.delivery.word === 'cannot_be_confirmed')
-
-/** The held messages with `now`'s deliveries (read again by id); the list's order and positions stay. */
-export function restated(h: Held, now: readonly Message[]): Held {
+/** Held messages read again by id: each replaced whole by `now`'s reading; the order and positions stay; nothing changed, the same list. */
+export function reread(h: Held, now: readonly Message[]): Held {
   const by = new Map(now.map(m => [m.id, m]))
   let changed = false
   const items = h.items.map(m => {
     const n = by.get(m.id)
-    if (n === undefined || JSON.stringify(n.delivery) === JSON.stringify(m.delivery)) return m
+    if (n === undefined || JSON.stringify(n) === JSON.stringify(m)) return m
     changed = true
-    return { ...m, delivery: n.delivery }
+    return n
   })
   return changed ? { ...h, items } : h
 }
 
+/** The list with `items`, its first index moved so that the row that was first keeps its index. */
 function put(h: Held, items: Message[]): Held {
   const was = h.items[0]
   const at = was ? items.findIndex(x => x.id === was.id) : 0

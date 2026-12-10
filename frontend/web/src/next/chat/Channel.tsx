@@ -48,32 +48,29 @@ export function Channel({ of, at, head, agents, outbox }: { of: ChannelOf; at?: 
   const [shown, setShown] = useState<{ held?: Held; error?: unknown; made?: number }>({})
   const reads = useRef<Reads | null>(null)
   const reader = useRef<Reader | null>(null)
-  useEffect(() => {
-    let alive = true
-    const conversation: calls.Conversation = of.intent ? { channel: 'intent', id: of.intent, root: of.root } : { channel: 'project', id: of.project, root: of.root }
-    const r = new Reads(
-      { read: way => calls.chat(conversation, way), again: () => reader.current?.poke() },
-      at,
-      (held, error, made) => alive && setShown({ held, error, made }),
-    )
-    reads.current = r
-    reader.current = live.open({ kinds: ['chat'], read: life => r.read(life) })
-    // A held message's delivery changes with no new message: its state line is read again.
-    const states = live.open({ kinds: ['deliveries', 'agents'], read: () => r.restate(calls.beginnings) })
-    return () => {
-      alive = false
-      r.close()
-      live.closeView(reader.current!)
-      live.closeView(states)
-      reader.current = null
-    }
-  }, [live, of.project, of.intent, of.root, at])
-  const { held: read, error, made } = shown
-  // What counts as read (seen.ts): the user's unread messages here, read on each chat notice.
   const place: calls.Conversation = useMemo(
     () => (of.intent ? { channel: 'intent', id: of.intent, root: of.root } : { channel: 'project', id: of.project, root: of.root }),
     [of.project, of.intent, of.root],
   )
+  useEffect(() => {
+    let alive = true
+    const r = new Reads(
+      { read: way => calls.chat(place, way), byId: calls.beginnings, again: () => reader.current?.poke() },
+      at,
+      (held, error, made) => alive && setShown({ held, error, made }),
+    )
+    reads.current = r
+    // What a row shows changes with a message (chat), a delivery or an agent's state.
+    reader.current = live.open({ kinds: ['chat', 'deliveries', 'agents'], read: life => r.read(life) })
+    return () => {
+      alive = false
+      r.close()
+      live.closeView(reader.current!)
+      reader.current = null
+    }
+  }, [live, place, at])
+  const { held: read, error, made } = shown
+  // What counts as read (seen.ts): the user's unread messages here, read on each chat notice.
   const [markFailed, setMarkFailed] = useState<unknown>(undefined)
   const seen = useMemo(() => new Seen(place, setMarkFailed), [place])
   useEffect(() => {
@@ -126,14 +123,21 @@ export function Channel({ of, at, head, agents, outbox }: { of: ChannelOf; at?: 
           }}
         />
       )}
-      <List key={made} held={held} at={at} older={first => void reads.current?.older(first)} onward={last => void reads.current?.onward(last)} />
+      <List
+        key={made}
+        held={held}
+        at={at}
+        older={first => void reads.current?.older(first)}
+        onward={last => void reads.current?.onward(last)}
+        drawn={ids => reads.current?.drawn(ids)}
+      />
       </SeenContext.Provider>
       </PendingContext.Provider>
     </RefsContext.Provider>
   )
 }
 
-function List({ held, at, older, onward }: { held: Held; at?: string; older: (first: string) => void; onward: (last: string) => void }) {
+function List({ held, at, older, onward, drawn: drew }: { held: Held; at?: string; older: (first: string) => void; onward: (last: string) => void; drawn: (ids: string[]) => void }) {
   const { t } = useChatText()
   // The marks of the list's opening and of each older page drawn (perf.md 5).
   const marked = useRef({ mount: false, bottom: false, at: false, older: false })
@@ -238,6 +242,7 @@ function List({ held, at, older, onward }: { held: Held; at?: string; older: (fi
   const rendered = (drawn: ListItem<Message>[]) => {
     const m = marked.current
     if (drawn.length === 0) return
+    drew(drawn.map(i => i.data!.id))
     // A page is read when the list draws a row within NEAR of either of its ends: older at the
     // top; newer at the bottom of a list that does not reach the newest (the reads ignore the
     // ask when there is nothing that way or a read of it is on its way). Not by the list's own

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatPage, Message } from '../api/types'
-import { after, before, forward, open, restated, start } from './list'
+import { after, before, forward, reread, start } from './list'
 
 /** A message `id` at `pos`. */
 function m(id: string, pos: number): Message {
@@ -89,19 +89,19 @@ describe('the names of the ids in the held texts (page.md 3.4)', () => {
   })
 })
 
-describe('a held message whose delivery changes (deliveries and agents notices)', () => {
+describe('a held message read again', () => {
   const said = (word: NonNullable<Message['delivery']>['word']) => ({ kind: 'message', agent: 'a', word, reason: null, beside: null, since: null, take_back: null }) as const
-  it('only the deliveries that may still change are read again, and only their words change', () => {
+  it('is replaced whole by the later reading of it; the order and positions stay; nothing changed is the same list', () => {
     const a = { ...m('a', 1), delivery: said('not_delivered') }
-    const b = { ...m('b', 2), delivery: said('took_effect') }
-    const c = { ...m('c', 3), delivery: said('in_progress') }
-    const h = start(page([a, b, c, m('d', 4)]))
-    expect(h.items.filter(open).map(x => x.id)).toEqual(['a', 'c'])
-    const now = restated(h, [{ ...a, text: 'changed text', delivery: said('in_progress') }, c])
-    expect(now.items.map(x => x.delivery?.word)).toEqual(['in_progress', 'took_effect', 'in_progress', undefined])
-    expect(now.items[0]!.text).toBe('a')
+    const h = start(page([a, m('b', 2), m('c', 3)]))
+    const now = reread(h, [{ ...a, delivery: said('in_progress') }, { ...m('c', 3), replies: 2 }])
+    expect(now.items.map(x => [x.id, x.delivery?.word, x.replies])).toEqual([
+      ['a', 'in_progress', undefined],
+      ['b', undefined, undefined],
+      ['c', undefined, 2],
+    ])
     expect(now.first).toBe(h.first)
-    // Nothing changed: the same list.
-    expect(restated(h, [c])).toBe(h)
+    expect(now.items[1]).toBe(h.items[1])
+    expect(reread(h, [m('b', 2)])).toBe(h)
   })
 })
