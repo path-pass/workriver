@@ -14,6 +14,9 @@ const en = {
   },
   since: 'since {{when}}',
   open: 'Open it where it is',
+  // A row answered here, kept in its place until the list is opened again.
+  answeredHere: 'answered here',
+  readHere: 'marked read here',
   markRead: 'mark read',
   markReadNote: 'Marks this message and every earlier one to you in its conversation as read.',
   projectChannel: '{{project}}, its channel',

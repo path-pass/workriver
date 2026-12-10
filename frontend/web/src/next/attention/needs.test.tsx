@@ -212,6 +212,48 @@ describe('the groups and their rows (7.2)', () => {
   })
 })
 
+describe('a row answered here stays in its place until the list is opened again (P2-1)', () => {
+  it("two gates: after the first's pass, the read drops it, and the second's pass is not where the first one was", async () => {
+    const n = waits()
+    const [g] = n.gates
+    const second = { ...g!, task: `${g!.task}-2`, name: `${g!.name}-2`, card: `${g!.card}-2` }
+    await draw({ ...n, gates: [g!, second] })
+    await act(async () => button(rows('gate')[0]!, 'pass').click())
+    expect(svc.calls).toContainEqual(['answerGate', g!.task, { result: 'pass' }])
+    // The next read: the first gate no longer waits.
+    await draw({ ...n, gates: [second] })
+    const [first, next] = rows('gate')
+    expect(first!.getAttribute('data-id')).toBe(g!.task)
+    expect(first!.querySelectorAll('button')).toHaveLength(1)
+    expect(first!.textContent).toContain('answered here')
+    expect(next!.getAttribute('data-id')).toBe(second.task)
+    // Opened again: only what waits.
+    await act(async () => root.render(<></>))
+    await draw({ ...n, gates: [second] })
+    expect(rows('gate').map(r => r.getAttribute('data-id'))).toEqual([second.task])
+  })
+
+  it('a message marked read stays in its place, read, until the list is opened again', async () => {
+    const n = waits()
+    const [m0, m1] = n.messages
+    await draw(n)
+    await act(async () => button(rows('message')[0]!, 'mark read').click())
+    await draw({ ...n, messages: n.messages.slice(1) })
+    const [first, next] = rows('message')
+    expect(first!.getAttribute('data-id')).toBe(m0!.id)
+    expect(first!.querySelectorAll('button')).toHaveLength(1)
+    expect(first!.textContent).toContain('marked read here')
+    expect(next!.getAttribute('data-id')).toBe(m1!.id)
+  })
+
+  it('a row that leaves without being answered here goes at once', async () => {
+    const n = waits()
+    await draw(n)
+    await draw({ ...n, messages: n.messages.slice(1) })
+    expect(rows('message').map(r => r.getAttribute('data-id'))).toEqual(n.messages.slice(1).map(m => m.id))
+  })
+})
+
 describe('the one read (21.2 rule 4)', () => {
   it('reads the needs and then every unread page to the end', async () => {
     svc.needs = f.waits.first

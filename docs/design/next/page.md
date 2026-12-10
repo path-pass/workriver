@@ -1013,7 +1013,11 @@ numbers are on the left's rows (section 4). Each group's head counts its rows in
   click, for its place. A message's author and place are named by the answer's `names` (R14: the
   agents who wrote the messages and the intents that hold them), a project's place by its
   title; a sign-in's machine by the machines' read, made only while there is such a row. A
-  plain list: bounded by what waits, it holds no place. Four of the five kinds: "a machine
+  plain list: bounded by what waits, it holds no place. **A row answered here stays in its
+  place** (a gate's "pass" or "fail", a message's "mark read"), as one line of what was done
+  ("answered here", "marked read here") and no action, until the list is opened again; so
+  the next row's action does not come under the pointer when the next read drops the row
+  (the manager, 2026-12-10, from the review of P6). A group's head counts what waits. Four of the five kinds: "a machine
   cut off" is not built before N5 (section 4, the user 2026-12-09), when its row comes with
   the connection record: the machine by name, "cut off since" its last-heard time in orange,
   its agents' count, no control, its head opening the machine.

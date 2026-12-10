@@ -37,30 +37,45 @@ test('the groups count what the service holds, in their order', async ({ page, d
   expect(n.gates.length, 'small has a gate waiting').toBeGreaterThan(0)
   expect(messages.length, 'small has unread messages to the user').toBeGreaterThan(0)
   await open(page, d)
-  await expect(rows(page, 'gate')).toHaveCount(n.gates.length)
-  await expect(rows(page, 'approval')).toHaveCount(n.approvals.length)
-  await expect(rows(page, 'message')).toHaveCount(messages.length)
-  await expect(rows(page, 'sign_in')).toHaveCount(n.sign_in.length)
+  // The seed's agents run and may write to the user meanwhile: the page and a read of the
+  // service made at the same moment agree.
+  const counts = async () => {
+    const [now, mine] = await Promise.all([needs(d), unread(d)])
+    const drawn = await Promise.all(['gate', 'approval', 'message', 'sign_in'].map(k => rows(page, k).count()))
+    return { service: [now.gates.length, now.approvals.length, mine.length, now.sign_in.length], drawn }
+  }
+  await expect.poll(async () => {
+    const c = await counts()
+    return JSON.stringify(c.drawn) === JSON.stringify(c.service) ? 'same' : JSON.stringify(c)
+  }).toBe('same')
   const order = await page.locator('[data-group]').evaluateAll(gs => gs.map(g => g.getAttribute('data-group')))
   expect(order).toEqual(['gates', 'approvals', 'messages', 'signIn'].filter(k => order.includes(k)))
 })
 
-test('"mark read" marks the message read and its row leaves', async ({ page, d }) => {
+test('"mark read" marks the message read; its row stays in its place, read, until the list is opened again', async ({ page, d }) => {
   const [first] = await unread(d)
   await open(page, d)
   const row = page.locator(`[data-row="message"][data-id="${first}"]`)
   await row.getByRole('button', { name: 'mark read' }).click()
+  await expect.poll(async () => (await unread(d)).includes(first!)).toBe(false)
+  await expect(row).toContainText('marked read here')
+  await expect(row.getByRole('button')).toHaveCount(1)
+  await page.reload()
+  await expect(page.locator('[data-group]').first()).toBeVisible()
   await expect(row).toHaveCount(0)
-  expect(await unread(d)).not.toContain(first)
 })
 
-test("a gate's pass answers it and its row leaves", async ({ page, d }) => {
+test("a gate's pass answers it; its row stays in its place, answered, until the list is opened again", async ({ page, d }) => {
   const [g] = (await needs(d)).gates
   await open(page, d)
   const row = page.locator(`[data-row="gate"][data-id="${g!.task}"]`)
   await row.getByRole('button', { name: 'pass' }).click()
+  await expect.poll(async () => (await needs(d)).gates.map(x => x.task).includes(g!.task)).toBe(false)
+  await expect(row).toContainText('answered here')
+  await expect(row.getByRole('button')).toHaveCount(1)
+  await page.reload()
+  await expect(page.locator('[data-group]').first()).toBeVisible()
   await expect(row).toHaveCount(0)
-  expect((await needs(d)).gates.map(x => x.task)).not.toContain(g!.task)
 })
 
 test("a message's head opens its conversation at it", async ({ page, d }) => {

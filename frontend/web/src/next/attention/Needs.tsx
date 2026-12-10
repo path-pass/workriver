@@ -4,7 +4,7 @@
 // A row's action is the card's own (one component, one write: W26, W24); a click on its head
 // opens it where it is. A request has no action here: it is answered on its card, where it is
 // shown whole (page.md 17 P4). A plain list: bounded by what waits, it holds no place.
-import { type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { visible } from '@/content/visible'
 import * as calls from '../api/calls'
 import { markRead } from '../api/conversation'
@@ -21,18 +21,22 @@ import { Button } from '@/ui/primitives/button'
 import { goTo, useNeeds, type AllNeeds } from './shared'
 import { useAttentionText } from './text'
 
+const NONE: AllNeeds = { gates: [], approvals: [], messages: [], sign_in: [], names: {} }
+
 export function Needs() {
   const read = useNeeds()
   const { t } = useAttentionText()
+  const n = read.data ?? NONE
+  const gates = useKept(n.gates, g => g.task)
+  const messages = useKept(n.messages, m => m.id)
   if (read.data === undefined) return read.error !== undefined ? <FailedRead error={read.error} retry={read.retry} /> : <Placeholder />
-  const n = read.data
-  if (n.gates.length + n.approvals.length + n.messages.length + n.sign_in.length === 0) return <p className="px-4 py-6 text-sm text-ink-2">{t('nothing')}</p>
+  if (gates.shown.length + n.approvals.length + messages.shown.length + n.sign_in.length === 0) return <p className="px-4 py-6 text-sm text-ink-2">{t('nothing')}</p>
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-3" data-needs="">
-      {n.gates.length > 0 && (
+      {gates.shown.length > 0 && (
         <Group kind="gates" count={n.gates.length}>
-          {n.gates.map(g => (
-            <GateRow key={g.task} g={g} />
+          {gates.shown.map(({ row: g, settled }) => (
+            <GateRow key={g.task} g={g} settled={settled} answered={() => gates.settle(g)} />
           ))}
         </Group>
       )}
@@ -43,10 +47,10 @@ export function Needs() {
           ))}
         </Group>
       )}
-      {n.messages.length > 0 && (
+      {messages.shown.length > 0 && (
         <Group kind="messages" count={n.messages.length}>
-          {n.messages.map(m => (
-            <MessageRow key={m.id} m={m} names={n.names} />
+          {messages.shown.map(({ row: m, settled }) => (
+            <MessageRow key={m.id} m={m} names={n.names} settled={settled} read={() => messages.settle(m)} />
           ))}
         </Group>
       )}
@@ -82,14 +86,46 @@ function Row({ kind, id, to, head, children }: { kind: string; id: string; to: (
   )
 }
 
+/** A row answered here, kept in its place: what was done, and no action. */
+function Done({ text }: { text: string }) {
+  return (
+    <p className="text-xs text-ink-2" data-done="">
+      {text}
+    </p>
+  )
+}
+
 function Since({ at }: { at: number }) {
   const { t } = useAttentionText()
   const { when } = useChatText()
   return <span>· {t('since', { when: when(at) })}</span>
 }
 
-function GateRow({ g }: { g: Answer['gates'][number] }) {
+/**
+ * A group's rows as the service gives them, and in their places the rows answered here that
+ * left since: each stays where it was last drawn, settled, until the list is opened again (so
+ * the next row's action does not come under the pointer within a read of the click).
+ */
+function useKept<T>(rows: T[], key: (r: T) => string) {
+  const [kept, setKept] = useState<ReadonlyMap<string, T>>(new Map())
+  const last = useRef<string[]>([])
+  const present = new Set(rows.map(key))
+  const shown = rows.map(row => ({ row, settled: false }))
+  const gone = [...kept]
+    .filter(([k]) => !present.has(k))
+    .map(([k, row]) => ({ row, at: last.current.indexOf(k) }))
+    .sort((a, b) => a.at - b.at)
+  for (const g of gone) shown.splice(Math.min(Math.max(g.at, 0), shown.length), 0, { row: g.row, settled: true })
+  const order = shown.map(s => key(s.row))
+  useLayoutEffect(() => {
+    last.current = order
+  })
+  return { shown, settle: (row: T) => setKept(m => new Map(m).set(key(row), row)) }
+}
+
+function GateRow({ g, settled, answered }: { g: Answer['gates'][number]; settled: boolean; answered: () => void }) {
   const { t } = useChatText()
+  const here = useAttentionText()
   // Its answer came back: "pass" stays off until the row read changes (written.ts).
   const w = useWritten(g)
   return (
@@ -108,7 +144,18 @@ function GateRow({ g }: { g: Answer['gates'][number] }) {
         </>
       }
     >
-      <Verdicts task={g.task} off={w.wrote} took={() => w.took(null)} />
+      {settled ? (
+        <Done text={here.t('answeredHere')} />
+      ) : (
+        <Verdicts
+          task={g.task}
+          off={w.wrote}
+          took={() => {
+            w.took(null)
+            answered()
+          }}
+        />
+      )}
     </Row>
   )
 }
@@ -141,7 +188,7 @@ function ApprovalRow({ a }: { a: Answer['approvals'][number] }) {
   )
 }
 
-function MessageRow({ m, names }: { m: Message; names: AllNeeds['names'] }) {
+function MessageRow({ m, names, settled, read }: { m: Message; names: AllNeeds['names']; settled: boolean; read: () => void }) {
   const { t } = useAttentionText()
   const chat = useChatText()
   const projects = useProjects()
@@ -163,12 +210,22 @@ function MessageRow({ m, names }: { m: Message; names: AllNeeds['names'] }) {
       }
     >
       <p className="truncate text-sm">{visible(m.text.split('\n')[0]!)}</p>
-      <div className="flex items-center gap-2">
-        <Button size="sm" variant="outline" disabled={act.busy} title={t('markReadNote')} onClick={() => void act.run(() => markRead({ channel: c.kind, id: c.id, root: m.place.root ?? undefined }, m.pos))}>
-          {t('markRead')}
-        </Button>
-        {act.error !== null && <RefusalLine error={act.error} />}
-      </div>
+      {settled ? (
+        <Done text={t('readHere')} />
+      ) : (
+        <div className="flex items-center gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={act.busy}
+            title={t('markReadNote')}
+            onClick={() => void act.run(() => markRead({ channel: c.kind, id: c.id, root: m.place.root ?? undefined }, m.pos)).then(r => r !== null && read())}
+          >
+            {t('markRead')}
+          </Button>
+          {act.error !== null && <RefusalLine error={act.error} />}
+        </div>
+      )}
     </Row>
   )
 }
