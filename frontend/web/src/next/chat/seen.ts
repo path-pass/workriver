@@ -2,7 +2,10 @@
 // moving it marks every earlier message to the user there as read; so the page moves it only
 // up to the last message to the user below which every one of the user's unread messages in
 // that place has been on screen. A message has been on screen when its whole row was inside the
-// list's visible box (a row taller than the box: its top) while the page was visible.
+// list's visible box (a row taller than the box: its top edge) while the page was visible. Each
+// is observed as the rule names it: the row, whole (rows are whole pixels: no tolerance), and
+// its top edge, a mark of no height at the row's top, which crosses the box's edges as the top
+// does (a ratio of a row more than four times the box's height crosses no threshold then).
 import { markRead } from '../api/conversation'
 import type { Conversation } from '../api/calls'
 import type { Message } from '../api/types'
@@ -17,21 +20,24 @@ export function readUpTo(unread: readonly Message[], seen: ReadonlySet<string>):
   return upto
 }
 
-/** Whether a row is on screen by its entry: whole inside the visible box, or a taller row's top. */
-export function onScreen(e: Pick<IntersectionObserverEntry, 'isIntersecting' | 'intersectionRatio' | 'boundingClientRect' | 'rootBounds'>): boolean {
-  if (!e.isIntersecting || e.rootBounds === null) return false
-  const row = e.boundingClientRect
-  const box = e.rootBounds
-  if (row.height <= box.height) return e.intersectionRatio >= 0.99
-  return row.top >= box.top && row.top < box.bottom
+/** What the row's last entry says of it. */
+type RowEntry = Pick<IntersectionObserverEntry, 'isIntersecting' | 'intersectionRatio' | 'boundingClientRect' | 'rootBounds'>
+
+/** Whether a row is on screen: by its entry, whole inside the visible box; taller than the box, with its top edge inside (`top`). */
+export function onScreen(row: RowEntry, top: boolean): boolean {
+  if (!row.isIntersecting || row.rootBounds === null) return false
+  return row.intersectionRatio === 1 || (row.boundingClientRect.height > row.rootBounds.height && top)
 }
 
 /** One conversation's rows to the user, watched; its read position moved as they are seen. */
 export class Seen {
   private io: IntersectionObserver | null = null
   private root: Element | null = null
-  /** The rows watched, by element. */
-  private readonly ids = new Map<Element, string>()
+  /** The rows and their top edges watched, by element. */
+  private readonly ids = new Map<Element, { id: string; row: Element; top: Element }>()
+  /** The last entry of each row, and whether its top edge is inside the box, by id. */
+  private readonly rows = new Map<string, RowEntry>()
+  private readonly tops = new Set<string>()
   /** Rows on screen now, seen or not (the page may be hidden). */
   private readonly now = new Set<string>()
   private readonly seen = new Set<string>()
@@ -51,13 +57,19 @@ export class Seen {
     for (const row of this.ids.keys()) this.observe(row)
   }
 
-  /** Watches a row to the user; the returned function stops. */
-  watch(row: Element, id: string): () => void {
-    this.ids.set(row, id)
+  /** Watches a row to the user and its top edge; the returned function stops. */
+  watch(row: Element, top: Element, id: string): () => void {
+    const w = { id, row, top }
+    this.ids.set(row, w)
+    this.ids.set(top, w)
     this.observe(row)
     return () => {
       this.ids.delete(row)
+      this.ids.delete(top)
       this.io?.unobserve(row)
+      this.io?.unobserve(top)
+      this.rows.delete(id)
+      this.tops.delete(id)
       this.now.delete(id)
     }
   }
@@ -68,10 +80,13 @@ export class Seen {
     if (this.io === null || root !== this.root) {
       this.io?.disconnect()
       this.root = root
-      this.io = new IntersectionObserver(this.saw, { root, threshold: [0, 0.25, 0.5, 0.75, 0.99, 1] })
-      for (const r of this.ids.keys()) if (r !== row && r.closest('[data-conversation-list]') === root) this.io.observe(r)
+      this.io = new IntersectionObserver(this.saw, { root, threshold: [0, 1] })
+      for (const e of this.ids.keys()) if (e.closest('[data-conversation-list]') === root) this.io.observe(e)
+    } else {
+      const w = this.ids.get(row)!
+      this.io.observe(w.row)
+      this.io.observe(w.top)
     }
-    this.io.observe(row)
   }
 
   /** The user's unread messages in this place, as last read. */
@@ -93,10 +108,14 @@ export class Seen {
 
   private readonly saw = (entries: IntersectionObserverEntry[]) => {
     for (const e of entries) {
-      const id = this.ids.get(e.target)
-      if (id === undefined) continue
-      if (onScreen(e)) this.now.add(id)
-      else this.now.delete(id)
+      const w = this.ids.get(e.target)
+      if (w === undefined) continue
+      if (e.target === w.row) this.rows.set(w.id, e)
+      else if (e.isIntersecting) this.tops.add(w.id)
+      else this.tops.delete(w.id)
+      const row = this.rows.get(w.id)
+      if (row !== undefined && onScreen(row, this.tops.has(w.id))) this.now.add(w.id)
+      else this.now.delete(w.id)
     }
     this.shown()
   }

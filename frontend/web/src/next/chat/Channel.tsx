@@ -77,16 +77,9 @@ export function Channel({ of, at, head, agents, outbox }: { of: ChannelOf; at?: 
     seen.open()
     return () => seen.close()
   }, [seen])
-  const unread = useLive(`unread:${place.channel}:${place.id}:${place.root ?? ''}`, ['chat'], async () => {
-    const all: Message[] = []
-    let after: string | undefined
-    do {
-      const page = await calls.unread(place, after)
-      all.push(...page.items)
-      after = page.next
-    } while (after !== undefined)
-    return all
-  })
+  // One page, the oldest unread: the place is read up to them first, and marking them read is a
+  // chat notice that reads the next.
+  const unread = useLive(`unread:${place.channel}:${place.id}:${place.root ?? ''}`, ['chat'], async () => (await calls.unread(place)).items)
   useEffect(() => {
     if (unread.data) seen.setUnread(unread.data)
   }, [unread.data, seen])

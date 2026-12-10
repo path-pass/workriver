@@ -19,14 +19,16 @@ describe('the rule', () => {
     expect(readUpTo(unread, new Set(['b', 'c']))).toBeNull()
   })
 
-  it('on screen: a whole row inside the visible box; a row taller than the box, its top', () => {
-    const list = box(100, 400)
-    const entry = (row: DOMRectReadOnly, ratio: number) => ({ isIntersecting: ratio > 0, intersectionRatio: ratio, boundingClientRect: row, rootBounds: list })
-    expect(onScreen(entry(box(200, 50), 1))).toBe(true)
-    expect(onScreen(entry(box(480, 50), 0.4))).toBe(false)
-    expect(onScreen(entry(box(300, 900), 0.22))).toBe(true)
-    expect(onScreen(entry(box(-300, 900), 0.44))).toBe(false)
-    expect(onScreen(entry(box(600, 50), 0))).toBe(false)
+  it('on screen: a whole row inside the visible box, no pixel out; a row taller than the box, its top edge inside', () => {
+    const entry = (row: DOMRectReadOnly, ratio: number, list = box(100, 400)) => ({ isIntersecting: ratio > 0, intersectionRatio: ratio, boundingClientRect: row, rootBounds: list })
+    expect(onScreen(entry(box(200, 50), 1), true)).toBe(true)
+    expect(onScreen(entry(box(480, 50), 0.4), true)).toBe(false)
+    // 5 px of a 600 px row out of a 1000 px box: not whole.
+    expect(onScreen(entry(box(405, 600), 595 / 600, box(0, 1000)), true)).toBe(false)
+    // Taller than the box: its top edge, observed on its own.
+    expect(onScreen(entry(box(300, 900), 0.22), true)).toBe(true)
+    expect(onScreen(entry(box(-300, 900), 0.44), false)).toBe(false)
+    expect(onScreen(entry(box(600, 50), 0), false)).toBe(false)
   })
 })
 
@@ -62,18 +64,26 @@ describe('the watch', () => {
   })
 
   const list = box(0, 400)
-  const show = (row: Element, whole: boolean) =>
-    observers.at(-1)!.cb([{ target: row, isIntersecting: true, intersectionRatio: whole ? 1 : 0.3, boundingClientRect: box(10, 50), rootBounds: list } as unknown as IntersectionObserverEntry], {} as IntersectionObserver)
+  const tell = (e: Partial<IntersectionObserverEntry>) => observers.at(-1)!.cb([{ rootBounds: list, ...e } as IntersectionObserverEntry], {} as IntersectionObserver)
+  const show = (row: Element, whole: boolean) => tell({ target: row, isIntersecting: true, intersectionRatio: whole ? 1 : 0.3, boundingClientRect: box(10, 50) })
+  /** A row and its top edge (Message.tsx). */
+  const made = () => {
+    const row = document.createElement('div')
+    const top = row.appendChild(document.createElement('span'))
+    return { row, top }
+  }
+  const watched = (s: Seen, id: string) => {
+    const { row, top } = made()
+    s.watch(row, top, id)
+    return row
+  }
   const settle = () => new Promise(r => setTimeout(r, 0))
 
   it('marks read as rows come on screen in order, never past one not seen, and only while the page is visible', async () => {
     const marks: number[] = []
     const s = new Seen({ channel: 'intent', id: 'i' }, () => {}, async (_, upto) => void marks.push(upto))
     s.open()
-    const [a, b, c] = ['a', 'b', 'c'].map(() => document.createElement('div'))
-    s.watch(a!, 'a')
-    s.watch(b!, 'b')
-    s.watch(c!, 'c')
+    const [a, b, c] = ['a', 'b', 'c'].map(id => watched(s, id))
     s.setUnread([m('a', 1), m('b', 2), m('c', 3)])
     show(b!, true)
     await settle()
@@ -100,8 +110,7 @@ describe('the watch', () => {
     const mark = vi.fn().mockRejectedValueOnce(new Error('no')).mockResolvedValue({})
     const s = new Seen({ channel: 'intent', id: 'i' }, failed, mark)
     s.open()
-    const a = document.createElement('div')
-    s.watch(a, 'a')
+    const a = watched(s, 'a')
     s.setUnread([m('a', 1)])
     show(a, true)
     await settle()
@@ -115,11 +124,29 @@ describe('the watch', () => {
   it('watches its rows again when opened again (a conversation drawn again)', () => {
     const s = new Seen({ channel: 'intent', id: 'i' }, () => {}, async () => {})
     s.open()
-    const a = document.createElement('div')
-    s.watch(a, 'a')
+    const a = watched(s, 'a')
     s.close()
     s.open()
     expect(observers.at(-1)!.rows.has(a)).toBe(true)
+    s.close()
+  })
+
+  it('a row taller than the list is seen once its top edge has been inside it', async () => {
+    const marks: number[] = []
+    const s = new Seen({ channel: 'intent', id: 'i' }, () => {}, async (_, upto) => void marks.push(upto))
+    s.open()
+    const { row, top } = made()
+    s.watch(row, top, 'a')
+    s.setUnread([m('a', 1)])
+    expect(observers.at(-1)!.rows.has(top)).toBe(true)
+    // Its middle fills the list; its top is above it.
+    tell({ target: row, isIntersecting: true, intersectionRatio: 0.2, boundingClientRect: box(-900, 2000) })
+    tell({ target: top, isIntersecting: false, intersectionRatio: 0, boundingClientRect: box(-900, 0) })
+    await settle()
+    expect(marks).toEqual([])
+    tell({ target: top, isIntersecting: true, intersectionRatio: 1, boundingClientRect: box(30, 0) })
+    await settle()
+    expect(marks).toEqual([1])
     s.close()
   })
 })

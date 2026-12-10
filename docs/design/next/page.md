@@ -898,9 +898,10 @@ conversation stays the one that was open.
 3.3), and moving it marks every earlier message to the user there as read. So the page
 moves `upto` only up to the last message to the user **below which every message to the
 user in that place has been on screen** (the page knows them from the unread list of
-section 14.1); an unseen one keeps the position behind it. A message has been on screen
-when its whole row was inside the list's visible box (a row taller than the box: its top)
-while the page was visible. "Mark read" on a row of "needs
+section 14.1: one page, the oldest; marking them read is a chat notice, which reads the
+next); an unseen one keeps the position behind it. A message has been on screen
+when its whole row was inside the list's visible box, no pixel out (a row taller than the
+box: its top edge, observed on its own) while the page was visible. "Mark read" on a row of "needs
 you" marks that place up to that message and says so: "marks this and every earlier
 message to you in this place as read".
 

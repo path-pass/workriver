@@ -184,6 +184,50 @@ test('W24_a_place_is_read_only_up_to_what_has_been_on_screen', async ({ page, d 
   await expect.poll(async () => (await unread()).length).toBe(0)
 })
 
+test.describe('a row taller than the list', () => {
+  // The oldest unread message to the user in harbor's channel, made 200 list items long: far
+  // more than four times the list's height, so while only its top is inside the list no part of
+  // it crosses a quarter of the row.
+  const lines = Array.from({ length: 200 }, (_, k) => `- line ${k + 1}`).join('\n')
+  test.use({
+    seeded: {
+      profile: 'small',
+      options: {
+        edit: `update message set text = '${lines}' where id = (select m.id from message m where m.project_id = (select id from project where title = 'harbor') and m.intent_id is null and m.thread_root is null and m.recipient = 'human' and m.void_at is null and m.pos > coalesce((select r.upto from chat_read r where r.project_id = m.project_id and r.intent_id = '' and r.thread_root = ''), 0) order by m.pos limit 1);`,
+      },
+    },
+  })
+
+  test('W24_counts_as_read_once_its_top_edge_has_been_on_screen', async ({ page, d }) => {
+    const harbor = await project(d, 'harbor')
+    const unread = async () => (await d.api.get<{ items: Message[] }>(`/api/unread?place=project:${harbor.id}`)).items
+    const before = await unread()
+    const tall = before.reduce((a, m) => (m.pos < a.pos ? m : a))
+    expect(tall.text).toBe(lines)
+    await open(page, d, `/p/${harbor.id}`)
+    const list = page.locator('[data-conversation-list]')
+    await expect(list).toHaveAttribute('data-end', '')
+    // The reader turns the wheel up until the tall row's top edge is inside the list.
+    await list.locator('[data-virtuoso-scroller]').hover()
+    const target = page.locator(`[data-message="${tall.id}"]`)
+    await expect
+      .poll(async () => {
+        if ((await target.count()) > 0) {
+          const [t, l] = await Promise.all([target.boundingBox(), list.boundingBox()])
+          if (t && l && t.y >= l.y && t.y < l.y + l.height) return true
+        }
+        await page.mouse.wheel(0, -300)
+        return false
+      }, { intervals: [100], timeout: 30_000 })
+      .toBe(true)
+    const [t, l] = await Promise.all([target.boundingBox(), list.boundingBox()])
+    expect(t!.height).toBeGreaterThan(4 * l!.height)
+    // The tall one has been on screen by its top: the place is read past it. (Whether a row
+    // below it was ever whole on screen depends on how the wheel passed it: W24's test above.)
+    await expect.poll(async () => (await unread()).some(m => m.id === tall.id)).toBe(false)
+  })
+})
+
 test('a_thread_replaces_the_channel_and_Esc_goes_back', async ({ page, d }) => {
   const b = await busy(d)
   await open(page, d, `/p/${b.project}/i/${b.intent}`)

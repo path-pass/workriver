@@ -39,12 +39,16 @@ export function MessageRow({ m, at }: { m: Message; at: boolean }) {
   const { openThread } = useContext(RowContext)
   const out = useContext(PendingContext)
   const seen = useContext(SeenContext)
-  // Only a message to the user counts toward what is read.
-  const watch = useCallback((row: HTMLDivElement | null) => (row && seen && m.recipient === 'human' ? seen.watch(row, m.id) : undefined), [seen, m.id, m.recipient])
+  // Only a message to the user counts toward what is read: its row, and its top edge (seen.ts).
+  const watch = useCallback(
+    (row: HTMLDivElement | null) => (row && seen && m.recipient === 'human' ? seen.watch(row, row.firstElementChild!, m.id) : undefined),
+    [seen, m.id, m.recipient],
+  )
   const pending = m.draft !== null && m.id === pendingId(m.draft) ? out?.get(m.draft) : undefined
   const system = m.author.kind === 'system'
   return (
-    <div ref={watch} className={cn('px-4 py-2', at && PICKED, system && 'text-ink-2')} data-message={m.id} data-at={at ? '' : undefined} data-author={m.author.kind} data-sending={pending?.state}>
+    <div ref={watch} className={cn('relative px-4 py-2', at && PICKED, system && 'text-ink-2')} data-message={m.id} data-at={at ? '' : undefined} data-author={m.author.kind} data-sending={pending?.state}>
+      <span className="absolute inset-x-0 top-0 h-0" data-top="" aria-hidden />
       <Head m={m} />
       <Body m={m} />
       <Files list={m.attachments} />
