@@ -1369,7 +1369,8 @@ the `seq` of its `request` event** **[one-way]** (it is in `approval.request`).
   place of `options`: **a flat form**, each question a text, its choices if it has any,
   whether another answer may be typed (`other`), and whether it takes several choices
   (`multi`; Claude's says so, Codex's does not, 5B.7). The answer is
-  `{<question id>: [text, …]}`, written as `{answers: {<id>: {answers: […]}}}`.
+  `{<question id>: [text, …]}`, written as `{answers: {<id>: {answers: […]}}}`: exactly one
+  text for a question that does not take several, one or more for one that does (W27).
   **The adapter gives it as a request the harness waits on** (`holds: true`, 4.5),
   like an approval. **That is a cautious choice, not a measured fact.** What was seen:
   answered, the further work ran in each of three runs (Q3); left unanswered, 0.174.0

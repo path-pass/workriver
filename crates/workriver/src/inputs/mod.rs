@@ -299,8 +299,9 @@ pub fn show_input<B: InputsStore + DeliveryStore>(b: &B, view: &B::View<'_>, c: 
 
 /// Whether `answer` is one the request takes: an option it offers, or a form's answer that
 /// fits its recorded form (sidecar.md 5.5, a model's question): an object that answers each
-/// question by its id and nothing else, each with one text or more, each of them one of the
-/// question's choices unless another answer may be typed.
+/// question by its id and nothing else, each with one text, or more where the question takes
+/// several (`multi`), each of them one of the question's choices unless another answer may be
+/// typed.
 fn fits(a: &Approval, answer: &Answer) -> Result<(), Error> {
     let not = |code: &'static str, why: String| Err(Error::Invalid(Why::new(code, why).with("approval", &a.id)));
     match (&a.offer, answer) {
@@ -320,6 +321,9 @@ fn fits(a: &Approval, answer: &Answer) -> Result<(), Error> {
                 let Some(texts) = texts.filter(|t| !t.is_empty()) else {
                     return not("inputs.answer_does_not_fit", format!("approval {}: question {qid}'s answer is not a list of texts", a.id));
                 };
+                if q["multi"] != Value::Bool(true) && texts.len() != 1 {
+                    return not("inputs.answer_does_not_fit", format!("approval {}: question {qid} takes one answer, and {} came", a.id, texts.len()));
+                }
                 if q["other"] != Value::Bool(true) {
                     let labels: Vec<&str> = q["options"].as_array().ok_or_else(broken)?.iter().map(|o| o["label"].as_str().ok_or_else(broken)).collect::<Result<_, _>>()?;
                     if let Some(t) = texts.iter().find(|t| !labels.contains(t)) {

@@ -210,7 +210,7 @@ fn the_requests_that_need_the_user_cost_the_same_whatever_the_agents_history() {
 }
 
 /// A question's recorded form (sidecar.md 5.5): one question with choices only, one where
-/// another answer may be typed.
+/// another answer may be typed; each takes one choice (no `multi`, as Codex records it).
 fn question() -> Value {
     json!({"questions": [
         {"id": "q1", "text": "which one?", "options": [{"label": "A"}, {"label": "B"}], "other": false},
@@ -233,6 +233,9 @@ fn an_answer_that_is_not_offered_or_does_not_fit_the_form_writes_nothing() {
         json!({"q1": "A", "q2": ["x"]}),
         json!({"q1": [], "q2": ["x"]}),
         json!({"q1": ["A", 1], "q2": ["x"]}),
+        // A question of one choice is answered by exactly one (W27).
+        json!({"q1": ["A", "B"], "q2": ["x"]}),
+        json!({"q1": ["A"], "q2": ["x", "y"]}),
         json!(["A"]),
     ] {
         match answer(w, &w.user, &form, Answer::Form(wrong.clone())) {
@@ -243,11 +246,17 @@ fn an_answer_that_is_not_offered_or_does_not_fit_the_form_writes_nothing() {
     invalid(answer(w, &w.user, &form, Answer::Option("A".into())), "inputs.answer_does_not_fit");
     assert_eq!(written(w), (0, 0), "no row and no delivery for any of them");
     // Each question answered, one by a choice, the other by a text typed.
-    let fits = json!({"q1": ["A", "B"], "q2": ["typed here"]});
+    let fits = json!({"q1": ["A"], "q2": ["typed here"]});
     let thing = answer(w, &w.user, &form, Answer::Form(fits.clone())).unwrap();
     assert_eq!(written(w), (1, 1));
     let got = read(w, &w.user, &form).unwrap();
     assert_eq!((&got.answers[0].0.id, &got.answers[0].0.answer), (&thing, &Answer::Form(fits)));
+    // A question of several choices (`multi`) takes more than one.
+    let several = w.n.ask_offer(&c.x.id, c.x.generation, 3, Offer::Form(json!({"questions": [
+        {"id": "q1", "text": "which ones?", "options": [{"label": "A"}, {"label": "B"}], "other": false, "multi": true},
+    ]})));
+    answer(w, &w.user, &several, Answer::Form(json!({"q1": ["A", "B"]}))).unwrap();
+    assert_eq!(written(w), (2, 2));
 }
 
 #[test]
