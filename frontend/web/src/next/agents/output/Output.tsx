@@ -1,7 +1,7 @@
 // An agent's output (page.md 5.3, R13), beside the list: at its top the agent's task or "no
 // task", what waits for it, its processes; then its rows, windowed, opened at the end, older pages read as the list nears its
-// top, new rows read on the output notice (reads.ts) and followed while the view is at the
-// bottom. The rows are the harness's text, drawn as text (Rows.tsx).
+// top, new rows read on the output notice (reads.ts); the list holds its bottom until the
+// reader moves it away. The rows are the harness's text, drawn as text (Rows.tsx).
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Virtuoso } from 'react-virtuoso'
 import * as calls from '../../api/calls'
@@ -82,6 +82,8 @@ function List({ held, agent, onMessage, older }: { held: Held; agent: Agent; onM
   const { t } = useAgentsText()
   const drawn = useMemo(() => blocks(held.items), [held.items])
   const first = useFirst(drawn)
+  const [scroller, setScroller] = useState<HTMLElement | null>(null)
+  useBottom(scroller)
   if (drawn.length === 0)
     return (
       <p className="px-4 py-6 text-sm text-ink-2" data-output-list="" data-count={0}>
@@ -96,7 +98,7 @@ function List({ held, agent, onMessage, older }: { held: Held; agent: Agent; onM
         firstItemIndex={first}
         initialTopMostItemIndex={{ index: drawn.length - 1, align: 'end' }}
         alignToBottom
-        followOutput="auto"
+        scrollerRef={e => setScroller(e instanceof HTMLElement ? e : null)}
         defaultItemHeight={32}
         computeItemKey={(_, b) => b.from}
         rangeChanged={r => {
@@ -106,6 +108,66 @@ function List({ held, agent, onMessage, older }: { held: Held; agent: Agent; onM
       />
     </div>
   )
+}
+
+/** The keys that scroll a list that has the focus. */
+const SCROLLING_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '])
+
+/**
+ * The list holds its bottom while the reader has not moved it away (as the conversation's, page
+ * 3.4): whenever its rows or its view change size (rows that came, a block that grew, rows
+ * measured however late) it is put at its real bottom again. A move away is the reader's when
+ * it follows a turn of the wheel, a touch moving on the list or a key in it, or while a pointer
+ * is held on it (its bar); the reader at the bottom again holds it again. The virtual list's own
+ * following holds only while it sees the bottom when rows come, which a block measured taller
+ * than estimated takes from it.
+ */
+function useBottom(scroller: HTMLElement | null) {
+  useEffect(() => {
+    if (!scroller) return
+    let bottom = true
+    let moved = false
+    let held = false
+    const input = () => (moved = true)
+    const key = (e: KeyboardEvent) => {
+      if (SCROLLING_KEYS.has(e.key)) moved = true
+    }
+    const down = () => (held = true)
+    const up = () => (held = false)
+    const scrolled = () => {
+      if (scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 1) bottom = true
+      else if (moved || held) {
+        bottom = false
+        moved = false
+      }
+    }
+    const sized = new ResizeObserver(() => {
+      if (!bottom) return
+      moved = false
+      scroller.scrollTop = scroller.scrollHeight
+    })
+    // The rows' box by its border: rows not drawn yet are the virtual list's padding.
+    sized.observe(scroller)
+    const rows = scroller.querySelector('[data-testid="virtuoso-item-list"]')
+    if (rows) sized.observe(rows, { box: 'border-box' })
+    scroller.addEventListener('scroll', scrolled, { passive: true })
+    scroller.addEventListener('wheel', input, { passive: true })
+    scroller.addEventListener('touchmove', input, { passive: true })
+    scroller.addEventListener('keydown', key)
+    scroller.addEventListener('pointerdown', down)
+    window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', up)
+    return () => {
+      sized.disconnect()
+      scroller.removeEventListener('scroll', scrolled)
+      scroller.removeEventListener('wheel', input)
+      scroller.removeEventListener('touchmove', input)
+      scroller.removeEventListener('keydown', key)
+      scroller.removeEventListener('pointerdown', down)
+      window.removeEventListener('pointerup', up)
+      window.removeEventListener('pointercancel', up)
+    }
+  }, [scroller])
 }
 
 /** The virtual list's first index: down by the blocks that came above the block that was first. */

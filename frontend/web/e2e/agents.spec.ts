@@ -242,7 +242,11 @@ test('the output opens at its end, reads older pages above as it is scrolled up,
   expect(await scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeLessThanOrEqual(2)
   // Scrolled up to its start, page by page: the launch row is the first.
   await expect(async () => {
-    await scroller.evaluate(e => (e.scrollTop = 0))
+    await scroller.evaluate(e => {
+      // The reader's own move (a turn of the wheel), then to the top.
+      e.dispatchEvent(new WheelEvent('wheel', { deltaY: -1 }))
+      e.scrollTop = 0
+    })
     await expect(block(page, all[0]!.seq)).toBeVisible({ timeout: 500 })
   }).toPass({ timeout: 30_000 })
   await expect(block(page, all[0]!.seq)).toHaveAttribute('data-kind', 'launch')
@@ -262,6 +266,7 @@ test("a row's own frame, read when asked and shown as text; a row with none says
     await expect(async () => {
       // Toward the row, half a view at a time, until it is drawn.
       await scroller.evaluate((e, seq) => {
+        e.dispatchEvent(new WheelEvent('wheel', { deltaY: -1 }))
         const b = e.querySelector(`[data-seq="${seq}"]`)
         if (b) return b.scrollIntoView({ block: 'center' })
         const first = Number(e.querySelector('[data-seq]')?.getAttribute('data-seq'))
@@ -376,4 +381,20 @@ test("rows 1 to 3 and 5 and a previous run's leftovers open the output, where it
   await expect(page).toHaveURL(new RegExp(`agent=${c!.id}`))
   await expect(page.locator(`[data-output="${c!.id}"]`)).toBeVisible()
   await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+test('the output holds its bottom when drawn blocks grow, and the next rows come into view', async ({ page, d }) => {
+  const i = await intentOf(d, 14)
+  const lead = await until(i, 'teamlead', a => a.situation.row === 15 && (a.waits?.waiting ?? 0) === 0, 60_000)
+  await openAgents(page, d, i, lead.id)
+  const scroller = output(page).locator('[data-virtuoso-scroller]')
+  await expect.poll(() => scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeLessThanOrEqual(2)
+  const seen = await output(page).locator('[data-seq]').evaluateAll(bs => bs.map(b => b.getAttribute('data-seq')))
+  // The blocks drawn grow after they were measured, with nobody moving the view.
+  await page.addStyleTag({ content: '[data-output-list] [data-block] { padding-bottom: 120px }' })
+  expect((await d.api.post('/api/chat/post', { place: `intent:${i.id}`, to: `agent:${lead.id}`, text: 'grow, then reply' })).status).toBe(200)
+  // The reply's turn's end: a row not drawn before.
+  const ended = output(page).locator(`[data-kind="turn"]${seen.map(q => `:not([data-seq="${q}"])`).join('')}`).filter({ has: page.locator('[data-turn="ended"]') })
+  await expect(ended).toBeInViewport({ timeout: 30_000 })
+  await expect.poll(() => scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeLessThanOrEqual(2)
 })
