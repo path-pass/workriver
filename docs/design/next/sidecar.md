@@ -1667,7 +1667,7 @@ The evidence check saw the same on 0.172.0 (the turn's empty); no use case reads
 
 ## 5A. Claude's direct CLI, measured ahead of its adapter (N3.0)
 
-No Claude adapter exists yet. This section says what the cases of
+The adapter built on these verdicts is 5B. This section says what the cases of
 `crates/workriver-sidecar/tests/claude_real.rs` measured of the real CLI, **at the layer
 they observed it, with their counts and their limits**, and nothing a measurement does
 not carry. A consequence is written only where a rule this design already has gives it,
@@ -1831,11 +1831,128 @@ run), `auto` without the rig's three variables (but for l1's plain command insid
 first input, a guide after a compaction, sub-agents (requests, notices, inputs under
 them), what names a turn, and every model but the two named in 5A.1.
 
-The N3 plan's proposed changes to the design text are **not applied** here: removing
-"For Claude: refuse the open requests" from section 10's first table, `--session-id`
-and the mode in runtime.md 8, a `multi` field of a question's form in 5.5, the kind
-`tool` in 5.5, and Claude's removal list in 2.4. Each is a design decision the verdicts
-inform and do not take.
+The N3 plan's proposed changes to the design text were **not applied** here. N3.1 (5B)
+took three: `--session-id` and the mode in runtime.md 8; Claude's removal list (none, 5B.1);
+"For Claude: refuse the open requests" in section 10's first table is marked, not removed,
+for N3.2. A `multi` field of a question's form and the kind `tool` in 5.5 are N3.2's.
+
+## 5B. The Claude adapter (N3.1)
+
+`crates/workriver-sidecar/src/adapter/claude/` (`wire.rs`, `session.rs`, `turns.rs`,
+`items.rs`, `mod.rs`), in the adapters' table under `claude`. Every rule here rests on a
+verdict of 5A on 2.1.340, on the vendor's schema where it says so, or on a product case of
+5B.6; nothing else. Requests (approvals, questions, the denied card) are N3.2 and N3.3: until
+then a `control_request` and a `control_cancel_request` of the CLI are `other` rows, no
+request is reported, and `answer` is never called (it is `unreachable!`). Under
+`--permission-mode auto` the CLI asked a request in what 5A measured only for a rule's `ask`,
+an MCP server's form and a question (5A.3 rows 8 and 9).
+
+### 5B.1 Launch, handshake, turns
+
+| What | The adapter | Rests on |
+|---|---|---|
+| The command | `<harness_path> -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --replay-user-messages --permission-prompt-tool stdio --permission-mode auto`, then `--model <m>` when the launch names one. A start: `--append-system-prompt <the guide's text>` (when the launch has a guide) and `--session-id <id>`. A resume: `--resume <launch.resume>` alone: no guide argument (s3: a changed one is sent nowhere) and no `--session-id` (f2: it needs `--fork-session` with `--resume`). The mode is `auto` always, with no per-project setting (the user's decision) | 5A.3 rows 1, 2, 17 |
+| What `command` removes | Nothing (`remove` is empty). The CLI replaces each of the five per-session names it inherits with its own (f4: started with another session's values, the turn completed); the 22 names s10 found in the tool's shell are the CLI's own additions, not inherited; 2.4's four `WORKRIVER_*` and `PATH` must reach the tool's shell, and do (s10). There is nothing whose removal a measurement asks for | 5A.3 row 1 |
+| The session id | At a start a new UUID (`uuid::Uuid::now_v7`, the crate and feature already in the lock), made once with the adapter; at a resume `launch.resume`. The CLI refuses an id that is no UUID (f2) | 5A.3 row 2 |
+| `begin`, "up" | `begin` writes `initialize` (`control_request`, the id `wr-<n>` of ours). Its success answer is "up", before any input (f1): the session given, the version `claude_code_version`, the guide's hash at a start (none at a resume), and the model: the `resolvedModel` of the handshake's `models` entry whose `value` is the launch's model; with no model in the launch, `default`'s; a model no entry names (a full name) as the launch gives it. `system/init` is read for nothing: it comes only with an input. **An error answer** (`ControlErrorResponse {subtype: "error", request_id, error}` of the vendor's schema, `@anthropic-ai/claude-agent-sdk` 0.3.337, quoted in `wire.rs`; never seen) is `Failed` with its `error` as the reason | 5A.3 row 2; 5A.4 item 4 |
+| A prompt | One `user` frame `{type: "user", uuid, session_id: "", parent_tool_use_id: null, message: {role: "user", content}, priority: "later"}`: a new UUID for each write, kept with its entry until its turn starts; when the core asks (5.1's table, third row), the guide's text, a blank line, then the text. `later` gives it a turn of its own when one runs (s7: never into a running turn, 5.3) | 5A.3 rows 3, 17 |
+| The turn begun | At `command_lifecycle` `state: "started"` whose `command_uuid` is a write of ours: `TurnStarted` of a name of the adapter's own (`c1`, `c2`, ... for the adapter's life) and the message's `Echo` with it. Not at the replay echo (`user` with `isReplay`), which gives nothing: the turn starts before the model is asked (f6), and a stop then ends it before the model replies, with no echo ever (s5). `queued` and `completed`, and a lifecycle of a UUID not ours, give nothing | 5A.3 rows 3, 4, 11 |
+| A turn the CLI starts by itself (s9: a background command ending after the answer) | Opens nothing: no prompt of ours names it, and its first frame is not pinned. Its `result` finds no turn of ours open and gives nothing; its frames are rows as any. **The manager's decision (N3.1)**: accepted as it is; the agent shows idle while that turn runs, what it writes is in the agent's output, no message counts it as its effect. A span for it waits for a case that pins its first frame | 5A.3 row 4 |
+| The model's first output | `ModelOutput` at a `content_block_start` while a turn of ours is open: the message's evidence (5.2). Every block's start comes before its `assistant` frame (s1), and the line always has `--include-partial-messages`: one source. An `assistant` frame with `error` is never output (5B.3) | 5A.3 rows 4, 5 |
+| A stop | `interrupt` (`control_request`); its receipt (`{still_queued: []}`) gives nothing. The turn's end is its `result` (5.2) | 5A.3 row 11 |
+| The turn's end | The `result` ends the turn of ours that is open. `how`: `Interrupted` when it is `error_during_execution` after our interrupt in that turn (s5); `Failed` when `is_error` (s6: `subtype: "success"` with `is_error` on a failed call; sa: `auto` unable to check an action), with a shown `notice` of its `errors`, one a line, when it has any; else `Completed`. Its `result` field is not said: on a failed call it repeats the CLI's message, which is a notice already (5B.3; P5: `errors` null, the words once). `usage`: `{usage, modelUsage, total_cost_usd}` as they came. A `result` with no turn of ours open gives nothing | 5A.3 rows 6, 12, 14 |
+| Compaction | `system` `compact_boundary`: `Compacted` | 5A.3 row 15 |
+| `leave` | The trait's default: nothing written; the closed input, then the host's TERM and KILL (6.1). A command Claude runs is in a session of its own and can outlive the CLI: the close follows the host's rule as it stands (the user's decision); nothing is added | 5A.3 row 16 |
+
+**5.6's three answers, for Claude.** A message begun and not yet started (its `started` not
+read) is begun, never written again (delivery.md R5); the CLI does not run a UUID again
+(s2). The guide: at a resume it is never an argument; the core's table (5.1) puts it before
+the next prompt. A turn's end is only its `result`: a crash before it leaves the message as
+5.6 says for every harness.
+
+### 5B.2 A resume only of a session a message was begun in
+
+A session that took no input leaves no file, and its resume fails before the handshake
+(f2). The adapter does no I/O and cannot know; the sidecar does, from its own file:
+`file::load` gives `Loaded.fresh` when the session asked for was started by a generation of
+this file (its `launch` row names it) and no generation whose `launch` row names it wrote a
+`prompt` row. Then `host::resumable` clears the launch's `resume` before the core and the
+adapter are made from it: a new session starts and `launch` says `resumed: false`, as
+5.1's fall back; the agent's row takes the session the sidecar reports, as at every start.
+It holds for every harness (for Codex an empty thread is then not resumed either: nothing is
+lost). A session no `launch` row of this file names (a manager's session
+moved here) is resumed as before and, when its file is not on this machine, fails with
+Claude's words; the user starts the agent anew. Left: a message begun whose prompt the CLI
+never read (it died first) makes a session that fails the same way at each start, until the
+user starts the agent anew.
+
+### 5B.3 Items
+
+An item is one content block, named `<message id>:<index>` (`message_start`'s `message.id`,
+the block event's `index`).
+
+- **Deltas**: `content_block_delta`: `Streamed`, and a `delta` row `{item, text}` of
+  `text_delta`'s `text`, `thinking_delta`'s `thinking` or `input_json_delta`'s
+  `partial_json`; a delta keeps no frame (4.1). A block's deltas join to its `assistant`
+  frame's text (s1, l1).
+- **Blocks**: each `assistant` frame holds the block that is open (s1): `text` a `message`
+  row, `thinking` a `reasoning` row, `tool_use` a `tool` row `{item, call: the block's id,
+  tool, phase: "started", title: the tool's name, input}`. The kind of `tool` by the name:
+  `Bash` `command`; `Edit`, `Write`, `NotebookEdit` `file`; `WebSearch`, `WebFetch` `web`;
+  `mcp__*` `mcp`; any other `other`.
+- **A tool's result**: a `user` frame that is not a replay, with `tool_result` blocks: a
+  `tool` row `{item, call, tool, phase: "completed", output, error: is_error}` per block, by
+  its `tool_use_id`.
+- **A sub-agent**: a frame's `parent_tool_use_id` (or `agent_id`) is the row's `source`
+  (the vendor's schema).
+- **A failed call** (s6, P5): an `assistant` frame with `error` is the CLI's message, not
+  the model's: a shown `notice` of its text (level `error`), never `ModelOutput` and no
+  `message` row.
+- **Read for nothing**, each kept as its frame's row: `system` `init`, `status`,
+  `thinking_tokens`, `informational`, `api_retry`; `stream_event` `content_block_stop`,
+  `message_delta`, `message_stop`; `rate_limit_event`; the receipts of `interrupt`.
+- **What the adapter does not know**: any other frame, type or subtype is an `other` row
+  `{native: the frame}`; a line that is not JSON is one with its text.
+
+### 5B.4 No "cannot be used now"
+
+The adapter never gives `Unusable` and `ask` is `false` for every reason. A subscription's
+limit and an expired sign-in are an ordinary failed message (the user's decision). **The
+manager's decision (N3.1)** applies the same to the errors under an API key (s6: a rate
+limit, a refused key, overloaded): the message ends not done with Claude's words, its
+sender is told once, nothing is tried again by itself, and no wait for quota is shown for
+Claude. 8.2's note, the minute's look and `hello.unusable` stay Codex's.
+
+### 5B.5 What N3.1 changed in what the user sees
+
+1. A stop while Claude waits for the model's first words takes effect at once (5B.1, the
+   turn begun).
+2. A message never joins a turn already running (`later`).
+3. A turn Claude starts by itself shows the agent idle (5B.1; the manager's decision).
+4. Claude's errors are never "cannot be used now" (5B.4; the manager's decision).
+5. An agent that never got a message, started again, gets a new conversation; one whose
+   conversation is not on this machine is resumed as before (5B.2).
+6. A turn Claude marks as an error is a failed turn with Claude's words, also when the model
+   answered in it (its message still took effect).
+7. A Claude agent that meets an approval or a question waits for N3.2: nobody can answer
+   it before. No product start runs an adapter before the cutover.
+
+### 5B.6 The evidence
+
+- **Lines** (`tests/claude.rs`): the adapter and the real core a step at a time, each line
+  in a shape a checked point of 5A showed, or the vendor's schema where its case says so.
+  Evidence of the adapter's rule, never of Claude.
+- **Real, the product** (`tests/claude/product.rs`, `p1` to `p6`, ignored, run by name with
+  `CLAUDE_BIN`): the adapter from the table and the real core over a real file, made in the
+  host's order (`Rig::hosted`), on the real binary's pipes, against the stand-in, under the
+  rule of 5A.2 with a temporary `HOME` and `CLAUDE_CONFIG_DIR`. Their verdicts are in
+  `V2_1_340`, every point with counter rows in `every_case_can_fail`. On 2.1.340, all found:
+  p1 one message of three blocks (up, the turn's end and usage, one effect, three items,
+  the deltas); p2 a stop before the model replies and one while a block streams; p3 a resume
+  (the command, "up" resumed, the conversation reaches the model); p4 a session never given a
+  message is not resumed (5B.2); p5 a failed call (529, overloaded): a failed turn, no
+  output, the CLI's words once; p6 `auto` unable to check an action: a failed turn with
+  Claude's words, no request.
 
 ## 6. Close, sweep and leftovers
 
@@ -2896,16 +3013,16 @@ nothing else:
 |---|---|
 | An approval arrives after `result`; a turn starts with no prompt; an empty result comes while input closes | Turns are spans (4.5); several requests open at once; a harness turn that ends with nothing in it changes nothing |
 | An interrupt's receipt succeeds though the turn had finished | A stop is `effect` when the interrupt was written or the turn has ended; nothing is said of whether it stopped the turn |
-| A span can hold only open requests, with no harness turn (the approval after `result`) | A stop is the adapter's to carry out (4.5): the core never assumes a harness turn to interrupt. For Claude: refuse the open requests |
+| A span can hold only open requests, with no harness turn (the approval after `result`) | A stop is the adapter's to carry out (4.5): the core never assumes a harness turn to interrupt. For Claude: refuse the open requests. **N3.1 (5B): not taken; it contradicts 4.5 (a stop of a span that holds requests only stays to do). N3.2 decides** |
 | Options a person reads | A known option travels as its id and the page writes the text (3.3); the adapter makes no text of the interface |
-| A single classifier refusal has no request; the third in a row is one | `notice` with `show`: S8 and X9's message. A request is a request, whatever its reason (`why_kind`) |
+| A single classifier refusal has no request; the third in a row is one | `notice` with `show`: S8 and X9's message. A request is a request, whatever its reason (`why_kind`). **N0's, 2.1.329 to 2.1.332; not seen on 2.1.340 (5A.3 row 8, l2): N3.2's** |
 | Tool children are not in `claude`'s group; MCP servers are | The close is the snapshot (parent, session, the marker), then the normal exit, the group, and what is tied (6.1). Which of the ties holds a harness's processes is each adapter's to measure: for Codex the tool shell is tied by its parent alone |
 | The model asks the user a question (`AskUserQuestion`) | A request of kind `question` with the flat `form` of 5.5; the card is the same |
 | A single classifier refusal has no request (above) | If Claude offers a way to allow one retry, it is a request that holds nothing, with a time limit, as Codex's `denied` (4.5, 5.5); if not, the `notice` stands. **The probe ahead of N3 found none in the two places it looked** (the CLI's help and the handshake's capabilities; an API key, 2.1.336; 10.1, row 9) |
 | The user's login-shell PATH decides whether hooks and MCP servers work | 2.1, 2.4. The probe ahead of N3 saw four hooks find an executable on the login shell's PATH (10.1, row 11); its MCP servers were started by an absolute path, so it shows nothing of the PATH for them |
 | Resume is an argument (`--resume`) | `command` sees `launch.resume` |
 | The handshake cannot show that approvals, stop or resume work | Nothing is refused at the handshake; the behaviour test is N3's |
-| `rate_limit_event` | `Unusable`, where it says the limit is met. It gives no `Usable`: the note ends by a read or by the model's first output (8.2) |
+| `rate_limit_event` | `Unusable`, where it says the limit is met. It gives no `Usable`: the note ends by a read or by the model's first output (8.2). **Superseded (5B.4)**: Claude gives no `Unusable`; `rate_limit_event` is read for nothing (never measured, 5A.5) |
 | A sub-agent's frames carry `agent_id` | `source` on any event |
 
 N3 must give 5.6's three answers for Claude. Whether a harness deduplicates prompts by
@@ -2920,7 +3037,7 @@ probe ahead of N3 measured something of a question, the row says so and 10.1 has
 | Question | Why |
 |---|---|
 | Claude's interrupt names no turn. When the sidecar's view lags, it can hit the next turn Claude started by itself. What is reported then? **Measured (10.1, row 4): four interrupts had a receipt; no field naming a turn was found at the top level of three requests, and the top-level fields of the main `result` whose name holds "turn" were counts. The fields were picked by name. Open** | A stop's delivery claims no turn's end: it is done at the interrupt's write (4.5) |
-| A new Claude session's id may not be known before its first turn. How is `session` given at "up"? (Claude takes a `--session-id` of the caller's choosing.) **Measured (10.1, row 7): in two starts left 2 s without an input, the id the caller chose was in no frame. Open, with what shows that a resume took** | X11 completes a launch on the first `state` with the session; "up" must not have to wait for a turn |
+| A new Claude session's id may not be known before its first turn. How is `session` given at "up"? (Claude takes a `--session-id` of the caller's choosing.) **Measured (10.1, row 7): in two starts left 2 s without an input, the id the caller chose was in no frame. Open, with what shows that a resume took. Answered (5B.1): `--session-id` of ours, and "up" is the handshake's answer** | X11 completes a launch on the first `state` with the session; "up" must not have to wait for a turn |
 | What completes an answer's exchange, what says that a request is over, and what refuses an answer's write (5.5, for Claude). **Measured (10.1, row 5): a tool result that names the tool use came for a command that was not allowed; a cancellation carried the request's id. Open** | The same rule: the harness's own word that the request is over, and nothing concluded about what it did with an answer (the decision of 2026-12-06 on answers) |
 | How the guide reaches a resumed session (5.1's table, for Claude). **Measured (10.1, row 8): in three resumes the answers did not follow a guide given with the resume. Open** | A resumed session may hold an old guide |
 | Which of Claude's errors mean that it cannot be used now, and whether it has a read for any of them (8.2). **Not tested** (10.1) | The note, the once-a-minute look and `hello.unusable` are the core's; the reason and the read are the adapter's |
