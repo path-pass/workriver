@@ -1316,3 +1316,34 @@ fn a_looks_ids_do_not_depend_on_its_batches() {
     let of = |at: &Runner| look(at, &[], std::slice::from_ref(&repo)).unwrap().trees.remove(0).expect("a look");
     assert_eq!(of(&cut), of(&whole));
 }
+
+/// A stand-in whose `PATH` starts with a folder holding `tool`, a script of `body`.
+fn with_tool(dir: &Path, cwd: &Path, tool: &str, body: &str) -> Runner {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join(tool), format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(bin.join(tool), std::fs::Permissions::from_mode(0o755)).unwrap();
+    stand_in_shell(dir, cwd, None, &format!("PATH='{}':\"$PATH\" /bin/sh -c", bin.display()))
+}
+
+/// A symlink's id in the look is git's (where it points, exactly); a readlink that fails, or a
+/// file gone between the listing and the reading, fails the work tree's look.
+#[test]
+fn a_look_that_cannot_read_a_file_fails_its_tree() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("w t");
+    repo_on_f(&repo);
+    std::os::unix::fs::symlink("a.txt\n", repo.join("to a")).unwrap();
+    write(&repo, "soon gone", "x");
+    let of = |at: &Runner| look(at, &[], std::slice::from_ref(&repo)).unwrap().trees.remove(0);
+    let at = stand_in(tmp.path(), tmp.path(), None);
+    assert!(of(&at).expect("a look").agrees(&live_in(&at, &repo).unwrap()), "a symlink's id is git's");
+    let failing = tmp.path().join("readlink fails");
+    let at = with_tool(&failing, tmp.path(), "readlink", "exit 1");
+    assert_eq!(of(&at), None, "readlink failed");
+    let gone = tmp.path().join("file gone");
+    let xargs = String::from_utf8(std::process::Command::new("sh").args(["-c", "command -v xargs"]).output().unwrap().stdout).unwrap();
+    let at = with_tool(&gone, tmp.path(), "xargs", &format!("rm -f '{}'\nexec {} \"$@\"", repo.join("soon gone").display(), xargs.trim()));
+    assert_eq!(of(&at), None, "a file gone after the listing");
+}
