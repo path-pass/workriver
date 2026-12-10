@@ -1467,3 +1467,31 @@ fn a_file_named_dash_over_the_bound_is_over_it_with_gnu_stat() {
     let seen = look(&at, &[], std::slice::from_ref(&repo)).unwrap().trees.remove(0).expect("a look");
     assert!(seen.agrees(&live_in(&at, &repo).unwrap()), "named only by the read, over the bound by the look");
 }
+
+/// The look lists a work tree's changes once and its untracked files once, as a read does: one
+/// `git diff`, which may clean a file to compare it, no more often than the read's.
+#[test]
+fn the_look_lists_a_work_tree_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("w t");
+    repo_on_f(&repo);
+    write(&repo, "a.txt", "two\n");
+    write(&repo, ":odd D", "x");
+    std::fs::remove_file(repo.join("a.txt")).unwrap();
+    write(&repo, "b.txt", "b\n");
+    sh(&repo, &["add", "b.txt"]);
+    write(&repo, "b.txt", "bb\n");
+    let calls = tmp.path().join("calls");
+    let git = String::from_utf8(std::process::Command::new("sh").args(["-c", "command -v git"]).output().unwrap().stdout).unwrap();
+    let at = with_tool(&tmp.path().join("git logs"), tmp.path(), "git", &format!("printf '%s\\n' \"$*\" >>'{}'\nexec {} \"$@\"", calls.display(), git.trim()));
+    let seen = look(&at, &[], std::slice::from_ref(&repo)).unwrap().trees.remove(0).expect("a look");
+    let calls = std::fs::read_to_string(&calls).unwrap();
+    let count = |w: &str| calls.lines().filter(|l| l.contains(w)).count();
+    assert_eq!((count(" diff "), count(" ls-files ")), (1, 1), "{calls}");
+    assert!(seen.agrees(&live_in(&Runner::Local, &repo).unwrap()));
+    // A batch of the changes' listing cut inside a pair (here every 3 items, where long paths
+    // would cut it): no look of the work tree.
+    let xargs = String::from_utf8(std::process::Command::new("sh").args(["-c", "command -v xargs"]).output().unwrap().stdout).unwrap();
+    let at = with_tool(&tmp.path().join("cut"), tmp.path(), "xargs", &format!("for a do shift; [ \"$a\" = 200 ] && a=3; set -- \"$@\" \"$a\"; done\nexec {} \"$@\"", xargs.trim()));
+    assert_eq!(look(&at, &[], std::slice::from_ref(&repo)).unwrap().trees[0], None);
+}

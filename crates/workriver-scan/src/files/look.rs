@@ -16,7 +16,11 @@ use crate::*;
 /// and its HEAD, for each work tree its HEAD, its `diff HEAD --raw`, its untracked files and
 /// what each changed or untracked file holds (`ids`), each as a section: the command's exit
 /// code and its output's length in bytes on a line, then the output; then `end`.
-/// `ids` gives, in git's order, for each changed or untracked file a mark, a line break, its
+/// `ids` works from those two listings (git lists a work tree once a look, as a read does; its
+/// `diff` may clean a file to compare it, never more often than a read's), and gives, for each
+/// untracked file, then each changed one not deleted (its path from `--raw -z`, read in pairs,
+/// 100 a batch: a batch cut short inside a pair, where paths are very long, fails the section),
+/// a mark, a line break, its
 /// path and a NUL: the mark `F` for a regular file, `S` for one over the text bound (its size,
 /// from `stat` given `./` and the name, as GNU's takes a bare `-` for its stdin, says so: a read names it only, whatever it holds, so it is not hashed), `L` and
 /// the id git gives where a symlink points, `-` for a folder (a submodule's); a file it cannot read (gone since the listing, a
@@ -37,12 +41,17 @@ trap 'rm -f -- "$t" "$n"' EXIT
 r=$(mktemp) || exit 1
 readonly r
 trap 'rm -f -- "$t" "$n" "$r"' EXIT
+u=$(mktemp) || exit 1
+readonly u
+trap 'rm -f -- "$t" "$n" "$r" "$u"' EXIT
 g() { git --no-optional-locks "$@"; }
-sec() { "$@" >"$t" 2>/dev/null </dev/null; c=$?; printf '%d %d\n' "$c" "$(($(wc -c <"$t")))"; cat "$t"; }
+put() { o=$1; shift; "$@" >"$o" 2>/dev/null </dev/null; c=$?; printf '%d %d\n' "$c" "$(($(wc -c <"$o")))"; cat "$o"; }
+sec() { put "$t" "$@"; }
 at() { case $1 in /*) d=$1 ;; *) d=./$1 ;; esac; }
 ids() (
+  [ "$2" -eq 0 ] || exit 1
   at "$1"
-  { g -C "$d" diff HEAD --no-renames --diff-filter=d -z --name-only && g -C "$d" ls-files --others --exclude-standard -z; } >"$n" || exit 1
+  xargs -0 -n 200 sh -c '[ $(($# % 2)) -eq 0 ] || exit 1; while [ $# -gt 1 ]; do case $1 in *D) ;; *) printf "%s\000" "$2" ;; esac; shift 2; done' sh <"$u" >>"$n" || exit 1
   [ -s "$n" ] || exit 0
   cd "$d" && : >"$r" || exit 1
   if stat -c %s -- . >/dev/null 2>&1; then z='stat -c %s --'; else z='stat -f %z --'; fi
@@ -62,9 +71,10 @@ while IFS= read -r l; do
     ;;
   T*)
     sec g -C "$d" rev-parse HEAD
-    sec g -C "$d" diff HEAD --no-renames -z --raw --no-abbrev
-    sec g -C "$d" ls-files --others --exclude-standard -z
-    sec ids "$w"
+    put "$u" g -C "$d" diff HEAD --no-renames -z --raw --no-abbrev
+    e=$c
+    put "$n" g -C "$d" ls-files --others --exclude-standard -z
+    sec ids "$w" $((e + c))
     ;;
   esac
 done
