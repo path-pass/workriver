@@ -25,6 +25,10 @@ libc = "0.2"
 # The `testing` module's rig makes its files in a temporary directory.
 tempfile = { version = "3", optional = true }
 
+# The Claude adapter's session id and each prompt's UUID (sidecar.md 5B.1, 5B.2): the version
+# and feature workriver-unit builds, so nothing is added to the lock.
+uuid = { version = "1.29.3", features = ["v7"] }
+
 # The harness's process group as the system lists it (sidecar.md 13: carried).
 [target.'cfg(target_os = "macos")'.dependencies]
 libproc = "0.15.0"
