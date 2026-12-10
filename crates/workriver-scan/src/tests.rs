@@ -1237,8 +1237,9 @@ fn a_look_crosses_a_csh_login_shell() {
     assert_eq!(here.trees, seen.trees, "the same as through sh");
 }
 
-/// A read of a work tree agrees with the look that saw the same files (a changed text, a binary
-/// file, a deleted one, untracked ones), and not with one of another state of it.
+/// A read of a work tree agrees with the look that saw the same files (a changed text, a deleted
+/// one, untracked ones), and not with one of another state of it, nor with one with a binary
+/// file.
 #[test]
 fn a_look_agrees_with_a_read_of_what_it_saw() {
     let tmp = tempfile::tempdir().unwrap();
@@ -1249,7 +1250,6 @@ fn a_look_agrees_with_a_read_of_what_it_saw() {
     sh(&repo, &["commit", "-q", "-m", "more"]);
     write(&repo, "a.txt", "two\n");
     std::fs::remove_file(repo.join("gone.txt")).unwrap();
-    std::fs::write(repo.join("data.bin"), b"a\0b\r\n").unwrap();
     write(&repo, "new\nline", "x");
     let at = stand_in(tmp.path(), tmp.path(), None);
     let of = |p: &Path| look(&at, &[], &[p.to_path_buf()]).unwrap().trees.remove(0).expect("a look");
@@ -1260,8 +1260,8 @@ fn a_look_agrees_with_a_read_of_what_it_saw() {
     assert!(!of(&repo).agrees(&read), "the text changed since the read");
     assert!(!seen.agrees(&live_in(&at, &repo).unwrap()), "read after it changed");
     write(&repo, "a.txt", "two\n");
-    std::fs::write(repo.join("data.bin"), b"a\0c\r\n").unwrap();
-    assert!(!of(&repo).agrees(&read), "the binary file changed since the read");
+    std::fs::write(repo.join("data.bin"), b"a\0b\r\n").unwrap();
+    assert!(!of(&repo).agrees(&live_in(&at, &repo).unwrap()), "a binary file");
 }
 
 /// Untracked files cost the look's shell steps in proportion to their number: twice the files,

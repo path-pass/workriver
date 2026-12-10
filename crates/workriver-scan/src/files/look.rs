@@ -125,8 +125,8 @@ pub struct TreeLook(Vec<Vec<u8>>);
 impl TreeLook {
     /// Whether `files`, a read of this work tree (`live_in`), is what this look saw, worked out
     /// from what was read: the same files with the same git entries, and each file's id as git
-    /// would give what was read of it (its text, or a symlink's; a binary file's id as read),
-    /// the look's. A read that changed under it (a file A, B, then A again) does not agree, nor
+    /// would give what was read of it (its text, or a symlink's), the look's; a read with a
+    /// binary file never agrees. A read that changed under it (a file A, B, then A again) does not agree, nor
     /// does a text file that git's filters change (its look's id is not its bytes'): such a work
     /// tree is read every round.
     pub fn agrees(&self, files: &[FileChange]) -> bool {
@@ -145,11 +145,12 @@ impl TreeLook {
                 let Some((status, modes, before_id)) = seen.get(&f.path) else { return false };
                 let entries = *status == f.status && modes[0] == f.before_mode && modes[1] == f.after_mode && *before_id == f.before_id;
                 let mark = marks.get(&f.path);
+                // Never a binary file: it is shown by the id `git add` gives it, which filters
+                // change while its bytes do not, so its work tree is read every round.
                 entries
                     && match (mark, &f.after) {
                         (None, _) => f.after_mode == GONE,
                         (Some(Mark::File(id) | Mark::Link(id)), Some(text)) => blob_id(text.as_bytes(), id.len()).as_deref() == Some(id.as_str()),
-                        (Some(Mark::File(id)), None) => f.after_binary && f.after_id == *id,
                         // Named only, as a read gives a file over the text bound.
                         (Some(Mark::Over), None) => f.uncounted && !f.after_binary,
                         _ => false,

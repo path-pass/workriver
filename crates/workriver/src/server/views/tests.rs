@@ -1322,23 +1322,27 @@ fn a_file_read_between_two_equal_looks_is_not_kept_for_them() {
     assert_eq!(shared_after(&b.state, &mut fresh), now, "as read anew");
 }
 
-/// A binary file's id is the one `git add` would give it, which the repository's attributes
-/// change without its bytes changing: a change of them is seen at the next round.
+/// A work tree whose read holds a binary changed or untracked file is read every round: what
+/// it shows of that file is what a fresh read gives, also once the attributes that filter it
+/// change while its bytes do not.
 #[test]
-fn a_binary_files_id_follows_the_attributes() {
+fn a_work_tree_with_a_binary_file_is_read_every_round() {
     let mut b = on_box(1);
     std::fs::write(b.tree(1).join("data.bin"), b"a\0b\r\n").unwrap();
-    b.round();
-    b.round();
-    let (ssh, _, _, kept) = b.round();
-    assert_eq!(ssh, 1, "the binary file kept from the round before");
+    let anew = |b: &OnBox| {
+        let mut fresh = Cache::default();
+        (fresh.machines, fresh.remote_reads) = (b.cache.machines.clone(), true);
+        shared_after(&b.state, &mut fresh)
+    };
+    for round in 0..3 {
+        let (ssh, _, _, now) = b.round();
+        assert!(ssh > 1, "round {round}: read, not kept");
+        assert_eq!(anew(&b), now, "round {round}");
+    }
     std::fs::create_dir_all(b.repo.join(".git/info")).unwrap();
     std::fs::write(b.repo.join(".git/info/attributes"), "data.bin text\n").unwrap();
     let (_, _, _, now) = b.round();
-    let mut fresh = Cache::default();
-    (fresh.machines, fresh.remote_reads) = (b.cache.machines.clone(), true);
-    assert_ne!(now, kept, "the id changed");
-    assert_eq!(shared_after(&b.state, &mut fresh), now, "as read anew");
+    assert_eq!(anew(&b), now, "after the attributes changed");
 }
 
 /// A work tree with a file over the text bound is kept from round to round like any other: the
