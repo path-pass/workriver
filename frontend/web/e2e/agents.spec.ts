@@ -314,7 +314,7 @@ test('the waiting list: "N waiting" opens it unfolded, in the order of handling,
   for (const text of ['first of mine', 'second of mine']) expect((await d.api.post('/api/chat/post', { place: `intent:${i.id}`, to: `agent:${lead.id}`, text })).status).toBe(200)
   await openAgents(page, d, i)
   // "N waiting", or, while it is held, "N wait behind it".
-  await line(page, lead.id).locator('[data-waiting] button, [data-held] button').click()
+  await line(page, lead.id).locator('[data-waiting] button, [data-held] button:not([data-message-link])').click()
   await expect(page).toHaveURL(new RegExp(`agent=${lead.id}`))
   const list = page.locator('[data-waiting-list]')
   await expect(list.locator('li')).toHaveCount(before + 2)

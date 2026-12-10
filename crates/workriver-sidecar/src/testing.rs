@@ -1086,7 +1086,8 @@ pub mod program {
     /// named by `FAKE_RELEASE` exists, reading on meanwhile; then it says `started` and the
     /// echo and runs as `hold`: the window before the harness names its turn, decision 137),
     /// `released` (a turn that runs until the file `FAKE_RELEASE` exists, then the model says
-    /// something and it ends). When the file named by `FAKE_DOWN` exists it exits at once, before
+    /// something and it ends), `stream` (a reply streamed as 250 deltas of one item, one each
+    /// 20 ms, then it ends: what the page draws while a reply streams). When the file named by `FAKE_DOWN` exists it exits at once, before
     /// it is up; when the one named by `FAKE_MUTE` exists it never says it is up, and exits as
     /// soon as the `FAKE_DOWN` file appears.
     /// While the file named by `FAKE_LINGER` exists it outlives its input (at most 60 s), and it
@@ -1438,6 +1439,22 @@ pub mod program {
                                 let mut o = out.lock().unwrap();
                                 let _ = writeln!(o, "{}", json!({"t": "started", "turn": t}));
                                 let _ = writeln!(o, "{}", json!({"t": "echo", "id": id, "turn": t}));
+                                let _ = o.flush();
+                            });
+                        }
+                        "stream" => {
+                            say(json!({"t": "started", "turn": t}));
+                            say(json!({"t": "echo", "id": id, "turn": t}));
+                            let out = out.clone();
+                            std::thread::spawn(move || {
+                                for k in 0..250 {
+                                    std::thread::sleep(Duration::from_millis(20));
+                                    let mut o = out.lock().unwrap();
+                                    let _ = writeln!(o, "{}", json!({"t": "delta", "text": format!("word{k} ")}));
+                                    let _ = o.flush();
+                                }
+                                let mut o = out.lock().unwrap();
+                                let _ = writeln!(o, "{}", json!({"t": "ended", "turn": t, "how": "completed"}));
                                 let _ = o.flush();
                             });
                         }

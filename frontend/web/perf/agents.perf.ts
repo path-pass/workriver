@@ -6,10 +6,17 @@
 //   (`files`, R13) whose agent works in an intent: its project and intent are read with it.
 // - Item 12, 10 s of scrolling up that output from its end, older pages coming in on the way:
 //   every frame interval and every 1 s window starting at a frame; 3 warm-ups and 50 samples.
+//   A run's frames are rated only when its rows moved (the row at the top of the view is an
+//   older one at its end) and older pages came on the way: a scroll that moved nothing cannot
+//   meet a tier.
 // - Item 14, produced → shown: a message posted to an idle live agent whose harness replies
 //   (the fake harness's `reply`); from the `at` of the row that ends its turn, the sidecar's
 //   time of its write, to the frame in which that row is drawn (one machine: the page, the sidecar and the service
 //   share the clock); 3 warm-ups and 50 samples.
+// - While a reply streams (the review's item 4, no tier): the fake harness's `stream`, 250 deltas
+//   one each 20 ms, to an idle live agent whose output is open; per second, the frames in which
+//   the output's rows changed (its redraws) and their cost: the longest frame, the frames over
+//   1.5 frames, and the long tasks' time (Chromium names them); 3 replies.
 // A missed blocking tier fails the script; the aim is reported.
 import { expect, test, type Page } from '@playwright/test'
 import { idleShare, met, p95, report, samples, settledPage, stats, target, yearData, yearRequired } from './measure'
@@ -74,6 +81,13 @@ function scroll(page: Page) {
     const s = document.querySelector<HTMLElement>(sel)!
     const list = s.closest<HTMLElement>('[data-output-list]')!
     const held = Number(list.dataset.count)
+    // The row at the top of the view: the first drawn whose bottom is below the view's top.
+    const top = () => {
+      const edge = s.getBoundingClientRect().top
+      const b = [...s.querySelectorAll('[data-seq]')].find(x => x.getBoundingClientRect().bottom > edge)
+      return Number(b?.getAttribute('data-seq') ?? NaN)
+    }
+    const from = top()
     const ends: number[] = []
     const t0 = performance.now()
     await new Promise<void>(ok => {
@@ -93,23 +107,32 @@ function scroll(page: Page) {
       if (start + 1000 > ends[ends.length - 1]!) break
       fewest = Math.min(fewest, ends.filter(x => x > start && x <= start + 1000).length)
     }
-    return { longest: Math.max(...frames), over17: frames.filter(f => f > 17.5).length, over25: frames.filter(f => f > 25).length, fewest, came: Number(list.dataset.count) - held }
+    return { longest: Math.max(...frames), over17: frames.filter(f => f > 17.5).length, over25: frames.filter(f => f > 25).length, fewest, came: Number(list.dataset.count) - held, from, to: top() }
   }, scroller)
 }
 
 test('item 12 on the longest output: 10 s of scrolling up from its end', async ({ page, browserName }) => {
   test.setTimeout(30 * 60_000)
-  const runs: Awaited<ReturnType<typeof scroll>>[] = []
+  const runs: (Awaited<ReturnType<typeof scroll>> & { older: number })[] = []
+  // The older pages the page was answered, run by run.
+  let older = 0
+  page.on('response', r => {
+    const u = new URL(r.url())
+    if (u.pathname === `/api/agents/${long.agent.id}/output` && u.searchParams.has('before') && r.ok()) older++
+  })
   await samples(50, async k => {
     await output(page, long.agent)
+    older = 0
     const r = await scroll(page)
-    if (k >= 3) runs.push(r)
+    if (k >= 3) runs.push({ ...r, older })
     // Away, so that the next opens anew.
     await page.goto(`${new URL(page.url()).origin}/p/${long.agent.project}`)
     return r.longest
   })
   const fewest = Math.min(...runs.map(r => r.fewest))
   const longest = Math.max(...runs.map(r => r.longest))
+  // Rows moved: the row at the top at the end is older than the one at the start; older pages came.
+  const still = runs.filter(r => !(r.to < r.from) || r.older === 0)
   report({
     item: '12 on the longest output (10 s of scrolling up)',
     browser: browserName,
@@ -117,15 +140,18 @@ test('item 12 on the longest output: 10 s of scrolling up from its end', async (
     output_bytes: long.bytes,
     samples: runs.length,
     blocks_read_on_the_way: stats(runs.map(r => r.came)),
+    older_pages_on_the_way: stats(runs.map(r => r.older)),
+    rows_moved: { runs: runs.length - still.length, of: runs.length, first: runs[0] && { top_at_start: runs[0].from, top_at_end: runs[0].to } },
     longest_frame_ms: stats(runs.map(r => r.longest)),
     fewest_frames_in_1s: stats(runs.map(r => r.fewest)),
     frames_over_17_5ms: stats(runs.map(r => r.over17)),
     frames_over_25ms: stats(runs.map(r => r.over25)),
     worst: { fewest_frames_in_1s: fewest, longest_frame_ms: Math.round(longest * 10) / 10 },
     tiers: { aim: 'no dropped frame', blocking: 'never under 30 fps over any 1 s window; no frame over 100 ms' },
-    met: !fullYear ? 'not measured' : fewest >= 30 && longest <= 100 ? (runs.every(r => r.over25 === 0) ? 'aim (no interval over 1.5 frames)' : 'blocking') : 'missed',
+    met: !fullYear ? 'not measured' : still.length > 0 ? 'not rated: rows did not move' : fewest >= 30 && longest <= 100 ? (runs.every(r => r.over25 === 0) ? 'aim (no interval over 1.5 frames)' : 'blocking') : 'missed',
   })
   test.skip(!fullYear, yearRequired)
+  expect(still, 'every run moved its rows and read older pages on the way').toEqual([])
   expect(fewest).toBeGreaterThanOrEqual(30)
   expect(longest).toBeLessThanOrEqual(100)
 })
@@ -202,4 +228,66 @@ test('idle CPU on the agents view with the longest output open (decision 148, We
   report({ item: 'idle CPU (decision 148): the agents view, an output open', browser: 'webkit', data: t.data, percent_of_one_core: r.share, requests_while_idle: requests, ...r })
   test.skip(!fullYear, yearRequired)
   expect(r.share).toBeLessThanOrEqual(1)
+})
+
+test('while a reply streams: the output’s redraws per second and their cost (no tier)', async ({ page, browserName }) => {
+  test.setTimeout(15 * 60_000)
+  const a = await idleAgent()
+  await output(page, a)
+  const runs: { seconds: number; redraws_per_s: number; frames: number; longest_frame_ms: number; frames_over_25ms: number; long_tasks_ms: number | null; deltas_drawn: number }[] = []
+  for (let k = 0; k < 3; k++) {
+    const watched = page.evaluate(
+      sel =>
+        new Promise<(typeof runs)[number]>(ok => {
+          const list = document.querySelector<HTMLElement>(sel)!
+          let changed = false
+          new MutationObserver(() => (changed = true)).observe(list, { subtree: true, childList: true, characterData: true })
+          let long: number | null = null
+          if (PerformanceObserver.supportedEntryTypes.includes('longtask')) {
+            long = 0
+            new PerformanceObserver(l => l.getEntries().forEach(e => (long! += e.duration))).observe({ type: 'longtask' })
+          }
+          // The words of this reply: of the text blocks that were not there when it was asked.
+          const seen = new Set([...list.querySelectorAll('[data-seq]')].map(b => b.getAttribute('data-seq')))
+          const text = () => [...list.querySelectorAll('[data-block="text"]')].filter(b => !seen.has(b.getAttribute('data-seq'))).map(b => b.textContent ?? '').join(' ')
+          const words = () => (text().match(/word\d+/g) ?? []).length
+          const before = 0
+          let first: number | null = null
+          let last = 0
+          let redraws = 0
+          const ends: number[] = []
+          const look = (now: number) => {
+            if (first === null && words() > before) first = now
+            if (first !== null) {
+              ends.push(now)
+              if (changed) redraws++
+            }
+            changed = false
+            // The stream's end: its 250th word drawn, or 60 s.
+            if (words() - before >= 250 || (first !== null && now - first > 60_000)) {
+              last = now
+              const frames = ends.map((e, i) => (i === 0 ? 0 : e - ends[i - 1]!))
+              const seconds = (last - first!) / 1000
+              return ok({
+                seconds: Math.round(seconds * 10) / 10,
+                redraws_per_s: Math.round((redraws / seconds) * 10) / 10,
+                frames: ends.length,
+                longest_frame_ms: Math.round(Math.max(...frames) * 10) / 10,
+                frames_over_25ms: frames.filter(f => f > 25).length,
+                long_tasks_ms: long === null ? null : Math.round(long),
+                deltas_drawn: words() - before,
+              })
+            }
+            requestAnimationFrame(look)
+          }
+          requestAnimationFrame(look)
+        }),
+      '[data-output-list]',
+    )
+    const posted = await t.d.api.post('/api/chat/post', { place: `intent:${a.intent}`, to: `agent:${a.id}`, text: `sample ${k}: stream` })
+    expect(posted.status).toBe(200)
+    runs.push(await watched)
+    await expect.poll(async () => ((await t.d.api.get(`/api/agents/${a.id}`)).agent as Agent).situation.row, { timeout: 60_000 }).toBe(15)
+  }
+  report({ item: 'while a reply streams (250 deltas, one each 20 ms): redraws per second and their cost', browser: browserName, data: t.data, agent: a.name, runs, met: 'no tier' })
 })
