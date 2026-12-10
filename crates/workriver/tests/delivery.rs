@@ -590,3 +590,46 @@ fn a_task_marked_blind_that_is_not_a_review_is_a_fault() {
     let r = blind_of(&k, &reviewer);
     assert!(r.is_err(), "a blind task is a review that is blind: {r:?}");
 }
+
+/// The card of what the user sent and did not get through (page.md 8.1) is drawn by its
+/// record: the thing's kind and how it ended in section 9's words, by the one function a
+/// message's delivery has, and for an answer the card of the request it answered. It is R24's
+/// part, the user's alone: absent for anyone else who reads the notice.
+#[test]
+fn a_notice_of_what_did_not_get_through_says_what_it_was_and_how_it_ended_to_the_user_alone() {
+    use workriver::views::said::Word;
+    let k = Keeper::new();
+    let c = k.crew();
+    let m = k.post(&c, Who::Human, Recipient::Agent(c.x.id.clone()), "a message");
+    state(&k, &c.x.id, &msg_id(&m, &Recipient::Agent(c.x.id.clone())), State::NotDone, Some(reason::REFUSED), None);
+    let stop = order(&k, &new(&c.x.id, Order::Stop { turn: 4 }, Sender::User));
+    state(&k, &c.x.id, &id_of(&stop), State::NotDone, Some(reason::TURN_ENDED), None);
+    let answer = k.w.n.answer(&c.x.id, 1, 9, "accept");
+    state(&k, &c.x.id, &order_id(&answer), State::NotDone, Some(reason::REQUEST_ENDED), None);
+    let card = k.w.n.b.read(|v| Ok::<_, Fault>(workriver::inputs::card_of(k.w.n.b, v, &answer)?)).unwrap();
+    let notices = failed_notices(&k);
+    assert_eq!(notices.len(), 3, "{notices:?}");
+    let place = workriver_chat::Place::main(workriver_chat::Channel::Intent(c.team.intent.clone()));
+    let read = |caller: &node::Calling| {
+        k.w.n.b
+            .read(|v| {
+                let scope = workriver::access::chat::scope(&caller.principal(v)?)?;
+                let page = k.w.n.chat.read(v, &scope, place.clone(), None, 50).unwrap();
+                workriver::views::messages(k.w.n.b, v, k.w.n.others, caller, page.messages)
+            })
+            .unwrap()
+            .items
+    };
+    let mine = read(&k.w.user);
+    let failed = |thing: &ThingId| mine.iter().find(|p| p.message.record.as_ref().is_some_and(|r| r.kind == "delivery_failed" && r.id == thing.as_str())).unwrap_or_else(|| panic!("the notice of {thing}")).failed.clone().expect("the user's part");
+    let of = |thing: &ThingId| {
+        let f = failed(thing);
+        (f.said.kind, f.said.word, f.said.reason, f.said.agent, f.card)
+    };
+    assert_eq!(of(&thing(&m)), (Kind::Message, Word::DidNotTakeEffect, Some(reason::REFUSED.into()), c.x.id.clone(), None));
+    assert_eq!(of(&stop.thing), (Kind::Stop, Word::NotDeliveredEnded, Some(reason::TURN_ENDED.into()), c.x.id.clone(), None));
+    assert_eq!(of(&answer), (Kind::Answer, Word::NotDeliveredEnded, Some(reason::REQUEST_ENDED.into()), c.x.id.clone(), Some(card)));
+    // Nobody else reads it: the teamlead reads the channel and none of these parts.
+    let theirs = read(&k.w.n.caller_of(&c.team.lead));
+    assert!(theirs.iter().filter(|p| p.message.record.as_ref().is_some_and(|r| r.kind == "delivery_failed")).all(|p| p.failed.is_none()), "R24 is the user's");
+}

@@ -261,6 +261,18 @@ pub struct MessageParts {
     pub todo: Option<Todo>,
     pub approval: Option<ApprovalParts>,
     pub delivery: Option<said::Said>,
+    /// The notice of what the user sent and did not get through (`delivery_failed`), R24's
+    /// part: how it ended, and what it was.
+    pub failed: Option<Failed>,
+}
+
+/// What a notice of a delivery that did not get through shows (page.md 8.1): the thing's
+/// delivery in section 9's words (its kind, its agent, the word, the reason), and for an answer
+/// the card of the request it answered, where the page leads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Failed {
+    pub said: said::Said,
+    pub card: Option<MessageId>,
 }
 
 /// A task by R7 (R8), and a gate's answers with their receipts as R24's part: the user's
@@ -287,6 +299,7 @@ pub struct Messages {
 pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, c: &Caller<'_, Sqlite>, messages: Vec<Message>) -> Result<Messages, Error> {
     let names = names::of_texts(b, view, c, messages.iter().map(|m| m.text.as_str()))?;
     let said = deliveries(b, view, c, &messages)?;
+    let failed = failures(b, view, c, &messages)?;
     let files = files::of_messages(b, view, &messages.iter().map(|m| m.id.clone()).collect::<Vec<_>>())?;
     let items = messages
         .into_iter()
@@ -312,12 +325,49 @@ pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, 
             };
             // A message named twice is answered twice, each whole.
             let delivery = said.get(message.id.as_str()).cloned();
+            let failed = failed.get(message.id.as_str()).cloned();
             // A message named twice is answered twice, each with its files.
             let attachments = files.get(&message.id).cloned().unwrap_or_default();
-            Ok(MessageParts { message, attachments, task, todo, approval, delivery })
+            Ok(MessageParts { message, attachments, task, todo, approval, delivery, failed })
         })
         .collect::<Result<_, Error>>()?;
     Ok(Messages { items, names })
+}
+
+/// R24, the user's alone: for each of these messages that is a notice of a delivery that did
+/// not get through (`delivery_failed`, whose record names the thing), what that delivery says
+/// and what it was, by message id; nothing for anyone else. One read of the rows.
+fn failures(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, messages: &[Message]) -> Result<BTreeMap<String, Failed>, Error> {
+    let notices: Vec<(&Message, ThingId)> = messages
+        .iter()
+        .filter_map(|m| m.record.as_ref().filter(|r| r.kind == "delivery_failed").map(|r| (m, r)))
+        .map(|(m, r)| ThingId::parse(&r.id).map(|t| (m, t)).map_err(|_| Fault::new(FaultKind::Broken, format!("message {}: the record it shows is named {:?}", m.id, r.id))))
+        .collect::<Result<_, Fault>>()?;
+    if notices.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    match authorize(&c.principal(view)?, Action::ReadReceipt, &Target::none()) {
+        Ok(_) => {}
+        Err(Error::NotAllowed(_)) => return Ok(BTreeMap::new()),
+        Err(e) => return Err(e),
+    }
+    let things: Vec<ThingId> = notices.iter().map(|(_, t)| t.clone()).collect();
+    let rows: BTreeMap<ThingId, delivery::Timed> = delivery::of_things(b, view, &things)?.into_iter().map(|t| (t.row.thing.clone(), t)).collect();
+    let mut ids: Vec<AgentId> = rows.values().map(|t| t.row.agent.clone()).collect();
+    ids.sort();
+    ids.dedup();
+    let agents: BTreeMap<AgentId, Agent> = agents::agents_in(b, view, &ids)?.into_iter().map(|a| (a.id.clone(), a)).collect();
+    let mut out = BTreeMap::new();
+    for (m, thing) in notices {
+        let t = rows.get(&thing).ok_or_else(|| Fault::new(FaultKind::Broken, format!("message {} is the notice of {thing}, which has no delivery", m.id)))?;
+        let agent = agents.get(&t.row.agent).ok_or_else(|| Fault::new(FaultKind::Broken, format!("agent {} of the delivery of {thing} is not here", t.row.agent)))?;
+        let card = match t.row.kind {
+            delivery::Kind::Answer => Some(inputs::card_of(b, view, &thing)?),
+            delivery::Kind::Message | delivery::Kind::Stop | delivery::Kind::Close => None,
+        };
+        out.insert(m.id.to_string(), Failed { said: said::said(t, None, agent, false, false)?, card });
+    }
+    Ok(out)
 }
 
 /// R24, the user's alone: what each of these messages that has a delivery says (page.md

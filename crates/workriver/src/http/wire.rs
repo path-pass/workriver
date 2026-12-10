@@ -403,6 +403,9 @@ pub fn message(m: &MessageParts) -> Value {
     if let Some(t) = &m.todo {
         out["record"]["todo"] = todo(t);
     }
+    if let Some(f) = &m.failed {
+        out["record"]["failed"] = json!({"said": said(&f.said), "card": f.card.as_ref().map(|c| c.as_str())});
+    }
     if let Some(a) = &m.approval {
         out["record"]["approval"] = approval(a);
     }
