@@ -1420,3 +1420,34 @@ fn a_file_over_the_text_bound_is_not_hashed() {
     std::fs::remove_file(&big).unwrap();
     assert_ne!(of(&at), over, "removed");
 }
+
+/// The look runs no filter the repository configures for what it hashes (a clean filter here,
+/// which counts its runs, on an untracked file), and every git it runs goes through its wrapper,
+/// which takes no lock, and hashes the bytes as they are, writing nothing. (git's own `diff`
+/// cleans a tracked file whose stat changed and size did not, to compare it, as a read's does.)
+#[test]
+fn the_look_runs_no_configured_filter() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("w t");
+    repo_on_f(&repo);
+    let count = tmp.path().join("count");
+    sh(&repo, &["config", "filter.count.clean", &format!("echo run >>'{}'; cat", count.display())]);
+    std::fs::write(repo.join(".git/info/attributes"), "* filter=count\n").unwrap();
+    write(&repo, "x.txt", "one\n");
+    // The committed file older than the index, so git's diff need not clean it to compare.
+    let past = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    std::fs::File::options().write(true).open(repo.join("a.txt")).unwrap().set_times(std::fs::FileTimes::new().set_modified(past)).unwrap();
+    sh(&repo, &["update-index", "--refresh"]);
+    let _ = std::fs::remove_file(&count);
+    let at = stand_in(tmp.path(), tmp.path(), None);
+    for _ in 0..2 {
+        assert!(look(&at, &[], std::slice::from_ref(&repo)).unwrap().trees[0].is_some());
+    }
+    assert!(!count.exists(), "the clean filter ran: {:?}", std::fs::read_to_string(&count));
+    let script = crate::files::LOOK;
+    let wrapper = "git --no-optional-locks \"$@\"";
+    let words = |w: &str| script.match_indices(w).filter(|(k, _)| !script[..*k].ends_with(|c: char| c.is_alphanumeric() || c == '-') && !script[k + w.len()..].starts_with(|c: char| c.is_alphanumeric() || c == '-')).count();
+    assert_eq!(words("git"), script.matches(wrapper).count(), "a git call not through g");
+    assert_eq!(words("hash-object"), script.matches("hash-object --no-filters").count());
+    assert!(!script.contains(" -w"));
+}

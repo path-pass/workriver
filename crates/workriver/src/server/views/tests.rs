@@ -1362,3 +1362,48 @@ fn a_file_over_the_text_bound_is_kept_by_its_size() {
     (fresh.machines, fresh.remote_reads) = (b.cache.machines.clone(), true);
     assert_eq!(shared_after(&b.state, &mut fresh), now, "as read anew");
 }
+
+/// Unit 1 of `on_box` with `* text=auto` committed on its branch.
+fn on_box_text_auto() -> OnBox {
+    let b = on_box(1);
+    std::fs::write(b.tree(1).join(".gitattributes"), "* text=auto\n").unwrap();
+    git_in(&b.tree(1), &["add", ".gitattributes"]);
+    git_in(&b.tree(1), &["commit", "-qm", "attributes"]);
+    b
+}
+
+/// What a read of everything anew shares of `b`'s units.
+fn anew(b: &OnBox) -> Vec<String> {
+    let mut fresh = Cache::default();
+    (fresh.machines, fresh.remote_reads) = (b.cache.machines.clone(), true);
+    shared_after(&b.state, &mut fresh)
+}
+
+/// Under `* text=auto`, an untracked file with LF line ends is kept once read, and rewritten
+/// with CRLF it shows its CR bytes the next round, as a fresh read does.
+#[test]
+fn a_file_rewritten_with_crlf_shows_its_cr_bytes() {
+    let mut b = on_box_text_auto();
+    std::fs::write(b.tree(1).join("x"), "one\ntwo\n").unwrap();
+    b.round();
+    b.round();
+    let (ssh, _, _, warm) = b.round();
+    assert_eq!((ssh, anew(&b)), (1, warm), "LF, kept");
+    std::fs::write(b.tree(1).join("x"), "one\r\ntwo\r\n").unwrap();
+    let (_, _, _, now) = b.round();
+    assert!(now[0].contains("one\\r\\ntwo"), "{now:?}");
+    assert_eq!(anew(&b), now);
+}
+
+/// Under `* text=auto`, an untracked file with CRLF line ends read cold is kept and reused: the
+/// look's id is its bytes'.
+#[test]
+fn a_crlf_file_is_kept_by_its_bytes() {
+    let mut b = on_box_text_auto();
+    std::fs::write(b.tree(1).join("x"), "one\r\ntwo\r\n").unwrap();
+    b.round();
+    b.round();
+    let (ssh, _, _, warm) = b.round();
+    assert!(warm[0].contains("one\\r\\ntwo"), "{warm:?}");
+    assert_eq!((ssh, anew(&b)), (1, warm), "kept, as read anew");
+}

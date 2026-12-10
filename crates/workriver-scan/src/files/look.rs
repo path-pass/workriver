@@ -21,9 +21,9 @@ use crate::*;
 /// from `stat`, says so: a read names it only, whatever it holds, so it is not hashed), `L` and
 /// the id git gives where a symlink points, `-` for a folder (a submodule's); a file it cannot read (gone since the listing, a
 /// readlink that fails) fails the section; then the regular files' ids, from git, given
-/// their paths once as a list in batches, in order: the ids `git add` would give them (what a
-/// read shows of a binary file), which tell a file's content, whatever its size or times, and
-/// change with the attributes that filter it.
+/// their paths once as a list in batches, in order: the ids of their bytes as they are, which
+/// tell a file's content, whatever its size or times. No filter the repository configures runs
+/// for them; every git goes through the wrapper `g`, which takes no lock, and writes nothing.
 /// It runs every round among the work trees of the user's machines: it removes nothing but its
 /// temporary files, each by its name, set once and read-only, so a later reuse of the name is
 /// the shell's error and never a removal; never a folder.
@@ -46,8 +46,8 @@ ids() (
   [ -s "$n" ] || exit 0
   cd "$d" && : >"$r" || exit 1
   if stat -c %s -- . >/dev/null 2>&1; then z='stat -c %s --'; else z='stat -f %z --'; fi
-  xargs -0 $z <"$n" | xargs -0 sh -c 'r=$1; shift; for f do read -r s <&3 || exit 1; if [ -L "$f" ]; then l=$(readlink -- "$f" && echo x) || exit 1; printf "L "; printf "%s" "${l%?x}" | git hash-object --stdin || exit 1; elif [ -f "$f" ] && [ "$s" -gt MAX_TEXT ]; then printf "S\n"; elif [ -f "$f" ]; then printf "F\n"; printf "%s\000" "$f" >>"$r"; elif [ -d "$f" ]; then printf "%s\n" -; else exit 1; fi; printf "%s\000" "$f"; done' sh "$r" 3<&0 <"$n" || exit 1
-  [ ! -s "$r" ] || xargs -0 git hash-object -- <"$r"
+  xargs -0 $z <"$n" | xargs -0 sh -c 'g() { git --no-optional-locks "$@"; }; r=$1; shift; for f do read -r s <&3 || exit 1; if [ -L "$f" ]; then l=$(readlink -- "$f" && echo x) || exit 1; printf "L "; printf "%s" "${l%?x}" | g hash-object --no-filters --stdin || exit 1; elif [ -f "$f" ] && [ "$s" -gt MAX_TEXT ]; then printf "S\n"; elif [ -f "$f" ]; then printf "F\n"; printf "%s\000" "$f" >>"$r"; elif [ -d "$f" ]; then printf "%s\n" -; else exit 1; fi; printf "%s\000" "$f"; done' sh "$r" 3<&0 <"$n" || exit 1
+  [ ! -s "$r" ] || xargs -0 sh -c 'g() { git --no-optional-locks "$@"; }; g hash-object --no-filters -- "$@"' sh <"$r"
 )
 printf 'workriver-look 1\n'
 while IFS= read -r l; do
@@ -126,9 +126,8 @@ impl TreeLook {
     /// Whether `files`, a read of this work tree (`live_in`), is what this look saw, worked out
     /// from what was read: the same files with the same git entries, and each file's id as git
     /// would give what was read of it (its text, or a symlink's), the look's; a read with a
-    /// binary file never agrees. A read that changed under it (a file A, B, then A again) does not agree, nor
-    /// does a text file that git's filters change (its look's id is not its bytes'): such a work
-    /// tree is read every round.
+    /// binary file never agrees. A read that changed under it (a file A, B, then A again) does
+    /// not agree.
     pub fn agrees(&self, files: &[FileChange]) -> bool {
         let [_, diff, untracked, ids] = &self.0[..] else { return false };
         let Some(marks) = marks(ids) else { return false };
