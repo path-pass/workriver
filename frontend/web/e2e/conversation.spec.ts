@@ -274,9 +274,11 @@ test('a_task_thread_has_its_head_and_a_name_typed_is_sent_as_its_id', async ({ p
   await box(page).pressSequentially('and i99999')
   await expect(page.locator('[data-unresolved="i99999"]')).toBeVisible()
   await box(page).press('Enter')
-  const sent = (await newest(d, `intent:${b.intent}`)).find(m => m.text.startsWith('look at'))!
-  expect(sent.text).toBe(`look at <#task:${task.id}> and i99999`)
-  const r = page.locator(`[data-message="${sent.id}"]`)
+  // Sent once its names are resolved (outbox.ts): read when it is written.
+  let sent: Message | undefined
+  await expect.poll(async () => (sent = (await newest(d, `intent:${b.intent}`)).find(m => m.text.startsWith('look at'))) !== undefined).toBe(true)
+  expect(sent!.text).toBe(`look at <#task:${task.id}> and i99999`)
+  const r = page.locator(`[data-message="${sent!.id}"]`)
   await expect(r.locator('[data-chip="task"]')).toHaveText(`${name} ${task.title}`)
   await r.locator('[data-chip="task"]').click()
   await expect(page).toHaveURL(new RegExp(`task=${task.id}`))
