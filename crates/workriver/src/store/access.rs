@@ -1,12 +1,12 @@
-//! The SQLite adapter of `access`: the only code of `access` that names the store, SQL, a
-//! table or a column. Its one table, `token` (data.md 6.1), is created here and is not
+//! The SQLite adapter of `access`'s port, in the store (code.md 4.1 rule 2): what of `access`
+//! names SQL, a table or a column. Its one table, `token` (data.md 6.1), is created here and is not
 //! registered.
 
 use crate::store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, params};
 use crate::store::{Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
-use super::store::{AccessChanged, AccessStore, Bound, Standing, Token};
+use crate::access::store::{AccessChanged, AccessStore, Bound, Standing, Token};
 use crate::ids::AgentId;
 
 /// The tables `access` registers at schema version 1: none.

@@ -30,7 +30,6 @@ use anyhow::{Context, anyhow};
 use workriver_chat::{Chat, TeamOf};
 use crate::store::{Schema, Sqlite, Table, Version};
 
-use crate::access;
 use crate::agents::sidecars::Attach;
 use crate::agents::{self, AccessFacts, AgentThings, Agents, Daemon, Handle, Runtime, Timings, WorkFacts};
 use crate::delivery::{self, Deliveries};
@@ -78,7 +77,7 @@ impl Instance {
 /// The modules' tables at schema version 1, one line a module: what each registers with the
 /// store and its step. Chat's and delivery's are parts of their own ([`schema`]).
 const MODULES: &[(&[Table], crate::store::Step)] = &[
-    (access::sqlite::V1, access::sqlite::v1),
+    (crate::store::access::V1, crate::store::access::v1),
     (projects::sqlite::V1, projects::sqlite::v1),
     (work::sqlite::V1, work::sqlite::v1),
     (crate::merges::sqlite::V1, crate::merges::sqlite::v1),

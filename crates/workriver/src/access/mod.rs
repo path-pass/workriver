@@ -18,8 +18,7 @@
 
 pub mod chat;
 mod inventory;
-pub mod sqlite;
-mod store;
+pub(crate) mod store;
 
 use std::fmt;
 use std::marker::PhantomData;
