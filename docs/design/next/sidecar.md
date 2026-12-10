@@ -932,9 +932,9 @@ change. The frame itself is beside the body, in `raw` (4.1).
 | `state` | `state`; on the first after "up" also `session`, `runs_model?`, `runs_version?`, so that a replay gives the notice X11 needs | `state` |
 | `prompt` | `id` (the delivery's), `text`, `guide?` (the hash of the guide put before the text, 5.1) | — |
 | `message` | `item`, `text`, `phase?` | — |
-| `delta` | `item`, `text`: what was added since this item's last row | — |
+| `delta` | `item`, `of`: the kind of row its item is (`message`, `reasoning` or `tool`: a message's or a plan's text, a reasoning's, a command's or a file change's output), `text`: what was added since this item's last row | — |
 | `reasoning` | `item`, `text` | — |
-| `tool` | `item`, `tool` (`command` / `file` / `mcp` / `web` / `other`), `phase` (`started` / `completed`), `title`, `input?`, `output?`, `exit?`, `diff?`. For Codex an MCP call's `output` is its `result`, or its `error` when the result is null: a call that failed keeps why | — |
+| `tool` | `item`, `tool` (`command` / `file` / `mcp` / `web` / `other`), `phase` (`started` / `completed`), `title`, `input?`, `output?`, `exit?`, `diff?`: one unified text, each file under its own `---`/`+++` header (for Codex the adapter joins a file change's changes: an update's hunks, an added or deleted file's content as one hunk). `input` and `output` are what the harness gave, a text or not. For Codex an MCP call's `output` is its `result`, or its `error` when the result is null: a call that failed keeps why | — |
 | `request` | `request`, `kind`, `item?`, `summary`, `why?`, `why_kind?`, `source?`, `options` (each `id`, `label?`, `payload`: the harness's own answer for it, kept as it came) or `form` (the one that is not there is null), `native`: the whole request as the harness sent it, `expires?`: the time at which the sidecar settles it if nobody has answered (4.5; only a request with a time limit has it) | `pending_added` |
 | `settled` | `request`, `how`. Which option was answered is not here: it is the answer's delivery, in the database | `pending_settled` |
 | `turn` | `phase` (`started` / `ended`), `how?`, `why?` (`failed`, 3.3), `usage?`, `diff?` | `turn_ended`, for `ended` |

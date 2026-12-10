@@ -31,8 +31,10 @@ export function BlockRow({ b, agent, onMessage }: { b: Block } & RowsProps) {
     switch (b.kind) {
       case 'text':
         return <Prose text={b.text} />
+      case 'thinking':
+        return <Thinking text={b.text} />
       case 'tool':
-        return <Tool started={b.started} last={b.last} />
+        return <Tool b={b} />
       case 'large':
         return <Large row={b.row} />
       case 'unreadable':
@@ -42,11 +44,12 @@ export function BlockRow({ b, agent, onMessage }: { b: Block } & RowsProps) {
     }
   })()
   // "The harness's own frame" on a row: none for a block of deltas alone (decision 99).
-  const raw = b.kind === 'text' || b.kind === 'tool' ? b.raw : b.kind === 'row' ? b.row.seq : null
+  const raw = b.kind === 'text' || b.kind === 'thinking' || b.kind === 'tool' ? b.raw : b.kind === 'row' ? b.row.seq : null
   return (
     <div className="group px-4 py-1.5" data-block={b.kind} data-kind={b.kind === 'row' || b.kind === 'large' ? b.row.kind : undefined} data-seq={b.from}>
       {body}
-      {raw !== null && <Raw agent={agent} seq={raw} />}
+      {/* Keyed by its row: a block whose last row changed offers that row's frame afresh. */}
+      {raw !== null && <Raw key={raw} agent={agent} seq={raw} />}
     </div>
   )
 }
@@ -73,12 +76,6 @@ function One({ row, onMessage }: { row: OwnRow; onMessage: (message: string) => 
         </div>
       )
     }
-    case 'reasoning':
-      return (
-        <Folded label={t('out.thinking')}>
-          <Plain text={str(b.text)} />
-        </Folded>
-      )
     case 'request':
       return quiet(t('out.request', { kind: str(b.kind), summary: str(b.summary) }), TONE.you)
     case 'settled':
@@ -143,31 +140,50 @@ function Turn({ row }: { row: Read }) {
   )
 }
 
-/** A tool's item: its kind, title, started → completed with its exit; the command and where; its output folded; a file's diff. */
-function Tool({ started, last }: { started: Read | null; last: Read }) {
+/** A reasoning: "thinking", folded. */
+function Thinking({ text }: { text: string }) {
   const { t } = useAgentsText()
-  const b = last.body
+  return (
+    <Folded label={t('out.thinking')}>
+      <Plain text={text} />
+    </Folded>
+  )
+}
+
+/** What a harness gave a tool: a text as it is, anything else as its JSON text. */
+const shown = (v: unknown): string | null => (v === undefined || v === null || v === '' ? null : typeof v === 'string' ? v : JSON.stringify(v, null, 2))
+
+/**
+ * A tool's item: its kind, title, started → completed with its exit; its input; its output
+ * folded (as it streams until its end gives it whole); a file's diff.
+ */
+function Tool({ b: { started, last, streamed, open } }: { b: Extract<Block, { kind: 'tool' }> }) {
+  const { t } = useAgentsText()
+  // A tool's block has a row once its first came; a delta of it alone has none yet.
+  const first = started ?? last
+  const b = last?.body ?? {}
   const done = b.phase === 'completed'
   const exit = num(b.exit)
-  const input = b.input as Record<string, unknown> | string | undefined
-  const command = typeof input === 'string' ? input : input && (Array.isArray(input.command) ? input.command.join(' ') : str(input.command))
-  const cwd = typeof input === 'object' && input ? str(input.cwd) : ''
-  const kind = str(b.tool)
+  const input = shown(b.input ?? started?.body.input)
+  const output = shown(b.output) ?? (streamed || null)
+  const kind = str(b.tool ?? started?.body.tool)
   return (
     <div className="flex flex-col gap-1 rounded-sm border border-line px-2.5 py-1.5" data-tool={kind}>
       <p className="flex flex-wrap items-baseline gap-x-2 text-xs">
         <span className="text-ink-2">{t(`out.tool.${kind}` as never)}</span>
-        <span className="min-w-0 font-mono break-all">{str(b.title)}</span>
+        <span className="min-w-0 font-mono break-all">{str(b.title) || str(started?.body.title)}</span>
         {done ? (
           <span className={cn(exit !== null && exit !== 0 ? TONE.hold : 'text-ink-2')} data-exit={exit ?? undefined}>
             {exit !== null ? t('out.exit', { code: exit }) : t('out.completed')}
           </span>
+        ) : !open ? (
+          <span className="text-ink-2">{t('out.noEnd')}</span>
         ) : (
-          <Running since={Date.parse((started ?? last).at)} />
+          first && <Running since={Date.parse(first.at)} />
         )}
       </p>
-      {command && <Plain text={cwd ? `${cwd} $ ${command}` : command} />}
-      {typeof b.output === 'string' && b.output && <Plain text={b.output} lines={OUTPUT_LINES} />}
+      {input && <Plain text={input} />}
+      {output && <Plain text={output} lines={OUTPUT_LINES} />}
       {typeof b.diff === 'string' && b.diff && <Diff text={b.diff} />}
     </div>
   )

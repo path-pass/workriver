@@ -1,29 +1,59 @@
 // An output's rows as the page draws them (page.md 5.3's second table): one block per row, but
 // the rows of one item: a message's deltas joined into one growing block (a whole `message` of
-// that item is its text), a tool's `started` and `completed` one block. `frame` rows are not
-// drawn. A row too large for a page, or one that cannot be read, is a block of its own.
+// that item is its text), a reasoning's likewise (folded), a tool's `started` and `completed`
+// one block with its streamed output. A delta joins the block of the kind of row it names
+// (sidecar.md 4.3: `of`). An item is the harness's own name, never taken to be unique beyond its
+// turn: a block is one item of one turn of one start. `frame` rows are not drawn. A row too
+// large for a page, or one that cannot be read, is a block of its own.
 import type { OutputItem, OutputKind } from '../../api/types'
 
 type Read = Extract<OutputItem, { body: Record<string, unknown> }>
 type Large = Extract<OutputItem, { large: unknown }>
-/** A row drawn on its own line: every kind but an item's (a message's, a tool's) and a frame. */
-export type OwnRow = Read & { kind: Exclude<OutputKind, 'message' | 'delta' | 'tool' | 'frame'> }
+/** A row drawn on its own line: every kind but an item's (a message's, a reasoning's, a tool's) and a frame. */
+export type OwnRow = Read & { kind: Exclude<OutputKind, 'message' | 'delta' | 'reasoning' | 'tool' | 'frame'> }
+
+/** An agent's text (a message, Markdown) or its thinking (folded): its deltas joined, or its whole row. */
+type Text = { kind: 'text' | 'thinking'; from: number; text: string; raw: number | null }
+/** A tool's item: its first and last rows, its output as it streamed, its turn, and whether that turn is still open. */
+type Tool = { kind: 'tool'; from: number; started: Read | null; last: Read | null; streamed: string; raw: number | null; turn: string; open: boolean }
 
 export type Block =
-  | { kind: 'text'; from: number; item: string; text: string; raw: number | null }
-  | { kind: 'tool'; from: number; item: string; started: Read | null; last: Read; raw: number }
+  | Text
+  | Tool
   | { kind: 'row'; from: number; row: OwnRow }
   | { kind: 'large'; from: number; row: Large }
   | { kind: 'unreadable'; from: number }
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
 
+/** A turn of one start. */
+const turnOf = (x: Read) => `${x.generation}/${x.turn}`
+
 /** The blocks of `items` (one file's rows, oldest first). */
 export function blocks(items: OutputItem[]): Block[] {
   const out: Block[] = []
-  // The block of each item a message or a tool is about, by kind: rows of one item join it.
-  const texts = new Map<string, Extract<Block, { kind: 'text' }>>()
-  const tools = new Map<string, Extract<Block, { kind: 'tool' }>>()
+  // The block of each item of a turn, by the kind of its rows: rows of one item join it.
+  const texts = new Map<string, Text>()
+  const tools = new Map<string, Tool>()
+  const ended = new Set<string>()
+  const text = (x: Read, kind: Text['kind'], key: string): Text => {
+    let b = texts.get(`${kind}:${key}`)
+    if (!b) {
+      b = { kind, from: x.seq, text: '', raw: null }
+      texts.set(`${kind}:${key}`, b)
+      out.push(b)
+    }
+    return b
+  }
+  const tool = (x: Read, key: string) => {
+    let b = tools.get(key)
+    if (!b) {
+      b = { kind: 'tool', from: x.seq, started: null, last: null, streamed: '', raw: null, open: true, turn: turnOf(x) }
+      tools.set(key, b)
+      out.push(b)
+    }
+    return b
+  }
   for (const x of items) {
     const from = x.seq
     if ('unreadable' in x) {
@@ -35,40 +65,42 @@ export function blocks(items: OutputItem[]): Block[] {
       continue
     }
     const item = str(x.body.item)
+    // An item's rows join only within their turn; a row that names no item is a block of its own.
+    const key = item ? `${turnOf(x)}/${item}` : `seq:${x.seq}`
     switch (x.kind) {
       case 'frame':
         continue
-      case 'delta':
-      case 'message': {
-        const was = item ? texts.get(item) : undefined
-        const text = str(x.body.text)
-        if (was) {
-          // A delta adds what came since; a whole message is the item's text. A delta row has no frame of its own (decision 99).
-          was.text = x.kind === 'delta' ? was.text + text : text
-          if (x.kind === 'message') was.raw = x.seq
-          continue
-        }
-        const b = { kind: 'text' as const, from, item, text, raw: x.kind === 'message' ? x.seq : null }
-        if (item) texts.set(item, b)
-        out.push(b)
+      case 'delta': {
+        // A delta adds what came since; it has no frame of its own (decision 99).
+        if (x.body.of === 'tool') tool(x, key).streamed += str(x.body.text)
+        else text(x, x.body.of === 'reasoning' ? 'thinking' : 'text', key).text += str(x.body.text)
+        continue
+      }
+      case 'message':
+      case 'reasoning': {
+        // A whole row is the item's text.
+        const b = text(x, x.kind === 'message' ? 'text' : 'thinking', key)
+        b.text = str(x.body.text)
+        b.raw = x.seq
         continue
       }
       case 'tool': {
-        const was = item ? tools.get(item) : undefined
-        if (was) {
-          was.last = x
-          was.raw = x.seq
-          continue
-        }
-        const b = { kind: 'tool' as const, from, item, started: x.body.phase === 'started' ? x : null, last: x, raw: x.seq }
-        if (item) tools.set(item, b)
-        out.push(b)
+        const b = tool(x, key)
+        if (b.started === null && x.body.phase === 'started') b.started = x
+        b.last = x
+        b.raw = x.seq
         continue
       }
+      case 'turn':
+        if (x.body.phase === 'ended') ended.add(turnOf(x))
+        out.push({ kind: 'row', from, row: x as OwnRow })
+        continue
       default:
         out.push({ kind: 'row', from, row: x as OwnRow })
     }
   }
+  // A tool runs while its turn is open: one whose turn ended without its end does not.
+  for (const b of tools.values()) b.open = !ended.has(b.turn)
   return out
 }
 

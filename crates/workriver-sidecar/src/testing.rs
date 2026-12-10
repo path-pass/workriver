@@ -124,7 +124,7 @@ pub mod fake {
                 return self.read_line(bytes, out);
             }
             let delta = serde_json::from_slice::<Value>(bytes).ok().filter(|v| v["t"] == "delta").map(|v| v["text"].as_str().unwrap_or_default().to_owned());
-            let joined = |text: String| Fact::Output(Event { kind: "delta".into(), body: json!({"item": "m", "text": text}) });
+            let joined = |text: String| Fact::Output(Event { kind: "delta".into(), body: json!({"item": "m", "of": "message", "text": text}) });
             match (delta, self.held.take()) {
                 (Some(piece), None) => {
                     self.held = Some(piece);
@@ -142,7 +142,7 @@ pub mod fake {
         }
 
         fn flush(&mut self, _: &mut Out) -> Vec<Fact> {
-            self.held.take().map(|text| Fact::Output(Event { kind: "delta".into(), body: json!({"item": "m", "text": text}) })).into_iter().collect()
+            self.held.take().map(|text| Fact::Output(Event { kind: "delta".into(), body: json!({"item": "m", "of": "message", "text": text}) })).into_iter().collect()
         }
     }
 
@@ -208,9 +208,9 @@ pub mod fake {
                     None => return Vec::new(),
                 },
                 "answer_refused" => Fact::AnswerRefused { instance: instance() },
-                "say" => Fact::Output(Event { kind: "message".into(), body: json!({"item": "m", "text": s("text")}) }),
+                "say" => Fact::Output(Event { kind: "message".into(), body: json!({"item": "m", "of": "message", "text": s("text")}) }),
                 // A streamed piece of a message's text.
-                "delta" => return vec![Fact::Streamed, Fact::Output(Event { kind: "delta".into(), body: json!({"item": "m", "text": s("text")}) })],
+                "delta" => return vec![Fact::Streamed, Fact::Output(Event { kind: "delta".into(), body: json!({"item": "m", "of": "message", "text": s("text")}) })],
                 // A command's item, with the process the harness gives for it (4.3, 97).
                 "tool" => Fact::Output(Event { kind: "tool".into(), body: json!({"item": s("item"), "tool": "command", "phase": s("phase"), "title": s("title"), "pid": v.get("pid")}) }),
                 "unusable" => Fact::Unusable {
@@ -225,7 +225,7 @@ pub mod fake {
                 "usable" => Fact::Usable,
                 "compacted" => Fact::Compacted,
                 // Two facts of one line: a row with a notice, then output.
-                "mixed" => return vec![Fact::Compacted, Fact::Output(Event { kind: "delta".into(), body: json!({"item": "m", "text": "x"}) })],
+                "mixed" => return vec![Fact::Compacted, Fact::Output(Event { kind: "delta".into(), body: json!({"item": "m", "of": "message", "text": "x"}) })],
                 _ => Fact::Output(Event { kind: "other".into(), body: json!({"native": v}) }),
             }]
         }

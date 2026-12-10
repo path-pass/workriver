@@ -141,6 +141,7 @@ const zhCN: OneForm<typeof en> = {
     exit: '退出码 {{code}}',
     completed: '已完成',
     running: '已运行 {{time}}',
+    noEnd: '没有报告它的结束',
     large: '太大，这里不显示：{{kind}}，{{body}}，原始帧 {{raw}}',
     unreadable: '一行读不出来',
     raw: 'harness 的原始帧',

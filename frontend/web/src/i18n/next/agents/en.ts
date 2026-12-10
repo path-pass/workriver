@@ -147,6 +147,7 @@ const en = {
     exit: 'exit {{code}}',
     completed: 'completed',
     running: 'running for {{time}}',
+    noEnd: 'its end was not reported',
     large: 'too large to show here: {{kind}}, {{body}}, its frame {{raw}}',
     unreadable: 'a row that cannot be read',
     raw: 'the harness’s own frame',

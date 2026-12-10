@@ -292,14 +292,15 @@ test("a reply comes into the open output on its notice, followed at the bottom, 
   const posted = await d.api.post('/api/chat/post', { place: `intent:${i.id}`, to: `agent:${lead.id}`, text: 'say hi, then reply' })
   expect(posted.status).toBe(200)
   const scroller = output(page).locator('[data-virtuoso-scroller]')
-  await expect(output(page).locator('[data-block="text"] [data-prose]').last()).toHaveText('hi', { timeout: 30_000 })
-  expect(Number(await output(page).locator('[data-seq]').last().getAttribute('data-seq'))).toBeGreaterThan(last)
+  // The reply's own block, below what was there: each reply of the harness's item `o` is its turn's.
+  const hi = output(page).locator('[data-block="text"]').last()
+  await expect(hi.locator('[data-prose]')).toHaveText('hi', { timeout: 30_000 })
+  expect(Number(await hi.getAttribute('data-seq'))).toBeGreaterThan(last)
   await expect.poll(() => scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeLessThanOrEqual(2)
   // Each read on the notice goes on from where the list stood: none reads the last rows again.
   expect(reads.length).toBeGreaterThan(0)
   for (const q of reads) expect(q).toContain('after=')
   // The harness's own frame of the reply's message, as the service gives it, as text.
-  const hi = output(page).locator('[data-block="text"]').last()
   await hi.hover()
   await hi.locator('[data-raw-ask]').click()
   await expect(hi.locator('[data-raw] [data-plain]')).toContainText('"hi"')
@@ -396,8 +397,9 @@ test('the output holds its bottom when drawn blocks grow, and the next rows come
   // The blocks drawn grow after they were measured, with nobody moving the view.
   await page.addStyleTag({ content: '[data-output-list] [data-block] { padding-bottom: 120px }' })
   expect((await d.api.post('/api/chat/post', { place: `intent:${i.id}`, to: `agent:${lead.id}`, text: 'grow, then reply' })).status).toBe(200)
-  // The reply's turn's end: a row not drawn before.
-  const ended = output(page).locator(`[data-kind="turn"]${seen.map(q => `:not([data-seq="${q}"])`).join('')}`).filter({ has: page.locator('[data-turn="ended"]') })
-  await expect(ended).toBeInViewport({ timeout: 30_000 })
+  // The reply's own block: one not drawn before, with its text.
+  const reply = output(page).locator(`[data-block="text"]${seen.map(q => `:not([data-seq="${q}"])`).join('')}`)
+  await expect(reply.locator('[data-prose]')).toHaveText('hi', { timeout: 30_000 })
+  await expect(reply).toBeInViewport()
   await expect.poll(() => scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeLessThanOrEqual(2)
 })

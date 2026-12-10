@@ -141,6 +141,7 @@ const ja: OneForm<typeof en> = {
     exit: '終了コード {{code}}',
     completed: '完了',
     running: '実行中（{{time}}）',
+    noEnd: '終了は報告されていません',
     large: '大きすぎて表示できません：{{kind}}、{{body}}、フレーム {{raw}}',
     unreadable: '読めない行',
     raw: 'harness のフレーム',

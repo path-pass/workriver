@@ -156,13 +156,12 @@ test('item 14: an agent’s reply, the sidecar’s write → drawn in its open o
           const list = document.querySelector<HTMLElement>(sel)!
           const seen = new Set([...list.querySelectorAll('[data-seq]')].map(b => b.getAttribute('data-seq')))
           const t0 = performance.now()
-          // Each frame until the reply's turn's end is drawn, a row of its own (the fake harness
-          // names every message item alike, so a reply's text joins the block of the item before):
-          // its frame's time, on the epoch.
+          // Each frame until the reply's own block is drawn with its text (its message row, the
+          // block's first): its frame's time, on the epoch.
           const look = (now: number) => {
-            const b = [...list.querySelectorAll<HTMLElement>('[data-kind="turn"]')].find(x => !seen.has(x.getAttribute('data-seq')) && x.querySelector('[data-turn="ended"]'))
+            const b = [...list.querySelectorAll<HTMLElement>('[data-block="text"]')].find(x => !seen.has(x.getAttribute('data-seq')) && x.textContent?.includes('hi'))
             if (b) return ok({ seq: Number(b.getAttribute('data-seq')), at: performance.timeOrigin + now })
-            if (now - t0 > 60_000) return fail(new Error('no turn end drawn within 60 s'))
+            if (now - t0 > 60_000) return fail(new Error('no reply drawn within 60 s'))
             requestAnimationFrame(look)
           }
           requestAnimationFrame(look)
