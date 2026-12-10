@@ -86,7 +86,7 @@ libc = "0.2"
 # macOS, which libc offers only as deprecated items.
 sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
 # The development build only (feature `dev`): SQLite's application functions, for the seeded
-# clock (src/dev/clock.rs), on the store's rusqlite (above);
+# clock (src/store/clock.rs), on the store's rusqlite (above);
 # and fastrand 2.5 (MIT OR Apache-2.0, in the lock file through tempfile), the generator's
 # seeded random numbers. Turned down: rand with a ChaCha generator (two crates more for
 # reproducible numbers fastrand's seeded generator already gives).

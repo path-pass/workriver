@@ -7,10 +7,12 @@
 //! (the schema version); running the migrations and refusing a database whose real tables
 //! are not the registered ones; the note of the tables each write changed.
 //!
-//! What it does not own: any domain table. The domains create their tables in the steps of
-//! a [`Schema`] and register their shapes with it; the store checks those shapes when it
-//! opens and holds no business rule. Nor does it know connections, permissions, or who may
-//! write what record.
+//! What it holds of the owners: their SQL, and nothing of their rules. Each owner's adapter
+//! here, named for it ([`chat`], [`access`], ...), creates the owner's tables in the steps of
+//! a [`Schema`] and registers their shapes; [`schema()`] assembles the daemon's schema from
+//! them, and the store checks those shapes when it opens. [`machine`] is the machine
+//! service's own file, `machine.sqlite`. It knows no permissions, nor who may write what
+//! record: the owners' rules decide that, and their witnesses hold their ports to them.
 //!
 //! [`Sqlite`] is the backend: it implements workriver-unit's `Backend` with its [`Unit`] (a
 //! connection inside the write transaction) and its [`View`] (a connection inside a write's

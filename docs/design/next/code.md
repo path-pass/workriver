@@ -242,7 +242,8 @@ the page service, and the machine service on every machine. Every module below b
 - Each module that owns records has the shape `mod.rs` (the outward functions and rules,
   generic over the backend) and `store.rs` (its port and its change notice); the port's
   SQLite implementation is in `store/` (section 4.5). `node` is the one place
-  that names a backend, and hands it to the modules.
+  that names a backend, and hands it to the modules. (Not yet so: `http/`, `views/` and
+  `dev/user.rs` name `Sqlite`; open for step 5.)
 
 ### 4.4 The page (direction, N4)
 
@@ -477,7 +478,7 @@ Every implementation task's review goes through this. It looks at ownership and 
 | 11 | No limit, cut or budget against a runaway agent. No workflow rule made a product rule (recorded and shown only). Idle reminders are not workflow |
 | 12 | No two mechanisms side by side; nothing for the old system's data; no switch kept for later |
 | 13 | A task's `agent_id` is a row of `agent`. A blind review's is a worker made for it; no code reads a task's state to decide what an agent may reach |
-| 14 | Behaviour is tested through the real entry: one case per row of the permission inventory; a kill at each boundary (before commit, after commit, after the external write, before the record) leaves a correct state after restart. **Tests of an external effect count the effects on the stand-in, not the ids.** No test that greps the source for names |
+| 14 | Behaviour is tested through the real entry: one case per row of the permission inventory; a kill at each boundary (before commit, after commit, after the external write, before the record) leaves a correct state after restart. **Tests of an external effect count the effects on the stand-in, not the ids.** No test that greps the source for names, but the tree's boundary tests (`tests/boundaries.rs`): what a module or crate may not name where the types cannot hold it |
 | 15 | UI text through the i18n dictionaries; three languages in step |
 | 16 | The storage boundary (section 4.5). An owner's logic names no backend and nothing a backend is made of. A port's signature is in its owner's terms: nothing of item 4 in it (a machine is a named field), and no general query (no SQL fragment, no filter built by the caller, no row type shared by two owners). A closure uses only the unit or view it was given and has no effect outside it. A watcher only hands on the notice, after commit and outside the lock. No port method is `async`. A method that leans on the backend says so in a `Needs:` line. A port method takes its owner's witness, so a call from outside the owner does not compile (4.5 item 2). No backend written as a stand-in for tests |
 | 17 | Dependencies (section 4.1). Nothing is written by hand that a maintained crate with a fine licence does without notably adding size or memory; each new dependency is named in the delivery with its licence, its maintenance and why it is needed. Ids come from the `uuid` crate, through one function |

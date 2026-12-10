@@ -72,9 +72,10 @@ use crate::inputs::{self, InputsStore};
 use crate::projects::{self, Here, Model, Project, ProjectState, ProjectsStore};
 use crate::work::{self, AgentFacts, CloseArrived, Life, Task as WorkTask, TeamState, WorkStore};
 pub use crate::work::NewWorker;
-/// `agents`' storage port, as a bound: every backend that implements the port, inside
-/// `agents`, has it. Its methods are not reachable through it (code.md 4.5 item 2): each
-/// takes a witness whose constructor is visible only inside `agents`.
+/// `agents`' storage port, as a bound: every backend that implements the port has it. Its
+/// methods are not reachable through it (code.md 4.5 item 2): each takes a witness whose
+/// constructor is visible only inside `agents`, so neither a sibling module nor another crate
+/// can make one.
 ///
 /// ```compile_fail,E0277
 /// // A generic caller holding the bound cannot make the witness a port method takes.

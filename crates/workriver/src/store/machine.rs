@@ -1,5 +1,5 @@
 //! The runtime's record of its executions (sidecar.md 6.0, B4, B5, B8; 6.4):
-//! `<data>/agents/machine.sqlite`. Its `action` table ([`ACTION_TABLE`]); beside each row: the agent, the launch's deadline (for the sweep before a spawn,
+//! `<data>/agents/machine.sqlite`. Its `action` table (`ACTION_TABLE`); beside each row: the agent, the launch's deadline (for the sweep before a spawn,
 //! written when it is first asked), and the launch's mark `may_have_run` (written after
 //! `launch.json` and before the child). **The mark `possibly_issued` is written once, before
 //! the first signal, with the outcome the execution has if its worker is never heard of

@@ -787,7 +787,7 @@ mod tests {
     }
 
     /// The query plans of the reads on a seeded store, for a measurement's report (perf.md 3
-    /// item 5): `A3A_DB=<data>/workriver.sqlite cargo test -p workriver-chat --lib --
+    /// item 5): `A3A_DB=<data>/workriver.sqlite cargo test -p workriver --lib --
     /// --ignored --nocapture plans_on_a_seeded_store`.
     #[test]
     #[ignore = "reads the store A3A_DB names"]

@@ -11,7 +11,7 @@
 //! agents of the first machine.
 //!
 //! **The same seed, the same rows.** The ids and every time come from the seed
-//! (`workriver_unit::seeded`, `dev::clock`); the content from a generator seeded with it;
+//! (`workriver_unit::seeded`, `store::clock`); the content from a generator seeded with it;
 //! the work is done in one order on one thread. What is not the same twice is what the
 //! records do not hold: the tokens' secrets (random, local, never compared) and the store's
 //! file layout.
