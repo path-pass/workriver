@@ -1347,3 +1347,22 @@ fn a_look_that_cannot_read_a_file_fails_its_tree() {
     let at = with_tool(&gone, tmp.path(), "xargs", &format!("rm -f '{}'\nexec {} \"$@\"", repo.join("soon gone").display(), xargs.trim()));
     assert_eq!(of(&at), None, "a file gone after the listing");
 }
+
+/// The look leaves no temporary file behind, also when making the second of them fails.
+#[test]
+fn a_look_leaves_no_temporary_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("w t");
+    repo_on_f(&repo);
+    write(&repo, "a.txt", "two\n");
+    let (count, made) = (tmp.path().join("count"), tmp.path().join("made"));
+    let real = String::from_utf8(std::process::Command::new("sh").args(["-c", "command -v mktemp"]).output().unwrap().stdout).unwrap();
+    let body = format!("n=$(($(cat '{c}' 2>/dev/null || echo 0) + 1)); echo $n >'{c}'; [ $n -lt 2 ] || exit 1; out=$({} \"$@\") || exit 1; echo \"$out\" >>'{m}'; echo \"$out\"", real.trim(), c = count.display(), m = made.display());
+    let at = with_tool(&tmp.path().join("second fails"), tmp.path(), "mktemp", &body);
+    let _ = look(&at, &[], std::slice::from_ref(&repo));
+    let made = std::fs::read_to_string(&made).unwrap();
+    assert!(!made.is_empty());
+    for path in made.lines() {
+        assert!(!Path::new(path).exists(), "{path} left");
+    }
+}

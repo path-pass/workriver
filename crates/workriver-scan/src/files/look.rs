@@ -22,8 +22,9 @@ use crate::*;
 /// read shows of a binary file), which tell a file's content, whatever its size or times, and
 /// change with the attributes that filter it.
 const LOOK: &str = r#"set -u
-t=$(mktemp) && n=$(mktemp) && p=$(mktemp) && r=$(mktemp) || exit 1
-trap 'rm -f "$t" "$n" "$p" "$r"' EXIT
+scratch=$(mktemp -d) || exit 1
+trap 'rm -rf "$scratch"' EXIT
+t=$scratch/t n=$scratch/n p=$scratch/p r=$scratch/r
 cat >"$p"
 g() { git --no-optional-locks "$@"; }
 sec() { "$@" >"$t" 2>/dev/null </dev/null; c=$?; printf '%d %d\n' "$c" "$(($(wc -c <"$t")))"; cat "$t"; }
