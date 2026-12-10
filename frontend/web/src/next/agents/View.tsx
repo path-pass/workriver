@@ -1,6 +1,6 @@
 // The middle's "agents" of an intent (page.md 5.3): the list on the left, the picked agent's
-// output beside it. The live agents always; the closed ones under them, folded, read when
-// unfolded (the manager's decision: the closed list is the slow read).
+// output beside it. The live agents always; the closed ones under them, folded, taken from the
+// one read of the conversation's names (chat/agents.ts) and not read again: the fold only hides.
 import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import * as calls from '../api/calls'
@@ -10,6 +10,7 @@ import type { Address } from '../app/address'
 import { Unreachable } from '../api/client'
 import { FailedRead, isNotHere, NotHere, Placeholder } from '../app/frames'
 import { go } from '../app/route'
+import { useAgents } from '../chat/agents'
 import { AgentLine } from './AgentLine'
 import { listed } from './line'
 import { Output } from './output/Output'
@@ -25,7 +26,13 @@ export function AgentsView({ address, parts }: { address: IntentAddress; parts: 
   const [open, setOpen] = useState(false)
   // The agent whose waiting list is open: "N waiting" on its line opens it, its own fold folds it (one owner).
   const [waitingOf, setWaitingOf] = useState<string | null>(null)
-  const closed = useLive(open ? `agents-closed:${address.intent}` : null, ['agents', 'deliveries'], () => calls.closedAgents(address.project, address.intent))
+  // The closed ones from the one read of the conversation's names (chat/agents.ts), not read again: the fold only hides them.
+  const named = useAgents(address.project, address.intent)
+  const closed = {
+    data: named.byId && [...named.byId.values()].filter(a => a.state === 'closed' && a.intent === address.intent),
+    error: named.error,
+    retry: named.retry,
+  }
   for (const r of [agents, tasks]) if (r.error !== undefined && r.data === undefined) return <FailedRead error={r.error} retry={r.retry} />
   if (agents.data === undefined || tasks.data === undefined) return <Placeholder />
   const live = { agents: agents.data, tasks: tasks.data }

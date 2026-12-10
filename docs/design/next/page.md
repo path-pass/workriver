@@ -525,7 +525,9 @@ reports when it reports one (`runs_mode`), since
 when. "copy id". A click shows its output beside the list. **As built (P5)**: the facts are
 the name's hint, on hover and on keyboard focus, beside a "copy id" button on the line (the
 manager's decision F); the service gives no `runs_mode` yet, so none is drawn. The closed
-agents are folded under the live ones and read only when unfolded (decision A); an agent the
+agents are folded under the live ones, read with the conversation's names, not again (the
+manager's decision of 2026-12-10, replacing decision A's "read only when unfolded": the page
+reads them once for the conversation it shows, and the fold only hides them); an agent the
 address names that neither list holds (one closed while its output was open) is read alone,
 so its output stays open.
 

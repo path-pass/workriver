@@ -12,11 +12,12 @@ import { Live } from '../api/live'
 import type { Agent } from '../api/types'
 import { LiveContext } from '../api/useLive'
 import type { Intent } from '../api/types'
+import { SharedAgents } from '../chat/agents'
 import { AgentsView, Picked } from './View'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const svc = vi.hoisted(() => ({ agent: (): Promise<unknown> => new Promise(() => {}), live: [] as unknown[], mounts: 0, reads: { agents: 0, tasks: 0 } }))
+const svc = vi.hoisted(() => ({ agent: (): Promise<unknown> => new Promise(() => {}), live: [] as unknown[], mounts: 0, reads: { agents: 0, tasks: 0, closed: 0 } }))
 vi.mock('../api/calls', () => ({
   agent: () => svc.agent(),
   liveAgents: async () => {
@@ -27,7 +28,15 @@ vi.mock('../api/calls', () => ({
     svc.reads.tasks++
     return []
   },
+  closedAgents: async () => {
+    svc.reads.closed++
+    return []
+  },
 }))
+
+/** The page's one read of the conversation's agents (App.tsx), as the agents view finds it. */
+let named: Agent[] = []
+const shared = () => ({ project: 'p', intent: 'i', agents: { byId: new Map(named.map(a => [a.id, a])), error: undefined, retry: () => {} } })
 // The output is its own (rows.test.tsx, reads.test.ts): here which agent it is drawn for, how
 // often it was made, and whether its waiting list is open (folded by its own button).
 vi.mock('./output/Output', async () => {
@@ -99,7 +108,9 @@ describe("the picked agent's line", () => {
       root.render(
         <LiveContext.Provider value={live}>
           <TooltipProvider>
+            <SharedAgents.Provider value={shared()}>
             <AgentsView address={{ kind: 'intent', project: 'p', intent: 'i', view: 'agents', agent: 'a1' }} parts={{ intent }} />
+            </SharedAgents.Provider>
           </TooltipProvider>
         </LiveContext.Provider>,
       ),
@@ -132,23 +143,51 @@ describe("the picked agent's line", () => {
 describe("the agents view's reads", () => {
   it('reads the agents on agents and deliveries notices, the tasks on work notices only', async () => {
     svc.live = [a1]
-    svc.reads = { agents: 0, tasks: 0 }
+    svc.reads = { agents: 0, tasks: 0, closed: 0 }
     await act(async () =>
       root.render(
         <LiveContext.Provider value={live}>
           <TooltipProvider>
+            <SharedAgents.Provider value={shared()}>
             <AgentsView address={{ kind: 'intent', project: 'p', intent: 'i', view: 'agents' }} parts={{ intent: { id: 'i', no: 14 } as Intent }} />
+            </SharedAgents.Provider>
           </TooltipProvider>
         </LiveContext.Provider>,
       ),
     )
-    expect(svc.reads).toEqual({ agents: 1, tasks: 1 })
+    expect(svc.reads).toEqual({ agents: 1, tasks: 1, closed: 0 })
     // One notice at a time, each after the interval between two reads of a view (live.ts).
     for (const kind of ['agents', 'deliveries', 'work'] as const) {
       await act(() => new Promise(r => setTimeout(r, 250)))
       await act(async () => live.notice({ kinds: [kind] }))
     }
     await act(() => new Promise(r => setTimeout(r, 50)))
-    expect(svc.reads).toEqual({ agents: 3, tasks: 2 })
+    expect(svc.reads).toEqual({ agents: 3, tasks: 2, closed: 0 })
+  })
+})
+
+describe("the agents view's closed ones", () => {
+  it("are the conversation's one read of its names, of this intent and closed; unfolding reads nothing", async () => {
+    const closed = { ...a1, id: 'c1', name: 'worker-9', state: 'closed' as const, closed_generation: 1, situation: { row: 6 as const, by: { kind: 'workriver' as const } } }
+    named = [a1, closed, { ...closed, id: 'c2', name: 'worker-8', intent: 'other' }]
+    svc.live = [a1]
+    svc.reads = { agents: 0, tasks: 0, closed: 0 }
+    await act(async () =>
+      root.render(
+        <LiveContext.Provider value={live}>
+          <TooltipProvider>
+            <SharedAgents.Provider value={shared()}>
+              <AgentsView address={{ kind: 'intent', project: 'p', intent: 'i', view: 'agents' }} parts={{ intent: { id: 'i', no: 14 } as Intent }} />
+            </SharedAgents.Provider>
+          </TooltipProvider>
+        </LiveContext.Provider>,
+      ),
+    )
+    const fold = host.querySelector<HTMLButtonElement>('[data-closed-fold]')!
+    expect(host.querySelector('[data-closed]')).toBeNull()
+    await act(async () => fold.click())
+    expect([...host.querySelectorAll('[data-closed] > li')].map(l => l.getAttribute('data-agent'))).toEqual(['c1'])
+    expect(svc.reads.closed).toBe(0)
+    named = []
   })
 })

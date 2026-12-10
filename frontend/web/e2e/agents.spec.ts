@@ -70,7 +70,7 @@ test('what waits under a line: held at an unconfirmed message, "may be stuck" pa
   await expect(line(page, stopped.id).locator('[data-order="stop"]')).toHaveText('your stop of turn 3: not delivered: that turn has ended')
 })
 
-test('the closed agents are folded, read only when unfolded, each closed by whom; a blind worker with its task', async ({ page, d }) => {
+test('the closed agents are folded, read with the conversation\'s names and not again on unfolding, each closed by whom; a blind worker with its task', async ({ page, d }) => {
   const p = await project(d, 'harbor')
   const closedOnes = (await d.api.get<{ items: (Agent & { intent: string; blind: string | null })[] }>(`/api/agents?project=${p.id}&state=closed`)).items
   const reviewer = closedOnes.find(a => a.blind !== null)!
@@ -79,10 +79,12 @@ test('the closed agents are folded, read only when unfolded, each closed by whom
   page.on('request', r => r.url().includes('state=closed') && reads.push(r.url()))
   await openAgents(page, d, i)
   await settled(page)
-  expect(reads, 'not read while folded').toEqual([])
+  // The conversation reads them for its names (chat/agents.ts): the view takes that read.
+  const before = reads.length
   await page.locator('[data-closed-fold]').click()
   await expect(page.locator('[data-closed] > li').first()).toBeVisible()
-  expect(reads).toHaveLength(1)
+  await settled(page)
+  expect(reads, 'no read on unfolding').toHaveLength(before)
   const mine = closedOnes.filter(a => a.intent === reviewer.intent)
   await expect(page.locator('[data-closed-fold]')).toHaveText(`closed (${mine.length})`)
   await expect(line(page, reviewer.id).locator('[data-says]')).toHaveText('closed by workriver')
