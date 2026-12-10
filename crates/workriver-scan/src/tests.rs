@@ -1263,3 +1263,56 @@ fn a_look_agrees_with_a_read_of_what_it_saw() {
     std::fs::write(repo.join("data.bin"), b"a\0c\r\n").unwrap();
     assert!(!of(&repo).agrees(&read), "the binary file changed since the read");
 }
+
+/// Untracked files cost the look's shell steps in proportion to their number: twice the files,
+/// about twice the steps (the length of the trace of the shell that goes over them), not four
+/// times.
+#[test]
+fn a_looks_steps_grow_with_its_files_not_their_square() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let bin = tmp.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let trace = tmp.path().join("trace");
+    std::fs::write(bin.join("sh"), format!("#!/bin/sh\nexec /bin/sh -x \"$@\" 2>>'{}'\n", trace.display())).unwrap();
+    std::fs::set_permissions(bin.join("sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let at = stand_in_shell(tmp.path(), tmp.path(), None, &format!("PATH='{}':\"$PATH\" /bin/sh -c", bin.display()));
+    let steps = |n: usize| {
+        let repo = tmp.path().join(format!("r{n}"));
+        repo_on_f(&repo);
+        for k in 0..n {
+            write(&repo, &format!("many/f{k:05}"), "");
+        }
+        let _ = std::fs::remove_file(&trace);
+        assert!(look(&at, &[], &[repo]).unwrap().trees[0].is_some());
+        std::fs::metadata(&trace).unwrap().len()
+    };
+    let (half, whole) = (steps(500), steps(1000));
+    assert!(whole < 3 * half, "trace bytes of 500 and 1000 files: {half}, {whole}");
+}
+
+/// What the look gives a file does not depend on where `xargs` cuts its list: cut every seven
+/// paths, it is the look as given whole.
+#[test]
+fn a_looks_ids_do_not_depend_on_its_batches() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("w t");
+    repo_on_f(&repo);
+    for k in 0..50 {
+        write(&repo, &format!("many/f{k:02}"), &format!("{k}\n"));
+        if k % 9 == 0 {
+            std::os::unix::fs::symlink(format!("f{k:02}"), repo.join(format!("many/l{k:02}"))).unwrap();
+        }
+    }
+    let bin = tmp.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let xargs = String::from_utf8(std::process::Command::new("sh").args(["-c", "command -v xargs"]).output().unwrap().stdout).unwrap();
+    std::fs::write(bin.join("xargs"), format!("#!/bin/sh\nexec {} -n 7 \"$@\"\n", xargs.trim())).unwrap();
+    std::fs::set_permissions(bin.join("xargs"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let cut = stand_in_shell(tmp.path(), tmp.path(), None, &format!("PATH='{}':\"$PATH\" /bin/sh -c", bin.display()));
+    std::fs::create_dir(tmp.path().join("whole")).unwrap();
+    let whole = stand_in(&tmp.path().join("whole"), tmp.path(), None);
+    let of = |at: &Runner| look(at, &[], std::slice::from_ref(&repo)).unwrap().trees.remove(0).expect("a look");
+    assert_eq!(of(&cut), of(&whole));
+}

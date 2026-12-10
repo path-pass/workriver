@@ -16,11 +16,12 @@ use crate::*;
 /// code and its output's length in bytes on a line, then the output; then `end`.
 /// `ids` gives, in git's order, for each changed or untracked file a mark, a line break, its
 /// path and a NUL: the mark `F` for a regular file, `L` and the id of where a symlink points,
-/// `-` for anything else (a submodule's folder); then the regular files' ids, from git: what
-/// tells a file's content, whatever its size or times.
+/// `-` for anything else (a submodule's folder); then the regular files' ids, from git, given
+/// their paths once as a list in batches, in order: what tells a file's content, whatever its
+/// size or times.
 const LOOK: &str = r#"set -u
-t=$(mktemp) && n=$(mktemp) && p=$(mktemp) || exit 1
-trap 'rm -f "$t" "$n" "$p"' EXIT
+t=$(mktemp) && n=$(mktemp) && p=$(mktemp) && r=$(mktemp) || exit 1
+trap 'rm -f "$t" "$n" "$p" "$r"' EXIT
 cat >"$p"
 g() { git --no-optional-locks "$@"; }
 sec() { "$@" >"$t" 2>/dev/null </dev/null; c=$?; printf '%d %d\n' "$c" "$(($(wc -c <"$t")))"; cat "$t"; }
@@ -29,7 +30,9 @@ ids() (
   at "$1"
   { g -C "$d" diff HEAD --no-renames --diff-filter=d -z --name-only && g -C "$d" ls-files --others --exclude-standard -z; } >"$n" || exit 1
   [ -s "$n" ] || exit 0
-  cd "$d" && xargs -0 sh -c 'k=$#; while [ "$k" -gt 0 ]; do f=$1; shift; k=$((k - 1)); if [ -L "$f" ]; then printf "L "; readlink -- "$f" | git hash-object --stdin || exit 1; elif [ -f "$f" ]; then printf "F\n"; set -- "$@" "$f"; else printf "%s\n" -; fi; printf "%s\000" "$f"; done; [ $# -eq 0 ] || git hash-object --no-filters -- "$@"' sh <"$n"
+  cd "$d" && : >"$r" || exit 1
+  xargs -0 sh -c 'r=$1; shift; for f do if [ -L "$f" ]; then printf "L "; readlink -- "$f" | git hash-object --stdin || exit 1; elif [ -f "$f" ]; then printf "F\n"; printf "%s\000" "$f" >>"$r"; else printf "%s\n" -; fi; printf "%s\000" "$f"; done' sh "$r" <"$n" || exit 1
+  [ ! -s "$r" ] || xargs -0 git hash-object --no-filters -- <"$r"
 )
 printf 'workriver-look 1\n'
 while IFS= read -r l; do
