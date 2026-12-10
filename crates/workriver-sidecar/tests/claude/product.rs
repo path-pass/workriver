@@ -587,12 +587,14 @@ pub fn judge_p8(g: &Got) -> Point {
         .filter(|f| ty(f) == "user")
         .flat_map(|f| f["message"]["content"].as_array().cloned().unwrap_or_default())
         .filter(|b| b["type"] == "tool_result" && b["tool_use_id"] == "toolu_p8")
-        .map(|b| b["content"].to_string())
+        .map(|b| b["content"].as_str().map_or_else(|| b["content"].to_string(), str::to_owned))
         .collect();
+    // Each answer beside its own question, as the CLI writes a pair (s8: `"<question>"="<answer>"`).
+    let pairs = [("P8 colour?", "my own words"), ("P8 which parts?", "A, B")].iter().all(|(q, a)| result.contains(&format!("\"{q}\"=\"{a}\"")));
     p.trigger("a request", Seen::Yes(req["summary"].to_string()))
         .part("kind question", Seen::eq(req["kind"].as_str(), "question"))
         .part("by position, multi on the second", Seen::eq(Some((form[0]["id"].clone(), form[1]["id"].clone(), form[0]["multi"].clone(), form[1]["multi"].clone(), form[1]["other"].clone())), (json!("1"), json!("2"), json!(false), json!(true), json!(true))))
-        .part("the answers in the tool's result", Seen::is(Some(result.contains("my own words") && result.contains("A, B")), result.chars().take(200).collect::<String>()))
+        .part("each answer to its question in the tool's result", Seen::is(Some(pairs), result.chars().take(200).collect::<String>()))
         .part("answered", Seen::eq(req["request"].as_u64().and_then(|s| settled_as(g, s)), "answered".to_owned()))
 }
 
@@ -859,6 +861,7 @@ pub fn counters() -> Vec<crate::Counter> {
     let m = v(&p8(qform(true), said, "answered"));
     c("p8", P8, "multi lost", m, v(&p8(qform(false), said, "answered")), NotFound);
     c("p8", P8, "the choices not joined", m, v(&p8(qform(true), "\"P8 colour?\"=\"my own words\" \"P8 which parts?\"=\"A\"", "answered")), NotFound);
+    c("p8", P8, "the answers swapped", m, v(&p8(qform(true), "\"P8 colour?\"=\"A, B\" \"P8 which parts?\"=\"my own words\"", "answered")), NotFound);
     c("p8", P8, "withdrawn", m, v(&p8(qform(true), said, "withdrawn")), NotFound);
     c("p8", P8, "no request", m, v(&made(vec![], vec![], vec![], vec![])), Unknown);
 
