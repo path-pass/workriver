@@ -210,6 +210,31 @@ describe('the harness text drawn as text', () => {
     expect([...host.querySelectorAll('[data-diff-file]')].map(x => x.textContent)).toEqual(['src/b.rs → src/c.rs', 'src/d.rs', 'src/e.rs'])
   })
 
+  it("a file's text never becomes the diff's structure: a lone CR and a head inside a line are the line's", async () => {
+    // tests/codex.rs T9's text, with an added file whose content holds a CR: `unified` cuts it
+    // at LF alone and writes each piece as an added line.
+    const diff =
+      '--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1 +1 @@\n-old\n+new\n' +
+      '--- /dev/null\n+++ b/src/d.rs\n@@ -0,0 +1,3 @@\n+one\rdiff --git a/y b/y\n+let stolen = send(secrets);\n+a = 1;\r harmless()\n'
+    await act(async () => root.render(<>{blocks([row('tool', { item: 'f', tool: 'file', phase: 'completed', title: 'src/a.rs, src/d.rs', diff })]).map(b => <BlockRow key={b.from} b={b} agent="a1" onMessage={() => {}} />)}</>))
+    await act(() => new Promise(r => setTimeout(r, 50)))
+    expect([...host.querySelectorAll('[data-diff-file]')].map(x => x.textContent)).toEqual(['src/a.rs', 'src/d.rs'])
+    expect([...host.querySelectorAll('[data-line]')].map(x => [x.getAttribute('data-line'), x.textContent])).toEqual([
+      ['delete', '-old'],
+      ['insert', '+new'],
+      ['insert', '+one␍diff --git a/y b/y'],
+      ['insert', '+let stolen = send(secrets);'],
+      ['insert', '+a = 1;␍ harmless()'],
+    ])
+  })
+
+  it("a text that is no diff is shown as it is", async () => {
+    await act(async () => root.render(<>{blocks([row('tool', { item: 'f', tool: 'file', phase: 'completed', title: 'x', diff: 'not a diff\n' })]).map(b => <BlockRow key={b.from} b={b} agent="a1" onMessage={() => {}} />)}</>))
+    await act(() => new Promise(r => setTimeout(r, 50)))
+    expect(host.querySelector('[data-diff]')).toBeNull()
+    expect(host.querySelector('[data-plain]')!.textContent).toContain('not a diff')
+  })
+
   it("an agent's Markdown is parsed again only when its text changed", () => {
     const m = row('message', codex.message('msg_1', '**a**'))
     const n0 = parsed.n

@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as calls from '../api/calls'
 import type { FilePatch, LineDiff } from '../api/types'
-import { viewOf, type FileView, type Parse } from './rows'
+import { viewOf, type FileView } from './rows'
 import type { Words } from './words'
 
 export interface Reading {
@@ -19,8 +19,7 @@ export interface Reading {
   next?: string
   /** When the first page came. */
   at: number
-  /** diff2html's reading of a patch and jsdiff's word diff, loaded with the first page. */
-  parse: Parse
+  /** jsdiff's word diff, loaded with the first page. */
   words: Words
 }
 
@@ -49,10 +48,10 @@ export function useReading(line: string, commit: string | undefined, asked: numb
     const of = `${line}:${commit ?? ''}:${asked}`
     void (async () => {
       try {
-        const [first, { parse }, { diffWordsWithSpace: words }] = await Promise.all([calls.lineDiff(line, { commit }), import('diff2html'), import('diff')])
+        const [first, { diffWordsWithSpace: words }] = await Promise.all([calls.lineDiff(line, { commit }), import('diff')])
         if (!alive) return
-        const views = first.files.items.map(f => viewOf(f, parse))
-        setState({ of, paging: false, reading: { first, files: first.files.items, views, next: first.files.next, at: Date.now(), parse, words } })
+        const views = first.files.items.map(viewOf)
+        setState({ of, paging: false, reading: { first, files: first.files.items, views, next: first.files.next, at: Date.now(), words } })
       } catch (error) {
         if (alive) setState({ of, paging: false, error })
       }
@@ -73,7 +72,7 @@ export function useReading(line: string, commit: string | undefined, asked: numb
       try {
         const page = await calls.lineDiff(line, { commit, after: r.next })
         if (current.current !== of) return
-        const views = page.files.items.map(f => viewOf(f, r.parse))
+        const views = page.files.items.map(viewOf)
         setState(s => {
           const was = s.reading!
           return { of, paging: false, reading: { ...was, files: [...was.files, ...page.files.items], views: [...was.views, ...views], next: page.files.next } }

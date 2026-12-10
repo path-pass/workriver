@@ -1,4 +1,3 @@
-import { parse } from 'diff2html'
 import { describe, expect, it } from 'vitest'
 import { file, ROUTE, WHOLE_FILES } from './__fixtures__/diff'
 import { fileRows, viewOf, wholeOf, widest, type Row, type Shown } from './rows'
@@ -7,7 +6,7 @@ const shown = (rows: Row[]) =>
   rows.slice(1).map(r =>
     r.kind === 'line' ? `${r.type} ${r.text} ${r.old} ${r.new}` : r.kind === 'hunk' ? r.text : r.kind === 'mode' ? `mode ${r.from} ${r.to}` : r.kind === 'note' ? r.note : r.kind === 'gap' ? `gap ${r.gap} ${r.hidden}` : r.kind,
   )
-const rowsOf = (path: string, s?: Shown, whole: ReturnType<typeof wholeOf> = null) => fileRows(viewOf(file(path), parse), 0, s, whole)
+const rowsOf = (path: string, s?: Shown, whole: ReturnType<typeof wholeOf> = null) => fileRows(viewOf(file(path)), 0, s, whole)
 
 describe('a file’s rows, from git’s patch as the route gives it (page.md 5.2)', () => {
   it('a changed file: its head, git’s hunk head, each line with its numbers on both sides', () => {
@@ -39,8 +38,24 @@ describe('a file’s rows, from git’s patch as the route gives it (page.md 5.2
     expect(shown(rowsOf('bidi.txt'))).toEqual(['@@ -0,0 +1 @@', 'insert x‮y null 1'])
   })
 
+  it('a file’s text never becomes the patch’s structure: a CR, git’s words and a head inside a line are the line’s', () => {
+    const patched = (hunk: string) => fileRows(viewOf({ path: 'x.rs', status: 'M', add: 0, del: 0, omitted: false, patch: 'diff --git a/x.rs b/x.rs\nindex 1..2 100644\n--- a/x.rs\n+++ b/x.rs\n' + hunk }), 0, undefined, null)
+    expect(shown(patched('@@ -1,2 +1,5 @@\n one\n+// note\rdiff --git a/y b/y\n+let stolen = send(secrets);\n+more\n two\n'))).toEqual([
+      '@@ -1,2 +1,5 @@',
+      'context one 1 1',
+      'insert // note\rdiff --git a/y b/y null 2',
+      'insert let stolen = send(secrets); null 3',
+      'insert more null 4',
+      'context two 2 5',
+      'gap 1 null',
+    ])
+    expect(shown(patched('@@ -1,2 +1,3 @@\n one\n+a = 1;\r harmless()\n two\n'))).toEqual(['@@ -1,2 +1,3 @@', 'context one 1 1', 'insert a = 1;\r harmless() null 2', 'context two 2 3', 'gap 1 null'])
+    expect(shown(patched('@@ -1 +1 @@\n-x\n+say "\\ No newline at end of file" here\n'))).toEqual(['@@ -1 +1 @@', 'delete x 1 null', 'insert say "\\ No newline at end of file" here null 1', 'gap 1 null'])
+    expect(shown(patched('@@ -1,3 +1,3 @@\n l1\n\n-l3\n+l3x\n'))).toEqual(['@@ -1,3 +1,3 @@', 'context l1 1 1', 'context  2 2', 'delete l3 3 null', 'insert l3x null 3', 'gap 1 null'])
+  })
+
   it('every file of the route has rows', () => {
-    for (const f of ROUTE.files.items) expect(fileRows(viewOf(f, parse), 3, undefined, null).every(r => r.file === 3)).toBe(true)
+    for (const f of ROUTE.files.items) expect(fileRows(viewOf(f), 3, undefined, null).every(r => r.file === 3)).toBe(true)
   })
 
   it('the widest line counts a tab to the next stop of 4', () => {
@@ -49,8 +64,8 @@ describe('a file’s rows, from git’s patch as the route gives it (page.md 5.2
 })
 
 describe('the lines not shown, and the file whole (the route’s whole.json)', () => {
-  const long = viewOf(WHOLE_FILES.files.find(f => f.path === 'long.ts')!, parse)
-  const whole = wholeOf(WHOLE_FILES.whole['long.ts'], parse)!
+  const long = viewOf(WHOLE_FILES.files.find(f => f.path === 'long.ts')!)
+  const whole = wholeOf(WHOLE_FILES.whole['long.ts'])!
   const gaps = (rows: Row[]) => rows.filter(r => r.kind === 'gap').map(r => r.kind === 'gap' && [r.gap, r.hidden])
   const lines = (rows: Row[]) => rows.filter(r => r.kind === 'line') as Extract<Row, { kind: 'line' }>[]
 
@@ -83,6 +98,6 @@ describe('the lines not shown, and the file whole (the route’s whole.json)', (
   })
 
   it('a file over the size limit of a text is not read whole', () => {
-    expect(wholeOf(WHOLE_FILES.whole['big.txt'], parse)).toBeNull()
+    expect(wholeOf(WHOLE_FILES.whole['big.txt'])).toBeNull()
   })
 })

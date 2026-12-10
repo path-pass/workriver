@@ -1,30 +1,22 @@
 // A line's diff as the rows the code view draws (page.md 5.2). The service sends git's own
-// patch of each file (14.1); it is read here by diff2html's `parse()`, as an output's diff is
-// (agents/output/Diff.tsx), and nothing compares texts on the page. `parse()` read a page's
-// worst patch (50 files rewritten, 3 MB) in 29 ms (node, load 20). diff2html leaves out git's
-// "\ No newline at end of file", which is drawn nowhere.
+// patch of each file (14.1); it is read here by lib/patch.ts, as an output's diff is
+// (agents/output/Diff.tsx), and nothing compares texts on the page. git's "\ No newline at end
+// of file" is drawn nowhere.
 //
 // A file is kept as its hunks (`FileView`); its rows are made from them and from what the user
 // asked to see of it (`Shown`): the lines between its hunks, above the first and below the
 // last (its gaps), or the whole file. Those lines come from the one patch of the file with
 // every line as context (`lines/{id}/whole`), read once; showing more of a file is then the
 // page drawing more of what it holds.
-import type { DiffFile } from 'diff2html/lib/types'
 import type { FilePatch } from '../api/types'
-
-/** diff2html's reading of a patch (loaded when a diff is first drawn, page.md 15 item 13). */
-export type Parse = (patch: string) => DiffFile[]
+import { readPatch, type PatchFile, type PatchLine } from '../lib/patch'
 
 /** Why a file has no lines to show. */
 export type Note = 'binary' | 'omitted' | 'noLines'
 
-export type LineType = 'insert' | 'delete' | 'context'
+export type { LineType } from '../lib/patch'
 
-export interface Line {
-  type: LineType
-  text: string
-  old: number | null
-  new: number | null
+export interface Line extends PatchLine {
   /** A removed line's added line, or an added line's removed one, whose words are compared (words.ts). */
   pair?: string
 }
@@ -56,12 +48,12 @@ export type Row =
   /** Lines not shown: gap `gap` of the file (0 above its first hunk, k after its k-th), `hidden` of them (null: not known before the file is read whole); `gap` -1 is the whole file asked for and not there yet. */
   | { kind: 'gap'; file: number; gap: number; hidden: number | null }
 
-const HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
-
-/** The lines of one of diff2html's blocks, numbered on both sides, paired. */
-const linesOf = (d: DiffFile['blocks'][number]): Line[] =>
-  // A line's content as diff2html reads it begins with its mark (+, -, a space).
-  paired(d.lines.map(l => ({ type: l.type as LineType, text: l.content.slice(1), old: l.oldNumber ?? null, new: l.newNumber ?? null })))
+/** git's patch of one file, read; git writes nothing the reader refuses, whatever a file holds. */
+const read = (patch: string): PatchFile[] => {
+  const files = readPatch(patch)
+  if (!files) throw new Error('git’s patch was not read')
+  return files
+}
 
 /**
  * `lines` with each removed line of a run directly followed by a run of added lines paired with
@@ -84,18 +76,16 @@ export function paired(lines: Line[]): Line[] {
 }
 
 /** File `f` as its patch gives it. */
-export function viewOf(f: FilePatch, parse: Parse): FileView {
+export function viewOf(f: FilePatch): FileView {
   if (f.patch === undefined) return { note: 'omitted', hunks: [], gaps: false }
-  // One file's patch is one file of diff2html's (a name it cannot read is never used: the path is the service's).
-  const [d] = parse(f.patch)
-  // diff2html types a combined diff's modes as lists; a first-parent patch has one each.
-  const mode = typeof d?.oldMode === 'string' && typeof d.newMode === 'string' ? { from: d.oldMode, to: d.newMode } : undefined
-  if (d?.isBinary) return { mode, note: 'binary', hunks: [], gaps: false }
-  const hunks = (d?.blocks ?? []).map(b => {
-    const [, start, count] = HEADER.exec(b.header)!
-    const [from, n] = [Number(start), count === undefined ? 1 : Number(count)]
-    // A hunk with no old line (an insertion) comes after line `from`.
-    return n === 0 ? { header: b.header, before: from, after: from + 1, lines: linesOf(b) } : { header: b.header, before: from - 1, after: from + n, lines: linesOf(b) }
+  // One file's patch is one file of git's (a name is never read from it: the path is the service's).
+  const [d] = read(f.patch)
+  const mode = d?.oldMode !== undefined && d.newMode !== undefined ? { from: d.oldMode, to: d.newMode } : undefined
+  if (d?.binary) return { mode, note: 'binary', hunks: [], gaps: false }
+  const hunks = (d?.hunks ?? []).map(h => {
+    const lines = paired(h.lines)
+    // A hunk with no old line (an insertion) comes after line `old`.
+    return h.oldCount === 0 ? { header: h.header, before: h.old, after: h.old + 1, lines } : { header: h.header, before: h.old - 1, after: h.old + h.oldCount, lines }
   })
   if (hunks.length === 0) return { mode, note: 'noLines', hunks, gaps: false }
   return { mode, hunks, gaps: f.status !== 'A' && f.status !== 'D' }
@@ -109,9 +99,9 @@ export interface Whole {
 }
 
 /** The file read whole, or null when it was not (over the size limit of a text). */
-export function wholeOf(f: FilePatch, parse: Parse): Whole | null {
+export function wholeOf(f: FilePatch): Whole | null {
   if (f.patch === undefined) return null
-  const lines = (parse(f.patch)[0]?.blocks ?? []).flatMap(linesOf)
+  const lines: Line[] = paired((read(f.patch)[0]?.hunks ?? []).flatMap(h => h.lines))
   const byOld = new Map<number, Line>()
   let lastOld = 0
   for (const l of lines) {

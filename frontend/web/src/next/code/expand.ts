@@ -51,7 +51,7 @@ export function useExpand(line: string, commit: string | undefined, r: Reading |
     const done = (w: WholeRead) => now.current === of && change(of, s => ({ wholes: { ...s.wholes, [file]: w } }))
     change(of, s => ({ wholes: { ...s.wholes, [file]: { state: 'reading' } } }))
     calls.lineWhole(line, { commit, reading: of.reading!, path: reading.files[file]!.path }).then(
-      a => done({ state: 'read', whole: wholeOf(a.file, reading.parse) }),
+      a => done({ state: 'read', whole: wholeOf(a.file) }),
       error => {
         asked.current.files.delete(file)
         done({ state: 'failed', error })

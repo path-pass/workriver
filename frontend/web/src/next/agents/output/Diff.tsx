@@ -1,39 +1,26 @@
-// A diff in an output's row (page.md 5.3: a file change's diff by diff2html, or as raw text when
-// it cannot be drawn, the user's decision of 2026-11-29). diff2html's parser is loaded when a diff
-// is first drawn (15, item 13) and reads the text into files, hunks and lines; the page draws
-// each as a text node (the harness's text is text, and the page writes no markup of its own:
-// attachments/files.test.tsx): each file's name above its hunks, each hunk's header, each line
-// with its mark and its tint. Drawn again only when its text changed; one over `LARGE` is shown
-// folded as plain text.
-import { memo, useEffect, useState } from 'react'
-import type { DiffFile } from 'diff2html/lib/types'
+// A diff in an output's row (page.md 5.3: a file change's diff, or as raw text when it cannot be
+// drawn, the user's decision of 2026-11-29). lib/patch.ts reads the text into files, hunks and
+// lines, cut at its line breaks alone (a file's text never becomes the diff's structure); the
+// page draws each as a text node (the harness's text is text, and the page writes no markup of
+// its own: attachments/files.test.tsx): each file's name above its hunks, each hunk's header,
+// each line with its mark and its tint. Read again only when its text changed; one over `LARGE`
+// is shown folded as plain text, and so is a text that is no diff.
+import { memo, useMemo } from 'react'
 import { cn } from '@/lib/utils'
 import { visible } from '@/content/visible'
 import { MARK_TONE, TINT } from '../../lib/diffTone'
+import { readPatch, type PatchFile } from '../../lib/patch'
 import { LARGE, Plain } from './text'
 
+const MARK = { insert: '+', delete: '-', context: ' ' } as const
 
 /** A file's name: both when they differ and neither is /dev/null (a move), else the one that is not. */
-const nameOf = ({ oldName, newName }: DiffFile) =>
-  oldName === '/dev/null' ? newName : newName === '/dev/null' || newName === oldName ? oldName : `${oldName} → ${newName}`
+const nameOf = ({ from = '', to = '' }: PatchFile) => (from === '/dev/null' ? to : to === '/dev/null' || to === from ? from : `${from} → ${to}`)
 
 export const Diff = memo(function Diff({ text }: { text: string }) {
   const large = text.length > LARGE
-  const [files, setFiles] = useState<DiffFile[] | null | undefined>(undefined)
-  useEffect(() => {
-    if (large) return
-    let alive = true
-    void import('diff2html').then(({ parse }) => {
-      if (!alive) return
-      const parsed = parse(text)
-      setFiles(parsed.length > 0 ? parsed : null)
-    })
-    return () => {
-      alive = false
-    }
-  }, [text, large])
-  if (large || files === null) return <Plain text={text} />
-  if (files === undefined) return null
+  const files = useMemo(() => (large ? null : readPatch(text)), [text, large])
+  if (!files?.length) return <Plain text={text} />
   return (
     <div className="flex flex-col gap-1" data-diff="">
       {files.map((f, k) => (
@@ -42,14 +29,13 @@ export const Diff = memo(function Diff({ text }: { text: string }) {
             {visible(nameOf(f))}
           </p>
           <div className="overflow-x-auto font-mono text-xs leading-5">
-            {f.blocks.map((b, h) => (
-              <div key={h}>
-                <p className="bg-sunken px-2 whitespace-pre text-ink-2">{visible(b.header)}</p>
-                {b.lines.map((l, i) => (
-                  // A line's content as diff2html reads it begins with its mark (+, -, a space).
+            {f.hunks.map((h, n) => (
+              <div key={n}>
+                <p className="bg-sunken px-2 whitespace-pre text-ink-2">{visible(h.header)}</p>
+                {h.lines.map((l, i) => (
                   <p key={i} className={cn('px-2 whitespace-pre', TINT[l.type])} data-line={l.type}>
-                    <span className={cn('inline-block w-[2ch] select-none', MARK_TONE[l.type])}>{l.content.slice(0, 1)}</span>
-                    {visible(l.content.slice(1))}
+                    <span className={cn('inline-block w-[2ch] select-none', MARK_TONE[l.type])}>{MARK[l.type]}</span>
+                    {visible(l.text)}
                   </p>
                 ))}
               </div>

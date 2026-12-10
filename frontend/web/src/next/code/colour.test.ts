@@ -3,7 +3,6 @@
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { parse } from 'diff2html'
 import { describe, expect, it } from 'vitest'
 import { WHOLE_FILES } from './__fixtures__/diff'
 import { colourer, colouredBy, colourLines, MOST_LINE, MOST_TEXT, numbers, pieces, type Colourer } from './colour'
@@ -50,7 +49,7 @@ describe('each language, on a small real file', () => {
 describe('what is parsed as one text', () => {
   it('a hunk: its old side and its new side each as one; a removed line takes the old side’s colours, the others the new side’s', async () => {
     const ts = await colourer('ts')
-    const hunk = viewOf(WHOLE_FILES.files.find(f => f.path === 'long.ts')!, parse).hunks[0]!.lines
+    const hunk = viewOf(WHOLE_FILES.files.find(f => f.path === 'long.ts')!).hunks[0]!.lines
     const colours = colourLines(ts, hunk)
     expect(colours.size).toBe(hunk.length)
     const at = (l: Line) => colours.get(numbers(l))!.map(s => `${l.text.slice(s.from, s.to)}|${s.cls}`)
@@ -65,7 +64,7 @@ describe('what is parsed as one text', () => {
     expect(colourLines(ts, inside).get('2:2')!.map(s => s.cls)).not.toEqual(['tok-comment'])
     expect(colourLines(ts, whole).get('2:2')!.map(s => s.cls)).toEqual(['tok-comment'])
     // The route's whole file: every line of it coloured.
-    const w = wholeOf(WHOLE_FILES.whole['long.ts'], parse)!
+    const w = wholeOf(WHOLE_FILES.whole['long.ts'])!
     expect(colourLines(ts, w.lines).size).toBe(w.lines.length)
   })
 

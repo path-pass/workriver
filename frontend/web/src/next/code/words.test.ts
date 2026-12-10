@@ -1,5 +1,4 @@
 import { diffWordsWithSpace } from 'diff'
-import { parse } from 'diff2html'
 import { describe, expect, it } from 'vitest'
 import { WHOLE_FILES } from './__fixtures__/diff'
 import { paired, viewOf, wholeOf, type Line } from './rows'
@@ -9,12 +8,12 @@ const line = (type: Line['type'], text: string): Line => ({ type, text, old: nul
 
 describe('a removed line and an added line are paired, run by run (page.md 5.2)', () => {
   it('in the route’s patch of a file and in the file whole: each changed line with its new text', () => {
-    const hunk = viewOf(WHOLE_FILES.files.find(f => f.path === 'long.ts')!, parse).hunks[0]!.lines
+    const hunk = viewOf(WHOLE_FILES.files.find(f => f.path === 'long.ts')!).hunks[0]!.lines
     expect(hunk.filter(l => l.type !== 'context').map(l => [l.type, l.text, l.pair])).toEqual([
       ['delete', 'let v2 = 2', 'let v2 = 2 // now'],
       ['insert', 'let v2 = 2 // now', 'let v2 = 2'],
     ])
-    const whole = wholeOf(WHOLE_FILES.whole['long.ts'], parse)!
+    const whole = wholeOf(WHOLE_FILES.whole['long.ts'])!
     expect(whole.lines.filter(l => l.pair !== undefined).length).toBe(6)
   })
 
