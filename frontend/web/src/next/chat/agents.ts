@@ -1,7 +1,10 @@
 // The agents a conversation names (page.md 7.1): its authors, its recipients, the agents its
 // texts refer to, and those the input box offers. The project's live agents (its manager, its
 // teamleads, its workers at work) and, in an intent's channel, that intent's closed ones: each
-// a whole list (services.md 4.3), read again on an `agents` notice.
+// a whole list (services.md 4.3), read again on an `agents` notice. The page reads them once for
+// the conversation it shows (`SharedAgents`, App.tsx): every view of that conversation's project
+// and intent takes that one read (the agents view its closed ones), none reads them again.
+import { createContext, useContext } from 'react'
 import * as calls from '../api/calls'
 import type { Agent } from '../api/types'
 import { useLive } from '../api/useLive'
@@ -20,7 +23,19 @@ export async function readAgents(project: string, intent?: string): Promise<Read
   return new Map([...closed, ...up].map(a => [a.id, a]))
 }
 
+/** The one read of the conversation the page shows, with the project and intent it is of. */
+export const SharedAgents = createContext<{ project: string; intent?: string; agents: Agents } | null>(null)
+
+/** The agents of `project` (and of `intent`): the page's one read when it is of them, else a read of its own. */
 export function useAgents(project: string, intent?: string): Agents {
-  const live = useLive(`agents:${project}:${intent ?? ''}`, ['agents'], () => readAgents(project, intent))
+  const shared = useContext(SharedAgents)
+  const same = shared !== null && shared.project === project && shared.intent === intent
+  const own = useAgentsRead(same ? null : { project, intent })
+  return same ? shared.agents : own
+}
+
+/** A read of the agents of `of` (null: none). */
+export function useAgentsRead(of: { project: string; intent?: string } | null): Agents {
+  const live = useLive(of && `agents:${of.project}:${of.intent ?? ''}`, ['agents'], () => readAgents(of!.project, of!.intent))
   return { byId: live.data, error: live.error, retry: live.retry }
 }

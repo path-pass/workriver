@@ -31,7 +31,7 @@ const names: Names = {
 }
 const agent = (id: string, name: string, role: Agent['role'], intent: string | null): Agent => ({
   id, machine: 'm', project: 'p1', intent, role, name, harness: 'codex', model: null, generation: 1, turn: null, state: 'idle', state_since_ms: 0,
-  unusable_reason: null, unusable_since_ms: null, started_by: null, start_error: null,
+  unusable_reason: null, unusable_since_ms: null, started_by: null, start_error: null, runs_model: null, runs_version: null, closed_generation: null, situation: { row: 15 },
 })
 const agents = new Map([[A, agent(A, 'worker-3', 'worker', I)], ['lead', agent('lead', 'lead-1', 'teamlead', I)]])
 

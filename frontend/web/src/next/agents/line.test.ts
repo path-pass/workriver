@@ -1,0 +1,105 @@
+// An agent's line against page.md 5.3's first table, row by row, and what stands beside and
+// under it: the service decides the row, the page says it.
+import { describe, expect, it } from 'vitest'
+import type { Agent, Order, Situation } from '../api/types'
+import { held, line, listed, orderWords, roleKey, unusable, waitingCount } from './line'
+
+const agent = (situation: Situation, more: Partial<Agent> = {}): Agent => ({
+  id: 'a1', machine: 'm', project: 'p', intent: 'i', role: 'worker', name: 'worker-3', harness: 'codex', model: null, generation: 2, turn: 7,
+  state: 'idle', state_since_ms: 1000, unusable_reason: null, unusable_since_ms: null, started_by: { kind: 'user' }, start_error: null,
+  runs_model: null, runs_version: null, closed_generation: null, blind: null, situation, ...more,
+})
+const nameOf = (id: string) => (id === 'lead' ? 'teamlead-1' : id)
+const order = (kind: Order['kind'], word: Order['word'], more: Partial<Order> = {}): Order => ({ id: `${kind}-1`, kind, generation: 2, turn: 7, state: 'waiting', reason: null, word, ...more })
+
+describe("5.3's table: the row the service decided, in words, colour and the user's actions", () => {
+  it('rows 1 to 3: a close that cannot complete, orange, "end its processes"', () => {
+    for (const [row, key] of [[1, 'row.closeUnanswered'], [2, 'row.closeHarnessRuns'], [3, 'row.closeNotUp']] as const) {
+      const l = line(agent({ row }), 'working', nameOf)
+      expect([l.says?.key, l.tone, l.acts]).toEqual([key, 'hold', ['endIts']])
+    }
+  })
+  it('row 4: closing…, with the close as the user ordered it; while starting, "as soon as it has started"; no action', () => {
+    const close = order('close', 'not_delivered')
+    const l = line(agent({ row: 4 }, { orders: [order('stop', 'took_effect'), close] }), 'working', nameOf)
+    expect([l.says?.key, l.tone, l.acts, l.closing]).toEqual(['row.closing', 'amber', [], close])
+    expect(line(agent({ row: 4 }, { state: 'starting' }), 'working', nameOf).says?.key).toBe('row.closingWhenStarted')
+    expect(line(agent({ row: 4 }), 'working', nameOf).closing, "a teamlead's close is not the user's: none to show").toBeNull()
+  })
+  it('row 5: closed with processes still running, orange, "end these processes"', () => {
+    const l = line(agent({ row: 5, running: 2 }), 'working', nameOf)
+    expect([l.says, l.tone, l.acts]).toEqual([{ key: 'row.closedRunning', values: { count: 2 } }, 'hold', ['endThese']])
+  })
+  it('row 6: closed by you, by its teamlead, by workriver; start number 0 says no state', () => {
+    expect(line(agent({ row: 6, by: { kind: 'user' } }), 'working', nameOf).says?.key).toBe('row.closedByYou')
+    expect(line(agent({ row: 6, by: { kind: 'agent', agent: 'lead' } }), 'working', nameOf).says?.key).toBe('row.closedByLead')
+    expect(line(agent({ row: 6, by: { kind: 'workriver' } }), 'working', nameOf).says?.key).toBe('row.closedByWorkriver')
+    const lead = line(agent({ row: 6, by: { kind: 'agent', agent: 'lead' } }, { role: 'teamlead' }), 'working', nameOf)
+    expect(lead.says).toEqual({ key: 'row.closedBy', values: { who: 'teamlead-1' } })
+    const never = line(agent({ row: 6, by: null }, { generation: 0, role: 'teamlead' }), 'working', nameOf)
+    expect([never.says, never.tone]).toEqual([null, 'neutral'])
+  })
+  it('row 6: a teamlead starts again only while its team is neither finished nor stopped; a worker stays closed', () => {
+    const closed = (role: Agent['role']) => agent({ row: 6, by: { kind: 'user' } }, { role })
+    for (const team of ['starting', 'working', 'failed', null, undefined] as const) expect(line(closed('teamlead'), team, nameOf).acts).toEqual(['startAgain'])
+    for (const team of ['finished', 'stopped'] as const) expect(line(closed('teamlead'), team, nameOf).acts).toEqual([])
+    const worker = line(closed('worker'), 'working', nameOf)
+    expect([worker.acts, worker.note]).toEqual([[], { key: 'note.staysClosed' }])
+  })
+  it('rows 7 to 10: starting (amber), the sidecar silent or gone (orange), lost since when (orange); close', () => {
+    expect([line(agent({ row: 7 }), null, nameOf).says?.key, line(agent({ row: 7 }), null, nameOf).tone]).toEqual(['row.starting', 'amber'])
+    expect(line(agent({ row: 8 }), null, nameOf).says?.key).toBe('row.unanswered')
+    expect(line(agent({ row: 9 }), null, nameOf).says?.key).toBe('row.harnessRuns')
+    expect(line(agent({ row: 10 }, { state_since_ms: 5 }), null, nameOf).says).toEqual({ key: 'row.lost', values: { since: 5 } })
+    for (const row of [7, 8, 9, 10] as const) expect(line(agent({ row }), null, nameOf).acts).toEqual(['close'])
+    for (const row of [8, 9, 10] as const) expect(line(agent({ row }), null, nameOf).tone).toBe('hold')
+  })
+  it('row 11: stopped with why; a teamlead starts again (as row 6) and closes; a worker closes and its teamlead can resume it', () => {
+    const lead = line(agent({ row: 11 }, { role: 'teamlead', start_error: 'no binary' }), 'working', nameOf)
+    expect([lead.says, lead.tone, lead.acts, lead.note]).toEqual([{ key: 'row.stoppedWhy', values: { why: 'no binary' } }, 'neutral', ['startAgain', 'close'], null])
+    expect(line(agent({ row: 11 }, { role: 'teamlead' }), 'finished', nameOf).acts).toEqual(['close'])
+    const worker = line(agent({ row: 11 }), 'working', nameOf)
+    expect([worker.says?.key, worker.acts, worker.note]).toEqual(['row.stopped', ['close'], { key: 'note.leadCanResume' }])
+  })
+  it('rows 13 to 15: waiting for you (violet), working with its turn (amber), idle since (neutral); stop the turn the line shows', () => {
+    const blocked = line(agent({ row: 13 }), null, nameOf)
+    expect([blocked.says?.key, blocked.tone, blocked.acts]).toEqual(['row.blocked', 'you', ['stop', 'close']])
+    const working = line(agent({ row: 14 }), null, nameOf)
+    expect([working.says, working.tone, working.acts]).toEqual([{ key: 'row.workingTurn', values: { turn: 7 } }, 'amber', ['stop', 'close']])
+    expect(line(agent({ row: 14 }, { turn: null }), null, nameOf).acts, 'no turn named: nothing to stop').toEqual(['close'])
+    const idle = line(agent({ row: 15 }, { state_since_ms: 9 }), null, nameOf)
+    expect([idle.says, idle.tone, idle.acts]).toEqual([{ key: 'row.idle', values: { since: 9 } }, 'neutral', ['close']])
+  })
+})
+
+describe('beside and under the line', () => {
+  it('rows 12 and 12a: the state as last stated, the harness that cannot be used beside it', () => {
+    const quota = agent({ row: 15 }, { unusable_reason: 'quota', unusable_since_ms: 500 })
+    expect(line(quota, null, nameOf).says?.key, 'the state word stays').toBe('row.idle')
+    expect(unusable(quota)).toEqual({ key: 'beside.quota', values: { since: 500 }, tone: 'neutral' })
+    const signIn = agent({ row: 14 }, { unusable_reason: 'sign_in', unusable_since_ms: 500 })
+    expect([line(signIn, null, nameOf).says?.key, line(signIn, null, nameOf).acts]).toEqual(['row.workingTurn', ['stop', 'close']])
+    expect(unusable(signIn)).toEqual({ key: 'beside.signIn', values: { since: 500 }, tone: 'you' })
+    expect(unusable(agent({ row: 15 }))).toBeNull()
+  })
+  it('what waits: the message it is held at since it was begun, how many behind it; or how many wait', () => {
+    const at = '2026-12-10T08:00:00Z'
+    const a = agent({ row: 14 }, { waits: { held: { message: 'm1', since: at }, waiting: 3 } })
+    expect(held(a)).toEqual({ message: 'm1', since: Date.parse(at), behind: 3 })
+    expect(held(agent({ row: 15 }, { waits: { held: null, waiting: 2 } }))).toBeNull()
+    expect(waitingCount(agent({ row: 15 }, { waits: { held: null, waiting: 2 } }))).toBe(2)
+    expect(waitingCount(agent({ row: 15 })), 'not the reader’s part: nothing').toBe(0)
+  })
+  it("an order's words: by its kind where it took effect, its reason where it ended with one", () => {
+    expect(orderWords(order('stop', 'took_effect'))).toEqual({ reason: null, word: 'order.stopped.took_effect' })
+    expect(orderWords(order('close', 'took_effect'))).toEqual({ reason: null, word: 'order.closed.took_effect' })
+    expect(orderWords(order('stop', 'not_delivered_ended', { reason: 'turn_ended' }))).toEqual({ reason: 'order.reason.turn_ended', word: 'order.word.not_delivered_ended' })
+    expect(orderWords(order('close', 'in_progress'))).toEqual({ reason: null, word: 'order.word.in_progress' })
+  })
+  it('the role, a blind worker apart; the teamlead first, then the workers by name', () => {
+    expect(roleKey(agent({ row: 15 }))).toBe('role.worker')
+    expect(roleKey(agent({ row: 15 }, { blind: 't9' }))).toBe('role.blind')
+    const names = listed([agent({ row: 15 }, { id: 'b', name: 'worker-b' }), agent({ row: 15 }, { id: 'l', name: 'zz', role: 'teamlead' }), agent({ row: 15 }, { id: 'a', name: 'worker-a' })]).map(a => a.id)
+    expect(names).toEqual(['l', 'a', 'b'])
+  })
+})

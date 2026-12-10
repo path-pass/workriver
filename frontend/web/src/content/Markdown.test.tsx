@@ -185,6 +185,33 @@ describe('Markdown an agent wrote', () => {
     expect(html('See src/app/main.ts.')).not.toContain('<button')
   })
 
+  it('draws a control or direction-format character as its symbol or code point, after the Markdown decoded it', () => {
+    for (const text of ['left&#x202E;right', 'left\u202Eright', '`left\u202Eright`', '```\nleft\u202Eright\n```', '[left&#x202E;right](https://example.invalid/)', 'a\u001b[2J']) {
+      const host = document.createElement('div')
+      host.innerHTML = html(text)
+      expect(host.textContent, text).not.toMatch(/[\u001b\u202E]/)
+      expect(host.textContent, text).toMatch(/⟨U\+202E⟩|␛/)
+    }
+  })
+
+  it('draws a link to the page itself (a footnote) or to an address it refused as its text', () => {
+    const host = document.createElement('div')
+    host.innerHTML = html('see[^1] and [bad](javascript:alert(1)) and [ok](https://example.invalid/)\n\n[^1]: the note')
+    expect([...host.querySelectorAll('a')].map(a => a.getAttribute('href'))).toEqual(['https://example.invalid/'])
+    expect(host.textContent).toContain('bad')
+  })
+
+  it('as written (an output): raw HTML stays its text, a mermaid block stays code; the rest is the one rendering', () => {
+    const out = renderToStaticMarkup(<MarkdownView text={'<b>raw</b> <script>x()</script>\n\n```mermaid\ngraph TD; a-->b\n```\n\n[ok](https://example.invalid/)'} asWritten />)
+    const host = document.createElement('div')
+    host.innerHTML = out
+    expect(host.querySelector('b, script, img')).toBeNull()
+    expect(host.textContent).toContain('<b>raw</b>')
+    expect(host.textContent).toContain('<script>x()</script>')
+    expect(host.querySelector('pre code')?.textContent).toBe('graph TD; a-->b\n')
+    expect(out).toContain('<a href="https://example.invalid/" target="_blank" rel="noopener noreferrer">ok</a>')
+  })
+
   it('names the language of Chinese or Japanese content for its glyphs', () => {
     expect(html('用中文写的')).toMatch(/^<div class="md" lang="zh-CN">/)
     expect(html('ひらがなと漢字')).toMatch(/^<div class="md" lang="ja">/)

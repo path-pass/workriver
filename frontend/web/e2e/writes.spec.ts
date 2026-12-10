@@ -65,7 +65,7 @@ test("W6: start the manager again; the service's refusal is shown in place", asy
   // stopped: the page is told its manager stopped, and the service refuses the start.
   await page.route('**/api/agents?*', r =>
     rewrite(r, body => {
-      for (const a of body.items) if (a.role === 'manager') Object.assign(a, { state: 'stopped', start_error: 'made up' })
+      for (const a of body.items) if (a.role === 'manager') Object.assign(a, { state: 'stopped', start_error: 'made up', situation: { row: 11 } })
     }),
   )
   // The daemon has brought the manager back (idle) before the page asks: the service refuses.
@@ -238,10 +238,17 @@ test.describe('accepted', () => {
 
   test('W6: start the manager again; it comes back on its line', async ({ page, d }) => {
     await enter(page, d, 'harbor')
+    const harbor = await project(d, 'harbor')
     const line = page.locator('[data-level="two"] [data-manager-line]')
     const response = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/start-again'))
     await line.getByRole('button', { name: 'Start again' }).click()
     expect((await response).status()).toBe(200)
+    // The service's own transition first: the fake harness's launch, within the startup budget
+    // the agents' tests give a started agent (agents.spec.ts). Then the page's part: it shows it
+    // without a reload, in the default expectation.
+    const manager = async () =>
+      (await d.api.get<{ items: { role: string; state: string }[] }>(`/api/agents?project=${harbor.id}&state=live`)).items.find(a => a.role === 'manager')?.state
+    await expect.poll(manager, { timeout: 60_000 }).toBe('idle')
     await expect(line).toContainText('idle', { ignoreCase: true })
     await expect(line.getByRole('button', { name: 'Start again' })).toHaveCount(0)
   })

@@ -384,7 +384,7 @@ pub fn agent_parts(a: &AgentParts) -> Value {
     if let Some(orders) = &a.orders {
         out["orders"] = orders
             .iter()
-            .map(|d| json!({"id": d.thing.as_str(), "kind": d.kind.code(), "generation": d.generation, "turn": d.turn, "state": d.state.code(), "reason": d.reason}))
+            .map(|d| json!({"id": d.thing.as_str(), "kind": d.kind.code(), "generation": d.generation, "turn": d.turn, "state": d.state.code(), "reason": d.reason, "word": said::word(d).code()}))
             .collect();
     }
     out

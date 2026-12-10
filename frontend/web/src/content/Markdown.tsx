@@ -1,11 +1,16 @@
 // Markdown an agent wrote, rendered: an attachment in the viewer, or (compact) a task's input,
-// a delivery note, an answer. Its text is untrusted: react-markdown builds React elements
-// (never an HTML string), raw HTML in it is dropped, unsafe link protocols are removed (its
-// default urlTransform), external links open in a new tab without access to this one, and images are
-// not fetched: each is a link to where it points. Bare links are found by one detector
-// (links.ts), and every code block has "copy". A ```mermaid block is drawn as a diagram,
-// shown only as an image (Diagram.tsx). Loaded only when one is shown (react-markdown with
-// remark-gfm, about 50 kB gzip), so the main bundle does not carry it.
+// a delivery note, an answer; a conversation's message; an agent's output. Its text is
+// untrusted: react-markdown builds React elements (never an HTML string), raw HTML in it is
+// dropped, every text it draws has its controls visible after the parse decoded it
+// (visible.ts: `&#x202E;` is drawn `⟨U+202E⟩`), and links follow one rule: unsafe protocols are
+// removed (its default urlTransform), a link to the page itself (a footnote's) or one so
+// removed is its text, workriver's own open in place, and the others open in a new tab
+// without access to this one. Images are not fetched: each is a link to where it points.
+// Bare links are found by one detector (links.ts), and every code block has "copy". A
+// ```mermaid block is drawn as a diagram, shown only as an image (Diagram.tsx). An output
+// (`asWritten`, page.md 5.3) differs in two things only: raw HTML is shown as its text and a
+// mermaid block stays code. Loaded only when one is shown (react-markdown with remark-gfm,
+// about 50 kB gzip), so the main bundle does not carry it.
 import { useContext, type ComponentProps } from 'react'
 import Markdown, { type Components, type ExtraProps, type Options } from 'react-markdown'
 import { contentLang, useT } from '@/i18n'
@@ -15,6 +20,7 @@ import { bareLinks } from './links'
 import { NavigateContext } from './navigation'
 import { notProse } from './inProse'
 import { SYNTAX } from './syntax'
+import { visible } from './visible'
 
 /** File paths in the text: the same pattern answers used before they were Markdown. */
 const PATH = /[\w-]+(?:\/[\w.-]+)+\.\w+/g
@@ -96,6 +102,21 @@ function filePaths() {
   return (tree: unknown) => walk(tree as MdNode)
 }
 
+type HastNode = { type: string; value?: string; properties?: Record<string, unknown>; children?: HastNode[] }
+
+/**
+ * A rehype plugin: every text drawn, once the parse has decoded its references (and raw HTML
+ * shown as text, and an image's alt text), with its controls visible.
+ */
+function controlsVisible() {
+  const walk = (n: HastNode) => {
+    if ((n.type === 'text' || n.type === 'raw') && n.value !== undefined) n.value = visible(n.value)
+    if (typeof n.properties?.alt === 'string') n.properties.alt = visible(n.properties.alt)
+    n.children?.forEach(walk)
+  }
+  return (tree: unknown) => walk(tree as HastNode)
+}
+
 /** The text of a ```mermaid block, without the line break that ends it; of any other, nothing. */
 function mermaidCode(node: ExtraProps['node']): string | undefined {
   const code = node?.children[0]
@@ -114,13 +135,8 @@ function codeText(node: ExtraProps['node']): string {
   return (node?.children ?? []).map(c => text(c as { type: string })).join('').replace(/\n+$/, '')
 }
 
-/**
- * A code block with "copy" (decision 150: a command only the user can run is written in one),
- * or a mermaid block's diagram. Defined once, so a diagram drawn stays when the text re-renders.
- */
-function Pre({ node, children }: ComponentProps<'pre'> & ExtraProps) {
-  const code = mermaidCode(node)
-  if (code !== undefined) return <Diagram code={code} />
+/** A code block with "copy" (decision 150: a command only the user can run is written in one). */
+function CodeBlock({ node, children }: ComponentProps<'pre'> & ExtraProps) {
   return (
     <div className="md-code">
       <pre>{children}</pre>
@@ -129,27 +145,37 @@ function Pre({ node, children }: ComponentProps<'pre'> & ExtraProps) {
   )
 }
 
+/** A code block, or a mermaid block's diagram. Defined once, so a diagram drawn stays when the text re-renders. */
+function Pre(props: ComponentProps<'pre'> & ExtraProps) {
+  const code = mermaidCode(props.node)
+  return code !== undefined ? <Diagram code={code} /> : <CodeBlock {...props} />
+}
+
 /** What a page adds to the rendering: remark plugins after the shared ones, and components (stable: defined once). */
 export interface Extend {
   remarkPlugins: NonNullable<Options['remarkPlugins']>
   components: Components
 }
 
-export default function MarkdownView({ text, compact = false, onFile, extend }: { text: string; compact?: boolean; onFile?: (path: string) => void; extend?: Extend }) {
+/** `asWritten`: an agent's output (page.md 5.3), raw HTML shown as its text and no diagram drawn. */
+export default function MarkdownView({ text, compact = false, onFile, extend, asWritten = false }: { text: string; compact?: boolean; onFile?: (path: string) => void; extend?: Extend; asWritten?: boolean }) {
   const { t } = useT()
   const navigate = useContext(NavigateContext)
   return (
     <div className={compact ? 'md md-sm' : 'md'} lang={contentLang(text)}>
       <Markdown
         remarkPlugins={[...SYNTAX, bareUrls, ...(onFile ? [filePaths] : []), ...(extend?.remarkPlugins ?? [])]}
-        skipHtml
+        rehypePlugins={[controlsVisible]}
+        skipHtml={!asWritten}
         components={{
           ...extend?.components,
-          pre: Pre,
+          pre: asWritten ? CodeBlock : Pre,
           a: ({ href, children }) => {
             if (onFile && href?.startsWith(FILE)) {
               return <button type="button" className="md-file" onClick={() => onFile(href.slice(FILE.length))}>{children}</button>
             }
+            // The page itself (a footnote's) or an address the urlTransform removed: its text.
+            if (!href || href.startsWith('#')) return <span>{children}</span>
             const path = workriverPath(href)
             if (!path) return <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>
             return <a href={path} onClick={event => {

@@ -1026,6 +1026,59 @@ fn t9_an_mcp_call_that_failed_has_its_error_as_its_output() {
     assert_eq!((tool["tool"].as_str(), tool["output"].clone()), (Some("mcp"), json!({"message": "tool unavailable"})), "{tool}");
 }
 
+/// T9 (Lines; M3's delta methods): a `delta` row says of which row kind its item is (4.3: `of`),
+/// so a reader joins it to that item's block: a message's and a plan's text, a reasoning's, a
+/// command's or a file change's output. Evidence of the adapter's rule, never of Codex. Red: a
+/// reasoning's or a command's output taken for a message's text.
+#[test]
+fn t9_a_delta_names_the_kind_of_its_item() {
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    let deltas = [
+        ("item/agentMessage/delta", "msg_1", "message"),
+        ("item/plan/delta", "plan_1", "message"),
+        ("item/reasoning/summaryTextDelta", "rs_1", "reasoning"),
+        ("item/reasoning/textDelta", "rs_1", "reasoning"),
+        ("item/commandExecution/outputDelta", "call_1", "output"),
+        ("item/fileChange/outputDelta", "call_2", "output"),
+    ];
+    for (method, id, _) in deltas {
+        l.line(nf(method, json!({"threadId": "th1", "turnId": "t1", "itemId": id, "delta": "x"})));
+    }
+    l.flush();
+    let got: Vec<(String, String)> = l.rows("delta").iter().map(|r| (r.body["item"].as_str().unwrap_or_default().to_owned(), r.body["of"].as_str().unwrap_or_default().to_owned())).collect();
+    let want: Vec<(String, String)> = deltas.iter().map(|(_, id, of)| ((*id).to_owned(), (*of).to_owned())).collect();
+    assert_eq!(got, want);
+    // Each `of` is of the page's type, whose reader fails at once on any other.
+    let page = workriver_sidecar::testing::page_delta_of();
+    assert!(got.iter().all(|(_, of)| page.contains(of)), "{got:?} against the page's DeltaOf {page:?}");
+}
+
+/// T9 (Lines; a file change's item as Codex's schema has it: each change its `path`, `kind` and
+/// `diff`, the update's diff its hunks, an added or deleted file's its content). The tool row's
+/// `diff` is one unified text (4.3), each file under its own header, so a reader parses every
+/// file and names it. Evidence of the adapter's rule, never of Codex. Red: the list of changes
+/// as it came, which no diff reader takes.
+#[test]
+fn t9_a_file_change_s_diff_is_one_unified_text() {
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    let changes = json!([
+        {"path": "src/a.rs", "kind": {"type": "update", "move_path": null}, "diff": "@@ -1 +1 @@\n-old\n+new\n"},
+        {"path": "src/b.rs", "kind": {"type": "update", "move_path": "src/c.rs"}, "diff": "@@ -2 +2 @@\n-x\n+y"},
+        {"path": "src/d.rs", "kind": {"type": "add"}, "diff": "one\ntwo\n"},
+        {"path": "src/e.rs", "kind": {"type": "delete"}, "diff": "gone\n"},
+    ]);
+    l.line(item("completed", "t1", json!({"type": "fileChange", "id": "call_f", "status": "completed", "changes": changes})));
+    l.flush();
+    let tool = &l.rows("tool")[0].body;
+    let want = "--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1 +1 @@\n-old\n+new\n\
+                --- a/src/b.rs\n+++ b/src/c.rs\n@@ -2 +2 @@\n-x\n+y\n\
+                --- /dev/null\n+++ b/src/d.rs\n@@ -0,0 +1,2 @@\n+one\n+two\n\
+                --- a/src/e.rs\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-gone\n";
+    assert_eq!((tool["tool"].as_str(), tool["title"].as_str(), tool["diff"].as_str()), (Some("file"), Some("src/a.rs, src/b.rs, src/d.rs, src/e.rs"), Some(want)), "{tool}");
+}
+
 /// T9 (Lines; frames the binary was not made to send). An `other` row keeps the whole frame in
 /// `native` (4.3): a reply to no call of ours, with its result, and a completed item of a kind
 /// the adapter does not map, with its method. Evidence of the adapter's rule, never of Codex.

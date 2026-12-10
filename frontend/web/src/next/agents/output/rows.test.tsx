@@ -1,0 +1,354 @@
+// An output's rows as page.md 5.3 draws them, and the harness's text drawn as text only (the
+// task: "rendered as text only, never as markup"): HTML stays its text, a terminal's escape is
+// drawn as its symbol, a Markdown image fetches nothing.
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import '@/i18n'
+import '@/i18n/next'
+import MarkdownView from '@/content/Markdown'
+import type { OutputItem, OutputKind } from '../../api/types'
+import { blocks, promptMessage } from './blocks'
+import { BlockRow } from './Rows'
+import { visible } from '@/content/visible'
+import { FOLD_CHARS, LARGE, Prose } from './text'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+// How often an agent's Markdown is parsed: an unchanged text costs nothing again.
+const parsed = vi.hoisted(() => ({ n: 0 }))
+vi.mock('react-markdown', async () => {
+  const real = (await vi.importActual<{ default: (p: object) => unknown }>('react-markdown')).default
+  return {
+    default: (p: object) => {
+      parsed.n++
+      return real(p)
+    },
+  }
+})
+
+// A row's own frame, read when asked: each row's its own.
+vi.mock('../../api/calls', () => ({
+  outputRow: async (_agent: string, seq: number) => ({ seq, generation: 1, turn: 2, kind: 'tool', at: 'x', body: {}, raw: `frame of ${seq}` }),
+}))
+
+let n = 0
+/** A row of generation 1 and turn `turn`, as the file holds it. */
+const at = (turn: number | null, kind: OutputKind, body: Record<string, unknown>): OutputItem => ({ seq: ++n, generation: 1, turn, kind, at: '2026-12-10T00:00:00Z', body })
+const row = (kind: OutputKind, body: Record<string, unknown>) => at(2, kind, body)
+
+// Rows shaped exactly as the Codex adapter writes them (crates/workriver-sidecar: its items.rs,
+// and its tests t9_*): a delta names the kind of its item (`of`); a command's input is its
+// command line; a file change's diff is one unified text; an MCP call's input and output, and a
+// dynamic tool's output, are what Codex gave, not text.
+const codex = {
+  msgDelta: (item: string, text: string) => ({ item, of: 'message', text }),
+  message: (item: string, text: string) => ({ item, text, phase: 'final_answer' }),
+  thinkDelta: (item: string, text: string) => ({ item, of: 'reasoning', text }),
+  reasoning: (item: string, text: string) => ({ item, text }),
+  outDelta: (item: string, text: string) => ({ item, of: 'output', text }),
+  command: (item: string, phase: 'started' | 'completed', more: Record<string, unknown> = {}) => ({ item, tool: 'command', phase, title: 'echo hi', input: 'echo hi', ...more }),
+}
+
+describe('blocks (5.3: one block per item of a turn)', () => {
+  it("joins a message's deltas into one growing block, its whole message is its text, and draws no frame", () => {
+    n = 0
+    const b = blocks([row('delta', codex.msgDelta('msg_1', 'Hel')), row('frame', {}), row('delta', codex.msgDelta('msg_1', 'lo')), row('turn', { phase: 'started' })])
+    expect(b.map(x => x.kind)).toEqual(['text', 'row'])
+    expect(b[0]).toMatchObject({ text: 'Hello', raw: null, from: 1 })
+    const whole = blocks([row('delta', codex.msgDelta('msg_2', 'x')), row('message', codex.message('msg_2', 'xy'))])
+    expect(whole).toHaveLength(1)
+    expect(whole[0]).toMatchObject({ text: 'xy', raw: 6 })
+  })
+
+  it("joins a delta to its item's block by the kind it names: a reasoning's folded, a command's output in its tool's block", () => {
+    n = 0
+    const b = blocks([
+      row('delta', codex.thinkDelta('rs_1', 'plan ')),
+      row('delta', codex.thinkDelta('rs_1', 'it')),
+      row('tool', codex.command('call_1', 'started')),
+      row('delta', codex.outDelta('call_1', '# not-a-heading\n')),
+      row('delta', codex.outDelta('call_1', '[x](https://evil.invalid)')),
+      row('reasoning', codex.reasoning('rs_1', 'plan it')),
+    ])
+    expect(b.map(x => x.kind)).toEqual(['thinking', 'tool'])
+    expect(b[0]).toMatchObject({ text: 'plan it', raw: 6 })
+    expect(b[1]).toMatchObject({ streamed: { input: '', output: '# not-a-heading\n[x](https://evil.invalid)' }, raw: 3 })
+  })
+
+  it('keys an item by its start and turn: the same item id in two turns is two blocks, each in its place', () => {
+    n = 0
+    const b = blocks([
+      at(1, 'message', codex.message('o', 'first reply')),
+      at(1, 'tool', codex.command('c', 'completed', { output: 'one', exit: 0 })),
+      at(1, 'turn', { phase: 'ended', how: 'finished' }),
+      at(2, 'message', codex.message('o', 'second reply')),
+      at(2, 'tool', codex.command('c', 'completed', { output: 'two', exit: 0 })),
+    ])
+    expect(b.map(x => [x.kind, x.from])).toEqual([['text', 1], ['tool', 2], ['row', 3], ['text', 4], ['tool', 5]])
+    expect([b[0], b[3]].map(x => x.kind === 'text' && x.text)).toEqual(['first reply', 'second reply'])
+    const again = blocks([{ ...at(1, 'message', codex.message('o', 'before')), generation: 1 }, { ...at(1, 'message', codex.message('o', 'after a restart')), generation: 2 }])
+    expect(again).toHaveLength(2)
+  })
+
+  it("makes a tool's started and completed one block, with the completed row's frame; one whose turn ended without its end is not running", () => {
+    n = 0
+    const b = blocks([row('tool', codex.command('t', 'started')), row('notice', { text: 'n', level: 'info' }), row('tool', codex.command('t', 'completed', { exit: 0 }))])
+    expect(b.map(x => x.kind)).toEqual(['tool', 'row'])
+    expect(b[0]).toMatchObject({ from: 1, raw: 3, started: { seq: 1 }, last: { seq: 3 }, open: true })
+    const left = blocks([row('tool', codex.command('t', 'started')), row('turn', { phase: 'ended', how: 'interrupted' })])
+    expect(left[0]).toMatchObject({ open: false })
+    expect(blocks([row('tool', codex.command('t', 'started'))])[0]).toMatchObject({ open: true })
+  })
+
+  it('keeps a row too large and one that cannot be read as blocks of their own', () => {
+    const b = blocks([{ seq: 1, unreadable: true }, { seq: 2, generation: 1, turn: null, kind: 'tool', at: 'x', large: { body: 5_000_000, raw: 6_000_000 } }])
+    expect(b.map(x => x.kind)).toEqual(['unreadable', 'large'])
+  })
+
+  it("a delta's `of` is one of four, our own record: an absent or unknown one fails at once, never drawn as a message", () => {
+    for (const body of [{ item: 'm', text: '# probe' }, { item: 'm', of: 'bogus', text: '# probe' }]) expect(() => blocks([row('delta', body)])).toThrow()
+  })
+
+  it('names the message a prompt came from by its delivery', () => {
+    expect(promptMessage('prompt:m42/agent:a1')).toBe('m42')
+    expect(promptMessage('settle:3')).toBeNull()
+  })
+})
+
+describe('the harness text drawn as text', () => {
+  let root: Root, host: HTMLDivElement
+  // The one Markdown renderer is loaded when a text is first shown, as on the page: loaded once
+  // here, so each case draws its Markdown at once.
+  beforeAll(async () => {
+    const at = document.createElement('div')
+    const r = createRoot(at)
+    act(() => r.render(<Prose text="**x**" />))
+    await vi.waitFor(() => expect(at.querySelector('.md strong')).not.toBeNull(), { timeout: 30_000 })
+    act(() => r.unmount())
+  })
+  beforeEach(() => {
+    host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+  })
+  afterEach(() => {
+    act(() => root.unmount())
+    host.remove()
+    vi.unstubAllGlobals()
+  })
+  const draw = (items: OutputItem[]) => act(() => root.render(<>{blocks(items).map(b => <BlockRow key={b.from} b={b} agent="a1" onMessage={() => {}} />)}</>))
+
+  it('shows each control character but tab and newline as its symbol, and each direction-format character as its code point', () => {
+    expect(visible('a\u001b[31mred\u0007\tb\nc\u007f')).toBe('a␛[31mred␇\tb\nc␡')
+    expect(visible('x\u202etxt.exe\u2066\u200f\u061c')).toBe('x⟨U+202E⟩txt.exe⟨U+2066⟩⟨U+200F⟩⟨U+061C⟩')
+  })
+
+  it("every text of a row the harness gave is drawn with its controls visible", () => {
+    const evil = '\u001b[2J\u202eexe'
+    draw([
+      row('notice', { text: `n ${evil}`, level: 'info' }),
+      row('tool', { item: 't', tool: 'command', phase: 'completed', title: `t ${evil}`, input: 'x', exit: 0 }),
+      row('request', { request: 1, kind: `k ${evil}`, summary: `s ${evil}` }),
+      row('stopped', { reason: `r ${evil}` }),
+      row('launch', { harness: `h ${evil}`, version: `v ${evil}`, model: `m ${evil}` }),
+    ])
+    const shown = host.textContent!
+    for (const what of ['n', 't', 'k', 's', 'r', 'h', 'v', 'm']) expect(shown).toContain(`${what} ␛[2J⟨U+202E⟩exe`)
+    expect(shown).not.toMatch(/[\u001b\u202e]/)
+  })
+
+  it('a code the dictionary does not know is drawn as the code, never as a key', () => {
+    draw([row('tool', { item: 't', tool: 'nope', phase: 'completed', title: 'x' }), row('settled', { request: 1, how: 'zzz' }), row('turn', { phase: 'ended', how: 'odd' }), row('unusable', { reason: 'other' })])
+    expect(host.textContent).not.toMatch(/out\./)
+    for (const code of ['nope', 'zzz', 'odd', 'other']) expect(host.textContent).toContain(code)
+  })
+
+  it(`a long line is folded by characters as well as lines; a text over ${LARGE} characters is shown folded as plain text, with its size and show all`, () => {
+    draw([row('tool', codex.command('call_1', 'completed', { output: 'y'.repeat(100_000), exit: 0 }))])
+    expect(host.querySelectorAll('[data-plain]')[1]!.textContent!.length).toBe(FOLD_CHARS)
+    act(() => root.render(<></>))
+    draw([row('message', codex.message('msg_1', `# title\n${'z'.repeat(LARGE)}`))])
+    expect(host.querySelector('[data-prose], h1')).toBeNull()
+    expect(host.querySelector('[data-plain]')!.textContent!.length).toBe(FOLD_CHARS)
+    const all = [...host.querySelectorAll('button')].find(b => b.textContent!.startsWith('show all'))!
+    expect(all.textContent).toMatch(/show all \(\d+(\.\d)? kB\)/)
+    act(() => all.click())
+    expect(host.querySelector('[data-plain]')!.textContent!.length).toBe(LARGE + 8)
+  })
+
+  it("an agent's links are the conversation's: the one rule of content/'s renderer, nothing of its own", () => {
+    const text = '[r](/relative) [p](//example.invalid) [i](irc://example.invalid) [m](mailto:a@b.com) [w](/u1/3) http://127.0.0.1:8000/u1/3 [h](https://example.invalid/)'
+    const links = (root: ParentNode) => [...root.querySelectorAll('a')].map(a => [a.getAttribute('href'), a.getAttribute('target'), a.getAttribute('rel'), a.textContent])
+    draw([row('message', codex.message('msg_1', text))])
+    const one = document.createElement('div')
+    const shared = createRoot(one)
+    act(() => shared.render(<MarkdownView text={text} />))
+    expect(links(host.querySelector('[data-prose]')!)).toEqual(links(one))
+    act(() => shared.unmount())
+  })
+
+  it('draws a character reference the Markdown decoded with its controls visible: left&#x202E;right never reorders', () => {
+    draw([row('message', codex.message('msg_1', 'left&#x202E;right and \u001b[2J'))])
+    const shown = host.querySelector('[data-prose]')!.textContent!
+    expect(shown).not.toMatch(/[\u001b\u202e]/)
+    expect(shown).toContain('left⟨U+202E⟩right and ␛[2J')
+  })
+
+  it('a notice is folded as any plain text: one of 1 MiB on one line is not in the page whole', () => {
+    draw([row('notice', { text: 'n'.repeat(1 << 20), level: 'warning' })])
+    expect(host.textContent!.length).toBeLessThan(FOLD_CHARS + 100)
+    expect(host.querySelector('[data-plain]')!.textContent!.length).toBe(FOLD_CHARS)
+    expect(host.textContent).toMatch(/show all \(1 MB\)/)
+  })
+
+  it("a moved file's hunks are under both its names; an added or a deleted one's under its one", async () => {
+    // As the Codex adapter writes a move (its items.rs `unified`), then an add and a delete.
+    const diff = '--- a/src/b.rs\n+++ b/src/c.rs\n@@ -1 +1 @@\n-a\n+b\n--- /dev/null\n+++ b/src/d.rs\n@@ -0,0 +1,1 @@\n+d\n--- a/src/e.rs\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-e\n'
+    await act(async () => root.render(<>{blocks([row('tool', { item: 'f', tool: 'file', phase: 'completed', title: 'src/b.rs, src/c.rs', diff })]).map(b => <BlockRow key={b.from} b={b} agent="a1" onMessage={() => {}} />)}</>))
+    await act(() => new Promise(r => setTimeout(r, 50)))
+    expect([...host.querySelectorAll('[data-diff-file]')].map(x => x.textContent)).toEqual(['src/b.rs → src/c.rs', 'src/d.rs', 'src/e.rs'])
+  })
+
+  it("an agent's Markdown is parsed again only when its text changed", () => {
+    const m = row('message', codex.message('msg_1', '**a**'))
+    const n0 = parsed.n
+    draw([m])
+    draw([m, row('notice', { text: 'n', level: 'info' })])
+    expect(parsed.n - n0).toBe(1)
+  })
+
+  it("a link to the page itself or to an address the Markdown refuses is drawn as its text; others open apart", () => {
+    draw([row('message', codex.message('msg_1', 'see[^1] and [bad](javascript:alert(1)) and [d](data:text/html,x) and [ok](https://example.invalid/)\n\n[^1]: the note'))])
+    const links = [...host.querySelectorAll('[data-prose] a')]
+    expect(links.map(a => a.getAttribute('href'))).toEqual(['https://example.invalid/'])
+    expect(links[0]!.getAttribute('target')).toBe('_blank')
+    expect(host.querySelector('[data-prose]')!.textContent).toContain('bad')
+  })
+
+  it("a diff names each file above its hunks; one over the size is shown folded as plain text", async () => {
+    const two = '--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1 +1 @@\n-old\n+new\n--- /dev/null\n+++ b/src/b.rs\n@@ -0,0 +1,1 @@\n+one\n'
+    await act(async () => root.render(<>{blocks([row('tool', { item: 'f', tool: 'file', phase: 'completed', title: 'src/a.rs, src/b.rs', diff: two })]).map(b => <BlockRow key={b.from} b={b} agent="a1" onMessage={() => {}} />)}</>))
+    await act(() => new Promise(r => setTimeout(r, 50)))
+    expect([...host.querySelectorAll('[data-diff-file]')].map(x => x.textContent)).toEqual(['src/a.rs', 'src/b.rs'])
+    expect([...host.querySelectorAll('[data-line]')].map(x => [x.getAttribute('data-line'), x.textContent])).toEqual([['delete', '-old'], ['insert', '+new'], ['insert', '+one']])
+    // A line is text: markup in it draws nothing.
+    const evil = '--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+<img src=x onerror=alert(1)>\u202e\n'
+    await act(async () => root.render(<>{blocks([row('tool', { item: 'h', tool: 'file', phase: 'completed', title: 'x', diff: evil })]).map(b => <BlockRow key={b.from} b={b} agent="a1" onMessage={() => {}} />)}</>))
+    await act(() => new Promise(r => setTimeout(r, 50)))
+    expect(host.querySelector('[data-diff] img')).toBeNull()
+    expect(host.querySelector('[data-line="insert"]')!.textContent).toBe('+<img src=x onerror=alert(1)>⟨U+202E⟩')
+    const huge = `--- a/x\n+++ b/x\n@@ -1 +1 @@\n-${'o'.repeat(LARGE)}\n+n\n`
+    await act(async () => root.render(<>{blocks([row('tool', { item: 'g', tool: 'file', phase: 'completed', title: 'x', diff: huge })]).map(b => <BlockRow key={b.from} b={b} agent="a1" onMessage={() => {}} />)}</>))
+    expect(host.querySelector('[data-diff]')).toBeNull()
+    expect(host.querySelector('[data-tool]')!.textContent).toContain('show all')
+  })
+
+  it("an agent's Markdown: HTML stays text, a script runs nothing, an image fetches nothing, a link opens apart", () => {
+    const fetched = vi.fn()
+    vi.stubGlobal('fetch', fetched)
+    draw([row('message', { item: 'm', text: '**bold** <b>raw</b> <script>window.ran=1</script>\n\n![cat](http://example.invalid/cat.png)\n\n[site](http://example.invalid/) \u001b[0m' })])
+    const md = host.querySelector('[data-prose]')!
+    expect(md.querySelector('strong')?.textContent).toBe('bold')
+    expect(md.querySelector('b, script, img')).toBeNull()
+    expect(md.textContent).toContain('<b>raw</b>')
+    expect(md.textContent).toContain('<script>window.ran=1</script>')
+    // The one renderer's image: a link to where it points, named by its alt text, never fetched.
+    const image = md.querySelector('a[href="http://example.invalid/cat.png"]')
+    expect(image?.textContent).toBe('Image: cat')
+    expect(image?.getAttribute('rel')).toBe('noopener noreferrer')
+    expect(md.querySelector('a[href="http://example.invalid/"]')?.getAttribute('rel')).toBe('noopener noreferrer')
+    expect(md.textContent).toContain('␛[0m')
+    expect((window as { ran?: number }).ran).toBeUndefined()
+    expect(fetched).not.toHaveBeenCalled()
+  })
+
+  it("a command's output is plain text, folded to 12 lines with show all; its command line as Codex gives it", () => {
+    const output = Array.from({ length: 20 }, (_, k) => `<i>line ${k}</i>`).join('\n')
+    draw([row('tool', codex.command('call_1', 'completed', { title: 'cat x', input: 'cat x', output, exit: 1 }))])
+    const pre = [...host.querySelectorAll('[data-plain]')]
+    expect(pre[0]!.textContent).toBe('cat x')
+    expect(pre[1]!.textContent!.split('\n')).toHaveLength(12)
+    expect(host.querySelector('i')).toBeNull()
+    expect(host.textContent).toContain('exit 1')
+    act(() => host.querySelector<HTMLButtonElement>('[data-tool] button')!.click())
+    expect(host.querySelectorAll('[data-plain]')[1]!.textContent!.split('\n')).toHaveLength(20)
+  })
+
+  it("a running command's streamed output is plain text in its block, once, never Markdown", () => {
+    draw([row('tool', codex.command('call_1', 'started')), row('delta', codex.outDelta('call_1', '# not-a-heading\n')), row('delta', codex.outDelta('call_1', '[x](https://evil.invalid)'))])
+    expect(host.querySelectorAll('[data-block]')).toHaveLength(1)
+    expect(host.querySelector('h1, a, [data-prose]')).toBeNull()
+    expect(host.querySelector('[data-tool]')!.textContent).toContain('# not-a-heading\n[x](https://evil.invalid)')
+  })
+
+  // Rows shaped exactly as the Claude adapter writes them (its items.rs, and tests/claude.rs's
+  // three blocks of one message): a tool use's input streams as JSON before its started row.
+  it("a tool use's streamed input is its input, never its output; its started row's input replaces it", () => {
+    const delta = row('delta', { item: 'msg_3:2', of: 'input', text: '{"file_path":"a"}' })
+    draw([delta])
+    expect(host.querySelector('[data-tool] [data-input]')!.textContent).toBe('{"file_path":"a"}')
+    expect(host.querySelector('[data-tool] [data-output]')).toBeNull()
+    draw([
+      delta,
+      row('tool', { item: 'msg_3:2', call: 'toolu_1', tool: 'other', phase: 'started', title: 'Read', input: { file_path: 'a' } }),
+      row('tool', { item: 'msg_3:2', call: 'toolu_1', tool: 'other', phase: 'completed', output: 'the text', error: false }),
+    ])
+    expect(host.querySelectorAll('[data-block]')).toHaveLength(1)
+    expect(host.querySelector('[data-tool] [data-input]')!.textContent).toBe('{\n  "file_path": "a"\n}')
+    expect(host.querySelector('[data-tool] [data-output]')!.textContent).toContain('the text')
+    expect(host.querySelector('[data-tool] [data-output]')!.textContent).not.toContain('file_path')
+  })
+
+  it("a reasoning's deltas are folded as thinking, never drawn open", () => {
+    draw([row('delta', codex.thinkDelta('rs_1', 'secret ')), row('delta', codex.thinkDelta('rs_1', 'thoughts'))])
+    expect(host.querySelector('[data-prose]')).toBeNull()
+    expect(host.textContent).toContain('thinking')
+    expect(host.textContent).not.toContain('secret')
+  })
+
+  it("an MCP call's input and output, and a dynamic tool's output, are drawn as JSON text", () => {
+    draw([
+      row('tool', { item: 'mcp_1', tool: 'mcp', phase: 'completed', title: 's/t', input: { q: '<b>x</b>' }, output: { message: 'tool unavailable' } }),
+      row('tool', { item: 'dyn_1', tool: 'other', phase: 'completed', title: 'lookup', input: { id: 3 }, output: [{ type: 'inputText', text: 'found' }] }),
+    ])
+    const [mcp, dyn] = [...host.querySelectorAll('[data-tool]')]
+    expect([...mcp!.querySelectorAll('[data-plain]')].map(p => JSON.parse(p.textContent!))).toEqual([{ q: '<b>x</b>' }, { message: 'tool unavailable' }])
+    expect(mcp!.querySelector('b')).toBeNull()
+    expect([...dyn!.querySelectorAll('[data-plain]')].map(p => JSON.parse(p.textContent!))).toEqual([{ id: 3 }, [{ type: 'inputText', text: 'found' }]])
+  })
+
+  it('a tool whose turn ended without its end is not running', () => {
+    draw([row('tool', codex.command('call_1', 'started')), row('turn', { phase: 'ended', how: 'interrupted' })])
+    expect(host.textContent).not.toContain('running')
+    expect(host.textContent).toContain('its end was not reported')
+  })
+
+  it("a frame shown is its row's: a tool completed meanwhile offers its own", async () => {
+    n = 0
+    const started = row('tool', codex.command('call_1', 'started'))
+    draw([started])
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-raw-ask]')!.click())
+    expect(host.querySelector('[data-raw]')!.textContent).toBe('frame of 1')
+    draw([started, row('tool', codex.command('call_1', 'completed', { exit: 0 }))])
+    expect(host.querySelector('[data-raw]')).toBeNull()
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-raw-ask]')!.click())
+    expect(host.querySelector('[data-raw]')!.textContent).toBe('frame of 2')
+  })
+
+  it('draws the quiet kinds in their words, a turn as a divider, and a reasoning folded', () => {
+    draw([
+      row('turn', { phase: 'ended', how: 'interrupted' }),
+      row('turn', { phase: 'ended', how: 'finished', why: 'failed' }),
+      row('unusable', { reason: 'quota' }),
+      row('settled', { request: 3, how: 'withdrawn' }),
+      row('reasoning', codex.reasoning('r', 'secret thoughts')),
+    ])
+    expect(host.textContent).toContain('turn 2 ended: interrupted')
+    expect(host.textContent).toContain('turn 2 ended: failed')
+    expect(host.textContent).toContain('quota used up')
+    expect(host.textContent).toContain('request withdrawn')
+    expect(host.textContent).toContain('thinking')
+    expect(host.textContent).not.toContain('secret thoughts')
+  })
+})

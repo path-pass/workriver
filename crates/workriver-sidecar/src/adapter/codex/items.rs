@@ -1,5 +1,6 @@
 //! Items (sidecar.md 4.3): Codex's items as `message`, `reasoning` and `tool` rows; their
-//! streamed deltas as `delta` rows, which keep no frame (4.1, decision 99). A `tool` row has
+//! streamed deltas as `delta` rows, which keep no frame (4.1, decision 99) and say what their
+//! text is a piece of (`of`). A file change's changes are one unified diff. A `tool` row has
 //! no `pid`: Codex's `processId` names no process (M6, "The command's process"). An
 //! asynchronous question is an agent message, and is the `message` row it is (5.5).
 
@@ -13,22 +14,53 @@ use crate::adapter::{Fact, row};
 /// own item.
 const MODEL: &[&str] = &["agentMessage", "plan", "reasoning", "commandExecution", "fileChange", "mcpToolCall", "dynamicToolCall"];
 
-/// The streamed deltas, each a piece of the text of the item it names.
-const DELTAS: &[&str] = &[
-    "item/agentMessage/delta",
-    "item/plan/delta",
-    "item/reasoning/summaryTextDelta",
-    "item/reasoning/textDelta",
-    "item/commandExecution/outputDelta",
-    "item/fileChange/outputDelta",
+/// The streamed deltas, each a piece of the text of the item it names, with what that text is
+/// (4.3 `of`): a plan's is a `message`'s (its `phase` says plan), a command's and a file
+/// change's are their tool's `output`.
+const DELTAS: &[(&str, &str)] = &[
+    ("item/agentMessage/delta", "message"),
+    ("item/plan/delta", "message"),
+    ("item/reasoning/summaryTextDelta", "reasoning"),
+    ("item/reasoning/textDelta", "reasoning"),
+    ("item/commandExecution/outputDelta", "output"),
+    ("item/fileChange/outputDelta", "output"),
 ];
 
 /// A delta line: it keeps no frame, and gives its piece as a `delta` row. None for any other.
 pub(super) fn delta(method: &str, params: &Value) -> Option<Vec<Fact>> {
-    DELTAS.contains(&method).then(|| {
-        let body = json!({"item": params.get("itemId"), "text": params.get("delta")});
+    DELTAS.iter().find(|(m, _)| *m == method).map(|(_, of)| {
+        let body = json!({"item": params.get("itemId"), "of": of, "text": params.get("delta")});
         vec![Fact::Streamed, row("delta", body)]
     })
+}
+
+/// A file change's changes as one unified diff (4.3): each file under its header, an update's
+/// hunks as Codex gives them (kept whole when they bring their own header), an added or a
+/// deleted file's content as one hunk of added or removed lines.
+fn unified(changes: Option<&Value>) -> String {
+    let mut out = String::new();
+    for c in changes.and_then(Value::as_array).into_iter().flatten() {
+        let path = c.get("path").and_then(Value::as_str).unwrap_or_default();
+        let diff = c.get("diff").and_then(Value::as_str).unwrap_or_default();
+        let kind = c.pointer("/kind/type").and_then(Value::as_str).unwrap_or_default();
+        let lines = |mark: char| diff.lines().map(|l| format!("{mark}{l}\n")).collect::<String>();
+        let count = diff.lines().count();
+        match kind {
+            "add" => out.push_str(&format!("--- /dev/null\n+++ b/{path}\n@@ -0,0 +1,{count} @@\n{}", lines('+'))),
+            "delete" => out.push_str(&format!("--- a/{path}\n+++ /dev/null\n@@ -1,{count} +0,0 @@\n{}", lines('-'))),
+            _ => {
+                if !diff.starts_with("--- ") {
+                    let to = c.pointer("/kind/move_path").and_then(Value::as_str).unwrap_or(path);
+                    out.push_str(&format!("--- a/{path}\n+++ b/{to}\n"));
+                }
+                out.push_str(diff);
+                if !diff.is_empty() && !diff.ends_with('\n') {
+                    out.push('\n');
+                }
+            }
+        }
+    }
+    out
 }
 
 /// The texts of a list, joined: a reasoning's summary or its content.
@@ -66,7 +98,7 @@ impl Codex {
             ("commandExecution", _) => Some(tool("command", item["command"].clone(), json!({"input": item.get("command"), "output": item.get("aggregatedOutput"), "exit": item.get("exitCode")}))),
             ("fileChange", _) => {
                 let paths: Vec<&str> = item.get("changes").and_then(Value::as_array).into_iter().flatten().filter_map(|c| c.get("path").and_then(Value::as_str)).collect();
-                Some(tool("file", json!(paths.join(", ")), json!({"diff": item.get("changes")})))
+                Some(tool("file", json!(paths.join(", ")), json!({"diff": Some(unified(item.get("changes"))).filter(|d| !d.is_empty())})))
             }
             ("mcpToolCall", _) => {
                 let title = format!("{}/{}", item["server"].as_str().unwrap_or_default(), item["tool"].as_str().unwrap_or_default());

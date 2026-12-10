@@ -1,0 +1,407 @@
+// An intent's agents (page.md 5.3, 21.7's P5): the list and each line by 5.3's table, the
+// user's acts on a line, what waits, the output and its rows, processes. On `small`, whose
+// agents are fake-harness scripts with real sidecars; the user's messages to them are posted
+// through the API, the user's own acts are clicks and keys on the page.
+import type { Page } from '@playwright/test'
+import { project, signIn, type Daemon } from './daemon'
+import { expect, rewrite, settled, test } from './fixtures'
+
+interface Agent {
+  id: string
+  name: string
+  role: string
+  state: string
+  turn: number | null
+  generation: number
+  situation: { row: number }
+  waits?: { held: { message: string } | null; waiting: number }
+}
+
+/** Harbor's intent `no`, and its live agents as the service lists them now. */
+async function intentOf(d: Daemon, no: number) {
+  const p = await project(d, 'harbor')
+  const i = p.intent(no)
+  const live = async () => (await d.api.get<{ items: Agent[] }>(`/api/agents?project=${p.id}&intent=${i.id}&state=live`)).items
+  return { project: p.id, id: i.id, no, live }
+}
+
+/** Opens an intent's agents view, signed in, with `agent` picked when named. */
+async function openAgents(page: Page, d: Daemon, i: { project: string; id: string }, agent?: string) {
+  await signIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${i.project}/i/${i.id}?view=agents${agent ? `&agent=${agent}` : ''}`)
+  await expect(page.locator('[data-agents] section').first()).toBeVisible()
+  // The list read (the output beside it reads on its own).
+  await expect(page.locator('[data-agents] > section').first().locator('[data-placeholder]')).toHaveCount(0)
+}
+
+const line = (page: Page, id: string) => page.locator(`li[data-agent="${id}"]`)
+
+test('the list: the teamlead first, then the workers by name, each with its role, start number and the row the service decided', async ({ page, d }) => {
+  const i = await intentOf(d, 13)
+  await openAgents(page, d, i)
+  await settled(page)
+  const agents = await i.live()
+  const lead = agents.find(a => a.role === 'teamlead')!
+  const workers = agents.filter(a => a.role === 'worker').sort((x, y) => x.name.localeCompare(y.name))
+  await expect(page.locator('[data-live] > li')).toHaveCount(agents.length)
+  expect(await page.locator('[data-live] > li').evaluateAll(ls => ls.map(l => l.getAttribute('data-agent')))).toEqual([lead.id, ...workers.map(w => w.id)])
+  for (const a of agents) {
+    await expect(line(page, a.id)).toHaveAttribute('data-row', String(a.situation.row))
+    await expect(line(page, a.id).locator('[data-start]')).toHaveText(`start ${a.generation}`)
+  }
+  await expect(line(page, lead.id)).toContainText('teamlead')
+  // Rows 12 and 12a: the state as last stated, the harness that cannot be used beside it.
+  const quota = agents.find(a => a.name === 'worker-out-3')!
+  await expect(line(page, quota.id).locator('[data-says]')).toContainText('stopped')
+  await expect(line(page, quota.id).locator('[data-beside]')).toContainText('waiting for quota, since')
+  await expect(line(page, agents.find(a => a.name === 'worker-out-1')!.id).locator('[data-beside]')).toContainText('its sign-in expired, since')
+})
+
+test('what waits under a line: held at an unconfirmed message, "may be stuck" past 30 s; a stop that ended with its reason', async ({ page, d }) => {
+  const i13 = await intentOf(d, 13)
+  await openAgents(page, d, i13)
+  const held = (await i13.live()).find(a => a.name === 'worker-2')!
+  await expect(line(page, held.id).locator('[data-held]')).toContainText(/held at an unconfirmed message for \d+/)
+  // Begun long before the seed's end: past 30 s, the orange hint, on the line (decision 149).
+  await expect(line(page, held.id).locator('[data-stuck]')).toHaveText('may be stuck: stop its turn or close it')
+  const i14 = await intentOf(d, 14)
+  await openAgents(page, d, i14)
+  const stopped = (await i14.live()).find(a => a.name === 'worker-1')!
+  await expect(line(page, stopped.id).locator('[data-order="stop"]')).toHaveText('your stop of turn 3: not delivered: that turn has ended')
+})
+
+test('the closed agents are folded, read with the conversation\'s names and not again on unfolding, each closed by whom; a blind worker with its task', async ({ page, d }) => {
+  const p = await project(d, 'harbor')
+  const closedOnes = (await d.api.get<{ items: (Agent & { intent: string; blind: string | null })[] }>(`/api/agents?project=${p.id}&state=closed`)).items
+  const reviewer = closedOnes.find(a => a.blind !== null)!
+  const i = { project: p.id, id: reviewer.intent }
+  const reads: string[] = []
+  page.on('request', r => r.url().includes('state=closed') && reads.push(r.url()))
+  await openAgents(page, d, i)
+  await settled(page)
+  // The conversation reads them for its names (chat/agents.ts): the view takes that read.
+  const before = reads.length
+  await page.locator('[data-closed-fold]').click()
+  await expect(page.locator('[data-closed] > li').first()).toBeVisible()
+  await settled(page)
+  expect(reads, 'no read on unfolding').toHaveLength(before)
+  const mine = closedOnes.filter(a => a.intent === reviewer.intent)
+  await expect(page.locator('[data-closed-fold]')).toHaveText(`closed (${mine.length})`)
+  await expect(line(page, reviewer.id).locator('[data-says]')).toHaveText('closed by workriver')
+  await expect(line(page, reviewer.id)).toContainText('blind worker')
+  await expect(line(page, reviewer.id).locator('[data-blind]')).toContainText(/blind(made for i\d+#\d+|delivered; kept for questions until its teamlead closes it)/)
+  await expect(line(page, reviewer.id)).toContainText('it stays closed')
+})
+
+test('a line shows its facts on hover and on focus, and its id is copied', async ({ page, d, context }) => {
+  const i = await intentOf(d, 13)
+  await openAgents(page, d, i)
+  const w = (await i.live()).find(a => a.name === 'worker-1')!
+  await line(page, w.id).locator('[data-pick]').focus()
+  const full = (await d.api.get<{ agent: Agent & { harness: string; runs_model: string | null; runs_version: string | null } }>(`/api/agents/${w.id}`)).agent
+  await expect(page.getByRole('tooltip')).toContainText(`harness: ${full.harness}`)
+  await expect(page.getByRole('tooltip')).toContainText(full.runs_model ? `runs: ${full.runs_model} ${full.runs_version ?? ''}`.trim() : 'runs: not reported')
+  await line(page, w.id).locator('[data-pick]').click()
+  await expect(page).toHaveURL(new RegExp(`agent=${w.id}`))
+  await expect(line(page, w.id)).toHaveClass(/picked/)
+  if (test.info().project.name === 'chromium') {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    await line(page, w.id).hover()
+    await line(page, w.id).getByRole('button', { name: 'copy id' }).click()
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(w.id)
+  }
+})
+
+/** Waits until the service lists agent `name` of `i` in a state that `ok` takes. */
+async function until(i: Awaited<ReturnType<typeof intentOf>>, name: string, ok: (a: Agent) => boolean, timeout = 30_000) {
+  let got: Agent | undefined
+  await expect.poll(async () => ((got = (await i.live()).find(a => a.name === name)) !== undefined && ok(got)), { timeout }).toBe(true)
+  return got!
+}
+
+test('W28: stop turn names the turn the line shows, asks nothing, and its stop is sent; its hint only while something waits', async ({ page, d }) => {
+  const i = await intentOf(d, 13)
+  // The teamlead takes the user's waiting "hold" when it is up: a turn that runs until stopped, with more waiting behind it.
+  const lead = await until(i, 'teamlead', a => a.situation.row === 14 && (a.waits?.waiting ?? 0) > 0)
+  await openAgents(page, d, i)
+  const stop = line(page, lead.id).locator('[data-act="stop"]')
+  await stop.hover()
+  await expect(page.getByRole('tooltip')).toHaveText('Stops only this turn; what waits is given to it next')
+  const sent = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith(`/api/agents/${lead.id}/stop`))
+  await stop.click()
+  expect((await sent).postDataJSON()).toEqual({ generation: lead.generation, turn: lead.turn })
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(line(page, lead.id).locator('[data-order="stop"]')).toHaveText(`your stop of turn ${lead.turn}: stop sent`, { timeout: 30_000 })
+})
+
+test('W28: with nothing waiting for the agent, stop turn has no hint', async ({ page, d }) => {
+  const i = await intentOf(d, 13)
+  const lead = await until(i, 'teamlead', a => a.situation.row === 14)
+  await page.route('**/api/agents?*', r =>
+    rewrite(r, body => {
+      for (const a of body.items) if (a.id === lead.id) a.waits = { held: null, waiting: 0 }
+    }),
+  )
+  await openAgents(page, d, i)
+  const stop = line(page, lead.id).locator('[data-act="stop"]')
+  await stop.hover()
+  await stop.focus()
+  await page.waitForTimeout(800)
+  await expect(page.getByRole('tooltip')).toHaveCount(0)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+test("W29: close a worker: asked once in a worker's words, then closed by you", async ({ page, d }) => {
+  const i = await intentOf(d, 13)
+  await openAgents(page, d, i)
+  await settled(page)
+  const w = (await i.live()).find(a => a.name === 'worker-1')!
+  await line(page, w.id).locator('[data-act="close"]').click()
+  const dialog = page.getByRole('dialog', { name: 'Close worker-1' })
+  await expect(dialog).toContainText('Close worker-1? Its turn is stopped and its processes are ended. It stays closed: nobody can start it again. Its teamlead can start another worker for the task.')
+  const sent = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith(`/api/agents/${w.id}/close`))
+  await dialog.getByRole('button', { name: 'Close it' }).click()
+  expect((await sent).postDataJSON()).toEqual({ generation: w.generation })
+  await expect(dialog).toHaveCount(0)
+  await expect(page.locator(`[data-live] li[data-agent="${w.id}"]`)).toHaveCount(0, { timeout: 30_000 })
+  await page.locator('[data-closed-fold]').click()
+  await expect(line(page, w.id).locator('[data-says]')).toHaveText('closed by you')
+  await expect(line(page, w.id).locator('[data-act]')).toHaveCount(0)
+  await expect(line(page, w.id)).toContainText('it stays closed')
+})
+
+test("W29: a teamlead's close asks in its own words, and cancelling sends nothing; close is not disabled while it starts", async ({ page, d }) => {
+  const i = await intentOf(d, 13)
+  const lead = (await i.live()).find(a => a.role === 'teamlead')!
+  // Its line as while it starts (5.3 row 7), whatever it is by now.
+  await page.route('**/api/agents?*', r =>
+    rewrite(r, body => {
+      for (const a of body.items) if (a.id === lead.id) Object.assign(a, { state: 'starting', situation: { row: 7 } })
+    }),
+  )
+  const posts: string[] = []
+  page.on('request', r => r.method() === 'POST' && posts.push(r.url()))
+  await openAgents(page, d, i)
+  await expect(line(page, lead.id).locator('[data-says]')).toHaveText('starting')
+  const close = line(page, lead.id).locator('[data-act="close"]')
+  await expect(close).toBeEnabled()
+  await close.click()
+  const dialog = page.getByRole('dialog', { name: 'Close teamlead' })
+  await expect(dialog).toContainText('Close it? Its turn is stopped and its processes are ended. It stays closed until you start it again.')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(posts.filter(u => u.includes('/close'))).toEqual([])
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+test("W13 on a teamlead's line: start again where its row offers it; the service's refusal in place", async ({ page, d }) => {
+  const i = await intentOf(d, 13)
+  const lead = (await i.live()).find(a => a.role === 'teamlead')!
+  // The development daemon starts teamleads again itself: the page is told this one stopped, and the service refuses.
+  await page.route('**/api/agents?*', r =>
+    rewrite(r, body => {
+      for (const a of body.items) if (a.id === lead.id) Object.assign(a, { state: 'stopped', start_error: 'made up', situation: { row: 11 } })
+    }),
+  )
+  await openAgents(page, d, i)
+  await expect(line(page, lead.id).locator('[data-says]')).toHaveText('stopped: made up')
+  const answered = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith(`/api/intents/${i.id}/start-again`))
+  await line(page, lead.id).locator('[data-act="startAgain"]').click()
+  expect((await answered).status()).toBe(422)
+  await expect(line(page, lead.id).getByRole('alert')).not.toBeEmpty()
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+/** The output's list, and its rows by their first `seq`. */
+const output = (page: Page) => page.locator('[data-output-list]')
+const block = (page: Page, seq: number) => page.locator(`[data-output-list] [data-seq="${seq}"]`)
+
+/** Reads every output page of `limit` rows (so a short output still comes in pages). */
+async function smallPages(page: Page, limit: number) {
+  await page.route(u => /\/api\/agents\/[^/]+\/output$/.test(u.pathname) && !u.searchParams.has('row'), r => {
+    const u = new URL(r.request().url())
+    u.searchParams.set('limit', String(limit))
+    return r.continue({ url: u.toString() })
+  })
+}
+
+test('the output opens at its end, reads older pages above as it is scrolled up, and names its task', async ({ page, d }) => {
+  const i = await intentOf(d, 13)
+  const w = (await i.live()).find(a => a.name === 'worker-1')!
+  const all = (await d.api.get<{ items: { seq: number; kind: string }[] }>(`/api/agents/${w.id}/output?limit=500`)).items
+  const tasks = (await d.api.get<{ items: { id: string; no: number; agent: string | null; state: string }[] }>(`/api/intents/${i.id}/tasks`)).items
+  const doing = tasks.find(x => x.agent === w.id && x.state === 'doing')
+  await smallPages(page, 8)
+  const before: string[] = []
+  page.on('request', r => r.url().includes(`/api/agents/${w.id}/output`) && new URL(r.url()).searchParams.has('before') && before.push(r.url()))
+  await openAgents(page, d, i, w.id)
+  await expect(page.locator('[data-its-task]')).toHaveAttribute('data-its-task', doing?.id ?? '')
+  if (!doing) await expect(page.locator('[data-its-task]')).toHaveText('no task')
+  // At its end: the last row drawn, the view at the bottom.
+  const shown = all.filter(x => x.kind !== 'frame' && x.kind !== 'delta')
+  await expect(block(page, shown.at(-1)!.seq)).toBeVisible()
+  const scroller = output(page).locator('[data-virtuoso-scroller]')
+  expect(await scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeLessThanOrEqual(2)
+  // Scrolled up to its start, page by page: the launch row is the first.
+  await expect(async () => {
+    await scroller.evaluate(e => {
+      // The reader's own move (a turn of the wheel), then to the top.
+      e.dispatchEvent(new WheelEvent('wheel', { deltaY: -1 }))
+      e.scrollTop = 0
+    })
+    await expect(block(page, all[0]!.seq)).toBeVisible({ timeout: 500 })
+  }).toPass({ timeout: 30_000 })
+  await expect(block(page, all[0]!.seq)).toHaveAttribute('data-kind', 'launch')
+  expect(before.length).toBeGreaterThan(2)
+})
+
+test("a row's own frame, read when asked and shown as text; a row with none says so", async ({ page, d }) => {
+  const i = await intentOf(d, 13)
+  const w = (await i.live()).find(a => a.name === 'worker-1')!
+  const all = (await d.api.get<{ items: { seq: number; kind: string; raw?: string }[] }>(`/api/agents/${w.id}/output?raw=1&limit=500`)).items
+  // On `small` the frames are the rows the harness's own frames came as: an `other`, a `frame` (not drawn).
+  const other = all.find(x => x.kind === 'other' && x.raw !== undefined)!
+  const none = all.find(x => x.kind === 'compacted' && x.raw === undefined)!
+  await openAgents(page, d, i, w.id)
+  const scroller = output(page).locator('[data-virtuoso-scroller]')
+  for (const [x, says] of [[other, other.raw!], [none, 'no frame of its own']] as const) {
+    await expect(async () => {
+      // Toward the row, half a view at a time, until it is drawn.
+      await scroller.evaluate((e, seq) => {
+        e.dispatchEvent(new WheelEvent('wheel', { deltaY: -1 }))
+        const b = e.querySelector(`[data-seq="${seq}"]`)
+        if (b) return b.scrollIntoView({ block: 'center' })
+        const first = Number(e.querySelector('[data-seq]')?.getAttribute('data-seq'))
+        e.scrollTop += (seq < first ? -1 : 1) * (e.clientHeight / 2)
+      }, x.seq)
+      await expect(block(page, x.seq)).toBeInViewport({ timeout: 500 })
+    }).toPass({ timeout: 30_000 })
+    await block(page, x.seq).hover()
+    await block(page, x.seq).locator('[data-raw-ask]').click()
+    await expect(block(page, x.seq).locator('[data-raw]')).toHaveText(says)
+  }
+})
+
+test("a reply comes into the open output on its notice, followed at the bottom, without reading the output again; its row's own frame read when asked", async ({ page, d }) => {
+  const i = await intentOf(d, 14)
+  // The teamlead once it has taken what waited for it and is idle.
+  const lead = await until(i, 'teamlead', a => a.situation.row === 15 && (a.waits?.waiting ?? 0) === 0, 60_000)
+  await openAgents(page, d, i, lead.id)
+  await expect(output(page)).toBeVisible()
+  const last = Number(await output(page).locator('[data-seq]').last().getAttribute('data-seq'))
+  const reads: string[] = []
+  page.on('request', r => r.url().includes(`/api/agents/${lead.id}/output`) && reads.push(new URL(r.url()).search))
+  const posted = await d.api.post('/api/chat/post', { place: `intent:${i.id}`, to: `agent:${lead.id}`, text: 'say hi, then reply' })
+  expect(posted.status).toBe(200)
+  const scroller = output(page).locator('[data-virtuoso-scroller]')
+  // The reply's own block, below what was there: each reply of the harness's item `o` is its turn's.
+  const hi = output(page).locator('[data-block="text"]').last()
+  await expect(hi.locator('[data-prose]')).toHaveText('hi', { timeout: 30_000 })
+  expect(Number(await hi.getAttribute('data-seq'))).toBeGreaterThan(last)
+  await expect.poll(() => scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeLessThanOrEqual(2)
+  // Each read on the notice goes on from where the list stood: none reads the last rows again.
+  expect(reads.length).toBeGreaterThan(0)
+  for (const q of reads) expect(q).toContain('after=')
+  // The harness's own frame of the reply's message, as the service gives it, as text.
+  await hi.hover()
+  await hi.locator('[data-raw-ask]').click()
+  await expect(hi.locator('[data-raw] [data-plain]')).toContainText('"hi"')
+})
+
+test('the waiting list: "N waiting" opens it unfolded, in the order of handling, no place numbers; take back a waiting message of yours', async ({ page, d }) => {
+  const i = await intentOf(d, 13)
+  // The teamlead in its "hold" turn, which runs until stopped: what is posted to it waits, and its sidecar takes a message back.
+  const lead = await until(i, 'teamlead', a => a.situation.row === 14)
+  const before = (await d.api.get<{ items: { first_line: string }[] }>(`/api/agents/${lead.id}/waiting`)).items.length
+  for (const text of ['first of mine', 'second of mine']) expect((await d.api.post('/api/chat/post', { place: `intent:${i.id}`, to: `agent:${lead.id}`, text })).status).toBe(200)
+  await openAgents(page, d, i)
+  // "N waiting", or, while it is held, "N wait behind it".
+  await line(page, lead.id).locator('[data-waiting] button, [data-held] button:not([data-message-link])').click()
+  await expect(page).toHaveURL(new RegExp(`agent=${lead.id}`))
+  const list = page.locator('[data-waiting-list]')
+  await expect(list.locator('li')).toHaveCount(before + 2)
+  const mine = list.locator('li').filter({ hasText: 'of mine' })
+  await expect(mine.nth(0)).toContainText('message')
+  await expect(mine.nth(0)).toContainText('you')
+  await expect(mine.nth(0)).toContainText('first of mine')
+  await expect(mine.nth(1)).toContainText('second of mine')
+  await expect(list).not.toContainText(/1st|#1/)
+  await mine.nth(0).locator('[data-act="takeBack"]').click()
+  await expect(list.locator('li')).toHaveCount(before + 1, { timeout: 30_000 })
+  await expect(mine).toHaveCount(1)
+  await expect(mine).toContainText('second of mine')
+})
+
+test('processes: read when the output opens and by "read again", each listed with its end; the end asked once with the list shown, swept, each with its word', async ({ page, d }) => {
+  const i = await intentOf(d, 14)
+  const lead = (await i.live()).find(a => a.role === 'teamlead')!
+  // What the page was answered, read by read: the page draws that, whatever runs meanwhile.
+  type Listed = { pid: number; start: number }
+  const answer = () => page.waitForResponse(r => new URL(r.url()).pathname === `/api/agents/${lead.id}/processes`)
+  const json = async (r: Promise<import('@playwright/test').Response>) => {
+    const got = await r
+    expect(got.status()).toBe(200)
+    return ((await got.json()) as { items: Listed[] }).items
+  }
+  const opened = answer()
+  await openAgents(page, d, i, lead.id)
+  const first = await json(opened)
+  expect(first.length).toBeGreaterThan(0)
+  const procs = page.locator('[data-processes]')
+  await expect(procs.locator('li')).toHaveCount(first.length)
+  const read = answer()
+  await procs.locator('[data-read-again]').click()
+  const shown = await json(read)
+  await expect(procs.locator('li')).toHaveCount(shown.length)
+  for (const p of shown) await expect(procs.locator(`li[data-pid="${p.pid}"]`)).toHaveCount(1)
+  await expect(procs.locator('[data-act="sweep"]')).toHaveText(shown.length === 1 ? 'End this one' : `End these ${shown.length}`)
+  await procs.locator('[data-act="sweep"]').click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.locator('li')).toHaveCount(shown.length)
+  const sent = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/sweep'))
+  await dialog.getByRole('button', { name: 'End them' }).click()
+  const body = (await sent).postDataJSON() as { processes: Listed[] }
+  expect(body.processes.map(p => [p.pid, p.start])).toEqual(shown.map(p => [p.pid, p.start]))
+  await expect(dialog).toHaveCount(0)
+  for (const p of shown) await expect(procs.locator(`li[data-pid="${p.pid}"] [data-said]`)).toHaveText(/^(ended|still running|could not be checked: not signalled)$/, { timeout: 30_000 })
+})
+
+test("rows 1 to 3 and 5 and a previous run's leftovers open the output, where its processes are", async ({ page, d }) => {
+  const i = await intentOf(d, 13)
+  const [a, b, c] = (await i.live()).filter(x => x.role === 'worker')
+  await page.route('**/api/agents?*', r =>
+    rewrite(r, body => {
+      for (const x of body.items) {
+        if (x.id === a!.id) Object.assign(x, { state: 'closed', situation: { row: 5, running: 2 } })
+        if (x.id === b!.id) Object.assign(x, { state: 'closing', situation: { row: 1 } })
+        if (x.id === c!.id) x.leftovers = 3
+      }
+    }),
+  )
+  await openAgents(page, d, i)
+  await line(page, a!.id).locator('[data-act="endThese"]').click()
+  await expect(page).toHaveURL(new RegExp(`agent=${a!.id}`))
+  await line(page, b!.id).locator('[data-act="endIts"]').click()
+  await expect(page).toHaveURL(new RegExp(`agent=${b!.id}`))
+  await line(page, c!.id).locator('[data-leftovers]').click()
+  await expect(page).toHaveURL(new RegExp(`agent=${c!.id}`))
+  await expect(page.locator(`[data-output="${c!.id}"]`)).toBeVisible()
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+test('the output holds its bottom when drawn blocks grow, and the next rows come into view', async ({ page, d }) => {
+  const i = await intentOf(d, 14)
+  const lead = await until(i, 'teamlead', a => a.situation.row === 15 && (a.waits?.waiting ?? 0) === 0, 60_000)
+  await openAgents(page, d, i, lead.id)
+  const scroller = output(page).locator('[data-virtuoso-scroller]')
+  await expect.poll(() => scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeLessThanOrEqual(2)
+  const seen = await output(page).locator('[data-seq]').evaluateAll(bs => bs.map(b => b.getAttribute('data-seq')))
+  // The blocks drawn grow after they were measured, with nobody moving the view.
+  await page.addStyleTag({ content: '[data-output-list] [data-block] { padding-bottom: 120px }' })
+  expect((await d.api.post('/api/chat/post', { place: `intent:${i.id}`, to: `agent:${lead.id}`, text: 'grow, then reply' })).status).toBe(200)
+  // The reply's own block: one not drawn before, with its text.
+  const reply = output(page).locator(`[data-block="text"]${seen.map(q => `:not([data-seq="${q}"])`).join('')}`)
+  await expect(reply.locator('[data-prose]')).toHaveText('hi', { timeout: 30_000 })
+  await expect(reply).toBeInViewport()
+  await expect.poll(() => scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeLessThanOrEqual(2)
+})

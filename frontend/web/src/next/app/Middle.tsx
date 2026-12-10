@@ -12,6 +12,7 @@ import { Button } from '@/ui/primitives/button'
 import { Steps } from '@/ui/Steps'
 import * as calls from '../api/calls'
 import { useLive } from '../api/useLive'
+import { AgentsView } from '../agents/View'
 import { Flow } from '../intents/Flow'
 import { AddProject, IntentAct } from '../projects/acts'
 import { presentAttempt } from '../projects/sources'
@@ -196,6 +197,8 @@ function IntentMiddle({ address }: { address: Extract<Address, { kind: 'intent' 
         </div>
       ) : view === 'flow' ? (
         <Flow key={address.intent} address={address} parts={d.parts} />
+      ) : view === 'agents' ? (
+        <AgentsView key={address.intent} address={address} parts={d.parts} />
       ) : (
         <Later what={`intent.${view}`} />
       )}

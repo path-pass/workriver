@@ -9,6 +9,7 @@ import { ConnectionBar } from './Connection'
 import { GoTo } from './GoTo'
 import { Middle, intentView } from './Middle'
 import { Right, type Conversation } from './Right'
+import { SharedAgents, useAgentsRead } from '../chat/agents'
 import { go, useAddress } from './route'
 import { remember } from '@/lib/storage'
 import { kept, record } from './kept'
@@ -55,6 +56,8 @@ export function App() {
   const address = useAddress()
   const width = useWidth()
   const conversation = useConversation(address)
+  // The agents the conversation names, read once for every view of it (chat/agents.ts).
+  const agents = useAgentsRead(conversation)
   const [folds, setFoldsState] = useState<Folds>(readFolds)
   const setFolds = (f: Folds) => {
     setFoldsState(f)
@@ -140,7 +143,9 @@ export function App() {
   return (
     <div className="next-page flex h-dvh flex-col bg-canvas text-ink">
       <ConnectionBar />
-      <Columns width={width} folds={folds} setFolds={setFolds} left={left} middle={<Middle address={address} />} right={<Right address={address} conversation={conversation} />} />
+      <SharedAgents.Provider value={conversation && { ...conversation, agents }}>
+        <Columns width={width} folds={folds} setFolds={setFolds} left={left} middle={<Middle address={address} />} right={<Right address={address} conversation={conversation} />} />
+      </SharedAgents.Provider>
       <GoTo open={goTo} onOpenChange={setGoTo} />
     </div>
   )

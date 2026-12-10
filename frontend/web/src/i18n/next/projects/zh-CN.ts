@@ -26,20 +26,9 @@ const zhCN: OneForm<typeof en> = {
   manager: 'Manager',
   agent: {
     none: '没有运行中的 manager',
-    closed: '已关闭',
-    starts: '启动 {{n}} 次',
-    starting: '正在启动',
-    lost: '自 {{since}} 起没有消息',
-    stopped: '已停止',
-    stoppedWhy: '已停止：{{why}}',
     beside: '；{{fact}}',
-    quota: '自 {{since}} 起等待额度',
-    signIn: '自 {{since}} 起登录已过期',
-    blocked: '在等你',
-    working: '工作中',
-    workingTurn: '工作中，第 {{turn}} 轮',
-    idle: '自 {{since}} 起空闲',
   },
+
   intent: { draft: '草稿', delegated: '已委派', done: '已完成', abandoned: '已放弃' },
   acts: {
     edit: '编辑…',

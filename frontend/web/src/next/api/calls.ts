@@ -2,7 +2,7 @@
 // services.md 4.3). One POST per act of the user, naming the exact target.
 import { http, type Receipt } from './client'
 import { withQuery } from './pages'
-import type { Agent, ChatPage, Intent, IntentParts, Machine, Message, Model, Names, Project, Repository, Resolved, SessionInfo, Source, Task, TaskDetail } from './types'
+import type { Agent, ChatPage, Intent, IntentParts, Listed, Machine, Message, Model, Names, OutputItem, OutputPage, Processes, Project, Repository, Resolved, SessionInfo, Source, Sweep, Task, TaskDetail, WaitingItem } from './types'
 
 const enc = encodeURIComponent
 
@@ -49,6 +49,21 @@ export const unread = (c: Conversation, after?: string) =>
   http().get<{ items: Message[]; next?: string }>(withQuery('/api/unread', { place: `${c.channel}:${c.id}`, root: c.root, after }))
 
 export const agent = (id: string) => http().get<{ agent: Agent }>(`/api/agents/${enc(id)}`).then(r => r.agent)
+
+/** What waits for an agent, in the order its sidecar takes it (R24). */
+export const waiting = (agent: string) => http().get<{ items: WaitingItem[] }>(`/api/agents/${enc(agent)}/waiting`).then(r => r.items)
+
+/** Which way a page of an output is read: its last rows (none), back from an `older`, or on from a `newer` or an `upto`. */
+export type OutputWay = { before?: string; after?: string }
+
+/** One page of an agent's output (R13), by rule 4. */
+export const output = (agent: string, way: OutputWay = {}) => http().get<OutputPage>(withQuery(`/api/agents/${enc(agent)}/output`, way))
+
+/** One row of an agent's output with the harness's own frame. */
+export const outputRow = (agent: string, seq: number) => http().get<{ item: OutputItem }>(withQuery(`/api/agents/${enc(agent)}/output`, { row: String(seq) })).then(r => r.item)
+
+/** An agent's live processes, read from its machine now (R19). */
+export const agentProcesses = (agent: string) => http().get<Processes>(`/api/agents/${enc(agent)}/processes`)
 
 export const machines = () => http().get<{ items: Machine[]; this: string }>('/api/machines')
 
@@ -117,8 +132,17 @@ export const supersede = (id: string, i: NewIntent & { note?: string }): Promise
 export const split = (id: string, i: NewIntent): Promise<IntentReceipt> => http().post(`/api/intents/${enc(id)}/split`, i)
 export const done = (id: string, note?: string): Promise<IntentReceipt> => http().post(`/api/intents/${enc(id)}/done`, note ? { note } : {})
 
-// --- writes: W25 (a message) ---
+// --- writes: W25 (a message), W28 to W30 (an agent) ---
 
+type AgentReceipt = Receipt<{ agent: Agent }>
+/** W28: stop the turn the line showed. */
+export const stopTurn = (agent: string, generation: number, turn: number): Promise<AgentReceipt> => http().post(`/api/agents/${enc(agent)}/stop`, { generation, turn })
+/** W29: close the start the line showed. */
+export const closeAgent = (agent: string, generation: number): Promise<AgentReceipt> => http().post(`/api/agents/${enc(agent)}/close`, { generation })
+/** W30: end the processes as the list gave them, each whole. Answered with the sweep as written: no read after its commit can fail. */
+export const sweep = (machine: string, processes: Listed[]) => http().post<{ sweep: Sweep }>(`/api/machines/${enc(machine)}/sweep`, { processes }) as Promise<{ sweep: Sweep }>
+/** One input with its state (R24): a sweep's receipt. */
+export const sweepState = (id: string) => http().get<{ input: { kind: 'sweep'; sweep: Sweep } }>(`/api/inputs/${enc(id)}`).then(r => r.input.sweep)
 /** W25: the user's own waiting message taken back; the message as the user reads it now. */
 export const takeBack = (message: string): Promise<Receipt<{ message: Message; names?: Names }>> => http().post(`/api/messages/${enc(message)}/take-back`)
 

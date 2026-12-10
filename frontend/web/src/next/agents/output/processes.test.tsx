@@ -1,0 +1,103 @@
+// An agent's processes (page.md 5.3, W30): every process listed can be ended, as the service
+// decides (it ends those found by their maker's record too); the end asks once, about the list
+// it was opened with.
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import '@/i18n'
+import '@/i18n/next'
+import type { Agent, Listed, Processes as Read } from '../../api/types'
+import { Live } from '../../api/live'
+import { LiveContext } from '../../api/useLive'
+import { Processes } from './Processes'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const svc = vi.hoisted(() => ({ reads: [] as Read[], swept: [] as unknown[][], receipts: 0, receipt: null as unknown }))
+vi.mock('../../api/calls', () => ({
+  agentProcesses: async () => svc.reads.shift()!,
+  sweep: async (...args: unknown[]) => {
+    svc.swept.push(args)
+    return { sweep: { id: 's1' } }
+  },
+  sweepState: () => {
+    svc.receipts++
+    return svc.receipt === null ? new Promise(() => {}) : Promise.resolve(svc.receipt)
+  },
+}))
+
+const agent: Agent = {
+  id: 'a1', machine: 'm', project: 'p', intent: 'i', role: 'worker', name: 'worker-3', harness: 'codex', model: null, generation: 2, turn: 7,
+  state: 'closed', state_since_ms: 1000, unusable_reason: null, unusable_since_ms: null, started_by: { kind: 'user' }, start_error: null,
+  runs_model: null, runs_version: null, closed_generation: 2, blind: null, situation: { row: 2 },
+}
+const proc = (pid: number, more: Partial<Listed> = {}): Listed => ({
+  pid, start: 1_700_000_000_000_000, boot: 'b', found: { marker: 'a1:2' }, agent: 'a1', sidecar: false, fence: 2, command: `cmd ${pid}`, listed: 'generation', ...more,
+})
+
+let root: Root, host: HTMLDivElement, live: Live
+beforeEach(() => {
+  svc.reads = []
+  svc.swept = []
+  svc.receipts = 0
+  svc.receipt = null
+  live = new Live({ hidden: () => false }, () => 0)
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+})
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+})
+
+const show = async () => {
+  await act(async () => root.render(<LiveContext.Provider value={live}><Processes agent={agent} /></LiveContext.Provider>))
+}
+const button = (text: string) => [...document.querySelectorAll('button')].find(b => b.textContent === text)!
+
+describe("an agent's processes", () => {
+  it("lists one its harness left, found by its maker's record, with an end like every other", async () => {
+    const left = proc(7319, { found: 'record', listed: 'harness_left', sidecar: false })
+    svc.reads = [{ items: [left], complete: true }]
+    await show()
+    expect(host.textContent).not.toContain('by hand')
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-act="sweep"]')!.click())
+    await act(async () => button('End them').click())
+    expect(svc.swept).toEqual([['m', [left]]])
+  })
+
+  it('ends the processes the dialog was opened with, though the list was read again under it', async () => {
+    const first = [proc(1), proc(2)]
+    svc.reads = [{ items: first, complete: true }, { items: [proc(3)], complete: true }]
+    await show()
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-act="sweep"]')!.click())
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-read-again]')!.click())
+    expect(host.querySelector('[data-pid="3"]')).not.toBeNull()
+    await act(async () => button('End them').click())
+    expect(svc.swept).toEqual([['m', first]])
+  })
+
+  it("says each process's word from the sweep's report, and reads the receipt no more once its report came", async () => {
+    const p = proc(5)
+    svc.reads = [{ items: [p], complete: true }]
+    svc.receipt = { id: 's1', machine: 'm', processes: [p], progress: 'confirmed', report: { ended: [{ pid: 5 }], alive: [], unverifiable: [] }, word: 'took_effect' }
+    await show()
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-act="sweep"]')!.click())
+    await act(async () => button('End them').click())
+    expect(host.querySelector('[data-pid="5"] [data-said]')!.textContent).toBe('ended')
+    const read = svc.receipts
+    await act(() => new Promise(r => setTimeout(r, 250)))
+    await act(async () => live.notice({ kinds: ['inputs'] }))
+    await act(() => new Promise(r => setTimeout(r, 50)))
+    expect(svc.receipts).toBe(read)
+    expect(host.querySelector('[data-pid="5"] [data-said]')!.textContent).toBe('ended')
+  })
+
+  it("draws a command line's control and direction characters as symbols", async () => {
+    svc.reads = [{ items: [proc(6, { command: 'sh -c \u001b[2J\u202etxt.exe' })], complete: false, incomplete: ['/proc/7: \u0007denied'] }]
+    await show()
+    expect(host.querySelector('[data-pid="6"]')!.textContent).toContain('sh -c ␛[2J⟨U+202E⟩txt.exe')
+    expect(host.textContent).toContain('/proc/7: ␇denied')
+  })
+})

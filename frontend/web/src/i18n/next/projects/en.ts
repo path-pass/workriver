@@ -27,20 +27,9 @@ const en = {
   manager: 'Manager',
   agent: {
     none: 'no manager running',
-    closed: 'closed',
-    starts: '{{n}} starts',
-    starting: 'starting',
-    lost: 'not heard from since {{since}}',
-    stopped: 'stopped',
-    stoppedWhy: 'stopped: {{why}}',
     beside: '; {{fact}}',
-    quota: 'waiting for quota, since {{since}}',
-    signIn: 'its sign-in expired, since {{since}}',
-    blocked: 'waiting for you',
-    working: 'working',
-    workingTurn: 'working, turn {{turn}}',
-    idle: 'idle since {{since}}',
   },
+
   intent: { draft: 'Draft', delegated: 'Delegated', done: 'Done', abandoned: 'Abandoned' },
   acts: {
     edit: 'Edit…',

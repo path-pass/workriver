@@ -8,6 +8,7 @@ use workriver_unit::{Fault, FaultKind};
 use std::time::Instant;
 
 use super::View;
+use super::said::{self, TakeBack};
 use crate::access::{self, Action, Caller, Error, Target, authorize};
 use crate::agents::{self, Agent, CloseOutcome};
 use crate::agents::looks::Look;
@@ -18,12 +19,14 @@ use crate::inputs;
 /// One row of an agent's waiting list (page.md 5.3): the delivery not ended, who sent it, and
 /// the message it refers to in the conversation (a message itself; an answer's request card),
 /// with that message's first line. A stop and a close refer to no message: they name their
-/// start (and a stop its turn). No place number (the user, 2026-12-09).
+/// start (and a stop its turn). No place number (the user, 2026-12-09). "Take back" by the rule
+/// of a message's state (`said::take_back`): the user's own message's.
 pub struct WaitingRow {
     pub row: Timed,
     pub sender: String,
     pub message: Option<MessageId>,
     pub first_line: Option<String>,
+    pub take_back: Option<TakeBack>,
 }
 
 /// `agents/{id}/waiting`: R12's base (the agent), and R24 widened: every delivery of it that
@@ -51,7 +54,8 @@ pub fn waiting(b: &Sqlite, view: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, 
             }
             .ok_or_else(|| Fault::new(FaultKind::Broken, format!("delivery {} names no sender", row.row.thing)))?;
             let first_line = m.map(|m| m.text.lines().next().unwrap_or("").to_string());
-            Ok(WaitingRow { row, sender, message, first_line })
+            let take_back = m.and_then(|m| said::take_back(&row.row, m.author == Author::Human, m.void_requested));
+            Ok(WaitingRow { row, sender, message, first_line, take_back })
         })
         .collect()
 }

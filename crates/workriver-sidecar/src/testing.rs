@@ -124,7 +124,7 @@ pub mod fake {
                 return self.read_line(bytes, out);
             }
             let delta = serde_json::from_slice::<Value>(bytes).ok().filter(|v| v["t"] == "delta").map(|v| v["text"].as_str().unwrap_or_default().to_owned());
-            let joined = |text: String| Fact::Output(Event { kind: "delta".into(), body: json!({"item": "m", "text": text}) });
+            let joined = |text: String| Fact::Output(Event { kind: "delta".into(), body: json!({"item": "m", "of": "message", "text": text}) });
             match (delta, self.held.take()) {
                 (Some(piece), None) => {
                     self.held = Some(piece);
@@ -142,7 +142,7 @@ pub mod fake {
         }
 
         fn flush(&mut self, _: &mut Out) -> Vec<Fact> {
-            self.held.take().map(|text| Fact::Output(Event { kind: "delta".into(), body: json!({"item": "m", "text": text}) })).into_iter().collect()
+            self.held.take().map(|text| Fact::Output(Event { kind: "delta".into(), body: json!({"item": "m", "of": "message", "text": text}) })).into_iter().collect()
         }
     }
 
@@ -208,9 +208,9 @@ pub mod fake {
                     None => return Vec::new(),
                 },
                 "answer_refused" => Fact::AnswerRefused { instance: instance() },
-                "say" => Fact::Output(Event { kind: "message".into(), body: json!({"item": "m", "text": s("text")}) }),
+                "say" => Fact::Output(Event { kind: "message".into(), body: json!({"item": "m", "of": "message", "text": s("text")}) }),
                 // A streamed piece of a message's text.
-                "delta" => return vec![Fact::Streamed, Fact::Output(Event { kind: "delta".into(), body: json!({"item": "m", "text": s("text")}) })],
+                "delta" => return vec![Fact::Streamed, Fact::Output(Event { kind: "delta".into(), body: json!({"item": "m", "of": "message", "text": s("text")}) })],
                 // A command's item, with the process the harness gives for it (4.3, 97).
                 "tool" => Fact::Output(Event { kind: "tool".into(), body: json!({"item": s("item"), "tool": "command", "phase": s("phase"), "title": s("title"), "pid": v.get("pid")}) }),
                 "unusable" => Fact::Unusable {
@@ -225,9 +225,38 @@ pub mod fake {
                 "usable" => Fact::Usable,
                 "compacted" => Fact::Compacted,
                 // Two facts of one line: a row with a notice, then output.
-                "mixed" => return vec![Fact::Compacted, Fact::Output(Event { kind: "delta".into(), body: json!({"item": "m", "text": "x"}) })],
+                "mixed" => return vec![Fact::Compacted, Fact::Output(Event { kind: "delta".into(), body: json!({"item": "m", "of": "message", "text": "x"}) })],
                 _ => Fact::Output(Event { kind: "other".into(), body: json!({"native": v}) }),
             }]
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// Every `delta` row the fake harness's adapter writes, one by one or joined, says an
+        /// `of` of the page's type (`page_delta_of`). Red: an `of` the page does not draw.
+        #[test]
+        fn its_deltas_are_of_the_page_s_type() {
+            let lines = [json!({"t": "delta", "text": "a"}), json!({"t": "delta", "text": "b"}), json!({"t": "mixed"}), json!({"t": "say", "text": "c"}), json!({"t": "delta", "text": "d"})];
+            let mut written = Vec::new();
+            for mut f in [Fake::default(), Fake::joining()] {
+                let mut out = Out::default();
+                for l in &lines {
+                    written.extend(f.read(&line(l.clone()), &mut out));
+                }
+                written.extend(f.flush(&mut out));
+            }
+            let of: Vec<Value> = written.into_iter().filter_map(|f| match f {
+                Fact::Output(e) if e.kind == "delta" => Some(e.body["of"].clone()),
+                _ => None,
+            }).collect();
+            assert!(of.len() >= 6, "{of:?}");
+            let page = crate::testing::page_delta_of();
+            for o in of {
+                assert!(o.as_str().is_some_and(|o| page.contains(o)), "{o} is not of the page's DeltaOf {page:?}");
+            }
         }
     }
 }
@@ -242,6 +271,17 @@ use crate::launch::Launch;
 use crate::protocol::{Added, Choice, CloseOutcome, Entry, EntryResult, EntryState, FromDaemon, Given, Hello, Live, Pending, Process, Settled, ToDaemon, TurnHow, Why};
 
 pub const AGENT: &str = "a7";
+
+/// What a `delta` row's `of` may be: the page's type `DeltaOf` (frontend/web/src/next/api/types.ts),
+/// read from its source, so each producer's test (both adapters, the fake harness, the seed)
+/// pins what it writes to what the page draws, which fails at once on any other.
+pub fn page_delta_of() -> std::collections::BTreeSet<String> {
+    const TYPES: &str = include_str!("../../../frontend/web/src/next/api/types.ts");
+    let line = TYPES.lines().find_map(|l| l.strip_prefix("export type DeltaOf = ")).expect("the page's types name DeltaOf on one line");
+    let of: std::collections::BTreeSet<String> = line.split('|').map(|v| v.trim().trim_matches('\'').to_owned()).collect();
+    assert!(!of.is_empty() && of.iter().all(|v| !v.is_empty() && v.chars().all(|c| c.is_ascii_lowercase())), "DeltaOf as the page writes it: {line}");
+    of
+}
 
 /// The one way a test signals a process that is not its own child: one it can neither reach
 /// through a child handle nor stop through a channel of its own (the present system's hosted
@@ -1099,7 +1139,8 @@ pub mod program {
     /// named by `FAKE_RELEASE` exists, reading on meanwhile; then it says `started` and the
     /// echo and runs as `hold`: the window before the harness names its turn, decision 137),
     /// `released` (a turn that runs until the file `FAKE_RELEASE` exists, then the model says
-    /// something and it ends). When the file named by `FAKE_DOWN` exists it exits at once, before
+    /// something and it ends), `stream` (a reply streamed as 250 deltas of one item, one each
+    /// 20 ms, then it ends: what the page draws while a reply streams). When the file named by `FAKE_DOWN` exists it exits at once, before
     /// it is up; when the one named by `FAKE_MUTE` exists it never says it is up, and exits as
     /// soon as the `FAKE_DOWN` file appears.
     /// While the file named by `FAKE_LINGER` exists it outlives its input (at most 60 s), and it
@@ -1451,6 +1492,22 @@ pub mod program {
                                 let mut o = out.lock().unwrap();
                                 let _ = writeln!(o, "{}", json!({"t": "started", "turn": t}));
                                 let _ = writeln!(o, "{}", json!({"t": "echo", "id": id, "turn": t}));
+                                let _ = o.flush();
+                            });
+                        }
+                        "stream" => {
+                            say(json!({"t": "started", "turn": t}));
+                            say(json!({"t": "echo", "id": id, "turn": t}));
+                            let out = out.clone();
+                            std::thread::spawn(move || {
+                                for k in 0..250 {
+                                    std::thread::sleep(Duration::from_millis(20));
+                                    let mut o = out.lock().unwrap();
+                                    let _ = writeln!(o, "{}", json!({"t": "delta", "text": format!("word{k} ")}));
+                                    let _ = o.flush();
+                                }
+                                let mut o = out.lock().unwrap();
+                                let _ = writeln!(o, "{}", json!({"t": "ended", "turn": t, "how": "completed"}));
                                 let _ = o.flush();
                             });
                         }

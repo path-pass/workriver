@@ -86,7 +86,7 @@ pub fn write(dir: &Path, r: &mut Rng, mut at: SystemTime, life: &Life<'_>) -> an
         push(&mut rows, t, "reasoning", json!({"item": format!("r{t}"), "text": words::sentence(r, 10)}), None, &mut at);
         let item = format!("m{t}");
         for k in 0..r.usize(1..4) {
-            push(&mut rows, t, "delta", json!({"item": item, "text": words::sentence(r, 5)}), None, &mut at);
+            push(&mut rows, t, "delta", json!({"item": item, "of": "message", "text": words::sentence(r, 5)}), None, &mut at);
             if k == 0 {
                 // The model's first output: the message took effect.
                 entries.push(EntryWrite::End { id: id.clone(), result: EntryResult::Effect, at: clock::text(at) });
