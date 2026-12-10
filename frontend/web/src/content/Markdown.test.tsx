@@ -97,12 +97,13 @@ describe('Markdown an agent wrote', () => {
     const copied: string[] = []
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t: string) => void copied.push(t) }, configurable: true })
     try {
-      flushSync(() => root.render(<MarkdownView text={'```sh\nworkriver open --print\n```\n\ntext\n\n    indented <b>\n'} />))
+      // The last block ends in a blank line: a line break pasted into a shell runs the command.
+      flushSync(() => root.render(<MarkdownView text={'```sh\nworkriver open --print\n```\n\ntext\n\n    indented <b>\n\n```\nrm -rf ~/x\n\n\n```\n'} />))
       const buttons = host.querySelectorAll('.md-code button')
-      expect(buttons).toHaveLength(2)
+      expect(buttons).toHaveLength(3)
       for (const b of buttons) (b as HTMLButtonElement).click()
       await new Promise(r => setTimeout(r, 0))
-      expect(copied).toEqual(['workriver open --print', 'indented <b>'])
+      expect(copied).toEqual(['workriver open --print', 'indented <b>', 'rm -rf ~/x'])
     } finally {
       root.unmount()
     }

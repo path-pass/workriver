@@ -5,7 +5,9 @@
 // Markdown (Markdown.tsx) and plain text (Prose.tsx) use this one detector.
 import { LinkifyIt } from 'linkify-it'
 
-const linkify = new LinkifyIt()
+// The web's schemes and addresses only: no `ftp:` (the renderer empties a link it does not
+// allow) and no scheme-relative `//host` (a URL needs its scheme).
+const linkify = new LinkifyIt().add('ftp:', null).add('//', null)
 
 /** Where CJK prose begins: a Han, Hiragana or Katakana character, or CJK punctuation. */
 const CJK_BOUNDARY = /[—‘’“”…\p{Script=Han}\p{Script_Extensions=Hiragana}\p{Script_Extensions=Katakana}\u3000-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]/u

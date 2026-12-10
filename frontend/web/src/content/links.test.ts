@@ -22,6 +22,11 @@ describe('one detector of bare links (decisions 136, 147)', () => {
     expect(shown('ask a@example.invalid')).toEqual([['a@example.invalid', 'mailto:a@example.invalid']])
   })
 
+  it('a URL needs a scheme of the web: no ftp: link, no link of a scheme-relative //host', () => {
+    expect(bareLinks('get ftp://h.example/x')).toEqual([])
+    expect(bareLinks('see //evil.example/x')).toEqual([])
+  })
+
   it('plain text with no link has none', () => {
     expect(bareLinks('src/app/main.ts, www.example.invalid')).toEqual([])
   })

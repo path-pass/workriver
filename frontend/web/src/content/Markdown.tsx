@@ -104,10 +104,13 @@ function mermaidCode(node: ExtraProps['node']): string | undefined {
   return code.children.map(c => (c.type === 'text' ? c.value : '')).join('').replace(/\n$/, '')
 }
 
-/** The text of a code block, as written. */
+/**
+ * The text of a code block, as written, with no line break at its end: pasted into a shell, a
+ * line break would run the command before the user has looked at it (decision 150).
+ */
 function codeText(node: ExtraProps['node']): string {
   const text = (n: { type: string; value?: string; children?: unknown[] }): string => (n.type === 'text' ? (n.value ?? '') : (n.children ?? []).map(c => text(c as typeof n)).join(''))
-  return (node?.children ?? []).map(c => text(c as { type: string })).join('').replace(/\n$/, '')
+  return (node?.children ?? []).map(c => text(c as { type: string })).join('').replace(/\n+$/, '')
 }
 
 /**
