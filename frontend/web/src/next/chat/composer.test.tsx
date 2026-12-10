@@ -140,6 +140,18 @@ describe('the input box', () => {
     expect(asked.agents).toBe(2)
   })
 
+  it('a text with no "@" depends on no list of agents: with them unreadable, it is posted once', async () => {
+    asked.agentsDown = true
+    asked.agents = 0
+    await draw(place, false)
+    await type('plain text without names')
+    await key('Enter')
+    await flush()
+    expect(sent.map(p => p.text)).toEqual(['plain text without names'])
+    expect(asked.agents).toBe(0)
+    asked.agentsDown = false
+  })
+
   it('says who gets the message, that an agent named in the text does not, and that a name it cannot resolve is sent as written', async () => {
     await draw()
     await type('@worker-3 should look at i99, not worker-3')

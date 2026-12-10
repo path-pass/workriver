@@ -201,7 +201,9 @@ before sending, under the text: "i99 不是这个项目里的 intent，会按原
 text is sent as written otherwise. **Names are found in prose only**: the text of the
 Markdown parse outside links and code (fenced, indented or inline), by the renderer's own
 parse (`content/syntax.ts`: CommonMark with GFM's extensions) and the same definition it draws
-chips in (`content/inProse.ts`); a URL or a code block is sent as written. **Only "@" and its name names an agent; a bare name is ordinary text** (the user,
+chips in (`content/inProse.ts`); a URL or a code block is sent as written. The limit: a
+mention glued to a URL with no space between (`https://x.org/a@worker-3`) is part of the link
+and is sent as typed. **Only "@" and its name names an agent; a bare name is ordinary text** (the user,
 2026-12-10; `chat/compose.ts` `naming`). **So when the user types `i14#9`, the agent receives
 the task's full id and never sees the name** (the user's question, answered by decision
 133): the name is the page's drawing only, and nothing that reaches an agent carries it.
@@ -849,7 +851,7 @@ conversation stays the one that was open.
   message is drawn at once as "not delivered" (perf.md item 6), and its names are resolved
   before it is posted (the agents too, when the box has not read them: a list not read is
   not an empty one, and a post whose names cannot be read is not posted with them as typed,
-  but held, and made again when sent again); a second Enter finds only what was typed since, and nothing clears
+  but held, and made again when sent again; a text with no "@" waits on no list); a second Enter finds only what was typed since, and nothing clears
   the box later. **What is sent and not written yet is the page's**, not the channel's shown:
   leaving a place loses none of it, and it is sent again when the stream is back. Once one is
   posted, what made it (its text, its files) is let go: its row keeps only what it shows

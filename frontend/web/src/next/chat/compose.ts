@@ -78,7 +78,8 @@ export async function made(h: Handed): Promise<Post> {
   const missing = [...new Set(typedNames(h.text, prose).map(f => f.written))].filter(n => !h.known.has(n))
   const [got, agents] = await Promise.all([
     missing.length === 0 ? [] : calls.names(h.project, missing),
-    h.agents ?? readAgents(h.project, h.to.channel === 'intent' ? h.to.id : undefined).then(m => [...m.values()]),
+    // Only "@" names an agent: a text with none depends on no list.
+    h.agents ?? (h.text.includes('@') ? readAgents(h.project, h.to.channel === 'intent' ? h.to.id : undefined).then(m => [...m.values()]) : []),
   ])
   const names = new Map([...h.known, ...got.map(g => [g.name, g] as const)])
   return { to: h.to, recipient: h.recipient, draft: h.draft, files: h.files, text: outgoing(h.text, prose, names, agents) }
