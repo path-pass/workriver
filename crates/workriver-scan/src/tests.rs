@@ -1233,7 +1233,7 @@ fn a_look_crosses_a_csh_login_shell() {
         assert_eq!(seen.repos[k].head, head(&Runner::Local, r).unwrap());
     }
     assert!(seen.trees.iter().all(Option::is_some), "{:?}", seen.trees);
-    let here = look(&stand_in(tmp.path(), tmp.path(), None), &[odd.clone()], &[odd.clone(), broken.clone()]).unwrap();
+    let here = look(&stand_in(tmp.path(), tmp.path(), None), std::slice::from_ref(&odd), &[odd.clone(), broken.clone()]).unwrap();
     assert_eq!(here.trees, seen.trees, "the same as through sh");
 }
 
