@@ -2,7 +2,7 @@
 //! names SQL, a table or a column. Its one table, `token` (data.md 6.1), is created here and is not
 //! registered.
 
-use crate::store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, params};
+use rusqlite::{Connection, OptionalExtension, Result as SqlResult, params};
 use crate::store::{Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 

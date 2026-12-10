@@ -20,8 +20,18 @@ pub struct ReadHandle {
 
 impl ReadHandle {
     /// A read connection: every connection but the store's own is opened read-only, and a
-    /// write on it fails in SQLite.
+    /// write on it fails in SQLite. The store's own, and the tests' under `stand-in`.
+    #[cfg(not(feature = "stand-in"))]
+    pub(super) fn reader(&self) -> Result<Connection> {
+        self.open()
+    }
+
+    #[cfg(feature = "stand-in")]
     pub fn reader(&self) -> Result<Connection> {
+        self.open()
+    }
+
+    fn open(&self) -> Result<Connection> {
         let conn = Connection::open_with_flags(&self.path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
         conn.busy_timeout(BUSY)?;
         Ok(conn)

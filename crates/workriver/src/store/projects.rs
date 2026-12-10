@@ -2,7 +2,7 @@
 //! `projects` names SQL, a table or a column. It creates and registers the project stream's tables `machine`,
 //! `project`, `repository` and `todo` (data.md 6.1).
 
-use crate::store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
+use rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
 use crate::store::{Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 

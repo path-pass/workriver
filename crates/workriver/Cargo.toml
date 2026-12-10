@@ -100,9 +100,10 @@ libproc = "0.15.0"
 procfs = { version = "0.18.0", default-features = false }
 
 [features]
-# The sidecar's test rig (`workriver_sidecar::testing`: the real core over a real file with the
-# fake harness), which the consumer's tests put in each sidecar's place: for tests only. The
-# crate's own tests turn it on (below).
+# The tests' door, for tests only: the sidecar's test rig (`workriver_sidecar::testing`: the
+# real core over a real file with the fake harness), which the consumer's tests put in each
+# sidecar's place; and the store's connection and its `rusqlite`, which are the store's alone
+# without it (src/store/mod.rs). The crate's own tests turn it on (below).
 stand-in = ["workriver-sidecar/testing"]
 # The development build (docs/design/next/page.md 21.3, A0): the executable `workriver-next`
 # (`serve` on the fake harness, `seed`) and the source of ids and time a generator sets. Never in the product.

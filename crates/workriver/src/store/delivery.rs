@@ -7,7 +7,7 @@
 //!
 //! `counter` holds one row, `delivery`: the written numbers (code.md 4.3, `delivery`'s state).
 
-use crate::store::rusqlite::{self, Connection, Row, params};
+use rusqlite::{self, Connection, Row, params};
 use crate::store::{Part, Sqlite, Table, Unit, Version, View, fault};
 use workriver_unit::{Fault, FaultKind};
 

@@ -3,7 +3,7 @@
 //! 6). A request's and its result's machine is its intent's `machine_id`, as a team's is; a
 //! result is keyed by its request.
 
-use crate::store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
+use rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
 use crate::store::{Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
@@ -131,7 +131,7 @@ fn result(r: ResultRow) -> Result<MergeResult, Fault> {
     Ok(MergeResult { request: id(T, &request, MergeRequestId::parse)?, machine: machine(T, &machine_id)?, repository: id(T, &repository, RepositoryId::parse)?, request_sha, outcome })
 }
 
-fn requests(view: &View<'_>, sql: &str, args: impl crate::store::rusqlite::Params) -> Result<Vec<MergeRequest>, Fault> {
+fn requests(view: &View<'_>, sql: &str, args: impl rusqlite::Params) -> Result<Vec<MergeRequest>, Fault> {
     let mut st = view.conn().prepare_cached(sql).map_err(fault)?;
     let rows = st.query_map(args, request_row).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
     rows.into_iter().map(request).collect()
@@ -262,7 +262,7 @@ mod tests {
         v1(&conn).unwrap();
         crate::store::work::v1(&conn).unwrap();
         let one = json(&["a"]);
-        type Args<'a> = Vec<&'a dyn crate::store::rusqlite::ToSql>;
+        type Args<'a> = Vec<&'a dyn rusqlite::ToSql>;
         let cases: Vec<(&str, &str, Args<'_>)> = vec![
             ("requests", REQUESTS, vec![&"i"]),
             ("project_requests", PROJECT_REQUESTS, vec![&"p"]),

@@ -1,7 +1,7 @@
 //! The SQLite adapter of `files`' port, in the store (code.md 4.1 rule 2): what of `files`
 //! names SQL, a table or a column. It creates and registers `attachment` (data.md 6.1).
 
-use crate::store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
+use rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
 use crate::store::{Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
@@ -133,7 +133,7 @@ mod tests {
     #[test]
     fn a_pages_rows_are_one_read_by_its_ids() {
         use std::os::raw::{c_int, c_uint, c_void};
-        use crate::store::rusqlite::ffi;
+        use rusqlite::ffi;
         unsafe extern "C" fn counted(_: c_uint, n: *mut c_void, _: *mut c_void, _: *mut c_void) -> c_int {
             unsafe { *(n as *mut u64) += 1 };
             0

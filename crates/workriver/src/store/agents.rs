@@ -5,7 +5,7 @@
 
 use std::time::SystemTime;
 
-use crate::store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params, params_from_iter, types::Value};
+use rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params, params_from_iter, types::Value};
 use crate::store::{Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
@@ -255,13 +255,13 @@ fn agent(r: AgentRow) -> Result<Agent, Fault> {
     })
 }
 
-fn agents(view: &View<'_>, sql: &str, args: impl crate::store::rusqlite::Params) -> Result<Vec<Agent>, Fault> {
+fn agents(view: &View<'_>, sql: &str, args: impl rusqlite::Params) -> Result<Vec<Agent>, Fault> {
     let mut st = view.conn().prepare_cached(sql).map_err(fault)?;
     let rows = st.query_map(args, agent_row).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
     rows.into_iter().map(agent).collect()
 }
 
-fn first_agent(view: &View<'_>, sql: &str, args: impl crate::store::rusqlite::Params) -> Result<Option<Agent>, Fault> {
+fn first_agent(view: &View<'_>, sql: &str, args: impl rusqlite::Params) -> Result<Option<Agent>, Fault> {
     view.conn().query_row(sql, args, agent_row).optional().map_err(fault)?.map(agent).transpose()
 }
 

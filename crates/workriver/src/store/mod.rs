@@ -18,8 +18,10 @@
 //! reaches its [`Sqlite::on_commit`] hook with the names of the tables it changed and what its
 //! unit raised ([`Unit::raise`]).
 //!
-//! The adapters use SQLite through [`rusqlite`], re-exported here, so that all use the same
-//! one.
+//! The connection is the store's: [`Unit`], [`View`] and [`ReadHandle`] hand it out only
+//! here, so no statement outside the store compiles (services.md U6). The tests reach behind
+//! the store through the same door as the tests' runtime, the feature `stand-in`: the
+//! connection, and [`rusqlite`], re-exported for them so that they use the store's one.
 //!
 //! Each owner's port for this backend is a module of its own here, named for its owner
 //! ([`chat`], [`access`], ...): code.md 4.1 rule 2, every port's SQLite implementation,
@@ -50,6 +52,7 @@ mod schema;
 mod shape;
 mod sqlite;
 
+#[cfg(feature = "stand-in")]
 pub use rusqlite;
 
 pub use error::{Error, Result, SchemaFault, fault};

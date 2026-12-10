@@ -85,7 +85,14 @@ pub struct Unit<'a> {
 }
 
 impl<'a> Unit<'a> {
-    /// The write connection, inside the store's transaction.
+    /// The write connection, inside the store's transaction: the store's own, and the tests'
+    /// under `stand-in`.
+    #[cfg(not(feature = "stand-in"))]
+    pub(super) fn conn(&self) -> &'a Connection {
+        self.view.conn
+    }
+
+    #[cfg(feature = "stand-in")]
     pub fn conn(&self) -> &'a Connection {
         self.view.conn
     }
@@ -103,6 +110,14 @@ pub struct View<'a> {
 }
 
 impl<'a> View<'a> {
+    /// The connection, inside the read's transaction: the store's own, and the tests' under
+    /// `stand-in`.
+    #[cfg(not(feature = "stand-in"))]
+    pub(super) fn conn(&self) -> &'a Connection {
+        self.conn
+    }
+
+    #[cfg(feature = "stand-in")]
     pub fn conn(&self) -> &'a Connection {
         self.conn
     }

@@ -283,7 +283,7 @@ pub fn run(data: &Path, p: Profile, seed: u64) -> anyhow::Result<Report> {
 fn generate(data: &Path, me: MachineId, p: Profile, seed: u64, at: SystemTime) -> anyhow::Result<(Profile, usize, usize, Vec<(String, i64)>, Spent)> {
     let shared = std::sync::Arc::new(Sqlite::open(&data.join("workriver.sqlite"), &crate::store::schema()).context("the store cannot be opened")?);
     // The seeded clock on the store's one write connection.
-    shared.write(|u| crate::store::clock::install(u.conn()).map_err(crate::store::fault))?;
+    shared.write(|u| crate::store::clock::install(u))?;
     let mut machines = Vec::new();
     for i in 0..p.machines {
         let me = if i == 0 { me.clone() } else { MachineId::parse(&workriver_unit::new_id()).expect("a UUIDv7 is a machine id") };

@@ -5,7 +5,7 @@
 //! delivery's, and no row but a sweep names a machine.
 
 use serde_json::{Value, json};
-use crate::store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
+use rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
 use crate::store::{Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
