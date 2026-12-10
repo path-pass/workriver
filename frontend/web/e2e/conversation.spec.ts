@@ -4,13 +4,14 @@
 // reader moves the view by real input (the wheel), never by a set scrollTop.
 import type { Page } from '@playwright/test'
 import { project, signIn, type Daemon } from './daemon'
-import { expect, test } from './fixtures'
+import { atFirstMeasured, expect, placeOf, positioned, test } from './fixtures'
 
 interface Agent {
   id: string
   intent: string | null
   role: string
   state: string
+  waits?: { held: { message: string } | null; waiting: number }
 }
 interface Message {
   id: string
@@ -23,14 +24,18 @@ interface Message {
   attachments: { name: string }[]
 }
 
-/** An intent of harbor's whose teamlead is idle, once the daemon has started it again (`small`: each live intent has one). */
+/**
+ * An intent of harbor's whose teamlead is idle with nothing waiting for it, once the daemon has
+ * started it again (`small`: each live intent has one): a message sent to it is the first in
+ * line, not behind what the seed left for it.
+ */
 async function busy(d: Daemon) {
   const harbor = await project(d, 'harbor')
   let lead: Agent | undefined
   await expect
     .poll(async () => {
       const agents = await d.api.get<{ items: Agent[] }>(`/api/agents?project=${harbor.id}&state=live`)
-      lead = agents.items.find(a => a.role === 'teamlead' && a.state === 'idle')
+      lead = agents.items.find(a => a.role === 'teamlead' && a.state === 'idle' && a.waits?.held == null && (a.waits?.waiting ?? 0) === 0)
       return lead !== undefined
     }, { timeout: 30_000 })
     .toBe(true)
@@ -86,6 +91,45 @@ test('W22_and_W25_a_post_shows_at_once_waits_its_turn_and_is_taken_back', async 
   await expect(second.locator('[data-state="taken_back"]')).toBeVisible({ timeout: 15_000 })
   await expect(second.locator('[data-state]')).toHaveClass(/line-through/)
   await expect(first.locator('[data-take-back="offered"]')).toBeVisible()
+})
+
+test('the_users_own_message_sent_while_the_list_puts_itself_at_its_bottom_is_drawn_there', async ({ page, d }) => {
+  const b = await busy(d)
+  await signIn(page, d)
+  await expect(page.locator('[data-level="one"]')).toBeVisible()
+  // The channel's first read is held while the message is typed; once it is let go, the message
+  // is sent as the list measures its first row, while it is putting itself at its bottom. It ends
+  // in "hold": the turn it starts stays open, so nothing comes after it to move the list again.
+  const sent = await atFirstMeasured(page, '[data-conversation-list]', { enter: '[data-box]' })
+  let release!: () => void
+  const held = new Promise<void>(ok => (release = ok))
+  let first = true
+  await page.route('**/api/chat?place=*', async r => {
+    const url = r.request().url()
+    if (first && !url.includes('after=') && !url.includes('root=')) {
+      first = false
+      await held
+    }
+    await r.continue().catch(() => {})
+  })
+  await page.goto(`${new URL(page.url()).origin}/p/${b.project}/i/${b.intent}`)
+  const text = 'sent while the list opens: hold'
+  await box(page).fill(text)
+  release()
+  await sent.measured
+  // The message as written, by its id: its row is in the list.
+  let id: string | undefined
+  await expect.poll(async () => (id = (await newest(d, `intent:${b.intent}`)).find(m => m.text === text)?.id)).toBeDefined()
+  const at = `[data-message="${id}"]`
+  await expect(page.locator(`[data-conversation-list] ${at}`)).toHaveCount(1)
+  // Once the list has put itself in place with that row in it: the row whole in view, the view at
+  // the bottom of a list longer than the view.
+  await positioned(page, '[data-conversation-list]', at)
+  const p = await placeOf(page, '[data-conversation-list]', at)
+  expect(p.overflow).toBeGreaterThan(0)
+  expect(p.above).toBeGreaterThanOrEqual(-0.5)
+  expect(p.below).toBeGreaterThanOrEqual(-0.5)
+  expect(p.gap).toBeLessThan(1)
 })
 
 test('W32_files_go_with_their_message_and_open_without_running', async ({ page, d }) => {

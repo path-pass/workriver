@@ -219,7 +219,10 @@ function List({ held, at, older, onward, drawn: drew }: { held: Held; at?: strin
         heightEstimates={known?.heights}
         components={{ Header: Measure }}
         context={{ of: held, coming: known ? [] : coming, at, took }}
-        initialTopMostItemIndex={jumped >= 0 ? { index: jumped, align: 'center' } : { index: items.length - 1, align: 'end' }}
+        // The bottom as the library's own 'LAST': it is the last row at each of the library's
+        // scrolls to its first place, so a row that comes while it puts itself there (the user's
+        // own message) is where it scrolls to, not below it.
+        initialTopMostItemIndex={jumped >= 0 ? { index: jumped, align: 'center' } : { index: 'LAST', align: 'end' }}
         alignToBottom
         computeItemKey={(_, m) => m.id}
         scrollerRef={e => setScroller(e instanceof HTMLElement ? e : null)}
