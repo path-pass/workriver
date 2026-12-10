@@ -1,4 +1,4 @@
-//! The SQLite adapter of `inputs`'s port, in the store (code.md 4.1 rule 2): what of `inputs`
+//! The SQLite adapter of `inputs`' port, in the store (code.md 4.1 rule 2): what of `inputs`
 //! names SQL, a table or a column. It creates and registers `approval`, `approval_answer`, `gate_answer`
 //! and `sweep` (inputs.md section 2). A gate answer and a sweep carry their receipt in their
 //! own columns (inputs.md 1.1); an answer's order number, start and request are its
@@ -437,7 +437,7 @@ mod tests {
     fn the_reads_of_requests_and_answers_seek_and_never_scan_a_table() {
         let conn = Connection::open_in_memory().unwrap();
         v1(&conn).unwrap();
-        crate::agents::sqlite::v1(&conn).unwrap();
+        crate::store::agents::v1(&conn).unwrap();
         for (name, sql) in [("pending_of", PENDING_OF), ("answers_of", ANSWERS_OF), ("gate_answers_of", GATE_ANSWERS_OF), ("owed", OWED)] {
             let mut st = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
             let plan = st.query_map(["x"], |r| r.get::<_, String>(3)).unwrap().collect::<SqlResult<Vec<_>>>().unwrap();

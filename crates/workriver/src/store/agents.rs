@@ -1,5 +1,5 @@
-//! The SQLite adapter of `agents`: the only code of `agents` that names the store, SQL, a
-//! table or a column. It creates and registers `agent`, `machine_harness` and `reminder`,
+//! The SQLite adapter of `agents`' port, in the store (code.md 4.1 rule 2): what of `agents`
+//! names SQL, a table or a column. It creates and registers `agent`, `machine_harness` and `reminder`,
 //! each about one machine (data.md 2 and 6.2). An agent's machine is its `machine_id`, a
 //! harness row's its `machine_id` (services.md 11.3 step 1).
 
@@ -9,7 +9,7 @@ use crate::store::rusqlite::{Connection, OptionalExtension, Result as SqlResult,
 use crate::store::{Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
-use super::store::{Agent, AgentState, By, Harness, Own, Port, Position, Reminder, ReminderKind, RoleScope, Stage, Start};
+use crate::agents::store::{Agent, AgentState, By, Harness, Own, Port, Position, Reminder, ReminderKind, RoleScope, Stage, Start};
 use crate::access::Role;
 use crate::ids::{AgentId, IntentId, MachineId, ProjectId, TaskId};
 

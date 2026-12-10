@@ -26,6 +26,7 @@
 //! chat's included, is in the store.
 
 pub mod access;
+pub mod agents;
 pub mod chat;
 pub mod delivery;
 pub mod files;

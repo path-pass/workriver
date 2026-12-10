@@ -148,7 +148,7 @@ fn agents_are_told_of_an_agent_and_not_of_others() {
     holds(
         &notices,
         &commits,
-        workriver::agents::sqlite::V1,
+        workriver::store::agents::V1,
         || {
             w.worker(&t, &model("codex", None));
         },
