@@ -661,7 +661,8 @@ fn a_file_made_a_submodule_is_the_pointer() {
         f
     };
     let s = |x: &str| x.to_string();
-    let want = vec![(s("b.bin"), s("M"), 0, 0, None, None, true, s("160000"), base.clone()), (s("f"), s("M"), 0, 0, Some(s("one\n")), None, false, s("160000"), base.clone())];
+    // A type change: git's "T", kept (a file made a submodule is not a modified file).
+    let want = vec![(s("b.bin"), s("T"), 0, 0, None, None, true, s("160000"), base.clone()), (s("f"), s("T"), 0, 0, Some(s("one\n")), None, false, s("160000"), base.clone())];
     assert_eq!(shape(commits(&at, repo, std::slice::from_ref(&head)).unwrap().remove(0).files), want, "at once");
     assert_eq!(shape(commit(&at, repo, &head).unwrap().files), want, "one by one");
     assert_eq!(shape(diff(&at, repo, &base, &head).unwrap()), want, "a diff");
@@ -1780,4 +1781,43 @@ fn a_file_and_a_folder_of_one_name_give_only_what_is_asked() {
     let files = patches(&at, repo, Diffed::Range { from: &from, to: &to }, &list, 0, 50, 4 << 20).unwrap();
     assert_eq!(files.iter().map(|f| (f.path.as_str(), f.omitted)).collect::<Vec<_>>(), vec![("a", true), ("a.txt", false), ("a/big", true), ("a/small", false), ("a/\u{fffd}", true), ("b", false), ("b/x", false)]);
     assert!(whole(&at, repo, Diffed::Range { from: &from, to: &to }, &list, 0).unwrap().omitted);
+}
+
+/// A type change (a file made a symlink, a symlink a file, a file a submodule) is two of git's
+/// sections for its one entry, a delete of the old kind and an add of the new: the file has
+/// both, counted, on a page and whole; the entry says "T".
+#[test]
+fn a_type_change_is_both_of_its_sections() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path();
+    sh(repo, &["init", "-q", "-b", "main"]);
+    write(repo, "f", "one\ntwo\n");
+    std::os::unix::fs::symlink("f", repo.join("l")).unwrap();
+    write(repo, "s", "three\n");
+    write(repo, "z", "after\n");
+    sh(repo, &["add", "-A"]);
+    sh(repo, &["commit", "-q", "-m", "base"]);
+    std::fs::remove_file(repo.join("f")).unwrap();
+    std::os::unix::fs::symlink("target", repo.join("f")).unwrap();
+    std::fs::remove_file(repo.join("l")).unwrap();
+    write(repo, "l", "now a file\n");
+    write(repo, "z", "after all\n");
+    sh(repo, &["add", "-A"]);
+    std::fs::remove_file(repo.join("s")).unwrap();
+    sh(repo, &["update-index", "--cacheinfo", &format!("160000,{},s", "1".repeat(40))]);
+    sh(repo, &["commit", "-q", "-m", "kinds"]);
+    let at = Runner::Local;
+    let (from, to) = (resolve(&at, repo, "HEAD~1").unwrap(), resolve(&at, repo, "HEAD").unwrap());
+    for (of, list) in [(Diffed::Range { from: &from, to: &to }, changed(&at, repo, &from, &to).unwrap()), (Diffed::Commit(&to), changed_in(&at, repo, &to).unwrap())] {
+        assert_eq!(list.iter().map(|e| (e.path.as_str(), e.status.as_str())).collect::<Vec<_>>(), vec![("f", "T"), ("l", "T"), ("s", "T"), ("z", "M")]);
+        let files = patches(&at, repo, of, &list, 0, 50, 4 << 20).unwrap();
+        let got: Vec<(&str, u32, u32, usize)> = files.iter().map(|f| (f.path.as_str(), f.add, f.del, f.patch.as_deref().unwrap().matches("diff --git ").count())).collect();
+        assert_eq!(got, vec![("f", 1, 2, 2), ("l", 1, 1, 2), ("s", 1, 1, 2), ("z", 1, 1, 1)]);
+        assert!(files[0].patch.as_deref().unwrap().contains("deleted file mode 100644\n") && files[0].patch.as_deref().unwrap().contains("new file mode 120000\n"));
+        assert!(files[2].patch.as_deref().unwrap().contains(&format!("+Subproject commit {}", "1".repeat(40))));
+        for k in 0..3 {
+            let w = whole(&at, repo, of, &list, k).unwrap();
+            assert_eq!((w.omitted, w.add, w.del, w.patch.as_deref().unwrap().matches("diff --git ").count()), (false, files[k].add, files[k].del, 2), "{w:?}");
+        }
+    }
 }

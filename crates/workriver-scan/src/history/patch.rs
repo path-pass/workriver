@@ -67,11 +67,13 @@ pub fn patches(at: &Runner, repo: &Path, of: Diffed<'_>, listed: &[Raw], from: u
         taken.push((f, unread));
     }
     let asked: Vec<&str> = taken.iter().filter(|(_, unread)| !unread).map(|(f, _)| f.path.as_str()).collect();
-    let mut read = split(&patch_of(at, repo, of, &asked, listed, None)?).into_iter();
-    if read.len() != asked.len() {
-        return Err(Error::Git(format!("git's patch has {} files where {} were asked", read.len(), asked.len())));
+    let read = split(&patch_of(at, repo, of, &asked, listed, None)?);
+    let wanted: usize = taken.iter().filter(|(_, unread)| !unread).map(|(f, _)| sections(f)).sum();
+    if read.len() != wanted {
+        return Err(Error::Git(format!("git's patch has {} sections where {wanted} were asked", read.len())));
     }
-    Ok(taken.into_iter().map(|(f, unread)| with_patch(f, if unread { None } else { read.next() })).collect())
+    let mut read = read.into_iter();
+    Ok(taken.into_iter().map(|(f, unread)| with_patch(f, (!unread).then(|| read.by_ref().take(sections(f)).flatten().collect()))).collect())
 }
 
 /// Entry `k` of `listed` (by [`changed`] or [`changed_in`] for `of`) with git's patch of it in which every
@@ -91,11 +93,11 @@ pub fn whole(at: &Runner, repo: &Path, of: Diffed<'_>, listed: &[Raw], k: usize)
         return Ok(with_patch(f, None));
     }
     let context = sides.iter().max().copied().unwrap_or(0) + 1;
-    let mut read = split(&patch_of(at, repo, of, &[f.path.as_str()], listed, Some(context))?);
-    if read.len() != 1 {
-        return Err(Error::Git(format!("git's patch has {} files where one was asked", read.len())));
+    let read = split(&patch_of(at, repo, of, &[f.path.as_str()], listed, Some(context))?);
+    if read.len() != sections(f) {
+        return Err(Error::Git(format!("git's patch has {} sections where {} were asked", read.len(), sections(f))));
     }
-    Ok(with_patch(f, read.pop()))
+    Ok(with_patch(f, Some(read.concat())))
 }
 
 /// `f` with its patch as git wrote it, counted; none, or one not UTF-8, makes it `omitted`.
@@ -103,6 +105,14 @@ fn with_patch(f: &Raw, patch: Option<Vec<u8>>) -> FilePatch {
     let text = patch.and_then(|p| String::from_utf8(p).ok());
     let (add, del) = text.as_deref().map_or((0, 0), counted);
     FilePatch { path: f.path.clone(), status: f.status.clone(), add, del, omitted: text.is_none(), patch: text }
+}
+
+/// How many of git's `diff --git` sections `f` has, known from its modes before git runs: two
+/// when both sides exist and are of different kinds (a type change: a delete of the one, an add
+/// of the other), one otherwise.
+fn sections(f: &Raw) -> usize {
+    let kind = |m: &str| u32::from_str_radix(m, 8).map(|m| m & 0o170000);
+    if f.modes[0] != GONE && f.modes[1] != GONE && kind(&f.modes[0]) != kind(&f.modes[1]) { 2 } else { 1 }
 }
 
 /// The ids of `f`'s sides that have a text (it exists and is no submodule's pointer).
@@ -161,13 +171,14 @@ fn split(out: &[u8]) -> Vec<Vec<u8>> {
     files
 }
 
-/// Lines added and removed in a file's patch: those of its hunks, after its first `@@` (the
-/// `---` and `+++` heads before it are names, not lines).
+/// Lines added and removed in a file's patch: those of its hunks, after a section's first `@@`
+/// (the `---` and `+++` heads before it are names, not lines).
 fn counted(patch: &str) -> (u32, u32) {
     let mut in_hunks = false;
     let (mut add, mut del) = (0, 0);
     for l in patch.lines() {
         match l.as_bytes().first() {
+            Some(b'd') if l.starts_with("diff --git ") => in_hunks = false,
             Some(b'@') if l.starts_with("@@") => in_hunks = true,
             Some(b'+') if in_hunks => add += 1,
             Some(b'-') if in_hunks => del += 1,

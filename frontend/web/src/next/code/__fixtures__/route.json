@@ -41,12 +41,36 @@
         "status": "A"
       },
       {
+        "add": 1,
+        "del": 1,
+        "omitted": false,
+        "patch": "diff --git a/file.txt b/file.txt\ndeleted file mode 120000\nindex 8d14cbf..0000000\n--- a/file.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-a.txt\n\\ No newline at end of file\ndiff --git a/file.txt b/file.txt\nnew file mode 100644\nindex 0000000..3f899ea\n--- /dev/null\n+++ b/file.txt\n@@ -0,0 +1 @@\n+now a file\n",
+        "path": "file.txt",
+        "status": "T"
+      },
+      {
         "add": 0,
         "del": 1,
         "omitted": false,
         "patch": "diff --git a/gone.txt b/gone.txt\ndeleted file mode 100644\nindex b023018..0000000\n--- a/gone.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-bye\n",
         "path": "gone.txt",
         "status": "D"
+      },
+      {
+        "add": 1,
+        "del": 1,
+        "omitted": false,
+        "patch": "diff --git a/link.txt b/link.txt\ndeleted file mode 100644\nindex 5125a28..0000000\n--- a/link.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-was a file\ndiff --git a/link.txt b/link.txt\nnew file mode 120000\nindex 0000000..8d14cbf\n--- /dev/null\n+++ b/link.txt\n@@ -0,0 +1 @@\n+a.txt\n\\ No newline at end of file\n",
+        "path": "link.txt",
+        "status": "T"
+      },
+      {
+        "add": 1,
+        "del": 1,
+        "omitted": false,
+        "patch": "diff --git a/mod.txt b/mod.txt\ndeleted file mode 100644\nindex 5125a28..0000000\n--- a/mod.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-was a file\ndiff --git a/mod.txt b/mod.txt\nnew file mode 160000\nindex 0000000..2222222\n--- /dev/null\n+++ b/mod.txt\n@@ -0,0 +1 @@\n+Subproject commit 2222222222222222222222222222222222222222\n",
+        "path": "mod.txt",
+        "status": "T"
       },
       {
         "add": 1,
@@ -136,8 +160,20 @@
       "status": "A"
     },
     {
+      "path": "file.txt",
+      "status": "T"
+    },
+    {
       "path": "gone.txt",
       "status": "D"
+    },
+    {
+      "path": "link.txt",
+      "status": "T"
+    },
+    {
+      "path": "mod.txt",
+      "status": "T"
     },
     {
       "path": "n.txt",

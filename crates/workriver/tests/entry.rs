@@ -2519,7 +2519,9 @@ fn route_fixture() -> PathBuf {
 /// and kept as the page's fixture: a text changed, a mode changed alone, a binary file, a file
 /// renamed with and without a change (no renames are found: each is a delete and an add), no
 /// newline at the end, an empty file, a file over the size limit of a text, a file deleted, a
-/// submodule's pointer, a name with a quote and another script, a text with a direction mark.
+/// submodule's pointer, a name with a quote and another script, a text with a direction mark,
+/// a file made a symlink, a symlink made a file and a file made a submodule (a type change:
+/// two of git's sections for one entry).
 /// The fixture is written again when `UPDATE_FIXTURES` is set; otherwise the answer must be it.
 #[test]
 fn every_kind_of_change_through_the_route() {
@@ -2528,9 +2530,10 @@ fn every_kind_of_change_through_the_route() {
     std::fs::create_dir_all(&dir).unwrap();
     let put = |name: &str, bytes: &[u8]| std::fs::write(dir.join(name), bytes).unwrap();
     git(&dir, &["init", "-q", "-b", "main"]);
-    for (name, bytes) in [("a.txt", &b"1\n2\n3\n"[..]), ("run.sh", b"echo\n"), ("bin.dat", b"a\0b"), ("old.txt", b"same\n"), ("was.txt", b"a\nb\n"), ("n.txt", b"x"), ("gone.txt", b"bye\n")] {
+    for (name, bytes) in [("a.txt", &b"1\n2\n3\n"[..]), ("run.sh", b"echo\n"), ("bin.dat", b"a\0b"), ("old.txt", b"same\n"), ("was.txt", b"a\nb\n"), ("n.txt", b"x"), ("gone.txt", b"bye\n"), ("link.txt", b"was a file\n"), ("mod.txt", b"was a file\n")] {
         put(name, bytes);
     }
+    std::os::unix::fs::symlink("a.txt", dir.join("file.txt")).unwrap();
     git(&dir, &["add", "-A"]);
     git(&dir, &["commit", "-q", "-m", "the base"]);
     git(&dir, &["switch", "-q", "-c", "feat/x"]);
@@ -2546,8 +2549,14 @@ fn every_kind_of_change_through_the_route() {
     std::fs::remove_file(dir.join("gone.txt")).unwrap();
     put("名 \"q\".txt", b"q\n");
     put("bidi.txt", "x\u{202E}y\n".as_bytes());
+    std::fs::remove_file(dir.join("link.txt")).unwrap();
+    std::os::unix::fs::symlink("a.txt", dir.join("link.txt")).unwrap();
+    std::fs::remove_file(dir.join("file.txt")).unwrap();
+    put("file.txt", b"now a file\n");
     git(&dir, &["add", "-A"]);
     git(&dir, &["update-index", "--add", "--cacheinfo", &format!("160000,{},sub", "1".repeat(40))]);
+    std::fs::remove_file(dir.join("mod.txt")).unwrap();
+    git(&dir, &["update-index", "--cacheinfo", &format!("160000,{},mod.txt", "2".repeat(40))]);
     git(&dir, &["commit", "-q", "-m", "every kind"]);
     git(&dir, &["switch", "-q", "main"]);
     let d = ok(get(s.port, &format!("/api/lines/{}/diff", fx.line.as_str()), &user));
@@ -2566,6 +2575,12 @@ fn every_kind_of_change_through_the_route() {
     assert_eq!(shape("gone.txt"), ("D".into(), 0, 1, false));
     assert!(patch(by("sub")).contains(&format!("+Subproject commit {}", "1".repeat(40))));
     assert_eq!(shape("名 \"q\".txt"), ("A".into(), 1, 0, false));
+    for (p, from, to) in [("link.txt", "100644", "120000"), ("file.txt", "120000", "100644"), ("mod.txt", "100644", "160000")] {
+        assert_eq!(shape(p), ("T".into(), 1, 1, false), "{p}");
+        let text = patch(by(p));
+        assert_eq!(text.matches("diff --git ").count(), 2, "{text}");
+        assert!(text.contains(&format!("deleted file mode {from}\n")) && text.contains(&format!("new file mode {to}\n")), "{text}");
+    }
     assert_eq!(items.len(), got["paths"].as_array().unwrap().len(), "one page holds them all");
     let file = route_fixture();
     if std::env::var_os("UPDATE_FIXTURES").is_some() {

@@ -148,7 +148,7 @@ describe('a reading', () => {
     await settle()
     expect(svc.reads).toEqual([{ line: 'l2' }, { line: 'l2', after: 'p1' }])
     expect($('[data-alone]')!.getAttribute('data-alone')).toBe('sub')
-    expect($('[data-file-of]')!.textContent).toBe('12 of 14')
+    expect($('[data-file-of]')!.textContent).toBe('15 of 17')
     // Its head is above the list, not a row of it; its rows are its own alone.
     expect($('[data-alone] > div [data-diff-file]')!.getAttribute('data-diff-file')).toBe('sub')
     expect($$('[data-diff-list] [data-diff-file]')).toEqual([])

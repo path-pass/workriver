@@ -1031,6 +1031,7 @@ export const en = {
     A: 'Added',
     M: 'Modified',
     D: 'Deleted',
+    T: 'Type changed',
     binary: 'Binary files differ',
     uncounted: 'Over 512 KB: not read, lines not counted',
     pointerMoved: 'Submodule commit {{from}} → {{to}}',

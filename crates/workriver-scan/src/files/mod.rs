@@ -464,8 +464,9 @@ pub(crate) fn is_null(id: &str) -> bool {
 const LINK: &str = "120000";
 pub(crate) const GITLINK: &str = "160000";
 
-/// One file of `--raw` output: its status ("A", "M" or "D"; a type change and the like show
-/// as modified), path, and each side's mode and object id.
+/// One file of `--raw` output: its status ("A", "M", "D", or "T" for a type change: a file made
+/// a symlink or a submodule, and the like; anything else shows as modified), path, and each
+/// side's mode and object id.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Raw {
     pub status: String,
@@ -495,7 +496,7 @@ pub(crate) fn raw(out: &[u8]) -> Vec<Raw> {
         let Some(meta) = t.trim_start_matches('\n').strip_prefix(':') else { continue };
         let Some(path) = tokens.next() else { break };
         if let [before_mode, after_mode, before_id, after_id, status, ..] = meta.split(' ').collect::<Vec<_>>()[..] {
-            let status = if status.starts_with('A') || status.starts_with('D') { status[..1].to_string() } else { "M".into() };
+            let status = if status.starts_with(['A', 'D', 'T']) { status[..1].to_string() } else { "M".into() };
             let (path, exact) = path_of(path);
             files.push(Raw { status, path, modes: [before_mode.into(), after_mode.into()], ids: [before_id.into(), after_id.into()], exact });
         }

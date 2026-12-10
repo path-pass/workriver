@@ -34,7 +34,7 @@ export interface FileView {
   mode?: { from: string; to: string }
   note?: Note
   hunks: Hunk[]
-  /** Lines outside its hunks exist: a file changed in place (not added, not deleted), with hunks. */
+  /** Lines outside its hunks exist: a file changed in place (not added, deleted, or of another kind), with hunks. */
   gaps: boolean
 }
 
@@ -78,17 +78,21 @@ export function paired(lines: Line[]): Line[] {
 /** File `f` as its patch gives it. */
 export function viewOf(f: FilePatch): FileView {
   if (f.patch === undefined) return { note: 'omitted', hunks: [], gaps: false }
-  // One file's patch is one file of git's (a name is never read from it: the path is the service's).
-  const [d] = read(f.patch)
-  const mode = d?.oldMode !== undefined && d.newMode !== undefined ? { from: d.oldMode, to: d.newMode } : undefined
-  if (d?.binary) return { mode, note: 'binary', hunks: [], gaps: false }
-  const hunks = (d?.hunks ?? []).map(h => {
+  // One file's patch is git's section of it, or two for a type change (the old kind deleted, the
+  // new added); a name is never read from it: the path is the service's.
+  const sections = read(f.patch)
+  const from = sections.find(d => d.oldMode !== undefined)?.oldMode
+  const to = sections.findLast(d => d.newMode !== undefined)?.newMode
+  const mode = from !== undefined && to !== undefined ? { from, to } : undefined
+  if (sections.some(d => d.binary)) return { mode, note: 'binary', hunks: [], gaps: false }
+  const hunks = sections.flatMap(d => d.hunks).map(h => {
     const lines = paired(h.lines)
     // A hunk with no old line (an insertion) comes after line `old`.
     return h.oldCount === 0 ? { header: h.header, before: h.old, after: h.old + 1, lines } : { header: h.header, before: h.old - 1, after: h.old + h.oldCount, lines }
   })
   if (hunks.length === 0) return { mode, note: 'noLines', hunks, gaps: false }
-  return { mode, hunks, gaps: f.status !== 'A' && f.status !== 'D' }
+  // Only a file changed in place has lines outside its hunks.
+  return { mode, hunks, gaps: f.status === 'M' }
 }
 
 /** A file read whole: every line with both numbers, its context lines by their old number, its last old line. */

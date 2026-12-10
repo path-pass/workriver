@@ -54,6 +54,12 @@ describe('a file’s rows, from git’s patch as the route gives it (page.md 5.2
     expect(shown(patched('@@ -1,3 +1,3 @@\n l1\n\n-l3\n+l3x\n'))).toEqual(['@@ -1,3 +1,3 @@', 'context l1 1 1', 'context  2 2', 'delete l3 3 null', 'insert l3x null 3', 'gap 1 null'])
   })
 
+  it('a type change: the old kind deleted and the new added, from its two sections, the modes on one row, no gaps', () => {
+    expect(shown(rowsOf('link.txt'))).toEqual(['mode 100644 120000', '@@ -1 +0,0 @@', 'delete was a file 1 null', '@@ -0,0 +1 @@', 'insert a.txt null 1'])
+    expect(shown(rowsOf('file.txt'))).toEqual(['mode 120000 100644', '@@ -1 +0,0 @@', 'delete a.txt 1 null', '@@ -0,0 +1 @@', 'insert now a file null 1'])
+    expect(shown(rowsOf('mod.txt'))).toEqual(['mode 100644 160000', '@@ -1 +0,0 @@', 'delete was a file 1 null', '@@ -0,0 +1 @@', `insert Subproject commit ${'2'.repeat(40)} null 1`])
+  })
+
   it('every file of the route has rows', () => {
     for (const f of ROUTE.files.items) expect(fileRows(viewOf(f), 3, undefined, null).every(r => r.file === 3)).toBe(true)
   })
