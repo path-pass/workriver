@@ -4,7 +4,7 @@
 // through the API, the user's own acts are clicks and keys on the page.
 import type { Page } from '@playwright/test'
 import { project, signIn, type Daemon } from './daemon'
-import { expect, settled, test } from './fixtures'
+import { expect, rewrite, settled, test } from './fixtures'
 
 interface Agent {
   id: string
@@ -107,4 +107,104 @@ test('a line shows its facts on hover and on focus, and its id is copied', async
     await line(page, w.id).getByRole('button', { name: 'copy id' }).click()
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(w.id)
   }
+})
+
+/** Waits until the service lists agent `name` of `i` in a state that `ok` takes. */
+async function until(i: Awaited<ReturnType<typeof intentOf>>, name: string, ok: (a: Agent) => boolean, timeout = 30_000) {
+  let got: Agent | undefined
+  await expect.poll(async () => ((got = (await i.live()).find(a => a.name === name)) !== undefined && ok(got)), { timeout }).toBe(true)
+  return got!
+}
+
+test('W28: stop turn names the turn the line shows, asks nothing, and its stop is sent; its hint only while something waits', async ({ page, d }) => {
+  const i = await intentOf(d, 13)
+  // The teamlead takes the user's waiting "hold" when it is up: a turn that runs until stopped, with more waiting behind it.
+  const lead = await until(i, 'teamlead', a => a.situation.row === 14 && (a.waits?.waiting ?? 0) > 0)
+  await openAgents(page, d, i)
+  const stop = line(page, lead.id).locator('[data-act="stop"]')
+  await stop.hover()
+  await expect(page.getByRole('tooltip')).toHaveText('Stops only this turn; what waits is given to it next')
+  const sent = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith(`/api/agents/${lead.id}/stop`))
+  await stop.click()
+  expect((await sent).postDataJSON()).toEqual({ generation: lead.generation, turn: lead.turn })
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(line(page, lead.id).locator('[data-order="stop"]')).toHaveText(`your stop of turn ${lead.turn}: stop sent`, { timeout: 30_000 })
+})
+
+test('W28: with nothing waiting for the agent, stop turn has no hint', async ({ page, d }) => {
+  const i = await intentOf(d, 13)
+  const lead = await until(i, 'teamlead', a => a.situation.row === 14)
+  await page.route('**/api/agents?*', r =>
+    rewrite(r, body => {
+      for (const a of body.items) if (a.id === lead.id) a.waits = { held: null, waiting: 0 }
+    }),
+  )
+  await openAgents(page, d, i)
+  const stop = line(page, lead.id).locator('[data-act="stop"]')
+  await stop.hover()
+  await stop.focus()
+  await page.waitForTimeout(800)
+  await expect(page.getByRole('tooltip')).toHaveCount(0)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+test("W29: close a worker: asked once in a worker's words, then closed by you", async ({ page, d }) => {
+  const i = await intentOf(d, 13)
+  await openAgents(page, d, i)
+  await settled(page)
+  const w = (await i.live()).find(a => a.name === 'worker-1')!
+  await line(page, w.id).locator('[data-act="close"]').click()
+  const dialog = page.getByRole('dialog', { name: 'Close worker-1' })
+  await expect(dialog).toContainText('Close worker-1? Its turn is stopped and its processes are ended. It stays closed: nobody can start it again. Its teamlead can start another worker for the task.')
+  const sent = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith(`/api/agents/${w.id}/close`))
+  await dialog.getByRole('button', { name: 'Close it' }).click()
+  expect((await sent).postDataJSON()).toEqual({ generation: w.generation })
+  await expect(dialog).toHaveCount(0)
+  await expect(page.locator(`[data-live] li[data-agent="${w.id}"]`)).toHaveCount(0, { timeout: 30_000 })
+  await page.locator('[data-closed-fold]').click()
+  await expect(line(page, w.id).locator('[data-says]')).toHaveText('closed by you')
+  await expect(line(page, w.id).locator('[data-act]')).toHaveCount(0)
+  await expect(line(page, w.id)).toContainText('it stays closed')
+})
+
+test("W29: a teamlead's close asks in its own words, and cancelling sends nothing; close is not disabled while it starts", async ({ page, d }) => {
+  const i = await intentOf(d, 13)
+  const lead = (await i.live()).find(a => a.role === 'teamlead')!
+  // Its line as while it starts (5.3 row 7), whatever it is by now.
+  await page.route('**/api/agents?*', r =>
+    rewrite(r, body => {
+      for (const a of body.items) if (a.id === lead.id) Object.assign(a, { state: 'starting', situation: { row: 7 } })
+    }),
+  )
+  const posts: string[] = []
+  page.on('request', r => r.method() === 'POST' && posts.push(r.url()))
+  await openAgents(page, d, i)
+  await expect(line(page, lead.id).locator('[data-says]')).toHaveText('starting')
+  const close = line(page, lead.id).locator('[data-act="close"]')
+  await expect(close).toBeEnabled()
+  await close.click()
+  const dialog = page.getByRole('dialog', { name: 'Close teamlead' })
+  await expect(dialog).toContainText('Close it? Its turn is stopped and its processes are ended. It stays closed until you start it again.')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(posts.filter(u => u.includes('/close'))).toEqual([])
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+test("W13 on a teamlead's line: start again where its row offers it; the service's refusal in place", async ({ page, d }) => {
+  const i = await intentOf(d, 13)
+  const lead = (await i.live()).find(a => a.role === 'teamlead')!
+  // The development daemon starts teamleads again itself: the page is told this one stopped, and the service refuses.
+  await page.route('**/api/agents?*', r =>
+    rewrite(r, body => {
+      for (const a of body.items) if (a.id === lead.id) Object.assign(a, { state: 'stopped', start_error: 'made up', situation: { row: 11 } })
+    }),
+  )
+  await openAgents(page, d, i)
+  await expect(line(page, lead.id).locator('[data-says]')).toHaveText('stopped: made up')
+  const answered = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith(`/api/intents/${i.id}/start-again`))
+  await line(page, lead.id).locator('[data-act="startAgain"]').click()
+  expect((await answered).status()).toBe(422)
+  await expect(line(page, lead.id).getByRole('alert')).not.toBeEmpty()
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
 })

@@ -89,6 +89,7 @@ const en = {
     stop: 'Stop turn',
     stopHint: 'Stops only this turn; what waits is given to it next',
     close: 'Close',
+    closeSubmit: 'Close it',
     closeTitle: 'Close {{name}}',
     closeAsk: 'Close it? Its turn is stopped and its processes are ended. It stays closed until you start it again.',
     closeAskWorker: 'Close {{name}}? Its turn is stopped and its processes are ended. It stays closed: nobody can start it again. Its teamlead can start another worker for the task.',

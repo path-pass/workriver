@@ -2,7 +2,7 @@
 // words with what stands beside it, and the quiet lines under it (what waits for it, the user's
 // stops and closes, its previous run's leftovers, a worker's sentence, a blind worker's task).
 // On hover or focus its facts; "copy id". A click shows its output beside the list.
-import { useEffect, useReducer, type ReactNode } from 'react'
+import { useEffect, useReducer } from 'react'
 import { cn } from '@/lib/utils'
 import { hasText } from '@/i18n/next'
 import { CopyButton } from '@/ui/CopyButton'
@@ -13,6 +13,7 @@ import { PICKED, TONE } from '../app/roles'
 import { shortTime } from '../projects/ManagerLine'
 import { useMinute } from '../lib/clock'
 import { held, line, orderWords, roleKey, STUCK_AFTER_MS, unusable, waitingCount, type NameOf, type Words } from './line'
+import { LineActs } from './acts'
 import { useAgentsText } from './text'
 
 export interface LineProps {
@@ -24,13 +25,11 @@ export interface LineProps {
   nameOf: NameOf
   picked: boolean
   onPick: () => void
-  /** The user's actions on it (acts.tsx). */
-  acts?: ReactNode
   /** Opens what waits for it (the waiting list, in the output view). */
   onWaiting?: () => void
 }
 
-export function AgentLine({ agent: a, team, intentNo, tasks, nameOf, picked, onPick, acts, onWaiting }: LineProps) {
+export function AgentLine({ agent: a, team, intentNo, tasks, nameOf, picked, onPick, onWaiting }: LineProps) {
   const { t, lang, waited, when } = useAgentsText()
   const l = line(a, team, nameOf)
   const fact = unusable(a)
@@ -109,7 +108,7 @@ export function AgentLine({ agent: a, team, intentNo, tasks, nameOf, picked, onP
           {blindTask?.state === 'delivered' ? t('blind.delivered') : t('blind.madeFor', { task: blindTask ? `i${intentNo}#${blindTask.no}` : a.blind })}
         </p>
       )}
-      {acts}
+      <LineActs agent={a} acts={l.acts} />
     </li>
   )
 }

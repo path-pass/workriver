@@ -86,6 +86,7 @@ const zhCN: OneForm<typeof en> = {
     stop: '停止这一轮',
     stopHint: '只停这一轮；等着的消息会接着给它',
     close: '关闭',
+    closeSubmit: '关闭它',
     closeTitle: '关闭 {{name}}',
     closeAsk: '关闭它？它的这一轮会被停止，进程会被结束。在你再次启动它之前，它一直是关闭的。',
     closeAskWorker: '关闭 {{name}}？它的这一轮会被停止，进程会被结束。它会一直关闭：谁也不能再启动它。它的 teamlead 可以为这个任务另起一个 worker。',

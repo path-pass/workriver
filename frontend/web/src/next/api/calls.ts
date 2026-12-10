@@ -115,6 +115,13 @@ export const supersede = (id: string, i: NewIntent & { note?: string }): Promise
 export const split = (id: string, i: NewIntent): Promise<IntentReceipt> => http().post(`/api/intents/${enc(id)}/split`, i)
 export const done = (id: string, note?: string): Promise<IntentReceipt> => http().post(`/api/intents/${enc(id)}/done`, note ? { note } : {})
 
+// --- writes: W28, W29 (an agent) ---
+
+type AgentReceipt = Receipt<{ agent: Agent }>
+/** W28: stop the turn the line showed. */
+export const stopTurn = (agent: string, generation: number, turn: number): Promise<AgentReceipt> => http().post(`/api/agents/${enc(agent)}/stop`, { generation, turn })
+/** W29: close the start the line showed. */
+export const closeAgent = (agent: string, generation: number): Promise<AgentReceipt> => http().post(`/api/agents/${enc(agent)}/close`, { generation })
 /** One input with its state (R24): a sweep's receipt. */
 export const sweepState = (id: string) => http().get<{ input: { kind: 'sweep'; sweep: Sweep } }>(`/api/inputs/${enc(id)}`).then(r => r.input.sweep)
 
