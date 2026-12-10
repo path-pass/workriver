@@ -851,7 +851,9 @@ conversation stays the one that was open.
   not an empty one, and a post whose names cannot be read is not posted with them as typed,
   but held, and made again when sent again); a second Enter finds only what was typed since, and nothing clears
   the box later. **What is sent and not written yet is the page's**, not the channel's shown:
-  leaving a place loses none of it, and it is sent again when the stream is back. A post
+  leaving a place loses none of it, and it is sent again when the stream is back. Once one is
+  posted, what made it (its text, its files) is let go: its row keeps only what it shows
+  until the list draws it written. A post
   held while the service cannot be reached ("not sent yet") or refused (its refusal) offers
   the same two acts: send again, remove. An unsent post does not survive a reload; the
   browser's leave warning asks first (section 11).

@@ -151,6 +151,17 @@ describe('the outbox', () => {
     expect(o.snapshot()[0]!.state).toBe('sent')
   })
 
+  it('a sent post keeps only what its row shows: how it was made (its text, its files) is let go at the success', async () => {
+    const o = new Outbox(async () => ({}))
+    const a = item('a')
+    o.add(a)
+    await settle()
+    expect(o.snapshot()).toStrictEqual([{ draft: 'a', message: a.message, state: 'sent' }])
+    o.again('a')
+    await settle()
+    expect(o.snapshot()).toStrictEqual([{ draft: 'a', message: a.message, state: 'sent' }])
+  })
+
   it('lets go of a post once the list shows it written, by its draft id', () => {
     const o = new Outbox(() => new Promise(() => {}))
     o.add(item('a'))

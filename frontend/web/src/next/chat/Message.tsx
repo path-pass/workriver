@@ -59,7 +59,7 @@ export function MessageRow({ m, at }: { m: Message; at: boolean }) {
 }
 
 /** A post held while the service cannot be reached ("not sent yet"), or refused: send again, or remove it. */
-function NotSent({ p, outbox }: { p: Pending; outbox: Outbox }) {
+function NotSent({ p, outbox }: { p: Exclude<Pending, { state: 'sent' }>; outbox: Outbox }) {
   const { t } = useChatText()
   return (
     <div className="text-xs text-ink-2" data-not-sent={p.state}>

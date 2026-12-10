@@ -14,21 +14,21 @@ import { SignedOut, Unreachable } from '../api/client'
 import { post, type Post } from '../api/conversation'
 import type { Message } from '../api/types'
 
-export type Sending = 'sending' | 'sent' | 'held' | 'refused'
-
-/** What Enter hands over: its draft id, the row drawn for it, and how its post is made when sent. */
-export interface Outgoing {
+/** What its row shows: its draft id and the row drawn for it. */
+interface Shown {
   draft: string
   /** The row drawn for it: the user's message, from the draft. */
   message: Message
+}
+
+/** What Enter hands over: what its row shows, and how its post is made when sent. */
+export interface Outgoing extends Shown {
   /** The post, made when it is sent (its names resolved then). */
   post: () => Promise<Post>
 }
 
-export interface Pending extends Outgoing {
-  state: Sending
-  error?: unknown
-}
+/** An item: one not sent keeps how its post is made; a sent one only what its row shows. */
+export type Pending = (Outgoing & { state: 'sending' | 'held' | 'refused'; error?: unknown }) | (Shown & { state: 'sent' })
 
 /** The id of the row drawn for a draft: never a message's. */
 export const pendingId = (draft: string) => `draft:${draft}`
@@ -48,17 +48,18 @@ export class Outbox {
   /** Draws `o` at once and posts it. */
   add(o: Outgoing) {
     this.set([...this.items, { ...o, state: 'sending' }])
-    this.go(o.draft)
+    this.go(o)
   }
 
   /** Posts again, under the same draft id: a held one or a refused one the user sends again. */
   again(draft: string) {
-    if (this.items.some(i => i.draft === draft && (i.state === 'held' || i.state === 'refused'))) this.go(draft)
+    const i = this.items.find(i => i.draft === draft)
+    if (i?.state === 'held' || i?.state === 'refused') this.go(i)
   }
 
   /** Every held post again (the stream is back). */
   release() {
-    for (const i of this.items) if (i.state === 'held') this.go(i.draft)
+    for (const i of this.items) if (i.state === 'held') this.go(i)
   }
 
   remove(draft: string) {
@@ -71,17 +72,18 @@ export class Outbox {
     if (this.items.some(i => drafts.has(i.draft))) this.set(this.items.filter(i => !drafts.has(i.draft)))
   }
 
-  private go(draft: string) {
-    this.patch(draft, { state: 'sending', error: undefined })
-    const item = this.items.find(i => i.draft === draft)!
-    item.post().then(p => this.send(p)).then(
-      () => this.patch(draft, { state: 'sent' }),
-      error => this.patch(draft, error instanceof Unreachable || error instanceof SignedOut ? { state: 'held' } : { state: 'refused', error }),
+  /** Sends `o`; at the success, what made its post is let go (the row keeps what it shows). */
+  private go({ draft, message, post }: Outgoing) {
+    this.put({ draft, message, post, state: 'sending' })
+    post().then(p => this.send(p)).then(
+      () => this.put({ draft, message, state: 'sent' }),
+      error => this.put(error instanceof Unreachable || error instanceof SignedOut ? { draft, message, post, state: 'held' } : { draft, message, post, state: 'refused', error }),
     )
   }
 
-  private patch(draft: string, to: Partial<Pending>) {
-    if (this.items.some(i => i.draft === draft)) this.set(this.items.map(i => (i.draft === draft ? { ...i, ...to } : i)))
+  /** Replaces the item of its draft, while it is there (a removed one stays removed). */
+  private put(item: Pending) {
+    if (this.items.some(i => i.draft === item.draft)) this.set(this.items.map(i => (i.draft === item.draft ? item : i)))
   }
 
   private set(items: readonly Pending[]) {
