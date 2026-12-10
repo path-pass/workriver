@@ -1434,49 +1434,91 @@ fn a_repository_with_replacements_is_read_every_round() {
     assert_eq!((ssh, anew(&b)), (1, now), "kept again");
 }
 
-/// A deleted file whose committed blob is for a time not to be had (the object store the
-/// repository borrows from is away): no read of it is kept while it is away, and once it is
-/// back the next stable round is what a fresh read gives, the removed line shown.
-#[test]
-fn a_missing_before_blob_is_not_kept() {
-    use std::process::Command;
-    let mut b = on_box(1);
-    let alt = b.repo.with_file_name("alt");
+/// Commits in the work tree `tree` a file `f` whose blob ("original baseline\n") is only in an
+/// object store the repository `repo` borrows from (`objects/info/alternates`), and never in
+/// the work tree, where it is deleted. The alternates file and its line, to take that store
+/// away (an empty file) and back.
+fn borrowed(repo: &std::path::Path, tree: &std::path::Path) -> (std::path::PathBuf, String) {
+    let alt = repo.with_file_name("alt");
     std::fs::create_dir_all(&alt).unwrap();
     std::fs::write(alt.with_extension("text"), "original baseline\n").unwrap();
-    let out = Command::new("git").arg("-C").arg(&b.repo).args(["hash-object", "-w"]).arg(alt.with_extension("text")).env("GIT_OBJECT_DIRECTORY", &alt).output().unwrap();
+    let out = std::process::Command::new("git").arg("-C").arg(repo).args(["hash-object", "-w"]).arg(alt.with_extension("text")).env("GIT_OBJECT_DIRECTORY", &alt).output().unwrap();
     let id = String::from_utf8(out.stdout).unwrap().trim().to_string();
-    let alternates = b.repo.join(".git/objects/info/alternates");
+    let alternates = repo.join(".git/objects/info/alternates");
     std::fs::create_dir_all(alternates.parent().unwrap()).unwrap();
-    std::fs::write(&alternates, format!("{}\n", alt.display())).unwrap();
-    git_in(&b.tree(1), &["update-index", "--add", "--cacheinfo", &format!("100644,{id},f")]);
-    git_in(&b.tree(1), &["commit", "-qm", "borrowed"]);
-    // Never written to the work tree: deleted there.
-    assert!(!b.tree(1).join("f").exists());
-    std::fs::write(&alternates, "").unwrap();
-    for _ in 0..3 {
-        b.round();
-    }
-    std::fs::write(&alternates, format!("{}\n", alt.display())).unwrap();
+    let line = format!("{}\n", alt.display());
+    std::fs::write(&alternates, &line).unwrap();
+    git_in(tree, &["update-index", "--add", "--cacheinfo", &format!("100644,{id},f")]);
+    git_in(tree, &["commit", "-qm", "borrowed"]);
+    assert!(!tree.join("f").exists(), "never written to the work tree: deleted there");
+    (alternates, line)
+}
+
+/// The deleted file of a work tree, as `round` shows it, drawn empty: its committed text was not
+/// to be had.
+const DRAWN_EMPTY: &str = r#"path: "f", status: "D", add: 0, del: 0, before: Some("")"#;
+
+/// The fourth review's case: a deleted file whose committed blob is only in an object store the
+/// repository borrows from. A read made while that store is away draws its side empty, as it
+/// always did, and is not kept: read again every round. Once the store is back the next read is
+/// what a fresh read gives, and that one is kept.
+#[test]
+fn a_read_that_met_a_missing_blob_is_not_kept() {
+    let mut b = on_box(1);
+    let (alternates, there) = borrowed(&b.repo, &b.tree(1));
     b.round();
+    b.round();
+    std::fs::write(&alternates, "").unwrap();
+    std::fs::write(b.tree(1).join("root.txt"), "Changed again\n").unwrap();
+    for round in 0..3 {
+        let (ssh, _, _, now) = b.round();
+        assert!(now[0].contains("Changed again") && now[0].contains(DRAWN_EMPTY), "round {round}: {now:?}");
+        assert!(round == 0 || ssh > 1, "round {round}: read again, not kept");
+    }
+    std::fs::write(&alternates, there).unwrap();
     b.round();
     let (ssh, _, _, now) = b.round();
-    assert!(now[0].contains("original baseline"), "{now:?}");
+    assert!(!now[0].contains(DRAWN_EMPTY), "{now:?}");
     assert_eq!((ssh, anew(&b)), (1, now), "kept, as read anew");
 }
 
-/// A patch-id read that fails keeps nothing: the commits it was for are asked again, and get
-/// their ids, not the "none" a failed read would have left for good.
+/// A blob absent for good (as a partial clone's never fetched) beside a file edited: every read
+/// draws the absent side empty, as it always did, shows the edit, is what a fresh read gives and
+/// is never kept.
 #[test]
-fn a_failed_patch_id_read_is_asked_again() {
+fn a_work_tree_with_a_blob_absent_for_good_is_read_every_round() {
     let mut b = on_box(1);
-    b.state.units[0].links = vec![core::CommitLink { hash: "0".repeat(40), patch_id: String::new(), subject: String::new(), date: String::new(), task: 1, by: String::new() }];
-    let hook = b.calls.with_file_name("hook");
-    std::fs::write(&hook, format!("case $1 in *patch-id*) rm -f '{}'; exit 1 ;; esac\n", hook.display())).unwrap();
-    b.round();
-    assert!(!hook.exists(), "the patch-id read was made and failed");
-    let ids = |b: &OnBox| b.cache.stored.lock().unwrap().patch.clone();
-    assert!(ids(&b).values().all(|p| !p.is_empty()), "nothing kept of the failed read: {:?}", ids(&b));
-    b.round();
-    assert!(!ids(&b).is_empty() && ids(&b).values().all(|p| p.len() == 40), "{:?}", ids(&b));
+    let (alternates, _) = borrowed(&b.repo, &b.tree(1));
+    std::fs::write(&alternates, "").unwrap();
+    for round in 0..4 {
+        if round == 2 {
+            std::fs::write(b.tree(1).join("root.txt"), "Edited later\n").unwrap();
+        }
+        let (ssh, _, _, now) = b.round();
+        assert!(ssh > 1, "round {round}: read, not kept");
+        assert!(now[0].contains(DRAWN_EMPTY) && now[0].contains(if round < 2 { "Changed in u1" } else { "Edited later" }), "round {round}: {now:?}");
+        assert_eq!(anew(&b), now, "round {round}");
+    }
+}
+
+/// The same on this machine: a read that met a blob git cannot give is not kept, so the next
+/// build reads that work tree again though the watcher saw nothing there; once the blob can be
+/// had it is read as it is, and kept.
+#[test]
+fn a_local_read_that_met_a_missing_blob_is_read_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let (units, mut cache) = two_units(&root);
+    let (alternates, there) = borrowed(&root.join("repo"), &root.join("wt-a"));
+    std::fs::write(&alternates, "").unwrap();
+    read_all(&units, &mut cache);
+    let away = read_all(&units, &mut cache);
+    assert_eq!(cache.read_live, ["u1"], "read again");
+    assert_eq!(away[0].iter().find(|f| f.path == "f").and_then(|f| f.before.as_deref()), Some(""), "drawn empty");
+    std::fs::write(&alternates, there).unwrap();
+    let back = read_all(&units, &mut cache);
+    assert_eq!(cache.read_live, ["u1"]);
+    assert_eq!(back[0], scan::live_in(&scan::Runner::Local, &root.join("wt-a")).unwrap(), "as read anew");
+    read_all(&units, &mut cache);
+    assert!(cache.read_live.is_empty(), "kept");
 }

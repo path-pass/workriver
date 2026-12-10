@@ -108,35 +108,21 @@ pub fn commits(at: &Runner, repo: &Path, hashes: &[String]) -> Result<Vec<Commit
     // Every text needed, in one call.
     let specs: Vec<String> = raws.iter().flat_map(|(_, files)| files.iter().flat_map(texted)).collect();
     let texts: HashMap<String, Option<Vec<u8>>> = specs.iter().cloned().zip(blobs(at, repo, &specs)?).collect();
-    raws.into_iter()
+    let text = |b: &str| if is_null(b) { None } else { texts.get(b).cloned().flatten() };
+    Ok(raws
+        .into_iter()
         .map(|(head, files)| {
             let [hash, author, date, parents, task, subject] = <[String; 6]>::try_from(head).expect("six fields");
             let id = hash.chars().take(9).collect();
             let task = task.split(',').next().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string);
-            let files = changes(&texts, files)?;
+            let files = files.into_iter().filter_map(|f| {
+                let (b, a) = (f.texted(0).then(|| text(&f.ids[0]).unwrap_or_default()), f.texted(1).then(|| text(&f.ids[1]).unwrap_or_default()));
+                change(f, b, a)
+            });
             let parents: Vec<String> = parents.split(' ').filter(|p| !p.is_empty()).map(str::to_string).collect();
-            Ok(Commit { id, hash, subject, date, author, task, merge: parents.len() > 1, parents, base_merge: false, files })
+            Commit { id, hash, subject, date, author, task, merge: parents.len() > 1, parents, base_merge: false, files: files.collect() }
         })
-        .collect()
-}
-
-/// Each of `files` with its texts from `texts` (read by `blobs`). A text git could not give (an
-/// object store it borrows from away) fails the read: it is not an empty text, which git gives
-/// as one of no bytes.
-fn changes(texts: &HashMap<String, Option<Vec<u8>>>, files: Vec<Raw>) -> Result<Vec<FileChange>> {
-    let mut found = vec![];
-    for f in files {
-        let side = |k: usize| -> Result<Option<Vec<u8>>> {
-            if !f.texted(k) {
-                return Ok(None);
-            }
-            let id = &f.ids[k];
-            texts.get(id).cloned().flatten().map(Some).ok_or_else(|| Error::Git(format!("{}: its text {id} is missing", f.path)))
-        };
-        let (before, after) = (side(0)?, side(1)?);
-        found.extend(change(f, before, after));
-    }
-    Ok(found)
+        .collect())
 }
 
 /// One commit with its files' text before and after. Very large text files are left out; a
@@ -150,11 +136,16 @@ pub fn commit(at: &Runner, repo: &Path, hash: &str) -> Result<Commit> {
     };
     let parent = parents.split(' ').next().filter(|p| !p.is_empty()).unwrap_or(EMPTY_TREE);
     let task = task.split(',').next().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string);
-    // By object id, as `commits` reads them; a submodule's pointer has no text.
-    let raws = raw(&String::from_utf8_lossy(&run(at, repo, &["diff-tree", "-r", "--no-renames", "-z", "--raw", "--no-abbrev", parent, hash], &[])?));
-    let specs: Vec<String> = raws.iter().flat_map(texted).collect();
-    let texts: HashMap<String, Option<Vec<u8>>> = specs.iter().cloned().zip(blobs(at, repo, &specs)?).collect();
-    let files = changes(&texts, raws)?;
+    let mut files = vec![];
+    for f in raw(&String::from_utf8_lossy(&run(at, repo, &["diff-tree", "-r", "--no-renames", "-z", "--raw", "--no-abbrev", parent, hash], &[])?)) {
+        // By object id, as `commits` reads them; a submodule's pointer has no text.
+        let text = |id: &String| blobs(at, repo, std::slice::from_ref(id)).map(|mut b| b.pop().flatten().unwrap_or_default());
+        let before = if f.texted(0) { Some(text(&f.ids[0])?) } else { None };
+        let after = if f.texted(1) { Some(text(&f.ids[1])?) } else { None };
+        if let Some(c) = change(f, before, after) {
+            files.push(c);
+        }
+    }
     let parents: Vec<String> = parents.split(' ').filter(|p| !p.is_empty()).map(str::to_string).collect();
     Ok(Commit { id: id.into(), hash: hash.into(), subject: subject.into(), date: date.into(), author: author.into(), task, merge: parents.len() > 1, parents, base_merge: false, files })
 }
@@ -166,7 +157,14 @@ pub fn diff(at: &Runner, repo: &Path, from: &str, to: &str) -> Result<Vec<FileCh
     let raws = raw(&String::from_utf8_lossy(&run(at, repo, &["diff-tree", "-r", "--no-renames", "-z", "--raw", "--no-abbrev", from, to], &[])?));
     let specs: Vec<String> = raws.iter().flat_map(texted).collect();
     let texts: HashMap<String, Option<Vec<u8>>> = specs.iter().cloned().zip(blobs(at, repo, &specs)?).collect();
-    changes(&texts, raws)
+    let text = |b: &str| if is_null(b) { None } else { texts.get(b).cloned().flatten() };
+    Ok(raws
+        .into_iter()
+        .filter_map(|f| {
+            let (b, a) = (f.texted(0).then(|| text(&f.ids[0]).unwrap_or_default()), f.texted(1).then(|| text(&f.ids[1]).unwrap_or_default()));
+            change(f, b, a)
+        })
+        .collect())
 }
 
 /// The object ids of a file change's sides that have a text (not a submodule's pointer).

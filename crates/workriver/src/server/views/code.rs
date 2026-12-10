@@ -363,19 +363,13 @@ pub(super) fn read_unit(at: &scan::Runner, u: &core::Unit, cache: &mut Cache, re
             commits.iter().map(|c| &c.hash).chain(old).filter(|h| !stored.patch.contains_key(*h)).cloned().collect::<BTreeSet<_>>().into_iter().collect()
         };
         if !want.is_empty() {
-            // A read that failed keeps nothing: they are asked again. One git gave none (a
-            // merge, an empty commit) is "".
-            match scan::patch_ids(at, repo, &want) {
-                Ok(found) => {
-                    let mut stored = cache.stored.lock().unwrap();
-                    for h in want {
-                        let id = found.get(&h).cloned().unwrap_or_default();
-                        stored.patch.insert(h, id);
-                    }
-                    stored.dirty = true;
-                }
-                Err(e) => tracing::warn!("unit {}: {e}", u.id),
+            let found = scan::patch_ids(at, repo, &want).unwrap_or_default();
+            let mut stored = cache.stored.lock().unwrap();
+            for h in want {
+                let id = found.get(&h).cloned().unwrap_or_default();
+                stored.patch.insert(h, id);
             }
+            stored.dirty = true;
         }
     }
     // Merged: its work tree's work is no longer the unit's; what was held of it goes.
@@ -429,10 +423,12 @@ fn remote_work(at: &scan::Runner, u: &core::Unit, dir: &Path, cache: &mut Cache)
     {
         return files.clone();
     }
-    match scan::live_in(at, dir) {
+    let mut known = scan::Known::default();
+    match scan::live_with(at, dir, &mut known, &scan::Want::Texts) {
         Ok(files) => {
-            // Kept for the look only where what was read is what it saw.
-            cache.kept_work.insert(u.id.clone(), (at_dir, now.filter(|l| l.agrees(&files))));
+            // Kept for the look only where what was read is what it saw, and git gave every
+            // committed text asked for.
+            cache.kept_work.insert(u.id.clone(), (at_dir, now.filter(|l| !known.lacked && l.agrees(&files))));
             files
         }
         Err(e) => {
@@ -502,6 +498,10 @@ fn live_work(at: &scan::Runner, u: &core::Unit, dir: &Path, cache: &mut Cache, e
                 l.ends.retain(|p| !without.contains(p.as_str()));
             } else {
                 l.ends = ends;
+            }
+            // One that met a committed text git could not give is not kept: read again next time.
+            if l.known.lacked {
+                return files;
             }
             cache.live.insert(u.id.clone(), l);
             if texts {

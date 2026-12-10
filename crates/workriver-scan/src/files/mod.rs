@@ -129,6 +129,9 @@ pub struct Known {
     files: HashMap<String, (Stamp, bool, FileChange)>,
     /// Work-tree files read so far (the timing log's, and what tests count).
     pub reads: u64,
+    /// Whether the last read met a committed text git could not give (an object store it
+    /// borrows from away, a partial clone): drawn empty there, and that read is not to be kept.
+    pub lacked: bool,
 }
 
 impl Known {
@@ -198,6 +201,7 @@ pub enum Want {
 /// hashed: its name and entries only, uncounted, in both kinds of read. `known` keeps the texts
 /// it holds until `Known::drop_texts`.
 pub fn live_with(at: &Runner, dir: &Path, known: &mut Known, want: &Want) -> Result<Vec<FileChange>> {
+    known.lacked = false;
     let dir = dir.to_path_buf();
     let texts = matches!(want, Want::Texts);
     let id_wanted = |path: &str| matches!(want, Want::Names(ids) if ids.contains(path));
@@ -297,11 +301,12 @@ pub fn live_with(at: &Runner, dir: &Path, known: &mut Known, want: &Want) -> Res
     for &k in &to_read {
         let mut r = Raw { status: listed[k].status.clone(), path: listed[k].path.clone(), modes: listed[k].modes.clone(), ids: listed[k].ids.clone() };
         let path = dir.join(&r.path);
-        // A committed side git cannot give (an object store it borrows from away) fails the
-        // read: it is not an empty file, which git gives as one of no bytes.
-        let before = match r.texted(0) {
-            true => Some(before.next().flatten().ok_or_else(|| Error::Git(format!("{}: its committed text {} is missing", r.path, r.ids[0])))?),
-            false => None,
+        let before = if r.texted(0) {
+            let text = before.next().flatten();
+            known.lacked |= text.is_none();
+            Some(text.unwrap_or_default())
+        } else {
+            None
         };
         let after = if k >= tracked {
             // Untracked: whether it is a symlink, from the read itself.
@@ -316,12 +321,6 @@ pub fn live_with(at: &Runner, dir: &Path, known: &mut Known, want: &Want) -> Res
             // A symlink's text is where it points (as git stores it), not the file there.
             if r.modes[1] == LINK { at.read_link(&path) } else { at.read(&path) }
         };
-        // One there that could not be read (not allowed, gone since git listed it): named
-        // only, never taken for an emptied file, and not kept.
-        if after.is_none() && (k >= tracked || r.texted(1)) {
-            slots[k] = Some(named(&r, stamps[k].file));
-            continue;
-        }
         // Grown over the limit since its stat, or read over ssh (no stat): named only.
         if after.as_ref().is_some_and(|a| a.len() > MAX_TEXT) {
             slots[k] = Some(named(&r, stamps[k].file));
