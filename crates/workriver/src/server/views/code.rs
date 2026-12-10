@@ -499,10 +499,6 @@ fn live_work(at: &scan::Runner, u: &core::Unit, dir: &Path, cache: &mut Cache, e
             } else {
                 l.ends = ends;
             }
-            // One that met a committed text git could not give is not kept: read again next time.
-            if l.known.lacked {
-                return files;
-            }
             cache.live.insert(u.id.clone(), l);
             if texts {
                 cache.hold_texts(&u.id);

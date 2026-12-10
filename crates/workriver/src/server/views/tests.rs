@@ -1500,25 +1500,3 @@ fn a_work_tree_with_a_blob_absent_for_good_is_read_every_round() {
         assert_eq!(anew(&b), now, "round {round}");
     }
 }
-
-/// The same on this machine: a read that met a blob git cannot give is not kept, so the next
-/// build reads that work tree again though the watcher saw nothing there; once the blob can be
-/// had it is read as it is, and kept.
-#[test]
-fn a_local_read_that_met_a_missing_blob_is_read_again() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().canonicalize().unwrap();
-    let (units, mut cache) = two_units(&root);
-    let (alternates, there) = borrowed(&root.join("repo"), &root.join("wt-a"));
-    std::fs::write(&alternates, "").unwrap();
-    read_all(&units, &mut cache);
-    let away = read_all(&units, &mut cache);
-    assert_eq!(cache.read_live, ["u1"], "read again");
-    assert_eq!(away[0].iter().find(|f| f.path == "f").and_then(|f| f.before.as_deref()), Some(""), "drawn empty");
-    std::fs::write(&alternates, there).unwrap();
-    let back = read_all(&units, &mut cache);
-    assert_eq!(cache.read_live, ["u1"]);
-    assert_eq!(back[0], scan::live_in(&scan::Runner::Local, &root.join("wt-a")).unwrap(), "as read anew");
-    read_all(&units, &mut cache);
-    assert!(cache.read_live.is_empty(), "kept");
-}

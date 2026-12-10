@@ -130,7 +130,8 @@ pub struct Known {
     /// Work-tree files read so far (the timing log's, and what tests count).
     pub reads: u64,
     /// Whether the last read met a committed text git could not give (an object store it
-    /// borrows from away, a partial clone): drawn empty there, and that read is not to be kept.
+    /// borrows from away, a partial clone): drawn empty there, which no look of the work tree
+    /// tells, so a read kept by its look alone is not to be kept.
     pub lacked: bool,
 }
 
