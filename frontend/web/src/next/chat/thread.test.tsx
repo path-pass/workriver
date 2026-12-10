@@ -22,6 +22,7 @@ vi.mock('../api/calls', () => ({
   },
   tasks: async () => [dep],
   chat: async (c: unknown) => (got.chat.push(c), { messages: [], upto: 'u' } satisfies ChatPage),
+  unread: async () => ({ items: [] }),
 }))
 
 const dep: Task = { id: 'dep', intent: 'i1', no: 3, line: 'l1', kind: 'implement', title: 'the schema', state: 'delivered', agent: null, blind: false, after: [] }
@@ -92,6 +93,7 @@ describe("a task's thread", () => {
     expect([field('asked'), field('ran')]).toEqual(['codex · gpt-x', 'not reported'])
     expect(field('evidence')).toBe('pnpm test → 12 passed')
     expect(got.chat).toEqual([{ channel: 'intent', id: 'i1', root: 'root5' }])
+    expect(host.querySelector('[data-failed]')).toBeNull()
   })
 
   it('says "not here" when the task cannot be read, or is of another intent, and reads no list', async () => {

@@ -13,12 +13,13 @@ import { Virtuoso, type ListItem, type VirtuosoHandle } from 'react-virtuoso'
 import * as calls from '../api/calls'
 import type { Reader } from '../api/live'
 import type { Message } from '../api/types'
-import { useLiveContext } from '../api/useLive'
+import { useLive, useLiveContext } from '../api/useLive'
 import { FailedRead, isNotHere, NotHere, Placeholder } from '../app/frames'
 import { perfMark } from '../app/perf'
 import type { Agents } from './agents'
 import type { Held } from './list'
-import { MessageRow, PendingContext } from './Message'
+import { MessageRow, PendingContext, SeenContext } from './Message'
+import { Seen } from './seen'
 import { usePending, type Outbox } from './outbox'
 import { RefsContext, type Lookup } from './refs'
 import { Reads } from './reads'
@@ -65,6 +66,30 @@ export function Channel({ of, at, head, agents, outbox }: { of: ChannelOf; at?: 
     }
   }, [live, of.project, of.intent, of.root, at])
   const { held: read, error, made } = shown
+  // What counts as read (seen.ts): the user's unread messages here, read on each chat notice.
+  const place: calls.Conversation = useMemo(
+    () => (of.intent ? { channel: 'intent', id: of.intent, root: of.root } : { channel: 'project', id: of.project, root: of.root }),
+    [of.project, of.intent, of.root],
+  )
+  const [markFailed, setMarkFailed] = useState<unknown>(undefined)
+  const seen = useMemo(() => new Seen(place, setMarkFailed), [place])
+  useEffect(() => {
+    seen.open()
+    return () => seen.close()
+  }, [seen])
+  const unread = useLive(`unread:${place.channel}:${place.id}:${place.root ?? ''}`, ['chat'], async () => {
+    const all: Message[] = []
+    let after: string | undefined
+    do {
+      const page = await calls.unread(place, after)
+      all.push(...page.items)
+      after = page.next
+    } while (after !== undefined)
+    return all
+  })
+  useEffect(() => {
+    if (unread.data) seen.setUnread(unread.data)
+  }, [unread.data, seen])
   const pending = usePending(outbox)
   useEffect(() => {
     if (read) outbox.written(read.items)
@@ -85,9 +110,21 @@ export function Channel({ of, at, head, agents, outbox }: { of: ChannelOf; at?: 
   return (
     <RefsContext.Provider value={lookup}>
       <PendingContext.Provider value={byDraft}>
+      <SeenContext.Provider value={seen}>
       {head}
       {agents.error !== undefined && <FailedRead error={agents.error} retry={agents.retry} />}
+      {unread.error !== undefined && <FailedRead error={unread.error} retry={unread.retry} />}
+      {markFailed !== undefined && (
+        <FailedRead
+          error={markFailed}
+          retry={() => {
+            setMarkFailed(undefined)
+            seen.retry()
+          }}
+        />
+      )}
       <List key={made} held={held} at={at} older={first => void reads.current?.older(first)} onward={last => void reads.current?.onward(last)} />
+      </SeenContext.Provider>
       </PendingContext.Provider>
     </RefsContext.Provider>
   )

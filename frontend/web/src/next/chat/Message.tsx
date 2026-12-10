@@ -5,7 +5,7 @@
 // with the reply count. A long
 // message shows its beginning and "show all", which reads it whole. System messages are one
 // quiet line until their cards (section 8, P6).
-import { createContext, lazy, Suspense, useContext, useState } from 'react'
+import { createContext, lazy, Suspense, useCallback, useContext, useState } from 'react'
 import { Who } from '@/agents/Mark'
 import { contentLang } from '@/i18n'
 import { cn } from '@/lib/utils'
@@ -17,6 +17,7 @@ import { PICKED } from '../app/roles'
 import { RefusalLine } from '../app/frames'
 import { useMinute } from './clock'
 import { pendingId, type Outbox, type Pending } from './outbox'
+import type { Seen } from './seen'
 import { CHAT_MARKDOWN, NotHere, RefsContext, type Lookup } from './refs'
 import { StateLine } from './StateLine'
 import { useChatText } from './text'
@@ -31,13 +32,19 @@ export const RowContext = createContext<{ openThread?: (root: string) => void }>
 /** What the user sent from here and the list does not show written yet, by draft id (outbox.ts). */
 export const PendingContext = createContext<{ outbox: Outbox; get(draft: string): Pending | undefined } | null>(null)
 
+/** The conversation's watch of its rows to the user (seen.ts). */
+export const SeenContext = createContext<Seen | null>(null)
+
 export function MessageRow({ m, at }: { m: Message; at: boolean }) {
   const { openThread } = useContext(RowContext)
   const out = useContext(PendingContext)
+  const seen = useContext(SeenContext)
+  // Only a message to the user counts toward what is read.
+  const watch = useCallback((row: HTMLDivElement | null) => (row && seen && m.recipient === 'human' ? seen.watch(row, m.id) : undefined), [seen, m.id, m.recipient])
   const pending = m.draft !== null && m.id === pendingId(m.draft) ? out?.get(m.draft) : undefined
   const system = m.author.kind === 'system'
   return (
-    <div className={cn('px-4 py-2', at && PICKED, system && 'text-ink-2')} data-message={m.id} data-at={at ? '' : undefined} data-author={m.author.kind} data-sending={pending?.state}>
+    <div ref={watch} className={cn('px-4 py-2', at && PICKED, system && 'text-ink-2')} data-message={m.id} data-at={at ? '' : undefined} data-author={m.author.kind} data-sending={pending?.state}>
       <Head m={m} />
       <Body m={m} />
       <Files list={m.attachments} />
