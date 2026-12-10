@@ -6,8 +6,7 @@
 // is not read whole, and says so where its lines would be.
 import { useMemo, useRef, useState } from 'react'
 import * as calls from '../api/calls'
-import type { LineDiff } from '../api/types'
-import type { Reading } from './reading'
+import type { First, Reading } from './reading'
 import { fileRows, wholeOf, type Row, type Shown, type Whole } from './rows'
 
 /** A file's read whole: on its way, read (null: over the size limit), or failed. */
@@ -20,7 +19,7 @@ export const LONG_GAP = 200
 export type ShowHow = 'all' | 'top' | 'bottom'
 
 interface Expanded {
-  of?: LineDiff
+  of?: First
   shown: Record<number, Shown>
   wholes: Record<number, WholeRead>
 }
@@ -30,12 +29,12 @@ export function useExpand(line: string, commit: string | undefined, r: Reading |
   const [state, setState] = useState<Expanded>(NONE)
   // What another reading left is not this one's.
   const mine = state.of === r?.first ? state : NONE
-  const asked = useRef<{ of?: LineDiff; files: Set<number> }>({ files: new Set() })
+  const asked = useRef<{ of?: First; files: Set<number> }>({ files: new Set() })
   const now = useRef(r?.first)
   now.current = r?.first
 
   /** Changes this reading's state, starting it afresh when the state is another reading's. */
-  const change = (of: LineDiff, f: (s: Expanded) => Partial<Expanded>) =>
+  const change = (of: First, f: (s: Expanded) => Partial<Expanded>) =>
     setState(s => {
       const base = s.of === of ? s : { ...NONE, of }
       return { ...base, ...f(base) }

@@ -15,14 +15,14 @@ import { recall, remember } from '@/lib/storage'
 import { visible } from '@/content/visible'
 import { Button } from '@/ui/primitives/button'
 import * as calls from '../api/calls'
-import type { IntentParts, Line, LineCommit, LineDiff } from '../api/types'
+import type { IntentParts, Line, LineCommit } from '../api/types'
 import { useLive } from '../api/useLive'
 import type { Address } from '../app/address'
 import { FailedRead, Placeholder } from '../app/frames'
 import { plainKey } from '../lib/keys'
 import { DiffList, FileHead } from './DiffList'
 import { useExpand } from './expand'
-import { useReading } from './reading'
+import { useReading, type First } from './reading'
 import { useCodeText } from './text'
 import { FileTree } from './FileTree'
 
@@ -66,7 +66,7 @@ function LineCode({ line, lines, names, pick }: { line: Line; lines: Line[]; nam
   // The row the list of every file starts at: the file it was left for, when it comes back.
   const [top, setTop] = useState(0)
   // The file shown alone, of this reading; a new reading starts as the last choice was.
-  const [mode, setMode] = useState<{ of?: LineDiff; file: number | null }>({ file: null })
+  const [mode, setMode] = useState<{ of?: First; file: number | null }>({ file: null })
   const alone = !r ? null : mode.of === r.first ? mode.file : aloneLast ? 0 : null
   const toAlone = (f: number | null) => {
     aloneLast = f !== null

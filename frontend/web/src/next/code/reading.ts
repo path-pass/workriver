@@ -9,11 +9,17 @@ import type { FilePatch, LineDiff } from '../api/types'
 import { viewOf, type FileView } from './rows'
 import type { Words } from './words'
 
+/** A file of a reading as it is kept: its patch is let go once read into its rows (`views`). */
+export type Listed = Omit<FilePatch, 'patch'>
+const listed = ({ patch: _, ...f }: FilePatch): Listed => f
+
+/** The first page as it is kept: where it was read between, the line's commits, the changed paths, the reading's position; its files are in `files`. */
+export type First = Omit<LineDiff, 'files'>
+
 export interface Reading {
-  /** The first page: where it was read between, the line's commits, every changed path, the reading's position. */
-  first: LineDiff
-  /** The files read so far, in the reading's order, and each as its patch gives it. */
-  files: FilePatch[]
+  first: First
+  /** The files read so far, in the reading's order, without their patches. */
+  files: Listed[]
   views: FileView[]
   /** Where the next page goes on from; none at the end. */
   next?: string
@@ -51,7 +57,8 @@ export function useReading(line: string, commit: string | undefined, asked: numb
         const [first, { diffWordsWithSpace: words }] = await Promise.all([calls.lineDiff(line, { commit }), import('diff')])
         if (!alive) return
         const views = first.files.items.map(viewOf)
-        setState({ of, paging: false, reading: { first, files: first.files.items, views, next: first.files.next, at: Date.now(), words } })
+        const { files, ...head } = first
+        setState({ of, paging: false, reading: { first: head, files: files.items.map(listed), views, next: files.next, at: Date.now(), words } })
       } catch (error) {
         if (alive) setState({ of, paging: false, error })
       }
@@ -75,7 +82,7 @@ export function useReading(line: string, commit: string | undefined, asked: numb
         const views = page.files.items.map(viewOf)
         setState(s => {
           const was = s.reading!
-          return { of, paging: false, reading: { ...was, files: [...was.files, ...page.files.items], views: [...was.views, ...views], next: page.files.next } }
+          return { of, paging: false, reading: { ...was, files: [...was.files, ...page.files.items.map(listed)], views: [...was.views, ...views], next: page.files.next } }
         })
       } catch (moreError) {
         if (current.current === of) setState(s => ({ ...s, paging: false, moreError }))
