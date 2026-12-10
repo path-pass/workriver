@@ -44,6 +44,13 @@ pub(in crate::server) struct Cache {
     /// be read (nothing else of it is asked of git in that build).
     pub(super) refs: HashMap<String, Option<HashMap<String, String>>>,
     pub(super) worktrees: HashMap<String, HashMap<String, std::path::PathBuf>>,
+    /// This read of other machines: each repository's HEAD and each work tree's look, as one
+    /// look per machine found them (`scan::look`).
+    pub(super) heads: HashMap<String, String>,
+    pub(super) looks: HashMap<std::path::PathBuf, Option<scan::TreeLook>>,
+    /// Each remote unit's work tree as last read, with the look it was read under (None: read
+    /// with none, so asked for at the next read): its files are what is shared of it.
+    pub(super) kept_work: HashMap<String, (std::path::PathBuf, Option<scan::TreeLook>)>,
     /// This build: the files each open code unit changes (`changed_paths`, `open_work`), by unit.
     pub(super) changed: HashMap<String, BTreeSet<String>>,
     /// Units found merged in git and not yet recorded so: (unit, its commits).
@@ -391,16 +398,20 @@ impl Cache {
     fn read_refs(&mut self, at: &scan::Runner, u: &core::Unit) -> &Option<HashMap<String, String>> {
         let key = repo_key(u);
         if !self.refs.contains_key(&key) {
-            let read = scan::refs(at, Path::new(&u.repo)).ok();
-            if let Some(now) = &read
-                && self.gone.get(&key).is_some_and(|(then, _)| then != now)
-            {
-                let (_, hashes) = self.gone.remove(&key).unwrap_or_default();
-                self.before.retain(|_, (tip, _)| !hashes.contains(tip));
-            }
-            self.refs.insert(key.clone(), read);
+            self.keep_refs(key.clone(), scan::refs(at, Path::new(&u.repo)).ok());
         }
         &self.refs[&key]
+    }
+
+    /// A repository's refs as this build read them (`key`: `repo_key`).
+    pub(super) fn keep_refs(&mut self, key: String, read: Option<HashMap<String, String>>) {
+        if let Some(now) = &read
+            && self.gone.get(&key).is_some_and(|(then, _)| then != now)
+        {
+            let (_, hashes) = self.gone.remove(&key).unwrap_or_default();
+            self.before.retain(|_, (tip, _)| !hashes.contains(tip));
+        }
+        self.refs.insert(key, read);
     }
 
     /// Whether `hash` was found missing in `u`'s repository, as its refs stand.
@@ -418,6 +429,6 @@ impl Cache {
 }
 
 /// A repository by its machine and folder.
-fn repo_key(u: &core::Unit) -> String {
+pub(super) fn repo_key(u: &core::Unit) -> String {
     format!("{}\0{}", u.machine.as_deref().unwrap_or_default(), u.repo)
 }

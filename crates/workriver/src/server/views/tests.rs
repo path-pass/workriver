@@ -1089,3 +1089,147 @@ fn a_unit_with_some_commits_pruned_reads_the_others() {
     let files: Vec<Vec<String>> = shown[0].0.iter().map(|c| c.2.clone()).collect();
     assert_eq!(files, [vec!["1.txt".to_string()], vec![]], "the first with its file, the pruned one named");
 }
+
+/// `n` units of a repository on the machine "box", each with a work tree of its own holding an
+/// uncommitted change, read through an ssh stand-in that writes a line to `calls` for each call:
+/// the units' state, the background reads' cache, the calls file and the repository.
+struct OnBox {
+    _tmp: tempfile::TempDir,
+    state: core::State,
+    cache: Cache,
+    calls: std::path::PathBuf,
+    repo: std::path::PathBuf,
+    program: String,
+}
+
+fn on_box(n: usize) -> OnBox {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("box repo");
+    let units: Vec<core::Unit> = units_in(&repo, n)
+        .into_iter()
+        .map(|(u, _)| {
+            let dir = tmp.path().join(format!("tree {}", u.id));
+            git_in(&repo, &["worktree", "add", "-q", dir.to_str().unwrap(), &u.branch]);
+            std::fs::write(dir.join("root.txt"), format!("Changed in {}\n", u.id)).unwrap();
+            core::Unit { machine: Some("box".into()), ..u }
+        })
+        .collect();
+    let calls = tmp.path().join("calls");
+    let fake = tmp.path().join("fake-ssh");
+    std::fs::write(&fake, format!("#!/bin/sh\necho call >> '{}'\nwhile [ \"$1\" != \"--\" ]; do shift; done\nshift; shift\nexec sh -c \"$1\"\n", calls.display())).unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let program = fake.to_string_lossy().into_owned();
+    let fake_runtime = || std::sync::Arc::new(crate::server::tests::support::Fake::default()) as std::sync::Arc<dyn workriver_core::runtime::Runtime>;
+    let all = crate::runtime::follow::Machines::with(fake_runtime(), vec![("box", fake_runtime())]);
+    all.set_runner("box", scan::Runner::Ssh { program: program.clone(), options: vec![], target: "box".into() });
+    let mut cache = Cache::default();
+    (cache.machines, cache.remote_reads) = (Some(all), true);
+    OnBox { _tmp: tmp, state: core::State { units, ..Default::default() }, cache, calls, repo, program }
+}
+
+impl OnBox {
+    /// One background read: its ssh calls, its git calls (a look counts one), whether a machine
+    /// was skipped, and what is shared after it, unit by unit.
+    fn round(&mut self) -> (usize, u64, bool, Vec<String>) {
+        let lines = || std::fs::read_to_string(&self.calls).map(|s| s.lines().count()).unwrap_or(0);
+        let (ssh, git) = (lines(), scan::calls());
+        let (_, skipped) = super::code::refresh_remote(&self.state, &mut self.cache);
+        let shared = self.cache.shared.lock().unwrap();
+        let mut units: Vec<String> = shared.units.iter().map(|(id, x)| format!("{id}: {x:?}")).collect();
+        units.sort();
+        (lines() - ssh, scan::calls() - git, skipped, units)
+    }
+
+    /// The work tree of unit `k` (from 1).
+    fn tree(&self, k: usize) -> std::path::PathBuf {
+        self.repo.with_file_name(format!("tree u{k}"))
+    }
+}
+
+/// The ssh and git calls of a read of `n` unchanged units after two reads, and of the read
+/// after `then` changed something.
+fn remote_rounds(n: usize, then: impl Fn(&OnBox)) -> ((usize, u64), (usize, u64)) {
+    let mut b = on_box(n);
+    b.round();
+    let (_, _, _, before) = b.round();
+    let (ssh, git, skipped, now) = b.round();
+    assert!(!skipped);
+    assert_eq!(now, before, "each unit as the read before had it");
+    then(&b);
+    let (ssh2, git2, _, _) = b.round();
+    ((ssh, git), (ssh2, git2))
+}
+
+/// Unchanged units on another machine, with work trees: a read is one ssh call to the machine,
+/// whatever the number of units, and asks git nothing for any of them.
+#[test]
+fn unchanged_remote_units_cost_one_ssh_call_a_machine() {
+    let ((one, git1), _) = remote_rounds(1, |_| ());
+    let ((five, git5), _) = remote_rounds(5, |_| ());
+    assert_eq!((one, five, git1, git5), (1, 1, 1, 1), "ssh calls of 1 and 5 units, git calls of each");
+}
+
+/// A file changed in one unit's work tree, or a commit on one unit's branch: only that unit is
+/// read again, as before, and shows it; the others cost nothing more.
+#[test]
+fn only_a_remote_unit_that_changed_is_read_again() {
+    let edit = |b: &OnBox| std::fs::write(b.tree(1).join("root.txt"), "Edited again\n").unwrap();
+    let commit = |b: &OnBox| {
+        std::fs::write(b.tree(1).join("new.txt"), "New\n").unwrap();
+        git_in(&b.tree(1), &["add", "new.txt"]);
+        git_in(&b.tree(1), &["commit", "-qm", "new", "-m", "Task: u1#2"]);
+    };
+    for (what, then) in [("an edit", &edit as &dyn Fn(&OnBox)), ("a commit", &commit)] {
+        let (_, one) = remote_rounds(1, then);
+        let (_, five) = remote_rounds(5, then);
+        assert_eq!(five, one, "{what}: ssh and git calls, 5 units against 1");
+        assert!(one.0 > 1, "{what}: the unit read again ({one:?})");
+    }
+    let mut b = on_box(3);
+    b.round();
+    let (_, _, _, before) = b.round();
+    edit(&b);
+    let (_, _, _, now) = b.round();
+    assert!(now[0].contains("Edited again") && now[1..] == before[1..], "{now:?}");
+}
+
+/// After reads that reused what they kept, what is shared is what a read of everything anew
+/// gives, byte for byte.
+#[test]
+fn remote_units_reused_read_as_anew() {
+    let mut b = on_box(3);
+    b.round();
+    b.round();
+    std::fs::write(b.tree(2).join("root.txt"), "Edited again\n").unwrap();
+    let (_, _, _, kept) = b.round();
+    let (_, _, _, kept) = (b.round().0, 0, 0, kept);
+    let mut fresh = on_box(0);
+    fresh.state = b.state.clone();
+    fresh.cache.machines.as_ref().unwrap().set_runner("box", scan::Runner::Ssh { program: b.program.clone(), options: vec![], target: "box".into() });
+    let (_, _, _, anew) = fresh.round();
+    assert_eq!(anew, kept);
+}
+
+/// A machine whose answer is not the look's own is not read, as one that cannot be reached:
+/// what was read before stays and it is tried again; once it answers, it is read again.
+#[test]
+fn a_remote_answer_not_in_its_form_is_a_machine_not_read() {
+    let mut b = on_box(2);
+    let (_, _, _, before) = b.round();
+    std::fs::write(b.tree(1).join("root.txt"), "Edited again\n").unwrap();
+    let bad = b.repo.with_file_name("bad-ssh");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(&bad, "#!/bin/sh\necho 'Welcome to the box'\n").unwrap();
+        std::fs::set_permissions(&bad, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let all = b.cache.machines.clone().unwrap();
+    all.set_runner("box", scan::Runner::Ssh { program: bad.to_string_lossy().into_owned(), options: vec![], target: "box".into() });
+    let (ssh, git, skipped, during) = b.round();
+    assert!(skipped && during == before, "kept as it was, tried again");
+    assert_eq!((ssh, git), (0, 1), "nothing asked after the look (the stand-in that answered counts none)");
+    all.set_runner("box", scan::Runner::Ssh { program: b.program.clone(), options: vec![], target: "box".into() });
+    let (_, _, skipped, after) = b.round();
+    assert!(!skipped && after[0].contains("Edited again"), "{after:?}");
+}
