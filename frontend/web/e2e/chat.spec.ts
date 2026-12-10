@@ -39,20 +39,51 @@ const list = (page: Page) => page.locator('[data-conversation-list]')
 
 /**
  * The reader turns the mouse wheel over the list, `dy` pixels a turn down (up when negative),
- * until `done`: a browser moves the view a limited way at each turn (WebKit on Linux, some
- * 500 px however far the turn). The tests move the view by the reader's input wherever they
+ * until `done`. A browser moves the view a limited way at each turn (WebKit on Linux some
+ * 400 px however far the turn, of which the list gives back some 100 px as it measures the
+ * rows the turn drew, and a turn can end where it began), so it takes as many turns as the way
+ * is long: each turn is waited on until the page has its wheel event and the view has stood
+ * still for ten frames, then `done` is asked. At the end of the list that way (its top, or its
+ * bottom) `done` is waited for. The tests move the view by the reader's input wherever they
  * mean the reader: a move of the view that follows no input is the page's, and lets go of
  * nothing (page.md 3.4).
  */
 async function wheelUntil(page: Page, dy: number, done: () => boolean | Promise<boolean>) {
-  await list(page).locator('[data-virtuoso-scroller]').hover()
-  await expect
-    .poll(async () => {
-      if (await done()) return true
-      await page.mouse.wheel(0, dy)
-      return false
+  const scroller = list(page).locator('[data-virtuoso-scroller]')
+  await scroller.hover()
+  // The wheel events the page has had, counted from the first turn on.
+  const had = () =>
+    page.evaluate(() => {
+      const w = window as unknown as { turns?: number }
+      if (w.turns === undefined) {
+        w.turns = 0
+        window.addEventListener('wheel', () => w.turns!++, { capture: true, passive: true })
+      }
+      return w.turns
     })
-    .toBe(true)
+  while (!(await done())) {
+    const before = await had()
+    await page.mouse.wheel(0, dy)
+    const end = await scroller.evaluate(
+      (e, { before, down }) =>
+        new Promise<boolean>(ok => {
+          let last = e.scrollTop
+          let still = 0
+          const frame = () => {
+            if ((window as unknown as { turns: number }).turns <= before || e.scrollTop !== last) {
+              still = 0
+              last = e.scrollTop
+            } else still++
+            if (still >= 10) ok(down ? e.scrollHeight - e.clientHeight - e.scrollTop <= 1 : e.scrollTop <= 0)
+            else requestAnimationFrame(frame)
+          }
+          requestAnimationFrame(frame)
+        }),
+      { before, down: dy > 0 },
+    )
+    if (end) break
+  }
+  await expect.poll(done).toBe(true)
 }
 
 const count = async (page: Page) => Number(await list(page).getAttribute('data-count'))
