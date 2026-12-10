@@ -6,7 +6,7 @@
 
 use serde_json::{Value, json};
 use rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
-use crate::store::{Sqlite, Table, Unit, View, fault};
+use crate::store::{NOW, Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
 use crate::inputs::store::{Answered, Approval, ApprovalState, Choice, GateAnswer, Offer, Own, Port, Settled, Sweep, Waiting};
@@ -59,8 +59,6 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
          CREATE INDEX sweep_owed ON sweep(machine_id, no) WHERE progress = 'accepted';",
     )
 }
-
-const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
 fn broken(table: &str, what: &str) -> Fault {
     Fault::new(FaultKind::Broken, format!("a {table} row with {what} that inputs does not write"))

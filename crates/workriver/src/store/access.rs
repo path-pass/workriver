@@ -3,7 +3,7 @@
 //! registered.
 
 use rusqlite::{Connection, OptionalExtension, Result as SqlResult, params};
-use crate::store::{Sqlite, Table, Unit, View, fault};
+use crate::store::{NOW, Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
 use crate::access::store::{AccessChanged, Bound, Own, Port, Standing, Token};
@@ -26,8 +26,6 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
          CREATE INDEX token_agent ON token(agent_id);",
     )
 }
-
-const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
 fn kind(bound: &Bound) -> (&'static str, Option<&str>, Option<u32>) {
     match bound {

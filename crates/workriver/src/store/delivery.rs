@@ -8,7 +8,7 @@
 //! `counter` holds one row, `delivery`: the written numbers (code.md 4.3, `delivery`'s state).
 
 use rusqlite::{self, Connection, Row, params};
-use crate::store::{Part, Sqlite, Table, Unit, Version, View, fault};
+use crate::store::{NOW, Part, Sqlite, Table, Unit, Version, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
 use crate::delivery::{Kind, Sender, State};
@@ -51,8 +51,6 @@ fn create(c: &Connection) -> rusqlite::Result<()> {
          CREATE TABLE counter(name TEXT NOT NULL PRIMARY KEY, next INTEGER NOT NULL);",
     )
 }
-
-const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
 /// A row's columns, in [`Raw`]'s order.
 macro_rules! columns {

@@ -4,7 +4,7 @@
 //! result is keyed by its request.
 
 use rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
-use crate::store::{Sqlite, Table, Unit, View, fault};
+use crate::store::{NOW, Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
 use crate::merges::store::{MergeRequest, MergeResult, Outcome, Own, Port, RequestState, Way};
@@ -37,8 +37,6 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
             request_sha TEXT NOT NULL, outcome TEXT NOT NULL, merged_sha TEXT, how TEXT, note TEXT);",
     )
 }
-
-const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
 fn broken(table: &str, what: &str) -> Fault {
     Fault::new(FaultKind::Broken, format!("a {table} row with {what} that merges does not write"))

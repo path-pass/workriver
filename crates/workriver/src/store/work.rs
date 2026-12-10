@@ -5,7 +5,7 @@
 //! `commit_link` is not in N1.
 
 use rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
-use crate::store::{Sqlite, Table, Unit, View, fault};
+use crate::store::{NOW, Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
 use crate::work::store::{Evidence, Finding, FindingState, GateResult, Intent, IntentState, Phase, Kind, Level, Line, LineState, Note, Own, Port, StartBy, Task, TaskState, Team, TeamState, WaitingGate};
@@ -143,8 +143,6 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
          CREATE INDEX note_task ON note(task_id, id);",
     )
 }
-
-const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
 /// A row that is not a record `work` writes.
 fn broken(table: &str, what: &str) -> Fault {

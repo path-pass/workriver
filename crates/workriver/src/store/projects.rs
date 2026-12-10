@@ -3,7 +3,7 @@
 //! `project`, `repository` and `todo` (data.md 6.1).
 
 use rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
-use crate::store::{Sqlite, Table, Unit, View, fault};
+use crate::store::{NOW, Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
 use crate::projects::store::{AddedBy, Machine, MachineState, Model, Own, Port, Project, ProjectState, Repository, RepositoryState, Size, Source, Todo, TodoState};
@@ -65,8 +65,6 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
          CREATE INDEX todo_state ON todo(project_id, state, updated_at, id);",
     )
 }
-
-const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
 /// A row that is not a record `projects` writes.
 fn broken(table: &str, what: &str) -> Fault {

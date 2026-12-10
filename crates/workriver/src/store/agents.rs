@@ -6,7 +6,7 @@
 use std::time::SystemTime;
 
 use rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params, params_from_iter, types::Value};
-use crate::store::{Sqlite, Table, Unit, View, fault};
+use crate::store::{NOW, Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
 use crate::agents::store::{Agent, AgentState, By, Harness, Own, Port, Position, Reminder, ReminderKind, RoleScope, Stage, Start};
@@ -60,8 +60,6 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
          CREATE TABLE agent_position(agent_id TEXT NOT NULL PRIMARY KEY, generation INTEGER NOT NULL, file TEXT NOT NULL, seq INTEGER NOT NULL);",
     )
 }
-
-const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
 fn broken(table: &str, what: &str) -> Fault {
     Fault::new(FaultKind::Broken, format!("a {table} row with {what} that agents does not write"))

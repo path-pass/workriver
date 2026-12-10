@@ -57,6 +57,10 @@ mod sqlite;
 #[cfg(feature = "stand-in")]
 pub use rusqlite;
 
+/// The time a row is written at, as every adapter writes it in SQL: the one clock on SQLite's
+/// side, which [`clock`] answers in the development build.
+const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+
 pub use error::{Error, Result, SchemaFault, fault};
 pub use read::ReadHandle;
 pub use registry::{Part, Schema, Step, Table, Version};

@@ -2,7 +2,7 @@
 //! names SQL, a table or a column. It creates and registers `attachment` (data.md 6.1).
 
 use rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
-use crate::store::{Sqlite, Table, Unit, View, fault};
+use crate::store::{NOW, Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
 use crate::files::store::{Attachment, Own, Port};
@@ -26,7 +26,6 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
     )
 }
 
-const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 const COLUMNS: &str = "id, message_id, no, sha256, name, mime, size";
 
 /// The rows of a list of messages (`?1`, a JSON array), by message and the order posted.
