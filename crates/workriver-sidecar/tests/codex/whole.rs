@@ -186,7 +186,7 @@ pub fn rows(path: &Path) -> Vec<Row> {
         // With the harness's frames (`raw`), which a page leaves out unless asked.
         let mut q = Read::page(Page::After(after), 500);
         q.raw = true;
-        let page: Vec<Row> = rd.read(&q).unwrap().into_iter().filter_map(|i| i.row().cloned()).collect();
+        let page: Vec<Row> = rd.read(&q).unwrap().items.into_iter().filter_map(|i| i.row().cloned()).collect();
         if page.is_empty() {
             return rows;
         }

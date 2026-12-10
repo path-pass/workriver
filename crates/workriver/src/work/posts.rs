@@ -33,7 +33,7 @@ impl<B: ChatStore + WorkStore + ProjectsStore> ChatPosts<'_, B> {
     /// same unit.
     fn post(&self, unit: &mut B::Unit<'_>, by: &Poster, to: Recipient, p: Post<'_>) -> Result<MessageId, Error> {
         let team = match &p.place.channel {
-            Channel::Intent(i) => team_of(self.b, B::view(unit), i)?.here_or(|w| Error::Missing(w.into()))?,
+            Channel::Intent(i) => team_of(self.b, B::view(unit), i)?,
             Channel::Project(_) => None,
         };
         let routed = chat::routing(&by.scope, p.place, Some(&to), &PlaceFacts { team }, p.agent)?;

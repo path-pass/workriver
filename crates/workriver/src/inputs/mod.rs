@@ -168,7 +168,7 @@ pub fn post<B: InputsStore + WorkStore + AgentsStore + ChatStore + FilesStore>(b
             return Ok(m);
         }
         let team = match &p.place.channel {
-            Channel::Intent(i) => work::team_of(b, view, i)?.here_or(|what| Error::Missing(format!("not here yet: {what}").into()))?,
+            Channel::Intent(i) => work::team_of(b, view, i)?,
             Channel::Project(_) => None,
         };
         let named = match p.to.as_ref().and_then(Recipient::agent) {
@@ -245,6 +245,12 @@ pub fn sweep<B: InputsStore + ProjectsStore>(b: &B, c: &Caller<'_, B>, machine: 
 /// The order a sweep is to its machine: the id it acts on once (sidecar.md 3.4, `order:<id>`).
 pub fn order(id: &InputId) -> ActionId {
     ActionId(format!("order:{id}"))
+}
+
+/// R24: `machine`'s sweeps that are not final (`accepted`), in the order written.
+pub fn open_sweeps<B: InputsStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, machine: &MachineId) -> Result<Vec<Sweep>, Error> {
+    authorize(&c.principal(view)?, Action::ReadReceipt, &Target::none())?;
+    Ok(b.owed(O, view, machine)?)
 }
 
 /// `machine`'s sweeps still `accepted`, each as its order and the entries it names.

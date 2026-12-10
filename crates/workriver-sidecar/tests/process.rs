@@ -145,7 +145,7 @@ impl Instance {
         let mut rows: Vec<Row> = Vec::new();
         loop {
             let after = rows.last().map_or(0, |r| r.seq);
-            let page: Vec<Row> = rd.page(Page::After(after), 500).unwrap().into_iter().filter_map(|i| i.row().cloned()).collect();
+            let page: Vec<Row> = rd.page(Page::After(after), 500).unwrap().items.into_iter().filter_map(|i| i.row().cloned()).collect();
             if page.is_empty() {
                 return rows;
             }
@@ -345,7 +345,7 @@ fn kept(path: &Path, id: &str) -> Option<String> {
 /// Waits until the harness has said the echo of `id`: it read the message and ran it.
 fn echoed(i: &Instance, id: &str) {
     let said = || {
-        Reader::open(&i.file()).ok().and_then(|r| r.read(&workriver_sidecar::file::Read { raw: true, ..workriver_sidecar::file::Read::page(Page::After(0), 1000) }).ok()).is_some_and(|items| {
+        Reader::open(&i.file()).ok().and_then(|r| r.read(&workriver_sidecar::file::Read { raw: true, ..workriver_sidecar::file::Read::page(Page::After(0), 1000) }).ok()).is_some_and(|got| { let items = got.items;
             items.iter().filter_map(|x| x.row()?.raw.as_ref()).any(|raw| {
                 let line = String::from_utf8_lossy(raw);
                 line.contains(r#""t":"echo""#) && line.contains(id)
@@ -707,7 +707,7 @@ fn the_file_is_read_after_its_writer_is_killed_mid_write() {
         let mut seqs = Vec::new();
         let mut after = 0;
         loop {
-            let page = reader.page(Page::After(after), 500).unwrap();
+            let page = reader.page(Page::After(after), 500).unwrap().items;
             let Some(last) = page.last() else { break };
             after = last.seq();
             seqs.extend(page.iter().map(|r| r.seq()));
@@ -1820,7 +1820,7 @@ fn c1_the_harness_and_its_adapter_have_one_environment() {
             assert!(!holds(&p), "{p:?}");
         }
     }
-    assert!(Reader::open(&i.file()).unwrap().read(&workriver_sidecar::file::Read { raw: true, ..workriver_sidecar::file::Read::page(Page::After(0), 1000) }).unwrap().iter().all(|r| !format!("{r:?}").contains(token)));
+    assert!(Reader::open(&i.file()).unwrap().read(&workriver_sidecar::file::Read { raw: true, ..workriver_sidecar::file::Read::page(Page::After(0), 1000) }).unwrap().items.iter().all(|r| !format!("{r:?}").contains(token)));
 }
 
 /// G4: the adapters' table has no adapter for the harness: the sidecar's start fails with

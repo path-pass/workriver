@@ -170,7 +170,8 @@ async fn merges_of(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<S
     .await
 }
 
-/// `GET /api/machines` (R3): the machines with their harness rows. Output sizes (R13) are A4's.
+/// `GET /api/machines` (R3): the machines with their harness rows. Output sizes (R13) are
+/// `machines/{id}/processes`'.
 async fn machines(State(e): State<Arc<Entry>>, called: Called) -> Answer {
     blocking(move || {
         let b = e.parts.b;

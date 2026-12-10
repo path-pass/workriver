@@ -42,6 +42,8 @@
 
 #[cfg(feature = "dev")]
 pub mod dev;
+pub mod looks;
+pub mod output;
 pub mod runtime;
 pub mod sidecars;
 pub mod sqlite;
@@ -55,13 +57,13 @@ use std::time::{Duration, SystemTime};
 
 pub use consumer::{Consumer, Handled, PASS_AGAIN};
 pub use daemon::{Daemon, Handle, Queue, SHARE, Timings};
-pub use runtime::{ActionId, ChildId, CloseOutcome, Conn, DirSeen, Entry, Event, Fail, Found, Killed, Launch, ListedAs, Listed, Listing, Observed, Process, ProcessOutcome, Runtime, Seen, SeenBy, SweepTarget, Swept};
+pub use runtime::{ActionId, ChildId, CloseOutcome, Conn, DirSeen, Entry, Event, Fail, Found, Killed, Launch, ListedAs, Listed, Listing, Observed, Process, ProcessOutcome, Runtime, Seen, SeenBy, SweepTarget, Swept, Unknown};
 pub use store::{Agent, AgentState, By, Harness, Position, Reminder, ReminderKind, RoleScope, Stage, Start};
 
 use store::{Own, Port};
 use workriver_chat::{Chat, ChatStore};
 use workriver_sidecar::protocol::ToDaemon;
-use workriver_unit::{Backend, Fault, FaultKind, Read};
+use workriver_unit::{Backend, Fault, FaultKind};
 
 use crate::access::chat::{self as access_chat, Channel, Place, PlaceFacts, Recipient, Scope};
 use crate::delivery::{self, Deliveries, DeliveryStore, New, Order, Origin, Sender, Things};
@@ -190,8 +192,8 @@ impl<B: AgentsStore + InputsStore + WorkStore> Things<B> for AgentThings<'_, B> 
         inputs::card_of(self.b, view, thing)
     }
 
-    fn place_for(&self, view: &B::View<'_>, agent: &AgentId) -> Result<Place, delivery::Error> {
-        let a = self.b.agent(O, view, agent)?.ok_or_else(|| delivery::Error::NotYet(format!("agent {agent}")))?;
+    fn place_for(&self, view: &B::View<'_>, agent: &AgentId) -> Result<Place, Fault> {
+        let a = self.b.agent(O, view, agent)?.ok_or_else(|| Fault::new(FaultKind::Broken, format!("agent {agent}, which a delivery names, is not there")))?;
         Ok(place_for(self.b, view, &a)?.0)
     }
 }
@@ -218,7 +220,7 @@ fn post<B: AgentsStore + WorkStore + ChatStore>(b: &B, chat: &Chat<B>, unit: &mu
     let view = B::view(unit);
     let by: Scope = access_chat::scope(&Principal::workriver())?;
     let team = match &place.channel {
-        Channel::Intent(i) => work::team_of(b, view, i)?.here_or(|what| Error::Missing(format!("not here yet: {what}").into()))?,
+        Channel::Intent(i) => work::team_of(b, view, i)?,
         Channel::Project(_) => None,
     };
     let named = match to.agent() {
@@ -239,7 +241,7 @@ pub fn card<B: AgentsStore + WorkStore + ChatStore>(b: &B, chat: &Chat<B>, unit:
         // Its review's thread, from the task its row names, as access reads it: whatever the
         // task's state, it is the one place a blind worker's things live.
         Some(task) => {
-            let t = work::blind_review(b, view, task)?.here_or(|what| broken(format!("{what} is not here")))?;
+            let t = work::blind_review(b, view, task)?;
             Place::thread(Channel::Intent(t.intent), t.thread_root)
         }
         None => place_for(b, view, &a)?.0,
@@ -258,6 +260,8 @@ pub struct Agents<'a, B: ChatStore> {
     pub chat: &'a Chat<B>,
     /// The delivery module, over [`AgentThings`] of this machine.
     pub delivery: &'a Deliveries<'a, B>,
+    /// What the machine last showed of each start with no binding, for the page.
+    pub looks: &'a looks::Looks,
 }
 
 impl<B: ChatStore> Clone for Agents<'_, B> {
@@ -706,22 +710,14 @@ pub struct AccessFacts<'a, B> {
 }
 
 impl<B: AgentsStore + WorkStore + ProjectsStore + AccessStore> access::Facts<B> for AccessFacts<'_, B> {
-    fn agent(&self, view: &B::View<'_>, id: &AgentId) -> Result<Read<AgentRow>, Fault> {
-        Ok(match self.b.agent(O, view, id)? {
-            Some(a) => Read::Here(AgentRow { agent: reference(&a), closed: a.state == AgentState::Closed && a.close_outcome.is_some() }),
-            None => Read::NotHere(format!("agent {id}")),
-        })
+    fn agent(&self, view: &B::View<'_>, id: &AgentId) -> Result<Option<AgentRow>, Fault> {
+        Ok(self.b.agent(O, view, id)?.map(|a| AgentRow { agent: reference(&a), closed: a.state == AgentState::Closed && a.close_outcome.is_some(), blind: a.blind }))
     }
 
-    /// From the agent's own row: the blind review it was made for, as `work` holds it. A row
-    /// that names none is an ordinary agent's; one that names a task this copy does not hold
-    /// yet is not here, never an ordinary agent's.
-    fn blind(&self, view: &B::View<'_>, agent: &AgentId) -> Result<Read<Option<BlindTask>>, Fault> {
-        match self.b.agent(O, view, agent)? {
-            None => Ok(Read::NotHere(format!("agent {agent}"))),
-            Some(Agent { blind: None, .. }) => Ok(Read::Here(None)),
-            Some(Agent { blind: Some(task), .. }) => Ok(work::blind_review(self.b, view, &task)?.map(Some)),
-        }
+    /// The blind review an agent's row names, as `work` holds it: a task that is not there is
+    /// a fault, never an ordinary agent's.
+    fn blind(&self, view: &B::View<'_>, task: &TaskId) -> Result<BlindTask, Fault> {
+        work::blind_review(self.b, view, task)
     }
 
     fn live_token(&self, view: &B::View<'_>, secret: &str) -> Result<bool, Fault> {
@@ -921,7 +917,7 @@ struct Due {
 }
 
 impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore> Agents<'_, B> {
-    fn me(&self) -> &MachineId {
+    pub fn me(&self) -> &MachineId {
         &self.here.me
     }
 

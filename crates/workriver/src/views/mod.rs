@@ -4,6 +4,8 @@
 //!
 //! One line a view.
 
+pub mod agent;
+pub mod machine;
 pub mod diff;
 pub mod names;
 pub mod needs;
@@ -13,20 +15,32 @@ use workriver_store::Sqlite;
 use workriver_unit::{Backend, Fault, FaultKind};
 
 use std::collections::BTreeMap;
+use std::time::Instant;
 
 use workriver_chat::{Author, Message};
 
-use crate::access::{Action, Caller, Error, Target, authorize};
+use crate::access::{Action, Caller, Error, Target, Why, authorize};
+use crate::agents::looks::Looks;
 use crate::agents::{self, Agent, CloseOutcome, Harness};
 use crate::delivery::{self, Delivery};
 use crate::files::{self, Attachment};
-use crate::ids::{AgentId, ApprovalId, IntentId, MachineId, ProjectId, TaskId, ThingId, TodoId};
+use crate::ids::{AgentId, ApprovalId, IntentId, MachineId, MessageId, ProjectId, TaskId, ThingId, TodoId};
 use crate::inputs::{self, ApprovalView};
 use crate::merges::{self, MergeView};
 use crate::projects::{self, Machine, ProjectView, Repository, Todo};
 use crate::work::{self, Intent, Line, TaskDetail, TaskState, Team};
 
 type View<'v> = <Sqlite as Backend>::View<'v>;
+
+/// The record a card's message shows, a part by the record's own row (rule 1): absent when
+/// its row refuses the caller. The message names it, so a record that is not there is a
+/// broken store, never an absence and never the request's own "not found".
+fn card<T>(message: &MessageId, r: Result<T, Error>) -> Result<Option<T>, Error> {
+    match r {
+        Err(Error::Missing(why)) => Err(Fault::new(FaultKind::Broken, format!("message {message} shows a record that is not there: {why}")).into()),
+        r => part(r),
+    }
+}
 
 /// An addition of a response (rule 1): what the caller may read of it, or `None` when its row
 /// refuses the caller, which leaves it out of the answer and refuses nothing else.
@@ -38,16 +52,6 @@ fn part<T>(r: Result<T, Error>) -> Result<Option<T>, Error> {
     }
 }
 
-/// The record a card shows, a part by the record's own row (rule 1): absent when its row
-/// refuses the caller, and when the record is not here (yet): a card's message is read whole
-/// either way. A fault is never an absence.
-fn card<T>(r: Result<T, Error>) -> Result<Option<T>, Error> {
-    match r {
-        Ok(t) => Ok(Some(t)),
-        Err(Error::NotAllowed(_) | Error::Missing(_)) => Ok(None),
-        Err(e) => Err(e),
-    }
-}
 
 /// A row of `projects` (R1, the user's): the project, how many of its intents are under way,
 /// and its needs-you number (page.md 4).
@@ -130,33 +134,46 @@ pub fn intent(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &IntentId
     Ok(IntentParts { intent, team, lines, merges, task_counts })
 }
 
-/// `agents`, `agents/{id}`: R12's base (the row), and what its last close found, R19's part
-/// (the user; a teamlead for an agent of its intent): `None` when R19 refuses the caller.
+/// `agents`, `agents/{id}`: R12's base (the row, and its line by 5.3's table as far as the
+/// row and its machine's looks give it), and what its last close found with the previous
+/// run's leftovers, R19's part (the user; a teamlead for an agent of its intent): `None` when
+/// R19 refuses the caller.
 pub struct AgentParts {
     pub agent: Agent,
+    pub situation: agent::Situation,
     pub close_outcome: Option<Option<CloseOutcome>>,
+    pub leftovers: Option<usize>,
     /// R24's part: the user's stops and closes not ended, and the last that ended.
     pub orders: Option<Vec<Delivery>>,
+    /// R24's part (widened): the message it is held at and how many wait (page.md 5.3).
+    pub waits: Option<delivery::Hold>,
 }
 
-fn agent_parts(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, agent: Agent) -> Result<AgentParts, Error> {
+fn agent_parts(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, looks: &Looks, now: Instant, agent: Agent) -> Result<AgentParts, Error> {
     let p = c.principal(view)?;
     let close_outcome = part(authorize(&p, Action::ReadLeftovers, &Target::agent(agents::reference(&agent))).map(|_| ()))?
         .map(|()| agent.close_outcome.as_deref().map(|text| CloseOutcome::of_json(text).ok_or_else(|| Error::Fault(Fault::new(FaultKind::Broken, format!("agent {}: its recorded close outcome cannot be read", agent.id))))).transpose())
         .transpose()?;
-    let orders = part(authorize(&p, Action::ReadReceipt, &Target::none()).map(|_| ()))?.map(|()| delivery::user_orders(b, view, &agent.id)).transpose()?;
-    Ok(AgentParts { agent, close_outcome, orders })
+    let read = close_outcome.as_ref().and_then(Option::as_ref);
+    // Rows 5's count is R19's: a caller it refuses sees row 6 for a closed agent.
+    let situation = agent::situation(&agent, &agents::closes(b, view, &agent)?, read, &looks.of(&agent.id, agent.generation), now);
+    let leftovers = close_outcome.as_ref().map(|o| agent::leftovers(&agent, o.as_ref()));
+    let receipts = part(authorize(&p, Action::ReadReceipt, &Target::none()).map(|_| ()))?;
+    let orders = receipts.map(|()| delivery::user_orders(b, view, &agent.id)).transpose()?;
+    let waits = receipts.map(|()| delivery::waiting(b, view, &agent.id).map(|rows| delivery::Hold::of(&rows))).transpose()?;
+    Ok(AgentParts { agent, situation, close_outcome, leftovers, orders, waits })
 }
 
-pub fn agent(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &AgentId) -> Result<AgentParts, Error> {
+/// `looks`: what this machine last showed of its agents' starts; `now`: the time it is read at.
+pub fn agent(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, looks: &Looks, now: Instant, id: &AgentId) -> Result<AgentParts, Error> {
     let a = agents::show_agent(b, view, c, id)?;
-    agent_parts(b, view, c, a)
+    agent_parts(b, view, c, looks, now, a)
 }
 
 /// A project's (or an intent's) live agents, or its closed ones (`closed`), each as
 /// [`agent`].
-pub fn agents(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, project: &ProjectId, intent: Option<&IntentId>, closed: bool) -> Result<Vec<AgentParts>, Error> {
-    agents::list_agents(b, view, c, project, intent, closed)?.into_iter().map(|a| agent_parts(b, view, c, a)).collect()
+pub fn agents(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, looks: &Looks, now: Instant, project: &ProjectId, intent: Option<&IntentId>, closed: bool) -> Result<Vec<AgentParts>, Error> {
+    agents::list_agents(b, view, c, project, intent, closed)?.into_iter().map(|a| agent_parts(b, view, c, looks, now, a)).collect()
 }
 
 /// `approvals/{id}`: R10, the request with its answers and their deliveries' states. Its
@@ -165,8 +182,23 @@ pub fn approval(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &Approv
     inputs::show_approval(b, view, c, id)
 }
 
+/// `approvals/{id}/request`: R11 (the user), the request whole, as its agent's file holds it.
+/// `data`, `me`: where this machine keeps its agents' files, and which machine it is.
+pub fn approval_request(b: &Sqlite, c: &Caller<'_, Sqlite>, data: &std::path::Path, me: &MachineId, id: &ApprovalId) -> Result<(ApprovalId, workriver_sidecar::file::Row), Error> {
+    let (approval, agent) = b.read(|view| {
+        let approval = inputs::show_approval(b, view, c, id)?.approval;
+        authorize(&c.principal(view)?, Action::ReadApprovalRequest, &Target::none())?;
+        let agent = agents::agent(b, view, &approval.agent)?.ok_or_else(|| Fault::new(FaultKind::Broken, format!("the agent of approval {id} is not here")))?;
+        Ok::<_, Error>((approval, agent))
+    })?;
+    agents::output::here(&agent, me)?;
+    let row = agents::output::request(data, &agent.id, approval.generation, approval.request)?
+        .ok_or_else(|| Error::Missing(Why::new("inputs.request_not_here", format!("the request of approval {id} is not in its agent's output file")).with("approval", id)))?;
+    Ok((approval.id, row))
+}
+
 /// `machines`: R3, each machine with its harness rows (R3 too). The output files' sizes (R13)
-/// are A4's.
+/// are `machines/{id}/processes`' (`machine::of_machine`).
 pub struct MachineParts {
     pub machine: Machine,
     pub harnesses: Vec<Harness>,
@@ -228,20 +260,20 @@ pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, 
     let items = messages
         .into_iter()
         .map(|message| {
-            let task = match message.record.as_ref().filter(|r| r.kind == "task").map(|r| TaskId::parse(&r.id)) {
-                Some(Ok(id)) => card(task(b, view, others, c, &id))?,
-                _ => None,
+            // The record a card's message names, by kind: an id that does not parse is a broken
+            // store, as one that names no record is (`card`).
+            let of = |kind: &str| message.record.as_ref().filter(|r| r.kind == kind);
+            let bad = |id: &str| Fault::new(FaultKind::Broken, format!("message {}: the record it shows is named {id:?}", message.id));
+            let task = match of("task") {
+                Some(r) => card(&message.id, task(b, view, others, c, &TaskId::parse(&r.id).map_err(|_| bad(&r.id))?))?,
+                None => None,
             };
-            let todo = match message.record.as_ref().filter(|r| r.kind == "todo").map(|r| TodoId::parse(&r.id)) {
-                Some(Ok(id)) => card(projects::show_todo(b, view, c, &id))?,
-                _ => None,
+            let todo = match of("todo") {
+                Some(r) => card(&message.id, projects::show_todo(b, view, c, &TodoId::parse(&r.id).map_err(|_| bad(&r.id))?))?,
+                None => None,
             };
-            let approval = match message.record.as_ref().filter(|r| r.kind == "approval") {
-                Some(r) => {
-                    let id = ApprovalId::parse(&r.id).map_err(|_| Fault::new(FaultKind::Broken, format!("message {}: the request it shows is named {:?}", message.id, r.id)))?;
-                    // Written in its card's unit: a request missing is a fault, not an absence.
-                    part(inputs::show_approval(b, view, c, &id))?
-                }
+            let approval = match of("approval") {
+                Some(r) => card(&message.id, inputs::show_approval(b, view, c, &ApprovalId::parse(&r.id).map_err(|_| bad(&r.id))?))?,
                 None => None,
             };
             // A message named twice is answered twice, each whole.

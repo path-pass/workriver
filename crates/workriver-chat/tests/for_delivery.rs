@@ -7,6 +7,7 @@ mod common;
 
 use common::*;
 use workriver_chat::*;
+use workriver_unit::FaultKind;
 
 fn order_no(n: &Node, id: &MessageId) -> Option<u32> {
     n.full(id).order_no
@@ -82,11 +83,11 @@ fn the_place_of_a_message_is_given_to_who_may_read_it() {
     let n = node(X);
     let root = n.make_task("t1", false).unwrap();
     let ask = n.post(&lead(), in_thread(&root), "please do it", to(WORKER)).unwrap();
-    assert_eq!(n.read(|v| n.chat.place_of(v, &worker(), &ask)).unwrap(), Read::Here(Some(in_thread(&root))));
+    assert_eq!(n.read(|v| n.chat.place_of(v, &worker(), &ask)).unwrap(), Some(in_thread(&root)));
     let other = n.read(|v| n.chat.place_of(v, &blind(&ask), &root));
-    assert_eq!(other.unwrap(), Read::Here(None), "a place the scope may not read is not given");
+    assert_eq!(other.unwrap(), None, "a place the scope may not read is not given");
     let absent = MessageId::parse(&workriver_unit::new_id()).unwrap();
-    assert!(matches!(n.read(|v| n.chat.place_of(v, &worker(), &absent)).unwrap(), Read::NotHere(_)), "a message not here is not one it may not read");
+    assert_eq!(fault_kind(n.read(|v| n.chat.place_of(v, &worker(), &absent))), FaultKind::Broken, "a message a delivery names and that is not there is a broken store, not one it may not read");
 }
 
 #[test]

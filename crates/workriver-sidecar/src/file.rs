@@ -601,6 +601,21 @@ impl Read {
     }
 }
 
+/// A page as read (section 7): its entries, in `seq` order; **the `seq` the read looked up
+/// to**, and the file's head in the same snapshot.
+///
+/// `through` is the row the read passed last, shown or not: going on from it never skips a
+/// row and never reads one twice. After a position: the last row passed, or the head when
+/// the read reached the end, so a stretch of rows a page leaves out (the `frame` rows) is
+/// passed once and gives a page with no rows and a position that moved. Before a position or
+/// from the end: the first row passed, or 0 when the read reached the file's first row.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Got {
+    pub items: Vec<Item>,
+    pub through: u64,
+    pub head: u64,
+}
+
 /// One entry of a page: a row, or a row too large to be in a page whole.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {
@@ -648,11 +663,12 @@ pub struct Reader {
 }
 
 impl Reader {
-    /// Opens `path` read-only; it is never made here. Fails for a missing file, one this
-    /// version cannot read, or a `format` it does not know: no writer changes a file's
-    /// format, so a reader that opened a file reads it in that format to its end.
+    /// Opens `path` read-only, never through a link; it is never made here. Fails for a
+    /// missing file, a link, one this version cannot read, or a `format` it does not know: no
+    /// writer changes a file's format, so a reader that opened a file reads it in that format
+    /// to its end.
     pub fn open(path: &Path) -> rusqlite::Result<Reader> {
-        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_NOFOLLOW)?;
         conn.busy_timeout(Duration::from_secs(5))?;
         match format_of(&conn)? {
             Some(f) if f == FORMAT => Ok(Reader { conn }),
@@ -667,20 +683,21 @@ impl Reader {
 
     /// A bounded page of the mapped rows: at most `limit` (and [`PAGE_ROWS`]) rows and
     /// [`PAGE_BYTES`] of bodies; neither frames nor `frame` rows.
-    pub fn page(&self, from: Page, limit: usize) -> rusqlite::Result<Vec<Item>> {
+    pub fn page(&self, from: Page, limit: usize) -> rusqlite::Result<Got> {
         self.read(&Read::page(from, limit))
     }
 
     /// A bounded read (section 7). A row larger than the bound alone comes as
     /// [`Item::Large`], so the page stays within it and the reader can go on.
-    pub fn read(&self, q: &Read) -> rusqlite::Result<Vec<Item>> {
+    pub fn read(&self, q: &Read) -> rusqlite::Result<Got> {
         // One snapshot for the page. Ended when the read returns.
         let _snapshot = self.conn.unchecked_transaction()?;
+        let head = self.head()?;
         let limit = q.limit.clamp(1, PAGE_ROWS) as i64;
         // Positions beyond the largest `seq` SQLite holds: after one, nothing; before one,
         // every row.
         let (cmp, order, at) = match q.from {
-            Page::After(s) if s >= MAX_SEQ => return Ok(Vec::new()),
+            Page::After(s) if s >= MAX_SEQ => return Ok(Got { items: Vec::new(), through: s, head }),
             Page::After(s) => (">", "ASC", s as i64),
             Page::Before(s) if s > MAX_SEQ => ("<=", "DESC", i64::MAX),
             Page::Before(s) => ("<", "DESC", s as i64),
@@ -696,10 +713,20 @@ impl Reader {
              ORDER BY seq {order} LIMIT ?2"
         );
         let mut stmt = self.conn.prepare_cached(&sql)?;
-        let mut rows = stmt.query(params![at, limit, PAGE_BYTES as i64, q.raw, q.turn, q.kind, q.generation])?;
+        // One row past the limit, in the same snapshot: whether any remains that way.
+        let mut rows = stmt.query(params![at, limit + 1, PAGE_BYTES as i64, q.raw, q.turn, q.kind, q.generation])?;
         let mut out = Vec::new();
         let mut bytes = 0usize;
+        // Whether the read stopped before the end: a row the read selects remains past its
+        // limit of rows, or of bytes.
+        let mut stopped = false;
+        let mut passed = 0i64;
         while let Some(r) = rows.next()? {
+            passed += 1;
+            if passed > limit {
+                stopped = true;
+                break;
+            }
             let seq = r.get::<_, i64>(0)? as u64;
             let Some((generation, turn, kind, at)) = header(r) else {
                 out.push(Item::Unreadable { seq });
@@ -714,6 +741,7 @@ impl Reader {
                 continue;
             }
             if bytes + size > PAGE_BYTES {
+                stopped = true;
                 break;
             }
             bytes += size;
@@ -727,10 +755,16 @@ impl Reader {
             };
             out.push(Item::Row(Row { seq, generation, turn, kind, at, body: serde_json::from_str(&body).unwrap_or(Value::String(body)), raw }));
         }
+        let last = out.last().map(Item::seq);
+        let through = match (q.from, stopped) {
+            (_, true) => last.expect("a read stops only after a row it took"),
+            (Page::After(s), false) => head.max(s),
+            (Page::Before(_) | Page::End, false) => 0,
+        };
         if !matches!(q.from, Page::After(_)) {
             out.reverse();
         }
-        Ok(out)
+        Ok(Got { items: out, through, head })
     }
 
     /// A piece of a row's body or frame: at most `len` bytes from `offset`, as stored.

@@ -46,12 +46,12 @@ pub fn intent(id: &str) -> IntentId {
 }
 
 /// `work`'s answer, as `node` would hand it to chat.
-/// An intent it does not know is a draft, here.
-pub fn team_of(_: &Sqlite, _: &<Sqlite as Backend>::View<'_>, i: &IntentId) -> Result<Read<Option<ProjectId>>, Fault> {
-    Ok(Read::Here(match i.as_str() {
+/// An intent it does not know is a draft, or no intent: no team, alike.
+pub fn team_of(_: &Sqlite, _: &<Sqlite as Backend>::View<'_>, i: &IntentId) -> Result<Option<ProjectId>, Fault> {
+    Ok(match i.as_str() {
         INTENT | OTHER_INTENT => Some(project()),
         _ => None,
-    }))
+    })
 }
 
 /// Another owner's record, written in the same unit as a post (chat.md 4).
