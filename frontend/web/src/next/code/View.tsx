@@ -3,19 +3,25 @@
 // read's (the middle's one read, handed down as to the flow and the agents); a line's code is
 // read when it is shown and on "read again" alone (reading.ts), never on a notice. The line and
 // the commit picked are the view's, not the address's (3.3 names neither).
+//
+// The diff shows every file in one list, or one file alone: a file picked in the tree is shown
+// alone, with its head held above it, "previous file / next file" (J / K, 13's keys of a list)
+// and "all files", which gives the list back at that file. The list is shown first (a small
+// change is read fastest that way); the last choice is kept for the session, in memory only.
 import { useEffect, useRef, useState } from 'react'
-import { PanelLeft } from 'lucide-react'
+import { ChevronLeft, ChevronRight, PanelLeft } from 'lucide-react'
 import type { VirtuosoHandle } from 'react-virtuoso'
 import { cn } from '@/lib/utils'
 import { recall, remember } from '@/lib/storage'
 import { visible } from '@/content/visible'
 import { Button } from '@/ui/primitives/button'
 import * as calls from '../api/calls'
-import type { IntentParts, Line, LineCommit } from '../api/types'
+import type { IntentParts, Line, LineCommit, LineDiff } from '../api/types'
 import { useLive } from '../api/useLive'
 import type { Address } from '../app/address'
 import { FailedRead, Placeholder } from '../app/frames'
-import { DiffList } from './DiffList'
+import { plainKey } from '../lib/keys'
+import { DiffList, FileHead } from './DiffList'
 import { useExpand } from './expand'
 import { useReading } from './reading'
 import { useCodeText } from './text'
@@ -24,6 +30,8 @@ import { FileTree } from './FileTree'
 type IntentAddress = Extract<Address, { kind: 'intent' }>
 
 const TREE = 'workriver.next.code.tree'
+/** One file alone was the last choice: kept while the page lives, never stored. */
+let aloneLast = false
 const SELECT = 'h-7 max-w-[22rem] min-w-0 truncate rounded-sm border border-line bg-surface px-1.5 text-xs text-ink'
 
 /** The lines that produce code: those that name a repository and a branch, in the line key's order. */
@@ -58,15 +66,39 @@ function LineCode({ line, lines, names, pick }: { line: Line; lines: Line[]; nam
   const [file, setFile] = useState<string | null>(null)
   const [wanted, setWanted] = useState<number | null>(null)
   const list = useRef<VirtuosoHandle>(null)
+  // The file shown alone, of this reading; a new reading starts as the last choice was.
+  const [mode, setMode] = useState<{ of?: LineDiff; file: number | null }>({ file: null })
+  const alone = !r ? null : mode.of === r.first ? mode.file : aloneLast ? 0 : null
+  const toAlone = (f: number | null) => {
+    aloneLast = f !== null
+    setMode({ of: r!.first, file: f })
+    if (f !== null) setFile(r!.first.paths![f]!.path)
+  }
+  const count = r?.first.paths?.length ?? 0
 
-  // A file not read yet is read up to, a page at a time, then the diff is put at it.
+  // A file not read yet is read up to, a page at a time; then, in the list, the diff is put at it.
   useEffect(() => {
-    if (wanted === null || !r) return
-    if (wanted < r.files.length) {
-      list.current?.scrollToIndex({ index: code.heads[wanted]!, align: 'start' })
+    const want = wanted ?? alone
+    if (want === null || !r) return
+    if (want < r.files.length) {
+      if (wanted !== null && alone === null) list.current?.scrollToIndex({ index: code.heads[wanted]!, align: 'start' })
       setWanted(null)
     } else if (!state.paging && state.moreError === undefined && r.next) state.more()
-  }, [wanted, r, state, code.heads])
+  }, [wanted, alone, r, state, code.heads])
+
+  // J / K: the next and the previous file, while one is shown alone.
+  useEffect(() => {
+    if (alone === null) return
+    const key = (e: KeyboardEvent) => {
+      if (!plainKey(e)) return
+      const by = e.key.toLowerCase() === 'j' ? 1 : e.key.toLowerCase() === 'k' ? -1 : 0
+      if (by === 0 || alone + by < 0 || alone + by >= count) return
+      e.preventDefault()
+      toAlone(alone + by)
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  })
 
   const toTree = (shown: boolean) => {
     setTreeShown(shown)
@@ -124,15 +156,43 @@ function LineCode({ line, lines, names, pick }: { line: Line; lines: Line[]; nam
             <aside aria-label={t('tree.label')} className={cn('flex w-[clamp(180px,26%,320px)] flex-none flex-col border-r border-line')}>
               <FileTree
                 paths={paths}
-                picked={file}
-                onFile={f => {
-                  setFile(paths[f]!.path)
-                  setWanted(f)
-                }}
+                picked={alone !== null ? paths[alone]!.path : file}
+                onFile={toAlone}
               />
             </aside>
           )}
-          <DiffList ref={list} state={state} code={code} />
+          {alone === null ? (
+            <DiffList key="all" ref={list} state={state} code={code} rows={code.rows} paging />
+          ) : alone >= r.files.length ? (
+            state.moreError !== undefined ? <FailedRead error={state.moreError} retry={state.more} /> : <Placeholder />
+          ) : (
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-alone={paths[alone]!.path}>
+              <div className="flex flex-none items-center gap-2 border-b border-line bg-sunken pr-2 text-xs">
+                <div className="min-w-0 flex-1">
+                  <FileHead f={r.files[alone]!} file={alone} code={code} />
+                </div>
+                <span className="flex-none text-ink-2 tabular-nums" data-file-of="">{t('fileOf', { n: alone + 1, count })}</span>
+                <Button variant="ghost" size="icon-xs" aria-label={t('previousFile')} disabled={alone === 0} onClick={() => toAlone(alone - 1)} data-previous-file="">
+                  <ChevronLeft aria-hidden size={14} />
+                </Button>
+                <Button variant="ghost" size="icon-xs" aria-label={t('nextFile')} disabled={alone + 1 >= count} onClick={() => toAlone(alone + 1)} data-next-file="">
+                  <ChevronRight aria-hidden size={14} />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => {
+                    toAlone(null)
+                    setWanted(alone)
+                  }}
+                  data-all-files=""
+                >
+                  {t('allFiles')}
+                </Button>
+              </div>
+              <DiffList key={alone} ref={list} state={state} code={code} rows={code.rows.slice(code.heads[alone]! + 1, code.heads[alone + 1] ?? code.rows.length)} paging={false} />
+            </div>
+          )}
         </div>
       )}
     </div>

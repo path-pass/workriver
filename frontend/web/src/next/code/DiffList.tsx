@@ -43,7 +43,7 @@ function digits(rows: readonly Row[]): number {
 }
 
 /** A file's head: its state, its path, its counts; for a file changed in place, "changes | whole file". */
-function FileHead({ f, file, code }: { f: FilePatch; file: number; code: Expand }) {
+export function FileHead({ f, file, code }: { f: FilePatch; file: number; code: Expand }) {
   const { t, num } = useCodeText()
   const gaps = code.views[file]!.gaps
   const whole = code.shown[file]?.whole ?? false
@@ -214,10 +214,13 @@ type Context = ReadingState & { more: () => void }
 /** The list's parts, made once (react-virtuoso keeps them by identity), given the reading as their context. */
 const PARTS = { Footer: ({ context }: { context: Context }) => <Foot state={context} /> }
 
-export const DiffList = forwardRef<VirtuosoHandle, { state: ReadingState & { more: () => void }; code: Expand }>(function DiffList({ state, code }, ref) {
+/**
+ * The list of `rows` (the reading's, or one file's alone); the next page is read as it nears its
+ * end while it shows every file (`paging`).
+ */
+export const DiffList = forwardRef<VirtuosoHandle, { state: ReadingState & { more: () => void }; code: Expand; rows: Row[]; paging: boolean }>(function DiffList({ state, code, rows, paging }, ref) {
   const { t } = useCodeText()
   const r = state.reading!
-  const rows = code.rows
   const width = `calc(${widest(rows)}ch + ${digits(rows)}ch * 2 + 5ch)`
   const pick = usePick(rows, r.first)
   const list = useRef<VirtuosoHandle>(null)
@@ -260,7 +263,7 @@ export const DiffList = forwardRef<VirtuosoHandle, { state: ReadingState & { mor
         fixedItemHeight={ROW_PX}
         // A line and a gap keep their key when rows are shown around them (a gap's button keeps the focus).
         computeItemKey={(k, row) => (row.kind === 'line' ? `l${lineKey(row)}` : row.kind === 'gap' ? `g${row.file}:${row.gap}` : `${row.file}:${row.kind}:${k}`)}
-        endReached={() => state.more()}
+        endReached={() => paging && state.more()}
         // The tab stop scrolled away while the diff has no focus: the first line shown is it.
         rangeChanged={({ startIndex, endIndex }) => {
           if ((tab >= startIndex && tab <= endIndex) || box.current?.contains(document.activeElement)) return

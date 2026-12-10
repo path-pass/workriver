@@ -507,6 +507,12 @@ The present code view, reused for a line:
   the tree, is read up to a page at a time; the next page is read as the list nears its end.
   Every text of the repository (names, subjects, lines) is drawn as text nodes through
   `visible`.
+- **One file alone** (the user: «看单个文件»): a file picked in the tree is shown alone, read up
+  to first when it is not read yet; its head (state, path, counts, "changes | whole file")
+  stands above its lines with "n of N", "previous file / next file" (J / K, 13) and "all
+  files", which gives the list of every file back at that file. **The list of every file is
+  shown first** (a small change is read fastest that way); the last choice holds for the
+  next reading while the page lives, and is not stored.
 - **Lines not shown** (the user: «看单个文件；展开文件看上下文»): in a file changed in place,
   a row between two hunks, above the first and below the last says how many lines it holds
   ("21 lines not shown", "lines below not shown" while the file's end is not known) and
@@ -1278,7 +1284,7 @@ on the page. The user asks the teamlead in its channel.
 | Esc on the left column | Back to the projects (level one) |
 | Esc | Back from a thread; close a popover or a dialog |
 | Enter / Shift+Enter | Send / new line |
-| J / K in a list | Next / previous message or node; R opens its thread |
+| J / K in a list | Next / previous message or node; R opens its thread; the next / previous file of the code shown alone (5.2) |
 
 Focus is visible: an ink ring (section 4; on the dark left column, its own ink). Every action is a named button; a state line is text,
 not only colour; the moving dot is still under "reduce motion". A card's buttons are

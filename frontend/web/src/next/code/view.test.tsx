@@ -55,6 +55,8 @@ beforeEach(() => {
   svc.wholes = []
 })
 afterEach(() => {
+  // The choice of one file alone lives as long as the page: a test that ends in it gives the list back.
+  act(() => host.querySelector<HTMLButtonElement>('[data-all-files]')?.click())
   act(() => root.unmount())
   host.remove()
 })
@@ -134,18 +136,60 @@ describe('a reading', () => {
     expect($('[data-read-at]')!.textContent).toMatch(/^read /)
   })
 
-  it('the tree is whole from the first page; a file not read yet is read up to, a page at a time, and picked', async () => {
+  it('every file in one list first; a file picked in the tree, not read yet, is read up to a page at a time and shown alone, its head held above it', async () => {
     svc.answer = answering({ first: FIRST, second: SECOND })
     await show(LINES, 4)
     await settle()
+    expect($('[data-alone]')).toBeNull()
     expect($$('[data-file-row]').length).toBe(WHOLE.paths!.length)
     expect(svc.reads).toEqual([{ line: 'l2' }])
     const target = $$('[data-file-row]').find(r => r.getAttribute('data-file-row') === 'sub')!
     await act(async () => target.querySelector('button')!.click())
     await settle()
     expect(svc.reads).toEqual([{ line: 'l2' }, { line: 'l2', after: 'p1' }])
-    expect(Number($('[data-diff-list]')!.getAttribute('data-rows'))).toBeGreaterThan(20)
+    expect($('[data-alone]')!.getAttribute('data-alone')).toBe('sub')
+    expect($('[data-file-of]')!.textContent).toBe('12 of 14')
+    // Its head is above the list, not a row of it; its rows are its own alone.
+    expect($('[data-alone] > div [data-diff-file]')!.getAttribute('data-diff-file')).toBe('sub')
+    expect($$('[data-diff-list] [data-diff-file]')).toEqual([])
+    expect($$('[data-line]').map(l => l.children[1]!.textContent)).toEqual([`Subproject commit ${'1'.repeat(40)}`])
     expect(target.className).toContain('picked')
+    await act(async () => $<HTMLButtonElement>('[data-all-files]')!.click())
+    await settle()
+    expect($('[data-alone]')).toBeNull()
+    expect(Number($('[data-diff-list]')!.getAttribute('data-rows'))).toBeGreaterThan(20)
+  })
+
+  it('a file alone: previous / next file by its buttons and by J / K, not past either end nor while typing; the choice is kept for the next reading until "all files"', async () => {
+    svc.answer = answering({ first: WHOLE, commit: ONE })
+    await show(LINES)
+    await settle()
+    const alone = () => $('[data-alone]')?.getAttribute('data-alone')
+    const row = (p: string) => $$('[data-file-row]').find(r => r.getAttribute('data-file-row') === p)!
+    const key = (k: string, target: EventTarget = window) => act(async () => void target.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })))
+    await act(async () => row('bidi.txt').querySelector('button')!.click())
+    expect(alone()).toBe('bidi.txt')
+    await key('k')
+    expect(alone()).toBe('a.txt')
+    expect($<HTMLButtonElement>('[data-previous-file]')!.disabled).toBe(true)
+    await key('k')
+    expect(alone()).toBe('a.txt')
+    await key('j')
+    await key('j')
+    expect(alone()).toBe('big.txt')
+    await act(async () => $<HTMLButtonElement>('[data-previous-file]')!.click())
+    expect(alone()).toBe('bidi.txt')
+    await act(async () => $<HTMLButtonElement>('[data-next-file]')!.click())
+    expect(alone()).toBe('big.txt')
+    await key('j', $<HTMLSelectElement>('[data-commit-picker]')!)
+    expect(alone()).toBe('big.txt')
+    await choose($<HTMLSelectElement>('[data-commit-picker]')!, C1)
+    await settle()
+    expect([alone(), $<HTMLButtonElement>('[data-next-file]')!.disabled]).toEqual(['a.txt', true])
+    await act(async () => $<HTMLButtonElement>('[data-all-files]')!.click())
+    await choose($<HTMLSelectElement>('[data-commit-picker]')!, '')
+    await settle()
+    expect(alone()).toBeUndefined()
   })
 
   it('a commit picked reads that commit; the line’s commits stay listed', async () => {
