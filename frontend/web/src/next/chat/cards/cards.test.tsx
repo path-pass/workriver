@@ -191,3 +191,13 @@ it('something that did not get through: what it was, to whom, how it ended, and 
   await click('go to it')
   expect(moved.pop()).toMatchObject({ message: answer!.record!.failed!.card })
 })
+
+it('a record kind the page does not know is a fault, never an empty card (P3-1)', async () => {
+  const { renderToString } = await import('react-dom/server')
+  const { Card } = await import('./Card')
+  const known = f.threads.done.find(m => m.record !== null)!
+  const unknown = { ...known, record: { ...known.record!, kind: 'renamed_by_the_service' as RecordKind } }
+  const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+  expect(() => renderToString(<Card m={unknown as Parameters<typeof Card>[0]['m']} />)).toThrow(/renamed_by_the_service/)
+  errors.mockRestore()
+})

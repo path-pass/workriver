@@ -111,6 +111,10 @@ export function Shown({ m, kind }: { m: Carded; kind: RecordKind }) {
       return r.task ? <Gate m={m} task={r.task} /> : <Hidden m={m} />
     case 'approval':
       return r.approval ? <ApprovalCard m={m} a={r.approval} /> : <Hidden m={m} />
+    default:
+      // A kind added to RecordKind with no arm does not compile; one the service sends that the
+      // page does not know is a fault, not an empty card.
+      throw new Error(`a card of an unknown record kind: ${kind satisfies never}`)
   }
 }
 
