@@ -87,12 +87,14 @@ export function viewOf(f: FilePatch): FileView {
   const sections = readPatch(f.patch)
   if (!sections) return { heads: [], plain: plainOf(f.patch), hunks: [], gaps: false }
   const heads = sections.flatMap(d => d.heads)
-  if (sections.some(d => d.binary)) return { heads, note: 'binary', hunks: [], gaps: false }
+  // A binary side is said so; a type change's other side keeps its lines beside it.
+  const binary = sections.some(d => d.binary)
   const hunks = sections.flatMap(d => d.hunks).map(h => {
     const lines = paired(h.lines)
     // A hunk with no old line (an insertion) comes after line `old`.
     return h.oldCount === 0 ? { header: h.header, before: h.old, after: h.old + 1, lines } : { header: h.header, before: h.old - 1, after: h.old + h.oldCount, lines }
   })
+  if (binary) return { heads, note: 'binary', hunks, gaps: false }
   if (hunks.length === 0) return { heads, note: 'noLines', hunks, gaps: false }
   // Only a file changed in place has lines outside its hunks.
   return { heads, hunks, gaps: f.status === 'M' }
@@ -144,7 +146,8 @@ export function fileRows(v: FileView, file: number, shown: Shown | undefined, wh
   const rows: Row[] = [{ kind: 'file', file }]
   if (v.plain) return [...rows, ...v.plain.map(text => ({ kind: 'plain' as const, file, text }))]
   for (const text of v.heads) rows.push({ kind: 'head', file, text })
-  if (v.note) return [...rows, { kind: 'note', file, note: v.note }]
+  if (v.note) rows.push({ kind: 'note', file, note: v.note })
+  if (v.hunks.length === 0) return rows
   if (shown?.whole && v.gaps) return whole ? [...rows, ...whole.lines.map(l => ({ kind: 'line' as const, file, ...l }))] : [...rows, { kind: 'gap', file, gap: -1, hidden: null }]
   const context = (from: number, to: number) => {
     for (let n = from; n <= to; n++) rows.push({ kind: 'line', file, ...whole!.byOld.get(n)! })

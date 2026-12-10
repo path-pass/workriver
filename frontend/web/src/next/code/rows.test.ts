@@ -54,6 +54,20 @@ describe('a file’s rows, from git’s patch as the route gives it (page.md 5.2
     expect(shown(patched('@@ -1,3 +1,3 @@\n l1\n\n-l3\n+l3x\n'))).toEqual(['@@ -1,3 +1,3 @@', 'context l1 1 1', 'context  2 2', 'delete l3 3 null', 'insert l3x null 3', 'gap 1 null'])
   })
 
+  it('a type change with a binary side: the binary notice beside the readable side’s lines (git’s patch of a binary file made a symlink)', () => {
+    const patch =
+      'diff --git a/b b/b\ndeleted file mode 100644\nindex 20b5be9..0000000\nBinary files a/b and /dev/null differ\n' +
+      'diff --git a/b b/b\nnew file mode 120000\nindex 0000000..9d6e85e\n--- /dev/null\n+++ b/b\n@@ -0,0 +1 @@\n+dst\n\\ No newline at end of file\n'
+    expect(shown(fileRows(viewOf({ path: 'b', status: 'T', add: 1, del: 0, omitted: false, patch }), 0, undefined, null))).toEqual([
+      'head deleted file mode 100644',
+      'head Binary files a/b and /dev/null differ',
+      'head new file mode 120000',
+      'binary',
+      '@@ -0,0 +1 @@',
+      'insert dst null 1',
+    ])
+  })
+
   it('a patch the reader does not account for whole: its lines as plain rows, nothing else', () => {
     const patch = 'diff --git a/x.rs b/x.rs\nindex 1..2 100644\n--- a/x.rs\n+++ b/x.rs\n@@ -1 +1 @@\n-a\n+b\n+hidden\n'
     expect(shown(fileRows(viewOf({ path: 'x.rs', status: 'M', add: 0, del: 0, omitted: false, patch }), 0, undefined, null))).toEqual(patch.trimEnd().split('\n').map(l => `plain ${l}`))
