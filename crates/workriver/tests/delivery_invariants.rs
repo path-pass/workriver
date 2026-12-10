@@ -217,7 +217,7 @@ impl Sim {
         };
         if malformed {
             let r = self.k.try_on(|d, u| d.stated(u, &agent, &s));
-            assert!(matches!(&r, Err(workriver::delivery::Error::Fault(f)) if f.kind == workriver_unit::FaultKind::Broken), "[R6] an id that names no delivery is a fault: {r:?}");
+            assert!(matches!(&r, Err(f) if f.kind == workriver_unit::FaultKind::Broken), "[R6] an id that names no delivery is a fault: {r:?}");
             return;
         }
         self.k.on(|d, u| d.stated(u, &agent, &s));

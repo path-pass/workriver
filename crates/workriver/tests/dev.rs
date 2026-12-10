@@ -820,7 +820,10 @@ fn earlier_rows(data: &Path) -> BTreeMap<String, String> {
 /// holds the next number, 152 before and 164 now; the kind's 12 rows took 152 to 163, and
 /// every earlier row keeps its number (the `delivery` digest, which leaves the kind's rows
 /// out, is unchanged). Taken out of the pin ([`COUNTS`]) when the inputs' kind came to take
-/// delivery numbers too: it follows from the pinned `delivery` rows.
+/// delivery numbers too: it follows from the pinned `delivery` rows. The three files of
+/// agents with five ended turns and more pinned again when the output's kind came to write
+/// a quota used up and back (`unusable`, `usable`) after every fifth turn: two rows more
+/// each, and the later rows' and entries' times 800 ms on; no other row moved.
 const DEMO_17_BEFORE_TODOS: &[(&str, &str)] = &[
     ("file/019b76df-1027-7001-b7cb-b7b134d86198/entry", "5 7c2bfc8c86a47c205ec1e96235eeb193e50c921e466691a17c647961681ed68e"),
     ("file/019b76df-1027-7001-b7cb-b7b134d86198/event", "64 439796618d58640f7c90cb29f24f8ce3c3221371a786d3904c2298f89cfc5c1a"),
@@ -828,18 +831,18 @@ const DEMO_17_BEFORE_TODOS: &[(&str, &str)] = &[
     ("file/019b76e3-5ea2-7001-bfb7-059fd7d13107/entry", "5 cf41bf7fa113c5becd11685544236a0d1171df2ac113a06cac6b85236ece3731"),
     ("file/019b76e3-5ea2-7001-bfb7-059fd7d13107/event", "68 b117d5aff998c4f398eed72b4ae78b03c3511b299998d54d7ac177e891d3efc9"),
     ("file/019b76e3-5ea2-7001-bfb7-059fd7d13107/sqlite_sequence", "1 69620e62e3ef506f4aa90f782f903d69bd6c3e6a98d810bf82de025974ff8596"),
-    ("file/019b76e3-5ea2-7006-9c85-649b41efeb30/entry", "7 43b2ca00ff3302b4ab861412397d37e1957872ffc5a62e9d9f5e898ba059c258"),
-    ("file/019b76e3-5ea2-7006-9c85-649b41efeb30/event", "79 4f041a3892925f31b095e2a065567a2b1f1f9cbb53dbf093d13eb2dca2f2796a"),
-    ("file/019b76e3-5ea2-7006-9c85-649b41efeb30/sqlite_sequence", "1 e58f3f74a0ca7e68b6e570953bcc4dc83825450547c26059d44fa3c961327a15"),
-    ("file/019b885f-3322-7001-9662-73a3f88a687f/entry", "8 6ba214c7300c70328f968062d0f832a463c9a4697e14e4f720aac70f1f1ff66f"),
-    ("file/019b885f-3322-7001-9662-73a3f88a687f/event", "102 7da9f76fb9efc32ad04da8f4f077aac361f49ad4488a20d9e7eea118936840c0"),
-    ("file/019b885f-3322-7001-9662-73a3f88a687f/sqlite_sequence", "1 322d5462c1dfebedfdd9a406ca6f403cf5b283c81d46a185d85928a7bb61a572"),
+    ("file/019b76e3-5ea2-7006-9c85-649b41efeb30/entry", "7 300cf003ad3eefdb9ddfb3176437b04c033019b4a9885d0291e6651851107c2d"),
+    ("file/019b76e3-5ea2-7006-9c85-649b41efeb30/event", "81 a97e0034a27d5c6c1e4944d096705ceec2d19a88db2e15e7065b6b77960aa6b2"),
+    ("file/019b76e3-5ea2-7006-9c85-649b41efeb30/sqlite_sequence", "1 097d75f6331a8749be922def3f145232919f583e2d4116a65a5c0b70663fd999"),
+    ("file/019b885f-3322-7001-9662-73a3f88a687f/entry", "8 7400502a8fe49fdd945e7720d5decbd71c42652346c3956f1af00f9c96083cbe"),
+    ("file/019b885f-3322-7001-9662-73a3f88a687f/event", "104 58f3ee267e84b7d24d3aee883f4e89e63290f4ae79605a33409d04a359bc3730"),
+    ("file/019b885f-3322-7001-9662-73a3f88a687f/sqlite_sequence", "1 69fb302fd1363ec176a853d155d4d992d474ccabcd2cedf87dfdf35db53717c5"),
     ("file/019b888c-5e60-7001-9e9e-18344e0da358/entry", "5 d7a5cb3cb03b5489110063abd58635d63feb9b01ff775cd5cf92598e0240a11b"),
     ("file/019b888c-5e60-7001-9e9e-18344e0da358/event", "70 21fb0d813882229d55a47c0228a2aacc4307207dc2fad4bdff713328ea15edb5"),
     ("file/019b888c-5e60-7001-9e9e-18344e0da358/sqlite_sequence", "1 482dd2337f2a329d4062c452fad9a5fa548ef6de41539649bcde90065d70530b"),
-    ("file/019b911d-1d62-7001-9b41-dabc81b516d4/entry", "8 62c948faf26f8192d5e35de4ec99399c8e23e11f7500dd462c6d526976060e7e"),
-    ("file/019b911d-1d62-7001-9b41-dabc81b516d4/event", "105 cb405e52c499558eec1aa460f603701a4ec2bc0f4ba8dafc4aac788e137c1d39"),
-    ("file/019b911d-1d62-7001-9b41-dabc81b516d4/sqlite_sequence", "1 2ae430d9afcfd05a9f098e6a5eb2c54863c81c90c97c374ad067b655d120a021"),
+    ("file/019b911d-1d62-7001-9b41-dabc81b516d4/entry", "8 85c198130d390d9f1878ab2880c205f59475dc400e71023a4063e19d3345d8ba"),
+    ("file/019b911d-1d62-7001-9b41-dabc81b516d4/event", "107 aa7de3c088e56be816cc0fc98f83f49eee2f0dee65daae4c3f15df19dacfe629"),
+    ("file/019b911d-1d62-7001-9b41-dabc81b516d4/sqlite_sequence", "1 d36bd1f8d225a08d063fc5e36feb92a7a307c66a9b37fe8f19e2f41a7950335e"),
     ("file/019b9164-84d9-7001-8925-d25d8ee019a4/entry", "5 d3979545aec333f175aae41b41fc45b90c9cf99e3cfe4298db0891b2369bc380"),
     ("file/019b9164-84d9-7001-8925-d25d8ee019a4/event", "68 64377dc455b5a1194148475eb4130108930429871bbda25995163cf629f6ca99"),
     ("file/019b9164-84d9-7001-8925-d25d8ee019a4/sqlite_sequence", "1 69620e62e3ef506f4aa90f782f903d69bd6c3e6a98d810bf82de025974ff8596"),
@@ -1214,7 +1217,7 @@ fn the_store_opens_what_seed_wrote() {
         let shown = b.read(|v| workriver::work::intent(&b, v, &intent)).unwrap().expect("its intent");
         assert_eq!(shown.id, intent);
         let b = Arc::new(b);
-        let chat = Reader::<Sqlite>::reader(Arc::clone(&b), |b: &Sqlite, v: &workriver_store::View<'_>, i: &IntentId| workriver::work::team_of(b, v, i).map(|r| r.map(|t| t.map(|(project, _)| project))));
+        let chat = Reader::<Sqlite>::reader(Arc::clone(&b), |b: &Sqlite, v: &workriver_store::View<'_>, i: &IntentId| workriver::work::team_of(b, v, i).map(|t| t.map(|(project, _)| project)));
         let page = b
             .read(|v| {
                 let scope = access::chat::scope(&user.principal(v).unwrap()).unwrap();
@@ -1409,6 +1412,7 @@ fn an_agents_row_and_its_output_file_tell_one_history() {
     let c = peek(&data);
     let mut files = 0;
     let mut closed_files = 0;
+    let mut out_and_back = 0;
     for e in std::fs::read_dir(data.join("agents")).unwrap() {
         let dir = e.unwrap().path();
         if !node::procs::instance(&dir) {
@@ -1438,6 +1442,12 @@ fn an_agents_row_and_its_output_file_tell_one_history() {
         // Each ended turn with its usage and whole diff; a file's change with its diff.
         assert_eq!(one::<i64>(&f, "SELECT COUNT(*) FROM event WHERE kind = 'turn' AND json_extract(body, '$.phase') = 'ended' AND (json_extract(body, '$.diff') IS NULL OR json_extract(body, '$.usage') IS NULL)"), 0);
         assert!(one::<i64>(&f, "SELECT COUNT(*) FROM event WHERE kind = 'tool' AND json_extract(body, '$.tool') = 'file' AND json_extract(body, '$.diff') IS NOT NULL") > 0);
+        // A quota used up after every fifth turn that a later one follows, back before it:
+        // each `unusable` the row just before a `usable`.
+        let unusable = q("SELECT e.turn || ' ' || json_extract(e.body, '$.reason') || ' ' || (SELECT n.kind FROM event n WHERE n.seq = e.seq + 1) FROM event e WHERE e.kind = 'unusable' ORDER BY e.seq");
+        let fifths: Vec<String> = (1..turn).filter(|t| t % 5 == 0).map(|t| format!("{t} quota usable")).collect();
+        assert_eq!(unusable, fifths, "agent {id}");
+        out_and_back += unusable.len();
         // Each prompt has its entry, ended in effect: the model's first output came.
         assert_eq!(one::<i64>(&f, "SELECT COUNT(*) FROM event e WHERE e.kind = 'prompt' AND NOT EXISTS (SELECT 1 FROM entry n WHERE n.id = json_extract(e.body, '$.id') AND n.state = 'ended' AND n.result = 'effect')"), 0);
         // How it ended.
@@ -1456,7 +1466,7 @@ fn an_agents_row_and_its_output_file_tell_one_history() {
         }
         files += 1;
     }
-    assert!(files >= 7 && closed_files >= 1, "{files} files, {closed_files} closed");
+    assert!(files >= 7 && closed_files >= 1 && out_and_back >= 1, "{files} files, {closed_files} closed, {out_and_back} quotas out and back");
     // A closed agent's tokens are ended, as its close ended them.
     assert_eq!(one::<i64>(&c, "SELECT COUNT(*) FROM token t JOIN agent a ON a.id = t.agent_id WHERE a.state = 'closed' AND t.ended_at IS NULL"), 0);
     assert!(one::<i64>(&c, "SELECT COUNT(*) FROM token t JOIN agent a ON a.id = t.agent_id WHERE a.state = 'closed'") > 0);
@@ -1550,7 +1560,7 @@ fn chats_reads_on_the_longest_channel() {
     let facts = TestFacts::default();
     let user = user(&b, &facts);
     let b = Arc::new(b);
-    let chat = Reader::<Sqlite>::reader(Arc::clone(&b), |b: &Sqlite, v: &workriver_store::View<'_>, i: &IntentId| workriver::work::team_of(b, v, i).map(|r| r.map(|t| t.map(|(project, _)| project))));
+    let chat = Reader::<Sqlite>::reader(Arc::clone(&b), |b: &Sqlite, v: &workriver_store::View<'_>, i: &IntentId| workriver::work::team_of(b, v, i).map(|t| t.map(|(project, _)| project)));
     let scope: Scope = b.read(|v| Ok::<_, workriver_unit::Fault>(access::chat::scope(&user.principal(v).unwrap()).unwrap())).unwrap();
     let place = Place { channel: Channel::Intent(IntentId::parse(&longest).unwrap()), root: None };
     let median = |f: &dyn Fn() -> usize| -> (Duration, usize) {
@@ -1642,7 +1652,7 @@ fn chats_reads_on_the_longest_channel() {
     long_threads_beside(&data, &thread_root, 20, 320);
     let b = open(&data);
     let b = Arc::new(b);
-    let chat = Reader::<Sqlite>::reader(Arc::clone(&b), |b: &Sqlite, v: &workriver_store::View<'_>, i: &IntentId| workriver::work::team_of(b, v, i).map(|r| r.map(|t| t.map(|(project, _)| project))));
+    let chat = Reader::<Sqlite>::reader(Arc::clone(&b), |b: &Sqlite, v: &workriver_store::View<'_>, i: &IntentId| workriver::work::team_of(b, v, i).map(|t| t.map(|(project, _)| project)));
     let thread_place = Place { channel: Channel::Intent(IntentId::parse(&thread_intent).unwrap()), root: None };
     let page = median(&|| {
         b.read(|v| {

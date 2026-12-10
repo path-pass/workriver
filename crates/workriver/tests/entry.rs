@@ -22,7 +22,7 @@ use node::*;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use workriver::access::Role;
-use workriver::ids::{AgentId, Fresh, IntentId, LineId, MergeRequestId, MessageId, ProjectId, TaskId, TodoId};
+use workriver::ids::{AgentId, ApprovalId, Fresh, IntentId, LineId, MergeRequestId, MessageId, ProjectId, TaskId, TodoId};
 use workriver::projects::{self, NewProject};
 use workriver::views;
 use workriver::work::{Delivery, Kind, Level, NewFinding, NewTask};
@@ -668,6 +668,11 @@ fn every_route(fx: &Fx) -> Vec<(&'static str, String)> {
         ("POST", format!("/api/todos/{todo}/start")),
         ("GET", format!("/api/agents?project={p}&state=live")),
         ("GET", format!("/api/agents/{a}")),
+        ("GET", format!("/api/agents/{a}/output")),
+        ("GET", format!("/api/agents/{a}/waiting")),
+        ("GET", format!("/api/agents/{a}/processes")),
+        ("GET", format!("/api/machines/{m}/processes")),
+        ("GET", format!("/api/machines/{m}/load")),
         ("GET", format!("/api/chat?place=project:{p}")),
         ("POST", "/api/chat/read".into()),
         ("GET", format!("/api/messages?ids={i}")),
@@ -680,6 +685,7 @@ fn every_route(fx: &Fx) -> Vec<(&'static str, String)> {
         ("POST", "/api/chat/post".into()),
         ("POST", format!("/api/messages/{}/take-back", workriver::ids::ApprovalId::new())),
         ("GET", format!("/api/approvals/{}", workriver::ids::ApprovalId::new())),
+        ("GET", format!("/api/approvals/{}/request", workriver::ids::ApprovalId::new())),
         ("POST", format!("/api/approvals/{}/answer", workriver::ids::ApprovalId::new())),
         ("POST", format!("/api/machines/{}/sweep", fx.w.here.me.as_str())),
         ("GET", format!("/api/inputs/{}", workriver::ids::InputId::new())),
@@ -984,6 +990,51 @@ fn store(fx: &Fx) -> workriver_store::rusqlite::Connection {
     c
 }
 
+/// Posts through the entry give each channel's messages the next `pos`, a project's channel
+/// as well as an intent's, and the store holds one message at a channel's `pos` (chat.md 3.1).
+#[test]
+fn a_channel_has_one_message_at_each_pos() {
+    let (fx, s, user) = served();
+    let c = store(&fx);
+    let pos = |id: &Value| -> i64 { c.query_row("SELECT pos FROM message WHERE id = ?1", [id.as_str().unwrap()], |r| r.get(0)).unwrap() };
+    for place in [format!("project:{}", fx.w.project), format!("intent:{}", fx.team.intent)] {
+        let say = |text: &str| ok(post(s.port, "/api/chat/post", &user, &json!({"place": place, "text": text})))["message"]["id"].clone();
+        let (one, two) = (say("one"), say("two"));
+        assert_eq!(pos(&two), pos(&one) + 1, "{place}");
+        let again = c.execute(
+            "INSERT INTO message(id, created_at, project_id, intent_id, author, kind, text, pos)
+             SELECT '0193ffff-0000-7000-8000-000000000001', created_at, project_id, intent_id, author, kind, 'again', pos FROM message WHERE id = ?1",
+            [two.as_str().unwrap()],
+        );
+        let e = again.unwrap_err().to_string();
+        assert!(e.contains("UNIQUE constraint failed: index 'message_pos'"), "{place}: {e}");
+    }
+}
+
+/// An intent id that names no intent is a channel nobody may reach: a page of it and a read
+/// position in it are refused as out of scope, as an intent not yet delegated is.
+#[test]
+fn a_channel_of_no_intent_is_out_of_scope() {
+    let (_fx, s, user) = served();
+    let place = format!("intent:{}", IntentId::new());
+    let page = get(s.port, &format!("/api/chat?place={place}"), &user);
+    let mark = post(s.port, "/api/chat/read", &user, &json!({"place": place, "upto": 1}));
+    for a in [page, mark] {
+        assert_eq!((a.status, a.code().as_str()), (403, "chat.out_of_scope"), "{}", a.body);
+    }
+}
+
+/// An agent's credential that names an agent with no row binds nobody: 401, `access.no_such_agent`.
+#[test]
+fn a_credential_of_an_agent_with_no_row_is_nobody() {
+    let (fx, s, _) = served();
+    let path = format!("/api/chat?place=intent:{}", fx.team.intent);
+    assert_eq!(get(s.port, &path, &fx.worker).status, 200);
+    assert_eq!(store(&fx).execute("DELETE FROM agent WHERE id = ?1", [fx.worker_id.as_str()]).unwrap(), 1);
+    let a = get(s.port, &path, &fx.worker);
+    assert_eq!((a.status, a.code().as_str()), (401, "access.no_such_agent"), "{}", a.body);
+}
+
 #[test]
 fn a_passing_fault_is_503_and_a_broken_store_500() {
     let (fx, s, user) = served();
@@ -1273,8 +1324,10 @@ fn what_a_close_found_is_r19s_part_alone() {
     assert_eq!(agent_as(&s, &fx.worker_id, &fx.teamlead).unwrap()["close_outcome"], outcome, "R19: the teamlead of its intent");
     let mut base = keys(&full);
     base.remove("close_outcome");
-    // R24's part, the user's stops and closes, is the user's alone too.
+    assert!(base.remove("leftovers"), "R19: the user reads the previous run's leftovers");
+    // R24's part, the user's stops and closes and what waits, is the user's alone too.
     assert!(base.remove("orders"), "the user reads its orders");
+    assert!(base.remove("waits"), "the user reads what waits for it");
     for (who, token) in [("the worker itself", &fx.worker), ("the manager", &fx.manager)] {
         let a = agent_as(&s, &fx.worker_id, token).unwrap();
         assert_eq!(keys(&a), base, "{who}: R12 and no more");
@@ -1370,6 +1423,34 @@ fn each_part_by_its_row_for_four_callers() {
     // The blind reviewer's own card carries its own task (R8), and no other.
     let own = ok(get(s.port, &format!("/api/messages/{}", card_of(&fx, &fx.blind_task)), &fx.blind));
     assert_eq!(own["message"]["record"]["task"]["id"], json!(fx.blind_task.as_str()));
+}
+
+/// A card whose message names a task that is not there is a broken store: the read fails
+/// (500), it never shows the message as if it had no card.
+#[test]
+fn a_card_that_names_no_task_is_a_broken_store() {
+    let (fx, s, user) = served();
+    let card = card_of(&fx, &fx.gate);
+    let path = format!("/api/messages/{card}");
+    assert_eq!(get(s.port, &path, &user).status, 200);
+    let gone = TaskId::new();
+    assert_eq!(store(&fx).execute("UPDATE message SET record_id = ?1 WHERE id = ?2", [gone.as_str(), card.as_str()]).unwrap(), 1);
+    let a = get(s.port, &path, &user);
+    assert_eq!(a.status, 500, "{}", a.body);
+}
+
+/// A card whose record id does not parse is a broken store (500), for a task and for a to-do:
+/// never the message with no card.
+#[test]
+fn a_card_whose_record_id_does_not_parse_is_a_broken_store() {
+    let (fx, s, user) = served();
+    let card = card_of(&fx, &fx.gate);
+    let path = format!("/api/messages/{card}");
+    for kind in ["task", "todo"] {
+        assert_eq!(store(&fx).execute("UPDATE message SET record_kind = ?1, record_id = 'bad' WHERE id = ?2", [kind, card.as_str()]).unwrap(), 1);
+        let a = get(s.port, &path, &user);
+        assert_eq!(a.status, 500, "{kind}: {}", a.body);
+    }
 }
 
 /// The card of task `t` in its thread, as chat holds it.
@@ -2855,6 +2936,21 @@ fn the_request(fx: &Fx) -> (String, String) {
     store(fx).query_row("SELECT id, card FROM approval", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap()
 }
 
+/// A card whose message names an approval that is not there is a broken store (500), as a task
+/// card's is; the approval's own route still answers such an id as not found (404).
+#[test]
+fn an_approval_card_that_names_no_approval_is_a_broken_store() {
+    let (fx, s, user) = serve_fx(Fx::with(|w, _, worker| w.n.ask(&worker.0.id, 1)));
+    let (_, card) = the_request(&fx);
+    let path = format!("/api/messages/{card}");
+    assert_eq!(get(s.port, &path, &user).status, 200);
+    let gone = ApprovalId::new();
+    assert_eq!(store(&fx).execute("UPDATE message SET record_id = ?1 WHERE id = ?2", [gone.as_str(), card.as_str()]).unwrap(), 1);
+    let a = get(s.port, &path, &user);
+    assert_eq!(a.status, 500, "{}", a.body);
+    assert_eq!(get(s.port, &format!("/api/approvals/{gone}"), &user).status, 404);
+}
+
 #[test]
 fn an_approval_is_read_by_its_rows_answered_by_the_user_and_its_answer_reaches_the_stream() {
     let (fx, s, user) = serve_fx(Fx::with(|w, _, worker| w.n.ask(&worker.0.id, 1)));
@@ -3546,6 +3642,460 @@ fn a_messages_delivery_is_served_to_the_user_alone() {
     for token in [&fx.manager, &fx.teamlead, &fx.worker] {
         assert!(of(token).get("delivery").is_none());
     }
+}
+
+// --- A4: an agent's output (R13) ---
+
+/// Every page of an agent's output, from the end back to its first row, as `who` reads them.
+fn output_back(s: &Serve, token: &str, agent: &str, limit: usize) -> Vec<Value> {
+    let mut path = format!("/api/agents/{agent}/output?limit={limit}");
+    let mut rows: Vec<Value> = Vec::new();
+    loop {
+        let p = ok(get(s.port, &path, token));
+        let mut page = p["items"].as_array().unwrap().clone();
+        page.extend(rows);
+        rows = page;
+        match p["older"].as_str() {
+            Some(older) => path = format!("/api/agents/{agent}/output?limit={limit}&before={older}"),
+            None => return rows,
+        }
+    }
+}
+
+/// The output's pages are read by the page's one protocol (rule 4): positions the service
+/// gave, passed back as they are; `older` and `newer` only when more remains that way, `upto`
+/// always; a row's frame asked by its `seq`.
+#[test]
+fn an_agents_output_is_read_in_pages_both_ways_and_its_frames_only_when_asked() {
+    let (fx, s, user) = served_up();
+    tell_the_teamlead(&fx, &s, &[]);
+    let lead = fx.team.lead.id.as_str();
+    let until = Instant::now() + Duration::from_secs(60);
+    let whole = loop {
+        let p = ok(get(s.port, &format!("/api/agents/{lead}/output"), &user));
+        if p["items"].as_array().unwrap().iter().any(|r| r["kind"] == json!("turn") && r["body"]["ended"].is_object() || r["kind"] == json!("message")) {
+            break p;
+        }
+        assert!(Instant::now() < until, "the teamlead's turn: {p}");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let all = whole["items"].as_array().unwrap().clone();
+    assert!(all.len() > 3 && all.iter().all(|r| r.get("raw").is_none() && r["kind"] != json!("frame")), "{whole}");
+    assert!(whole["upto"].is_string() && whole.get("older").is_none() && whole.get("newer").is_none() && whole.get("end").is_none(), "the last rows from the first, read to the end: {whole}");
+    // Back a row at a time: the same rows, each once; the oldest page (the first row, no
+    // `older`: no position that reads nothing) has the `upto` a read forward goes on from.
+    let back = output_back(&s, &user, lead, 1);
+    assert_eq!(back[..all.len()], all[..], "back, a row a page");
+    let first = ok(get(s.port, &format!("/api/agents/{lead}/output?limit=1&before={}", output_oldest(&s, &user, lead)), &user));
+    assert!(first["items"].as_array().unwrap()[..] == all[..1] && first.get("older").is_none(), "the first row, nothing before it: {first}");
+    let mut at = first["upto"].as_str().unwrap().to_string();
+    let mut forward = Vec::new();
+    loop {
+        let p = ok(get(s.port, &format!("/api/agents/{lead}/output?limit=2&after={at}"), &user));
+        forward.extend(p["items"].as_array().unwrap().iter().cloned());
+        assert!(p.get("older").is_none(), "{p}");
+        match p["newer"].as_str() {
+            Some(n) => at = n.to_string(),
+            None => break,
+        }
+    }
+    assert_eq!(forward[..all.len() - 1], all[1..], "forward from the oldest page, two rows a page: the rows after it");
+    // Asked with the frames: each row the harness gave a frame for carries it as text; one
+    // row's frame by its `seq`.
+    let raw = ok(get(s.port, &format!("/api/agents/{lead}/output?raw=1"), &user));
+    let framed = raw["items"].as_array().unwrap().iter().find(|r| r["raw"].is_string() && r["kind"] != json!("frame")).cloned().unwrap_or_else(|| panic!("{raw}"));
+    let one = ok(get(s.port, &format!("/api/agents/{lead}/output?row={}", framed["seq"]), &user));
+    assert_eq!(one["item"], framed, "one row, its frame with it");
+    assert_eq!(get(s.port, &format!("/api/agents/{lead}/output?row=999999"), &user).code(), "output.no_row");
+    // A position is one this service gave, for this agent's list and this way.
+    let upto = whole["upto"].as_str().unwrap();
+    let older = back_first_older(&s, &user, lead);
+    for (what, q) in [
+        ("made up", "after=x".to_string()),
+        ("the old form", "after=0123:5".to_string()),
+        ("an older one read forward", format!("after={older}")),
+        ("a forward one read back", format!("before={upto}")),
+    ] {
+        assert_eq!(get(s.port, &format!("/api/agents/{lead}/output?{q}"), &user).code(), "position.invalid", "{what}");
+    }
+    assert_eq!(get(s.port, &format!("/api/agents/{}/output?after={upto}", fx.worker_id.as_str()), &user).code(), "position.invalid", "another agent's position");
+    for bad in [format!("after={upto}&before={older}"), "raw=yes".into(), "limit=many".into(), "row=x".into(), format!("row=1&after={upto}")] {
+        assert_eq!(get(s.port, &format!("/api/agents/{lead}/output?{bad}"), &user).status, 422, "{bad}");
+    }
+}
+
+/// The `before=` of the page that reaches the agent's first row, read back a row a page.
+fn output_oldest(s: &Serve, token: &str, agent: &str) -> String {
+    let mut path = format!("/api/agents/{agent}/output?limit=1");
+    let mut last = None;
+    loop {
+        let p = ok(get(s.port, &path, token));
+        match p["older"].as_str() {
+            Some(o) => {
+                last = Some(o.to_string());
+                path = format!("/api/agents/{agent}/output?limit=1&before={o}");
+            }
+            None => return last.unwrap_or_else(|| panic!("one row only: {p}")),
+        }
+    }
+}
+
+/// An `older` position of the agent's output.
+fn back_first_older(s: &Serve, token: &str, agent: &str) -> String {
+    ok(get(s.port, &format!("/api/agents/{agent}/output?limit=1"), token))["older"].as_str().unwrap().to_string()
+}
+
+#[test]
+fn an_agents_output_is_r13s_the_user_and_its_intents_teamlead() {
+    let (fx, s, user) = served();
+    // The worker never ran: its output is empty, with no position.
+    let path = format!("/api/agents/{}/output", fx.worker_id.as_str());
+    let empty = ok(get(s.port, &path, &user));
+    assert!(empty["items"] == json!([]) && empty["upto"].is_string() && empty.as_object().unwrap().len() == 2, "{empty}");
+    assert_eq!(ok(get(s.port, &path, &fx.teamlead))["items"], json!([]), "its teamlead");
+    for (who, token) in [("the manager", &fx.manager), ("the worker itself", &fx.worker), ("a blind reviewer", &fx.blind), ("another intent's worker", &fx.other_worker), ("another intent's teamlead", &fx.other_teamlead)] {
+        let r = get(s.port, &path, token);
+        assert_eq!((r.status, r.json()["refused"]["params"]["row"].clone()), (403, json!("R13")), "{who}: {}", r.body);
+    }
+}
+
+/// An agent's output that grew is a notice of its own kind (page.md 14.3), and a read after
+/// the position the page held gives the new rows.
+#[test]
+fn an_agents_output_that_grew_reaches_the_stream_and_is_read_after_the_position_held() {
+    let (fx, s, user) = served_up();
+    let lead = fx.team.lead.id.as_str();
+    let held = ok(get(s.port, &format!("/api/agents/{lead}/output"), &user))["upto"].as_str().unwrap().to_string();
+    let mut stream = Stream::open(s.port, &user).ok().unwrap();
+    stream.next();
+    drain(&mut stream, Duration::from_millis(1500));
+    tell_the_teamlead(&fx, &s, &[]);
+    let until = Instant::now() + Duration::from_secs(60);
+    loop {
+        let got = drain(&mut stream, Duration::from_millis(500));
+        if got.iter().any(|n| n["kinds"].as_array().unwrap().contains(&json!("output"))) {
+            break;
+        }
+        assert!(Instant::now() < until, "no output notice: {got:?}");
+    }
+    let after = ok(get(s.port, &format!("/api/agents/{lead}/output?after={held}"), &user));
+    assert!(after["items"].as_array().unwrap().iter().any(|r| r["kind"] == json!("prompt")), "{after}");
+}
+
+/// An agent's output file is read only as a regular file of its own directory, as every
+/// other file a harness can write there (P2-3): a link to another agent's file, which R13
+/// may refuse the reader, is not that agent's output; a pipe answers at once, holding no read.
+#[test]
+fn an_output_file_that_is_a_link_or_a_pipe_is_unreadable_and_answered_at_once() {
+    use std::os::unix::fs::symlink;
+    let (fx, s, user) = served();
+    let worker = fx.worker_id.as_str();
+    let dir = fx.data.join("agents").join(worker);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("output.sqlite");
+    let elsewhere = fx.data.join("another-agents-output.sqlite");
+    let (mut w, _) = workriver_sidecar::file::Writer::open(&elsewhere, 1).unwrap();
+    let row = workriver_sidecar::file::Row { seq: 1, generation: 1, turn: 1, kind: "message".into(), at: "t".into(), body: json!({"text": "not the worker's"}), raw: None };
+    w.commit(&workriver_sidecar::file::Tx { entries: vec![], rows: vec![row] }).unwrap();
+    drop(w);
+    let path = format!("/api/agents/{worker}/output");
+    let asked = |what: &str| {
+        let (port, path, user) = (s.port, path.clone(), user.clone());
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tx.send(get(port, &path, &user)).unwrap());
+        let r = rx.recv_timeout(Duration::from_secs(10)).unwrap_or_else(|_| panic!("{what}: no answer"));
+        assert_eq!((r.status, r.code()), (503, "unavailable".to_string()), "{what}: {}", r.body);
+    };
+    symlink(&elsewhere, &file).unwrap();
+    asked("a link");
+    std::fs::remove_file(&file).unwrap();
+    let c = std::ffi::CString::new(file.as_os_str().as_bytes()).unwrap();
+    // SAFETY: a NUL-terminated path.
+    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+    asked("a pipe");
+    // The service still answers its reads: none is held by the pipe.
+    ok(get(s.port, &format!("/api/agents/{}", fx.worker_id.as_str()), &user));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A look that moves an agent's line, with no record changing, reaches the page's reader as a
+/// notice of `agents` (P2-1). Its sidecar killed while its folder cannot be read: the line
+/// reads row 10 (lost, the looks unsure). The folder readable again, the next look finds its
+/// harness running (stopped first, so that it neither reads its input's end nor takes the
+/// TERM until the KILL): the first notice after it finds the line at row 9.
+#[test]
+fn a_look_that_moves_an_agents_line_reaches_the_reader() {
+    use std::os::unix::fs::PermissionsExt;
+    let (fx, s, user) = served_up();
+    let lead = fx.team.lead.id.as_str();
+    let dir = fx.data.join("agents").join(lead);
+    let until = Instant::now() + Duration::from_secs(60);
+    let (sidecar, harness) = loop {
+        let got = ok(get(s.port, &format!("/api/agents/{lead}/processes"), &user));
+        let items = got["items"].as_array().unwrap();
+        let pid = |car: bool| items.iter().find(|e| e["sidecar"] == json!(car)).map(|e| e["pid"].as_u64().unwrap() as i32);
+        if let (Some(car), Some(harness)) = (pid(true), pid(false)) {
+            break (car, harness);
+        }
+        assert!(Instant::now() < until, "its sidecar and harness never listed: {got}");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let row = || ok(get(s.port, &format!("/api/agents/{lead}"), &user))["agent"]["situation"]["row"].clone();
+    let mut stream = Stream::open(s.port, &user).ok().unwrap();
+    stream.next();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+    // SAFETY: processes of this test's own daemon, by their pids just listed.
+    assert_eq!(unsafe { libc::kill(harness, libc::SIGSTOP) }, 0);
+    assert_eq!(unsafe { libc::kill(sidecar, libc::SIGKILL) }, 0);
+    while row() != json!(10) {
+        assert!(Instant::now() < until, "never lost: row {}", row());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    drain(&mut stream, Duration::from_millis(1000));
+    assert_eq!(row(), json!(10), "the looks stay unsure while its folder cannot be read");
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    loop {
+        if drain(&mut stream, Duration::from_millis(100)).iter().any(|n| n["kinds"].as_array().unwrap().contains(&json!("agents"))) {
+            break;
+        }
+        assert!(Instant::now() < until, "no notice of the look; row {}", row());
+    }
+    assert_eq!(row(), json!(9), "the notice is the look's");
+}
+
+// --- A4: what waits for an agent (R24 widened) ---
+
+#[test]
+fn what_waits_for_an_agent_is_listed_in_its_sidecars_order_for_the_user_alone() {
+    let (fx, s, user) = served();
+    let (i, lead) = (fx.team.intent.as_str(), fx.team.lead.id.as_str());
+    // The teamlead never starts here: what is sent to it waits. Written worker, manager, user.
+    let to_lead = |token: &str, text: &str| ok(post(s.port, "/api/chat/post", token, &json!({"place": format!("intent:{i}"), "to": "teamlead", "text": text})))["message"]["id"].as_str().unwrap().to_string();
+    let worker = to_lead(&fx.worker, "a worker's\nsecond line");
+    let manager = to_lead(&fx.manager, "the manager's");
+    let mine = to_lead(&user, "the user's");
+    let path = format!("/api/agents/{lead}/waiting");
+    let list = ok(get(s.port, &path, &user))["items"].clone();
+    // R4: the order number (the user 1000, a manager 2000, a worker 4000), then the written one.
+    let seen: Vec<(Value, Value, Value, Value)> = list.as_array().unwrap().iter().map(|r| (r["id"].clone(), r["kind"].clone(), r["sender"].clone(), r["first_line"].clone())).collect();
+    assert_eq!(
+        seen,
+        vec![
+            (json!(mine), json!("message"), json!("human"), json!("the user's")),
+            (json!(manager), json!("message"), json!(fx.w.manager.id.as_str()), json!("the manager's")),
+            (json!(worker), json!("message"), json!(fx.worker_id.as_str()), json!("a worker's")),
+        ],
+        "{list}"
+    );
+    assert!(list.as_array().unwrap().iter().all(|r| r["state"] == json!("waiting") && r["created_at"].is_string() && r["message"] == r["id"] && r.get("place").is_none()), "{list}");
+    let a = ok(get(s.port, &format!("/api/agents/{lead}"), &user))["agent"].clone();
+    assert_eq!(a["waits"], json!({"held": null, "waiting": 3}), "{a}");
+    // R24 widened is the user's: the list refused, the part absent, for every agent.
+    for (who, token) in [("the manager", &fx.manager), ("the teamlead itself", &fx.teamlead), ("its worker", &fx.worker)] {
+        let r = get(s.port, &path, token);
+        assert_eq!((r.status, r.json()["refused"]["params"]["row"].clone()), (403, json!("R24")), "{who}: {}", r.body);
+        assert!(ok(get(s.port, &format!("/api/agents/{lead}"), token))["agent"].get("waits").is_none(), "{who}");
+    }
+    for (who, token) in [("a blind reviewer", &fx.blind), ("another intent's worker", &fx.other_worker)] {
+        assert_eq!(get(s.port, &path, token).status, 403, "{who}");
+    }
+}
+
+#[test]
+fn an_agent_held_at_an_unconfirmed_message_says_since_when_and_how_many_wait_behind_it() {
+    let (fx, s, user) = served_up();
+    let (i, lead) = (fx.team.intent.as_str(), fx.team.lead.id.as_str());
+    let to_lead = |text: &str| ok(post(s.port, "/api/chat/post", &user, &json!({"place": format!("intent:{i}"), "to": "teamlead", "text": text})))["message"]["id"].as_str().unwrap().to_string();
+    // `silent`: the harness reads the prompt and says nothing of it, so no evidence comes.
+    let held = to_lead("say nothing silent");
+    let behind = to_lead("then this reply");
+    let until = Instant::now() + Duration::from_secs(60);
+    let waits = loop {
+        let a = ok(get(s.port, &format!("/api/agents/{lead}"), &user))["agent"].clone();
+        if !a["waits"]["held"].is_null() {
+            break a["waits"].clone();
+        }
+        assert!(Instant::now() < until, "never held: {a}");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert_eq!((waits["held"]["message"].clone(), waits["waiting"].clone()), (json!(held), json!(1)), "{waits}");
+    assert!(waits["held"]["since"].is_string(), "{waits}");
+    let list = ok(get(s.port, &format!("/api/agents/{lead}/waiting"), &user))["items"].clone();
+    assert_eq!((list[0]["id"].clone(), list[0]["state"].clone(), list[1]["id"].clone(), list[1]["state"].clone()), (json!(held), json!("begun"), json!(behind), json!("waiting")), "{list}");
+}
+
+// --- A4: an agent's line by 5.3's table; what its close left is R19's ---
+
+#[test]
+fn an_agents_line_is_its_row_of_the_table_and_what_its_closes_left_is_r19s() {
+    let (fx, s, user) = served();
+    let w = fx.worker_id.as_str();
+    let set = |sql: &str| assert_eq!(store(&fx).execute(sql, [w]).unwrap(), 1, "{sql}");
+    // The sweep before this start left two running: its outcome, of no close of this start.
+    let left = r#"{"ended":[],"alive":[{"pid":4243,"start":"1","marker":"m"}],"unverifiable":[{"pid":4244,"start":"2","marker":"m"}]}"#;
+    set(&format!("UPDATE agent SET state = 'idle', close_outcome = '{left}', closed_generation = NULL WHERE id = ?1"));
+    let read = |token: &str| agent_as(&s, &fx.worker_id, token).unwrap();
+    for (who, token) in [("the user", user.as_str()), ("the teamlead of its intent", fx.teamlead.as_str())] {
+        let a = read(token);
+        assert_eq!((a["situation"].clone(), a["leftovers"].clone()), (json!({"row": 15}), json!(2)), "{who}: {a}");
+    }
+    let a = read(&fx.manager);
+    assert_eq!((a["situation"].clone(), a.get("leftovers")), (json!({"row": 15}), None), "the manager: R12 alone: {a}");
+    // Closed, its own close's outcome listing them: row 5 for R19, row 6 for anyone else.
+    set("UPDATE agent SET state = 'closed', closed_generation = generation WHERE id = ?1");
+    for (who, token) in [("the user", user.as_str()), ("the teamlead of its intent", fx.teamlead.as_str())] {
+        let a = read(token);
+        assert_eq!((a["situation"].clone(), a["leftovers"].clone()), (json!({"row": 5, "running": 2}), json!(0)), "{who}: {a}");
+    }
+    let a = read(&fx.manager);
+    assert_eq!(a["situation"], json!({"row": 6, "by": {"kind": "workriver"}}), "the manager: {a}");
+    assert!(!a.to_string().contains("4243"), "{a}");
+    // The list says the same, by the same rows.
+    let (p, i) = (fx.w.project.as_str(), fx.team.intent.as_str());
+    let listed = |token: &str| ok(get(s.port, &format!("/api/agents?project={p}&intent={i}&state=closed"), token))["items"].as_array().unwrap().iter().find(|a| a["id"] == json!(w)).cloned().expect("listed");
+    assert_eq!(listed(&user)["situation"], json!({"row": 5, "running": 2}));
+    assert_eq!(listed(&fx.manager)["situation"], json!({"row": 6, "by": {"kind": "workriver"}}));
+}
+
+// --- A4: an agent's and a machine's processes, output files and sweeps not final ---
+
+#[test]
+fn processes_are_read_from_this_machine_by_r19_with_output_files_by_r13_and_open_sweeps_by_r24() {
+    let (fx, s, user) = served_up();
+    let (lead, me) = (fx.team.lead.id.as_str(), fx.w.here.me.as_str());
+    let until = Instant::now() + Duration::from_secs(60);
+    let mine = loop {
+        let got = ok(get(s.port, &format!("/api/agents/{lead}/processes"), &user));
+        if got["items"].as_array().unwrap().iter().any(|e| e["sidecar"] == json!(true)) {
+            break got;
+        }
+        assert!(Instant::now() < until, "its sidecar never listed: {got}");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let items = mine["items"].as_array().unwrap();
+    assert!(items.iter().all(|e| e["agent"] == json!(lead) && e["listed"] == json!("generation") && e["pid"].is_u64()), "{mine}");
+    assert!(mine["incomplete"].is_array() && mine["complete"].is_boolean(), "{mine}");
+    // R19: the user; a teamlead, of its intent's agents (itself too).
+    assert_eq!(ok(get(s.port, &format!("/api/agents/{lead}/processes"), &fx.teamlead))["items"].as_array().unwrap().len() >= 1, true);
+    for (who, token, row) in [("the manager", &fx.manager, "R19"), ("its worker", &fx.worker, "R19"), ("another intent's teamlead", &fx.other_teamlead, "R12")] {
+        let r = get(s.port, &format!("/api/agents/{lead}/processes"), token);
+        assert_eq!((r.status, r.json()["refused"]["params"]["row"].clone()), (403, json!(row)), "{who}: {}", r.body);
+    }
+    // A sweep not final: written as W30 writes it, read before any pass asks for it.
+    let order = json!([{"pid": 4245, "start": 1, "boot": "b", "found": "record", "agent": lead, "sidecar": false, "fence": 1, "command": "codex", "listed": "harness_left"}]);
+    let sweep = workriver::ids::InputId::new();
+    store(&fx)
+        .execute(
+            "INSERT INTO sweep (id, created_at, updated_at, machine_id, no, processes, progress) VALUES (?1, '2026-12-10T00:00:00.000Z', '2026-12-10T00:00:00.000Z', ?2, (SELECT coalesce(max(no), 0) + 1 FROM sweep), ?3, 'accepted')",
+            [sweep.as_str(), me, &order.to_string()],
+        )
+        .unwrap();
+    let path = format!("/api/machines/{me}/processes");
+    let all = ok(get(s.port, &path, &user));
+    assert!(all["items"].as_array().unwrap().iter().any(|e| e["agent"] == json!(lead) && e["sidecar"] == json!(true)), "{all}");
+    let files = all["files"].as_array().unwrap();
+    let size = |a: &str| files.iter().find(|f| f["agent"] == json!(a)).map(|f| f["size"].as_u64().unwrap());
+    assert!(size(lead).is_some_and(|n| n > 0), "the teamlead's output file: {all}");
+    assert_eq!(all["total"].as_u64().unwrap(), files.iter().map(|f| f["size"].as_u64().unwrap()).sum::<u64>());
+    let sweeps = all["sweeps"].as_array().unwrap();
+    assert!(sweeps.iter().any(|w| w["id"] == json!(sweep.as_str()) && w["progress"] == json!("accepted") && w["processes"] == order), "{all}");
+    // A teamlead: its intent's agents' processes, its workers' files (R13), no sweeps (R24).
+    let theirs = ok(get(s.port, &path, &fx.teamlead));
+    let intent_agents = [lead, fx.worker_id.as_str()];
+    assert!(theirs["items"].as_array().unwrap().iter().all(|e| intent_agents.contains(&e["agent"].as_str().unwrap())), "{theirs}");
+    assert!(theirs["files"].as_array().unwrap().iter().all(|f| f["agent"] == json!(fx.worker_id.as_str())), "{theirs}");
+    assert!(theirs.get("sweeps").is_none(), "{theirs}");
+    for (who, token, row) in [("the manager", &fx.manager, "R19"), ("a worker", &fx.worker, "R19"), ("a blind reviewer", &fx.blind, "R3")] {
+        let r = get(s.port, &path, token);
+        assert_eq!((r.status, r.json()["refused"]["params"]["row"].clone()), (403, json!(row)), "{who}: {}", r.body);
+    }
+    // What the read could not read names any agent of the machine: whole for the user; for
+    // anyone else only that the list is not complete (P3-1).
+    let stranger = workriver::ids::AgentId::new();
+    let dir = fx.data.join("agents").join(stranger.as_str());
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("launch.json"), "{}").unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir.join("launch.json"), std::fs::Permissions::from_mode(0o000)).unwrap();
+    }
+    let all = ok(get(s.port, &path, &user));
+    assert_eq!(all["complete"], json!(false), "{all}");
+    assert!(all["incomplete"].as_array().unwrap().iter().any(|l| l.as_str().unwrap().contains(stranger.as_str())), "{all}");
+    for got in [ok(get(s.port, &path, &fx.teamlead)), ok(get(s.port, &format!("/api/agents/{lead}/processes"), &fx.teamlead))] {
+        assert_eq!(got["complete"], json!(false), "{got}");
+        assert!(got.get("incomplete").is_none() && !got.to_string().contains(stranger.as_str()), "{got}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+    // Another machine is read on it (N5); one that is not there is not found.
+    let other = "0193a000-0000-7000-8000-0000000000fe";
+    ok(post(s.port, "/api/machines", &user, &json!({"id": other, "name": "far"})));
+    let r = get(s.port, &format!("/api/machines/{other}/processes"), &user);
+    assert_eq!((r.status, r.code().as_str(), r.json()["refused"]["params"]["machine"].clone()), (422, "machine.elsewhere", json!(other)), "{}", r.body);
+    assert_eq!(get(s.port, "/api/machines/0193a000-0000-7000-8000-0000000000ff/processes", &user).status, 404);
+}
+
+// --- A4: an approval's whole request (R11) ---
+
+#[test]
+fn an_approvals_whole_request_is_read_from_its_agents_file_by_the_user_alone() {
+    let (fx, s, user) = served_up();
+    let (i, lead) = (fx.team.intent.as_str(), fx.team.lead.id.as_str());
+    ok(post(s.port, "/api/chat/post", &user, &json!({"place": format!("intent:{i}"), "to": "teamlead", "text": "may I ask"})));
+    let until = Instant::now() + Duration::from_secs(60);
+    let (id, generation, seq) = loop {
+        let found = store(&fx).query_row("SELECT id, generation, request FROM approval WHERE agent_id = ?1", [lead], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?, r.get::<_, i64>(2)?)));
+        if let Ok(f) = found {
+            break f;
+        }
+        assert!(Instant::now() < until, "the teamlead never asked");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let path = format!("/api/approvals/{id}/request");
+    let got = ok(get(s.port, &path, &user))["request"].clone();
+    assert_eq!((got["approval"].clone(), got["seq"].clone(), got["generation"].clone()), (json!(id), json!(seq), json!(generation)), "{got}");
+    assert!(got["body"].is_object() && got["at"].is_string(), "the row's body whole: {got}");
+    // R11: the user's; R10's readers are refused it by its row.
+    for (who, token, row) in [("the manager", &fx.manager, "R11"), ("the teamlead that raised it", &fx.teamlead, "R11"), ("another intent's worker", &fx.other_worker, "R10")] {
+        let r = get(s.port, &path, token);
+        assert_eq!((r.status, r.json()["refused"]["params"]["row"].clone()), (403, json!(row)), "{who}: {}", r.body);
+    }
+    // The row is tied by its kind and its start: another row, or another start, is not it.
+    let set = |sql: &str| assert_eq!(store(&fx).execute(sql, [id.as_str()]).unwrap(), 1);
+    set("UPDATE approval SET request = request - 1 WHERE id = ?1");
+    let r = get(s.port, &path, &user);
+    assert_eq!((r.status, r.code().as_str()), (404, "inputs.request_not_here"), "a row of another kind: {}", r.body);
+    set("UPDATE approval SET request = request + 1, generation = generation + 1 WHERE id = ?1");
+    assert_eq!(get(s.port, &path, &user).code(), "inputs.request_not_here", "another start");
+    assert_eq!(get(s.port, &format!("/api/approvals/{}/request", workriver::ids::ApprovalId::new()), &user).status, 404);
+}
+
+// --- A4: a machine's load (R20) ---
+
+#[test]
+fn this_machines_load_of_the_last_hour_is_the_users_and_a_managers() {
+    let (fx, s, user) = served();
+    let path = format!("/api/machines/{}/load", fx.w.here.me.as_str());
+    let until = Instant::now() + Duration::from_secs(30);
+    let load = loop {
+        let got = ok(get(s.port, &path, &user));
+        if !got["samples"].as_array().unwrap().is_empty() {
+            break got;
+        }
+        assert!(Instant::now() < until, "no sample: {got}");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let first = &load["samples"][0];
+    assert!(first["at"].is_i64() && first["mem_total"].as_u64().unwrap() > 0 && first["disks"].is_array(), "{load}");
+    assert_eq!((load["step_seconds"].clone(), load["error"].clone()), (json!(5), Value::Null), "{load}");
+    assert_eq!(ok(get(s.port, &path, &fx.manager))["step_seconds"], json!(5), "R20: a manager");
+    for (who, token, row) in [("a teamlead", &fx.teamlead, "R20"), ("a worker", &fx.worker, "R20"), ("a blind reviewer", &fx.blind, "R3")] {
+        let r = get(s.port, &path, token);
+        assert_eq!((r.status, r.json()["refused"]["params"]["row"].clone()), (403, json!(row)), "{who}: {}", r.body);
+    }
+    let other = "0193a000-0000-7000-8000-0000000000fe";
+    ok(post(s.port, "/api/machines", &user, &json!({"id": other, "name": "far"})));
+    assert_eq!(get(s.port, &format!("/api/machines/{other}/load"), &user).code(), "machine.elsewhere");
 }
 
 // --- files (A5b) ---

@@ -1568,7 +1568,7 @@ fn rows_of(r: &Rig, raw: bool) -> Vec<Row> {
     let mut out = Vec::new();
     let mut after = 0;
     loop {
-        let page = reader.read(&Query { raw, ..Query::page(Page::After(after), 500) }).unwrap();
+        let page = reader.read(&Query { raw, ..Query::page(Page::After(after), 500) }).unwrap().items;
         let Some(last) = page.last() else { break };
         after = last.seq();
         out.extend(page.into_iter().map(|i| match i {

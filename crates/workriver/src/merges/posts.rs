@@ -23,7 +23,7 @@ impl<B: ChatStore + WorkStore + ProjectsStore> ChatPosts<'_, B> {
     /// A post to the manager: chat writes its delivery in the same unit.
     fn post(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, to: Addressee, text: &str, record: RecordRef) -> Result<MessageId, Error> {
         let team = match &channel.channel {
-            Channel::Intent(i) => team_of(self.b, B::view(unit), i)?.here_or(|w| Error::Missing(w.into()))?,
+            Channel::Intent(i) => team_of(self.b, B::view(unit), i)?,
             Channel::Project(_) => None,
         };
         let routed = chat::routing(&by.scope, channel, Some(&Recipient::from(to)), &PlaceFacts { team }, None)?;

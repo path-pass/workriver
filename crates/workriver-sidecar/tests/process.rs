@@ -145,7 +145,7 @@ impl Instance {
         let mut rows: Vec<Row> = Vec::new();
         loop {
             let after = rows.last().map_or(0, |r| r.seq);
-            let page: Vec<Row> = rd.page(Page::After(after), 500).unwrap().into_iter().filter_map(|i| i.row().cloned()).collect();
+            let page: Vec<Row> = rd.page(Page::After(after), 500).unwrap().items.into_iter().filter_map(|i| i.row().cloned()).collect();
             if page.is_empty() {
                 return rows;
             }
@@ -345,7 +345,7 @@ fn kept(path: &Path, id: &str) -> Option<String> {
 /// Waits until the harness has said the echo of `id`: it read the message and ran it.
 fn echoed(i: &Instance, id: &str) {
     let said = || {
-        Reader::open(&i.file()).ok().and_then(|r| r.read(&workriver_sidecar::file::Read { raw: true, ..workriver_sidecar::file::Read::page(Page::After(0), 1000) }).ok()).is_some_and(|items| {
+        Reader::open(&i.file()).ok().and_then(|r| r.read(&workriver_sidecar::file::Read { raw: true, ..workriver_sidecar::file::Read::page(Page::After(0), 1000) }).ok()).is_some_and(|got| { let items = got.items;
             items.iter().filter_map(|x| x.row()?.raw.as_ref()).any(|raw| {
                 let line = String::from_utf8_lossy(raw);
                 line.contains(r#""t":"echo""#) && line.contains(id)
@@ -707,7 +707,7 @@ fn the_file_is_read_after_its_writer_is_killed_mid_write() {
         let mut seqs = Vec::new();
         let mut after = 0;
         loop {
-            let page = reader.page(Page::After(after), 500).unwrap();
+            let page = reader.page(Page::After(after), 500).unwrap().items;
             let Some(last) = page.last() else { break };
             after = last.seq();
             seqs.extend(page.iter().map(|r| r.seq()));
@@ -1199,6 +1199,32 @@ fn a_resumed_session_is_reported_as_the_one_asked() {
     assert_eq!(exits(&mut child, WAIT).and_then(|x| x.code()), Some(0));
 }
 
+/// A session the file's own earlier generation started and never gave a prompt is not resumed
+/// (5B.2): the harness is started with no session to resume, and "up" names a new one,
+/// `resumed: false`.
+fn a_session_never_given_a_prompt_is_not_resumed() {
+    let mut d = Daemon::start(TOKEN);
+    let i = Instance::new(2, &d.url);
+    drop(Writer::open(&i.file(), 2).unwrap());
+    let c = rusqlite::Connection::open(i.file()).unwrap();
+    c.execute("INSERT INTO event(generation, turn, kind, at, body) VALUES (1, 0, 'launch', 't', ?1)", [json!({"harness": "fake", "session": "s-fresh", "resumed": false}).to_string()]).unwrap();
+    drop(c);
+    let mut l: Value = serde_json::from_slice(&std::fs::read(i.dir.join("launch.json")).unwrap()).unwrap();
+    l["resume"] = json!("s-fresh");
+    std::fs::write(i.dir.join("launch.json"), serde_json::to_vec(&l).unwrap()).unwrap();
+    let mut child = i.spawn(None);
+    bind(&mut d, vec![]);
+    match d.frame(WAIT, |f| matches!(f, ToDaemon::State { state: Live::Idle, session: Some(_), .. })) {
+        Some(ToDaemon::State { session, .. }) => assert_ne!(session.as_deref(), Some("s-fresh")),
+        other => panic!("{other:?}"),
+    }
+    let launch = i.rows().into_iter().rfind(|r| r.kind == "launch").expect("this generation's launch row");
+    assert_eq!((launch.generation, launch.body["resumed"].as_bool()), (2, Some(false)));
+    d.send(&FromDaemon::Give { deliveries: vec![close(2)] });
+    closed(&mut d);
+    assert_eq!(exits(&mut child, WAIT).and_then(|x| x.code()), Some(0));
+}
+
 /// T1: `own` (a child that leads a session of its own, its environment unreadable) and the
 /// process under it are tied by the tree alone, and ended by the close.
 fn t1_a_child_in_a_session_of_its_own_with_no_marker_is_ended_by_the_tree() {
@@ -1565,6 +1591,7 @@ fn main() {
         ("a_second_sidecar_of_a_closed_generation_starts_nothing", a_second_sidecar_of_a_closed_generation_starts_nothing),
         ("closed_reaches_the_daemon_though_an_older_acknowledgment_comes_first", closed_reaches_the_daemon_though_an_older_acknowledgment_comes_first),
         ("a_resumed_session_is_reported_as_the_one_asked", a_resumed_session_is_reported_as_the_one_asked),
+        ("a_session_never_given_a_prompt_is_not_resumed", a_session_never_given_a_prompt_is_not_resumed),
         ("h6_a_limit_is_the_sidecars_whatever_its_connection", h6_a_limit_is_the_sidecars_whatever_its_connection),
         ("k3a_an_answer_to_a_harness_that_reads_nothing_is_unknown_at_its_end", k3a_an_answer_to_a_harness_that_reads_nothing_is_unknown_at_its_end),
         ("l1_leave_is_read_before_the_input_ends", l1_leave_is_read_before_the_input_ends),
@@ -1793,7 +1820,7 @@ fn c1_the_harness_and_its_adapter_have_one_environment() {
             assert!(!holds(&p), "{p:?}");
         }
     }
-    assert!(Reader::open(&i.file()).unwrap().read(&workriver_sidecar::file::Read { raw: true, ..workriver_sidecar::file::Read::page(Page::After(0), 1000) }).unwrap().iter().all(|r| !format!("{r:?}").contains(token)));
+    assert!(Reader::open(&i.file()).unwrap().read(&workriver_sidecar::file::Read { raw: true, ..workriver_sidecar::file::Read::page(Page::After(0), 1000) }).unwrap().items.iter().all(|r| !format!("{r:?}").contains(token)));
 }
 
 /// G4: the adapters' table has no adapter for the harness: the sidecar's start fails with

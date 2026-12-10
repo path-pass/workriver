@@ -137,7 +137,7 @@ fn merge_now(e: &Entry, called: &Called, request: &MergeRequestId) -> Answer {
 }
 
 fn agent_now(e: &Entry, called: &Called, agent: &AgentId, more: Value) -> Answer {
-    now(e, "agent", agent.as_str(), more, |b, v| Ok(wire::agent_parts(&views::agent(b, v, &called.caller, agent)?)))
+    now(e, "agent", agent.as_str(), more, |b, v| Ok(wire::agent_parts(&views::agent(b, v, &called.caller, e.parts.agents.looks, std::time::Instant::now(), agent)?)))
 }
 
 #[derive(Deserialize)]

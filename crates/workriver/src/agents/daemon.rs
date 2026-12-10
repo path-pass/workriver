@@ -206,6 +206,10 @@ impl Queue {
         for key in &h.launches_again {
             self.launches.insert(key.clone(), now + t.observe_again);
         }
+        for (agent, wait) in &h.looks {
+            let e = self.looks.entry(agent.clone()).or_insert(now + *wait);
+            *e = (*e).min(now + *wait);
+        }
         if h.pass_again {
             if self.wake == Wake::None {
                 // Under the same mark: no commit queues another meanwhile. A wake already
@@ -238,6 +242,8 @@ struct Shared {
     ready: Condvar,
     passes: AtomicU64,
     begun: AtomicU64,
+    /// Told the kind of each notice a handling raised ([`Handled::output`], [`Handled::agents`]).
+    notice: Mutex<Option<Box<dyn Fn(&'static str) + Send + Sync>>>,
 }
 
 impl Shared {
@@ -276,6 +282,13 @@ impl Shared {
     fn after(&self, h: Handled, t: &Timings, pass: bool) {
         self.lock().after(&h, t, pass, Instant::now());
         self.ready.notify_one();
+        if let Some(f) = &*self.notice.lock().unwrap_or_else(PoisonError::into_inner) {
+            for (kind, raised) in [("output", h.output), ("agents", h.agents)] {
+                if raised {
+                    f(kind);
+                }
+            }
+        }
     }
 
     /// A consumer that panicked: its queue goes whole.
@@ -299,7 +312,13 @@ impl Default for Handle {
 
 impl Handle {
     pub fn new() -> Handle {
-        Handle { shared: Arc::new(Shared { state: Mutex::new(Queue::default()), ready: Condvar::new(), passes: AtomicU64::new(0), begun: AtomicU64::new(0) }) }
+        Handle { shared: Arc::new(Shared { state: Mutex::new(Queue::default()), ready: Condvar::new(), passes: AtomicU64::new(0), begun: AtomicU64::new(0), notice: Mutex::new(None) }) }
+    }
+
+    /// Calls `f` with the kind of each notice a handling raises (a sidecar's output grew, a
+    /// look moved an agent's line): `node` connects the change stream once.
+    pub fn on_notice(&self, f: Box<dyn Fn(&'static str) + Send + Sync>) {
+        *self.shared.notice.lock().unwrap_or_else(PoisonError::into_inner) = Some(f);
     }
 
     /// The runtime owes a look at `agent` after `after` (sidecar.md 2.6): a timer of the
@@ -533,7 +552,7 @@ where
             if shared.lock().stop {
                 return;
             }
-            match catch_unwind(AssertUnwindSafe(|| Consumer::begin(&agents))) {
+            match catch_unwind(AssertUnwindSafe(|| Consumer::begin(&agents, Instant::now()))) {
                 Ok(Ok((c, h))) => {
                     consumer = Some(c);
                     shared.begun.fetch_add(1, Ordering::SeqCst);
@@ -600,7 +619,7 @@ mod tests {
     use super::*;
     #[test]
     fn a_failed_pass_and_a_commit_during_it_leave_one_rows_changed() {
-        let shared=Shared{state:Mutex::default(), ready:Condvar::new(),passes:AtomicU64::new(0),begun:AtomicU64::new(0)};
+        let shared=Shared{state:Mutex::default(), ready:Condvar::new(),passes:AtomicU64::new(0),begun:AtomicU64::new(0),notice:Mutex::new(None)};
         let shared=Arc::new(shared); let daemon=Daemon{handle:Handle{shared:Arc::clone(&shared)}, shared, thread:None};
         daemon.changed(); assert_eq!(daemon.shared.next(),Some(Event::Changed));
         daemon.changed();
@@ -612,7 +631,7 @@ mod tests {
 
     #[test]
     fn a_pass_that_keeps_failing_runs_again_after_a_pause_that_doubles_until_one_does_not() {
-        let shared = Shared { state: Mutex::default(), ready: Condvar::new(), passes: AtomicU64::new(0), begun: AtomicU64::new(0) };
+        let shared = Shared { state: Mutex::default(), ready: Condvar::new(), passes: AtomicU64::new(0), begun: AtomicU64::new(0), notice: Mutex::new(None) };
         let t = Timings { pass_again: Duration::from_secs(1), ..Timings::default() };
         let failed = || Handled { pass_again: true, ..Handled::default() };
         let delay = |shared: &Shared| match std::mem::take(&mut shared.lock().wake) {
@@ -641,5 +660,27 @@ mod tests {
         q.after(&Handled { launches_again: vec![(a.clone(), 1)], ..Handled::default() }, &t, false, now);
         assert_eq!(q.take(now), None, "not before the pause");
         assert_eq!(q.take(now + t.observe_again), Some(Event::LaunchDue { agent: a, generation: 1 }));
+    }
+
+    /// A look a handling asked comes at its wait, the earliest of those asked; a look that
+    /// moved a line and an output that grew are each told by their kind.
+    #[test]
+    fn a_look_asked_comes_at_its_wait_and_the_notices_are_told_by_kind() {
+        let mut q = Queue::default();
+        let t = Timings::default();
+        let a = AgentId::new();
+        let now = Instant::now();
+        q.after(&Handled { looks: vec![(a.clone(), Duration::from_secs(45))], ..Handled::default() }, &t, false, now);
+        q.after(&Handled { looks: vec![(a.clone(), Duration::from_secs(15))], ..Handled::default() }, &t, false, now);
+        assert_eq!(q.take(now + Duration::from_secs(14)), None);
+        assert_eq!(q.take(now + Duration::from_secs(15)), Some(Event::Look { agent: a }));
+        let shared = Shared { state: Mutex::default(), ready: Condvar::new(), passes: AtomicU64::new(0), begun: AtomicU64::new(0), notice: Mutex::new(None) };
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let kept = Arc::clone(&told);
+        *shared.notice.lock().unwrap() = Some(Box::new(move |kind| kept.lock().unwrap().push(kind)));
+        shared.after(Handled { agents: true, ..Handled::default() }, &t, false);
+        shared.after(Handled::default(), &t, false);
+        shared.after(Handled { output: true, agents: true, ..Handled::default() }, &t, false);
+        assert_eq!(*told.lock().unwrap(), vec!["agents", "output", "agents"]);
     }
 }

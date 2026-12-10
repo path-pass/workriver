@@ -44,6 +44,9 @@ pub struct Machine {
     pub out: Mutex<Vec<Out>>,
     /// The generations this machine shows dead.
     pub dead: Mutex<HashSet<(AgentId, u32)>>,
+    /// What it shows of a generation that is not dead, when the test says (else nothing that
+    /// says which).
+    pub shows: Mutex<HashMap<(AgentId, u32), workriver::agents::Unknown>>,
     /// Each generation's file.
     pub files: Mutex<HashMap<(AgentId, u32), PathBuf>>,
     pub children: AtomicU64,
@@ -76,7 +79,11 @@ impl Runtime for Machine {
     fn hang_up_all(&self) {}
 
     fn observe(&self, agent: &AgentId, generation: u32) -> Observed {
-        if self.dead.lock().unwrap().contains(&(agent.clone(), generation)) { Observed::Dead } else { Observed::NotKnown }
+        let key = (agent.clone(), generation);
+        if self.dead.lock().unwrap().contains(&key) {
+            return Observed::Dead;
+        }
+        Observed::NotKnown(self.shows.lock().unwrap().get(&key).copied().unwrap_or(workriver::agents::Unknown::Unsure))
     }
 
     fn processes(&self) -> Result<workriver::agents::Seen, String> {
@@ -117,6 +124,8 @@ pub struct T {
     pub crew: &'static Crew,
     pub m: &'static Machine,
     pub d: &'static Deliveries<'static, Sqlite>,
+    /// What the consumer noted of each start's looks.
+    pub looks: &'static workriver::agents::looks::Looks,
     pub consumer: RefCell<Consumer>,
     /// The loop's time each event is handled at: moved by the test alone ([`T::handle`]).
     pub clock: Cell<Instant>,
@@ -133,6 +142,10 @@ pub struct T {
     /// Every handling's failures.
     pub failures: RefCell<Vec<String>>,
     pub deadlines: RefCell<Vec<AgentId>>,
+    /// How many handlings said a look moved an agent's line (the kind `agents`).
+    pub agents_told: Cell<usize>,
+    /// The looks the handlings asked of the queue's look timer, with their waits.
+    pub looks_asked: RefCell<Vec<(AgentId, std::time::Duration)>>,
     /// Every frame the consumer published, by agent.
     pub published: RefCell<Vec<(AgentId, FromDaemon)>>,
     /// Every write to a harness that carried an entry, over all generations.
@@ -181,6 +194,7 @@ impl T {
             crew,
             m,
             d,
+            looks: Box::leak(Box::default()),
             consumer: RefCell::new(Consumer::default()),
             clock: Cell::new(Instant::now()),
             queue: RefCell::default(),
@@ -190,6 +204,8 @@ impl T {
             told,
             dir: tempfile::tempdir().unwrap(),
             failures: RefCell::default(),
+            agents_told: Cell::new(0),
+            looks_asked: RefCell::default(),
             deadlines: RefCell::default(),
             published: RefCell::default(),
             writes: RefCell::default(),
@@ -214,7 +230,7 @@ impl T {
 
     pub fn ag(&self) -> Agents<'_, Sqlite> {
         let n = &self.k.w.n;
-        Agents { b: n.b, here: &self.k.w.here, data: n.dir.path(), runtime: self.m, chat: n.chat, delivery: self.d }
+        Agents { b: n.b, here: &self.k.w.here, data: n.dir.path(), runtime: self.m, chat: n.chat, delivery: self.d, looks: self.looks }
     }
 
     pub fn x(&self) -> AgentId {
@@ -223,7 +239,7 @@ impl T {
 
     /// A consumer begun as at the daemon's start: its queue empty.
     pub fn begin(&self) {
-        let (c, h) = Consumer::begin(&self.ag()).unwrap();
+        let (c, h) = Consumer::begin(&self.ag(), self.clock.get()).unwrap();
         *self.consumer.borrow_mut() = c;
         self.queue.borrow_mut().clear();
         self.told.lock().unwrap().clear();
@@ -233,6 +249,8 @@ impl T {
     pub fn after(&self, h: Handled) {
         self.failures.borrow_mut().extend(h.failures);
         self.deadlines.borrow_mut().extend(h.deadlines);
+        self.agents_told.set(self.agents_told.get() + usize::from(h.agents));
+        self.looks_asked.borrow_mut().extend(h.looks);
         if h.pass_again {
             self.changed.store(true, Ordering::SeqCst);
         }
