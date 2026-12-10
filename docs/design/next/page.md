@@ -1042,12 +1042,18 @@ answer is "answered by another answer"; a gate answer has a receipt, not a deliv
 inputs.md 1.2). The buttons stay while the gate waits.  A gate whose predecessor was dropped says so and is
 still answerable.
 
-### 8.3 An approval (W27): command, file, permissions
+### 8.3 An approval (W27): command, file, permissions, a tool's use
 
-- **Head**: "worker-3 asks to run a command" / "to change a file" / "for permissions", its
-  intent and task, since when, "waiting for you" in violet.
-- **Body**: the summary (the command and cwd; the file and its diff, drawn, or as raw text
-  when it cannot be drawn; the permissions asked); the reason when given; "show the whole
+- **Head**: "worker-3 asks to run a command" / "to change a file" / "for permissions" / "to
+  use a tool" (Claude's), since when, "waiting for you" in violet. It names the agent and no
+  task: a request records its agent, not a task (the manager, 2026-12-10); the card is in its
+  intent's conversation.
+- **Body**: the summary (the command; the file and its diff, drawn, or as raw text
+  when it cannot be drawn; the permissions asked), and **where it runs, where the harness
+  says it**: the request's `cwd` (sidecar.md 4.3), a path beside the command, never guessed
+  (not the agent's working directory): Codex's command, permissions request and denied
+  command carry it; a file approval, a question and every Claude request carry none and
+  show none; the reason when given; "show the whole
   request" (R11, as text, from the data service; "not arrived yet" until the output row
   that holds it has come, [services.md](services.md) 8.1). **A file's diff is never
   guessed**: R11 answers a file request with its item's `tool` row (by R13, the output's
@@ -1058,8 +1064,8 @@ still answerable.
   workriver's ids (accept, accept for this session, decline, cancel, amend the exec policy,
   allow this host from now on, deny this host from now on, grant for this turn, grant for
   this session, deny; sidecar.md 5.5: an id says what its payload does); an
-  `other:<n>` with the harness's own label. An amendment's payload under its button, as it
-  came.
+  `other:<n>` with the harness's own label. An amendment's payload under the options, by
+  its option's words, as it came (R11's `request` row: the wire's options carry no payload).
 - **An answer is a delivery** (order number 300; inputs.md 2.3). **Every answer written is
   listed**, oldest first, each with its state line. While an answer of the user's waits or
   is in progress the buttons are hidden, so a second is not sent by a double click; one
@@ -1078,8 +1084,10 @@ still answerable.
 ### 8.4 A model's question (W27, kind `question`)
 
 - A flat form (sidecar.md 5.5): each question its header, its text, its choices as radio
-  buttons and, when `other` is allowed, a field "another answer". "Send" once all are
-  answered.
+  buttons (check boxes when it is `multi`) and, when `other` is allowed, a field "another
+  answer". "Send" once all are answered. Each question's answer is the texts chosen, under
+  its id; a typed answer stands for the choice of a one-choice question and comes last
+  after a `multi` one's.
 - **After sending**: the answers, and the state line, by sidecar.md 5.5's table of the answer (the card itself is open or closed by the request's own state, the second table there).
   At `effect`: "answered", with the answers given, as on any card (8.3): workriver saw
   Codex close the request and says nothing of what the model was given.
@@ -1092,7 +1100,7 @@ still answerable.
 ### 8.5 A denial by the automatic review: "approve one retry" (W27, kind `denied`)
 
 - **Head**: "Codex's automatic review denied a command", the agent, since when.
-- **Body**: the command, its cwd, the reviewer's rationale ("no reason given"). One
+- **Body**: the command, its cwd (the request's `cwd`, 8.3), the reviewer's rationale ("no reason given"). One
   sentence: "Approving lets the agent try once more. The original command stays declined;
   a retry is reviewed again and may be denied again."
 - **One button**, "approve one retry". No count-down (the user, 2026-12-09): the page is

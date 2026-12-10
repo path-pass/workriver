@@ -7,6 +7,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import '@/i18n'
 import '@/i18n/next'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
+import { Live } from '../../api/live'
+import { LiveContext } from '../../api/useLive'
 import type { Agent, Message, RecordKind } from '../../api/types'
 import { MessageRow, RowContext } from '../Message'
 import { RefsContext } from '../refs'
@@ -17,7 +19,11 @@ import { CardPlace } from './Card'
 
 const moved: unknown[] = []
 vi.mock('../../app/route', () => ({ go: (a: unknown) => void moved.push(a) }))
-vi.mock('../../api/calls', () => ({}))
+// A file request's card reads its whole request (R11): the one the service answered for it.
+vi.mock('../../api/calls', async () => {
+  const { asks } = (await import('./__fixtures__/cards.json')).default as unknown as { asks: Record<string, { card: Message; request: unknown }> }
+  return { approvalRequest: async (id: string) => Object.values(asks).find(a => a.card.record!.approval!.id === id)!.request }
+})
 
 type Thread = Message[]
 const f = fx as unknown as {
@@ -68,15 +74,17 @@ afterEach(() => {
 async function draw(m: Message) {
   await act(async () => {
     root.render(
-      <TooltipProvider>
-        <RefsContext.Provider value={{ project: m.project, names: {}, agents }}>
-          <RowContext.Provider value={{}}>
-            <CardPlace.Provider value={{ intentNo: 'i1' }}>
-              <MessageRow m={m} at={false} />
-            </CardPlace.Provider>
-          </RowContext.Provider>
-        </RefsContext.Provider>
-      </TooltipProvider>,
+      <LiveContext.Provider value={new Live({ hidden: () => false }, () => 0)}>
+        <TooltipProvider>
+          <RefsContext.Provider value={{ project: m.project, names: {}, agents }}>
+            <RowContext.Provider value={{}}>
+              <CardPlace.Provider value={{ intentNo: 'i1' }}>
+                <MessageRow m={m} at={false} />
+              </CardPlace.Provider>
+            </RowContext.Provider>
+          </RefsContext.Provider>
+        </TooltipProvider>
+      </LiveContext.Provider>,
     )
   })
   await vi.waitFor(() => expect(host.querySelector('[data-card]')).not.toBeNull())

@@ -2,7 +2,7 @@
 // services.md 4.3). One POST per act of the user, naming the exact target.
 import { http, type Receipt } from './client'
 import { withQuery } from './pages'
-import type { Agent, ChatPage, GateAnswer, Intent, IntentParts, Listed, Machine, Message, Model, Names, OutputItem, OutputPage, Processes, Project, Repository, Resolved, SessionInfo, Source, Sweep, Task, TaskDetail, WaitingItem } from './types'
+import type { Agent, Approval, ChatPage, GateAnswer, Intent, IntentParts, Listed, Machine, Message, Model, Names, OutputItem, OutputPage, Processes, Project, Repository, RequestWhole, Resolved, SessionInfo, Source, Sweep, Task, TaskDetail, WaitingItem } from './types'
 
 const enc = encodeURIComponent
 
@@ -159,3 +159,14 @@ export type Verdict = { result: 'pass' } | { result: 'fail'; text: string }
 /** W26: the gate the card showed, answered: the answer with its receipt (not accepted is a receipt, not a refusal) and the gate as read now. */
 export const answerGate = (task: string, v: Verdict): Promise<Receipt<{ answer: GateAnswer; task: TaskDetail & { answers?: GateAnswer[] } }>> =>
   http().post(`/api/tasks/${enc(task)}/answer`, v)
+
+// --- a request: R11; W27 ---
+
+/** A request whole, as its agent's file holds it; a file request's change (R11, R13). */
+export const approvalRequest = (id: string) => http().get<RequestWhole>(`/api/approvals/${enc(id)}/request`)
+
+/** What answers a request: one option it offered, or its form's answer. */
+export type Pick = { option: string } | { answer: Record<string, string[]> }
+
+/** W27: the request the card showed, answered: the answer's id, and the request as the user reads it now. */
+export const answerApproval = (id: string, p: Pick): Promise<Receipt<{ answer: string; approval: Approval }>> => http().post(`/api/approvals/${enc(id)}/answer`, p)

@@ -13,6 +13,7 @@ import { NotHere, RefsContext } from '../refs'
 import { SaidLine } from '../StateLine'
 import { useChatText } from '../text'
 import { CardPlace, type Carded } from './Card'
+import { ApprovalCard } from './Approval'
 import { Gate } from './Gate'
 
 /** The address of a message `id` in `m`'s place (its thread when it is in one). */
@@ -29,7 +30,7 @@ export function useTaskName(task: { no: number }): string {
 }
 
 /** An agent by its name in this conversation, or "not here". */
-function AgentName({ id }: { id: string }) {
+export function AgentName({ id }: { id: string }) {
   const lookup = useContext(RefsContext)!
   const a = lookup.agents?.get(id)
   return a ? <b className="font-mono font-[600] text-ink">{a.name}</b> : <NotHere id={id} />
@@ -108,9 +109,8 @@ export function Shown({ m, kind }: { m: Carded; kind: RecordKind }) {
       return r.failed ? <Failed m={m} said={r.failed.said} card={r.failed.card} /> : <Hidden m={m} />
     case 'gate':
       return r.task ? <Gate m={m} task={r.task} /> : <Hidden m={m} />
-    // Its own card comes with its write; until then, one line.
     case 'approval':
-      return <Head>{t('card.asks')}</Head>
+      return r.approval ? <ApprovalCard m={m} a={r.approval} /> : <Hidden m={m} />
   }
 }
 

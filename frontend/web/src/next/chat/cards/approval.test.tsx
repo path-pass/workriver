@@ -1,0 +1,233 @@
+// A request's card (page.md 8.3 to 8.5, W27), drawn from the cards the service wrote when the
+// fake harness raised each request as the adapters write it (__fixtures__/cards.json `asks`:
+// Codex's command, file, permissions, question and denial; Claude's tool and question), with each
+// card's whole request (R11) as the service answered it.
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import '@/i18n'
+import '@/i18n/next'
+import { TooltipProvider } from '@/ui/primitives/tooltip'
+import { Live } from '../../api/live'
+import type { Approval, Message, RequestWhole } from '../../api/types'
+import { LiveContext } from '../../api/useLive'
+import { MessageRow, RowContext } from '../Message'
+import { RefsContext } from '../refs'
+import fx from './__fixtures__/cards.json'
+import { CardPlace } from './Card'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+type Ask = { card: { message: Message } | Message; request: RequestWhole; answered: { approval: Approval }; settled: Message }
+const f = fx as unknown as { asks: Record<'command' | 'file' | 'permissions' | 'question' | 'choose' | 'tool' | 'denied', Ask> }
+const cardOf = (k: keyof typeof f.asks) => f.asks[k].card as Message
+const approvalOf = (m: Message) => m.record!.approval!
+/** `m` with its request as `a`. */
+const withApproval = (m: Message, a: Approval): Message => ({ ...m, record: { ...m.record!, approval: a } })
+
+const svc = vi.hoisted(() => ({ answers: [] as unknown[][], requests: [] as string[], request: (_: string): unknown => undefined }))
+vi.mock('../../api/calls', () => ({
+  answerApproval: async (...a: unknown[]) => {
+    svc.answers.push(a)
+    return {}
+  },
+  approvalRequest: async (id: string) => {
+    svc.requests.push(id)
+    return svc.request(id)
+  },
+}))
+vi.mock('../../app/route', () => ({ go: () => {} }))
+
+beforeAll(async () => {
+  await import('@/content/Markdown')
+})
+let host: HTMLDivElement, root: Root, live: Live
+beforeEach(() => {
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+  live = new Live({ hidden: () => false }, () => 0)
+  svc.answers.splice(0)
+  svc.requests.splice(0)
+  svc.request = id => Object.values(f.asks).find(a => approvalOf(a.card as Message).id === id)!.request
+})
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+})
+
+const draw = (m: Message) =>
+  act(async () =>
+    root.render(
+      <LiveContext.Provider value={live}>
+        <TooltipProvider>
+          <RefsContext.Provider value={{ project: m.project, names: {}, agents: new Map() }}>
+            <RowContext.Provider value={{}}>
+              <CardPlace.Provider value={{ intentNo: 'i1' }}>
+                <MessageRow m={m} at={false} />
+              </CardPlace.Provider>
+            </RowContext.Provider>
+          </RefsContext.Provider>
+        </TooltipProvider>
+      </LiveContext.Provider>,
+    ),
+  )
+const card = () => host.querySelector('[data-card="approval"]')!
+const text = () => card().textContent!.replace(/\s+/g, ' ')
+const buttons = () => [...card().querySelectorAll('[data-options] button')].map(b => b.textContent)
+const button = (label: string) => [...card().querySelectorAll('button')].find(b => b.textContent === label)
+const press = (label: string) => act(async () => button(label)!.click())
+
+describe('an approval (8.3)', () => {
+  it("Codex's file change: what it is, its diff from its item's row (R11), the options offered in their order; one answers it", async () => {
+    const m = cardOf('file')
+    await draw(m)
+    expect(text()).toContain('asks to change a file')
+    expect(text()).toContain('waiting for you')
+    expect(text()).toContain('write approved.txt')
+    expect(card().querySelector('[data-cwd]')).toBeNull()
+    expect(buttons()).toEqual(['accept', 'accept for this session', 'decline', 'cancel'])
+    expect(svc.requests).toEqual([approvalOf(m).id])
+    await vi.waitFor(() => expect(card().querySelector('[data-change]')!.textContent).toContain('approved.txt'))
+    expect(card().querySelector('[data-change]')!.textContent).toContain('approved')
+    await press('decline')
+    expect(svc.answers).toEqual([[approvalOf(m).id, { option: 'decline' }]])
+  })
+
+  it('a file whose change is not recorded yet says so, never a guess, and reads again on the output notice', async () => {
+    const m = cardOf('file')
+    const whole = f.asks.file.request
+    svc.request = () => ({ ...whole, item: null })
+    await draw(m)
+    await vi.waitFor(() => expect(card().querySelector('[data-change="not_recorded"]')).not.toBeNull())
+    expect(text()).toContain('The change is not recorded yet.')
+    svc.request = () => whole
+    await act(async () => live.notice({ kinds: ['output'] }))
+    await vi.waitFor(() => expect(card().querySelector('[data-change]')!.textContent).toContain('approved.txt'))
+    expect(svc.requests.length).toBe(2)
+  })
+
+  it("Codex's command: the command where it runs, why, its options; an amendment's payload under them, as offered (R11)", async () => {
+    const m = cardOf('command')
+    await draw(m)
+    expect(text()).toContain('asks to run a command')
+    expect(card().querySelector('pre')!.textContent).toBe('/bin/echo m13')
+    expect(card().querySelector('[data-cwd]')!.textContent).toBe('in /work')
+    expect(text()).toContain('Why: needs the network')
+    expect(buttons()).toEqual(['accept', 'amend the exec policy', 'cancel'])
+    await vi.waitFor(() => expect(card().querySelector('[data-amendments]')).not.toBeNull())
+    const amendment = card().querySelector('[data-amendments] div')!
+    expect(amendment.querySelector('dt')!.textContent).toBe('amend the exec policy')
+    expect(JSON.parse(amendment.querySelector('pre')!.textContent!)).toEqual({ acceptWithExecpolicyAmendment: { execpolicy_amendment: ['/bin/echo', 'm13'] } })
+    await press('amend the exec policy')
+    expect(svc.answers).toEqual([[approvalOf(m).id, { option: 'amend_exec_policy' }]])
+    await draw(f.asks.command.settled)
+    expect(card().querySelector('[data-settled]')!.textContent).toBe('answered: amend the exec policy')
+  })
+
+  it("Codex's permissions and Claude's tool: their summary and exactly their options (Claude's has no \"always allow\")", async () => {
+    await draw(cardOf('permissions'))
+    expect(text()).toContain('asks for permissions')
+    expect(text()).toContain('Read the directory')
+    expect(card().querySelector('[data-cwd]')!.textContent).toBe('in /work')
+    expect(buttons()).toEqual(['grant for this turn', 'grant for this session', 'deny'])
+    expect(svc.requests).toEqual([])
+    await draw(cardOf('tool'))
+    expect(text()).toContain('asks to use a tool')
+    expect(card().querySelector('pre')!.textContent).toBe('echo ask-me > a1.txt')
+    // Claude's request names no directory: none is shown, none guessed.
+    expect(card().querySelector('[data-cwd]')).toBeNull()
+    expect(buttons()).toEqual(['accept', 'decline', 'cancel'])
+  })
+
+  it('"show the whole request" reads it (R11) and shows it as text', async () => {
+    const m = cardOf('permissions')
+    await draw(m)
+    await press('show the whole request')
+    await vi.waitFor(() => expect(text()).toContain('item/permissions/requestApproval'))
+    expect(svc.requests).toEqual([approvalOf(m).id])
+  })
+
+  it('while an answer waits its controls are hidden and the answer is listed with its state line', async () => {
+    const m = cardOf('file')
+    const a = f.asks.file.answered.approval
+    expect(a.state).toBe('pending')
+    await draw(withApproval(m, a))
+    expect(card().querySelector('[data-options]')).toBeNull()
+    const answer = card().querySelector('[data-answers] li')!
+    expect(answer.getAttribute('data-answer')).toBe('waiting')
+    expect(answer.textContent).toContain('decline')
+    expect(answer.querySelector('[data-state="not_delivered"]')).not.toBeNull()
+  })
+
+  it('settled: one line, by how', async () => {
+    await draw(f.asks.file.settled)
+    expect(card().querySelector('[data-settled="answered"]')!.textContent).toBe('answered: decline')
+    expect(card().querySelector('[data-options]')).toBeNull()
+    const a = approvalOf(cardOf('tool'))
+    await draw(withApproval(cardOf('tool'), { ...a, state: 'settled', settled_how: 'withdrawn' }))
+    expect(text()).toContain('the harness withdrew the request')
+    await draw(withApproval(cardOf('tool'), { ...a, state: 'settled', settled_how: 'gone' }))
+    expect(text()).toContain('the agent restarted and the request ended with it')
+  })
+})
+
+describe("a model's question (8.4)", () => {
+  it("Codex's: its choices, another answer; sent once answered, by the question's id; the answer is stored", async () => {
+    const m = cardOf('question')
+    await draw(m)
+    expect(text()).toContain('asks you')
+    expect(text()).toContain('Which shade?')
+    expect(text()).toContain('Your answer is stored in workriver.')
+    const send = () => button('send')!
+    expect(send().disabled).toBe(true)
+    await act(async () => card().querySelector<HTMLInputElement>('input[type="radio"]')!.click())
+    expect(send().disabled).toBe(false)
+    await press('send')
+    expect(svc.answers).toEqual([[approvalOf(m).id, { answer: { shade: ['Blue'] } }]])
+  })
+
+  it("Claude's: positions as ids, one choice or several, a typed answer; settled, what was given", async () => {
+    const m = cardOf('choose')
+    await draw(m)
+    const [q1, q2] = [...card().querySelectorAll('fieldset')]
+    expect(q1!.querySelectorAll('input[type="radio"]').length).toBe(2)
+    expect(q2!.querySelectorAll('input[type="checkbox"]').length).toBe(2)
+    // One choice: a typed answer stands for the one picked.
+    await act(async () => q1!.querySelector<HTMLInputElement>('input[type="radio"]')!.click())
+    const typed = q1!.querySelector<HTMLInputElement>('input[type="text"]')!
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(typed, 'my own words')
+      typed.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    for (const box of q2!.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) await act(async () => box.click())
+    await press('send')
+    // The answer the service took and the adapter wrote back in its own test.
+    expect(svc.answers).toEqual([[approvalOf(m).id, { answer: { 1: ['my own words'], 2: ['A', 'B'] } }]])
+    await draw(f.asks.choose.settled)
+    expect(text()).toContain('answered: Colour: my own words; Parts: A, B')
+  })
+})
+
+describe('a denial by the automatic review (8.5)', () => {
+  it('the command, the rationale, what approving does, and one button', async () => {
+    const m = cardOf('denied')
+    await draw(m)
+    expect(text()).toContain("Codex's automatic review denied a command of")
+    expect(card().querySelector('pre')!.textContent).toBe('/bin/echo m20')
+    expect(card().querySelector('[data-cwd]')!.textContent).toBe('in /work')
+    expect(text()).toContain("The reviewer's rationale: Scripted refusal.")
+    expect(text()).toContain('a retry is reviewed again')
+    expect(buttons()).toEqual(['approve one retry'])
+    await press('approve one retry')
+    expect(svc.answers).toEqual([[approvalOf(m).id, { option: 'approve_retry' }]])
+    await draw(f.asks.denied.settled)
+    expect(text()).toContain('answered: approve one retry')
+  })
+
+  it('expired unanswered: not approved in time, recorded as declined', async () => {
+    const m = cardOf('denied')
+    await draw(withApproval(m, { ...approvalOf(m), state: 'settled', settled_how: 'withdrawn' }))
+    expect(text()).toContain('not approved in time: recorded as declined')
+  })
+})

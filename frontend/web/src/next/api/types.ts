@@ -418,11 +418,19 @@ export interface GateAnswer {
   word: Word
 }
 
+/** The ids workriver gives the options it knows (sidecar.md 5.5: an id says what its payload does). */
+export type OptionId =
+  | 'accept' | 'accept_session' | 'decline' | 'cancel' | 'amend_exec_policy' | 'amend_network_allow' | 'amend_network_deny'
+  | 'grant_turn' | 'grant_session' | 'deny' | 'approve_retry'
+
 /** An option a request offered: workriver's id, and the harness's own label for an `other:<n>`. */
 export interface Option {
-  id: string
+  id: OptionId | `other:${number}`
   label: string | null
 }
+
+/** The kinds of request the adapters raise (Codex: command, file, permissions, question, denied; Claude: tool, question). */
+export type ApprovalKind = 'command' | 'file' | 'permissions' | 'tool' | 'question' | 'denied'
 
 /** A model's question as a flat form (sidecar.md 5.5): ids are the harness's, positions for Claude. */
 export interface Question {
@@ -458,8 +466,10 @@ export interface Approval {
   request: number
   turn: number
   source: string | null
-  kind: string
+  kind: ApprovalKind
   summary: string
+  /** Where what it asks for runs, as its harness said it; null when the harness said none. */
+  cwd: string | null
   why: string | null
   why_kind: string | null
   state: 'pending' | 'settled'

@@ -1,5 +1,5 @@
 {
- "_": "Captured from the service's own tests (wire form, http::wire::message and the routes): the cards of a task's events, of a line, a merge, a team, an intent, a to-do, an agent, a notice, and a gate answered twice (the second not accepted), and the five requests the fake harness raises as the Codex and Claude adapters write them (testing::asks).",
+ "_": "Captured from the service's own tests (wire form, http::wire::message and the routes): the cards of a task's events, of a line, a merge, a team, an intent, a to-do, an agent, a notice, and a gate answered twice (the second not accepted), and the seven requests the fake harness raises as the Codex and Claude adapters write them (testing::asks).",
  "threads": {
   "done": [
    {
@@ -1017,9 +1017,9 @@
     "author": {
      "kind": "user"
     },
-    "created_at": "2026-12-10T12:21:10.495Z",
+    "created_at": "2026-12-10T13:15:04.347Z",
     "delivery": {
-     "agent": "01a25fe6-7cd4-722f-9371-0794ee21e6c3",
+     "agent": "01a26017-d516-750a-a365-176b25828ab5",
      "beside": null,
      "kind": "message",
      "reason": "refused",
@@ -1028,19 +1028,19 @@
      "word": "did_not_take_effect"
     },
     "draft": null,
-    "id": "01a25fe6-7cdf-7486-9e56-8a55e2da1bc4",
+    "id": "01a26017-d51b-763c-beb0-e1a57db7cf96",
     "kind": "text",
     "long": false,
     "place": {
      "channel": {
-      "id": "01a25fe6-7cc3-75d9-a940-2acb3fbfb60e",
+      "id": "01a26017-d50b-772f-8955-e40761ca8436",
       "kind": "intent"
      },
      "root": null
     },
     "pos": 1,
-    "project": "01a25fe6-7cba-75c5-98bd-83847f8e970b",
-    "recipient": "agent:01a25fe6-7cd4-722f-9371-0794ee21e6c3",
+    "project": "01a26017-d504-7242-8d75-8fd659b011d5",
+    "recipient": "agent:01a26017-d516-750a-a365-176b25828ab5",
     "record": null,
     "replies": 0,
     "text": "a message"
@@ -1050,26 +1050,26 @@
     "author": {
      "kind": "system"
     },
-    "created_at": "2026-12-10T12:21:10.497Z",
+    "created_at": "2026-12-10T13:15:04.349Z",
     "draft": null,
-    "id": "01a25fe6-7ce1-778e-bee2-86a80fcd3b93",
+    "id": "01a26017-d51d-76a6-9b45-2f4fd4196194",
     "kind": "system",
     "long": false,
     "place": {
      "channel": {
-      "id": "01a25fe6-7cc3-75d9-a940-2acb3fbfb60e",
+      "id": "01a26017-d50b-772f-8955-e40761ca8436",
       "kind": "intent"
      },
      "root": null
     },
     "pos": 2,
-    "project": "01a25fe6-7cba-75c5-98bd-83847f8e970b",
+    "project": "01a26017-d504-7242-8d75-8fd659b011d5",
     "recipient": "human",
     "record": {
      "failed": {
       "card": null,
       "said": {
-       "agent": "01a25fe6-7cd4-722f-9371-0794ee21e6c3",
+       "agent": "01a26017-d516-750a-a365-176b25828ab5",
        "beside": null,
        "kind": "message",
        "reason": "refused",
@@ -1078,37 +1078,37 @@
        "word": "did_not_take_effect"
       }
      },
-     "id": "01a25fe6-7cdf-7486-9e56-8a55e2da1bc4",
+     "id": "01a26017-d51b-763c-beb0-e1a57db7cf96",
      "kind": "delivery_failed"
     },
     "replies": 0,
-    "text": "Your message 01a25fe6-7cdf-7486-9e56-8a55e2da1bc4 did not take effect: refused."
+    "text": "Your message 01a26017-d51b-763c-beb0-e1a57db7cf96 did not take effect: refused."
    },
    {
     "attachments": [],
     "author": {
      "kind": "system"
     },
-    "created_at": "2026-12-10T12:21:10.498Z",
+    "created_at": "2026-12-10T13:15:04.350Z",
     "draft": null,
-    "id": "01a25fe6-7ce2-73a9-a952-ab9b8f23fbe6",
+    "id": "01a26017-d51e-72a3-8623-b919d7c1dc0b",
     "kind": "system",
     "long": false,
     "place": {
      "channel": {
-      "id": "01a25fe6-7cc3-75d9-a940-2acb3fbfb60e",
+      "id": "01a26017-d50b-772f-8955-e40761ca8436",
       "kind": "intent"
      },
      "root": null
     },
     "pos": 3,
-    "project": "01a25fe6-7cba-75c5-98bd-83847f8e970b",
+    "project": "01a26017-d504-7242-8d75-8fd659b011d5",
     "recipient": "human",
     "record": {
      "failed": {
       "card": null,
       "said": {
-       "agent": "01a25fe6-7cd4-722f-9371-0794ee21e6c3",
+       "agent": "01a26017-d516-750a-a365-176b25828ab5",
        "beside": null,
        "kind": "stop",
        "reason": "turn_ended",
@@ -1117,45 +1117,45 @@
        "word": "not_delivered_ended"
       }
      },
-     "id": "01a25fe6-7ce2-73a9-a952-ab9a08f2e4cd",
+     "id": "01a26017-d51d-76a6-9b45-2f50d735255c",
      "kind": "delivery_failed"
     },
     "replies": 0,
-    "text": "Your stop 01a25fe6-7ce2-73a9-a952-ab9a08f2e4cd was not delivered: turn ended."
+    "text": "Your stop 01a26017-d51d-76a6-9b45-2f50d735255c was not delivered: turn ended."
    },
    {
     "attachments": [],
     "author": {
      "kind": "system"
     },
-    "created_at": "2026-12-10T12:21:10.500Z",
+    "created_at": "2026-12-10T13:15:04.351Z",
     "draft": null,
-    "id": "01a25fe6-7ce3-70e2-9fe6-8236a2c93a78",
+    "id": "01a26017-d51f-7139-ab54-8d64ffa4327f",
     "kind": "system",
     "long": false,
     "place": {
      "channel": {
-      "id": "01a25fe6-7cc3-75d9-a940-2acb3fbfb60e",
+      "id": "01a26017-d50b-772f-8955-e40761ca8436",
       "kind": "intent"
      },
      "root": null
     },
     "pos": 4,
-    "project": "01a25fe6-7cba-75c5-98bd-83847f8e970b",
+    "project": "01a26017-d504-7242-8d75-8fd659b011d5",
     "recipient": "human",
     "record": {
      "approval": {
-      "agent": "01a25fe6-7cd4-722f-9371-0794ee21e6c3",
+      "agent": "01a26017-d516-750a-a365-176b25828ab5",
       "answers": [
        {
         "delivery": {
          "reason": "request_ended",
          "state": "not_done"
         },
-        "id": "01a25fe6-7d18-7143-b3af-a10104242a5c",
+        "id": "01a26017-d525-717d-8b74-f5cba78938ef",
         "option": "accept",
         "said": {
-         "agent": "01a25fe6-7cd4-722f-9371-0794ee21e6c3",
+         "agent": "01a26017-d516-750a-a365-176b25828ab5",
          "beside": null,
          "kind": "answer",
          "reason": "request_ended",
@@ -1165,9 +1165,10 @@
         }
        }
       ],
-      "card": "01a25fe6-7ce3-70e2-9fe6-8236a2c93a78",
+      "card": "01a26017-d51f-7139-ab54-8d64ffa4327f",
+      "cwd": null,
       "generation": 1,
-      "id": "01a25fe6-7ce3-70e2-9fe6-823528959ba2",
+      "id": "01a26017-d51f-7139-ab54-8d63c3307a1d",
       "kind": "command",
       "options": [
        {
@@ -1188,7 +1189,7 @@
       "why": null,
       "why_kind": null
      },
-     "id": "01a25fe6-7ce3-70e2-9fe6-823528959ba2",
+     "id": "01a26017-d51f-7139-ab54-8d63c3307a1d",
      "kind": "approval"
     },
     "replies": 0,
@@ -1199,26 +1200,26 @@
     "author": {
      "kind": "system"
     },
-    "created_at": "2026-12-10T12:21:10.553Z",
+    "created_at": "2026-12-10T13:15:04.357Z",
     "draft": null,
-    "id": "01a25fe6-7d19-7591-ae8e-92d2e00bd51c",
+    "id": "01a26017-d525-717d-8b74-f5cce4d30b9a",
     "kind": "system",
     "long": false,
     "place": {
      "channel": {
-      "id": "01a25fe6-7cc3-75d9-a940-2acb3fbfb60e",
+      "id": "01a26017-d50b-772f-8955-e40761ca8436",
       "kind": "intent"
      },
      "root": null
     },
     "pos": 5,
-    "project": "01a25fe6-7cba-75c5-98bd-83847f8e970b",
+    "project": "01a26017-d504-7242-8d75-8fd659b011d5",
     "recipient": "human",
     "record": {
      "failed": {
-      "card": "01a25fe6-7ce3-70e2-9fe6-8236a2c93a78",
+      "card": "01a26017-d51f-7139-ab54-8d64ffa4327f",
       "said": {
-       "agent": "01a25fe6-7cd4-722f-9371-0794ee21e6c3",
+       "agent": "01a26017-d516-750a-a365-176b25828ab5",
        "beside": null,
        "kind": "answer",
        "reason": "request_ended",
@@ -1227,43 +1228,301 @@
        "word": "not_delivered_ended"
       }
      },
-     "id": "01a25fe6-7d18-7143-b3af-a10104242a5c",
+     "id": "01a26017-d525-717d-8b74-f5cba78938ef",
      "kind": "delivery_failed"
     },
     "replies": 0,
-    "text": "Your answer 01a25fe6-7d18-7143-b3af-a10104242a5c was not delivered: request ended."
+    "text": "Your answer 01a26017-d525-717d-8b74-f5cba78938ef was not delivered: request ended."
    }
   ]
  },
  "asks": {
+  "command": {
+   "card": {
+    "attachments": [],
+    "author": {
+     "kind": "system"
+    },
+    "created_at": "2026-12-10T13:13:37.117Z",
+    "draft": null,
+    "id": "01a26016-805d-7713-93c8-ff3307ec346a",
+    "kind": "system",
+    "long": false,
+    "place": {
+     "channel": {
+      "id": "01a26016-5ea7-7452-ad38-2e30d9ea3ec6",
+      "kind": "intent"
+     },
+     "root": null
+    },
+    "pos": 15,
+    "project": "01a26016-5ea0-7346-bd88-17510e70502b",
+    "recipient": "human",
+    "record": {
+     "approval": {
+      "agent": "01a26016-5ea7-7452-ad38-2e311f55b7b2",
+      "answers": [],
+      "card": "01a26016-805d-7713-93c8-ff3307ec346a",
+      "cwd": "/work",
+      "generation": 2,
+      "id": "01a26016-805c-7562-bf49-537234a82cbd",
+      "kind": "command",
+      "options": [
+       {
+        "id": "accept",
+        "label": null
+       },
+       {
+        "id": "amend_exec_policy",
+        "label": null
+       },
+       {
+        "id": "cancel",
+        "label": null
+       }
+      ],
+      "request": 40,
+      "settled_how": null,
+      "source": null,
+      "state": "pending",
+      "summary": "/bin/echo m13",
+      "turn": 5,
+      "why": "needs the network",
+      "why_kind": null
+     },
+     "id": "01a26016-805c-7562-bf49-537234a82cbd",
+     "kind": "approval"
+    },
+    "replies": null,
+    "text": "Waiting for your answer: /bin/echo m13"
+   },
+   "request": {
+    "request": {
+     "approval": "01a26016-805c-7562-bf49-537234a82cbd",
+     "at": "2026-12-10T13:13:37.080Z",
+     "body": {
+      "cwd": "/work",
+      "form": null,
+      "item": "call_105",
+      "kind": "command",
+      "native": {
+       "id": 105,
+       "method": "item/commandExecution/requestApproval",
+       "params": {
+        "availableDecisions": [
+         "accept",
+         {
+          "acceptWithExecpolicyAmendment": {
+           "execpolicy_amendment": [
+            "/bin/echo",
+            "m13"
+           ]
+          }
+         },
+         "cancel"
+        ],
+        "command": "/bin/echo m13",
+        "cwd": "/work",
+        "itemId": "call_105",
+        "reason": "needs the network",
+        "startedAtMs": 1,
+        "threadId": "th1",
+        "turnId": "h5"
+       }
+      },
+      "options": [
+       {
+        "id": "accept",
+        "label": null,
+        "payload": "accept"
+       },
+       {
+        "id": "amend_exec_policy",
+        "label": null,
+        "payload": {
+         "acceptWithExecpolicyAmendment": {
+          "execpolicy_amendment": [
+           "/bin/echo",
+           "m13"
+          ]
+         }
+        }
+       },
+       {
+        "id": "cancel",
+        "label": null,
+        "payload": "cancel"
+       }
+      ],
+      "request": 40,
+      "source": null,
+      "summary": "/bin/echo m13",
+      "why": "needs the network",
+      "why_kind": null
+     },
+     "generation": 2,
+     "seq": 40,
+     "turn": 5
+    }
+   },
+   "answered": {
+    "answer": "01a26016-809b-7220-88ca-eb20c92ec927",
+    "approval": {
+     "agent": "01a26016-5ea7-7452-ad38-2e311f55b7b2",
+     "answers": [
+      {
+       "delivery": {
+        "reason": null,
+        "state": "waiting"
+       },
+       "id": "01a26016-809b-7220-88ca-eb20c92ec927",
+       "option": "amend_exec_policy",
+       "said": {
+        "agent": "01a26016-5ea7-7452-ad38-2e311f55b7b2",
+        "beside": null,
+        "kind": "answer",
+        "reason": null,
+        "since": "2026-12-10T13:13:37.179Z",
+        "take_back": null,
+        "word": "not_delivered"
+       }
+      }
+     ],
+     "card": "01a26016-805d-7713-93c8-ff3307ec346a",
+     "cwd": "/work",
+     "generation": 2,
+     "id": "01a26016-805c-7562-bf49-537234a82cbd",
+     "kind": "command",
+     "options": [
+      {
+       "id": "accept",
+       "label": null
+      },
+      {
+       "id": "amend_exec_policy",
+       "label": null
+      },
+      {
+       "id": "cancel",
+       "label": null
+      }
+     ],
+     "request": 40,
+     "settled_how": null,
+     "source": null,
+     "state": "pending",
+     "summary": "/bin/echo m13",
+     "turn": 5,
+     "why": "needs the network",
+     "why_kind": null
+    }
+   },
+   "settled": {
+    "attachments": [],
+    "author": {
+     "kind": "system"
+    },
+    "created_at": "2026-12-10T13:13:37.117Z",
+    "draft": null,
+    "id": "01a26016-805d-7713-93c8-ff3307ec346a",
+    "kind": "system",
+    "long": false,
+    "place": {
+     "channel": {
+      "id": "01a26016-5ea7-7452-ad38-2e30d9ea3ec6",
+      "kind": "intent"
+     },
+     "root": null
+    },
+    "pos": 15,
+    "project": "01a26016-5ea0-7346-bd88-17510e70502b",
+    "recipient": "human",
+    "record": {
+     "approval": {
+      "agent": "01a26016-5ea7-7452-ad38-2e311f55b7b2",
+      "answers": [
+       {
+        "delivery": {
+         "reason": null,
+         "state": "effect"
+        },
+        "id": "01a26016-809b-7220-88ca-eb20c92ec927",
+        "option": "amend_exec_policy",
+        "said": {
+         "agent": "01a26016-5ea7-7452-ad38-2e311f55b7b2",
+         "beside": null,
+         "kind": "answer",
+         "reason": null,
+         "since": null,
+         "take_back": null,
+         "word": "took_effect"
+        }
+       }
+      ],
+      "card": "01a26016-805d-7713-93c8-ff3307ec346a",
+      "cwd": "/work",
+      "generation": 2,
+      "id": "01a26016-805c-7562-bf49-537234a82cbd",
+      "kind": "command",
+      "options": [
+       {
+        "id": "accept",
+        "label": null
+       },
+       {
+        "id": "amend_exec_policy",
+        "label": null
+       },
+       {
+        "id": "cancel",
+        "label": null
+       }
+      ],
+      "request": 40,
+      "settled_how": "answered",
+      "source": null,
+      "state": "settled",
+      "summary": "/bin/echo m13",
+      "turn": 5,
+      "why": "needs the network",
+      "why_kind": null
+     },
+     "id": "01a26016-805c-7562-bf49-537234a82cbd",
+     "kind": "approval"
+    },
+    "replies": null,
+    "text": "Waiting for your answer: /bin/echo m13"
+   }
+  },
   "file": {
    "card": {
     "attachments": [],
     "author": {
      "kind": "system"
     },
-    "created_at": "2026-12-10T12:20:39.531Z",
+    "created_at": "2026-12-10T13:13:37.383Z",
     "draft": null,
-    "id": "01a25fe6-03eb-7457-8852-a07fbb7b25c8",
+    "id": "01a26016-8167-7207-b56e-0b4c4e0f7bcc",
     "kind": "system",
     "long": false,
     "place": {
      "channel": {
-      "id": "01a25fe5-d9a7-745c-bf38-7adc1336781a",
+      "id": "01a26016-5ea7-7452-ad38-2e30d9ea3ec6",
       "kind": "intent"
      },
      "root": null
     },
-    "pos": 15,
-    "project": "01a25fe5-d992-7657-965d-e901172f01a6",
+    "pos": 17,
+    "project": "01a26016-5ea0-7346-bd88-17510e70502b",
     "recipient": "human",
     "record": {
      "approval": {
-      "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+      "agent": "01a26016-5ea7-7452-ad38-2e311f55b7b2",
       "answers": [],
-      "card": "01a25fe6-03eb-7457-8852-a07fbb7b25c8",
+      "card": "01a26016-8167-7207-b56e-0b4c4e0f7bcc",
+      "cwd": null,
       "generation": 2,
-      "id": "01a25fe6-03ea-740f-abf8-ddb665f581ed",
+      "id": "01a26016-8166-70a1-8f3b-08d5f83ef83a",
       "kind": "file",
       "options": [
        {
@@ -1283,16 +1542,16 @@
         "label": null
        }
       ],
-      "request": 41,
+      "request": 53,
       "settled_how": null,
       "source": null,
       "state": "pending",
       "summary": "write approved.txt",
-      "turn": 5,
+      "turn": 6,
       "why": "write approved.txt",
       "why_kind": null
      },
-     "id": "01a25fe6-03ea-740f-abf8-ddb665f581ed",
+     "id": "01a26016-8166-70a1-8f3b-08d5f83ef83a",
      "kind": "approval"
     },
     "replies": null,
@@ -1300,7 +1559,7 @@
    },
    "request": {
     "item": {
-     "at": "2026-12-10T12:20:39.459Z",
+     "at": "2026-12-10T13:13:37.364Z",
      "body": {
       "diff": "--- /dev/null\n+++ b/approved.txt\n@@ -0,0 +1,1 @@\n+approved\n",
       "item": "call_file",
@@ -1309,25 +1568,26 @@
       "tool": "file"
      },
      "generation": 2,
-     "seq": 40,
-     "turn": 5
+     "seq": 52,
+     "turn": 6
     },
     "request": {
-     "approval": "01a25fe6-03ea-740f-abf8-ddb665f581ed",
-     "at": "2026-12-10T12:20:39.460Z",
+     "approval": "01a26016-8166-70a1-8f3b-08d5f83ef83a",
+     "at": "2026-12-10T13:13:37.364Z",
      "body": {
+      "cwd": null,
       "form": null,
       "item": "call_file",
       "kind": "file",
       "native": {
-       "id": 105,
+       "id": 106,
        "method": "item/fileChange/requestApproval",
        "params": {
         "itemId": "call_file",
         "reason": "write approved.txt",
         "startedAtMs": 1,
         "threadId": "th1",
-        "turnId": "h5"
+        "turnId": "h6"
        }
       },
       "options": [
@@ -1352,43 +1612,44 @@
         "payload": "cancel"
        }
       ],
-      "request": 41,
+      "request": 53,
       "source": null,
       "summary": "write approved.txt",
       "why": "write approved.txt",
       "why_kind": null
      },
      "generation": 2,
-     "seq": 41,
-     "turn": 5
+     "seq": 53,
+     "turn": 6
     }
    },
    "answered": {
-    "answer": "01a25fe6-047c-7652-93c4-9b744768f67e",
+    "answer": "01a26016-81a7-7776-887f-2b7b30f6670b",
     "approval": {
-     "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+     "agent": "01a26016-5ea7-7452-ad38-2e311f55b7b2",
      "answers": [
       {
        "delivery": {
         "reason": null,
         "state": "waiting"
        },
-       "id": "01a25fe6-047c-7652-93c4-9b744768f67e",
+       "id": "01a26016-81a7-7776-887f-2b7b30f6670b",
        "option": "decline",
        "said": {
-        "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+        "agent": "01a26016-5ea7-7452-ad38-2e311f55b7b2",
         "beside": null,
         "kind": "answer",
         "reason": null,
-        "since": "2026-12-10T12:20:39.676Z",
+        "since": "2026-12-10T13:13:37.447Z",
         "take_back": null,
         "word": "not_delivered"
        }
       }
      ],
-     "card": "01a25fe6-03eb-7457-8852-a07fbb7b25c8",
+     "card": "01a26016-8167-7207-b56e-0b4c4e0f7bcc",
+     "cwd": null,
      "generation": 2,
-     "id": "01a25fe6-03ea-740f-abf8-ddb665f581ed",
+     "id": "01a26016-8166-70a1-8f3b-08d5f83ef83a",
      "kind": "file",
      "options": [
       {
@@ -1408,12 +1669,12 @@
        "label": null
       }
      ],
-     "request": 41,
+     "request": 53,
      "settled_how": null,
      "source": null,
      "state": "pending",
      "summary": "write approved.txt",
-     "turn": 5,
+     "turn": 6,
      "why": "write approved.txt",
      "why_kind": null
     }
@@ -1423,34 +1684,34 @@
     "author": {
      "kind": "system"
     },
-    "created_at": "2026-12-10T12:20:39.531Z",
+    "created_at": "2026-12-10T13:13:37.383Z",
     "draft": null,
-    "id": "01a25fe6-03eb-7457-8852-a07fbb7b25c8",
+    "id": "01a26016-8167-7207-b56e-0b4c4e0f7bcc",
     "kind": "system",
     "long": false,
     "place": {
      "channel": {
-      "id": "01a25fe5-d9a7-745c-bf38-7adc1336781a",
+      "id": "01a26016-5ea7-7452-ad38-2e30d9ea3ec6",
       "kind": "intent"
      },
      "root": null
     },
-    "pos": 15,
-    "project": "01a25fe5-d992-7657-965d-e901172f01a6",
+    "pos": 17,
+    "project": "01a26016-5ea0-7346-bd88-17510e70502b",
     "recipient": "human",
     "record": {
      "approval": {
-      "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+      "agent": "01a26016-5ea7-7452-ad38-2e311f55b7b2",
       "answers": [
        {
         "delivery": {
          "reason": null,
          "state": "effect"
         },
-        "id": "01a25fe6-047c-7652-93c4-9b744768f67e",
+        "id": "01a26016-81a7-7776-887f-2b7b30f6670b",
         "option": "decline",
         "said": {
-         "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+         "agent": "01a26016-5ea7-7452-ad38-2e311f55b7b2",
          "beside": null,
          "kind": "answer",
          "reason": null,
@@ -1460,9 +1721,10 @@
         }
        }
       ],
-      "card": "01a25fe6-03eb-7457-8852-a07fbb7b25c8",
+      "card": "01a26016-8167-7207-b56e-0b4c4e0f7bcc",
+      "cwd": null,
       "generation": 2,
-      "id": "01a25fe6-03ea-740f-abf8-ddb665f581ed",
+      "id": "01a26016-8166-70a1-8f3b-08d5f83ef83a",
       "kind": "file",
       "options": [
        {
@@ -1482,16 +1744,16 @@
         "label": null
        }
       ],
-      "request": 41,
+      "request": 53,
       "settled_how": "answered",
       "source": null,
       "state": "settled",
       "summary": "write approved.txt",
-      "turn": 5,
+      "turn": 6,
       "why": "write approved.txt",
       "why_kind": null
      },
-     "id": "01a25fe6-03ea-740f-abf8-ddb665f581ed",
+     "id": "01a26016-8166-70a1-8f3b-08d5f83ef83a",
      "kind": "approval"
     },
     "replies": null,
@@ -1504,28 +1766,29 @@
     "author": {
      "kind": "system"
     },
-    "created_at": "2026-12-10T12:20:40.794Z",
+    "created_at": "2026-12-10T13:13:37.659Z",
     "draft": null,
-    "id": "01a25fe6-08da-7677-9452-97ce3247c2b8",
+    "id": "01a26016-827b-71bc-90e5-b98e87e9e651",
     "kind": "system",
     "long": false,
     "place": {
      "channel": {
-      "id": "01a25fe5-d9a7-745c-bf38-7adc1336781a",
+      "id": "01a26016-5ea7-7452-ad38-2e30d9ea3ec6",
       "kind": "intent"
      },
      "root": null
     },
-    "pos": 17,
-    "project": "01a25fe5-d992-7657-965d-e901172f01a6",
+    "pos": 19,
+    "project": "01a26016-5ea0-7346-bd88-17510e70502b",
     "recipient": "human",
     "record": {
      "approval": {
-      "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+      "agent": "01a26016-5ea7-7452-ad38-2e311f55b7b2",
       "answers": [],
-      "card": "01a25fe6-08da-7677-9452-97ce3247c2b8",
+      "card": "01a26016-827b-71bc-90e5-b98e87e9e651",
+      "cwd": "/work",
       "generation": 2,
-      "id": "01a25fe6-08d9-7559-8ef0-2e76da8b9369",
+      "id": "01a26016-827b-71bc-90e5-b98d6a3940b1",
       "kind": "permissions",
       "options": [
        {
@@ -1541,16 +1804,16 @@
         "label": null
        }
       ],
-      "request": 53,
+      "request": 65,
       "settled_how": null,
       "source": null,
       "state": "pending",
       "summary": "Read the directory",
-      "turn": 6,
+      "turn": 7,
       "why": "Read the directory",
       "why_kind": null
      },
-     "id": "01a25fe6-08d9-7559-8ef0-2e76da8b9369",
+     "id": "01a26016-827b-71bc-90e5-b98d6a3940b1",
      "kind": "approval"
     },
     "replies": null,
@@ -1558,14 +1821,15 @@
    },
    "request": {
     "request": {
-     "approval": "01a25fe6-08d9-7559-8ef0-2e76da8b9369",
-     "at": "2026-12-10T12:20:40.638Z",
+     "approval": "01a26016-827b-71bc-90e5-b98d6a3940b1",
+     "at": "2026-12-10T13:13:37.618Z",
      "body": {
+      "cwd": "/work",
       "form": null,
       "item": "call_perm",
       "kind": "permissions",
       "native": {
-       "id": 106,
+       "id": 107,
        "method": "item/permissions/requestApproval",
        "params": {
         "cwd": "/work",
@@ -1580,7 +1844,7 @@
         "reason": "Read the directory",
         "startedAtMs": 1,
         "threadId": "th1",
-        "turnId": "h6"
+        "turnId": "h7"
        }
       },
       "options": [
@@ -1621,43 +1885,44 @@
         }
        }
       ],
-      "request": 53,
+      "request": 65,
       "source": null,
       "summary": "Read the directory",
       "why": "Read the directory",
       "why_kind": null
      },
      "generation": 2,
-     "seq": 53,
-     "turn": 6
+     "seq": 65,
+     "turn": 7
     }
    },
    "answered": {
-    "answer": "01a25fe6-0946-74fc-994f-6e73e0e62f6a",
+    "answer": "01a26016-82b7-75c3-90d5-2722b6b9a635",
     "approval": {
-     "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+     "agent": "01a26016-5ea7-7452-ad38-2e311f55b7b2",
      "answers": [
       {
        "delivery": {
         "reason": null,
         "state": "waiting"
        },
-       "id": "01a25fe6-0946-74fc-994f-6e73e0e62f6a",
+       "id": "01a26016-82b7-75c3-90d5-2722b6b9a635",
        "option": "grant_turn",
        "said": {
-        "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+        "agent": "01a26016-5ea7-7452-ad38-2e311f55b7b2",
         "beside": null,
         "kind": "answer",
         "reason": null,
-        "since": "2026-12-10T12:20:40.902Z",
+        "since": "2026-12-10T13:13:37.719Z",
         "take_back": null,
         "word": "not_delivered"
        }
       }
      ],
-     "card": "01a25fe6-08da-7677-9452-97ce3247c2b8",
+     "card": "01a26016-827b-71bc-90e5-b98e87e9e651",
+     "cwd": "/work",
      "generation": 2,
-     "id": "01a25fe6-08d9-7559-8ef0-2e76da8b9369",
+     "id": "01a26016-827b-71bc-90e5-b98d6a3940b1",
      "kind": "permissions",
      "options": [
       {
@@ -1673,12 +1938,12 @@
        "label": null
       }
      ],
-     "request": 53,
+     "request": 65,
      "settled_how": null,
      "source": null,
      "state": "pending",
      "summary": "Read the directory",
-     "turn": 6,
+     "turn": 7,
      "why": "Read the directory",
      "why_kind": null
     }
@@ -1688,34 +1953,34 @@
     "author": {
      "kind": "system"
     },
-    "created_at": "2026-12-10T12:20:40.794Z",
+    "created_at": "2026-12-10T13:13:37.659Z",
     "draft": null,
-    "id": "01a25fe6-08da-7677-9452-97ce3247c2b8",
+    "id": "01a26016-827b-71bc-90e5-b98e87e9e651",
     "kind": "system",
     "long": false,
     "place": {
      "channel": {
-      "id": "01a25fe5-d9a7-745c-bf38-7adc1336781a",
+      "id": "01a26016-5ea7-7452-ad38-2e30d9ea3ec6",
       "kind": "intent"
      },
      "root": null
     },
-    "pos": 17,
-    "project": "01a25fe5-d992-7657-965d-e901172f01a6",
+    "pos": 19,
+    "project": "01a26016-5ea0-7346-bd88-17510e70502b",
     "recipient": "human",
     "record": {
      "approval": {
-      "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+      "agent": "01a26016-5ea7-7452-ad38-2e311f55b7b2",
       "answers": [
        {
         "delivery": {
          "reason": null,
          "state": "effect"
         },
-        "id": "01a25fe6-0946-74fc-994f-6e73e0e62f6a",
+        "id": "01a26016-82b7-75c3-90d5-2722b6b9a635",
         "option": "grant_turn",
         "said": {
-         "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+         "agent": "01a26016-5ea7-7452-ad38-2e311f55b7b2",
          "beside": null,
          "kind": "answer",
          "reason": null,
@@ -1725,9 +1990,10 @@
         }
        }
       ],
-      "card": "01a25fe6-08da-7677-9452-97ce3247c2b8",
+      "card": "01a26016-827b-71bc-90e5-b98e87e9e651",
+      "cwd": "/work",
       "generation": 2,
-      "id": "01a25fe6-08d9-7559-8ef0-2e76da8b9369",
+      "id": "01a26016-827b-71bc-90e5-b98d6a3940b1",
       "kind": "permissions",
       "options": [
        {
@@ -1743,16 +2009,16 @@
         "label": null
        }
       ],
-      "request": 53,
+      "request": 65,
       "settled_how": "answered",
       "source": null,
       "state": "settled",
       "summary": "Read the directory",
-      "turn": 6,
+      "turn": 7,
       "why": "Read the directory",
       "why_kind": null
      },
-     "id": "01a25fe6-08d9-7559-8ef0-2e76da8b9369",
+     "id": "01a26016-827b-71bc-90e5-b98d6a3940b1",
      "kind": "approval"
     },
     "replies": null,
@@ -1765,26 +2031,27 @@
     "author": {
      "kind": "system"
     },
-    "created_at": "2026-12-10T12:20:41.305Z",
+    "created_at": "2026-12-10T13:13:37.932Z",
     "draft": null,
-    "id": "01a25fe6-0ad9-74f4-9506-66a7ba94cb4e",
+    "id": "01a26016-838c-76bd-a516-406fd152e304",
     "kind": "system",
     "long": false,
     "place": {
      "channel": {
-      "id": "01a25fe5-d9a7-745c-bf38-7adc1336781a",
+      "id": "01a26016-5ea7-7452-ad38-2e30d9ea3ec6",
       "kind": "intent"
      },
      "root": null
     },
-    "pos": 19,
-    "project": "01a25fe5-d992-7657-965d-e901172f01a6",
+    "pos": 21,
+    "project": "01a26016-5ea0-7346-bd88-17510e70502b",
     "recipient": "human",
     "record": {
      "approval": {
-      "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+      "agent": "01a26016-5ea7-7452-ad38-2e311f55b7b2",
       "answers": [],
-      "card": "01a25fe6-0ad9-74f4-9506-66a7ba94cb4e",
+      "card": "01a26016-838c-76bd-a516-406fd152e304",
+      "cwd": null,
       "form": {
        "questions": [
         {
@@ -1806,18 +2073,18 @@
        ]
       },
       "generation": 2,
-      "id": "01a25fe6-0ad9-74f4-9506-66a6f8f7b837",
+      "id": "01a26016-838b-77ee-889d-314cedff5016",
       "kind": "question",
-      "request": 65,
+      "request": 77,
       "settled_how": null,
       "source": null,
       "state": "pending",
       "summary": "Which shade?",
-      "turn": 7,
+      "turn": 8,
       "why": null,
       "why_kind": null
      },
-     "id": "01a25fe6-0ad9-74f4-9506-66a6f8f7b837",
+     "id": "01a26016-838b-77ee-889d-314cedff5016",
      "kind": "approval"
     },
     "replies": null,
@@ -1825,9 +2092,10 @@
    },
    "request": {
     "request": {
-     "approval": "01a25fe6-0ad9-74f4-9506-66a6f8f7b837",
-     "at": "2026-12-10T12:20:41.237Z",
+     "approval": "01a26016-838b-77ee-889d-314cedff5016",
+     "at": "2026-12-10T13:13:37.887Z",
      "body": {
+      "cwd": null,
       "form": {
        "questions": [
         {
@@ -1851,7 +2119,7 @@
       "item": "call_q",
       "kind": "question",
       "native": {
-       "id": 107,
+       "id": 108,
        "method": "item/tool/requestUserInput",
        "params": {
         "autoResolutionMs": null,
@@ -1877,25 +2145,25 @@
          }
         ],
         "threadId": "th1",
-        "turnId": "h7"
+        "turnId": "h8"
        }
       },
       "options": null,
-      "request": 65,
+      "request": 77,
       "source": null,
       "summary": "Which shade?",
       "why": null,
       "why_kind": null
      },
      "generation": 2,
-     "seq": 65,
-     "turn": 7
+     "seq": 77,
+     "turn": 8
     }
    },
    "answered": {
-    "answer": "01a25fe6-0b61-7604-86a1-6958521a4b2b",
+    "answer": "01a26016-83e0-724c-8112-52c654073320",
     "approval": {
-     "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+     "agent": "01a26016-5ea7-7452-ad38-2e311f55b7b2",
      "answers": [
       {
        "answer": {
@@ -1907,19 +2175,20 @@
         "reason": null,
         "state": "waiting"
        },
-       "id": "01a25fe6-0b61-7604-86a1-6958521a4b2b",
+       "id": "01a26016-83e0-724c-8112-52c654073320",
        "said": {
-        "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+        "agent": "01a26016-5ea7-7452-ad38-2e311f55b7b2",
         "beside": null,
         "kind": "answer",
         "reason": null,
-        "since": "2026-12-10T12:20:41.442Z",
+        "since": "2026-12-10T13:13:38.016Z",
         "take_back": null,
         "word": "not_delivered"
        }
       }
      ],
-     "card": "01a25fe6-0ad9-74f4-9506-66a7ba94cb4e",
+     "card": "01a26016-838c-76bd-a516-406fd152e304",
+     "cwd": null,
      "form": {
       "questions": [
        {
@@ -1941,14 +2210,14 @@
       ]
      },
      "generation": 2,
-     "id": "01a25fe6-0ad9-74f4-9506-66a6f8f7b837",
+     "id": "01a26016-838b-77ee-889d-314cedff5016",
      "kind": "question",
-     "request": 65,
+     "request": 77,
      "settled_how": null,
      "source": null,
      "state": "pending",
      "summary": "Which shade?",
-     "turn": 7,
+     "turn": 8,
      "why": null,
      "why_kind": null
     }
@@ -1958,24 +2227,24 @@
     "author": {
      "kind": "system"
     },
-    "created_at": "2026-12-10T12:20:41.305Z",
+    "created_at": "2026-12-10T13:13:37.932Z",
     "draft": null,
-    "id": "01a25fe6-0ad9-74f4-9506-66a7ba94cb4e",
+    "id": "01a26016-838c-76bd-a516-406fd152e304",
     "kind": "system",
     "long": false,
     "place": {
      "channel": {
-      "id": "01a25fe5-d9a7-745c-bf38-7adc1336781a",
+      "id": "01a26016-5ea7-7452-ad38-2e30d9ea3ec6",
       "kind": "intent"
      },
      "root": null
     },
-    "pos": 19,
-    "project": "01a25fe5-d992-7657-965d-e901172f01a6",
+    "pos": 21,
+    "project": "01a26016-5ea0-7346-bd88-17510e70502b",
     "recipient": "human",
     "record": {
      "approval": {
-      "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+      "agent": "01a26016-5ea7-7452-ad38-2e311f55b7b2",
       "answers": [
        {
         "answer": {
@@ -1987,9 +2256,9 @@
          "reason": null,
          "state": "effect"
         },
-        "id": "01a25fe6-0b61-7604-86a1-6958521a4b2b",
+        "id": "01a26016-83e0-724c-8112-52c654073320",
         "said": {
-         "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+         "agent": "01a26016-5ea7-7452-ad38-2e311f55b7b2",
          "beside": null,
          "kind": "answer",
          "reason": null,
@@ -1999,7 +2268,8 @@
         }
        }
       ],
-      "card": "01a25fe6-0ad9-74f4-9506-66a7ba94cb4e",
+      "card": "01a26016-838c-76bd-a516-406fd152e304",
+      "cwd": null,
       "form": {
        "questions": [
         {
@@ -2021,18 +2291,18 @@
        ]
       },
       "generation": 2,
-      "id": "01a25fe6-0ad9-74f4-9506-66a6f8f7b837",
+      "id": "01a26016-838b-77ee-889d-314cedff5016",
       "kind": "question",
-      "request": 65,
+      "request": 77,
       "settled_how": "answered",
       "source": null,
       "state": "settled",
       "summary": "Which shade?",
-      "turn": 7,
+      "turn": 8,
       "why": null,
       "why_kind": null
      },
-     "id": "01a25fe6-0ad9-74f4-9506-66a6f8f7b837",
+     "id": "01a26016-838b-77ee-889d-314cedff5016",
      "kind": "approval"
     },
     "replies": null,
@@ -2045,26 +2315,27 @@
     "author": {
      "kind": "system"
     },
-    "created_at": "2026-12-10T12:20:42.191Z",
+    "created_at": "2026-12-10T13:13:39.490Z",
     "draft": null,
-    "id": "01a25fe6-0e4f-71f4-91ed-ef035a74083b",
+    "id": "01a26016-89a2-73e1-82be-14c46b631d15",
     "kind": "system",
     "long": false,
     "place": {
      "channel": {
-      "id": "01a25fe5-d9a7-745c-bf38-7adc1336781a",
+      "id": "01a26016-5ea7-7452-ad38-2e30d9ea3ec6",
       "kind": "intent"
      },
      "root": null
     },
-    "pos": 21,
-    "project": "01a25fe5-d992-7657-965d-e901172f01a6",
+    "pos": 23,
+    "project": "01a26016-5ea0-7346-bd88-17510e70502b",
     "recipient": "human",
     "record": {
      "approval": {
-      "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+      "agent": "01a26016-5ea7-7452-ad38-2e311f55b7b2",
       "answers": [],
-      "card": "01a25fe6-0e4f-71f4-91ed-ef035a74083b",
+      "card": "01a26016-89a2-73e1-82be-14c46b631d15",
+      "cwd": null,
       "form": {
        "questions": [
         {
@@ -2104,18 +2375,18 @@
        ]
       },
       "generation": 2,
-      "id": "01a25fe6-0e4e-7709-8215-1e264f3d868b",
+      "id": "01a26016-89a1-7533-abb0-d9ce9027f615",
       "kind": "question",
-      "request": 78,
+      "request": 90,
       "settled_how": null,
       "source": null,
       "state": "pending",
       "summary": "Q1 colour? / Q2 which parts?",
-      "turn": 8,
+      "turn": 9,
       "why": null,
       "why_kind": "rule"
      },
-     "id": "01a25fe6-0e4e-7709-8215-1e264f3d868b",
+     "id": "01a26016-89a1-7533-abb0-d9ce9027f615",
      "kind": "approval"
     },
     "replies": null,
@@ -2123,9 +2394,10 @@
    },
    "request": {
     "request": {
-     "approval": "01a25fe6-0e4e-7709-8215-1e264f3d868b",
-     "at": "2026-12-10T12:20:41.915Z",
+     "approval": "01a26016-89a1-7533-abb0-d9ce9027f615",
+     "at": "2026-12-10T13:13:39.113Z",
      "body": {
+      "cwd": null,
       "form": {
        "questions": [
         {
@@ -2208,25 +2480,25 @@
         "tool_name": "AskUserQuestion",
         "tool_use_id": "toolu_q"
        },
-       "request_id": "r-108",
+       "request_id": "r-109",
        "type": "control_request"
       },
       "options": null,
-      "request": 78,
+      "request": 90,
       "source": null,
       "summary": "Q1 colour? / Q2 which parts?",
       "why": null,
       "why_kind": "rule"
      },
      "generation": 2,
-     "seq": 78,
-     "turn": 8
+     "seq": 90,
+     "turn": 9
     }
    },
    "answered": {
-    "answer": "01a25fe6-0ecd-77e3-848b-d385e5641204",
+    "answer": "01a26016-8a27-77bf-bf15-b653ea73e8f6",
     "approval": {
-     "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+     "agent": "01a26016-5ea7-7452-ad38-2e311f55b7b2",
      "answers": [
       {
        "answer": {
@@ -2242,19 +2514,20 @@
         "reason": null,
         "state": "waiting"
        },
-       "id": "01a25fe6-0ecd-77e3-848b-d385e5641204",
+       "id": "01a26016-8a27-77bf-bf15-b653ea73e8f6",
        "said": {
-        "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+        "agent": "01a26016-5ea7-7452-ad38-2e311f55b7b2",
         "beside": null,
         "kind": "answer",
         "reason": null,
-        "since": "2026-12-10T12:20:42.317Z",
+        "since": "2026-12-10T13:13:39.623Z",
         "take_back": null,
         "word": "not_delivered"
        }
       }
      ],
-     "card": "01a25fe6-0e4f-71f4-91ed-ef035a74083b",
+     "card": "01a26016-89a2-73e1-82be-14c46b631d15",
+     "cwd": null,
      "form": {
       "questions": [
        {
@@ -2294,14 +2567,14 @@
       ]
      },
      "generation": 2,
-     "id": "01a25fe6-0e4e-7709-8215-1e264f3d868b",
+     "id": "01a26016-89a1-7533-abb0-d9ce9027f615",
      "kind": "question",
-     "request": 78,
+     "request": 90,
      "settled_how": null,
      "source": null,
      "state": "pending",
      "summary": "Q1 colour? / Q2 which parts?",
-     "turn": 8,
+     "turn": 9,
      "why": null,
      "why_kind": "rule"
     }
@@ -2311,24 +2584,24 @@
     "author": {
      "kind": "system"
     },
-    "created_at": "2026-12-10T12:20:42.191Z",
+    "created_at": "2026-12-10T13:13:39.490Z",
     "draft": null,
-    "id": "01a25fe6-0e4f-71f4-91ed-ef035a74083b",
+    "id": "01a26016-89a2-73e1-82be-14c46b631d15",
     "kind": "system",
     "long": false,
     "place": {
      "channel": {
-      "id": "01a25fe5-d9a7-745c-bf38-7adc1336781a",
+      "id": "01a26016-5ea7-7452-ad38-2e30d9ea3ec6",
       "kind": "intent"
      },
      "root": null
     },
-    "pos": 21,
-    "project": "01a25fe5-d992-7657-965d-e901172f01a6",
+    "pos": 23,
+    "project": "01a26016-5ea0-7346-bd88-17510e70502b",
     "recipient": "human",
     "record": {
      "approval": {
-      "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+      "agent": "01a26016-5ea7-7452-ad38-2e311f55b7b2",
       "answers": [
        {
         "answer": {
@@ -2344,9 +2617,9 @@
          "reason": null,
          "state": "effect"
         },
-        "id": "01a25fe6-0ecd-77e3-848b-d385e5641204",
+        "id": "01a26016-8a27-77bf-bf15-b653ea73e8f6",
         "said": {
-         "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+         "agent": "01a26016-5ea7-7452-ad38-2e311f55b7b2",
          "beside": null,
          "kind": "answer",
          "reason": null,
@@ -2356,7 +2629,8 @@
         }
        }
       ],
-      "card": "01a25fe6-0e4f-71f4-91ed-ef035a74083b",
+      "card": "01a26016-89a2-73e1-82be-14c46b631d15",
+      "cwd": null,
       "form": {
        "questions": [
         {
@@ -2396,18 +2670,18 @@
        ]
       },
       "generation": 2,
-      "id": "01a25fe6-0e4e-7709-8215-1e264f3d868b",
+      "id": "01a26016-89a1-7533-abb0-d9ce9027f615",
       "kind": "question",
-      "request": 78,
+      "request": 90,
       "settled_how": "answered",
       "source": null,
       "state": "settled",
       "summary": "Q1 colour? / Q2 which parts?",
-      "turn": 8,
+      "turn": 9,
       "why": null,
       "why_kind": "rule"
      },
-     "id": "01a25fe6-0e4e-7709-8215-1e264f3d868b",
+     "id": "01a26016-89a1-7533-abb0-d9ce9027f615",
      "kind": "approval"
     },
     "replies": null,
@@ -2420,28 +2694,29 @@
     "author": {
      "kind": "system"
     },
-    "created_at": "2026-12-10T12:20:43.044Z",
+    "created_at": "2026-12-10T13:13:41.555Z",
     "draft": null,
-    "id": "01a25fe6-11a4-7409-98eb-e2d0796d165a",
+    "id": "01a26016-91b0-71db-889a-0e685de6519c",
     "kind": "system",
     "long": false,
     "place": {
      "channel": {
-      "id": "01a25fe5-d9a7-745c-bf38-7adc1336781a",
+      "id": "01a26016-5ea7-7452-ad38-2e30d9ea3ec6",
       "kind": "intent"
      },
      "root": null
     },
-    "pos": 23,
-    "project": "01a25fe5-d992-7657-965d-e901172f01a6",
+    "pos": 25,
+    "project": "01a26016-5ea0-7346-bd88-17510e70502b",
     "recipient": "human",
     "record": {
      "approval": {
-      "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+      "agent": "01a26016-5ea7-7452-ad38-2e311f55b7b2",
       "answers": [],
-      "card": "01a25fe6-11a4-7409-98eb-e2d0796d165a",
+      "card": "01a26016-91b0-71db-889a-0e685de6519c",
+      "cwd": null,
       "generation": 2,
-      "id": "01a25fe6-11a3-7177-80e3-ed358383c0a0",
+      "id": "01a26016-91af-716a-beda-4f80f88f2da2",
       "kind": "tool",
       "options": [
        {
@@ -2457,16 +2732,16 @@
         "label": null
        }
       ],
-      "request": 91,
+      "request": 103,
       "settled_how": null,
       "source": null,
       "state": "pending",
       "summary": "echo ask-me > a1.txt",
-      "turn": 9,
+      "turn": 10,
       "why": null,
       "why_kind": "rule"
      },
-     "id": "01a25fe6-11a3-7177-80e3-ed358383c0a0",
+     "id": "01a26016-91af-716a-beda-4f80f88f2da2",
      "kind": "approval"
     },
     "replies": null,
@@ -2474,9 +2749,10 @@
    },
    "request": {
     "request": {
-     "approval": "01a25fe6-11a3-7177-80e3-ed358383c0a0",
-     "at": "2026-12-10T12:20:43.015Z",
+     "approval": "01a26016-91af-716a-beda-4f80f88f2da2",
+     "at": "2026-12-10T13:13:41.114Z",
      "body": {
+      "cwd": null,
       "form": null,
       "item": "msg_1:0",
       "kind": "tool",
@@ -2492,7 +2768,7 @@
         "tool_name": "Bash",
         "tool_use_id": "toolu_k1"
        },
-       "request_id": "r-109",
+       "request_id": "r-110",
        "type": "control_request"
       },
       "options": [
@@ -2521,43 +2797,44 @@
         }
        }
       ],
-      "request": 91,
+      "request": 103,
       "source": null,
       "summary": "echo ask-me > a1.txt",
       "why": null,
       "why_kind": "rule"
      },
      "generation": 2,
-     "seq": 91,
-     "turn": 9
+     "seq": 103,
+     "turn": 10
     }
    },
    "answered": {
-    "answer": "01a25fe6-11f3-704a-83f8-c0febee5c9b1",
+    "answer": "01a26016-923f-7423-872c-f4bf78d730b3",
     "approval": {
-     "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+     "agent": "01a26016-5ea7-7452-ad38-2e311f55b7b2",
      "answers": [
       {
        "delivery": {
         "reason": null,
         "state": "waiting"
        },
-       "id": "01a25fe6-11f3-704a-83f8-c0febee5c9b1",
+       "id": "01a26016-923f-7423-872c-f4bf78d730b3",
        "option": "accept",
        "said": {
-        "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+        "agent": "01a26016-5ea7-7452-ad38-2e311f55b7b2",
         "beside": null,
         "kind": "answer",
         "reason": null,
-        "since": "2026-12-10T12:20:43.124Z",
+        "since": "2026-12-10T13:13:41.695Z",
         "take_back": null,
         "word": "not_delivered"
        }
       }
      ],
-     "card": "01a25fe6-11a4-7409-98eb-e2d0796d165a",
+     "card": "01a26016-91b0-71db-889a-0e685de6519c",
+     "cwd": null,
      "generation": 2,
-     "id": "01a25fe6-11a3-7177-80e3-ed358383c0a0",
+     "id": "01a26016-91af-716a-beda-4f80f88f2da2",
      "kind": "tool",
      "options": [
       {
@@ -2573,12 +2850,12 @@
        "label": null
       }
      ],
-     "request": 91,
+     "request": 103,
      "settled_how": null,
      "source": null,
      "state": "pending",
      "summary": "echo ask-me > a1.txt",
-     "turn": 9,
+     "turn": 10,
      "why": null,
      "why_kind": "rule"
     }
@@ -2588,34 +2865,34 @@
     "author": {
      "kind": "system"
     },
-    "created_at": "2026-12-10T12:20:43.044Z",
+    "created_at": "2026-12-10T13:13:41.555Z",
     "draft": null,
-    "id": "01a25fe6-11a4-7409-98eb-e2d0796d165a",
+    "id": "01a26016-91b0-71db-889a-0e685de6519c",
     "kind": "system",
     "long": false,
     "place": {
      "channel": {
-      "id": "01a25fe5-d9a7-745c-bf38-7adc1336781a",
+      "id": "01a26016-5ea7-7452-ad38-2e30d9ea3ec6",
       "kind": "intent"
      },
      "root": null
     },
-    "pos": 23,
-    "project": "01a25fe5-d992-7657-965d-e901172f01a6",
+    "pos": 25,
+    "project": "01a26016-5ea0-7346-bd88-17510e70502b",
     "recipient": "human",
     "record": {
      "approval": {
-      "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+      "agent": "01a26016-5ea7-7452-ad38-2e311f55b7b2",
       "answers": [
        {
         "delivery": {
          "reason": null,
          "state": "effect"
         },
-        "id": "01a25fe6-11f3-704a-83f8-c0febee5c9b1",
+        "id": "01a26016-923f-7423-872c-f4bf78d730b3",
         "option": "accept",
         "said": {
-         "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+         "agent": "01a26016-5ea7-7452-ad38-2e311f55b7b2",
          "beside": null,
          "kind": "answer",
          "reason": null,
@@ -2625,9 +2902,10 @@
         }
        }
       ],
-      "card": "01a25fe6-11a4-7409-98eb-e2d0796d165a",
+      "card": "01a26016-91b0-71db-889a-0e685de6519c",
+      "cwd": null,
       "generation": 2,
-      "id": "01a25fe6-11a3-7177-80e3-ed358383c0a0",
+      "id": "01a26016-91af-716a-beda-4f80f88f2da2",
       "kind": "tool",
       "options": [
        {
@@ -2643,34 +2921,270 @@
         "label": null
        }
       ],
-      "request": 91,
+      "request": 103,
       "settled_how": "answered",
       "source": null,
       "state": "settled",
       "summary": "echo ask-me > a1.txt",
-      "turn": 9,
+      "turn": 10,
       "why": null,
       "why_kind": "rule"
      },
-     "id": "01a25fe6-11a3-7177-80e3-ed358383c0a0",
+     "id": "01a26016-91af-716a-beda-4f80f88f2da2",
      "kind": "approval"
     },
     "replies": null,
     "text": "Waiting for your answer: echo ask-me > a1.txt"
+   }
+  },
+  "denied": {
+   "card": {
+    "attachments": [],
+    "author": {
+     "kind": "system"
+    },
+    "created_at": "2026-12-10T13:13:42.466Z",
+    "draft": null,
+    "id": "01a26016-9542-75cb-8ad4-cb1621cd6cad",
+    "kind": "system",
+    "long": false,
+    "place": {
+     "channel": {
+      "id": "01a26016-5ea7-7452-ad38-2e30d9ea3ec6",
+      "kind": "intent"
+     },
+     "root": null
+    },
+    "pos": 27,
+    "project": "01a26016-5ea0-7346-bd88-17510e70502b",
+    "recipient": "human",
+    "record": {
+     "approval": {
+      "agent": "01a26016-5ea7-7452-ad38-2e311f55b7b2",
+      "answers": [],
+      "card": "01a26016-9542-75cb-8ad4-cb1621cd6cad",
+      "cwd": "/work",
+      "generation": 2,
+      "id": "01a26016-9542-75cb-8ad4-cb157decb806",
+      "kind": "denied",
+      "options": [
+       {
+        "id": "approve_retry",
+        "label": null
+       }
+      ],
+      "request": 115,
+      "settled_how": null,
+      "source": null,
+      "state": "pending",
+      "summary": "/bin/echo m20",
+      "turn": 11,
+      "why": "Scripted refusal.",
+      "why_kind": "auto_review"
+     },
+     "id": "01a26016-9542-75cb-8ad4-cb157decb806",
+     "kind": "approval"
+    },
+    "replies": null,
+    "text": "Waiting for your answer: /bin/echo m20"
+   },
+   "request": {
+    "request": {
+     "approval": "01a26016-9542-75cb-8ad4-cb157decb806",
+     "at": "2026-12-10T13:13:42.393Z",
+     "body": {
+      "cwd": "/work",
+      "expires": "2026-12-10T13:14:42.393Z",
+      "form": null,
+      "item": "call_den",
+      "kind": "denied",
+      "native": {
+       "method": "item/autoApprovalReview/completed",
+       "params": {
+        "action": {
+         "command": "/bin/echo m20",
+         "cwd": "/work",
+         "source": "unifiedExec",
+         "type": "command"
+        },
+        "completedAtMs": 20,
+        "decisionSource": "agent",
+        "review": {
+         "rationale": "Scripted refusal.",
+         "riskLevel": "low",
+         "status": "denied",
+         "userAuthorization": "low"
+        },
+        "reviewId": "rev-1",
+        "startedAtMs": 10,
+        "targetItemId": "call_den",
+        "threadId": "th1",
+        "turnId": "h11"
+       }
+      },
+      "options": [
+       {
+        "id": "approve_retry",
+        "label": null,
+        "payload": {
+         "event": {
+          "action": {
+           "command": "/bin/echo m20",
+           "cwd": "/work",
+           "source": "unified_exec",
+           "type": "command"
+          },
+          "completed_at_ms": 20,
+          "decision_source": "agent",
+          "id": "rev-1",
+          "rationale": "Scripted refusal.",
+          "risk_level": "low",
+          "started_at_ms": 10,
+          "status": "denied",
+          "turn_id": "h11",
+          "user_authorization": "low"
+         },
+         "threadId": "th1"
+        }
+       }
+      ],
+      "request": 115,
+      "source": null,
+      "summary": "/bin/echo m20",
+      "why": "Scripted refusal.",
+      "why_kind": "auto_review"
+     },
+     "generation": 2,
+     "seq": 115,
+     "turn": 11
+    }
+   },
+   "answered": {
+    "answer": "01a26016-957e-77a6-a4f7-936fc2d17121",
+    "approval": {
+     "agent": "01a26016-5ea7-7452-ad38-2e311f55b7b2",
+     "answers": [
+      {
+       "delivery": {
+        "reason": null,
+        "state": "waiting"
+       },
+       "id": "01a26016-957e-77a6-a4f7-936fc2d17121",
+       "option": "approve_retry",
+       "said": {
+        "agent": "01a26016-5ea7-7452-ad38-2e311f55b7b2",
+        "beside": null,
+        "kind": "answer",
+        "reason": null,
+        "since": "2026-12-10T13:13:42.527Z",
+        "take_back": null,
+        "word": "not_delivered"
+       }
+      }
+     ],
+     "card": "01a26016-9542-75cb-8ad4-cb1621cd6cad",
+     "cwd": "/work",
+     "generation": 2,
+     "id": "01a26016-9542-75cb-8ad4-cb157decb806",
+     "kind": "denied",
+     "options": [
+      {
+       "id": "approve_retry",
+       "label": null
+      }
+     ],
+     "request": 115,
+     "settled_how": null,
+     "source": null,
+     "state": "pending",
+     "summary": "/bin/echo m20",
+     "turn": 11,
+     "why": "Scripted refusal.",
+     "why_kind": "auto_review"
+    }
+   },
+   "settled": {
+    "attachments": [],
+    "author": {
+     "kind": "system"
+    },
+    "created_at": "2026-12-10T13:13:42.466Z",
+    "draft": null,
+    "id": "01a26016-9542-75cb-8ad4-cb1621cd6cad",
+    "kind": "system",
+    "long": false,
+    "place": {
+     "channel": {
+      "id": "01a26016-5ea7-7452-ad38-2e30d9ea3ec6",
+      "kind": "intent"
+     },
+     "root": null
+    },
+    "pos": 27,
+    "project": "01a26016-5ea0-7346-bd88-17510e70502b",
+    "recipient": "human",
+    "record": {
+     "approval": {
+      "agent": "01a26016-5ea7-7452-ad38-2e311f55b7b2",
+      "answers": [
+       {
+        "delivery": {
+         "reason": null,
+         "state": "effect"
+        },
+        "id": "01a26016-957e-77a6-a4f7-936fc2d17121",
+        "option": "approve_retry",
+        "said": {
+         "agent": "01a26016-5ea7-7452-ad38-2e311f55b7b2",
+         "beside": null,
+         "kind": "answer",
+         "reason": null,
+         "since": null,
+         "take_back": null,
+         "word": "took_effect"
+        }
+       }
+      ],
+      "card": "01a26016-9542-75cb-8ad4-cb1621cd6cad",
+      "cwd": "/work",
+      "generation": 2,
+      "id": "01a26016-9542-75cb-8ad4-cb157decb806",
+      "kind": "denied",
+      "options": [
+       {
+        "id": "approve_retry",
+        "label": null
+       }
+      ],
+      "request": 115,
+      "settled_how": "answered",
+      "source": null,
+      "state": "settled",
+      "summary": "/bin/echo m20",
+      "turn": 11,
+      "why": "Scripted refusal.",
+      "why_kind": "auto_review"
+     },
+     "id": "01a26016-9542-75cb-8ad4-cb157decb806",
+     "kind": "approval"
+    },
+    "replies": null,
+    "text": "Waiting for your answer: /bin/echo m20"
    }
   }
  },
  "needs": {
   "approvals": [
    {
-    "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+    "agent": "01a26018-54e4-754c-b466-5bf73e122203",
     "agent_name": "teamlead",
     "approval": {
-     "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+     "agent": "01a26018-54e4-754c-b466-5bf73e122203",
      "answers": [],
-     "card": "01a25fe6-03eb-7457-8852-a07fbb7b25c8",
+     "card": "01a26018-7b74-7766-a4d9-2e9174e109c0",
+     "cwd": null,
      "generation": 2,
-     "id": "01a25fe6-03ea-740f-abf8-ddb665f581ed",
+     "id": "01a26018-7b74-7766-a4d9-2e90b96f0948",
      "kind": "file",
      "options": [
       {
@@ -2699,21 +3213,21 @@
      "why": "write approved.txt",
      "why_kind": null
     },
-    "intent": "01a25fe5-d9a7-745c-bf38-7adc1336781a",
-    "project": "01a25fe5-d992-7657-965d-e901172f01a6",
-    "since": "2026-12-10T12:20:39.531Z",
+    "intent": "01a26018-54e4-754c-b466-5bf63493ee7b",
+    "project": "01a26018-54cf-726e-ab81-efce48514b1b",
+    "since": "2026-12-10T13:15:46.932Z",
     "task": null
    }
   ],
   "gates": [
    {
-    "card": "01a25fe5-da0e-7790-8d16-767f25849a98",
-    "intent": "01a25fe5-d9a7-745c-bf38-7adc1336781a",
+    "card": "01a26018-5538-765a-96b0-955fdaa57f66",
+    "intent": "01a26018-54e4-754c-b466-5bf63493ee7b",
     "line": null,
     "name": "i1#3",
-    "project": "01a25fe5-d992-7657-965d-e901172f01a6",
-    "since": "2026-12-10T12:20:28.815Z",
-    "task": "01a25fe5-da0c-77c9-a97b-8a29940387f3",
+    "project": "01a26018-54cf-726e-ab81-efce48514b1b",
+    "since": "2026-12-10T13:15:37.145Z",
+    "task": "01a26018-5536-70c8-99ab-e5576de7f2dd",
     "title": "a task"
    }
   ],
@@ -2724,82 +3238,83 @@
      "author": {
       "kind": "system"
      },
-     "created_at": "2026-12-10T12:20:31.287Z",
+     "created_at": "2026-12-10T13:15:39.415Z",
      "draft": null,
-     "id": "01a25fe5-e3b7-745c-bdbb-1fd086736a8a",
+     "id": "01a26018-5e17-7543-b049-fbc150666df0",
      "kind": "system",
      "long": false,
      "place": {
       "channel": {
-       "id": "01a25fe5-d992-7657-965d-e901172f01a6",
+       "id": "01a26018-54cf-726e-ab81-efce48514b1b",
        "kind": "project"
       },
       "root": null
      },
      "pos": 1,
-     "project": "01a25fe5-d992-7657-965d-e901172f01a6",
+     "project": "01a26018-54cf-726e-ab81-efce48514b1b",
      "recipient": "human",
      "record": {
-      "id": "01a25fe5-d992-7657-965d-e902b5bea056",
+      "id": "01a26018-54cf-726e-ab81-efcf2407cc55",
       "kind": "agent"
      },
      "replies": 0,
-     "text": "Agent 01a25fe5-d992-7657-965d-e902b5bea056 (01a25fe5-d992-7657-965d-e902b5bea056) stopped: its process is gone."
+     "text": "Agent 01a26018-54cf-726e-ab81-efcf2407cc55 (01a26018-54cf-726e-ab81-efcf2407cc55) stopped: its process is gone."
     },
     {
      "attachments": [],
      "author": {
       "kind": "system"
      },
-     "created_at": "2026-12-10T12:20:31.317Z",
+     "created_at": "2026-12-10T13:15:39.444Z",
      "draft": null,
-     "id": "01a25fe5-e3d5-75c5-94e9-a78e68636512",
+     "id": "01a26018-5e34-7168-861e-4f67511b15bb",
      "kind": "system",
      "long": false,
      "place": {
       "channel": {
-       "id": "01a25fe5-d992-7657-965d-e901172f01a6",
+       "id": "01a26018-54cf-726e-ab81-efce48514b1b",
        "kind": "project"
       },
       "root": null
      },
      "pos": 2,
-     "project": "01a25fe5-d992-7657-965d-e901172f01a6",
+     "project": "01a26018-54cf-726e-ab81-efce48514b1b",
      "recipient": "human",
      "record": {
-      "id": "01a25fe5-d992-7657-965d-e902b5bea056",
+      "id": "01a26018-54cf-726e-ab81-efcf2407cc55",
       "kind": "agent"
      },
      "replies": 0,
-     "text": "Agent 01a25fe5-d992-7657-965d-e902b5bea056 (01a25fe5-d992-7657-965d-e902b5bea056) stopped and is being started again (generation 2)."
+     "text": "Agent 01a26018-54cf-726e-ab81-efcf2407cc55 (01a26018-54cf-726e-ab81-efcf2407cc55) stopped and is being started again (generation 2)."
     },
     {
      "attachments": [],
      "author": {
       "kind": "system"
      },
-     "created_at": "2026-12-10T12:20:39.531Z",
+     "created_at": "2026-12-10T13:15:46.932Z",
      "draft": null,
-     "id": "01a25fe6-03eb-7457-8852-a07fbb7b25c8",
+     "id": "01a26018-7b74-7766-a4d9-2e9174e109c0",
      "kind": "system",
      "long": false,
      "place": {
       "channel": {
-       "id": "01a25fe5-d9a7-745c-bf38-7adc1336781a",
+       "id": "01a26018-54e4-754c-b466-5bf63493ee7b",
        "kind": "intent"
       },
       "root": null
      },
      "pos": 15,
-     "project": "01a25fe5-d992-7657-965d-e901172f01a6",
+     "project": "01a26018-54cf-726e-ab81-efce48514b1b",
      "recipient": "human",
      "record": {
       "approval": {
-       "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+       "agent": "01a26018-54e4-754c-b466-5bf73e122203",
        "answers": [],
-       "card": "01a25fe6-03eb-7457-8852-a07fbb7b25c8",
+       "card": "01a26018-7b74-7766-a4d9-2e9174e109c0",
+       "cwd": null,
        "generation": 2,
-       "id": "01a25fe6-03ea-740f-abf8-ddb665f581ed",
+       "id": "01a26018-7b74-7766-a4d9-2e90b96f0948",
        "kind": "file",
        "options": [
         {
@@ -2828,7 +3343,7 @@
        "why": "write approved.txt",
        "why_kind": null
       },
-      "id": "01a25fe6-03ea-740f-abf8-ddb665f581ed",
+      "id": "01a26018-7b74-7766-a4d9-2e90b96f0948",
       "kind": "approval"
      },
      "replies": 0,
@@ -2839,23 +3354,23 @@
      "author": {
       "kind": "system"
      },
-     "created_at": "2026-12-10T12:20:28.814Z",
+     "created_at": "2026-12-10T13:15:37.144Z",
      "draft": null,
-     "id": "01a25fe5-da0e-7790-8d16-767f25849a98",
+     "id": "01a26018-5538-765a-96b0-955fdaa57f66",
      "kind": "system",
      "long": false,
      "place": {
       "channel": {
-       "id": "01a25fe5-d9a7-745c-bf38-7adc1336781a",
+       "id": "01a26018-54e4-754c-b466-5bf63493ee7b",
        "kind": "intent"
       },
-      "root": "01a25fe5-da0d-729c-bb38-9da5974589dc"
+      "root": "01a26018-5536-70c8-99ab-e55890e44f77"
      },
      "pos": 7,
-     "project": "01a25fe5-d992-7657-965d-e901172f01a6",
+     "project": "01a26018-54cf-726e-ab81-efce48514b1b",
      "recipient": "human",
      "record": {
-      "id": "01a25fe5-da0c-77c9-a97b-8a29940387f3",
+      "id": "01a26018-5536-70c8-99ab-e5576de7f2dd",
       "kind": "gate",
       "task": {
        "after": [],
@@ -2868,8 +3383,8 @@
        "delivery_note": null,
        "evidence": [],
        "findings": [],
-       "id": "01a25fe5-da0c-77c9-a97b-8a29940387f3",
-       "intent": "01a25fe5-d9a7-745c-bf38-7adc1336781a",
+       "id": "01a26018-5536-70c8-99ab-e5576de7f2dd",
+       "intent": "01a26018-54e4-754c-b466-5bf63493ee7b",
        "kind": "gate",
        "line": null,
        "no": 3,
@@ -2881,7 +3396,7 @@
        "reviews": null,
        "state": "waiting",
        "text": "do a task",
-       "thread_root": "01a25fe5-da0d-729c-bb38-9da5974589dc",
+       "thread_root": "01a26018-5536-70c8-99ab-e55890e44f77",
        "title": "a task"
       }
      },
@@ -2890,9 +3405,9 @@
     }
    ],
    "names": {
-    "01a25fe5-d992-7657-965d-e902b5bea056": {
+    "01a26018-54cf-726e-ab81-efcf2407cc55": {
      "kind": "agent",
-     "name": "01a25fe5-d992-7657-965d-e902b5bea056"
+     "name": "01a26018-54cf-726e-ab81-efcf2407cc55"
     }
    }
   },
