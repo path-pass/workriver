@@ -54,7 +54,7 @@ async fn line(State(e): State<Arc<Entry>>, called: Called, Path(line): Path<Stri
     blocking(move || {
         let p = &e.parts;
         let d = diff::line(p.b, &called.caller, p.me, p.data, &line, commit.as_deref(), after.as_ref(), limit)?;
-        let files = wire::page(d.files.iter().map(wire::file_change).collect(), d.next.as_ref().map(|a| wire::position("diff", &place, at(a))));
+        let files = wire::page(d.files.iter().map(wire::file_patch).collect(), d.next.as_ref().map(|a| wire::position("diff", &place, at(a))));
         let mut out = json!({"line": line.as_str(), "from": d.from, "to": d.to, "files": files});
         if let Some(l) = d.listed {
             out["commits"] = json!(l.commits.iter().map(wire::named).collect::<Vec<_>>());

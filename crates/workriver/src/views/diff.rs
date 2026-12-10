@@ -9,10 +9,14 @@
 //! read: a position names the place in it reached (an ordinal, in git's order), never a path.
 //!
 //! **One request reads a bounded amount**: the changed files are listed by their entries
-//! first, no text read; a page's texts are then read for that page alone, each blob's size
-//! asked before it is read ([`FILES_PER_PAGE`], [`PAGE_BYTES`], and the size limit of one text
-//! in `workriver-scan`, over which a file keeps its path and state with its text omitted);
-//! the line's commits are listed up to [`COMMITS_LISTED`], newest first.
+//! first, no text read; git's patch is then made for that page's files alone, each blob's
+//! size asked before git reads it ([`FILES_PER_PAGE`], [`PAGE_BYTES`] of the texts git
+//! compares, and the size limit of one text in `workriver-scan`, over which a file keeps its
+//! path and state with no patch), so a page's patch is at most about its texts' bytes and a
+//! byte a line; the line's commits are listed up to [`COMMITS_LISTED`], newest first.
+//!
+//! **A file's change is git's own patch** (its hunks, its binary and mode lines), counted in
+//! its hunks: the page draws it as it is, and no line diff is run anywhere else.
 //!
 //! **The first page names the whole reading, a page after it only its own files**: the
 //! first page lists the line's commits and every changed file's path and state (the list
@@ -21,7 +25,7 @@
 
 use std::path::{Path, PathBuf};
 
-use workriver_scan::{self as scan, FileChange, Named, Runner};
+use workriver_scan::{self as scan, Diffed, FilePatch, Named, Runner};
 use crate::store::Sqlite;
 use workriver_unit::Backend;
 
@@ -33,7 +37,8 @@ use crate::work;
 
 /// How many files a page holds at most (page.md 14.1: a large diff is paged by file).
 pub const FILES_PER_PAGE: u32 = 50;
-/// How many bytes of text a page holds at most; a page holds one file at least.
+/// How many bytes of the texts git compares a page's files may have at most; a page holds
+/// one file at least.
 pub const PAGE_BYTES: u64 = 4 << 20;
 /// How many of the line's commits an answer lists, the newest; any of the line's commits can
 /// be asked for.
@@ -68,8 +73,8 @@ pub struct Diff {
     /// file of the reading, in its order, by its path and state. None on a page read on from
     /// a position.
     pub listed: Option<Listed>,
-    /// The changed files with their texts: from `from` to `to`, or the commit's own change.
-    pub files: Vec<FileChange>,
+    /// The changed files with git's patch of each: from `from` to `to`, or the commit's own.
+    pub files: Vec<FilePatch>,
     /// Where the next page goes on from; none at the end.
     pub next: Option<DiffAt>,
 }
@@ -109,7 +114,11 @@ pub fn line(b: &Sqlite, c: &Caller<'_, Sqlite>, me: &MachineId, data: &Path, id:
     let given = at.map_or(0, |p| p.given) as usize;
     // A position past the end of the list it names is not one of its places (rule 4).
     let rest = entries.get(given..).ok_or_else(|| Error::Invalid(Why::new("position.invalid", "the row this position was read up to is no longer in this list: read the list again from its start")))?;
-    let items = scan::window(&git, repo, rest, limit as usize, PAGE_BYTES).map_err(unreadable)?;
+    let of = match commit {
+        None => Diffed::Range { from: &from, to: &to },
+        Some(h) => Diffed::Commit(h),
+    };
+    let items = scan::patches(&git, repo, of, rest, limit as usize, PAGE_BYTES).map_err(unreadable)?;
     let reached = given + items.len();
     let next = (reached < entries.len()).then(|| DiffAt { from: from.clone(), to: to.clone(), given: reached as u64 });
     let listed = match at {

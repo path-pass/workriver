@@ -2305,6 +2305,11 @@ fn paths(files: &Value) -> Vec<String> {
     files["items"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap().to_string()).collect()
 }
 
+/// A file's patch as the route gives it.
+fn patch(f: &Value) -> &str {
+    f["patch"].as_str().unwrap_or_else(|| panic!("no patch: {f}"))
+}
+
 fn hashes(d: &Value) -> Vec<String> {
     d["commits"].as_array().unwrap().iter().map(|c| c["hash"].as_str().unwrap().to_string()).collect()
 }
@@ -2325,9 +2330,12 @@ fn a_lines_diff_is_base_to_head_in_its_repository() {
         assert_eq!(paths(&d["files"]), vec!["a.txt", "b.txt"], "{d}");
         assert_eq!(d["files"].get("next"), None, "one page");
         let a = &d["files"]["items"][0];
-        assert_eq!((a["status"].clone(), a["add"].clone(), a["del"].clone(), a["before"].clone(), a["after"].clone()), (json!("M"), json!(1), json!(0), json!("1\n"), json!("1\n2\n")));
+        assert_eq!((a["status"].clone(), a["add"].clone(), a["del"].clone(), a["omitted"].clone()), (json!("M"), json!(1), json!(0), json!(false)));
+        assert!(patch(a).starts_with("diff --git a/a.txt b/a.txt\n") && patch(a).ends_with("@@ -1 +1,2 @@\n 1\n+2\n"), "git's own patch: {a}");
+        assert_eq!((a.get("before"), a.get("after")), (None, None), "no texts");
         let b = &d["files"]["items"][1];
-        assert_eq!((b["status"].clone(), b["before"].clone(), b["after"].clone()), (json!("A"), Value::Null, json!("b\n")));
+        assert_eq!(b["status"], json!("A"));
+        assert!(patch(b).contains("\nnew file mode 100644\n") && patch(b).ends_with("@@ -0,0 +1 @@\n+b\n"), "{b}");
         assert_eq!(hashes(&d), vec![r.c2.clone(), r.c1.clone()], "newest first");
         assert_eq!(d["paths"], json!([{"path": "a.txt", "status": "M"}, {"path": "b.txt", "status": "A"}]), "every changed file by its path and state");
         assert_eq!(d["commits"][1]["subject"], json!("c1: a second line"));
@@ -2346,7 +2354,7 @@ fn one_commits_diff() {
     let d = ok(get(s.port, &format!("{path}?commit={}", r.c1), &user));
     assert_eq!(d["commit"], json!(r.c1));
     assert_eq!(paths(&d["files"]), vec!["a.txt"]);
-    assert_eq!((d["files"]["items"][0]["before"].clone(), d["files"]["items"][0]["after"].clone()), (json!("1\n"), json!("1\n2\n")));
+    assert!(patch(&d["files"]["items"][0]).ends_with("@@ -1 +1,2 @@\n 1\n+2\n"), "{d}");
     assert_eq!(hashes(&d), vec![r.c2.clone(), r.c1.clone()]);
     assert_eq!(d["paths"], json!([{"path": "a.txt", "status": "M"}]), "the commit's own files");
     for other in [r.on_main.as_str(), r.fork.as_str(), "0123456789012345678901234567890123456789"] {
@@ -2408,7 +2416,7 @@ fn the_diff_pages_by_file_in_one_snapshot() {
     let second = ok(get(s.port, &format!("{path}?limit=1&after={next}"), &user));
     assert_eq!((second["from"].clone(), second["to"].clone()), (json!(r.fork), json!(r.c2)), "the first page's snapshot");
     assert_eq!(paths(&second["files"]), vec!["b.txt"]);
-    assert_eq!(second["files"]["items"][0]["after"], json!("b\n"));
+    assert!(patch(&second["files"]["items"][0]).ends_with("@@ -0,0 +1 @@\n+b\n"), "the first page's b.txt: {second}");
     assert_eq!(second["files"].get("next"), None, "the end");
     for listed in ["commits", "more_commits", "paths"] {
         assert_eq!(second.get(listed), None, "a page after the first lists no {listed}: {second}");
@@ -2417,6 +2425,74 @@ fn the_diff_pages_by_file_in_one_snapshot() {
     assert_eq!((fresh["to"].clone(), hashes(&fresh).len()), (json!(c3), 3));
     let a = get(s.port, &format!("{path}?limit=1&after={next}&commit={}", r.c1), &user);
     assert_eq!((a.status, a.code().as_str()), (422, "position.invalid"));
+}
+
+/// Where the page's tests read the route's answer for every kind of change: what this test
+/// reads, as it is (lesson of the slices: a component is fed what the service writes).
+fn route_fixture() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../frontend/web/src/next/code/__fixtures__/route.json")
+}
+
+/// Every kind of change a line's diff shows, in one commit of the line, read through the route
+/// and kept as the page's fixture: a text changed, a mode changed alone, a binary file, a file
+/// renamed with and without a change (no renames are found: each is a delete and an add), no
+/// newline at the end, an empty file, a file over the size limit of a text, a file deleted, a
+/// submodule's pointer, a name with a quote and another script, a text with a direction mark.
+/// The fixture is written again when `UPDATE_FIXTURES` is set; otherwise the answer must be it.
+#[test]
+fn every_kind_of_change_through_the_route() {
+    let (fx, s, user) = served();
+    let dir = projects::project_dir(&fx.data, &fx.w.project).join("app");
+    std::fs::create_dir_all(&dir).unwrap();
+    let put = |name: &str, bytes: &[u8]| std::fs::write(dir.join(name), bytes).unwrap();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    for (name, bytes) in [("a.txt", &b"1\n2\n3\n"[..]), ("run.sh", b"echo\n"), ("bin.dat", b"a\0b"), ("old.txt", b"same\n"), ("was.txt", b"a\nb\n"), ("n.txt", b"x"), ("gone.txt", b"bye\n")] {
+        put(name, bytes);
+    }
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-q", "-m", "the base"]);
+    git(&dir, &["switch", "-q", "-c", "feat/x"]);
+    put("a.txt", b"1\ntwo\n3\n4\n");
+    std::fs::set_permissions(dir.join("run.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    put("bin.dat", b"a\0c");
+    git(&dir, &["mv", "old.txt", "new.txt"]);
+    git(&dir, &["mv", "was.txt", "now.txt"]);
+    put("now.txt", b"a\nc\n");
+    put("n.txt", b"y");
+    put("empty.txt", b"");
+    put("big.txt", &vec![b'a'; 512 * 1024 + 1]);
+    std::fs::remove_file(dir.join("gone.txt")).unwrap();
+    put("名 \"q\".txt", b"q\n");
+    put("bidi.txt", "x\u{202E}y\n".as_bytes());
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["update-index", "--add", "--cacheinfo", &format!("160000,{},sub", "1".repeat(40))]);
+    git(&dir, &["commit", "-q", "-m", "every kind"]);
+    git(&dir, &["switch", "-q", "main"]);
+    let d = ok(get(s.port, &format!("/api/lines/{}/diff", fx.line.as_str()), &user));
+    let got = json!({"paths": d["paths"], "files": d["files"]});
+    let items = got["files"]["items"].as_array().unwrap();
+    let by = |p: &str| items.iter().find(|f| f["path"] == json!(p)).unwrap_or_else(|| panic!("{p}: {got}"));
+    let shape = |p: &str| (by(p)["status"].as_str().unwrap().to_string(), by(p)["add"].as_u64().unwrap(), by(p)["del"].as_u64().unwrap(), by(p)["omitted"].as_bool().unwrap());
+    assert_eq!(shape("a.txt"), ("M".into(), 2, 1, false));
+    assert!(patch(by("run.sh")).contains("\nold mode 100644\nnew mode 100755\n"));
+    assert!(patch(by("bin.dat")).contains("Binary files a/bin.dat and b/bin.dat differ"));
+    assert_eq!((shape("old.txt").0, shape("new.txt").0, shape("was.txt").0, shape("now.txt").0), ("D".into(), "A".into(), "D".into(), "A".into()));
+    assert!(patch(by("n.txt")).contains("\\ No newline at end of file"));
+    assert_eq!(shape("empty.txt"), ("A".into(), 0, 0, false));
+    assert_eq!(shape("big.txt"), ("A".into(), 0, 0, true));
+    assert_eq!(by("big.txt").get("patch"), None);
+    assert_eq!(shape("gone.txt"), ("D".into(), 0, 1, false));
+    assert!(patch(by("sub")).contains(&format!("+Subproject commit {}", "1".repeat(40))));
+    assert_eq!(shape("名 \"q\".txt"), ("A".into(), 1, 0, false));
+    assert_eq!(items.len(), got["paths"].as_array().unwrap().len(), "one page holds them all");
+    let file = route_fixture();
+    if std::env::var_os("UPDATE_FIXTURES").is_some() {
+        // A direction mark is kept escaped, so the committed file shows no reordered text.
+        let text: String = serde_json::to_string_pretty(&got).unwrap().chars().map(|c| if matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{200E}' | '\u{200F}' | '\u{061C}') { format!("\\u{:04x}", c as u32) } else { c.to_string() }).collect();
+        std::fs::write(&file, format!("{text}\n")).unwrap();
+    }
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap_or_default()).unwrap_or(Value::Null);
+    assert_eq!(kept, got, "the page's fixture is not the route's answer: run this test with UPDATE_FIXTURES=1 and look at the change");
 }
 
 /// P11 on one machine: a line's code is read on its team's machine, at its repository's

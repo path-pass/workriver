@@ -413,20 +413,18 @@ export interface LineCommit {
 }
 
 /**
- * A changed file of a line's diff with its texts. A side that does not exist, is binary, is a
- * submodule's pointer or was not read has no text; `omitted`: a side was over the size limit
- * of a text, or neither UTF-8 nor binary, and neither text nor counts were read.
+ * A changed file of a line's diff with git's own patch of it (its head, its modes and binary
+ * lines, its hunks); `omitted`, with no patch and no counts: a side was over the size limit of
+ * a text, or its patch is not UTF-8.
  */
-export interface FileChange {
+export interface FilePatch {
   path: string
   /** git's state of the change: "A", "M", "D", or another of git's letters. */
   status: string
+  /** Lines added and removed, counted in the patch's hunks. */
   add: number
   del: number
-  before?: string
-  after?: string
-  before_binary?: boolean
-  after_binary?: boolean
+  patch?: string
   omitted: boolean
 }
 
@@ -443,5 +441,5 @@ export interface LineDiff {
   commits?: LineCommit[]
   more_commits?: boolean
   paths?: { path: string; status: string }[]
-  files: { items: FileChange[]; next?: string }
+  files: { items: FilePatch[]; next?: string }
 }

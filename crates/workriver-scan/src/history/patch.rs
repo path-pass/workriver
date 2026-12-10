@@ -1,0 +1,128 @@
+// git's own patch of a part of a change (the page's code view: a line's diff, page.md 14.1):
+// the files of a window, each with its patch as git writes it, read in one git call.
+//
+// File names are text another wrote: git is given them as literal pathspecs after `--`, and
+// the revisions as full ids after `--end-of-options`; nothing of a name is read back out of
+// the patch (a file's patch is found by its place in git's order, which is the entries').
+use std::path::Path;
+
+use serde::Serialize;
+
+use crate::*;
+
+/// A changed file with git's patch of it.
+#[derive(Serialize, Clone, PartialEq, Debug)]
+pub struct FilePatch {
+    pub path: String,
+    /// git's state of the change ("A", "M", "D", "T"), as the entries name it.
+    pub status: String,
+    /// Lines added and removed, counted in the patch's hunks: what is shown is what is counted.
+    pub add: u32,
+    pub del: u32,
+    /// git's patch of the file: its `diff --git` head, its extended heads (modes, index,
+    /// `Binary files … differ`), then its hunks. None when `omitted`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub patch: Option<String>,
+    /// Not read: a side is over the size limit of a text, or its patch is not UTF-8 (a patch
+    /// is shown as it is or not at all).
+    pub omitted: bool,
+}
+
+/// What a window's patch is of: the change between two commits, or one commit's own.
+#[derive(Clone, Copy, Debug)]
+pub enum Diffed<'a> {
+    /// From one commit id to another, as [`changed`] lists it.
+    Range { from: &'a str, to: &'a str },
+    /// One commit id's own change, as [`changed_in`] lists it.
+    Commit(&'a str),
+}
+
+/// The first of `entries` (listed by [`changed`] or [`changed_in`] for `of`), up to
+/// `most_files` of them and as many as their texts fit in `most_bytes` (at least one), each
+/// with git's patch. **What git reads is bounded before it runs**: each blob's size is asked
+/// first, a file with a side over the size limit of a text is listed without a patch
+/// (`omitted`) and costs nothing, and the others' sides count against `most_bytes`; a page's
+/// patch is then at most about its texts' bytes and a byte a line. Two git calls: the sizes,
+/// then one patch of the window's files.
+pub fn patches(at: &Runner, repo: &Path, of: Diffed<'_>, entries: &[Raw], most_files: usize, most_bytes: u64) -> Result<Vec<FilePatch>> {
+    let entries = &entries[..entries.len().min(most_files)];
+    let specs: Vec<String> = entries.iter().flat_map(texted_ids).collect();
+    let sizes: std::collections::HashMap<String, Option<u64>> = specs.iter().cloned().zip(blob_sizes(at, repo, &specs)?).collect();
+    let mut taken = Vec::new();
+    let mut bytes = 0u64;
+    for f in entries {
+        let sides = texted_ids(f).iter().map(|id| sizes.get(id).copied().flatten().ok_or_else(|| Error::Git(format!("object {id} is not in the repository")))).collect::<Result<Vec<u64>>>()?;
+        let large = sides.iter().any(|n| *n > MAX_TEXT as u64);
+        let cost = if large { 0 } else { sides.iter().sum() };
+        if !taken.is_empty() && bytes + cost > most_bytes {
+            break;
+        }
+        bytes += cost;
+        taken.push((f, large));
+    }
+    let asked: Vec<&str> = taken.iter().filter(|(_, large)| !large).map(|(f, _)| f.path.as_str()).collect();
+    let mut read = split(&patch_of(at, repo, of, &asked)?).into_iter();
+    if read.len() != asked.len() {
+        return Err(Error::Git(format!("git's patch has {} files where {} were asked", read.len(), asked.len())));
+    }
+    Ok(taken
+        .into_iter()
+        .map(|(f, large)| {
+            let text = if large { None } else { read.next().and_then(|p| String::from_utf8(p).ok()) };
+            let (add, del) = text.as_deref().map_or((0, 0), counted);
+            FilePatch { path: f.path.clone(), status: f.status.clone(), add, del, omitted: text.is_none(), patch: text }
+        })
+        .collect())
+}
+
+/// The ids of `f`'s sides that have a text (it exists and is no submodule's pointer).
+fn texted_ids(f: &Raw) -> Vec<String> {
+    (0..2).filter(|&k| f.texted(k)).map(|k| f.ids[k].clone()).collect()
+}
+
+/// git's patch of `paths` (in git's order) for `of`: no renames, no external diff or text
+/// conversion, no colour, names as they are (`core.quotePath` off: git still quotes a name it
+/// cannot write plainly, which is never read back), each path a literal pathspec.
+fn patch_of(at: &Runner, repo: &Path, of: Diffed<'_>, paths: &[&str]) -> Result<Vec<u8>> {
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut args = vec!["--literal-pathspecs", "-c", "core.quotePath=false", "diff-tree", "-r", "-p", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/"];
+    match of {
+        Diffed::Range { from, to } => args.extend(["--end-of-options", from, to]),
+        Diffed::Commit(hash) => args.extend(["--root", "--no-commit-id", "--diff-merges=first-parent", "--end-of-options", hash]),
+    }
+    args.push("--");
+    args.extend_from_slice(paths);
+    run(at, repo, &args, &[])
+}
+
+/// A patch of several files cut into each file's: each begins with a line `diff --git `. No
+/// line of a hunk can begin so (each starts with a space, `+`, `-`, `\` or `@`).
+fn split(out: &[u8]) -> Vec<Vec<u8>> {
+    const HEAD: &[u8] = b"diff --git ";
+    let mut files: Vec<Vec<u8>> = Vec::new();
+    for line in out.split_inclusive(|b| *b == b'\n') {
+        if line.starts_with(HEAD) || files.is_empty() {
+            files.push(Vec::new());
+        }
+        files.last_mut().expect("pushed").extend_from_slice(line);
+    }
+    files
+}
+
+/// Lines added and removed in a file's patch: those of its hunks, after its first `@@` (the
+/// `---` and `+++` heads before it are names, not lines).
+fn counted(patch: &str) -> (u32, u32) {
+    let mut in_hunks = false;
+    let (mut add, mut del) = (0, 0);
+    for l in patch.lines() {
+        match l.as_bytes().first() {
+            Some(b'@') if l.starts_with("@@") => in_hunks = true,
+            Some(b'+') if in_hunks => add += 1,
+            Some(b'-') if in_hunks => del += 1,
+            _ => {}
+        }
+    }
+    (add, del)
+}

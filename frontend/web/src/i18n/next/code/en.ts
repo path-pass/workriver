@@ -24,10 +24,9 @@ const en = {
   note: {
     binary: 'A binary file: not shown.',
     omitted: 'Too large to show, or not text: not read.',
-    noText: 'No text to show.',
-    noLines: 'No line changed.',
-    tooDifferent: 'Too different to compare line by line: every line is shown removed and added.',
+    noLines: 'No line to show.',
   },
+  mode: 'mode {{from}} → {{to}}',
   reading: 'Reading the next files…',
   addToMessage: 'Add to message',
   copy: 'Copy',
