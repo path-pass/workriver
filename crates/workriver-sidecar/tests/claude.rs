@@ -709,6 +709,38 @@ fn decline_and_cancel_are_denials_and_cancel_interrupts() {
 /// allow carrying the questions as they came and the answers by question text, several joined
 /// by ", " (s8 took "A, B"), a typed text as it is. Red: an id of Claude's own taken, `multi`
 /// lost, the questions not given back, the answers keyed by position.
+/// The fake harness's `ask_tool` (`testing::asks`, which the page's end-to-end tests raise)
+/// writes the rows this adapter writes of the frames of the test above: the tool use's row,
+/// then its request. Red: a field the fake's rows lack, add, or word otherwise.
+#[test]
+fn the_fake_harness_asks_as_this_adapter_writes() {
+    let rows = |rows: Vec<Row>| -> Vec<(String, Value)> {
+        rows.into_iter()
+            .filter(|r| r.kind == "tool" || r.kind == "request")
+            .map(|mut r| {
+                r.body.as_object_mut().unwrap().remove("request");
+                (r.kind, r.body)
+            })
+            .collect()
+    };
+    let tool = json!({"command": "echo ask-me > a1.txt", "description": "Write a file"});
+    for (word, name, call, input) in [("tool", "Bash", "toolu_k1", tool), ("choose", "AskUserQuestion", "toolu_q", json!({"questions": questions()}))] {
+        let mut x = rig(launch(None, None, None));
+        x.using(call, name, input.clone());
+        x.line(can_use("r-1", name, call, input));
+        x.flush();
+        let mut fake = Rig::new(1);
+        fake.up();
+        for line in workriver_sidecar::testing::asks(word, 1, "t1") {
+            fake.harness(line);
+        }
+        fake.step(Input::Timer(Timer::Flush));
+        let ours = rows(x.r.rows());
+        assert_eq!(ours.len(), 2, "{word}");
+        assert_eq!(rows(fake.rows()), ours, "{word}");
+    }
+}
+
 #[test]
 fn a_question_is_a_form_and_its_answers_go_back_by_text() {
     let mut x = rig(launch(None, None, None));

@@ -174,23 +174,32 @@ pub mod fake {
                 "refused" => Fact::Refused { entry: s("id"), error: s("error") },
                 // The model's output in that turn: its row, then the fact that it began.
                 "output" => return vec![Fact::Output(Event { kind: "message".into(), body: json!({"item": "o", "text": s("text")}) }), Fact::ModelOutput { turn: s("turn") }],
+                // A request: its options by id (each its own payload) or whole (`{id, label,
+                // payload}`, as [`asks`] gives an adapter's), and the fields an adapter fills.
                 "request" => Fact::Request(Box::new(Asked {
                     instance: self.requests.asked(id(), ()),
                     id: Some(id()),
                     turn: o("turn"),
                     kind: s("kind"),
-                    item: None,
+                    item: o("item"),
                     summary: s("summary"),
-                    why: None,
-                    why_kind: None,
-                    source: None,
+                    why: o("why"),
+                    why_kind: o("why_kind"),
+                    source: o("source"),
                     options: v
                         .get("options")
                         .and_then(Value::as_array)
-                        .map(|l| l.iter().filter_map(Value::as_str).map(|i| Offer { id: i.into(), label: None, payload: json!(i) }).collect())
+                        .map(|l| {
+                            l.iter()
+                                .map(|o| match o.as_str() {
+                                    Some(i) => Offer { id: i.into(), label: None, payload: json!(i) },
+                                    None => Offer { id: o["id"].as_str().expect("an option has an id").into(), label: o["label"].as_str().map(str::to_owned), payload: o["payload"].clone() },
+                                })
+                                .collect()
+                        })
                         .unwrap_or_default(),
                     form: v.get("form").cloned(),
-                    native: v.clone(),
+                    native: v.get("native").cloned().unwrap_or_else(|| v.clone()),
                     holds: v.get("holds").and_then(Value::as_bool).unwrap_or(true),
                     expires: v.get("expires_ms").and_then(Value::as_u64).map(std::time::Duration::from_millis),
                 })),
@@ -222,6 +231,8 @@ pub mod fake {
                         _ => panic!("an unusable line names the write or the turn that failed so: {v}"),
                     },
                 },
+                // A row of the output as an adapter writes it: its kind and body whole.
+                "row" => Fact::Output(Event { kind: s("kind"), body: v["body"].clone() }),
                 "usable" => Fact::Usable,
                 "compacted" => Fact::Compacted,
                 // Two facts of one line: a row with a notice, then output.
@@ -351,6 +362,68 @@ pub fn close(generation: u32) -> Given {
 
 pub fn answer(id: &str, generation: u32, request: u64, option: &str) -> Given {
     given(id, "answer", json!({"answer": {"generation": generation, "request": request, "answer": {"option": option}}}), 300, 0)
+}
+
+/// The fake harness's lines that raise a request of `kind` (its JSON-RPC id `req`, in the
+/// harness turn `turn`) whose rows are the ones the adapters write of the frames their own
+/// tests give: `file`, `permissions` and `question` the Codex adapter's (`tests/codex.rs`:
+/// `a2_a_file_and_a_permissions_approval`, `q5_a_question_as_a_form`), a file's item's `tool`
+/// row first; `tool` and `choose` (a question) the Claude adapter's (`tests/claude.rs`:
+/// `an_approval_is_a_tool_request_and_its_accept_a_reply`,
+/// `a_question_is_a_form_and_its_answers_go_back_by_text`), each its item's `tool` row first. Each
+/// adapter's test holds them equal (`the_fake_harness_asks_as_this_adapter_writes`).
+pub fn asks(kind: &str, req: u64, turn: &str) -> Vec<Value> {
+    let rq = |method: &str, params: Value| json!({"id": req, "method": method, "params": params});
+    let offer = |id: &str, payload: Value| json!({"id": id, "payload": payload});
+    let request = |fields: Value| {
+        let mut l = json!({"t": "request", "req": req, "turn": turn});
+        l.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+        l
+    };
+    match kind {
+        "file" => vec![
+            json!({"t": "row", "kind": "tool", "body": {"item": "call_file", "tool": "file", "phase": "started", "title": "approved.txt", "diff": "--- /dev/null\n+++ b/approved.txt\n@@ -0,0 +1,1 @@\n+approved\n"}}),
+            request(json!({"kind": "file", "item": "call_file", "summary": "write approved.txt", "why": "write approved.txt",
+                "options": [offer("accept", json!("accept")), offer("accept_session", json!("acceptForSession")), offer("decline", json!("decline")), offer("cancel", json!("cancel"))],
+                "native": rq("item/fileChange/requestApproval", json!({"threadId": "th1", "turnId": turn, "itemId": "call_file", "startedAtMs": 1, "reason": "write approved.txt"}))})),
+        ],
+        "permissions" => {
+            let asked = json!({"file_system": {"read": ["/work"]}});
+            vec![request(json!({"kind": "permissions", "item": "call_perm", "summary": "Read the directory", "why": "Read the directory",
+                "options": [offer("grant_turn", json!({"permissions": asked, "scope": "turn"})), offer("grant_session", json!({"permissions": asked, "scope": "session"})), offer("deny", json!({"permissions": {}, "scope": "turn"}))],
+                "native": rq("item/permissions/requestApproval", json!({"threadId": "th1", "turnId": turn, "itemId": "call_perm", "startedAtMs": 1, "cwd": "/work", "permissions": asked, "reason": "Read the directory"}))}))]
+        }
+        "question" => vec![request(json!({"kind": "question", "item": "call_q", "summary": "Which shade?",
+            "form": {"questions": [{"id": "shade", "header": "Shade", "text": "Which shade?", "other": true, "options": [{"label": "Blue", "description": "A blue sample."}, {"label": "Green", "description": "A green sample."}]}]},
+            "native": rq("item/tool/requestUserInput", json!({"threadId": "th1", "turnId": turn, "itemId": "call_q", "isBlocking": false, "autoResolutionMs": null,
+                "questions": [{"id": "shade", "header": "Shade", "question": "Which shade?", "isOther": true, "isSecret": false, "options": [{"label": "Blue", "description": "A blue sample."}, {"label": "Green", "description": "A green sample."}]}]}))}))],
+        "tool" => {
+            let input = json!({"command": "echo ask-me > a1.txt", "description": "Write a file"});
+            let declined = "The user declined this action.";
+            vec![
+                json!({"t": "row", "kind": "tool", "body": {"item": "msg_1:0", "call": "toolu_k1", "tool": "command", "phase": "started", "title": "Bash", "input": input}}),
+                request(json!({"kind": "tool", "item": "msg_1:0", "summary": "echo ask-me > a1.txt", "why_kind": "rule",
+                    "options": [offer("accept", json!({"behavior": "allow"})), offer("decline", json!({"behavior": "deny", "message": declined})), offer("cancel", json!({"behavior": "deny", "message": declined, "interrupt": true}))],
+                    "native": {"type": "control_request", "request_id": format!("r-{req}"), "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": input, "tool_use_id": "toolu_k1", "decision_reason_type": "rule", "decision_reason_rule_source": "projectSettings"}}})),
+            ]
+        }
+        "choose" => {
+            let input = json!({"questions": [
+                {"question": "Q1 colour?", "header": "Colour", "options": [{"label": "Red", "description": "warm"}, {"label": "Blue", "description": "cold"}], "multiSelect": false},
+                {"question": "Q2 which parts?", "header": "Parts", "options": [{"label": "A", "description": "first"}, {"label": "B", "description": "second"}], "multiSelect": true}
+            ]});
+            vec![
+                json!({"t": "row", "kind": "tool", "body": {"item": "msg_1:0", "call": "toolu_q", "tool": "other", "phase": "started", "title": "AskUserQuestion", "input": input}}),
+                request(json!({"kind": "question", "item": "msg_1:0", "summary": "Q1 colour? / Q2 which parts?", "why_kind": "rule",
+                    "form": {"questions": [
+                        {"id": "1", "header": "Colour", "text": "Q1 colour?", "options": [{"label": "Red", "description": "warm"}, {"label": "Blue", "description": "cold"}], "other": true, "multi": false},
+                        {"id": "2", "header": "Parts", "text": "Q2 which parts?", "options": [{"label": "A", "description": "first"}, {"label": "B", "description": "second"}], "other": true, "multi": true}
+                    ]},
+                    "native": {"type": "control_request", "request_id": format!("r-{req}"), "request": {"subtype": "can_use_tool", "tool_name": "AskUserQuestion", "input": input, "tool_use_id": "toolu_q", "decision_reason_type": "rule", "decision_reason_rule_source": "projectSettings"}}})),
+            ]
+        }
+        other => panic!("the fake harness asks no {other}"),
+    }
 }
 
 // ---- every frame: one sample of each, for the tests that must reach each ---------------------
@@ -1533,6 +1606,17 @@ pub mod program {
                             say(json!({"t": "started", "turn": t}));
                             say(json!({"t": "echo", "id": id, "turn": t}));
                             say(json!({"t": "request", "req": format!("r{n}"), "turn": t, "kind": "command", "summary": "run it", "options": ["accept", "decline"]}));
+                            asking = Some(t);
+                        }
+                        // A turn that asks as an adapter does (`ask_file`, `ask_permissions`,
+                        // `ask_question`, `ask_tool`: [`asks`]), says something of the answer it
+                        // reads and ends.
+                        w if w.starts_with("ask_") => {
+                            say(json!({"t": "started", "turn": t}));
+                            say(json!({"t": "echo", "id": id, "turn": t}));
+                            for l in crate::testing::asks(&w["ask_".len()..], 100 + n, &t) {
+                                say(l);
+                            }
                             asking = Some(t);
                         }
                         // A turn that makes an offer nobody waits on, with a limit of 300 ms, and

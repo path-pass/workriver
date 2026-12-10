@@ -1357,6 +1357,52 @@ fn a2_a_file_and_a_permissions_approval() {
     }
 }
 
+/// The rows of `kind`s of a rig: tool rows and requests, a request without its own id (its
+/// event's `seq`, which differs by what came before it).
+fn asked_rows(rows: Vec<Row>) -> Vec<(String, Value)> {
+    rows.into_iter()
+        .filter(|r| r.kind == "tool" || r.kind == "request")
+        .map(|mut r| {
+            r.body.as_object_mut().unwrap().remove("request");
+            (r.kind, r.body)
+        })
+        .collect()
+}
+
+/// The fake harness's `ask_file`, `ask_permissions` and `ask_question` (`testing::asks`, which
+/// the page's end-to-end tests raise) write the rows this adapter writes of the frames of A2,
+/// Q5 and T9: the file's item started with its change, then its request. Red: a field the
+/// fake's rows lack, add, or word otherwise.
+#[test]
+fn the_fake_harness_asks_as_this_adapter_writes() {
+    let asked = json!({"file_system": {"read": ["/work"]}});
+    let frames = [
+        ("file", 3, vec![
+            item("started", "t1", json!({"type": "fileChange", "id": "call_file", "status": "inProgress", "changes": [{"path": "approved.txt", "kind": {"type": "add"}, "diff": "approved\n"}]})),
+            rq(3, "item/fileChange/requestApproval", json!({"threadId": "th1", "turnId": "t1", "itemId": "call_file", "startedAtMs": 1, "reason": "write approved.txt"})),
+        ]),
+        ("permissions", 4, vec![rq(4, "item/permissions/requestApproval", json!({"threadId": "th1", "turnId": "t1", "itemId": "call_perm", "startedAtMs": 1, "cwd": "/work", "permissions": asked, "reason": "Read the directory"}))]),
+        ("question", 11, vec![question_rq(11, "t1", false)]),
+    ];
+    for (kind, req, frames) in frames {
+        let mut l = rig(launch(None, None));
+        l.running("t1");
+        for f in frames {
+            l.line(f);
+        }
+        l.flush();
+        let mut fake = Rig::new(1);
+        fake.up();
+        for line in workriver_sidecar::testing::asks(kind, req, "t1") {
+            fake.harness(line);
+        }
+        fake.step(Input::Timer(Timer::Flush));
+        let ours = asked_rows(l.r.rows());
+        assert!(!ours.is_empty(), "{kind}");
+        assert_eq!(asked_rows(fake.rows()), ours, "{kind}");
+    }
+}
+
 /// A10 (Lines; K5's histories on the Codex adapter). One Codex id, two requests of one start:
 /// the first answered and resolved, a second of the same id answered, then its `resolved`; two
 /// of one id, neither resolved, then a `resolved` of it; two of one id, neither answered, and
