@@ -15,6 +15,7 @@ import { useLive } from '../api/useLive'
 import { AgentsView } from '../agents/View'
 import { Flow } from '../intents/Flow'
 import { AddProject, IntentAct } from '../projects/acts'
+import { useProjects } from '../projects/shared'
 import { presentAttempt } from '../projects/sources'
 import type { TaskState } from '../api/types'
 import type { Address, IntentView, ProjectView } from './address'
@@ -91,14 +92,14 @@ export function Counts({ counts }: { counts: Partial<Record<TaskState, number>> 
   )
 }
 
-/** No project picked: the start, or "pick a project". */
+/** No project picked: the start, or "pick a project"; from the page's one read of the projects. */
 function Home() {
   const { t } = useAppText()
-  const live = useLive('home', ['projects'], calls.projects)
+  const live = useProjects()
   const [adding, setAdding] = useState(false)
   if (live.error !== undefined && live.data === undefined) return <FailedRead error={live.error} retry={live.retry} />
   if (live.data === undefined) return <Placeholder />
-  if (live.data.length > 0) return <p className="px-6 py-8 text-sm text-ink-2">{t('pickProject')}</p>
+  if (live.data.items.length > 0) return <p className="px-6 py-8 text-sm text-ink-2">{t('pickProject')}</p>
   return (
     <div className="mx-auto flex max-w-[60ch] flex-col gap-3 px-6 py-10" data-first-project="">
       <h2 className="text-xl font-[650]">{t('first.title')}</h2>

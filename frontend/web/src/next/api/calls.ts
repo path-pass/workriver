@@ -10,12 +10,13 @@ export const session = () => http().get<SessionInfo>('/api/session')
 
 // --- reads ---
 
-export const projects = () => http().get<{ items: Project[] }>('/api/projects').then(r => r.items)
+/** The open projects, each with its intents under way and its needs-you number; how many machines have a sign-in expired. */
+export const projects = () => http().get<{ items: Project[]; signed_out_machines: number }>('/api/projects')
 
 export const project = (id: string) => http().get<{ project: Project; repositories?: Repository[] }>(`/api/projects/${enc(id)}`)
 
-/** Level two's intents under way, in rank order. */
-export const sidebar = (project: string) => http().get<{ items: Intent[] }>(`/api/projects/${enc(project)}/sidebar`).then(r => r.items)
+/** Level two's intents under way, in rank order, each with its needs-you number; how many ended; the other projects' needs-you number. */
+export const sidebar = (project: string) => http().get<{ items: Intent[]; ended: number; others_need: number }>(`/api/projects/${enc(project)}/sidebar`)
 
 /** A project's ended intents. */
 export const endedIntents = (project: string) => http().get<{ items: Intent[] }>(`/api/projects/${enc(project)}/intents?state=ended`).then(r => r.items)

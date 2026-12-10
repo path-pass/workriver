@@ -13,6 +13,9 @@ export interface Project {
   state: 'open' | 'archived'
   manager: Model
   lead: Model
+  /** `GET /api/projects`' additions (R1): its intents under way, its needs-you number. */
+  under_way?: number
+  needs?: number
 }
 
 export type Source = { kind: 'remote'; url: string } | { kind: 'local'; path: string; machine: string }
@@ -59,6 +62,8 @@ export interface Intent {
   supersedes: string | null
   split_from: string | null
   close_note: string | null
+  /** The sidebar's addition (R1): its needs-you number. */
+  needs?: number
 }
 
 export type TeamState = 'starting' | 'working' | 'finished' | 'stopped' | 'failed'
@@ -304,7 +309,8 @@ export interface Message {
   /** A long text (over 4 KB) comes as its beginning, `long` set. */
   text: string
   long: boolean
-  record: { kind: string; id: string } | null
+  /** What a card shows (page.md 8): its kind and id, and the record's own parts, each by its own row. */
+  record: Record_ | null
   recipient: string | null
   created_at: string
   /** Its place in the conversation's order, given when it was written. */
@@ -352,6 +358,141 @@ export interface Said {
   take_back: 'offered' | 'asked' | 'too_late' | null
 }
 
+/**
+ * A card's record (`wire::message`): the kind the service posted it under, its id, and the
+ * parts the caller may read (R7 a task, a finding; R10 an approval; R24 a notice's words).
+ */
+/** The kinds of record a card is posted under, each an event (work/posts.rs, merges/posts.rs, agents/mod.rs, delivery/posts.rs). */
+export type RecordKind =
+  | 'task' | 'assigned' | 'delivered' | 'gate' | 'gate_answered' | 'finding' | 'line' | 'team' | 'intent' | 'todo'
+  | 'merge_request' | 'merge_result' | 'agent' | 'approval' | 'delivery_failed'
+
+export interface Record_ {
+  kind: RecordKind
+  id: string
+  task?: TaskDetail & { answers?: GateAnswer[] }
+  finding?: Finding
+  todo?: Todo
+  approval?: Approval
+  failed?: { said: Said; card: string | null }
+}
+
+/** A finding (R7). */
+export interface Finding {
+  id: string
+  task: string
+  no: number
+  level: 'p1' | 'p2' | 'p3'
+  text: string
+  state: 'open' | 'accepted' | 'rejected' | 'deferred'
+  decided_note: string | null
+  fix_task: string | null
+}
+
+/** A to-do (decision 134), as its started card carries it. */
+export interface Todo {
+  id: string
+  project: string
+  title: string
+  text: string
+  size: Size | null
+  rank: number
+  added_by: { kind: 'user' } | { kind: 'agent'; agent: string }
+  state: 'open' | 'started' | 'archived'
+  intent: string | null
+  created_at: string
+  updated_at: string
+}
+
+/** Why the service wrote an answer `not_accepted` (inputs.md 1.2). */
+export type ReceiptCode = 'no_target' | 'intent_abandoned' | 'already_answered' | 'not_waiting'
+
+/** One answer written for a gate, with its receipt (R24). */
+export interface GateAnswer {
+  id: string
+  task: string
+  result: 'pass' | 'fail'
+  text: string | null
+  progress: 'confirmed' | 'not_accepted'
+  reason: ReceiptCode | null
+  word: Word
+}
+
+/** An option a request offered: workriver's id, and the harness's own label for an `other:<n>`. */
+export interface Option {
+  id: string
+  label: string | null
+}
+
+/** A model's question as a flat form (sidecar.md 5.5): ids are the harness's, positions for Claude. */
+export interface Question {
+  id: string
+  header?: string
+  text: string
+  options?: { label: string; description?: string }[]
+  other: boolean
+  multi?: boolean
+}
+
+export interface Form {
+  questions: Question[]
+}
+
+/** How a request ended (sidecar.md 5.5's `settled`). */
+export type SettledHow = 'answered' | 'withdrawn' | 'gone'
+
+/** One answer to a request: the option or the form's answer, its delivery, and (the user's) its words. */
+export interface ApprovalAnswer {
+  id: string
+  option?: string
+  answer?: Record<string, string[]>
+  delivery: { state: DeliveryState; reason: string | null }
+  said?: Said
+}
+
+/** A request as R10 gives it (`wire::approval`): its options or its form, its state, its card, its answers. */
+export interface Approval {
+  id: string
+  agent: string
+  generation: number
+  request: number
+  turn: number
+  source: string | null
+  kind: string
+  summary: string
+  why: string | null
+  why_kind: string | null
+  state: 'pending' | 'settled'
+  settled_how: SettledHow | null
+  card: string
+  options?: Option[]
+  form?: Form
+  answers: ApprovalAnswer[]
+}
+
+/** A row of an agent's output, whole (R11 and its file request's item). */
+export interface WholeRow {
+  seq: number
+  generation: number
+  turn: number
+  at: string
+  body: Record<string, unknown>
+}
+
+/** `GET /api/approvals/{id}/request` (R11): the request whole; a file request's item (R13), null while not recorded. */
+export interface RequestWhole {
+  request: WholeRow & { approval: string }
+  item?: WholeRow | null
+}
+
+/** `GET /api/needs` (page.md 7.2): what waits for the user, by kind. */
+export interface Needs {
+  gates: { task: string; name: string; title: string; intent: string; project: string; line: Line | null; since: string; card: string }[]
+  approvals: { approval: Approval; agent: string; agent_name: string; task: { id: string; name: string } | null; intent: string | null; project: string; since: string }[]
+  messages: { items: Message[]; next?: string; names?: Names }
+  sign_in: { machine: string; harness: string; since_ms: number; agents: number }[]
+}
+
 /** What an id in a page's texts names (page.md 3.4): its page name and title, or not here. */
 export type Named =
   | { kind: 'intent'; name: string; title: string; earlier: boolean }
@@ -385,7 +526,12 @@ export interface TaskDetail extends Omit<Task, 'after'> {
   ran_model: string | null
   after: string[]
   delivery_note: string | null
+  /** A gate's verdict once answered. */
+  result: 'pass' | 'fail' | null
   evidence: Evidence[]
+  findings: Finding[]
+  /** A gate whose predecessor was dropped: said, and still answerable. */
+  predecessor_dropped: boolean
 }
 
 /**

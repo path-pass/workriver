@@ -40,7 +40,7 @@ const zhCN: OneForm<typeof en> = {
     split: '拆分…',
     done: '标记完成…',
   },
-  footer: { machines: '机器', settings: '设置' },
+  footer: { machines: '机器', settings: '设置', signedOut_other: '· {{count}} 台登录过期' },
   prefs: {
     title: '设置',
     theme: '主题',

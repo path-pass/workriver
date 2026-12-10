@@ -33,7 +33,7 @@ vi.mock('../api/calls', async () => ({
   sidebar: async () => {
     asked.sidebar++
     await asked.intents
-    return [{ id: 'i1', no: 14, title: 'offline' }]
+    return { items: [{ id: 'i1', no: 14, title: 'offline' }], ended: 0, others_need: 0 }
   },
 }))
 

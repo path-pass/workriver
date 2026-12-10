@@ -41,7 +41,7 @@ const en = {
     split: 'Split…',
     done: 'Mark done…',
   },
-  footer: { machines: 'Machines', settings: 'Settings' },
+  footer: { machines: 'Machines', settings: 'Settings', signedOut_one: '· {{count}} sign-in expired', signedOut_other: '· {{count}} sign-ins expired' },
   prefs: {
     title: 'Settings',
     theme: 'Theme',

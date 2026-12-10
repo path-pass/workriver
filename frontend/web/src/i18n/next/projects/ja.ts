@@ -40,7 +40,7 @@ const ja: OneForm<typeof en> = {
     split: '分割…',
     done: '完了にする…',
   },
-  footer: { machines: 'マシン', settings: '設定' },
+  footer: { machines: 'マシン', settings: '設定', signedOut_other: '· {{count}} 台のサインインが期限切れ' },
   prefs: {
     title: '設定',
     theme: 'テーマ',

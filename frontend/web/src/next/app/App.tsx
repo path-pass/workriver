@@ -10,6 +10,7 @@ import { GoTo } from './GoTo'
 import { Middle, intentView } from './Middle'
 import { Right, type Conversation } from './Right'
 import { SharedAgents, useAgentsRead } from '../chat/agents'
+import { needsOverAll, SharedProjects, useProjectsRead } from '../projects/shared'
 import { go, useAddress } from './route'
 import { remember } from '@/lib/storage'
 import { kept, record } from './kept'
@@ -58,6 +59,8 @@ export function App() {
   const conversation = useConversation(address)
   // The agents the conversation names, read once for every view of it (chat/agents.ts).
   const agents = useAgentsRead(conversation)
+  // The open projects with their numbers, read once for the left column and the narrow bar (projects/shared.ts).
+  const projects = useProjectsRead()
   const [folds, setFoldsState] = useState<Folds>(readFolds)
   const setFolds = (f: Folds) => {
     setFoldsState(f)
@@ -143,9 +146,11 @@ export function App() {
   return (
     <div className="next-page flex h-dvh flex-col bg-canvas text-ink">
       <ConnectionBar />
-      <SharedAgents.Provider value={conversation && { ...conversation, agents }}>
-        <Columns width={width} folds={folds} setFolds={setFolds} left={left} middle={<Middle address={address} />} right={<Right address={address} conversation={conversation} />} />
-      </SharedAgents.Provider>
+      <SharedProjects.Provider value={projects}>
+        <SharedAgents.Provider value={conversation && { ...conversation, agents }}>
+          <Columns width={width} folds={folds} setFolds={setFolds} left={left} middle={<Middle address={address} />} right={<Right address={address} conversation={conversation} />} needs={needsOverAll(projects)} />
+        </SharedAgents.Provider>
+      </SharedProjects.Provider>
       <GoTo open={goTo} onOpenChange={setGoTo} />
     </div>
   )

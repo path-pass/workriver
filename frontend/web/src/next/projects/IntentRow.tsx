@@ -89,7 +89,7 @@ export function IntentRow({ intent, machine, machines, picked, draggable = false
           </span>
           <SizeMark size={intent.size} />
           {/* absent-part: the intent's needs-you number (GET /api/projects/{id}/sidebar, R1; A3b) */}
-          <NeedNumber />
+          <NeedNumber count={intent.needs} />
         </span>
         <span className="flex min-w-0 items-center justify-between gap-1.5 text-xs">
           <span className={cn('min-w-0 truncate', RAIL_TONE[said.tone])}>{t(said.key as never)}</span>
@@ -118,11 +118,11 @@ export function SizeMark({ size }: { size: Size | null }) {
   )
 }
 
-/** The needs-you number of a row, when the answer carries it (it does not yet: sources.ts). */
+/** The needs-you number of a row (GET /api/projects/{id}/sidebar, R1): none at zero, or when the part is absent. */
 function NeedNumber({ count }: { count?: number }) {
   const { num } = useProjectsText()
   if (count === undefined || count <= 0) return null
-  return <span className={cn(NEED, 'ml-auto')}>{count > 99 ? '99+' : num(count)}</span>
+  return <span className={cn(NEED, 'ml-auto')} data-need="">{count > 99 ? '99+' : num(count)}</span>
 }
 
 /**
