@@ -1707,6 +1707,40 @@ fn a_file_and_a_folder_of_one_name_give_only_what_is_asked() {
     assert!(whole(&at, repo, Diffed::Range { from: &from, to: &to }, &list, 0).unwrap().omitted);
 }
 
+/// The review's case: a file replaced by a folder of 4,000 files of long names
+/// (`dir/<125 a>/<125 b><k>`). Excluding each by name made an argument list over the system's
+/// bound, so git never ran; the exclusions are collapsed to the shallowest folder under the
+/// asked name that holds no asked path, one here. Asked with the first file under it, the
+/// folder is excluded one level deeper and that file is still given.
+#[test]
+fn a_file_replaced_by_a_folder_of_thousands_of_long_names_is_read() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path();
+    sh(repo, &["init", "-q", "-b", "main"]);
+    write(repo, "dir", "file dir\n");
+    sh(repo, &["add", "-A"]);
+    sh(repo, &["commit", "-q", "-m", "base"]);
+    std::fs::remove_file(repo.join("dir")).unwrap();
+    let (a, b) = ("a".repeat(125), "b".repeat(125));
+    std::fs::create_dir_all(repo.join("dir").join(&a)).unwrap();
+    for k in 0..4_000 {
+        std::fs::write(repo.join("dir").join(&a).join(format!("{b}{k}")), format!("{k}\n")).unwrap();
+    }
+    sh(repo, &["add", "-A"]);
+    sh(repo, &["commit", "-q", "-m", "change"]);
+    let at = Runner::Local;
+    let (from, to) = (resolve(&at, repo, "HEAD~1").unwrap(), resolve(&at, repo, "HEAD").unwrap());
+    let list = changed(&at, repo, &from, &to).unwrap();
+    assert_eq!((list.len(), list[0].path.as_str(), list[0].status.as_str()), (4_001, "dir", "D"));
+    let of = Diffed::Range { from: &from, to: &to };
+    let w = whole(&at, repo, of, &list, 0).unwrap();
+    let patch = w.patch.unwrap();
+    assert!(patch.contains("-file dir") && patch.matches("diff --git").count() == 1, "{patch}");
+    let files = patches(&at, repo, Diffed::Range { from: &from, to: &to }, &list, 0, 2, 4 << 20).unwrap();
+    assert_eq!(files.iter().map(|f| (f.path.as_str(), f.patch.as_ref().map(|p| p.matches("diff --git").count()))).collect::<Vec<_>>(), vec![("dir", Some(1)), (list[1].path.as_str(), Some(1))]);
+    assert!(files[1].patch.as_ref().unwrap().contains(&format!("+{}\n", list[1].path.rsplit(&b).next().unwrap())));
+}
+
 /// A type change (a file made a symlink, a symlink a file, a file a submodule) is two of git's
 /// sections for its one entry, a delete of the old kind and an add of the new: the file has
 /// both, counted, on a page and whole; the entry says "T".

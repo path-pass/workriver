@@ -48,7 +48,8 @@ pub enum Diffed<'a> {
 /// it out), is listed without a patch (`omitted`) and costs nothing, and the others' sides
 /// count against `most_bytes`; git is asked for exactly those files; a page's
 /// patch is then at most about its texts' bytes and a byte a line. Two git calls: the sizes,
-/// then one patch of the window's files.
+/// then one patch of the window's files (a second when the window holds a file and files under
+/// its name: [`patch_of`]).
 pub fn patches(at: &Runner, repo: &Path, of: Diffed<'_>, listed: &[Raw], from: usize, most_files: usize, most_bytes: u64) -> Result<Vec<FilePatch>> {
     let entries = &listed[from..listed.len().min(from + most_files)];
     let specs: Vec<String> = entries.iter().flat_map(texted_ids).collect();
@@ -66,14 +67,9 @@ pub fn patches(at: &Runner, repo: &Path, of: Diffed<'_>, listed: &[Raw], from: u
         bytes += cost;
         taken.push((f, unread));
     }
-    let asked: Vec<&str> = taken.iter().filter(|(_, unread)| !unread).map(|(f, _)| f.path.as_str()).collect();
-    let read = split(&patch_of(at, repo, of, &asked, listed, None)?);
-    let wanted: usize = taken.iter().filter(|(_, unread)| !unread).map(|(f, _)| sections(f)).sum();
-    if read.len() != wanted {
-        return Err(Error::Git(format!("git's patch has {} sections where {wanted} were asked", read.len())));
-    }
-    let mut read = read.into_iter();
-    Ok(taken.into_iter().map(|(f, unread)| with_patch(f, (!unread).then(|| read.by_ref().take(sections(f)).flatten().collect()))).collect())
+    let asked: Vec<&Raw> = taken.iter().filter(|(_, unread)| !unread).map(|(f, _)| *f).collect();
+    let mut read = patch_of(at, repo, of, &asked, listed, None)?.into_iter();
+    Ok(taken.into_iter().map(|(f, unread)| with_patch(f, (!unread).then(|| read.next().expect("one patch for each file asked")))).collect())
 }
 
 /// Entry `k` of `listed` (by [`changed`] or [`changed_in`] for `of`) with git's patch of it in which every
@@ -93,11 +89,8 @@ pub fn whole(at: &Runner, repo: &Path, of: Diffed<'_>, listed: &[Raw], k: usize)
         return Ok(with_patch(f, None));
     }
     let context = sides.iter().max().copied().unwrap_or(0) + 1;
-    let read = split(&patch_of(at, repo, of, &[f.path.as_str()], listed, Some(context))?);
-    if read.len() != sections(f) {
-        return Err(Error::Git(format!("git's patch has {} sections where {} were asked", read.len(), sections(f))));
-    }
-    Ok(with_patch(f, Some(read.concat())))
+    let read = patch_of(at, repo, of, &[f], listed, Some(context))?;
+    Ok(with_patch(f, read.into_iter().next()))
 }
 
 /// `f` with its patch as git wrote it, counted; none, or one not UTF-8, makes it `omitted`.
@@ -120,32 +113,66 @@ fn texted_ids(f: &Raw) -> Vec<String> {
     (0..2).filter(|&k| f.texted(k)).map(|k| f.ids[k].clone()).collect()
 }
 
+/// Whether `p` is under `folder` (a path below a folder of that name).
+fn inside(p: &str, folder: &str) -> bool {
+    p.len() > folder.len() && p.starts_with(folder) && p.as_bytes()[folder.len()] == b'/'
+}
+
 /// The entries of `listed` under `f`'s path, as a folder of that name.
 fn under<'a>(listed: &'a [Raw], f: &'a Raw) -> impl Iterator<Item = &'a Raw> {
-    listed.iter().filter(|e| e.path.len() > f.path.len() && e.path.starts_with(f.path.as_str()) && e.path.as_bytes()[f.path.len()] == b'/')
+    listed.iter().filter(|e| inside(&e.path, &f.path))
 }
 
 /// Whether git can be asked for `f` alone: its path is git's bytes, and so is every entry's
-/// under it (each is excluded by name).
+/// under it (a folder of its name is excluded by the names of its folders and files).
 fn askable(listed: &[Raw], f: &Raw) -> bool {
     f.exact && under(listed, f).all(|e| e.exact)
 }
 
-/// git's patch of `paths` (in git's order; entries of `listed`) for `of`: no renames, no
-/// external diff or text conversion, no colour, names as they are (`core.quotePath` off: git
-/// still quotes a name it cannot write plainly, which is never read back), a blank context line
-/// with its mark whatever git is set to (`diff.suppressBlankEmpty` off), each path a literal
-/// pathspec and every other entry of `listed` under one of them excluded; with `context` lines
-/// of context around each change (git's three otherwise).
-fn patch_of(at: &Runner, repo: &Path, of: Diffed<'_>, paths: &[&str], listed: &[Raw], context: Option<u64>) -> Result<Vec<u8>> {
-    if paths.is_empty() {
-        return Ok(Vec::new());
+/// git's patch of each of `asked` (entries of `listed`, in git's order), its sections joined, in
+/// that order: no renames, no external diff or text conversion, no colour, names as they are
+/// (`core.quotePath` off: git still quotes a name it cannot write plainly, which is never read
+/// back), a blank context line with its mark whatever git is set to (`diff.suppressBlankEmpty`
+/// off); with `context` lines of context around each change (git's three otherwise).
+///
+/// A pathspec names a folder's files too (a file deleted and a folder of its name added), and
+/// git's exclusion wins over a name asked. So each path is a literal pathspec, and what
+/// `listed` holds under it is excluded by the folders and files right under it (`f/c`: one
+/// argument for a folder of any size; never `f/`, which also names a submodule `f`). A path
+/// under another asked one is asked in a later call, so nothing under an asked path is asked
+/// in its call: one git call, two when a page holds a file and files under its name (no path is
+/// a file on both sides with files under it, so never more). Each call gives exactly the
+/// sections its files have, or the read fails.
+fn patch_of(at: &Runner, repo: &Path, of: Diffed<'_>, asked: &[&Raw], listed: &[Raw], context: Option<u64>) -> Result<Vec<Vec<u8>>> {
+    let mut got: std::collections::HashMap<&str, Vec<u8>> = std::collections::HashMap::new();
+    let mut left: Vec<&Raw> = asked.to_vec();
+    while !left.is_empty() {
+        let (now, later): (Vec<&Raw>, Vec<&Raw>) = left.iter().partition(|f| !left.iter().any(|a| inside(&f.path, &a.path)));
+        let read = split(&git_patch(at, repo, of, &now, listed, context)?);
+        let wanted: usize = now.iter().map(|f| sections(f)).sum();
+        if read.len() != wanted {
+            return Err(Error::Git(format!("git's patch has {} sections where {wanted} were asked", read.len())));
+        }
+        let mut read = read.into_iter();
+        for f in &now {
+            got.insert(f.path.as_str(), read.by_ref().take(sections(f)).flatten().collect());
+        }
+        left = later;
     }
-    let asked: std::collections::HashSet<&str> = paths.iter().copied().collect();
-    let mut specs: Vec<String> = paths.iter().map(|p| format!(":(literal){p}")).collect();
-    for f in listed.iter().filter(|f| asked.contains(f.path.as_str())) {
-        specs.extend(under(listed, f).filter(|e| !asked.contains(e.path.as_str())).map(|e| format!(":(exclude,literal){}", e.path)));
+    Ok(asked.iter().map(|f| got.remove(f.path.as_str()).expect("each asked path is read in one call")).collect())
+}
+
+/// One git call of [`patch_of`]: `files`, none under another.
+fn git_patch(at: &Runner, repo: &Path, of: Diffed<'_>, files: &[&Raw], listed: &[Raw], context: Option<u64>) -> Result<Vec<u8>> {
+    let mut specs: Vec<String> = files.iter().map(|f| format!(":(literal){}", f.path)).collect();
+    let mut out = std::collections::BTreeSet::new();
+    for f in files {
+        out.extend(under(listed, f).map(|e| {
+            let rest = &e.path[f.path.len() + 1..];
+            &e.path[..f.path.len() + 1 + rest.find('/').unwrap_or(rest.len())]
+        }));
     }
+    specs.extend(out.iter().map(|p| format!(":(exclude,literal){p}")));
     let unified = context.map(|n| format!("-U{n}"));
     let mut args = vec!["-c", "core.quotePath=false", "-c", "diff.suppressBlankEmpty=false", "diff-tree", "-r", "-p", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/"];
     args.extend(unified.as_deref());
