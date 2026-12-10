@@ -1,0 +1,161 @@
+// The input box (page.md 7.1, 3.4 (b)): Enter sends and the box is free at once; the recipient
+// chip and its picker; the line under the box; names typed; "#"; the draft kept per place.
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import '@/i18n'
+import '@/i18n/next'
+import type { Post } from '../api/conversation'
+import type { Agent } from '../api/types'
+import { Composer, type Place } from './Composer'
+import { Outbox } from './outbox'
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const T = 'aaaaaaaa-0000-7000-8000-000000000001'
+const asked = vi.hoisted(() => ({ names: [] as string[][] }))
+vi.mock('../api/calls', () => ({
+  names: async (_: string, typed: string[]) => {
+    asked.names.push(typed)
+    return typed.map(n => (n === 'i14#5' ? { name: n, kind: 'task', id: T, title: 't' } : { name: n, kind: 'not_here' }))
+  },
+  tasks: async () => [{ id: T, intent: 'i1', no: 5, title: 'conflict hint' }],
+  sidebar: async () => [{ id: 'i1', no: 14, title: 'offline' }],
+}))
+
+const agent = (id: string, name: string, o: Partial<Agent> = {}): Agent => ({
+  id, machine: 'm', project: 'p', intent: 'i1', role: 'worker', name, harness: 'codex', model: null, generation: 1, turn: null, state: 'idle', state_since_ms: 0,
+  unusable_reason: null, unusable_since_ms: null, started_by: null, start_error: null, ...o,
+})
+const byId = new Map([
+  ['w3', agent('w3', 'worker-3')],
+  ['w4', agent('w4', 'worker-4', { state: 'closed' })],
+  ['w5', agent('w5', 'worker-5', { blind: 't9' })],
+])
+const place: Place = { project: 'p', intent: 'i1', intentNo: 'i14' }
+
+let host: HTMLDivElement, root: Root, sent: Post[], outbox: Outbox, retried: number
+beforeEach(() => {
+  localStorage.clear()
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+  sent = []
+  retried = 0
+  asked.names.splice(0)
+  outbox = new Outbox(async p => void sent.push(p))
+  let drafts = 0
+  vi.stubGlobal('crypto', { randomUUID: () => `d${drafts++}` })
+})
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+  vi.unstubAllGlobals()
+})
+
+const draw = (p: Place = place) => act(async () => root.render(<Composer place={p} agents={{ byId, error: undefined, retry: () => void retried++ }} outbox={outbox} />))
+const box = () => host.querySelector('[data-box]') as HTMLTextAreaElement
+const flush = () => act(async () => await new Promise(r => setTimeout(r, 300)))
+
+/** Types `value` into the box as the browser would: the value set, then an input event. */
+async function type(value: string) {
+  await act(async () => {
+    const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+    set.call(box(), value)
+    box().setSelectionRange(value.length, value.length)
+    box().dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+const key = (k: string, o: KeyboardEventInit = {}) => act(async () => void box().dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...o })))
+
+describe('the input box', () => {
+  it('Enter sends, as the text resolves, and the box is free at once; Shift+Enter does not send', async () => {
+    await draw()
+    await type('fix i14#5 with @worker-3')
+    await key('Enter', { shiftKey: true })
+    expect(outbox.snapshot()).toHaveLength(0)
+    await key('Enter')
+    await flush()
+    expect(sent).toEqual([{ to: { channel: 'intent', id: 'i1', root: undefined }, recipient: undefined, text: `fix <#task:${T}> with <@agent:w3>`, draft: 'd0', files: [] }])
+    // Drawn from the draft, as typed, "not delivered", to the channel's owner.
+    expect(outbox.snapshot()[0]!.message).toMatchObject({ id: 'draft:d0', text: 'fix i14#5 with @worker-3', recipient: 'teamlead', delivery: { word: 'not_delivered' } })
+    expect(box().value).toBe('')
+    await type('and then')
+    await key('Enter')
+    await flush()
+    expect(sent.map(p => p.draft)).toEqual(['d0', 'd1'])
+  })
+
+  it('says who gets the message, that an agent named in the text does not, and that a name it cannot resolve is sent as written', async () => {
+    await draw()
+    await type('worker-3 should look at i99')
+    await flush()
+    const under = host.querySelector('[data-under]')!
+    expect(under.textContent).toContain('Goes to teamlead; worker-3, named in the text, does not get it')
+    expect(under.querySelector('[data-unresolved]')!.textContent).toBe('i99 is not an intent of this project; it is sent as written')
+    await key('Enter')
+    await flush()
+    expect(sent[0]!.text).toBe('<@agent:w3> should look at i99')
+  })
+
+  it('"@" as the first thing opens the picker (read again); a closed worker and a blind one outside its thread are greyed with why', async () => {
+    await draw()
+    await type('@')
+    expect(box().value).toBe('')
+    expect(retried).toBe(1)
+    const pick = (k: string) => document.querySelector(`[data-pick="${k}"]`) as HTMLButtonElement
+    expect(pick('agent:w4').disabled).toBe(true)
+    expect(pick('agent:w4').textContent).toContain('closed')
+    expect(pick('agent:w5').title).toBe("not visible to it: it sees only its review's thread")
+    expect(pick('agent:w3').textContent).toBe('worker-3idle')
+    await act(async () => pick('agent:w3').click())
+    expect(host.querySelector('[data-recipient-chip]')!.textContent).toBe('→ worker-3')
+    await type('hello')
+    await key('Enter')
+    await flush()
+    expect(sent[0]!.recipient).toBe('agent:w3')
+  })
+
+  it('a blind worker can be picked in its own task\'s thread', async () => {
+    await draw({ ...place, root: 'r9', task: 't9' })
+    await type('@')
+    expect((document.querySelector('[data-pick="agent:w5"]') as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('"#" opens the completion: the open intent\'s tasks, then the project\'s intents; Enter picks', async () => {
+    await draw()
+    await type('see #')
+    await flush()
+    const options = [...host.querySelectorAll('[data-completion] [role="option"]')].map(o => o.textContent)
+    expect(options).toEqual(['i14#5 conflict hint', 'i14 offline'])
+    await key('ArrowDown')
+    await key('Enter')
+    expect(box().value).toBe('see i14 ')
+    expect(sent).toEqual([])
+  })
+
+  it('a post always has a text: files alone are refused, and nothing is sent', async () => {
+    await draw()
+    await act(async () => {
+      const input = host.querySelector('[data-attach]') as HTMLInputElement
+      Object.defineProperty(input, 'files', { value: [new File(['x'], 'shot.png')], configurable: true })
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(host.querySelector('[data-attached]')!.textContent).toContain('shot.png')
+    await key('Enter')
+    expect(host.querySelector('[data-problem]')!.textContent).toBe('A message needs a text, files or not.')
+    expect(outbox.snapshot()).toEqual([])
+  })
+
+  it('keeps the draft and the recipient per place across a reload', async () => {
+    await draw()
+    await type('half a thought')
+    act(() => root.unmount())
+    root = createRoot(host)
+    await draw()
+    expect(box().value).toBe('half a thought')
+    act(() => root.unmount())
+    root = createRoot(host)
+    await draw({ ...place, root: 'r1' })
+    expect(box().value).toBe('')
+  })
+})

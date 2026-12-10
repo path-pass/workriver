@@ -10,7 +10,8 @@ import { Refused } from '../api/client'
 import { Live } from '../api/live'
 import type { Agent, ChatPage, Task, TaskDetail } from '../api/types'
 import { LiveContext } from '../api/useLive'
-import { TaskThread, Thread } from './Thread'
+import { Outboxes } from './outbox'
+import { TaskThread, Thread, type Talk } from './Thread'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const got = vi.hoisted(() => ({ task: undefined as unknown, chat: [] as unknown[] }))
@@ -21,8 +22,6 @@ vi.mock('../api/calls', () => ({
   },
   tasks: async () => [dep],
   chat: async (c: unknown) => (got.chat.push(c), { messages: [], upto: 'u' } satisfies ChatPage),
-  liveAgents: async () => [worker],
-  closedAgents: async () => [],
 }))
 
 const dep: Task = { id: 'dep', intent: 'i1', no: 3, line: 'l1', kind: 'implement', title: 'the schema', state: 'delivered', agent: null, blind: false, after: [] }
@@ -35,6 +34,9 @@ const detail = (o: Partial<TaskDetail> = {}): TaskDetail => ({
   thread_root: 'root5', reviews: null, reviewed_sha: null, asked: { harness: 'codex', model: 'gpt-x' }, ran_model: null, delivery_note: null,
   evidence: [{ id: 'e1', task: 't5', by: 'w', command: 'pnpm test', result: '12 passed' }], ...o,
 })
+
+// The box is the input box's tests' (composer.test.tsx): these threads take no messages.
+const talk = (): Talk => ({ agents: { byId: new Map([[worker.id, worker]]), error: undefined, retry: () => {} }, outboxes: new Outboxes(), open: false })
 
 let host: HTMLDivElement, root: Root, live: Live
 beforeEach(() => {
@@ -61,7 +63,7 @@ const flush = () => act(async () => await new Promise(r => setTimeout(r, 0)))
 describe('a thread', () => {
   it('replaces the channel: "← i14 channel" on top, the list on its root; Esc goes back, but not from a field', async () => {
     const back = vi.fn()
-    await show(<Thread of={{ project: 'p', intent: 'i1' }} root="r1" back={{ intent: 'i14', go: back }} />)
+    await show(<Thread of={{ project: 'p', intent: 'i1' }} root="r1" back={{ intent: 'i14', go: back }} talk={talk()} />)
     await flush()
     expect(host.querySelector('[data-back]')!.textContent).toBe('← i14 channel')
     expect(got.chat).toEqual([{ channel: 'intent', id: 'i1', root: 'r1' }])
@@ -77,7 +79,7 @@ describe('a thread', () => {
 describe("a task's thread", () => {
   it("has a head with the task's facts, then the list on the task's root", async () => {
     got.task = detail()
-    await show(<TaskThread of={{ project: 'p', intent: 'i1' }} task="t5" back={{ intent: 'i14', go: () => {} }} />)
+    await show(<TaskThread of={{ project: 'p', intent: 'i1' }} task="t5" back={{ intent: 'i14', go: () => {} }} talk={talk()} />)
     await vi.waitFor(() => expect(host.querySelector('[data-task-head]')).not.toBeNull())
     await flush()
     const head = host.querySelector('[data-task-head]')!
@@ -94,10 +96,10 @@ describe("a task's thread", () => {
 
   it('says "not here" when the task cannot be read, or is of another intent, and reads no list', async () => {
     got.task = new Refused(404, { code: 'work.not_here', message: 'no such task' } as never)
-    await show(<TaskThread of={{ project: 'p', intent: 'i1' }} task="t5" back={{ intent: 'i14', go: () => {} }} />)
+    await show(<TaskThread of={{ project: 'p', intent: 'i1' }} task="t5" back={{ intent: 'i14', go: () => {} }} talk={talk()} />)
     await vi.waitFor(() => expect(host.querySelector('[data-not-here]')).not.toBeNull())
     got.task = detail({ intent: 'other' })
-    await show(<TaskThread key="2" of={{ project: 'p', intent: 'i1' }} task="t6" back={{ intent: 'i14', go: () => {} }} />)
+    await show(<TaskThread key="2" of={{ project: 'p', intent: 'i1' }} task="t6" back={{ intent: 'i14', go: () => {} }} talk={talk()} />)
     await vi.waitFor(() => expect(host.querySelector('[data-not-here]')).not.toBeNull())
     expect(got.chat).toEqual([])
   })

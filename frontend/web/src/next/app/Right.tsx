@@ -10,9 +10,12 @@ import { FailedRead, isNotHere, Later, Placeholder } from './frames'
 import { CHOICE } from './roles'
 import { go } from './route'
 import { useAppText } from './text'
-import { Channel } from '../chat/Channel'
+import { useEffect, useState } from 'react'
+import { useConnection } from '../api/useLive'
+import { useAgents } from '../chat/agents'
 import { RowContext } from '../chat/Message'
-import { TaskThread, Thread, type Back } from '../chat/Thread'
+import { Outboxes } from '../chat/outbox'
+import { Conversation as Talking, TaskThread, Thread, type Back, type Talk } from '../chat/Thread'
 
 /** The place whose conversation the right column shows: a project's channel, an intent's. */
 export interface Conversation {
@@ -105,7 +108,13 @@ function Picked({ address, conversation, message }: { address: Address; conversa
       </div>
       {/* A jump (the address names a message) opens the list anew, around it. */}
       {channel ? (
-        <Shown address={address} conversation={conversation} intentNo={d?.kind === 'intent' ? `i${d.intent.no}` : undefined} message={message} />
+        <Shown
+          address={address}
+          conversation={conversation}
+          intentNo={d?.kind === 'intent' ? `i${d.intent.no}` : undefined}
+          open={d?.kind !== 'intent' || d.intent.state === 'delegated'}
+          message={message}
+        />
       ) : d === undefined && live.error === undefined ? (
         // The list's placeholder (page.md 11) while the intent's read waits.
         <Placeholder />
@@ -121,17 +130,28 @@ function Picked({ address, conversation, message }: { address: Address; conversa
   )
 }
 
-/** The channel's list, or one of its threads in its place. */
-function Shown({ address, conversation, intentNo, message }: { address: Address; conversation: Conversation; intentNo?: string; message?: string }) {
+/**
+ * The channel's list, or one of its threads in its place, each with its box (none in an ended
+ * intent's channel: it is read only). What was sent while the service could not be reached is
+ * sent when the stream is back.
+ */
+function Shown({ address, conversation, intentNo, open, message }: { address: Address; conversation: Conversation; intentNo?: string; open: boolean; message?: string }) {
+  const agents = useAgents(conversation.project, conversation.intent)
+  const [outboxes] = useState(() => new Outboxes())
+  const connected = useConnection().connected
+  useEffect(() => {
+    if (connected) outboxes.release()
+  }, [connected, outboxes])
   if (address.kind !== 'project' && address.kind !== 'intent') return null
+  const talk: Talk = { agents, outboxes, open }
   const task = address.kind === 'intent' ? address.task : undefined
   const channel: Address = address.kind === 'intent' ? { ...address, thread: undefined, task: undefined, message: undefined } : { ...address, thread: undefined, message: undefined }
   const back: Back = { intent: intentNo, go: () => go(channel) }
-  if (task !== undefined && conversation.intent !== undefined) return <TaskThread key={task} of={{ ...conversation, intent: conversation.intent }} task={task} at={message} back={back} />
-  if (address.thread !== undefined) return <Thread of={conversation} root={address.thread} at={message} back={back} />
+  if (task !== undefined && conversation.intent !== undefined) return <TaskThread key={task} of={{ ...conversation, intent: conversation.intent }} task={task} at={message} back={back} talk={talk} />
+  if (address.thread !== undefined) return <Thread of={conversation} root={address.thread} at={message} back={back} talk={talk} />
   return (
     <RowContext.Provider value={{ openThread: root => go({ ...address, thread: root, message: undefined }) }}>
-      <Channel key={message ?? ''} of={conversation} at={message} />
+      <Talking of={conversation} at={message} talk={talk} intentNo={intentNo} />
     </RowContext.Provider>
   )
 }

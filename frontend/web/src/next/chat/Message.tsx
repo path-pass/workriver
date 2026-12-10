@@ -14,7 +14,9 @@ import { Files } from '../attachments/Files'
 import type { Agent, Message, Names } from '../api/types'
 import { FailedRead } from '../app/frames'
 import { PICKED } from '../app/roles'
+import { RefusalLine } from '../app/frames'
 import { useMinute } from './clock'
+import { pendingId, type Outbox, type Pending } from './outbox'
 import { CHAT_MARKDOWN, NotHere, RefsContext, type Lookup } from './refs'
 import { StateLine } from './StateLine'
 import { useChatText } from './text'
@@ -26,16 +28,46 @@ const DAY = 24 * 60 * 60_000
 /** What a row asks of its conversation: to open a message's thread (none inside a thread). */
 export const RowContext = createContext<{ openThread?: (root: string) => void }>({})
 
+/** What the user sent from here and the list does not show written yet, by draft id (outbox.ts). */
+export const PendingContext = createContext<{ outbox: Outbox; get(draft: string): Pending | undefined } | null>(null)
+
 export function MessageRow({ m, at }: { m: Message; at: boolean }) {
   const { openThread } = useContext(RowContext)
+  const out = useContext(PendingContext)
+  const pending = m.draft !== null && m.id === pendingId(m.draft) ? out?.get(m.draft) : undefined
   const system = m.author.kind === 'system'
   return (
-    <div className={cn('px-4 py-2', at && PICKED, system && 'text-ink-2')} data-message={m.id} data-at={at ? '' : undefined} data-author={m.author.kind}>
+    <div className={cn('px-4 py-2', at && PICKED, system && 'text-ink-2')} data-message={m.id} data-at={at ? '' : undefined} data-author={m.author.kind} data-sending={pending?.state}>
       <Head m={m} />
       <Body m={m} />
       <Files list={m.attachments} />
-      <StateLine m={m} />
-      {openThread && m.place.root === null && <Reply m={m} open={openThread} />}
+      {pending && out && (pending.state === 'held' || pending.state === 'refused') ? <NotSent p={pending} outbox={out.outbox} /> : <StateLine m={m} />}
+      {openThread && m.place.root === null && pending === undefined && <Reply m={m} open={openThread} />}
+    </div>
+  )
+}
+
+/** A post held while the service cannot be reached ("not sent yet"), or refused: send again, or remove it. */
+function NotSent({ p, outbox }: { p: Pending; outbox: Outbox }) {
+  const { t } = useChatText()
+  const draft = p.post.draft
+  return (
+    <div className="text-xs text-ink-2" data-not-sent={p.state}>
+      {p.state === 'held' ? (
+        <span>{t('notSent')}</span>
+      ) : (
+        <>
+          <RefusalLine error={p.error} />
+          <span className="flex gap-3">
+            <button type="button" className="underline underline-offset-2 hover:text-ink" onClick={() => outbox.again(draft)}>
+              {t('sendAgain')}
+            </button>
+            <button type="button" className="underline underline-offset-2 hover:text-ink" onClick={() => outbox.remove(draft)}>
+              {t('remove')}
+            </button>
+          </span>
+        </>
+      )}
     </div>
   )
 }

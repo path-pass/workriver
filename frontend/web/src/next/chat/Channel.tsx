@@ -16,9 +16,10 @@ import type { Message } from '../api/types'
 import { useLiveContext } from '../api/useLive'
 import { FailedRead, isNotHere, NotHere, Placeholder } from '../app/frames'
 import { perfMark } from '../app/perf'
-import { useAgents } from './agents'
+import type { Agents } from './agents'
 import type { Held } from './list'
-import { MessageRow } from './Message'
+import { MessageRow, PendingContext } from './Message'
+import { usePending, type Outbox } from './outbox'
 import { RefsContext, type Lookup } from './refs'
 import { Reads } from './reads'
 import { useChatText } from './text'
@@ -36,8 +37,12 @@ export interface ChannelOf {
   root?: string
 }
 
-/** The list of `of`, opened around `at` when the address names a message; a thread's `head` above it. */
-export function Channel({ of, at, head }: { of: ChannelOf; at?: string; head?: ReactNode }) {
+/**
+ * The list of `of`, opened around `at` when the address names a message; a thread's `head` above
+ * it. What the user sent from here and the list does not show written yet (`outbox`) is drawn
+ * at its bottom once the list reaches the newest.
+ */
+export function Channel({ of, at, head, agents, outbox }: { of: ChannelOf; at?: string; head?: ReactNode; agents: Agents; outbox: Outbox }) {
   const live = useLiveContext()
   const [shown, setShown] = useState<{ held?: Held; error?: unknown; made?: number }>({})
   const reads = useRef<Reads | null>(null)
@@ -59,8 +64,18 @@ export function Channel({ of, at, head }: { of: ChannelOf; at?: string; head?: R
       reader.current = null
     }
   }, [live, of.project, of.intent, of.root, at])
-  const agents = useAgents(of.project, of.intent)
-  const { held, error, made } = shown
+  const { held: read, error, made } = shown
+  const pending = usePending(outbox)
+  useEffect(() => {
+    if (read) outbox.written(read.items)
+  }, [read, outbox])
+  const held = useMemo(() => {
+    if (read === undefined || !read.end) return read
+    const drafts = new Set(read.items.map(m => m.draft))
+    const drawn = pending.filter(p => !drafts.has(p.post.draft)).map(p => p.message)
+    return drawn.length === 0 ? read : { ...read, items: [...read.items, ...drawn] }
+  }, [read, pending])
+  const byDraft = useMemo(() => ({ outbox, get: (draft: string) => pending.find(p => p.post.draft === draft) }), [outbox, pending])
   const lookup = useMemo<Lookup>(() => ({ project: of.project, names: held?.names, agents: agents.byId }), [of.project, held?.names, agents.byId])
   if (held === undefined) {
     if (error === undefined) return <Placeholder />
@@ -69,9 +84,11 @@ export function Channel({ of, at, head }: { of: ChannelOf; at?: string; head?: R
   // A list read anew (from the newest, after a position was refused) is drawn anew.
   return (
     <RefsContext.Provider value={lookup}>
+      <PendingContext.Provider value={byDraft}>
       {head}
       {agents.error !== undefined && <FailedRead error={agents.error} retry={agents.retry} />}
       <List key={made} held={held} at={at} older={first => void reads.current?.older(first)} onward={last => void reads.current?.onward(last)} />
+      </PendingContext.Provider>
     </RefsContext.Provider>
   )
 }
