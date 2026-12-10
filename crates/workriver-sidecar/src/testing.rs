@@ -366,8 +366,9 @@ pub fn answer(id: &str, generation: u32, request: u64, option: &str) -> Given {
 
 /// The fake harness's lines that raise a request of `kind` (its JSON-RPC id `req`, in the
 /// harness turn `turn`) whose rows are the ones the adapters write of the frames their own
-/// tests give: `file`, `permissions` and `question` the Codex adapter's (`tests/codex.rs`:
-/// `a2_a_file_and_a_permissions_approval`, `q5_a_question_as_a_form`), a file's item's `tool`
+/// tests give: `file`, `permissions`, `question` and `denied` the Codex adapter's (`tests/codex.rs`:
+/// `a2_a_file_and_a_permissions_approval`, `q5_a_question_as_a_form`,
+/// `d1_a_denial_is_a_card_that_holds_nothing`), a file's item's `tool`
 /// row first; `tool` and `choose` (a question) the Claude adapter's (`tests/claude.rs`:
 /// `an_approval_is_a_tool_request_and_its_accept_a_reply`,
 /// `a_question_is_a_form_and_its_answers_go_back_by_text`), each its item's `tool` row first. Each
@@ -406,6 +407,15 @@ pub fn asks(kind: &str, req: u64, turn: &str) -> Vec<Value> {
                     "options": [offer("accept", json!({"behavior": "allow"})), offer("decline", json!({"behavior": "deny", "message": declined})), offer("cancel", json!({"behavior": "deny", "message": declined, "interrupt": true}))],
                     "native": {"type": "control_request", "request_id": format!("r-{req}"), "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": input, "tool_use_id": "toolu_k1", "decision_reason_type": "rule", "decision_reason_rule_source": "projectSettings"}}})),
             ]
+        }
+        "denied" => {
+            let action = json!({"type": "command", "source": "unifiedExec", "command": "/bin/echo m20", "cwd": "/work"});
+            let call = json!({"threadId": "th1", "event": {"id": "rev-1", "turn_id": turn, "started_at_ms": 10, "completed_at_ms": 20, "status": "denied", "decision_source": "agent",
+                "action": {"type": "command", "source": "unified_exec", "command": "/bin/echo m20", "cwd": "/work"}, "risk_level": "low", "user_authorization": "low", "rationale": "Scripted refusal."}});
+            vec![request(json!({"kind": "denied", "item": "call_den", "summary": "/bin/echo m20", "why": "Scripted refusal.", "why_kind": "auto_review",
+                "options": [offer("approve_retry", call)], "holds": false, "expires_ms": 60_000,
+                "native": {"method": "item/autoApprovalReview/completed", "params": {"threadId": "th1", "turnId": turn, "reviewId": "rev-1", "targetItemId": "call_den", "startedAtMs": 10, "completedAtMs": 20, "decisionSource": "agent",
+                    "review": {"status": "denied", "riskLevel": "low", "userAuthorization": "low", "rationale": "Scripted refusal."}, "action": action}}}))]
         }
         "choose" => {
             let input = json!({"questions": [

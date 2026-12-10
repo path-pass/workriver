@@ -1363,16 +1363,23 @@ fn asked_rows(rows: Vec<Row>) -> Vec<(String, Value)> {
     rows.into_iter()
         .filter(|r| r.kind == "tool" || r.kind == "request")
         .map(|mut r| {
-            r.body.as_object_mut().unwrap().remove("request");
+            let body = r.body.as_object_mut().unwrap();
+            body.remove("request");
+            // A limit's end is the request's own time and the limit: each rig's clock; it is
+            // there or not, which the comparison keeps.
+            if let Some(e) = body.get_mut("expires") {
+                assert!(e.is_string(), "{e}");
+                *e = json!("a time");
+            }
             (r.kind, r.body)
         })
         .collect()
 }
 
-/// The fake harness's `ask_file`, `ask_permissions` and `ask_question` (`testing::asks`, which
-/// the page's end-to-end tests raise) write the rows this adapter writes of the frames of A2,
-/// Q5 and T9: the file's item started with its change, then its request. Red: a field the
-/// fake's rows lack, add, or word otherwise.
+/// The fake harness's `ask_file`, `ask_permissions`, `ask_question` and `ask_denied`
+/// (`testing::asks`, which the page's tests raise) write the rows this adapter writes of the
+/// frames of A2, Q5, T9 and D1: the file's item started with its change, then its request. Red:
+/// a field the fake's rows lack, add, or word otherwise.
 #[test]
 fn the_fake_harness_asks_as_this_adapter_writes() {
     let asked = json!({"file_system": {"read": ["/work"]}});
@@ -1383,6 +1390,7 @@ fn the_fake_harness_asks_as_this_adapter_writes() {
         ]),
         ("permissions", 4, vec![rq(4, "item/permissions/requestApproval", json!({"threadId": "th1", "turnId": "t1", "itemId": "call_perm", "startedAtMs": 1, "cwd": "/work", "permissions": asked, "reason": "Read the directory"}))]),
         ("question", 11, vec![question_rq(11, "t1", false)]),
+        ("denied", 12, vec![review("denied", "t1")]),
     ];
     for (kind, req, frames) in frames {
         let mut l = rig(launch(None, None));
