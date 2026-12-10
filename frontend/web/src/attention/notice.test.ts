@@ -1,6 +1,6 @@
 // The browser delivers workriver notifications only when the user has enabled them.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { notify } from '@/api/actions'
+import { notify } from './notice'
 
 describe('a browser notification', () => {
   const made: { title: string; options: NotificationOptions }[] = []
