@@ -12,8 +12,13 @@ function longestTicks(s: string): number {
   return most
 }
 
-/** `path` as a code span, so a path's own Markdown characters stay as they are. */
-export function pathText(path: string): string {
+/**
+ * `path` as a code span, so a path's own Markdown characters stay as they are. A span cannot
+ * cross a blank line, so a line break of a name (an agent's text) is written as its symbol, as
+ * `visible` writes the other controls: the span is one line, and nothing of the name is Markdown.
+ */
+export function pathText(name: string): string {
+  const path = name.replaceAll('\n', '\u240A').replaceAll('\r', '\u240D')
   const ticks = '`'.repeat(longestTicks(path) + 1)
   // A span that starts or ends with a backtick needs a space inside its ticks.
   const pad = path.startsWith('`') || path.endsWith('`') ? ' ' : ''

@@ -587,7 +587,8 @@ The present code view, reused for a line:
   the pick is cleared (a click elsewhere, Esc) and moves with the lines when the diff
   scrolls. "Add to message" pastes them into the input box of the open conversation (7.1)
   as text and clears the pick; with no conversation open, "copy" alone is shown. "Copy"
-  copies the same text: the file as a code span and the lines' numbers now, then a fenced
+  copies the same text: the file as a code span (a line break in its name written as its
+  symbol, ␊ or ␍, so the span stays one line) and the lines' numbers now, then a fenced
   block whose language is the file's extension; with a removed line among them, a `diff`
   block that keeps each line's mark; removed lines alone are named by their numbers before
   and "(removed)". A file's own "add to message", in the file tree's row menu, pastes its
