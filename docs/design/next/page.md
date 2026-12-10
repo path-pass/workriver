@@ -510,14 +510,15 @@ The present code view, reused for a line:
   drawn as text nodes through `visible`.
 - **Measured** (perf/code.perf.ts, perf/idle.perf.ts): a file opened whole, five fresh
   readings each after three not counted, in alone, `small` data, the service a debug build;
-  the median and the most (measured while the code was coloured: the figures below are
-  measured again without it). A file just under 512 KiB (9,400 lines; the answer 536 KB): the service's answer in 111 / 178 ms in Chromium and 154 / 168 ms in
-  WebKit; the press to every line a row and drawn 151 / 217 ms and 202 / 212 ms; a jump to
-  its end drawn in 33 and 45 ms; no task over 50 ms (Chromium; WebKit does not report
-  them); load 84 and 68. A file just under 128 KiB (2,300 lines): 57 / 65 and
-  75 / 79 ms; 123 / 138 and 159 / 162 ms; the longest task 51 / 58 ms; load 79 and 66. Left
-  idle in WebKit with that file shown whole and lines picked: 0.2 % of one core (the method's floor, a blank page 0 %, an animation
-  8.1 %), no request; load 57 to 7.
+  the median and the most, Chromium then WebKit (2026-12-11, not coloured; 10 cores, load 137
+  and 100, so slow). A file just under 512 KiB (9,400 lines; the answer 536 KB): the service's
+  answer in 162 / 252 ms and 242 / 415 ms; the press to every line a row and drawn 213 / 293
+  ms and 286 / 471 ms; a jump to its end drawn in 34 and 38 ms; no task over 50 ms
+  (Chromium; WebKit does not report them). A file just under 128 KiB (2,300 lines): 144 /
+  176 and 251 / 265 ms; 185 / 216 and 289 / 305 ms; 33 and 37 ms; no task over 50 ms; load
+  134 and 99. Left idle in WebKit with that file shown whole and lines picked (measured while
+  the code was still coloured, which only adds to it): 0.2 % of one core (the method's floor,
+  a blank page 0 %, an animation 8.1 %), no request; load 57 to 7.
 - **Words that differ**: a removed line and the added line it pairs with (inside a hunk, a
   run of removed lines directly followed by a run of added lines, the k-th with the k-th)
   have the words that differ marked in their line's hue, stronger (the tone an output's diff
