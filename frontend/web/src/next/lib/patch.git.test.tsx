@@ -55,7 +55,32 @@ async function drawn(patch: string) {
   if (plain) return { plain: plain.textContent! }
   const all = (q: string) => [...host.querySelectorAll(q)].map(x => x.textContent!)
   const lines = [...host.querySelectorAll('[data-line]')].map(x => ({ type: x.getAttribute('data-line')!, text: x.textContent!.slice(1) }))
-  return { names: all('[data-diff-file]'), heads: all('[data-diff-head]'), lines }
+  // Each line and git's line about a missing newline after it, in the order drawn.
+  const rows = [...host.querySelectorAll('[data-line], [data-no-newline]')].map(x =>
+    x.hasAttribute('data-line') ? { type: x.getAttribute('data-line')!, text: x.textContent!.slice(1) } : { type: x.getAttribute('data-no-newline')!, eol: true },
+  )
+  return { names: all('[data-diff-file]'), heads: all('[data-diff-head]'), lines, rows }
+}
+
+/**
+ * One side of a change as its rows give it, whole: its lines (context and removed for the old
+ * side, context and added for the new), each ended by a line feed but one git says has none.
+ */
+function side(rows: { type: string; text?: string; eol?: boolean }[], drop: string): string {
+  let out = ''
+  let open = false
+  for (const r of rows) {
+    if (r.type === drop) continue
+    if (r.eol) {
+      expect(open).toBe(true)
+      out = out.slice(0, -1)
+      open = false
+      continue
+    }
+    out += r.text! + '\n'
+    open = true
+  }
+  return out
 }
 
 // A small seeded generator: the same cases on every run.
@@ -65,10 +90,10 @@ const POOL = ['', 'a', '--- test', '+++ test', 'diff --git x', '@@ -1 +1 @@', '\
 const text = () => Array.from({ length: rand(24) + 1 }, () => POOL[rand(POOL.length)]).join('\n') + (rand(3) ? '\n' : '')
 
 describe('git’s patch of hostile text: every line of both files is drawn, in both views', () => {
-  it('40 pairs of files, each read whole by git (one hunk of every line)', async () => {
+  it('40 pairs of files, each read whole by git (one hunk of every line), and the review’s "x" and "x" with a line feed', async () => {
     let n = 0
-    while (n < 40) {
-      const [a, b] = [text(), text()]
+    while (n < 41) {
+      const [a, b] = n === 0 ? ['x', 'x\n'] : [text(), text()]
       writeFileSync(join(dir, 'old'), a)
       writeFileSync(join(dir, 'new'), b)
       const patch = git(dir, 'diff', '--no-index', '--no-color', '-U100000', 'old', 'new')
@@ -77,11 +102,14 @@ describe('git’s patch of hostile text: every line of both files is drawn, in b
       const d = await drawn(patch)
       expect(d.plain).toBeUndefined()
       expect(d.names).toEqual(['old → new'])
-      expect(d.lines!.filter(l => l.type !== 'insert').map(l => l.text)).toEqual(linesOf(a).map(visible))
-      expect(d.lines!.filter(l => l.type !== 'delete').map(l => l.text)).toEqual(linesOf(b).map(visible))
-      const rows = fileRows(viewOf({ path: 'old', status: 'M', add: 0, del: 0, omitted: false, patch }), 0, undefined, null).flatMap(r => (r.kind === 'line' ? [r] : []))
-      expect(rows.filter(l => l.old !== null).map(l => l.text)).toEqual(linesOf(a))
-      expect(rows.filter(l => l.new !== null).map(l => l.text)).toEqual(linesOf(b))
+      // Both files whole, their final line feed or its absence included.
+      expect(side(d.rows!, 'insert')).toBe(visible(a))
+      expect(side(d.rows!, 'delete')).toBe(visible(b))
+      const rows = fileRows(viewOf({ path: 'old', status: 'M', add: 0, del: 0, omitted: false, patch }), 0, undefined, null).flatMap((r): { type: string; text?: string; eol?: boolean }[] =>
+        r.kind === 'line' ? [{ type: r.type, text: r.text }] : r.kind === 'eol' ? [{ type: r.type, eol: true }] : [],
+      )
+      expect(side(rows, 'insert')).toBe(a)
+      expect(side(rows, 'delete')).toBe(b)
     }
   })
 })

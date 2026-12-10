@@ -258,6 +258,17 @@ describe('the harness text drawn as text', () => {
     }
   })
 
+  it("git's line about a missing newline is drawn after its line, on its side: 'x' made 'x' and a line feed shows the difference (the review's case)", async () => {
+    const diff = '--- a/x\n+++ b/x\n@@ -1 +1 @@\n-x\n\\ No newline at end of file\n+x\n'
+    await act(async () => root.render(<>{blocks([row('tool', { item: 'f', tool: 'file', phase: 'completed', title: 'x', diff })]).map(b => <BlockRow key={b.from} b={b} agent="a1" onMessage={() => {}} />)}</>))
+    await act(() => new Promise(r => setTimeout(r, 50)))
+    expect([...host.querySelectorAll('[data-line], [data-no-newline]')].map(x => [x.getAttribute('data-line') ?? `after ${x.getAttribute('data-no-newline')}`, x.textContent])).toEqual([
+      ['delete', '-x'],
+      ['after delete', '\\ No newline at end of file'],
+      ['insert', '+x'],
+    ])
+  })
+
   it("a text that is no diff is shown as it is", async () => {
     await act(async () => root.render(<>{blocks([row('tool', { item: 'f', tool: 'file', phase: 'completed', title: 'x', diff: 'not a diff\n' })]).map(b => <BlockRow key={b.from} b={b} agent="a1" onMessage={() => {}} />)}</>))
     await act(() => new Promise(r => setTimeout(r, 50)))

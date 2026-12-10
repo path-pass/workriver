@@ -22,6 +22,7 @@ import { CopyButton } from '@/ui/CopyButton'
 import { useRefusalWords } from '../app/frames'
 import { useOpenBox } from '../chat/openBox'
 import { MARK_TONE, TINT, WORD_TONE } from '../lib/diffTone'
+import { NO_EOL } from '../lib/patch'
 import type { FilePatch } from '../api/types'
 import type { ReadingState } from './reading'
 import { LONG_GAP, STEP, type Expand } from './expand'
@@ -184,6 +185,12 @@ function RowView({ row, files, code, words, picking, shown }: { row: Row; files:
       return <p className="px-2 font-mono text-xs whitespace-pre" data-plain="">{visible(row.text)}</p>
     case 'note':
       return <p className="sticky left-0 w-fit px-2 text-xs text-ink-2 italic" data-note={row.note}>{t(`note.${row.note}`)}</p>
+    case 'eol':
+      return (
+        <p className={cn('h-full pl-[calc(var(--ln)*2+3ch)] font-mono text-xs whitespace-pre text-ink-2', TINT[row.type])} data-no-newline={row.type}>
+          {NO_EOL}
+        </p>
+      )
     case 'hunk':
       return <p className="bg-sunken/60 pl-[calc(var(--ln)*2+3ch)] font-mono text-xs whitespace-pre text-ink-2">{visible(row.text)}</p>
     case 'line':

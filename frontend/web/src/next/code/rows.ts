@@ -1,7 +1,7 @@
 // A line's diff as the rows the code view draws (page.md 5.2). The service sends git's own
 // patch of each file (14.1); it is read here by lib/patch.ts, as an output's diff is
 // (agents/output/Diff.tsx), and nothing compares texts on the page. git's "\ No newline at end
-// of file" is drawn nowhere.
+// of file" is drawn after the line it follows, on its side.
 //
 // A file is kept as its hunks (`FileView`); its rows are made from them and from what the user
 // asked to see of it (`Shown`): the lines between its hunks, above the first and below the
@@ -15,6 +15,7 @@ import { readPatch, type PatchFile, type PatchLine } from '../lib/patch'
 export type Note = 'binary' | 'omitted' | 'noLines'
 
 export type { LineType } from '../lib/patch'
+import type { LineType } from '../lib/patch'
 
 export interface Line extends PatchLine {
   /** A removed line's added line, or an added line's removed one, whose words are compared (words.ts). */
@@ -49,6 +50,8 @@ export type Row =
   | { kind: 'note'; file: number; note: Note }
   | { kind: 'hunk'; file: number; text: string }
   | ({ kind: 'line'; file: number } & Line)
+  /** git's line about a missing newline, after the line of side `type` it follows. */
+  | { kind: 'eol'; file: number; type: LineType }
   /** Lines not shown: gap `gap` of the file (0 above its first hunk, k after its k-th), `hidden` of them (null: not known before the file is read whole); `gap` -1 is the whole file asked for and not there yet. */
   | { kind: 'gap'; file: number; gap: number; hidden: number | null }
 
@@ -141,6 +144,9 @@ export function gapOf(v: FileView, g: number, whole: Whole | null): { start: num
   return { start, end }
 }
 
+/** Line `l`'s rows: its own, and git's line about a missing newline after it. */
+const lineRows = (file: number, l: Line): Row[] => (l.noNewline ? [{ kind: 'line', file, ...l }, { kind: 'eol', file, type: l.type }] : [{ kind: 'line', file, ...l }])
+
 /** The rows of file `file`: its head, a mode it changed, then its hunks and its gaps as `shown`, or the whole file, or why it has no lines. */
 export function fileRows(v: FileView, file: number, shown: Shown | undefined, whole: Whole | null): Row[] {
   const rows: Row[] = [{ kind: 'file', file }]
@@ -148,9 +154,9 @@ export function fileRows(v: FileView, file: number, shown: Shown | undefined, wh
   for (const text of v.heads) rows.push({ kind: 'head', file, text })
   if (v.note) rows.push({ kind: 'note', file, note: v.note })
   if (v.hunks.length === 0) return rows
-  if (shown?.whole && v.gaps) return whole ? [...rows, ...whole.lines.map(l => ({ kind: 'line' as const, file, ...l }))] : [...rows, { kind: 'gap', file, gap: -1, hidden: null }]
+  if (shown?.whole && v.gaps) return whole ? [...rows, ...whole.lines.flatMap(l => lineRows(file, l))] : [...rows, { kind: 'gap', file, gap: -1, hidden: null }]
   const context = (from: number, to: number) => {
-    for (let n = from; n <= to; n++) rows.push({ kind: 'line', file, ...whole!.byOld.get(n)! })
+    for (let n = from; n <= to; n++) rows.push(...lineRows(file, whole!.byOld.get(n)!))
   }
   const gap = (g: number) => {
     if (!v.gaps) return
@@ -167,7 +173,7 @@ export function fileRows(v: FileView, file: number, shown: Shown | undefined, wh
   v.hunks.forEach((h, k) => {
     gap(k)
     rows.push({ kind: 'hunk', file, text: h.header })
-    for (const l of h.lines) rows.push({ kind: 'line', file, ...l })
+    for (const l of h.lines) rows.push(...lineRows(file, l))
   })
   gap(v.hunks.length)
   return rows

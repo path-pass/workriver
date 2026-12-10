@@ -11,7 +11,7 @@
 // (`diff --git`, or `---` then `+++`), one of git's lines about the file (a mode, a rename or a
 // copy and its similarity, `index`, a binary file's line: kept in `heads` as written, but
 // `index`, which says no change of its own), a hunk's head, a line a hunk counts, or git's
-// "\ No newline at end of file" right after one. A name is decoded from git's C-quoting, and
+// "\ No newline at end of file" right after one (kept on that line: drawn after it). A name is decoded from git's C-quoting, and
 // git's names of one file must agree (as git apply requires). Anything else, a binary patch's
 // data among it, is not read.
 
@@ -23,6 +23,8 @@ export interface PatchLine {
   text: string
   old: number | null
   new: number | null
+  /** git's "\\ No newline at end of file" follows it: the line ends its side's file (both, for a context line) without a line feed. */
+  noNewline?: true
 }
 
 export interface PatchHunk {
@@ -49,7 +51,8 @@ export interface PatchFile {
 }
 
 const HEAD = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
-const NO_EOL = '\\ No newline at end of file'
+/** git's line about a missing newline, as git writes it: drawn after the line it follows. */
+export const NO_EOL = '\\ No newline at end of file'
 const MODE = /^(old mode|new mode|deleted file mode|new file mode) ([0-7]{6})$/
 const NAMED = /^(rename from|rename to|copy from|copy to) (.+)$/
 const SIMILAR = /^(similarity index|dissimilarity index) \d{1,3}%$/
@@ -194,6 +197,7 @@ export function readPatch(text: string): PatchFile[] | null {
         const mark = l.charAt(0)
         if (mark === '\\') {
           if (l !== NO_EOL || !after) return null
+          hunk.lines.at(-1)!.noNewline = true
           after = false
           continue
         }
@@ -205,7 +209,7 @@ export function readPatch(text: string): PatchFile[] | null {
         if (olds < 0 || news < 0) return null
         after = true
       }
-      if (after && lines[i + 1] === NO_EOL) i++
+      if (after && lines[i + 1] === NO_EOL) i++, (hunk.lines.at(-1)!.noNewline = true)
       f.hunks.push(hunk)
       continue
     }

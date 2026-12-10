@@ -40,10 +40,15 @@ describe('a patch is read at its line breaks alone, each hunk line by its first 
     ])
   })
 
-  it('git’s line about a missing newline is left out where it stands; the same text inside a line is the line’s', () => {
+  it('git’s line about a missing newline is kept on the line it follows, that side’s; the same text inside a line is the line’s', () => {
     expect(lines(head + '@@ -1 +1 @@\n-x\n\\ No newline at end of file\n+say "\\ No newline at end of file" here\n\\ No newline at end of file\n')).toEqual([
-      { type: 'delete', text: 'x', old: 1, new: null },
-      { type: 'insert', text: 'say "\\ No newline at end of file" here', old: null, new: 1 },
+      { type: 'delete', text: 'x', old: 1, new: null, noNewline: true },
+      { type: 'insert', text: 'say "\\ No newline at end of file" here', old: null, new: 1, noNewline: true },
+    ])
+    // The review's case: "x" made "x" and a line feed; the line feed is the whole change.
+    expect(lines(head + '@@ -1 +1 @@\n-x\n\\ No newline at end of file\n+x\n')).toEqual([
+      { type: 'delete', text: 'x', old: 1, new: null, noNewline: true },
+      { type: 'insert', text: 'x', old: null, new: 1 },
     ])
   })
 

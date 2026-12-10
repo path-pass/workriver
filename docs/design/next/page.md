@@ -503,7 +503,8 @@ The present code view, reused for a line:
   drawn with the ink mark (section 4), not in violet as today. The diff is one windowed
   list of rows of one height (a file's head, git's lines about it as written (a mode, a
   binary file) or why it has no lines, git's hunk heads, each line with its old and new
-  numbers, the lines not shown between them; a file's patch the reader does not account for
+  numbers and git's "\ No newline at end of file" after a line it follows, on its side (a file
+  that only gains or loses its final line feed shows that), the lines not shown between them; a file's patch the reader does not account for
   whole, its lines as plain rows and nothing else),
   never wrapped: **a long line scrolls the diff sideways**, the list as wide as its widest
   line, its height known (`fixedItemHeight`), never measured. The next page is read as the
