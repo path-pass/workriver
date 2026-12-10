@@ -32,10 +32,15 @@ impl Items {
     fn open(&self) -> Option<String> {
         Some(format!("{}:{}", self.message.as_deref()?, self.block?))
     }
+
+    /// The item of the tool use `call`, when it was reported started in this turn.
+    pub(super) fn item_of(&self, call: &str) -> Option<String> {
+        self.calls.get(call).map(|(item, _)| item.clone())
+    }
 }
 
 /// The kind of a tool's row, by the tool's name.
-fn tool_kind(name: &str) -> &'static str {
+pub(super) fn tool_kind(name: &str) -> &'static str {
     match name {
         "Bash" => "command",
         "Edit" | "Write" | "NotebookEdit" => "file",

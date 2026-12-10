@@ -9,8 +9,8 @@
 use serde_json::{Map, Value, json};
 
 use super::wire;
-use super::{Codex, other};
-use crate::adapter::{Asked, Fact, HarnessRequest, Offer, Out};
+use super::Codex;
+use crate::adapter::{Asked, Fact, HarnessRequest, Offer, Out, cannot_show};
 
 /// The kinds of request this adapter opens (5.5). The adapter keeps each request's kind by its
 /// number and answers by it; its name is only what the record says.
@@ -144,7 +144,7 @@ impl Codex {
             // An MCP server's form is declined in its own words (5.5, decision 91; M8).
             "mcpServer/elicitation/request" => {
                 out.write(wire::line(&json!({"id": id, "result": {"action": "decline"}})));
-                return refused(method, native);
+                return cannot_show(method, native);
             }
             // The other five of the schema, and any method not in it (5.5): an error at once.
             _ => return refuse(id, method, native, "not supported", out),
@@ -199,12 +199,7 @@ impl Codex {
 /// A request refused by an error reply, written at once so Codex goes its own way (5.5).
 fn refuse(id: &Value, method: &str, native: &Value, why: &str, out: &mut Out) -> Vec<Fact> {
     out.write(wire::line(&json!({"id": id, "error": {"code": -32601, "message": format!("workriver: {why}")}})));
-    refused(method, native)
-}
-
-/// What a refused request leaves: its frame whole, and a notice the user sees. No request.
-fn refused(method: &str, native: &Value) -> Vec<Fact> {
-    vec![other(native.clone()), Fact::Notice { text: format!("the agent asked for something workriver cannot show: {method}"), level: "warning".into(), show: true }]
+    cannot_show(method, native)
 }
 
 #[cfg(all(test, feature = "testing"))]

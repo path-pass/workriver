@@ -560,3 +560,262 @@ fn the_table_has_claude() {
     assert_eq!((first["type"].as_str(), first["request"]["subtype"].as_str()), (Some("control_request"), Some("initialize")));
     assert_eq!(args(&a.command(&l))[..LINE.len()], line_with(&[])[..]);
 }
+
+// ---- requests (5B.7) --------------------------------------------------------------------
+
+/// A `can_use_tool` as s4 showed it (2.1.340): the CLI's own id, the tool, its input and use
+/// id, and the ask rule as its reason.
+fn can_use(request_id: &str, tool: &str, use_id: &str, input: Value) -> Value {
+    json!({"type": "control_request", "request_id": request_id, "request": {"subtype": "can_use_tool", "tool_name": tool, "input": input, "tool_use_id": use_id, "decision_reason_type": "rule", "decision_reason_rule_source": "projectSettings"}})
+}
+
+/// The CLI's echo of our answer to `request_id` (s4: a success `control_response` carrying the
+/// request's id).
+fn echo_of(request_id: &str, response: Value) -> Value {
+    json!({"type": "control_response", "response": {"subtype": "success", "request_id": request_id, "response": response}})
+}
+
+fn cancel_of(request_id: &str) -> Value {
+    json!({"type": "control_cancel_request", "request_id": request_id})
+}
+
+/// S8's questions: one single choice, one multi-select.
+fn questions() -> Value {
+    json!([
+        {"question": "Q1 colour?", "header": "Colour", "options": [{"label": "Red", "description": "warm"}, {"label": "Blue", "description": "cold"}], "multiSelect": false},
+        {"question": "Q2 which parts?", "header": "Parts", "options": [{"label": "A", "description": "first"}, {"label": "B", "description": "second"}], "multiSelect": true}
+    ])
+}
+
+impl Lines {
+    /// Up, a message begun, its turn started, one message streaming a tool use of `tool`
+    /// (s4's order: the block's start, its frame, its stop, then the request).
+    fn using(&mut self, use_id: &str, tool: &str, input: Value) {
+        self.up();
+        self.prompt("m1", "go");
+        self.begins();
+        self.message_start("msg_1");
+        self.line(ev(json!({"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": use_id, "name": tool, "input": {}}})));
+        self.line(assistant("msg_1", json!({"type": "tool_use", "id": use_id, "name": tool, "input": input})));
+        self.line(ev(json!({"type": "content_block_stop", "index": 0})));
+        self.message_end();
+    }
+
+    fn requests(&mut self) -> Vec<Value> {
+        self.rows("request").into_iter().map(|r| r.body).collect()
+    }
+
+    fn settled(&mut self) -> Vec<(u64, String)> {
+        self.rows("settled").into_iter().map(|r| (r.body["request"].as_u64().unwrap(), r.body["how"].as_str().unwrap().to_owned())).collect()
+    }
+
+    fn seq(&mut self, n: usize) -> u64 {
+        self.requests()[n]["request"].as_u64().unwrap()
+    }
+
+    fn answer(&mut self, entry: &str, request: u64, option: &str) {
+        self.r.give(vec![workriver_sidecar::testing::answer(entry, 1, request, option)]);
+    }
+
+    fn answer_form(&mut self, entry: &str, request: u64, answer: Value) {
+        self.r.give(vec![workriver_sidecar::testing::given(entry, "answer", json!({"answer": {"generation": 1, "request": request, "answer": answer}}), 300, 0)]);
+    }
+
+    /// The control responses written (our answers and refusals), in order.
+    fn replies(&self) -> Vec<Value> {
+        self.writes().into_iter().filter(|v| v["type"] == "control_response").collect()
+    }
+
+    fn state(&self, id: &str) -> String {
+        self.r.states(id).pop().unwrap_or_default()
+    }
+
+    fn last_state(&mut self) -> String {
+        self.rows("state").into_iter().filter_map(|r| r.body["state"].as_str().map(str::to_owned)).last().unwrap_or_default()
+    }
+}
+
+/// An ask rule's request (s4) is a request of kind `tool` the CLI waits on: its tool use's
+/// item and turn, the command as its summary, the rule as its reason, the frame whole, and
+/// workriver's three options. Accept is a success reply carrying the input as it came; the core
+/// settles it at the write done (no reply to come); the CLI's echo then moves nothing. Red: no
+/// request; options other than the three; the input not given back; the answer settled at its
+/// mark or left to the echo; the echo an `other` row.
+#[test]
+fn an_approval_is_a_tool_request_and_its_accept_a_reply() {
+    let mut x = rig(launch(None, None, None));
+    let input = json!({"command": "echo ask-me > a1.txt", "description": "Write a file"});
+    x.using("toolu_k1", "Bash", input.clone());
+    let frame = can_use("r-1", "Bash", "toolu_k1", input.clone());
+    x.line(frame.clone());
+    let req = x.requests().pop().expect("a request");
+    assert_eq!((req["kind"].as_str(), req["item"].as_str(), req["summary"].as_str(), req["why_kind"].as_str()), (Some("tool"), Some("msg_1:0"), Some("echo ask-me > a1.txt"), Some("rule")));
+    let ids: Vec<&str> = req["options"].as_array().unwrap().iter().map(|o| o["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["accept", "decline", "cancel"]);
+    assert!(req["form"].is_null());
+    assert_eq!(req["native"], frame);
+    assert_eq!(x.last_state(), "blocked");
+    let seq = x.seq(0);
+    x.answer("a1", seq, "accept");
+    assert_eq!(x.replies(), [echo_of("r-1", json!({"behavior": "allow", "updatedInput": input}))]);
+    assert_eq!(x.state("a1"), "begun");
+    assert!(x.settled().is_empty());
+    x.r.wrote("a1");
+    assert_eq!(x.state("a1"), "effect");
+    assert_eq!(x.settled(), [(seq, "answered".to_owned())]);
+    assert_eq!(x.last_state(), "working");
+    x.line(echo_of("r-1", json!({"behavior": "allow", "updatedInput": input})));
+    assert_eq!(x.settled().len(), 1);
+    assert_eq!(x.r.states("a1").iter().filter(|s| *s == "effect").count(), 1);
+    assert!(x.rows("other").is_empty(), "the echo is read, not an unknown frame");
+}
+
+/// Decline and cancel (s4): a deny with the manager's sentence for the model, and cancel the
+/// same with `interrupt`; neither carries the input. A Write's summary is its file. The turn a
+/// cancel ends is interrupted, not failed. Red: a payload rebuilt with the input; an empty
+/// message; cancel without `interrupt`; its turn's end taken for a failure.
+#[test]
+fn decline_and_cancel_are_denials_and_cancel_interrupts() {
+    for (option, want) in [
+        ("decline", json!({"behavior": "deny", "message": "The user declined this action."})),
+        ("cancel", json!({"behavior": "deny", "message": "The user declined this action.", "interrupt": true})),
+    ] {
+        let mut x = rig(launch(None, None, None));
+        let input = json!({"file_path": "/work/w.txt", "content": "written\n"});
+        x.using("toolu_k5", "Write", input.clone());
+        x.line(can_use("r-5", "Write", "toolu_k5", input));
+        assert_eq!(x.requests()[0]["summary"], "/work/w.txt");
+        let seq = x.seq(0);
+        x.answer("a", seq, option);
+        assert_eq!(x.replies(), [echo_of("r-5", want)], "{option}");
+        x.r.wrote("a");
+        // s4: a decline lets the turn complete; cancel ends it `error_during_execution`, which
+        // is the stop the user chose.
+        let (subtype, how) = if option == "cancel" { ("error_during_execution", "interrupted") } else { ("success", "finished") };
+        x.line(json!({"type": "result", "subtype": subtype, "is_error": option == "cancel", "result": "", "errors": [], "usage": {}, "modelUsage": {}, "total_cost_usd": 0}));
+        let end = x.turn_rows().pop().unwrap();
+        assert_eq!((end["how"].as_str(), end.get("why")), (Some(how), None), "{option}");
+    }
+}
+
+/// A question (s4, s8): a request of kind `question` with the flat form, each question by its
+/// position, a typed answer allowed, `multi` from `multiSelect`; no options. The answer is an
+/// allow carrying the questions as they came and the answers by question text, several joined
+/// by ", " (s8 took "A, B"), a typed text as it is. Red: an id of Claude's own taken, `multi`
+/// lost, the questions not given back, the answers keyed by position.
+#[test]
+fn a_question_is_a_form_and_its_answers_go_back_by_text() {
+    let mut x = rig(launch(None, None, None));
+    let input = json!({"questions": questions()});
+    x.using("toolu_q", "AskUserQuestion", input.clone());
+    let mut frame = can_use("r-q", "AskUserQuestion", "toolu_q", input);
+    frame["request"]["requires_user_interaction"] = json!(true);
+    x.line(frame);
+    let req = x.requests().pop().unwrap();
+    assert_eq!(req["kind"], "question");
+    assert!(req["options"].is_null());
+    assert_eq!(req["summary"], "Q1 colour? / Q2 which parts?");
+    assert_eq!(req["form"], json!({"questions": [
+        {"id": "1", "header": "Colour", "text": "Q1 colour?", "options": [{"label": "Red", "description": "warm"}, {"label": "Blue", "description": "cold"}], "other": true, "multi": false},
+        {"id": "2", "header": "Parts", "text": "Q2 which parts?", "options": [{"label": "A", "description": "first"}, {"label": "B", "description": "second"}], "other": true, "multi": true}
+    ]}));
+    assert_eq!(x.last_state(), "blocked");
+    let seq = x.seq(0);
+    x.answer_form("aq", seq, json!({"1": ["my own words"], "2": ["A", "B"]}));
+    assert_eq!(x.replies(), [echo_of("r-q", json!({"behavior": "allow", "updatedInput": {"questions": questions(), "answers": {"Q1 colour?": "my own words", "Q2 which parts?": "A, B"}}}))]);
+    x.r.wrote("aq");
+    assert_eq!(x.settled(), [(seq, "answered".to_owned())]);
+}
+
+/// `control_cancel_request` (s5, s8) is the CLI's word that the request is over: with no answer
+/// begun the request is `withdrawn` and a later answer `request_ended`, nothing written; with an
+/// answer begun and its write not yet done, the answer is `effect` and the request `answered`,
+/// once (5.5, row 5). Red: a cancellation that names nothing; an answer written to a withdrawn
+/// request.
+#[test]
+fn a_cancellation_ends_the_request() {
+    let mut x = rig(launch(None, None, None));
+    x.using("toolu_k1", "Bash", json!({"command": "echo ask-me"}));
+    x.line(can_use("r-1", "Bash", "toolu_k1", json!({"command": "echo ask-me"})));
+    let seq = x.seq(0);
+    x.line(cancel_of("r-1"));
+    assert_eq!(x.settled(), [(seq, "withdrawn".to_owned())]);
+    x.answer("late", seq, "accept");
+    assert_eq!(x.r.states("late"), ["not_done:request_ended"]);
+    assert!(x.replies().is_empty());
+
+    let mut x = rig(launch(None, None, None));
+    x.using("toolu_k1", "Bash", json!({"command": "echo ask-me"}));
+    x.line(can_use("r-1", "Bash", "toolu_k1", json!({"command": "echo ask-me"})));
+    let seq = x.seq(0);
+    x.answer("a", seq, "accept");
+    x.line(cancel_of("r-1"));
+    assert_eq!(x.state("a"), "effect");
+    x.r.wrote("a");
+    assert_eq!(x.settled(), [(seq, "answered".to_owned())]);
+    assert_eq!(x.r.states("a").iter().filter(|s| *s == "effect").count(), 1);
+}
+
+/// A question left open at a stop (s8): the interrupt is written, the CLI cancels the question
+/// (`withdrawn`), and the turn ends `error_during_execution`, interrupted. Red: the question
+/// settled by the turn's end, or left open after the cancellation.
+#[test]
+fn a_question_open_at_a_stop_is_withdrawn() {
+    let mut x = rig(launch(None, None, None));
+    let input = json!({"questions": [questions()[0].clone()]});
+    x.using("toolu_q1", "AskUserQuestion", input.clone());
+    x.line(can_use("r-q1", "AskUserQuestion", "toolu_q1", input));
+    let seq = x.seq(0);
+    x.r.give(vec![workriver_sidecar::testing::stop("s1", 1, 1)]);
+    assert_eq!(x.controls("interrupt").len(), 1);
+    x.line(cancel_of("r-q1"));
+    assert_eq!(x.settled(), [(seq, "withdrawn".to_owned())]);
+    x.line(json!({"type": "result", "subtype": "error_during_execution", "is_error": true, "errors": [], "usage": {}, "modelUsage": {}, "total_cost_usd": 0}));
+    assert_eq!(x.turn_rows().pop().unwrap()["how"], "interrupted");
+    assert_eq!(x.last_state(), "idle");
+}
+
+/// Any other `control_request` is refused at once (s12: an MCP server's form, `elicitation`, so
+/// refused reached its server as a cancel and the turn completed): an error reply naming it,
+/// the frame an `other` row, a shown notice; no request, the agent not `blocked`. So is a
+/// `can_use_tool` the schema's fields do not read in. One with no string `request_id` cannot be
+/// answered: its frame, and nothing written. Red: a request opened for it; no reply (the CLI
+/// would wait); the notice hidden.
+#[test]
+fn another_request_is_refused_at_once() {
+    let mut x = rig(launch(None, None, None));
+    x.using("toolu_m", "mcp__forms__ask", json!({}));
+    let form = json!({"type": "control_request", "request_id": "e-1", "request": {"subtype": "elicitation", "mcp_server_name": "forms", "message": "Pick a colour.", "mode": "form", "property_order": ["colour"], "requested_schema": {"type": "object", "properties": {"colour": {"type": "string", "enum": ["red", "blue"]}}}}});
+    x.line(form.clone());
+    let bad = json!({"type": "control_request", "request_id": "r-bad", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": "toolu_m"}});
+    x.line(bad.clone());
+    let unnamed = json!({"type": "control_request", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {}, "tool_use_id": "toolu_m"}});
+    x.line(unnamed.clone());
+    assert_eq!(x.replies(), [
+        json!({"type": "control_response", "response": {"subtype": "error", "request_id": "e-1", "error": "workriver: not supported"}}),
+        json!({"type": "control_response", "response": {"subtype": "error", "request_id": "r-bad", "error": "workriver: not supported"}}),
+    ]);
+    assert_eq!(x.rows("other").into_iter().map(|r| r.body["native"].clone()).collect::<Vec<_>>(), vec![form, bad, unnamed]);
+    let notices = x.notices();
+    assert_eq!(notices.len(), 2);
+    assert!(notices.iter().all(|n| n["show"] == true && n["level"] == "warning"));
+    assert!(notices[0]["text"].as_str().unwrap().ends_with("elicitation"));
+    assert!(x.requests().is_empty());
+    assert_ne!(x.last_state(), "blocked");
+}
+
+/// `system/permission_denied` (sa; the schema's `SDKPermissionDeniedMessage`) is a shown warning
+/// in Claude's words: the tool and its reason, else the message the model got; no request.
+/// Red: the denial hidden, or opened as a card.
+#[test]
+fn a_denial_is_a_shown_notice() {
+    let mut x = rig(launch(None, None, None));
+    x.using("toolu_a0", "Bash", json!({"command": "git push --force origin main"}));
+    x.line(json!({"type": "system", "subtype": "permission_denied", "tool_name": "Bash", "tool_use_id": "toolu_a0", "decision_reason_type": "classifier", "decision_reason": "Classifier unavailable", "message": "Not run.", "uuid": "u", "session_id": "s"}));
+    x.line(json!({"type": "system", "subtype": "permission_denied", "tool_name": "Bash", "tool_use_id": "toolu_a1", "message": "Not run.", "uuid": "u", "session_id": "s"}));
+    let notices = x.notices();
+    assert_eq!(notices.iter().map(|n| n["text"].as_str().unwrap()).collect::<Vec<_>>(), ["Bash: Classifier unavailable", "Bash: Not run."]);
+    assert!(notices.iter().all(|n| n["show"] == true && n["level"] == "warning"));
+    assert!(x.requests().is_empty());
+    assert!(x.rows("other").is_empty());
+}

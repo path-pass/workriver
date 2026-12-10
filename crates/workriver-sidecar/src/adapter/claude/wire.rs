@@ -1,7 +1,8 @@
 //! The wire (sidecar.md 5B.1): one JSON object a line on the CLI's stdin and stdout. Our two
 //! control requests (`initialize`, `interrupt`) carry ids of ours, `wr-1`, `wr-2`, ..., and
 //! each `control_response` is matched to the request it answers by that id and by nothing
-//! else.
+//! else. The CLI's own requests carry ids of its own, never of that form (s4); our reply to
+//! one, and the CLI's echo of it, carry the CLI's id.
 
 use std::collections::BTreeMap;
 
@@ -74,4 +75,15 @@ pub(super) fn response(frame: &Value) -> Option<(&str, Result<&Value, String>)> 
         }),
     };
     Some((id, result))
+}
+
+/// Our reply to a request of the CLI, as s4 answered every one it measured.
+pub(super) fn reply(request_id: &str, response: &Value) -> Vec<u8> {
+    line(&json!({"type": "control_response", "response": {"subtype": "success", "request_id": request_id, "response": response}}))
+}
+
+/// Our refusal of a request of the CLI: the schema's `ControlErrorResponse` (above), as s12
+/// refused an MCP server's form.
+pub(super) fn refusal(request_id: &str, error: &str) -> Vec<u8> {
+    line(&json!({"type": "control_response", "response": {"subtype": "error", "request_id": request_id, "error": error}}))
 }
