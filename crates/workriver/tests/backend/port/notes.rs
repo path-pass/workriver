@@ -1,6 +1,5 @@
 //! An example owner, `notes`: its port and its rules. Like an owner's logic it names
-//! workriver-unit alone; workriver-unit's test `second_backend` compiles this file where no
-//! other crate is reachable.
+//! workriver-unit alone.
 
 use workriver_unit::{Backend, Fault};
 
