@@ -41,53 +41,48 @@ export interface ReadingState {
 
 /** The reading of `line` (or of its one `commit`), read again whenever `asked` changes. */
 export function useReading(line: string, commit: string | undefined, asked: number) {
-  const [state, setState] = useState<ReadingState & { of: string }>({ of: '', paging: false })
-  // The reading the answers are for: an answer for another is dropped.
+  // Each read of a first page starts a reading of its own (`gen`, never the same twice); an
+  // answer of another reading is dropped, even one of the same line, commit and `asked` that
+  // was left and come back to; a next page is asked once at a time per reading.
+  const [state, setState] = useState<ReadingState & { of: string; gen: number }>({ of: '', gen: 0, paging: false })
   const key = `${line}:${commit ?? ''}:${asked}`
-  const current = useRef(key)
-  current.current = key
-  const busy = useRef(false)
+  const gens = useRef(0)
+  const paging = useRef<number | null>(null)
 
   useEffect(() => {
-    let alive = true
-    busy.current = false
-    const of = `${line}:${commit ?? ''}:${asked}`
+    const gen = ++gens.current
+    setState({ of: `${line}:${commit ?? ''}:${asked}`, gen, paging: false })
     void (async () => {
       try {
         const [first, { diffWordsWithSpace: words }] = await Promise.all([calls.lineDiff(line, { commit }), import('diff')])
-        if (!alive) return
         const views = first.files.items.map(viewOf)
         const { files, ...head } = first
-        setState({ of, paging: false, reading: { first: head, files: files.items.map(listed), views, next: files.next, at: Date.now(), words } })
+        setState(s => (s.gen !== gen ? s : { ...s, reading: { first: head, files: files.items.map(listed), views, next: files.next, at: Date.now(), words } }))
       } catch (error) {
-        if (alive) setState({ of, paging: false, error })
+        setState(s => (s.gen !== gen ? s : { ...s, error }))
       }
     })()
-    return () => {
-      alive = false
-    }
   }, [line, commit, asked])
 
   /** Reads the next page, unless one is being read or the reading is at its end. */
   const more = useCallback(() => {
-    const r = state.of === key ? state.reading : undefined
-    if (busy.current || !r?.next) return
-    busy.current = true
-    const of = key
-    setState(s => ({ ...s, paging: true, moreError: undefined }))
+    const { gen, reading: r } = state
+    if (state.of !== key || paging.current === gen || !r?.next) return
+    paging.current = gen
+    setState(s => (s.gen !== gen ? s : { ...s, paging: true, moreError: undefined }))
     void (async () => {
       try {
         const page = await calls.lineDiff(line, { commit, after: r.next })
-        if (current.current !== of) return
         const views = page.files.items.map(viewOf)
         setState(s => {
+          if (s.gen !== gen) return s
           const was = s.reading!
-          return { of, paging: false, reading: { ...was, files: [...was.files, ...page.files.items.map(listed)], views: [...was.views, ...views], next: page.files.next } }
+          return { ...s, paging: false, reading: { ...was, files: [...was.files, ...page.files.items.map(listed)], views: [...was.views, ...views], next: page.files.next } }
         })
       } catch (moreError) {
-        if (current.current === of) setState(s => ({ ...s, paging: false, moreError }))
+        setState(s => (s.gen !== gen ? s : { ...s, paging: false, moreError }))
       } finally {
-        if (current.current === of) busy.current = false
+        if (paging.current === gen) paging.current = null
       }
     })()
   }, [state, key, line, commit])
