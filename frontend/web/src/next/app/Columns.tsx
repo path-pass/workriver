@@ -12,7 +12,8 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { PanelLeft } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useResize } from '@/lib/useResize'
-import { CHOICE, NEED } from './roles'
+import { NeedNumber } from './NeedNumber'
+import { CHOICE } from './roles'
 import { useAppText } from './text'
 
 export type Width = 'wide' | 'medium' | 'narrow'
@@ -64,7 +65,7 @@ export function Columns({
   /** The needs-you number over all projects, for the narrow bar; absent until an answer has it. */
   needs?: number
 }) {
-  const { t, num } = useAppText()
+  const { t } = useAppText()
   const l = useResize({ key: 'workriver.next.left', variable: '--next-left-w', def: 248, min: 200, max: 480, edge: 'right' })
   const r = useResize({ key: 'workriver.next.right', variable: '--next-right-w', def: 420, min: 340, max: 640, edge: 'left' })
 
@@ -87,7 +88,7 @@ export function Columns({
               onClick={() => setFolds({ ...folds, part: p })}
             >
               {t(`narrow.${p}`)}
-              {p === 'projects' && needs !== undefined && needs > 0 && <span className={NEED}>{needs > 99 ? '99+' : num(needs)}</span>}
+              {p === 'projects' && <NeedNumber count={needs} />}
             </button>
           ))}
         </nav>

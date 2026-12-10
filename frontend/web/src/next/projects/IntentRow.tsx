@@ -14,7 +14,8 @@ import * as calls from '../api/calls'
 import type { Intent, Machine, Size } from '../api/types'
 import { useLive } from '../api/useLive'
 import { FailedRead, RefusalLine } from '../app/frames'
-import { NEED, PICKED, RAIL_ACT, RAIL_TONE } from '../app/roles'
+import { NeedNumber } from '../app/NeedNumber'
+import { PICKED, RAIL_ACT, RAIL_TONE } from '../app/roles'
 import { go } from '../app/route'
 import { IntentAct } from './acts'
 import { pickedIntent } from './sources'
@@ -89,7 +90,7 @@ export function IntentRow({ intent, machine, machines, picked, draggable = false
           </span>
           <SizeMark size={intent.size} />
           {/* absent-part: the intent's needs-you number (GET /api/projects/{id}/sidebar, R1; A3b) */}
-          <NeedNumber count={intent.needs} />
+          <NeedNumber count={intent.needs} className="ml-auto" />
         </span>
         <span className="flex min-w-0 items-center justify-between gap-1.5 text-xs">
           <span className={cn('min-w-0 truncate', RAIL_TONE[said.tone])}>{t(said.key as never)}</span>
@@ -118,12 +119,6 @@ export function SizeMark({ size }: { size: Size | null }) {
   )
 }
 
-/** The needs-you number of a row (GET /api/projects/{id}/sidebar, R1): none at zero, or when the part is absent. */
-function NeedNumber({ count }: { count?: number }) {
-  const { num } = useProjectsText()
-  if (count === undefined || count <= 0) return null
-  return <span className={cn(NEED, 'ml-auto')} data-need="">{count > 99 ? '99+' : num(count)}</span>
-}
 
 /**
  * What the picked row opens to: its teamlead, its state's own action, its menu. Its read
