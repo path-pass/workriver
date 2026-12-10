@@ -72,3 +72,13 @@
 .next-page .rail .row:hover {
   background: var(--rail-2);
 }
+
+/* A delivery's dot (page.md section 9): hollow while it waits, crossed when it ended undelivered,
+   moving while in progress (opacity only, and still under "reduce motion"), full otherwise. */
+.said-dot { display: inline-block; width: 7px; height: 7px; border-radius: 9999px; flex: none; background: currentColor; }
+.said-dot-waiting { background: none; border: 1.5px solid currentColor; }
+.said-dot-ended { background: linear-gradient(135deg, transparent 42%, currentColor 42% 58%, transparent 58%); border: 1.5px solid currentColor; }
+.said-dot-taken { background: none; border: 1.5px solid currentColor; }
+.said-dot-progress { animation: said-pulse 1.6s ease-in-out infinite; }
+@keyframes said-pulse { 50% { opacity: 0.25; } }
+@media (prefers-reduced-motion: reduce) { .said-dot-progress { animation: none; } }
