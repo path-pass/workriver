@@ -80,7 +80,7 @@ const MODULES: &[(&[Table], crate::store::Step)] = &[
     (crate::store::access::V1, crate::store::access::v1),
     (projects::sqlite::V1, projects::sqlite::v1),
     (work::sqlite::V1, work::sqlite::v1),
-    (crate::merges::sqlite::V1, crate::merges::sqlite::v1),
+    (crate::store::merges::V1, crate::store::merges::v1),
     (agents::sqlite::V1, agents::sqlite::v1),
     (crate::inputs::sqlite::V1, crate::inputs::sqlite::v1),
     (crate::store::files::V1, crate::store::files::v1),

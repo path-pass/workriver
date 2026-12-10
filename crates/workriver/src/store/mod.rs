@@ -28,6 +28,7 @@
 pub mod access;
 pub mod chat;
 pub mod files;
+pub mod merges;
 
 mod error;
 mod guard;

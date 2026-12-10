@@ -6,8 +6,7 @@
 //! request in the intent's channel. Whether a commit was reviewed is shown, never enforced.
 
 mod posts;
-pub mod sqlite;
-mod store;
+pub(crate) mod store;
 
 pub use posts::ChatPosts;
 pub use store::{MergeRequest, MergeResult, Outcome, RequestState, Way};

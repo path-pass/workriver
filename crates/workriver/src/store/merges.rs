@@ -1,5 +1,5 @@
-//! The SQLite adapter of `merges`: the only code of `merges` that names the store, SQL, a
-//! table or a column. It creates and registers `merge_request` and `merge_result` (data.md
+//! The SQLite adapter of `merges`' port, in the store (code.md 4.1 rule 2): what of `merges`
+//! names SQL, a table or a column. It creates and registers `merge_request` and `merge_result` (data.md
 //! 6). A request's and its result's machine is its intent's `machine_id`, as a team's is; a
 //! result is keyed by its request.
 
@@ -7,7 +7,7 @@ use crate::store::rusqlite::{Connection, OptionalExtension, Result as SqlResult,
 use crate::store::{Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
-use super::store::{MergeRequest, MergeResult, Outcome, Own, Port, RequestState, Way};
+use crate::merges::store::{MergeRequest, MergeResult, Outcome, Own, Port, RequestState, Way};
 use crate::ids::{IntentId, LineId, MachineId, MergeRequestId, ProjectId, RepositoryId};
 
 const MERGE_REQUEST: Table = Table {
