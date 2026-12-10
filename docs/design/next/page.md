@@ -514,7 +514,7 @@ The present code view, reused for a line:
   answer 536 KB): the service's answer in 111 / 178 ms in Chromium and 154 / 168 ms in
   WebKit; the press to every line a row and drawn 151 / 217 ms and 202 / 212 ms; a jump to
   its end drawn in 33 and 45 ms; no task over 50 ms (Chromium; WebKit does not report
-  them); load 84 and 68. A file just under 128 KiB, coloured whole (2,300 lines): 57 / 65 and
+  them); load 84 and 68. A file just under 128 KiB, coloured whole (2,300 lines, 25,302 steps a side): 57 / 65 and
   75 / 79 ms; 123 / 138 and 159 / 162 ms; the longest task 51 / 58 ms, its colouring on
   first draw; load 79 and 66. Left idle in WebKit with that file shown whole and coloured
   and lines picked: 0.2 % of one core (the method's floor, a blank page 0 %, an animation
@@ -530,16 +530,27 @@ The present code view, reused for a line:
   presentation.md, light and dark. What is coloured, each loaded the first time a file of it
   is read: `.js .mjs .cjs .jsx .ts .mts .cts .tsx` (@lezer/javascript 1.5.7), `.rs`
   (@lezer/rust 1.0.3), `.json` (@lezer/json 1.0.3), `.css` (@lezer/css 1.3.9), `.html .htm`
-  (@lezer/html 1.3.13), `.py` (@lezer/python 1.1.21), `.go` (@lezer/go 1.0.2), `.yaml .yml`
-  (@lezer/yaml 1.0.4: keys, comments and punctuation; a plain value stays plain), `.md
-  .markdown` (@lezer/markdown 1.8.3), all through @lezer/highlight 1.2.5; `.toml` and `.sh
+  (@lezer/html 1.3.13), `.py` (@lezer/python 1.1.21), `.go` (@lezer/go 1.0.2), all through
+  @lezer/highlight 1.2.5; `.toml` and `.sh
   .bash .zsh` by CodeMirror's stream modes (@codemirror/legacy-modes 6.5.5, with
   @codemirror/streamparser 6.0.0's StringStream: 5.5 KB minified, 2.2 KB gzipped, no clock),
   their styles drawn with the same classes. All MIT. Anything else is plain. **A hunk's
   colours may be wrong** where it starts inside a comment or a string: its old side and its
   new side are each parsed alone, as one text; **a file read whole is parsed whole, and its
-  colours are right**, the lines shown between its hunks included. Bounded by sizes alone:
-  a side over 128 KiB is not coloured, nor a line over 1,000 characters.
+  colours are right** as far as it is coloured, the lines shown between its hunks included.
+  **Its work is bounded by a count of steps, never by a clock nor by bytes** (a file's text
+  is an agent's, and a parser's work follows nesting and error recovery, not size): a file's
+  texts share 60,000 steps, a Lezer parse's `advance()` and a stream mode's token a step each,
+  the new side first; when they are spent the parse is closed where it got to and the rest of
+  the file is plain. An ordinary file takes about a step a byte or fewer (measured 0.07 to 1:
+  the e2e's 126 KB `src/mid.ts` 25,302 a side, both coloured in a 51-58 ms task in Chromium); a
+  step of error recovery costs up to some forty ordinary ones (Python's, in node), so such a
+  file holds the page about as long as forty ordinary ones would. A parser that throws on a
+  text (a nesting deeper than the stack: the reviewer's Rust and HTML inputs) leaves it plain.
+  **YAML and Markdown are not coloured**: their parsers' work is not bounded by their steps
+  (measured in node: Lezer's YAML at a step a byte grows fourfold a doubling, 44.7 s for
+  120 KB of `- `; Markdown's step is a block, and inside one paragraph its work grows the same
+  way, 11.8 s for 120 KB of `**_`). A line over 1,000 characters is not coloured.
 - **One file alone** (the user: «看单个文件»): a file picked in the tree is shown alone, read up
   to first when it is not read yet; its head (state, path, counts, "changes | whole file")
   stands above its lines with "n of N", "previous file / next file" (J / K, 13) and "all

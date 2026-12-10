@@ -2,17 +2,28 @@
 // shell, CodeMirror's stream modes (@codemirror/legacy-modes 6.5.5 with @codemirror/streamparser
 // 6.0.0's StringStream, MIT), each loaded the first time a file of its extension is read. A
 // text is parsed as one: a hunk's side alone (its colours may be wrong where the hunk starts
-// inside a comment or a string), a file read whole as the whole file (right). Every token is a
-// span with Lezer's class (`tok-keyword`, …; index.css colours them) around a text node.
-// Bounded by sizes alone, no clock: a side over 128 KiB is not coloured, nor a line over 1,000
-// characters.
+// inside a comment or a string), a file read whole as the whole file (right as far as it is
+// coloured). Every token is a span with Lezer's class (`tok-keyword`, …; index.css colours them)
+// around a text node.
+//
+// A file's text is an agent's: what colouring it costs is bounded by a count of steps, never by
+// a clock and not by its bytes (a parser's work follows nesting and error recovery, not size).
+// A file's texts share `MOST_STEPS`: a Lezer parse's `advance()` and a stream mode's token are a
+// step each; when they are spent the parse is closed where it got to (`stopAt`) and the rest of
+// the file is plain. A parser that throws (a nesting deeper than the stack) leaves its text
+// plain. YAML and Markdown are not coloured: their parsers' work is not bounded by their steps
+// (measured: Lezer's YAML grows fourfold a doubling at a step a byte; Markdown's step is a
+// block, and inside one paragraph its work grows the same way). A line over 1,000 characters is
+// not coloured.
 import type { StreamParser, StringStream as Stream } from '@codemirror/streamparser'
 import type { highlightCode } from '@lezer/highlight'
 import { language } from './pick'
 import { TAB, type Line } from './rows'
 
-/** A Lezer parser, as far as it is used here: a text to its tree. */
-type Parser = { parse: (text: string) => Parameters<typeof highlightCode>[1] }
+/** A Lezer parser, as far as it is used here: a parse of a text, a step at a time. */
+export type Parser = {
+  startParse: (text: string) => { advance: () => Parameters<typeof highlightCode>[1] | null; readonly parsedPos: number; stopAt: (pos: number) => void }
+}
 
 /** A coloured stretch of a line: its characters from `from` to `to`, and its classes. */
 export interface Span {
@@ -21,26 +32,52 @@ export interface Span {
   cls: string
 }
 
-/** The colours of a text, line by line (the text split at "\n"). */
-export type Colourer = (text: string) => Span[][]
+/** What is left of a file's steps; each text coloured takes its own from it. */
+export interface Budget {
+  steps: number
+}
 
-export const MOST_TEXT = 128 * 1024
+/** The colours of a text, line by line (the text split at "\n"), as far as `budget` reaches; a line not reached has none. */
+export type Colourer = (text: string, budget: Budget) => Span[][]
+
+/**
+ * The steps of one file's colouring. An ordinary file takes about a step a byte or fewer
+ * (measured 0.07 to 1); `src/mid.ts` of the e2e (126 KB) takes 25,302 a side, both coloured in
+ * a 51-58 ms task in Chromium. A step of error recovery costs up to some forty ordinary ones
+ * (Python's, in node), so a file of it holds the page about as long as forty ordinary ones would.
+ */
+export const MOST_STEPS = 60_000
 export const MOST_LINE = 1000
 
 /** A Lezer parser's colourer: @lezer/highlight is loaded with the parser, never with the page. */
-const lezer = async (parser: Promise<Parser>): Promise<Colourer> => {
+export const lezer = async (parser: Promise<Parser>): Promise<Colourer> => {
   const [p, { classHighlighter, highlightCode }] = await Promise.all([parser, import('@lezer/highlight')])
-  return text => {
+  return (text, budget) => {
+    if (budget.steps <= 0) return []
     const lines: Span[][] = [[]]
     let at = 0
     const put = (t: string, cls: string) => {
       if (cls) lines[lines.length - 1]!.push({ from: at, to: at + t.length, cls })
       at += t.length
     }
-    highlightCode(text, p.parse(text), classHighlighter, put, () => {
-      lines.push([])
-      at = 0
-    })
+    try {
+      const parse = p.startParse(text)
+      let tree
+      let stopped = false
+      // Out of steps: the parse is closed where it got to (a few steps more, measured), and what follows is plain.
+      while (!(tree = parse.advance()))
+        if (!stopped && --budget.steps <= 0) {
+          stopped = true
+          parse.stopAt(parse.parsedPos)
+        }
+      highlightCode(text, tree, classHighlighter, put, () => {
+        lines.push([])
+        at = 0
+      })
+    } catch {
+      // The text made the parser throw (a nesting deeper than the stack): it is not coloured.
+      return []
+    }
     return lines
   }
 }
@@ -67,13 +104,14 @@ const STYLE: Record<string, string> = {
 
 const stream =
   <S,>(mode: StreamParser<S>, StringStream: typeof Stream): Colourer =>
-  text => {
+  (text, budget) => {
     const state = mode.startState!(2)
     return text.split('\n').map(line => {
       const spans: Span[] = []
+      if (budget.steps <= 0) return spans
       if (line === '') mode.blankLine?.(state, 2)
       const s = new StringStream(line, TAB, 2)
-      while (!s.eol()) {
+      while (!s.eol() && budget.steps-- > 0) {
         const style = mode.token(s, state)
         // A mode that does not move on is broken (CodeMirror stops on it too).
         if (s.pos === s.start) throw new Error(`the ${mode.name} mode did not advance`)
@@ -109,10 +147,6 @@ const BY_EXTENSION: Record<string, () => Promise<Colourer>> = {
   htm: () => lezer(import('@lezer/html').then(m => m.parser)),
   py: () => lezer(import('@lezer/python').then(m => m.parser)),
   go: () => lezer(import('@lezer/go').then(m => m.parser)),
-  yaml: () => lezer(import('@lezer/yaml').then(m => m.parser)),
-  yml: () => lezer(import('@lezer/yaml').then(m => m.parser)),
-  md: () => lezer(import('@lezer/markdown').then(m => m.parser)),
-  markdown: () => lezer(import('@lezer/markdown').then(m => m.parser)),
   toml: () => Promise.all([import('@codemirror/streamparser'), import('@codemirror/legacy-modes/mode/toml')]).then(([s, m]) => stream(m.toml, s.StringStream)),
   sh: shell,
   bash: shell,
@@ -137,18 +171,18 @@ export function colourer(ext: string): Promise<Colourer> {
 export const numbers = (l: { old: number | null; new: number | null }) => `${l.old}:${l.new}`
 
 /**
- * The colours of `lines` (a hunk's, or a file's read whole), by their numbers: the old side
- * (context and removed lines) and the new side (context and added lines) each parsed as one
- * text; a removed line takes the old side's, the others the new side's.
+ * The colours of `lines` (a hunk's, or a file's read whole), by their numbers, out of the file's
+ * `budget`: the new side (context and added lines) and then the old side (context and removed
+ * lines) each parsed as one text; a removed line takes the old side's, the others the new side's.
+ * A line the steps did not reach has none.
  */
-export function colourLines(colour: Colourer, lines: readonly Line[], into = new Map<string, Span[]>()): Map<string, Span[]> {
-  for (const side of ['old', 'new'] as const) {
+export function colourLines(colour: Colourer, lines: readonly Line[], budget: Budget, into = new Map<string, Span[]>()): Map<string, Span[]> {
+  for (const side of ['new', 'old'] as const) {
     const mine = lines.filter(l => l[side] !== null)
-    const text = mine.map(l => l.text).join('\n')
-    if (text.length > MOST_TEXT) continue
-    const spans = colour(text)
+    const spans = colour(mine.map(l => l.text).join('\n'), budget)
     mine.forEach((l, k) => {
-      if ((side === 'old') === (l.type === 'delete') && l.text.length <= MOST_LINE) into.set(numbers(l), spans[k]!)
+      const s = spans[k]
+      if (s && (side === 'old') === (l.type === 'delete') && l.text.length <= MOST_LINE) into.set(numbers(l), s)
     })
   }
   return into

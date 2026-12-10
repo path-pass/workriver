@@ -29,7 +29,7 @@ import { usePick } from './picking'
 import { lineKey, TAB, widest, type LineType, type Row } from './rows'
 import { useCodeText } from './text'
 import { marks, type Words } from './words'
-import { colourer, colouredBy, colourLines, numbers, pieces, type Colourer, type Span } from './colour'
+import { colourer, colouredBy, colourLines, MOST_STEPS, numbers, pieces, type Colourer, type Span } from './colour'
 import type { FileView } from './rows'
 
 /** One row's height: one line of 12 px monospace at a line height of 20 px. */
@@ -168,7 +168,8 @@ function useColours(files: readonly FilePatch[], views: readonly FileView[], who
     const of: object = whole ?? views[file]!
     let m = kept.current.get(of)
     if (!m) {
-      m = whole ? colourLines(colour, whole.lines) : views[file]!.hunks.reduce((into, h) => colourLines(colour, h.lines, into), new Map<string, Span[]>())
+      const budget = { steps: MOST_STEPS }
+      m = whole ? colourLines(colour, whole.lines, budget) : views[file]!.hunks.reduce((into, h) => colourLines(colour, h.lines, budget, into), new Map<string, Span[]>())
       kept.current.set(of, m)
     }
     return m

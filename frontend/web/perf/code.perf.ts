@@ -1,6 +1,6 @@
 // A file of a line's change opened whole in the code view (page.md 5.2): src/big.ts, just under
-// the 512 KiB the service reads whole (too large to colour), and src/mid.ts, just under the
-// 128 KiB coloured whole (e2e/code.ts makes both). Each sample is a fresh reading ("read again"),
+// the 512 KiB the service reads whole (coloured as far as a file's steps reach), and src/mid.ts,
+// whose two sides' steps a file's colouring holds (coloured whole; e2e/code.ts makes both). Each sample is a fresh reading ("read again"),
 // the file shown alone, then "whole file" pressed: the service's answer (its time to the first
 // byte and to the last, its size), the time from the press until every line of the file is a
 // row and drawn, the time to draw its last line after a jump to its end, and in Chromium the
@@ -11,8 +11,8 @@ import { BIG, MID, codeLine, makeRepository } from '../e2e/code'
 import { report, samples, stats, target } from './measure'
 
 const FILES = [
-  { path: 'src/big.ts', file: BIG, coloured: false },
-  { path: 'src/mid.ts', file: MID, coloured: true },
+  { path: 'src/big.ts', file: BIG, coloured: 'coloured in part' },
+  { path: 'src/mid.ts', file: MID, coloured: 'coloured whole' },
 ]
 
 for (const { path, file, coloured } of FILES)
@@ -70,7 +70,7 @@ for (const { path, file, coloured } of FILES)
       })
       const counted = (xs: number[]) => stats(xs.slice(-5))
       report({
-        item: `code view: a file opened whole (${path}, ${coloured ? 'coloured' : 'too large to colour'})`,
+        item: `code view: a file opened whole (${path}, ${coloured})`,
         browser: browserName,
         data: t.data,
         rows,
