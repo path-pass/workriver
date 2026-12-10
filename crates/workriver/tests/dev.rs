@@ -824,27 +824,30 @@ fn earlier_rows(data: &Path) -> BTreeMap<String, String> {
 /// agents with five ended turns and more pinned again when the output's kind came to write
 /// a quota used up and back (`unusable`, `usable`) after every fifth turn: two rows more
 /// each, and the later rows' and entries' times 800 ms on; no other row moved.
+/// The seven files with a streamed message pinned again when a `delta` row came to say what
+/// its text is a piece of (sidecar.md 4.3 `of`, written by the output's kind itself): each
+/// delta's body has `"of": "message"`; the same rows, the same count, no other row moved.
 const DEMO_17_BEFORE_TODOS: &[(&str, &str)] = &[
     ("file/019b76df-1027-7001-b7cb-b7b134d86198/entry", "5 7c2bfc8c86a47c205ec1e96235eeb193e50c921e466691a17c647961681ed68e"),
-    ("file/019b76df-1027-7001-b7cb-b7b134d86198/event", "64 439796618d58640f7c90cb29f24f8ce3c3221371a786d3904c2298f89cfc5c1a"),
+    ("file/019b76df-1027-7001-b7cb-b7b134d86198/event", "64 fc7bdba0b12cfe75c6e54d7b8e7e458af868995f743efad1722a36e0d4664227"),
     ("file/019b76df-1027-7001-b7cb-b7b134d86198/sqlite_sequence", "1 6ec1dc720207b01b7ed69cbae3fb2a81bad2fa8ad7bf69f2de43273beb5fa05d"),
     ("file/019b76e3-5ea2-7001-bfb7-059fd7d13107/entry", "5 cf41bf7fa113c5becd11685544236a0d1171df2ac113a06cac6b85236ece3731"),
-    ("file/019b76e3-5ea2-7001-bfb7-059fd7d13107/event", "68 b117d5aff998c4f398eed72b4ae78b03c3511b299998d54d7ac177e891d3efc9"),
+    ("file/019b76e3-5ea2-7001-bfb7-059fd7d13107/event", "68 79714d6245eb5c28db281224596144a67f763449b547933e4d0b8896873a4d15"),
     ("file/019b76e3-5ea2-7001-bfb7-059fd7d13107/sqlite_sequence", "1 69620e62e3ef506f4aa90f782f903d69bd6c3e6a98d810bf82de025974ff8596"),
     ("file/019b76e3-5ea2-7006-9c85-649b41efeb30/entry", "7 300cf003ad3eefdb9ddfb3176437b04c033019b4a9885d0291e6651851107c2d"),
-    ("file/019b76e3-5ea2-7006-9c85-649b41efeb30/event", "81 a97e0034a27d5c6c1e4944d096705ceec2d19a88db2e15e7065b6b77960aa6b2"),
+    ("file/019b76e3-5ea2-7006-9c85-649b41efeb30/event", "81 d212fff69417106f7fa50e59c69e581c0273a8f0fde71bf01042712828a4837e"),
     ("file/019b76e3-5ea2-7006-9c85-649b41efeb30/sqlite_sequence", "1 097d75f6331a8749be922def3f145232919f583e2d4116a65a5c0b70663fd999"),
     ("file/019b885f-3322-7001-9662-73a3f88a687f/entry", "8 7400502a8fe49fdd945e7720d5decbd71c42652346c3956f1af00f9c96083cbe"),
-    ("file/019b885f-3322-7001-9662-73a3f88a687f/event", "104 58f3ee267e84b7d24d3aee883f4e89e63290f4ae79605a33409d04a359bc3730"),
+    ("file/019b885f-3322-7001-9662-73a3f88a687f/event", "104 8601f7272523a8f6a3604cb3f62c731a40824add1db5544b8a6d2f14a09e5c62"),
     ("file/019b885f-3322-7001-9662-73a3f88a687f/sqlite_sequence", "1 69fb302fd1363ec176a853d155d4d992d474ccabcd2cedf87dfdf35db53717c5"),
     ("file/019b888c-5e60-7001-9e9e-18344e0da358/entry", "5 d7a5cb3cb03b5489110063abd58635d63feb9b01ff775cd5cf92598e0240a11b"),
-    ("file/019b888c-5e60-7001-9e9e-18344e0da358/event", "70 21fb0d813882229d55a47c0228a2aacc4307207dc2fad4bdff713328ea15edb5"),
+    ("file/019b888c-5e60-7001-9e9e-18344e0da358/event", "70 38ef05b7a14d9802aceb93b72564b2dcfbf3b14c7d76f29f2f6c5e2615116e99"),
     ("file/019b888c-5e60-7001-9e9e-18344e0da358/sqlite_sequence", "1 482dd2337f2a329d4062c452fad9a5fa548ef6de41539649bcde90065d70530b"),
     ("file/019b911d-1d62-7001-9b41-dabc81b516d4/entry", "8 85c198130d390d9f1878ab2880c205f59475dc400e71023a4063e19d3345d8ba"),
-    ("file/019b911d-1d62-7001-9b41-dabc81b516d4/event", "107 aa7de3c088e56be816cc0fc98f83f49eee2f0dee65daae4c3f15df19dacfe629"),
+    ("file/019b911d-1d62-7001-9b41-dabc81b516d4/event", "107 c60736a2cc64b1dcb2e589cb56c4933384940f4380fc088953a3a626d2755688"),
     ("file/019b911d-1d62-7001-9b41-dabc81b516d4/sqlite_sequence", "1 d36bd1f8d225a08d063fc5e36feb92a7a307c66a9b37fe8f19e2f41a7950335e"),
     ("file/019b9164-84d9-7001-8925-d25d8ee019a4/entry", "5 d3979545aec333f175aae41b41fc45b90c9cf99e3cfe4298db0891b2369bc380"),
-    ("file/019b9164-84d9-7001-8925-d25d8ee019a4/event", "68 64377dc455b5a1194148475eb4130108930429871bbda25995163cf629f6ca99"),
+    ("file/019b9164-84d9-7001-8925-d25d8ee019a4/event", "68 295f1e898f5dd2399fbc3586b94489d8b06d10c7cc2290f5af42af3f93a92311"),
     ("file/019b9164-84d9-7001-8925-d25d8ee019a4/sqlite_sequence", "1 69620e62e3ef506f4aa90f782f903d69bd6c3e6a98d810bf82de025974ff8596"),
     ("store/agent", "34 0aa14e031686254cd2a5fbec9eeb261d118d11065b9b15ae5f794bb0b3b94cb5"),
     ("store/chat_read", "2 074a1c669a345a5881123336d9751451be4bdd4d8fb841570f31c7bbccccbf94"),
