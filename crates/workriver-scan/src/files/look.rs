@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use super::{FileChange, GONE, LINK, NULL, raw, split0};
 use crate::*;
 
 /// The script `look` runs, in POSIX sh with git, `xargs -0` and `readlink`. It comes on stdin
@@ -13,8 +14,9 @@ use crate::*;
 /// and its HEAD, for each work tree its HEAD, its `diff HEAD --raw`, its untracked files and
 /// what each changed or untracked file holds (`ids`), each as a section: the command's exit
 /// code and its output's length in bytes on a line, then the output; then `end`.
-/// `ids` gives, in git's order, `F` for a regular file, `L` and the id of where a symlink points,
-/// `-` for anything else (a submodule's folder), then the regular files' ids, from git: what
+/// `ids` gives, in git's order, for each changed or untracked file a mark, a line break, its
+/// path and a NUL: the mark `F` for a regular file, `L` and the id of where a symlink points,
+/// `-` for anything else (a submodule's folder); then the regular files' ids, from git: what
 /// tells a file's content, whatever its size or times.
 const LOOK: &str = r#"set -u
 t=$(mktemp) && n=$(mktemp) && p=$(mktemp) || exit 1
@@ -27,7 +29,7 @@ ids() (
   at "$1"
   { g -C "$d" diff HEAD --no-renames --diff-filter=d -z --name-only && g -C "$d" ls-files --others --exclude-standard -z; } >"$n" || exit 1
   [ -s "$n" ] || exit 0
-  cd "$d" && xargs -0 sh -c 'k=$#; while [ "$k" -gt 0 ]; do f=$1; shift; k=$((k - 1)); if [ -L "$f" ]; then printf "L "; readlink -- "$f" | git hash-object --stdin || exit 1; elif [ -f "$f" ]; then printf "F\n"; set -- "$@" "$f"; else printf "%s\n" -; fi; done; [ $# -eq 0 ] || git hash-object --no-filters -- "$@"' sh <"$n"
+  cd "$d" && xargs -0 sh -c 'k=$#; while [ "$k" -gt 0 ]; do f=$1; shift; k=$((k - 1)); if [ -L "$f" ]; then printf "L "; readlink -- "$f" | git hash-object --stdin || exit 1; elif [ -f "$f" ]; then printf "F\n"; set -- "$@" "$f"; else printf "%s\n" -; fi; printf "%s\000" "$f"; done; [ $# -eq 0 ] || git hash-object --no-filters -- "$@"' sh <"$n"
 )
 printf 'workriver-look 1\n'
 while IFS= read -r l; do
@@ -96,6 +98,77 @@ pub struct RepoLook {
 /// or untracked file holds, as given. Two equal looks of one work tree read the same.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct TreeLook(Vec<Vec<u8>>);
+
+impl TreeLook {
+    /// Whether `files`, a read of this work tree (`live_in`), is what this look saw, worked out
+    /// from what was read: the same files with the same git entries, and each file's id as git
+    /// would give what was read of it (its text, or a symlink's; a binary file's id as read),
+    /// the look's. A read that changed under it (a file A, B, then A again) does not agree.
+    pub fn agrees(&self, files: &[FileChange]) -> bool {
+        let [_, diff, untracked, ids] = &self.0[..] else { return false };
+        let Some(marks) = marks(ids) else { return false };
+        // Each file the look saw: its status, modes and committed id.
+        let mut seen: HashMap<String, (String, [String; 2], String)> = raw(&String::from_utf8_lossy(diff)).into_iter().map(|r| (r.path, (r.status, r.modes, r.ids[0].clone()))).collect();
+        for path in split0(untracked) {
+            let mode = if matches!(marks.get(&path), Some(Mark::Link(_))) { LINK } else { "100644" };
+            seen.insert(path, ("A".into(), [GONE.into(), mode.into()], NULL.into()));
+        }
+        let there = files.iter().filter(|f| f.after_mode != GONE).count();
+        files.len() == seen.len()
+            && marks.len() == there
+            && files.iter().all(|f| {
+                let Some((status, modes, before_id)) = seen.get(&f.path) else { return false };
+                let entries = *status == f.status && modes[0] == f.before_mode && modes[1] == f.after_mode && *before_id == f.before_id;
+                let mark = marks.get(&f.path);
+                entries
+                    && match (mark, &f.after) {
+                        (None, _) => f.after_mode == GONE,
+                        (Some(Mark::File(id) | Mark::Link(id)), Some(text)) => blob_id(text.as_bytes(), id.len()).as_deref() == Some(id.as_str()),
+                        (Some(Mark::File(id)), None) => f.after_binary && f.after_id == *id,
+                        _ => false,
+                    }
+            })
+    }
+}
+
+/// What the look's `ids` says of one file.
+enum Mark {
+    File(String),
+    Link(String),
+    Other,
+}
+
+/// The `ids` section by path; None where it is not in its form.
+fn marks(ids: &[u8]) -> Option<HashMap<String, Mark>> {
+    let end = ids.iter().rposition(|b| *b == 0).map_or(0, |k| k + 1);
+    let mut hashes = std::str::from_utf8(&ids[end..]).ok()?.lines();
+    let mut marks = HashMap::new();
+    for record in ids[..end].split(|b| *b == 0).filter(|r| !r.is_empty()) {
+        let cut = record.iter().position(|b| *b == b'\n')?;
+        let mark = match &record[..cut] {
+            b"F" => Mark::File(hashes.next()?.to_string()),
+            b"-" => Mark::Other,
+            m => Mark::Link(std::str::from_utf8(m.strip_prefix(b"L ")?).ok()?.to_string()),
+        };
+        marks.insert(String::from_utf8_lossy(&record[cut + 1..]).into_owned(), mark);
+    }
+    hashes.next().is_none().then_some(marks)
+}
+
+/// The id git gives `bytes` as a file's content (`hash-object`, no filters), in the hash an id
+/// of `len` hex digits is in: SHA-1, or SHA-256 in a repository of those.
+fn blob_id(bytes: &[u8], len: usize) -> Option<String> {
+    use sha1::Digest;
+    fn hex(sum: &[u8]) -> String {
+        sum.iter().map(|b| format!("{b:02x}")).collect()
+    }
+    let head = format!("blob {}\0", bytes.len());
+    match len {
+        40 => Some(hex(&sha1::Sha1::new().chain_update(head).chain_update(bytes).finalize())),
+        64 => Some(hex(&sha2::Sha256::new().chain_update(head).chain_update(bytes).finalize())),
+        _ => None,
+    }
+}
 
 /// The repositories `repos` and the work trees `trees` of one machine, in one process there
 /// (one ssh call to another machine). Output that is not the script's own is an error, as a

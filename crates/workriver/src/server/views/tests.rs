@@ -1117,7 +1117,9 @@ fn on_box(n: usize) -> OnBox {
         .collect();
     let calls = tmp.path().join("calls");
     let fake = tmp.path().join("fake-ssh");
-    std::fs::write(&fake, format!("#!/bin/sh\necho call >> '{}'\nwhile [ \"$1\" != \"--\" ]; do shift; done\nshift; shift\nexec sh -c \"$1\"\n", calls.display())).unwrap();
+    // A file `hook` beside it, when there, is run first with the command as `$1`.
+    let hook = tmp.path().join("hook");
+    std::fs::write(&fake, format!("#!/bin/sh\necho call >> '{}'\nwhile [ \"$1\" != \"--\" ]; do shift; done\nshift; shift\n[ -f '{h}' ] && . '{h}'\nexec sh -c \"$1\"\n", calls.display(), h = hook.display())).unwrap();
     std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
     let program = fake.to_string_lossy().into_owned();
     let fake_runtime = || std::sync::Arc::new(crate::server::tests::support::Fake::default()) as std::sync::Arc<dyn workriver_core::runtime::Runtime>;
@@ -1295,4 +1297,23 @@ fn two_machines_with_the_same_paths_are_read_apart() {
         (fresh.machines, fresh.remote_reads) = (cache.machines.clone(), true);
         assert_eq!(shared_after(&state, &mut fresh), now, "round {round}: as read anew");
     }
+}
+
+/// A file that changes while it is read and changes back before the next look (A, B, A): what
+/// was read is not taken for what the look saw, and the next round shows the file as it is.
+#[test]
+fn a_file_read_between_two_equal_looks_is_not_kept_for_them() {
+    let mut b = on_box(1);
+    // The first read has no look of the work tree yet.
+    b.round();
+    let file = b.tree(1).join("root.txt");
+    let q = |p: &std::path::Path| format!("'{}'", p.display());
+    std::fs::write(b.calls.with_file_name("hook"), format!("case $1 in *cat*root.txt*) printf 'Brief\\n' >{f}; sh -c \"$1\"; s=$?; printf 'Changed in u1\\n' >{f}; rm -f {h}; exit $s ;; esac\n", f = q(&file), h = q(&b.calls.with_file_name("hook")))).unwrap();
+    let (_, _, _, first) = b.round();
+    assert!(first[0].contains("Brief"), "the read saw B: {first:?}");
+    let (_, _, _, now) = b.round();
+    let mut fresh = Cache::default();
+    (fresh.machines, fresh.remote_reads) = (b.cache.machines.clone(), true);
+    assert!(now[0].contains("Changed in u1"), "{now:?}");
+    assert_eq!(shared_after(&b.state, &mut fresh), now, "as read anew");
 }

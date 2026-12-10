@@ -416,7 +416,8 @@ fn remote_work(at: &scan::Runner, u: &core::Unit, dir: &Path, cache: &mut Cache)
     }
     match scan::live_in(at, dir) {
         Ok(files) => {
-            cache.kept_work.insert(u.id.clone(), (at_dir, now));
+            // Kept for the look only where what was read is what it saw.
+            cache.kept_work.insert(u.id.clone(), (at_dir, now.filter(|l| l.agrees(&files))));
             files
         }
         Err(e) => {
