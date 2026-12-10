@@ -51,7 +51,8 @@ contract (section 17 collects them); **[two-way]** a name, a number, a placement
   their receipt in the same words ([inputs.md](inputs.md) section 1.2).
 - **Cards** are system messages drawn as cards, in the conversation: a gate, an approval, a
   model's question, a denial with "approve one retry", a task's delivery, a finding, a
-  handoff, and the notice that something did not get through.
+  handoff, and the notice that something did not get through. Until P6 draws them, a
+  system message is a quiet line of its text.
 - **The look is today's** (section 18): the dark left column, the river colours, the
   system font, the sizes and radii of [presentation.md](../ui/presentation.md).
 
@@ -66,14 +67,14 @@ The present page is `frontend/web` ([DESIGN.md](../../../DESIGN.md), `docs/desig
 |---|---|---|
 | `index.css` tokens, `theme.ts` (system, light, dark), the colour roles, type, space and shape of `presentation.md` | **Kept** (section 18). **Two roles change meaning.** Orange (`--hold`, "an agent waits in its terminal") becomes "look at this: it cannot be confirmed, cannot complete or cannot be reached" (a machine cut off is orange everywhere, section 4). Violet (`--you`, "waiting for you, and what you picked") changes only in "picked": **violet marks where you act**: what waits for you, and the primary action (the primary button, a link). What is picked (a row, a node's ring, a file, picked lines, a switch's picked choice) and the focus ring take the ink mark (`--ink`; on the dark left column its own ink), section 4. `presentation.md` changes with N4 (section 19, item 13) | No terminal; colour means state, violet where you act (the user, 2026-12-03) |
 | `ui/primitives/` (shadcn on Radix), `ui/Icon`, `ui/Tip`, `ui/CopyButton`, `ui/DraftField` | **Kept** | Material |
-| `content/` (Markdown, Prose, Chips, the Mermaid diagram) | **Kept**; Mermaid loaded only when a message has a diagram. **A bare URL's end** (decision 136) is the earlier of the present CJK boundary rule and a library's answer, with no URL pattern of our own (21.4) | Messages are Markdown |
-| `attachments/` (Thumbs, Viewer) | **Kept**, reading through R16 | A file belongs to its message |
+| `content/` (Markdown, Prose, Chips, the Mermaid diagram) | **Kept**; Mermaid loaded only when a message has a diagram. **A bare URL's end** (decision 136) is the earlier of the present CJK boundary rule and a library's answer, with no URL pattern of our own (21.4); "copy" on every code block (decision 150). Both pages alike (one copy of `content/`) | Messages are Markdown |
+| `attachments/` (Thumbs, Viewer) | **Not kept**: the page's own `next/attachments/` (a message's files, the viewer) reads through R16 and runs nothing it holds (the row of `GET /api/attachments/{id}`, section 14); its viewer has no "open in a new tab" and no "ask" | A file belongs to its message; the old viewer opens a document from a blob of the stored type |
 | `i18n/` with English, Chinese, Japanese | **Kept**, all three in step (CLAUDE.md) | Rule |
 | `lib/` (`useResize`, `storage`, `text-drafts`) | **Kept** | Column widths; drafts survive a reload |
 | `session/` (sign-in) | **Kept**, as the page's sign-in form: an account and a password ([services.md](services.md) 4.2; 21.2 rule 2) | The user signs in on the page only |
 | `api/http.ts`, the page-load performance log | **Kept and re-pointed** to the new calls (perf.md section 5) | The mechanism stays |
 | `code/` (CodeLayer: the file tree beside the diff, "only show changed", the filter; FileDiff with diff2html) | **Kept as the middle's code view** (section 5.2), fed by R17 per line; the whole repository's tree (the switch "only show changed" off) is not in N4 | The user asked for code in the middle; R17 gives a diff, not a tree |
-| `conversations/Turns.tsx` (bubbles, the status line under a message), the input box | **Changed** into `chat/`: the right column's conversation, windowed with `react-virtuoso` (chat.md section 9), the @ picker in the existing `popover`; the status line draws a delivery's state (section 9) | One mechanism for all conversation |
+| `conversations/Turns.tsx` (bubbles, the status line under a message), the input box | **Replaced** by `chat/`, built new (the old page keeps its own until Z): the right column's conversation, windowed with `react-virtuoso` (chat.md section 9), the @ picker in the existing `popover`; the status line draws a delivery's state (section 9) | One mechanism for all conversation |
 | `content/Chips` | **Kept and widened**: a task's chip (its name and title) and an agent's chip, drawn from a reference in a message | Section 3.4 |
 | `work/` (nodes, layout, findings, the gate's form, evidence) | **Changed** into `intents/`: one DAG drawn top to bottom, laid out by `@antv/layout`'s dagre as today; the line on the node; the task's facts head its thread | Decision 101; the user's input on the flow |
 | `planning/Rail.tsx` | **Changed** into `projects/` (the left column): two levels, the projects, then one project's intents with a way back; "machines" at the bottom; the intents' actions on their rows | No workspace, no unit; the user's input on the third draft |
@@ -757,9 +758,9 @@ conversation stays the one that was open.
 - **A task's thread** is the same mechanism: its root is the system message posted when
   the task was made (chat.md section 1), and only a task's thread has a head. It starts with the task's facts: its name `i14#5`, kind, title, state,
   its line (its branch), its agent (a chip), its dependencies, what it was started with and what the harness
-  reported it ran ("not reported"), its evidence, **each piece with the commit it was
-  delivered at** (a short id, a link to that commit's diff; no word says who reported it, and
-  none says it is stale when the line has moved on). Then the root (the task made), and the
+  reported it ran ("not reported"), its evidence (no word says who reported it). A task the
+  caller cannot read, or one of another intent, has a head that says "not here" and nothing
+  of it. Then the root (the task made), and the
   replies: the worker's questions, the delivery card (its note **expanded whole** by
   default here: perf.md 3.4's "a task's detail shows delivery notes whole" is met in the
   thread), the findings' cards, the gate's card, the approvals' cards. A blind review's
@@ -829,7 +830,7 @@ conversation stays the one that was open.
   teamlead, the intent's workers, each with its state; one at most; with none the chip
   says who gets it ("to the manager" / "to the teamlead"). A recipient that cannot take it
   is greyed with why ("closed"; for a blind worker outside its thread "not visible to it:
-  it sees only its review's thread"). **An agent named in the text**, by "@" or by
+  it sees only its review's thread"); the agents are read again each time the picker opens. **An agent named in the text**, by "@" or by
   its name, is a reference only: drawn as its chip, sent as `<@agent:ID>` (3.4), it
   prompts nobody and does not change the recipient; the line under the box says who gets
   the message ("发给 teamlead；正文里提到的 worker-3 不会收到"). (The user, 2026-12-03, answering PROPOSED 22:
@@ -881,7 +882,9 @@ conversation stays the one that was open.
 3.3), and moving it marks every earlier message to the user there as read. So the page
 moves `upto` only up to the last message to the user **below which every message to the
 user in that place has been on screen** (the page knows them from the unread list of
-section 14.1); an unseen one keeps the position behind it. "Mark read" on a row of "needs
+section 14.1); an unseen one keeps the position behind it. A message has been on screen
+when its whole row was inside the list's visible box (a row taller than the box: its top)
+while the page was visible. "Mark read" on a row of "needs
 you" marks that place up to that message and says so: "marks this and every earlier
 message to you in this place as read".
 
@@ -1780,7 +1783,7 @@ graph, tested there, and deleting the old folders breaks no build.
 | | |
 |---|---|
 | As is | `ui/`, `lib/`, `theme.ts`, `index.css`'s tokens, `attachments/`, `content/diagram/`, `code/{files,load,select}.ts` and `FileDiff`, `agents/Mark.tsx`, `attention/{sound,notice}.ts`, `machines/format.tsx`, `api/http.ts` and the load log |
-| Adapted | `session/` and `content/Chips` (above); `content/{Markdown,Prose}` (the chips of 3.4; the bare URL, below), `conversations/Turns.tsx` → `chat/`, `work/{Nodes,layout,Findings,GateForm}` → `intents/` and `chat/cards/`, `code/{CodeLayer,Commits,useCode}`, `agents/Agents.tsx`, `machines/{Machines,Settings}`, `attention/NeedsBar` |
+| Adapted | `session/` and `content/Chips` (above); `content/{Markdown,Prose}` (the chips of 3.4; the bare URL, below), `work/{Nodes,layout,Findings,GateForm}` → `intents/` and `chat/cards/`, `code/{CodeLayer,Commits,useCode}`, `agents/Agents.tsx`, `machines/{Machines,Settings}`, `attention/NeedsBar` |
 | Dropped at the cutover | Section 2's list, and `mock/`, `api/{actions,terminal,session}.ts`'s old calls, `app/App.tsx`, every `select.ts` over the old whole-state snapshot. `@xterm/xterm` leaves this package: it is the client's ([client.md](client.md)) |
 | New dependencies | `react-virtuoso` 4.18.24 (MIT; chat.md 9; patched for rows put above: `frontend/web/patches/README.md`); `linkify-it` 6.1.0 (MIT, +4.4 KB gzip; decision 147); `eventsource-parser` (MIT; the stream is read by `fetch` with the session's request header (21.2 rule 2), since the browser's `EventSource` sets no header); `@playwright/test` (Apache-2.0, development only). **`package.json` and the lock file have one writer at a time**: P1's first commit adds them; P0's result, if it is another layout library, is added by P3 |
 
@@ -1791,7 +1794,8 @@ graph, tested there, and deleting the old folders breaks no build.
 - **A bare URL** (decision 136): where it ends is the earlier of two answers, the present
   CJK boundary rule (`cjkAutolinks`) and the library's; no URL pattern of our own; plain
   text that is not Markdown uses the same detector. Built in P2b, on `linkify-it`
-  (decision 147).
+  (decision 147) with its default options: a URL needs its scheme (`www.example.com/docs`
+  alone is text), and a scheme right after a letter starts no link.
 - **Idle cost is designed in, not tuned afterwards** (the present page idles at about a
   third of a core in WKWebView; the report could not name one cause). Nothing runs while
   nothing on screen changes: no animation without a thing in progress on screen (the
