@@ -59,7 +59,7 @@ export function AgentsView({ address, parts }: { address: IntentAddress; parts: 
             <ul data-closed="">{lines(closed.data, live.data.tasks)}</ul>
           ))}
       </section>
-      <section className="min-w-0 flex-1" data-output-pane="">
+      <section className="min-w-0 flex-1">
         {address.agent === undefined ? (
           <p className="px-6 py-8 text-sm text-ink-2">{t('pick')}</p>
         ) : (
