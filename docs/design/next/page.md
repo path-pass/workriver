@@ -1091,7 +1091,11 @@ still answerable.
   its option's words, as it came (R11's `request` row: the wire's options carry no payload).
 - **An answer is a delivery** (order number 300; inputs.md 2.3). **Every answer written is
   listed**, oldest first, each with its state line. While an answer of the user's waits or
-  is in progress the buttons are hidden, so a second is not sent by a double click; one
+  is in progress the buttons are hidden, so a second is not sent by a double click. The
+  answer's own POST answers with the request as it is now: the card draws that, and its
+  buttons stay off until the record it was drawn from changes at the next read (a read from
+  before the answer changes nothing); the same for a gate's "pass" and "fail" (8.2), on its
+  card and on its row in "needs you" (the manager, 2026-12-10, from the review of P6). One
   sent anyway is "not delivered: the request has ended" when the request
   ended with the first (delivery.md section 8). At `effect`: "answered: <the option>", and
   the card folds to one line. **The card says what the user chose and that the harness

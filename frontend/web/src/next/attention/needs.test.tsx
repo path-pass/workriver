@@ -143,6 +143,18 @@ describe('the groups and their rows (7.2)', () => {
     expect(moved).toEqual([{ kind: 'intent', project: g.project, intent: g.intent, task: g.task, message: g.card }])
   })
 
+  it('a gate answered here: "pass" stays off until the row read changes (no second answer in between)', async () => {
+    const n = waits()
+    await draw(n)
+    const r = () => rows('gate')[0]!
+    await act(async () => button(r(), 'pass').click())
+    expect(svc.calls.filter(c => c[0] === 'answerGate')).toHaveLength(1)
+    expect(button(r(), 'pass').disabled).toBe(true)
+    // A read from before the answer: the same row, still off.
+    await draw({ ...n, gates: n.gates.map(g => ({ ...g })) })
+    expect(button(r(), 'pass').disabled).toBe(true)
+  })
+
   it('a message to you: its author and place by name, its first line; "mark read" names its conversation and its position', async () => {
     const n = waits()
     await draw(n)

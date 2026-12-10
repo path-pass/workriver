@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils'
 import { Button } from '@/ui/primitives/button'
 import { Diff } from '../../agents/output/Diff'
 import { useAct } from '../../api/act'
+import { notRead } from '../../api/client'
 import * as calls from '../../api/calls'
 import type { Approval, ApprovalAnswer, ApprovalKind, Form, Option, RequestWhole } from '../../api/types'
 import { useLive, type LiveRead } from '../../api/useLive'
@@ -19,10 +20,13 @@ import { useChatText } from '../text'
 import type { Carded } from './Card'
 import { AgentName } from './Records'
 import { QuestionForm } from './Question'
+import { useWritten, type Written } from './written'
 
-export function ApprovalCard({ m, a }: { m: Carded; a: Approval }) {
+export function ApprovalCard({ m, a: drawn }: { m: Carded; a: Approval }) {
+  const w = useWritten(drawn)
+  const a = w.shown
   if (a.state === 'settled') return <Settled a={a} />
-  return <Pending m={m} a={a} />
+  return <Pending m={m} a={a} w={w} />
 }
 
 /** The page's words for an option: workriver's id, or the harness's own label of an `other:<n>`. */
@@ -64,7 +68,7 @@ function Settled({ a }: { a: Approval }) {
 
 const OPEN: ApprovalAnswer['delivery']['state'][] = ['waiting', 'begun']
 
-function Pending({ m, a }: { m: Carded; a: Approval }) {
+function Pending({ m, a, w }: { m: Carded; a: Approval; w: Written<Approval> }) {
   const { t, when } = useChatText()
   const [whole, setWhole] = useState(false)
   const kind: ApprovalKind = a.kind
@@ -90,7 +94,7 @@ function Pending({ m, a }: { m: Carded; a: Approval }) {
       </button>
       {whole && <Whole read={request} />}
       {a.answers.length > 0 && <Answers m={m} a={a} />}
-      {!answering && <Controls a={a} />}
+      {!answering && <Controls a={a} w={w} />}
       {!answering && amends && <Amendments a={a} read={request} />}
     </>
   )
@@ -207,17 +211,21 @@ function Answers({ m, a }: { m: Carded; a: Approval }) {
 }
 
 /** The options the harness offered, in its order, or the question's form. */
-function Controls({ a }: { a: Approval }) {
+function Controls({ a, w }: { a: Approval; w: Written<Approval> }) {
   const act = useAct()
   const words = useOptionWords()
-  const send = (p: calls.Pick) => void act.run(() => calls.answerApproval(a.id, p))
+  const off = act.busy || w.wrote
+  const send = (p: calls.Pick) =>
+    void act.run(() => calls.answerApproval(a.id, p)).then(r => {
+      if (r !== null) w.took(notRead(r.value) ? null : r.value.approval)
+    })
   let controls: ReactNode
-  if (a.form) controls = <QuestionForm form={a.form as Form} busy={act.busy} send={answer => send({ answer })} />
+  if (a.form) controls = <QuestionForm form={a.form as Form} busy={off} send={answer => send({ answer })} />
   else
     controls = (
       <div className="flex flex-wrap gap-1.5" data-options="">
         {a.options!.map((o, k) => (
-          <Button key={o.id} size="sm" variant={k === 0 ? 'default' : 'outline'} disabled={act.busy} className={cn(o.id.startsWith('other:') && 'font-mono')} onClick={() => send({ option: o.id })}>
+          <Button key={o.id} size="sm" variant={k === 0 ? 'default' : 'outline'} disabled={off} className={cn(o.id.startsWith('other:') && 'font-mono')} onClick={() => send({ option: o.id })}>
             {words(o)}
           </Button>
         ))}

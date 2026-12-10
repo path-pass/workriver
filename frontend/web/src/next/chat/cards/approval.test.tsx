@@ -25,11 +25,11 @@ const approvalOf = (m: Message) => m.record!.approval!
 /** `m` with its request as `a`. */
 const withApproval = (m: Message, a: Approval): Message => ({ ...m, record: { ...m.record!, approval: a } })
 
-const svc = vi.hoisted(() => ({ answers: [] as unknown[][], requests: [] as string[], request: (_: string): unknown => undefined }))
+const svc = vi.hoisted(() => ({ answers: [] as unknown[][], requests: [] as string[], request: (_: string): unknown => undefined, answer: (): unknown => ({}) }))
 vi.mock('../../api/calls', () => ({
   answerApproval: async (...a: unknown[]) => {
     svc.answers.push(a)
-    return {}
+    return svc.answer()
   },
   approvalRequest: async (id: string) => {
     svc.requests.push(id)
@@ -49,6 +49,7 @@ beforeEach(() => {
   live = new Live({ hidden: () => false }, () => 0)
   svc.answers.splice(0)
   svc.requests.splice(0)
+  svc.answer = () => ({})
   svc.request = id => Object.values(f.asks).find(a => approvalOf(a.card as Message).id === id)!.request
 })
 afterEach(() => {
@@ -158,6 +159,38 @@ describe('an approval (8.3)', () => {
     expect(answer.getAttribute('data-answer')).toBe('waiting')
     expect(answer.textContent).toContain('decline')
     expect(answer.querySelector('[data-state="not_delivered"]')).not.toBeNull()
+  })
+
+  it('once its answer came back, no second answer before the record changes: the answer is drawn from the write itself', async () => {
+    // The reviewer's window: the POST answered with the request as it is now (its answer
+    // waiting), the conversation not read again yet; a second click there would write a second
+    // answer, which ends request_ended and posts a failure to the user.
+    const m = cardOf('command')
+    const after = f.asks.command.answered.approval
+    svc.answer = () => ({ answer: after.answers[0]!.id, approval: after })
+    await draw(m)
+    await press('accept')
+    expect(svc.answers).toHaveLength(1)
+    expect(card().querySelector('[data-options]')).toBeNull()
+    expect(card().querySelector('[data-answers] [data-answer="waiting"]')).not.toBeNull()
+    // A read of the conversation from before the answer (the same record) changes nothing.
+    await draw({ ...m })
+    expect(card().querySelector('[data-options]')).toBeNull()
+    // The record read changes: the card is drawn from it again.
+    await draw(withApproval(m, after))
+    expect(card().querySelector('[data-options]')).toBeNull()
+    await draw(withApproval(m, { ...approvalOf(m), why: 'read again' }))
+    expect(buttons()).toEqual(['accept', 'amend the exec policy', 'cancel'])
+  })
+
+  it('an answer written whose request could not be read after: its controls stay off until the record changes', async () => {
+    const m = cardOf('command')
+    svc.answer = () => ({ written: { answer: 'x' }, not_read: { refused: { kind: 'broken', code: 'x', params: {} } } })
+    await draw(m)
+    await press('accept')
+    expect(card().querySelectorAll('[data-options] button:not(:disabled)')).toHaveLength(0)
+    await draw(withApproval(m, f.asks.command.answered.approval))
+    expect(card().querySelector('[data-options]')).toBeNull()
   })
 
   it('settled: one line, by how', async () => {

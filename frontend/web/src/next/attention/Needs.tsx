@@ -14,6 +14,7 @@ import { useLive } from '../api/useLive'
 import { FailedRead, Placeholder, RefusalLine } from '../app/frames'
 import { go } from '../app/route'
 import { Verdicts } from '../chat/cards/Gate'
+import { useWritten } from '../chat/cards/written'
 import { useChatText } from '../chat/text'
 import { useProjects } from '../projects/shared'
 import { Button } from '@/ui/primitives/button'
@@ -89,6 +90,8 @@ function Since({ at }: { at: number }) {
 
 function GateRow({ g }: { g: Answer['gates'][number] }) {
   const { t } = useChatText()
+  // Its answer came back: "pass" stays off until the row read changes (written.ts).
+  const w = useWritten(g)
   return (
     <Row
       kind="gate"
@@ -105,7 +108,7 @@ function GateRow({ g }: { g: Answer['gates'][number] }) {
         </>
       }
     >
-      <Verdicts task={g.task} />
+      <Verdicts task={g.task} off={w.wrote} took={() => w.took(null)} />
     </Row>
   )
 }

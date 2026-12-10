@@ -9,6 +9,7 @@ import { visible } from '@/content/visible'
 import { cn } from '@/lib/utils'
 import { Button } from '@/ui/primitives/button'
 import { useAct } from '../../api/act'
+import { notRead } from '../../api/client'
 import * as calls from '../../api/calls'
 import type { GateAnswer, TaskDetail } from '../../api/types'
 import { RefusalLine } from '../../app/frames'
@@ -18,9 +19,14 @@ import { MessageText } from '../Message'
 import { useChatText } from '../text'
 import type { Carded } from './Card'
 import { useTaskName } from './Records'
+import { useWritten } from './written'
 
-export function Gate({ m, task }: { m: Carded; task: TaskDetail & { answers?: GateAnswer[] } }) {
+type GateTask = TaskDetail & { answers?: GateAnswer[] }
+
+export function Gate({ m, task: drawn }: { m: Carded; task: GateTask }) {
   const { t } = useChatText()
+  const w = useWritten(drawn)
+  const task = w.shown
   const name = useTaskName(task)
   const waiting = task.state === 'waiting'
   return (
@@ -43,7 +49,7 @@ export function Gate({ m, task }: { m: Carded; task: TaskDetail & { answers?: Ga
           ))}
         </ol>
       )}
-      {waiting && <Verdicts task={task.id} />}
+      {waiting && <Verdicts task={task.id} off={w.wrote} took={w.took} />}
     </>
   )
 }
@@ -63,33 +69,40 @@ function Answer({ a }: { a: GateAnswer }) {
   )
 }
 
-/** "pass", and "fail" with what happened (inputs.md 2.2: fail needs its text). The card's and its row's in "needs you". */
-export function Verdicts({ task }: { task: string }) {
+/**
+ * "pass", and "fail" with what happened (inputs.md 2.2: fail needs its text). The card's and its
+ * row's in "needs you". Off while `off` (a write came back, written.ts); `took` is told what came back.
+ */
+export function Verdicts({ task, off, took }: { task: string; off: boolean; took: (after: GateTask | null) => void }) {
   const { t } = useChatText()
   const act = useAct()
   const [failing, setFailing] = useState(false)
   const [why, setWhy] = useState('')
-  const send = (v: calls.Verdict) => void act.run(() => calls.answerGate(task, v))
+  const busy = act.busy || off
+  const send = (v: calls.Verdict) =>
+    void act.run(() => calls.answerGate(task, v)).then(r => {
+      if (r !== null) took(notRead(r.value) ? null : r.value.task)
+    })
   return (
     <div className="flex flex-col gap-1.5" data-verdicts="">
       {failing ? (
         <>
           <Field label={t('card.gate.why')} value={why} onChange={setWhy} lines={3} />
           <div className="flex gap-1.5">
-            <Button size="sm" variant="outline" disabled={act.busy || why.trim() === ''} onClick={() => send({ result: 'fail', text: why })}>
+            <Button size="sm" variant="outline" disabled={busy || why.trim() === ''} onClick={() => send({ result: 'fail', text: why })}>
               {t('card.gate.sendFail')}
             </Button>
-            <Button size="sm" variant="ghost" disabled={act.busy} onClick={() => setFailing(false)}>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setFailing(false)}>
               {t('card.cancel')}
             </Button>
           </div>
         </>
       ) : (
         <div className="flex gap-1.5">
-          <Button size="sm" disabled={act.busy} onClick={() => send({ result: 'pass' })}>
+          <Button size="sm" disabled={busy} onClick={() => send({ result: 'pass' })}>
             {t('card.gate.pass')}
           </Button>
-          <Button size="sm" variant="outline" disabled={act.busy} onClick={() => setFailing(true)}>
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => setFailing(true)}>
             {t('card.gate.failOpen')}
           </Button>
         </div>

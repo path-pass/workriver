@@ -117,3 +117,19 @@ it('a gate whose predecessor was dropped says so and is still answerable', async
   expect(text()).toContain('The task before it was dropped; the gate can still be answered.')
   expect(button('pass')).toBeDefined()
 })
+
+it('once its answer came back, "pass" is off until the record changes: the answer is drawn from the write itself', async () => {
+  // The reviewer's window: W26 answered, the conversation not read again yet.
+  const after = answered.record!.task!
+  await draw(waiting)
+  await press('pass')
+  expect(svc.asked).toHaveLength(1)
+  expect(button('pass')).toBeUndefined()
+  expect(card().querySelector(`[data-gate-state="${after.state}"]`)).not.toBeNull()
+  // A read from before the answer (the same record) changes nothing.
+  await draw({ ...waiting })
+  expect(button('pass')).toBeUndefined()
+  // A record read that differs is drawn again: still waiting, it is answerable.
+  await draw({ ...waiting, record: { ...waiting.record!, task: { ...waiting.record!.task!, text: 'read again' } } })
+  expect(button('pass')?.disabled).toBe(false)
+})
