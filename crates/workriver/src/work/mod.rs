@@ -28,8 +28,7 @@
 //! implement `Others` where `node` puts the backend together; until then the tests stand in.
 
 mod posts;
-pub mod sqlite;
-mod store;
+pub(crate) mod store;
 
 pub use posts::ChatPosts;
 pub use store::{Evidence, Finding, FindingState, GateRefusal, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Phase, StartBy, Task, TaskState, Team, TeamState, Verdict, WaitingGate};
@@ -45,10 +44,10 @@ use crate::ids::{AgentId, EvidenceId, FindingId, Fresh, InputId, IntentId, LineI
 use crate::merges::{self, MergesStore};
 use crate::projects::{self, Here, MachineState, Model, ProjectState, ProjectsStore, RepositoryState, Size, Source, TodoStarts};
 
-/// `work`'s storage port, as a bound: every backend that implements the port, inside `work`,
-/// has it. Its methods are not reachable through it (code.md 4.5 item 2): each takes a
-/// witness whose constructor is visible only inside `work`, in a module no other module of
-/// the crate can name, so neither a sibling module nor another crate can make one.
+/// `work`'s storage port, as a bound: every backend that implements the port has it. Its
+/// methods are not reachable through it (code.md 4.5 item 2): each takes a witness whose
+/// constructor is visible only inside `work`, so neither a sibling module nor another crate
+/// can make one.
 ///
 /// ```compile_fail,E0277
 /// // A generic caller holding the bound cannot make the witness a port method takes.

@@ -15,7 +15,7 @@ use axum::extract::ws::WebSocketUpgrade;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use workriver_store::Sqlite;
+use crate::store::Sqlite;
 use workriver_unit::Backend;
 
 use super::Entry;

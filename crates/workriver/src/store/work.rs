@@ -1,0 +1,1050 @@
+//! The SQLite adapter of `work`'s port, in the store (code.md 4.1 rule 2): what of `work`
+//! names SQL, a table or a column. It creates and registers `intent`, `team`, `line`, `task`, `task_dep`,
+//! `evidence`, `finding` and `note` (data.md 6). A team's machine is its intent's
+//! `machine_id` (data.md 2; services.md 11.3 step 1).
+//! `commit_link` is not in N1.
+
+use rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
+use crate::store::{NOW, Sqlite, Table, Unit, View, broken, fault, id, json, one};
+use workriver_unit::{Fault, FaultKind};
+
+use crate::work::store::{Evidence, Finding, FindingState, GateResult, Intent, IntentState, Phase, Kind, Level, Line, LineState, Note, Own, Port, StartBy, Task, TaskState, Team, TeamState, WaitingGate};
+use crate::ids::{AgentId, EvidenceId, FindingId, InputId, IntentId, LineId, MachineId, MessageId, NoteId, ProjectId, RepositoryId, TaskId, TeamId};
+use crate::projects::{Model, Size};
+
+const INTENT: Table = Table {
+    name: "intent",
+    columns: &[
+        "id",
+        "created_at",
+        "updated_at",
+        "project_id",
+        "no",
+        "title",
+        "goal",
+        "state",
+        "rank",
+        "machine_id",
+        "brief",
+        "lead_harness",
+        "lead_model",
+        "supersedes",
+        "split_from",
+        "start_try",
+        "start_by",
+        "close_note",
+        "size",
+    ],
+    key: &["id"],
+};
+const TEAM: Table = Table {
+    name: "team",
+    columns: &["id", "created_at", "updated_at", "intent_id", "state", "tried", "fail_reason", "handoff_message_id"],
+    key: &["id"],
+};
+const LINE: Table = Table {
+    name: "line",
+    columns: &["id", "created_at", "updated_at", "intent_id", "no", "title", "repository_id", "branch", "base", "worktree", "state", "handoff_message_id"],
+    key: &["id"],
+};
+const TASK: Table = Table {
+    name: "task",
+    columns: &[
+        "id",
+        "created_at",
+        "updated_at",
+        "intent_id",
+        "no",
+        "line_id",
+        "kind",
+        "title",
+        "text",
+        "state",
+        "agent_id",
+        "blind",
+        "thread_root",
+        "reviews",
+        "reviewed_sha",
+        "cause",
+        "asked_harness",
+        "asked_model",
+        "ran_model",
+        "delivery_message_id",
+        "result",
+        "answer_id",
+    ],
+    key: &["id"],
+};
+const TASK_DEP: Table = Table { name: "task_dep", columns: &["task_id", "after_id", "created_at"], key: &["task_id", "after_id"] };
+const EVIDENCE: Table = Table { name: "evidence", columns: &["id", "created_at", "task_id", "agent_id", "command", "result"], key: &["id"] };
+const FINDING: Table = Table {
+    name: "finding",
+    columns: &["id", "created_at", "updated_at", "task_id", "no", "level", "text", "state", "decided_note", "fix_task_id"],
+    key: &["id"],
+};
+const NOTE: Table = Table { name: "note", columns: &["id", "created_at", "intent_id", "task_id", "agent_id", "text"], key: &["id"] };
+
+/// The tables `work` registers at schema version 1.
+pub const V1: &[Table] = &[INTENT, TEAM, LINE, TASK, TASK_DEP, EVIDENCE, FINDING, NOTE];
+
+/// Schema version 1 of `work`'s tables.
+pub fn v1(conn: &Connection) -> SqlResult<()> {
+    conn.execute_batch(
+        "CREATE TABLE intent(
+            id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            project_id TEXT NOT NULL, no INTEGER NOT NULL, title TEXT NOT NULL, goal TEXT NOT NULL, state TEXT NOT NULL,
+            rank INTEGER NOT NULL, machine_id TEXT, brief TEXT, lead_harness TEXT, lead_model TEXT,
+            supersedes TEXT, split_from TEXT, start_try INTEGER NOT NULL, start_by TEXT, close_note TEXT,
+            size TEXT);
+         CREATE INDEX intent_project ON intent(project_id, no);
+         CREATE INDEX intent_rank ON intent(project_id, rank, no, id);
+         CREATE INDEX intent_machine ON intent(machine_id, state);
+         CREATE INDEX intent_supersedes ON intent(supersedes);
+         CREATE INDEX intent_split_from ON intent(split_from);
+         CREATE TABLE team(
+            id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            intent_id TEXT NOT NULL, state TEXT NOT NULL, tried INTEGER NOT NULL,
+            fail_reason TEXT, handoff_message_id TEXT);
+         CREATE UNIQUE INDEX team_intent ON team(intent_id);
+         CREATE TABLE line(
+            id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            intent_id TEXT NOT NULL, no INTEGER NOT NULL, title TEXT NOT NULL, repository_id TEXT,
+            branch TEXT, base TEXT, worktree TEXT, state TEXT NOT NULL, handoff_message_id TEXT);
+         CREATE INDEX line_intent ON line(intent_id, no, id);
+         CREATE INDEX line_repository ON line(repository_id, state);
+         CREATE TABLE task(
+            id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            intent_id TEXT NOT NULL, no INTEGER NOT NULL, line_id TEXT, kind TEXT NOT NULL, title TEXT NOT NULL,
+            text TEXT NOT NULL, state TEXT NOT NULL, agent_id TEXT, blind INTEGER NOT NULL, thread_root TEXT NOT NULL,
+            reviews TEXT, reviewed_sha TEXT, cause TEXT, asked_harness TEXT, asked_model TEXT, ran_model TEXT,
+            delivery_message_id TEXT, result TEXT, answer_id TEXT);
+         CREATE INDEX task_intent ON task(intent_id, no, id);
+         CREATE INDEX task_agent ON task(agent_id, blind, state);
+         CREATE INDEX task_line ON task(line_id, kind, no, id);
+         CREATE INDEX task_reviewed ON task(line_id, reviewed_sha, state);
+         CREATE INDEX task_cause ON task(cause, state);
+         CREATE INDEX task_gate_waiting ON task(updated_at, id) WHERE kind = 'gate' AND state = 'waiting';
+         CREATE TABLE task_dep(
+            task_id TEXT NOT NULL, after_id TEXT NOT NULL, created_at TEXT NOT NULL,
+            PRIMARY KEY (task_id, after_id));
+         CREATE TABLE evidence(
+            id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL,
+            task_id TEXT NOT NULL, agent_id TEXT NOT NULL, command TEXT NOT NULL, result TEXT NOT NULL);
+         CREATE INDEX evidence_task ON evidence(task_id, id);
+         CREATE INDEX evidence_writer ON evidence(task_id, agent_id, id);
+         CREATE TABLE finding(
+            id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            task_id TEXT NOT NULL, no INTEGER NOT NULL, level TEXT NOT NULL, text TEXT NOT NULL, state TEXT NOT NULL,
+            decided_note TEXT, fix_task_id TEXT);
+         CREATE INDEX finding_task ON finding(task_id, no, id);
+         CREATE TABLE note(
+            id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL,
+            intent_id TEXT NOT NULL, task_id TEXT, agent_id TEXT NOT NULL, text TEXT NOT NULL);
+         CREATE INDEX note_task ON note(task_id, id);",
+    )
+}
+
+/// A row that is not a record `work` writes.
+/// One update of one row that must be here.
+fn opt<T, E>(table: &str, s: Option<String>, parse: impl Fn(&str) -> Result<T, E>) -> Result<Option<T>, Fault> {
+    s.map(|s| id(table, &s, &parse)).transpose()
+}
+
+fn machine(table: &str, s: &str) -> Result<MachineId, Fault> {
+    MachineId::parse(s).map_err(|_| broken(table, "a machine that is not one"))
+}
+
+fn text<T: Copy + PartialEq>(pairs: &[(T, &'static str)], v: T) -> &'static str {
+    pairs.iter().find(|(k, _)| *k == v).map(|(_, s)| *s).unwrap_or_default()
+}
+
+fn from_text<T: Copy>(table: &str, what: &str, pairs: &[(T, &'static str)], s: &str) -> Result<T, Fault> {
+    pairs.iter().find(|(_, t)| *t == s).map(|(k, _)| *k).ok_or_else(|| broken(table, what))
+}
+
+const INTENT_STATES: &[(IntentState, &str)] = &[(IntentState::Draft, "draft"), (IntentState::Delegated, "delegated"), (IntentState::Done, "done"), (IntentState::Abandoned, "abandoned")];
+const TEAM_STATES: &[(TeamState, &str)] =
+    &[(TeamState::Starting, "starting"), (TeamState::Working, "working"), (TeamState::Finished, "finished"), (TeamState::Stopped, "stopped"), (TeamState::Failed, "failed")];
+const LINE_STATES: &[(LineState, &str)] = &[(LineState::Open, "open"), (LineState::Closed, "closed"), (LineState::Dropped, "dropped")];
+const KINDS: &[(Kind, &str)] = &[(Kind::Implement, "implement"), (Kind::Review, "review"), (Kind::Gate, "gate"), (Kind::Research, "research")];
+const TASK_STATES: &[(TaskState, &str)] = &[
+    (TaskState::Todo, "todo"),
+    (TaskState::Doing, "doing"),
+    (TaskState::Delivered, "delivered"),
+    (TaskState::Dropped, "dropped"),
+    (TaskState::Waiting, "waiting"),
+    (TaskState::Answered, "answered"),
+];
+const RESULTS: &[(GateResult, &str)] = &[(GateResult::Pass, "pass"), (GateResult::Fail, "fail")];
+const LEVELS: &[(Level, &str)] = &[(Level::P1, "P1"), (Level::P2, "P2"), (Level::P3, "P3")];
+const FINDING_STATES: &[(FindingState, &str)] = &[(FindingState::Open, "open"), (FindingState::Accepted, "accepted"), (FindingState::Rejected, "rejected"), (FindingState::Deferred, "deferred")];
+
+/// Reads the rows `sql` selects with `args`, each as `row` makes it, then converts them.
+fn all<R, T>(view: &View<'_>, sql: &str, args: impl rusqlite::Params, row: fn(&Row<'_>) -> SqlResult<R>, convert: fn(R) -> Result<T, Fault>) -> Result<Vec<T>, Fault> {
+    let mut st = view.conn().prepare_cached(sql).map_err(fault)?;
+    let rows = st.query_map(args, row).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
+    rows.into_iter().map(convert).collect()
+}
+
+fn first<R, T>(view: &View<'_>, sql: &str, args: impl rusqlite::Params, row: fn(&Row<'_>) -> SqlResult<R>, convert: fn(R) -> Result<T, Fault>) -> Result<Option<T>, Fault> {
+    view.conn().query_row(sql, args, row).optional().map_err(fault)?.map(convert).transpose()
+}
+
+// --- intent ---
+
+const INTENT_COLUMNS: &str = "id, project_id, no, title, goal, state, rank, machine_id, brief, lead_harness, lead_model, supersedes, split_from, start_try, start_by, close_note, size";
+
+struct IntentRow {
+    id: String,
+    project: String,
+    no: i64,
+    title: String,
+    goal: String,
+    state: String,
+    rank: i64,
+    machine: Option<String>,
+    brief: Option<String>,
+    lead_harness: Option<String>,
+    lead_model: Option<String>,
+    supersedes: Option<String>,
+    split_from: Option<String>,
+    start_try: i64,
+    start_by: Option<String>,
+    close_note: Option<String>,
+    size: Option<String>,
+}
+
+fn intent_row(r: &Row<'_>) -> SqlResult<IntentRow> {
+    Ok(IntentRow {
+        id: r.get(0)?,
+        project: r.get(1)?,
+        no: r.get(2)?,
+        title: r.get(3)?,
+        goal: r.get(4)?,
+        state: r.get(5)?,
+        rank: r.get(6)?,
+        machine: r.get(7)?,
+        brief: r.get(8)?,
+        lead_harness: r.get(9)?,
+        lead_model: r.get(10)?,
+        supersedes: r.get(11)?,
+        split_from: r.get(12)?,
+        start_try: r.get(13)?,
+        start_by: r.get(14)?,
+        close_note: r.get(15)?,
+        size: r.get(16)?,
+    })
+}
+
+fn intent(r: IntentRow) -> Result<Intent, Fault> {
+    const T: &str = "intent";
+    let start_by = match r.start_by.as_deref() {
+        None => None,
+        Some("human") => Some(StartBy::Human),
+        Some(a) => Some(StartBy::Agent(id(T, a, AgentId::parse)?)),
+    };
+    Ok(Intent {
+        id: id(T, &r.id, IntentId::parse)?,
+        project: id(T, &r.project, ProjectId::parse)?,
+        no: r.no,
+        title: r.title,
+        goal: r.goal,
+        state: from_text(T, "a state", INTENT_STATES, &r.state)?,
+        rank: r.rank,
+        size: r.size.map(|x| Size::parse(&x).ok_or_else(|| broken(T, "a size"))).transpose()?,
+        machine: r.machine.map(|m| machine(T, &m)).transpose()?,
+        brief: r.brief,
+        lead: Model { harness: r.lead_harness.ok_or_else(|| broken(T, "no teamlead's harness"))?, model: r.lead_model },
+        supersedes: opt(T, r.supersedes, IntentId::parse)?,
+        split_from: opt(T, r.split_from, IntentId::parse)?,
+        start_try: r.start_try,
+        start_by,
+        close_note: r.close_note,
+    })
+}
+
+fn start_by(s: &Option<StartBy>) -> Option<String> {
+    s.as_ref().map(|s| match s {
+        StartBy::Human => "human".to_string(),
+        StartBy::Agent(a) => a.to_string(),
+    })
+}
+
+// --- team ---
+
+/// A team's columns, its machine its intent's (data.md 2): read from `team t JOIN intent i`.
+const TEAM_COLUMNS: &str = "t.id, i.machine_id, t.intent_id, t.state, t.tried, t.fail_reason, t.handoff_message_id";
+const TEAMS: &str = "team t JOIN intent i ON i.id = t.intent_id";
+
+type TeamRow = (String, String, String, String, i64, Option<String>, Option<String>);
+
+fn team_row(r: &Row<'_>) -> SqlResult<TeamRow> {
+    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))
+}
+
+fn team(r: TeamRow) -> Result<Team, Fault> {
+    const T: &str = "team";
+    let (id_, machine_id, intent, state, tried, fail_reason, handoff) = r;
+    Ok(Team {
+        id: id(T, &id_, TeamId::parse)?,
+        intent: id(T, &intent, IntentId::parse)?,
+        machine: machine(T, &machine_id)?,
+        state: from_text(T, "a state", TEAM_STATES, &state)?,
+        tried,
+        fail_reason,
+        handoff: opt(T, handoff, MessageId::parse)?,
+    })
+}
+
+// --- line ---
+
+const LINE_COLUMNS: &str = "id, intent_id, no, title, repository_id, branch, base, worktree, state, handoff_message_id";
+
+type LineRow = (String, String, i64, String, Option<String>, Option<String>, Option<String>, Option<String>, String, Option<String>);
+
+fn line_row(r: &Row<'_>) -> SqlResult<LineRow> {
+    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?))
+}
+
+fn line(r: LineRow) -> Result<Line, Fault> {
+    const T: &str = "line";
+    let (id_, intent, no, title, repository, branch, base, worktree, state, handoff) = r;
+    Ok(Line {
+        id: id(T, &id_, LineId::parse)?,
+        intent: id(T, &intent, IntentId::parse)?,
+        no,
+        title,
+        repository: opt(T, repository, RepositoryId::parse)?,
+        branch,
+        base,
+        worktree,
+        state: from_text(T, "a state", LINE_STATES, &state)?,
+        handoff: opt(T, handoff, MessageId::parse)?,
+    })
+}
+
+// --- task ---
+
+const TASK_COLUMNS: &str = "id, intent_id, no, line_id, kind, title, text, state, agent_id, blind, thread_root, reviews, reviewed_sha, cause, \
+                            asked_harness, asked_model, ran_model, delivery_message_id, result, answer_id";
+
+struct TaskRow {
+    id: String,
+    intent: String,
+    no: i64,
+    line: Option<String>,
+    kind: String,
+    title: String,
+    text: String,
+    state: String,
+    agent: Option<String>,
+    blind: bool,
+    thread_root: String,
+    reviews: Option<String>,
+    reviewed_sha: Option<String>,
+    cause: Option<String>,
+    asked_harness: Option<String>,
+    asked_model: Option<String>,
+    ran_model: Option<String>,
+    delivery: Option<String>,
+    result: Option<String>,
+    answer: Option<String>,
+}
+
+fn task_row(r: &Row<'_>) -> SqlResult<TaskRow> {
+    Ok(TaskRow {
+        id: r.get(0)?,
+        intent: r.get(1)?,
+        no: r.get(2)?,
+        line: r.get(3)?,
+        kind: r.get(4)?,
+        title: r.get(5)?,
+        text: r.get(6)?,
+        state: r.get(7)?,
+        agent: r.get(8)?,
+        blind: r.get(9)?,
+        thread_root: r.get(10)?,
+        reviews: r.get(11)?,
+        reviewed_sha: r.get(12)?,
+        cause: r.get(13)?,
+        asked_harness: r.get(14)?,
+        asked_model: r.get(15)?,
+        ran_model: r.get(16)?,
+        delivery: r.get(17)?,
+        result: r.get(18)?,
+        answer: r.get(19)?,
+    })
+}
+
+fn task(r: TaskRow) -> Result<Task, Fault> {
+    const T: &str = "task";
+    let asked = match (r.asked_harness, r.asked_model) {
+        (Some(harness), model) => Some(Model { harness, model }),
+        (None, None) => None,
+        (None, Some(_)) => return Err(broken(T, "a model asked for without a harness")),
+    };
+    Ok(Task {
+        id: id(T, &r.id, TaskId::parse)?,
+        intent: id(T, &r.intent, IntentId::parse)?,
+        no: r.no,
+        line: opt(T, r.line, LineId::parse)?,
+        kind: from_text(T, "a kind", KINDS, &r.kind)?,
+        title: r.title,
+        text: r.text,
+        state: from_text(T, "a state", TASK_STATES, &r.state)?,
+        agent: opt(T, r.agent, AgentId::parse)?,
+        blind: r.blind,
+        thread_root: id(T, &r.thread_root, MessageId::parse)?,
+        reviews: opt(T, r.reviews, TaskId::parse)?,
+        reviewed_sha: r.reviewed_sha,
+        cause: opt(T, r.cause, FindingId::parse)?,
+        asked,
+        ran_model: r.ran_model,
+        delivery: opt(T, r.delivery, MessageId::parse)?,
+        result: r.result.map(|s| from_text(T, "a gate's result", RESULTS, &s)).transpose()?,
+        answer: opt(T, r.answer, InputId::parse)?,
+    })
+}
+
+// --- finding, evidence, note ---
+
+const FINDING_COLUMNS: &str = "id, task_id, no, level, text, state, decided_note, fix_task_id";
+
+type FindingRow = (String, String, i64, String, String, String, Option<String>, Option<String>);
+
+fn finding_row(r: &Row<'_>) -> SqlResult<FindingRow> {
+    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?))
+}
+
+fn finding(r: FindingRow) -> Result<Finding, Fault> {
+    const T: &str = "finding";
+    let (id_, task, no, level, text, state, decided_note, fix) = r;
+    Ok(Finding {
+        id: id(T, &id_, FindingId::parse)?,
+        task: id(T, &task, TaskId::parse)?,
+        no,
+        level: from_text(T, "a level", LEVELS, &level)?,
+        text,
+        state: from_text(T, "a state", FINDING_STATES, &state)?,
+        decided_note,
+        fix_task: opt(T, fix, TaskId::parse)?,
+    })
+}
+
+fn evidence(r: (String, String, String, String, String)) -> Result<Evidence, Fault> {
+    const T: &str = "evidence";
+    let (id_, task, by, command, result) = r;
+    Ok(Evidence { id: id(T, &id_, EvidenceId::parse)?, task: id(T, &task, TaskId::parse)?, by: id(T, &by, AgentId::parse)?, command, result })
+}
+
+fn note(r: (String, String, Option<String>, String, String)) -> Result<Note, Fault> {
+    const T: &str = "note";
+    let (id_, intent, task, by, text) = r;
+    Ok(Note { id: id(T, &id_, NoteId::parse)?, intent: id(T, &intent, IntentId::parse)?, task: opt(T, task, TaskId::parse)?, by: id(T, &by, AgentId::parse)?, text })
+}
+
+fn five<A: rusqlite::types::FromSql, B: rusqlite::types::FromSql, C: rusqlite::types::FromSql, D: rusqlite::types::FromSql, E: rusqlite::types::FromSql>(
+    r: &Row<'_>,
+) -> SqlResult<(A, B, C, D, E)> {
+    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+}
+
+/// A list of texts as a JSON array, for `json_each`: one parameter however long the list.
+/// A phase as [`INTENTS`]' `?2` has it.
+fn phase_no(phase: Option<Phase>) -> u8 {
+    match phase {
+        None => 0,
+        Some(Phase::UnderWay) => 1,
+        Some(Phase::Ended) => 2,
+    }
+}
+
+/// A project's current attempts in a phase (`?2`: 0 any, 1 under way, 2 ended): what
+/// [`INTENTS`] lists and [`INTENT_COUNT`] counts.
+macro_rules! current_in_phase {
+    () => {
+        " FROM intent WHERE project_id = ?1
+       AND NOT EXISTS (SELECT 1 FROM intent successor WHERE successor.supersedes = intent.id)
+       AND (?2 = 0 OR (?2 = 1) = (state IN ('draft', 'delegated')))"
+    };
+}
+
+/// A project's intents by rank, then number, then id: current attempts in a phase.
+const INTENTS: &str = concat!(
+    "SELECT id, project_id, no, title, goal, state, rank, machine_id, brief, lead_harness, lead_model, supersedes, split_from, start_try, start_by, close_note, size",
+    current_in_phase!(),
+    " ORDER BY rank, no, id"
+);
+
+/// How many of a project's current attempts are in a phase.
+const INTENT_COUNT: &str = concat!("SELECT count(*)", current_in_phase!());
+
+/// An intent's lines.
+const LINES: &str = "SELECT id, intent_id, no, title, repository_id, branch, base, worktree, state, handoff_message_id
+     FROM line WHERE intent_id = ?1 ORDER BY no, id";
+
+/// An intent's tasks.
+const TASKS: &str = "SELECT id, intent_id, no, line_id, kind, title, text, state, agent_id, blind, thread_root, reviews, reviewed_sha, cause,
+            asked_harness, asked_model, ran_model, delivery_message_id, result, answer_id
+     FROM task WHERE intent_id = ?1 ORDER BY no, id";
+
+/// The delivered reviews of (line, commit) pairs.
+const REVIEWS_OF: &str = "SELECT t.id, t.intent_id, t.no, t.line_id, t.kind, t.title, t.text, t.state, t.agent_id, t.blind, t.thread_root, t.reviews,
+            t.reviewed_sha, t.cause, t.asked_harness, t.asked_model, t.ran_model, t.delivery_message_id, t.result, t.answer_id
+     FROM json_each(?1) j JOIN task t ON t.line_id = json_extract(j.value, '$[0]') AND t.reviewed_sha = json_extract(j.value, '$[1]')
+     WHERE t.kind = 'review' AND t.state = 'delivered' ORDER BY t.no, t.id";
+
+/// The findings of lines' reviews, counted by state and by whether a delivered task fixes them.
+const FINDING_COUNTS: &str = "SELECT t.line_id, f.state, EXISTS (SELECT 1 FROM task x WHERE x.cause = f.id AND x.state = 'delivered') AS handled, count(*)
+     FROM json_each(?1) j JOIN task t ON t.line_id = j.value AND t.kind = 'review' JOIN finding f ON f.task_id = t.id
+     GROUP BY t.line_id, f.state, handled ORDER BY t.line_id";
+
+/// A line's implementation tasks.
+const IMPLEMENTATIONS: &str = "SELECT id, intent_id, no, line_id, kind, title, text, state, agent_id, blind, thread_root, reviews, reviewed_sha, cause,
+            asked_harness, asked_model, ran_model, delivery_message_id, result, answer_id
+     FROM task WHERE line_id = ?1 AND kind = 'implement' ORDER BY no, id";
+
+/// Every gate waiting for the user, oldest first: those of intents under way in the projects
+/// of the list `?1`.
+const WAITING_GATES: &str = "SELECT t.id, t.intent_id, t.no, t.line_id, t.kind, t.title, t.text, t.state, t.agent_id, t.blind, t.thread_root, t.reviews,
+            t.reviewed_sha, t.cause, t.asked_harness, t.asked_model, t.ran_model, t.delivery_message_id, t.result, t.answer_id, t.updated_at
+     FROM task t INDEXED BY task_gate_waiting JOIN intent i ON i.id = t.intent_id
+     WHERE t.kind = 'gate' AND t.state = 'waiting' AND i.state IN ('draft', 'delegated')
+       AND i.project_id IN (SELECT value FROM json_each(?1)) ORDER BY t.updated_at, t.id";
+
+/// What follows each intent of a list: per (intent, follower), whether it supersedes it.
+const FOLLOWERS: &str = "SELECT j.value, i.id, i.supersedes IS j.value FROM json_each(?1) j JOIN intent i ON i.supersedes = j.value OR i.split_from = j.value
+     ORDER BY 1, 2";
+
+/// The present attempt of a project's intent number.
+const INTENT_BY_NO: &str = "SELECT id, project_id, no, title, goal, state, rank, machine_id, brief, lead_harness, lead_model, supersedes, split_from, start_try, start_by, close_note, size
+     FROM intent WHERE project_id = ?1 AND no = ?2
+       AND NOT EXISTS (SELECT 1 FROM intent successor WHERE successor.supersedes = intent.id)";
+
+/// An intent's tasks counted by state.
+const TASK_COUNTS: &str = "SELECT state, count(*) FROM task WHERE intent_id = ?1 GROUP BY state ORDER BY state";
+
+/// The intents of a list of ids.
+fn intents_in_sql() -> String {
+    format!("SELECT {INTENT_COLUMNS} FROM intent WHERE id IN (SELECT value FROM json_each(?1))")
+}
+
+/// The tasks of a list of ids.
+fn tasks_in_sql() -> String {
+    format!("SELECT {TASK_COLUMNS} FROM task WHERE id IN (SELECT value FROM json_each(?1))")
+}
+
+/// An intent's task by its number.
+fn task_by_no_sql() -> String {
+    format!("SELECT {TASK_COLUMNS} FROM task WHERE intent_id = ?1 AND no = ?2")
+}
+
+fn gate_row(r: &Row<'_>) -> SqlResult<(TaskRow, String)> {
+    Ok((task_row(r)?, r.get(20)?))
+}
+
+fn waiting_gate(r: (TaskRow, String)) -> Result<WaitingGate, Fault> {
+    Ok(WaitingGate { task: task(r.0)?, since: r.1 })
+}
+
+fn count_row(r: &Row<'_>) -> SqlResult<(String, i64)> {
+    Ok((r.get(0)?, r.get(1)?))
+}
+
+fn task_count(r: (String, i64)) -> Result<(TaskState, i64), Fault> {
+    Ok((from_text("task", "state", TASK_STATES, &r.0)?, r.1))
+}
+
+fn single(r: &Row<'_>) -> SqlResult<(String,)> {
+    Ok((r.get(0)?,))
+}
+
+fn number(r: &Row<'_>) -> SqlResult<Option<i64>> {
+    r.get(0)
+}
+
+impl Port for Sqlite {
+    fn insert_intent(&self, _: Own, unit: &mut Unit<'_>, i: &Intent) -> Result<(), Fault> {
+        unit.conn()
+            .execute(
+                &format!(
+                    "INSERT INTO intent(id, created_at, updated_at, project_id, no, title, goal, state, rank, machine_id, brief,
+                                        lead_harness, lead_model, supersedes, split_from, start_try, start_by, close_note, size)
+                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)"
+                ),
+                params![
+                    i.id.as_str(),
+                    i.project.as_str(),
+                    i.no,
+                    i.title,
+                    i.goal,
+                    text(INTENT_STATES, i.state),
+                    i.rank,
+                    i.machine.as_ref().map(|m| m.as_str()),
+                    i.brief,
+                    i.lead.harness,
+                    i.lead.model,
+                    i.supersedes.as_ref().map(|x| x.as_str()),
+                    i.split_from.as_ref().map(|x| x.as_str()),
+                    i.start_try,
+                    start_by(&i.start_by),
+                    i.close_note,
+                    i.size.map(Size::letter)
+                ],
+            )
+            .map_err(fault)?;
+        Ok(())
+    }
+
+    fn update_intent(&self, _: Own, unit: &mut Unit<'_>, i: &Intent) -> Result<(), Fault> {
+        let n = unit
+            .conn()
+            .execute(
+                &format!(
+                    "UPDATE intent SET updated_at = {NOW}, title = ?2, goal = ?3, state = ?4, rank = ?5, machine_id = ?6, brief = ?7,
+                            lead_harness = ?8, lead_model = ?9, supersedes = ?10, split_from = ?11, start_try = ?12, start_by = ?13,
+                            close_note = ?14, size = ?15
+                     WHERE id = ?1"
+                ),
+                params![
+                    i.id.as_str(),
+                    i.title,
+                    i.goal,
+                    text(INTENT_STATES, i.state),
+                    i.rank,
+                    i.machine.as_ref().map(|m| m.as_str()),
+                    i.brief,
+                    i.lead.harness,
+                    i.lead.model,
+                    i.supersedes.as_ref().map(|x| x.as_str()),
+                    i.split_from.as_ref().map(|x| x.as_str()),
+                    i.start_try,
+                    start_by(&i.start_by),
+                    i.close_note,
+                    i.size.map(Size::letter)
+                ],
+            )
+            .map_err(fault)?;
+        one(n, "intent")
+    }
+
+    fn intent(&self, _: Own, view: &View<'_>, id: &IntentId) -> Result<Option<Intent>, Fault> {
+        first(view, &format!("SELECT {INTENT_COLUMNS} FROM intent WHERE id = ?1"), [id.as_str()], intent_row, intent)
+    }
+
+    fn last_intent_no(&self, _: Own, view: &View<'_>, project: &ProjectId) -> Result<Option<i64>, Fault> {
+        view.conn().query_row("SELECT max(no) FROM intent WHERE project_id = ?1", [project.as_str()], number).map_err(fault)
+    }
+
+    fn followers(&self, _: Own, view: &View<'_>, intents: &[IntentId]) -> Result<Vec<(IntentId, IntentId, bool)>, Fault> {
+        all(view, FOLLOWERS, [json(intents)], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, bool>(2)?)), |(of, by, supersedes)| {
+            Ok((id("intent", &of, IntentId::parse)?, id("intent", &by, IntentId::parse)?, supersedes))
+        })
+    }
+
+    fn intents_in(&self, _: Own, view: &View<'_>, ids: &[IntentId]) -> Result<Vec<Intent>, Fault> {
+        all(view, &intents_in_sql(), [json(ids)], intent_row, intent)
+    }
+
+    fn intent_by_no(&self, _: Own, view: &View<'_>, project: &ProjectId, no: i64) -> Result<Option<Intent>, Fault> {
+        first(view, INTENT_BY_NO, params![project.as_str(), no], intent_row, intent)
+    }
+
+    fn delegated_to(&self, _: Own, view: &View<'_>, machine: &MachineId) -> Result<Vec<Intent>, Fault> {
+        all(view, &format!("SELECT {INTENT_COLUMNS} FROM intent WHERE machine_id = ?1 AND state = 'delegated' ORDER BY created_at, id"), [machine.as_str()], intent_row, intent)
+    }
+
+    fn insert_team(&self, _: Own, unit: &mut Unit<'_>, t: &Team) -> Result<(), Fault> {
+        unit.conn()
+            .execute(
+                &format!(
+                    "INSERT INTO team(id, created_at, updated_at, intent_id, state, tried, fail_reason, handoff_message_id)
+                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6)"
+                ),
+                params![
+                    t.id.as_str(),
+                    t.intent.as_str(),
+                    text(TEAM_STATES, t.state),
+                    t.tried,
+                    t.fail_reason,
+                    t.handoff.as_ref().map(|m| m.as_str())
+                ],
+            )
+            .map_err(fault)?;
+        Ok(())
+    }
+
+    fn update_team(&self, _: Own, unit: &mut Unit<'_>, t: &Team) -> Result<(), Fault> {
+        let n = unit
+            .conn()
+            .execute(
+                &format!("UPDATE team SET updated_at = {NOW}, state = ?2, tried = ?3, fail_reason = ?4, handoff_message_id = ?5 WHERE id = ?1"),
+                params![t.id.as_str(), text(TEAM_STATES, t.state), t.tried, t.fail_reason, t.handoff.as_ref().map(|m| m.as_str())],
+            )
+            .map_err(fault)?;
+        one(n, "team")
+    }
+
+    fn team(&self, _: Own, view: &View<'_>, intent: &IntentId, machine: &MachineId) -> Result<Option<Team>, Fault> {
+        first(view, &format!("SELECT {TEAM_COLUMNS} FROM {TEAMS} WHERE t.intent_id = ?1 AND i.machine_id = ?2"), params![intent.as_str(), machine.as_str()], team_row, team)
+    }
+
+    fn insert_line(&self, _: Own, unit: &mut Unit<'_>, l: &Line) -> Result<(), Fault> {
+        unit.conn()
+            .execute(
+                &format!(
+                    "INSERT INTO line(id, created_at, updated_at, intent_id, no, title, repository_id, branch, base, worktree, state, handoff_message_id)
+                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"
+                ),
+                params![
+                    l.id.as_str(),
+                    l.intent.as_str(),
+                    l.no,
+                    l.title,
+                    l.repository.as_ref().map(|r| r.as_str()),
+                    l.branch,
+                    l.base,
+                    l.worktree,
+                    text(LINE_STATES, l.state),
+                    l.handoff.as_ref().map(|m| m.as_str())
+                ],
+            )
+            .map_err(fault)?;
+        Ok(())
+    }
+
+    fn update_line(&self, _: Own, unit: &mut Unit<'_>, l: &Line) -> Result<(), Fault> {
+        let n = unit
+            .conn()
+            .execute(
+                &format!("UPDATE line SET updated_at = {NOW}, title = ?2, branch = ?3, base = ?4, worktree = ?5, state = ?6, handoff_message_id = ?7 WHERE id = ?1"),
+                params![l.id.as_str(), l.title, l.branch, l.base, l.worktree, text(LINE_STATES, l.state), l.handoff.as_ref().map(|m| m.as_str())],
+            )
+            .map_err(fault)?;
+        one(n, "line")
+    }
+
+    fn line(&self, _: Own, view: &View<'_>, id: &LineId) -> Result<Option<Line>, Fault> {
+        first(view, &format!("SELECT {LINE_COLUMNS} FROM line WHERE id = ?1"), [id.as_str()], line_row, line)
+    }
+
+    fn last_line_no(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Option<i64>, Fault> {
+        view.conn().query_row("SELECT max(no) FROM line WHERE intent_id = ?1", [intent.as_str()], number).map_err(fault)
+    }
+
+    fn open_line_in(&self, _: Own, view: &View<'_>, repository: &RepositoryId) -> Result<bool, Fault> {
+        Ok(view.conn().query_row("SELECT 1 FROM line WHERE repository_id = ?1 AND state = 'open' LIMIT 1", [repository.as_str()], |_| Ok(())).optional().map_err(fault)?.is_some())
+    }
+
+    fn insert_task(&self, _: Own, unit: &mut Unit<'_>, t: &Task) -> Result<(), Fault> {
+        unit.conn()
+            .execute(
+                &format!(
+                    "INSERT INTO task(id, created_at, updated_at, intent_id, no, line_id, kind, title, text, state, agent_id, blind,
+                                      thread_root, reviews, reviewed_sha, cause, asked_harness, asked_model, ran_model,
+                                      delivery_message_id, result, answer_id)
+                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)"
+                ),
+                params![
+                    t.id.as_str(),
+                    t.intent.as_str(),
+                    t.no,
+                    t.line.as_ref().map(|x| x.as_str()),
+                    text(KINDS, t.kind),
+                    t.title,
+                    t.text,
+                    text(TASK_STATES, t.state),
+                    t.agent.as_ref().map(|x| x.as_str()),
+                    t.blind,
+                    t.thread_root.as_str(),
+                    t.reviews.as_ref().map(|x| x.as_str()),
+                    t.reviewed_sha,
+                    t.cause.as_ref().map(|x| x.as_str()),
+                    t.asked.as_ref().map(|m| m.harness.as_str()),
+                    t.asked.as_ref().and_then(|m| m.model.as_deref()),
+                    t.ran_model,
+                    t.delivery.as_ref().map(|x| x.as_str()),
+                    t.result.map(|r| text(RESULTS, r)),
+                    t.answer.as_ref().map(|x| x.as_str())
+                ],
+            )
+            .map_err(fault)?;
+        Ok(())
+    }
+
+    fn update_task(&self, _: Own, unit: &mut Unit<'_>, t: &Task) -> Result<(), Fault> {
+        let n = unit
+            .conn()
+            .execute(
+                &format!(
+                    "UPDATE task SET updated_at = {NOW}, line_id = ?2, title = ?3, text = ?4, state = ?5, agent_id = ?6,
+                            reviews = ?7, reviewed_sha = ?8, cause = ?9, asked_harness = ?10, asked_model = ?11, ran_model = ?12,
+                            delivery_message_id = ?13, result = ?14, answer_id = ?15
+                     WHERE id = ?1"
+                ),
+                params![
+                    t.id.as_str(),
+                    t.line.as_ref().map(|x| x.as_str()),
+                    t.title,
+                    t.text,
+                    text(TASK_STATES, t.state),
+                    t.agent.as_ref().map(|x| x.as_str()),
+                    t.reviews.as_ref().map(|x| x.as_str()),
+                    t.reviewed_sha,
+                    t.cause.as_ref().map(|x| x.as_str()),
+                    t.asked.as_ref().map(|m| m.harness.as_str()),
+                    t.asked.as_ref().and_then(|m| m.model.as_deref()),
+                    t.ran_model,
+                    t.delivery.as_ref().map(|x| x.as_str()),
+                    t.result.map(|r| text(RESULTS, r)),
+                    t.answer.as_ref().map(|x| x.as_str())
+                ],
+            )
+            .map_err(fault)?;
+        one(n, "task")
+    }
+
+    fn task(&self, _: Own, view: &View<'_>, id: &TaskId) -> Result<Option<Task>, Fault> {
+        first(view, &format!("SELECT {TASK_COLUMNS} FROM task WHERE id = ?1"), [id.as_str()], task_row, task)
+    }
+
+    fn last_task_no(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Option<i64>, Fault> {
+        view.conn().query_row("SELECT max(no) FROM task WHERE intent_id = ?1", [intent.as_str()], number).map_err(fault)
+    }
+
+    fn doing_of(&self, _: Own, view: &View<'_>, agent: &AgentId) -> Result<Vec<Task>, Fault> {
+        all(view, &format!("SELECT {TASK_COLUMNS} FROM task WHERE agent_id = ?1 AND blind IN (0, 1) AND state = 'doing' ORDER BY id"), [agent.as_str()], task_row, task)
+    }
+
+    fn held_by(&self, _: Own, view: &View<'_>, agent: &AgentId) -> Result<Vec<Task>, Fault> {
+        all(view, &format!("SELECT {TASK_COLUMNS} FROM task WHERE agent_id = ?1 AND blind IN (0, 1) AND state IN ('todo', 'doing') ORDER BY id"), [agent.as_str()], task_row, task)
+    }
+
+    fn put_dep(&self, _: Own, unit: &mut Unit<'_>, task: &TaskId, after: &TaskId) -> Result<(), Fault> {
+        unit.conn()
+            .execute(&format!("INSERT INTO task_dep(task_id, after_id, created_at) VALUES (?1, ?2, {NOW})"), params![task.as_str(), after.as_str()])
+            .map_err(fault)?;
+        Ok(())
+    }
+
+    fn insert_finding(&self, _: Own, unit: &mut Unit<'_>, f: &Finding) -> Result<(), Fault> {
+        unit.conn()
+            .execute(
+                &format!(
+                    "INSERT INTO finding(id, created_at, updated_at, task_id, no, level, text, state, decided_note, fix_task_id)
+                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"
+                ),
+                params![
+                    f.id.as_str(),
+                    f.task.as_str(),
+                    f.no,
+                    text(LEVELS, f.level),
+                    f.text,
+                    text(FINDING_STATES, f.state),
+                    f.decided_note,
+                    f.fix_task.as_ref().map(|x| x.as_str())
+                ],
+            )
+            .map_err(fault)?;
+        Ok(())
+    }
+
+    fn update_finding(&self, _: Own, unit: &mut Unit<'_>, f: &Finding) -> Result<(), Fault> {
+        let n = unit
+            .conn()
+            .execute(
+                &format!("UPDATE finding SET updated_at = {NOW}, state = ?2, decided_note = ?3, fix_task_id = ?4 WHERE id = ?1"),
+                params![f.id.as_str(), text(FINDING_STATES, f.state), f.decided_note, f.fix_task.as_ref().map(|x| x.as_str())],
+            )
+            .map_err(fault)?;
+        one(n, "finding")
+    }
+
+    fn finding(&self, _: Own, view: &View<'_>, id: &FindingId) -> Result<Option<Finding>, Fault> {
+        first(view, &format!("SELECT {FINDING_COLUMNS} FROM finding WHERE id = ?1"), [id.as_str()], finding_row, finding)
+    }
+
+    fn insert_evidence(&self, _: Own, unit: &mut Unit<'_>, e: &Evidence) -> Result<(), Fault> {
+        unit.conn()
+            .execute(
+                &format!("INSERT INTO evidence(id, created_at, task_id, agent_id, command, result) VALUES (?1, {NOW}, ?2, ?3, ?4, ?5)"),
+                params![e.id.as_str(), e.task.as_str(), e.by.as_str(), e.command, e.result],
+            )
+            .map_err(fault)?;
+        Ok(())
+    }
+
+    fn insert_note(&self, _: Own, unit: &mut Unit<'_>, n: &Note) -> Result<(), Fault> {
+        unit.conn()
+            .execute(
+                &format!("INSERT INTO note(id, created_at, intent_id, task_id, agent_id, text) VALUES (?1, {NOW}, ?2, ?3, ?4, ?5)"),
+                params![n.id.as_str(), n.intent.as_str(), n.task.as_ref().map(|t| t.as_str()), n.by.as_str(), n.text],
+            )
+            .map_err(fault)?;
+        Ok(())
+    }
+
+    fn teams_in(&self, _: Own, view: &View<'_>, machine: &MachineId, states: &[TeamState]) -> Result<Vec<Team>, Fault> {
+        let states: Vec<&str> = states.iter().map(|s| text(TEAM_STATES, *s)).collect();
+        all(view, &format!("SELECT {TEAM_COLUMNS} FROM {TEAMS} WHERE i.machine_id = ?1 AND t.state IN (SELECT value FROM json_each(?2)) ORDER BY t.created_at, t.id"), params![machine.as_str(), json(&states)], team_row, team)
+    }
+
+    fn open_line(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Option<Line>, Fault> {
+        first(view, &format!("SELECT {LINE_COLUMNS} FROM line WHERE intent_id = ?1 AND state = 'open' ORDER BY no, id LIMIT 1"), [intent.as_str()], line_row, line)
+    }
+
+    fn tasks(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Vec<Task>, Fault> {
+        all(view, TASKS, [intent.as_str()], task_row, task)
+    }
+
+    fn tasks_in(&self, _: Own, view: &View<'_>, ids: &[TaskId]) -> Result<Vec<Task>, Fault> {
+        all(view, &tasks_in_sql(), [json(ids)], task_row, task)
+    }
+
+    fn task_by_no(&self, _: Own, view: &View<'_>, intent: &IntentId, no: i64) -> Result<Option<Task>, Fault> {
+        first(view, &task_by_no_sql(), params![intent.as_str(), no], task_row, task)
+    }
+
+    fn task_counts(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Vec<(TaskState, i64)>, Fault> {
+        all(view, TASK_COUNTS, [intent.as_str()], count_row, task_count)
+    }
+
+    fn waiting_gates(&self, _: Own, view: &View<'_>, projects: &[ProjectId]) -> Result<Vec<WaitingGate>, Fault> {
+        all(view, WAITING_GATES, [json(projects)], gate_row, waiting_gate)
+    }
+
+    fn unsettled_task(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Option<Task>, Fault> {
+        first(view, &format!("SELECT {TASK_COLUMNS} FROM task WHERE intent_id = ?1 AND state NOT IN ('delivered', 'dropped', 'answered') ORDER BY no, id LIMIT 1"), [intent.as_str()], task_row, task)
+    }
+
+    fn todo_gates(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Vec<TaskId>, Fault> {
+        all(view, "SELECT id FROM task WHERE intent_id = ?1 AND kind = 'gate' AND state = 'todo' ORDER BY no, id", [intent.as_str()], single, |r| id("task", &r.0, TaskId::parse))
+    }
+
+    fn findings_of(&self, _: Own, view: &View<'_>, tasks: &[TaskId]) -> Result<Vec<Finding>, Fault> {
+        all(view, &format!("SELECT {FINDING_COLUMNS} FROM finding WHERE task_id IN (SELECT value FROM json_each(?1)) ORDER BY task_id, no, id"), [json(tasks)], finding_row, finding)
+    }
+
+    fn notes_of(&self, _: Own, view: &View<'_>, tasks: &[TaskId]) -> Result<Vec<Note>, Fault> {
+        all(view, "SELECT id, intent_id, task_id, agent_id, text FROM note WHERE task_id IN (SELECT value FROM json_each(?1)) ORDER BY task_id, id", [json(tasks)], five, note)
+    }
+
+    fn intents(&self, _: Own, view: &View<'_>, project: &ProjectId, phase: Option<Phase>) -> Result<Vec<Intent>, Fault> {
+        all(view, INTENTS, params![project.as_str(), phase_no(phase)], intent_row, intent)
+    }
+
+    fn intent_count(&self, _: Own, view: &View<'_>, project: &ProjectId, phase: Phase) -> Result<u32, Fault> {
+        view.conn().query_row(INTENT_COUNT, params![project.as_str(), phase_no(Some(phase))], |r| r.get(0)).map_err(fault)
+    }
+
+    fn lines(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Vec<Line>, Fault> {
+        all(view, LINES, [intent.as_str()], line_row, line)
+    }
+
+    fn reviews_of(&self, _: Own, view: &View<'_>, commits: &[(LineId, String)]) -> Result<Vec<Task>, Fault> {
+        let pairs: Vec<(&str, &str)> = commits.iter().map(|(l, c)| (l.as_str(), c.as_str())).collect();
+        let pairs = serde_json::to_string(&pairs).map_err(|e| Fault::new(FaultKind::Broken, e.to_string()))?;
+        all(view, REVIEWS_OF, [pairs], task_row, task)
+    }
+
+    fn implementations(&self, _: Own, view: &View<'_>, line: &LineId) -> Result<Vec<Task>, Fault> {
+        all(view, IMPLEMENTATIONS, [line.as_str()], task_row, task)
+    }
+
+    fn deps_of(&self, _: Own, view: &View<'_>, tasks: &[TaskId]) -> Result<Vec<(TaskId, TaskId, Option<TaskState>)>, Fault> {
+        all(
+            view,
+            "SELECT d.task_id, d.after_id, a.state FROM json_each(?1) j JOIN task_dep d ON d.task_id = j.value LEFT JOIN task a ON a.id = d.after_id
+             ORDER BY d.task_id, d.after_id",
+            [json(tasks)],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?)),
+            |(t, a, s)| {
+                let state = s.map(|s| from_text("task", "a state", TASK_STATES, &s)).transpose()?;
+                Ok((id("task_dep", &t, TaskId::parse)?, id("task_dep", &a, TaskId::parse)?, state))
+            },
+        )
+    }
+
+    fn finding_counts(&self, _: Own, view: &View<'_>, lines: &[LineId]) -> Result<Vec<(LineId, FindingState, bool, i64)>, Fault> {
+        all(
+            view,
+            FINDING_COUNTS,
+            [json(lines)],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, bool>(2)?, r.get::<_, i64>(3)?)),
+            |(l, s, handled, n)| Ok((id("task", &l, LineId::parse)?, from_text("finding", "a state", FINDING_STATES, &s)?, handled, n)),
+        )
+    }
+
+    fn evidence_of(&self, _: Own, view: &View<'_>, tasks: &[TaskId], by: Option<&AgentId>) -> Result<Vec<Evidence>, Fault> {
+        all(
+            view,
+            "SELECT id, task_id, agent_id, command, result FROM evidence WHERE task_id IN (SELECT value FROM json_each(?1)) AND (?2 IS NULL OR agent_id = ?2) ORDER BY task_id, id",
+            params![json(tasks), by.map(|a| a.as_str())],
+            five,
+            evidence,
+        )
+    }
+
+    fn watch(&self, _: Own, f: Box<dyn Fn() + Send + Sync>) {
+        self.on_commit(move |tables, _| {
+            if Table::any_changed(V1, tables) {
+                f();
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The query plan of `sql`: its detail lines.
+    fn plan(sql: &str, args: &[&dyn rusqlite::ToSql]) -> Vec<String> {
+        let conn = Connection::open_in_memory().unwrap();
+        v1(&conn).unwrap();
+        let mut st = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+        st.query_map(args, |r| r.get::<_, String>(3)).unwrap().collect::<SqlResult<Vec<_>>>().unwrap()
+    }
+
+    /// `work`'s reads of a list seek by an index and scan no table, and a list's own read sorts
+    /// nothing (README 9.1 item 34: query plans asserted).
+    #[test]
+    fn the_reads_of_a_list_seek_and_never_scan_a_table() {
+        let one = json(&["a"]);
+        let (intents_in, tasks_in, task_by_no) = (intents_in_sql(), tasks_in_sql(), task_by_no_sql());
+        type Args<'a> = Vec<&'a dyn rusqlite::ToSql>;
+        let cases: Vec<(&str, &str, Args<'_>, bool)> = vec![
+            ("reviews_of", REVIEWS_OF, vec![&r#"[["a","b"]]"#], false),
+            ("finding_counts", FINDING_COUNTS, vec![&one], false),
+            ("implementations", IMPLEMENTATIONS, vec![&"a"], true),
+            ("intents", INTENTS, vec![&"p", &1], true),
+            ("intent_count", INTENT_COUNT, vec![&"p", &1], false),
+            ("lines", LINES, vec![&"i"], true),
+            ("tasks", TASKS, vec![&"i"], true),
+            ("intents_in", &intents_in, vec![&one], false),
+            ("followers", FOLLOWERS, vec![&one], false),
+            ("intent_by_no", INTENT_BY_NO, vec![&"p", &1], false),
+            ("tasks_in", &tasks_in, vec![&one], false),
+            ("task_by_no", &task_by_no, vec![&"i", &1], false),
+            ("task_counts", TASK_COUNTS, vec![&"i"], false),
+        ];
+        for (name, sql, args, sorted) in cases {
+            let plan = plan(sql, &args);
+            let bad: Vec<&String> = plan.iter().filter(|l| (l.starts_with("SCAN") && !l.contains("VIRTUAL TABLE") && !l.contains("CONSTANT")) || (sorted && l.contains("TEMP B-TREE"))).collect();
+            assert!(bad.is_empty(), "{name}: {plan:?}");
+        }
+        // The gates waiting are read whole: the partial index holds them and nothing else,
+        // in the order they are read; each one's intent by its key.
+        let plan_of_gates = plan(WAITING_GATES, &[&one]);
+        assert_eq!(plan_of_gates[..2], ["SCAN t USING INDEX task_gate_waiting", "SEARCH i USING INDEX sqlite_autoindex_intent_1 (id=?)"], "{plan_of_gates:?}");
+    }
+
+    #[test]
+    fn every_state_has_its_text_both_ways() {
+        for (k, s) in TASK_STATES {
+            assert_eq!(from_text("task", "a state", TASK_STATES, s).unwrap(), *k);
+            assert_eq!(text(TASK_STATES, *k), *s);
+        }
+        assert!(from_text("task", "a state", TASK_STATES, "lost").is_err());
+    }
+}

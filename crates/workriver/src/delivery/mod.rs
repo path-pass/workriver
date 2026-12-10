@@ -23,8 +23,7 @@
 pub mod dev;
 mod posts;
 mod row;
-pub mod sqlite;
-mod store;
+pub(crate) mod store;
 
 pub use posts::ChatNotices;
 pub use row::{Kind, Sender, State, close_id, order_id, prompt_id, reason, thing_of};

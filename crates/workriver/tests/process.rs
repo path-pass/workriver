@@ -35,7 +35,7 @@ use workriver_chat::{Channel, Place, Places, Recipient, Scope, Who};
 use workriver_sidecar::launch::HarnessFile;
 use workriver_sidecar::protocol::{FromDaemon, PROTOCOL};
 use workriver_sidecar::testing::program;
-use workriver_store::Sqlite;
+use workriver::store::Sqlite;
 use workriver_unit::Backend;
 
 /// How long a case looks for what must not happen.
@@ -1643,7 +1643,7 @@ fn r1() {
     let names = Names::read(&data);
     let x = names.x.clone().unwrap();
     let xdir = data.join("agents").join(x.as_str());
-    let raw = || workriver_store::rusqlite::Connection::open_with_flags(data.join("workriver.sqlite"), workriver_store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let raw = || workriver::store::rusqlite::Connection::open_with_flags(data.join("workriver.sqlite"), workriver::store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
     let state_of = |t: &ThingId| raw().query_row("SELECT state FROM delivery WHERE thing_id = ?1", [t.as_str()], |r| r.get::<_, String>(0)).ok();
     until("the message begun", || (state_of(&m).as_deref() == Some("begun")).then_some(()));
     let (sidecar, harness) = (sidecar_of(&xdir).unwrap(), harness_of(&xdir).unwrap());
@@ -1788,8 +1788,8 @@ fn launch_of(dir: &Path) -> serde_json::Value {
 }
 
 /// The store of a data directory, read only, while a daemon of its own holds it.
-fn ro(data: &Path) -> workriver_store::rusqlite::Connection {
-    workriver_store::rusqlite::Connection::open_with_flags(data.join("workriver.sqlite"), workriver_store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap()
+fn ro(data: &Path) -> workriver::store::rusqlite::Connection {
+    workriver::store::rusqlite::Connection::open_with_flags(data.join("workriver.sqlite"), workriver::store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap()
 }
 
 fn ro_state(data: &Path, t: &ThingId) -> Option<String> {
@@ -2952,7 +2952,7 @@ impl Case {
         if commands > 0 {
             let q = format!("SELECT COUNT(*) FROM event WHERE generation = {g} AND kind = 'tool'");
             self.until("the commands' rows in the file", || {
-                workriver_store::rusqlite::Connection::open(dir.join("output.sqlite")).and_then(|f| f.query_row(&q, [], |r| r.get::<_, i64>(0))).is_ok_and(|n| n >= commands)
+                workriver::store::rusqlite::Connection::open(dir.join("output.sqlite")).and_then(|f| f.query_row(&q, [], |r| r.get::<_, i64>(0))).is_ok_and(|n| n >= commands)
             });
         }
         s
@@ -3270,7 +3270,7 @@ struct Action {
 
 fn machine(data: &Path) -> Vec<Action> {
     let path = data.join("agents").join("machine.sqlite");
-    let c = workriver_store::rusqlite::Connection::open_with_flags(path, workriver_store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let c = workriver::store::rusqlite::Connection::open_with_flags(path, workriver::store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
     let mut q = c.prepare("SELECT a.id, a.generation, a.kind, a.state, a.outcome, b.may_have_run FROM action a LEFT JOIN beside b ON b.id = a.id ORDER BY a.rowid").unwrap();
     q.query_map([], |r| {
         Ok(Action {
@@ -3645,7 +3645,7 @@ fn v7() {
         c.sweeps(&held, &taps, |_, _| {});
         c.stop_dead(&x, 1);
         let launch = format!("launch:{}/2", x.as_str());
-        let db = workriver_store::rusqlite::Connection::open(c.data.join("agents").join("machine.sqlite")).unwrap();
+        let db = workriver::store::rusqlite::Connection::open(c.data.join("agents").join("machine.sqlite")).unwrap();
         db.execute_batch(&format!("CREATE TRIGGER v7_refuse BEFORE INSERT ON action WHEN NEW.id = '{launch}' BEGIN SELECT RAISE(ABORT, 'the test refuses this record'); END;")).unwrap();
         assert_eq!(c.resume(&x), 2);
         c.until("asked again after a failed Swept, failed again", || taps.swept_of(&launch).iter().filter(|f| **f).count() >= 2);
@@ -3794,7 +3794,7 @@ fn v4() {
             let s = c.spawn_shapes(&x, 1, &["far"]);
             c.stop_dead(&x, 1);
             if !marked {
-                let m = workriver_store::rusqlite::Connection::open(c.data.join("agents").join("machine.sqlite")).unwrap();
+                let m = workriver::store::rusqlite::Connection::open(c.data.join("agents").join("machine.sqlite")).unwrap();
                 m.execute("DELETE FROM beside WHERE agent = ?1", [x.as_str()]).unwrap();
             }
             std::fs::remove_file(c.dir(&x).join("launch.json")).unwrap();
@@ -4767,7 +4767,7 @@ fn v8() {
         let go = c.data.join("v8-go");
         hold_launch(&c, &held, &taps, launch.clone(), go.clone());
         c.stop_dead(&x, 1);
-        let db = workriver_store::rusqlite::Connection::open(c.data.join("agents").join("machine.sqlite")).unwrap();
+        let db = workriver::store::rusqlite::Connection::open(c.data.join("agents").join("machine.sqlite")).unwrap();
         db.execute_batch(&format!("CREATE TRIGGER v8_refuse BEFORE INSERT ON action WHEN NEW.id = '{launch}' BEGIN SELECT RAISE(ABORT, 'the test refuses this record'); END;")).unwrap();
         c.spy.deadline_fails.store(true, Ordering::SeqCst);
         assert_eq!(c.resume(&x), 2);

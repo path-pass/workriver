@@ -349,7 +349,7 @@ fn w3_a_repository_with_an_open_line_is_neither_edited_nor_removed() {
     let w = World::new();
     let t = w.team("one");
     let line = w.line(&t, Some(&w.remote));
-    let open_line = |v: &<workriver_store::Sqlite as Backend>::View<'_>, r: &workriver::ids::RepositoryId| work::open_line_in(w.n.b, v, r);
+    let open_line = |v: &<workriver::store::Sqlite as Backend>::View<'_>, r: &workriver::ids::RepositoryId| work::open_line_in(w.n.b, v, r);
     invalid(projects::remove_repository(w.n.b, &w.user, &w.remote, open_line), "is open");
     let _ = w.work().close_line(&t.tl, &line, "the handoff").unwrap();
     projects::remove_repository(w.n.b, &w.user, &w.remote, open_line).unwrap();
@@ -995,13 +995,13 @@ fn display_numbers_at_their_end_are_a_fault_not_a_panic() {
     let w = World::new();
     let t = w.team("one");
     let conn = w.n.raw();
-    conn.execute("UPDATE intent SET no = ?1 WHERE id = ?2", workriver_store::rusqlite::params![i64::MAX, t.intent.as_str()]).unwrap();
+    conn.execute("UPDATE intent SET no = ?1 WHERE id = ?2", workriver::store::rusqlite::params![i64::MAX, t.intent.as_str()]).unwrap();
     assert!(matches!(w.work().add_intent(&w.user, &w.project, &new_intent("next")), Err(Error::Fault(_))));
     let task = w.task(&t, Kind::Research, None);
-    conn.execute("UPDATE task SET no = ?1 WHERE id = ?2", workriver_store::rusqlite::params![i64::MAX, task.as_str()]).unwrap();
+    conn.execute("UPDATE task SET no = ?1 WHERE id = ?2", workriver::store::rusqlite::params![i64::MAX, task.as_str()]).unwrap();
     assert!(matches!(w.work().add_task(&t.tl, &t.intent, &new_task(Kind::Research, "x")), Err(Error::Fault(_))));
     let line = w.line(&t, None);
-    conn.execute("UPDATE line SET no = ?1 WHERE id = ?2", workriver_store::rusqlite::params![i64::MAX, line.as_str()]).unwrap();
+    conn.execute("UPDATE line SET no = ?1 WHERE id = ?2", workriver::store::rusqlite::params![i64::MAX, line.as_str()]).unwrap();
     assert!(matches!(w.work().add_line(&t.tl, &t.intent, &NewLine { title: "x".into(), ..NewLine::default() }), Err(Error::Fault(_))));
 }
 

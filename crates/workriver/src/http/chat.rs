@@ -82,7 +82,7 @@ pub fn message(m: &Message) -> Value {
 }
 
 /// The caller's scope.
-fn scope(v: &<workriver_store::Sqlite as Backend>::View<'_>, called: &Called) -> Result<wc::Scope, Refusal> {
+fn scope(v: &<crate::store::Sqlite as Backend>::View<'_>, called: &Called) -> Result<wc::Scope, Refusal> {
     let p = called.caller.principal(v)?;
     Ok(chat::scope(&p)?)
 }
@@ -365,4 +365,4 @@ async fn take_back(State(e): State<Arc<Entry>>, called: Called, Path(m): Path<St
     .await
 }
 
-type B = workriver_store::Sqlite;
+type B = crate::store::Sqlite;

@@ -15,8 +15,8 @@ use workriver::delivery;
 use workriver::ids::{AgentId, Fresh, IntentId, MachineId, MessageId, ProjectId, TaskId};
 use workriver_chat::{Chat, TeamOf};
 use workriver::projects::{self, Here, Machine, ProjectView, Repository, Todo};
-use workriver_store::rusqlite;
-use workriver_store::{Schema, Sqlite, View};
+use workriver::store::rusqlite;
+use workriver::store::{Schema, Sqlite, View};
 use workriver_unit::{Backend, Fault, FaultKind};
 
 pub const A: &str = "0193a000-0000-7000-8000-00000000000a";
@@ -45,7 +45,7 @@ pub fn mid(s: &str) -> MachineId {
 
 /// The modules' schema as `node` puts it together.
 pub fn schema() -> Schema {
-    workriver::node::schema()
+    workriver::store::schema()
 }
 
 /// What `agents` and `work` will answer for a binding, until they are built: the tests
@@ -70,7 +70,7 @@ impl Facts<Sqlite> for TestFacts {
 
     /// The token table as the store holds it: the tests make real tokens.
     fn live_token(&self, v: &View<'_>, secret: &str) -> Result<bool, Fault> {
-        use workriver_store::rusqlite::OptionalExtension;
+        use workriver::store::rusqlite::OptionalExtension;
         let ended: Option<Option<String>> = v.conn().query_row("SELECT ended_at FROM token WHERE secret = ?1", [secret], |r| r.get(0)).optional().map_err(|e| Fault::new(workriver_unit::FaultKind::Broken, e.to_string()))?;
         Ok(matches!(ended, Some(None)))
     }
@@ -220,7 +220,7 @@ impl Node {
     pub fn project_notices(&self) -> Notices {
         let seen = Notices::default();
         let s = seen.clone();
-        projects::ProjectsStore::watch(self.b, Box::new(move || s.heard()));
+        projects::watch(self.b, Box::new(move || s.heard()));
         seen
     }
 }

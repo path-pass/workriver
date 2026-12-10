@@ -3,7 +3,7 @@
 //! SQLite backend, the records made through the owners' own functions. The tables a commit
 //! changed are taken from the store's own hook, the owner's from its registration. The
 //! joining of notices on the stream is tested in `http::changes`; a commit reaching the hook
-//! in workriver-store's `backend` tests.
+//! in the store's `backend` tests (tests/backend/).
 
 mod node;
 
@@ -15,10 +15,10 @@ use node::deliver::thing;
 use node::world::*;
 use workriver::access::Role;
 use workriver::merges::Way;
-use workriver::projects::{self, ProjectsStore, Source};
+use workriver::projects::{self, Source};
 use workriver::work::Kind;
 use workriver_chat::{Recipient, Who};
-use workriver_store::{Sqlite, Table};
+use workriver::store::{Sqlite, Table};
 use workriver_unit::Backend;
 
 /// Counts the notices `watch` gives from now on.
@@ -74,7 +74,7 @@ fn work_is_told_of_its_tables_and_not_of_others() {
     holds(
         &notices,
         &commits,
-        workriver::work::sqlite::V1,
+        workriver::store::work::V1,
         || {
             let _ = w.work().assign(&t.tl, &task, &x.id).unwrap();
             let _ = w.work().start_task(&xc, &task).unwrap();
@@ -106,7 +106,7 @@ fn chat_is_told_of_a_message_and_not_of_others() {
     holds(
         &notices,
         &commits,
-        &workriver_chat::sqlite::part().versions[0].tables,
+        workriver::store::chat::V1,
         || {
             k.post(&crew, lead.clone(), Recipient::Agent(crew.x.id.clone()), "in the channel");
         },
@@ -128,7 +128,7 @@ fn merges_are_told_of_a_request_and_a_result_and_not_of_others() {
     holds(
         &notices,
         &commits,
-        workriver::merges::sqlite::V1,
+        workriver::store::merges::V1,
         || {
             let id = w.merges().request(&t.tl, &line, "feat/x", "aaa111").unwrap();
             let _ = w.merges().done(&t.tl, &id, "bbb222", Way::MergeCommit).unwrap();
@@ -148,7 +148,7 @@ fn agents_are_told_of_an_agent_and_not_of_others() {
     holds(
         &notices,
         &commits,
-        workriver::agents::sqlite::V1,
+        workriver::store::agents::V1,
         || {
             w.worker(&t, &model("codex", None));
         },
@@ -165,11 +165,11 @@ fn projects_are_told_of_a_repository_and_a_machine_and_not_of_others() {
     let task = w.task(&t, Kind::Implement, None);
     let (x, _) = w.worker(&t, &model("codex", None));
     let commits = Commits::new(w.n.b);
-    let notices = heard(|f| ProjectsStore::watch(w.n.b, f));
+    let notices = heard(|f| projects::watch(w.n.b, f));
     holds(
         &notices,
         &commits,
-        workriver::projects::sqlite::V1,
+        workriver::store::projects::V1,
         || {
             projects::add_repository(w.n.b, &w.user, &w.project, "docs", &Source::Remote { url: "https://example.org/docs.git".into() }).unwrap();
             projects::add_machine(w.n.b, &w.user, &node::mid("0193a000-0000-7000-8000-00000000000c"), "c").unwrap();
@@ -195,7 +195,7 @@ fn deliveries_are_told_of_a_message_s_end_and_not_of_others() {
     holds(
         &notices,
         &commits,
-        &workriver::delivery::sqlite::part().versions[0].tables,
+        workriver::store::delivery::V1,
         || {
             k.on(|d, u| d.stated(u, &manager, &end));
         },
@@ -210,11 +210,11 @@ fn deliveries_are_told_of_a_message_s_end_and_not_of_others() {
 #[test]
 fn a_unit_that_matches_no_row_brings_no_notice() {
     let w = World::new();
-    let notices = heard(|f| ProjectsStore::watch(w.n.b, f));
+    let notices = heard(|f| projects::watch(w.n.b, f));
     w.n.b
         .write(|u| {
-            u.conn().execute("UPDATE repository SET name = name WHERE id = 'none'", []).map_err(workriver_store::fault)?;
-            u.conn().execute("DELETE FROM machine WHERE id = 'none'", []).map_err(workriver_store::fault)
+            u.conn().execute("UPDATE repository SET name = name WHERE id = 'none'", []).map_err(workriver::store::fault)?;
+            u.conn().execute("DELETE FROM machine WHERE id = 'none'", []).map_err(workriver::store::fault)
         })
         .unwrap();
     assert_eq!(notices.take(), 0);
@@ -227,7 +227,7 @@ fn a_refused_command_brings_no_notice() {
     let t = w.team("one");
     let notices = heard(|f| workriver::work::watch(w.n.b, f));
     let refused: Result<(), workriver_unit::Fault> = w.n.b.write(|u| {
-        u.conn().execute("UPDATE intent SET title = 'changed' WHERE id = ?1", [t.intent.as_str()]).map_err(workriver_store::fault)?;
+        u.conn().execute("UPDATE intent SET title = 'changed' WHERE id = ?1", [t.intent.as_str()]).map_err(workriver::store::fault)?;
         Err(workriver_unit::Fault::new(workriver_unit::FaultKind::Refused, "refused after it wrote"))
     });
     assert!(refused.is_err());
@@ -239,7 +239,7 @@ fn a_refused_command_brings_no_notice() {
 #[test]
 fn the_same_command_twice_brings_two_notices() {
     let w = World::new();
-    let notices = heard(|f| ProjectsStore::watch(w.n.b, f));
+    let notices = heard(|f| projects::watch(w.n.b, f));
     for name in ["docs", "site"] {
         projects::add_repository(w.n.b, &w.user, &w.project, name, &Source::Remote { url: format!("https://example.org/{name}.git") }).unwrap();
     }

@@ -13,7 +13,6 @@ workriver-core = { path = "crates/workriver-core" }
 workriver-data = { path = "crates/workriver-data" }
 workriver-scan = { path = "crates/workriver-scan" }
 workriver-unit = { path = "crates/workriver-unit" }
-workriver-store = { path = "crates/workriver-store" }
 workriver-chat = { path = "crates/workriver-chat" }
 workriver-sidecar = { path = "crates/workriver-sidecar" }
 serde = { version = "1.0.229", features = ["derive"] }

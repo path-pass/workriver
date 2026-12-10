@@ -274,6 +274,12 @@ pub(crate) fn other(native: Value) -> Fact {
     row("other", serde_json::json!({"native": native}))
 }
 
+/// What a request refused at once leaves (5.5): its frame whole, and a notice the user sees
+/// naming what was asked. No request.
+pub(crate) fn cannot_show(what: &str, native: &Value) -> Vec<Fact> {
+    vec![other(native.clone()), Fact::Notice { text: format!("the agent asked for something workriver cannot show: {what}"), level: "warning".into(), show: true }]
+}
+
 /// Which adapter runs: one table, harness name to adapter (14.1.3). The fake is not in it
 /// (the tests add it).
 pub fn make(harness: &str, launch: &Launch, environment: &Environment) -> Result<Box<dyn Adapter>, String> {

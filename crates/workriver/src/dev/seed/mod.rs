@@ -11,7 +11,7 @@
 //! agents of the first machine.
 //!
 //! **The same seed, the same rows.** The ids and every time come from the seed
-//! (`workriver_unit::seeded`, `dev::clock`); the content from a generator seeded with it;
+//! (`workriver_unit::seeded`, `store::clock`); the content from a generator seeded with it;
 //! the work is done in one order on one thread. What is not the same twice is what the
 //! records do not hold: the tokens' secrets (random, local, never compared) and the store's
 //! file layout.
@@ -46,7 +46,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, anyhow, bail};
 use fastrand::Rng;
 use workriver_chat::{Addressee, Channel, Chat, Place, Quiet, Recipient};
-use workriver_store::Sqlite;
+use crate::store::Sqlite;
 use workriver_unit::Backend;
 
 use crate::access::chat::Routed;
@@ -136,7 +136,7 @@ impl Mach {
 
     /// A message posted in the caller's unit, as a route posts one; chat writes its delivery
     /// row. No daemon runs while the generator writes: no sidecar is there to be told `more`.
-    fn post(&self, u: &mut workriver_store::Unit<'_>, scope: &workriver_chat::Scope, place: Place, text: &str, routed: Routed) -> anyhow::Result<()> {
+    fn post(&self, u: &mut crate::store::Unit<'_>, scope: &workriver_chat::Scope, place: Place, text: &str, routed: Routed) -> anyhow::Result<()> {
         routed.post(self.chat, u, scope, place, text, None, None).map_err(|e| anyhow!("post: {e}"))?;
         Ok(())
     }
@@ -280,21 +280,10 @@ pub fn run(data: &Path, p: Profile, seed: u64) -> anyhow::Result<Report> {
     Ok(Report { profile: p.name, seed, seconds: began.elapsed().as_secs_f64(), rows: counted, bytes, output_files: files, output_rows: rows, spent })
 }
 
-/// Rows per table of a store, by name.
-fn count(b: &Sqlite) -> anyhow::Result<Vec<(String, i64)>> {
-    Ok(b.read(|v| -> Result<Vec<(String, i64)>, workriver_unit::Fault> {
-        let names: Vec<String> = {
-            let mut st = v.conn().prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").map_err(workriver_store::fault)?;
-            st.query_map([], |r| r.get(0)).map_err(workriver_store::fault)?.collect::<Result<_, _>>().map_err(workriver_store::fault)?
-        };
-        names.into_iter().map(|n| Ok((n.clone(), v.conn().query_row(&format!("SELECT COUNT(*) FROM \"{n}\""), [], |r| r.get(0)).map_err(workriver_store::fault)?))).collect()
-    })?)
-}
-
 fn generate(data: &Path, me: MachineId, p: Profile, seed: u64, at: SystemTime) -> anyhow::Result<(Profile, usize, usize, Vec<(String, i64)>, Spent)> {
-    let shared = std::sync::Arc::new(Sqlite::open(&data.join("workriver.sqlite"), &crate::node::schema()).context("the store cannot be opened")?);
+    let shared = std::sync::Arc::new(Sqlite::open(&data.join("workriver.sqlite"), &crate::store::schema()).context("the store cannot be opened")?);
     // The seeded clock on the store's one write connection.
-    shared.write(|u| super::clock::install(u.conn()).map_err(workriver_store::fault))?;
+    shared.write(|u| crate::store::clock::install(u))?;
     let mut machines = Vec::new();
     for i in 0..p.machines {
         let me = if i == 0 { me.clone() } else { MachineId::parse(&workriver_unit::new_id()).expect("a UUIDv7 is a machine id") };
@@ -319,25 +308,10 @@ fn generate(data: &Path, me: MachineId, p: Profile, seed: u64, at: SystemTime) -
     g.receipts()?;
     g.inputs()?;
     g.attachments()?;
-    met(g.page().b, &g.p)?;
-    let counted = count(g.page().b)?;
+    crate::store::seed::met(g.page().b, &g.p)?;
+    let counted = crate::store::seed::count(g.page().b)?;
     Ok((g.p, g.output_files, g.output_rows, counted, g.spent))
 }
-
-/// The messages of the receipts' kind ([`Gen::receipts`]) and the notices of their ends are
-/// beside the profile's messages: a message whose row ended so, and the notice whose record
-/// is one. No kind before it ends a message's row so.
-pub const NOT_A_RECEIPT: &str = "id NOT IN (SELECT thing_id FROM delivery WHERE state IN ('not_done', 'unknown', 'taken_back')) \
-     AND NOT (record_kind IS 'delivery_failed' AND record_id IN (SELECT thing_id FROM delivery WHERE state IN ('not_done', 'unknown', 'taken_back')))";
-
-/// The posts of the inputs' kind (`inputs.rs`) are beside the profile's messages: the
-/// requests' cards, and the posts of the gates it makes to answer, which it never leaves
-/// waiting (every gate of the kinds before waits). The notices of what did not get through
-/// are [`NOT_A_RECEIPT`]'s.
-pub const NOT_AN_INPUT: &str = "record_kind IS NOT 'approval' AND coalesce(record_id, '') NOT IN (SELECT id FROM task WHERE kind = 'gate' AND state <> 'waiting')";
-
-/// The posts of the attachments' kind (`attachments.rs`) are beside the profile's messages.
-pub const NOT_WITH_FILES: &str = "id NOT IN (SELECT message_id FROM attachment)";
 
 /// The ends the receipts' kind gives a message, one message each: what the kinds before it
 /// never reach (page.md section 9).
@@ -349,45 +323,6 @@ const RECEIPTS: [(DState, Option<&str>); 6] = [
     (DState::Unknown, None),
     (DState::TakenBack, None),
 ];
-
-/// What the run wrote against what the profile declares exactly: a run that missed a count is
-/// refused, never reported as the profile.
-fn met(b: &Sqlite, p: &Profile) -> anyhow::Result<()> {
-    let want = [
-        // The profile's intents and messages are those of the kinds before the to-dos: a
-        // started to-do's draft and record card come beside them.
-        ("intents", "SELECT COUNT(*) FROM intent WHERE id NOT IN (SELECT intent_id FROM todo WHERE intent_id IS NOT NULL)".to_string(), p.intents),
-        ("drafts", "SELECT COUNT(*) FROM intent WHERE state = 'draft' AND id NOT IN (SELECT intent_id FROM todo WHERE intent_id IS NOT NULL)".to_string(), p.drafts),
-        ("live intents", "SELECT COUNT(*) FROM intent WHERE state = 'delegated'".to_string(), p.live),
-        ("intents needing the user", "SELECT COUNT(DISTINCT intent_id) FROM task WHERE kind = 'gate' AND state = 'waiting'".to_string(), p.needing_you),
-        ("lines", "SELECT COUNT(*) FROM line".to_string(), p.lines),
-        // The gates the inputs make to answer (none of them left waiting) come beside the
-        // profile's tasks.
-        ("tasks", "SELECT COUNT(*) FROM task WHERE NOT (kind = 'gate' AND state <> 'waiting')".to_string(), p.tasks),
-        ("findings", "SELECT COUNT(*) FROM finding".to_string(), p.findings),
-        ("messages", format!("SELECT COUNT(*) FROM message WHERE record_kind IS NOT 'todo' AND {NOT_A_RECEIPT} AND {NOT_AN_INPUT} AND {NOT_WITH_FILES}"), p.messages),
-        ("posts with files", "SELECT COUNT(DISTINCT message_id) FROM attachment".to_string(), p.file_posts),
-        // The agents ever started: a role's row never started (start 0) is not one.
-        // The receipts' kind's workers, whose harness cannot be used, are beside the profile's.
-        ("agents", "SELECT COUNT(*) FROM agent WHERE generation > 0 AND unusable_reason IS NULL".to_string(), p.agents),
-        ("live agents", "SELECT COUNT(*) FROM agent WHERE state <> 'closed' AND unusable_reason IS NULL".to_string(), p.live_agents),
-        ("open to-dos", "SELECT COUNT(*) FROM todo WHERE state = 'open'".to_string(), p.open_todos),
-        ("archived to-dos", "SELECT COUNT(*) FROM todo WHERE state = 'archived'".to_string(), p.archived_todos),
-        ("started to-dos", "SELECT COUNT(*) FROM todo WHERE state = 'started'".to_string(), p.started_todos),
-        ("started to-dos' drafts", "SELECT COUNT(*) FROM todo t JOIN intent i ON i.id = t.intent_id AND i.state = 'draft' WHERE t.state = 'started'".to_string(), p.started_todos),
-        ("started to-dos' cards", "SELECT COUNT(*) FROM message WHERE record_kind = 'todo'".to_string(), p.started_todos),
-        // Each intent that needs the user has a request waiting beside its gate.
-        ("requests waiting", "SELECT COUNT(*) FROM approval WHERE state = 'pending'".to_string(), p.needing_you),
-    ];
-    let mut missed = Vec::new();
-    for (what, sql, n) in want {
-        let have: i64 = b.read(|v| v.conn().query_row(&sql, [], |r| r.get(0)).map_err(workriver_store::fault))?;
-        if have != n as i64 {
-            missed.push(format!("{what} {have}, not {n}"));
-        }
-    }
-    if missed.is_empty() { Ok(()) } else { bail!("profile {} cannot be met: {}", p.name, missed.join(", ")) }
-}
 
 impl Gen {
     fn page(&self) -> &Mach {
@@ -1110,7 +1045,7 @@ impl Gen {
         let managers: Vec<(ProjectId, AgentId)> = self.projects.iter().map(|p| (p.0.clone(), p.2.a.id.clone())).collect();
         let a = &self.machines[0];
         let user = &self.user;
-        let scope = |u: &mut workriver_store::Unit<'_>| -> anyhow::Result<workriver_chat::Scope> { Ok(access::chat::scope(&user.principal(<Sqlite as Backend>::view(u))?)?) };
+        let scope = |u: &mut crate::store::Unit<'_>| -> anyhow::Result<workriver_chat::Scope> { Ok(access::chat::scope(&user.principal(<Sqlite as Backend>::view(u))?)?) };
         let mut k = 0;
         for (project, manager) in &managers {
             let generation = a.agent(manager)?.generation;
@@ -1147,9 +1082,7 @@ impl Gen {
         // no earlier agent's row moves. The third is on its second start: its first was lost
         // and never closed (the inputs' kind closes it, the user's close of a start that is
         // over).
-        let (project, intent) = a.b.read(|v| -> Result<(String, String), workriver_unit::Fault> {
-            v.conn().query_row("SELECT project_id, id FROM intent WHERE state = 'delegated' AND machine_id = ?1 ORDER BY id LIMIT 1", [a.me.as_str()], |r| Ok((r.get(0)?, r.get(1)?))).map_err(workriver_store::fault)
-        })?;
+        let (project, intent) = crate::store::seed::first_delegated(a.b, &a.me)?;
         let project = ProjectId::parse(&project).map_err(|_| anyhow!("intent {intent} names no project id"))?;
         let intent = IntentId::parse(&intent).map_err(|_| anyhow!("{intent} is no intent id"))?;
         let dir = projects::project_dir(&a.root, &project).display().to_string();
@@ -1186,7 +1119,7 @@ impl Gen {
 
     /// The managers' words in their project channels, up to the profile's messages.
     fn top_up(&mut self) -> anyhow::Result<()> {
-        let have = self.page().b.read(|v| -> Result<i64, workriver_unit::Fault> { v.conn().query_row("SELECT COUNT(*) FROM message", [], |r| r.get(0)).map_err(workriver_store::fault) })? as usize;
+        let have = crate::store::seed::messages(self.page().b)? as usize;
         let mut left = self.p.messages.saturating_sub(have);
         let mut k = 0;
         while left > 0 {

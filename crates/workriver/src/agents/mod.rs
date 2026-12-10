@@ -46,8 +46,7 @@ pub mod looks;
 pub mod output;
 pub mod runtime;
 pub mod sidecars;
-pub mod sqlite;
-mod store;
+pub(crate) mod store;
 mod consumer;
 mod daemon;
 pub mod seam;
@@ -73,9 +72,10 @@ use crate::inputs::{self, InputsStore};
 use crate::projects::{self, Here, Model, Project, ProjectState, ProjectsStore};
 use crate::work::{self, AgentFacts, CloseArrived, Life, Task as WorkTask, TeamState, WorkStore};
 pub use crate::work::NewWorker;
-/// `agents`' storage port, as a bound: every backend that implements the port, inside
-/// `agents`, has it. Its methods are not reachable through it (code.md 4.5 item 2): each
-/// takes a witness whose constructor is visible only inside `agents`.
+/// `agents`' storage port, as a bound: every backend that implements the port has it. Its
+/// methods are not reachable through it (code.md 4.5 item 2): each takes a witness whose
+/// constructor is visible only inside `agents`, so neither a sibling module nor another crate
+/// can make one.
 ///
 /// ```compile_fail,E0277
 /// // A generic caller holding the bound cannot make the witness a port method takes.
@@ -721,7 +721,7 @@ impl<B: AgentsStore + WorkStore + ProjectsStore + AccessStore> access::Facts<B> 
     }
 
     fn live_token(&self, view: &B::View<'_>, secret: &str) -> Result<bool, Fault> {
-        Ok(AccessStore::token(self.b, view, secret)?.is_some_and(|t| t.ended.is_none()))
+        access::live_token(self.b, view, secret)
     }
 }
 
@@ -872,7 +872,7 @@ where
     work::watch(b, Box::new(move || w()));
     let w = std::sync::Arc::clone(&wake);
     inputs::watch(b, Box::new(move || w()));
-    ProjectsStore::watch(b, Box::new(move || wake()));
+    projects::watch(b, Box::new(move || wake()));
 }
 
 

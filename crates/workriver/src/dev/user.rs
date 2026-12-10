@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow, bail};
 use subtle::ConstantTimeEq;
-use workriver_store::Sqlite;
+use crate::store::Sqlite;
 
 use crate::access::{self, Standing};
 use crate::http::session::{CODE_LIFE, opener_name, proof_bytes};

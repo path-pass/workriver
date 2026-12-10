@@ -12,8 +12,8 @@ use workriver::ids::{AgentId, IntentId, MachineId, MessageId, ProjectId, ThingId
 use workriver::merges::Merges;
 use workriver::projects::{Here, Model};
 use workriver::work::{AgentFacts, Life, Work};
-use workriver_store::rusqlite::{self, Result as SqlResult};
-use workriver_store::Sqlite;
+use workriver::store::rusqlite::{self, Result as SqlResult};
+use workriver::store::Sqlite;
 use workriver_unit::{Backend, Fault};
 
 use super::{Calling, Node};

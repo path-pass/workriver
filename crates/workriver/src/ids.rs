@@ -107,7 +107,7 @@ fresh!(AgentId, IntentId, ProjectId);
 /// The time a record is written at, the one clock of the model's Rust side: the system's,
 /// unless the development build's generator set one (page.md 21.3, A0;
 /// `workriver_unit::seeded`). What SQLite writes as `now` is the same clock in that build
-/// (`dev::clock`).
+/// (`store::clock`).
 pub fn now() -> std::time::SystemTime {
     #[cfg(feature = "dev")]
     if let Some(t) = workriver_unit::seeded::now() {

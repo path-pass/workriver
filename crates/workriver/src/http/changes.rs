@@ -128,7 +128,7 @@ impl Changes {
         let f = to("chat");
         workriver_chat::watch(b, Box::new(move |_| f()));
         parts.deliveries.watch(Box::new(to("deliveries")));
-        projects::ProjectsStore::watch(b, Box::new(to("projects")));
+        projects::watch(b, Box::new(to("projects")));
     }
 
     /// What the daemon's consumer raises with no record changed (no owner's `watch` says

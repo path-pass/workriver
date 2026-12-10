@@ -22,7 +22,7 @@ use workriver_sidecar::process::{Identity, System, Table};
 use workriver_sidecar::protocol::{CloseOutcome, Process};
 
 use super::hand::{Hands, Tried, Turn};
-use super::record::{Deadline, Rec, Record, Stage};
+use crate::store::machine::{Deadline, Rec, Record, Stage};
 use super::{Settings, lock as guard};
 use crate::agents::daemon::Handle;
 use crate::agents::runtime::{ActionId, Entry, Event, Found, SweepTarget, Swept};

@@ -230,6 +230,11 @@ const V2_1_340: &[Entry] = &[
         "action 0: a permission_denied of the classifier, unavailable",
         Found,
     ),
+    (
+        "sa_auto_unchecked",
+        "action 0: the permission_denied names the tool and carries the model's message",
+        Found,
+    ),
     ("sa_auto_unchecked", "action 0: no request", Found),
     (
         "sa_auto_unchecked",
@@ -241,6 +246,11 @@ const V2_1_340: &[Entry] = &[
         "action 1: a permission_denied of the classifier, unavailable",
         Found,
     ),
+    (
+        "sa_auto_unchecked",
+        "action 1: the permission_denied names the tool and carries the model's message",
+        Found,
+    ),
     ("sa_auto_unchecked", "action 1: no request", Found),
     (
         "sa_auto_unchecked",
@@ -250,6 +260,11 @@ const V2_1_340: &[Entry] = &[
     (
         "sa_auto_unchecked",
         "action 2: a permission_denied of the classifier, unavailable",
+        Found,
+    ),
+    (
+        "sa_auto_unchecked",
+        "action 2: the permission_denied names the tool and carries the model's message",
         Found,
     ),
     ("sa_auto_unchecked", "action 2: no request", Found),
@@ -446,6 +461,21 @@ const V2_1_340: &[Entry] = &[
     (
         "s4_requests",
         "an answer of ours is echoed back once, as a control_response naming the request",
+        Found,
+    ),
+    (
+        "s4_requests",
+        "an answer's echo is a success control_response carrying the request's request_id",
+        Found,
+    ),
+    (
+        "s4_requests",
+        "a request's request_id is a string, never of our form wr-<n>",
+        Found,
+    ),
+    (
+        "s4_requests",
+        "a request comes after the assistant frame of the tool use it names",
         Found,
     ),
     (
@@ -1031,8 +1061,20 @@ const V2_1_340: &[Entry] = &[
     ("p5_failed_call", "every request: a key sent is the made-up one", Found),
     ("p5_failed_call", "every request: no Authorization header", Found),
     ("p6_unchecked", "P6 auto unable to check an action: no request, the turn ends failed, Claude's words shown", Found),
+    ("p6_unchecked", "P6 the denial is a shown notice in Claude's words: the tool and its reason", Found),
     ("p6_unchecked", "every request: a key sent is the made-up one", Found),
     ("p6_unchecked", "every request: no Authorization header", Found),
+    ("p7_approvals", "P7 an ask rule's request answered accept: a tool request of three options, its reply, answered, the command run only if accepted, the turn's end", Found),
+    ("p7_approvals", "P7 an ask rule's request answered decline: a tool request of three options, its reply, answered, the command run only if accepted, the turn's end", Found),
+    ("p7_approvals", "P7 an ask rule's request answered cancel: a tool request of three options, its reply, answered, the command run only if accepted, the turn's end", Found),
+    ("p7_approvals", "every request: a key sent is the made-up one", Found),
+    ("p7_approvals", "every request: no Authorization header", Found),
+    ("p8_question", "P8 a question is a form by position with multi; its answers reach the tool's result by text, choices joined; answered", Found),
+    ("p8_question", "every request: a key sent is the made-up one", Found),
+    ("p8_question", "every request: no Authorization header", Found),
+    ("p9_open_at_a_stop", "P9 a request open at a stop: Claude cancels it, withdrawn with nothing written to it, the turn interrupted", Found),
+    ("p9_open_at_a_stop", "every request: a key sent is the made-up one", Found),
+    ("p9_open_at_a_stop", "every request: no Authorization header", Found),
 ];
 
 /// The live list, apart: what each live case found in its last run, with the system and the

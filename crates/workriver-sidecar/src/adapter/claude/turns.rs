@@ -107,6 +107,12 @@ impl Claude {
     /// meanwhile, the interrupt stops nothing (`s14`) and marks nothing.
     pub(super) fn interrupt(&mut self, out: &mut Out) {
         self.calls.call("interrupt", Call::Interrupt, out);
+        self.interrupted();
+    }
+
+    /// The open turn is being stopped by a write of ours: an interrupt, or a deny with
+    /// `interrupt` (s4); its `error_during_execution` is then `Interrupted`.
+    pub(super) fn interrupted(&mut self) {
         if let Some(t) = self.turns.open.as_mut() {
             t.interrupted = true;
         }

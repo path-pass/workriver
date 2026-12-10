@@ -6,7 +6,7 @@ use workriver::ids::{AgentId, IntentId, LineId, ProjectId, RepositoryId, TaskId}
 use workriver::projects::{self, Here, Model, NewProject, Source};
 use workriver::agents::Detected;
 use workriver::work::{self, Delivery, Kind, NewIntent, NewLine, NewTask, NewWorker};
-use workriver_store::Sqlite;
+use workriver::store::Sqlite;
 use workriver_unit::Backend;
 
 use super::{B, Calling, Node};

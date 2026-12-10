@@ -7,8 +7,7 @@
 //! two messages are two rows and one file. No row is ever removed (data.md 1), so a named file
 //! stays.
 
-pub mod sqlite;
-mod store;
+pub(crate) mod store;
 
 pub use store::Attachment;
 
@@ -209,17 +208,12 @@ pub fn remove_unnamed<B: FilesStore>(b: &B, dir: &Path) -> Result<u32, Fault> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use workriver_store::{Schema, Sqlite, Version};
+    use crate::store::Sqlite;
+    use crate::store::files::with_files as store_with_files;
     use workriver_unit::Backend;
 
     fn message() -> MessageId {
         MessageId::parse(&workriver_unit::new_id()).unwrap()
-    }
-
-    fn store_with_files() -> (tempfile::TempDir, Sqlite) {
-        let d = tempfile::tempdir().unwrap();
-        let s = Sqlite::open(&d.path().join("s.sqlite"), &Schema::new(vec![Version { tables: sqlite::V1.to_vec(), step: sqlite::v1 }]).unwrap()).unwrap();
-        (d, s)
     }
 
     #[test]
@@ -352,41 +346,6 @@ mod tests {
         std::fs::write(bytes.join(std::ffi::OsStr::from_bytes(b"\xff\xfe")), b"x").unwrap();
         assert_eq!(remove_unnamed(&s, &bytes).unwrap_err().kind, FaultKind::Refused);
         assert!(bytes.join(lost.sha256()).exists());
-    }
-
-    /// A page's rows are one statement, whatever its messages (page.md 14.1, like chat's and
-    /// delivery's reads by ids): counted by SQLite's statement trace on the read's own
-    /// connection.
-    #[test]
-    fn a_pages_rows_are_one_read_by_its_ids() {
-        use std::os::raw::{c_int, c_uint, c_void};
-        use workriver_store::rusqlite::ffi;
-        unsafe extern "C" fn counted(_: c_uint, n: *mut c_void, _: *mut c_void, _: *mut c_void) -> c_int {
-            unsafe { *(n as *mut u64) += 1 };
-            0
-        }
-        let (d, s) = store_with_files();
-        let dir = d.path().join("attachments");
-        let messages: Vec<MessageId> = (0..5).map(|_| message()).collect();
-        for (k, m) in messages.iter().enumerate().take(4) {
-            let f = store(&dir, format!("file {k}").as_bytes()).unwrap();
-            s.write(|u| attach(&s, u, m, &[Posted { name: "a.txt".into(), stored: f.clone() }, Posted { name: "b.txt".into(), stored: f.clone() }])).unwrap();
-        }
-        let (rows, statements) = s
-            .read(|v| {
-                let mut n: u64 = 0;
-                let db = unsafe { v.conn().handle() };
-                unsafe { ffi::sqlite3_trace_v2(db, ffi::SQLITE_TRACE_STMT as c_uint, Some(counted), &mut n as *mut u64 as *mut c_void) };
-                let rows = of_messages(&s, v, &messages);
-                unsafe { ffi::sqlite3_trace_v2(db, 0, None, std::ptr::null_mut()) };
-                Ok::<_, Fault>((rows?, n))
-            })
-            .unwrap();
-        assert_eq!(statements, 1, "one statement for {} messages", messages.len());
-        assert_eq!(rows.len(), 4, "the message with none has no entry");
-        for m in &messages[..4] {
-            assert_eq!(rows[m].iter().map(|a| (a.no, a.name.as_str())).collect::<Vec<_>>(), [(0, "a.txt"), (1, "b.txt")]);
-        }
     }
 
     /// `dir` with only `mode`'s bits for as long as `f` runs: a directory that cannot be read

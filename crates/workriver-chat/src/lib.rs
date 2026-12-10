@@ -11,8 +11,8 @@
 //! [`Reader`] has no `Deliver` and cannot post. A message gets its
 //! `pos` in the unit that posts it (chat.md 3.1); every read, cursor and unread count counts
 //! in `pos`. Its rules are generic over the backend and see only chat's port, which nothing
-//! outside the crate can call or implement: outside, [`ChatStore`] is a bound and nothing
-//! more, and each port method takes a witness only this crate makes.
+//! outside the crate can call: outside, [`ChatStore`] is a bound, and each port method takes a
+//! witness only this crate makes.
 //!
 //! ```compile_fail,E0277
 //! // A generic caller holding the bound cannot make the witness a port method takes.
@@ -21,22 +21,15 @@
 //! }
 //! ```
 //!
-//! ```compile_fail,E0603
-//! // Nor can a crate outside implement the port: the trait with its methods has no name
-//! // there.
-//! struct Elsewhere;
-//! impl workriver_chat::store::Port for Elsewhere {}
-//! ```
-//!
-//! The module [`sqlite`] implements the port for the SQLite backend and is the only one that
-//! names `workriver-store`. State it owns: its two tables.
+//! The port is implemented for the SQLite backend in the store, with every other port
+//! (code.md 4.1 rule 2), which receives the witness and never makes one. State it owns: its
+//! two tables.
 
 #![deny(unused_must_use)]
 
-pub mod sqlite;
+pub mod store;
 
 mod model;
-mod store;
 mod text;
 
 use std::collections::BTreeSet;

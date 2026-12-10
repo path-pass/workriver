@@ -198,11 +198,11 @@ fn key_names_and_own_words_do_not_count() {
 }
 
 /// The next code (services.md 11.3): this crate's sources but the old system's `server/`,
-/// `cli/` and `runtime/`, its tests, and the chat, store and unit crates.
+/// `cli/` and `runtime/`, its tests, and the chat and unit crates.
 fn next_code(root: &Path) -> Vec<(String, String)> {
     let mut files = sources(&root.join("crates/workriver/src"), &["rs"]);
     files.retain(|f| !["server", "cli", "runtime"].iter().any(|d| f.starts_with(root.join("crates/workriver/src").join(d))));
-    for dir in ["crates/workriver/tests", "crates/workriver-chat", "crates/workriver-store", "crates/workriver-unit"] {
+    for dir in ["crates/workriver/tests", "crates/workriver-chat", "crates/workriver-unit"] {
         files.extend(sources(&root.join(dir), &["rs"]));
     }
     files.into_iter().map(|f| (f.strip_prefix(root).unwrap().to_string_lossy().into_owned(), std::fs::read_to_string(&f).unwrap())).collect()
@@ -284,4 +284,31 @@ fn a_delete_is_found_in_any_case_and_spacing_and_prose_is_not_one() {
         assert_eq!(deletes(found).len(), 1, "{found}");
     }
     assert!(deletes("the rows a deleted from list, undelete from").is_empty());
+}
+
+/// The words of `s`, lower case, split at anything that is not a letter, a digit or `_`.
+fn words(s: &str) -> Vec<String> {
+    s.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| !w.is_empty()).map(str::to_ascii_lowercase).collect()
+}
+
+/// What the library's name is checked in (services.md U6): every crate under `crates/` but the
+/// old system's (workriver-core, workriver-data, and this crate's `server/`, `cli/`,
+/// `runtime/`) and the sidecar's, whose own file is its own (U6 «a»); not the store, and not
+/// this crate's tests, which look behind the store through its door.
+fn outside_the_store(root: &Path) -> Vec<(String, String)> {
+    const NOT: &[&str] = &["crates/workriver-core/", "crates/workriver-data/", "crates/workriver-sidecar/", "crates/workriver/src/server/", "crates/workriver/src/cli/", "crates/workriver/src/runtime/", "crates/workriver/src/store/", "crates/workriver/tests/"];
+    let files = sources(&root.join("crates"), &["rs"]).into_iter().map(|f| f.strip_prefix(root).unwrap().to_string_lossy().into_owned());
+    files.filter(|rel| !NOT.iter().any(|n| rel.starts_with(n))).map(|rel| { let text = std::fs::read_to_string(root.join(&rel)).unwrap(); (rel, text) }).collect()
+}
+
+/// services.md U6: "All SQL is in one store package: the binary's module tree `store/` ...
+/// No other module or crate holds a line of it." The types hold it: the store's connection is
+/// its own but under the tests' feature (`store/mod.rs`), so no statement runs outside it, and
+/// CI checks the library without that feature. What the types do not hold is the library
+/// itself, which any module of this crate could name and open the file with: outside the
+/// store, no source names `rusqlite`, in code or in prose.
+#[test]
+fn no_sql_outside_the_store() {
+    let found: Vec<_> = outside_the_store(&root()).into_iter().filter(|(_, text)| words(text).iter().any(|w| w == "rusqlite")).map(|(rel, _)| rel).collect();
+    assert!(found.is_empty(), "rusqlite named outside the store: {found:?}");
 }

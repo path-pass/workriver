@@ -140,3 +140,43 @@ pub trait Port: Backend {
     /// Calls `f` after every commit that changed one of these tables, outside the unit.
     fn watch(&self, own: Own, f: Box<dyn Fn() + Send + Sync>);
 }
+
+/// A test of the port over the store's SQLite implementation, which takes the witness only
+/// this module can make.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agents::{Entry, Found, ListedAs};
+    use crate::ids::Fresh;
+    use crate::store::inputs::{V1, v1};
+    use crate::store::{Schema, Sqlite, Version};
+
+    /// The gate answers of a task and the sweeps owed to a machine are read in the order they
+    /// were written, whatever their ids say (data.md 3: no order is taken from ids). Each
+    /// second row here has an id that sorts before the first's, as an id made before a writer
+    /// that took the store after another would. Red: read by id.
+    #[test]
+    fn gate_answers_and_sweeps_are_read_in_the_order_written_not_by_id() {
+        const O: Own = Own(());
+        let dir = tempfile::TempDir::new().unwrap();
+        let schema = Schema::new(vec![Version { tables: V1.to_vec(), step: v1 }]).unwrap();
+        let b = Sqlite::open(&dir.path().join("db.sqlite"), &schema).unwrap();
+        let (late, early) = (InputId::parse("0193a000-0000-7000-8000-0000000000ff").unwrap(), InputId::parse("0193a000-0000-7000-8000-000000000001").unwrap());
+        let task = TaskId::parse("0193a000-0000-7000-8000-0000000000aa").unwrap();
+        let machine = MachineId::parse("0193a000-0000-7000-8000-0000000000bb").unwrap();
+        let listed = Listed { entry: Entry { pid: 7, start: 1, boot: "b".into(), found: Found::Record, agent: AgentId::new(), sidecar: false, fence: None, command: "codex".into() }, listed: ListedAs::Leftover };
+        for id in [&late, &early] {
+            let gate = GateAnswer { id: id.clone(), task: task.clone(), verdict: Verdict::Pass, receipt: Ok(()) };
+            let sweep = Sweep { id: id.clone(), machine: machine.clone(), processes: vec![listed.clone()], report: None };
+            b.write(|u| {
+                b.insert_gate_answer(O, u, &gate)?;
+                b.insert_sweep(O, u, &sweep)
+            })
+            .unwrap();
+        }
+        let gates = b.read(|v| b.gate_answers_of(O, v, &task)).unwrap();
+        assert_eq!(gates.iter().map(|g| &g.id).collect::<Vec<_>>(), vec![&late, &early], "gate answers as written");
+        let owed = b.read(|v| b.owed(O, v, &machine)).unwrap();
+        assert_eq!(owed.iter().map(|s| &s.id).collect::<Vec<_>>(), vec![&late, &early], "sweeps owed as written");
+    }
+}

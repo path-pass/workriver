@@ -266,7 +266,7 @@ async fn start_again(State(e): State<Arc<Entry>>, called: Called, Path(id): Path
     blocking(move || {
         let (b, me) = (e.parts.b, e.parts.me);
         let caller = &called.caller;
-        let ended = |v: &<workriver_store::Sqlite as Backend>::View<'_>| -> Result<bool, Fault> {
+        let ended = |v: &<crate::store::Sqlite as Backend>::View<'_>| -> Result<bool, Fault> {
             let live = agents::list_agents(b, v, caller, &id, None, false).map_err(|e| match e {
                 crate::access::Error::Fault(f) => f,
                 other => Fault::new(workriver_unit::FaultKind::Refused, other.to_string()),
@@ -336,7 +336,7 @@ struct RepositoryEditIn {
     source: SourceIn,
 }
 
-fn open_line(b: &workriver_store::Sqlite) -> impl Fn(&<workriver_store::Sqlite as Backend>::View<'_>, &RepositoryId) -> Result<bool, Fault> + '_ {
+fn open_line(b: &crate::store::Sqlite) -> impl Fn(&<crate::store::Sqlite as Backend>::View<'_>, &RepositoryId) -> Result<bool, Fault> + '_ {
     move |v, r| work::open_line_in(b, v, r)
 }
 
