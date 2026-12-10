@@ -1336,3 +1336,21 @@ fn a_binary_files_id_follows_the_attributes() {
     assert_ne!(now, kept, "the id changed");
     assert_eq!(shared_after(&b.state, &mut fresh), now, "as read anew");
 }
+
+/// A work tree with a file over the text bound is kept from round to round like any other: the
+/// file is named only, whatever it holds.
+#[test]
+fn a_file_over_the_text_bound_is_kept_by_its_size() {
+    let mut b = on_box(1);
+    std::fs::File::create(b.tree(1).join("big.log")).unwrap().set_len(600 * 1024).unwrap();
+    b.round();
+    b.round();
+    let (ssh, _, _, kept) = b.round();
+    assert_eq!(ssh, 1, "kept");
+    std::fs::File::options().write(true).open(b.tree(1).join("big.log")).unwrap().set_len(100).unwrap();
+    let (_, _, _, now) = b.round();
+    assert_ne!(now, kept, "under the bound: read");
+    let mut fresh = Cache::default();
+    (fresh.machines, fresh.remote_reads) = (b.cache.machines.clone(), true);
+    assert_eq!(shared_after(&b.state, &mut fresh), now, "as read anew");
+}

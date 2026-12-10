@@ -1390,3 +1390,33 @@ fn the_look_removes_only_its_own_files() {
     }
     assert!(removals > 0);
 }
+
+/// A file over the text bound, which a read names only whatever it holds, is not hashed: the
+/// look says it is over the bound, and changes when it goes under it or away; it agrees with a
+/// read that named it only.
+#[test]
+fn a_file_over_the_text_bound_is_not_hashed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("w t");
+    repo_on_f(&repo);
+    let big = repo.join("big.log");
+    let size = |n: u64| std::fs::File::options().create(true).write(true).truncate(false).open(&big).unwrap().set_len(n).unwrap();
+    let bound = 512 * 1024;
+    size(bound + 1);
+    let hashed = tmp.path().join("hashed");
+    let at = with_tool(&tmp.path().join("git logs"), tmp.path(), "git", &format!("case \" $* \" in *\" hash-object \"*) printf '%s\\n' \"$*\" >>'{}' ;; esac\nexec {} \"$@\"", hashed.display(), String::from_utf8(std::process::Command::new("sh").args(["-c", "command -v git"]).output().unwrap().stdout).unwrap().trim()));
+    let of = |at: &Runner| look(at, &[], std::slice::from_ref(&repo)).unwrap().trees.remove(0).expect("a look");
+    let over = of(&at);
+    assert!(!std::fs::read_to_string(&hashed).unwrap_or_default().contains("big.log"), "big.log hashed");
+    // A GNU stat (`-c %s`), made here of the BSD one this machine may have.
+    let real = String::from_utf8(std::process::Command::new("sh").args(["-c", "command -v stat"]).output().unwrap().stdout).unwrap();
+    let gnu = format!("[ \"$1\" = -c ] || exit 1\nshift 2\nexec {} -f %z \"$@\" 2>/dev/null || exec {} -c %s \"$@\"", real.trim(), real.trim());
+    assert_eq!(of(&with_tool(&tmp.path().join("gnu stat"), tmp.path(), "stat", &gnu)), over, "with GNU's stat");
+    assert!(over.agrees(&live_in(&at, &repo).unwrap()), "named only by the read");
+    size(2 * bound);
+    assert_eq!(of(&at), over, "grown, still over the bound");
+    size(bound);
+    assert_ne!(of(&at), over, "under the bound");
+    std::fs::remove_file(&big).unwrap();
+    assert_ne!(of(&at), over, "removed");
+}

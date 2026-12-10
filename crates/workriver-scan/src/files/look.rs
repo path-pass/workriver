@@ -6,7 +6,8 @@ use std::path::PathBuf;
 use super::{FileChange, GONE, LINK, NULL, raw, split0};
 use crate::*;
 
-/// The script `look` runs, in POSIX sh with git, `xargs -0` and `readlink`. It comes on stdin
+/// The script `look` runs, in POSIX sh with git, `xargs -0`, `readlink` and `stat` (GNU's or
+/// BSD's), `MAX_TEXT` in it the text bound. It comes on stdin
 /// behind a launcher of one line (`launcher`), which a login shell of any kind passes as it is;
 /// the paths follow it on stdin, which it reads as it goes (every command in it reads another
 /// input), never in its text: one a line, `R` for a repository or `T` for
@@ -16,8 +17,9 @@ use crate::*;
 /// what each changed or untracked file holds (`ids`), each as a section: the command's exit
 /// code and its output's length in bytes on a line, then the output; then `end`.
 /// `ids` gives, in git's order, for each changed or untracked file a mark, a line break, its
-/// path and a NUL: the mark `F` for a regular file, `L` and the id git gives where a symlink
-/// points, `-` for a folder (a submodule's); a file it cannot read (gone since the listing, a
+/// path and a NUL: the mark `F` for a regular file, `S` for one over the text bound (its size,
+/// from `stat`, says so: a read names it only, whatever it holds, so it is not hashed), `L` and
+/// the id git gives where a symlink points, `-` for a folder (a submodule's); a file it cannot read (gone since the listing, a
 /// readlink that fails) fails the section; then the regular files' ids, from git, given
 /// their paths once as a list in batches, in order: the ids `git add` would give them (what a
 /// read shows of a binary file), which tell a file's content, whatever its size or times, and
@@ -43,7 +45,8 @@ ids() (
   { g -C "$d" diff HEAD --no-renames --diff-filter=d -z --name-only && g -C "$d" ls-files --others --exclude-standard -z; } >"$n" || exit 1
   [ -s "$n" ] || exit 0
   cd "$d" && : >"$r" || exit 1
-  xargs -0 sh -c 'r=$1; shift; for f do if [ -L "$f" ]; then l=$(readlink -- "$f" && echo x) || exit 1; printf "L "; printf "%s" "${l%?x}" | git hash-object --stdin || exit 1; elif [ -f "$f" ]; then printf "F\n"; printf "%s\000" "$f" >>"$r"; elif [ -d "$f" ]; then printf "%s\n" -; else exit 1; fi; printf "%s\000" "$f"; done' sh "$r" <"$n" || exit 1
+  if stat -c %s -- . >/dev/null 2>&1; then z='stat -c %s --'; else z='stat -f %z --'; fi
+  xargs -0 $z <"$n" | xargs -0 sh -c 'r=$1; shift; for f do read -r s <&3 || exit 1; if [ -L "$f" ]; then l=$(readlink -- "$f" && echo x) || exit 1; printf "L "; printf "%s" "${l%?x}" | git hash-object --stdin || exit 1; elif [ -f "$f" ] && [ "$s" -gt MAX_TEXT ]; then printf "S\n"; elif [ -f "$f" ]; then printf "F\n"; printf "%s\000" "$f" >>"$r"; elif [ -d "$f" ]; then printf "%s\n" -; else exit 1; fi; printf "%s\000" "$f"; done' sh "$r" 3<&0 <"$n" || exit 1
   [ ! -s "$r" ] || xargs -0 git hash-object -- <"$r"
 )
 printf 'workriver-look 1\n'
@@ -69,10 +72,15 @@ printf 'end\n'
 exit 0
 "#;
 
+/// The script as it runs, with the text bound.
+fn script() -> String {
+    LOOK.replace("MAX_TEXT", &super::MAX_TEXT.to_string())
+}
+
 /// The one line a machine's login shell is given: `sh` takes exactly the script's bytes from
 /// stdin and runs them; what follows on stdin is the script's to read.
-fn launcher() -> String {
-    format!("x=$(dd bs=1 count={} 2>/dev/null) && eval \"$x\"", LOOK.len())
+fn launcher(script: &str) -> String {
+    format!("x=$(dd bs=1 count={} 2>/dev/null) && eval \"$x\"", script.len())
 }
 
 /// `path` as a line of the script's input after its kind: each byte but `[A-Za-z0-9/._-]`
@@ -142,6 +150,8 @@ impl TreeLook {
                         (None, _) => f.after_mode == GONE,
                         (Some(Mark::File(id) | Mark::Link(id)), Some(text)) => blob_id(text.as_bytes(), id.len()).as_deref() == Some(id.as_str()),
                         (Some(Mark::File(id)), None) => f.after_binary && f.after_id == *id,
+                        // Named only, as a read gives a file over the text bound.
+                        (Some(Mark::Over), None) => f.uncounted && !f.after_binary,
                         _ => false,
                     }
             })
@@ -151,6 +161,8 @@ impl TreeLook {
 /// What the look's `ids` says of one file.
 enum Mark {
     File(String),
+    /// A regular file over the text bound.
+    Over,
     Link(String),
     Other,
 }
@@ -165,6 +177,7 @@ fn marks(ids: &[u8]) -> Option<HashMap<String, Mark>> {
         let mark = match &record[..cut] {
             b"F" => Mark::File(hashes.next()?.to_string()),
             b"-" => Mark::Other,
+            b"S" => Mark::Over,
             m => Mark::Link(std::str::from_utf8(m.strip_prefix(b"L ")?).ok()?.to_string()),
         };
         marks.insert(String::from_utf8_lossy(&record[cut + 1..]).into_owned(), mark);
@@ -191,9 +204,10 @@ fn blob_id(bytes: &[u8], len: usize) -> Option<String> {
 /// (one ssh call to another machine). Output that is not the script's own is an error, as a
 /// machine that cannot be reached is: nothing of it is taken.
 pub fn look(at: &Runner, repos: &[PathBuf], trees: &[PathBuf]) -> Result<Look> {
-    let mut input = LOOK.as_bytes().to_vec();
+    let script = script();
+    let mut input = script.as_bytes().to_vec();
     input.extend(repos.iter().flat_map(|p| escaped(b'R', p)).chain(trees.iter().flat_map(|p| escaped(b'T', p))));
-    let launcher = launcher();
+    let launcher = launcher(&script);
     let started = std::time::Instant::now();
     count_call();
     let mut child = at.command(&["sh", "-c", &launcher]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn()?;
