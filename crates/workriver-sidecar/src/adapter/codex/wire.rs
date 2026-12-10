@@ -48,11 +48,7 @@ pub(super) fn notify(method: &str, out: &mut Out) {
     out.write(line(&json!({"method": method})));
 }
 
-pub(super) fn line(v: &Value) -> Vec<u8> {
-    let mut b = v.to_string().into_bytes();
-    b.push(b'\n');
-    b
-}
+pub(super) use crate::adapter::line;
 
 /// One line of the harness, by its shape.
 pub(super) enum Frame<'a> {

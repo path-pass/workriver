@@ -1,0 +1,114 @@
+//! The Claude adapter (sidecar.md 5B): Claude Code's direct CLI in print mode, stream-json both
+//! ways. The one place that knows Claude. Built only on what a checked point of
+//! `tests/claude_real.rs` showed of 2.1.340 (5A), or on the vendor's schema where a frame is
+//! named so; what neither showed gets no branch.
+//!
+//! - [`wire`]: our two control requests and their responses.
+//! - [`session`]: the command line, the handshake, "up".
+//! - [`turns`]: prompts, the adapter's own turn names, the interrupt, the turn's end.
+//! - [`items`]: content blocks of a turn as event rows, their deltas, tool results.
+//!
+//! No request is reported (N3.2), and no error is "cannot be used now" (the user's decision:
+//! a sign-in limit or an expired sign-in is an ordinary failed message; 5B.4). Nothing reads
+//! the version: it is recorded and shown.
+
+mod items;
+mod session;
+mod turns;
+mod wire;
+
+use serde_json::Value;
+use uuid::Uuid;
+
+use super::{Adapter, Command, Fact, HarnessRequest, Out, Span, other};
+use crate::launch::{Guide, Launch};
+use wire::Call;
+
+/// The Claude adapter of one generation.
+pub struct Claude {
+    launch: Launch,
+    /// The session: for a start, the id this adapter gives the CLI; for a resume, the launch's.
+    session: String,
+    calls: wire::Calls,
+    turns: turns::Turns,
+}
+
+impl Claude {
+    /// Made with the launch the host started the harness with. The harness's environment
+    /// reaches the tool's shell by inheritance (5A.3 row 1, `s10`): the adapter passes none.
+    pub fn new(launch: &Launch) -> Claude {
+        Claude {
+            launch: launch.clone(),
+            session: launch.resume.clone().unwrap_or_else(|| Uuid::now_v7().to_string()),
+            calls: wire::Calls::default(),
+            turns: turns::Turns::default(),
+        }
+    }
+
+    /// A `control_response`: to `initialize`, "up" or the failure; to an interrupt, nothing
+    /// (it proves the write and nothing more, 5.2). To no request of ours: the frame, whole.
+    fn response(&mut self, frame: &Value) -> Vec<Fact> {
+        let Some((id, result)) = wire::response(frame) else { return vec![other(frame.clone())] };
+        match self.calls.answered(id) {
+            Some(Call::Initialize) => self.initialized(result),
+            Some(Call::Interrupt) => Vec::new(),
+            None => vec![other(frame.clone())],
+        }
+    }
+
+    fn system(&mut self, frame: &Value) -> Vec<Fact> {
+        match frame.get("subtype").and_then(Value::as_str) {
+            Some("compact_boundary") => vec![Fact::Compacted],
+            // Read for nothing: the frame row keeps them (4.1).
+            Some("init" | "status" | "api_retry") => Vec::new(),
+            _ => vec![other(frame.clone())],
+        }
+    }
+}
+
+impl Adapter for Claude {
+    /// The harness's per-session variables inherited from another session are replaced by the
+    /// CLI's own (5A.3 row 1, `f4`): nothing is removed.
+    fn command(&self, launch: &Launch) -> Command {
+        Command { program: launch.harness_path.clone(), args: self.args(launch), remove: Vec::new() }
+    }
+
+    fn begin(&mut self, out: &mut Out) {
+        self.handshake(out);
+    }
+
+    fn prompt(&mut self, entry: &str, text: &str, guide: Option<&Guide>, out: &mut Out) {
+        self.write_prompt(entry, text, guide, out);
+    }
+
+    fn stop(&mut self, _span: &Span, out: &mut Out) {
+        self.interrupt(out);
+    }
+
+    fn answer(&mut self, _request: &HarnessRequest, _payload: &Value, _out: &mut Out) -> bool {
+        unreachable!("the Claude adapter reports no request before N3.2")
+    }
+
+    fn read(&mut self, line: &[u8], _out: &mut Out) -> Vec<Fact> {
+        let Ok(frame) = serde_json::from_slice::<Value>(line) else {
+            return vec![other(Value::String(String::from_utf8_lossy(line).into_owned()))];
+        };
+        match frame.get("type").and_then(Value::as_str) {
+            Some("control_response") => self.response(&frame),
+            Some("command_lifecycle") => self.lifecycle(&frame),
+            Some("stream_event") => self.stream(&frame),
+            Some("assistant") => self.assistant(&frame),
+            // Our prompt's echo: the turn was named at its start.
+            Some("user") if frame.get("isReplay") == Some(&Value::Bool(true)) => Vec::new(),
+            Some("user") => self.tool_results(&frame),
+            Some("result") => self.result(&frame),
+            Some("system") => self.system(&frame),
+            _ => vec![other(frame)],
+        }
+    }
+
+    /// No error is "cannot be used now" for Claude, so no reason is ever asked of it.
+    fn ask(&mut self, _reason: &str, _out: &mut Out) -> bool {
+        false
+    }
+}

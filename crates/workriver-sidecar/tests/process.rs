@@ -1199,6 +1199,32 @@ fn a_resumed_session_is_reported_as_the_one_asked() {
     assert_eq!(exits(&mut child, WAIT).and_then(|x| x.code()), Some(0));
 }
 
+/// A session the file's own earlier generation started and never gave a prompt is not resumed
+/// (5B.2): the harness is started with no session to resume, and "up" names a new one,
+/// `resumed: false`.
+fn a_session_never_given_a_prompt_is_not_resumed() {
+    let mut d = Daemon::start(TOKEN);
+    let i = Instance::new(2, &d.url);
+    drop(Writer::open(&i.file(), 2).unwrap());
+    let c = rusqlite::Connection::open(i.file()).unwrap();
+    c.execute("INSERT INTO event(generation, turn, kind, at, body) VALUES (1, 0, 'launch', 't', ?1)", [json!({"harness": "fake", "session": "s-fresh", "resumed": false}).to_string()]).unwrap();
+    drop(c);
+    let mut l: Value = serde_json::from_slice(&std::fs::read(i.dir.join("launch.json")).unwrap()).unwrap();
+    l["resume"] = json!("s-fresh");
+    std::fs::write(i.dir.join("launch.json"), serde_json::to_vec(&l).unwrap()).unwrap();
+    let mut child = i.spawn(None);
+    bind(&mut d, vec![]);
+    match d.frame(WAIT, |f| matches!(f, ToDaemon::State { state: Live::Idle, session: Some(_), .. })) {
+        Some(ToDaemon::State { session, .. }) => assert_ne!(session.as_deref(), Some("s-fresh")),
+        other => panic!("{other:?}"),
+    }
+    let launch = i.rows().into_iter().rfind(|r| r.kind == "launch").expect("this generation's launch row");
+    assert_eq!((launch.generation, launch.body["resumed"].as_bool()), (2, Some(false)));
+    d.send(&FromDaemon::Give { deliveries: vec![close(2)] });
+    closed(&mut d);
+    assert_eq!(exits(&mut child, WAIT).and_then(|x| x.code()), Some(0));
+}
+
 /// T1: `own` (a child that leads a session of its own, its environment unreadable) and the
 /// process under it are tied by the tree alone, and ended by the close.
 fn t1_a_child_in_a_session_of_its_own_with_no_marker_is_ended_by_the_tree() {
@@ -1565,6 +1591,7 @@ fn main() {
         ("a_second_sidecar_of_a_closed_generation_starts_nothing", a_second_sidecar_of_a_closed_generation_starts_nothing),
         ("closed_reaches_the_daemon_though_an_older_acknowledgment_comes_first", closed_reaches_the_daemon_though_an_older_acknowledgment_comes_first),
         ("a_resumed_session_is_reported_as_the_one_asked", a_resumed_session_is_reported_as_the_one_asked),
+        ("a_session_never_given_a_prompt_is_not_resumed", a_session_never_given_a_prompt_is_not_resumed),
         ("h6_a_limit_is_the_sidecars_whatever_its_connection", h6_a_limit_is_the_sidecars_whatever_its_connection),
         ("k3a_an_answer_to_a_harness_that_reads_nothing_is_unknown_at_its_end", k3a_an_answer_to_a_harness_that_reads_nothing_is_unknown_at_its_end),
         ("l1_leave_is_read_before_the_input_ends", l1_leave_is_read_before_the_input_ends),

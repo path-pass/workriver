@@ -16,6 +16,8 @@ pub mod home;
 pub mod live;
 #[path = "../codex/point.rs"]
 pub mod point;
+pub mod product;
+pub mod rig;
 pub mod stream;
 
 use std::path::{Path, PathBuf};

@@ -2748,6 +2748,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-tungstenite",
+ "uuid",
  "workriver-sidecar",
 ]
 
