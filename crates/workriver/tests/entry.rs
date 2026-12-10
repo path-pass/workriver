@@ -2705,6 +2705,31 @@ fn the_first_page_lists_paths_up_to_a_thousand_rows_of_the_tree() {
     assert_eq!((listed.len(), listed.last().unwrap()["path"].clone(), first["more_paths"].clone()), (998, json!("d/e/f.txt"), json!(1)), "z.txt is the one left out");
 }
 
+/// A file read whole is found among the files named as they are: a name that is not UTF-8 reads,
+/// its bytes replaced, as another file's real name, and is listed first; the real file is still
+/// the one read.
+#[test]
+fn a_file_read_whole_is_the_one_its_name_is_not_one_that_reads_alike() {
+    let (fx, s, user) = served();
+    let r = repo(&fx);
+    git(&r.dir, &["switch", "-q", "feat/x"]);
+    let blob = git(&r.dir, &["hash-object", "-w", "--stdin"]);
+    // 0x80 alone is not UTF-8: read as "a\u{FFFD}.txt", and listed before the real one (0x80 < 0xEF).
+    let out = Command::new("git").arg("-C").arg(&r.dir).args(["update-index", "--add", "--cacheinfo"]).arg(std::ffi::OsStr::from_bytes(&[format!("100644,{blob},").as_bytes(), b"a\x80.txt"].concat())).status().unwrap();
+    assert!(out.success());
+    std::fs::write(r.dir.join("a\u{FFFD}.txt"), "real\n").unwrap();
+    git(&r.dir, &["add", "--", "a\u{FFFD}.txt"]);
+    git(&r.dir, &["commit", "-q", "-m", "a file whose name reads like the other"]);
+    git(&r.dir, &["switch", "-q", "main"]);
+    let first = ok(get(s.port, &format!("/api/lines/{}/diff", fx.line.as_str()), &user));
+    let named: Vec<&str> = first["paths"].as_array().unwrap().iter().map(|p| p["path"].as_str().unwrap()).collect();
+    assert_eq!(named.iter().filter(|p| **p == "a\u{FFFD}.txt").count(), 2, "{named:?}");
+    let reading = first["reading"].as_str().unwrap();
+    let f = ok(get(s.port, &format!("/api/lines/{}/whole?reading={reading}&path=a%EF%BF%BD.txt", fx.line.as_str()), &user))["file"].clone();
+    assert_eq!((f["omitted"].clone(), f["status"].clone()), (json!(false), json!("A")), "{f}");
+    assert!(patch(&f).ends_with("@@ -0,0 +1 @@\n+real\n"), "{f}");
+}
+
 /// Rule 4 with git's own paths: a position names the place in the diff's list, not a path, so
 /// a path too long for a position and two paths that read alike once made text both page to
 /// the end, each file once.

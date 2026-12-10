@@ -130,15 +130,16 @@ pub fn line(b: &Sqlite, c: &Caller<'_, Sqlite>, me: &MachineId, data: &Path, id:
 /// One changed file of a reading (`at`: its two commits, its files given ignored), with git's
 /// patch of it in which every line is context: the code view's "show" between hunks and its
 /// whole file (page.md 5.2), one read per file. R17 as [`line`]; a path that is not one of the
-/// reading's changed files is not read; a side over the size limit of a text makes it
-/// `omitted` (`scan::whole`).
+/// reading's changed files, among the names that are git's bytes as they are, is not read; a
+/// side over the size limit of a text makes it `omitted` (`scan::whole`).
 #[allow(clippy::too_many_arguments)]
 pub fn whole(b: &Sqlite, c: &Caller<'_, Sqlite>, me: &MachineId, data: &Path, id: &LineId, commit: Option<&str>, at: &DiffAt, path: &str) -> Result<FilePatch, Error> {
     let code = b.read(|v| code(b, v, c, me, data, id))?;
     let git = Runner::Local;
     let repo = code.repo.as_path();
     let entries = changed(&git, repo, id, &at.from, &at.to, commit)?;
-    let k = entries.iter().position(|e| e.path == path).ok_or_else(|| Error::Missing(Why::new("diff.not_changed", format!("{path:?} is not a changed file of line {id}'s reading")).with("line", id).with("path", &path)))?;
+    // Among the names as they are: a name that is not UTF-8 may read, its bytes replaced, as another's.
+    let k = entries.iter().position(|e| e.exact && e.path == path).ok_or_else(|| Error::Missing(Why::new("diff.not_changed", format!("{path:?} is not a changed file of line {id}'s reading")).with("line", id).with("path", &path)))?;
     scan::whole(&git, repo, diffed(&at.from, &at.to, commit), &entries, k).map_err(|e| unreadable(id, e))
 }
 
