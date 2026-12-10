@@ -6,7 +6,7 @@
 
 use serde_json::{Value, json};
 use rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
-use crate::store::{NOW, Sqlite, Table, Unit, View, fault};
+use crate::store::{NOW, Sqlite, Table, Unit, View, broken, fault, id, one};
 use workriver_unit::{Fault, FaultKind};
 
 use crate::inputs::store::{Answered, Approval, ApprovalState, Choice, GateAnswer, Offer, Own, Port, Settled, Sweep, Waiting};
@@ -58,21 +58,6 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
          CREATE UNIQUE INDEX sweep_machine ON sweep(machine_id, no);
          CREATE INDEX sweep_owed ON sweep(machine_id, no) WHERE progress = 'accepted';",
     )
-}
-
-fn broken(table: &str, what: &str) -> Fault {
-    Fault::new(FaultKind::Broken, format!("a {table} row with {what} that inputs does not write"))
-}
-
-fn one(changed: usize, table: &str) -> Result<(), Fault> {
-    match changed {
-        1 => Ok(()),
-        n => Err(Fault::new(FaultKind::Broken, format!("a write of one {table} row changed {n}"))),
-    }
-}
-
-fn id<T, E>(table: &str, s: &str, parse: impl Fn(&str) -> Result<T, E>) -> Result<T, Fault> {
-    parse(s).map_err(|_| broken(table, "an id not in its canonical spelling"))
 }
 
 fn settled(s: Settled) -> &'static str {

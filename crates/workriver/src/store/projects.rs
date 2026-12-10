@@ -3,8 +3,8 @@
 //! `project`, `repository` and `todo` (data.md 6.1).
 
 use rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
-use crate::store::{NOW, Sqlite, Table, Unit, View, fault};
-use workriver_unit::{Fault, FaultKind};
+use crate::store::{NOW, Sqlite, Table, Unit, View, broken, fault, id, one};
+use workriver_unit::Fault;
 
 use crate::projects::store::{AddedBy, Machine, MachineState, Model, Own, Port, Project, ProjectState, Repository, RepositoryState, Size, Source, Todo, TodoState};
 use crate::ids::{AgentId, IntentId, MachineId, ProjectId, RepositoryId, TodoId};
@@ -67,22 +67,7 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
 }
 
 /// A row that is not a record `projects` writes.
-fn broken(table: &str, what: &str) -> Fault {
-    Fault::new(FaultKind::Broken, format!("a {table} row with {what} that projects does not write"))
-}
-
 /// One update of one row that must be here.
-fn one(changed: usize, table: &str) -> Result<(), Fault> {
-    match changed {
-        1 => Ok(()),
-        n => Err(Fault::new(FaultKind::Broken, format!("an update of one {table} row changed {n}"))),
-    }
-}
-
-fn id<T, E>(table: &str, s: String, parse: impl Fn(&str) -> Result<T, E>) -> Result<T, Fault> {
-    parse(&s).map_err(|_| broken(table, "an id not in its canonical spelling"))
-}
-
 fn machine_id(table: &str, s: String) -> Result<MachineId, Fault> {
     MachineId::parse(&s).map_err(|_| broken(table, "a machine id not in its canonical spelling"))
 }
@@ -105,7 +90,7 @@ fn project(row: ProjectRow) -> Result<Project, Fault> {
         _ => return Err(broken("project", "a state")),
     };
     Ok(Project {
-        id: id("project", id_, ProjectId::parse)?,
+        id: id("project", &id_, ProjectId::parse)?,
         title,
         state,
         manager: Model { harness: manager_harness, model: manager_model },
@@ -151,7 +136,7 @@ fn repository(row: RepositoryRow) -> Result<Repository, Fault> {
     if crate::projects::bad_source(&source).is_some() {
         return Err(broken("repository", "a source"));
     }
-    Ok(Repository { id: id("repository", id_, RepositoryId::parse)?, project: id("repository", project, ProjectId::parse)?, name, source, state })
+    Ok(Repository { id: id("repository", &id_, RepositoryId::parse)?, project: id("repository", &project, ProjectId::parse)?, name, source, state })
 }
 
 fn source(s: &Source) -> (&'static str, &str, Option<&str>) {
@@ -211,12 +196,12 @@ fn todo(row: TodoRow) -> Result<Todo, Fault> {
         "human" => AddedBy::Human,
         a => AddedBy::Agent(AgentId::parse(a).map_err(|_| broken(T, "an author that is neither the user nor an agent"))?),
     };
-    let intent = intent.map(|i| id(T, i, IntentId::parse)).transpose()?;
+    let intent = intent.map(|i| id(T, &i, IntentId::parse)).transpose()?;
     // A started to-do names its intent, and only a started one does.
     if (state == TodoState::Started) != intent.is_some() {
         return Err(broken(T, "a state that does not fit its intent"));
     }
-    Ok(Todo { id: id(T, id_, TodoId::parse)?, project: id(T, project, ProjectId::parse)?, title, text, size, rank, added_by, state, intent, created_at, updated_at })
+    Ok(Todo { id: id(T, &id_, TodoId::parse)?, project: id(T, &project, ProjectId::parse)?, title, text, size, rank, added_by, state, intent, created_at, updated_at })
 }
 
 fn todo_state(s: TodoState) -> &'static str {

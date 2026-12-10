@@ -4,8 +4,8 @@
 //! result is keyed by its request.
 
 use rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
-use crate::store::{NOW, Sqlite, Table, Unit, View, fault};
-use workriver_unit::{Fault, FaultKind};
+use crate::store::{NOW, Sqlite, Table, Unit, View, broken, fault, id, json, one};
+use workriver_unit::Fault;
 
 use crate::merges::store::{MergeRequest, MergeResult, Outcome, Own, Port, RequestState, Way};
 use crate::ids::{IntentId, LineId, MachineId, MergeRequestId, ProjectId, RepositoryId};
@@ -36,21 +36,6 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
             request_id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, repository_id TEXT NOT NULL,
             request_sha TEXT NOT NULL, outcome TEXT NOT NULL, merged_sha TEXT, how TEXT, note TEXT);",
     )
-}
-
-fn broken(table: &str, what: &str) -> Fault {
-    Fault::new(FaultKind::Broken, format!("a {table} row with {what} that merges does not write"))
-}
-
-fn one(changed: usize, table: &str) -> Result<(), Fault> {
-    match changed {
-        1 => Ok(()),
-        n => Err(Fault::new(FaultKind::Broken, format!("an update of one {table} row changed {n}"))),
-    }
-}
-
-fn id<T, E>(table: &str, s: &str, parse: impl Fn(&str) -> Result<T, E>) -> Result<T, Fault> {
-    parse(s).map_err(|_| broken(table, "an id not in its canonical spelling"))
 }
 
 fn machine(table: &str, s: &str) -> Result<MachineId, Fault> {
@@ -136,10 +121,6 @@ fn requests(view: &View<'_>, sql: &str, args: impl rusqlite::Params) -> Result<V
 }
 
 /// A list of ids as a JSON array, for `json_each`.
-fn json<T: std::fmt::Display>(items: &[T]) -> String {
-    serde_json::Value::from(items.iter().map(|i| i.to_string()).collect::<Vec<_>>()).to_string()
-}
-
 /// An intent's requests.
 const REQUESTS: &str = "SELECT r.id, i.machine_id, r.line_id, r.intent_id, r.repository_id, r.branch, r.head_sha, r.state
      FROM merge_request r JOIN intent i ON i.id = r.intent_id

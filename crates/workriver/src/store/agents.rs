@@ -6,7 +6,7 @@
 use std::time::SystemTime;
 
 use rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params, params_from_iter, types::Value};
-use crate::store::{NOW, Sqlite, Table, Unit, View, fault};
+use crate::store::{NOW, Sqlite, Table, Unit, View, broken, fault, id, one};
 use workriver_unit::{Fault, FaultKind};
 
 use crate::agents::store::{Agent, AgentState, By, Harness, Own, Port, Position, Reminder, ReminderKind, RoleScope, Stage, Start};
@@ -59,21 +59,6 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
             created_at TEXT NOT NULL, PRIMARY KEY (subject_id, kind, stage, idle_since));
          CREATE TABLE agent_position(agent_id TEXT NOT NULL PRIMARY KEY, generation INTEGER NOT NULL, file TEXT NOT NULL, seq INTEGER NOT NULL);",
     )
-}
-
-fn broken(table: &str, what: &str) -> Fault {
-    Fault::new(FaultKind::Broken, format!("a {table} row with {what} that agents does not write"))
-}
-
-fn one(changed: usize, table: &str) -> Result<(), Fault> {
-    match changed {
-        1 => Ok(()),
-        n => Err(Fault::new(FaultKind::Broken, format!("an update of one {table} row changed {n}"))),
-    }
-}
-
-fn id<T, E>(table: &str, s: &str, parse: impl Fn(&str) -> Result<T, E>) -> Result<T, Fault> {
-    parse(s).map_err(|_| broken(table, "an id not in its canonical spelling"))
 }
 
 /// A time as stored: RFC 3339, UTC, to the microsecond.

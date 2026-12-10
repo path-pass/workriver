@@ -61,8 +61,34 @@ pub use rusqlite;
 /// side, which [`clock`] answers in the development build.
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
+/// A row of `table` with `what`, which its owner's adapter never writes: a fault, never a
+/// value.
+fn broken(table: &str, what: &str) -> Fault {
+    Fault::new(FaultKind::Broken, format!("a {table} row with {what} that its owner does not write"))
+}
+
+/// A write of one row of `table`: it changed that one.
+fn one(changed: usize, table: &str) -> std::result::Result<(), Fault> {
+    match changed {
+        1 => Ok(()),
+        n => Err(Fault::new(FaultKind::Broken, format!("a write of one {table} row changed {n}"))),
+    }
+}
+
+/// An id of a `table` row, read back: one not in its canonical spelling is a broken row.
+fn id<T, E>(table: &str, s: &str, parse: impl Fn(&str) -> std::result::Result<T, E>) -> std::result::Result<T, Fault> {
+    parse(s).map_err(|_| broken(table, "an id not in its canonical spelling"))
+}
+
+/// A list as SQLite's `json_each` reads it: a JSON array of the items' text.
+fn json<T: std::fmt::Display>(items: &[T]) -> String {
+    serde_json::Value::from(items.iter().map(|i| i.to_string()).collect::<Vec<_>>()).to_string()
+}
+
 pub use error::{Error, Result, SchemaFault, fault};
 pub use read::ReadHandle;
 pub use registry::{Part, Schema, Step, Table, Version};
 pub use schema::schema;
 pub use sqlite::{Raised, Sqlite, Unit, View};
+
+use workriver_unit::{Fault, FaultKind};

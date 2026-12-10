@@ -13,7 +13,7 @@
 
 use rusqlite::types::Value;
 use rusqlite::{self, Connection, OptionalExtension, Row, params, params_from_iter};
-use super::{Part, Sqlite, Table, Unit, Version, View, fault};
+use super::{Part, Sqlite, Table, Unit, Version, View, fault, json};
 use workriver_unit::{Fault, FaultKind};
 
 use workriver_chat::{Addressed, AgentId, Author, Channel, IntentId, Kind, Message, MessageId, Place, Pos, ProjectId, Recipient, RecordRef};
@@ -229,16 +229,12 @@ fn cut_args(cut: Cut) -> [Value; 2] {
     [int(cut.prefix as i64), int(cut.whole_up_to as i64)]
 }
 
-/// The messages among a list of ids (`?3`, [`id_list`]) by their key.
+/// The messages among a list of ids (`?3`, [`json`]) by their key.
 fn messages_in_sql() -> String {
     format!("SELECT {COLUMNS} FROM message m WHERE m.id IN (SELECT value FROM json_each(?3))")
 }
 
 /// Ids as one JSON array, for `json_each`: each is a canonical UUID, which needs no escaping.
-fn id_list(ids: &[MessageId]) -> String {
-    format!("[{}]", ids.iter().map(|i| format!("\"{i}\"")).collect::<Vec<_>>().join(","))
-}
-
 /// The cut that reads a text whole.
 const WHOLE: Cut = Cut { whole_up_to: i64::MAX as usize, prefix: 0 };
 
@@ -333,7 +329,7 @@ impl Port for Sqlite {
 
     fn messages_in(&self, _: Own, view: &View<'_>, ids: &[MessageId], cut: Cut) -> Result<Vec<Message>, Fault> {
         let [prefix, whole] = cut_args(cut);
-        messages(view.conn(), &messages_in_sql(), &[prefix, whole, text(&id_list(ids))])
+        messages(view.conn(), &messages_in_sql(), &[prefix, whole, text(&json(ids))])
     }
 
     fn back(&self, _: Own, view: &View<'_>, channel: &ChannelKey, root: Option<&MessageId>, upto: Pos, n: u32, cut: Cut) -> Result<Vec<Message>, Fault> {
@@ -347,7 +343,7 @@ impl Port for Sqlite {
     fn replies(&self, _: Own, view: &View<'_>, channel: &ChannelKey, roots: &[MessageId]) -> Result<Vec<(MessageId, u32)>, Fault> {
         let mut st = view.conn().prepare_cached(REPLIES).map_err(fault)?;
         let rows = st
-            .query_map(params![channel.project.as_str(), channel.intent.as_ref().map(|i| i.as_str()), id_list(roots)], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?)))
+            .query_map(params![channel.project.as_str(), channel.intent.as_ref().map(|i| i.as_str()), json(roots)], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?)))
             .map_err(fault)?
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(fault)?;
@@ -584,7 +580,7 @@ mod tests {
             let c = db();
             channel(&c, n, true);
             let ids: Vec<MessageId> = [3, 30, 50].iter().map(|k| MessageId::parse(&format!("0193a000-0000-7000-8000-{k:012x}")).unwrap()).collect();
-            let args = [int(0), int(i64::MAX), text(&id_list(&ids))];
+            let args = [int(0), int(i64::MAX), text(&json(&ids))];
             let got: Vec<i64> = c.prepare(&messages_in_sql()).unwrap().query_map(params_from_iter(args.clone()), |r| r.get("pos")).unwrap().map(Result::unwrap).collect();
             assert_eq!(got.len(), 3, "each id asked, by its key, with its pos");
             seen.push(steps(&c, &messages_in_sql(), &args));
@@ -781,7 +777,7 @@ mod tests {
             let c = db();
             channel(&c, n, true);
             let roots: Vec<MessageId> = (1..=50).map(|k| MessageId::parse(&format!("0193a000-0000-7000-8000-{k:012x}")).unwrap()).collect();
-            seen.push(steps(&c, REPLIES, &[text(P), text(I), text(&id_list(&roots))]));
+            seen.push(steps(&c, REPLIES, &[text(P), text(I), text(&json(&roots))]));
         }
         assert!(seen[1] - seen[0] < 20, "steps for 50 roots at 60 and 60,000 messages: {seen:?}");
     }

@@ -5,7 +5,7 @@
 //! `commit_link` is not in N1.
 
 use rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
-use crate::store::{NOW, Sqlite, Table, Unit, View, fault};
+use crate::store::{NOW, Sqlite, Table, Unit, View, broken, fault, id, json, one};
 use workriver_unit::{Fault, FaultKind};
 
 use crate::work::store::{Evidence, Finding, FindingState, GateResult, Intent, IntentState, Phase, Kind, Level, Line, LineState, Note, Own, Port, StartBy, Task, TaskState, Team, TeamState, WaitingGate};
@@ -145,22 +145,7 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
 }
 
 /// A row that is not a record `work` writes.
-fn broken(table: &str, what: &str) -> Fault {
-    Fault::new(FaultKind::Broken, format!("a {table} row with {what} that work does not write"))
-}
-
 /// One update of one row that must be here.
-fn one(changed: usize, table: &str) -> Result<(), Fault> {
-    match changed {
-        1 => Ok(()),
-        n => Err(Fault::new(FaultKind::Broken, format!("an update of one {table} row changed {n}"))),
-    }
-}
-
-fn id<T, E>(table: &str, s: &str, parse: impl Fn(&str) -> Result<T, E>) -> Result<T, Fault> {
-    parse(s).map_err(|_| broken(table, "an id not in its canonical spelling"))
-}
-
 fn opt<T, E>(table: &str, s: Option<String>, parse: impl Fn(&str) -> Result<T, E>) -> Result<Option<T>, Fault> {
     s.map(|s| id(table, &s, &parse)).transpose()
 }
@@ -465,10 +450,6 @@ fn five<A: rusqlite::types::FromSql, B: rusqlite::types::FromSql, C: rusqlite::t
 }
 
 /// A list of texts as a JSON array, for `json_each`: one parameter however long the list.
-fn json<T: std::fmt::Display>(items: &[T]) -> String {
-    serde_json::Value::from(items.iter().map(|i| i.to_string()).collect::<Vec<_>>()).to_string()
-}
-
 /// A phase as [`INTENTS`]' `?2` has it.
 fn phase_no(phase: Option<Phase>) -> u8 {
     match phase {
