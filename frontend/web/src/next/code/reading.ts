@@ -6,20 +6,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as calls from '../api/calls'
 import type { FilePatch, LineDiff } from '../api/types'
-import { rowsOf, type Row } from './rows'
+import { viewOf, type FileView, type Parse } from './rows'
 
 export interface Reading {
-  /** The first page: where it was read between, the line's commits, every changed path. */
+  /** The first page: where it was read between, the line's commits, every changed path, the reading's position. */
   first: LineDiff
-  /** The files read so far, in the reading's order. */
+  /** The files read so far, in the reading's order, and each as its patch gives it. */
   files: FilePatch[]
-  rows: Row[]
-  /** The row of each file's head, by its place in the reading. */
-  heads: number[]
+  views: FileView[]
   /** Where the next page goes on from; none at the end. */
   next?: string
   /** When the first page came. */
   at: number
+  /** diff2html's reading of a patch, loaded with the first page. */
+  parse: Parse
 }
 
 export interface ReadingState {
@@ -30,11 +30,6 @@ export interface ReadingState {
   paging: boolean
   /** The last next page's failure: what was read stays. */
   moreError?: unknown
-}
-
-const headsOf = (rows: Row[], from: number, heads: number[] = []) => {
-  rows.forEach((r, k) => r.kind === 'file' && (heads[r.file] = from + k))
-  return heads
 }
 
 /** The reading of `line` (or of its one `commit`), read again whenever `asked` changes. */
@@ -54,8 +49,8 @@ export function useReading(line: string, commit: string | undefined, asked: numb
       try {
         const [first, { parse }] = await Promise.all([calls.lineDiff(line, { commit }), import('diff2html')])
         if (!alive) return
-        const rows = rowsOf(first.files.items, 0, parse)
-        setState({ of, paging: false, reading: { first, files: first.files.items, rows, heads: headsOf(rows, 0), next: first.files.next, at: Date.now() } })
+        const views = first.files.items.map(f => viewOf(f, parse))
+        setState({ of, paging: false, reading: { first, files: first.files.items, views, next: first.files.next, at: Date.now(), parse } })
       } catch (error) {
         if (alive) setState({ of, paging: false, error })
       }
@@ -74,12 +69,12 @@ export function useReading(line: string, commit: string | undefined, asked: numb
     setState(s => ({ ...s, paging: true, moreError: undefined }))
     void (async () => {
       try {
-        const [page, { parse }] = await Promise.all([calls.lineDiff(line, { commit, after: r.next }), import('diff2html')])
+        const page = await calls.lineDiff(line, { commit, after: r.next })
         if (current.current !== of) return
-        const rows = rowsOf(page.files.items, r.files.length, parse)
+        const views = page.files.items.map(f => viewOf(f, r.parse))
         setState(s => {
           const was = s.reading!
-          return { of, paging: false, reading: { ...was, files: [...was.files, ...page.files.items], rows: [...was.rows, ...rows], heads: headsOf(rows, was.rows.length, [...was.heads]), next: page.files.next } }
+          return { of, paging: false, reading: { ...was, files: [...was.files, ...page.files.items], views: [...was.views, ...views], next: page.files.next } }
         })
       } catch (moreError) {
         if (current.current === of) setState(s => ({ ...s, paging: false, moreError }))

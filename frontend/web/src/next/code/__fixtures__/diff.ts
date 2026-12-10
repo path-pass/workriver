@@ -6,6 +6,7 @@
 // writes it.
 import type { FilePatch, LineDiff } from '../../api/types'
 import route from './route.json'
+import whole from './whole.json'
 
 export const ROUTE = route as { paths: { path: string; status: string }[]; files: { items: FilePatch[] } }
 
@@ -30,3 +31,23 @@ export const SECOND: LineDiff = { line: 'l1', from: FORK, to: C2, files: { items
 
 /** One commit's (`?commit=`): its own files, the line's commits beside them. */
 export const ONE: LineDiff = { ...WHOLE, commit: C1, paths: [{ path: 'a.txt', status: 'M' }], files: { items: [file('a.txt')] } }
+
+/**
+ * The route's answers for files shown whole (`whole.json`, written and checked by
+ * crates/workriver/tests/entry.rs `whole_files_through_the_route`): the first page's files
+ * (`files`) and each read whole (`whole`): `long.ts`, 60 lines changed at 2, 30 and 59;
+ * `wide.txt`, 500 lines changed at 2 and 480 (a gap of 471); `latin.txt`, whose hunk is text
+ * but not every line (never whole); `big.txt`, over the size limit of a text.
+ */
+export const WHOLE_FILES = whole as { files: FilePatch[]; whole: Record<'long.ts' | 'wide.txt' | 'latin.txt' | 'big.txt', FilePatch> }
+
+/** Its first page, as the route gives one: the reading's position names it (opaque to the page). */
+export const EXPANDING: LineDiff = {
+  line: 'l2',
+  from: FORK,
+  to: C2,
+  reading: 'a-reading',
+  commits: [],
+  paths: WHOLE_FILES.files.map(f => ({ path: f.path, status: f.status })),
+  files: { items: WHOLE_FILES.files },
+}

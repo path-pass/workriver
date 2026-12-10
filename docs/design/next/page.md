@@ -507,6 +507,20 @@ The present code view, reused for a line:
   the tree, is read up to a page at a time; the next page is read as the list nears its end.
   Every text of the repository (names, subjects, lines) is drawn as text nodes through
   `visible`.
+- **Lines not shown** (the user: «看单个文件；展开文件看上下文»): in a file changed in place,
+  a row between two hunks, above the first and below the last says how many lines it holds
+  ("21 lines not shown", "lines below not shown" while the file's end is not known) and
+  "show", which shows all of them; a gap of more than 200 lines also has "show 20" from
+  either end, the rest staying hidden and counted. The file's head has "changes | whole
+  file": the whole file is every line with the changes where they are, and "changes" gives
+  back what was shown. **One read per file**: the first "show" or "whole file" of a file
+  reads it whole in the reading's snapshot (14.1, `lines/{id}/whole`); every later one draws
+  more of what it holds, with no read. A file whose lines are not all text, or over the size
+  limit of a text, says so where its lines would be ("too large to show whole, or not all
+  text"); a failed read says why with "read again". Revealed lines have both numbers and are
+  picked, added and copied as a hunk's are; a pick may span a hunk and revealed lines, and
+  stays on its lines when more is shown. An added or deleted file is whole already: no gap,
+  no choice on its head.
 - **Read when shown** (R17), never on a change notice, on the stream's return or by a
   timer: the bar says when the reading was made ("read 14:02") and "read again" reads it
   afresh. (A "newer commits" line instead, which would need the line's head known without

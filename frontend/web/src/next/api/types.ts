@@ -441,5 +441,16 @@ export interface LineDiff {
   commits?: LineCommit[]
   more_commits?: boolean
   paths?: { path: string; status: string }[]
+  /** The first page's: where this reading is, for a file read whole in it (`lineWhole`). */
+  reading?: string
   files: { items: FilePatch[]; next?: string }
+}
+
+/** `GET /api/lines/{id}/whole`: one changed file of a reading with every line as context. */
+export interface LineWhole {
+  line: string
+  from: string
+  to: string
+  commit?: string
+  file: FilePatch
 }

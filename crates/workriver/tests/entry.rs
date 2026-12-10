@@ -2460,8 +2460,10 @@ fn a_file_is_read_whole_in_its_readings_snapshot() {
 }
 
 /// The route's whole-file answers the page's tests are fed (`whole.json` beside route.json):
-/// a file changed at its start and its end with lines between (the page's gaps and "show"),
-/// a file over the size limit of a text. Written again when `UPDATE_FIXTURES` is set.
+/// a file changed at its start, its middle and its end (the page's gaps and "show"), one whose
+/// gap is over 200 lines ("show 20"), one whose hunks are text but not every line (Latin-1 far
+/// from its change: shown in hunks, never whole), a file over the size limit of a text. Written
+/// again when `UPDATE_FIXTURES` is set.
 #[test]
 fn whole_files_through_the_route() {
     let (fx, s, user) = served();
@@ -2469,12 +2471,18 @@ fn whole_files_through_the_route() {
     std::fs::create_dir_all(&dir).unwrap();
     let lines = |changed: &[usize]| (1..=60).map(|k| if changed.contains(&k) { format!("let v{k} = {k} // now\n") } else { format!("let v{k} = {k}\n") }).collect::<String>();
     git(&dir, &["init", "-q", "-b", "main"]);
+    let wide = |changed: &[usize]| (1..=500).map(|k| if changed.contains(&k) { format!("{k} now\n") } else { format!("{k}\n") }).collect::<String>();
+    let latin = |first: &str| [format!("{first}\n").into_bytes(), (2..=40).flat_map(|k| if k == 30 { b"caf\xe9\n".to_vec() } else { format!("{k}\n").into_bytes() }).collect()].concat();
     std::fs::write(dir.join("long.ts"), lines(&[])).unwrap();
+    std::fs::write(dir.join("wide.txt"), wide(&[])).unwrap();
+    std::fs::write(dir.join("latin.txt"), latin("1")).unwrap();
     std::fs::write(dir.join("big.txt"), vec![b'a'; 512 * 1024 + 1]).unwrap();
     git(&dir, &["add", "-A"]);
     git(&dir, &["commit", "-q", "-m", "the base"]);
     git(&dir, &["switch", "-q", "-c", "feat/x"]);
     std::fs::write(dir.join("long.ts"), lines(&[2, 30, 59])).unwrap();
+    std::fs::write(dir.join("wide.txt"), wide(&[2, 480])).unwrap();
+    std::fs::write(dir.join("latin.txt"), latin("one")).unwrap();
     std::fs::write(dir.join("big.txt"), vec![b'b'; 512 * 1024 + 1]).unwrap();
     git(&dir, &["add", "-A"]);
     git(&dir, &["commit", "-q", "-m", "three lines"]);
@@ -2487,7 +2495,12 @@ fn whole_files_through_the_route() {
     assert!(patch(&long).contains("\n@@ -1,60 +1,60 @@\n"), "{long}");
     let big = read("big.txt");
     assert_eq!((big["omitted"].clone(), big.get("patch")), (json!(true), None));
-    let got = json!({"files": first["files"]["items"], "whole": {"long.ts": long, "big.txt": big}});
+    let latin = read("latin.txt");
+    assert_eq!((latin["omitted"].clone(), latin.get("patch")), (json!(true), None), "not every line is text: not whole");
+    let in_hunks = first["files"]["items"].as_array().unwrap().iter().find(|f| f["path"] == "latin.txt").unwrap().clone();
+    assert!(patch(&in_hunks).contains("+one\n"), "its hunk is text: {in_hunks}");
+    let wide = read("wide.txt");
+    let got = json!({"files": first["files"]["items"], "whole": {"long.ts": long, "wide.txt": wide, "latin.txt": latin, "big.txt": big}});
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../frontend/web/src/next/code/__fixtures__/whole.json");
     if std::env::var_os("UPDATE_FIXTURES").is_some() {
         std::fs::write(&file, format!("{}\n", serde_json::to_string_pretty(&got).unwrap())).unwrap();

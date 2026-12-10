@@ -16,6 +16,7 @@ import { useLive } from '../api/useLive'
 import type { Address } from '../app/address'
 import { FailedRead, Placeholder } from '../app/frames'
 import { DiffList } from './DiffList'
+import { useExpand } from './expand'
 import { useReading } from './reading'
 import { useCodeText } from './text'
 import { FileTree } from './FileTree'
@@ -47,6 +48,7 @@ function LineCode({ line, lines, names, pick }: { line: Line; lines: Line[]; nam
   const [asked, setAsked] = useState(0)
   const state = useReading(line.id, commit, asked)
   const r = state.reading
+  const code = useExpand(line.id, commit, r)
   // The line's commits as last listed: kept while another reading of the line is on its way.
   const [commits, setCommits] = useState<{ items: LineCommit[]; more: boolean } | null>(null)
   useEffect(() => {
@@ -61,10 +63,10 @@ function LineCode({ line, lines, names, pick }: { line: Line; lines: Line[]; nam
   useEffect(() => {
     if (wanted === null || !r) return
     if (wanted < r.files.length) {
-      list.current?.scrollToIndex({ index: r.heads[wanted]!, align: 'start' })
+      list.current?.scrollToIndex({ index: code.heads[wanted]!, align: 'start' })
       setWanted(null)
     } else if (!state.paging && state.moreError === undefined && r.next) state.more()
-  }, [wanted, r, state])
+  }, [wanted, r, state, code.heads])
 
   const toTree = (shown: boolean) => {
     setTreeShown(shown)
@@ -130,7 +132,7 @@ function LineCode({ line, lines, names, pick }: { line: Line; lines: Line[]; nam
               />
             </aside>
           )}
-          <DiffList ref={list} state={state} />
+          <DiffList ref={list} state={state} code={code} />
         </div>
       )}
     </div>

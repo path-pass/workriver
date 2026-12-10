@@ -2,7 +2,7 @@
 // services.md 4.3). One POST per act of the user, naming the exact target.
 import { http, type Receipt } from './client'
 import { withQuery } from './pages'
-import type { Agent, ChatPage, Intent, IntentParts, LineDiff, Listed, Machine, Message, Model, Names, OutputItem, OutputPage, Processes, Project, Repository, Resolved, SessionInfo, Source, Sweep, Task, TaskDetail, WaitingItem } from './types'
+import type { Agent, ChatPage, Intent, IntentParts, LineDiff, LineWhole, Listed, Machine, Message, Model, Names, OutputItem, OutputPage, Processes, Project, Repository, Resolved, SessionInfo, Source, Sweep, Task, TaskDetail, WaitingItem } from './types'
 
 const enc = encodeURIComponent
 
@@ -67,6 +67,7 @@ export const agentProcesses = (agent: string) => http().get<Processes>(`/api/age
 
 /** A line's diff (R17): its change against its base, or one `commit`'s; on from a page's `after` (`files.next`). */
 export const lineDiff = (line: string, way: { commit?: string; after?: string } = {}) => http().get<LineDiff>(withQuery(`/api/lines/${enc(line)}/diff`, way))
+export const lineWhole = (line: string, way: { commit?: string; reading: string; path: string }) => http().get<LineWhole>(withQuery(`/api/lines/${enc(line)}/whole`, way))
 
 export const machines = () => http().get<{ items: Machine[]; this: string }>('/api/machines')
 

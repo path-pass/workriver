@@ -12,7 +12,7 @@ import { Live } from '../api/live'
 import type { IntentParts, LineDiff, Line } from '../api/types'
 import { LiveContext } from '../api/useLive'
 import { OpenBox, OpenBoxContext } from '../chat/openBox'
-import { C1, FIRST, ONE, SECOND, WHOLE } from './__fixtures__/diff'
+import { C1, EXPANDING, FIRST, ONE, SECOND, WHOLE, WHOLE_FILES } from './__fixtures__/diff'
 import { CodeView } from './View'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -20,12 +20,19 @@ import { CodeView } from './View'
 const svc = vi.hoisted(() => ({
   reads: [] as { line: string; commit?: string; after?: string }[],
   answer: (_: { line: string; commit?: string; after?: string }): Promise<unknown> => Promise.resolve(undefined),
+  wholes: [] as { line: string; commit?: string; reading: string; path: string }[],
+  whole: (_: { path: string }): Promise<unknown> => Promise.resolve(undefined),
 }))
 vi.mock('../api/calls', () => ({
   lineDiff: (line: string, way: { commit?: string; after?: string } = {}) => {
     const asked = { line, ...way }
     svc.reads.push(asked)
     return svc.answer(asked)
+  },
+  lineWhole: (line: string, way: { commit?: string; reading: string; path: string }) => {
+    const asked = { line, ...way }
+    svc.wholes.push(asked)
+    return svc.whole(asked)
   },
   project: async () => ({ project: { id: 'p' }, repositories: [{ id: 'r1', name: 'app' }] }),
 }))
@@ -45,6 +52,7 @@ beforeEach(() => {
   document.body.append(host)
   root = createRoot(host)
   svc.reads = []
+  svc.wholes = []
 })
 afterEach(() => {
   act(() => root.unmount())
@@ -107,7 +115,7 @@ describe('a reading', () => {
     const heads = $$('[data-diff-file]').map(h => h.getAttribute('data-diff-file'))
     expect(heads).toEqual(WHOLE.files.items.map(f => f.path))
     const head = (p: string) => $$('[data-diff-file]').find(h => h.getAttribute('data-diff-file') === p)!.textContent
-    expect(head('a.txt')).toBe('changeda.txt+2 −1')
+    expect(head('a.txt')).toBe('changeda.txt+2 −1changeswhole file')
     expect(head('big.txt')).toBe('addedbig.txt')
     expect(head('名 "q".txt')).toBe('added名 "q".txt+1 −0')
     expect($$('[data-note]').map(n => n.getAttribute('data-note'))).toEqual(['omitted', 'binary', 'noLines', 'noLines'])
@@ -292,5 +300,121 @@ describe('picked lines (5.2, 7.1)', () => {
     const item = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(b => b.textContent === 'Add the path to message')!
     await act(async () => item.click())
     expect(added).toEqual(['`名 "q".txt`'])
+  })
+})
+
+describe("lines not shown, and a file whole (5.2), fed the route's whole.json", () => {
+  const lineOf = (text: string) => $$('[data-line]').find(l => l.children[1]?.textContent === text)
+  /** The rows of the file at `path`, from its head to the next head. */
+  const fileRows = (path: string) => {
+    const rows = $$('[data-diff-list] [data-index]')
+    const at = rows.findIndex(r => r.querySelector(`[data-diff-file="${path}"]`))
+    const end = rows.findIndex((r, k) => k > at && r.querySelector('[data-diff-file]'))
+    return rows.slice(at, end < 0 ? undefined : end).map(r => r.firstElementChild!.firstElementChild as HTMLElement)
+  }
+  const gaps = (path: string) => fileRows(path).flatMap(r => [...r.querySelectorAll<HTMLElement>('[data-gap]')])
+  const click = (el: Element) => act(async () => (el as HTMLElement).click())
+  const button = (row: Element, which: string) => row.querySelector<HTMLButtonElement>(`[data-show="${which}"]`)!
+  const reading = async () => {
+    svc.answer = () => Promise.resolve(EXPANDING)
+    svc.whole = a => Promise.resolve({ line: 'l2', from: EXPANDING.from, to: EXPANDING.to, file: WHOLE_FILES.whole[a.path as keyof typeof WHOLE_FILES.whole] })
+    await show(LINES, 2000)
+    await settle()
+  }
+
+  it('between hunks: how many lines are not shown and "show"; below the last, "lines below"; none above a hunk at line 1; nothing read', async () => {
+    await reading()
+    expect(gaps('long.ts').map(g => [g.getAttribute('data-gap'), g.textContent])).toEqual([
+      ['1', '21 lines not shown·show'],
+      ['2', '22 lines not shown·show'],
+      ['3', 'Lines below not shown·show'],
+    ])
+    expect(svc.wholes).toEqual([])
+  })
+
+  it('the first "show" reads the file whole once, in the reading, and shows that gap with both numbers; every later "show" reads nothing', async () => {
+    await reading()
+    await click(button(gaps('long.ts')[0]!, 'all'))
+    await settle()
+    expect(svc.wholes).toEqual([{ line: 'l2', reading: 'a-reading', path: 'long.ts' }])
+    expect(lineOf('let v6 = 6')!.textContent).toBe('66 let v6 = 6')
+    // The gap's button went: the first line it showed has the focus, and is the diff's tab stop.
+    expect(document.activeElement).toBe(lineOf('let v6 = 6')!.querySelector('[data-gutter]'))
+    expect(lineOf('let v26 = 26')).toBeDefined()
+    expect(gaps('long.ts').map(g => g.getAttribute('data-gap'))).toEqual(['2'])
+    await click(button(gaps('long.ts')[0]!, 'all'))
+    await settle()
+    expect(gaps('long.ts')).toEqual([])
+    expect(lineOf('let v60 = 60')).toBeDefined()
+    expect(svc.wholes.length).toBe(1)
+  })
+
+  it('a gap over 200 lines: "show 20" from either end as well, each keeping the rest hidden, counted', async () => {
+    await reading()
+    const gap = () => gaps('wide.txt')[0]!
+    expect(gap().getAttribute('data-hidden')).toBe('471')
+    expect([button(gap(), 'top').getAttribute('aria-label'), button(gap(), 'bottom').getAttribute('aria-label')]).toEqual(['Show the next 20 lines', 'Show the 20 lines before'])
+    await click(button(gap(), 'top'))
+    await settle()
+    expect(gap().getAttribute('data-hidden')).toBe('451')
+    expect([lineOf('6'), lineOf('25'), lineOf('26')].map(l => l !== undefined)).toEqual([true, true, false])
+    await click(button(gap(), 'bottom'))
+    expect(gap().getAttribute('data-hidden')).toBe('431')
+    expect([lineOf('457'), lineOf('476'), lineOf('456')].map(l => l !== undefined)).toEqual([true, true, false])
+    expect(svc.wholes.length).toBe(1)
+  })
+
+  it('"whole file" on the head: every line, the changes where they are, no gap; "changes" gives back what was shown', async () => {
+    await reading()
+    const head = () => fileRows('long.ts')[0]!
+    expect(head().querySelector('[data-whole="false"]')!.getAttribute('aria-pressed')).toBe('true')
+    await click(head().querySelector('[data-whole="true"]')!)
+    await settle()
+    expect(fileRows('long.ts').filter(r => r.hasAttribute('data-line')).length).toBe(63)
+    expect(gaps('long.ts')).toEqual([])
+    await click(head().querySelector('[data-whole="false"]')!)
+    expect(gaps('long.ts').map(g => g.getAttribute('data-gap'))).toEqual(['1', '2'])
+    // An added file is its whole already: no choice on its head.
+    expect(fileRows('big.txt')[0]!.querySelector('[data-whole]')).toBeNull()
+  })
+
+  it('a file whose lines are not all text is not shown whole, and says so where its lines would be', async () => {
+    await reading()
+    await click(button(gaps('latin.txt')[0]!, 'all'))
+    await settle()
+    expect(gaps('latin.txt').map(g => g.textContent)).toEqual(['Too large to show whole, or not all text.'])
+  })
+
+  it('a pick spans a hunk and the lines shown below it, and stays on its lines when more is shown or the file is shown whole', async () => {
+    box.open(() => {})
+    await reading()
+    await click(button(gaps('long.ts')[0]!, 'all'))
+    await settle()
+    const press = (text: string, shift = false) =>
+      act(async () => void lineOf(text)!.querySelector('[data-gutter]')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, shiftKey: shift })))
+    await press('let v4 = 4')
+    await press('let v8 = 8', true)
+    const picked = () => $$('[data-picked]').map(l => l.children[1]!.textContent)
+    const five = ['let v4 = 4', 'let v5 = 5', 'let v6 = 6', 'let v7 = 7', 'let v8 = 8']
+    expect(picked()).toEqual(five)
+    await click(button(gaps('long.ts')[0]!, 'all'))
+    expect(picked()).toEqual(five)
+    await click(fileRows('long.ts')[0]!.querySelector('[data-whole="true"]')!)
+    expect(picked()).toEqual(five)
+  })
+
+  it('a whole read that fails: its refusal in place and "read again", which reads it again', async () => {
+    await reading()
+    svc.whole = () => Promise.reject(new Refused(404, { kind: 'missing', code: 'diff.not_changed', params: { path: 'long.ts' }, message: 'not changed' }))
+    await click(button(gaps('long.ts')[0]!, 'all'))
+    await settle()
+    const failed = gaps('long.ts')[0]!
+    expect(failed.getAttribute('role')).toBe('alert')
+    expect(failed.textContent).toBe('That file is not one of this reading’s changed files.read again')
+    svc.whole = a => Promise.resolve({ file: WHOLE_FILES.whole[a.path as keyof typeof WHOLE_FILES.whole] })
+    await click(failed.querySelector('button')!)
+    await settle()
+    expect(svc.wholes.length).toBe(2)
+    expect(lineOf('let v6 = 6')).toBeDefined()
   })
 })

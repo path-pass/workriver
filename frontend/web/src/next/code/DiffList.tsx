@@ -1,6 +1,7 @@
 // The diff of a reading (page.md 5.2), as one windowed list of rows (react-virtuoso, as the
 // conversation and an output are): each file's head, a mode it changed or why it has no lines,
-// its hunks' heads and lines with both numbers. **Every row is one line of text of one height
+// its hunks' heads and lines with both numbers, and between them the lines not shown, which
+// "show" reveals (expand.ts). **Every row is one line of text of one height
 // (`ROW_PX`), never wrapped**: a long line scrolls the list sideways, the list as wide as its
 // widest line. So the height is known, not guessed: `fixedItemHeight`, no measuring and no
 // `defaultItemHeight`. The next page is read when the list nears its end. Every text of the
@@ -10,8 +11,9 @@
 // diff is one tab stop among them (the last one moved to, else the first line shown); the
 // arrows move between lines, Enter or Space picks, Shift with either extends, Esc clears, and
 // the pick's buttons are the next tab stops after its last line's.
-import { forwardRef, memo, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
+import { forwardRef, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso'
+import { ChevronDown, ChevronUp } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { visible } from '@/content/visible'
 import { Button } from '@/ui/primitives/button'
@@ -21,9 +23,10 @@ import { useOpenBox } from '../chat/openBox'
 import { MARK_TONE, TINT } from '../lib/diffTone'
 import type { FilePatch } from '../api/types'
 import type { ReadingState } from './reading'
+import { LONG_GAP, STEP, type Expand } from './expand'
 import { linesText } from './pick'
 import { usePick } from './picking'
-import { TAB, widest, type Row } from './rows'
+import { lineKey, TAB, widest, type Row } from './rows'
 import { useCodeText } from './text'
 
 /** One row's height: one line of 12 px monospace at a line height of 20 px. */
@@ -39,8 +42,11 @@ function digits(rows: readonly Row[]): number {
   return Math.max(3, String(most).length)
 }
 
-const FileHead = memo(function FileHead({ f }: { f: FilePatch }) {
+/** A file's head: its state, its path, its counts; for a file changed in place, "changes | whole file". */
+function FileHead({ f, file, code }: { f: FilePatch; file: number; code: Expand }) {
   const { t, num } = useCodeText()
+  const gaps = code.views[file]!.gaps
+  const whole = code.shown[file]?.whole ?? false
   const known = ['A', 'M', 'D', 'T'].includes(f.status)
   return (
     <div className="sticky left-0 flex h-full w-fit max-w-full items-center gap-2 px-2" data-diff-file={f.path}>
@@ -51,9 +57,58 @@ const FileHead = memo(function FileHead({ f }: { f: FilePatch }) {
           <span className="text-[color:var(--add)]">+{num(f.add)}</span> <span className="text-[color:var(--del)]">−{num(f.del)}</span>
         </span>
       )}
+      {gaps && (
+        <span className="flex flex-none items-center gap-0.5" role="group" aria-label={t('view')}>
+          {([false, true] as const).map(on => (
+            <Button key={String(on)} variant="ghost" size="xs" className="h-4 rounded-sm px-1 aria-pressed:bg-surface aria-pressed:text-ink" aria-pressed={whole === on} onClick={() => code.whole(file, on)} data-whole={on}>
+              {t(on ? 'wholeFile' : 'changes')}
+            </Button>
+          ))}
+        </span>
+      )}
     </div>
   )
-})
+}
+
+/** Lines not shown: how many, and "show" (and "show 20" from either end of a long gap); or the whole file on its way, failed, or too large. */
+function GapRow({ row, code, shown }: { row: Extract<Row, { kind: 'gap' }>; code: Expand; shown: () => void }) {
+  const { t, num } = useCodeText()
+  const words = useRefusalWords()
+  const read = code.wholes[row.file]
+  const band = 'sticky left-0 flex h-full w-fit items-center gap-2 pl-[calc(var(--ln)*2+3ch)] pr-2 text-xs text-ink-2'
+  if (read?.state === 'failed')
+    return (
+      <div role="alert" className={band} data-gap={row.gap}>
+        <span>{words(read.error)}</span>
+        <Button size="xs" variant="outline" className="h-4 px-1" onClick={() => code.retry(row.file)}>{t('readAgain')}</Button>
+      </div>
+    )
+  if (read?.state === 'reading') return <p className={band} data-gap={row.gap}>{t('readingWhole')}</p>
+  if (read?.state === 'read' && read.whole === null) return <p className={band} data-gap={row.gap}>{t('tooLarge')}</p>
+  const go = (how: 'all' | 'top' | 'bottom') => () => {
+    if (how === 'all') shown()
+    code.show(row.file, row.gap, how)
+  }
+  return (
+    <p className={band} data-gap={row.gap} data-hidden={row.hidden ?? undefined}>
+      <span>{row.hidden === null ? t('gapBelow') : t('gap', { count: row.hidden })}</span>
+      <span aria-hidden>·</span>
+      <Button variant="ghost" size="xs" className="h-4 rounded-sm px-1" onClick={go('all')} data-show="all">{t('show')}</Button>
+      {row.hidden !== null && row.hidden > LONG_GAP && (
+        <>
+          <Button variant="ghost" size="xs" className="h-4 rounded-sm px-1" aria-label={t('showDown')} onClick={go('top')} data-show="top">
+            <ChevronDown aria-hidden size={12} />
+            {num(STEP)}
+          </Button>
+          <Button variant="ghost" size="xs" className="h-4 rounded-sm px-1" aria-label={t('showUp')} onClick={go('bottom')} data-show="bottom">
+            <ChevronUp aria-hidden size={12} />
+            {num(STEP)}
+          </Button>
+        </>
+      )}
+    </p>
+  )
+}
 
 /** The pick's two buttons, at the right end of its last line, kept in view when the diff scrolls sideways. */
 function PickActions({ text, done }: { text: string; done: () => void }) {
@@ -85,13 +140,19 @@ interface Picking {
   done: () => void
 }
 
-function RowView({ row, files, picking }: { row: Row; files: readonly FilePatch[]; picking: Picking }) {
+function RowView({ row, files, code, picking, shown }: { row: Row; files: readonly FilePatch[]; code: Expand; picking: Picking; shown: () => void }) {
   const { t } = useCodeText()
   switch (row.kind) {
     case 'file':
       return (
         <div className="h-full border-t border-line bg-sunken text-xs">
-          <FileHead f={files[row.file]!} />
+          <FileHead f={files[row.file]!} file={row.file} code={code} />
+        </div>
+      )
+    case 'gap':
+      return (
+        <div className="h-full bg-sunken/40">
+          <GapRow row={row} code={code} shown={shown} />
         </div>
       )
     case 'mode':
@@ -153,21 +214,23 @@ type Context = ReadingState & { more: () => void }
 /** The list's parts, made once (react-virtuoso keeps them by identity), given the reading as their context. */
 const PARTS = { Footer: ({ context }: { context: Context }) => <Foot state={context} /> }
 
-export const DiffList = forwardRef<VirtuosoHandle, { state: ReadingState & { more: () => void } }>(function DiffList({ state }, ref) {
+export const DiffList = forwardRef<VirtuosoHandle, { state: ReadingState & { more: () => void }; code: Expand }>(function DiffList({ state, code }, ref) {
   const { t } = useCodeText()
   const r = state.reading!
-  const width = `calc(${widest(r.rows)}ch + ${digits(r.rows)}ch * 2 + 5ch)`
-  const pick = usePick(r.rows)
+  const rows = code.rows
+  const width = `calc(${widest(rows)}ch + ${digits(rows)}ch * 2 + 5ch)`
+  const pick = usePick(rows, r.first)
   const list = useRef<VirtuosoHandle>(null)
   useImperativeHandle(ref, () => list.current!, [])
   const box = useRef<HTMLDivElement>(null)
-  const first = useMemo(() => r.rows.findIndex(x => x.kind === 'line'), [r.rows])
+  const first = useMemo(() => rows.findIndex(x => x.kind === 'line'), [rows])
   const [stop, setStop] = useState<number | null>(null)
-  const tab = stop ?? first
+  // A stop whose row is no longer a line (rows shown or hidden above it): the first line is.
+  const tab = stop !== null && rows[stop]?.kind === 'line' ? stop : first
   const focusing = useRef<number | null>(null)
   /** The next line from row `k` the way `by` goes, or none. */
   const lineFrom = (k: number, by: 1 | -1) => {
-    for (let n = k + by; n >= 0 && n < r.rows.length; n += by) if (r.rows[n]!.kind === 'line') return n
+    for (let n = k + by; n >= 0 && n < rows.length; n += by) if (rows[n]!.kind === 'line') return n
     return null
   }
   const key = (k: number) => (e: KeyboardEvent) => {
@@ -189,18 +252,19 @@ export const DiffList = forwardRef<VirtuosoHandle, { state: ReadingState & { mor
   }
   const words = pick.last === null ? undefined : linesText(r.files[pick.file!]!.path, pick.lines(), t('removed'))
   return (
-    <div ref={box} className="min-h-0 min-w-0 flex-1" style={{ '--ln': `${digits(r.rows)}ch`, '--w': width, tabSize: TAB } as CSSProperties} data-diff-list="" data-rows={r.rows.length} role="region" aria-label={t('diff')}>
+    <div ref={box} className="min-h-0 min-w-0 flex-1" style={{ '--ln': `${digits(rows)}ch`, '--w': width, tabSize: TAB } as CSSProperties} data-diff-list="" data-rows={rows.length} role="region" aria-label={t('diff')}>
       <Virtuoso
         ref={list}
         style={{ height: '100%' }}
-        data={r.rows}
+        data={rows}
         fixedItemHeight={ROW_PX}
-        computeItemKey={(k, row) => `${row.file}:${row.kind}:${k}`}
+        // A line and a gap keep their key when rows are shown around them (a gap's button keeps the focus).
+        computeItemKey={(k, row) => (row.kind === 'line' ? `l${lineKey(row)}` : row.kind === 'gap' ? `g${row.file}:${row.gap}` : `${row.file}:${row.kind}:${k}`)}
         endReached={() => state.more()}
         // The tab stop scrolled away while the diff has no focus: the first line shown is it.
         rangeChanged={({ startIndex, endIndex }) => {
           if ((tab >= startIndex && tab <= endIndex) || box.current?.contains(document.activeElement)) return
-          const n = r.rows[startIndex]?.kind === 'line' ? startIndex : lineFrom(startIndex, 1)
+          const n = rows[startIndex]?.kind === 'line' ? startIndex : lineFrom(startIndex, 1)
           if (n !== null && n <= endIndex) setStop(n)
         }}
         itemContent={(k, row) => (
@@ -208,6 +272,12 @@ export const DiffList = forwardRef<VirtuosoHandle, { state: ReadingState & { mor
             <RowView
               row={row}
               files={r.files}
+              code={code}
+              // "Show" all of a gap: its first line takes the focus when it is drawn, as the gap's button goes.
+              shown={() => {
+                focusing.current = k
+                setStop(k)
+              }}
               picking={{
                 picked: pick.isPicked(k),
                 tab: k === tab,

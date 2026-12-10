@@ -1,47 +1,88 @@
 import { parse } from 'diff2html'
 import { describe, expect, it } from 'vitest'
-import { file, ROUTE } from './__fixtures__/diff'
-import { fileRows, rowsOf, widest, type Row } from './rows'
+import { file, ROUTE, WHOLE_FILES } from './__fixtures__/diff'
+import { fileRows, viewOf, wholeOf, widest, type Row, type Shown } from './rows'
 
 const shown = (rows: Row[]) =>
-  rows.slice(1).map(r => (r.kind === 'line' ? `${r.type} ${r.text} ${r.old} ${r.new}` : r.kind === 'hunk' ? r.text : r.kind === 'mode' ? `mode ${r.from} ${r.to}` : r.kind === 'note' ? r.note : r.kind))
+  rows.slice(1).map(r =>
+    r.kind === 'line' ? `${r.type} ${r.text} ${r.old} ${r.new}` : r.kind === 'hunk' ? r.text : r.kind === 'mode' ? `mode ${r.from} ${r.to}` : r.kind === 'note' ? r.note : r.kind === 'gap' ? `gap ${r.gap} ${r.hidden}` : r.kind,
+  )
+const rowsOf = (path: string, s?: Shown, whole: ReturnType<typeof wholeOf> = null) => fileRows(viewOf(file(path), parse), 0, s, whole)
 
 describe('a file’s rows, from git’s patch as the route gives it (page.md 5.2)', () => {
   it('a changed file: its head, git’s hunk head, each line with its numbers on both sides', () => {
-    expect(fileRows(file('a.txt'), 0, parse)[0]).toEqual({ kind: 'file', file: 0 })
-    expect(shown(fileRows(file('a.txt'), 0, parse))).toEqual(['@@ -1,3 +1,4 @@', 'context 1 1 1', 'delete 2 2 null', 'insert two null 2', 'context 3 3 3', 'insert 4 null 4'])
+    expect(rowsOf('a.txt')[0]).toEqual({ kind: 'file', file: 0 })
+    expect(shown(rowsOf('a.txt'))).toEqual(['@@ -1,3 +1,4 @@', 'context 1 1 1', 'delete 2 2 null', 'insert two null 2', 'context 3 3 3', 'insert 4 null 4', 'gap 1 null'])
   })
 
-  it('an added, a deleted and a moved file (no renames: a delete and an add)', () => {
-    expect(shown(fileRows(file('new.txt'), 0, parse))).toEqual(['@@ -0,0 +1 @@', 'insert same null 1'])
-    expect(shown(fileRows(file('old.txt'), 0, parse))).toEqual(['@@ -1 +0,0 @@', 'delete same 1 null'])
-    expect(shown(fileRows(file('gone.txt'), 0, parse))).toEqual(['@@ -1 +0,0 @@', 'delete bye 1 null'])
-    expect(shown(fileRows(file('now.txt'), 0, parse))).toEqual(['@@ -0,0 +1,2 @@', 'insert a null 1', 'insert c null 2'])
+  it('an added, a deleted and a moved file (no renames: a delete and an add) have no gaps', () => {
+    expect(shown(rowsOf('new.txt'))).toEqual(['@@ -0,0 +1 @@', 'insert same null 1'])
+    expect(shown(rowsOf('old.txt'))).toEqual(['@@ -1 +0,0 @@', 'delete same 1 null'])
+    expect(shown(rowsOf('gone.txt'))).toEqual(['@@ -1 +0,0 @@', 'delete bye 1 null'])
+    expect(shown(rowsOf('now.txt'))).toEqual(['@@ -0,0 +1,2 @@', 'insert a null 1', 'insert c null 2'])
   })
 
   it('a mode changed alone, a binary file, an empty file, one not read: no lines, and why', () => {
-    expect(shown(fileRows(file('run.sh'), 0, parse))).toEqual(['mode 100644 100755', 'noLines'])
-    expect(shown(fileRows(file('bin.dat'), 0, parse))).toEqual(['binary'])
-    expect(shown(fileRows(file('empty.txt'), 0, parse))).toEqual(['noLines'])
-    expect(shown(fileRows(file('big.txt'), 0, parse))).toEqual(['omitted'])
+    expect(shown(rowsOf('run.sh'))).toEqual(['mode 100644 100755', 'noLines'])
+    expect(shown(rowsOf('bin.dat'))).toEqual(['binary'])
+    expect(shown(rowsOf('empty.txt'))).toEqual(['noLines'])
+    expect(shown(rowsOf('big.txt'))).toEqual(['omitted'])
   })
 
   it('no newline at the end: the lines, without git’s line about it; a submodule’s pointer as its line', () => {
-    expect(shown(fileRows(file('n.txt'), 0, parse))).toEqual(['@@ -1 +1 @@', 'delete x 1 null', 'insert y null 1'])
-    expect(shown(fileRows(file('sub'), 0, parse))).toEqual(['@@ -0,0 +1 @@', `insert Subproject commit ${'1'.repeat(40)} null 1`])
+    expect(shown(rowsOf('n.txt'))).toEqual(['@@ -1 +1 @@', 'delete x 1 null', 'insert y null 1', 'gap 1 null'])
+    expect(shown(rowsOf('sub'))).toEqual(['@@ -0,0 +1 @@', `insert Subproject commit ${'1'.repeat(40)} null 1`])
   })
 
   it('a quoted name and a direction mark are the patch’s text, kept as they are for drawing', () => {
-    expect(shown(fileRows(file('名 "q".txt'), 0, parse))).toEqual(['@@ -0,0 +1 @@', 'insert q null 1'])
-    expect(shown(fileRows(file('bidi.txt'), 0, parse))).toEqual(['@@ -0,0 +1 @@', 'insert x‮y null 1'])
+    expect(shown(rowsOf('名 "q".txt'))).toEqual(['@@ -0,0 +1 @@', 'insert q null 1'])
+    expect(shown(rowsOf('bidi.txt'))).toEqual(['@@ -0,0 +1 @@', 'insert x‮y null 1'])
   })
 
-  it('a page’s files are numbered on from the files read before it; every file of the route is drawn', () => {
-    const rows = rowsOf(ROUTE.files.items.slice(1), 1, parse)
-    expect(new Set(rows.map(r => r.file))).toEqual(new Set(ROUTE.files.items.slice(1).map((_, k) => k + 1)))
+  it('every file of the route has rows', () => {
+    for (const f of ROUTE.files.items) expect(fileRows(viewOf(f, parse), 3, undefined, null).every(r => r.file === 3)).toBe(true)
   })
 
   it('the widest line counts a tab to the next stop of 4', () => {
     expect(widest([{ kind: 'line', file: 0, type: 'insert', text: '\tab', old: null, new: 1 }])).toBe(6)
+  })
+})
+
+describe('the lines not shown, and the file whole (the route’s whole.json)', () => {
+  const long = viewOf(WHOLE_FILES.files.find(f => f.path === 'long.ts')!, parse)
+  const whole = wholeOf(WHOLE_FILES.whole['long.ts'], parse)!
+  const gaps = (rows: Row[]) => rows.filter(r => r.kind === 'gap').map(r => r.kind === 'gap' && [r.gap, r.hidden])
+  const lines = (rows: Row[]) => rows.filter(r => r.kind === 'line') as Extract<Row, { kind: 'line' }>[]
+
+  it('before the file is read whole: a gap between each two hunks with its count, and one below the last whose count is not known; none above a hunk at the top', () => {
+    expect(long.hunks.map(h => h.header.slice(0, h.header.indexOf(' @@') + 3))).toEqual(['@@ -1,5 +1,5 @@', '@@ -27,7 +27,7 @@', '@@ -56,5 +56,5 @@'])
+    expect(gaps(fileRows(long, 0, undefined, null))).toEqual([[1, 21], [2, 22], [3, null]])
+  })
+
+  it('read whole: a gap shown all is its context lines with both numbers; the end of the file is known, and nothing is below the last hunk', () => {
+    const rows = fileRows(long, 0, { whole: false, gaps: { 1: { top: Infinity, bottom: 0 } } }, whole)
+    expect(gaps(rows)).toEqual([[2, 22]])
+    const shownLines = lines(rows).filter(l => l.old! >= 6 && l.old! <= 26)
+    expect(shownLines.map(l => [l.type, l.old, l.new, l.text])).toEqual(Array.from({ length: 21 }, (_, k) => ['context', 6 + k, 6 + k, `let v${6 + k} = ${6 + k}`]))
+  })
+
+  it('a gap shown from both ends keeps the rest hidden between, counted', () => {
+    const rows = fileRows(long, 0, { whole: false, gaps: { 2: { top: 5, bottom: 5 } } }, whole)
+    const at = rows.findIndex(r => r.kind === 'gap' && r.gap === 2)
+    expect(rows[at]).toEqual({ kind: 'gap', file: 0, gap: 2, hidden: 12 })
+    expect([rows[at - 1], rows[at + 1]].map(r => r!.kind === 'line' && r!.old)).toEqual([38, 51])
+  })
+
+  it('the whole file: every line, the changes marked where they are, no gap; asked before it is read, one row says it is coming', () => {
+    const rows = fileRows(long, 0, { whole: true, gaps: {} }, whole)
+    expect(lines(rows).length).toBe(63)
+    expect(lines(rows).filter(l => l.type !== 'context').map(l => [l.type, l.old, l.new])).toEqual([
+      ['delete', 2, null], ['insert', null, 2], ['delete', 30, null], ['insert', null, 30], ['delete', 59, null], ['insert', null, 59],
+    ])
+    expect(shown(fileRows(long, 0, { whole: true, gaps: {} }, null))).toEqual(['gap -1 null'])
+  })
+
+  it('a file over the size limit of a text is not read whole', () => {
+    expect(wholeOf(WHOLE_FILES.whole['big.txt'], parse)).toBeNull()
   })
 })
