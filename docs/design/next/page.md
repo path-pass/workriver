@@ -515,7 +515,12 @@ name; each a line: the agent's mark, its name, its role (teamlead, worker, blind
 its state in words, **its start number** (`agent.generation`, the count of its starts; decision 186), and its actions. On hover or focus: its harness, the model asked and
 what it really runs (`runs_model`, `runs_version`; "not reported"), the session mode it
 reports when it reports one (`runs_mode`), since
-when. "copy id". A click shows its output beside the list.
+when. "copy id". A click shows its output beside the list. **As built (P5)**: the facts are
+the name's hint, on hover and on keyboard focus, beside a "copy id" button on the line (the
+manager's decision F); the service gives no `runs_mode` yet, so none is drawn. The closed
+agents are folded under the live ones and read only when unfolded (decision A); an agent the
+address names that neither list holds (one closed while its output was open) is read alone,
+so its output stays open.
 
 **The line's state, the first row that holds** (data.md `agent.state`; sidecar.md 2.6,
 2.7, 6.1, 6.4):
@@ -597,7 +602,9 @@ the message's own place are how it shows.
   the output view where the live list is read). The machine's leftovers (6.2) follow the
   same rule. The button lists the processes the read found (pid, started, command, how
   tied) and asks once; it is a sweep of those that carry a marker. After it on rows 1 to
-  3, the agent is `closed` and stays so; row 6 applies.
+  3, the agent is `closed` and stays so; row 6 applies. **As built (P5)**: the button on the
+  line, and the leftovers' sentence, open the agent's output, where the list is read and
+  "end these N" asks once with it; each process then says its word from the sweep's receipt.
 - **Processes without a readable marker** (sidecar.md 6.1 step 7: after decision 93 the
   ordinary case on macOS, the tool shell): listed with "workriver cannot end this one: end
   it by hand (pid 48230)", and not part of any sweep. The button counts only those it can
@@ -612,7 +619,7 @@ the message's own place are how it shows.
 
 **The output** (R13), beside the list, for the agent picked:
 
-- At its top, above the record and drawn by the page: the agent's task (its chip) or "no task"; the waiting list, folded to its
+- At its top, above the record and drawn by the page: the agent's task (its chip) or "no task" (the manager's decision E: a blind worker's one task whatever its state; else the intent's task whose agent it is, `doing`; else "no task"); the waiting list, folded to its
   count (above); and, read when the view opens and by "read again" (never polled), its
   processes: pid, started, command, how found, read from its machine; while that machine is
   cut off, "the machine is cut off" in their place ([services.md](services.md) 6.4).
@@ -627,9 +634,9 @@ the message's own place are how it shows.
   | `prompt` | "prompt", its text folded to its first lines, and the message it came from (a link) |
   | `message`, `delta` | The agent's text as Markdown, as it wrote it: a full id stays a full id, never a chip (section 3.4: the output is the record); deltas of one item joined into one growing block |
   | `reasoning` | "thinking", folded |
-  | `tool` | One block per item: its kind (command, file, MCP, web, other), its title, `started` → `completed` with the exit code; the command and cwd; the output folded to 12 lines with "show all"; a file change's diff by diff2html, or as raw text when it cannot be drawn (the user's decision of 2026-11-29); a running command: "running for 1 min 20 s" |
-  | `request`, `settled` | One line: the request's kind and summary, its state, a link to its card in the conversation |
-  | `turn` | A divider: "turn 7 started" / "turn 7 ended: finished / interrupted (stopped by you)"; with `why` `failed`, "turn 7 ended: failed" (the error stays in its notice row); the usage when given, and "the turn's diff" when given |
+  | `tool` | One block per item: its kind (command, file, MCP, web, other), its title, `started` → `completed` with the exit code; the command and cwd; the output folded to 12 lines with "show all"; a file change's diff by diff2html, or as raw text when it cannot be drawn (the user's decision of 2026-11-29); a running command: "running for 2 min" ("less than a minute" under one), counted on the page's one minute clock (the manager's decision D: no seconds timer) |
+  | `request`, `settled` | One line: the request's kind and summary, its state, a link to its card in the conversation (**as built, P5**: no link yet, the manager's decision 3) |
+  | `turn` | A divider: "turn 7 started" / "turn 7 ended: finished / interrupted (stopped by you)"; with `why` `failed`, "turn 7 ended: failed" (the error stays in its notice row); the usage when given, and "the turn's diff" when given (**as built, P5**: "interrupted" alone; whose stop it was is not drawn, as the line holds only the last stop) |
   | `unusable`, `usable` | "quota used up" / "the harness's sign-in has expired", by the reason; "the harness can be used again" |
   | `notice` | A quiet line; amber where `level` says so |
   | `compacted` | "the harness compacted its context" |
@@ -640,7 +647,22 @@ the message's own place are how it shows.
 - "The harness's own frame" on a row (decision 98) reads that row's `raw` **from the
   agent's machine**, and only while that machine can be reached; while it is cut off, "the
   machine is cut off" ([services.md](services.md) 6.4, 8.2). It is shown as text; a delta
-  row has none (decision 99).
+  row has none (decision 99); a row of the sidecar's own (`launch`, `state`) has none either,
+  and says so.
+- **Every text of a row is the harness's and is drawn as text, never as markup** (the
+  manager's decision C): an agent's `message` and `delta` text is Markdown with raw HTML shown
+  as its text, no image fetched (its alt text and its address instead), no diagram drawn, no
+  chip, links opened apart (`noopener`); every other text is plain and preformatted; a C0
+  control character (a terminal's escape) but tab and newline, and DEL, is drawn as its
+  visible symbol (␛).
+- **As built (P5)**: the output is read by the page's one protocol (rule 4): the last rows
+  when the view opens, `older` when the list nears its top, and on the output notice the
+  reader catches up from the position held, page after page until no `newer`; a page with
+  `file_changed` replaces the list. Its reads are their own module, beside the
+  conversation's (the manager's decision 2). Opened at its end, the list holds its bottom
+  as the conversation's does (3.4): whenever its rows or its view change size it is put at
+  its real bottom again, until the reader moves it away (the wheel, a touch, a key, a
+  pointer held on it), and the reader at the bottom again holds it again.
 
 ## 6. The middle: a project, and the machines
 
@@ -1230,7 +1252,7 @@ not designs of this file.
 | `GET /api/inputs/{id}` | R24 | One input with its state: its delivery's, or its receipt's | — | `inputs`, `delivery` |
 | `GET /api/approvals/{id}` | R10 | The approval, its answers with their deliveries' states, options or form. **Not `expires`** (the user, 2026-12-09): the card does not show when a request expires, and the protocol is not changed for it; the sidecar's `pending_added` frame does not carry it (sidecar.md 3.3; only the output file's `request` row has it), so `inputs` has no column for it | — | `inputs`, `delivery` |
 | `GET /api/approvals/{id}/request` | R11 | The whole request as text, or "not arrived yet" while the output row that holds it has not reached the data service ([services.md](services.md) 8.1). **As built (A4)**: the `request` row of its agent's file at the seq it names, whole; none there is `inputs.request_not_here` (404) | One | The data service's output file ([services.md](services.md) 6.4) |
-| `GET /api/agents?project=&intent=` | R12, R24 widened (19, item 14) | Agent lines with section 5.3's situation and, while its machine is cut off, since when; **the user's stops and closes that have not ended, and the last that ended, each with its state**; what waits for it (5.3: the message it is held at and since when, the count waiting); the previous run's leftovers count from the recorded sweep outcome. **As built (A4)**: `situation` is `{"row": n}` by 5.3's table, row 5 with `running` and row 6 with `by` (null for a start never made); rows 1 to 3, 8 and 9 come from what the agent's machine last observed (in memory, 45 s); `waits` and `leftovers` only where R24 and R19 allow, else absent; each of `orders` (the user's stops and closes, R24) with its state, its reason and section 9's `word`, the service's (P5) | Whole, live and closed apart | `agents`; orders: the user's stops and closes by agent (a named read of `delivery`); what waits: `delivery`'s index of what is not ended (`delivery_open`, data.md 6.1) |
+| `GET /api/agents?project=&intent=&state=live\|closed` | R12, R24 widened (19, item 14) | Agent lines with section 5.3's situation and, while its machine is cut off, since when; **the user's stops and closes that have not ended, and the last that ended, each with its state**; what waits for it (5.3: the message it is held at and since when, the count waiting); the previous run's leftovers count from the recorded sweep outcome. **As built (A4)**: `situation` is `{"row": n}` by 5.3's table, row 5 with `running` and row 6 with `by` (null for a start never made); rows 1 to 3, 8 and 9 come from what the agent's machine last observed (in memory, 45 s); `waits` and `leftovers` only where R24 and R19 allow, else absent; each of `orders` (the user's stops and closes, R24) with its state, its reason and section 9's `word`, the service's (P5) | Whole, live and closed apart | `agents`; orders: the user's stops and closes by agent (a named read of `delivery`); what waits: `delivery`'s index of what is not ended (`delivery_open`, data.md 6.1) |
 | `GET /api/agents/{id}/waiting` | R12, R24 widened (19, item 14) | The waiting list of 5.3, in the order of [delivery.md](delivery.md) R4: kind, sender, first line, wait, a link to the thing (no place: 5.3) | Whole | `delivery`'s index of what is not ended for an agent (data.md 6.1), sorted by order number and written number; the first lines by `beginnings` |
 | `GET /api/agents/{id}` | R12 | One line, as above | — | As above |
 | `GET /api/agents/{id}/output?before=\|after=&limit=&raw=`, `…?row=<seq>` | R13 | A page of output rows and the position read up to (the file and its `seq`, [services.md](services.md) 8.1); `raw` on request. **As built (A4)**: rule 4's one protocol, as a conversation's: no position is the last rows; `older`, `newer` and `upto` are positions the service gave (tagged; the file and `seq` inside, the reader works nothing out of them), `older` and `newer` only when more remains that way, `upto` always; `limit=` as every list's; `file_changed` when the position named another file than the present one; a row too large for a page is `large`, its header and the sizes of its body and its frame, one that cannot be read is `unreadable`. One row's frame is asked by the `seq` its item carries (`row=`, the row with its frame; none there is `output.no_row`); a row whose body and frame together are over the bound is answered there too as `large`, its header and sizes, and no bytes of it: they are read in pieces at step 6 (`part`), not before. No file yet is an empty page; the file the agent comes to have is read from its start. The file is read only as a regular file of the agent's directory, after the store's view is closed | 500 rows or 4 MiB | The rows: the data service's output file. `raw`: the agent's machine, while it can be reached, else "the machine is cut off" ([services.md](services.md) 6.4) |
@@ -1822,7 +1844,7 @@ graph, tested there, and deleting the old folders breaks no build.
 | **P2b** The conversation | A message with its state line and its place in the line, threads in place of the channel, a task's thread head, the input box (the recipient's chip, names typed, drafts, files), take back, what counts as read, the chips and the hover hint of 3.4, a bare URL, "copy" on every code block (decision 150), the flow's counts | P2a · P2a, **P3** (a picked node's thread, and items 2, 5 and 13, need the flow), A2, A3b, A5b | L (about 3,500) |
 | **P4** Code | The line picker, the commit picker, the tree and the diff as today, "newer commits", picked lines with the floating "add to message" and "copy" | A5a · A5a, P2b (the input box) | S to M (about 1,200) |
 | **P6** Needs you and the cards | Every card of section 8 in `chat/cards/`; "needs you" with its five kinds and their actions on the row; the left column's numbers for real; the sound and the notification | P2b · P2b, A4 (an approval's whole request is A4's read) | M to L (about 3,000) |
-| **P5** Agents and output | The list, the line by 5.3's table, what waits and the waiting list, stop, close, end processes, the output's rows with windowing, pages by `through` and the output's notice, a row's raw frame, processes | A4 · A4, P1 | L (about 3,500) |
+| **P5** Agents and output | The list, the line by 5.3's table, what waits and the waiting list, stop, close, end processes, the output's rows with windowing, pages by `older`, `newer` and `upto` (rule 4) and the output's notice, a row's raw frame, processes | A4 · A4, P1 | L (about 3,500) |
 | **P7** The project and the machines | Merges, to-dos (add, edit, order, archive, restore, start), the manager's view (P5's parts); the machines' cards (W33 and W34 are not in N4, 21.5) | A6 · A6, P5 | M (about 2,500) |
 | **Z** N4's acceptance | Section 10 whole in one run; "many things changing at once"; every item of section 15 on the whole `year`, with perf.md 5's report; the three languages and the narrow widths on every view; the data and page service's memory (below); what the page's build weighs; **a list, row by row, of what was exercised for real, what from generated rows, and what waits for which slice** (21.5). Then README 9.2's N4 row is checked off. **Z waits for neither N2.5 nor C3** | · every A and P slice, C1, C2 | M |
 
