@@ -2639,8 +2639,14 @@ fn one_request_reads_a_bounded_amount() {
         };
         let page = ok(get(s.port, &url, &user));
         let items = page["files"]["items"].as_array().unwrap();
-        let bytes: usize = items.iter().map(|f| f["before"].as_str().map_or(0, str::len) + f["after"].as_str().map_or(0, str::len)).sum();
+        // A patch's text: its hunks' lines, each less its mark.
+        let hunks = |p: &str| p.split_inclusive('\n').skip_while(|l| !l.starts_with("@@")).filter(|l| !l.starts_with("@@") && !l.starts_with('\\')).map(|l| l.len() - 1).sum::<usize>();
+        let lines = |p: &str| p.matches('\n').count();
+        let patched: Vec<&str> = items.iter().filter_map(|f| f["patch"].as_str()).collect();
+        let bytes: usize = patched.iter().map(|p| hunks(p)).sum();
         assert!(bytes <= 4 << 20 || items.len() == 1, "{bytes} bytes of text on one page");
+        let sent: usize = patched.iter().map(|p| p.len()).sum();
+        assert!(sent <= bytes + patched.iter().map(|p| lines(p)).sum::<usize>() + 1024 * items.len(), "{sent} bytes of patch for {bytes} of text");
         texts += bytes;
         files.extend(items.iter().cloned());
         match page["files"].get("next") {
@@ -2649,11 +2655,12 @@ fn one_request_reads_a_bounded_amount() {
         }
     }
     assert_eq!(files.len(), 14, "a.txt, b.txt, big.txt, latin1.txt and the ten");
-    assert_eq!(texts, 10 * 500 * 1024 + "1\n".len() + "1\n2\n".len() + "b\n".len());
+    // The ten, and a.txt's "1" kept and "2" added, b.txt's "b" added: each line once.
+    assert_eq!(texts, 10 * 500 * 1024 + "1\n2\n".len() + "b\n".len());
     let big = files.iter().find(|f| f["path"] == json!("big.txt")).unwrap();
-    assert_eq!((big["status"].clone(), big["omitted"].clone(), big["after"].clone()), (json!("A"), json!(true), Value::Null), "{big}");
+    assert_eq!((big["status"].clone(), big["omitted"].clone(), big.get("patch")), (json!("A"), json!(true), None), "{big}");
     let latin1 = files.iter().find(|f| f["path"] == json!("latin1.txt")).unwrap();
-    assert_eq!((latin1["status"].clone(), latin1["omitted"].clone(), latin1["after"].clone()), (json!("A"), json!(true), Value::Null), "{latin1}");
+    assert_eq!((latin1["status"].clone(), latin1["omitted"].clone(), latin1.get("patch")), (json!("A"), json!(true), None), "{latin1}");
     assert_eq!(first["commits"].as_array().unwrap().len(), 200);
     assert_eq!(first["more_commits"], json!(true));
     let old = ok(get(s.port, &format!("{path}?commit={}", r.c1), &user));

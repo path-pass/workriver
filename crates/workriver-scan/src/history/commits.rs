@@ -86,9 +86,9 @@ pub fn commits(at: &Runner, repo: &Path, hashes: &[String]) -> Result<Vec<Commit
     };
     let mut raws = vec![];
     for chunk in out.split(|b| *b == 1).filter(|c| !c.is_empty()) {
-        let text = String::from_utf8_lossy(chunk);
-        let mut parts = text.splitn(7, '\u{2}');
-        let head: Vec<String> = (0..6).filter_map(|_| parts.next().map(str::to_string)).collect();
+        // Byte 2 is no part of any UTF-8 character: the head's fields are cut as bytes, its paths read as bytes.
+        let mut parts = chunk.splitn(7, |b| *b == 2);
+        let head: Vec<String> = (0..6).filter_map(|_| parts.next().map(|p| String::from_utf8_lossy(p).into_owned())).collect();
         if head.len() < 6 {
             continue;
         }
@@ -142,7 +142,7 @@ pub fn commit(at: &Runner, repo: &Path, hash: &str) -> Result<Commit> {
 /// it, with each file's texts (very large text files left out, a binary file there without
 /// texts). Two git calls.
 pub fn diff(at: &Runner, repo: &Path, from: &str, to: &str) -> Result<Vec<FileChange>> {
-    let raws = raw(&String::from_utf8_lossy(&run(at, repo, &["diff-tree", "-r", "--no-renames", "-z", "--raw", "--no-abbrev", from, to], &[])?));
+    let raws = raw(&run(at, repo, &["diff-tree", "-r", "--no-renames", "-z", "--raw", "--no-abbrev", from, to], &[])?);
     let specs: Vec<String> = raws.iter().flat_map(texted).collect();
     let texts: HashMap<String, Option<Vec<u8>>> = specs.iter().cloned().zip(blobs(at, repo, &specs)?).collect();
     let text = |b: &str| if is_null(b) { None } else { texts.get(b).cloned().flatten() };
@@ -233,7 +233,7 @@ pub fn brings_base(at: &Runner, repo: &Path, c: &Commit, base_at: &str) -> Resul
 /// What changed from commit `from` to commit `to` (two ids), by git's entries alone and in
 /// git's order: no text is read. One git call. [`window`] reads the texts of a part of it.
 pub fn changed(at: &Runner, repo: &Path, from: &str, to: &str) -> Result<Vec<Raw>> {
-    Ok(raw(&String::from_utf8_lossy(&run(at, repo, &["diff-tree", "-r", "--no-renames", "-z", "--raw", "--no-abbrev", "--end-of-options", from, to], &[])?)))
+    Ok(raw(&run(at, repo, &["diff-tree", "-r", "--no-renames", "-z", "--raw", "--no-abbrev", "--end-of-options", from, to], &[])?))
 }
 
 /// The first of `entries`, up to `most_files` of them and as many as their texts fit in
@@ -287,7 +287,7 @@ fn missing(id: &str) -> Error {
 /// parent, and a root's against nothing (`--root`, whatever the repository's hash). One git
 /// call; entries alone, as [`changed`] gives them.
 pub fn changed_in(at: &Runner, repo: &Path, hash: &str) -> Result<Vec<Raw>> {
-    Ok(raw(&String::from_utf8_lossy(&run(at, repo, &["diff-tree", "-r", "--root", "--no-commit-id", "--diff-merges=first-parent", "--no-renames", "-z", "--raw", "--no-abbrev", "--end-of-options", hash], &[])?)))
+    Ok(raw(&run(at, repo, &["diff-tree", "-r", "--root", "--no-commit-id", "--diff-merges=first-parent", "--no-renames", "-z", "--raw", "--no-abbrev", "--end-of-options", hash], &[])?))
 }
 
 /// The newest commits of `from..to` (two ids, first parent), newest first, at most `most`.

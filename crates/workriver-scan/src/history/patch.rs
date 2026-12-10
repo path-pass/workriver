@@ -40,8 +40,9 @@ pub enum Diffed<'a> {
 /// The first of `entries` (listed by [`changed`] or [`changed_in`] for `of`), up to
 /// `most_files` of them and as many as their texts fit in `most_bytes` (at least one), each
 /// with git's patch. **What git reads is bounded before it runs**: each blob's size is asked
-/// first, a file with a side over the size limit of a text is listed without a patch
-/// (`omitted`) and costs nothing, and the others' sides count against `most_bytes`; a page's
+/// first, a file with a side over the size limit of a text, or whose path is not git's bytes
+/// as they are (not UTF-8: git cannot be asked by it), is listed without a patch (`omitted`)
+/// and costs nothing, and the others' sides count against `most_bytes`; a page's
 /// patch is then at most about its texts' bytes and a byte a line. Two git calls: the sizes,
 /// then one patch of the window's files.
 pub fn patches(at: &Runner, repo: &Path, of: Diffed<'_>, entries: &[Raw], most_files: usize, most_bytes: u64) -> Result<Vec<FilePatch>> {
@@ -52,20 +53,21 @@ pub fn patches(at: &Runner, repo: &Path, of: Diffed<'_>, entries: &[Raw], most_f
     let mut bytes = 0u64;
     for f in entries {
         let sides = texted_ids(f).iter().map(|id| sizes.get(id).copied().flatten().ok_or_else(|| Error::Git(format!("object {id} is not in the repository")))).collect::<Result<Vec<u64>>>()?;
-        let large = sides.iter().any(|n| *n > MAX_TEXT as u64);
-        let cost = if large { 0 } else { sides.iter().sum() };
+        // Not read: a side over the size limit of a text, or a path git cannot be asked by.
+        let unread = !f.exact || sides.iter().any(|n| *n > MAX_TEXT as u64);
+        let cost = if unread { 0 } else { sides.iter().sum() };
         if !taken.is_empty() && bytes + cost > most_bytes {
             break;
         }
         bytes += cost;
-        taken.push((f, large));
+        taken.push((f, unread));
     }
-    let asked: Vec<&str> = taken.iter().filter(|(_, large)| !large).map(|(f, _)| f.path.as_str()).collect();
+    let asked: Vec<&str> = taken.iter().filter(|(_, unread)| !unread).map(|(f, _)| f.path.as_str()).collect();
     let mut read = split(&patch_of(at, repo, of, &asked, None)?).into_iter();
     if read.len() != asked.len() {
         return Err(Error::Git(format!("git's patch has {} files where {} were asked", read.len(), asked.len())));
     }
-    Ok(taken.into_iter().map(|(f, large)| with_patch(f, if large { None } else { read.next() })).collect())
+    Ok(taken.into_iter().map(|(f, unread)| with_patch(f, if unread { None } else { read.next() })).collect())
 }
 
 /// `f` (listed by [`changed`] or [`changed_in`] for `of`) with git's patch of it in which every
@@ -75,6 +77,9 @@ pub fn patches(at: &Runner, repo: &Path, of: Diffed<'_>, entries: &[Raw], most_f
 /// costs nothing more; the context asked is the larger side's size in bytes and one, never
 /// fewer than its lines. Two git calls.
 pub fn whole(at: &Runner, repo: &Path, of: Diffed<'_>, f: &Raw) -> Result<FilePatch> {
+    if !f.exact {
+        return Ok(with_patch(f, None));
+    }
     let specs = texted_ids(f);
     let sides = blob_sizes(at, repo, &specs)?.into_iter().zip(&specs).map(|(n, id)| n.ok_or_else(|| Error::Git(format!("object {id} is not in the repository")))).collect::<Result<Vec<u64>>>()?;
     if sides.iter().any(|n| *n > MAX_TEXT as u64) {

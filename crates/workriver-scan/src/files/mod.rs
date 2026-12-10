@@ -197,16 +197,16 @@ pub fn live_with(at: &Runner, dir: &Path, known: &mut Known, want: &Want) -> Res
     let texts = matches!(want, Want::Texts);
     let id_wanted = |path: &str| matches!(want, Want::Names(ids) if ids.contains(path));
     let out = run(at, &dir, &["diff", "HEAD", "--no-renames", "-z", "--raw", "--no-abbrev"], &[])?;
-    let mut listed = raw(&String::from_utf8_lossy(&out));
+    let mut listed = raw(&out);
     // git names no mode for an untracked file: as `git add` would take it, a symlink (120000,
     // its text where it points), else a regular file (over ssh, where there is no stat, as the
     // read finds).
     // ponytail: an executable one is taken as 100644 too.
     let untracked = run(at, &dir, &["ls-files", "--others", "--exclude-standard", "-z"], &[])?;
     let tracked = listed.len();
-    for path in split0(&untracked) {
+    for (path, exact) in untracked.split(|b| *b == 0).filter(|s| !s.is_empty()).map(path_of) {
         let link = at.stat(&dir.join(&path)).is_some_and(|s| s.link);
-        listed.push(Raw { status: "A".into(), path, modes: [GONE.into(), if link { LINK } else { "100644" }.into()], ids: [NULL.into(), NULL.into()] });
+        listed.push(Raw { status: "A".into(), path, modes: [GONE.into(), if link { LINK } else { "100644" }.into()], ids: [NULL.into(), NULL.into()], exact });
     }
     // Each file: taken as known, named only, or to be read (in order, by its place).
     let mut slots: Vec<Option<FileChange>> = vec![None; listed.len()];
@@ -290,7 +290,7 @@ pub fn live_with(at: &Runner, dir: &Path, known: &mut Known, want: &Want) -> Res
     let mut before = blobs(at, &dir, &specs)?.into_iter();
     let mut read = vec![];
     for &k in &to_read {
-        let mut r = Raw { status: listed[k].status.clone(), path: listed[k].path.clone(), modes: listed[k].modes.clone(), ids: listed[k].ids.clone() };
+        let mut r = listed[k].clone();
         let path = dir.join(&r.path);
         let before = if r.texted(0) { Some(before.next().flatten().unwrap_or_default()) } else { None };
         let after = if k >= tracked {
@@ -437,7 +437,7 @@ pub(crate) fn change(r: Raw, before: Option<Vec<u8>>, after: Option<Vec<u8>>) ->
     };
     let (before, after) = (text(before, before_binary)?, text(after, after_binary)?);
     let (add, del) = if lined { counts(before.as_deref().unwrap_or_default(), after.as_deref().unwrap_or_default()) } else { (0, 0) };
-    let Raw { status, path, modes: [before_mode, after_mode], ids: [before_id, after_id] } = r;
+    let Raw { status, path, modes: [before_mode, after_mode], ids: [before_id, after_id], .. } = r;
     Some(FileChange { add, del, before, after, path, status, before_mode, before_id, after_mode, after_id, before_binary, after_binary, uncounted: false, stamp: None })
 }
 
@@ -472,6 +472,9 @@ pub struct Raw {
     pub path: String,
     pub modes: [String; 2],
     pub ids: [String; 2],
+    /// Its path is git's bytes as they are; one that is not UTF-8 is its text with the bytes
+    /// it cannot read replaced, never named to git again.
+    pub exact: bool,
 }
 
 impl Raw {
@@ -484,16 +487,26 @@ impl Raw {
 /// `-z --raw` output: `:mode mode id id status` and the path, each ended by a NUL (a line
 /// break before the first, in `git log`'s). Only the line break before a `:mode` is
 /// formatting: a path is taken as it is, line breaks and all.
-pub(crate) fn raw(out: &str) -> Vec<Raw> {
+pub(crate) fn raw(out: &[u8]) -> Vec<Raw> {
     let mut files = vec![];
-    let mut tokens = out.split('\0');
+    let mut tokens = out.split(|b| *b == 0);
     while let Some(t) = tokens.next() {
+        let t = String::from_utf8_lossy(t);
         let Some(meta) = t.trim_start_matches('\n').strip_prefix(':') else { continue };
         let Some(path) = tokens.next() else { break };
         if let [before_mode, after_mode, before_id, after_id, status, ..] = meta.split(' ').collect::<Vec<_>>()[..] {
             let status = if status.starts_with('A') || status.starts_with('D') { status[..1].to_string() } else { "M".into() };
-            files.push(Raw { status, path: path.into(), modes: [before_mode.into(), after_mode.into()], ids: [before_id.into(), after_id.into()] });
+            let (path, exact) = path_of(path);
+            files.push(Raw { status, path, modes: [before_mode.into(), after_mode.into()], ids: [before_id.into(), after_id.into()], exact });
         }
     }
     files
+}
+
+/// A path as git gave it: its text, and whether that text is its bytes as they are.
+fn path_of(bytes: &[u8]) -> (String, bool) {
+    match std::str::from_utf8(bytes) {
+        Ok(p) => (p.to_string(), true),
+        Err(_) => (String::from_utf8_lossy(bytes).into_owned(), false),
+    }
 }

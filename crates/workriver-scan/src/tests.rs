@@ -1693,3 +1693,33 @@ fn a_whole_file_over_the_size_limit_or_binary_is_said_so() {
     let b = wholed(&[("bin.dat", b"a\0b")], |r| std::fs::write(r.join("bin.dat"), b"a\0c").unwrap(), "bin.dat");
     assert!(b.patch.as_deref().unwrap().contains("\nBinary files a/bin.dat and b/bin.dat differ\n"), "{b:?}");
 }
+
+/// A path git has that is not UTF-8 is shown by its text with the unreadable bytes replaced, and
+/// so it cannot be named back to git: listed, never asked, `omitted` on a page and whole; the
+/// file beside it is read as ever. (Made in the index only: APFS takes no such name.)
+#[test]
+fn a_path_that_is_not_utf8_is_listed_and_not_read() {
+    use std::os::unix::ffi::OsStrExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path();
+    sh(repo, &["init", "-q", "-b", "main"]);
+    write(repo, "ok.txt", "a\n");
+    sh(repo, &["add", "-A"]);
+    sh(repo, &["commit", "-q", "-m", "base"]);
+    write(repo, "ok.txt", "b\n");
+    sh(repo, &["add", "-A"]);
+    let blob = Command::new("git").current_dir(repo).args(["hash-object", "-w", "ok.txt"]).output().unwrap();
+    let blob = String::from_utf8(blob.stdout).unwrap();
+    let info = [format!("100644,{},", blob.trim()).as_bytes(), b"same\xff.txt"].concat();
+    assert!(Command::new("git").current_dir(repo).args(["update-index", "--add", "--cacheinfo"]).arg(std::ffi::OsStr::from_bytes(&info)).status().unwrap().success());
+    sh(repo, &["commit", "-q", "-m", "change"]);
+    let at = Runner::Local;
+    let (from, to) = (resolve(&at, repo, "HEAD~1").unwrap(), resolve(&at, repo, "HEAD").unwrap());
+    for (of, list) in [(Diffed::Range { from: &from, to: &to }, changed(&at, repo, &from, &to).unwrap()), (Diffed::Commit(&to), changed_in(&at, repo, &to).unwrap())] {
+        assert_eq!(list.iter().map(|e| (e.path.as_str(), e.exact)).collect::<Vec<_>>(), vec![("ok.txt", true), ("same\u{fffd}.txt", false)]);
+        let files = patches(&at, repo, of, &list, 50, 4 << 20).unwrap();
+        assert_eq!(files.iter().map(|f| (f.path.as_str(), f.omitted, f.patch.is_some())).collect::<Vec<_>>(), vec![("ok.txt", false, true), ("same\u{fffd}.txt", true, false)]);
+        let whole = whole(&at, repo, of, &list[1]).unwrap();
+        assert_eq!((whole.omitted, whole.patch), (true, None));
+    }
+}
