@@ -1,6 +1,6 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { A_TXT, B_TXT, BINARY, OMITTED } from './__fixtures__/diff'
-import { fileRows, GIVE_UP_MS, rowsOf, widest } from './rows'
+import { fileRows, MAX_EDIT, rowsOf, widest } from './rows'
 
 describe('a file’s rows (page.md 5.2)', () => {
   it('a changed file: its head, a hunk’s head as git writes it, each line with its numbers on both sides', () => {
@@ -41,24 +41,24 @@ describe('a file’s rows (page.md 5.2)', () => {
     expect(fileRows({ path: 'x', status: 'T', add: 0, del: 0, before: 'a\n', after: 'a\n', omitted: false }, 0)[1]).toEqual({ kind: 'note', file: 0, note: 'noLines' })
   })
 
-  it('a pair the line diff cannot finish in time is drawn as every line before removed and every line now added', () => {
-    // Each look at the clock is a bound later than the one before: the diff gives up at its first step.
-    let now = 0
-    const clock = vi.spyOn(Date, 'now').mockImplementation(() => (now += GIVE_UP_MS + 1))
-    try {
-      const rows = fileRows({ path: 'x', status: 'M', add: 2, del: 2, before: 'a\nb\nc\n', after: 'x\nb\ny\n', omitted: false }, 0)
-      expect(rows.slice(1).map(r => (r.kind === 'line' ? `${r.type} ${r.text} ${r.old} ${r.new}` : r.kind === 'hunk' ? r.text : r.kind))).toEqual([
-        '@@ -1,3 +1,3 @@',
-        'delete a 1 null',
-        'delete b 2 null',
-        'delete c 3 null',
-        'insert x null 1',
-        'insert b null 2',
-        'insert y null 3',
-      ])
-    } finally {
-      clock.mockRestore()
-    }
+  it('a pair is compared line by line up to its bound of lines added and removed; over it, it says so, and every line is removed and added', () => {
+    const f = (after: string) => ({ path: 'x', status: 'M', add: 0, del: 0, before: 'a\nb\nc\n', after, omitted: false })
+    const shown = (rows: ReturnType<typeof fileRows>) => rows.slice(1).map(r => (r.kind === 'line' ? `${r.type} ${r.text} ${r.old} ${r.new}` : r.kind === 'hunk' ? r.text : r.kind === 'note' ? r.note : r.kind))
+    // b kept, a and c rewritten: 4 lines added and removed, just at a bound of 4.
+    expect(shown(fileRows(f('x\nb\ny\n'), 0, 4))).toEqual(['@@ -1,3 +1,3 @@', 'delete a 1 null', 'insert x null 1', 'context b 2 2', 'delete c 3 null', 'insert y null 3'])
+    // One line more added: 5, just over it.
+    expect(shown(fileRows(f('x\nb\ny\nz\n'), 0, 4))).toEqual([
+      'tooDifferent',
+      '@@ -1,3 +1,4 @@',
+      'delete a 1 null',
+      'delete b 2 null',
+      'delete c 3 null',
+      'insert x null 1',
+      'insert b null 2',
+      'insert y null 3',
+      'insert z null 4',
+    ])
+    expect(MAX_EDIT).toBe(3000)
   })
 
   it('a page’s files are numbered on from the files read before it', () => {

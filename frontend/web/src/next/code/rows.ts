@@ -1,16 +1,21 @@
 // A line's diff as the rows the code view draws (page.md 5.2): each file's head, then its
 // hunks' heads and lines, each line with its numbers on both sides. The service sends a file's
 // two texts; the hunks are worked out here, by `diff` (jsdiff, as the service counts the lines
-// it sends), with three lines of context as git gives them. A pair the line diff cannot finish
-// within `GIVE_UP_MS` is given up, as the service's count is (workriver-scan `counts`): it is
-// drawn as every line before removed and every line now added, true if not the shortest.
-// Worked out in a worker (rows.worker.ts): a page of 4 MiB took 390 ms, and one file of 512 KiB
-// rewritten 12 to 25 s, before the bound (node, load 40 to 66).
+// it sends), with three lines of context as git gives them.
+//
+// **A pair is compared line by line only up to `MAX_EDIT` lines added and removed**, a bound on
+// what is computed, so a file is drawn the same on any machine: over it, the file says it is too
+// different to compare line by line, and is drawn as every line before removed and every line
+// now added, true if not the shortest. The line diff's cost grows with the square of that
+// count: on a file of 512 KiB a side, rewritten or changed every other line, 2,000 took 0.37 to
+// 0.44 s and 3,000 took 0.75 to 1.07 s (node, 10 cores at load 13); unbounded, 12 to 25 s.
+// Worked out in a worker (rows.worker.ts): a page of 4 MiB with 5 % of its lines changed took
+// 390 ms (load 40 to 66).
 import { structuredPatch } from 'diff'
 import type { FileChange } from '../api/types'
 
-/** Why a file has no lines to show. */
-export type Note = 'binary' | 'omitted' | 'noText' | 'noLines'
+/** Why a file has no lines to show, or, `tooDifferent`, why its lines are all removed and added. */
+export type Note = 'binary' | 'omitted' | 'noText' | 'noLines' | 'tooDifferent'
 
 export type LineType = 'insert' | 'delete' | 'context'
 
@@ -23,13 +28,13 @@ export type Row =
 
 /** Lines of context around each change, as git gives them. */
 const CONTEXT = 3
-/** How long one file's line diff may take before it is given up: the service's bound. */
-export const GIVE_UP_MS = 1000
+/** The most lines added and removed a pair is compared line by line for (see above). */
+export const MAX_EDIT = 3000
 
 /** A text's lines, the last one's line break not making an empty line after it. */
 const linesOf = (t: string) => (t === '' ? [] : t.replace(/\n$/, '').split('\n'))
 
-/** Every line before removed, every line now added: the change when the line diff gave up. */
+/** Every line before removed, every line now added: the change of a pair too different to compare. */
 function replaced(before: string, after: string) {
   const old = linesOf(before)
   const now = linesOf(after)
@@ -50,15 +55,20 @@ function noteOf(f: FileChange): Note | null {
   return null
 }
 
-/** The rows of file `f`, the `file`th of its reading: its head, then its hunks, or why it has none. */
-export function fileRows(f: FileChange, file: number): Row[] {
+/**
+ * The rows of file `f`, the `file`th of its reading: its head, then its hunks, or why it has
+ * none; compared line by line up to `maxEdit` lines added and removed.
+ */
+export function fileRows(f: FileChange, file: number, maxEdit = MAX_EDIT): Row[] {
   const rows: Row[] = [{ kind: 'file', file }]
   const note = noteOf(f)
   if (note !== null) return [...rows, { kind: 'note', file, note }]
   const before = f.before ?? ''
   const after = f.after ?? ''
-  const hunks = structuredPatch('a', 'b', before, after, '', '', { context: CONTEXT, timeout: GIVE_UP_MS })?.hunks ?? replaced(before, after)
+  const compared = structuredPatch('a', 'b', before, after, '', '', { context: CONTEXT, maxEditLength: maxEdit })
+  const hunks = compared?.hunks ?? replaced(before, after)
   if (hunks.length === 0) return [...rows, { kind: 'note', file, note: 'noLines' }]
+  if (compared === undefined) rows.push({ kind: 'note', file, note: 'tooDifferent' })
   for (const h of hunks) {
     rows.push({ kind: 'hunk', file, text: head(h) })
     let old = h.oldStart
@@ -74,7 +84,7 @@ export function fileRows(f: FileChange, file: number): Row[] {
 }
 
 /** The rows of a reading's files, the first of them the `first`th of the reading. */
-export const rowsOf = (files: readonly FileChange[], first: number): Row[] => files.flatMap((f, k) => fileRows(f, first + k))
+export const rowsOf = (files: readonly FileChange[], first: number, maxEdit = MAX_EDIT): Row[] => files.flatMap((f, k) => fileRows(f, first + k, maxEdit))
 
 /** The widest line of `rows` in characters, a tab as `TAB`: how wide the list is drawn. */
 export const TAB = 4

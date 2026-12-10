@@ -26,6 +26,7 @@ const zhCN: OneForm<typeof en> = {
     omitted: '太大或不是文本：没有读取。',
     noText: '没有可显示的文本。',
     noLines: '没有改动的行。',
+    tooDifferent: '差别太大，无法逐行比较：所有行都显示为删除后再添加。',
   },
   reading: '正在读后面的文件…',
   addToMessage: '加入消息',

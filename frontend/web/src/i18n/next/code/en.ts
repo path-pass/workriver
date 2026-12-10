@@ -26,6 +26,7 @@ const en = {
     omitted: 'Too large to show, or not text: not read.',
     noText: 'No text to show.',
     noLines: 'No line changed.',
+    tooDifferent: 'Too different to compare line by line: every line is shown removed and added.',
   },
   reading: 'Reading the next files…',
   addToMessage: 'Add to message',

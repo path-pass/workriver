@@ -26,6 +26,7 @@ const ja: OneForm<typeof en> = {
     omitted: '大きすぎるか、テキストではありません：読み込んでいません。',
     noText: '表示できるテキストはありません。',
     noLines: '変更された行はありません。',
+    tooDifferent: '違いが大きすぎて行ごとに比較できません：すべての行を削除・追加として表示します。',
   },
   reading: '次のファイルを読み込み中…',
   addToMessage: 'メッセージに追加',
