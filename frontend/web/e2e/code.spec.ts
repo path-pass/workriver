@@ -1,31 +1,39 @@
 // An intent's code (page.md 5.2, 21.7's P4), on `small` with a git repository made for one of
 // its lines (code.ts): the line is read once when shown and again only on "read again"; the
-// tree and the diff; a long line scrolls the diff sideways; a commit picked; picked lines into
-// the conversation's box, by the pointer and by the keyboard.
+// tree and the diff; a long line scrolls the diff sideways; a commit picked; a file alone;
+// lines between hunks and a file whole from one read; colours and word marks; picked lines
+// into the conversation's box, by the pointer and by the keyboard.
 import type { Page } from '@playwright/test'
 import { signIn, type Daemon } from './daemon'
 import { codeLine, makeRepository, type CodeLine } from './code'
 import { expect, settled, test } from './fixtures'
 
-async function openCode(page: Page, d: Daemon): Promise<{ c: CodeLine; reads: string[] }> {
+async function openCode(page: Page, d: Daemon): Promise<{ c: CodeLine; reads: string[]; wholes: string[] }> {
   const c = await codeLine(d, d.data)
   makeRepository(c)
   const reads: string[] = []
+  const wholes: string[] = []
   page.on('request', r => r.url().includes(`/api/lines/${c.line}/diff`) && reads.push(r.url()))
+  page.on('request', r => r.url().includes(`/api/lines/${c.line}/whole`) && wholes.push(r.url()))
   await signIn(page, d)
   await page.goto(`${new URL(page.url()).origin}/p/${c.project}/i/${c.intent}?view=code`)
   await expect(page.locator(`[data-code="${c.line}"] [data-diff-file]`).first()).toBeVisible()
-  return { c, reads }
+  return { c, reads, wholes }
 }
 
-const lineOf = (page: Page, text: string) => page.locator('[data-line]').filter({ has: page.locator(`span:text-is("${text}")`) }).first()
+/** The diff's first line whose code (its second child, coloured spans inside) is `text`. */
+const lineOf = (page: Page, text: string) =>
+  page
+    .locator('[data-line]')
+    .filter({ has: page.locator(':scope > span', { hasText: new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}$`) }) })
+    .first()
 
 test('a line is read once when shown and again only on "read again"; its tree, its diff, a long line scrolling it sideways', async ({ page, d }) => {
   const { c, reads } = await openCode(page, d)
   await settled(page)
   expect(reads).toHaveLength(1)
   await expect(page.locator('[data-line-picker]')).toHaveValue(c.line)
-  expect(await page.locator('[data-file-row]').evaluateAll(rs => rs.map(r => r.getAttribute('data-file-row')))).toEqual(['docs/gone.md', 'src/app.ts', 'src/new.ts', 'img.bin'])
+  expect(await page.locator('[data-file-row]').evaluateAll(rs => rs.map(r => r.getAttribute('data-file-row')))).toEqual(['docs/gone.md', 'src/app.ts', 'src/big.ts', 'src/long.ts', 'src/mid.ts', 'src/new.ts', 'img.bin'])
   await expect(page.locator('[data-note="binary"]')).toHaveCount(1)
   const scroller = page.locator('[data-diff-list] [data-virtuoso-scroller]')
   expect(await scroller.evaluate(s => s.scrollWidth > s.clientWidth + 1000)).toBe(true)
@@ -37,7 +45,7 @@ test('a line is read once when shown and again only on "read again"; its tree, i
   expect(reads).toHaveLength(2)
 })
 
-test('a commit picked shows its own change; the tree puts the diff at a file', async ({ page, d }) => {
+test('a commit picked shows its own change; the tree shows a file alone, "all files" the list back at it', async ({ page, d }) => {
   const { reads } = await openCode(page, d)
   const commits = page.locator('[data-commit-picker] option')
   await expect(commits).toHaveCount(3)
@@ -47,8 +55,52 @@ test('a commit picked shows its own change; the tree puts the diff at a file', a
   expect(reads.at(-1)).toContain('commit=')
   await page.locator('[data-commit-picker]').selectOption({ index: 0 })
   await page.locator('[data-file-row="src/new.ts"] button').first().click()
-  await expect(page.locator('[data-diff-file="src/new.ts"]')).toBeInViewport()
+  await expect(page.locator('[data-alone="src/new.ts"]')).toBeVisible()
+  await expect(page.locator('[data-file-of]')).toHaveText('7 of 7')
   await expect(page.locator('[data-file-row="src/new.ts"]')).toHaveClass(/picked/)
+  await page.locator('[data-all-files]').click()
+  await expect(page.locator('[data-alone]')).toHaveCount(0)
+  await expect(page.locator('[data-diff-list] [data-diff-file="src/new.ts"]')).toBeInViewport()
+})
+
+test('a file alone: lines between hunks from one read, "show 20", the whole file, colours and word marks; J / K to the next and previous file', async ({ page, d }) => {
+  const { wholes } = await openCode(page, d)
+  await page.locator('[data-file-row="src/long.ts"] button').first().click()
+  const alone = page.locator('[data-alone="src/long.ts"]')
+  await expect(alone).toBeVisible()
+  const gap = alone.locator('[data-gap="1"]')
+  await expect(gap).toHaveAttribute('data-hidden', '490')
+  expect(wholes).toHaveLength(0)
+  await gap.locator('[data-show="top"]').click()
+  await expect(gap).toHaveAttribute('data-hidden', '470')
+  await expect(lineOf(page, 'export const v26 = 26')).toBeVisible()
+  await gap.locator('[data-show="all"]').click()
+  await expect(alone.locator('[data-gap="1"]')).toHaveCount(0)
+  // The gap below the last hunk, its count known once the file is read whole (490 lines further down).
+  const scroller = alone.locator('[data-virtuoso-scroller]')
+  await expect
+    .poll(async () => {
+      await scroller.evaluate(s => (s.scrollTop = s.scrollHeight))
+      return alone.locator('[data-gap="2"]').count()
+    })
+    .toBe(1)
+  await expect(alone.locator('[data-gap="2"]')).toHaveText(/97 lines not shown/)
+  await alone.locator('[data-whole="true"]').click()
+  await expect(alone.locator('[data-gap]')).toHaveCount(0)
+  await expect(alone.locator('[data-diff-list]')).toHaveAttribute('data-rows', '602')
+  expect(wholes).toHaveLength(1)
+  expect(wholes[0]).toContain('path=src%2Flong.ts')
+  // Coloured as TypeScript, the changed words marked, all as text.
+  await scroller.evaluate(s => (s.scrollTop = 0))
+  const changed = lineOf(page, 'export const v3 = 3 // now')
+  await expect(changed.locator('span.tok-keyword').first()).toHaveText('export')
+  await expect.poll(() => changed.locator('[data-word]').allTextContents().then(t => t.join(''))).toBe(' // now')
+  await page.keyboard.press('j')
+  await expect(page.locator('[data-alone="src/mid.ts"]')).toBeVisible()
+  await page.keyboard.press('k')
+  await page.keyboard.press('k')
+  await expect(page.locator('[data-alone="src/big.ts"]')).toBeVisible()
+  await page.locator('[data-all-files]').click()
 })
 
 test('picked lines go into the conversation’s box as text, by the pointer and by the keyboard', async ({ page, d, browserName }) => {

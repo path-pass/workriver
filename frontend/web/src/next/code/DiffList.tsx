@@ -11,7 +11,7 @@
 // diff is one tab stop among them (the last one moved to, else the first line shown); the
 // arrows move between lines, Enter or Space picks, Shift with either extends, Esc clears, and
 // the pick's buttons are the next tab stops after its last line's.
-import { forwardRef, memo, useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso'
 import { ChevronDown, ChevronUp } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -280,17 +280,16 @@ type Context = ReadingState & { more: () => void }
 const PARTS = { Footer: ({ context }: { context: Context }) => <Foot state={context} /> }
 
 /**
- * The list of `rows` (the reading's, or one file's alone); the next page is read as it nears its
- * end while it shows every file (`paging`).
+ * The list of `rows` (the reading's, or one file's alone), starting at row `top`; the next page
+ * is read as it nears its end while it shows every file (`paging`).
  */
-export const DiffList = forwardRef<VirtuosoHandle, { state: ReadingState & { more: () => void }; code: Expand; rows: Row[]; paging: boolean }>(function DiffList({ state, code, rows, paging }, ref) {
+export function DiffList({ state, code, rows, paging, top = 0 }: { state: ReadingState & { more: () => void }; code: Expand; rows: Row[]; paging: boolean; top?: number }) {
   const { t } = useCodeText()
   const r = state.reading!
   const width = `calc(${widest(rows)}ch + ${digits(rows)}ch * 2 + 5ch)`
   const pick = usePick(rows, r.first)
   const colours = useColours(r.files, r.views, code.wholes)
   const list = useRef<VirtuosoHandle>(null)
-  useImperativeHandle(ref, () => list.current!, [])
   const box = useRef<HTMLDivElement>(null)
   const first = useMemo(() => rows.findIndex(x => x.kind === 'line'), [rows])
   const [stop, setStop] = useState<number | null>(null)
@@ -327,6 +326,7 @@ export const DiffList = forwardRef<VirtuosoHandle, { state: ReadingState & { mor
         style={{ height: '100%' }}
         data={rows}
         fixedItemHeight={ROW_PX}
+        initialTopMostItemIndex={{ index: top, align: 'start' }}
         // A line and a gap keep their key when rows are shown around them (a gap's button keeps the focus).
         computeItemKey={(k, row) => (row.kind === 'line' ? `l${lineKey(row)}` : row.kind === 'gap' ? `g${row.file}:${row.gap}` : `${row.file}:${row.kind}:${k}`)}
         endReached={() => paging && state.more()}
@@ -372,4 +372,4 @@ export const DiffList = forwardRef<VirtuosoHandle, { state: ReadingState & { mor
       />
     </div>
   )
-})
+}
