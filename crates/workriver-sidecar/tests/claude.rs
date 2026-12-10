@@ -631,7 +631,7 @@ impl Lines {
     }
 
     fn last_state(&mut self) -> String {
-        self.rows("state").into_iter().filter_map(|r| r.body["state"].as_str().map(str::to_owned)).last().unwrap_or_default()
+        self.rows("state").into_iter().filter_map(|r| r.body["state"].as_str().map(str::to_owned)).next_back().unwrap_or_default()
     }
 }
 
@@ -777,10 +777,11 @@ fn a_question_open_at_a_stop_is_withdrawn() {
 
 /// Any other `control_request` is refused at once (s12: an MCP server's form, `elicitation`, so
 /// refused reached its server as a cancel and the turn completed): an error reply naming it,
-/// the frame an `other` row, a shown notice; no request, the agent not `blocked`. So is a
-/// `can_use_tool` the schema's fields do not read in. One with no string `request_id` cannot be
-/// answered: its frame, and nothing written. Red: a request opened for it; no reply (the CLI
-/// would wait); the notice hidden.
+/// the frame an `other` row, a shown notice; no request, the agent not `blocked`. A
+/// `can_use_tool` the schema's fields do not read in gets the measured refusal of a tool, a deny
+/// (s4: not run, the turn goes on), with the same row and notice. One with no string
+/// `request_id` cannot be answered: its frame, and nothing written. Red: a request opened for
+/// it; no reply (the CLI would wait); the error reply at a tool's gate; the notice hidden.
 #[test]
 fn another_request_is_refused_at_once() {
     let mut x = rig(launch(None, None, None));
@@ -793,7 +794,7 @@ fn another_request_is_refused_at_once() {
     x.line(unnamed.clone());
     assert_eq!(x.replies(), [
         json!({"type": "control_response", "response": {"subtype": "error", "request_id": "e-1", "error": "workriver: not supported"}}),
-        json!({"type": "control_response", "response": {"subtype": "error", "request_id": "r-bad", "error": "workriver: not supported"}}),
+        echo_of("r-bad", json!({"behavior": "deny", "message": "workriver: not supported"})),
     ]);
     assert_eq!(x.rows("other").into_iter().map(|r| r.body["native"].clone()).collect::<Vec<_>>(), vec![form, bad, unnamed]);
     let notices = x.notices();
@@ -818,4 +819,49 @@ fn a_denial_is_a_shown_notice() {
     assert!(notices.iter().all(|n| n["show"] == true && n["level"] == "warning"));
     assert!(x.requests().is_empty());
     assert!(x.rows("other").is_empty());
+}
+
+/// A question form Claude's own shapes cannot carry does not decode, and gets a tool's measured
+/// refusal (s4: a deny), before any card: questions not one to four, a question of fewer than two
+/// options (the schema's `@minItems`, `@maxItems`), and two questions of one text, since the answers
+/// go back keyed by text (`AskUserQuestionOutput`). Red: a card that would lose an answer or
+/// that the schema excludes; the error reply at a tool's gate.
+#[test]
+fn a_question_claude_cannot_carry_is_denied_before_a_card() {
+    let one = questions()[0].clone();
+    let mut single = one.clone();
+    single["options"] = json!([one["options"][0]]);
+    let mut same = questions()[1].clone();
+    same["question"] = one["question"].clone();
+    let five: Vec<Value> = (1..=5).map(|n| { let mut q = one.clone(); q["question"] = json!(format!("Q{n}?")); q }).collect();
+    for (name, qs) in [("no question", json!([])), ("five questions", json!(five)), ("one option", json!([single])), ("two of one text", json!([one, same]))] {
+        let mut x = rig(launch(None, None, None));
+        let input = json!({"questions": qs});
+        x.using("toolu_q", "AskUserQuestion", input.clone());
+        let frame = can_use("r-q", "AskUserQuestion", "toolu_q", input);
+        x.line(frame.clone());
+        assert!(x.requests().is_empty(), "{name}");
+        assert_eq!(x.replies(), [echo_of("r-q", json!({"behavior": "deny", "message": "workriver: not supported"}))], "{name}");
+        assert_eq!(x.rows("other").into_iter().map(|r| r.body["native"].clone()).collect::<Vec<_>>(), vec![frame], "{name}");
+        assert_eq!(x.notices().len(), 1, "{name}");
+        assert_ne!(x.last_state(), "blocked", "{name}");
+    }
+}
+
+/// Only what was measured ends a request: the success echo of our answer (s4) or the CLI's
+/// cancel (s5, s8). An error `control_response` naming an open request is its frame, an `other`
+/// row; the request stays open and is answered as before. Red: the card closed as withdrawn.
+#[test]
+fn an_error_response_ends_no_request() {
+    let mut x = rig(launch(None, None, None));
+    x.using("toolu_k1", "Bash", json!({"command": "echo ask-me"}));
+    x.line(can_use("r-1", "Bash", "toolu_k1", json!({"command": "echo ask-me"})));
+    let seq = x.seq(0);
+    let error = json!({"type": "control_response", "response": {"subtype": "error", "request_id": "r-1", "error": "no"}});
+    x.line(error.clone());
+    assert!(x.settled().is_empty());
+    assert_eq!(x.rows("other").into_iter().map(|r| r.body["native"].clone()).collect::<Vec<_>>(), vec![error]);
+    x.answer("a", seq, "accept");
+    x.r.wrote("a");
+    assert_eq!(x.settled(), [(seq, "answered".to_owned())]);
 }

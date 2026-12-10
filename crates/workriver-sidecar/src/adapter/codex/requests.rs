@@ -45,7 +45,7 @@ fn fixed_offers() -> Vec<Offer> {
     FOUR.into_iter().map(|(payload, id)| Offer { id: id.into(), label: None, payload: json!(payload) }).collect()
 }
 
-/// The options of a request that lists `decisions`, each with its payload as it came; one
+/// The options of a request that lists `decisions`, each with its payload as parsed; one
 /// workriver has no id for is `other:<n>`, n from 1 in the order offered, labelled with
 /// Codex's own name of it. An option's id says what its payload does, since the page words an
 /// option by its id alone: a network amendment's is `amend_network_` and its action, `allow`

@@ -52,17 +52,17 @@ impl Claude {
     }
 
     /// A `control_response`: to `initialize`, "up" or the failure; to an interrupt, nothing
-    /// (it proves the write and nothing more, 5.2). To no request of ours: the CLI's echo of
-    /// our answer to one of its requests (s4), which ends it ([`requests`]); else the frame,
-    /// whole.
+    /// (it proves the write and nothing more, 5.2). To no request of ours: the CLI's success
+    /// echo of our answer to one of its requests (s4), which ends it ([`requests`]); else the
+    /// frame, whole (an error naming a request of the CLI's was never measured, and ends none).
     fn response(&mut self, frame: &Value) -> Vec<Fact> {
         let Some((id, result)) = wire::response(frame) else { return vec![other(frame.clone())] };
         match self.calls.answered(id) {
             Some(Call::Initialize) => self.initialized(result),
             Some(Call::Interrupt) => Vec::new(),
-            None => match self.ended(id) {
-                facts if facts.is_empty() => vec![other(frame.clone())],
-                facts => facts,
+            None => match result.map(|_| self.ended(id)) {
+                Ok(facts) if !facts.is_empty() => facts,
+                _ => vec![other(frame.clone())],
             },
         }
     }
