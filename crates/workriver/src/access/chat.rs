@@ -15,7 +15,6 @@ fn why(r: &Refusal) -> Why {
     let code = match r {
         Refusal::OutOfScope => "chat.out_of_scope",
         Refusal::NoSuchMessage => "chat.no_such_message",
-        Refusal::NotHere => "chat.not_here",
         Refusal::RootElsewhere => "chat.root_elsewhere",
         Refusal::RootIsReply => "chat.root_is_reply",
         Refusal::EmptyText => "chat.empty_text",
@@ -36,7 +35,7 @@ impl From<wc::Error> for Error {
             wc::Error::Fault(f) => Error::Fault(f),
             // What chat's scope does not hold is R14's refusal: the refusal names its row.
             wc::Error::Refused(r @ Refusal::OutOfScope) => Error::NotAllowed(why(&r).with("row", "R14")),
-            wc::Error::Refused(r @ (Refusal::NoSuchMessage | Refusal::NotHere)) => Error::Missing(why(&r)),
+            wc::Error::Refused(r @ Refusal::NoSuchMessage) => Error::Missing(why(&r)),
             wc::Error::Refused(r) => Error::Invalid(why(&r)),
         }
     }

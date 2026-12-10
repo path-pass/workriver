@@ -32,7 +32,7 @@ pub use store::{Delivery, Origin, Timed};
 
 use std::collections::HashMap;
 
-use workriver_chat::{Addressed, Author, Chat, ChatStore, Deliver, Place, Recipient, Refusal};
+use workriver_chat::{Addressed, Author, Chat, ChatStore, Deliver, Place, Recipient};
 use workriver_unit::{Backend, Fault, FaultKind};
 
 use crate::access::Facts;
@@ -59,49 +59,14 @@ pub trait Things<B: Backend>: Send + Sync {
     fn card(&self, view: &B::View<'_>, thing: &ThingId) -> Result<MessageId, Fault>;
     /// Where `agent` is: its doing task's thread, else its intent's channel, else its
     /// project's.
-    fn place_for(&self, view: &B::View<'_>, agent: &AgentId) -> Result<Place, Error>;
+    fn place_for(&self, view: &B::View<'_>, agent: &AgentId) -> Result<Place, Fault>;
 }
 
 /// Section 9: one system message to whoever sent a delivery that ended `not_done` or
 /// `unknown`, posted in the unit that records the end; chat writes its own delivery row in
-/// the same unit. [`Error::NotYet`] when this copy cannot resolve its place.
+/// the same unit.
 pub trait Notices<B: Backend>: Send + Sync {
-    fn failed(&self, unit: &mut B::Unit<'_>, d: &Delivery) -> Result<(), Error>;
-}
-
-/// Why an entry wrote nothing.
-#[derive(Debug)]
-pub enum Error {
-    /// Something it needs cannot be resolved in this copy yet (data.md 5.5): not a fault.
-    /// The caller rolls its unit back.
-    NotYet(String),
-    Fault(Fault),
-}
-
-impl From<Fault> for Error {
-    fn from(f: Fault) -> Error {
-        Error::Fault(f)
-    }
-}
-
-impl std::fmt::Display for Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Error::NotYet(what) => write!(f, "not yet: {what}"),
-            Error::Fault(e) => write!(f, "{e}"),
-        }
-    }
-}
-
-/// A delivery entry's failure where only `access`' error can be given: "not yet" is the
-/// store's copy lacking what it needs (data.md 5.5), which the caller tries again.
-impl From<Error> for crate::access::Error {
-    fn from(e: Error) -> crate::access::Error {
-        match e {
-            Error::NotYet(what) => crate::access::Error::Missing(format!("not here yet: {what}").into()),
-            Error::Fault(f) => crate::access::Error::Fault(f),
-        }
-    }
+    fn failed(&self, unit: &mut B::Unit<'_>, d: &Delivery) -> Result<(), Fault>;
 }
 
 fn chat_fault(e: workriver_chat::Error) -> Fault {
@@ -250,7 +215,7 @@ pub fn line<B: DeliveryStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Res
 /// so; an ended one takes nothing (R6). Called in the unit that accounts for that start, and
 /// in the unit that writes a close of a start already over (`agents::close_by_user`): no
 /// close ever waits on a start that is over.
-pub fn start_over<B: DeliveryStore>(b: &B, unit: &mut B::Unit<'_>, agent: &AgentId, generation: u32) -> Result<(), Error> {
+pub fn start_over<B: DeliveryStore>(b: &B, unit: &mut B::Unit<'_>, agent: &AgentId, generation: u32) -> Result<(), Fault> {
     for c in b.closes_of(O, B::view(unit), agent, generation)?.into_iter().filter(|c| !c.state.ended()) {
         b.change(O, unit, agent, &c.thing, &EFFECT)?;
     }
@@ -288,17 +253,12 @@ where
 {
     Deliver::new(move |chat: &Chat<B>, unit: &mut B::Unit<'_>, a: &Addressed| {
         let notices = ChatNotices { b, chat, facts, things };
-        Deliveries { b, chat, things, notices: &notices, facts }.of_message(unit, a).map_err(|e| match e {
-            // The place is not here yet: chat's own word for it, which `access` answers as
-            // missing, as it answered this error.
-            Error::NotYet(_) => workriver_chat::Error::Refused(Refusal::NotHere),
-            Error::Fault(f) => workriver_chat::Error::Fault(f),
-        })
+        Deliveries { b, chat, things, notices: &notices, facts }.of_message(unit, a).map_err(workriver_chat::Error::Fault)
     })
 }
 
 /// The only insert: a new row with the next written number, raised to be given.
-fn insert<B: DeliveryStore>(b: &B, unit: &mut B::Unit<'_>, d: &Delivery) -> Result<Delivery, Error> {
+fn insert<B: DeliveryStore>(b: &B, unit: &mut B::Unit<'_>, d: &Delivery) -> Result<Delivery, Fault> {
     let d = b.put(O, unit, d)?;
     b.raise(O, unit, &d.thing)?;
     Ok(d)
@@ -312,7 +272,7 @@ pub fn of_thing<B: DeliveryStore>(b: &B, view: &B::View<'_>, thing: &ThingId) ->
 /// A stop, a close or an answer, `waiting`, in the caller's unit. Returns its row. What
 /// [`Deliveries::write`] writes, for a writer that holds the store alone (`agents`' user's
 /// close, which takes its mark up in the same unit).
-pub fn write<B: DeliveryStore>(b: &B, unit: &mut B::Unit<'_>, t: &New) -> Result<Delivery, Error> {
+pub fn write<B: DeliveryStore>(b: &B, unit: &mut B::Unit<'_>, t: &New) -> Result<Delivery, Fault> {
     let kind = t.order.kind();
     let (turn, request) = match t.order {
         Order::Answer { request } => (None, Some(request)),
@@ -337,7 +297,7 @@ pub fn write<B: DeliveryStore>(b: &B, unit: &mut B::Unit<'_>, t: &New) -> Result
 
 impl<B: DeliveryStore + ChatStore + AgentsStore> Deliveries<'_, B> {
     /// A stop, a close or an answer, `waiting`, in the caller's unit. Returns its row.
-    pub fn write(&self, unit: &mut B::Unit<'_>, t: &New) -> Result<Delivery, Error> {
+    pub fn write(&self, unit: &mut B::Unit<'_>, t: &New) -> Result<Delivery, Fault> {
         write(self.b, unit, t)
     }
 
@@ -345,10 +305,10 @@ impl<B: DeliveryStore + ChatStore + AgentsStore> Deliveries<'_, B> {
     /// agent (a role's: the agent of that role, one for its life), or `not_done
     /// not_visible` when that agent may not read the message's place, its sender told. A
     /// take-back only raises the row: it is given again, now void (delivery.md 7).
-    pub fn of_message(&self, unit: &mut B::Unit<'_>, a: &Addressed) -> Result<(), Error> {
+    pub fn of_message(&self, unit: &mut B::Unit<'_>, a: &Addressed) -> Result<(), Fault> {
         let thing = ThingId::parse(a.message.as_str()).map_err(|_| broken(format!("message {} is no thing id", a.message)))?;
         if a.void {
-            return Ok(self.b.raise(O, unit, &thing)?);
+            return self.b.raise(O, unit, &thing);
         }
         let view = B::view(unit);
         let agent = match &a.recipient {
@@ -356,19 +316,19 @@ impl<B: DeliveryStore + ChatStore + AgentsStore> Deliveries<'_, B> {
             Recipient::Manager | Recipient::Teamlead => {
                 let intent = match (&a.recipient, &a.place.channel) {
                     (Recipient::Teamlead, workriver_chat::Channel::Intent(i)) => Some(i),
-                    (Recipient::Teamlead, _) => return Err(broken(format!("message {} is to a teamlead outside an intent", a.message)).into()),
+                    (Recipient::Teamlead, _) => return Err(broken(format!("message {} is to a teamlead outside an intent", a.message))),
                     _ => None,
                 };
                 agents::role(self.b, view, &a.project, intent)?.ok_or_else(|| broken(format!("message {} is to a role with no row", a.message)))?.id
             }
-            Recipient::Human => return Err(broken(format!("message {} to the user was given to delivery", a.message)).into()),
+            Recipient::Human => return Err(broken(format!("message {} to the user was given to delivery", a.message))),
         };
-        // A message is the one thing whose content the recipient is given to read. What is
-        // not here yet is not "no"; what is here and wrong is a fault.
-        let row = self.facts.agent(view, &agent)?.here_or(Error::NotYet)?;
-        let blind = self.facts.blind(view, &agent)?.here_or(Error::NotYet)?;
+        // A message is the one thing whose content the recipient is given to read. Its
+        // recipient is an agent of ours: one that is not there is a fault.
+        let row = self.facts.agent(view, &agent)?.ok_or_else(|| broken(format!("message {} is to agent {agent}, which is not there", a.message)))?;
+        let blind = row.blind.as_ref().map(|t| self.facts.blind(view, t)).transpose()?;
         let scope = crate::access::chat::scope_of(&row.agent, blind.as_ref()).map_err(access_fault)?;
-        let visible = self.chat.place_of(view, &scope, &a.message).map_err(chat_fault)?.here_or(Error::NotYet)?.is_some();
+        let visible = self.chat.place_of(view, &scope, &a.message).map_err(chat_fault)?.is_some();
         let d = insert(self.b, unit, &Delivery {
             kind: Kind::Message,
             thing,
@@ -390,15 +350,15 @@ impl<B: DeliveryStore + ChatStore + AgentsStore> Deliveries<'_, B> {
     }
 
     /// What a `give` carries of `d`.
-    fn given_of(&self, view: &B::View<'_>, d: &Delivery) -> Result<Given, Error> {
-        let missing = || Error::NotYet(format!("the content of {} {}", d.kind.code(), d.thing));
+    fn given_of(&self, view: &B::View<'_>, d: &Delivery) -> Result<Given, Fault> {
+        let missing = || broken(format!("the content of {} {} is not there", d.kind.code(), d.thing));
         let named = |what: Option<u32>, of: &str| what.ok_or_else(|| broken(format!("the {} {} names no {of}", d.kind.code(), d.thing)));
         let (what, id, void) = match d.kind {
             Kind::Message => {
                 let m = MessageId::parse(d.thing.as_str()).map_err(|_| broken(format!("the message delivery {} names no message", d.thing)))?;
                 let a = self.chat.addressed_one(view, &m).map_err(chat_fault)?.ok_or_else(missing)?;
                 let role = match &a.author {
-                    Author::Agent(by) => Some(self.facts.agent(view, by)?.here_or(Error::NotYet)?.agent.role),
+                    Author::Agent(by) => Some(self.facts.agent(view, by)?.ok_or_else(|| broken(format!("agent {by}, the author of message {m}, is not there")))?.agent.role),
                     _ => None,
                 };
                 let text = self.chat.form(view, &m, role).map_err(chat_fault)?.ok_or_else(missing)?;
@@ -417,14 +377,14 @@ impl<B: DeliveryStore + ChatStore + AgentsStore> Deliveries<'_, B> {
 
     /// Every delivery of `agent` not ended, with its content, by (order number, written
     /// number): what a `give` after `hello` carries (R2).
-    pub fn given(&self, view: &B::View<'_>, agent: &AgentId) -> Result<Vec<Given>, Error> {
+    pub fn given(&self, view: &B::View<'_>, agent: &AgentId) -> Result<Vec<Given>, Fault> {
         self.b.not_ended(O, view, agent)?.iter().map(|t| self.given_of(view, &t.row)).collect()
     }
 
     /// The delivery of `thing` with its content, and its agent, if it is not ended: what a
     /// `give` after the commit that raised it carries. A thing with no row, or an ended one,
     /// gives nothing.
-    pub fn given_one(&self, view: &B::View<'_>, thing: &ThingId) -> Result<Option<(AgentId, Given)>, Error> {
+    pub fn given_one(&self, view: &B::View<'_>, thing: &ThingId) -> Result<Option<(AgentId, Given)>, Fault> {
         match self.b.get(O, view, thing)? {
             Some(d) if !d.state.ended() => Ok(Some((d.agent.clone(), self.given_of(view, &d)?))),
             _ => Ok(None),
@@ -435,7 +395,7 @@ impl<B: DeliveryStore + ChatStore + AgentsStore> Deliveries<'_, B> {
     /// agent that is not ended takes it; an ended row, and an id the agent has no row for,
     /// are left. An end that is `not_done` or `unknown` tells the sender (section 9). Every
     /// id stated came from a `give` of this service: one that names no thing is broken.
-    pub fn stated(&self, unit: &mut B::Unit<'_>, agent: &AgentId, s: &Statement) -> Result<(), Error> {
+    pub fn stated(&self, unit: &mut B::Unit<'_>, agent: &AgentId, s: &Statement) -> Result<(), Fault> {
         let thing = thing_of(&s.id).ok_or_else(|| broken(format!("agent {agent} stated an entry {:?} that names no delivery", s.id)))?;
         let change = Change { state: s.state, reason: s.reason.as_deref(), generation: s.generation, turn: s.turn };
         if !self.b.change(O, unit, agent, &thing, &change)? {
@@ -457,7 +417,7 @@ impl<B: DeliveryStore + ChatStore + AgentsStore> Deliveries<'_, B> {
     }
 
     /// R8, in the unit that accounts for `agent`'s start `generation`: [`start_over`].
-    pub fn start_over(&self, unit: &mut B::Unit<'_>, agent: &AgentId, generation: u32) -> Result<(), Error> {
+    pub fn start_over(&self, unit: &mut B::Unit<'_>, agent: &AgentId, generation: u32) -> Result<(), Fault> {
         start_over(self.b, unit, agent, generation)
     }
 

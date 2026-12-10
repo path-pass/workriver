@@ -45,7 +45,7 @@ impl Things<Sqlite> for Armed {
         self.things.card(view, thing)
     }
 
-    fn place_for(&self, view: &View<'_>, agent: &AgentId) -> Result<Place, delivery::Error> {
+    fn place_for(&self, view: &View<'_>, agent: &AgentId) -> Result<Place, Fault> {
         self.panics.hit();
         self.things.place_for(view, agent)
     }
@@ -179,13 +179,12 @@ impl Keeper {
     }
 
     /// Runs a delivery entry in one unit, as the consumer does after checking its binding.
-    pub fn on<T>(&self, f: impl Fn(&Deliveries<'_, Sqlite>, &mut Unit<'_>) -> Result<T, delivery::Error>) -> T {
+    pub fn on<T>(&self, f: impl Fn(&Deliveries<'_, Sqlite>, &mut Unit<'_>) -> Result<T, Fault>) -> T {
         self.try_on(f).unwrap()
     }
 
-    /// The same, giving what the entry answered: a [`delivery::Error::NotYet`] rolls the
-    /// unit back.
-    pub fn try_on<T>(&self, f: impl Fn(&Deliveries<'_, Sqlite>, &mut Unit<'_>) -> Result<T, delivery::Error>) -> Result<T, delivery::Error> {
+    /// The same, giving what the entry answered: a fault rolls the unit back.
+    pub fn try_on<T>(&self, f: impl Fn(&Deliveries<'_, Sqlite>, &mut Unit<'_>) -> Result<T, Fault>) -> Result<T, Fault> {
         self.w.n.b.write(|u| f(&self.d(), u))
     }
 

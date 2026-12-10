@@ -62,15 +62,15 @@ fn an_agent_s_token_is_good_for_its_generation_while_it_is_not_closed() {
     assert_eq!(got, (Who::Teamlead, Some(row.id.clone()), Some(project.clone()), row.intent.clone()));
 
     // The agent moved to generation 2: the token of 1 is refused with the reason (item 32).
-    n.facts.put(AgentRow { agent: access::AgentRef { generation: 2, ..row.clone() }, closed: false });
+    n.facts.put(AgentRow { agent: access::AgentRef { generation: 2, ..row.clone() }, closed: false, blind: None });
     not_authenticated(n.bind(&caller), "generation 1 of agent");
-    // Closed, or not here.
-    n.facts.put(AgentRow { agent: row.clone(), closed: true });
+    // Closed, or no row.
+    n.facts.put(AgentRow { agent: row.clone(), closed: true, blind: None });
     not_authenticated(n.bind(&caller), "closed");
     n.facts.remove(&row.id);
-    not_authenticated(n.bind(&caller), "not here");
+    not_authenticated(n.bind(&caller), "does not exist");
     // The facts answer with another agent's row for this id: not this agent, so not here.
-    let stranger = AgentRow { agent: access::AgentRef { id: AgentId::new(), ..row.clone() }, closed: false };
+    let stranger = AgentRow { agent: access::AgentRef { id: AgentId::new(), ..row.clone() }, closed: false, blind: None };
     n.facts.put_as(&row.id, stranger);
     not_authenticated(n.bind(&caller), "not here");
 }

@@ -20,13 +20,23 @@ use crate::access::{Action, Caller, Error, Target, authorize};
 use crate::agents::{self, Agent, CloseOutcome, Harness};
 use crate::delivery::{self, Delivery};
 use crate::files::{self, Attachment};
-use crate::ids::{AgentId, ApprovalId, IntentId, MachineId, ProjectId, TaskId, ThingId, TodoId};
+use crate::ids::{AgentId, ApprovalId, IntentId, MachineId, MessageId, ProjectId, TaskId, ThingId, TodoId};
 use crate::inputs::{self, ApprovalView};
 use crate::merges::{self, MergeView};
 use crate::projects::{self, Machine, ProjectView, Repository, Todo};
 use crate::work::{self, Intent, Line, TaskDetail, TaskState, Team};
 
 type View<'v> = <Sqlite as Backend>::View<'v>;
+
+/// The record a card's message shows, a part by the record's own row (rule 1): absent when
+/// its row refuses the caller. The message names it, so a record that is not there is a
+/// broken store, never an absence and never the request's own "not found".
+fn card<T>(message: &MessageId, r: Result<T, Error>) -> Result<Option<T>, Error> {
+    match r {
+        Err(Error::Missing(why)) => Err(Fault::new(FaultKind::Broken, format!("message {message} shows a record that is not there: {why}")).into()),
+        r => part(r),
+    }
+}
 
 /// An addition of a response (rule 1): what the caller may read of it, or `None` when its row
 /// refuses the caller, which leaves it out of the answer and refuses nothing else.
@@ -38,16 +48,6 @@ fn part<T>(r: Result<T, Error>) -> Result<Option<T>, Error> {
     }
 }
 
-/// The record a card shows, a part by the record's own row (rule 1): absent when its row
-/// refuses the caller, and when the record is not here (yet): a card's message is read whole
-/// either way. A fault is never an absence.
-fn card<T>(r: Result<T, Error>) -> Result<Option<T>, Error> {
-    match r {
-        Ok(t) => Ok(Some(t)),
-        Err(Error::NotAllowed(_) | Error::Missing(_)) => Ok(None),
-        Err(e) => Err(e),
-    }
-}
 
 /// A row of `projects` (R1, the user's): the project, how many of its intents are under way,
 /// and its needs-you number (page.md 4).
@@ -228,20 +228,20 @@ pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, 
     let items = messages
         .into_iter()
         .map(|message| {
-            let task = match message.record.as_ref().filter(|r| r.kind == "task").map(|r| TaskId::parse(&r.id)) {
-                Some(Ok(id)) => card(task(b, view, others, c, &id))?,
-                _ => None,
+            // The record a card's message names, by kind: an id that does not parse is a broken
+            // store, as one that names no record is (`card`).
+            let of = |kind: &str| message.record.as_ref().filter(|r| r.kind == kind);
+            let bad = |id: &str| Fault::new(FaultKind::Broken, format!("message {}: the record it shows is named {id:?}", message.id));
+            let task = match of("task") {
+                Some(r) => card(&message.id, task(b, view, others, c, &TaskId::parse(&r.id).map_err(|_| bad(&r.id))?))?,
+                None => None,
             };
-            let todo = match message.record.as_ref().filter(|r| r.kind == "todo").map(|r| TodoId::parse(&r.id)) {
-                Some(Ok(id)) => card(projects::show_todo(b, view, c, &id))?,
-                _ => None,
+            let todo = match of("todo") {
+                Some(r) => card(&message.id, projects::show_todo(b, view, c, &TodoId::parse(&r.id).map_err(|_| bad(&r.id))?))?,
+                None => None,
             };
-            let approval = match message.record.as_ref().filter(|r| r.kind == "approval") {
-                Some(r) => {
-                    let id = ApprovalId::parse(&r.id).map_err(|_| Fault::new(FaultKind::Broken, format!("message {}: the request it shows is named {:?}", message.id, r.id)))?;
-                    // Written in its card's unit: a request missing is a fault, not an absence.
-                    part(inputs::show_approval(b, view, c, &id))?
-                }
+            let approval = match of("approval") {
+                Some(r) => card(&message.id, inputs::show_approval(b, view, c, &ApprovalId::parse(&r.id).map_err(|_| bad(&r.id))?))?,
                 None => None,
             };
             // A message named twice is answered twice, each whole.

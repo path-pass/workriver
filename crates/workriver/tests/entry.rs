@@ -22,7 +22,7 @@ use node::*;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use workriver::access::Role;
-use workriver::ids::{AgentId, Fresh, IntentId, LineId, MergeRequestId, MessageId, ProjectId, TaskId, TodoId};
+use workriver::ids::{AgentId, ApprovalId, Fresh, IntentId, LineId, MergeRequestId, MessageId, ProjectId, TaskId, TodoId};
 use workriver::projects::{self, NewProject};
 use workriver::views;
 use workriver::work::{Delivery, Kind, Level, NewFinding, NewTask};
@@ -984,6 +984,51 @@ fn store(fx: &Fx) -> workriver_store::rusqlite::Connection {
     c
 }
 
+/// Posts through the entry give each channel's messages the next `pos`, a project's channel
+/// as well as an intent's, and the store holds one message at a channel's `pos` (chat.md 3.1).
+#[test]
+fn a_channel_has_one_message_at_each_pos() {
+    let (fx, s, user) = served();
+    let c = store(&fx);
+    let pos = |id: &Value| -> i64 { c.query_row("SELECT pos FROM message WHERE id = ?1", [id.as_str().unwrap()], |r| r.get(0)).unwrap() };
+    for place in [format!("project:{}", fx.w.project), format!("intent:{}", fx.team.intent)] {
+        let say = |text: &str| ok(post(s.port, "/api/chat/post", &user, &json!({"place": place, "text": text})))["message"]["id"].clone();
+        let (one, two) = (say("one"), say("two"));
+        assert_eq!(pos(&two), pos(&one) + 1, "{place}");
+        let again = c.execute(
+            "INSERT INTO message(id, created_at, project_id, intent_id, author, kind, text, pos)
+             SELECT '0193ffff-0000-7000-8000-000000000001', created_at, project_id, intent_id, author, kind, 'again', pos FROM message WHERE id = ?1",
+            [two.as_str().unwrap()],
+        );
+        let e = again.unwrap_err().to_string();
+        assert!(e.contains("UNIQUE constraint failed: index 'message_pos'"), "{place}: {e}");
+    }
+}
+
+/// An intent id that names no intent is a channel nobody may reach: a page of it and a read
+/// position in it are refused as out of scope, as an intent not yet delegated is.
+#[test]
+fn a_channel_of_no_intent_is_out_of_scope() {
+    let (_fx, s, user) = served();
+    let place = format!("intent:{}", IntentId::new());
+    let page = get(s.port, &format!("/api/chat?place={place}"), &user);
+    let mark = post(s.port, "/api/chat/read", &user, &json!({"place": place, "upto": 1}));
+    for a in [page, mark] {
+        assert_eq!((a.status, a.code().as_str()), (403, "chat.out_of_scope"), "{}", a.body);
+    }
+}
+
+/// An agent's credential that names an agent with no row binds nobody: 401, `access.no_such_agent`.
+#[test]
+fn a_credential_of_an_agent_with_no_row_is_nobody() {
+    let (fx, s, _) = served();
+    let path = format!("/api/chat?place=intent:{}", fx.team.intent);
+    assert_eq!(get(s.port, &path, &fx.worker).status, 200);
+    assert_eq!(store(&fx).execute("DELETE FROM agent WHERE id = ?1", [fx.worker_id.as_str()]).unwrap(), 1);
+    let a = get(s.port, &path, &fx.worker);
+    assert_eq!((a.status, a.code().as_str()), (401, "access.no_such_agent"), "{}", a.body);
+}
+
 #[test]
 fn a_passing_fault_is_503_and_a_broken_store_500() {
     let (fx, s, user) = served();
@@ -1370,6 +1415,34 @@ fn each_part_by_its_row_for_four_callers() {
     // The blind reviewer's own card carries its own task (R8), and no other.
     let own = ok(get(s.port, &format!("/api/messages/{}", card_of(&fx, &fx.blind_task)), &fx.blind));
     assert_eq!(own["message"]["record"]["task"]["id"], json!(fx.blind_task.as_str()));
+}
+
+/// A card whose message names a task that is not there is a broken store: the read fails
+/// (500), it never shows the message as if it had no card.
+#[test]
+fn a_card_that_names_no_task_is_a_broken_store() {
+    let (fx, s, user) = served();
+    let card = card_of(&fx, &fx.gate);
+    let path = format!("/api/messages/{card}");
+    assert_eq!(get(s.port, &path, &user).status, 200);
+    let gone = TaskId::new();
+    assert_eq!(store(&fx).execute("UPDATE message SET record_id = ?1 WHERE id = ?2", [gone.as_str(), card.as_str()]).unwrap(), 1);
+    let a = get(s.port, &path, &user);
+    assert_eq!(a.status, 500, "{}", a.body);
+}
+
+/// A card whose record id does not parse is a broken store (500), for a task and for a to-do:
+/// never the message with no card.
+#[test]
+fn a_card_whose_record_id_does_not_parse_is_a_broken_store() {
+    let (fx, s, user) = served();
+    let card = card_of(&fx, &fx.gate);
+    let path = format!("/api/messages/{card}");
+    for kind in ["task", "todo"] {
+        assert_eq!(store(&fx).execute("UPDATE message SET record_kind = ?1, record_id = 'bad' WHERE id = ?2", [kind, card.as_str()]).unwrap(), 1);
+        let a = get(s.port, &path, &user);
+        assert_eq!(a.status, 500, "{kind}: {}", a.body);
+    }
 }
 
 /// The card of task `t` in its thread, as chat holds it.
@@ -2853,6 +2926,21 @@ fn is_refused_what_is_not_its_own() {
 /// The worker's request, as the store holds it: its id and its card.
 fn the_request(fx: &Fx) -> (String, String) {
     store(fx).query_row("SELECT id, card FROM approval", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap()
+}
+
+/// A card whose message names an approval that is not there is a broken store (500), as a task
+/// card's is; the approval's own route still answers such an id as not found (404).
+#[test]
+fn an_approval_card_that_names_no_approval_is_a_broken_store() {
+    let (fx, s, user) = serve_fx(Fx::with(|w, _, worker| w.n.ask(&worker.0.id, 1)));
+    let (_, card) = the_request(&fx);
+    let path = format!("/api/messages/{card}");
+    assert_eq!(get(s.port, &path, &user).status, 200);
+    let gone = ApprovalId::new();
+    assert_eq!(store(&fx).execute("UPDATE message SET record_id = ?1 WHERE id = ?2", [gone.as_str(), card.as_str()]).unwrap(), 1);
+    let a = get(s.port, &path, &user);
+    assert_eq!(a.status, 500, "{}", a.body);
+    assert_eq!(get(s.port, &format!("/api/approvals/{gone}"), &user).status, 404);
 }
 
 #[test]
