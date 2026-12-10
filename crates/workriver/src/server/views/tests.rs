@@ -9,14 +9,14 @@ fn a_cache_of_other_rules_is_dropped() {
     let memo = json!({ "u1": { "key": "k", "hashes": ["abc"], "merged": false } });
     for old in [json!({ "memo": memo }), json!({ "rules": RULES - 1, "memo": memo })] {
         std::fs::write(&file, old.to_string()).unwrap();
-        assert!(Cache::default().remembering(file.clone()).stored.memo.is_empty(), "{old}");
+        assert!(Cache::default().remembering(file.clone()).stored.lock().unwrap().memo.is_empty(), "{old}");
     }
     std::fs::write(&file, json!({ "rules": RULES, "memo": memo }).to_string()).unwrap();
     let mut c = Cache::default().remembering(file.clone());
-    assert_eq!(c.stored.memo.len(), 1, "kept under these rules");
-    c.dirty = true;
+    assert_eq!(c.stored.lock().unwrap().memo.len(), 1, "kept under these rules");
+    c.stored.lock().unwrap().dirty = true;
     c.save();
-    assert_eq!(Cache::default().remembering(file).stored.memo.len(), 1, "and saved under them");
+    assert_eq!(Cache::default().remembering(file).stored.lock().unwrap().memo.len(), 1, "and saved under them");
 }
 
 /// The code token changes when only an uncommitted file's git entry does (its text the

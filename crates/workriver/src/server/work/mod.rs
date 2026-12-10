@@ -14,7 +14,6 @@ use crate::server::files;
 use crate::server::access::*;
 use crate::server::app::*;
 use crate::server::http::*;
-use crate::server::views::Snapshot;
 
 #[derive(Deserialize)]
 pub(super) struct ShowQuery {
@@ -49,9 +48,8 @@ pub(super) async fn task_show(State(app): State<Shared>, Extension(caller): Exte
                 }
             }
         };
-        let ws = serde_json::to_value(app.snapshot(&state, Snapshot::Light, "task")).unwrap_or_default();
-        let found = std::mem::take(&mut app.cache.lock().unwrap().merged_now);
-        app.record_merges(found);
+        let shown = app.unit_alone(&state, &unit);
+        let machines = app.machines.as_ref().map(|m| m.states()).unwrap_or_default();
         // A reader on another machine cannot open this machine's files: it gets a link it
         // can fetch through its tunnel, as the reader it is.
         let remote = caller.machine.is_some();
@@ -66,7 +64,7 @@ pub(super) async fn task_show(State(app): State<Shared>, Extension(caller): Exte
                 files::Reach::Removed(day) => format!("{} (removed {day})", delivery::quote::name(&a.name)),
             })
         };
-        let mut shown = crate::server::views::task::task(&state, &ws, &unit, n, &file)?;
+        let mut shown = crate::server::views::task::task(&state, shown.as_ref(), &machines, &unit, n, &file)?;
         // What its text names by id that went: said after the text, not left as a dead path.
         if let Ok(t) = state.task(&unit, n) {
             shown.no_longer_stored = files::no_longer_stored(&state, &app.home, std::iter::once(t.text.as_str()).chain(t.notes.iter().map(|x| x.text.as_str())));

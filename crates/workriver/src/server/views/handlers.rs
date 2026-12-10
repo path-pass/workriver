@@ -224,7 +224,8 @@ pub(in crate::server) async fn stall_get(State(app): State<Shared>, Extension(ca
 
 impl App {
     /// What the page reads, of `state` as the reader may see it: files without their texts
-    /// (`unit_code` has them). Light callers (`task show`) also leave out live work and trees.
+    /// (`unit_code` has them). Light callers (the CLI's board and plans) also leave out live
+    /// work and trees.
     pub(in crate::server) fn snapshot(&self, state: &core::State, kind: Snapshot, trigger: &str) -> views::Workspace {
         let started = std::time::Instant::now();
         let calls = scan::CALLS.load(std::sync::atomic::Ordering::Relaxed);
@@ -280,6 +281,19 @@ impl App {
         // `live`: units whose uncommitted work was read again (the rest as read before).
         tracing::info!(target: "perf", kind = "snapshot", snapshot_kind = ?kind, trigger, light, ms, recomputed = cache.recomputed, reused = cache.reused, live = cache.read_live.len(), git, slow = ms >= crate::common::config::defaults::SLOW_MS);
         ws
+    }
+
+    /// Unit `id` as a light snapshot shows it (`task show`), worked out alone: no other unit is
+    /// read, and no snapshot's build is waited for (not under `cache`); what is kept across
+    /// restarts is `cache`'s own (`stored`). Merges it finds are recorded.
+    pub(in crate::server) fn unit_alone(&self, state: &core::State, id: &str) -> Option<views::Unit> {
+        let mut cache = views::Cache::following(self.machines.clone()).sharing(self.shared.clone()).keeping(self.stored.clone());
+        (cache.light, cache.bare) = (true, true);
+        let stalls = self.stalls.lock().unwrap().iter().filter_map(|(k, w)| Some((k.clone(), w.stall.clone()?))).collect();
+        let shown = views::one_unit(state, &mut cache, id, &stalls);
+        cache.save();
+        self.record_merges(std::mem::take(&mut cache.merged_now));
+        shown
     }
 }
 

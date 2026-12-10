@@ -20,11 +20,11 @@ pub(in crate::server) struct Cache {
     pub(super) trees: HashMap<String, (String, scan::Module)>,
     /// The machines followed, for repositories that are on one of them.
     pub(super) machines: Option<std::sync::Arc<crate::runtime::follow::Machines>>,
-    /// What is kept across restarts (in `file`): where branches fork, which commits each
-    /// unit had for which tips, what commits say, patch ids.
-    pub(super) stored: Stored,
-    file: Option<std::path::PathBuf>,
-    pub(super) dirty: bool,
+    /// What is kept across restarts (in its `file`): where branches fork, which commits each
+    /// unit had for which tips, what commits say, patch ids. Locked on its own, for one read at
+    /// a time, never across a git call: a build of one unit (`one_unit`) shares it with the
+    /// whole snapshots' cache without waiting for their builds.
+    pub(in crate::server) stored: std::sync::Arc<std::sync::Mutex<Stored>>,
     /// The board's initial build: Git data has not been read yet.
     pub(super) records_only: bool,
     /// This build: no file texts, uncommitted work or trees (board, `task show`).
@@ -184,7 +184,7 @@ pub(super) const RULES: u32 = 1;
 
 /// What a cache keeps across restarts.
 #[derive(serde::Serialize, serde::Deserialize, Default)]
-pub(super) struct Stored {
+pub(in crate::server) struct Stored {
     /// `RULES` when it was written; 0 before there was one.
     #[serde(default)]
     rules: u32,
@@ -199,6 +199,12 @@ pub(super) struct Stored {
     /// Whether each ready unit looked squash-merged, under the key of its commits (`Memo`).
     #[serde(default)]
     pub(super) squash: HashMap<String, (String, Option<Squash>)>,
+    /// Where it is kept; none: only in memory.
+    #[serde(skip)]
+    file: Option<std::path::PathBuf>,
+    /// Learnt something since it was last written.
+    #[serde(skip)]
+    pub(super) dirty: bool,
 }
 
 /// A unit's commits for one state of its branch and base (`key`).
@@ -260,23 +266,28 @@ impl Cache {
     }
 
     /// Keeps what it learns in `file`, and starts from what it holds.
-    pub(in crate::server) fn remembering(mut self, file: std::path::PathBuf) -> Cache {
+    pub(in crate::server) fn remembering(self, file: std::path::PathBuf) -> Cache {
         let stored: Option<Stored> = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok());
-        self.stored = stored.filter(|s| s.rules == RULES).unwrap_or_default();
-        self.stored.rules = RULES;
-        self.file = Some(file);
+        let stored = Stored { rules: RULES, file: Some(file), ..stored.filter(|s| s.rules == RULES).unwrap_or_default() };
+        self.keeping(std::sync::Arc::new(std::sync::Mutex::new(stored)))
+    }
+
+    /// Learns into and from `stored`, another cache's (`remembering`).
+    pub(in crate::server) fn keeping(mut self, stored: std::sync::Arc<std::sync::Mutex<Stored>>) -> Cache {
+        self.stored = stored;
         self
     }
 
     /// Writes what was learnt since the last time.
     pub(in crate::server) fn save(&mut self) {
-        let Some(file) = self.file.as_ref().filter(|_| self.dirty) else { return };
-        let written = file.parent().map(std::fs::create_dir_all).unwrap_or(Ok(())).and_then(|_| serde_json::to_vec(&self.stored).map_err(std::io::Error::other)).and_then(|b| {
+        let mut stored = self.stored.lock().unwrap();
+        let Some(file) = stored.file.clone().filter(|_| stored.dirty) else { return };
+        let written = file.parent().map(std::fs::create_dir_all).unwrap_or(Ok(())).and_then(|_| serde_json::to_vec(&*stored).map_err(std::io::Error::other)).and_then(|b| {
             let tmp = file.with_extension("tmp");
-            std::fs::write(&tmp, b).and_then(|_| std::fs::rename(&tmp, file))
+            std::fs::write(&tmp, b).and_then(|_| std::fs::rename(&tmp, &file))
         });
         match written {
-            Ok(()) => self.dirty = false,
+            Ok(()) => stored.dirty = false,
             Err(e) => tracing::warn!("cannot write {}: {e}", file.display()),
         }
     }
