@@ -1,8 +1,11 @@
-// What the input box makes of its text at sending (page.md 3.4 (b), 7.1): a name typed (`i14`,
-// `i14#5`) turns into the full id it resolves to now in the project (a task into
-// `<#task:ID>`, an intent into its bare id); an agent named in the text, by "@" or by its
-// name, turns into `<@agent:ID>`, a reference only. A name that resolves to nothing stays
-// text. Code (fenced or inline) is sent as written. And the limits of a post (14.2).
+// What the input box makes of its text when it is sent (page.md 3.4 (b), 7.1): a name typed
+// (`i14`, `i14#5`) turns into the full id it resolves to then in the project (a task into
+// `<#task:ID>`, an intent into its bare id); an agent named in the text turns into
+// `<@agent:ID>`, a reference only. A name that resolves to nothing stays text. Names are found
+// in prose only, where the renderer draws chips (content/inProse.ts): never in code or a link.
+// And the limits of a post (14.2).
+import * as calls from '../api/calls'
+import type { Post } from '../api/conversation'
 import { MOST_FILES, MOST_NAME_BYTES, MOST_POST_BYTES } from '../api/limits'
 import type { Resolved } from '../api/types'
 
@@ -13,50 +16,67 @@ export interface Found {
   written: string
 }
 
-/** The spans of code in a Markdown text: fenced blocks (to their end, or the text's) and inline code. */
-function codeSpans(text: string): [number, number][] {
-  return [...text.matchAll(/^```[^\n]*\n[\s\S]*?(?:^```[^\n]*$|(?![\s\S]))|`[^`\n]+`/gm)].map(m => [m.index, m.index + m[0].length])
+/** The prose of a text: [start, end) offsets (content/proseSpans.ts). */
+export type Prose = readonly (readonly [number, number])[]
+
+/** The matches of `re` that lie wholly in the prose, in order. */
+function inProse(text: string, prose: Prose, re: RegExp): Found[] {
+  return [...text.matchAll(re)].map(m => ({ start: m.index, end: m.index + m[0].length, written: m[0] })).filter(f => prose.some(([a, b]) => a <= f.start && f.end <= b))
 }
 
-function outsideCode<T extends Found>(text: string, found: T[]): T[] {
-  const code = codeSpans(text)
-  return found.filter(f => !code.some(([a, b]) => f.start >= a && f.start < b))
-}
-
-/** The names typed in the text (`i14`, `i14#5`), outside code, in order. */
-export function typedNames(text: string): Found[] {
-  return outsideCode(
-    text,
-    [...text.matchAll(/(?<![\w#/@.-])i\d+(?:#\d+)?(?![\w#-])/g)].map(m => ({ start: m.index, end: m.index + m[0].length, written: m[0] })),
-  )
+/** The names typed in the text's prose (`i14`, `i14#5`), in order. */
+export function typedNames(text: string, prose: Prose): Found[] {
+  return inProse(text, prose, /(?<![\w#/@.-])i\d+(?:#\d+)?(?![\w#-])/g)
 }
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-/** The agents named in the text, by "@" or by their name, outside code, in order. */
-export function namedAgents(text: string, agents: readonly { id: string; name: string }[]): (Found & { id: string; name: string })[] {
+/**
+ * How an agent is named in the text. PROVISIONAL until the user says whether a bare name counts
+ * (page.md 3.4 (b)): only "@" and its name; a bare name is a word. The one place to change.
+ */
+const naming = (name: string) => new RegExp(`(?<![\\w-])@${escape(name)}(?![\\w-])`, 'g')
+
+/** The agents named in the text's prose, in order. */
+export function namedAgents(text: string, prose: Prose, agents: readonly { id: string; name: string }[]): (Found & { id: string; name: string })[] {
   const found: (Found & { id: string; name: string })[] = []
   // A longer name first, so `worker-12` is not read as `worker-1`.
   for (const a of [...agents].sort((x, y) => y.name.length - x.name.length)) {
-    for (const m of text.matchAll(new RegExp(`(?<![\\w-])@?${escape(a.name)}(?![\\w-])`, 'g'))) {
-      const start = m.index
-      if (!found.some(f => start < f.end && f.start < start + m[0].length)) found.push({ start, end: start + m[0].length, written: m[0], id: a.id, name: a.name })
-    }
+    for (const f of inProse(text, prose, naming(a.name))) if (!found.some(g => f.start < g.end && g.start < f.end)) found.push({ ...f, id: a.id, name: a.name })
   }
-  return outsideCode(text, found).sort((x, y) => x.start - y.start)
+  return found.sort((x, y) => x.start - y.start)
 }
 
 /** The text as sent: each name resolved replaced by its id, each agent named by its reference. */
-export function outgoing(text: string, resolved: ReadonlyMap<string, Resolved>, agents: readonly { id: string; name: string }[]): string {
+export function outgoing(text: string, prose: Prose, resolved: ReadonlyMap<string, Resolved>, agents: readonly { id: string; name: string }[]): string {
   const swaps: { start: number; end: number; to: string }[] = []
-  for (const f of typedNames(text)) {
+  for (const f of typedNames(text, prose)) {
     const r = resolved.get(f.written)
     if (r && r.kind !== 'not_here') swaps.push({ ...f, to: r.kind === 'task' ? `<#task:${r.id}>` : r.id })
   }
-  for (const a of namedAgents(text, agents)) if (!swaps.some(s => a.start < s.end && s.start < a.end)) swaps.push({ ...a, to: `<@agent:${a.id}>` })
+  for (const a of namedAgents(text, prose, agents)) if (!swaps.some(s => a.start < s.end && s.start < a.end)) swaps.push({ ...a, to: `<@agent:${a.id}>` })
   let out = text
   for (const s of swaps.sort((x, y) => y.start - x.start)) out = out.slice(0, s.start) + s.to + out.slice(s.end)
   return out
+}
+
+/** What the box knows when Enter hands its text over; the post is made from it when it is sent. */
+export interface Handed extends Post {
+  project: string
+  /** The project's agents, as the box had them. */
+  agents: readonly { id: string; name: string }[]
+  /** The names the box has already resolved. */
+  known: ReadonlyMap<string, Resolved>
+}
+
+/** The post: its prose's names resolved now (those the box had not), its agents named by reference. */
+export async function made(h: Handed): Promise<Post> {
+  const { proseSpans } = await import('@/content/proseSpans')
+  const prose = proseSpans(h.text)
+  const missing = [...new Set(typedNames(h.text, prose).map(f => f.written))].filter(n => !h.known.has(n))
+  const got = missing.length === 0 ? [] : await calls.names(h.project, missing)
+  const names = new Map([...h.known, ...got.map(g => [g.name, g] as const)])
+  return { to: h.to, recipient: h.recipient, draft: h.draft, files: h.files, text: outgoing(h.text, prose, names, h.agents) }
 }
 
 /** Why a post cannot be sent as it is, or null (14.2; the service checks again). */

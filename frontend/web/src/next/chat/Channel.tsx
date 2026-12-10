@@ -100,10 +100,10 @@ export function Channel({ of, at, head, agents, outbox }: { of: ChannelOf; at?: 
   const held = useMemo(() => {
     if (read === undefined || !read.end) return read
     const drafts = new Set(read.items.map(m => m.draft))
-    const drawn = pending.filter(p => !drafts.has(p.post.draft)).map(p => p.message)
+    const drawn = pending.filter(p => !drafts.has(p.draft)).map(p => p.message)
     return drawn.length === 0 ? read : { ...read, items: [...read.items, ...drawn] }
   }, [read, pending])
-  const byDraft = useMemo(() => ({ outbox, get: (draft: string) => pending.find(p => p.post.draft === draft) }), [outbox, pending])
+  const byDraft = useMemo(() => ({ outbox, get: (draft: string) => pending.find(p => p.draft === draft) }), [outbox, pending])
   const lookup = useMemo<Lookup>(() => ({ project: of.project, names: held?.names, agents: agents.byId }), [of.project, held?.names, agents.byId])
   if (held === undefined) {
     if (error === undefined) return <Placeholder />

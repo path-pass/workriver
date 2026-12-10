@@ -14,6 +14,7 @@ import { CopyButton } from '@/ui/CopyButton'
 import { Diagram } from './diagram/Diagram'
 import { bareLinks } from './links'
 import { NavigateContext } from './navigation'
+import { notProse } from './inProse'
 
 /** File paths in the text: the same pattern answers used before they were Markdown. */
 const PATH = /[\w-]+(?:\/[\w.-]+)+\.\w+/g
@@ -47,7 +48,7 @@ function bareUrls() {
   const literal = (n: MdNode) =>
     n.type === 'link' && n.children?.length === 1 && n.children[0]!.type === 'text' && n.position?.start.offset === n.children[0]!.position?.start.offset
   const walk = (node: MdNode) => {
-    if (!node.children || node.type === 'link' || node.type === 'linkReference') return
+    if (!node.children || notProse(node.type)) return
     const flat: MdNode[] = []
     for (const c of node.children) {
       const text = literal(c) ? { type: 'text', value: c.children![0]!.value } : c
@@ -79,7 +80,7 @@ function bareUrls() {
 function filePaths() {
   const link = (path: string, child: MdNode): MdNode => ({ type: 'link', url: FILE + path, children: [child] })
   const walk = (node: MdNode) => {
-    if (!node.children || node.type === 'link' || node.type === 'linkReference') return
+    if (!node.children || notProse(node.type)) return
     node.children = node.children.flatMap(c => {
       if (c.type === 'inlineCode' && WHOLE_PATH.test(c.value ?? '')) return [link(c.value!, c)]
       if (c.type !== 'text') { walk(c); return [c] }

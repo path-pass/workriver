@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { Unreachable } from '../api/client'
 import type { Post } from '../api/conversation'
 import type { Message, Resolved } from '../api/types'
+import { proseSpans } from '@/content/proseSpans'
 import { namedAgents, outgoing, problem, typedNames } from './compose'
 import { Outbox, pendingId } from './outbox'
 
@@ -20,19 +21,41 @@ const agents = [
   { id: 'w12', name: 'worker-12' },
 ]
 
+// Names are found in prose only: the text of the Markdown parse outside links and code, as the
+// renderer draws its chips (content/inProse.ts).
+const typed = (text: string) => typedNames(text, proseSpans(text)).map(f => f.written)
+const named = (text: string) => namedAgents(text, proseSpans(text), agents).map(a => a.written)
+const sent = (text: string) => outgoing(text, proseSpans(text), resolved, agents)
+
 describe('names typed', () => {
-  it('finds i14 and i14#5 as words, not inside code, a path, a longer word or a reference', () => {
-    const text = 'see i14#5 and i14, not ai14 or i14x or src/i14 or `i14#5`\n```\ni14\n```\nlast i3'
-    expect(typedNames(text).map(f => f.written)).toEqual(['i14#5', 'i14', 'i3'])
+  it('finds i14 and i14#5 as words in prose, not in a path, a longer word or a reference', () => {
+    expect(typed('see i14#5 and i14, not ai14 or i14x or src/i14, last i3')).toEqual(['i14#5', 'i14', 'i3'])
+  })
+
+  it('never in code of any form, nor in a link', () => {
+    const code = 'a `i14#5` b\n\n```\ni14\n```\n\n~~~sh\ni14#5\n~~~\n\n    i14\n\nsee https://example.org/i14 and [i14](https://example.org/x) then i3'
+    expect(typed(code)).toEqual(['i3'])
+    expect(sent('~~~\ni14#5\n~~~\n')).toBe('~~~\ni14#5\n~~~\n')
   })
 
   it('sends a task as its reference and an intent as its bare id; a name that resolves to nothing as written', () => {
-    expect(outgoing('do i14#5 of i14, not i99', resolved, [])).toBe(`do <#task:${T}> of ${I}, not i99`)
+    expect(sent('do i14#5 of i14, not i99')).toBe(`do <#task:${T}> of ${I}, not i99`)
   })
 
-  it('sends an agent named by "@" or by its name as a reference, the longer name first, never in code', () => {
-    expect(namedAgents('ask @worker-3 and worker-12; not worker-30 or `worker-3`', agents).map(a => a.written)).toEqual(['@worker-3', 'worker-12'])
-    expect(outgoing('ask @worker-3 about i14#5', resolved, agents)).toBe(`ask <@agent:${W}> about <#task:${T}>`)
+  it('an agent is named by "@" and its name (for now: a bare name is text), the longer name first; never in code or a link', () => {
+    expect(named('ask @worker-3 and @worker-12; not @worker-30, worker-3 or `@worker-3`')).toEqual(['@worker-3', '@worker-12'])
+    expect(sent('ask @worker-3 about i14#5')).toBe(`ask <@agent:${W}> about <#task:${T}>`)
+    expect(sent('see https://example.org/@worker-3 and https://example.org/worker-3')).toBe('see https://example.org/@worker-3 and https://example.org/worker-3')
+    expect(sent('~~~\n@worker-3\n~~~')).toBe('~~~\n@worker-3\n~~~')
+  })
+
+  it("a word that is an agent's name stays a word", () => {
+    const words = [
+      { id: 'A1', name: 'the' },
+      { id: 'A2', name: 'ok' },
+    ]
+    const text = 'ok, fix the bug in the list'
+    expect(outgoing(text, proseSpans(text), resolved, words)).toBe(text)
   })
 })
 
@@ -56,16 +79,18 @@ describe("a post's limits (14.2)", () => {
 describe('the outbox', () => {
   const post = (draft: string): Post => ({ to: { channel: 'intent', id: 'i' }, text: draft, draft, files: [] })
   const row = (draft: string) => ({ id: pendingId(draft), draft }) as Message
+  const item = (draft: string, make = async () => post(draft)) => ({ draft, message: row(draft), post: make })
   const settle = () => new Promise(r => setTimeout(r, 0))
 
   it('draws each post at once and never waits for an earlier one', async () => {
     const answers: ((v: unknown) => void)[] = []
     const send = vi.fn(() => new Promise(r => answers.push(r)))
     const o = new Outbox(send)
-    o.add(post('a'), row('a'))
-    o.add(post('b'), row('b'))
+    o.add(item('a'))
+    o.add(item('b'))
+    await settle()
     expect(send).toHaveBeenCalledTimes(2)
-    expect(o.snapshot().map(p => [p.post.draft, p.state])).toEqual([
+    expect(o.snapshot().map(p => [p.draft, p.state])).toEqual([
       ['a', 'sending'],
       ['b', 'sending'],
     ])
@@ -77,7 +102,7 @@ describe('the outbox', () => {
   it('holds a post the service did not answer, and sends it again under the same draft id when the stream is back', async () => {
     const send = vi.fn().mockRejectedValueOnce(new Unreachable()).mockResolvedValue({})
     const o = new Outbox(send)
-    o.add(post('a'), row('a'))
+    o.add(item('a'))
     await settle()
     expect(o.snapshot()[0]!.state).toBe('held')
     o.release()
@@ -90,7 +115,7 @@ describe('the outbox', () => {
     const no = new Error('refused')
     const send = vi.fn().mockRejectedValueOnce(no).mockResolvedValue({})
     const o = new Outbox(send)
-    o.add(post('a'), row('a'))
+    o.add(item('a'))
     await settle()
     expect(o.snapshot()[0]).toMatchObject({ state: 'refused', error: no })
     o.release()
@@ -102,11 +127,28 @@ describe('the outbox', () => {
     expect(o.snapshot()).toEqual([])
   })
 
+  it('makes the post when it sends it (its names resolved then); a failure to make it is held or refused as a post is', async () => {
+    const send = vi.fn().mockResolvedValue({})
+    const o = new Outbox(send)
+    const make = vi.fn().mockRejectedValueOnce(new Unreachable()).mockRejectedValueOnce(new Error('no names')).mockResolvedValue(post('a'))
+    o.add(item('a', make))
+    await settle()
+    expect(o.snapshot()[0]!.state).toBe('held')
+    o.again('a')
+    await settle()
+    expect(o.snapshot()[0]).toMatchObject({ state: 'refused' })
+    o.again('a')
+    await settle()
+    expect(make).toHaveBeenCalledTimes(3)
+    expect(send.mock.calls.map(c => (c[0] as Post).draft)).toEqual(['a'])
+    expect(o.snapshot()[0]!.state).toBe('sent')
+  })
+
   it('lets go of a post once the list shows it written, by its draft id', () => {
     const o = new Outbox(() => new Promise(() => {}))
-    o.add(post('a'), row('a'))
-    o.add(post('b'), row('b'))
+    o.add(item('a'))
+    o.add(item('b'))
     o.written([{ id: 'm9', draft: 'a' } as Message])
-    expect(o.snapshot().map(p => p.post.draft)).toEqual(['b'])
+    expect(o.snapshot().map(p => p.draft)).toEqual(['b'])
   })
 })

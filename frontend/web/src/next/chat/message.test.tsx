@@ -1,12 +1,14 @@
 // A message's row (page.md 7.1) and the page's drawing of the ids in its text (3.4).
-import { act } from 'react'
+import { act, type ContextType } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import '@/i18n'
 import '@/i18n/next'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
 import type { Agent, Message, Names } from '../api/types'
-import { MessageRow, RowContext } from './Message'
+import { Unreachable } from '../api/client'
+import { MessageRow, PendingContext, RowContext } from './Message'
+import { Outbox, pendingId } from './outbox'
 import { RefsContext, type Lookup } from './refs'
 
 const full = vi.fn()
@@ -53,13 +55,15 @@ afterEach(() => {
   host.remove()
 })
 
-async function draw(m: Message, lookup: Partial<Lookup> = {}, openThread?: (r: string) => void) {
+async function draw(m: Message, lookup: Partial<Lookup> = {}, openThread?: (r: string) => void, pending: ContextType<typeof PendingContext> = null) {
   await act(async () => {
     root.render(
       <TooltipProvider>
         <RefsContext.Provider value={{ project: 'p1', names, agents, ...lookup }}>
           <RowContext.Provider value={{ openThread }}>
-            <MessageRow m={m} at={false} />
+            <PendingContext.Provider value={pending}>
+              <MessageRow m={m} at={false} />
+            </PendingContext.Provider>
           </RowContext.Provider>
         </RefsContext.Provider>
       </TooltipProvider>,
@@ -143,5 +147,26 @@ describe('a message (7.1)', () => {
     expect(opened).toEqual(['m1'])
     await draw(message({ place: { channel: { kind: 'intent', id: I }, root: 'r' } }), {}, r => void opened.push(r))
     expect(host.querySelector('[data-reply]')).toBeNull()
+  })
+})
+
+describe('a post not written yet', () => {
+  it('held ("not sent yet") or refused, its row offers the same two acts: send again, remove', async () => {
+    const send = vi.fn().mockRejectedValueOnce(new Unreachable()).mockRejectedValueOnce(new Error('no')).mockResolvedValue({})
+    const outbox = new Outbox(send)
+    const m = message({ id: pendingId('d1'), draft: 'd1', text: 'hello' })
+    outbox.add({ draft: 'd1', message: m, post: async () => ({ to: { channel: 'intent', id: I }, text: 'hello', draft: 'd1', files: [] }) })
+    const drawRow = () => draw(m, {}, undefined, { outbox, get: d => outbox.snapshot().find(p => p.draft === d) })
+    await new Promise(r => setTimeout(r, 0))
+    await drawRow()
+    const acts = () => [...host.querySelectorAll('[data-not-sent] > span.flex button')].map(b => b.textContent)
+    expect(host.querySelector('[data-not-sent]')!.getAttribute('data-not-sent')).toBe('held')
+    expect(acts()).toEqual(['send again', 'remove'])
+    await act(async () => (host.querySelector('[data-not-sent] button') as HTMLButtonElement).click())
+    await new Promise(r => setTimeout(r, 0))
+    await drawRow()
+    expect(host.querySelector('[data-not-sent]')!.getAttribute('data-not-sent')).toBe('refused')
+    expect(acts()).toEqual(['send again', 'remove'])
+    expect(send).toHaveBeenCalledTimes(2)
   })
 })

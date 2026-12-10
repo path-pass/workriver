@@ -4,9 +4,10 @@
 // each with its state; one at most; one that cannot take it greyed with why). An agent named in
 // the text is a reference only, and the line under the box says who gets the message. "#"
 // opens the completion (the open intent's tasks, then the project's intents). A name typed is
-// resolved as the user types and at sending; one that resolves to nothing is sent as written,
-// and the line says so. The draft is kept per place across a reload. Sending never waits: the
-// message is drawn at once (outbox.ts), and the box is free again.
+// looked up as the user types, for the line under the box; one that resolves to nothing is sent
+// as written, and the line says so. The draft is kept per place across a reload. Enter hands
+// the text over and the box is empty at once: the message is drawn at once, and the names in it
+// are resolved when it is sent (outbox.ts, compose.ts `made`).
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { Paperclip, X } from 'lucide-react'
 import { ChipName } from '@/content/Chips'
@@ -14,12 +15,14 @@ import { cn } from '@/lib/utils'
 import { recall, remember } from '@/lib/storage'
 import { Popover, PopoverAnchor, PopoverContent } from '@/ui/primitives/popover'
 import * as calls from '../api/calls'
+import { Stopped, type Reader } from '../api/live'
 import type { Agent, Message, Resolved } from '../api/types'
+import { useLiveContext } from '../api/useLive'
 import { RefusalLine } from '../app/frames'
 import { size } from '../attachments/Files'
 import type { Agents } from './agents'
 import type { ChannelOf } from './Channel'
-import { namedAgents, outgoing, problem, typedNames } from './compose'
+import { made, namedAgents, problem, typedNames } from './compose'
 import { pendingId, type Outbox } from './outbox'
 import { useChatText } from './text'
 
@@ -33,10 +36,18 @@ type Role = 'manager' | 'teamlead'
 /** A recipient: a role, or an agent by id. */
 type To = Role | `agent:${string}`
 
-/** The completion's lists of one opening, each once its read answered. */
+/** The completion's lists, each once its read answered. */
 interface Lists {
   tasks?: Option[]
   intents?: Option[]
+}
+
+/** What the line under the box says of the names in the text. */
+interface Seen {
+  /** The agents named, by name. */
+  mentioned: { id: string; name: string }[]
+  /** The names typed, as written. */
+  typed: string[]
 }
 
 /** One entry of the "#" completion. */
@@ -47,9 +58,9 @@ interface Option {
 
 const draftKey = (p: Place) => `wr.next.draft:${p.intent ? `intent:${p.intent}` : `project:${p.project}`}:${p.root ?? ''}`
 
-function readDraft(p: Place): { text: string; to: To | null } {
+function readDraft(key: string): { text: string; to: To | null } {
   try {
-    const d = JSON.parse(recall(draftKey(p)) ?? 'null') as { text?: unknown; to?: unknown } | null
+    const d = JSON.parse(recall(key) ?? 'null') as { text?: unknown; to?: unknown } | null
     return { text: typeof d?.text === 'string' ? d.text : '', to: typeof d?.to === 'string' ? (d.to as To) : null }
   } catch {
     return { text: '', to: null }
@@ -58,8 +69,10 @@ function readDraft(p: Place): { text: string; to: To | null } {
 
 export function Composer({ place, agents, outbox }: { place: Place; agents: Agents; outbox: Outbox }) {
   const { t } = useChatText()
+  const live = useLiveContext()
   const owner: Role = place.intent ? 'teamlead' : 'manager'
-  const first = useMemo(() => readDraft(place), [place])
+  const key = draftKey(place)
+  const first = useMemo(() => readDraft(key), [key])
   const [text, setText] = useState(first.text)
   const [to, setTo] = useState<To | null>(first.to)
   const [files, setFiles] = useState<File[]>([])
@@ -67,58 +80,51 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
   const [resolved, setResolved] = useState<ReadonlyMap<string, Resolved>>(new Map())
   const [failed, setFailed] = useState<unknown>(undefined)
   const [tried, setTried] = useState(false)
-  const [hash, setHash] = useState<{ at: number; query: string; options: Option[]; on: number } | null>(null)
+  const [hash, setHash] = useState<{ at: number; query: string; on: number } | null>(null)
+  const [seen, setSeen] = useState<Seen>({ mentioned: [], typed: [] })
   const box = useRef<HTMLTextAreaElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
 
-  useEffect(() => remember(draftKey(place), JSON.stringify(text === '' && to === null ? null : { text, to })), [place, text, to])
+  useEffect(() => remember(key, JSON.stringify(text === '' && to === null ? null : { text, to })), [key, text, to])
 
   // The project's agents by name, for the names in the text (an agent named is a reference).
   const named = useMemo(() => [...agents.byId.values()].filter(a => a.project === place.project), [agents.byId, place.project])
-  const mentioned = namedAgents(text, named)
-  const typed = useMemo(() => [...new Set(typedNames(text).map(f => f.written))], [text])
 
-  // Names typed are resolved as the user types (one read for the names in the box).
-  const typedKey = typed.join(',')
+  // The names in the text's prose, for the line under the box, as the user types: the agents
+  // named, and the names typed, looked up (one read for those not looked up yet). A failed
+  // lookup says nothing here: the post looks them up again when it is sent.
   useEffect(() => {
-    const missing = typed.filter(n => !resolved.has(n))
-    if (missing.length === 0) return
-    const timer = setTimeout(() => {
-      calls.names(place.project, missing).then(
-        got => setResolved(r => new Map([...r, ...got.map(g => [g.name, g] as const)])),
-        () => {}, // shown at sending, where it matters: the read is made again there
-      )
+    let gone = false
+    const timer = setTimeout(async () => {
+      const { proseSpans } = await import('@/content/proseSpans')
+      const prose = proseSpans(text)
+      const now: Seen = { mentioned: namedAgents(text, prose, named), typed: [...new Set(typedNames(text, prose).map(f => f.written))] }
+      if (gone) return
+      setSeen(now)
+      const missing = now.typed.filter(n => !resolved.has(n))
+      if (missing.length > 0) calls.names(place.project, missing).then(got => !gone && setResolved(r => new Map([...r, ...got.map(g => [g.name, g] as const)])), () => {})
     }, 250)
-    return () => clearTimeout(timer)
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- by the names typed
-  }, [typedKey, place.project])
+    return () => {
+      gone = true
+      clearTimeout(timer)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- by the text, not by what was resolved
+  }, [text, named, place.project])
 
   const recipient = to === null ? undefined : to.startsWith('agent:') ? agents.byId.get(to.slice(6)) : undefined
   // Who gets it: the role or the agent picked, or the channel's owner.
   const who = to === null ? t(`role.${owner}`) : to === 'manager' || to === 'teamlead' ? t(`role.${to}`) : (recipient?.name ?? to.slice(6, 14))
   const stop = problem(text, files)
 
-  async function send() {
+  /** Hands the text over to the outbox, which makes and sends its post; the box is empty at once. */
+  function send() {
     setTried(true)
     if (stop !== null) return
     setFailed(undefined)
-    let names = resolved
-    const missing = typed.filter(n => !names.has(n))
-    if (missing.length > 0) {
-      try {
-        const got = await calls.names(place.project, missing)
-        names = new Map([...names, ...got.map(g => [g.name, g] as const)])
-        setResolved(names)
-      } catch (e) {
-        // The box keeps its text: nothing is sent with a name the page could not look up.
-        setFailed(e)
-        return
-      }
-    }
     const draft = crypto.randomUUID()
-    const sent = outgoing(text, names, named)
     const conversation: calls.Conversation = { channel: place.intent ? 'intent' : 'project', id: place.intent ?? place.project, root: place.root }
-    outbox.add({ to: conversation, recipient: to ?? undefined, text: sent, draft, files }, drawn(place, text, to ?? owner, draft))
+    const handed = { to: conversation, recipient: to ?? undefined, text, draft, files, project: place.project, agents: named, known: resolved }
+    outbox.add({ draft, message: drawn(place, text, to ?? owner, draft), post: () => made(handed) })
     setText('')
     setFiles([])
     setTried(false)
@@ -139,53 +145,56 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
     else complete(m.index, m[1]!)
   }
 
-  // The completion's lists, read once each time it opens. Each is drawn as soon as it comes:
-  // the open intent's tasks (a quick read), and after them the project's intents, whose read is
-  // the slower (on `year`, hundreds of ms), so the completion does not wait for it. Never two
-  // reads of a list at once: an opening while one is on its way takes its answer.
-  const lists = useRef<Lists | null>(null)
-  const reading = useRef<{ tasks?: Promise<Option[]>; intents?: Promise<Option[]> }>({})
-  function once(which: 'tasks' | 'intents', read: () => Promise<Option[]>): Promise<Option[]> {
-    const r = reading.current
-    return (r[which] ??= read().finally(() => {
-      r[which] = undefined
-    }))
+  // The completion's two lists, the open intent's tasks (a quick read) and the project's intents
+  // (on `year`, hundreds of ms), each a view of the page's reader (live.ts: never two reads of a
+  // view at once): opened at the first "#", read again at each opening, closed with the box. What
+  // a list last read is drawn until its read answers, each as soon as it comes.
+  const [lists, setLists] = useState<Lists>({})
+  const views = useRef<Reader[] | null>(null)
+  useEffect(
+    () => () => {
+      for (const r of views.current ?? []) live.closeView(r)
+    },
+    [live],
+  )
+  function view(read: () => Promise<Lists>): Reader {
+    return live.open({
+      kinds: [],
+      read: async () => {
+        try {
+          const got = await read()
+          setLists(l => ({ ...l, ...got }))
+        } catch (e) {
+          if (e instanceof Stopped) throw e
+          setFailed(e)
+          close()
+        }
+      },
+    })
   }
-  function matching(query: string) {
-    const q = query.toLowerCase()
-    const all = [...(lists.current?.tasks ?? []), ...(lists.current?.intents ?? [])]
-    return all.filter(o => q === '' || o.name.toLowerCase().includes(q) || o.title.toLowerCase().includes(q)).slice(0, 20)
-  }
-  function shown(at: number, query: string, h: { at: number; on: number } | null) {
-    const options = matching(query)
-    return { at, query, options, on: h?.at === at ? Math.min(h.on, Math.max(options.length - 1, 0)) : 0 }
-  }
-  function opened() {
-    if (lists.current !== null) return
-    const l: Lists = {}
-    lists.current = l
-    // An answer for an opening that closed is not used.
-    const got = (put: () => void) => {
-      if (lists.current !== l) return
-      put()
-      setHash(h => h && shown(h.at, h.query, h))
+  function opening() {
+    if (views.current !== null) {
+      for (const r of views.current) r.poke()
+      return
     }
-    const failed = (e: unknown) => {
-      if (lists.current !== l) return
-      setFailed(e)
-      close()
-    }
-    once('tasks', async () => (place.intent ? (await calls.tasks(place.intent)).map(x => ({ name: `${place.intentNo}#${x.no}`, title: x.title })) : [])).then(o => got(() => (l.tasks = o)), failed)
-    once('intents', async () => (await calls.sidebar(place.project)).map(i => ({ name: `i${i.no}`, title: i.title }))).then(o => got(() => (l.intents = o)), failed)
+    views.current = [
+      view(async () => ({ tasks: place.intent ? (await calls.tasks(place.intent)).map(x => ({ name: `${place.intentNo}#${x.no}`, title: x.title })) : [] })),
+      view(async () => ({ intents: (await calls.sidebar(place.project)).map(i => ({ name: `i${i.no}`, title: i.title })) })),
+    ]
   }
   function complete(at: number, query: string) {
-    opened()
-    setHash(h => shown(at, query, h))
+    if (hash === null) opening()
+    setHash(h => ({ at, query, on: h?.at === at ? h.on : 0 }))
   }
+  const options = useMemo(() => {
+    if (hash === null) return []
+    const q = hash.query.toLowerCase()
+    return [...(lists.tasks ?? []), ...(lists.intents ?? [])].filter(o => q === '' || o.name.toLowerCase().includes(q) || o.title.toLowerCase().includes(q)).slice(0, 20)
+  }, [hash, lists])
+  const on = hash === null ? 0 : Math.min(hash.on, Math.max(options.length - 1, 0))
 
   function close() {
     setHash(null)
-    lists.current = null
   }
 
   function pick(o: Option) {
@@ -200,16 +209,17 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     if (e.nativeEvent.isComposing) return
-    if (hash !== null && hash.options.length > 0) {
+    const bare = !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey
+    if (hash !== null && options.length > 0) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault()
-        const n = hash.options.length
-        setHash({ ...hash, on: (hash.on + (e.key === 'ArrowDown' ? 1 : n - 1)) % n })
+        const n = options.length
+        setHash({ ...hash, on: (on + (e.key === 'ArrowDown' ? 1 : n - 1)) % n })
         return
       }
-      if (e.key === 'Enter' || e.key === 'Tab') {
+      if ((e.key === 'Enter' || e.key === 'Tab') && bare) {
         e.preventDefault()
-        pick(hash.options[hash.on]!)
+        pick(options[on]!)
         return
       }
     }
@@ -218,9 +228,9 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
       close()
       return
     }
-    if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
+    if (e.key === 'Enter' && bare) {
       e.preventDefault()
-      void send()
+      send()
     }
   }
 
@@ -231,17 +241,17 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
     setFiles(f => [...f, ...pasted])
   }
 
-  const unresolved = typed.filter(n => resolved.get(n)?.kind === 'not_here')
+  const unresolved = seen.typed.filter(n => resolved.get(n)?.kind === 'not_here')
   return (
     <div className="relative flex-none border-t border-line px-3 py-2" data-composer="">
-      {hash !== null && hash.options.length > 0 && (
+      {hash !== null && options.length > 0 && (
         <ul role="listbox" className="absolute bottom-full left-3 right-3 mb-1 max-h-60 overflow-auto rounded-md border border-line bg-canvas py-1 text-xs shadow-md" data-completion="">
-          {hash.options.map((o, k) => (
+          {options.map((o, k) => (
             <li
               key={o.name}
               role="option"
-              aria-selected={k === hash.on}
-              className={cn('cursor-pointer px-2 py-1', k === hash.on && 'bg-sunken')}
+              aria-selected={k === on}
+              className={cn('cursor-pointer px-2 py-1', k === on && 'bg-sunken')}
               onMouseDown={e => {
                 e.preventDefault()
                 pick(o)
@@ -308,7 +318,7 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
         />
       </div>
       {files.length > 0 && <AttachedFiles files={files} remove={k => setFiles(f => f.filter((_, j) => j !== k))} />}
-      <Under who={who} mentioned={mentioned.filter(m => `agent:${m.id}` !== to).map(m => m.name)} unresolved={unresolved} />
+      <Under who={who} mentioned={seen.mentioned.filter(m => `agent:${m.id}` !== to).map(m => m.name)} unresolved={unresolved} />
       {tried && stop !== null && (
         <p role="alert" className="mt-1 text-xs text-del" data-problem={stop.kind}>
           {stop.kind === 'noText' ? t('compose.noText') : stop.kind === 'tooMany' ? t('compose.tooMany', { most: stop.most }) : stop.kind === 'longName' ? t('compose.longName', { name: stop.name, most: stop.most }) : t('compose.tooLarge', { most: stop.most / 1024 / 1024 })}

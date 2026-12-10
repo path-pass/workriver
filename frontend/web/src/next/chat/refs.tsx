@@ -7,6 +7,7 @@
 import { createContext, useContext, type ComponentProps, type ReactNode } from 'react'
 import type { Components, ExtraProps } from 'react-markdown'
 import { Who } from '@/agents/Mark'
+import { notProse } from '@/content/inProse'
 import { cn } from '@/lib/utils'
 import { Tip } from '@/ui/Tip'
 import type { Address } from '../app/address'
@@ -41,7 +42,7 @@ type MdNode = { type: string; value?: string; children?: MdNode[]; data?: { hNam
 /** A remark plugin: the references and bare ids in prose become `wr-ref` elements; links and code keep their text. */
 function references() {
   const walk = (node: MdNode) => {
-    if (!node.children || node.type === 'link' || node.type === 'linkReference') return
+    if (!node.children || notProse(node.type)) return
     node.children = node.children.flatMap(c => {
       if (c.type !== 'text') {
         walk(c)

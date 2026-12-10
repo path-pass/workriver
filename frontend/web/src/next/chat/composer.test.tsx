@@ -5,17 +5,22 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import '@/i18n'
 import '@/i18n/next'
+// The parse the box loads when it first reads its text, loaded here: the waits below are for the box.
+import '@/content/proseSpans'
 import type { Post } from '../api/conversation'
+import { Live } from '../api/live'
 import type { Agent } from '../api/types'
+import { LiveContext } from '../api/useLive'
 import { Composer, type Place } from './Composer'
 import { Outbox } from './outbox'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const T = 'aaaaaaaa-0000-7000-8000-000000000001'
-const asked = vi.hoisted(() => ({ names: [] as string[][], intents: null as Promise<void> | null, sidebar: 0 }))
+const asked = vi.hoisted(() => ({ names: [] as string[][], late: null as Promise<void> | null, intents: null as Promise<void> | null, sidebar: 0 }))
 vi.mock('../api/calls', () => ({
   names: async (_: string, typed: string[]) => {
     asked.names.push(typed)
+    await asked.late
     return typed.map(n => (n === 'i14#5' ? { name: n, kind: 'task', id: T, title: 't' } : { name: n, kind: 'not_here' }))
   },
   tasks: async () => [{ id: T, intent: 'i1', no: 5, title: 'conflict hint' }],
@@ -56,7 +61,15 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-const draw = (p: Place = place) => act(async () => root.render(<Composer place={p} agents={{ byId, error: undefined, retry: () => void retried++ }} outbox={outbox} />))
+const live = new Live({ hidden: () => false }, () => 0)
+const draw = (p: Place = place) =>
+  act(async () =>
+    root.render(
+      <LiveContext.Provider value={live}>
+        <Composer place={p} agents={{ byId, error: undefined, retry: () => void retried++ }} outbox={outbox} />
+      </LiveContext.Provider>,
+    ),
+  )
 const box = () => host.querySelector('[data-box]') as HTMLTextAreaElement
 const flush = () => act(async () => await new Promise(r => setTimeout(r, 300)))
 
@@ -89,16 +102,32 @@ describe('the input box', () => {
     expect(sent.map(p => p.draft)).toEqual(['d0', 'd1'])
   })
 
+  it('Enter hands the text over at once, while its names are still being looked up: a second Enter posts nothing more, and what is typed meanwhile stays', async () => {
+    let answer!: () => void
+    asked.late = new Promise(ok => (answer = ok))
+    await draw()
+    await type('see i14#5')
+    await key('Enter')
+    expect(box().value).toBe('')
+    await key('Enter')
+    await type('next one')
+    await act(async () => answer())
+    await flush()
+    expect(sent.map(p => [p.draft, p.text])).toEqual([['d0', `see <#task:${T}>`]])
+    expect(box().value).toBe('next one')
+    asked.late = null
+  })
+
   it('says who gets the message, that an agent named in the text does not, and that a name it cannot resolve is sent as written', async () => {
     await draw()
-    await type('worker-3 should look at i99')
+    await type('@worker-3 should look at i99, not worker-3')
     await flush()
     const under = host.querySelector('[data-under]')!
     expect(under.textContent).toContain('Goes to teamlead; worker-3, named in the text, does not get it')
     expect(under.querySelector('[data-unresolved]')!.textContent).toBe('i99 is not an intent of this project; it is sent as written')
     await key('Enter')
     await flush()
-    expect(sent[0]!.text).toBe('<@agent:w3> should look at i99')
+    expect(sent[0]!.text).toBe('<@agent:w3> should look at i99, not worker-3')
   })
 
   it('"@" as the first thing opens the picker (read again); a closed worker and a blind one outside its thread are greyed with why', async () => {
@@ -125,12 +154,14 @@ describe('the input box', () => {
     expect((document.querySelector('[data-pick="agent:w5"]') as HTMLButtonElement).disabled).toBe(false)
   })
 
-  it('"#" opens the completion: the open intent\'s tasks, then the project\'s intents; Enter picks', async () => {
+  it('"#" opens the completion: the open intent\'s tasks, then the project\'s intents; a bare Enter picks; Shift+Enter is a new line', async () => {
     await draw()
     await type('see #')
     await flush()
     const options = [...host.querySelectorAll('[data-completion] [role="option"]')].map(o => o.textContent)
     expect(options).toEqual(['i14#5 conflict hint', 'i14 offline'])
+    await key('Enter', { shiftKey: true })
+    expect(box().value).toBe('see #')
     await key('ArrowDown')
     await key('Enter')
     expect(box().value).toBe('see i14 ')

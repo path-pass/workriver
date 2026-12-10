@@ -57,24 +57,17 @@ export function MessageRow({ m, at }: { m: Message; at: boolean }) {
 /** A post held while the service cannot be reached ("not sent yet"), or refused: send again, or remove it. */
 function NotSent({ p, outbox }: { p: Pending; outbox: Outbox }) {
   const { t } = useChatText()
-  const draft = p.post.draft
   return (
     <div className="text-xs text-ink-2" data-not-sent={p.state}>
-      {p.state === 'held' ? (
-        <span>{t('notSent')}</span>
-      ) : (
-        <>
-          <RefusalLine error={p.error} />
-          <span className="flex gap-3">
-            <button type="button" className="underline underline-offset-2 hover:text-ink" onClick={() => outbox.again(draft)}>
-              {t('sendAgain')}
-            </button>
-            <button type="button" className="underline underline-offset-2 hover:text-ink" onClick={() => outbox.remove(draft)}>
-              {t('remove')}
-            </button>
-          </span>
-        </>
-      )}
+      {p.state === 'held' ? <span>{t('notSent')}</span> : <RefusalLine error={p.error} />}
+      <span className="flex gap-3">
+        <button type="button" className="underline underline-offset-2 hover:text-ink" onClick={() => outbox.again(p.draft)}>
+          {t('sendAgain')}
+        </button>
+        <button type="button" className="underline underline-offset-2 hover:text-ink" onClick={() => outbox.remove(p.draft)}>
+          {t('remove')}
+        </button>
+      </span>
     </div>
   )
 }

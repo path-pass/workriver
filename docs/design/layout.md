@@ -585,6 +585,8 @@ frontend/web/
     ├── content/                      # Markdown.tsx Prose.tsx Chips.tsx TerminalText.tsx (screen text in the
     │                                 # order a terminal draws it), diagram/ (mermaid),
     │                                 # navigation.ts (the page's callback for following workriver links),
+    │                                 # inProse.ts (what of a text is prose: chips and links go there),
+    │                                 # proseSpans.ts (its spans in a source, for the input box),
     │                                 # choice/ (a question's options: surface.ts Choice.tsx);
     │                                 # no api or domain UI imports
     ├── ui/                           # primitives/ (the shadcn files, radio-group.tsx and popover.tsx among them) Choice.tsx Icon.tsx

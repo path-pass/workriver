@@ -10,11 +10,9 @@ import { FailedRead, isNotHere, Later, Placeholder } from './frames'
 import { CHOICE } from './roles'
 import { go } from './route'
 import { useAppText } from './text'
-import { useEffect, useState } from 'react'
-import { useConnection } from '../api/useLive'
 import { useAgents } from '../chat/agents'
 import { RowContext } from '../chat/Message'
-import { Outboxes } from '../chat/outbox'
+import { useOutboxes } from '../chat/outbox'
 import { Conversation as Talking, TaskThread, Thread, type Back, type Talk } from '../chat/Thread'
 
 /** The place whose conversation the right column shows: a project's channel, an intent's. */
@@ -132,16 +130,11 @@ function Picked({ address, conversation, message }: { address: Address; conversa
 
 /**
  * The channel's list, or one of its threads in its place, each with its box (none in an ended
- * intent's channel: it is read only). What was sent while the service could not be reached is
- * sent when the stream is back.
+ * intent's channel: it is read only). What is not written yet is the page's (outbox.ts).
  */
 function Shown({ address, conversation, intentNo, open, message }: { address: Address; conversation: Conversation; intentNo?: string; open: boolean; message?: string }) {
   const agents = useAgents(conversation.project, conversation.intent)
-  const [outboxes] = useState(() => new Outboxes())
-  const connected = useConnection().connected
-  useEffect(() => {
-    if (connected) outboxes.release()
-  }, [connected, outboxes])
+  const outboxes = useOutboxes()
   if (address.kind !== 'project' && address.kind !== 'intent') return null
   const talk: Talk = { agents, outboxes, open }
   const task = address.kind === 'intent' ? address.task : undefined

@@ -192,13 +192,17 @@ chip. An agent's output view draws none (below).
 
 **(b) Typing a name.** When the user types `i14#5` or `i14` in the input box, or picks one
 from the completion "#" opens, the page shows it as the chip it resolves to in the
-project, and **turns it into the full id at sending**: a task into `<#task:ID>`, an agent
-named in the text (by "@" or by its name, 7.1: a reference, never the recipient) into
+project, and **turns it into the full id when the message is sent**: a task into `<#task:ID>`, an agent
+named in the text (by "@" and its name, 7.1: a reference, never the recipient) into
 `<@agent:ID>`, an intent into its bare id (chat.md section 2 has no
 intent reference; the page draws the bare id back as `i14`). A name the page cannot
 resolve (no such intent or task in this project now) **stays text**, and the box says so
 before sending, under the text: "i99 不是这个项目里的 intent，会按原文发送". The user's own
-text is sent as written otherwise. **So when the user types `i14#9`, the agent receives
+text is sent as written otherwise. **Names are found in prose only**: the text of the
+Markdown parse outside links and code (fenced, indented or inline), by the same definition
+the renderer draws chips in (`content/inProse.ts`); a URL or a code block is sent as
+written. **PROVISIONAL until the user answers**: only "@" and its name names an agent; a bare
+name is a word (`chat/compose.ts` `naming`, the one place to change). **So when the user types `i14#9`, the agent receives
 the task's full id and never sees the name** (the user's question, answered by decision
 133): the name is the page's drawing only, and nothing that reaches an agent carries it.
 
@@ -213,8 +217,8 @@ messages, names to ids for the input box. **Nothing in the data service's rules,
   ids by one scan of the page's texts and resolves them with batched named reads, a fixed
   number per kind (the rows; for intents and tasks also what follows their intents, for
   the attempt); **there is no request per id**. Typed names are resolved by one read for the
-  names in the box at sending (`GET /api/names`), and the completion by the same read as
-  the user types. Section 19, item 8.
+  names in the box as the user types (`GET /api/names`, for the line under the box), and
+  by one more for those not resolved yet when the message is sent. Section 19, item 8.
 - **An agent's output** (section 5.3) shows everything as the agent wrote and ran it:
   full ids stay as they are, as text, **with no chip anywhere in it**: not in a command,
   its arguments or its output, and not in the agent's own text or its thinking. The output
@@ -830,13 +834,19 @@ conversation stays the one that was open.
   teamlead, the intent's workers, each with its state; one at most; with none the chip
   says who gets it ("to the manager" / "to the teamlead"). A recipient that cannot take it
   is greyed with why ("closed"; for a blind worker outside its thread "not visible to it:
-  it sees only its review's thread"); the agents are read again each time the picker opens. **An agent named in the text**, by "@" or by
-  its name, is a reference only: drawn as its chip, sent as `<@agent:ID>` (3.4), it
+  it sees only its review's thread"); the agents are read again each time the picker opens. **An agent named in the text**, by "@" and
+  its name (3.4 (b): for now; a bare name is a word), is a reference only: drawn as its chip, sent as `<@agent:ID>` (3.4), it
   prompts nobody and does not change the recipient; the line under the box says who gets
   the message ("发给 teamlead；正文里提到的 worker-3 不会收到"). (The user, 2026-12-03, answering PROPOSED 22:
   «ok».) The draft is kept per
-  place across a reload. Sending draws the message at once as "not delivered" (perf.md
-  item 6).
+  place across a reload. **Enter hands the text over and the box is empty at once**: the
+  message is drawn at once as "not delivered" (perf.md item 6), and its names are resolved
+  before it is posted; a second Enter finds only what was typed since, and nothing clears
+  the box later. **What is sent and not written yet is the page's**, not the channel's shown:
+  leaving a place loses none of it, and it is sent again when the stream is back. A post
+  held while the service cannot be reached ("not sent yet") or refused (its refusal) offers
+  the same two acts: send again, remove. Whether an unsent post survives a reload: asked of
+  the user, not built.
 - **Several messages in a row** (the user's input of 2026-12-02). Sending never waits for
   an earlier message: the box is free again at once, and the user can send the next. Each
   message shows at once at the bottom with its own state line. They are handled **one per
@@ -871,7 +881,7 @@ conversation stays the one that was open.
   It is one mechanism, the message's text: there is no "context" field on a message and
   no reference form for a file or for lines. **A task is named by typing**, not by a
   button: "#" opens the completion (the tasks of the open intent, then the project's
-  intents), or the user types `i14#9`; either is drawn as the task's chip and sent as its
+  intents; a bare Enter or Tab picks, Shift+Enter is a new line), or the user types `i14#9`; either is drawn as the task's chip and sent as its
   full id (section 3.4). A node and a thread's head have no "add to message" (5.1). A
   finding gets no reference form either: it is a card in its task's thread, and to talk
   about it the user replies in that thread, or names the task.
