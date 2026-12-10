@@ -865,3 +865,19 @@ fn an_error_response_ends_no_request() {
     x.r.wrote("a");
     assert_eq!(x.settled(), [(seq, "answered".to_owned())]);
 }
+
+/// A question in the shape serde's derive also reads, positional arrays in place of objects:
+/// the answer is built from the questions as decoded, so no text of the harness reaches a
+/// panic; one well-formed reply, the questions given back as they came. Red: the sidecar
+/// panics when the answer is written.
+#[test]
+fn a_question_read_in_by_position_is_answered_without_a_panic() {
+    let mut x = rig(launch(None, None, None));
+    let questions = json!([["Q1 colour?", "Colour", [["Red", "warm"], ["Blue", "cold"]], false]]);
+    let input = json!({"questions": questions});
+    x.using("toolu_p", "AskUserQuestion", input.clone());
+    x.line(can_use("r-p", "AskUserQuestion", "toolu_p", input));
+    let seq = x.seq(0);
+    x.answer_form("ap", seq, json!({"1": ["Red"]}));
+    assert_eq!(x.replies(), [echo_of("r-p", json!({"behavior": "allow", "updatedInput": {"questions": questions, "answers": {"Q1 colour?": "Red"}}}))]);
+}

@@ -69,8 +69,9 @@ use crate::adapter::{Asked, Fact, HarnessRequest, Offer, Out, cannot_show, other
 pub(super) enum Kept {
     /// A tool's use: its input as parsed, given back with an allow (s4 allowed only so).
     Tool { input: Value },
-    /// A question: the questions as parsed, given back with the answers (s4, s8).
-    Question { questions: Vec<Value> },
+    /// A question: the questions as parsed, given back with the answers (s4, s8), and their
+    /// texts as decoded, which key the answers.
+    Question { questions: Value, texts: Vec<String> },
 }
 
 /// What the model is told when the user declines or stops (the manager's decision; s4: the
@@ -170,9 +171,9 @@ impl Claude {
         let item = turn.and_then(|t| t.items.item_of(&asked.tool_use_id));
         let turn = turn.map(|t| t.name.clone());
         let (kind, summary, options, form, kept) = if let Some(Questions(read)) = asks {
-            let questions = asked.input["questions"].as_array().expect("read in as a list").clone();
-            let summary = read.iter().map(|q| q.question.as_str()).collect::<Vec<_>>().join(" / ");
-            ("question", summary, Vec::new(), Some(form(&read)), Kept::Question { questions })
+            let questions = r["input"]["questions"].clone();
+            let texts: Vec<String> = read.iter().map(|q| q.question.clone()).collect();
+            ("question", texts.join(" / "), Vec::new(), Some(form(&read)), Kept::Question { questions, texts })
         } else {
             let field = match tool_kind(&asked.tool_name) {
                 "command" => "command",
@@ -227,17 +228,17 @@ impl Claude {
                 }
                 Value::Object(r)
             }
-            // `{<position>: [text, ...]}` as `answers: {<question text>: "<texts joined>"}`,
-            // the questions given back as parsed (s4, s8).
-            Kept::Question { questions } => {
+            // `{<position>: [text, ...]}` as `answers: {<question text>: "<texts joined>"}`, keyed
+            // by the texts as decoded; the questions given back as parsed (s4, s8).
+            Kept::Question { questions, texts } => {
                 let given = payload.as_object().expect("a question's answer is an object, checked when it was written");
-                let answers: Map<String, Value> = questions
-                    .iter()
+                let answers: Map<String, Value> = texts
+                    .into_iter()
                     .enumerate()
-                    .map(|(n, q)| {
-                        let texts = given.get(&(n + 1).to_string()).and_then(Value::as_array).expect("each question answered by a list, checked when it was written");
-                        let texts: Vec<&str> = texts.iter().map(|t| t.as_str().expect("an answer's text, checked when it was written")).collect();
-                        (q["question"].as_str().expect("a question read at its request").to_owned(), json!(texts.join(", ")))
+                    .map(|(n, text)| {
+                        let given = given.get(&(n + 1).to_string()).and_then(Value::as_array).expect("each question answered by a list, checked when it was written");
+                        let given: Vec<&str> = given.iter().map(|t| t.as_str().expect("an answer's text, checked when it was written")).collect();
+                        (text, json!(given.join(", ")))
                     })
                     .collect();
                 json!({"behavior": "allow", "updatedInput": {"questions": questions, "answers": answers}})
