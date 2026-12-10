@@ -91,6 +91,38 @@ describe("an output's reads", () => {
     expect(last().held!.made).not.toBe(made)
   })
 
+  it("a page of another file is a new list: what was asked of the list before is dropped, a page or a failure", async () => {
+    for (const late of [page([10], { newer: 'n10' }), refused('agents.not_found')]) {
+      const s = service()
+      const { r, seen, seqs } = reads(s)
+      void r.read(ALWAYS)
+      await s.answer(page([8, 9], { older: 'o8' }))
+      void r.older(8)
+      void r.read(ALWAYS)
+      expect(s.asked).toEqual([{}, { before: 'o8' }, { after: 'u9' }])
+      await s.answer(page([1], { file_changed: true }))
+      expect(seqs()).toEqual([1])
+      const shown = seen.length
+      await s.answer(late)
+      expect(seen).toHaveLength(shown)
+      expect(s.waiting).toBe(0)
+      void r.read(ALWAYS)
+      expect(s.asked.at(-1)).toEqual({ after: 'u1' })
+    }
+  })
+
+  it('a forward page of another file goes on from the new list until a page has no newer', async () => {
+    const s = service()
+    const { r, seqs } = reads(s)
+    void r.read(ALWAYS)
+    await s.answer(page([8, 9]))
+    void r.read(ALWAYS)
+    await s.answer(page([1], { file_changed: true, newer: 'n1' }))
+    expect(s.asked.at(-1)).toEqual({ after: 'n1' })
+    await s.answer(page([2]))
+    expect(seqs()).toEqual([1, 2])
+  })
+
   it('a position no longer taken reads the last rows again; another refusal is shown; unreachable keeps what is shown', async () => {
     const s = service()
     const { r, seen, seqs } = reads(s)

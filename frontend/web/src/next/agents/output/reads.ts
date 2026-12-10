@@ -6,7 +6,8 @@
 // - **Up**: one page back from `older`, when the list draws a row near its top.
 //
 // An answer is for the list shown when it was asked (`Gen`): an answer of another is neither
-// used nor clears anything. A failure ends its list: a position no longer taken reads the last
+// used nor clears anything. A page of another file (`file_changed`) makes the list anew, a new
+// `Gen`: what was asked of the list before is dropped, a page or a failure. A failure ends its list: a position no longer taken reads the last
 // rows again; any other shows its frame, and the next read starts again. The service
 // unreachable: what is shown stays. A closed view's reads end.
 import { Refused, SignedOut, Unreachable } from '../../api/client'
@@ -38,8 +39,8 @@ export class OutputReads {
 
   /** The reader's read: the last rows, or catching up. */
   async read(life: Life): Promise<void> {
-    const g = this.gen
-    if (g === null) return
+    if (this.gen === null) return
+    let g: Gen = this.gen
     if (g.held === undefined) {
       // A first page that is not the end (none from the end is; a new file's may be) goes on.
       let more = false
@@ -54,7 +55,8 @@ export class OutputReads {
       more = false
       if (g !== this.gen || g.held === undefined) return
       await this.ask(g, { after: forward(g.held) }, p => {
-        this.set(g, after(g.held!, p))
+        // A page of another file goes on from the list it made.
+        g = this.set(g, after(g.held!, p))
         more = p.newer !== undefined
       })
     }
@@ -87,9 +89,13 @@ export class OutputReads {
     if (g === this.gen) use(p)
   }
 
-  private set(g: Gen, h: Held) {
-    g.held = h
+  /** The list of `g` is `h`, or, made anew (another file's), the list of a new `Gen`: which is returned. */
+  private set(g: Gen, h: Held): Gen {
+    const to = g.held !== undefined && g.held.made !== h.made ? new Gen(g.n + 1) : g
+    to.held = h
+    this.gen = to
     this.shown(h)
+    return to
   }
 
   private failed(g: Gen, e: unknown): boolean {

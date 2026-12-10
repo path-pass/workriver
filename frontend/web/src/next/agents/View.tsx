@@ -7,7 +7,8 @@ import * as calls from '../api/calls'
 import type { Agent, IntentParts, Task } from '../api/types'
 import { useLive } from '../api/useLive'
 import type { Address } from '../app/address'
-import { FailedRead, Placeholder } from '../app/frames'
+import { Unreachable } from '../api/client'
+import { FailedRead, isNotHere, NotHere, Placeholder } from '../app/frames'
 import { go } from '../app/route'
 import { AgentLine } from './AgentLine'
 import { listed } from './line'
@@ -73,16 +74,19 @@ export function AgentsView({ address, parts }: { address: IntentAddress; parts: 
 /**
  * The agent the address names, as the lists hold it; one they do not hold (closed while its
  * output was open, or the closed list folded) is read alone. Its output stays open meanwhile,
- * with the agent as last known.
+ * with the agent as last known, while that read is on its way or the service cannot be
+ * reached; a refusal of it is shown.
  */
-function Picked({ id, listed, ...rest }: { id: string; listed: Agent[] } & Omit<Parameters<typeof Output>[0], 'agent'>) {
+export function Picked({ id, listed, ...rest }: { id: string; listed: Agent[] } & Omit<Parameters<typeof Output>[0], 'agent'>) {
   const here = listed.find(a => a.id === id)
   const one = useLive(here ? null : `agent:${id}`, ['agents', 'deliveries'], () => calls.agent(id))
   const last = useRef<Agent | undefined>(undefined)
-  const agent = here ?? one.data ?? last.current
+  const refused = !here && one.error !== undefined && !(one.error instanceof Unreachable)
+  const agent = refused ? undefined : (here ?? one.data ?? last.current)
   useEffect(() => {
-    last.current = agent
+    if (agent) last.current = agent
   })
+  if (refused && isNotHere(one.error)) return <NotHere />
   if (agent === undefined) return one.error !== undefined ? <FailedRead error={one.error} retry={one.retry} /> : <Placeholder />
   return <Output key={String(rest.waiting)} agent={agent} {...rest} />
 }
