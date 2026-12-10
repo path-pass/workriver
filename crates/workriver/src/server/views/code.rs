@@ -57,14 +57,27 @@ pub(in crate::server) fn unit_commits(at: &scan::Runner, u: &core::Unit, cache: 
 /// Which commits are the unit's, whether git shows it merged, and where it meets its base:
 /// as worked out last time while its branch, its base and what is recorded about it stay as
 /// they were (one `git for-each-ref` per repository tells); else worked out again
-/// (`unit_commits`).
+/// (`unit_commits`). A repository whose refs cannot be read is asked nothing more.
 fn unit_hashes(at: &scan::Runner, u: &core::Unit, cache: &mut Cache) -> scan::Result<(Vec<String>, bool, Option<String>)> {
     if u.merged.is_some() && !u.merged_commits.is_empty() {
         return Ok((u.merged_commits.clone(), false, met_before(at, u, cache)));
     }
+    // Its repository cannot be read: as when git cannot find its branch.
+    let Some(refs) = cache.refs(at, u) else { return Ok(last_seen(u, cache)) };
+    // A base no ref names: a commit's hash never moves; a branch or tag name is gone, and git's
+    // answer known: what was seen last without its branch, else that the base is not there; a
+    // symbolic rev (HEAD, main~2) follows what it names, which moves with no ref: worked out
+    // again every time.
+    let base = scan::tip(&refs, &u.base).map(str::to_string).or_else(|| hash_like(&u.base).then(|| u.base.clone()));
+    if base.is_none() && !symbolic(&u.base) {
+        return match scan::tip(&refs, &u.branch) {
+            None => Ok(last_seen(u, cache)),
+            Some(_) => Err(scan::Error::Git(format!("base {} is not in {}", u.base, u.repo))),
+        };
+    }
     let fork = cache.stored.lock().unwrap().seen.get(&u.id).and_then(|s| s.fork.clone()).unwrap_or_default();
-    let key = cache.refs(at, u).and_then(|refs| {
-        let base = scan::tip(&refs, &u.base)?.to_string();
+    let key = (|| {
+        let base = base?;
         let tip = scan::tip(&refs, &u.branch).unwrap_or("-").to_string();
         // The base's remote copies too: a fetch can merge the branch upstream (`scan::since`).
         let mut up: Vec<&str> = refs.iter().filter(|(r, _)| r.strip_prefix("refs/remotes/").and_then(|r| r.split_once('/')).is_some_and(|(_, b)| b == u.base)).map(|(_, h)| h.as_str()).collect();
@@ -74,7 +87,7 @@ fn unit_hashes(at: &scan::Runner, u: &core::Unit, cache: &mut Cache) -> scan::Re
         up.extend(tracked.as_deref());
         up.sort();
         Some(format!("{}|{}={tip}|{}={base}|{fork}|{}|{}|{}|{}", u.repo, u.branch, u.base, u.earlier.len(), u.links.len(), u.merged_commits.len(), up.join(",")))
-    });
+    })();
     let memo = cache.stored.lock().unwrap().memo.get(&u.id).filter(|m| m.based && key.as_ref() == Some(&m.key)).cloned();
     if let Some(m) = memo {
         cache.reused += 1;
@@ -102,14 +115,48 @@ fn unit_hashes(at: &scan::Runner, u: &core::Unit, cache: &mut Cache) -> scan::Re
     Ok((hashes, merged, base_at))
 }
 
+/// What a unit's branch held when it was last seen, as `unit_commits` answers when git cannot
+/// find the branch: its commits, not merged, and where it met its base then.
+fn last_seen(u: &core::Unit, cache: &mut Cache) -> (Vec<String>, bool, Option<String>) {
+    let place = format!("{}|{}|{}", u.repo, u.branch, u.base);
+    let mut stored = cache.stored.lock().unwrap();
+    let list = stored.seen.get(&u.id).filter(|s| s.place == place).map(|s| s.commits.clone()).unwrap_or_default();
+    let hashes = list.iter().map(|c| c.hash.clone()).collect();
+    for c in list {
+        stored.dirty |= stored.meta.insert(c.hash.clone(), c).is_none();
+    }
+    (hashes, false, stored.seen.get(&u.id).and_then(|s| s.base_at.clone()))
+}
+
+/// Whether `rev` may be a commit's hash, whole or abbreviated.
+fn hash_like(rev: &str) -> bool {
+    (4..=40).contains(&rev.len()) && rev.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Whether `rev` names a commit by something other than a ref: rev syntax (`main~2`,
+/// `@{upstream}`, `:/text`) or one of git's own names (`HEAD`, `FETCH_HEAD`).
+fn symbolic(rev: &str) -> bool {
+    rev.contains(['~', '^', '@', '{', '}', ':']) || (rev.ends_with("HEAD") && rev.bytes().all(|b| b.is_ascii_uppercase() || b == b'_'))
+}
+
 /// Where a unit recorded merged met its base before it merged: as the base (or its upstream)
 /// stood before the merge that took its last commit, from the history (worked out once per
 /// run); only when that cannot tell (a fast-forward), as last seen at that same tip. None
 /// when neither tells.
 fn met_before(at: &scan::Runner, u: &core::Unit, cache: &mut Cache) -> Option<String> {
     let tip = u.merged_commits.last()?.clone();
+    // First the refs: if they moved, what was not known for want of the tip is asked again.
+    let readable = cache.readable(at, u);
     if let Some((_, b)) = cache.before.get(&u.id).filter(|(t, _)| *t == tip) {
         return b.clone();
+    }
+    // Not in the repository (yet): git cannot tell.
+    if cache.is_gone(u, &tip) {
+        cache.before.insert(u.id.clone(), (tip, None));
+        return None;
+    }
+    if !readable {
+        return None;
     }
     let found = match scan::base_before(at, Path::new(&u.repo), &u.base, &tip) {
         Ok(b) => b,
@@ -138,6 +185,9 @@ fn net(at: &scan::Runner, u: &core::Unit, cache: &mut Cache, hashes: &[String], 
     let from = base_at.map(str::to_string).unwrap_or_else(|| format!("{}^", hashes[0]));
     let id = format!("{from}..{tip}");
     if !cache.nets.contains_key(&id) {
+        if !cache.readable(at, u) || cache.is_gone(u, tip) {
+            return None;
+        }
         match scan::diff(at, Path::new(&u.repo), &from, tip) {
             Ok(files) => {
                 cache.nets.insert(id.clone(), files);
@@ -203,7 +253,7 @@ pub(in crate::server) fn refresh_remote(state: &core::State, cache: &mut Cache) 
 /// `ready`: the unit is ready to merge, so whether it looks squash-merged is looked at too.
 pub(super) fn read_unit(at: &scan::Runner, u: &core::Unit, cache: &mut Cache, ready: bool) -> (Vec<scan::Commit>, Vec<scan::FileChange>, Option<NetRead>) {
     let started = std::time::Instant::now();
-    let calls = scan::CALLS.load(std::sync::atomic::Ordering::Relaxed);
+    let calls = scan::calls();
     let repo = Path::new(&u.repo);
     let (hashes, base_at) = match unit_hashes(at, u, cache) {
         Ok((hashes, merged, base_at)) => {
@@ -223,13 +273,17 @@ pub(super) fn read_unit(at: &scan::Runner, u: &core::Unit, cache: &mut Cache, re
     };
     // Light: what each commit says is enough. Else their texts, those not read yet at once.
     let named = |h: &String, cache: &Cache| cache.stored.lock().unwrap().meta.get(h).map(|n| scan::Commit { id: h.chars().take(9).collect(), hash: h.clone(), subject: n.subject.clone(), date: n.date.clone(), author: n.author.clone(), task: n.task.clone(), merge: false, parents: vec![], base_merge: false, files: vec![] });
+    let readable = cache.readable(at, u);
     let missing: Vec<String> = {
         let stored = cache.stored.lock().unwrap();
-        hashes.iter().filter(|h| !cache.commits.contains_key(*h) && (!cache.light || !stored.meta.contains_key(*h))).cloned().collect()
+        hashes.iter().filter(|h| !cache.commits.contains_key(*h) && !cache.is_gone(u, h) && (!cache.light || !stored.meta.contains_key(*h))).cloned().collect()
     };
-    if !missing.is_empty() {
+    if !missing.is_empty() && readable {
         match scan::commits(at, repo, &missing) {
             Ok(read) => {
+                let had: BTreeSet<&String> = read.iter().map(|c| &c.hash).collect();
+                let lost: Vec<String> = missing.iter().filter(|h| !had.contains(h)).cloned().collect();
+                cache.found_gone(u, lost);
                 let mut stored = cache.stored.lock().unwrap();
                 for c in read {
                     stored.meta.entry(c.hash.clone()).or_insert_with(|| scan::Named { hash: c.hash.clone(), subject: c.subject.clone(), author: c.author.clone(), date: c.date.clone(), task: c.task.clone() });
@@ -249,8 +303,9 @@ pub(super) fn read_unit(at: &scan::Runner, u: &core::Unit, cache: &mut Cache, re
     if let Some(b) = base_at.as_deref() {
         for c in commits.iter_mut().filter(|c| c.merge) {
             let key = format!("{}|{b}", c.hash);
-            c.base_merge = match cache.brings.get(&key) {
-                Some(x) => *x,
+            c.base_merge = match cache.brings.get(&key).copied() {
+                Some(x) => x,
+                None if !cache.readable(at, u) => false,
                 None => match scan::brings_base(at, repo, c, b) {
                     Ok(x) => *cache.brings.entry(key).or_insert(x),
                     Err(e) => {
@@ -315,7 +370,7 @@ pub(super) fn read_unit(at: &scan::Runner, u: &core::Unit, cache: &mut Cache, re
         }
     };
     let ms = started.elapsed().as_millis() as u64;
-    tracing::info!(target: "perf", kind = "unit", unit = %u.id, machine = u.machine.as_deref().unwrap_or("local"), ms, git = scan::CALLS.load(std::sync::atomic::Ordering::Relaxed) - calls, commits = commits.len(), light = cache.light, slow = ms >= crate::common::config::defaults::SLOW_MS);
+    tracing::info!(target: "perf", kind = "unit", unit = %u.id, machine = u.machine.as_deref().unwrap_or("local"), ms, git = scan::calls() - calls, commits = commits.len(), light = cache.light, slow = ms >= crate::common::config::defaults::SLOW_MS);
     (commits, files, net)
 }
 

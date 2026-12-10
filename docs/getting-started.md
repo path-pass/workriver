@@ -348,7 +348,9 @@ files are older than another's last build would run that other worktree's code.
   completed API requests from that load. It skips pages hidden before the first board paint.
   The summary also shows the slowest service requests, how long snapshots and each unit
   took, when the service paused (for example, when its computer slept or hung), and how
-  long other machines were disconnected. The "Service pauses" section shows gaps of
+  long other machines were disconnected. A snapshot's time includes its wait for the one
+  before it, also shown apart; the git calls of a snapshot, a unit or a read of other
+  machines are its own, not those made meanwhile elsewhere. The "Service pauses" section shows gaps of
   more than 10 seconds between checks. To log each git and ssh call too, start the service with `workriver serve
   --perf-detail` (or `WORKRIVER_PERF=detail`). `workriver perf --bundle` writes the
   summary and the newest lines into one file and prints its path: that is the file to

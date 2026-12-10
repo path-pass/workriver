@@ -74,6 +74,17 @@ pub(in crate::server) async fn workspace(State(app): State<Shared>, Extension(ca
     .await
 }
 
+/// The messages of the workspace, as `/api/workspace` gives them to the same reader, without
+/// the rest: from the records alone, no git and no snapshot waited for. The page reads them
+/// whenever something changed, so a message is shown before the whole workspace is read again.
+pub(in crate::server) async fn messages_get(State(app): State<Shared>, Extension(caller): Extension<Caller>, Query(r): Query<Reader>) -> Result<Json<serde_json::Value>, ApiError> {
+    blocking(move || {
+        let (_, state) = app.view(&caller, &r)?;
+        Ok(Json(json!({ "messages": views::messages_of(&state, app.live().as_deref().unwrap_or_default()) })))
+    })
+    .await
+}
+
 /// One unit's file texts, which the snapshot leaves out: what the page's code layer shows.
 /// Scoped like `/api/workspace`. Not on a machine's listener: no CLI reads it.
 pub(in crate::server) async fn unit_code(State(app): State<Shared>, Extension(caller): Extension<Caller>, UrlPath(id): UrlPath<String>, Query(r): Query<Reader>) -> Result<Json<views::Code>, ApiError> {
@@ -228,7 +239,7 @@ impl App {
     /// work and trees.
     pub(in crate::server) fn snapshot(&self, state: &core::State, kind: Snapshot, trigger: &str) -> views::Workspace {
         let started = std::time::Instant::now();
-        let calls = scan::CALLS.load(std::sync::atomic::Ordering::Relaxed);
+        let calls = scan::calls();
         let blocked = self.blocked.lock().unwrap().clone();
         let idle = self.idle_since.lock().unwrap().iter().map(|(s, (at, _))| (s.clone(), at.clone())).collect();
         let stalls = self.stalls.lock().unwrap().iter().filter_map(|(k, w)| Some((k.clone(), w.stall.clone()?))).collect();
@@ -236,12 +247,16 @@ impl App {
         let live = self.live();
         let mut records;
         let mut shared_cache;
+        // How long it waited for the snapshot before it to let go of the cache.
+        let mut wait_ms = 0;
         let cache = if kind == Snapshot::RecordsOnly {
             records = views::Cache::following(self.machines.clone());
             records.records_only = true;
             &mut records
         } else {
+            let asked = std::time::Instant::now();
             shared_cache = self.cache.lock().unwrap();
+            wait_ms = asked.elapsed().as_millis() as u64;
             &mut *shared_cache
         };
         let light = kind != Snapshot::Full;
@@ -276,10 +291,12 @@ impl App {
             views::hide(&mut ws, state);
         }
         let ms = started.elapsed().as_millis() as u64;
-        // Concurrent warmup can change the global counter during a records-only snapshot.
-        let git = (!cache.records_only).then(|| scan::CALLS.load(std::sync::atomic::Ordering::Relaxed) - calls);
-        // `live`: units whose uncommitted work was read again (the rest as read before).
-        tracing::info!(target: "perf", kind = "snapshot", snapshot_kind = ?kind, trigger, light, ms, recomputed = cache.recomputed, reused = cache.reused, live = cache.read_live.len(), git, slow = ms >= crate::common::config::defaults::SLOW_MS);
+        // This thread's git calls: what other threads run meanwhile (the background read of
+        // other machines, `task show`) is theirs.
+        let git = scan::calls() - calls;
+        // `live`: units whose uncommitted work was read again (the rest as read before);
+        // `ms` with `wait_ms`, the wait for the cache.
+        tracing::info!(target: "perf", kind = "snapshot", snapshot_kind = ?kind, trigger, light, ms, wait_ms, recomputed = cache.recomputed, reused = cache.reused, live = cache.read_live.len(), git, slow = ms >= crate::common::config::defaults::SLOW_MS);
         ws
     }
 

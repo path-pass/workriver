@@ -869,3 +869,223 @@ fn a_put_back_file_is_compared_by_id_after_a_code_read() {
         board[0][0].after_id, board[0][0].after, cache.read_live,
     );
 }
+
+/// `units` read as a build reads them (refs and work trees read anew; `ready` per unit): the
+/// git calls it made, the units worked out again, and what each unit shows.
+fn build_of(units: &[(core::Unit, bool)], cache: &mut Cache) -> (u64, usize, Vec<Shown>) {
+    cache.refs.clear();
+    cache.worktrees.clear();
+    cache.read_live.clear();
+    (cache.recomputed, cache.reused) = (0, 0);
+    cache.take_marks();
+    let calls = scan::calls();
+    let shown = units.iter().map(|(u, ready)| seen(&super::code::read_unit(&scan::Runner::Local, u, cache, *ready))).collect();
+    (scan::calls() - calls, cache.recomputed, shown)
+}
+
+/// `n` units with a commit each on `feat/<k>` from `main` in a new repository `repo`.
+fn units_in(repo: &std::path::Path, n: usize) -> Vec<(core::Unit, bool)> {
+    std::fs::create_dir(repo).unwrap();
+    git_in(repo, &["init", "-qb", "main"]);
+    add_file(repo, "root.txt", "Base");
+    (1..=n)
+        .map(|k| {
+            git_in(repo, &["switch", "-qc", &format!("feat/{k}"), "main"]);
+            add_file(repo, &format!("{k}.txt"), &format!("Task: u{k}#1"));
+            git_in(repo, &["switch", "-q", "main"]);
+            (core::Unit { id: format!("u{k}"), branch: format!("feat/{k}"), ..unit_in(repo) }, false)
+        })
+        .collect()
+}
+
+/// A build when nothing changed since the last, of `n` units `made` in a fresh repository and
+/// then `changed`: its git calls, the units worked out again, and whether each unit shows
+/// what the build before showed.
+fn unchanged_build(n: usize, made: impl Fn(&std::path::Path, usize) -> Vec<(core::Unit, bool)>, changed: impl Fn(&std::path::Path)) -> (u64, usize) {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    let units = made(&repo, n);
+    let mut cache = Cache::default();
+    build_of(&units, &mut cache);
+    changed(&repo);
+    let (_, _, before) = build_of(&units, &mut cache);
+    let (git, again, now) = build_of(&units, &mut cache);
+    assert_eq!(now, before, "each unit shows what it showed");
+    (git, again)
+}
+
+/// Units whose repository cannot be read any more (its folder gone): a build when nothing
+/// changed asks git once for the repository, not again for each unit, and works none out
+/// again; each shows the commits it had.
+#[test]
+fn an_unreadable_repository_costs_no_git_per_unit() {
+    let gone = |repo: &std::path::Path| std::fs::remove_dir_all(repo).unwrap();
+    let (one, again) = unchanged_build(1, units_in, gone);
+    let (five, again5) = unchanged_build(5, units_in, gone);
+    assert_eq!((five, again5, again), (one, 0, 0), "git calls and units worked out again, 5 units against 1");
+}
+
+/// `units_in`, the units based on a branch `release` made from `main`.
+fn units_on_release(repo: &std::path::Path, n: usize) -> Vec<(core::Unit, bool)> {
+    let units = units_in(repo, 0);
+    git_in(repo, &["branch", "release"]);
+    let made: Vec<_> = (1..=n)
+        .map(|k| {
+            git_in(repo, &["switch", "-qc", &format!("feat/{k}"), "release"]);
+            add_file(repo, &format!("{k}.txt"), &format!("Task: u{k}#1"));
+            git_in(repo, &["switch", "-q", "main"]);
+            (core::Unit { id: format!("u{k}"), branch: format!("feat/{k}"), base: "release".into(), ..unit_in(repo) }, false)
+        })
+        .collect();
+    assert!(units.is_empty());
+    made
+}
+
+/// Units whose base branch was deleted (merged and removed, say), their own branches there or
+/// gone too: a build when nothing changed asks git nothing for each, works none out again, and
+/// each shows what it showed.
+#[test]
+fn a_deleted_base_costs_no_git_per_unit() {
+    let base_gone = |repo: &std::path::Path| git_in(repo, &["branch", "-qD", "release"]).truncate(0);
+    let both_gone = |repo: &std::path::Path| {
+        git_in(repo, &["branch", "-qD", "release"]);
+        for b in git_in(repo, &["branch", "--format=%(refname:short)", "--list", "feat/*"]).lines() {
+            git_in(repo, &["branch", "-qD", b]);
+        }
+    };
+    for (what, changed) in [("base gone", &base_gone as &dyn Fn(&std::path::Path)), ("base and branch gone", &both_gone)] {
+        let (one, again) = unchanged_build(1, units_on_release, changed);
+        let (five, again5) = unchanged_build(5, units_on_release, changed);
+        assert_eq!((five, again5, again), (one, 0, 0), "{what}: git calls and units worked out again, 5 units against 1");
+    }
+}
+
+/// A unit whose base is a symbolic name no ref has (`HEAD`) is worked out again at every build:
+/// what it names moves with no ref moving, and what the unit is follows it.
+#[test]
+fn a_symbolic_base_follows_what_it_names() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    let units: Vec<_> = units_in(&repo, 1).into_iter().map(|(u, r)| (core::Unit { base: "HEAD".into(), ..u }, r)).collect();
+    let mut cache = Cache::default();
+    let (_, again, _) = build_of(&units, &mut cache);
+    assert!(cache.merged_now.is_empty() && again == 1);
+    // Merged into HEAD, detached: no ref moved.
+    git_in(&repo, &["switch", "-q", "--detach", "main"]);
+    git_in(&repo, &["merge", "-q", "--no-ff", "-m", "Merge it", "feat/1"]);
+    let (_, again, _) = build_of(&units, &mut cache);
+    assert_eq!((again, cache.merged_now.iter().map(|(u, _)| u.as_str()).collect::<Vec<_>>()), (1, vec!["u1"]), "found merged into what HEAD names now");
+}
+
+/// `units_in`, each squash-merged, its branch deleted and its commits pruned since, recorded
+/// merged with them; what it said kept (as `Stored::meta` keeps it across restarts).
+fn units_pruned(repo: &std::path::Path, n: usize) -> Vec<(core::Unit, bool)> {
+    units_in(repo, n)
+        .into_iter()
+        .map(|(u, ready)| {
+            let hash = git_in(repo, &["rev-parse", &u.branch]).trim().to_string();
+            git_in(repo, &["merge", "-q", "--squash", &u.branch]);
+            git_in(repo, &["commit", "-qm", &format!("Squash {}", u.id)]);
+            git_in(repo, &["branch", "-qD", &u.branch]);
+            (core::Unit { merged: Some("2026-01-01T00:00:00Z".into()), merged_commits: vec![hash], ..u }, ready)
+        })
+        .collect()
+}
+
+/// Unchanged builds of `units` (made by `made` in a fresh repository, `prune`d after the
+/// commits were read once): the git calls of the last, the units worked out again, and what
+/// each shows, which is what the one before showed.
+fn after_pruning(n: usize, made: impl Fn(&std::path::Path, usize) -> Vec<(core::Unit, bool)>) -> (u64, usize, Vec<Shown>) {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    let units = made(&repo, n);
+    // What the commits said, read before they were pruned; then a restart: nothing in memory.
+    let mut first = Cache::default();
+    build_of(&units, &mut first);
+    git_in(&repo, &["reflog", "expire", "--expire=now", "--all"]);
+    git_in(&repo, &["gc", "-q", "--prune=now"]);
+    let mut cache = Cache::default().keeping(first.stored.clone());
+    build_of(&units, &mut cache);
+    let (_, _, before) = build_of(&units, &mut cache);
+    let (git, again, now) = build_of(&units, &mut cache);
+    assert_eq!(now, before, "each unit shows what it showed");
+    (git, again, now)
+}
+
+/// `n` units merged on another machine: each one's commit is on `feat/<k>` in a repository
+/// `origin` beside `repo`, and `repo` is a clone of `origin`'s main alone, so it has none of
+/// them until it fetches.
+fn units_elsewhere(repo: &std::path::Path, n: usize) -> Vec<(core::Unit, bool)> {
+    let origin = repo.with_file_name("origin");
+    let units = units_in(&origin, n);
+    git_in(repo.parent().unwrap(), &["clone", "-q", "--no-local", "--single-branch", "-b", "main", origin.to_str().unwrap(), repo.to_str().unwrap()]);
+    units
+        .into_iter()
+        .map(|(u, ready)| {
+            let hash = git_in(&origin, &["rev-parse", &u.branch]).trim().to_string();
+            (core::Unit { repo: repo.to_str().unwrap().into(), merged: Some("2026-01-01T00:00:00Z".into()), merged_commits: vec![hash], ..u }, ready)
+        })
+        .collect()
+}
+
+/// A unit merged on another machine, its commit not fetched here yet: builds ask git nothing
+/// for it while the repository's refs stand; once a fetch brings the commit (a ref moves),
+/// the next build shows it with its files, and the other unit's still asks nothing.
+#[test]
+fn a_commit_not_fetched_yet_is_read_once_the_repository_changes() {
+    let (one, again) = unchanged_build(1, units_elsewhere, |_| ());
+    let (five, again5) = unchanged_build(5, units_elsewhere, |_| ());
+    assert_eq!((five, again5, again), (one, 0, 0), "git calls and units worked out again, 5 units against 1");
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    let units = units_elsewhere(&repo, 2);
+    let mut cache = Cache::default();
+    build_of(&units, &mut cache);
+    let (_, _, before) = build_of(&units, &mut cache);
+    assert!(before.iter().all(|s| s.0.iter().all(|c| c.2.is_empty())), "nothing to show files of: {before:?}");
+    git_in(&repo, &["fetch", "-q", "origin", "feat/1:refs/remotes/origin/feat/1"]);
+    let (_, _, now) = build_of(&units, &mut cache);
+    let files = |s: &Shown| s.0.iter().map(|c| c.2.clone()).collect::<Vec<_>>();
+    assert_eq!((files(&now[0]), now[0].1.clone()), (vec![vec!["1.txt".to_string()]], vec!["1.txt".to_string()]), "fetched: its commit with its file, and its net change");
+    assert_eq!(now[1], before[1], "the other as it was");
+}
+
+/// Units recorded merged whose commits git no longer has (squash-merged, the branch deleted,
+/// pruned): a build when nothing changed asks git nothing for each; each shows its commits as
+/// they were named, without their files.
+#[test]
+fn pruned_commits_cost_no_git_per_unit() {
+    let (one, again, shown) = after_pruning(1, units_pruned);
+    let (five, again5, _) = after_pruning(5, units_pruned);
+    assert_eq!((five, again5, again), (one, 0, 0), "git calls and units worked out again, 5 units against 1");
+    assert_eq!((shown[0].0.len(), shown[0].0[0].2.len()), (1, 0), "its commit named, no files: {shown:?}");
+}
+
+/// A unit with one commit git still has (merged into the base) and one it pruned: the one it
+/// has is read with its files, once; the other named.
+#[test]
+fn a_unit_with_some_commits_pruned_reads_the_others() {
+    let half = |repo: &std::path::Path, n: usize| -> Vec<(core::Unit, bool)> {
+        let units = units_in(repo, n);
+        units
+            .into_iter()
+            .map(|(u, ready)| {
+                let kept = git_in(repo, &["rev-parse", &u.branch]).trim().to_string();
+                git_in(repo, &["merge", "-q", "--no-ff", "-m", "Bring in the first", &u.branch]);
+                git_in(repo, &["switch", "-q", &u.branch]);
+                add_file(repo, &format!("{}-more.txt", u.id), &format!("Task: {}#1", u.id));
+                let lost = git_in(repo, &["rev-parse", "HEAD"]).trim().to_string();
+                git_in(repo, &["switch", "-q", "main"]);
+                git_in(repo, &["merge", "-q", "--squash", &u.branch]);
+                git_in(repo, &["commit", "-qm", "Squash the rest"]);
+                git_in(repo, &["branch", "-qD", &u.branch]);
+                (core::Unit { merged: Some("2026-01-01T00:00:00Z".into()), merged_commits: vec![kept, lost], ..u }, ready)
+            })
+            .collect()
+    };
+    let (one, again, shown) = after_pruning(1, half);
+    let (five, _, _) = after_pruning(5, half);
+    assert_eq!((five, again), (one, 0));
+    let files: Vec<Vec<String>> = shown[0].0.iter().map(|c| c.2.clone()).collect();
+    assert_eq!(files, [vec!["1.txt".to_string()], vec![]], "the first with its file, the pruned one named");
+}

@@ -378,8 +378,9 @@ crates/workriver/
 │   │   │   └── tests.rs
 │   │   ├── views/                    # What the page and the CLI read; git attribution; caches.
 │   │   │   ├── mod.rs                # Snapshot build (workspaces with their seats), one unit built
-│   │   │   │                         # alone (task show), the files two open units both change.
-│   │   │   ├── handlers.rs           # Workspace/state/code/metrics/history/settings reads; an intent's
+│   │   │   │                         # alone (task show), its messages alone (/api/messages), the
+│   │   │   │                         # files two open units both change.
+│   │   │   ├── handlers.rs           # Workspace/messages/state/code/metrics/history/settings reads; an intent's
 │   │   │   │                         # history (through App::view, a reduced view refused); /api/state
 │   │   │   │                         # with the template library (the built-ins added as values).
 │   │   │   ├── code.rs               # A unit's code, light snapshots, code keys, incremental reads, net change,

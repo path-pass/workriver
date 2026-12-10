@@ -368,6 +368,25 @@ fn commits_read_at_once_as_one_by_one() {
     assert_eq!(tip(&r, "nope"), None);
 }
 
+/// Commits git does not have are left out of a read of many, the others read with their files;
+/// a repository that cannot be read still fails it.
+#[test]
+fn commits_git_does_not_have_are_left_out() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path();
+    sh(repo, &["init", "-q", "-b", "main"]);
+    write(repo, "a.txt", "one\n");
+    sh(repo, &["add", "."]);
+    sh(repo, &["commit", "-q", "-m", "root"]);
+    let at = Runner::Local;
+    let root = resolve(&at, repo, "HEAD").unwrap();
+    let lost = "1".repeat(40);
+    let read = commits(&at, repo, &[lost.clone(), root.clone()]).unwrap();
+    assert_eq!(read.iter().map(|c| (c.hash.as_str(), c.files.len())).collect::<Vec<_>>(), [(root.as_str(), 1)]);
+    assert!(commits(&at, repo, std::slice::from_ref(&lost)).unwrap().is_empty());
+    assert!(commits(&at, &repo.join("nowhere"), &[root]).is_err());
+}
+
 /// Lines added and removed as the web UI's diff counts them (a change, an add, a last line
 /// that gains its newline).
 #[test]

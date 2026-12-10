@@ -122,8 +122,21 @@ pub struct FileStat {
     pub link: bool,
 }
 
-/// How many git processes were run, here and over ssh: for the timing log.
-pub static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+thread_local! {
+    /// How many git processes this thread ran, here and over ssh: for the timing log, whose
+    /// lines each count their own (other threads' git meanwhile is theirs).
+    static CALLS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How many git processes this thread has run so far: a timing line counts the difference.
+pub fn calls() -> u64 {
+    CALLS.with(|c| c.get())
+}
+
+/// One more git process on this thread.
+pub(crate) fn count_call() {
+    CALLS.with(|c| c.set(c.get() + 1));
+}
 
 /// Runs git in `dir`; exit codes in `ok` besides 0 count as success. Optional locks are off
 /// so reading never rewrites the index, which the watcher would take for a change.
@@ -137,7 +150,7 @@ pub(crate) fn run_with(at: &Runner, dir: &Path, args: &[&str], ok: &[i32], input
     let mut words = vec!["git", "--no-optional-locks", "-C", &dir_s];
     words.extend_from_slice(args);
     let started = std::time::Instant::now();
-    CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    count_call();
     let mut cmd = at.command(&words);
     let out = match input {
         None => cmd.output()?,

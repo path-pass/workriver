@@ -221,6 +221,7 @@ impl App {
                     continue;
                 }
                 let started = std::time::Instant::now();
+                let calls = workriver_scan::calls();
                 let (changed, skipped) = views::refresh_remote(&state, &mut bg);
                 // A machine not reachable yet (just started, reconnecting): looked at again soon.
                 wait = if skipped { Duration::from_secs(1) } else { views::REMOTE };
@@ -228,7 +229,7 @@ impl App {
                 let found = std::mem::take(&mut bg.merged_now);
                 remote.record_merges(found);
                 let ms = started.elapsed().as_millis() as u64;
-                tracing::info!(target: "perf", kind = "remote_read", ms, recomputed = bg.recomputed, reused = bg.reused, changed, slow = ms >= crate::common::config::defaults::SLOW_MS);
+                tracing::info!(target: "perf", kind = "remote_read", ms, recomputed = bg.recomputed, reused = bg.reused, git = workriver_scan::calls() - calls, changed, slow = ms >= crate::common::config::defaults::SLOW_MS);
                 if changed {
                     let _ = remote.changed.send(());
                 }

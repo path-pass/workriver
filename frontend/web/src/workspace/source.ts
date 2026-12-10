@@ -2,6 +2,7 @@
 // whenever the service says it changed. What the views derive from it is in each domain's
 // select.ts.
 import type { Workspace } from './types'
+import type { ManagerMessage } from '@/conversations/types'
 import { withLines } from '@/code/load'
 import type { FileChange } from '@/code/types'
 import { fileTree, shownDelta } from '@/code/files'
@@ -12,6 +13,9 @@ import { changes, read } from '@/api/http'
 import { setRuntime } from '@/i18n'
 import { HIDDEN_READ, VISIBLE_READ_PACING } from '@/config/defaults'
 import { recordWorkspaceReady, WORKSPACE_PATH } from './first-load'
+
+/** The messages alone, as the snapshot has them for this reader. */
+const MESSAGES_PATH = '/api/messages'
 
 /** Sample data instead of the service, with `VITE_MOCK=1`. */
 export const MOCK = import.meta.env.VITE_MOCK === '1'
@@ -71,6 +75,32 @@ export function watchWorkspace(onData: (ws: Workspace) => void, onDown: () => vo
   let lastReadStarted = -Infinity, nextVisibleRead = -Infinity
   let later: ReturnType<typeof setTimeout> | undefined
   let shown: Workspace | null = null
+  // The messages are read apart too, at once on each change (`/api/messages`: no Git, no
+  // snapshot waited for), and shown when they differ from those shown. Whichever read began
+  // last gives the messages shown, so none goes and comes back. `said` is `saidOf`'s text.
+  let begun = 0, messagesFrom = 0, saying = false, sayAgain = false
+  let saidOf: ManagerMessage[] | undefined, said = ''
+  const say = () => {
+    if (stopped || (document.hidden && !awake())) return
+    if (saying) { sayAgain = true; return }
+    saying = true
+    sayAgain = false
+    const at = ++begun
+    read<{ messages: ManagerMessage[] }>(MESSAGES_PATH)
+      .then(({ messages }) => {
+        if (stopped || !shown || at < messagesFrom) return
+        messagesFrom = at
+        if (shown.messages !== saidOf) [saidOf, said] = [shown.messages, JSON.stringify(shown.messages ?? [])]
+        const text = JSON.stringify(messages)
+        if (text === said) return
+        ;[saidOf, said] = [messages, text]
+        onData((shown = { ...shown, messages }))
+      }, () => {})
+      .finally(() => {
+        saying = false
+        if (sayAgain) say()
+      })
+  }
   const get = (reason?: typeof pending) => {
     if (stopped) return
     if (reason && pending !== 'catch-up') pending = reason
@@ -89,9 +119,12 @@ export function watchWorkspace(onData: (ws: Workspace) => void, onDown: () => vo
     pending = undefined
     lastReadStarted = started
     const beforeOpen = !opened
+    const at = ++begun
     loadWorkspace()
       .then(ws => {
         if (stopped) return
+        if (shown && messagesFrom > at) ws.messages = shown.messages
+        else messagesFrom = at
         onData((shown = ws))
         // A pending read begun before the stream opened may have missed Git becoming ready.
         if (ws.gitPending && beforeOpen && opened) pending = 'catch-up'
@@ -119,7 +152,10 @@ export function watchWorkspace(onData: (ws: Workspace) => void, onDown: () => vo
   }
   const events = changes()
   // Git warm-up uses the same change event to tell us the full snapshot is ready.
-  events.addEventListener('changed', () => get(shown?.gitPending ? 'catch-up' : 'changed'))
+  events.addEventListener('changed', () => {
+    get(shown?.gitPending ? 'catch-up' : 'changed')
+    say()
+  })
   // Reopening catches up after a disconnect; the first open does so if Git was pending.
   events.onopen = () => {
     const refresh = opened || shown?.gitPending

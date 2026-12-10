@@ -29,6 +29,7 @@
 /api/machines
 /api/message
 /api/message/{id}
+/api/messages
 /api/messages/rate
 /api/messages/read
 /api/metrics

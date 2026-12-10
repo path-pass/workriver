@@ -140,7 +140,7 @@ pub fn patch_ids(at: &Runner, repo: &Path, hashes: &[String]) -> Result<HashMap<
     }
     let list: Vec<String> = hashes.iter().map(|h| quote(h)).collect();
     let script = format!("git --no-optional-locks -C {} log --no-walk=unsorted -p --no-color --format='commit %H' {} -- | git patch-id --stable", quote(&repo.to_string_lossy()), list.join(" "));
-    CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    count_call();
     let out = at.command(&["sh", "-c", &script]).output()?;
     if !out.status.success() {
         return Err(Error::Git(format!("git patch-id in {}: {}", repo.display(), String::from_utf8_lossy(&out.stderr).trim())));

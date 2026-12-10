@@ -1673,6 +1673,42 @@ fn remote_show_matches_view(remote: &Daemon, upto: usize) {
     }
 }
 
+/// The messages read (`/api/messages`, what the page asks when something changed) is, for every
+/// reader, byte for byte the messages of the workspace that reader reads: the user, each
+/// manager (its own conversations only), and one on another machine refused it.
+#[test]
+fn the_messages_read_is_the_snapshots_for_every_reader() {
+    let c = three_chats();
+    c.t.d.call("/api/message", Some(json!({ "all": true, "text": "Broadcast" }))).unwrap();
+    c.boss.append("", "message.replied", json!({ "message": "m4", "text": "boss copy reply" })).unwrap();
+    c.second.append("", "message.replied", json!({ "message": "m4", "text": "second copy reply" })).unwrap();
+    let whole = |path: &str| serde_json::to_string(&c.t.d.get(path).unwrap()["messages"]).unwrap();
+    assert_eq!(whole("/api/messages"), whole("/api/workspace"), "the user");
+    assert!(whole("/api/messages").contains("Far only"));
+    let same = |place: &str| {
+        let read = |path: &str| {
+            let (code, body) = from_place(&c.t.d, place, "GET", path, None);
+            assert_eq!(code, 200, "{place} {path}: {body}");
+            // The workspace leaves an empty list out.
+            let messages = serde_json::from_str::<serde_json::Value>(&body).unwrap()["messages"].clone();
+            serde_json::to_string(&if messages.is_null() { json!([]) } else { messages }).unwrap()
+        };
+        let messages = read("/api/messages");
+        assert_eq!(messages, read("/api/workspace"), "{place}");
+        messages
+    };
+    for place in ["p1", "p2", "p3", "p4"] {
+        same(place);
+    }
+    // A manager on a blind task reads its blind view's: the same either way.
+    c.boss.append("", "unit.created", json!({ "template": "bare-research", "intent": "i1", "kind": "research", "title": "Investigate" })).unwrap();
+    c.boss.append("", "task.created", json!({ "unit": "u1", "kind": "design", "title": "Design", "agent": "s-w" })).unwrap();
+    c.second.append("", "task.delivered", json!({ "unit": "u1", "task": 1, "note": "n" })).unwrap();
+    let seeing = same("p1");
+    c.boss.append("", "task.created", json!({ "unit": "u1", "kind": "review", "reviewer": "security-review", "agent": "s-boss", "blind": true, "inputs": [{ "from": "1" }] })).unwrap();
+    assert_ne!(same("p1"), seeing, "blind: another view");
+}
+
 #[test]
 fn message_show_reads_what_the_view_holds_for_every_caller() {
     let c = three_chats();

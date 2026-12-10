@@ -14,6 +14,10 @@ pub(in crate::server) struct Cache {
     /// A unit's net change with its texts, by "from..tip" (`code::net`).
     // ponytail: unbounded, as `commits`.
     pub(super) nets: HashMap<String, Vec<scan::FileChange>>,
+    /// Commits a repository does not have (pruned since a squash merge, or not fetched yet),
+    /// with its refs when they were found missing: shown as they were named, not asked of git
+    /// again until its refs differ (a fetch brings them with a ref).
+    gone: HashMap<String, (HashMap<String, String>, std::collections::HashSet<String>)>,
     /// Where a merged unit met its base before it merged, when nothing recorded it: by unit,
     /// with the tip it was worked out for.
     pub(super) before: HashMap<String, (String, Option<String>)>,
@@ -36,8 +40,9 @@ pub(in crate::server) struct Cache {
     /// one that does not takes what the background read last, from `shared`.
     pub(in crate::server) remote_reads: bool,
     pub(super) shared: std::sync::Arc<std::sync::Mutex<Shared>>,
-    /// Each repository's refs and work trees, read once per build.
-    pub(super) refs: HashMap<String, HashMap<String, String>>,
+    /// Each repository's refs and work trees, read once per build; None: its refs could not
+    /// be read (nothing else of it is asked of git in that build).
+    pub(super) refs: HashMap<String, Option<HashMap<String, String>>>,
     pub(super) worktrees: HashMap<String, HashMap<String, std::path::PathBuf>>,
     /// This build: the files each open code unit changes (`changed_paths`, `open_work`), by unit.
     pub(super) changed: HashMap<String, BTreeSet<String>>,
@@ -370,13 +375,49 @@ impl Cache {
         }
     }
 
-    /// A repository's refs, read once per build.
+    /// A repository's refs, read once per build, a failure too.
     pub(super) fn refs(&mut self, at: &scan::Runner, u: &core::Unit) -> Option<HashMap<String, String>> {
-        let key = format!("{}\0{}", u.machine.as_deref().unwrap_or_default(), u.repo);
-        if !self.refs.contains_key(&key) {
-            let r = scan::refs(at, Path::new(&u.repo)).ok()?;
-            self.refs.insert(key.clone(), r);
-        }
-        self.refs.get(&key).cloned()
+        self.read_refs(at, u).clone()
     }
+
+    /// Whether a unit's repository can be read in this build: its refs could (`refs`).
+    pub(super) fn readable(&mut self, at: &scan::Runner, u: &core::Unit) -> bool {
+        self.read_refs(at, u).is_some()
+    }
+
+    /// The build's one read of a repository's refs. Refs that differ from those its missing
+    /// commits were found with let them, and where merged units met their bases for want of
+    /// them, be asked again.
+    fn read_refs(&mut self, at: &scan::Runner, u: &core::Unit) -> &Option<HashMap<String, String>> {
+        let key = repo_key(u);
+        if !self.refs.contains_key(&key) {
+            let read = scan::refs(at, Path::new(&u.repo)).ok();
+            if let Some(now) = &read
+                && self.gone.get(&key).is_some_and(|(then, _)| then != now)
+            {
+                let (_, hashes) = self.gone.remove(&key).unwrap_or_default();
+                self.before.retain(|_, (tip, _)| !hashes.contains(tip));
+            }
+            self.refs.insert(key.clone(), read);
+        }
+        &self.refs[&key]
+    }
+
+    /// Whether `hash` was found missing in `u`'s repository, as its refs stand.
+    pub(super) fn is_gone(&self, u: &core::Unit, hash: &str) -> bool {
+        self.gone.get(&repo_key(u)).is_some_and(|(_, hashes)| hashes.contains(hash))
+    }
+
+    /// `hashes` are missing in `u`'s repository, as this build read its refs.
+    pub(super) fn found_gone(&mut self, u: &core::Unit, hashes: impl IntoIterator<Item = String>) {
+        let key = repo_key(u);
+        let Some(Some(refs)) = self.refs.get(&key) else { return };
+        let refs = refs.clone();
+        self.gone.entry(key).or_insert_with(|| (refs, Default::default())).1.extend(hashes);
+    }
+}
+
+/// A repository by its machine and folder.
+fn repo_key(u: &core::Unit) -> String {
+    format!("{}\0{}", u.machine.as_deref().unwrap_or_default(), u.repo)
 }
