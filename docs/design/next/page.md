@@ -571,7 +571,8 @@ reference: it is the one place of the order of what waits for this agent** (sect
 Each row refers to its thing in one line (its kind: message, answer, stop, close; who sent
 it; the first line; a click goes to it in the conversation) and shows how long it has
 waited beside it. **As built (P5)**: the list scrolls within a bounded height (30 % of the
-window), so the output below keeps its room; it is not windowed. "Take back" is drawn as the
+window), so the output below keeps its room; it is not windowed: on the `year` data (seed 1,
+served) the longest list of its 203 live agents holds 6 (a teamlead's), 108 hold one, 73 none. "Take back" is drawn as the
 service gives it with each row (the rule of a message's state, 7.1): the button while it is
 offered, "take-back asked" once asked, "came too late". **No row carries a place number** (no "1st"): the list is sorted in the
 order of handling, nothing more (decided by the user 2026-12-09). A waiting message's place
