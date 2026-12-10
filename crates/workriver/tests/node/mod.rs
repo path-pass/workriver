@@ -45,7 +45,7 @@ pub fn mid(s: &str) -> MachineId {
 
 /// The modules' schema as `node` puts it together.
 pub fn schema() -> Schema {
-    workriver::node::schema()
+    workriver::store::schema()
 }
 
 /// What `agents` and `work` will answer for a binding, until they are built: the tests

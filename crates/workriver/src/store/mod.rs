@@ -42,6 +42,7 @@ mod read;
 mod registry;
 mod shape;
 mod database;
+mod schema;
 mod sqlite;
 
 pub use rusqlite;
@@ -49,4 +50,5 @@ pub use rusqlite;
 pub use error::{Error, Result, SchemaFault, fault};
 pub use read::ReadHandle;
 pub use registry::{Part, Schema, Step, Table, Version};
+pub use schema::schema;
 pub use sqlite::{Raised, Sqlite, Unit, View};

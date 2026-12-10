@@ -190,7 +190,7 @@ fn one<T: rusqlite::types::FromSql>(c: &rusqlite::Connection, sql: &str) -> T {
 
 /// The store of a stopped data directory.
 fn open(data: &Path) -> Sqlite {
-    Sqlite::open(&data.join("workriver.sqlite"), &workriver::node::schema()).unwrap()
+    Sqlite::open(&data.join("workriver.sqlite"), &workriver::store::schema()).unwrap()
 }
 
 fn user<'a>(b: &Sqlite, facts: &'a TestFacts) -> Caller<'a, Sqlite> {

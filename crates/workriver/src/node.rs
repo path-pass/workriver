@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow};
 use workriver_chat::{Chat, TeamOf};
-use crate::store::{Schema, Sqlite, Table, Version};
+use crate::store::Sqlite;
 
 use crate::agents::sidecars::Attach;
 use crate::agents::{self, AccessFacts, AgentThings, Agents, Daemon, Handle, Runtime, Timings, WorkFacts};
@@ -72,36 +72,6 @@ impl Instance {
     pub fn expose(&self) -> &str {
         &self.0
     }
-}
-
-/// The modules' tables at schema version 1, one line a module: what each registers with the
-/// store and its step. Chat's and delivery's are parts of their own ([`schema`]).
-const MODULES: &[(&[Table], crate::store::Step)] = &[
-    (crate::store::access::V1, crate::store::access::v1),
-    (crate::store::projects::V1, crate::store::projects::v1),
-    (crate::store::work::V1, crate::store::work::v1),
-    (crate::store::merges::V1, crate::store::merges::v1),
-    (crate::store::agents::V1, crate::store::agents::v1),
-    (crate::store::inputs::V1, crate::store::inputs::v1),
-    (crate::store::files::V1, crate::store::files::v1),
-];
-
-/// The tables the modules register at version 1.
-pub fn tables() -> Vec<Table> {
-    MODULES.iter().flat_map(|(t, _)| t.iter().copied()).collect()
-}
-
-/// Version 1's step of every module, in [`MODULES`]' order.
-pub fn v1(conn: &crate::store::rusqlite::Connection) -> crate::store::rusqlite::Result<()> {
-    MODULES.iter().try_for_each(|(_, step)| step(conn))
-}
-
-/// The modules' schema: each module's tables, chat's part and delivery's.
-pub fn schema() -> Schema {
-    Schema::new(vec![Version { tables: tables(), step: v1 }])
-        .and_then(|s| s.with_part(crate::store::chat::part()))
-        .and_then(|s| s.with_part(crate::store::delivery::part()))
-        .expect("the modules' schema is well formed")
 }
 
 /// What `node` put together, for its caller and for the entry (`http`), whose handlers call
@@ -201,7 +171,7 @@ impl Node {
         workriver_sidecar::host::lock::Holder::me(None)
             .and_then(|h| h.write(&lock, &lock_path))
             .context("the daemon's identity cannot be written into its lock")?;
-        let shared = Arc::new(Sqlite::open(&s.data.join("workriver.sqlite"), &schema()).context("the store cannot be opened")?);
+        let shared = Arc::new(Sqlite::open(&s.data.join("workriver.sqlite"), &crate::store::schema()).context("the store cannot be opened")?);
         let b: &'static Sqlite = leak::<Arc<Sqlite>>(Arc::clone(&shared));
         // Before anything could post: the bytes of a post refused or lost (page.md 21.2).
         crate::files::remove_unnamed(b, &crate::files::dir(&s.data)).context("the attachments no row names cannot be removed")?;
