@@ -105,6 +105,14 @@ The page must stay quick with twenty agents committing, so it reads in two parts
   the user is elsewhere; it reads once more when shown again only if a change came after its
   last read. A snapshot that leaves the unit on screen
   as it was keeps it, so its graph and code are not worked out and drawn again.
+- **The messages** (`/api/messages`: the snapshot's `messages` for the same reader, from the
+  records alone, no Git) are read on each "changed" at once, not paced like the snapshot:
+  one read at a time, changes during it make one more after it, none in a hidden tab that
+  reads nothing. They replace the shown messages only when they differ, so a manager's
+  reply, its Needs you row and its sound come without waiting for the snapshot. Whichever
+  read began last, the snapshot or the messages, gives the messages shown: a snapshot begun
+  before the shown messages keeps them, messages read before the shown snapshot began are
+  dropped. What a message names that is not in the snapshot yet (a new unit) comes with it.
 - The built files carry their content's hash in their names and are kept by the browser for
   good; the page itself is asked for every time. Nothing is compressed: on 127.0.0.1 gzip
   costs more time than the bytes it saves.

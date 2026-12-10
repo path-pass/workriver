@@ -2,12 +2,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HIDDEN_READ } from '@/config/defaults'
 import type { Workspace } from './types'
+import type { ManagerMessage } from '@/conversations/types'
 
 const stream = new EventTarget() as EventTarget & { onopen?: () => void; onerror?: () => void; close(): void }
 stream.close = () => {}
 const snapshot: Workspace = { runtime: 'some-runtime', builtAt: '', repos: [], intents: [], sessions: [], alerts: [], messages: [] }
 const read = vi.fn(async () => snapshot)
-vi.mock('@/api/http', () => ({ changes: () => stream, read: () => read() }))
+const said = vi.fn(async (): Promise<{ messages: ManagerMessage[] }> => ({ messages: [] }))
+vi.mock('@/api/http', () => ({ changes: () => stream, read: (path: string) => (path === '/api/messages' ? said() : read()) }))
 const { watchWorkspace } = await import('./source')
 
 describe('watching the workspace', () => {
@@ -15,6 +17,7 @@ describe('watching the workspace', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     read.mockReset().mockResolvedValue(snapshot)
+    said.mockReset().mockResolvedValue({ messages: [] })
     hidden = false
     Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden })
   })
@@ -198,5 +201,116 @@ describe('watching the workspace', () => {
     await settle()
     expect(read).toHaveBeenCalledTimes(3)
     stop()
+  })
+})
+
+describe('the messages, read apart on each change', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    read.mockReset().mockResolvedValue(snapshot)
+    said.mockReset().mockResolvedValue({ messages: [] })
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => false })
+  })
+  afterEach(() => vi.useRealTimers())
+  const settle = () => vi.advanceTimersByTimeAsync(0)
+  const changed = () => stream.dispatchEvent(new Event('changed'))
+  const message = (text: string) => ({ id: text, text }) as unknown as ManagerMessage
+  const after = (ms: number, messages: ManagerMessage[]) => new Promise<{ messages: ManagerMessage[] }>(resolve => setTimeout(() => resolve({ messages }), ms))
+  const last = (seen: ReturnType<typeof vi.fn>) => seen.mock.lastCall?.[0] as Workspace
+
+  it('shows a new message before the next snapshot', async () => {
+    const seen = vi.fn()
+    const stop = watchWorkspace(seen, () => {}, () => false)
+    try {
+      await settle()
+      said.mockResolvedValueOnce({ messages: [message('reply')] })
+      changed()
+      await settle()
+      expect(read).toHaveBeenCalledTimes(1)
+      expect(last(seen).messages).toEqual([message('reply')])
+      expect(last(seen).runtime).toBe('some-runtime')
+    } finally {
+      stop()
+    }
+  })
+
+  it('shows nothing again when the messages are the ones shown', async () => {
+    const seen = vi.fn()
+    const stop = watchWorkspace(seen, () => {}, () => false)
+    try {
+      await settle()
+      changed(); await settle()
+      changed(); await settle()
+      expect(said).toHaveBeenCalledTimes(2)
+      expect(seen).toHaveBeenCalledTimes(1)
+    } finally {
+      stop()
+    }
+  })
+
+  it('keeps the newer messages when a snapshot begun before them comes after', async () => {
+    const seen = vi.fn()
+    const stop = watchWorkspace(seen, () => {}, () => false)
+    try {
+      await settle()
+      await vi.advanceTimersByTimeAsync(5000)
+      read.mockImplementationOnce(() => new Promise(resolve => setTimeout(() => resolve({ ...snapshot, builtAt: 'later' }), 100)))
+      said.mockResolvedValueOnce({ messages: [message('reply')] })
+      changed()
+      await settle()
+      expect(last(seen).messages).toEqual([message('reply')])
+      await vi.advanceTimersByTimeAsync(100)
+      expect(last(seen).builtAt).toBe('later')
+      expect(last(seen).messages).toEqual([message('reply')])
+    } finally {
+      stop()
+    }
+  })
+
+  it('drops messages read before the snapshot shown began', async () => {
+    const seen = vi.fn()
+    const stop = watchWorkspace(seen, () => {}, () => false)
+    try {
+      await settle()
+      said.mockImplementationOnce(() => after(6000, [message('old')]))
+      read.mockResolvedValueOnce({ ...snapshot, messages: [message('old'), message('new')] })
+      changed()
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(last(seen).messages).toEqual([message('old'), message('new')])
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(said).toHaveBeenCalledTimes(1)
+      expect(last(seen).messages).toEqual([message('old'), message('new')])
+    } finally {
+      stop()
+    }
+  })
+
+  it('reads them one at a time: changes during a read make one more after it', async () => {
+    const stop = watchWorkspace(() => {}, () => {}, () => false)
+    try {
+      await settle()
+      said.mockImplementation(() => after(100, []))
+      changed(); changed(); changed()
+      expect(said).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(100)
+      expect(said).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(100)
+      expect(said).toHaveBeenCalledTimes(2)
+    } finally {
+      stop()
+    }
+  })
+
+  it('reads none in a hidden tab that reads nothing', async () => {
+    const stop = watchWorkspace(() => {}, () => {}, () => false)
+    try {
+      await settle()
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })
+      changed()
+      await settle()
+      expect(said).not.toHaveBeenCalled()
+    } finally {
+      stop()
+    }
   })
 })
