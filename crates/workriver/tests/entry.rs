@@ -2706,9 +2706,10 @@ fn the_first_page_lists_paths_up_to_a_thousand_rows_of_the_tree() {
 }
 
 /// What is left of the review's argument bound: a file replaced by a folder of so many files
-/// of long names right under it that even one exclusion each is over the system's bound for a
-/// process's arguments (10,000 of 250 bytes: about 2.8 MB, over macOS's 1 MiB and Linux's usual
-/// 2 MiB). git does not run; the page is the read's ordinary refusal, never a part of the patch.
+/// of long names right under it that even one exclusion each is over workriver's own bound on
+/// a git call's paths (1,000 of 250 bytes: about 270 KB, under every system's bound for a
+/// process's arguments, so the same here as on any platform). git does not run; the page is the
+/// read's ordinary refusal, never a part of the patch.
 #[test]
 fn a_file_replaced_by_more_files_than_git_can_be_told_of_is_the_reads_refusal() {
     let (fx, s, user) = served();
@@ -2724,7 +2725,7 @@ fn a_file_replaced_by_more_files_than_git_can_be_told_of_is_the_reads_refusal() 
     git(&r.dir, &["commit", "-q", "-m", "a file"]);
     let long = "n".repeat(245);
     let mut index = format!("0 {}\tdir\n", "0".repeat(40));
-    index += &(0..10_000).map(|k| format!("100644 {blob}\tdir/{long}{k:05}\n")).collect::<String>();
+    index += &(0..1_000).map(|k| format!("100644 {blob}\tdir/{long}{k:05}\n")).collect::<String>();
     put(&index);
     git(&r.dir, &["commit", "-q", "-m", "a folder of its name"]);
     let hash = git(&r.dir, &["rev-parse", "HEAD"]);
