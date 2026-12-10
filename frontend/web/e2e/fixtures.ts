@@ -66,3 +66,101 @@ export async function rewrite(r: Route, change: (body: any) => void) {
     }
   }
 }
+
+/**
+ * Watches for the virtual list inside `scope` to measure its first row while it is still hidden:
+ * the library has then taken the row it puts itself at, scrolls there a few frames later, and
+ * again while its rows change; it shows the list once there. `measured` resolves then. In the
+ * page in the same moment, so that no trip to the test comes between:
+ * - `enter` presses Enter on that element (a synthetic key);
+ * - `answer`: the page's first read whose address contains it is answered by the body the test
+ *   gives (`give`, on the page as it is then) instead of the service, held until that moment.
+ *   One handler does both, so the answer comes only once the read has come and the row is
+ *   measured; `measured` says whether the read was already waiting then (`held`).
+ * Set before the page is opened.
+ */
+export async function atFirstMeasured(
+  page: Page,
+  scope: string,
+  act: { enter: string } | { answer: string },
+): Promise<{ measured: Promise<{ held: boolean }>; give(body: unknown): Promise<void> }> {
+  let told!: (held: boolean) => void
+  const measured = new Promise<{ held: boolean }>(ok => (told = held => ok({ held })))
+  await page.exposeBinding('__firstMeasured', (_, held: boolean) => told(held))
+  await page.addInitScript(
+    ([scope, enter, answer]) => {
+      const w = window as unknown as { __firstMeasured(held: boolean): void; __give(body: unknown): void }
+      let open!: () => void
+      const gate = new Promise<void>(ok => (open = ok))
+      let given: { body: unknown } | undefined
+      let held = false
+      w.__give = body => (given = { body })
+      if (answer !== null) {
+        const fetch = window.fetch
+        window.fetch = async (...a: Parameters<typeof fetch>) => {
+          const at = a[0] instanceof Request ? a[0].url : String(a[0])
+          if (held || given === undefined || !at.includes(answer)) return fetch(...a)
+          held = true
+          await gate
+          return new Response(JSON.stringify(given.body), { headers: { 'content-type': 'application/json' } })
+        }
+      }
+      const seen = new MutationObserver(() => {
+        const rows = document.querySelector<HTMLElement>(`${scope} [data-testid="virtuoso-item-list"]`)
+        if (rows === null || rows.style.visibility !== 'hidden' || rows.querySelector('[data-known-size]:not([data-known-size="0"])') === null) return
+        seen.disconnect()
+        if (enter !== null) document.querySelector(enter)?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+        const waiting = held
+        open()
+        w.__firstMeasured(waiting)
+      })
+      seen.observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['style', 'data-known-size'] })
+    },
+    [scope, 'enter' in act ? act.enter : null, 'answer' in act ? act.answer : null] as const,
+  )
+  return { measured, give: body => page.evaluate(b => (window as unknown as { __give(body: unknown): void }).__give(b), body) }
+}
+
+/**
+ * Resolves once the virtual list inside `scope` has put itself in place with `row` in it: shown,
+ * the row measured, and the scroller's place the same over two animation frames. Asked each frame.
+ */
+export async function positioned(page: Page, scope: string, row: string) {
+  await page.waitForFunction(
+    ([scope, row]) => {
+      const w = window as unknown as { positions?: Record<string, number[]> }
+      const seen = ((w.positions ??= {})[scope] ??= [])
+      const s = document.querySelector<HTMLElement>(`${scope} [data-virtuoso-scroller]`)
+      const rows = s?.querySelector<HTMLElement>('[data-testid="virtuoso-item-list"]')
+      const r = s?.querySelector(row)?.closest<HTMLElement>('[data-known-size]')
+      if (!s || !rows || rows.style.visibility === 'hidden' || !r || r.dataset.knownSize === '0') {
+        seen.length = 0
+        return false
+      }
+      seen.push(s.scrollTop)
+      if (seen.length > 3) seen.shift()
+      return seen.length === 3 && seen[0] === seen[1] && seen[1] === seen[2]
+    },
+    [scope, row] as const,
+    { polling: 'raf' },
+  )
+}
+
+/** Where `row` is in the scroller of the list inside `scope`: its edges and middle against the view's, the space left below the view, and how far the rows reach past the view. */
+export async function placeOf(page: Page, scope: string, row: string) {
+  return page.evaluate(
+    ([scope, row]) => {
+      const s = document.querySelector<HTMLElement>(`${scope} [data-virtuoso-scroller]`)!
+      const r = s.querySelector<HTMLElement>(row)!.getBoundingClientRect()
+      const v = s.getBoundingClientRect()
+      return {
+        above: r.top - v.top,
+        below: v.bottom - r.bottom,
+        middle: (r.top + r.bottom) / 2 - (v.top + v.bottom) / 2,
+        gap: s.scrollHeight - s.clientHeight - s.scrollTop,
+        overflow: s.scrollHeight - s.clientHeight,
+      }
+    },
+    [scope, row] as const,
+  )
+}

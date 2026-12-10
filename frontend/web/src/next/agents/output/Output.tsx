@@ -100,7 +100,9 @@ function List({ held, agent, onMessage, older }: { held: Held; agent: Agent; onM
         style={{ height: '100%' }}
         data={drawn}
         firstItemIndex={first}
-        initialTopMostItemIndex={{ index: drawn.length - 1, align: 'end' }}
+        // The end as the library's own 'LAST': the last row at each of its scrolls to its first
+        // place, a reply that comes meanwhile included (Channel.tsx).
+        initialTopMostItemIndex={{ index: 'LAST', align: 'end' }}
         alignToBottom
         scrollerRef={e => setScroller(e instanceof HTMLElement ? e : null)}
         computeItemKey={(_, b) => b.from}

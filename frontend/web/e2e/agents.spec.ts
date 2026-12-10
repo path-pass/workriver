@@ -4,7 +4,7 @@
 // through the API, the user's own acts are clicks and keys on the page.
 import type { Page } from '@playwright/test'
 import { project, signIn, type Daemon } from './daemon'
-import { expect, rewrite, settled, test } from './fixtures'
+import { atFirstMeasured, expect, placeOf, positioned, rewrite, settled, test } from './fixtures'
 
 interface Agent {
   id: string
@@ -336,6 +336,60 @@ test("a reply comes into the open output on its notice, followed at the bottom, 
   await hi.hover()
   await hi.locator('[data-raw-ask]').click()
   await expect(hi.locator('[data-raw] [data-plain]')).toContainText('"hi"')
+})
+
+test('a reply that comes while the output puts itself at its end is drawn there, in view', async ({ page, d }) => {
+  const i = await intentOf(d, 14)
+  const lead = await until(i, 'teamlead', a => a.situation.row === 15 && (a.waits?.waiting ?? 0) === 0, 60_000)
+  // A view lower than the output, so that its end is below its top.
+  await page.setViewportSize({ width: 1280, height: 520 })
+  // The output's first page is read before the reply is asked for, and given to the page once
+  // the reply's turn is over (no row comes after it to move the list again), as a page that is
+  // not the end: so the page reads on from it at once, in the same read. That read is answered by
+  // the rows the test read since, held until the list measures its first row: the reply comes
+  // while the list is putting itself at its end.
+  const on = await atFirstMeasured(page, '[data-output-list]', { answer: `/api/agents/${lead.id}/output?after=` })
+  type Row = { seq: number; kind?: string; body?: { text?: unknown; of?: unknown } }
+  type Rows = { items: Row[]; upto: string; newer?: string }
+  let asked!: (page: Rows) => void
+  const firstAsked = new Promise<Rows>(ok => (asked = ok))
+  let giveFirst!: () => void
+  const first = new Promise<void>(ok => (giveFirst = ok))
+  await page.route(
+    u => u.pathname === `/api/agents/${lead.id}/output` && !u.searchParams.has('row') && !u.searchParams.has('after') && !u.searchParams.has('before'),
+    async r => {
+      const res = await r.fetch()
+      const body = (await res.json()) as Rows
+      asked(body)
+      await first
+      return r.fulfill({ response: res, json: { ...body, newer: body.upto } }).catch(() => {})
+    },
+  )
+  await openAgents(page, d, i, lead.id)
+  const opened = await firstAsked
+  const last = opened.items[opened.items.length - 1]!.seq
+  const posted = await d.api.post('/api/chat/post', { place: `intent:${i.id}`, to: `agent:${lead.id}`, text: 'say hi, then reply' })
+  expect(posted.status).toBe(200)
+  const said = (x: Row) => x.seq > last && (x.kind === 'message' || (x.kind === 'delta' && x.body?.of === 'message'))
+  await expect.poll(async () => (await d.api.get<{ items: Row[] }>(`/api/agents/${lead.id}/output`)).items.some(said), { timeout: 30_000 }).toBe(true)
+  await until(i, 'teamlead', a => a.state === 'idle')
+  const after = await d.api.get<{ items: Row[] }>(`/api/agents/${lead.id}/output?after=${encodeURIComponent(opened.upto)}`)
+  // The reply's block, by its id: the first row of its text.
+  const reply = after.items.find(said)!.seq
+  await on.give(after)
+  giveFirst()
+  expect((await on.measured).held).toBe(true)
+  const at = `[data-block="text"][data-seq="${reply}"]`
+  await expect(output(page).locator(at)).toHaveCount(1)
+  await expect(output(page).locator(`${at} [data-prose]`)).toHaveText('hi')
+  // Once the list has put itself in place with that block in it: the block whole in view, the
+  // view at the end of an output longer than the view.
+  await positioned(page, '[data-output-list]', at)
+  const p = await placeOf(page, '[data-output-list]', at)
+  expect(p.overflow).toBeGreaterThan(100)
+  expect(p.above).toBeGreaterThanOrEqual(-0.5)
+  expect(p.below).toBeGreaterThanOrEqual(-0.5)
+  expect(p.gap).toBeLessThan(1)
 })
 
 test('the waiting list: "N waiting" opens it unfolded, in the order of handling, no place numbers; take back a waiting message of yours', async ({ page, d }) => {
