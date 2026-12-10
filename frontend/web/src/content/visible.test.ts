@@ -11,6 +11,23 @@ describe('visible', () => {
     expect(visible('a‍b')).toBe('a⟨U+200D⟩b')
   })
 
+  it('an ignorable inside a well-formed emoji sequence stays as written; next to anything else it is shown', () => {
+    const everyday = [
+      '\u2764\ufe0f', // a red heart
+      '\u26a0\ufe0f', // a warning sign
+      '\u{1f468}\u200d\u{1f469}\u200d\u{1f467}', // a family
+      '\u{1f3f3}\ufe0f\u200d\u{1f308}', // a rainbow flag
+      '\u{1f9d1}\u{1f3fd}\u200d\u{1f4bb}', // a technologist, with a skin tone
+      '\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}', // the flag of England (tags)
+      '1\ufe0f\u20e3', // a keycap
+    ]
+    for (const e of everyday) expect(visible(`done ${e} ok`)).toBe(`done ${e} ok`)
+    expect(visible('a\ufe0f')).toBe('a⟨U+FE0F⟩')
+    expect(visible('\u{1f600}\u200d')).toBe('\u{1f600}⟨U+200D⟩')
+    expect(visible('a\u200d\u{1f600}')).toBe('a⟨U+200D⟩\u{1f600}')
+    expect(visible('\u{1f3f4}\u{e0067}')).toBe('\u{1f3f4}⟨U+E0067⟩')
+  })
+
   it('every invisible or reordering character is its code point; text, tabs and newlines stay', () => {
     expect(visible('​‌⁠⁡﻿­᠎ㅤ')).toBe('⟨U+200B⟩⟨U+200C⟩⟨U+2060⟩⟨U+2061⟩⟨U+FEFF⟩⟨U+00AD⟩⟨U+180E⟩⟨U+3164⟩')
     expect(visible('x‮txt⁦‏؜')).toBe('x⟨U+202E⟩txt⟨U+2066⟩⟨U+200F⟩⟨U+061C⟩')

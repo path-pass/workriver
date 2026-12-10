@@ -744,7 +744,9 @@ the message's own place are how it shows.
   a C0 control character (a terminal's escape) but tab and newline, and DEL, is drawn as its
   visible symbol (␛), and an invisible or reordering character (Default_Ignorable_Code_Point,
   which holds every Bidi_Control: a zero-width joiner between two letters too) as its code
-  point (`⟨U+202E⟩`, as [security.md](../../security.md) shows them); in Markdown, on the text the
+  point (`⟨U+202E⟩`, as [security.md](../../security.md) shows them), but inside a
+  well-formed emoji sequence (a heart's presentation selector, a family's joiners, a flag's
+  tags), which stays as written; in Markdown, on the text the
   parse decoded (`&#x202E;` too), by the one renderer, so a conversation's message is drawn
   so as well. A code of the harness's the
   dictionaries do not know (a tool's kind, how a turn ended) is drawn as the code.
