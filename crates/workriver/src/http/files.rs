@@ -44,7 +44,8 @@ async fn attachment(State(e): State<Arc<Entry>>, called: Called, Path(a): Path<S
     .await
 }
 
-/// Whether the reader's `If-None-Match` names `tag` (RFC 9110 13.1.2: a weak comparison).
+/// Whether the reader's `If-None-Match` is `tag`, as it was given (or weak: `W/` before it). The
+/// browser sends back the one tag it got; anything else gets the bytes, which is always right.
 fn holds(asked: &HeaderMap, tag: &str) -> bool {
-    asked.get_all(header::IF_NONE_MATCH).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(',')).map(str::trim).any(|t| t == "*" || t.trim_start_matches("W/") == tag)
+    asked.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()).map(str::trim).is_some_and(|v| v == tag || v.strip_prefix("W/") == Some(tag))
 }

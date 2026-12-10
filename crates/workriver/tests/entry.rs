@@ -4207,8 +4207,13 @@ fn a_posts_files_are_read_by_whoever_reads_its_message() {
     };
     let kept = again(Some(&user), &pic.0, &tag);
     assert_eq!((kept.status, kept.body.as_str(), kept.header("etag")), (304, "", Some(tag.as_str())));
-    let other = again(Some(&user), &pic.0, &format!("\"{}\"", md.4));
-    assert_eq!((other.status, other.body.as_str()), (200, "PNG-ish bytes"));
+    assert_eq!(again(Some(&user), &pic.0, &format!("W/{tag}")).status, 304);
+    // Only our one tag as it was given: anything else gets the bytes, a wildcard and a list too.
+    let other = format!("\"{}\"", md.4);
+    for asked in [other.as_str(), "\"abc,*,def\"", "*", &format!("{tag}, {other}"), &format!("W/W/{tag}")] {
+        let a = again(Some(&user), &pic.0, asked);
+        assert_eq!((a.status, a.body.as_str()), (200, "PNG-ish bytes"), "If-None-Match: {asked}");
+    }
     // Never 304 before the right: no session, and a reader whose message it is not.
     assert_eq!(again(None, &pic.0, &tag).status, 401);
     let blind_kept = again(Some(&fx.blind), &pic.0, &tag);
