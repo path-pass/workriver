@@ -12,14 +12,18 @@ import { Outbox } from './outbox'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const T = 'aaaaaaaa-0000-7000-8000-000000000001'
-const asked = vi.hoisted(() => ({ names: [] as string[][] }))
+const asked = vi.hoisted(() => ({ names: [] as string[][], intents: null as Promise<void> | null, sidebar: 0 }))
 vi.mock('../api/calls', () => ({
   names: async (_: string, typed: string[]) => {
     asked.names.push(typed)
     return typed.map(n => (n === 'i14#5' ? { name: n, kind: 'task', id: T, title: 't' } : { name: n, kind: 'not_here' }))
   },
   tasks: async () => [{ id: T, intent: 'i1', no: 5, title: 'conflict hint' }],
-  sidebar: async () => [{ id: 'i1', no: 14, title: 'offline' }],
+  sidebar: async () => {
+    asked.sidebar++
+    await asked.intents
+    return [{ id: 'i1', no: 14, title: 'offline' }]
+  },
 }))
 
 const agent = (id: string, name: string, o: Partial<Agent> = {}): Agent => ({
@@ -131,6 +135,37 @@ describe('the input box', () => {
     await key('Enter')
     expect(box().value).toBe('see i14 ')
     expect(sent).toEqual([])
+  })
+
+  it('"#" draws the tasks without waiting for the slower read of the intents', async () => {
+    let answer!: () => void
+    asked.intents = new Promise(ok => (answer = ok))
+    await draw()
+    await type('#')
+    await flush()
+    const options = () => [...host.querySelectorAll('[data-completion] [role="option"]')].map(o => o.textContent)
+    expect(options()).toEqual(['i14#5 conflict hint'])
+    await act(async () => answer())
+    await flush()
+    expect(options()).toEqual(['i14#5 conflict hint', 'i14 offline'])
+    asked.intents = null
+  })
+
+  it('"#" opened again while a read is on its way takes its answer: never two reads of a list at once', async () => {
+    let answer!: () => void
+    asked.intents = new Promise(ok => (answer = ok))
+    asked.sidebar = 0
+    await draw()
+    await type('#')
+    await key('Escape')
+    await type('')
+    await type('#')
+    await flush()
+    expect(asked.sidebar).toBe(1)
+    await act(async () => answer())
+    await flush()
+    expect([...host.querySelectorAll('[data-completion] [role="option"]')].map(o => o.textContent)).toEqual(['i14#5 conflict hint', 'i14 offline'])
+    asked.intents = null
   })
 
   it('a post always has a text: files alone are refused, and nothing is sent', async () => {

@@ -33,6 +33,12 @@ type Role = 'manager' | 'teamlead'
 /** A recipient: a role, or an agent by id. */
 type To = Role | `agent:${string}`
 
+/** The completion's lists of one opening, each once its read answered. */
+interface Lists {
+  tasks?: Option[]
+  intents?: Option[]
+}
+
 /** One entry of the "#" completion. */
 interface Option {
   name: string
@@ -130,25 +136,56 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
     const before = value.slice(0, caret)
     const m = /(?<![\w#])#([\w-]*)$/.exec(before)
     if (m === null) close()
-    else complete(m.index, m[1]!).catch(e => (setFailed(e), close()))
+    else complete(m.index, m[1]!)
   }
 
-  // The completion's lists, read once each time it opens.
-  const source = useRef<Promise<Option[]> | null>(null)
-  async function complete(at: number, query: string) {
-    source.current ??= Promise.all([place.intent ? calls.tasks(place.intent) : Promise.resolve([]), calls.sidebar(place.project)]).then(([tasks, intents]) => [
-      ...tasks.map(x => ({ name: `${place.intentNo}#${x.no}`, title: x.title })),
-      ...intents.map(i => ({ name: `i${i.no}`, title: i.title })),
-    ])
-    const all = await source.current
+  // The completion's lists, read once each time it opens. Each is drawn as soon as it comes:
+  // the open intent's tasks (a quick read), and after them the project's intents, whose read is
+  // the slower (on `year`, hundreds of ms), so the completion does not wait for it. Never two
+  // reads of a list at once: an opening while one is on its way takes its answer.
+  const lists = useRef<Lists | null>(null)
+  const reading = useRef<{ tasks?: Promise<Option[]>; intents?: Promise<Option[]> }>({})
+  function once(which: 'tasks' | 'intents', read: () => Promise<Option[]>): Promise<Option[]> {
+    const r = reading.current
+    return (r[which] ??= read().finally(() => {
+      r[which] = undefined
+    }))
+  }
+  function matching(query: string) {
     const q = query.toLowerCase()
-    const options = all.filter(o => q === '' || o.name.toLowerCase().includes(q) || o.title.toLowerCase().includes(q)).slice(0, 20)
-    setHash(h => ({ at, query, options, on: h?.at === at ? Math.min(h.on, Math.max(options.length - 1, 0)) : 0 }))
+    const all = [...(lists.current?.tasks ?? []), ...(lists.current?.intents ?? [])]
+    return all.filter(o => q === '' || o.name.toLowerCase().includes(q) || o.title.toLowerCase().includes(q)).slice(0, 20)
+  }
+  function shown(at: number, query: string, h: { at: number; on: number } | null) {
+    const options = matching(query)
+    return { at, query, options, on: h?.at === at ? Math.min(h.on, Math.max(options.length - 1, 0)) : 0 }
+  }
+  function opened() {
+    if (lists.current !== null) return
+    const l: Lists = {}
+    lists.current = l
+    // An answer for an opening that closed is not used.
+    const got = (put: () => void) => {
+      if (lists.current !== l) return
+      put()
+      setHash(h => h && shown(h.at, h.query, h))
+    }
+    const failed = (e: unknown) => {
+      if (lists.current !== l) return
+      setFailed(e)
+      close()
+    }
+    once('tasks', async () => (place.intent ? (await calls.tasks(place.intent)).map(x => ({ name: `${place.intentNo}#${x.no}`, title: x.title })) : [])).then(o => got(() => (l.tasks = o)), failed)
+    once('intents', async () => (await calls.sidebar(place.project)).map(i => ({ name: `i${i.no}`, title: i.title }))).then(o => got(() => (l.intents = o)), failed)
+  }
+  function complete(at: number, query: string) {
+    opened()
+    setHash(h => shown(at, query, h))
   }
 
   function close() {
     setHash(null)
-    source.current = null
+    lists.current = null
   }
 
   function pick(o: Option) {
