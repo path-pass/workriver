@@ -2,7 +2,7 @@
 //! order its sidecar takes it in (R24 widened: the user's alone).
 
 use workriver_chat::{Author, Chat, Message};
-use workriver_store::Sqlite;
+use crate::store::Sqlite;
 use workriver_unit::{Fault, FaultKind};
 
 use std::time::Instant;

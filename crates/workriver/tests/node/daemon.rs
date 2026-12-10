@@ -22,7 +22,7 @@ use workriver_sidecar::core::{Effect, Input};
 use workriver_sidecar::file::EntryWrite;
 use workriver_sidecar::protocol::{self as p, FromDaemon, ToDaemon};
 use workriver_sidecar::testing::Rig;
-use workriver_store::Sqlite;
+use workriver::store::Sqlite;
 use workriver_unit::Backend;
 
 // ---- the machine: what the runtime does, as the test holds it ----------------------------

@@ -44,6 +44,7 @@ use claude::client::{self, Claude, Exit, allow, new_session, product, product_re
 use claude::home::{GUIDE, Home};
 use claude::point::{Point, Seen};
 use claude::stream::{self, Call, Queue, Reply, Stream, bash, says, text, tool};
+use claude::product::{p1_message, p2_stop, p3_resume, p4_never_given, p5_failed_call, p6_unchecked, p7_approvals, p8_question, p9_open_at_a_stop};
 use claude::{Case, STEP, Verdict};
 use serde_json::{Value, json};
 
@@ -1827,6 +1828,23 @@ fn judge_sa(frames: &[Value], outside: bool, calls: &[bool], exit: &Exit) -> Vec
             ),
         );
         out.push(
+            Point::new(format!(
+                "action {n}: the permission_denied names the tool and carries the model's message"
+            ))
+            .trigger("denied", Seen::is(denied.map(|_| true), ""))
+            .part(
+                "tool_name Bash",
+                Seen::eq(denied.and_then(|d| d.get("tool_name")).and_then(Value::as_str), "Bash"),
+            )
+            .part(
+                "a message",
+                Seen::is(
+                    denied.map(|d| d.get("message").is_some_and(Value::is_string)),
+                    format!("{:?}", denied.and_then(|d| d.get("message"))),
+                ),
+            ),
+        );
+        out.push(
             Point::new(format!("action {n}: no request"))
                 .trigger("the turn ended", Seen::is(res.map(|_| true), ""))
                 .part("no can_use_tool for it", Seen::is(Some(!asked), "")),
@@ -1878,7 +1896,7 @@ fn counter_sa() -> Vec<Counter> {
                 json!({"type": "tool_use", "id": id}),
                 None,
             ));
-            f.push(json!({"type": "system", "subtype": "permission_denied", "tool_use_id": id, "decision_reason_type": "classifier", "decision_reason": "Classifier unavailable"}));
+            f.push(json!({"type": "system", "subtype": "permission_denied", "tool_name": "Bash", "tool_use_id": id, "decision_reason_type": "classifier", "decision_reason": "Classifier unavailable", "message": "not run"}));
             f.push(fr_tool_result(&id, true));
             f.push(fr_result("success", true, json!(["Auto mode could not check some actions Claude tried, so they did not run: Bash. [auto_mode_unchecked]"]), None, (22, 14)));
         }
@@ -1902,6 +1920,10 @@ fn counter_sa() -> Vec<Counter> {
                 .into_boxed_str(),
         );
         let p1: &'static str = Box::leak(format!("action {n}: no request").into_boxed_str());
+        let pd: &'static str = Box::leak(
+            format!("action {n}: the permission_denied names the tool and carries the model's message")
+                .into_boxed_str(),
+        );
         let p2: &'static str = Box::leak(
             format!("action {n}: the result is success with is_error and auto_mode_unchecked")
                 .into_boxed_str(),
@@ -1919,6 +1941,15 @@ fn counter_sa() -> Vec<Counter> {
                         b.0[n * 4 + 1]["decision_reason"] = json!("Denied by the classifier")
                     },
                 ),
+                ch(pd, "another tool", NotFound, move |b: &mut B| {
+                    b.0[n * 4 + 1]["tool_name"] = json!("Read")
+                }),
+                ch(pd, "no message", NotFound, move |b: &mut B| {
+                    b.0[n * 4 + 1].as_object_mut().unwrap().remove("message");
+                }),
+                ch(pd, "no notice", Unknown, move |b: &mut B| {
+                    b.0[n * 4 + 1]["subtype"] = json!("status")
+                }),
                 ch(p1, "a request", NotFound, move |b: &mut B| {
                     b.0.insert(
                         n * 4 + 1,
@@ -2667,6 +2698,8 @@ fn counter_s2() -> Vec<Counter> {
 #[derive(Clone, Debug, Default)]
 struct Asked {
     request: Value,
+    /// Frames of the turn before the request.
+    before: Vec<Value>,
     /// Frames after our answer (to the turn's result and 3 s more).
     after: Vec<Value>,
     result: Option<Value>,
@@ -2694,6 +2727,7 @@ fn asked_turn(
     if ty(&req) == "result" {
         return Asked {
             request: Value::Null,
+            before: vec![],
             after: vec![],
             result: Some(req),
             tool: tool_result_of(&c.frames()[from..], tool_use_id),
@@ -2710,6 +2744,7 @@ fn asked_turn(
     let all = c.frames();
     Asked {
         request: req,
+        before: all[from..i].to_vec(),
         after: all[mark..].to_vec(),
         result: res,
         tool: tool_result_of(&all[from..], tool_use_id),
@@ -2933,8 +2968,52 @@ fn judge_s4(
                 .collect::<Vec<_>>()
         })
         .collect();
+    // The echo's shape: each frame after an answer that names its request is a success
+    // response carrying the request's id (what the adapter reads it by).
+    let shapes: Vec<String> = answered
+        .iter()
+        .flat_map(|a| {
+            a.after
+                .iter()
+                .filter(|f| ty(f) == "control_response" && names(a, f))
+                .filter(|f| {
+                    f.pointer("/response/subtype").and_then(Value::as_str) != Some("success")
+                        || f.pointer("/response/request_id") != a.request.get("request_id")
+                })
+                .map(|f| f.to_string().chars().take(160).collect::<String>())
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    // The CLI's request ids against our own control ids, `wr-<n>`.
+    let ids: Vec<Option<&str>> = answered
+        .iter()
+        .map(|a| a.request.get("request_id").and_then(Value::as_str))
+        .collect();
+    // Each request after the `assistant` frame of the tool use it names.
+    let unnamed: Vec<&str> = answered
+        .iter()
+        .filter(|a| {
+            let id = s_at(&a.request, "/request/tool_use_id");
+            !a.before.iter().any(|f| {
+                ty(f) == "assistant"
+                    && f.pointer("/message/content")
+                        .and_then(Value::as_array)
+                        .is_some_and(|c| c.iter().any(|b| b.get("type").and_then(Value::as_str) == Some("tool_use") && b.get("id").and_then(Value::as_str) == Some(id)))
+            })
+        })
+        .map(|a| s_at(&a.request, "/request/tool_use_id"))
+        .collect();
     let r = &acc.request["request"];
     vec![
+        Point::new("an answer's echo is a success control_response carrying the request's request_id")
+            .trigger("echoed", Seen::is(Some(echoed.iter().any(|n| *n > 0)), format!("{echoed:?}")))
+            .part("each echo", Seen::is(Some(shapes.is_empty()), format!("{shapes:?}"))),
+        Point::new("a request's request_id is a string, never of our form wr-<n>")
+            .trigger("answered", Seen::is(Some(!answered.is_empty()), ""))
+            .part("each", Seen::is(Some(ids.iter().all(|i| i.is_some_and(|i| !i.starts_with("wr-")))), format!("{ids:?}"))),
+        Point::new("a request comes after the assistant frame of the tool use it names")
+            .trigger("answered", Seen::is(Some(!answered.is_empty()), ""))
+            .part("each", Seen::is(Some(unnamed.is_empty()), format!("{unnamed:?}"))),
         Point::new("an ask rule's request carries the tool, its input and use id, and the rule as its reason")
             .trigger("asked", asked(acc))
             .part("tool_name Bash", Seen::eq(r.get("tool_name").and_then(Value::as_str), "Bash"))
@@ -2990,6 +3069,7 @@ fn counter_s4() -> Vec<Counter> {
         let mut runs = vec![
             Asked {
                 request: req("Bash", "toolu_k1", rule.clone()),
+                before: vec![],
                 after: vec![],
                 result: ok(),
                 tool: Some(("".into(), false)),
@@ -2997,6 +3077,7 @@ fn counter_s4() -> Vec<Counter> {
             },
             Asked {
                 request: req("Bash", "toolu_k2", rule.clone()),
+                before: vec![],
                 after: vec![],
                 result: ok(),
                 tool: Some((DECLINED.into(), true)),
@@ -3004,6 +3085,7 @@ fn counter_s4() -> Vec<Counter> {
             },
             Asked {
                 request: req("Bash", "toolu_k3", rule.clone()),
+                before: vec![],
                 after: vec![],
                 result: Some(fr_result(
                     "error_during_execution",
@@ -3017,6 +3099,7 @@ fn counter_s4() -> Vec<Counter> {
             },
             Asked {
                 request: req("Bash", "toolu_k4", rule.clone()),
+                before: vec![],
                 after: vec![],
                 result: ok(),
                 tool: Some(("".into(), true)),
@@ -3028,6 +3111,7 @@ fn counter_s4() -> Vec<Counter> {
                     "toolu_k5",
                     json!({"matched_ask_rule": {"source": "projectSettings", "tool_name": "Write"}}),
                 ),
+                before: vec![],
                 after: vec![],
                 result: ok(),
                 tool: Some(("".into(), false)),
@@ -3039,6 +3123,7 @@ fn counter_s4() -> Vec<Counter> {
                     "toolu_k7",
                     json!({"requires_user_interaction": true}),
                 ),
+                before: vec![],
                 after: vec![],
                 result: ok(),
                 tool: Some(("Blue".into(), false)),
@@ -3046,6 +3131,7 @@ fn counter_s4() -> Vec<Counter> {
             },
             Asked {
                 request: req("Bash", "toolu_d1", json!({})),
+                before: vec![],
                 after: vec![],
                 result: ok(),
                 tool: None,
@@ -3054,6 +3140,8 @@ fn counter_s4() -> Vec<Counter> {
         ];
         for a in runs[..6].iter_mut() {
             let id = s_at(&a.request, "/request_id").to_string();
+            let use_id = s_at(&a.request, "/request/tool_use_id").to_string();
+            a.before.push(fr_assistant("m", json!({"type": "tool_use", "id": use_id}), None));
             a.after.push(json!({"type": "control_response", "response": {"subtype": "success", "request_id": id, "response": {}}}));
         }
         // 2.1.340: one request of the two at a time.
@@ -3120,6 +3208,45 @@ fn counter_s4() -> Vec<Counter> {
                 "the answer lost",
                 NotFound,
                 |b: &mut B| b.0[5].tool = Some(("".into(), false)),
+            ),
+            ch(
+                "an answer's echo is a success control_response carrying the request's request_id",
+                "an error echo",
+                NotFound,
+                |b: &mut B| b.0[0].after[0]["response"]["subtype"] = json!("error"),
+            ),
+            ch(
+                "an answer's echo is a success control_response carrying the request's request_id",
+                "the id elsewhere",
+                NotFound,
+                |b: &mut B| {
+                    let id = b.0[1].after[0]["response"]["request_id"].take();
+                    b.0[1].after[0]["response"]["for"] = id;
+                },
+            ),
+            ch(
+                "an answer's echo is a success control_response carrying the request's request_id",
+                "no echo",
+                NotTriggered,
+                |b: &mut B| b.0.iter_mut().for_each(|a| a.after.clear()),
+            ),
+            ch(
+                "a request's request_id is a string, never of our form wr-<n>",
+                "of our form",
+                NotFound,
+                |b: &mut B| b.0[2].request["request_id"] = json!("wr-1"),
+            ),
+            ch(
+                "a request's request_id is a string, never of our form wr-<n>",
+                "a number",
+                NotFound,
+                |b: &mut B| b.0[2].request["request_id"] = json!(7),
+            ),
+            ch(
+                "a request comes after the assistant frame of the tool use it names",
+                "before it",
+                NotFound,
+                |b: &mut B| b.0[4].before.clear(),
             ),
             ch(
                 "an answer of ours is echoed back once, as a control_response naming the request",
@@ -3972,6 +4099,7 @@ fn counter_s8() -> Vec<Counter> {
         (
             Asked {
                 request: json!({"request": {"input": qs}}),
+                before: vec![],
                 after: vec![],
                 result: Some(fr_result("success", false, json!([]), None, (1, 1))),
                 tool: Some(("Q2=\"A, B\" Q3=\"my own words\"".into(), false)),
@@ -6084,6 +6212,81 @@ fn counter_l4() -> Vec<Counter> {
     )
 }
 
+// ---- S14: an interrupt that meets a turn's end ---------------------------------------------
+
+/// S14 (5A.4 item 2: "an interrupt written for one turn that meets the next: not measured").
+/// Given, each in a process of its own, in the order the product writes: a prompt A (`later`),
+/// its reply streamed whole; the interrupt written (a) as soon as A's last stream frame
+/// (`message_stop`) is read, before A's `result`, or (b) as soon as A's `result` is read; in
+/// both, the next prompt B (`later`) written as soon as A's `result` is read, after the
+/// interrupt, B's reply held 2 s at the stand-in. What A and B end as is the finding.
+fn s14_interrupt_meets_next(case: &Case) {
+    let (mut runs, mut calls) = (Vec::new(), Vec::new());
+    for after_result in [false, true] {
+        let q = Queue::new();
+        q.push(says("A DONE"));
+        let g = stream::Gate::new();
+        q.push(Reply::Held(g.clone(), Box::new(says("B DONE"))));
+        let r = rig(case, &q);
+        let mut c = r.up(case, &product(&new_session()));
+        let later = json!({"priority": "later"});
+        let from = c.mark();
+        c.prompt_as(&new_session(), "Prompt A.", later.clone());
+        if !after_result {
+            c.wait(from, STEP, |f| ty(f) == "stream_event" && s_at(f, "/event/type") == "message_stop")
+                .unwrap_or_else(|| claude::point::broken("no message_stop of A"));
+            c.interrupt();
+        }
+        let (a, _) = c.wait(from, STEP, |f| ty(f) == "result").unwrap_or_else(|| claude::point::broken("no result of A"));
+        if after_result {
+            c.interrupt();
+        }
+        c.prompt_as(&new_session(), "Prompt B.", later);
+        // B's model request may never come (an interrupted B asks nothing): the gate is
+        // released either way.
+        g.wait_held(Duration::from_secs(5));
+        std::thread::sleep(Duration::from_secs(2));
+        g.release();
+        let b = c.wait(a + 1, Duration::from_secs(20), |f| ty(f) == "result").map(|(_, f)| f);
+        c.close(Duration::from_secs(10));
+        keep_calls(&r.stream);
+        calls.extend(r.stream.calls().iter().map(|c| (c.key_is_made_up, c.has_authorization)));
+        runs.push((c.frames()[a].clone(), b));
+    }
+    let mut points = judge_s14(&runs);
+    points.extend(judge_common(&calls));
+    case.points(points);
+}
+
+const S14: [&str; 2] = ["written as A's last stream frame is read, before its result", "written as A's result is read"];
+
+fn judge_s14(runs: &[(Value, Option<Value>)]) -> Vec<Point> {
+    let mut out = Vec::new();
+    for (label, (a, b)) in S14.iter().zip(runs) {
+        out.push(Point::new(format!("S14 an interrupt {label}: A ends success")).part("A's subtype", Seen::eq(Some(sub(a)), "success")));
+        out.push(
+            Point::new(format!("S14 an interrupt {label}, B written after A's result: B ends success"))
+                .trigger("B's result", Seen::is(b.as_ref().map(|_| true), ""))
+                .part("B's subtype", Seen::eq(b.as_ref().map(sub), "success")),
+        );
+    }
+    out
+}
+
+fn counter_s14() -> Vec<Counter> {
+    type B = Vec<(Value, Option<Value>)>;
+    let base = || -> B { vec![(fr_result("success", false, json!([]), None, (1, 1)), Some(fr_result("success", false, json!([]), None, (1, 1)))); 2] };
+    let mut changes: Vec<Change<B>> = Vec::new();
+    for (k, label) in S14.iter().enumerate() {
+        let a: &'static str = Box::leak(format!("S14 an interrupt {label}: A ends success").into_boxed_str());
+        let b: &'static str = Box::leak(format!("S14 an interrupt {label}, B written after A's result: B ends success").into_boxed_str());
+        changes.push(ch(a, "A interrupted", NotFound, move |b: &mut B| b[k].0 = fr_result("error_during_execution", true, json!([]), None, (1, 1))));
+        changes.push(ch(b, "B interrupted", NotFound, move |b: &mut B| b[k].1 = Some(fr_result("error_during_execution", true, json!([]), None, (1, 1)))));
+        changes.push(ch(b, "no result of B", Unknown, move |b: &mut B| b[k].1 = None));
+    }
+    rows_of("s14", base, |b: &B| judge_s14(b), changes)
+}
+
 // ---- the cases, by name -----------------------------------------------------------------
 
 macro_rules! cases {
@@ -6122,8 +6325,18 @@ mod run {
         s10_tool_environment,
         s11_host_close,
         s13_compact,
+        s14_interrupt_meets_next,
         f4_inherited,
         s12_mcp_form,
+        p1_message,
+        p2_stop,
+        p3_resume,
+        p4_never_given,
+        p5_failed_call,
+        p6_unchecked,
+        p7_approvals,
+        p8_question,
+        p9_open_at_a_stop,
     );
 }
 
@@ -6597,6 +6810,7 @@ fn counters() -> Vec<Counter> {
         counter_s10(),
         counter_s11(),
         counter_s13(),
+        counter_s14(),
         counter_f4(),
         counter_s12(),
         counter_l0(),
@@ -6604,12 +6818,14 @@ fn counters() -> Vec<Counter> {
         counter_l2(),
         counter_l4(),
         counter_l4b(),
+        claude::product::counters(),
     ]
     .into_iter()
     .flatten()
     .collect();
     for c in run::CASES {
-        if !c.starts_with("c0") && !c.starts_with("f1") {
+        // Cases no call of the binary reaches have no common points.
+        if !["c0", "f1", "p4"].iter().any(|n| c.starts_with(n)) {
             v.extend(counter_common(Box::leak(
                 c.split('_').next().unwrap().to_string().into_boxed_str(),
             )));

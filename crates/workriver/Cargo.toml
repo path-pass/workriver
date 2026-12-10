@@ -12,10 +12,12 @@ default-run = "workriver"
 workriver-core.workspace = true
 workriver-data.workspace = true
 workriver-scan.workspace = true
-# The next model (src/lib.rs): the unit of work its ports name, and the SQLite backend
-# its adapters implement them for.
+# The next model (src/lib.rs): the unit of work its ports name.
 workriver-unit.workspace = true
-workriver-store.workspace = true
+# The next model's store (src/store/, services.md U6): its one SQLite database, with the
+# update hook that notes what each write changed, and its errors.
+rusqlite = { version = "0.43.0", features = ["bundled", "hooks"] }
+thiserror.workspace = true
 # Chat (docs/design/next/chat.md): `access` builds its scope and routing, `work` and
 # `merges` post their notices through it.
 workriver-chat.workspace = true
@@ -84,11 +86,10 @@ libc = "0.2"
 # macOS, which libc offers only as deprecated items.
 sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
 # The development build only (feature `dev`): SQLite's application functions, for the seeded
-# clock (src/dev/clock.rs), on the store's own rusqlite (the same version, in the lock file);
+# clock (src/store/clock.rs), on the store's rusqlite (above);
 # and fastrand 2.5 (MIT OR Apache-2.0, in the lock file through tempfile), the generator's
 # seeded random numbers. Turned down: rand with a ChaCha generator (two crates more for
 # reproducible numbers fastrand's seeded generator already gives).
-rusqlite = { version = "0.43.0", optional = true, features = ["functions"] }
 fastrand = { version = "2.5.0", optional = true }
 
 # The chain of a caller's process (caller.rs): what `ps` reads, per system.
@@ -99,13 +100,14 @@ libproc = "0.15.0"
 procfs = { version = "0.18.0", default-features = false }
 
 [features]
-# The sidecar's test rig (`workriver_sidecar::testing`: the real core over a real file with the
-# fake harness), which the consumer's tests put in each sidecar's place: for tests only. The
-# crate's own tests turn it on (below).
+# The tests' door, for tests only: the sidecar's test rig (`workriver_sidecar::testing`: the
+# real core over a real file with the fake harness), which the consumer's tests put in each
+# sidecar's place; and the store's connection and its `rusqlite`, which are the store's alone
+# without it (src/store/mod.rs). The crate's own tests turn it on (below).
 stand-in = ["workriver-sidecar/testing"]
 # The development build (docs/design/next/page.md 21.3, A0): the executable `workriver-next`
 # (`serve` on the fake harness, `seed`) and the source of ids and time a generator sets. Never in the product.
-dev = ["stand-in", "workriver-unit/seeded", "dep:rusqlite", "dep:fastrand"]
+dev = ["stand-in", "workriver-unit/seeded", "rusqlite/functions", "dep:fastrand"]
 
 # The development build's executable (src/bin/workriver-next.rs).
 [[bin]]

@@ -12,7 +12,7 @@ use workriver_sidecar::host::lock::Holder;
 use workriver_sidecar::launch as wl;
 use workriver_sidecar::process::scripted::Scripted;
 
-use super::record::{Record, Stage};
+use crate::store::machine::{Record, Stage, rows};
 use super::{Bounds, Settings, Sidecars, lock};
 use crate::agents::daemon::Handle;
 use crate::agents::runtime::{ActionId, Entry, Found, Runtime, SweepTarget};
@@ -426,13 +426,6 @@ fn a_spawn_without_the_kept_lock_ends_no_turn_it_does_not_hold() {
     assert!(rt.spawn(&l).is_err(), "no lock kept: nothing started");
     assert!(rt.exec.hands.look_turn(&agent).is_none(), "the other execution still has the turn");
     drop(other);
-}
-
-/// How many rows `machine.sqlite` keeps of the action `id`, in its table and beside it.
-fn rows(data: &Path, id: &str) -> (i64, i64) {
-    let c = workriver_store::rusqlite::Connection::open(data.join("agents").join(super::record::MACHINE_FILE)).unwrap();
-    let n = |t: &str| c.query_row(&format!("SELECT COUNT(*) FROM {t} WHERE id = ?1"), [id], |r| r.get::<_, i64>(0)).unwrap();
-    (n("action"), n("beside"))
 }
 
 /// Rule 1 (B4): an action's record is found by its id alone. Marked and asked again under its

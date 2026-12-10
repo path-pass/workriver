@@ -10,7 +10,7 @@ use workriver::access::Role;
 use workriver::delivery::{Answer, Delivery, Kind, New, Order, Origin, Sender, State, Statement, What, close_id, order_id, prompt_id, reason};
 use workriver::ids::{AgentId, MessageId, ThingId};
 use workriver_chat::{Recipient, Who};
-use workriver_store::Sqlite;
+use workriver::store::Sqlite;
 use workriver_unit::{Backend, Fault, FaultKind};
 
 fn lead(c: &Crew) -> Who {

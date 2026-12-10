@@ -11,8 +11,7 @@
 //! 7.3): one module writes `approval` (code.md 4.1 rule 5). Its card, the message that shows
 //! it to the user, is posted in that unit by whoever calls [`raise`] (X9).
 
-pub mod sqlite;
-mod store;
+pub(crate) mod store;
 
 pub use store::{Answered, Approval, ApprovalState, Choice, GateAnswer, Offer, Settled, Sweep, Waiting};
 

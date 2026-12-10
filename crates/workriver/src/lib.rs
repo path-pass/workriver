@@ -3,9 +3,9 @@
 //! this library, and is replaced by it in the last slice.
 //!
 //! Each module that owns tables has the shape of code.md 4.3: `mod.rs` (its outward
-//! functions and rules, generic over the backend), `store.rs` (its storage port and change
-//! notice) and `sqlite.rs` (the port for the SQLite backend, the only file of the module
-//! that names the store).
+//! functions and rules, generic over the backend) and `store.rs` (its storage port, its
+//! witness and its change notice). The port's SQLite implementation is in `store/`, the one
+//! module that holds SQL (services.md U6).
 //!
 //! code.md 4.3's module `cli` cannot take its path while the old binary's `src/cli/` is
 //! there: the slice that builds it removes the old folder first, or builds it elsewhere
@@ -30,5 +30,6 @@ pub mod merges;
 pub mod metrics;
 pub mod node;
 pub mod projects;
+pub mod store;
 pub mod views;
 pub mod work;

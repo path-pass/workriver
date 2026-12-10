@@ -7,7 +7,7 @@
 use serde_json::{Value, json};
 
 use super::{Codex, other};
-use crate::adapter::{Event, Fact};
+use crate::adapter::{Fact, row};
 
 /// The item kinds the model begins: each that starts is `ModelOutput` of its harness turn; the
 /// core takes the first in a message's turn as its evidence (5.2, decision 180). Not the user's
@@ -61,10 +61,6 @@ fn unified(changes: Option<&Value>) -> String {
         }
     }
     out
-}
-
-fn row(kind: &str, body: Value) -> Fact {
-    Fact::Output(Event { kind: kind.into(), body })
 }
 
 /// The texts of a list, joined: a reasoning's summary or its content.

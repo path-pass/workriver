@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use workriver_store::Sqlite;
+use crate::store::Sqlite;
 use workriver_unit::Backend;
 
 use super::part;

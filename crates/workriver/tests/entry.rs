@@ -327,7 +327,7 @@ impl Fx {
         // Closed by the user at the project's try (0): X12 starts it no more until W6 raises
         // the try. A close of workriver's would be started again at the daemon's start.
         w.n.set_life(&ended_manager.id, "closed", true);
-        w.n.raw().execute("UPDATE agent SET close_outcome = ?1 WHERE id = ?2", workriver_store::rusqlite::params![CLOSE_OUTCOME, worker_row.id.as_str()]).unwrap();
+        w.n.raw().execute("UPDATE agent SET close_outcome = ?1 WHERE id = ?2", workriver::store::rusqlite::params![CLOSE_OUTCOME, worker_row.id.as_str()]).unwrap();
         let worker = (worker_row, worker_caller);
         extra(&w, &team, &worker);
         let (worker_row, worker_caller) = worker;
@@ -342,7 +342,7 @@ impl Fx {
         let data = dir.path().join("data");
         std::fs::create_dir(&data).unwrap();
         std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let from = workriver_store::rusqlite::Connection::open_with_flags(w.n.dir.path().join("workriver.sqlite"), workriver_store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let from = workriver::store::rusqlite::Connection::open_with_flags(w.n.dir.path().join("workriver.sqlite"), workriver::store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
         from.execute("VACUUM INTO ?1", [data.join("workriver.sqlite").to_str().unwrap()]).unwrap();
         std::fs::write(data.join("machine"), w.n.me.as_str()).unwrap();
         let worker_id = worker_row.id.clone();
@@ -370,7 +370,7 @@ fn serve_fx(mut fx: Fx) -> (Fx, Serve, String) {
 /// the records alone rely on.
 fn served_up() -> (Fx, Serve, String) {
     let fx = Fx::new();
-    let copy = workriver_store::rusqlite::Connection::open_with_flags(fx.data.join("workriver.sqlite"), workriver_store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let copy = workriver::store::rusqlite::Connection::open_with_flags(fx.data.join("workriver.sqlite"), workriver::store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
     let dirs: Vec<String> = copy.prepare("SELECT dir FROM agent").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
     for d in dirs {
         assert!(Path::new(&d).starts_with(std::env::temp_dir()) || Path::new(&d).starts_with(fx.w.n.dir.path()), "an agent's folder outside the test's own: {d}");
@@ -392,9 +392,9 @@ fn settled(s: &Serve, user: &str, id: &AgentId) -> String {
         let starting = a["agent"]["state"] == json!("starting");
         match last {
             Some((was, since)) if was == g && !starting && since.elapsed() >= Duration::from_secs(1) => {
-                let c = workriver_store::rusqlite::Connection::open_with_flags(s.data.join("workriver.sqlite"), workriver_store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+                let c = workriver::store::rusqlite::Connection::open_with_flags(s.data.join("workriver.sqlite"), workriver::store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
                 return c
-                    .query_row("SELECT secret FROM token WHERE kind = 'agent' AND agent_id = ?1 AND generation = ?2 AND ended_at IS NULL ORDER BY created_at DESC LIMIT 1", workriver_store::rusqlite::params![id.as_str(), g as i64], |r| r.get(0))
+                    .query_row("SELECT secret FROM token WHERE kind = 'agent' AND agent_id = ?1 AND generation = ?2 AND ended_at IS NULL ORDER BY created_at DESC LIMIT 1", workriver::store::rusqlite::params![id.as_str(), g as i64], |r| r.get(0))
                     .unwrap_or_else(|e| panic!("no live token of generation {g} of {}: {e}", id.as_str()));
             }
             Some((was, _)) if was == g && !starting => {}
@@ -984,8 +984,8 @@ fn a_refusal_has_its_kind_code_and_row() {
 }
 
 /// The store, under the daemon, made busy or broken from outside.
-fn store(fx: &Fx) -> workriver_store::rusqlite::Connection {
-    let c = workriver_store::rusqlite::Connection::open(fx.data.join("workriver.sqlite")).unwrap();
+fn store(fx: &Fx) -> workriver::store::rusqlite::Connection {
+    let c = workriver::store::rusqlite::Connection::open(fx.data.join("workriver.sqlite")).unwrap();
     c.busy_timeout(Duration::from_secs(5)).unwrap();
     c
 }
@@ -1877,7 +1877,7 @@ fn to_the_user(n: usize) -> Fx {
     Fx::with(move |w, team, _| {
         w.n.b
             .write(|u| -> Result<(), workriver::access::Error> {
-                let v = <workriver_store::Sqlite as Backend>::view(u);
+                let v = <workriver::store::Sqlite as Backend>::view(u);
                 let scope = workriver::access::chat::scope(&team.tl.principal(v)?)?;
                 let place = workriver_chat::Place::main(workriver_chat::Channel::Intent(team.intent.clone()));
                 for k in 1..=n {
@@ -2423,7 +2423,7 @@ fn code_that_is_not_here_is_not_read() {
     let (fx, s, user) = serve_fx(Fx::with(|w, _, _| {
         let away = w.team("away");
         let line = w.line(&away, Some(&w.remote));
-        w.n.raw().execute("UPDATE intent SET machine_id = ?1 WHERE id = ?2", workriver_store::rusqlite::params![node::mid(node::B).as_str(), away.intent.as_str()]).unwrap();
+        w.n.raw().execute("UPDATE intent SET machine_id = ?1 WHERE id = ?2", workriver::store::rusqlite::params![node::mid(node::B).as_str(), away.intent.as_str()]).unwrap();
         *made.borrow_mut() = Some(line);
     }));
     repo(&fx);
@@ -3244,7 +3244,7 @@ fn with_names() -> (Fx, Named) {
         );
         w.n.b
             .write(|u| -> Result<(), workriver::access::Error> {
-                let v = <workriver_store::Sqlite as Backend>::view(u);
+                let v = <workriver::store::Sqlite as Backend>::view(u);
                 let scope = workriver::access::chat::scope(&team.tl.principal(v)?)?;
                 let place = workriver_chat::Place::main(workriver_chat::Channel::Intent(team.intent.clone()));
                 w.n.chat.post_quiet(u, &scope, place, &text, workriver_chat::Quiet::Human, None, None)?;
@@ -3343,7 +3343,7 @@ fn waiting_for_the_user() -> Fx {
         let scope_post = |text: &str| {
             w.n.b
                 .write(|u| -> Result<(), workriver::access::Error> {
-                    let v = <workriver_store::Sqlite as Backend>::view(u);
+                    let v = <workriver::store::Sqlite as Backend>::view(u);
                     let scope = workriver::access::chat::scope(&team.tl.principal(v)?)?;
                     let place = workriver_chat::Place::main(workriver_chat::Channel::Intent(team.intent.clone()));
                     w.n.chat.post_quiet(u, &scope, place, text, workriver_chat::Quiet::Human, None, None)?;
@@ -3356,7 +3356,7 @@ fn waiting_for_the_user() -> Fx {
         }
         for (reason, since) in [("sign_in", "2026-01-02T00:00:00Z"), ("sign_in", "2026-01-01T00:00:00Z"), ("quota", "2025-12-31T00:00:00Z")] {
             let a = w.n.put_agent(Role::Worker, &w.project, Some(&team.intent), &w.n.me, &model("codex", None));
-            w.n.raw().execute("UPDATE agent SET unusable_reason = ?1, unusable_since = ?2 WHERE id = ?3", workriver_store::rusqlite::params![reason, since, a.id.as_str()]).unwrap();
+            w.n.raw().execute("UPDATE agent SET unusable_reason = ?1, unusable_since = ?2 WHERE id = ?3", workriver::store::rusqlite::params![reason, since, a.id.as_str()]).unwrap();
         }
     })
 }
@@ -3461,7 +3461,7 @@ fn what_waits_in_an_archived_project_needs_nobody() {
         let system = workriver_chat::Scope { who: workriver_chat::Who::System, read: workriver_chat::Places::All, post: workriver_chat::Places::All };
         w.n.b
             .write(|u| -> Result<(), workriver::access::Error> {
-                let v = <workriver_store::Sqlite as Backend>::view(u);
+                let v = <workriver::store::Sqlite as Backend>::view(u);
                 let scope = workriver::access::chat::scope(&team.tl.principal(v)?)?;
                 for k in 1..=2 {
                     w.n.chat.post_quiet(u, &scope, place.clone(), &format!("here {k}"), workriver_chat::Quiet::Human, None, None)?;
@@ -3576,13 +3576,13 @@ fn the_user_reads_what_became_of_each_message_sent_to_an_agent() {
     let (worker, worker_caller) = w.worker(&team, &model("codex", None));
     let place = workriver_chat::Place::main(workriver_chat::Channel::Intent(team.intent.clone()));
     let sent = sent_to(&w, &place, &worker.id, 3);
-    w.n.b.write(|u| w.n.chat.request_void(u, &workriver::access::chat::scope(&w.user.principal(<workriver_store::Sqlite as Backend>::view(u)).unwrap()).unwrap(), sent[2].clone())).unwrap();
+    w.n.b.write(|u| w.n.chat.request_void(u, &workriver::access::chat::scope(&w.user.principal(<workriver::store::Sqlite as Backend>::view(u)).unwrap()).unwrap(), sent[2].clone())).unwrap();
     let raw = w.n.raw();
-    raw.execute("UPDATE agent SET state = 'working' WHERE id = ?1", workriver_store::rusqlite::params![worker.id.as_str()]).unwrap();
-    raw.execute("UPDATE delivery SET state = 'begun', begun_at = '2026-01-01T00:00:00Z' WHERE thing_id = ?1", workriver_store::rusqlite::params![sent[0].as_str()]).unwrap();
+    raw.execute("UPDATE agent SET state = 'working' WHERE id = ?1", workriver::store::rusqlite::params![worker.id.as_str()]).unwrap();
+    raw.execute("UPDATE delivery SET state = 'begun', begun_at = '2026-01-01T00:00:00Z' WHERE thing_id = ?1", workriver::store::rusqlite::params![sent[0].as_str()]).unwrap();
     // Each waiting row's own time, known: what "since" says of it.
     for (id, at) in [(&sent[1], "2026-01-01T00:01:00Z"), (&sent[2], "2026-01-01T00:02:00Z")] {
-        raw.execute("UPDATE delivery SET created_at = ?2 WHERE thing_id = ?1", workriver_store::rusqlite::params![id.as_str(), at]).unwrap();
+        raw.execute("UPDATE delivery SET created_at = ?2 WHERE thing_id = ?1", workriver::store::rusqlite::params![id.as_str(), at]).unwrap();
     }
     let said = |caller: &Calling| -> Vec<Option<Said>> {
         let items = w.n.b.read(|v| {
@@ -3604,7 +3604,7 @@ fn the_user_reads_what_became_of_each_message_sent_to_an_agent() {
         ]
     );
     // Its harness cannot be used: beside the state last stated, begun and waiting alike.
-    raw.execute("UPDATE agent SET unusable_reason = 'quota', unusable_since = '2026-01-02T00:00:00Z' WHERE id = ?1", workriver_store::rusqlite::params![worker.id.as_str()]).unwrap();
+    raw.execute("UPDATE agent SET unusable_reason = 'quota', unusable_since = '2026-01-02T00:00:00Z' WHERE id = ?1", workriver::store::rusqlite::params![worker.id.as_str()]).unwrap();
     let unusable = Some(Beside::Unusable { reason: "quota".into(), since: std::time::UNIX_EPOCH + Duration::from_secs(1_767_312_000) });
     let now = said(&w.user);
     assert_eq!(now.iter().map(|s| s.clone().map(|s| (s.word, s.beside))).collect::<Vec<_>>(), vec![Some((Word::InProgress, unusable.clone())), Some((Word::NotDelivered, unusable.clone())), Some((Word::NotDelivered, unusable))]);
@@ -3617,7 +3617,7 @@ fn the_user_reads_what_became_of_each_message_sent_to_an_agent() {
 fn sent_to(w: &World, place: &workriver_chat::Place, agent: &AgentId, n: usize) -> Vec<MessageId> {
     w.n.b
         .write(|u| -> Result<Vec<MessageId>, workriver::access::Error> {
-            let scope = workriver::access::chat::scope(&w.user.principal(<workriver_store::Sqlite as Backend>::view(u))?)?;
+            let scope = workriver::access::chat::scope(&w.user.principal(<workriver::store::Sqlite as Backend>::view(u))?)?;
             (1..=n).map(|k| Ok(post_to(w.n.chat, u, &scope, place.clone(), &format!("to the worker {k}"), workriver_chat::Recipient::Agent(agent.clone()))?)).collect()
         })
         .unwrap()

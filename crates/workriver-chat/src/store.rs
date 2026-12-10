@@ -1,10 +1,10 @@
 //! Chat's storage port and its change notice (code.md 4.5). The rules of the crate call this
-//! and nothing else of storage; every backend implements it once, inside this crate (SQLite:
-//! [`crate::sqlite`]).
+//! and nothing else of storage; a backend implements it once, in the store (SQLite: the store's
+//! module `chat`, code.md 4.1 rule 2).
 //!
-//! The module is private: outside the crate the port is the bound [`crate::ChatStore`] and
-//! nothing more. Each method takes [`Own`], which only this crate can make, so not even
-//! generic code holding that bound can call one (code.md 4.5 item 2).
+//! The module is public so that the store can implement the port. Each method takes [`Own`],
+//! which only this crate can make, so no code outside it, generic code holding
+//! [`crate::ChatStore`] included, can call one (code.md 4.5 item 2).
 
 use workriver_unit::{Backend, Fault};
 

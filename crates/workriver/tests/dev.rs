@@ -21,8 +21,8 @@ use workriver::ids::IntentId;
 use workriver::dev::seed::profile::{self, Profile};
 use workriver::projects::{self, Here, Model, NewProject};
 use workriver_chat::{Channel, Place, Reader};
-use workriver_store::Sqlite;
-use workriver_store::rusqlite::{self, OpenFlags};
+use workriver::store::Sqlite;
+use workriver::store::rusqlite::{self, OpenFlags};
 use workriver_unit::Backend;
 
 const EXE: &str = env!("CARGO_BIN_EXE_workriver-next");
@@ -190,7 +190,7 @@ fn one<T: rusqlite::types::FromSql>(c: &rusqlite::Connection, sql: &str) -> T {
 
 /// The store of a stopped data directory.
 fn open(data: &Path) -> Sqlite {
-    Sqlite::open(&data.join("workriver.sqlite"), &workriver::node::schema()).unwrap()
+    Sqlite::open(&data.join("workriver.sqlite"), &workriver::store::schema()).unwrap()
 }
 
 fn user<'a>(b: &Sqlite, facts: &'a TestFacts) -> Caller<'a, Sqlite> {
@@ -637,7 +637,7 @@ const LATER_ROWS: &[(&str, &str)] = &[
     ("machine_harness", "0"),
     // The receipts' kind: the user's messages whose rows ended as no kind before ends one,
     // their rows, and the notices of those ends in their threads.
-    ("message", workriver::dev::seed::NOT_A_RECEIPT),
+    ("message", workriver::store::seed::NOT_A_RECEIPT),
     // Its workers, whose harness cannot be used: no earlier kind writes that.
     ("agent", "unusable_reason IS NULL"),
     ("delivery", "state NOT IN ('not_done', 'unknown', 'taken_back')"),
@@ -647,9 +647,9 @@ const LATER_ROWS: &[(&str, &str)] = &[
     // to their teamleads. The notices of what did not get through are the receipts' filter's.
     ("task", "NOT (kind = 'gate' AND state <> 'waiting')"),
     ("task_dep", "task_id NOT IN (SELECT id FROM task WHERE kind = 'gate' AND state <> 'waiting')"),
-    ("message", workriver::dev::seed::NOT_AN_INPUT),
+    ("message", workriver::store::seed::NOT_AN_INPUT),
     // The attachments (A5b): their posts, to nobody (no delivery).
-    ("message", workriver::dev::seed::NOT_WITH_FILES),
+    ("message", workriver::store::seed::NOT_WITH_FILES),
     (
         "delivery",
         "kind <> 'answer' AND NOT (by = 'human' AND kind IN ('stop', 'close'))
@@ -996,11 +996,11 @@ fn has_shape(data: &Path, want: &Shape) {
     assert_eq!(n("SELECT COUNT(*) FROM finding"), want.findings);
     // The receipts' kind's messages and notices, and its workers, come beside them too; and
     // the inputs' posts (A2): the requests' cards, the posts of the gates made to answer.
-    let receipts = format!("SELECT COUNT(*) FROM message WHERE NOT ({})", workriver::dev::seed::NOT_A_RECEIPT);
+    let receipts = format!("SELECT COUNT(*) FROM message WHERE NOT ({})", workriver::store::seed::NOT_A_RECEIPT);
     assert_eq!(n(&receipts), want.projects * 6 + n("SELECT COUNT(*) FROM delivery WHERE state IN ('not_done', 'unknown')"));
-    let inputs = format!("SELECT COUNT(*) FROM message WHERE NOT ({})", workriver::dev::seed::NOT_AN_INPUT);
+    let inputs = format!("SELECT COUNT(*) FROM message WHERE NOT ({})", workriver::store::seed::NOT_AN_INPUT);
     // And the attachments' posts (A5b), each with its files.
-    let with_files = format!("SELECT COUNT(*) FROM message WHERE NOT ({})", workriver::dev::seed::NOT_WITH_FILES);
+    let with_files = format!("SELECT COUNT(*) FROM message WHERE NOT ({})", workriver::store::seed::NOT_WITH_FILES);
     assert_eq!(n(&with_files), want.file_posts);
     assert_eq!(n("SELECT COUNT(DISTINCT message_id) FROM attachment"), want.file_posts);
     assert_eq!(n("SELECT COUNT(*) FROM attachment WHERE size < 1024 OR size > 50 * 1024"), 0, "each file 1 to 50 KiB");
@@ -1008,9 +1008,9 @@ fn has_shape(data: &Path, want: &Shape) {
     assert_eq!(
         n(&format!(
             "SELECT COUNT(*) FROM message WHERE record_kind IS NOT 'todo' AND {} AND {} AND {}",
-            workriver::dev::seed::NOT_A_RECEIPT,
-            workriver::dev::seed::NOT_AN_INPUT,
-            workriver::dev::seed::NOT_WITH_FILES
+            workriver::store::seed::NOT_A_RECEIPT,
+            workriver::store::seed::NOT_AN_INPUT,
+            workriver::store::seed::NOT_WITH_FILES
         )),
         want.messages
     );
@@ -1217,7 +1217,7 @@ fn the_store_opens_what_seed_wrote() {
         let shown = b.read(|v| workriver::work::intent(&b, v, &intent)).unwrap().expect("its intent");
         assert_eq!(shown.id, intent);
         let b = Arc::new(b);
-        let chat = Reader::<Sqlite>::reader(Arc::clone(&b), |b: &Sqlite, v: &workriver_store::View<'_>, i: &IntentId| workriver::work::team_of(b, v, i).map(|t| t.map(|(project, _)| project)));
+        let chat = Reader::<Sqlite>::reader(Arc::clone(&b), |b: &Sqlite, v: &workriver::store::View<'_>, i: &IntentId| workriver::work::team_of(b, v, i).map(|t| t.map(|(project, _)| project)));
         let page = b
             .read(|v| {
                 let scope = access::chat::scope(&user.principal(v).unwrap()).unwrap();
@@ -1560,7 +1560,7 @@ fn chats_reads_on_the_longest_channel() {
     let facts = TestFacts::default();
     let user = user(&b, &facts);
     let b = Arc::new(b);
-    let chat = Reader::<Sqlite>::reader(Arc::clone(&b), |b: &Sqlite, v: &workriver_store::View<'_>, i: &IntentId| workriver::work::team_of(b, v, i).map(|t| t.map(|(project, _)| project)));
+    let chat = Reader::<Sqlite>::reader(Arc::clone(&b), |b: &Sqlite, v: &workriver::store::View<'_>, i: &IntentId| workriver::work::team_of(b, v, i).map(|t| t.map(|(project, _)| project)));
     let scope: Scope = b.read(|v| Ok::<_, workriver_unit::Fault>(access::chat::scope(&user.principal(v).unwrap()).unwrap())).unwrap();
     let place = Place { channel: Channel::Intent(IntentId::parse(&longest).unwrap()), root: None };
     let median = |f: &dyn Fn() -> usize| -> (Duration, usize) {
@@ -1574,7 +1574,7 @@ fn chats_reads_on_the_longest_channel() {
         runs.sort();
         runs[3]
     };
-    let read = |f: &dyn Fn(&workriver_store::View<'_>) -> workriver_chat::Result<usize>| -> usize { b.read(|v| f(v)).unwrap() };
+    let read = |f: &dyn Fn(&workriver::store::View<'_>) -> workriver_chat::Result<usize>| -> usize { b.read(|v| f(v)).unwrap() };
     eprintln!("longest channel: {messages} messages, {main} on its main line; longest thread: {replies} replies");
     let first = median(&|| read(&|v| Ok(chat.read(v, &scope, place.clone(), None, 50)?.messages.len())));
     eprintln!("first page (read from the newest, 50): {:?} for {} messages", first.0, first.1);
@@ -1652,7 +1652,7 @@ fn chats_reads_on_the_longest_channel() {
     long_threads_beside(&data, &thread_root, 20, 320);
     let b = open(&data);
     let b = Arc::new(b);
-    let chat = Reader::<Sqlite>::reader(Arc::clone(&b), |b: &Sqlite, v: &workriver_store::View<'_>, i: &IntentId| workriver::work::team_of(b, v, i).map(|t| t.map(|(project, _)| project)));
+    let chat = Reader::<Sqlite>::reader(Arc::clone(&b), |b: &Sqlite, v: &workriver::store::View<'_>, i: &IntentId| workriver::work::team_of(b, v, i).map(|t| t.map(|(project, _)| project)));
     let thread_place = Place { channel: Channel::Intent(IntentId::parse(&thread_intent).unwrap()), root: None };
     let page = median(&|| {
         b.read(|v| {

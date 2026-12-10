@@ -12,7 +12,7 @@ use axum::extract::{Path, State};
 use axum::routing::post;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use workriver_store::Sqlite;
+use crate::store::Sqlite;
 use workriver_unit::Backend;
 
 use super::Entry;

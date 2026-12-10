@@ -1699,8 +1699,8 @@ fn d5_a_review_that_timed_out_is_a_notice() {
     assert!(l.notices().iter().any(|n| n["text"].as_str().is_some_and(|t| t.contains("/bin/echo m20")) && n["show"] == true), "{:?}", l.notices());
 }
 
-/// The adapters' table has `codex`, and nothing else (14.1.3, commit 7): it is the Codex
-/// adapter, which starts with `initialize`.
+/// The adapters' table has `codex` (14.1.3, commit 7): it is the Codex adapter, which starts
+/// with `initialize`. (`claude` is in `tests/claude.rs`; an unknown name in `tests/core.rs`.)
 #[test]
 fn the_table_has_codex() {
     let l = launch(None, None);
@@ -1709,5 +1709,4 @@ fn the_table_has_codex() {
     a.begin(&mut out);
     let first: Value = serde_json::from_slice(&out.writes[0]).unwrap();
     assert_eq!(first["method"], "initialize");
-    assert!(workriver_sidecar::adapter::make("claude", &l, &environment()).is_err());
 }

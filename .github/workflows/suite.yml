@@ -50,6 +50,13 @@ jobs:
       - id: check
         name: cargo check --workspace --all-targets --features dev
         run: cargo check --workspace --all-targets --features dev 2>&1 | tee logs/cargo-check.log
+      # The store's connection is public only under the tests' feature `stand-in`, which `dev`
+      # and every test build turn on: the library without it is where a statement outside the
+      # store does not compile (services.md U6).
+      - id: lib
+        name: cargo check -p workriver --lib
+        if: ${{ !cancelled() }}
+        run: cargo check -p workriver --lib 2>&1 | tee logs/cargo-check-lib.log
       - id: test
         name: cargo test --workspace --no-fail-fast
         if: ${{ !cancelled() }}
@@ -80,7 +87,7 @@ jobs:
         run: |
           set +e # a report: a pattern that matches nothing is no failure
           {
-            echo "cargo check: ${{ steps.check.outcome }}; cargo test: ${{ steps.test.outcome }}; typecheck: ${{ steps.typecheck.outcome }}; vitest: ${{ steps.vitest.outcome }}"
+            echo "cargo check: ${{ steps.check.outcome }}; cargo check --lib: ${{ steps.lib.outcome }}; cargo test: ${{ steps.test.outcome }}; typecheck: ${{ steps.typecheck.outcome }}; vitest: ${{ steps.vitest.outcome }}"
             if [ -f logs/cargo-test.log ]; then
               # Counted by each test's own line, not by the `test result` lines: the two
               # tests/process.rs harnesses print theirs in another form ("5 failed: [...]").

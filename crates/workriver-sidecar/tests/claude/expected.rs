@@ -230,6 +230,11 @@ const V2_1_340: &[Entry] = &[
         "action 0: a permission_denied of the classifier, unavailable",
         Found,
     ),
+    (
+        "sa_auto_unchecked",
+        "action 0: the permission_denied names the tool and carries the model's message",
+        Found,
+    ),
     ("sa_auto_unchecked", "action 0: no request", Found),
     (
         "sa_auto_unchecked",
@@ -241,6 +246,11 @@ const V2_1_340: &[Entry] = &[
         "action 1: a permission_denied of the classifier, unavailable",
         Found,
     ),
+    (
+        "sa_auto_unchecked",
+        "action 1: the permission_denied names the tool and carries the model's message",
+        Found,
+    ),
     ("sa_auto_unchecked", "action 1: no request", Found),
     (
         "sa_auto_unchecked",
@@ -250,6 +260,11 @@ const V2_1_340: &[Entry] = &[
     (
         "sa_auto_unchecked",
         "action 2: a permission_denied of the classifier, unavailable",
+        Found,
+    ),
+    (
+        "sa_auto_unchecked",
+        "action 2: the permission_denied names the tool and carries the model's message",
         Found,
     ),
     ("sa_auto_unchecked", "action 2: no request", Found),
@@ -446,6 +461,21 @@ const V2_1_340: &[Entry] = &[
     (
         "s4_requests",
         "an answer of ours is echoed back once, as a control_response naming the request",
+        Found,
+    ),
+    (
+        "s4_requests",
+        "an answer's echo is a success control_response carrying the request's request_id",
+        Found,
+    ),
+    (
+        "s4_requests",
+        "a request's request_id is a string, never of our form wr-<n>",
+        Found,
+    ),
+    (
+        "s4_requests",
+        "a request comes after the assistant frame of the tool use it names",
         Found,
     ),
     (
@@ -920,6 +950,36 @@ const V2_1_340: &[Entry] = &[
         Found,
     ),
     (
+        "s14_interrupt_meets_next",
+        "S14 an interrupt written as A's last stream frame is read, before its result: A ends success",
+        Found,
+    ),
+    (
+        "s14_interrupt_meets_next",
+        "S14 an interrupt written as A's last stream frame is read, before its result, B written after A's result: B ends success",
+        Found,
+    ),
+    (
+        "s14_interrupt_meets_next",
+        "S14 an interrupt written as A's result is read: A ends success",
+        Found,
+    ),
+    (
+        "s14_interrupt_meets_next",
+        "S14 an interrupt written as A's result is read, B written after A's result: B ends success",
+        Found,
+    ),
+    (
+        "s14_interrupt_meets_next",
+        "every request: a key sent is the made-up one",
+        Found,
+    ),
+    (
+        "s14_interrupt_meets_next",
+        "every request: no Authorization header",
+        Found,
+    ),
+    (
         "f4_inherited",
         "started with another session's added names: the handshake is answered and a turn completes",
         Found,
@@ -979,6 +1039,42 @@ const V2_1_340: &[Entry] = &[
         "every request: no Authorization header",
         Found,
     ),
+    // The product (sidecar.md 5B): the Claude adapter and the real core on the binary.
+    ("p1_message", "P1 up at the handshake: the session of the command line, the version and the model the handshake gives, the guide", Found),
+    ("p1_message", "P1 the prompt's turn, started at command_lifecycle of its UUID, ends at its result, finished, with the usage", Found),
+    ("p1_message", "P1 the message takes effect once", Found),
+    ("p1_message", "P1 each block is one item row with its text, and the tool's result completes its row", Found),
+    ("p1_message", "P1 a delta is a row of its block with no frame, and a block's deltas join to its text", Found),
+    ("p1_message", "every request: a key sent is the made-up one", Found),
+    ("p1_message", "every request: no Authorization header", Found),
+    ("p2_stop", "P2 a stop before the model replies: the interrupt written, the turn ended interrupted, the stop takes effect, the message with no output", Found),
+    ("p2_stop", "P2 a stop while a block streams: the interrupt written, the turn ended interrupted, the stop takes effect, the message took effect", Found),
+    ("p2_stop", "every request: a key sent is the made-up one", Found),
+    ("p2_stop", "every request: no Authorization header", Found),
+    ("p3_resume", "P3 the second generation resumes the session: --resume with no guide and no --session-id, up on it, resumed, no guide", Found),
+    ("p3_resume", "P3 the model's call after the resume holds the first generation's prompt", Found),
+    ("p3_resume", "every request: a key sent is the made-up one", Found),
+    ("p3_resume", "every request: no Authorization header", Found),
+    ("p4_never_given", "P4 a session never given a message is not resumed: a new session is started and up, not resumed", Found),
+    ("p5_failed_call", "P5 a failed call: the turn ends failed, the message with no output, nothing unusable", Found),
+    ("p5_failed_call", "P5 a failed call: one shown notice of the CLI's words", Found),
+    ("p5_failed_call", "every request: a key sent is the made-up one", Found),
+    ("p5_failed_call", "every request: no Authorization header", Found),
+    ("p6_unchecked", "P6 auto unable to check an action: no request, the turn ends failed, Claude's words shown", Found),
+    ("p6_unchecked", "P6 the denial is a shown notice in Claude's words: the tool and its reason", Found),
+    ("p6_unchecked", "every request: a key sent is the made-up one", Found),
+    ("p6_unchecked", "every request: no Authorization header", Found),
+    ("p7_approvals", "P7 an ask rule's request answered accept: a tool request of three options, its reply, answered, the command run only if accepted, the turn's end", Found),
+    ("p7_approvals", "P7 an ask rule's request answered decline: a tool request of three options, its reply, answered, the command run only if accepted, the turn's end", Found),
+    ("p7_approvals", "P7 an ask rule's request answered cancel: a tool request of three options, its reply, answered, the command run only if accepted, the turn's end", Found),
+    ("p7_approvals", "every request: a key sent is the made-up one", Found),
+    ("p7_approvals", "every request: no Authorization header", Found),
+    ("p8_question", "P8 a question is a form by position with multi; its answers reach the tool's result by text, choices joined; answered", Found),
+    ("p8_question", "every request: a key sent is the made-up one", Found),
+    ("p8_question", "every request: no Authorization header", Found),
+    ("p9_open_at_a_stop", "P9 a request open at a stop: Claude cancels it, withdrawn with nothing written to it, the turn interrupted", Found),
+    ("p9_open_at_a_stop", "every request: a key sent is the made-up one", Found),
+    ("p9_open_at_a_stop", "every request: no Authorization header", Found),
 ];
 
 /// The live list, apart: what each live case found in its last run, with the system and the

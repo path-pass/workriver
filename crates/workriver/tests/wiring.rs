@@ -19,7 +19,7 @@ use workriver::merges::Way;
 use workriver::work::{self, Delivery, Kind, Level, NewFinding, NewLine, NewTask, Others, Task, TaskDetail, TeamState};
 use workriver::delivery::{self as wd, State, Statement, What};
 use workriver_chat::{Author, Message, Recipient};
-use workriver_store::View;
+use workriver::store::View;
 use workriver_unit::Backend;
 
 /// The world's manager, as chat names an author.
