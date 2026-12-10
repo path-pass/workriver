@@ -1376,14 +1376,15 @@ fn asked_rows(rows: Vec<Row>) -> Vec<(String, Value)> {
         .collect()
 }
 
-/// The fake harness's `ask_file`, `ask_permissions`, `ask_question` and `ask_denied`
-/// (`testing::asks`, which the page's tests raise) write the rows this adapter writes of the
-/// frames of A2, Q5, T9 and D1: the file's item started with its change, then its request. Red:
+/// The fake harness's `ask_command`, `ask_file`, `ask_permissions`, `ask_question` and
+/// `ask_denied` (`testing::asks`, which the page's tests raise) write the rows this adapter
+/// writes of the frames of M13, A2, Q5, T9 and D1: the file's item started with its change, then its request. Red:
 /// a field the fake's rows lack, add, or word otherwise.
 #[test]
 fn the_fake_harness_asks_as_this_adapter_writes() {
     let asked = json!({"file_system": {"read": ["/work"]}});
     let frames = [
+        ("command", 5, vec![command_rq(5, "t1", Some(offered()))]),
         ("file", 3, vec![
             item("started", "t1", json!({"type": "fileChange", "id": "call_file", "status": "inProgress", "changes": [{"path": "approved.txt", "kind": {"type": "add"}, "diff": "approved\n"}]})),
             rq(3, "item/fileChange/requestApproval", json!({"threadId": "th1", "turnId": "t1", "itemId": "call_file", "startedAtMs": 1, "reason": "write approved.txt"})),

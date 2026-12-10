@@ -366,8 +366,8 @@ pub fn answer(id: &str, generation: u32, request: u64, option: &str) -> Given {
 
 /// The fake harness's lines that raise a request of `kind` (its JSON-RPC id `req`, in the
 /// harness turn `turn`) whose rows are the ones the adapters write of the frames their own
-/// tests give: `file`, `permissions`, `question` and `denied` the Codex adapter's (`tests/codex.rs`:
-/// `a2_a_file_and_a_permissions_approval`, `q5_a_question_as_a_form`,
+/// tests give: `command`, `file`, `permissions`, `question` and `denied` the Codex adapter's
+/// (`tests/codex.rs`: M13's command with its offers, `a2_a_file_and_a_permissions_approval`, `q5_a_question_as_a_form`,
 /// `d1_a_denial_is_a_card_that_holds_nothing`), a file's item's `tool`
 /// row first; `tool` and `choose` (a question) the Claude adapter's (`tests/claude.rs`:
 /// `an_approval_is_a_tool_request_and_its_accept_a_reply`,
@@ -388,6 +388,13 @@ pub fn asks(kind: &str, req: u64, turn: &str) -> Vec<Value> {
                 "options": [offer("accept", json!("accept")), offer("accept_session", json!("acceptForSession")), offer("decline", json!("decline")), offer("cancel", json!("cancel"))],
                 "native": rq("item/fileChange/requestApproval", json!({"threadId": "th1", "turnId": turn, "itemId": "call_file", "startedAtMs": 1, "reason": "write approved.txt"}))})),
         ],
+        "command" => {
+            let amend = json!({"acceptWithExecpolicyAmendment": {"execpolicy_amendment": ["/bin/echo", "m13"]}});
+            vec![request(json!({"kind": "command", "item": format!("call_{req}"), "summary": "/bin/echo m13", "why": "needs the network",
+                "options": [offer("accept", json!("accept")), offer("amend_exec_policy", amend.clone()), offer("cancel", json!("cancel"))],
+                "native": rq("item/commandExecution/requestApproval", json!({"threadId": "th1", "turnId": turn, "itemId": format!("call_{req}"), "startedAtMs": 1, "command": "/bin/echo m13", "cwd": "/work", "reason": "needs the network",
+                    "availableDecisions": ["accept", amend, "cancel"]}))}))]
+        }
         "permissions" => {
             let asked = json!({"file_system": {"read": ["/work"]}});
             vec![request(json!({"kind": "permissions", "item": "call_perm", "summary": "Read the directory", "why": "Read the directory",
