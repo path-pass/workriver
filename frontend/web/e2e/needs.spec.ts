@@ -71,7 +71,7 @@ test("a message's head opens its conversation at it", async ({ page, d }) => {
   await expect(page.locator(`[data-message="${first}"]`).first()).toBeVisible()
 })
 
-test('a request that comes while the page is open sounds and notifies once; one of its options answers it', async ({ page, d }) => {
+test('a request that comes while the page is open sounds and notifies once; its head opens its card, where one of its options answers it', async ({ page, d }) => {
   // The sound and the notification are seen through stand-ins of the browser's own.
   await page.addInitScript(() => {
     const w = window as unknown as { told: string[] }
@@ -133,8 +133,14 @@ test('a request that comes while the page is open sounds and notifies once; one 
   const all = await told()
   expect(all.filter(x => x === 'sound').length).toBeGreaterThanOrEqual(2)
   expect(all.filter(x => x.startsWith('notification ')).map(x => x.split(' ')[1]!.slice('workriver:'.length)).filter(k => there.has(k))).toEqual([])
-  await row.getByRole('button', { name: 'decline' }).click()
-  await expect(row.locator('[data-options]')).toHaveCount(0)
+  // Its row offers no option (7.2): its head opens its card, where it is answered.
+  await expect(row.getByRole('button')).toHaveCount(1)
+  const card = (await d.api.get<{ approval: { card: string } }>(`/api/approvals/${id}`)).approval.card
+  await row.getByRole('button').click()
+  await expect(page).toHaveURL(new RegExp(`#m-${card}$`))
+  const drawn = page.locator(`[data-message="${card}"]`)
+  await drawn.getByRole('button', { name: 'decline' }).click()
+  await expect(drawn.locator('[data-options]')).toHaveCount(0)
   const answered = await d.api.get<{ approval: { answers: { option: string }[] } }>(`/api/approvals/${id}`)
   expect(answered.approval.answers.map(a => a.option)).toEqual(['decline'])
 })

@@ -1,8 +1,9 @@
 // "Needs you" (page.md 7.2): what waits for the user, in four groups in this order: gates,
 // requests, messages to you, expired sign-ins (a machine cut off is N5's). Each group's head
 // counts its rows in words; the label carries no number. The rows are in the service's order.
-// A row's action is the card's own (one component, one write: W26, W27, W24); a click on its
-// head opens it where it is. A plain list: bounded by what waits, it holds no place.
+// A row's action is the card's own (one component, one write: W26, W24); a click on its head
+// opens it where it is. A request has no action here: it is answered on its card, where it is
+// shown whole (page.md 17 P4). A plain list: bounded by what waits, it holds no place.
 import { type ReactNode } from 'react'
 import { visible } from '@/content/visible'
 import * as calls from '../api/calls'
@@ -12,7 +13,6 @@ import type { Message, Needs as Answer } from '../api/types'
 import { useLive } from '../api/useLive'
 import { FailedRead, Placeholder, RefusalLine } from '../app/frames'
 import { go } from '../app/route'
-import { Controls } from '../chat/cards/Approval'
 import { Verdicts } from '../chat/cards/Gate'
 import { useChatText } from '../chat/text'
 import { useProjects } from '../projects/shared'
@@ -110,15 +110,12 @@ function GateRow({ g }: { g: Answer['gates'][number] }) {
   )
 }
 
-const OPEN = new Set(['waiting', 'begun'])
-
 function ApprovalRow({ a }: { a: Answer['approvals'][number] }) {
   const { t } = useChatText()
   const act = useAct()
   const request = a.approval
   // Its card is where the request is shown: read once, on the click, for its place.
   const open = () => void act.run(async () => goTo((await calls.message(request.card)).message))
-  const answering = request.answers.some(x => OPEN.has(x.delivery.state))
   return (
     <Row
       kind="approval"
@@ -134,8 +131,8 @@ function ApprovalRow({ a }: { a: Answer['approvals'][number] }) {
         </>
       }
     >
+      {/* Answered on its card only, where the request is shown whole (page.md 17 P4). */}
       {request.kind !== 'question' && <p className="truncate font-mono text-xs">{visible(request.summary)}</p>}
-      {!answering && <Controls a={request} />}
       {act.error !== null && <RefusalLine error={act.error} />}
     </Row>
   )

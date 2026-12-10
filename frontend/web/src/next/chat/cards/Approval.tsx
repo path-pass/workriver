@@ -26,7 +26,7 @@ export function ApprovalCard({ m, a }: { m: Carded; a: Approval }) {
 }
 
 /** The page's words for an option: workriver's id, or the harness's own label of an `other:<n>`. */
-export function useOptionWords() {
+function useOptionWords() {
   const { t } = useChatText()
   return (o: Option) => (o.id.startsWith('other:') ? visible(o.label ?? o.id) : t(`ask.option.${o.id as Exclude<Option['id'], `other:${number}`>}`))
 }
@@ -206,8 +206,8 @@ function Answers({ m, a }: { m: Carded; a: Approval }) {
   )
 }
 
-/** The options the harness offered, in its order, or the question's form. Shared with the request's row in "needs you". */
-export function Controls({ a }: { a: Approval }) {
+/** The options the harness offered, in its order, or the question's form. */
+function Controls({ a }: { a: Approval }) {
   const act = useAct()
   const words = useOptionWords()
   const send = (p: calls.Pick) => void act.run(() => calls.answerApproval(a.id, p))

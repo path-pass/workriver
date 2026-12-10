@@ -171,27 +171,32 @@ describe('the groups and their rows (7.2)', () => {
     expect(moved).toEqual([{ kind: 'machines', machine: s.machine }])
   })
 
-  it("a request: its agent, what it asks, its options as the card's; one answers the request shown; its head opens its card where it is", async () => {
+  it("a request: its agent, what it asks; its head opens its card where it is, where it is answered", async () => {
     const n = asks()
     await draw(n, f.asks.projects)
     const a = n.approvals[0]!
     const r = rows('approval')[0]!
     expect(head(r).textContent).toContain(`${a.agent_name}asks to change a file`)
-    expect([...r.querySelectorAll('[data-options] button')].map(b => b.textContent)).toEqual(['accept', 'accept for this session', 'decline', 'cancel'])
-    await act(async () => button(r, 'decline').click())
-    expect(svc.calls).toContainEqual(['answerApproval', a.approval.id, { option: 'decline' }])
     await act(async () => head(r).click())
     const card = f.asks.card.message
     expect(svc.calls).toContainEqual(['message', a.approval.card])
     expect(moved).toEqual([{ kind: 'intent', project: card.project, intent: card.place.channel.id, thread: card.place.root ?? undefined, message: card.id }])
   })
-  it("a request whose answer is on its way: no options, as on its card", async () => {
-    const n = asks()
-    // The request as the service gave it right after an answer was written (cards.json).
-    const answered = (cards as unknown as { asks: { file: { answered: { approval: Answer['approvals'][number]['approval'] } } } }).asks.file.answered.approval
-    expect(answered.answers.map(x => x.delivery.state)).toEqual(['waiting'])
-    await draw({ ...n, approvals: [{ ...n.approvals[0]!, approval: answered }] }, f.asks.projects)
-    expect(rows('approval')[0]!.querySelector('[data-options]')).toBeNull()
+
+  it('a request is answered on its card only: its row offers no option of any kind (page.md 17 P4)', async () => {
+    // Every kind as the service wrote it (cards.json), and the reviewer's command: what runs
+    // after the spaces is past a one-line row, so an "accept" under it would answer what was
+    // not shown.
+    const asked = (cards as unknown as { asks: Record<string, { card: { record: { approval: Answer['approvals'][number]['approval'] } } }> }).asks
+    const pending = Object.values(asked).map(k => k.card.record.approval)
+    const hidden = { ...asked.command!.card.record.approval, id: 'hidden', summary: `echo ok;${' '.repeat(200)}; rm -rf ~/x` }
+    const row = asks().approvals[0]!
+    await draw({ ...asks(), approvals: [...pending, hidden].map(approval => ({ ...row, approval })) }, f.asks.projects)
+    expect(rows('approval')).toHaveLength(pending.length + 1)
+    for (const r of rows('approval')) {
+      expect(r.querySelectorAll('button'), r.textContent!).toHaveLength(1)
+      expect(r.querySelector('form, input, textarea, [data-options]')).toBeNull()
+    }
   })
 })
 

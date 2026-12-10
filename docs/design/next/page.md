@@ -1004,11 +1004,13 @@ numbers are on the left's rows (section 4). Each group's head counts its rows in
   rule 4), shared by the view, the sound and the notification, of the kinds `work`,
   `inputs`, `deliveries`, `chat`, `agents` (14.3; its one exception for a hidden tab is
   there). A row's head opens it where it is; under it, its action, the card's own: a gate's
-  "pass" / "fail…" (W26), a request's options or form (W27; hidden while an answer of it
-  waits or is in progress, as on its card), a message's "mark read" (W24), which marks it
-  and every earlier message to the user in its conversation read (read positions, chat.md
-  3.3). A request's row opens its card by reading the card's message once, on the click, for
-  its place. A message's author and place are named by the answer's `names` (R14: the
+  "pass" / "fail…" (W26), a message's "mark read" (W24), which marks it and every earlier
+  message to the user in its conversation read (read positions, chat.md 3.3). **A request
+  has no action on its row** (the manager, 2026-12-10, from the review of P6): a row shows
+  its summary on one line, without the folder it runs in, its reason, an amendment or a
+  file's change, and an answer there would be given to what was not shown (17 P4); it is
+  answered on its card, which its head opens, reading the card's message once, on the
+  click, for its place. A message's author and place are named by the answer's `names` (R14: the
   agents who wrote the messages and the intents that hold them), a project's place by its
   title; a sign-in's machine by the machines' read, made only while there is such a row. A
   plain list: bounded by what waits, it holds no place. Four of the five kinds: "a machine
@@ -1019,7 +1021,8 @@ numbers are on the left's rows (section 4). Each group's head counts its rows in
 ## 8. Cards
 
 A card is a system message drawn by its record, in its place in the conversation (chat.md
-7). Answering on the card, or on its row in "needs you", is the same input. Every card has
+7). A gate is answered on its card or on its row in "needs you", the same input; a request
+only on its card, where it is shown whole (7.2). Every card has
 "copy id".
 
 ### 8.1 Records that are only shown
@@ -1226,7 +1229,7 @@ answer comes back at once and a refusal shows in place.
 | W24 | Mark read | As the page reads (7.1), and "mark read" in needs you | — | — |
 | W25 | Take back | On the user's own message while it is `waiting` (decision 111); nothing else can be taken back | — | "take-back asked", then "taken back" or "came too late" |
 | W26 | Answer a gate | Its card; its row in needs you | fail: a reason | **Five states** |
-| W27 | Answer an approval, a question, a denied card | Its card; its row in needs you | — | **Five states** |
+| W27 | Answer an approval, a question, a denied card | Its card (not its row in needs you, 7.2) | — | **Five states** |
 | W28 | Stop a turn | The agent's line (middle, agents) | — | **Five states** (a delivery) |
 | W29 | Close an agent | The agent's line, in rows 7 to 15 | once | **Five states** (a delivery) |
 | W30 | End processes | A machine's leftovers (middle, machines); an agent's listed processes: rows 1 to 3, row 5, a previous run's leftovers (5.3: a process it can name has an end button) | once, with the list | **Five states** (a receipt), per process |
