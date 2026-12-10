@@ -363,13 +363,19 @@ pub(super) fn read_unit(at: &scan::Runner, u: &core::Unit, cache: &mut Cache, re
             commits.iter().map(|c| &c.hash).chain(old).filter(|h| !stored.patch.contains_key(*h)).cloned().collect::<BTreeSet<_>>().into_iter().collect()
         };
         if !want.is_empty() {
-            let found = scan::patch_ids(at, repo, &want).unwrap_or_default();
-            let mut stored = cache.stored.lock().unwrap();
-            for h in want {
-                let id = found.get(&h).cloned().unwrap_or_default();
-                stored.patch.insert(h, id);
+            // A read that failed keeps nothing: they are asked again. One git gave none (a
+            // merge, an empty commit) is "".
+            match scan::patch_ids(at, repo, &want) {
+                Ok(found) => {
+                    let mut stored = cache.stored.lock().unwrap();
+                    for h in want {
+                        let id = found.get(&h).cloned().unwrap_or_default();
+                        stored.patch.insert(h, id);
+                    }
+                    stored.dirty = true;
+                }
+                Err(e) => tracing::warn!("unit {}: {e}", u.id),
             }
-            stored.dirty = true;
         }
     }
     // Merged: its work tree's work is no longer the unit's; what was held of it goes.

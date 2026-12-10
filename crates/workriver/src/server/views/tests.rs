@@ -1433,3 +1433,50 @@ fn a_repository_with_replacements_is_read_every_round() {
     assert!(!now[0].contains("base B is longer"), "{now:?}");
     assert_eq!((ssh, anew(&b)), (1, now), "kept again");
 }
+
+/// A deleted file whose committed blob is for a time not to be had (the object store the
+/// repository borrows from is away): no read of it is kept while it is away, and once it is
+/// back the next stable round is what a fresh read gives, the removed line shown.
+#[test]
+fn a_missing_before_blob_is_not_kept() {
+    use std::process::Command;
+    let mut b = on_box(1);
+    let alt = b.repo.with_file_name("alt");
+    std::fs::create_dir_all(&alt).unwrap();
+    std::fs::write(alt.with_extension("text"), "original baseline\n").unwrap();
+    let out = Command::new("git").arg("-C").arg(&b.repo).args(["hash-object", "-w"]).arg(alt.with_extension("text")).env("GIT_OBJECT_DIRECTORY", &alt).output().unwrap();
+    let id = String::from_utf8(out.stdout).unwrap().trim().to_string();
+    let alternates = b.repo.join(".git/objects/info/alternates");
+    std::fs::create_dir_all(alternates.parent().unwrap()).unwrap();
+    std::fs::write(&alternates, format!("{}\n", alt.display())).unwrap();
+    git_in(&b.tree(1), &["update-index", "--add", "--cacheinfo", &format!("100644,{id},f")]);
+    git_in(&b.tree(1), &["commit", "-qm", "borrowed"]);
+    // Never written to the work tree: deleted there.
+    assert!(!b.tree(1).join("f").exists());
+    std::fs::write(&alternates, "").unwrap();
+    for _ in 0..3 {
+        b.round();
+    }
+    std::fs::write(&alternates, format!("{}\n", alt.display())).unwrap();
+    b.round();
+    b.round();
+    let (ssh, _, _, now) = b.round();
+    assert!(now[0].contains("original baseline"), "{now:?}");
+    assert_eq!((ssh, anew(&b)), (1, now), "kept, as read anew");
+}
+
+/// A patch-id read that fails keeps nothing: the commits it was for are asked again, and get
+/// their ids, not the "none" a failed read would have left for good.
+#[test]
+fn a_failed_patch_id_read_is_asked_again() {
+    let mut b = on_box(1);
+    b.state.units[0].links = vec![core::CommitLink { hash: "0".repeat(40), patch_id: String::new(), subject: String::new(), date: String::new(), task: 1, by: String::new() }];
+    let hook = b.calls.with_file_name("hook");
+    std::fs::write(&hook, format!("case $1 in *patch-id*) rm -f '{}'; exit 1 ;; esac\n", hook.display())).unwrap();
+    b.round();
+    assert!(!hook.exists(), "the patch-id read was made and failed");
+    let ids = |b: &OnBox| b.cache.stored.lock().unwrap().patch.clone();
+    assert!(ids(&b).values().all(|p| !p.is_empty()), "nothing kept of the failed read: {:?}", ids(&b));
+    b.round();
+    assert!(!ids(&b).is_empty() && ids(&b).values().all(|p| p.len() == 40), "{:?}", ids(&b));
+}

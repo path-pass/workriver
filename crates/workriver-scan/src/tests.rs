@@ -1534,3 +1534,76 @@ fn a_replace_ref_base_of_the_environment_gives_no_look() {
     let at = stand_in_shell(tmp.path(), tmp.path(), None, "GIT_REPLACE_REF_BASE=refs/elsewhere/ /bin/sh -c");
     assert_eq!(look(&at, &[], std::slice::from_ref(&repo)).unwrap().trees[0], None);
 }
+
+/// Commits in `repo`'s work tree `tree` a file `name` whose blob, holding `text`, is only in
+/// the object store `alt` the repository borrows from (`objects/info/alternates`), and never in
+/// the work tree, where it is deleted. The alternates file, to take the store away and back.
+fn deleted_from_borrowed(repo: &Path, tree: &Path, alt: &Path, name: &str, text: &str) -> std::path::PathBuf {
+    std::fs::create_dir_all(alt).unwrap();
+    let file = alt.with_extension("text");
+    std::fs::write(&file, text).unwrap();
+    let out = Command::new("git").arg("-C").arg(repo).args(["hash-object", "-w"]).arg(&file).env("GIT_OBJECT_DIRECTORY", alt).output().unwrap();
+    let id = String::from_utf8(out.stdout).unwrap().trim().to_string();
+    let common = String::from_utf8(Command::new("git").arg("-C").arg(repo).args(["rev-parse", "--git-common-dir"]).output().unwrap().stdout).unwrap();
+    let alternates = repo.join(common.trim()).join("objects/info/alternates");
+    std::fs::create_dir_all(alternates.parent().unwrap()).unwrap();
+    std::fs::write(&alternates, format!("{}\n", alt.display())).unwrap();
+    sh(tree, &["update-index", "--add", "--cacheinfo", &format!("100644,{id},{name}")]);
+    sh(tree, &["commit", "-q", "-m", "borrowed"]);
+    // Never written to the work tree: deleted there.
+    assert!(!tree.join(name).exists());
+    alternates
+}
+
+/// A deleted file whose committed blob git cannot give (the store it borrows from is away) fails
+/// the read, naming the file and the blob: it is not a file that was empty. Back, it reads as it
+/// was; a committed empty file deleted reads as empty.
+#[test]
+fn a_missing_before_blob_fails_the_read() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("w t");
+    repo_on_f(&repo);
+    let alternates = deleted_from_borrowed(&repo, &repo, &tmp.path().join("alt"), "f", "original baseline\n");
+    let there = std::fs::read_to_string(&alternates).unwrap();
+    std::fs::write(&alternates, "").unwrap();
+    let err = live_in(&Runner::Local, &repo).expect_err("the before blob is missing").to_string();
+    assert!(err.contains("f") && err.contains("missing"), "{err}");
+    // The commit that added it, read whole, alone, or as a change between two commits.
+    let head = String::from_utf8(Command::new("git").arg("-C").arg(&repo).args(["rev-parse", "HEAD"]).output().unwrap().stdout).unwrap().trim().to_string();
+    assert!(commits(&Runner::Local, &repo, std::slice::from_ref(&head)).is_err(), "commits");
+    assert!(commit(&Runner::Local, &repo, &head).is_err(), "commit");
+    assert!(diff(&Runner::Local, &repo, &format!("{head}^"), &head).is_err(), "diff");
+    std::fs::write(&alternates, there).unwrap();
+    let added = commits(&Runner::Local, &repo, std::slice::from_ref(&head)).unwrap().remove(0).files.remove(0);
+    assert_eq!(added.after.as_deref(), Some("original baseline\n"));
+    let read = live_in(&Runner::Local, &repo).unwrap();
+    assert_eq!(read.iter().find(|c| c.path == "f").and_then(|c| c.before.clone()).as_deref(), Some("original baseline\n"));
+    write(&repo, "empty", "");
+    sh(&repo, &["add", "empty"]);
+    sh(&repo, &["commit", "-q", "-m", "empty"]);
+    std::fs::remove_file(repo.join("empty")).unwrap();
+    let read = live_in(&Runner::Local, &repo).unwrap();
+    assert_eq!(read.iter().find(|c| c.path == "empty").and_then(|c| c.before.clone()).as_deref(), Some(""));
+}
+
+/// A work-tree file the read cannot read (not allowed) is named only: not taken for an emptied
+/// file, its lines not counted as removed.
+#[test]
+fn a_file_that_cannot_be_read_is_named_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("w t");
+    repo_on_f(&repo);
+    write(&repo, "a.txt", "two\n");
+    write(&repo, "new.txt", "new\n");
+    for f in ["a.txt", "new.txt"] {
+        std::fs::set_permissions(repo.join(f), std::fs::Permissions::from_mode(0o000)).unwrap();
+    }
+    let read = live_in(&Runner::Local, &repo);
+    for f in ["a.txt", "new.txt"] {
+        std::fs::set_permissions(repo.join(f), std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    for c in read.unwrap() {
+        assert!(c.uncounted && c.after.is_none() && (c.add, c.del) == (0, 0), "{c:?}");
+    }
+}
