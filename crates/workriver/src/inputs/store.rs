@@ -56,6 +56,8 @@ pub struct Approval {
     pub source: Option<String>,
     pub kind: String,
     pub summary: String,
+    /// Where what it asks for runs, as its harness said it (sidecar.md 5.5); none when it did not.
+    pub cwd: Option<String>,
     pub why: Option<String>,
     pub why_kind: Option<String>,
     pub offer: Offer,

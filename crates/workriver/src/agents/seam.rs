@@ -75,6 +75,7 @@ pub fn request(p: &p::Pending) -> Result<inputs::Request, Fault> {
         source: p.source.clone(),
         kind: p.kind.clone(),
         summary: p.summary.clone(),
+        cwd: p.cwd.clone(),
         why: p.why.clone(),
         why_kind: p.why_kind.clone(),
         offer,

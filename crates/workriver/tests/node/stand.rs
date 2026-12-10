@@ -249,6 +249,7 @@ impl Node {
             source: None,
             kind: "command".into(),
             summary: format!("run request {request}"),
+            cwd: None,
             why: None,
             why_kind: None,
             offer,

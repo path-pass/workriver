@@ -373,5 +373,7 @@ fn request(kind: Ask, seq: u64, turn: u32, r: &mut Rng) -> Request {
         ),
         Ask::Denied => ("denied", format!("rm -rf {dir}/target"), Some("The command deletes files outside what the task names.".to_string()), Some("auto_review".to_string()), options(&["approve_retry"])),
     };
-    Request { request: seq, turn, source: None, kind: code.into(), summary, why, why_kind, offer }
+    // Where a command runs, as Codex's command, permissions and review frames say it.
+    let cwd = matches!(kind, Ask::Command | Ask::Permissions | Ask::Denied).then(|| "/work".to_string());
+    Request { request: seq, turn, source: None, kind: code.into(), summary, cwd, why, why_kind, offer }
 }

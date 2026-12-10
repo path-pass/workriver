@@ -1701,7 +1701,7 @@ fn every_report_a_sidecar_states_is_applied_to_the_store() {
                 assert_eq!(approval(&t, request), Some(("pending".into(), None)), "{what}");
             }
             ToDaemon::PendingSettled { request, how, .. } => {
-                let pending = p::Pending { request, turn, kind: "command".into(), summary: "s".into(), why: None, why_kind: None, source: None, options: Some(vec![p::Choice { id: "accept".into(), label: None }]), form: None };
+                let pending = p::Pending { request, turn, kind: "command".into(), summary: "s".into(), cwd: None, why: None, why_kind: None, source: None, options: Some(vec![p::Choice { id: "accept".into(), label: None }]), form: None };
                 frame(ToDaemon::PendingAdded(p::Added { seq: at + 1, pending }));
                 frame(ToDaemon::PendingSettled { seq: at + 2, request, how });
                 assert_eq!(t.position(&x).map(|p| p.1), Some(at + 2), "{what}");

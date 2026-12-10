@@ -128,6 +128,9 @@ pub struct Pending {
     pub turn: u32,
     pub kind: String,
     pub summary: String,
+    /// Where what it asks for runs, when the harness says it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

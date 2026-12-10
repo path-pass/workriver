@@ -183,6 +183,7 @@ pub mod fake {
                     kind: s("kind"),
                     item: o("item"),
                     summary: s("summary"),
+                    cwd: o("cwd"),
                     why: o("why"),
                     why_kind: o("why_kind"),
                     source: o("source"),
@@ -390,14 +391,14 @@ pub fn asks(kind: &str, req: u64, turn: &str) -> Vec<Value> {
         ],
         "command" => {
             let amend = json!({"acceptWithExecpolicyAmendment": {"execpolicy_amendment": ["/bin/echo", "m13"]}});
-            vec![request(json!({"kind": "command", "item": format!("call_{req}"), "summary": "/bin/echo m13", "why": "needs the network",
+            vec![request(json!({"kind": "command", "item": format!("call_{req}"), "summary": "/bin/echo m13", "cwd": "/work", "why": "needs the network",
                 "options": [offer("accept", json!("accept")), offer("amend_exec_policy", amend.clone()), offer("cancel", json!("cancel"))],
                 "native": rq("item/commandExecution/requestApproval", json!({"threadId": "th1", "turnId": turn, "itemId": format!("call_{req}"), "startedAtMs": 1, "command": "/bin/echo m13", "cwd": "/work", "reason": "needs the network",
                     "availableDecisions": ["accept", amend, "cancel"]}))}))]
         }
         "permissions" => {
             let asked = json!({"file_system": {"read": ["/work"]}});
-            vec![request(json!({"kind": "permissions", "item": "call_perm", "summary": "Read the directory", "why": "Read the directory",
+            vec![request(json!({"kind": "permissions", "item": "call_perm", "summary": "Read the directory", "cwd": "/work", "why": "Read the directory",
                 "options": [offer("grant_turn", json!({"permissions": asked, "scope": "turn"})), offer("grant_session", json!({"permissions": asked, "scope": "session"})), offer("deny", json!({"permissions": {}, "scope": "turn"}))],
                 "native": rq("item/permissions/requestApproval", json!({"threadId": "th1", "turnId": turn, "itemId": "call_perm", "startedAtMs": 1, "cwd": "/work", "permissions": asked, "reason": "Read the directory"}))}))]
         }
@@ -419,7 +420,7 @@ pub fn asks(kind: &str, req: u64, turn: &str) -> Vec<Value> {
             let action = json!({"type": "command", "source": "unifiedExec", "command": "/bin/echo m20", "cwd": "/work"});
             let call = json!({"threadId": "th1", "event": {"id": "rev-1", "turn_id": turn, "started_at_ms": 10, "completed_at_ms": 20, "status": "denied", "decision_source": "agent",
                 "action": {"type": "command", "source": "unified_exec", "command": "/bin/echo m20", "cwd": "/work"}, "risk_level": "low", "user_authorization": "low", "rationale": "Scripted refusal."}});
-            vec![request(json!({"kind": "denied", "item": "call_den", "summary": "/bin/echo m20", "why": "Scripted refusal.", "why_kind": "auto_review",
+            vec![request(json!({"kind": "denied", "item": "call_den", "summary": "/bin/echo m20", "cwd": "/work", "why": "Scripted refusal.", "why_kind": "auto_review",
                 "options": [offer("approve_retry", call)], "holds": false, "expires_ms": 60_000,
                 "native": {"method": "item/autoApprovalReview/completed", "params": {"threadId": "th1", "turnId": turn, "reviewId": "rev-1", "targetItemId": "call_den", "startedAtMs": 10, "completedAtMs": 20, "decisionSource": "agent",
                     "review": {"status": "denied", "riskLevel": "low", "userAuthorization": "low", "rationale": "Scripted refusal."}, "action": action}}}))]
@@ -560,6 +561,7 @@ fn next_report(f: Option<&ToDaemon>) -> Option<ToDaemon> {
                 turn: 1,
                 kind: "command".into(),
                 summary: "ls".into(),
+                cwd: Some("/work".into()),
                 why: None,
                 why_kind: None,
                 source: None,

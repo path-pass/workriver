@@ -646,7 +646,7 @@ impl Lines {
 /// workriver's three options. Accept is a success reply carrying the input as it came; the core
 /// settles it at the write done (no reply to come); the CLI's echo then moves nothing. Red: no
 /// request; options other than the three; the input not given back; the answer settled at its
-/// mark or left to the echo; the echo an `other` row.
+/// mark or left to the echo; the echo an `other` row; a directory the frame does not name.
 #[test]
 fn an_approval_is_a_tool_request_and_its_accept_a_reply() {
     let mut x = rig(launch(None, None, None));
@@ -656,6 +656,8 @@ fn an_approval_is_a_tool_request_and_its_accept_a_reply() {
     x.line(frame.clone());
     let req = x.requests().pop().expect("a request");
     assert_eq!((req["kind"].as_str(), req["item"].as_str(), req["summary"].as_str(), req["why_kind"].as_str()), (Some("tool"), Some("msg_1:0"), Some("echo ask-me > a1.txt"), Some("rule")));
+    // The frame names no directory, so the request says none (never the agent's own).
+    assert_eq!(req["cwd"], Value::Null, "{req}");
     let ids: Vec<&str> = req["options"].as_array().unwrap().iter().map(|o| o["id"].as_str().unwrap()).collect();
     assert_eq!(ids, ["accept", "decline", "cancel"]);
     assert!(req["form"].is_null());

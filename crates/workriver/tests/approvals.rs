@@ -121,6 +121,7 @@ fn x16_a_close_accounted_leaves_no_request_pending_and_a_late_request_of_that_st
         turn: 1,
         kind: "command".into(),
         summary: "late".into(),
+        cwd: None,
         why: None,
         why_kind: None,
         source: None,

@@ -441,7 +441,7 @@ pub fn approval(parts: &views::ApprovalParts) -> Value {
     };
     let mut out = json!({
         "id": a.id.as_str(), "agent": a.agent.as_str(), "generation": a.generation, "request": a.request, "turn": a.turn,
-        "source": a.source, "kind": a.kind, "summary": a.summary, "why": a.why, "why_kind": a.why_kind,
+        "source": a.source, "kind": a.kind, "summary": a.summary, "cwd": a.cwd, "why": a.why, "why_kind": a.why_kind,
         "state": state, "settled_how": settled_how, "card": a.card.as_str(),
     });
     match &a.offer {

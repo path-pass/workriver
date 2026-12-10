@@ -174,7 +174,8 @@ Not accepted: `already_answered`, `not_waiting`, `intent_abandoned`, `no_target`
 ### 2.3 Approval answer
 
 **`approval`** (the request) — key: `id`; `agent_id`, `generation` (the start's number), `request` name it and
-are unique. `turn?`, `source?`, `kind`, `summary`, `why?`, `why_kind?`,
+are unique. `turn?`, `source?`, `kind`, `summary`, `cwd?` (where what it asks for runs, as
+the sidecar stated it; [sidecar.md](sidecar.md) 4.3), `why?`, `why_kind?`,
 `shape`: `options` / `form`, `state`: `pending` / `settled`,
 `settled_how?`: `answered` / `withdrawn` / `gone`, **`card`**: the message that shows the
 request to the user (X9's), written in the request's own unit. An answer's failure notice

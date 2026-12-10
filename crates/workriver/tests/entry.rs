@@ -4199,6 +4199,40 @@ fn a_file_request_is_read_with_the_change_it_asks_for() {
     assert!(got.as_object().unwrap().contains_key("item"), "{got}");
 }
 
+/// A request says where what it asks for runs when its harness's frame says it: the adapter's
+/// `cwd`, carried by the sidecar's frame into the approval row and read as the rest of the
+/// request (R10: its readers, the user, its project's manager, the agent that raised it). The
+/// fake harness asks as the Codex adapter writes a command and a file request (a file's frame
+/// names none). Red: the field lost on the way; a directory where the harness said none.
+#[test]
+fn a_request_says_where_it_runs_as_its_harness_said_it() {
+    let (fx, s, user) = served_up();
+    let (i, lead) = (fx.team.intent.as_str(), fx.team.lead.id.as_str());
+    for (ask, kind, cwd) in [("ask_command", "command", json!("/work")), ("ask_file", "file", Value::Null)] {
+        ok(post(s.port, "/api/chat/post", &user, &json!({"place": format!("intent:{i}"), "to": "teamlead", "text": format!("please {ask}")})));
+        let until = Instant::now() + Duration::from_secs(60);
+        let id = loop {
+            if let Ok(id) = store(&fx).query_row("SELECT id FROM approval WHERE agent_id = ?1 AND kind = ?2", [lead, kind], |r| r.get::<_, String>(0)) {
+                break id;
+            }
+            assert!(Instant::now() < until, "the teamlead never asked {kind}");
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        for (who, token) in [("the user", &user), ("the manager", &fx.manager), ("the teamlead that raised it", &fx.teamlead)] {
+            let a = ok(get(s.port, &format!("/api/approvals/{id}"), token));
+            assert_eq!(a["approval"]["cwd"], cwd, "{kind}, {who}: {a}");
+            assert!(a["approval"].as_object().unwrap().contains_key("cwd"), "{kind}, {who}: {a}");
+        }
+        // Answered, so the teamlead goes on to the next message.
+        ok(post(s.port, &format!("/api/approvals/{id}/answer"), &user, &json!({"option": "accept"})));
+        let until = Instant::now() + Duration::from_secs(60);
+        while ok(get(s.port, &format!("/api/approvals/{id}"), &user))["approval"]["state"] != json!("settled") {
+            assert!(Instant::now() < until, "{kind} never settled");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
 // --- A4: a machine's load (R20) ---
 
 #[test]
