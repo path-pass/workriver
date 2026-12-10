@@ -8,7 +8,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import '@/i18n'
 import '@/i18n/next'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
-import { Live } from '../../api/live'
+import { Live, READ_EVERY_MS } from '../../api/live'
 import type { Approval, Message, RequestWhole } from '../../api/types'
 import { LiveContext } from '../../api/useLive'
 import { MessageRow, RowContext } from '../Message'
@@ -106,6 +106,27 @@ describe('an approval (8.3)', () => {
     await act(async () => live.notice({ kinds: ['output'] }))
     await vi.waitFor(() => expect(card().querySelector('[data-change]')!.textContent).toContain('approved.txt'))
     expect(svc.requests.length).toBe(2)
+    // Recorded now: an output notice reads it no more.
+    await act(async () => live.notice({ kinds: ['output'] }))
+    await act(() => new Promise(r => setTimeout(r, READ_EVERY_MS + 50)))
+    expect(svc.requests.length).toBe(2)
+  })
+
+  it('a pending card reads its request once: an output notice of any agent reads nothing more (14.3, P2-3)', async () => {
+    // A file whose change is recorded, a command with an amendment, and "show the whole request".
+    for (const [k, open] of [['file', false], ['command', false], ['permissions', true]] as const) {
+      svc.requests.splice(0)
+      await draw(cardOf(k))
+      if (open) await press('show the whole request')
+      await vi.waitFor(() => expect(svc.requests).toHaveLength(1))
+      for (let n = 0; n < 3; n++) {
+        await act(async () => live.notice({ kinds: ['output'] }))
+        // Longer than the time between a view's reads (READ_EVERY_MS): a read owed would be made.
+        await act(() => new Promise(r => setTimeout(r, READ_EVERY_MS + 50)))
+      }
+      expect(svc.requests, k).toHaveLength(1)
+      await act(async () => root.render(<></>))
+    }
   })
 
   it("Codex's command: the command where it runs, why, its options; an amendment's payload under them, as offered (R11)", async () => {

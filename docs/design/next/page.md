@@ -1088,7 +1088,9 @@ still answerable.
   that holds it has come, [services.md](services.md) 8.1). **A file's diff is never
   guessed**: R11 answers a file request with its item's `tool` row (by R13, the output's
   own rule); while the agent's file holds no row of that item, `item` is null and the card
-  says the change is not recorded yet, and reads R11 again at the agent's `output` notice.
+  says the change is not recorded yet, and reads R11 again at an `output` notice, only
+  while it is not; once recorded, and for every other card, R11 is read once (14.3: never
+  polled; the manager, 2026-12-10, from the review of P6).
   Which of the item and the request a harness reports first is not measured.
 - **Options**: exactly those the harness offered, in its order, with the page's words for
   workriver's ids (accept, accept for this session, decline, cancel, amend the exec policy,

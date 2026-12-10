@@ -54,7 +54,7 @@ export function useLive<T>(key: string | null, kinds: readonly Kind[], read: (li
     if (key === null) return
     let alive = true
     const r = live.open({
-      kinds: kindsKey.split(',') as Kind[],
+      kinds: kindsKey === '' ? [] : (kindsKey.split(',') as Kind[]),
       whileHidden: hiddenToo.current,
       read: async life => {
         try {

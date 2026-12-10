@@ -3,7 +3,7 @@
 // pending, one line once it is settled (inputs.md 2.3: the card is open or closed by its
 // request's own state). Every answer written is listed with its state line; while one of them
 // waits or is in progress the controls are hidden. The write names the request the card shows.
-import { useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { visible } from '@/content/visible'
 import { cn } from '@/lib/utils'
 import { Button } from '@/ui/primitives/button'
@@ -73,9 +73,17 @@ function Pending({ m, a, w }: { m: Carded; a: Approval; w: Written<Approval> }) 
   const [whole, setWhole] = useState(false)
   const kind: ApprovalKind = a.kind
   // R11 is read once for the card: a file's change, an amendment's payload, and the whole
-  // request when asked for.
+  // request when asked for (14.3: never polled). Read again on an output notice only while a
+  // file's change is not recorded yet (8.3), which that notice may bring; once it is, the
+  // request and its change are what they are, and a notice reads nothing.
   const amends = a.options?.some(o => o.id.startsWith('amend_')) === true
-  const request = useLive(kind === 'file' || amends || whole ? `request:${a.id}` : null, ['output'], () => calls.approvalRequest(a.id))
+  const recorded = useRef<RequestWhole | null>(null)
+  const request = useLive(kind === 'file' || amends || whole ? `request:${a.id}` : null, kind === 'file' ? ['output'] : [], async () => {
+    if (recorded.current !== null) return recorded.current
+    const r = await calls.approvalRequest(a.id)
+    if (kind === 'file' && r.item !== null) recorded.current = r
+    return r
+  })
   const answering = a.answers.some(x => OPEN.includes(x.delivery.state))
   return (
     <>
