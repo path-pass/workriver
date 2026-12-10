@@ -5,7 +5,12 @@
 // widest line. So the height is known, not guessed: `fixedItemHeight`, no measuring and no
 // `defaultItemHeight`. The next page is read when the list nears its end. Every text of the
 // repository is another's: drawn through `visible`, as text nodes.
-import { forwardRef, memo, type CSSProperties } from 'react'
+//
+// By the keyboard (13: every action is a named button): a line's numbers are a button, and the
+// diff is one tab stop among them (the last one moved to, else the first line shown); the
+// arrows move between lines, Enter or Space picks, Shift with either extends, Esc clears, and
+// the pick's buttons are the next tab stops after its last line's.
+import { forwardRef, memo, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso'
 import { cn } from '@/lib/utils'
 import { visible } from '@/content/visible'
@@ -68,6 +73,11 @@ function PickActions({ text, done }: { text: string; done: () => void }) {
 
 interface Picking {
   picked: boolean
+  /** This line's numbers are the diff's tab stop. */
+  tab: boolean
+  key: (e: KeyboardEvent) => void
+  /** Takes the focus when the keyboard moved to this line. */
+  focus: (el: HTMLButtonElement | null) => void
   /** The pick's text, on its last line alone. */
   actions?: string
   down: (shift: boolean) => void
@@ -98,9 +108,15 @@ function RowView({ row, files, picking }: { row: Row; files: readonly FilePatch[
           data-picked={picking.picked || undefined}
           onMouseEnter={picking.over}
         >
-          <span
-            className="flex flex-none cursor-pointer select-none"
+          <button
+            type="button"
+            ref={picking.focus}
+            tabIndex={picking.tab ? 0 : -1}
+            aria-pressed={picking.picked}
+            aria-label={row.new === null ? t('pickRemoved', { n: row.old! }) : t('pickLine', { n: row.new })}
+            className="flex flex-none cursor-pointer select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--ring)]"
             data-gutter=""
+            onKeyDown={picking.key}
             onMouseDown={e => {
               if (e.button !== 0) return
               e.preventDefault()
@@ -110,7 +126,7 @@ function RowView({ row, files, picking }: { row: Row; files: readonly FilePatch[
             <span className="w-[calc(var(--ln)+1ch)] pr-[1ch] text-right text-ink-2">{row.old ?? ''}</span>
             <span className="w-[calc(var(--ln)+1ch)] pr-[1ch] text-right text-ink-2">{row.new ?? ''}</span>
             <span className={cn('w-[2ch]', MARK_TONE[row.type])}>{MARK[row.type]}</span>
-          </span>
+          </button>
           <span>{visible(row.text)}</span>
           {picking.actions !== undefined && <PickActions text={picking.actions} done={picking.done} />}
         </p>
@@ -142,22 +158,71 @@ export const DiffList = forwardRef<VirtuosoHandle, { state: ReadingState & { mor
   const r = state.reading!
   const width = `calc(${widest(r.rows)}ch + ${digits(r.rows)}ch * 2 + 5ch)`
   const pick = usePick(r.rows)
+  const list = useRef<VirtuosoHandle>(null)
+  useImperativeHandle(ref, () => list.current!, [])
+  const box = useRef<HTMLDivElement>(null)
+  const first = useMemo(() => r.rows.findIndex(x => x.kind === 'line'), [r.rows])
+  const [stop, setStop] = useState<number | null>(null)
+  const tab = stop ?? first
+  const focusing = useRef<number | null>(null)
+  /** The next line from row `k` the way `by` goes, or none. */
+  const lineFrom = (k: number, by: 1 | -1) => {
+    for (let n = k + by; n >= 0 && n < r.rows.length; n += by) if (r.rows[n]!.kind === 'line') return n
+    return null
+  }
+  const key = (k: number) => (e: KeyboardEvent) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault()
+      pick.at(k, e.shiftKey)
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      const n = lineFrom(k, e.key === 'ArrowDown' ? 1 : -1)
+      if (n === null) return
+      e.preventDefault()
+      if (e.shiftKey) {
+        if (!pick.any) pick.at(k, false)
+        pick.at(n, true)
+      }
+      focusing.current = n
+      setStop(n)
+      list.current?.scrollIntoView({ index: n })
+    }
+  }
   const words = pick.last === null ? undefined : linesText(r.files[pick.file!]!.path, pick.lines(), t('removed'))
   return (
-    <div className="min-h-0 min-w-0 flex-1" style={{ '--ln': `${digits(r.rows)}ch`, '--w': width, tabSize: TAB } as CSSProperties} data-diff-list="" data-rows={r.rows.length} role="region" aria-label={t('diff')}>
+    <div ref={box} className="min-h-0 min-w-0 flex-1" style={{ '--ln': `${digits(r.rows)}ch`, '--w': width, tabSize: TAB } as CSSProperties} data-diff-list="" data-rows={r.rows.length} role="region" aria-label={t('diff')}>
       <Virtuoso
-        ref={ref}
+        ref={list}
         style={{ height: '100%' }}
         data={r.rows}
         fixedItemHeight={ROW_PX}
         computeItemKey={(k, row) => `${row.file}:${row.kind}:${k}`}
         endReached={() => state.more()}
+        // The tab stop scrolled away while the diff has no focus: the first line shown is it.
+        rangeChanged={({ startIndex, endIndex }) => {
+          if ((tab >= startIndex && tab <= endIndex) || box.current?.contains(document.activeElement)) return
+          const n = r.rows[startIndex]?.kind === 'line' ? startIndex : lineFrom(startIndex, 1)
+          if (n !== null && n <= endIndex) setStop(n)
+        }}
         itemContent={(k, row) => (
           <div className="h-5 min-w-[max(100%,var(--w))] leading-5">
             <RowView
               row={row}
               files={r.files}
-              picking={{ picked: pick.isPicked(k), actions: k === pick.last ? words : undefined, down: shift => pick.down(k, shift), over: () => pick.over(k), done: pick.clear }}
+              picking={{
+                picked: pick.isPicked(k),
+                tab: k === tab,
+                key: key(k),
+                focus: el => {
+                  if (el && focusing.current === k) {
+                    focusing.current = null
+                    el.focus()
+                  }
+                },
+                actions: k === pick.last ? words : undefined,
+                down: shift => (setStop(k), pick.down(k, shift)),
+                over: () => pick.over(k),
+                done: pick.clear,
+              }}
             />
           </div>
         )}

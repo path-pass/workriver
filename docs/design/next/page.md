@@ -513,7 +513,10 @@ The present code view, reused for a line:
   git, is the user's open choice.)
 - **Picked lines** (a press on a line's numbers, a drag over the numbers, Shift and a press
   to extend from where the pick began; a pick stays in one file; dragging over the code
-  selects its text as a page does), framed with the ink mark (section 4). The user's input on the
+  selects its text as a page does), framed with the ink mark (section 4). By the keyboard
+  (13): a line's numbers are a named button and the diff is one tab stop among them; the
+  arrows move between lines, Enter or Space picks, Shift with either extends, Esc clears,
+  and the pick's buttons are the next tab stops. The user's input on the
   third draft: «代码的已选中做成只有选中的时候出来的悬浮按钮». There is no fixed bar: **while lines
   are picked, and only then**, a small floating button group stands next to the picked
   lines, at the right end of the last one: "add to message" and "copy". It goes away when

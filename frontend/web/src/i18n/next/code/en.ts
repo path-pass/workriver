@@ -33,6 +33,8 @@ const en = {
   reading: 'Reading the next files…',
   addToMessage: 'Add to message',
   copy: 'Copy',
+  pickLine: 'Pick line {{n}}',
+  pickRemoved: 'Pick removed line {{n}}',
   removed: 'removed',
   picked: 'Picked lines',
 }

@@ -254,6 +254,36 @@ describe('picked lines (5.2, 7.1)', () => {
     vi.unstubAllGlobals()
   })
 
+  it('by the keyboard: one tab stop among the numbers, the arrows move it, Enter picks, Shift+arrow extends, the buttons are the next tab stops, Esc clears', async () => {
+    box.open(t => added.push(t))
+    await reading()
+    const stops = () => $$('[data-gutter]').filter(g => g.tabIndex === 0)
+    expect(stops()).toEqual([lineOf('1').querySelector('[data-gutter]')])
+    const key = (k: string, shift = false) =>
+      act(async () => void (document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent('keydown', { key: k, shiftKey: shift, bubbles: true })))
+    await act(async () => stops()[0]!.focus())
+    await key('ArrowDown')
+    await key('ArrowDown')
+    expect(document.activeElement).toBe(lineOf('two').querySelector('[data-gutter]'))
+    expect(stops()).toEqual([lineOf('two').querySelector('[data-gutter]')])
+    expect(document.activeElement!.getAttribute('aria-label')).toBe('Pick line 2')
+    await key('Enter')
+    expect(picked()).toEqual(['two'])
+    await key('ArrowDown', true)
+    await key('ArrowDown', true)
+    expect(picked()).toEqual(['two', '3', '4'])
+    expect(document.activeElement).toBe(lineOf('4').querySelector('[data-gutter]'))
+    // The next tab stops after the focused numbers are the pick's own buttons.
+    const tabbable = [...host.querySelectorAll<HTMLElement>('button, input, select, [tabindex]')].filter(e => e.tabIndex >= 0)
+    const at = tabbable.indexOf(document.activeElement as HTMLElement)
+    expect(tabbable.slice(at + 1, at + 3).map(b => b.textContent)).toEqual(['Add to message', 'Copy'])
+    await key('ArrowUp')
+    await key(' ')
+    expect(picked()).toEqual(['3'])
+    await key('Escape')
+    expect(picked()).toEqual([])
+  })
+
   it("a file's menu in the tree adds its path alone, as a code span that keeps its characters", async () => {
     box.open(t => added.push(t))
     await reading()

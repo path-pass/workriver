@@ -33,6 +33,8 @@ const zhCN: OneForm<typeof en> = {
   reading: '正在读后面的文件…',
   addToMessage: '加入消息',
   copy: '复制',
+  pickLine: '选中第 {{n}} 行',
+  pickRemoved: '选中已删除的第 {{n}} 行',
   removed: '已删除',
   picked: '选中的行',
 }

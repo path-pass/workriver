@@ -1,6 +1,6 @@
-// Picked lines of the diff (page.md 5.2, D7 of the plan): a press on a line's numbers picks it,
-// a drag over the numbers picks the lines it passes, Shift and a press extends the pick from
-// where it began. A pick stays in one file. Esc or a press anywhere but the numbers and the
+// Picked lines of the diff (page.md 5.2, 13): a press on a line's numbers picks it, a drag over
+// the numbers picks the lines it passes, Shift and a press extends the pick from where it
+// began; by the keyboard the same through `at` (DiffList). A pick stays in one file. Esc or a press anywhere but the numbers and the
 // pick's own buttons clears it. Dragging over the code selects its text as a page does.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { LineRow } from './pick'
@@ -20,9 +20,12 @@ export function usePick(rows: readonly Row[]) {
   const isPicked = (k: number) => pick !== null && k >= lo! && k <= hi! && rows[k]!.kind === 'line'
   const lines = (): LineRow[] => (pick === null ? [] : (rows.slice(lo!, hi! + 1).filter(r => r.kind === 'line') as LineRow[]))
 
+  /** Picks row `k`, or extends the pick to it (in another file: picks it alone). */
+  const at = (k: number, extend: boolean) =>
+    setPick(p => (extend && p && rows[p.anchor]!.file === rows[k]!.file ? { anchor: p.anchor, end: k } : { anchor: k, end: k }))
   const down = (k: number, shift: boolean) => {
     dragging.current = true
-    setPick(p => (shift && p && rows[p.anchor]!.file === rows[k]!.file ? { anchor: p.anchor, end: k } : { anchor: k, end: k }))
+    at(k, shift)
   }
   const over = (k: number) => {
     if (!dragging.current) return
@@ -47,5 +50,5 @@ export function usePick(rows: readonly Row[]) {
     }
   }, [pick === null, clear]) // eslint-disable-line react-hooks/exhaustive-deps -- listening while something is picked
 
-  return { last, isPicked, lines, down, over, clear, file: pick === null ? null : rows[pick.anchor]!.file }
+  return { last, isPicked, lines, at, down, over, clear, any: pick !== null, file: pick === null ? null : rows[pick.anchor]!.file }
 }

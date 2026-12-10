@@ -33,6 +33,8 @@ const ja: OneForm<typeof en> = {
   reading: '次のファイルを読み込み中…',
   addToMessage: 'メッセージに追加',
   copy: 'コピー',
+  pickLine: '{{n}} 行目を選ぶ',
+  pickRemoved: '削除された {{n}} 行目を選ぶ',
   removed: '削除',
   picked: '選択した行',
 }
