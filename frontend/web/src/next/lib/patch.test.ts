@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { readPatch, type PatchLine } from './patch'
+import { readPatch, unquote, type PatchLine } from './patch'
 
 const head = 'diff --git a/x.rs b/x.rs\nindex 1..2 100644\n--- a/x.rs\n+++ b/x.rs\n'
 const lines = (text: string): PatchLine[] => {
@@ -175,5 +175,24 @@ describe('the reader accounts for every line of the patch, or reads none of it',
     expect([g!.from, g!.to]).toEqual(['x b/y', 'x b/y'])
     expect(readPatch('diff --git "a/x\\q" "b/x\\q"\nold mode 100644\nnew mode 100755\n')).toBeNull()
     expect(readPatch('diff --git "a/x "b/x"\nold mode 100644\nnew mode 100755\n')).toBeNull()
+  })
+})
+
+describe('a name is its bytes: decoded only when they are UTF-8, a binary line’s names checked against the file’s', () => {
+  it('bytes that are not UTF-8 are no name; a byte order mark is the name’s (the review’s inputs)', () => {
+    expect(unquote('"\\377"')).toBeNull()
+    expect(unquote('"\\357\\273\\277x"')).toEqual({ name: '﻿x', end: 15 })
+    expect(readPatch('diff --git "a/\\377" "b/\\377"\nold mode 100644\nnew mode 100755\n')).toBeNull()
+    expect(readPatch('diff --git "a/\\357\\273\\277x" "b/\\357\\273\\277x"\nold mode 100644\nnew mode 100755\n')!.map(f => [f.from, f.to])).toEqual([['﻿x', '﻿x']])
+  })
+
+  it('a binary file’s line names the file git’s head names, or the patch is not read', () => {
+    expect(readPatch('diff --git a/x b/x\nindex 1..2 100644\nBinary files a/y and b/y differ\n')).toBeNull()
+    expect(readPatch('diff --git a/x b/x\nindex 1..2 100644\nBinary files a/x and b/x but more differ\n')).toBeNull()
+    // The review's quoted case, and a new and a moved binary file.
+    expect(readPatch('diff --git "a/a\\tb" "b/a\\tb"\nBinary files "a/a\\tb" and "b/a\\tb" differ\n')!.map(f => [f.from, f.to])).toEqual([['a\tb', 'a\tb']])
+    expect(readPatch('diff --git a/n b/n\nnew file mode 100644\nindex 0000000..1\nBinary files /dev/null and b/n differ\n')!.map(f => [f.from, f.to])).toEqual([['/dev/null', 'n']])
+    expect(readPatch('diff --git a/p b/q\nsimilarity index 90%\nrename from p\nrename to q\nindex 1..2 100644\nBinary files a/p and b/q differ\n')!.map(f => [f.from, f.to])).toEqual([['p', 'q']])
+    expect(readPatch('diff --git a/p b/q\nsimilarity index 90%\nrename from p\nrename to q\nindex 1..2 100644\nBinary files a/p and b/z differ\n')).toBeNull()
   })
 })

@@ -11,9 +11,10 @@
 // (`diff --git`, or `---` then `+++`), one of git's lines about the file (a mode, a rename or a
 // copy and its similarity, `index`, a binary file's line: kept in `heads` as written, but
 // `index`, which says no change of its own), a hunk's head, a line a hunk counts, or git's
-// "\ No newline at end of file" right after one (kept on that line: drawn after it). A name is decoded from git's C-quoting, and
-// git's names of one file must agree (as git apply requires). Anything else, a binary patch's
-// data among it, is not read.
+// "\ No newline at end of file" right after one (kept on that line: drawn after it). A name is
+// decoded from git's C-quoting only when its bytes are UTF-8 (a name is its bytes), and git's
+// names of one file must agree, a binary file's line's too (as git apply requires). Anything
+// else, a binary patch's data among it, is not read.
 
 export type LineType = 'insert' | 'delete' | 'context'
 
@@ -59,15 +60,23 @@ const SIMILAR = /^(similarity index|dissimilarity index) \d{1,3}%$/
 const INDEX = /^index [0-9a-f]+\.\.[0-9a-f]+(?: [0-7]{6})?$/
 
 const ESCAPES: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, '\\': 92 }
+/** A name's bytes as text only when they are UTF-8, a byte order mark kept: a name is its bytes. */
+const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
-/** The C-quoted name at the start of `s` (git's quote_c_style) and where it ends, or null when it is not one. */
+/** The C-quoted name at the start of `s` (git's quote_c_style) and where it ends, or null when it is not one or its bytes are not UTF-8. */
 export function unquote(s: string): { name: string; end: number } | null {
   if (s[0] !== '"') return null
   const bytes: number[] = []
   const utf8 = new TextEncoder()
   for (let k = 1; k < s.length; k++) {
     const c = s[k]!
-    if (c === '"') return { name: new TextDecoder().decode(new Uint8Array(bytes)), end: k + 1 }
+    if (c === '"') {
+      try {
+        return { name: UTF8.decode(new Uint8Array(bytes)), end: k + 1 }
+      } catch {
+        return null
+      }
+    }
     if (c !== '\\') {
       const ch = String.fromCodePoint(s.codePointAt(k)!)
       bytes.push(...utf8.encode(ch))
@@ -98,45 +107,59 @@ const sideOf = (s: string, p: string, git: boolean): string | null => {
   return git ? null : n
 }
 
-/** The pairs of names `diff --git` may hold: one when a name is quoted, else one per space that may part them. */
-function pairs(rest: string): [string, string][] {
+/**
+ * The pairs of names a line of two may hold, parted by `sep` (`diff --git`'s by a space, a
+ * binary file's line's by " and "): one when the first is quoted, else one per place it may be
+ * parted; each git's a/ or b/ name, or `/dev/null` where `none` lets a side not be there.
+ */
+function pairs(rest: string, sep: string, none: boolean): [string, string][] {
   const out: [string, string][] = []
+  const name = (n: string | null, p: string) => (n === null ? null : none && n === '/dev/null' ? n : n.startsWith(p) ? n.slice(p.length) : null)
   const second = (a: string, b: string) => {
-    const r = b.startsWith('"') ? decoded(b) : b
-    if (r !== null && a.startsWith('a/') && r.startsWith('b/')) out.push([a.slice(2), r.slice(2)])
+    const [x, y] = [name(a, 'a/'), name(b.startsWith('"') ? decoded(b) : b, 'b/')]
+    if (x !== null && y !== null) out.push([x, y])
   }
   if (rest.startsWith('"')) {
     const q = unquote(rest)
-    if (q && rest[q.end] === ' ') second(q.name, rest.slice(q.end + 1))
+    if (q && rest.startsWith(sep, q.end)) second(q.name, rest.slice(q.end + sep.length))
     return out
   }
-  for (let k = rest.indexOf(' '); k >= 0; k = rest.indexOf(' ', k + 1)) second(rest.slice(0, k), rest.slice(k + 1))
+  for (let k = rest.indexOf(sep); k >= 0; k = rest.indexOf(sep, k + 1)) second(rest.slice(0, k), rest.slice(k + sep.length))
   return out
 }
 
 interface Reading extends PatchFile {
   /** `diff --git`'s names as written; undefined for a file that starts at `---`. */
   git?: string
+  /** A binary file's line's names as written (between "Binary files " and " differ"). */
+  bin?: string
   /** What a line has set: a kind of head once, a name from `---`/`+++` and from a rename or copy. */
   seen: Set<string>
   named: { from?: string; to?: string }
 }
 
-/** `f`'s names settled, or false when git's lines of it disagree or name it nowhere. */
-function settled(f: Reading): boolean {
-  const pick = (a: string | undefined, b: string | undefined) => (a !== undefined && b !== undefined && a !== b ? false : (a ?? b))
-  const from = pick(f.named.from, f.from)
-  const to = pick(f.named.to, f.to)
-  if (from === false || to === false) return false
-  ;[f.from, f.to] = [from, to]
-  if (f.git === undefined) return true
-  const ps = pairs(f.git)
+type Names = [string | undefined, string | undefined]
+
+/** `f`'s names when its sides are `from` and `to` (as `---`/`+++` give them): agreeing with its rename or copy and with `diff --git`; null when they disagree or name it nowhere. */
+function agreed(f: Reading, [a, b]: Names): Names | null {
+  const pick = (x: string | undefined, y: string | undefined) => (x !== undefined && y !== undefined && x !== y ? false : (x ?? y))
+  const from = pick(f.named.from, a)
+  const to = pick(f.named.to, b)
+  if (from === false || to === false) return null
+  if (f.git === undefined) return [from, to]
+  const ps = pairs(f.git, ' ', false)
   const x = from !== undefined && from !== '/dev/null' ? from : to
   const y = to !== undefined && to !== '/dev/null' ? to : from
-  if (x !== undefined) return ps.some(([a, b]) => a === x && b === y)
-  const same = ps.filter(([a, b]) => a === b)
-  if (same.length !== 1) return false
-  f.from = f.to = same[0]![0]
+  if (x !== undefined) return ps.some(([p, q]) => p === x && q === y) ? [from, to] : null
+  const same = ps.filter(([p, q]) => p === q)
+  return same.length === 1 ? [same[0]![0], same[0]![0]] : null
+}
+
+/** `f`'s names settled, or false when git's lines of it disagree or name it nowhere; a binary file's line names its sides as `---`/`+++` would, read the one way that agrees. */
+function settled(f: Reading): boolean {
+  const found = (f.bin === undefined ? [[f.from, f.to] as Names] : pairs(f.bin, ' and ', true)).map(n => agreed(f, n)).filter(n => n !== null)
+  if (found.length !== 1) return false
+  ;[f.from, f.to] = found[0]!
   return true
 }
 
@@ -234,6 +257,7 @@ export function readPatch(text: string): PatchFile[] | null {
       f.named[side] = name
     } else if (kind === 'binary') {
       f.binary = true
+      f.bin = line.slice('Binary files '.length, -' differ'.length)
       at = 'binary'
     }
   }
