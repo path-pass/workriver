@@ -26,11 +26,11 @@ use crate::agents::Harness;
 use crate::projects::{AddedBy, Model, ProjectView, Repository, Size, Source, Todo, TodoState};
 use crate::delivery::{Answer, Delivery};
 use crate::files::Attachment;
-use crate::inputs::{ApprovalState, ApprovalView, Offer};
+use crate::inputs::{ApprovalState, Offer};
 use crate::views::names::{Named, Resolved};
 use crate::views::said::{self, Beside, Said};
 use crate::views::agent::Situation;
-use crate::views::{AgentParts, MachineParts, MessageParts, Messages, TaskParts};
+use crate::views::{self, AgentParts, MachineParts, MessageParts, Messages, TaskParts};
 use crate::work::{Evidence, Finding, Intent, Line, Note, TaskDetail, TaskState, Team, Verdict};
 
 /// A unit-like enum's name as the wire spells it: its variant in snake case.
@@ -426,7 +426,8 @@ pub fn delivery(d: &Delivery) -> Value {
 /// A request as R10 gives it: its options or its form, its state, its card, and its answers,
 /// each with its delivery's state. No `expires`: the sidecar's frame does not carry it
 /// (page.md 14.1).
-pub fn approval(v: &ApprovalView) -> Value {
+pub fn approval(parts: &views::ApprovalParts) -> Value {
+    let v = &parts.request;
     let a = &v.approval;
     let (state, settled_how) = match a.state {
         ApprovalState::Pending => ("pending", None),
@@ -444,8 +445,13 @@ pub fn approval(v: &ApprovalView) -> Value {
     out["answers"] = Value::Array(
         v.answers
             .iter()
-            .map(|(x, d)| {
+            .enumerate()
+            .map(|(i, (x, d))| {
                 let mut one = json!({"id": x.id.as_str(), "delivery": delivery(d)});
+                // R24's part (the user's): the answer's words; absent for anyone else.
+                if let Some(words) = &parts.said {
+                    one["said"] = said(&words[i]);
+                }
                 match &x.answer {
                     Answer::Option(o) => one["option"] = json!(o),
                     Answer::Form(f) => one["answer"] = f.clone(),

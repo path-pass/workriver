@@ -39,7 +39,7 @@ async fn needs(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) ->
             .iter()
             .map(|a| {
                 let task = a.task.as_ref().map(|(id, name)| json!({"id": id.as_str(), "name": name}));
-                json!({"approval": wire::approval(&a.request), "agent": a.request.approval.agent.as_str(), "agent_name": a.agent, "task": task, "intent": a.intent.as_ref().map(|i| i.as_str()), "project": a.project.as_str(), "since": a.since})
+                json!({"approval": wire::approval(&a.request), "agent": a.request.request.approval.agent.as_str(), "agent_name": a.agent, "task": task, "intent": a.intent.as_ref().map(|i| i.as_str()), "project": a.project.as_str(), "since": a.since})
             })
             .collect();
         let sign_in: Vec<Value> = got.sign_in.iter().map(|r| json!({"machine": r.machine.as_str(), "harness": r.harness, "since_ms": wire::ms(&r.since), "agents": r.agents})).collect();

@@ -16,7 +16,7 @@ use super::Messages;
 use crate::access::{self, Action, Caller, Error, Target, authorize};
 use crate::agents::{self, Agent};
 use crate::ids::{AgentId, IntentId, MachineId, ProjectId, TaskId};
-use crate::inputs::{self, ApprovalView};
+use crate::inputs;
 use crate::projects;
 use crate::work::{self, Intent, Line, Phase, Task};
 
@@ -35,7 +35,7 @@ pub struct Gate {
 /// the task its agent is doing with its page name (none for a manager, or an agent doing
 /// none), its project and its intent (none for a manager's), since when.
 pub struct Pending {
-    pub request: ApprovalView,
+    pub request: super::ApprovalParts,
     pub agent: String,
     pub task: Option<(TaskId, String)>,
     pub project: ProjectId,
@@ -128,7 +128,7 @@ pub fn needs(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, cha
         };
         gates.push(Gate { name: super::names::task_name(intent.no, g.task.no), project: intent.project.clone(), line, since: g.since, task: g.task });
     }
-    let approvals = approvals(b, view, &open)?;
+    let approvals = approvals(b, view, c, &open)?;
     let unread = chat.unread_messages(view, &scope, Within::Projects(open), None, limit)?;
     let messages = super::messages(b, view, others, c, unread.messages)?;
     Ok(Needs { gates, approvals, messages, next: unread.next, sign_in: sign_ins(b, view, c)? })
@@ -158,7 +158,7 @@ fn waiting(b: &Sqlite, view: &View<'_>, open: &BTreeSet<ProjectId>) -> Result<Ve
 
 /// The approvals pending in the open projects (`open`), oldest first, each with its answers,
 /// its agent's name and the task its agent is doing.
-fn approvals(b: &Sqlite, view: &View<'_>, open: &BTreeSet<ProjectId>) -> Result<Vec<Pending>, Error> {
+fn approvals(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, open: &BTreeSet<ProjectId>) -> Result<Vec<Pending>, Error> {
     let waiting = waiting(b, view, open)?;
     let mut doing = BTreeMap::new();
     for (_, a) in &waiting {
@@ -171,7 +171,7 @@ fn approvals(b: &Sqlite, view: &View<'_>, open: &BTreeSet<ProjectId>) -> Result<
         .into_iter()
         .map(|(w, agent)| {
             let task = doing[&agent.id].as_ref().map(|t| (t.id.clone(), super::names::task_name(intents[&t.intent].no, t.no)));
-            Ok::<_, Error>(Pending { intent: agent.intent().cloned(), agent: agent.name, task, project: agent.project, since: w.since, request: inputs::with_answers(b, view, w.approval)? })
+            Ok::<_, Error>(Pending { intent: agent.intent().cloned(), agent: agent.name, task, project: agent.project, since: w.since, request: super::approval_parts(b, view, c, inputs::with_answers(b, view, w.approval)?)? })
         })
         .collect()
 }

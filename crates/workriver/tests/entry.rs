@@ -3007,6 +3007,34 @@ fn an_approval_is_read_by_its_rows_answered_by_the_user_and_its_answer_reaches_t
     assert!(kinds.contains("inputs") && kinds.contains("deliveries"), "{kinds:?}");
 }
 
+/// Each answer of a request says section 9's words (page.md 8.3: "every answer written is
+/// listed, oldest first, each with its state line"), by the one function a message's delivery
+/// has; it is R24's part, the user's alone: absent, not empty, for whoever else reads the
+/// request (21.2 rule 1), on every route that carries the request.
+#[test]
+fn an_approval_s_answers_say_their_words_to_the_user_alone() {
+    let (fx, s, user) = serve_fx(Fx::with(|w, _, worker| w.n.ask(&worker.0.id, 1)));
+    let (id, card) = the_request(&fx);
+    let got = ok(post(s.port, &format!("/api/approvals/{id}/answer"), &user, &json!({"option": "accept"})));
+    let said = &got["approval"]["answers"][0]["said"];
+    assert_eq!((said["kind"].clone(), said["word"].clone(), said["reason"].clone()), (json!("answer"), json!("not_delivered"), Value::Null), "{got}");
+    assert_eq!(said["agent"], json!(fx.worker_id.as_str()), "{got}");
+    assert!(said["since"].is_string() && said.get("take_back") == Some(&Value::Null), "{got}");
+    let path = format!("/api/approvals/{id}");
+    let mine = ok(get(s.port, &path, &user))["approval"].clone();
+    assert_eq!(mine["answers"][0]["said"], *said);
+    let needs = ok(get(s.port, "/api/needs", &user));
+    assert_eq!(needs["approvals"][0]["approval"], mine, "needs you: the same request, its words included");
+    assert_eq!(ok(get(s.port, &format!("/api/messages/{card}"), &user))["message"]["record"]["approval"], mine, "the card");
+    for (who, token) in [("the manager", &fx.manager), ("the teamlead", &fx.teamlead), ("the worker that raised it", &fx.worker)] {
+        let theirs = ok(get(s.port, &path, token))["approval"].clone();
+        let answer = &theirs["answers"][0];
+        assert!(answer.get("said").is_none() && answer["delivery"]["state"] == json!("waiting"), "{who}: {theirs}");
+        let on_card = ok(get(s.port, &format!("/api/messages/{card}"), token))["message"]["record"]["approval"].clone();
+        assert_eq!(on_card, theirs, "{who}: the card");
+    }
+}
+
 // --- a gate's answer (W26, R24) ---
 
 #[test]

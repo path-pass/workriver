@@ -183,7 +183,7 @@ fn the_requests_that_need_the_user_cost_the_same_whatever_the_agents_history() {
                 let mut counts = None;
                 let n = steps(v, || counts = Some(workriver::views::needs::counts(w.n.b, v, w.n.chat, &w.user, &open).map(|k| (k.of_project(&w.project), k.of_intent(&c.t.intent)))));
                 let needs = workriver::views::needs::needs(w.n.b, v, w.n.others, w.n.chat, &w.user, 50)?;
-                let listed: Vec<String> = needs.approvals.iter().map(|p| p.request.approval.id.to_string()).collect();
+                let listed: Vec<String> = needs.approvals.iter().map(|p| p.request.request.approval.id.to_string()).collect();
                 assert!(needs.next.is_none(), "the fixture's unread list fits on one page");
                 let messages = &needs.messages.items;
                 let project = needs.gates.iter().filter(|g| g.project == w.project).count()
@@ -286,7 +286,7 @@ fn a_card_shows_its_request_to_whom_r10_allows_and_to_another_worker_its_kind_an
     };
     for (who, caller) in [("the user", &w.user), ("the worker that raised it", &c.xc), ("the teamlead", &c.t.tl)] {
         let got = parts(caller);
-        assert_eq!(got.approval.map(|a| a.approval.id), Some(id.clone()), "{who}");
+        assert_eq!(got.approval.map(|a| a.request.approval.id), Some(id.clone()), "{who}");
     }
     let other = parts(&c.yc);
     assert_eq!(other.message.record.as_ref().map(|r| (r.kind.as_str(), r.id.as_str())), Some(("approval", id.as_str())), "the card's kind and id");

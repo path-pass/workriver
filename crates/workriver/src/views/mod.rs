@@ -178,8 +178,39 @@ pub fn agents(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, looks: &Looks
 
 /// `approvals/{id}`: R10, the request with its answers and their deliveries' states. Its
 /// whole request (R11) is its own route.
-pub fn approval(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &ApprovalId) -> Result<ApprovalView, Error> {
-    inputs::show_approval(b, view, c, id)
+pub fn approval(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &ApprovalId) -> Result<ApprovalParts, Error> {
+    let request = inputs::show_approval(b, view, c, id)?;
+    approval_parts(b, view, c, request)
+}
+
+/// A request as R10 gives it, and what each of its answers says (section 9) when the caller
+/// may read that (R24, the user's): `said` is in the order of `request.answers`.
+pub struct ApprovalParts {
+    pub request: ApprovalView,
+    pub said: Option<Vec<said::Said>>,
+}
+
+/// R24's part of a request the caller was given by R10: each answer's delivery in section 9's
+/// words, by the one function a message's has (an answer has no place in its agent's line and
+/// is never taken back); `None` for anyone but the user.
+pub fn approval_parts(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, request: ApprovalView) -> Result<ApprovalParts, Error> {
+    match authorize(&c.principal(view)?, Action::ReadReceipt, &Target::none()) {
+        Ok(_) => {}
+        Err(Error::NotAllowed(_)) => return Ok(ApprovalParts { request, said: None }),
+        Err(e) => return Err(e),
+    }
+    let things: Vec<ThingId> = request.answers.iter().map(|(a, _)| a.id.clone()).collect();
+    let rows: BTreeMap<ThingId, delivery::Timed> = delivery::of_things(b, view, &things)?.into_iter().map(|t| (t.row.thing.clone(), t)).collect();
+    let id = &request.approval.id;
+    let agent = agents::agent(b, view, &request.approval.agent)?.ok_or_else(|| Fault::new(FaultKind::Broken, format!("the agent of approval {id} is not here")))?;
+    let said = things
+        .iter()
+        .map(|t| {
+            let row = rows.get(t).ok_or_else(|| Fault::new(FaultKind::Broken, format!("answer {t} of approval {id} has no delivery")))?;
+            said::said(row, None, &agent, false, false)
+        })
+        .collect::<Result<Vec<_>, Fault>>()?;
+    Ok(ApprovalParts { request, said: Some(said) })
 }
 
 /// `approvals/{id}/request`: R11 (the user), the request whole, as its agent's file holds it.
@@ -228,7 +259,7 @@ pub struct MessageParts {
     pub attachments: Vec<Attachment>,
     pub task: Option<TaskParts>,
     pub todo: Option<Todo>,
-    pub approval: Option<ApprovalView>,
+    pub approval: Option<ApprovalParts>,
     pub delivery: Option<said::Said>,
 }
 
@@ -273,7 +304,10 @@ pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, 
                 None => None,
             };
             let approval = match of("approval") {
-                Some(r) => card(&message.id, inputs::show_approval(b, view, c, &ApprovalId::parse(&r.id).map_err(|_| bad(&r.id))?))?,
+                Some(r) => match card(&message.id, inputs::show_approval(b, view, c, &ApprovalId::parse(&r.id).map_err(|_| bad(&r.id))?))? {
+                    Some(request) => Some(approval_parts(b, view, c, request)?),
+                    None => None,
+                },
                 None => None,
             };
             // A message named twice is answered twice, each whole.
