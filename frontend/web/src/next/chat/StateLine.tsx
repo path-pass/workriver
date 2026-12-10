@@ -8,7 +8,7 @@ import * as calls from '../api/calls'
 import { useAct } from '../api/act'
 import { RefusalLine } from '../app/frames'
 import { go } from '../app/route'
-import { useMinute } from './clock'
+import { useMinute } from '../lib/clock'
 import { form, known, LOOK, timed, type Look } from './said'
 import { useChatText } from './text'
 
@@ -46,7 +46,7 @@ function Line({ m, s, quiet }: { m: Message; s: Said; quiet: boolean }) {
   if (s.word === 'not_delivered' && s.beside?.kind === 'place' && since !== undefined) parts.push(waited(since))
   return (
     <div
-      className={cn('flex flex-wrap items-center gap-x-1.5', quiet ? 'text-[11px] text-ink-2' : cn('text-xs', INK[look]))}
+      className={cn('flex flex-wrap items-center gap-x-1.5', quiet ? 'text-2xs text-ink-2' : cn('text-xs', INK[look]))}
       data-state={s.word}
       data-quiet={quiet ? '' : undefined}
       title={since === undefined ? undefined : t(s.word === 'not_delivered' ? 'waiting' : 'begun', { time: when(since) })}

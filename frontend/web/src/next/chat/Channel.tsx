@@ -58,10 +58,13 @@ export function Channel({ of, at, head, agents, outbox }: { of: ChannelOf; at?: 
     )
     reads.current = r
     reader.current = live.open({ kinds: ['chat'], read: life => r.read(life) })
+    // A held message's delivery changes with no new message: its state line is read again.
+    const states = live.open({ kinds: ['deliveries', 'agents'], read: () => r.restate(calls.beginnings) })
     return () => {
       alive = false
       r.close()
       live.closeView(reader.current!)
+      live.closeView(states)
       reader.current = null
     }
   }, [live, of.project, of.intent, of.root, at])

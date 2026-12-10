@@ -8,7 +8,7 @@ import { Refused } from '../api/client'
 import '@/i18n'
 import '@/i18n/next'
 import type { Message, Said } from '../api/types'
-import { useMinute, ticking } from './clock'
+import { useMinute, ticking } from '../lib/clock'
 import { form } from './said'
 import { StateLine } from './StateLine'
 
@@ -120,7 +120,7 @@ describe('where a state line is drawn (7.1)', () => {
     for (const word of ['not_delivered', 'in_progress', 'not_delivered_ended', 'did_not_take_effect', 'cannot_be_confirmed'] as const) {
       const l = line(message(agent, { word, reason: word.endsWith('ended') ? 'turn_ended' : word === 'did_not_take_effect' ? 'refused' : null }))!
       expect(l.quiet, word).toBe(true)
-      expect(l.html).toContain('text-[11px] text-ink-2')
+      expect(l.html).toContain('text-2xs text-ink-2')
     }
     expect(line(message(agent, { word: 'took_effect' }))).toBeNull()
     expect(line(message({ kind: 'system' }, { word: 'took_effect' }))).toBeNull()

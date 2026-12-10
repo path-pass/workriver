@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatPage, Message } from '../api/types'
-import { after, before, forward, start } from './list'
+import { after, before, forward, open, restated, start } from './list'
 
 /** A message `id` at `pos`. */
 function m(id: string, pos: number): Message {
@@ -86,5 +86,22 @@ describe('the names of the ids in the held texts (page.md 3.4)', () => {
     h = after(h, page([at(7)], { names: { a: { kind: 'agent', name: 'w2' } } }))
     expect(h.names).toEqual({ a: { kind: 'agent', name: 'w2' }, b: { kind: 'not_here' } })
     expect(start(page([at(1)])).names).toBeUndefined()
+  })
+})
+
+describe('a held message whose delivery changes (deliveries and agents notices)', () => {
+  const said = (word: NonNullable<Message['delivery']>['word']) => ({ kind: 'message', agent: 'a', word, reason: null, beside: null, since: null, take_back: null }) as const
+  it('only the deliveries that may still change are read again, and only their words change', () => {
+    const a = { ...m('a', 1), delivery: said('not_delivered') }
+    const b = { ...m('b', 2), delivery: said('took_effect') }
+    const c = { ...m('c', 3), delivery: said('in_progress') }
+    const h = start(page([a, b, c, m('d', 4)]))
+    expect(h.items.filter(open).map(x => x.id)).toEqual(['a', 'c'])
+    const now = restated(h, [{ ...a, text: 'changed text', delivery: said('in_progress') }, c])
+    expect(now.items.map(x => x.delivery?.word)).toEqual(['in_progress', 'took_effect', 'in_progress', undefined])
+    expect(now.items[0]!.text).toBe('a')
+    expect(now.first).toBe(h.first)
+    // Nothing changed: the same list.
+    expect(restated(h, [c])).toBe(h)
   })
 })

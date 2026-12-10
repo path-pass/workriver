@@ -84,7 +84,7 @@ export function Counts({ counts }: { counts: Partial<Record<TaskState, number>> 
   const shown = COUNTED.filter(s => (counts[s] ?? 0) > 0)
   if (shown.length === 0) return null
   return (
-    <span className="ml-auto flex-none text-xs text-ink-2 tabular-nums" data-counts="">
+    <span className="ml-auto min-w-0 shrink-[9] truncate text-xs text-ink-2 tabular-nums" data-counts="">
       {shown.map(s => t(`counts.${s}`, { count: counts[s] })).join(' · ')}
     </span>
   )

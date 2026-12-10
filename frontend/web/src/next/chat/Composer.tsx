@@ -357,7 +357,7 @@ function Under({ who, mentioned, unresolved }: { who: string; mentioned: string[
   const { t } = useChatText()
   const names = [...new Set(mentioned)]
   return (
-    <div className="mt-1 space-y-0.5 text-[11px] text-ink-2" data-under="">
+    <div className="mt-1 space-y-0.5 text-2xs text-ink-2" data-under="">
       <p>
         {t('compose.goesTo', { who })}
         {names.length > 0 && t('compose.mentioned', { names: names.join(', '), count: names.length })}

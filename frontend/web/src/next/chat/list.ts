@@ -53,6 +53,22 @@ function named(h: Held, p: ChatPage): Names | undefined {
 }
 
 /** The list with `items`, its first index moved so that the row that was first keeps its index. */
+/** A delivery that may still change: not ended, or one that cannot be confirmed yet (section 9). */
+export const open = (m: Message) => m.delivery !== undefined && (m.delivery.word === 'not_delivered' || m.delivery.word === 'in_progress' || m.delivery.word === 'cannot_be_confirmed')
+
+/** The held messages with `now`'s deliveries (read again by id); the list's order and positions stay. */
+export function restated(h: Held, now: readonly Message[]): Held {
+  const by = new Map(now.map(m => [m.id, m]))
+  let changed = false
+  const items = h.items.map(m => {
+    const n = by.get(m.id)
+    if (n === undefined || JSON.stringify(n.delivery) === JSON.stringify(m.delivery)) return m
+    changed = true
+    return { ...m, delivery: n.delivery }
+  })
+  return changed ? { ...h, items } : h
+}
+
 function put(h: Held, items: Message[]): Held {
   const was = h.items[0]
   const at = was ? items.findIndex(x => x.id === was.id) : 0

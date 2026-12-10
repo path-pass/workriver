@@ -28,7 +28,8 @@ import { Refused, SignedOut, Unreachable } from '../api/client'
 import type { Way } from '../api/calls'
 import { going, type Life } from '../api/live'
 import type { ChatPage } from '../api/types'
-import { after, before, forward, start, type Held } from './list'
+import type { Message } from '../api/types'
+import { after, before, forward, open, restated, start, type Held } from './list'
 
 export interface Deps {
   read(way: Way): Promise<ChatPage>
@@ -111,6 +112,22 @@ export class Reads {
       if (g.held!.end && g.heard) this.deps.again()
     })
     g.on = false
+  }
+
+  /**
+   * The deliveries of the held messages that may still change, read again by id (a notice of
+   * deliveries or of agents: a word, a place in the line, the agent's state beside it). The
+   * answer is used only for the list it was asked of; nothing else of the list changes.
+   */
+  async restate(read: (ids: string[]) => Promise<Message[]>): Promise<void> {
+    const g = this.gen
+    const ids = g?.held?.items.filter(open).map(m => m.id) ?? []
+    if (g == null || ids.length === 0) return
+    const now = await read(ids)
+    if (g === this.gen && g.held !== undefined) {
+      const h = restated(g.held, now)
+      if (h !== g.held) this.set(g, h)
+    }
   }
 
   /** The view closed: nothing on its way is used, and nothing more is read. */

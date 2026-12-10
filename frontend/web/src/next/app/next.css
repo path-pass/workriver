@@ -88,3 +88,9 @@
 .ref-chip .who { transform: scale(0.8); }
 .id-hint { text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; }
 .id-hint:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; border-radius: 2px; }
+
+/* A message's text in lines of whole pixels (presentation.md, Type): the shared compact Markdown
+   has 1.5 at the row's 13 px, half a pixel a line, and the list could not be scrolled to its
+   last pixel. A system message's line is 12 px. */
+[data-message] [data-text] .md.md-sm { line-height: 20px; }
+[data-message][data-author='system'] [data-text] .md.md-sm { line-height: 18px; }
