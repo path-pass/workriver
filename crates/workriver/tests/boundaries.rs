@@ -285,3 +285,122 @@ fn a_delete_is_found_in_any_case_and_spacing_and_prose_is_not_one() {
     }
     assert!(deletes("the rows a deleted from list, undelete from").is_empty());
 }
+
+/// Where the next code's SQL is (services.md U6; code.md 4.1 rule 2): its store package.
+const STORE: &str = "crates/workriver/src/store/";
+
+/// A source split as the compiler reads it: the contents of its string literals (plain, byte
+/// and raw), and its code without them and without comments.
+fn literals_and_code(text: &str) -> (Vec<String>, String) {
+    let (b, n) = (text.as_bytes(), text.len());
+    let (mut strings, mut code, mut i) = (Vec::new(), String::new(), 0);
+    while i < n {
+        if text[i..].starts_with("//") {
+            i += text[i..].find('\n').unwrap_or(n - i);
+        } else if text[i..].starts_with("/*") {
+            i += text[i..].find("*/").map_or(n - i, |k| k + 2);
+        } else if b[i] == b'\'' && i + 2 < n && b[i + 2] == b'\'' {
+            // A character literal, `'"'` among them.
+            i += 3;
+        } else if b[i] == b'r' && text[i + 1..].trim_start_matches('#').starts_with('"') && !(i > 0 && (b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_')) {
+            let hashes = text[i + 1..].len() - text[i + 1..].trim_start_matches('#').len();
+            let start = i + 1 + hashes + 1;
+            let end = text[start..].find(&format!("\"{}", "#".repeat(hashes))).map_or(n, |k| start + k);
+            strings.push(text[start..end].to_string());
+            i = end + 1 + hashes;
+        } else if b[i] == b'"' {
+            let mut j = i + 1;
+            while j < n && b[j] != b'"' {
+                j += if b[j] == b'\\' { 2 } else { 1 };
+            }
+            strings.push(text[i + 1..j.min(n)].to_string());
+            i = j + 1;
+        } else {
+            let c = text[i..].chars().next().unwrap();
+            code.push(c);
+            i += c.len_utf8();
+        }
+    }
+    (strings, code)
+}
+
+/// The words of `s`, lower case, split at anything that is not a letter, a digit or `_`.
+fn words(s: &str) -> Vec<String> {
+    s.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| !w.is_empty()).map(str::to_ascii_lowercase).collect()
+}
+
+/// Whether a string literal holds an SQL statement, in any case and spacing: a verb followed,
+/// in the same literal, by the word that makes it one (`SELECT … FROM`, `INSERT INTO`,
+/// `UPDATE t SET`, `DELETE FROM`, `CREATE TABLE`, `PRAGMA`, …). Prose with a verb alone is
+/// not one; a text that reads like a statement ("select one from the list") is taken for one,
+/// and is said otherwise.
+fn is_statement(literal: &str) -> bool {
+    let w = words(literal);
+    let next = |k: usize, of: &[&str]| w.get(k + 1).is_some_and(|x| of.contains(&x.as_str()));
+    (0..w.len()).any(|k| match w[k].as_str() {
+        "select" => w[k + 1..].iter().any(|x| x == "from"),
+        "insert" => next(k, &["into", "or"]),
+        "update" => w.get(k + 2).is_some_and(|x| x == "set"),
+        "delete" => next(k, &["from"]),
+        "create" => next(k, &["table", "index", "unique", "trigger", "view", "temp", "temporary"]),
+        "alter" => next(k, &["table"]),
+        "drop" => next(k, &["table", "index", "trigger", "view"]),
+        "pragma" | "explain" => k == 0,
+        _ => false,
+    })
+}
+
+/// services.md U6: "All SQL is in one store package: the binary's module tree `store/` ...
+/// No other module or crate holds a line of it." Outside the store, the next code's sources
+/// (not its tests, which look behind the store with any statement) hold no SQL statement in a
+/// string literal and name `rusqlite` in no code. The old system (`server/`, `cli/`,
+/// `runtime/`, workriver-data) and the sidecar's own file (U6 «a») are not the next code's.
+#[test]
+fn no_sql_outside_the_store() {
+    let mut found = Vec::new();
+    for (rel, text) in next_code(&root()) {
+        if rel.split('/').any(|d| d == "tests") || rel.starts_with(STORE) {
+            continue;
+        }
+        let (strings, code) = literals_and_code(&text);
+        found.extend(strings.iter().filter(|s| is_statement(s)).map(|s| format!("{rel}: {s:?}")));
+        if words(&code).iter().any(|w| w == "rusqlite") {
+            found.push(format!("{rel}: names rusqlite"));
+        }
+    }
+    assert!(found.is_empty(), "SQL outside {STORE}:\n{}", found.join("\n"));
+}
+
+#[test]
+fn a_statement_is_found_in_any_case_and_spacing_and_prose_is_not_one() {
+    let statements = [
+        "\"SELECT id FROM agent WHERE role = ?1\"",
+        "\"select\n   count(*)  from message\"",
+        "format!(\"INSERT INTO {t}(id) VALUES (?1)\")",
+        "r#\"UPDATE task SET state = 'done' WHERE id = \"x\"\"#",
+        "\"delete from delivery\"",
+        "c.execute_batch(\"CREATE TABLE IF NOT EXISTS action(id TEXT)\")",
+        "\"PRAGMA journal_mode = WAL\"",
+        "\"EXPLAIN QUERY PLAN SELECT 1\"",
+        "b\"ALTER TABLE x ADD COLUMN y\"",
+    ];
+    for text in statements {
+        let (strings, _) = literals_and_code(text);
+        assert_eq!(strings.iter().filter(|s| is_statement(s)).count(), 1, "{text}");
+    }
+    let prose = [
+        "\"select the one you want\"",
+        "\"the update was not set\"",
+        "\"insert the text into the card\"",
+        "\"create a table of the rows\"",
+        "// SELECT id FROM agent\nlet x = 1;",
+        "/* INSERT INTO t */ let x = '\"';",
+        "\"drop the tables, then explain\"",
+    ];
+    for text in prose {
+        let (strings, _) = literals_and_code(text);
+        assert!(!strings.iter().any(|s| is_statement(s)), "{text}");
+    }
+    let (_, code) = literals_and_code("use rusqlite::Connection; // rusqlite\nlet s = \"rusqlite\";");
+    assert_eq!(words(&code).iter().filter(|w| *w == "rusqlite").count(), 1);
+}
