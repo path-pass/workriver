@@ -3,7 +3,7 @@ import { Refused } from '../api/client'
 import type { Way } from '../api/calls'
 import { ALWAYS, Stopped, type Life } from '../api/live'
 import type { ChatPage, Message } from '../api/types'
-import type { Held } from './list'
+import { forward, type Held } from './list'
 import { Reads } from './reads'
 
 function m(id: string, pos: number): Message {
@@ -194,7 +194,7 @@ describe("a conversation's reads (page.md 21.2 rule 4)", () => {
     expect(s.asked.slice(1)).toEqual([{ after: 'u1' }, { after: 'n2' }, { after: 'n3' }])
     expect(s.byIds).toEqual([['a']])
     expect(ids(c.last().held)).toEqual(['a', 'b', 'c', 'd'])
-    expect(c.last().held).toMatchObject({ upto: 'u4', end: true })
+    expect([forward(c.last().held!), c.last().held!.end]).toEqual(['u4', true])
   })
 
   it('stops between two pages when its view hid, and goes on from the upto it holds', async () => {
@@ -243,6 +243,60 @@ describe("a conversation's reads (page.md 21.2 rule 4)", () => {
     expect(ids(c.last().held)).toEqual(['b', 'c'])
     void c.r.older('b')
     expect(s.asked).toHaveLength(2)
+  })
+
+  it('pages dropped are read again from the position their neighbour gave; a list kept short of the newest goes on from its bottom', async () => {
+    const s = service()
+    const c = reads(s)
+    void c.r.read(ALWAYS)
+    await s.answer(page(['e'], { older: 'b5', upto: 'f5' }))
+    void c.r.older('e')
+    await s.answer(page(['d'], { older: 'b4', newer: 'f4', upto: 'f4' }))
+    void c.r.older('d')
+    await s.answer(page(['c'], { older: 'b3', newer: 'f3', upto: 'f3' }))
+    expect(ids(c.last().held)).toEqual(['c', 'd', 'e'])
+    // The bottom page dropped: the list no longer reaches the newest.
+    c.r.keep('c', 0, 1)
+    expect(ids(c.last().held)).toEqual(['c', 'd'])
+    expect(c.last().held!.end).toBe(false)
+    // A notice is kept, not read; the bottom is read again from the position d gave.
+    void c.r.read(ALWAYS)
+    void c.r.onward('d')
+    expect(s.asked.at(-1)).toEqual({ after: 'f4' })
+    await s.answer(page(['e'], { older: 'b5', upto: 'f5' }))
+    expect(c.last().held!.end).toBe(true)
+    // What was heard is read now: catching up from e's position.
+    expect(s.asked.at(-1)).toEqual({ after: 'f5' })
+    // The top page dropped: back from the position d gave.
+    c.r.keep('c', 1, 2)
+    void c.r.older('d')
+    expect(s.asked.at(-1)).toEqual({ before: 'b4' })
+  })
+
+  it('a keep of a list drawn before the last page came drops nothing', async () => {
+    const s = service()
+    const c = reads(s)
+    void c.r.read(ALWAYS)
+    await s.answer(page(['b'], { older: 'o1', upto: 'u1' }))
+    void c.r.older('b')
+    await s.answer(page(['a']))
+    const before = c.seen.length
+    c.r.keep('b', 1, 1)
+    expect(c.seen.length).toBe(before)
+  })
+
+  it('while paused no page is read either way', async () => {
+    const s = service()
+    const c = reads(s, 'm')
+    void c.r.read(ALWAYS)
+    await s.answer(page(['m'], { older: 'o1', newer: 'n1', upto: 'n1' }))
+    c.r.pause(true)
+    void c.r.older('m')
+    void c.r.onward('m')
+    expect(s.asked).toHaveLength(1)
+    c.r.pause(false)
+    void c.r.older('m')
+    expect(s.asked.at(-1)).toEqual({ before: 'o1' })
   })
 
   it('an ask made of a list drawn before the last page came reads nothing', async () => {

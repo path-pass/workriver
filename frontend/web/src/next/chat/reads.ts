@@ -16,6 +16,10 @@
 // - **Up**: one page back from `older`, when the list draws a row near its top.
 // - **On**: one page forward, when a list that does not reach the newest draws a row near its
 //   bottom.
+// - **Kept**: the list says which of its pages it keeps (`keep`: those the view meets and one
+//   each side); the others are dropped, and read again on the way back to them from the
+//   position their neighbour gave (list.ts). While it keeps more than that for the focus or a
+//   selection (`pause`), no page is read either way.
 //
 // Every forward read starts at the position the service gave for going that way (`newer`
 // while more remains, else `upto`: list.ts `forward`), never at another field taken to be
@@ -34,7 +38,7 @@ import { Refused, SignedOut, Unreachable } from '../api/client'
 import type { Way } from '../api/calls'
 import { going, type Life } from '../api/live'
 import type { ChatPage, Message } from '../api/types'
-import { after, before, forward, reread, start, type Held } from './list'
+import { after, before, forward, keep, older, reread, start, type Held } from './list'
 
 export interface Deps {
   read(way: Way): Promise<ChatPage>
@@ -55,6 +59,8 @@ class Gen {
   on = false
   /** A notice came while the list did not reach the newest: read once it does. */
   heard = false
+  /** No page is read either way (`pause`). */
+  paused = false
   /** The ids of the rows the list draws (`drawn`). */
   drawn: readonly string[] = []
   constructor(readonly n: number) {}
@@ -114,13 +120,28 @@ export class Reads {
     if (this.gen !== null) this.gen.drawn = ids
   }
 
+  /** The list keeps its pages `from` to `to` (indexes in its pages), when it is the list that starts at `first`. */
+  keep(first: string, from: number, to: number): void {
+    const g = this.gen
+    const h = g?.held
+    if (g == null || h === undefined || h.items[0]?.id !== first) return
+    const k = keep(h, from, to)
+    if (k !== h) this.set(g, k)
+  }
+
+  /** No page is read either way while `on`. */
+  pause(on: boolean): void {
+    if (this.gen !== null) this.gen.paused = on
+  }
+
   /** One page back from the top of the list that starts at `first`, when there is one and none is on its way. */
   async older(first: string): Promise<void> {
     const g = this.gen
     const h = g?.held
-    if (g == null || h?.older === undefined || g.up || h.items[0]?.id !== first) return
+    const from = h === undefined ? undefined : older(h)
+    if (g == null || from === undefined || g.up || g.paused || h!.items[0]?.id !== first) return
     g.up = true
-    await this.ask(g, () => this.deps.read({ before: h.older! }), p => this.set(g, before(g.held!, p)))
+    await this.ask(g, () => this.deps.read({ before: from }), p => this.set(g, before(g.held!, p)))
     g.up = false
   }
 
@@ -128,7 +149,7 @@ export class Reads {
   async onward(last: string): Promise<void> {
     const g = this.gen
     const h = g?.held
-    if (g == null || h === undefined || h.end || g.on || h.items[h.items.length - 1]?.id !== last) return
+    if (g == null || h === undefined || h.end || g.on || g.paused || h.items[h.items.length - 1]?.id !== last) return
     g.on = true
     await this.ask(g, () => this.deps.read({ after: forward(h) }), p => {
       this.set(g, after(g.held!, p))
