@@ -334,7 +334,6 @@ pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, 
             author.into_iter().chain(intent)
         })
         .collect();
-    let names = names::of_texts(b, view, c, messages.iter().map(|m| m.text.as_str()).chain(also.iter().map(String::as_str)))?;
     let said = deliveries(b, view, c, &messages)?;
     let failed = failures(b, view, c, &messages)?;
     let files = files::of_messages(b, view, &messages.iter().map(|m| m.id.clone()).collect::<Vec<_>>())?;
@@ -371,7 +370,12 @@ pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, 
             let attachments = files.get(&message.id).cloned().unwrap_or_default();
             Ok(MessageParts { message, attachments, task, finding, todo, approval, delivery, failed })
         })
-        .collect::<Result<_, Error>>()?;
+        .collect::<Result<Vec<_>, Error>>()?;
+    // And the texts a card draws from its record by the Markdown renderer: a gate's text (its
+    // message says only that it waits; a finding's message is the finding's text).
+    let gate = |p: &MessageParts| p.message.record.as_ref().is_some_and(|r| matches!(work::TaskPost::of(&r.kind), Some(work::TaskPost::Gate)));
+    let drawn = items.iter().filter(|p| gate(p)).filter_map(|p| p.task.as_ref().map(|t| t.detail.task.text.as_str()));
+    let names = names::of_texts(b, view, c, items.iter().map(|p| p.message.text.as_str()).chain(drawn).chain(also.iter().map(String::as_str)))?;
     Ok(Messages { items, names })
 }
 

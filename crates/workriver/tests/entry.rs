@@ -3651,6 +3651,34 @@ fn a_task_s_card_names_its_event_and_a_finding_s_card_carries_the_finding() {
     assert_eq!(kinds(&gate), [("task".into(), id(&gate)), ("gate".into(), id(&gate)), ("gate_answered".into(), id(&gate))]);
 }
 
+/// The names of a page of messages cover the texts its cards draw from their records, besides
+/// the messages' own: a gate's text, which its card draws by the Markdown renderer (chips by
+/// these names), while its message says only "A gate waits for you.". (A finding's card's
+/// message is the finding's text, named with the messages'.)
+#[test]
+fn the_names_of_a_page_cover_the_texts_its_cards_draw_from_their_records() {
+    let w = World::new();
+    let team = w.team("first");
+    let other = w.team("second");
+    let gate = w.work().add_task(&team.tl, &team.intent, &NewTask { text: format!("try it after {} is merged", other.intent), ..new_task(Kind::Gate, "try it") }).unwrap();
+    assert!(w.work().make_gate_wait(&gate).unwrap());
+    let root = w.n.b.read(|v| views::task(w.n.b, v, w.n.others, &w.user, &gate)).unwrap().detail.task.thread_root;
+    let place = workriver_chat::Place::thread(workriver_chat::Channel::Intent(team.intent.clone()), root);
+    let page = w
+        .n
+        .b
+        .read(|v| {
+            let scope = workriver::access::chat::scope(&w.user.principal(v)?)?;
+            let page = w.n.chat.read(v, &scope, place.clone(), None, 50).unwrap();
+            views::messages(w.n.b, v, w.n.others, &w.user, page.messages)
+        })
+        .unwrap();
+    let id = other.intent.as_str();
+    assert!(page.items.iter().any(|m| m.task.as_ref().is_some_and(|t| t.detail.task.text.contains(id))), "the gate's card carries its text");
+    assert!(page.items.iter().all(|m| !m.message.text.contains(id)), "no message's own text holds it");
+    assert!(page.names.unwrap().contains_key(id), "the gate's text is named");
+}
+
 /// What became of a message the user sent to an agent (R24, page.md section 9) is part of the
 /// message for the user alone: the word, beside a waiting message its place among those that
 /// wait (behind the one in progress), "take back" on a waiting one and "asked" once asked; in
