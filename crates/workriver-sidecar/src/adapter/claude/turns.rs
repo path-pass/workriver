@@ -59,6 +59,7 @@ enum Ended {
     },
     #[serde(rename = "error_during_execution")]
     Execution {
+        is_error: bool,
         errors: Vec<String>,
         #[serde(flatten)]
         spent: Spent,
@@ -112,9 +113,8 @@ impl Claude {
     }
 
     /// `result` ends the open turn: `Interrupted` when it ends `error_during_execution` after
-    /// an interrupt of ours; `Failed` when it is marked an error (or ends
-    /// `error_during_execution` with no interrupt of ours), its words a shown notice (4.5);
-    /// else `Completed`. The words are the result's alone: its `errors`, else its `result`. In
+    /// an interrupt of ours; else `Failed` when it is marked an error (`is_error`), its words a
+    /// shown notice (4.5); else `Completed`. The words are the result's alone: its `errors`, else its `result`. In
     /// every failed turn measured the result holds them: `s6`'s four errors and `p5` in
     /// `result`, the same text as the CLI's error frame before it; `sa` in `errors`. Its usage
     /// as it came. With no turn open it says nothing.
@@ -123,7 +123,7 @@ impl Claude {
         let Some(turn) = self.turns.open.take() else { return Vec::new() };
         let (how, words, spent) = match ended {
             Ended::Execution { spent, .. } if turn.interrupted => (HarnessEnd::Interrupted, String::new(), spent),
-            Ended::Execution { errors, spent } => (HarnessEnd::Failed, errors.join("\n"), spent),
+            Ended::Execution { is_error, errors, spent } => (if is_error { HarnessEnd::Failed } else { HarnessEnd::Completed }, errors.join("\n"), spent),
             Ended::Success { is_error, result, errors, spent } => {
                 let errors = errors.unwrap_or_default();
                 let how = if is_error { HarnessEnd::Failed } else { HarnessEnd::Completed };

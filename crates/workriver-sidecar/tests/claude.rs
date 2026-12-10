@@ -339,6 +339,29 @@ fn a_stop_before_the_model_replies_interrupts_the_turn() {
     assert!(x.notices().is_empty(), "an interrupted turn is no failure");
 }
 
+/// No prompt of ours waits in the CLI's queue when an interrupt is written (5B.1, the stop):
+/// a second message given while a turn runs is not written; the stop's interrupt is written
+/// while it runs; the second is written only once the turn's `result` is read. Red: a second
+/// prompt written before the result (an interrupt would then meet it queued).
+#[test]
+fn the_next_prompt_waits_for_the_result_and_never_meets_an_interrupt() {
+    let mut x = rig(launch(None, None, None));
+    x.up();
+    x.prompt("p1", "first");
+    x.begins();
+    x.r.give(vec![workriver_sidecar::testing::prompt("p2", 2, "second")]);
+    x.r.give(vec![workriver_sidecar::testing::stop("s1", 1, 1)]);
+    assert_eq!(x.controls("interrupt").len(), 1, "the interrupt written while the turn runs");
+    assert_eq!(x.prompts().len(), 1, "the second not written while the turn runs");
+    x.line(result("success", false, json!(null)));
+    let prompts = x.prompts();
+    assert_eq!(prompts.len(), 2, "the second written after the result");
+    assert_eq!(prompts[1]["message"]["content"], "second");
+    let writes = x.writes();
+    let at = |f: &dyn Fn(&Value) -> bool| writes.iter().position(|v| f(v)).unwrap();
+    assert!(at(&|v| v["type"] == "control_request" && v["request"]["subtype"] == "interrupt") < at(&|v| v["type"] == "user" && v["message"]["content"] == "second"));
+}
+
 /// A `result` marked an error is a failed turn, its `errors` a shown notice (4.5; 5A.3 row 6:
 /// `success` with `is_error`, as `auto` unable to check an action gave). The message took
 /// effect at its output all the same. Red: a turn marked an error taken as completed, or its
@@ -373,9 +396,10 @@ fn a_result_with_no_turn_open_says_nothing() {
 
 /// A `result` is read by the fields the vendor's schema requires of its subtype (`subtype`,
 /// `is_error`, `usage`, `modelUsage`, `total_cost_usd`; `result` of a success, `errors` of an
-/// error): one without them, or of a subtype no case showed, is an `other` row and ends
-/// nothing; the turn's genuine `result` after it ends it. Red: a frame of `type: "result"` alone
-/// ending the turn as completed.
+/// error): one without them (`is_error` missing, or not a boolean), or of a subtype no case
+/// showed, is an `other` row and ends nothing; the turn's genuine `result` after it ends it.
+/// Red: a frame of `type: "result"` alone ending the turn as completed; an
+/// `error_during_execution` with no boolean `is_error` ending it as failed.
 #[test]
 fn a_result_that_does_not_decode_ends_nothing() {
     let mut x = rig(launch(None, None, None));
@@ -384,10 +408,14 @@ fn a_result_that_does_not_decode_ends_nothing() {
     x.begins();
     let bare = json!({"type": "result"});
     let unshown = json!({"type": "result", "subtype": "error_max_turns", "is_error": true, "errors": [], "usage": {}, "modelUsage": {}, "total_cost_usd": 0});
-    x.line(bare.clone());
-    x.line(unshown.clone());
+    let no_flag = json!({"type": "result", "subtype": "error_during_execution", "errors": [], "usage": {}, "modelUsage": {}, "total_cost_usd": 0});
+    let text_flag = json!({"type": "result", "subtype": "error_during_execution", "is_error": "true", "errors": [], "usage": {}, "modelUsage": {}, "total_cost_usd": 0});
+    let frames = [bare, unshown, no_flag, text_flag];
+    for f in &frames {
+        x.line(f.clone());
+    }
     assert!(x.turn_rows().is_empty());
-    assert_eq!(x.rows("other").into_iter().map(|r| r.body["native"].clone()).collect::<Vec<_>>(), vec![bare, unshown]);
+    assert_eq!(x.rows("other").into_iter().map(|r| r.body["native"].clone()).collect::<Vec<_>>(), frames);
     x.line(result("success", false, json!(null)));
     assert_eq!(x.turn_rows().pop().unwrap()["how"], "finished");
 }
