@@ -26,20 +26,9 @@ const ja: OneForm<typeof en> = {
   manager: 'Manager',
   agent: {
     none: '動いている manager はありません',
-    closed: '終了済み',
-    starts: '起動 {{n}} 回',
-    starting: '起動中',
-    lost: '{{since}} から応答なし',
-    stopped: '停止',
-    stoppedWhy: '停止：{{why}}',
     beside: '；{{fact}}',
-    quota: '{{since}} からクォータ待ち',
-    signIn: '{{since}} からサインイン期限切れ',
-    blocked: 'あなたを待っています',
-    working: '作業中',
-    workingTurn: '作業中、{{turn}} ターン目',
-    idle: '{{since}} から待機中',
   },
+
   intent: { draft: '下書き', delegated: '委任済み', done: '完了', abandoned: '放棄' },
   acts: {
     edit: '編集…',

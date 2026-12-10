@@ -1,7 +1,6 @@
-// What a line says of an agent or an intent, from its row (page.md 5.3's table; README 5.2's
-// table), as a key of the projects' dictionary and its values: the words are the
-// dictionaries'. Only the rows the record itself gives are here: the rest need parts no
-// answer carries yet (sources.ts).
+// What a line says of an intent, from its row (README 5.2's table), as a key of the projects'
+// dictionary and its values: the words are the dictionaries'. An agent's line is
+// agents/line.ts's (page.md 5.3).
 import type { Agent, Intent, Team } from '../api/types'
 
 /** The colour role of a line's state: a state's colour, or none. Violet only where the user acts. */
@@ -11,38 +10,6 @@ export interface Said {
   key: string
   values?: Record<string, string | number>
   tone: Tone
-}
-
-/** A manager's or a teamlead's line state (5.3, the rows its row gives): the first that holds. */
-export function agentLine(a: Agent | null): Said {
-  if (!a) return { key: 'agent.none', tone: 'neutral' }
-  switch (a.state) {
-    case 'closed':
-      // Start 0, a role's row never started: no state word, only its count of starts
-      // (page.md 5.3 row 6; decision 186).
-      if (a.generation === 0) return { key: 'agent.starts', values: { n: 0 }, tone: 'neutral' }
-      // absent-part: who closed it, "closed by you / by its teamlead / by workriver" (GET /api/agents, R12; A4)
-      return { key: 'agent.closed', tone: 'neutral' }
-    case 'starting':
-      return { key: 'agent.starting', tone: 'amber' }
-    case 'lost':
-      return { key: 'agent.lost', values: { since: a.state_since_ms }, tone: 'hold' }
-    case 'stopped':
-      return a.start_error ? { key: 'agent.stoppedWhy', values: { why: a.start_error }, tone: 'neutral' } : { key: 'agent.stopped', tone: 'neutral' }
-    case 'blocked':
-      return { key: 'agent.blocked', tone: 'you' }
-    case 'working':
-      return a.turn !== null ? { key: 'agent.workingTurn', values: { turn: a.turn }, tone: 'amber' } : { key: 'agent.working', tone: 'amber' }
-    case 'idle':
-      return { key: 'agent.idle', values: { since: a.state_since_ms }, tone: 'neutral' }
-  }
-}
-
-/** What is shown beside the state (page.md 5.3 rows 12, 12a): that its harness cannot be used now, why and since when. */
-export function agentFact(a: Agent | null): Said | null {
-  if (!a?.unusable_reason || a.unusable_since_ms === null) return null
-  const values = { since: a.unusable_since_ms }
-  return a.unusable_reason === 'quota' ? { key: 'agent.quota', values, tone: 'neutral' } : { key: 'agent.signIn', values, tone: 'you' }
 }
 
 /** Whether a manager's line offers "start again" (W6): it is closed or stopped, or there is none. */

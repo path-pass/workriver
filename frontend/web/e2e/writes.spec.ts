@@ -65,7 +65,7 @@ test("W6: start the manager again; the service's refusal is shown in place", asy
   // stopped: the page is told its manager stopped, and the service refuses the start.
   await page.route('**/api/agents?*', r =>
     rewrite(r, body => {
-      for (const a of body.items) if (a.role === 'manager') Object.assign(a, { state: 'stopped', start_error: 'made up' })
+      for (const a of body.items) if (a.role === 'manager') Object.assign(a, { state: 'stopped', start_error: 'made up', situation: { row: 11 } })
     }),
   )
   // The daemon has brought the manager back (idle) before the page asks: the service refuses.

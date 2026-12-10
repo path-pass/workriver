@@ -1,0 +1,148 @@
+// An agent's line (page.md 5.3): what it says, in which colour, and the user's actions on it,
+// by the row of 5.3's table the service decided (`situation.row`); the page maps the row to
+// words and decides no row again. Beside any row: that its harness cannot be used (5.3 rows 12,
+// 12a: the state as last stated, the reason beside it, decided by the user 2026-12-09). Under
+// any row: what waits for it, the user's stops and closes, its previous run's leftovers.
+// Words are keys of the `next.agents` dictionary; a time value is milliseconds, written out
+// where it is drawn.
+import type { Agent, Order, TeamState } from '../api/types'
+import type { Tone } from '../projects/words'
+
+export interface Words {
+  key: string
+  values?: Record<string, string | number>
+}
+
+/** The user's actions on a line: stop the turn, close, start again, end its processes (rows 1 to 3), end these (row 5). */
+export type Act = 'stop' | 'close' | 'startAgain' | 'endIts' | 'endThese'
+
+export interface Line {
+  /** The state in words; none for a role never started (start number 0: decision 186). */
+  says: Words | null
+  tone: Tone
+  acts: Act[]
+  /** A sentence where a worker has no button (rows 6 and 11). */
+  note: Words | null
+  /** The close that is closing it (row 4), as the user's orders give it. */
+  closing: Order | null
+}
+
+/** Who closed it, for row 6: the agent's name when an agent did. */
+export type NameOf = (agent: string) => string
+
+/** Whether a teamlead may be started again (W13): its team neither finished nor stopped. */
+const teamAllows = (team: TeamState | null | undefined) => team !== 'finished' && team !== 'stopped'
+
+/** The line of `a` (5.3's first table), its team's state for a teamlead's "start again". */
+export function line(a: Agent, team: TeamState | null | undefined, nameOf: NameOf): Line {
+  const s = a.situation
+  const base = { note: null, closing: null }
+  const startAgain = (): Act[] => (a.role === 'teamlead' && teamAllows(team) ? ['startAgain'] : [])
+  switch (s.row) {
+    case 1:
+      return { ...base, says: { key: 'row.closeUnanswered' }, tone: 'hold', acts: ['endIts'] }
+    case 2:
+      return { ...base, says: { key: 'row.closeHarnessRuns' }, tone: 'hold', acts: ['endIts'] }
+    case 3:
+      return { ...base, says: { key: 'row.closeNotUp' }, tone: 'hold', acts: ['endIts'] }
+    case 4:
+      return {
+        ...base,
+        says: { key: a.state === 'starting' ? 'row.closingWhenStarted' : 'row.closing' },
+        tone: 'amber',
+        acts: [],
+        closing: a.orders?.find(o => o.kind === 'close') ?? null,
+      }
+    case 5:
+      return { ...base, says: { key: 'row.closedRunning', values: { count: s.running } }, tone: 'hold', acts: ['endThese'] }
+    case 6: {
+      const note = a.role === 'worker' ? { key: 'note.staysClosed' } : null
+      const acts = a.role === 'worker' ? [] : startAgain()
+      if (s.by === null) return { ...base, says: null, tone: 'neutral', acts, note }
+      const says =
+        s.by.kind === 'user'
+          ? { key: 'row.closedByYou' }
+          : s.by.kind === 'workriver'
+            ? { key: 'row.closedByWorkriver' }
+            : a.role === 'worker'
+              ? { key: 'row.closedByLead' }
+              : { key: 'row.closedBy', values: { who: nameOf(s.by.agent) } }
+      return { ...base, says, tone: 'neutral', acts, note }
+    }
+    case 7:
+      return { ...base, says: { key: 'row.starting' }, tone: 'amber', acts: ['close'] }
+    case 8:
+      return { ...base, says: { key: 'row.unanswered' }, tone: 'hold', acts: ['close'] }
+    case 9:
+      return { ...base, says: { key: 'row.harnessRuns' }, tone: 'hold', acts: ['close'] }
+    case 10:
+      return { ...base, says: { key: 'row.lost', values: { since: a.state_since_ms } }, tone: 'hold', acts: ['close'] }
+    case 11:
+      return {
+        ...base,
+        says: a.start_error ? { key: 'row.stoppedWhy', values: { why: a.start_error } } : { key: 'row.stopped' },
+        tone: 'neutral',
+        acts: [...(a.role === 'worker' ? [] : startAgain()), 'close'],
+        note: a.role === 'worker' ? { key: 'note.leadCanResume' } : null,
+      }
+    case 13:
+      return { ...base, says: { key: 'row.blocked' }, tone: 'you', acts: stoppable(a, ['stop', 'close']) }
+    case 14:
+      return { ...base, says: a.turn !== null ? { key: 'row.workingTurn', values: { turn: a.turn } } : { key: 'row.working' }, tone: 'amber', acts: stoppable(a, ['stop', 'close']) }
+    case 15:
+      return { ...base, says: { key: 'row.idle', values: { since: a.state_since_ms } }, tone: 'neutral', acts: ['close'] }
+  }
+}
+
+/** A stop names the turn the line showed: none without one. */
+function stoppable(a: Agent, acts: Act[]): Act[] {
+  return a.turn === null ? acts.filter(x => x !== 'stop') : acts
+}
+
+/** Beside the state: that its harness cannot be used, why and since when (rows 12, 12a). */
+export function unusable(a: Agent): (Words & { tone: Tone }) | null {
+  if (a.unusable_reason === null || a.unusable_since_ms === null) return null
+  const values = { since: a.unusable_since_ms }
+  return a.unusable_reason === 'quota' ? { key: 'beside.quota', values, tone: 'neutral' } : { key: 'beside.signIn', values, tone: 'you' }
+}
+
+/** How long a begun message may stay unconfirmed before the line hints "may be stuck" (decision 149: the manager's estimate). */
+export const STUCK_AFTER_MS = 30_000
+
+/** What waits for it, under the line (5.3's second table): the message it is held at, and how many wait. */
+export interface Held {
+  message: string
+  /** When it was begun, in milliseconds. */
+  since: number
+  /** How many wait behind it. */
+  behind: number
+}
+
+export function held(a: Agent): Held | null {
+  const h = a.waits?.held
+  if (!h || h.since === null) return null
+  return { message: h.message, since: Date.parse(h.since), behind: a.waits!.waiting }
+}
+
+/** How many wait for it, when it is not held (a held line says how many wait behind it). */
+export function waitingCount(a: Agent): number {
+  return a.waits?.waiting ?? 0
+}
+
+/** What the role says: teamlead, worker, blind worker. */
+export function roleKey(a: Agent): string {
+  return a.blind !== null ? 'role.blind' : `role.${a.role}`
+}
+
+/** The list's order: the teamlead first, then the workers by name. */
+export function listed(agents: Agent[]): Agent[] {
+  const rank = (a: Agent) => (a.role === 'worker' ? 1 : 0)
+  return [...agents].sort((x, y) => rank(x) - rank(y) || x.name.localeCompare(y.name) || x.id.localeCompare(y.id))
+}
+
+/** An order's words (section 9): its reason's where it ended with one, else its word, by its kind where it took effect (a stop "stop sent", a close "closed"). */
+export function orderWords(o: Order): { reason: string | null; word: string } {
+  const word = o.word === 'took_effect' ? `order.${o.kind === 'stop' ? 'stopped' : 'closed'}.took_effect` : `order.word.${o.word}`
+  const ended = o.word === 'not_delivered_ended' || o.word === 'did_not_take_effect'
+  return { reason: ended && o.reason ? `order.reason.${o.reason}` : null, word }
+}

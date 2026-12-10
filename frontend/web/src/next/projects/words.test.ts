@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Agent, Intent, Team } from '../api/types'
-import { actsOf, agentFact, agentLine, managerStartable, rankFor, stateAct } from './words'
+import { actsOf, managerStartable, rankFor, stateAct } from './words'
 
 const agent = (state: Agent['state'], more: Partial<Agent> = {}): Agent => ({
   id: 'a', machine: 'm', project: 'p', intent: null, role: 'manager', name: 'mgr', harness: 'codex', model: null, generation: 2, turn: null,
@@ -13,24 +13,7 @@ const intent = (state: Intent['state'], more: Partial<Intent> = {}): Intent => (
 })
 const team = (state: Team['state']): Team => ({ id: 't', intent: 'i', machine: 'm', state, lead: 'a', tried: 1, fail_reason: null, handoff: null })
 
-describe('a line from its row (page.md 5.3)', () => {
-  it('says each state the row gives, in its colour; violet only where the user acts', () => {
-    expect(agentLine(agent('working', { turn: 7 }))).toEqual({ key: 'agent.workingTurn', values: { turn: 7 }, tone: 'amber' })
-    expect(agentLine(agent('blocked')).tone).toBe('you')
-    expect(agentLine(agent('lost')).tone).toBe('hold')
-    expect(agentLine(agent('stopped', { start_error: 'no binary' }))).toEqual({ key: 'agent.stoppedWhy', values: { why: 'no binary' }, tone: 'neutral' })
-    expect(agentLine(agent('idle')).tone).toBe('neutral')
-    expect(agentLine(null).key).toBe('agent.none')
-    // A harness that cannot be used is a fact beside the state, not a state (rows 12, 12a).
-    expect(agentLine(agent('idle', { unusable_reason: 'quota', unusable_since_ms: 500 })).key).toBe('agent.idle')
-    expect(agentFact(agent('idle', { unusable_reason: 'quota', unusable_since_ms: 500 }))).toEqual({ key: 'agent.quota', values: { since: 500 }, tone: 'neutral' })
-    expect(agentFact(agent('working', { unusable_reason: 'sign_in', unusable_since_ms: 500 }))).toEqual({ key: 'agent.signIn', values: { since: 500 }, tone: 'you' })
-    expect(agentFact(agent('idle'))).toBeNull()
-    // A role's row never started: closed at start 0, and no state word, only the 0.
-    expect(agentLine(agent('closed', { generation: 0, harness: null, machine: null, started_by: null }))).toEqual({ key: 'agent.starts', values: { n: 0 }, tone: 'neutral' })
-    expect(agentLine(agent('closed')).key).toBe('agent.closed')
-  })
-
+describe('a manager line (page.md 4)', () => {
   it('a manager is started again when closed or stopped, or when there is none (W6)', () => {
     expect(managerStartable(null)).toBe(true)
     expect(managerStartable(agent('closed'))).toBe(true)
