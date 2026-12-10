@@ -490,18 +490,27 @@ everywhere (section 3.4).
 
 The present code view, reused for a line:
 
-- **A line picker** at the top: the intent's lines that name a repository, each by its
-  branch and repository ("feat/offline-ui · app"). A line with no
-  repository is not in the picker; an intent with none says "no line of this intent
+- **A line picker** at the top: the intent's lines that name a repository and a branch, in
+  the line key's order, each by its branch and repository ("feat/offline-ui · app"), a
+  closed or dropped one with its state after it; the first open one is shown first. A line
+  with no repository is not in the picker; an intent with none says "no line of this intent
   produces code".
 - **What is shown**: the line's change against its base (`base...head`, as today's unit
   change), or one commit of the line (a commit picker: "the whole line" or each commit,
   newest first). The file tree of changed files on the left ("only show changed" always
   on: the whole repository's tree is not readable in N4), the diff on the right, as
   today: the tree toggles, is filtered, sticks while the diff scrolls. The picked file is
-  drawn with the ink mark (section 4), not in violet as today.
-- **Read when shown** (R17), never on a change notice by itself: a "newer commits"
-  line appears when the line's head moved, and reads on a click.
+  drawn with the ink mark (section 4), not in violet as today. The diff is one windowed
+  list of rows of one height (a file's head, a mode it changed or why it has no lines, git's
+  hunk heads, each line with its old and new numbers), never wrapped: **a long line scrolls
+  the diff sideways**, the list as wide as its widest line. A file not read yet, picked in
+  the tree, is read up to a page at a time; the next page is read as the list nears its end.
+  Every text of the repository (names, subjects, lines) is drawn as text nodes through
+  `visible`.
+- **Read when shown** (R17), never on a change notice, on the stream's return or by a
+  timer: the bar says when the reading was made ("read 14:02") and "read again" reads it
+  afresh. (A "newer commits" line instead, which would need the line's head known without
+  git, is the user's open choice.)
 - **Picked lines** (a drag over the diff's lines, or Shift+click), framed with the ink
   mark (section 4). The user's input on the
   third draft: «代码的已选中做成只有选中的时候出来的悬浮按钮». There is no fixed bar: **while lines

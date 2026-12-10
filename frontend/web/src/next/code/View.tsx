@@ -1,0 +1,138 @@
+// The middle's "code" of an intent (page.md 5.2): a line picker and a commit picker at the
+// top, the tree of changed files on the left, the diff beside it. The lines are the intent
+// read's (the middle's one read, handed down as to the flow and the agents); a line's code is
+// read when it is shown and on "read again" alone (reading.ts), never on a notice. The line and
+// the commit picked are the view's, not the address's (3.3 names neither).
+import { useEffect, useRef, useState } from 'react'
+import { PanelLeft } from 'lucide-react'
+import type { VirtuosoHandle } from 'react-virtuoso'
+import { cn } from '@/lib/utils'
+import { recall, remember } from '@/lib/storage'
+import { visible } from '@/content/visible'
+import { Button } from '@/ui/primitives/button'
+import * as calls from '../api/calls'
+import type { IntentParts, Line, LineCommit } from '../api/types'
+import { useLive } from '../api/useLive'
+import type { Address } from '../app/address'
+import { FailedRead, Placeholder } from '../app/frames'
+import { DiffList } from './DiffList'
+import { useReading } from './reading'
+import { useCodeText } from './text'
+import { FileTree } from './FileTree'
+
+type IntentAddress = Extract<Address, { kind: 'intent' }>
+
+const TREE = 'workriver.next.code.tree'
+const SELECT = 'h-7 max-w-[22rem] min-w-0 truncate rounded-sm border border-line bg-surface px-1.5 text-xs text-ink'
+
+/** The lines that produce code: those that name a repository and a branch, in the line key's order. */
+export const codeLines = (parts: IntentParts) => (parts.lines ?? []).filter(l => l.repository !== null && l.branch !== null)
+
+export function CodeView({ address, parts }: { address: IntentAddress; parts: IntentParts }) {
+  const { t } = useCodeText()
+  const lines = codeLines(parts)
+  // The repositories' names, for the picker: the project's record, no git (as the flow's line key reads them).
+  const repos = useLive(`code-repositories:${address.project}`, ['projects'], () => calls.project(address.project).then(r => r.repositories ?? []))
+  const [picked, setPicked] = useState<string | undefined>(undefined)
+  if (lines.length === 0) return <p className="px-6 py-8 text-sm text-ink-2" data-no-code="">{t('noCode')}</p>
+  // The line picked, or the first open one, or the first.
+  const line = lines.find(l => l.id === picked) ?? lines.find(l => l.state === 'open') ?? lines[0]!
+  const names = new Map((repos.data ?? []).map(r => [r.id, r.name]))
+  return <LineCode key={line.id} line={line} lines={lines} names={names} pick={setPicked} />
+}
+
+function LineCode({ line, lines, names, pick }: { line: Line; lines: Line[]; names: Map<string, string>; pick: (id: string) => void }) {
+  const { t, when, date } = useCodeText()
+  const [commit, setCommit] = useState<string | undefined>(undefined)
+  const [asked, setAsked] = useState(0)
+  const state = useReading(line.id, commit, asked)
+  const r = state.reading
+  // The line's commits as last listed: kept while another reading of the line is on its way.
+  const [commits, setCommits] = useState<{ items: LineCommit[]; more: boolean } | null>(null)
+  useEffect(() => {
+    if (r?.first.commits) setCommits({ items: r.first.commits, more: r.first.more_commits ?? false })
+  }, [r?.first])
+  const [treeShown, setTreeShown] = useState(() => recall(TREE) !== 'hidden')
+  const [file, setFile] = useState<string | null>(null)
+  const [wanted, setWanted] = useState<number | null>(null)
+  const list = useRef<VirtuosoHandle>(null)
+
+  // A file not read yet is read up to, a page at a time, then the diff is put at it.
+  useEffect(() => {
+    if (wanted === null || !r) return
+    if (wanted < r.files.length) {
+      list.current?.scrollToIndex({ index: r.heads[wanted]!, align: 'start' })
+      setWanted(null)
+    } else if (!state.paging && state.moreError === undefined && r.next) state.more()
+  }, [wanted, r, state])
+
+  const toTree = (shown: boolean) => {
+    setTreeShown(shown)
+    remember(TREE, shown ? 'shown' : 'hidden')
+  }
+  const lineName = (l: Line) => {
+    const words = [l.branch!, names.get(l.repository!)].filter(Boolean).join(' · ')
+    return l.state === 'open' ? words : `${words} (${t(`lineState.${l.state}`)})`
+  }
+  const paths = r?.first.paths ?? []
+  return (
+    <div className="flex min-h-0 flex-1 flex-col" data-code={line.id}>
+      <div className="flex flex-none flex-wrap items-center gap-2 border-b border-line px-4 py-1.5 text-xs">
+        <Button variant="ghost" size="icon-xs" aria-label={t(treeShown ? 'tree.hide' : 'tree.show')} aria-pressed={treeShown} onClick={() => toTree(!treeShown)}>
+          <PanelLeft aria-hidden size={14} />
+        </Button>
+        <select className={SELECT} aria-label={t('line')} value={line.id} onChange={e => pick(e.target.value)} data-line-picker="">
+          {lines.map(l => (
+            <option key={l.id} value={l.id}>
+              {visible(lineName(l))}
+            </option>
+          ))}
+        </select>
+        <select className={SELECT} aria-label={t('commit')} value={commit ?? ''} onChange={e => setCommit(e.target.value || undefined)} data-commit-picker="">
+          <option value="">{t('wholeLine')}</option>
+          {(commits?.items ?? []).map(c => (
+            <option key={c.hash} value={c.hash}>
+              {`${c.hash.slice(0, 9)} ${visible(c.subject)} · ${date(c.date)}`}
+            </option>
+          ))}
+        </select>
+        {commits?.more && <span className="text-ink-2">{t('moreCommits')}</span>}
+        <span className="ml-auto flex items-center gap-2 text-ink-2">
+          {r && (
+            <>
+              <span>{t('files', { count: paths.length })}</span>
+              <span>·</span>
+              <span data-read-at="">{t('readAt', { time: when(r.at) })}</span>
+            </>
+          )}
+          <Button variant="ghost" size="xs" onClick={() => setAsked(n => n + 1)} data-read-again="">
+            {t('readAgain')}
+          </Button>
+        </span>
+      </div>
+      {state.error !== undefined ? (
+        <FailedRead error={state.error} retry={() => setAsked(n => n + 1)} />
+      ) : !r ? (
+        <Placeholder />
+      ) : paths.length === 0 ? (
+        <p className="px-6 py-8 text-sm text-ink-2">{t('noFiles')}</p>
+      ) : (
+        <div className="flex min-h-0 flex-1">
+          {treeShown && (
+            <aside aria-label={t('tree.label')} className={cn('flex w-[clamp(180px,26%,320px)] flex-none flex-col border-r border-line')}>
+              <FileTree
+                paths={paths}
+                picked={file}
+                onFile={f => {
+                  setFile(paths[f]!.path)
+                  setWanted(f)
+                }}
+              />
+            </aside>
+          )}
+          <DiffList ref={list} state={state} />
+        </div>
+      )}
+    </div>
+  )
+}
