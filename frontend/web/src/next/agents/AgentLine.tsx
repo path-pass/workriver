@@ -10,9 +10,8 @@ import { Tip } from '@/ui/Tip'
 import { Who } from '@/agents/Mark'
 import type { Agent, Task, TeamState } from '../api/types'
 import { PICKED, TONE } from '../app/roles'
-import { shortTime } from '../projects/ManagerLine'
 import { useMinute } from '../lib/clock'
-import { held, line, orderWords, roleKey, STUCK_AFTER_MS, unusable, waitingCount, type NameOf, type Words } from './line'
+import { held, line, orderWords, roleKey, STUCK_AFTER_MS, timed, unusable, waitingCount, type NameOf, type Words } from './line'
 import { LineActs } from './acts'
 import { useAgentsText, useSince } from './text'
 
@@ -130,14 +129,6 @@ function OrderWords({ order }: { order: Parameters<typeof orderWords>[0] }) {
       {t(key as never)}
     </span>
   )
-}
-
-/** A time value written out: `since` (milliseconds) as the hour today, else the day. */
-function timed(values: Words['values'], lang: string) {
-  if (!values) return undefined
-  const out: Record<string, string | number> = { ...values }
-  if (typeof out.since === 'number') out.since = shortTime(out.since, lang)
-  return out
 }
 
 /** Whether a message begun at `since` has stayed unconfirmed past 30 s: one timeout set for that moment, no poll. */

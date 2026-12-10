@@ -81,7 +81,6 @@ const zhCN: OneForm<typeof en> = {
     notReported: '实际运行：未报告',
     since: '自 {{since}} 起处于此状态',
     copyId: '复制 id',
-    actions: '{{name}} 的操作',
   },
   acts: {
     stop: '停止这一轮',
@@ -119,6 +118,7 @@ const zhCN: OneForm<typeof en> = {
     list: '{{name}} 的输出',
     empty: '还没有输出',
     showAll: '显示全部',
+    showAllOf: '显示全部（{{size}}）',
     prompt: '提示',
     message: '它来自的消息',
     thinking: '思考',

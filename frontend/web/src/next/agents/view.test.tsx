@@ -16,8 +16,18 @@ import { AgentsView, Picked } from './View'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const svc = vi.hoisted(() => ({ agent: (): Promise<unknown> => new Promise(() => {}), live: [] as unknown[], mounts: 0 }))
-vi.mock('../api/calls', () => ({ agent: () => svc.agent(), liveAgents: async () => svc.live, tasks: async () => [] }))
+const svc = vi.hoisted(() => ({ agent: (): Promise<unknown> => new Promise(() => {}), live: [] as unknown[], mounts: 0, reads: { agents: 0, tasks: 0 } }))
+vi.mock('../api/calls', () => ({
+  agent: () => svc.agent(),
+  liveAgents: async () => {
+    svc.reads.agents++
+    return svc.live
+  },
+  tasks: async () => {
+    svc.reads.tasks++
+    return []
+  },
+}))
 // The output is its own (rows.test.tsx, reads.test.ts): here which agent it is drawn for, how
 // often it was made, and whether its waiting list is open (folded by its own button).
 vi.mock('./output/Output', async () => {
@@ -116,5 +126,29 @@ describe("the picked agent's line", () => {
     await view()
     await act(async () => host.querySelector<HTMLButtonElement>('[data-held] [data-message-link="m7"]')!.click())
     expect(window.location.hash).toBe('#m-m7')
+  })
+})
+
+describe("the agents view's reads", () => {
+  it('reads the agents on agents and deliveries notices, the tasks on work notices only', async () => {
+    svc.live = [a1]
+    svc.reads = { agents: 0, tasks: 0 }
+    await act(async () =>
+      root.render(
+        <LiveContext.Provider value={live}>
+          <TooltipProvider>
+            <AgentsView address={{ kind: 'intent', project: 'p', intent: 'i', view: 'agents' }} parts={{ intent: { id: 'i', no: 14 } as Intent }} />
+          </TooltipProvider>
+        </LiveContext.Provider>,
+      ),
+    )
+    expect(svc.reads).toEqual({ agents: 1, tasks: 1 })
+    // One notice at a time, each after the interval between two reads of a view (live.ts).
+    for (const kind of ['agents', 'deliveries', 'work'] as const) {
+      await act(() => new Promise(r => setTimeout(r, 250)))
+      await act(async () => live.notice({ kinds: [kind] }))
+    }
+    await act(() => new Promise(r => setTimeout(r, 50)))
+    expect(svc.reads).toEqual({ agents: 3, tasks: 2 })
   })
 })

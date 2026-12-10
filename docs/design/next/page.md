@@ -656,9 +656,18 @@ the message's own place are how it shows.
 - **Every text of a row is the harness's and is drawn as text, never as markup** (the
   manager's decision C): an agent's `message` and `delta` text is Markdown with raw HTML shown
   as its text, no image fetched (its alt text and its address instead), no diagram drawn, no
-  chip, links opened apart (`noopener`); every other text is plain and preformatted; a C0
-  control character (a terminal's escape) but tab and newline, and DEL, is drawn as its
-  visible symbol (␛).
+  chip, links opened apart (`noopener`); a link to the page itself (a footnote's) or to an
+  address the Markdown refuses (`javascript:`, `data:` and the like) is drawn as its text;
+  every other text is plain and preformatted. In every text a row gives (a notice, a tool's
+  title, a request's summary, a stop's reason, the launch's fields, a process's command line),
+  a C0 control character (a terminal's escape) but tab and newline, and DEL, is drawn as its
+  visible symbol (␛), and a direction-format character (Bidi_Control) as its code point
+  (`⟨U+202E⟩`, as [security.md](../../security.md) shows them). A code of the harness's the
+  dictionaries do not know (a tool's kind, how a turn ended) is drawn as the code.
+- **What one row costs is bounded**: a text is drawn again only when it changed; a folded
+  text shows at most 12 lines (a tool's output) and 2,000 characters; **a text or a diff over
+  50,000 characters** is shown folded as plain text with its size and "show all", whatever
+  its kind. A diff names each file above its hunks, as text drawn by the page.
 - **As built (P5)**: the output is read by the page's one protocol (rule 4): the last rows
   when the view opens, `older` when the list nears its top, and on the output notice the
   reader catches up from the position held, page after page until no `newer`; a page with

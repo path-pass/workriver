@@ -13,6 +13,7 @@ import { FailedRead, Placeholder } from '../../app/frames'
 import { TONE } from '../../app/roles'
 import { ActDialog } from '../../projects/forms'
 import { useAgentsText } from '../text'
+import { visible } from './text'
 
 export function Processes({ agent }: { agent: Agent }) {
   const { t } = useAgentsText()
@@ -65,11 +66,11 @@ export function Processes({ agent }: { agent: Agent }) {
             </Button>
           )}
         </div>
-        <Items id={sweep} items={list.items} />
+        <Items key={sweep ?? ''} id={sweep} items={list.items} />
         {!list.complete && <p className={TONE.amber}>{t('proc.incomplete')}</p>}
         {list.incomplete?.map(l => (
           <p key={l} className="font-mono text-ink-2">
-            {l}
+            {visible(l)}
           </p>
         ))}
       </div>
@@ -82,12 +83,16 @@ export function Processes({ agent }: { agent: Agent }) {
   )
 }
 
-/** The list, each with its word once a sweep of it has its receipt. */
+/** The list, each with its word once a sweep of it has its receipt; read until its report came, then kept. */
 function Items({ id, items }: { id: string | null; items: Listed[] }) {
   const { t } = useAgentsText()
-  const receipt = useLive(id === null ? null : `sweep:${id}`, ['inputs'], () => calls.sweepState(id!))
+  const [ended, setEnded] = useState<Sweep | null>(null)
+  const receipt = useLive(id === null || ended ? null : `sweep:${id}`, ['inputs'], () => calls.sweepState(id!))
+  useEffect(() => {
+    if (receipt.data?.report) setEnded(receipt.data)
+  }, [receipt.data])
   const said = (p: Listed) => {
-    const s: Sweep | undefined = receipt.data
+    const s: Sweep | undefined = ended ?? receipt.data
     if (!s || !s.processes.some(x => x.pid === p.pid && x.start === p.start)) return null
     const r = s.report
     if (r === null) return t('proc.word.in_progress')
@@ -109,7 +114,7 @@ function One({ p, said }: { p: Listed; said?: string | null }) {
     <li className="flex flex-wrap items-baseline gap-x-2" data-pid={p.pid}>
       <span className="font-mono">{p.pid}</span>
       <span className="text-ink-2">{when(p.start / 1000)}</span>
-      <span className="min-w-0 font-mono break-all">{p.command}</span>
+      <span className="min-w-0 font-mono break-all">{visible(p.command)}</span>
       <span className="text-ink-2">{t(`proc.listed.${p.listed}` as never)}</span>
       {said && <span data-said="">{said}</span>}
     </li>

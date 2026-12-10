@@ -81,7 +81,6 @@ const ja: OneForm<typeof en> = {
     notReported: '実際の実行：報告なし',
     since: '{{since}} からこの状態',
     copyId: 'id をコピー',
-    actions: '{{name}} の操作',
   },
   acts: {
     stop: 'ターンを停止',
@@ -119,6 +118,7 @@ const ja: OneForm<typeof en> = {
     list: '{{name}} の出力',
     empty: 'まだ出力はありません',
     showAll: 'すべて表示',
+    showAllOf: 'すべて表示（{{size}}）',
     prompt: 'プロンプト',
     message: '元のメッセージ',
     thinking: '思考',

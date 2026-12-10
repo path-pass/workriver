@@ -1,6 +1,8 @@
 // An output's blocks as page.md 5.3's second table draws them. Every text of a row is the
-// harness's: text nodes only (text.tsx), never markup.
+// harness's: text nodes only, with its controls visible (text.tsx), never markup. A code of the
+// harness's the dictionary does not know (a tool's kind, how a turn ended) is drawn as the code.
 import { useState } from 'react'
+import { hasText } from '@/i18n/next'
 import { cn } from '@/lib/utils'
 import * as calls from '../../api/calls'
 import type { OutputItem } from '../../api/types'
@@ -10,11 +12,13 @@ import { useMinute } from '../../lib/clock'
 import { useAgentsText, useSince } from '../text'
 import { promptMessage, type Block, type OwnRow } from './blocks'
 import { Diff } from './Diff'
-import { Folded, Plain, Prose } from './text'
+import { Folded, Plain, Prose, useBytes, visible } from './text'
 
 type Read = Extract<OutputItem, { body: Record<string, unknown> }>
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
+/** A harness's text as it is drawn: its controls visible. */
+const shownText = (v: unknown): string => visible(str(v))
 const num = (v: unknown): number | null => (typeof v === 'number' ? v : null)
 
 /** How many lines of a tool's output are shown before "show all". */
@@ -54,9 +58,16 @@ export function BlockRow({ b, agent, onMessage }: { b: Block } & RowsProps) {
   )
 }
 
+/** The words of a harness's code under `prefix`: the dictionary's, else the code itself. */
+function useCode() {
+  const { t } = useAgentsText()
+  return (prefix: string, code: unknown) => (hasText('agents', `${prefix}.${str(code)}`) ? t(`${prefix}.${str(code)}` as never) : shownText(code))
+}
+
 /** One row of a kind drawn on its own line. */
 function One({ row, onMessage }: { row: OwnRow; onMessage: (message: string) => void }) {
   const { t } = useAgentsText()
+  const code = useCode()
   const b = row.body
   const quiet = (text: string, tone?: string) => <p className={cn('text-xs', tone ?? 'text-ink-2')}>{text}</p>
   switch (row.kind) {
@@ -77,28 +88,28 @@ function One({ row, onMessage }: { row: OwnRow; onMessage: (message: string) => 
       )
     }
     case 'request':
-      return quiet(t('out.request', { kind: str(b.kind), summary: str(b.summary) }), TONE.you)
+      return quiet(t('out.request', { kind: shownText(b.kind), summary: shownText(b.summary) }), TONE.you)
     case 'settled':
-      return quiet(t(`out.settled.${str(b.how)}` as never))
+      return quiet(code('out.settled', b.how))
     case 'turn':
       return <Turn row={row} />
     case 'unusable':
-      return quiet(t(`out.unusable.${str(b.reason)}` as never), TONE.hold)
+      return quiet(code('out.unusable', b.reason), TONE.hold)
     case 'usable':
       return quiet(t('out.usable'))
     case 'notice':
       // Amber where its level says so (a warning, an error).
-      return quiet(str(b.text), b.level === 'warning' || b.level === 'error' ? TONE.amber : undefined)
+      return quiet(shownText(b.text), b.level === 'warning' || b.level === 'error' ? TONE.amber : undefined)
     case 'compacted':
       return quiet(t('out.compacted'))
     case 'stopped':
-      return quiet(b.reason ? t('out.stoppedWhy', { why: str(b.reason) }) : t('out.stopped'))
+      return quiet(b.reason ? t('out.stoppedWhy', { why: shownText(b.reason) }) : t('out.stopped'))
     case 'closed':
       return quiet(t('out.closed'))
     case 'launch':
-      return quiet(t('out.launch', { harness: str(b.harness), version: str(b.version), model: str(b.model) }))
+      return quiet(t('out.launch', { harness: shownText(b.harness), version: shownText(b.version), model: shownText(b.model) }))
     case 'state':
-      return quiet(t('out.state', { state: str(b.state) }))
+      return quiet(t('out.state', { state: shownText(b.state) }))
     case 'other':
       return (
         <Folded label={t('out.other')}>
@@ -111,6 +122,7 @@ function One({ row, onMessage }: { row: OwnRow; onMessage: (message: string) => 
 /** A turn's divider: started, or ended with how, its usage and its diff when given. */
 function Turn({ row }: { row: Read }) {
   const { t, num: n } = useAgentsText()
+  const code = useCode()
   const b = row.body
   const turn = row.turn ?? ''
   if (b.phase === 'started')
@@ -121,7 +133,7 @@ function Turn({ row }: { row: Read }) {
         <span className="h-px flex-1 bg-line" />
       </p>
     )
-  const how = b.why === 'failed' ? t('out.how.failed') : t(`out.how.${str(b.how)}` as never)
+  const how = b.why === 'failed' ? t('out.how.failed') : code('out.how', b.how)
   const usage = b.usage as { input_tokens?: number; output_tokens?: number } | undefined
   return (
     <div className="flex flex-col gap-1" data-turn="ended">
@@ -159,6 +171,7 @@ const shown = (v: unknown): string | null => (v === undefined || v === null || v
  */
 function Tool({ b: { started, last, streamed, open } }: { b: Extract<Block, { kind: 'tool' }> }) {
   const { t } = useAgentsText()
+  const code = useCode()
   // A tool's block has a row once its first came; a delta of it alone has none yet.
   const first = started ?? last
   const b = last?.body ?? {}
@@ -170,8 +183,8 @@ function Tool({ b: { started, last, streamed, open } }: { b: Extract<Block, { ki
   return (
     <div className="flex flex-col gap-1 rounded-sm border border-line px-2.5 py-1.5" data-tool={kind}>
       <p className="flex flex-wrap items-baseline gap-x-2 text-xs">
-        <span className="text-ink-2">{t(`out.tool.${kind}` as never)}</span>
-        <span className="min-w-0 font-mono break-all">{str(b.title) || str(started?.body.title)}</span>
+        <span className="text-ink-2">{code('out.tool', kind)}</span>
+        <span className="min-w-0 font-mono break-all">{shownText(b.title) || shownText(started?.body.title)}</span>
         {done ? (
           <span className={cn(exit !== null && exit !== 0 ? TONE.hold : 'text-ink-2')} data-exit={exit ?? undefined}>
             {exit !== null ? t('out.exit', { code: exit }) : t('out.completed')}
@@ -242,13 +255,4 @@ function Raw({ agent, seq }: { agent: string; seq: number }) {
       )}
     </div>
   )
-}
-
-/** A size in bytes, in the page's language. */
-function useBytes() {
-  const { lang } = useAgentsText()
-  return (n: number) => {
-    const [unit, by] = n >= 1 << 20 ? (['megabyte', 1 << 20] as const) : n >= 1 << 10 ? (['kilobyte', 1 << 10] as const) : (['byte', 1] as const)
-    return new Intl.NumberFormat(lang, { style: 'unit', unit, unitDisplay: 'short', maximumFractionDigits: 1 }).format(n / by)
-  }
 }

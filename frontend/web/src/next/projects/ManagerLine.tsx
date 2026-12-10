@@ -8,24 +8,17 @@ import * as calls from '../api/calls'
 import type { Agent } from '../api/types'
 import { RefusalLine } from '../app/frames'
 import { RAIL_ACT, RAIL_TONE } from '../app/roles'
-import { line, unusable, type Words } from '../agents/line'
+import { line, timed, unusable, type Words } from '../agents/line'
 import { useAgentsText } from '../agents/text'
 import { useProjectsText } from './text'
 import { managerStartable } from './words'
-
-/** A time on a line: the hour today, else the day. */
-export function shortTime(ms: number, lang: string, now = Date.now()): string {
-  const d = new Date(ms)
-  const today = new Date(now).toDateString() === d.toDateString()
-  return new Intl.DateTimeFormat(lang, today ? { timeStyle: 'short' } : { dateStyle: 'medium' }).format(d)
-}
 
 export function ManagerLine({ project, manager }: { project: string; manager: Agent | null | undefined }) {
   const { t, lang } = useProjectsText()
   const { t: say } = useAgentsText()
   const w = useAct()
   if (manager === undefined) return null
-  const words = (x: Words) => say(x.key as never, x.values && { ...x.values, ...(typeof x.values.since === 'number' && { since: shortTime(x.values.since, lang) }) })
+  const words = (x: Words) => say(x.key as never, timed(x.values, lang))
   const l = manager && line(manager, undefined, id => id.slice(0, 8))
   const fact = manager && unusable(manager)
   return (

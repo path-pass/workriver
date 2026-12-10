@@ -9,9 +9,21 @@ import '@/i18n/next'
 import type { OutputItem, OutputKind } from '../../api/types'
 import { blocks, promptMessage } from './blocks'
 import { BlockRow } from './Rows'
-import { visible } from './text'
+import { FOLD_CHARS, LARGE, visible } from './text'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+// How often an agent's Markdown is parsed: an unchanged text costs nothing again.
+const parsed = vi.hoisted(() => ({ n: 0 }))
+vi.mock('react-markdown', async () => {
+  const real = (await vi.importActual<{ default: (p: object) => unknown }>('react-markdown')).default
+  return {
+    default: (p: object) => {
+      parsed.n++
+      return real(p)
+    },
+  }
+})
 
 // A row's own frame, read when asked: each row's its own.
 vi.mock('../../api/calls', () => ({
@@ -112,8 +124,69 @@ describe('the harness text drawn as text', () => {
   })
   const draw = (items: OutputItem[]) => act(() => root.render(<>{blocks(items).map(b => <BlockRow key={b.from} b={b} agent="a1" onMessage={() => {}} />)}</>))
 
-  it('shows each control character but tab and newline as its symbol', () => {
+  it('shows each control character but tab and newline as its symbol, and each direction-format character as its code point', () => {
     expect(visible('a\u001b[31mred\u0007\tb\nc\u007f')).toBe('a␛[31mred␇\tb\nc␡')
+    expect(visible('x\u202etxt.exe\u2066\u200f\u061c')).toBe('x⟨U+202E⟩txt.exe⟨U+2066⟩⟨U+200F⟩⟨U+061C⟩')
+  })
+
+  it("every text of a row the harness gave is drawn with its controls visible", () => {
+    const evil = '\u001b[2J\u202eexe'
+    draw([
+      row('notice', { text: `n ${evil}`, level: 'info' }),
+      row('tool', { item: 't', tool: 'command', phase: 'completed', title: `t ${evil}`, input: 'x', exit: 0 }),
+      row('request', { request: 1, kind: `k ${evil}`, summary: `s ${evil}` }),
+      row('stopped', { reason: `r ${evil}` }),
+      row('launch', { harness: `h ${evil}`, version: `v ${evil}`, model: `m ${evil}` }),
+    ])
+    const shown = host.textContent!
+    for (const what of ['n', 't', 'k', 's', 'r', 'h', 'v', 'm']) expect(shown).toContain(`${what} ␛[2J⟨U+202E⟩exe`)
+    expect(shown).not.toMatch(/[\u001b\u202e]/)
+  })
+
+  it('a code the dictionary does not know is drawn as the code, never as a key', () => {
+    draw([row('tool', { item: 't', tool: 'nope', phase: 'completed', title: 'x' }), row('settled', { request: 1, how: 'zzz' }), row('turn', { phase: 'ended', how: 'odd' }), row('unusable', { reason: 'other' })])
+    expect(host.textContent).not.toMatch(/out\./)
+    for (const code of ['nope', 'zzz', 'odd', 'other']) expect(host.textContent).toContain(code)
+  })
+
+  it(`a long line is folded by characters as well as lines; a text over ${LARGE} characters is shown folded as plain text, with its size and show all`, () => {
+    draw([row('tool', codex.command('call_1', 'completed', { output: 'y'.repeat(100_000), exit: 0 }))])
+    expect(host.querySelectorAll('[data-plain]')[1]!.textContent!.length).toBe(FOLD_CHARS)
+    act(() => root.render(<></>))
+    draw([row('message', codex.message('msg_1', `# title\n${'z'.repeat(LARGE)}`))])
+    expect(host.querySelector('[data-prose], h1')).toBeNull()
+    expect(host.querySelector('[data-plain]')!.textContent!.length).toBe(FOLD_CHARS)
+    const all = [...host.querySelectorAll('button')].find(b => b.textContent!.startsWith('show all'))!
+    expect(all.textContent).toMatch(/show all \(\d+(\.\d)? kB\)/)
+    act(() => all.click())
+    expect(host.querySelector('[data-plain]')!.textContent!.length).toBe(LARGE + 8)
+  })
+
+  it("an agent's Markdown is parsed again only when its text changed", () => {
+    const m = row('message', codex.message('msg_1', '**a**'))
+    const n0 = parsed.n
+    draw([m])
+    draw([m, row('notice', { text: 'n', level: 'info' })])
+    expect(parsed.n - n0).toBe(1)
+  })
+
+  it("a link to the page itself or to an address the Markdown refuses is drawn as its text; others open apart", () => {
+    draw([row('message', codex.message('msg_1', 'see[^1] and [bad](javascript:alert(1)) and [d](data:text/html,x) and [ok](https://example.invalid/)\n\n[^1]: the note'))])
+    const links = [...host.querySelectorAll('[data-prose] a')]
+    expect(links.map(a => a.getAttribute('href'))).toEqual(['https://example.invalid/'])
+    expect(links[0]!.getAttribute('target')).toBe('_blank')
+    expect(host.querySelector('[data-prose]')!.textContent).toContain('bad')
+  })
+
+  it("a diff names each file above its hunks; one over the size is shown folded as plain text", async () => {
+    const two = '--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1 +1 @@\n-old\n+new\n--- /dev/null\n+++ b/src/b.rs\n@@ -0,0 +1,1 @@\n+one\n'
+    await act(async () => root.render(<>{blocks([row('tool', { item: 'f', tool: 'file', phase: 'completed', title: 'src/a.rs, src/b.rs', diff: two })]).map(b => <BlockRow key={b.from} b={b} agent="a1" onMessage={() => {}} />)}</>))
+    await act(() => new Promise(r => setTimeout(r, 50)))
+    expect([...host.querySelectorAll('[data-diff-file]')].map(x => x.textContent)).toEqual(['src/a.rs', 'src/b.rs'])
+    const huge = `--- a/x\n+++ b/x\n@@ -1 +1 @@\n-${'o'.repeat(LARGE)}\n+n\n`
+    await act(async () => root.render(<>{blocks([row('tool', { item: 'g', tool: 'file', phase: 'completed', title: 'x', diff: huge })]).map(b => <BlockRow key={b.from} b={b} agent="a1" onMessage={() => {}} />)}</>))
+    expect(host.querySelector('[data-diff]')).toBeNull()
+    expect(host.querySelector('[data-tool]')!.textContent).toContain('show all')
   })
 
   it("an agent's Markdown: HTML stays text, a script runs nothing, an image fetches nothing, a link opens apart", () => {

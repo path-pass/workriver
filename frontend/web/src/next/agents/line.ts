@@ -13,6 +13,19 @@ export interface Words {
   values?: Record<string, string | number>
 }
 
+/** A time on a line: the hour today, else the day. */
+export function shortTime(ms: number, lang: string, now = Date.now()): string {
+  const d = new Date(ms)
+  const today = new Date(now).toDateString() === d.toDateString()
+  return new Intl.DateTimeFormat(lang, today ? { timeStyle: 'short' } : { dateStyle: 'medium' }).format(d)
+}
+
+/** Words' values with a time value written out: `since` (milliseconds) by `shortTime`. */
+export function timed(values: Words['values'], lang: string): Words['values'] {
+  if (!values) return undefined
+  return typeof values.since === 'number' ? { ...values, since: shortTime(values.since, lang) } : values
+}
+
 /** The user's actions on a line: stop the turn, close, start again, end its processes (rows 1 to 3), end these (row 5). */
 export type Act = 'stop' | 'close' | 'startAgain' | 'endIts' | 'endThese'
 

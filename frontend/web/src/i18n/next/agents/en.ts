@@ -84,7 +84,6 @@ const en = {
     notReported: 'runs: not reported',
     since: 'in this state since {{since}}',
     copyId: 'copy id',
-    actions: 'Actions of {{name}}',
   },
   acts: {
     stop: 'Stop turn',
@@ -125,6 +124,7 @@ const en = {
     list: 'Output of {{name}}',
     empty: 'No output yet',
     showAll: 'show all',
+    showAllOf: 'show all ({{size}})',
     prompt: 'prompt',
     message: 'its message',
     thinking: 'thinking',

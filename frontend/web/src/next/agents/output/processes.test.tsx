@@ -13,14 +13,17 @@ import { Processes } from './Processes'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const svc = vi.hoisted(() => ({ reads: [] as Read[], swept: [] as unknown[][] }))
+const svc = vi.hoisted(() => ({ reads: [] as Read[], swept: [] as unknown[][], receipts: 0, receipt: null as unknown }))
 vi.mock('../../api/calls', () => ({
   agentProcesses: async () => svc.reads.shift()!,
   sweep: async (...args: unknown[]) => {
     svc.swept.push(args)
     return { sweep: { id: 's1' } }
   },
-  sweepState: () => new Promise(() => {}),
+  sweepState: () => {
+    svc.receipts++
+    return svc.receipt === null ? new Promise(() => {}) : Promise.resolve(svc.receipt)
+  },
 }))
 
 const agent: Agent = {
@@ -32,10 +35,13 @@ const proc = (pid: number, more: Partial<Listed> = {}): Listed => ({
   pid, start: 1_700_000_000_000_000, boot: 'b', found: { marker: 'a1:2' }, agent: 'a1', sidecar: false, fence: 2, command: `cmd ${pid}`, listed: 'generation', ...more,
 })
 
-let root: Root, host: HTMLDivElement
+let root: Root, host: HTMLDivElement, live: Live
 beforeEach(() => {
   svc.reads = []
   svc.swept = []
+  svc.receipts = 0
+  svc.receipt = null
+  live = new Live({ hidden: () => false }, () => 0)
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -46,7 +52,7 @@ afterEach(() => {
 })
 
 const show = async () => {
-  await act(async () => root.render(<LiveContext.Provider value={new Live({ hidden: () => false }, () => 0)}><Processes agent={agent} /></LiveContext.Provider>))
+  await act(async () => root.render(<LiveContext.Provider value={live}><Processes agent={agent} /></LiveContext.Provider>))
 }
 const button = (text: string) => [...document.querySelectorAll('button')].find(b => b.textContent === text)!
 
@@ -70,5 +76,28 @@ describe("an agent's processes", () => {
     expect(host.querySelector('[data-pid="3"]')).not.toBeNull()
     await act(async () => button('End them').click())
     expect(svc.swept).toEqual([['m', first]])
+  })
+
+  it("says each process's word from the sweep's report, and reads the receipt no more once its report came", async () => {
+    const p = proc(5)
+    svc.reads = [{ items: [p], complete: true }]
+    svc.receipt = { id: 's1', machine: 'm', processes: [p], progress: 'confirmed', report: { ended: [{ pid: 5 }], alive: [], unverifiable: [] }, word: 'took_effect' }
+    await show()
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-act="sweep"]')!.click())
+    await act(async () => button('End them').click())
+    expect(host.querySelector('[data-pid="5"] [data-said]')!.textContent).toBe('ended')
+    const read = svc.receipts
+    await act(() => new Promise(r => setTimeout(r, 250)))
+    await act(async () => live.notice({ kinds: ['inputs'] }))
+    await act(() => new Promise(r => setTimeout(r, 50)))
+    expect(svc.receipts).toBe(read)
+    expect(host.querySelector('[data-pid="5"] [data-said]')!.textContent).toBe('ended')
+  })
+
+  it("draws a command line's control and direction characters as symbols", async () => {
+    svc.reads = [{ items: [proc(6, { command: 'sh -c \u001b[2J\u202etxt.exe' })], complete: false, incomplete: ['/proc/7: \u0007denied'] }]
+    await show()
+    expect(host.querySelector('[data-pid="6"]')!.textContent).toContain('sh -c ␛[2J⟨U+202E⟩txt.exe')
+    expect(host.textContent).toContain('/proc/7: ␇denied')
   })
 })
