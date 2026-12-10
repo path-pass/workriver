@@ -1009,6 +1009,7 @@ export const ja: OneForm<typeof en> = {
     A: '追加',
     M: '変更',
     D: '削除',
+    T: '種類の変更',
     binary: 'バイナリファイルが異なります',
     uncounted: '512 KB 超：読み込まず、行数は数えていません',
     pointerMoved: 'サブモジュールのコミット {{from}} → {{to}}',

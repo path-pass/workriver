@@ -1,0 +1,129 @@
+// An intent's code (page.md 5.2, 21.7's P4), on `small` with a git repository made for one of
+// its lines (code.ts): the line is read once when shown and again only on "read again"; the
+// tree and the diff; a long line scrolls the diff sideways; a commit picked; a file alone;
+// lines between hunks and a file whole from one read; word marks; picked lines
+// into the conversation's box, by the pointer and by the keyboard.
+import type { Page } from '@playwright/test'
+import { signIn, type Daemon } from './daemon'
+import { codeLine, makeRepository, type CodeLine } from './code'
+import { expect, settled, test } from './fixtures'
+
+async function openCode(page: Page, d: Daemon): Promise<{ c: CodeLine; reads: string[]; wholes: string[] }> {
+  const c = await codeLine(d, d.data)
+  makeRepository(c)
+  const reads: string[] = []
+  const wholes: string[] = []
+  page.on('request', r => r.url().includes(`/api/lines/${c.line}/diff`) && reads.push(r.url()))
+  page.on('request', r => r.url().includes(`/api/lines/${c.line}/whole`) && wholes.push(r.url()))
+  await signIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${c.project}/i/${c.intent}?view=code`)
+  await expect(page.locator(`[data-code="${c.line}"] [data-diff-file]`).first()).toBeVisible()
+  return { c, reads, wholes }
+}
+
+/** The diff's first line whose code (its second child) is `text`. */
+const lineOf = (page: Page, text: string) =>
+  page
+    .locator('[data-line]')
+    .filter({ has: page.locator(':scope > span', { hasText: new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}$`) }) })
+    .first()
+
+test('a line is read once when shown and again only on "read again"; its tree, its diff, a long line scrolling it sideways', async ({ page, d }) => {
+  const { c, reads } = await openCode(page, d)
+  await settled(page)
+  expect(reads).toHaveLength(1)
+  await expect(page.locator('[data-line-picker]')).toHaveValue(c.line)
+  expect(await page.locator('[data-file-row]').evaluateAll(rs => rs.map(r => r.getAttribute('data-file-row')))).toEqual(['docs/gone.md', 'src/app.ts', 'src/big.ts', 'src/long.ts', 'src/mid.ts', 'src/new.ts', 'img.bin'])
+  await expect(page.locator('[data-note="binary"]')).toHaveCount(1)
+  const scroller = page.locator('[data-diff-list] [data-virtuoso-scroller]')
+  expect(await scroller.evaluate(s => s.scrollWidth > s.clientWidth + 1000)).toBe(true)
+  // Rows are one line each: never wrapped.
+  expect(await page.locator('[data-line]').first().evaluate(l => l.getBoundingClientRect().height)).toBe(20)
+  await page.locator('[data-read-again]').click()
+  await expect.poll(() => reads.length).toBe(2)
+  await settled(page)
+  expect(reads).toHaveLength(2)
+})
+
+test('a commit picked shows its own change; the tree shows a file alone, "all files" the list back at it', async ({ page, d }) => {
+  const { reads } = await openCode(page, d)
+  const commits = page.locator('[data-commit-picker] option')
+  await expect(commits).toHaveCount(3)
+  await page.locator('[data-commit-picker]').selectOption({ index: 1 })
+  await expect(page.locator('[data-diff-file]')).toHaveCount(2)
+  expect(await page.locator('[data-diff-file]').evaluateAll(fs => fs.map(f => f.getAttribute('data-diff-file')))).toEqual(['docs/gone.md', 'img.bin'])
+  expect(reads.at(-1)).toContain('commit=')
+  await page.locator('[data-commit-picker]').selectOption({ index: 0 })
+  await page.locator('[data-file-row="src/new.ts"] button').first().click()
+  await expect(page.locator('[data-alone="src/new.ts"]')).toBeVisible()
+  await expect(page.locator('[data-file-of]')).toHaveText('7 of 7')
+  await expect(page.locator('[data-file-row="src/new.ts"]')).toHaveClass(/picked/)
+  await page.locator('[data-all-files]').click()
+  await expect(page.locator('[data-alone]')).toHaveCount(0)
+  await expect(page.locator('[data-diff-list] [data-diff-file="src/new.ts"]')).toBeInViewport()
+})
+
+test('a file alone: lines between hunks from one read, "show 20", the whole file, word marks; J / K to the next and previous file', async ({ page, d }) => {
+  const { wholes } = await openCode(page, d)
+  await page.locator('[data-file-row="src/long.ts"] button').first().click()
+  const alone = page.locator('[data-alone="src/long.ts"]')
+  await expect(alone).toBeVisible()
+  const gap = alone.locator('[data-gap="1"]')
+  await expect(gap).toHaveAttribute('data-hidden', '490')
+  expect(wholes).toHaveLength(0)
+  await gap.locator('[data-show="top"]').click()
+  await expect(gap).toHaveAttribute('data-hidden', '470')
+  await expect(lineOf(page, 'export const v26 = 26')).toBeVisible()
+  await gap.locator('[data-show="all"]').click()
+  await expect(alone.locator('[data-gap="1"]')).toHaveCount(0)
+  // The gap below the last hunk, its count known once the file is read whole (490 lines further down).
+  const scroller = alone.locator('[data-virtuoso-scroller]')
+  await expect
+    .poll(async () => {
+      await scroller.evaluate(s => (s.scrollTop = s.scrollHeight))
+      return alone.locator('[data-gap="2"]').count()
+    })
+    .toBe(1)
+  await expect(alone.locator('[data-gap="2"]')).toHaveText(/97 lines not shown/)
+  await alone.locator('[data-whole="true"]').click()
+  await expect(alone.locator('[data-gap]')).toHaveCount(0)
+  await expect(alone.locator('[data-diff-list]')).toHaveAttribute('data-rows', '602')
+  expect(wholes).toHaveLength(1)
+  expect(wholes[0]).toContain('path=src%2Flong.ts')
+  // The changed words marked, all as text; the code is not coloured (decided 2026-12-11).
+  await scroller.evaluate(s => (s.scrollTop = 0))
+  const changed = lineOf(page, 'export const v3 = 3 // now')
+  await expect.poll(() => changed.locator('[data-word]').allTextContents().then(t => t.join(''))).toBe(' // now')
+  await page.keyboard.press('j')
+  await expect(page.locator('[data-alone="src/mid.ts"]')).toBeVisible()
+  await page.keyboard.press('k')
+  await page.keyboard.press('k')
+  await expect(page.locator('[data-alone="src/big.ts"]')).toBeVisible()
+  await page.locator('[data-all-files]').click()
+})
+
+test('picked lines go into the conversation’s box as text, by the pointer and by the keyboard', async ({ page, d, browserName }) => {
+  await openCode(page, d)
+  const box = page.locator('[data-box]')
+  await expect(box).toBeVisible()
+  // The pointer: lines far down the diff, reached through the tree.
+  await page.locator('[data-file-row="src/new.ts"] button').first().click()
+  await lineOf(page, 'export const added = 1').locator('[data-gutter]').click()
+  await expect(page.locator('[data-picked]')).toHaveCount(1)
+  await page.locator('[data-pick-actions]').getByRole('button', { name: 'Add to message' }).click()
+  await expect(box).toHaveValue('`src/new.ts` L1\n```ts\nexport const added = 1\n```')
+  await expect(box).toBeFocused()
+  await expect(page.locator('[data-picked]')).toHaveCount(0)
+  await box.fill('')
+  // The keyboard: the numbers are one tab stop; arrows, Shift+arrow, Tab to the pick's buttons.
+  await page.locator('[data-file-row="src/app.ts"] button').first().click()
+  await lineOf(page, 'export const old2 = 2').locator('[data-gutter]').focus()
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Shift+ArrowDown')
+  await expect(page.locator('[data-picked]')).toHaveCount(2)
+  // WebKit on macOS moves to a button by Option+Tab, as Safari does unless told otherwise.
+  await page.keyboard.press(browserName === 'webkit' ? 'Alt+Tab' : 'Tab')
+  await expect(page.getByRole('button', { name: 'Add to message' })).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(box).toHaveValue('`src/app.ts` L3-4 (removed)\n```diff\n-export const old2 = 2\n-export const old3 = 3\n```')
+})

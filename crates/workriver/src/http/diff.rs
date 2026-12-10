@@ -1,6 +1,10 @@
 //! A line's code (page.md 5.2, 14.1 and 21.2's A5a row): `lines/{id}/diff`, R17, the line's
-//! change against its base or one commit's (`?commit=`), with the line's commits; its files
-//! paged in one snapshot (rule 4: a position carries the two commits the reading is between).
+//! change against its base or one commit's (`?commit=`); its files paged in one snapshot
+//! (rule 4: a position carries the two commits the reading is between). The first page also
+//! lists the line's commits and the changed files' paths and states (as many as the tree
+//! draws, and how many more), and names the reading; a
+//! page after it does not. `lines/{id}/whole`: one changed file of a reading with every line
+//! as context (page.md 5.2: show between hunks, whole file).
 
 use std::sync::Arc;
 
@@ -17,7 +21,7 @@ use crate::ids::LineId;
 use crate::views::diff::{self, DiffAt};
 
 pub(super) fn routes() -> Router<Arc<Entry>> {
-    Router::new().route("/api/lines/{id}/diff", get(line))
+    Router::new().route("/api/lines/{id}/diff", get(line)).route("/api/lines/{id}/whole", get(whole))
 }
 
 /// What a position of a line's diff is of: the line, and the commit read (none for the whole
@@ -53,9 +57,37 @@ async fn line(State(e): State<Arc<Entry>>, called: Called, Path(line): Path<Stri
     blocking(move || {
         let p = &e.parts;
         let d = diff::line(p.b, &called.caller, p.me, p.data, &line, commit.as_deref(), after.as_ref(), limit)?;
-        let files = wire::page(d.files.iter().map(wire::file_change).collect(), d.next.as_ref().map(|a| wire::position("diff", &place, at(a))));
-        let mut out = json!({"line": line.as_str(), "from": d.from, "to": d.to, "commits": d.commits.iter().map(wire::named).collect::<Vec<_>>(), "more_commits": d.more_commits, "files": files});
+        let files = wire::page(d.files.iter().map(wire::file_patch).collect(), d.next.as_ref().map(|a| wire::position("diff", &place, at(a))));
+        // Where this reading is, for a file read whole in it (`whole`): its two commits.
+        let reading = wire::position("diff", &place, at(&DiffAt { from: d.from.clone(), to: d.to.clone(), given: 0 }));
+        let mut out = json!({"line": line.as_str(), "from": d.from, "to": d.to, "reading": reading, "files": files});
+        if let Some(l) = d.listed {
+            out["commits"] = json!(l.commits.iter().map(wire::named).collect::<Vec<_>>());
+            out["more_commits"] = json!(l.more_commits);
+            out["paths"] = json!(l.paths.into_iter().map(|(path, status)| json!({"path": path, "status": status})).collect::<Vec<_>>());
+            out["more_paths"] = json!(l.more_paths);
+        }
         if let Some(c) = d.commit {
+            out["commit"] = json!(c);
+        }
+        Ok(axum::Json(out))
+    })
+    .await
+}
+
+/// `GET /api/lines/{id}/whole?commit=&reading=&path=` (R17): the one changed file `path` of the
+/// reading `reading` names (the first page's), with every line as context.
+async fn whole(State(e): State<Arc<Entry>>, called: Called, Path(line): Path<String>, Query(q): Params) -> Answer {
+    let line = id(&line, LineId::parse, "line id")?;
+    let commit = q.get("commit").map(|c| commit_id(c)).transpose()?;
+    let place = place(&line, commit.as_deref());
+    let reading = at_of(q.get("reading").ok_or_else(|| Refusal::invalid("http.no_reading", "name the reading: `reading=`, as its first page gave it"))?, &place)?;
+    let path = q.get("path").ok_or_else(|| Refusal::invalid("http.no_path", "name the file: `path=`"))?.clone();
+    blocking(move || {
+        let p = &e.parts;
+        let f = diff::whole(p.b, &called.caller, p.me, p.data, &line, commit.as_deref(), &reading, &path)?;
+        let mut out = json!({"line": line.as_str(), "from": reading.from, "to": reading.to, "file": wire::file_patch(&f)});
+        if let Some(c) = commit {
             out["commit"] = json!(c);
         }
         Ok(axum::Json(out))

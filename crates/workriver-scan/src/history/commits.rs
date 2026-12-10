@@ -86,9 +86,9 @@ pub fn commits(at: &Runner, repo: &Path, hashes: &[String]) -> Result<Vec<Commit
     };
     let mut raws = vec![];
     for chunk in out.split(|b| *b == 1).filter(|c| !c.is_empty()) {
-        let text = String::from_utf8_lossy(chunk);
-        let mut parts = text.splitn(7, '\u{2}');
-        let head: Vec<String> = (0..6).filter_map(|_| parts.next().map(str::to_string)).collect();
+        // Byte 2 is no part of any UTF-8 character: the head's fields are cut as bytes, its paths read as bytes.
+        let mut parts = chunk.splitn(7, |b| *b == 2);
+        let head: Vec<String> = (0..6).filter_map(|_| parts.next().map(|p| String::from_utf8_lossy(p).into_owned())).collect();
         if head.len() < 6 {
             continue;
         }
@@ -142,7 +142,7 @@ pub fn commit(at: &Runner, repo: &Path, hash: &str) -> Result<Commit> {
 /// it, with each file's texts (very large text files left out, a binary file there without
 /// texts). Two git calls.
 pub fn diff(at: &Runner, repo: &Path, from: &str, to: &str) -> Result<Vec<FileChange>> {
-    let raws = raw(&String::from_utf8_lossy(&run(at, repo, &["diff-tree", "-r", "--no-renames", "-z", "--raw", "--no-abbrev", from, to], &[])?));
+    let raws = raw(&run(at, repo, &["diff-tree", "-r", "--no-renames", "-z", "--raw", "--no-abbrev", from, to], &[])?);
     let specs: Vec<String> = raws.iter().flat_map(texted).collect();
     let texts: HashMap<String, Option<Vec<u8>>> = specs.iter().cloned().zip(blobs(at, repo, &specs)?).collect();
     let text = |b: &str| if is_null(b) { None } else { texts.get(b).cloned().flatten() };
@@ -231,63 +231,16 @@ pub fn brings_base(at: &Runner, repo: &Path, c: &Commit, base_at: &str) -> Resul
 }
 
 /// What changed from commit `from` to commit `to` (two ids), by git's entries alone and in
-/// git's order: no text is read. One git call. [`window`] reads the texts of a part of it.
+/// git's order: no text is read. One git call.
 pub fn changed(at: &Runner, repo: &Path, from: &str, to: &str) -> Result<Vec<Raw>> {
-    Ok(raw(&String::from_utf8_lossy(&run(at, repo, &["diff-tree", "-r", "--no-renames", "-z", "--raw", "--no-abbrev", "--end-of-options", from, to], &[])?)))
-}
-
-/// The first of `entries`, up to `most_files` of them and as many as their texts fit in
-/// `most_bytes` (at least one), each with its texts and counts. **A blob's size is asked
-/// before it is read**: a change with a side over the size limit is not read at all, and is
-/// listed by its path and state without texts or counts (`uncounted`), as uncommitted work
-/// over the limit is, and so is one with a side that is not UTF-8 and not binary (a text is
-/// shown as it is or not at all). An object that is not there fails the window. Two git
-/// calls: the sizes, then the texts.
-pub fn window(at: &Runner, repo: &Path, entries: &[Raw], most_files: usize, most_bytes: u64) -> Result<Vec<FileChange>> {
-    let entries = &entries[..entries.len().min(most_files)];
-    let specs: Vec<String> = entries.iter().flat_map(texted).collect();
-    let sizes: HashMap<String, Option<u64>> = specs.iter().cloned().zip(blob_sizes(at, repo, &specs)?).collect();
-    let mut taken = Vec::new();
-    let mut bytes = 0u64;
-    for f in entries {
-        let sides = texted(f).iter().map(|id| sizes.get(id).copied().flatten().ok_or_else(|| missing(id))).collect::<Result<Vec<u64>>>()?;
-        let large = sides.iter().any(|n| *n > MAX_TEXT as u64);
-        let cost = if large { 0 } else { sides.iter().sum() };
-        if !taken.is_empty() && bytes + cost > most_bytes {
-            break;
-        }
-        bytes += cost;
-        taken.push((f, large));
-    }
-    let read: Vec<String> = taken.iter().filter(|(_, large)| !large).flat_map(|(f, _)| texted(f)).collect();
-    let texts: HashMap<String, Vec<u8>> = read.iter().cloned().zip(blobs(at, repo, &read)?).map(|(id, b)| Ok((id.clone(), b.ok_or_else(|| missing(&id))?))).collect::<Result<_>>()?;
-    let text = |k: usize, f: &Raw| f.texted(k).then(|| texts[&f.ids[k]].clone());
-    Ok(taken
-        .into_iter()
-        .filter_map(|(f, large)| {
-            if large {
-                return Some(named(f, None));
-            }
-            let (b, a) = (text(0, f), text(1, f));
-            // What is shown is what was read: a text that is not UTF-8 is shown as none.
-            if [&b, &a].into_iter().flatten().any(|t| !shown(t)) {
-                return Some(named(f, None));
-            }
-            change(f.clone(), b, a)
-        })
-        .collect())
-}
-
-/// A read that failed: an object a change names that this repository does not have.
-fn missing(id: &str) -> Error {
-    Error::Git(format!("object {id} is not in the repository"))
+    Ok(raw(&run(at, repo, &["diff-tree", "-r", "--no-renames", "-z", "--raw", "--no-abbrev", "--end-of-options", from, to], &[])?))
 }
 
 /// What commit `hash` (an id) changed, as git reads one commit's change: against its first
 /// parent, and a root's against nothing (`--root`, whatever the repository's hash). One git
 /// call; entries alone, as [`changed`] gives them.
 pub fn changed_in(at: &Runner, repo: &Path, hash: &str) -> Result<Vec<Raw>> {
-    Ok(raw(&String::from_utf8_lossy(&run(at, repo, &["diff-tree", "-r", "--root", "--no-commit-id", "--diff-merges=first-parent", "--no-renames", "-z", "--raw", "--no-abbrev", "--end-of-options", hash], &[])?)))
+    Ok(raw(&run(at, repo, &["diff-tree", "-r", "--root", "--no-commit-id", "--diff-merges=first-parent", "--no-renames", "-z", "--raw", "--no-abbrev", "--end-of-options", hash], &[])?))
 }
 
 /// The newest commits of `from..to` (two ids, first parent), newest first, at most `most`.

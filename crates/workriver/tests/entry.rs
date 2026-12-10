@@ -2305,6 +2305,11 @@ fn paths(files: &Value) -> Vec<String> {
     files["items"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap().to_string()).collect()
 }
 
+/// A file's patch as the route gives it.
+fn patch(f: &Value) -> &str {
+    f["patch"].as_str().unwrap_or_else(|| panic!("no patch: {f}"))
+}
+
 fn hashes(d: &Value) -> Vec<String> {
     d["commits"].as_array().unwrap().iter().map(|c| c["hash"].as_str().unwrap().to_string()).collect()
 }
@@ -2325,10 +2330,14 @@ fn a_lines_diff_is_base_to_head_in_its_repository() {
         assert_eq!(paths(&d["files"]), vec!["a.txt", "b.txt"], "{d}");
         assert_eq!(d["files"].get("next"), None, "one page");
         let a = &d["files"]["items"][0];
-        assert_eq!((a["status"].clone(), a["add"].clone(), a["del"].clone(), a["before"].clone(), a["after"].clone()), (json!("M"), json!(1), json!(0), json!("1\n"), json!("1\n2\n")));
+        assert_eq!((a["status"].clone(), a["add"].clone(), a["del"].clone(), a["omitted"].clone()), (json!("M"), json!(1), json!(0), json!(false)));
+        assert!(patch(a).starts_with("diff --git a/a.txt b/a.txt\n") && patch(a).ends_with("@@ -1 +1,2 @@\n 1\n+2\n"), "git's own patch: {a}");
+        assert_eq!((a.get("before"), a.get("after")), (None, None), "no texts");
         let b = &d["files"]["items"][1];
-        assert_eq!((b["status"].clone(), b["before"].clone(), b["after"].clone()), (json!("A"), Value::Null, json!("b\n")));
+        assert_eq!(b["status"], json!("A"));
+        assert!(patch(b).contains("\nnew file mode 100644\n") && patch(b).ends_with("@@ -0,0 +1 @@\n+b\n"), "{b}");
         assert_eq!(hashes(&d), vec![r.c2.clone(), r.c1.clone()], "newest first");
+        assert_eq!(d["paths"], json!([{"path": "a.txt", "status": "M"}, {"path": "b.txt", "status": "A"}]), "every changed file by its path and state");
         assert_eq!(d["commits"][1]["subject"], json!("c1: a second line"));
         assert_eq!(d["commits"][1]["task"], json!("u1#3"));
     }
@@ -2345,8 +2354,9 @@ fn one_commits_diff() {
     let d = ok(get(s.port, &format!("{path}?commit={}", r.c1), &user));
     assert_eq!(d["commit"], json!(r.c1));
     assert_eq!(paths(&d["files"]), vec!["a.txt"]);
-    assert_eq!((d["files"]["items"][0]["before"].clone(), d["files"]["items"][0]["after"].clone()), (json!("1\n"), json!("1\n2\n")));
+    assert!(patch(&d["files"]["items"][0]).ends_with("@@ -1 +1,2 @@\n 1\n+2\n"), "{d}");
     assert_eq!(hashes(&d), vec![r.c2.clone(), r.c1.clone()]);
+    assert_eq!(d["paths"], json!([{"path": "a.txt", "status": "M"}]), "the commit's own files");
     for other in [r.on_main.as_str(), r.fork.as_str(), "0123456789012345678901234567890123456789"] {
         let a = get(s.port, &format!("{path}?commit={other}"), &user);
         assert_eq!((a.status, a.code().as_str()), (404, "diff.not_in_line"), "{other}: {}", a.body);
@@ -2398,6 +2408,7 @@ fn the_diff_pages_by_file_in_one_snapshot() {
     let path = format!("/api/lines/{}/diff", fx.line.as_str());
     let first = ok(get(s.port, &format!("{path}?limit=1"), &user));
     assert_eq!(paths(&first["files"]), vec!["a.txt"]);
+    assert_eq!(first["paths"], json!([{"path": "a.txt", "status": "M"}, {"path": "b.txt", "status": "A"}]), "the first page lists every file, its texts by pages");
     let next = first["files"]["next"].as_str().unwrap().to_string();
     git(&r.dir, &["switch", "-q", "feat/x"]);
     let c3 = commit(&r.dir, "b.txt", "b2\n", "c3: b again");
@@ -2405,13 +2416,180 @@ fn the_diff_pages_by_file_in_one_snapshot() {
     let second = ok(get(s.port, &format!("{path}?limit=1&after={next}"), &user));
     assert_eq!((second["from"].clone(), second["to"].clone()), (json!(r.fork), json!(r.c2)), "the first page's snapshot");
     assert_eq!(paths(&second["files"]), vec!["b.txt"]);
-    assert_eq!(second["files"]["items"][0]["after"], json!("b\n"));
+    assert!(patch(&second["files"]["items"][0]).ends_with("@@ -0,0 +1 @@\n+b\n"), "the first page's b.txt: {second}");
     assert_eq!(second["files"].get("next"), None, "the end");
-    assert_eq!(hashes(&second), vec![r.c2.clone(), r.c1.clone()]);
+    for listed in ["commits", "more_commits", "paths", "more_paths"] {
+        assert_eq!(second.get(listed), None, "a page after the first lists no {listed}: {second}");
+    }
     let fresh = ok(get(s.port, &path, &user));
     assert_eq!((fresh["to"].clone(), hashes(&fresh).len()), (json!(c3), 3));
     let a = get(s.port, &format!("{path}?limit=1&after={next}&commit={}", r.c1), &user);
     assert_eq!((a.status, a.code().as_str()), (422, "position.invalid"));
+}
+
+/// A file shown whole (page.md 5.2: "show" between hunks, "whole file"): its patch with
+/// every line as context, read in the snapshot of the reading the first page named
+/// (`reading`), so a branch that moved since changes nothing; of the one commit read too; a
+/// path that is not one of the reading's changed files is not read; a position of another
+/// reading is refused.
+#[test]
+fn a_file_is_read_whole_in_its_readings_snapshot() {
+    let (fx, s, user) = served();
+    let r = repo(&fx);
+    let diff = format!("/api/lines/{}/diff", fx.line.as_str());
+    let whole = format!("/api/lines/{}/whole", fx.line.as_str());
+    let first = ok(get(s.port, &diff, &user));
+    let reading = first["reading"].as_str().unwrap().to_string();
+    git(&r.dir, &["switch", "-q", "feat/x"]);
+    commit(&r.dir, "a.txt", "1\n2\n3\n", "c3: a third line");
+    git(&r.dir, &["switch", "-q", "main"]);
+    let a = ok(get(s.port, &format!("{whole}?reading={reading}&path=a.txt"), &user));
+    assert_eq!((a["from"].clone(), a["to"].clone()), (json!(r.fork), json!(r.c2)), "the reading's snapshot: {a}");
+    assert_eq!((a["file"]["path"].clone(), a["file"]["status"].clone(), a["file"]["add"].clone(), a["file"]["del"].clone()), (json!("a.txt"), json!("M"), json!(1), json!(0)));
+    assert!(patch(&a["file"]).ends_with("@@ -1 +1,2 @@\n 1\n+2\n"), "{a}");
+    let one = ok(get(s.port, &format!("{diff}?commit={}", r.c1), &user));
+    let of_one = one["reading"].as_str().unwrap();
+    let a1 = ok(get(s.port, &format!("{whole}?commit={}&reading={of_one}&path=a.txt", r.c1), &user));
+    assert_eq!(a1["commit"], json!(r.c1));
+    let not = get(s.port, &format!("{whole}?reading={reading}&path=b.txt%20"), &user);
+    assert_eq!((not.status, not.code().as_str()), (404, "diff.not_changed"), "{}", not.body);
+    let other = get(s.port, &format!("{whole}?commit={}&reading={reading}&path=a.txt", r.c1), &user);
+    assert_eq!((other.status, other.code().as_str()), (422, "position.invalid"));
+    let none = get(s.port, &format!("{whole}?path=a.txt"), &user);
+    assert_eq!((none.status, none.code().as_str()), (422, "http.no_reading"));
+}
+
+/// The route's whole-file answers the page's tests are fed (`whole.json` beside route.json):
+/// a file changed at its start, its middle and its end (the page's gaps and "show"), one whose
+/// gap is over 200 lines ("show 20"), one whose hunks are text but not every line (Latin-1 far
+/// from its change: shown in hunks, never whole), a file over the size limit of a text. Written
+/// again when `UPDATE_FIXTURES` is set.
+#[test]
+fn whole_files_through_the_route() {
+    let (fx, s, user) = served();
+    let dir = projects::project_dir(&fx.data, &fx.w.project).join("app");
+    std::fs::create_dir_all(&dir).unwrap();
+    let lines = |changed: &[usize]| (1..=60).map(|k| if changed.contains(&k) { format!("let v{k} = {k} // now\n") } else { format!("let v{k} = {k}\n") }).collect::<String>();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    let wide = |changed: &[usize]| (1..=500).map(|k| if changed.contains(&k) { format!("{k} now\n") } else { format!("{k}\n") }).collect::<String>();
+    let latin = |first: &str| [format!("{first}\n").into_bytes(), (2..=40).flat_map(|k| if k == 30 { b"caf\xe9\n".to_vec() } else { format!("{k}\n").into_bytes() }).collect()].concat();
+    std::fs::write(dir.join("long.ts"), lines(&[])).unwrap();
+    std::fs::write(dir.join("wide.txt"), wide(&[])).unwrap();
+    std::fs::write(dir.join("latin.txt"), latin("1")).unwrap();
+    std::fs::write(dir.join("big.txt"), vec![b'a'; 512 * 1024 + 1]).unwrap();
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-q", "-m", "the base"]);
+    git(&dir, &["switch", "-q", "-c", "feat/x"]);
+    std::fs::write(dir.join("long.ts"), lines(&[2, 30, 59])).unwrap();
+    std::fs::write(dir.join("wide.txt"), wide(&[2, 480])).unwrap();
+    std::fs::write(dir.join("latin.txt"), latin("one")).unwrap();
+    std::fs::write(dir.join("big.txt"), vec![b'b'; 512 * 1024 + 1]).unwrap();
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-q", "-m", "three lines"]);
+    git(&dir, &["switch", "-q", "main"]);
+    let first = ok(get(s.port, &format!("/api/lines/{}/diff", fx.line.as_str()), &user));
+    let reading = first["reading"].as_str().unwrap();
+    let read = |path: &str| ok(get(s.port, &format!("/api/lines/{}/whole?reading={reading}&path={path}", fx.line.as_str()), &user))["file"].clone();
+    let long = read("long.ts");
+    assert_eq!(patch(&long).matches("\n@@ ").count(), 1, "{long}");
+    assert!(patch(&long).contains("\n@@ -1,60 +1,60 @@\n"), "{long}");
+    let big = read("big.txt");
+    assert_eq!((big["omitted"].clone(), big.get("patch")), (json!(true), None));
+    let latin = read("latin.txt");
+    assert_eq!((latin["omitted"].clone(), latin.get("patch")), (json!(true), None), "not every line is text: not whole");
+    let in_hunks = first["files"]["items"].as_array().unwrap().iter().find(|f| f["path"] == "latin.txt").unwrap().clone();
+    assert!(patch(&in_hunks).contains("+one\n"), "its hunk is text: {in_hunks}");
+    let wide = read("wide.txt");
+    let got = json!({"files": first["files"]["items"], "whole": {"long.ts": long, "wide.txt": wide, "latin.txt": latin, "big.txt": big}});
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../frontend/web/src/next/code/__fixtures__/whole.json");
+    if std::env::var_os("UPDATE_FIXTURES").is_some() {
+        std::fs::write(&file, format!("{}\n", serde_json::to_string_pretty(&got).unwrap())).unwrap();
+    }
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap_or_default()).unwrap_or(Value::Null);
+    assert_eq!(kept, got, "the page's fixture is not the route's answer: run this test with UPDATE_FIXTURES=1 and look at the change");
+}
+
+/// Where the page's tests read the route's answer for every kind of change: what this test
+/// reads, as it is (lesson of the slices: a component is fed what the service writes).
+fn route_fixture() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../frontend/web/src/next/code/__fixtures__/route.json")
+}
+
+/// Every kind of change a line's diff shows, in one commit of the line, read through the route
+/// and kept as the page's fixture: a text changed, a mode changed alone, a binary file, a file
+/// renamed with and without a change (no renames are found: each is a delete and an add), no
+/// newline at the end, an empty file, a file over the size limit of a text, a file deleted, a
+/// submodule's pointer, a name with a quote and another script, a text with a direction mark,
+/// a file made a symlink, a symlink made a file and a file made a submodule (a type change:
+/// two of git's sections for one entry).
+/// The fixture is written again when `UPDATE_FIXTURES` is set; otherwise the answer must be it.
+#[test]
+fn every_kind_of_change_through_the_route() {
+    let (fx, s, user) = served();
+    let dir = projects::project_dir(&fx.data, &fx.w.project).join("app");
+    std::fs::create_dir_all(&dir).unwrap();
+    let put = |name: &str, bytes: &[u8]| std::fs::write(dir.join(name), bytes).unwrap();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    for (name, bytes) in [("a.txt", &b"1\n2\n3\n"[..]), ("run.sh", b"echo\n"), ("bin.dat", b"a\0b"), ("old.txt", b"same\n"), ("was.txt", b"a\nb\n"), ("n.txt", b"x"), ("gone.txt", b"bye\n"), ("link.txt", b"was a file\n"), ("mod.txt", b"was a file\n")] {
+        put(name, bytes);
+    }
+    std::os::unix::fs::symlink("a.txt", dir.join("file.txt")).unwrap();
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-q", "-m", "the base"]);
+    git(&dir, &["switch", "-q", "-c", "feat/x"]);
+    put("a.txt", b"1\ntwo\n3\n4\n");
+    std::fs::set_permissions(dir.join("run.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    put("bin.dat", b"a\0c");
+    git(&dir, &["mv", "old.txt", "new.txt"]);
+    git(&dir, &["mv", "was.txt", "now.txt"]);
+    put("now.txt", b"a\nc\n");
+    put("n.txt", b"y");
+    put("empty.txt", b"");
+    put("big.txt", &vec![b'a'; 512 * 1024 + 1]);
+    std::fs::remove_file(dir.join("gone.txt")).unwrap();
+    put("名 \"q\".txt", b"q\n");
+    put("bidi.txt", "x\u{202E}y\n".as_bytes());
+    std::fs::remove_file(dir.join("link.txt")).unwrap();
+    std::os::unix::fs::symlink("a.txt", dir.join("link.txt")).unwrap();
+    std::fs::remove_file(dir.join("file.txt")).unwrap();
+    put("file.txt", b"now a file\n");
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["update-index", "--add", "--cacheinfo", &format!("160000,{},sub", "1".repeat(40))]);
+    std::fs::remove_file(dir.join("mod.txt")).unwrap();
+    git(&dir, &["update-index", "--cacheinfo", &format!("160000,{},mod.txt", "2".repeat(40))]);
+    git(&dir, &["commit", "-q", "-m", "every kind"]);
+    git(&dir, &["switch", "-q", "main"]);
+    let d = ok(get(s.port, &format!("/api/lines/{}/diff", fx.line.as_str()), &user));
+    let got = json!({"paths": d["paths"], "more_paths": d["more_paths"], "files": d["files"]});
+    let items = got["files"]["items"].as_array().unwrap();
+    let by = |p: &str| items.iter().find(|f| f["path"] == json!(p)).unwrap_or_else(|| panic!("{p}: {got}"));
+    let shape = |p: &str| (by(p)["status"].as_str().unwrap().to_string(), by(p)["add"].as_u64().unwrap(), by(p)["del"].as_u64().unwrap(), by(p)["omitted"].as_bool().unwrap());
+    assert_eq!(shape("a.txt"), ("M".into(), 2, 1, false));
+    assert!(patch(by("run.sh")).contains("\nold mode 100644\nnew mode 100755\n"));
+    assert!(patch(by("bin.dat")).contains("Binary files a/bin.dat and b/bin.dat differ"));
+    assert_eq!((shape("old.txt").0, shape("new.txt").0, shape("was.txt").0, shape("now.txt").0), ("D".into(), "A".into(), "D".into(), "A".into()));
+    assert!(patch(by("n.txt")).contains("\\ No newline at end of file"));
+    assert_eq!(shape("empty.txt"), ("A".into(), 0, 0, false));
+    assert_eq!(shape("big.txt"), ("A".into(), 0, 0, true));
+    assert_eq!(by("big.txt").get("patch"), None);
+    assert_eq!(shape("gone.txt"), ("D".into(), 0, 1, false));
+    assert!(patch(by("sub")).contains(&format!("+Subproject commit {}", "1".repeat(40))));
+    assert_eq!(shape("名 \"q\".txt"), ("A".into(), 1, 0, false));
+    for (p, from, to) in [("link.txt", "100644", "120000"), ("file.txt", "120000", "100644"), ("mod.txt", "100644", "160000")] {
+        assert_eq!(shape(p), ("T".into(), 1, 1, false), "{p}");
+        let text = patch(by(p));
+        assert_eq!(text.matches("diff --git ").count(), 2, "{text}");
+        assert!(text.contains(&format!("deleted file mode {from}\n")) && text.contains(&format!("new file mode {to}\n")), "{text}");
+    }
+    assert_eq!(items.len(), got["paths"].as_array().unwrap().len(), "one page holds them all");
+    let file = route_fixture();
+    if std::env::var_os("UPDATE_FIXTURES").is_some() {
+        // A direction mark is kept escaped, so the committed file shows no reordered text.
+        let text: String = serde_json::to_string_pretty(&got).unwrap().chars().map(|c| if matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{200E}' | '\u{200F}' | '\u{061C}') { format!("\\u{:04x}", c as u32) } else { c.to_string() }).collect();
+        std::fs::write(&file, format!("{text}\n")).unwrap();
+    }
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap_or_default()).unwrap_or(Value::Null);
+    assert_eq!(kept, got, "the page's fixture is not the route's answer: run this test with UPDATE_FIXTURES=1 and look at the change");
 }
 
 /// P11 on one machine: a line's code is read on its team's machine, at its repository's
@@ -2476,8 +2654,14 @@ fn one_request_reads_a_bounded_amount() {
         };
         let page = ok(get(s.port, &url, &user));
         let items = page["files"]["items"].as_array().unwrap();
-        let bytes: usize = items.iter().map(|f| f["before"].as_str().map_or(0, str::len) + f["after"].as_str().map_or(0, str::len)).sum();
+        // A patch's text: its hunks' lines, each less its mark.
+        let hunks = |p: &str| p.split_inclusive('\n').skip_while(|l| !l.starts_with("@@")).filter(|l| !l.starts_with("@@") && !l.starts_with('\\')).map(|l| l.len() - 1).sum::<usize>();
+        let lines = |p: &str| p.matches('\n').count();
+        let patched: Vec<&str> = items.iter().filter_map(|f| f["patch"].as_str()).collect();
+        let bytes: usize = patched.iter().map(|p| hunks(p)).sum();
         assert!(bytes <= 4 << 20 || items.len() == 1, "{bytes} bytes of text on one page");
+        let sent: usize = patched.iter().map(|p| p.len()).sum();
+        assert!(sent <= bytes + patched.iter().map(|p| lines(p)).sum::<usize>() + 1024 * items.len(), "{sent} bytes of patch for {bytes} of text");
         texts += bytes;
         files.extend(items.iter().cloned());
         match page["files"].get("next") {
@@ -2486,15 +2670,93 @@ fn one_request_reads_a_bounded_amount() {
         }
     }
     assert_eq!(files.len(), 14, "a.txt, b.txt, big.txt, latin1.txt and the ten");
-    assert_eq!(texts, 10 * 500 * 1024 + "1\n".len() + "1\n2\n".len() + "b\n".len());
+    // The ten, and a.txt's "1" kept and "2" added, b.txt's "b" added: each line once.
+    assert_eq!(texts, 10 * 500 * 1024 + "1\n2\n".len() + "b\n".len());
     let big = files.iter().find(|f| f["path"] == json!("big.txt")).unwrap();
-    assert_eq!((big["status"].clone(), big["omitted"].clone(), big["after"].clone()), (json!("A"), json!(true), Value::Null), "{big}");
+    assert_eq!((big["status"].clone(), big["omitted"].clone(), big.get("patch")), (json!("A"), json!(true), None), "{big}");
     let latin1 = files.iter().find(|f| f["path"] == json!("latin1.txt")).unwrap();
-    assert_eq!((latin1["status"].clone(), latin1["omitted"].clone(), latin1["after"].clone()), (json!("A"), json!(true), Value::Null), "{latin1}");
+    assert_eq!((latin1["status"].clone(), latin1["omitted"].clone(), latin1.get("patch")), (json!("A"), json!(true), None), "{latin1}");
     assert_eq!(first["commits"].as_array().unwrap().len(), 200);
     assert_eq!(first["more_commits"], json!(true));
     let old = ok(get(s.port, &format!("{path}?commit={}", r.c1), &user));
     assert_eq!((old["commit"].clone(), paths(&old["files"])), (json!(r.c1), vec!["a.txt".to_string()]), "an older commit than those listed is the line's still");
+}
+
+/// The first page lists the changed files up to what the tree draws: 1,000 rows, a file and
+/// each folder it opens counted; those left out are counted ("N more files not listed"), and
+/// the files themselves still page to the end.
+#[test]
+fn the_first_page_lists_paths_up_to_a_thousand_rows_of_the_tree() {
+    let (fx, s, user) = served();
+    let r = repo(&fx);
+    git(&r.dir, &["switch", "-q", "feat/x"]);
+    let blob = git(&r.dir, &["hash-object", "-w", "--stdin"]);
+    // a.txt and b.txt (2 rows), 995 files (997), d/e/f.txt (its two folders and itself: 1,000),
+    // then z.txt, which would be the 1,001st.
+    let mut index: String = (0..995).map(|k| format!("100644 {blob}\tc{k:04}.txt\n")).collect();
+    index += &format!("100644 {blob}\td/e/f.txt\n100644 {blob}\tz.txt\n");
+    let mut put = Command::new("git").arg("-C").arg(&r.dir).args(["update-index", "--index-info"]).stdin(std::process::Stdio::piped()).spawn().unwrap();
+    std::io::Write::write_all(&mut put.stdin.take().unwrap(), index.as_bytes()).unwrap();
+    assert!(put.wait().unwrap().success());
+    git(&r.dir, &["commit", "-q", "-m", "many"]);
+    git(&r.dir, &["switch", "-q", "main"]);
+    let first = ok(get(s.port, &format!("/api/lines/{}/diff", fx.line.as_str()), &user));
+    let listed = first["paths"].as_array().unwrap();
+    assert_eq!((listed.len(), listed.last().unwrap()["path"].clone(), first["more_paths"].clone()), (998, json!("d/e/f.txt"), json!(1)), "z.txt is the one left out");
+}
+
+/// What is left of the review's argument bound: a file replaced by a folder of so many files
+/// of long names right under it that even one exclusion each is over the system's bound for a
+/// process's arguments (10,000 of 250 bytes: about 2.8 MB, over macOS's 1 MiB and Linux's usual
+/// 2 MiB). git does not run; the page is the read's ordinary refusal, never a part of the patch.
+#[test]
+fn a_file_replaced_by_more_files_than_git_can_be_told_of_is_the_reads_refusal() {
+    let (fx, s, user) = served();
+    let r = repo(&fx);
+    git(&r.dir, &["switch", "-q", "feat/x"]);
+    let blob = git(&r.dir, &["hash-object", "-w", "--stdin"]);
+    let put = |index: &str| {
+        let mut put = Command::new("git").arg("-C").arg(&r.dir).args(["update-index", "--index-info"]).stdin(std::process::Stdio::piped()).spawn().unwrap();
+        std::io::Write::write_all(&mut put.stdin.take().unwrap(), index.as_bytes()).unwrap();
+        assert!(put.wait().unwrap().success());
+    };
+    put(&format!("100644 {blob}\tdir\n"));
+    git(&r.dir, &["commit", "-q", "-m", "a file"]);
+    let long = "n".repeat(245);
+    let mut index = format!("0 {}\tdir\n", "0".repeat(40));
+    index += &(0..10_000).map(|k| format!("100644 {blob}\tdir/{long}{k:05}\n")).collect::<String>();
+    put(&index);
+    git(&r.dir, &["commit", "-q", "-m", "a folder of its name"]);
+    let hash = git(&r.dir, &["rev-parse", "HEAD"]);
+    git(&r.dir, &["switch", "-q", "main"]);
+    let a = get(s.port, &format!("/api/lines/{}/diff?commit={hash}", fx.line.as_str()), &user);
+    assert_eq!((a.status, a.code().as_str()), (422, "diff.unreadable"), "{}", a.body);
+    assert!(!a.body.contains("diff --git"), "{}", a.body);
+}
+
+/// A file read whole is found among the files named as they are: a name that is not UTF-8 reads,
+/// its bytes replaced, as another file's real name, and is listed first; the real file is still
+/// the one read.
+#[test]
+fn a_file_read_whole_is_the_one_its_name_is_not_one_that_reads_alike() {
+    let (fx, s, user) = served();
+    let r = repo(&fx);
+    git(&r.dir, &["switch", "-q", "feat/x"]);
+    let blob = git(&r.dir, &["hash-object", "-w", "--stdin"]);
+    // 0x80 alone is not UTF-8: read as "a\u{FFFD}.txt", and listed before the real one (0x80 < 0xEF).
+    let out = Command::new("git").arg("-C").arg(&r.dir).args(["update-index", "--add", "--cacheinfo"]).arg(std::ffi::OsStr::from_bytes(&[format!("100644,{blob},").as_bytes(), b"a\x80.txt"].concat())).status().unwrap();
+    assert!(out.success());
+    std::fs::write(r.dir.join("a\u{FFFD}.txt"), "real\n").unwrap();
+    git(&r.dir, &["add", "--", "a\u{FFFD}.txt"]);
+    git(&r.dir, &["commit", "-q", "-m", "a file whose name reads like the other"]);
+    git(&r.dir, &["switch", "-q", "main"]);
+    let first = ok(get(s.port, &format!("/api/lines/{}/diff", fx.line.as_str()), &user));
+    let named: Vec<&str> = first["paths"].as_array().unwrap().iter().map(|p| p["path"].as_str().unwrap()).collect();
+    assert_eq!(named.iter().filter(|p| **p == "a\u{FFFD}.txt").count(), 2, "{named:?}");
+    let reading = first["reading"].as_str().unwrap();
+    let f = ok(get(s.port, &format!("/api/lines/{}/whole?reading={reading}&path=a%EF%BF%BD.txt", fx.line.as_str()), &user))["file"].clone();
+    assert_eq!((f["omitted"].clone(), f["status"].clone()), (json!(false), json!("A")), "{f}");
+    assert!(patch(&f).ends_with("@@ -0,0 +1 @@\n+real\n"), "{f}");
 }
 
 /// Rule 4 with git's own paths: a position names the place in the diff's list, not a path, so

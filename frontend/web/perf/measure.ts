@@ -8,10 +8,10 @@ import { BINARY, daemon, freePort, served, type Daemon } from '../e2e/daemon'
 export const OUT = resolve(import.meta.dirname, '../../../.local/perf')
 
 /** The daemon to measure: `data` (PERF_DATA) served as it is, or a copy of `small`; `stop` ends all it started. */
-export async function target(data = process.env.PERF_DATA, port?: number): Promise<{ d: Pick<Daemon, 'origin' | 'code' | 'api'>; stop: () => Promise<void>; data: string }> {
+export async function target(data = process.env.PERF_DATA, port?: number): Promise<{ d: Pick<Daemon, 'origin' | 'code' | 'api'>; stop: () => Promise<void>; data: string; dir: string }> {
   if (!data) {
     const d = await daemon('small')
-    return { d, stop: d.stop, data: 'small (seed 1)' }
+    return { d, stop: d.stop, data: 'small (seed 1)', dir: d.data }
   }
   const binary = process.env.PERF_BINARY ?? BINARY
   const home = join(resolve(data, '..'), 'home')
@@ -42,6 +42,7 @@ export async function target(data = process.env.PERF_DATA, port?: number): Promi
   return {
     d: { origin, code, api },
     data,
+    dir: data,
     stop: run.stop,
   }
 }

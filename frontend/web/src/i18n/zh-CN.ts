@@ -1009,6 +1009,7 @@ export const zhCN: OneForm<typeof en> = {
     A: '新增',
     M: '修改',
     D: '删除',
+    T: '类型改变',
     binary: '二进制文件不同',
     uncounted: '超过 512 KB：未读取，未计行数',
     pointerMoved: '子模块提交 {{from}} → {{to}}',

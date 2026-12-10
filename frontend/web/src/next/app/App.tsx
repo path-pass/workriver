@@ -13,6 +13,7 @@ import { SharedAgents, useAgentsRead } from '../chat/agents'
 import { go, useAddress } from './route'
 import { remember } from '@/lib/storage'
 import { kept, record } from './kept'
+import { plainKey } from '../lib/keys'
 
 const FOLDS = 'workriver.next.folds'
 
@@ -44,12 +45,6 @@ function useConversation(a: Address): Conversation | null {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, a.kind])
   return a.kind === 'machines' ? last : now
-}
-
-/** Whether a key press is in a field the user types in. */
-function typing(e: KeyboardEvent): boolean {
-  const el = e.target as HTMLElement | null
-  return !!el && (el.isContentEditable || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')
 }
 
 export function App() {
@@ -104,7 +99,7 @@ export function App() {
         setFolds({ ...folds, right: !folds.right })
         return
       }
-      if (mod || e.altKey || typing(e) || document.querySelector('[role="dialog"]')) return
+      if (!plainKey(e)) return
       // G then M / C / N: machines, conversation, needs you.
       if (pending === 'g') {
         pending = null

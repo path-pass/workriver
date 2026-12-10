@@ -9,14 +9,24 @@
 //! read: a position names the place in it reached (an ordinal, in git's order), never a path.
 //!
 //! **One request reads a bounded amount**: the changed files are listed by their entries
-//! first, no text read; a page's texts are then read for that page alone, each blob's size
-//! asked before it is read ([`FILES_PER_PAGE`], [`PAGE_BYTES`], and the size limit of one text
-//! in `workriver-scan`, over which a file keeps its path and state with its text omitted);
-//! the line's commits are listed up to [`COMMITS_LISTED`], newest first.
+//! first, no text read; git's patch is then made for that page's files alone, each blob's
+//! size asked before git reads it ([`FILES_PER_PAGE`], [`PAGE_BYTES`] of the texts git
+//! compares, and the size limit of one text in `workriver-scan`, over which a file keeps its
+//! path and state with no patch), so a page's patch is at most about its texts' bytes and a
+//! byte a line; the line's commits are listed up to [`COMMITS_LISTED`], newest first.
+//!
+//! **A file's change is git's own patch** (its hunks, its binary and mode lines), counted in
+//! its hunks: the page draws it as it is, and no line diff is run anywhere else.
+//!
+//! **The first page names the whole reading, a page after it only its own files**: the
+//! first page lists the line's commits and the changed files' paths and states, as many as
+//! make [`TREE_ROWS`] rows of the tree and how many more (the list is made for the window
+//! anyway: no git call more), so the page's tree is whole from the start up to that bound; a
+//! page read on from a position gives its files alone, and lists no commits.
 
 use std::path::{Path, PathBuf};
 
-use workriver_scan::{self as scan, FileChange, Named, Runner};
+use workriver_scan::{self as scan, Diffed, FilePatch, Named, Runner};
 use crate::store::Sqlite;
 use workriver_unit::Backend;
 
@@ -28,11 +38,17 @@ use crate::work;
 
 /// How many files a page holds at most (page.md 14.1: a large diff is paged by file).
 pub const FILES_PER_PAGE: u32 = 50;
-/// How many bytes of text a page holds at most; a page holds one file at least.
+/// How many bytes of the texts git compares a page's files may have at most; a page holds
+/// one file at least.
 pub const PAGE_BYTES: u64 = 4 << 20;
 /// How many of the line's commits an answer lists, the newest; any of the line's commits can
 /// be asked for.
 pub const COMMITS_LISTED: usize = 200;
+/// How many rows of the tree of changed files the first page's paths make at most: a file and
+/// each folder it opens are a row each. The page draws the tree whole (page.md 5.2): 1,000
+/// rows took 31 ms to build and lay out in Chromium and 100 ms in WebKit (10 cores, load 158);
+/// 2,000, 65 and 210 ms.
+pub const TREE_ROWS: usize = 1000;
 
 /// Where a reading of a line's diff is: the two commits it is read between, and how many of
 /// its changed files were given.
@@ -43,6 +59,16 @@ pub struct DiffAt {
     pub given: u64,
 }
 
+/// What the first page of a reading lists beside its files.
+pub struct Listed {
+    pub commits: Vec<Named>,
+    pub more_commits: bool,
+    /// `(path, state)` of the changed files, in the reading's order, from the first, as many
+    /// as make [`TREE_ROWS`] rows of the tree; and how many after them are not listed.
+    pub paths: Vec<(String, String)>,
+    pub more_paths: usize,
+}
+
 /// A page of a line's diff.
 pub struct Diff {
     /// Where the line's branch meets its base (`base...head`), and the branch's tip.
@@ -50,12 +76,13 @@ pub struct Diff {
     pub to: String,
     /// The one commit read, when one was asked for.
     pub commit: Option<String>,
-    /// The line's newest commits between `from` and `to`, newest first, at most
-    /// [`COMMITS_LISTED`]; `more_commits` when older ones are not listed.
-    pub commits: Vec<Named>,
-    pub more_commits: bool,
-    /// The changed files with their texts: from `from` to `to`, or the commit's own change.
-    pub files: Vec<FileChange>,
+    /// The first page's: the line's newest commits between `from` and `to`, newest first,
+    /// at most [`COMMITS_LISTED`], and whether older ones are not listed; and the reading's
+    /// changed files, in its order, by their paths and states, up to [`TREE_ROWS`] rows of the
+    /// tree, and how many more. None on a page read on from a position.
+    pub listed: Option<Listed>,
+    /// The changed files with git's patch of each: from `from` to `to`, or the commit's own.
+    pub files: Vec<FilePatch>,
     /// Where the next page goes on from; none at the end.
     pub next: Option<DiffAt>,
 }
@@ -68,10 +95,7 @@ pub fn line(b: &Sqlite, c: &Caller<'_, Sqlite>, me: &MachineId, data: &Path, id:
     let code = b.read(|v| code(b, v, c, me, data, id))?;
     let git = Runner::Local;
     let repo = code.repo.as_path();
-    let unreadable = |e: scan::Error| {
-        tracing::warn!(line = %id, error = %e, "a line's code could not be read");
-        Error::Invalid(Why::new("diff.unreadable", format!("line {id}'s code cannot be read here: its repository, its branch or its base is not there")).with("line", id))
-    };
+    let unreadable = |e: scan::Error| unreadable(id, e);
     let (from, to) = match at {
         Some(a) => (a.from.clone(), a.to.clone()),
         None => {
@@ -80,28 +104,90 @@ pub fn line(b: &Sqlite, c: &Caller<'_, Sqlite>, me: &MachineId, data: &Path, id:
             (from, to)
         }
     };
-    let mut commits = scan::newest(&git, repo, &from, &to, COMMITS_LISTED + 1).map_err(unreadable)?;
-    let more_commits = commits.len() > COMMITS_LISTED;
-    commits.truncate(COMMITS_LISTED);
-    // A commit is of the line when it is in the line's range, however old: the range decides,
-    // not the commits listed. Its change is read as git reads one commit's.
-    let entries = match commit {
-        None => scan::changed(&git, repo, &from, &to),
-        Some(h) => {
-            if !scan::in_range(&git, repo, &from, &to, h).map_err(unreadable)? {
-                return Err(Error::Missing(Why::new("diff.not_in_line", format!("{h} is not one of line {id}'s commits")).with("line", id).with("commit", h)));
-            }
-            scan::changed_in(&git, repo, h)
-        }
-    }
-    .map_err(unreadable)?;
+    let entries = changed(&git, repo, id, &from, &to, commit)?;
     let given = at.map_or(0, |p| p.given) as usize;
     // A position past the end of the list it names is not one of its places (rule 4).
-    let rest = entries.get(given..).ok_or_else(|| Error::Invalid(Why::new("position.invalid", "the row this position was read up to is no longer in this list: read the list again from its start")))?;
-    let items = scan::window(&git, repo, rest, limit as usize, PAGE_BYTES).map_err(unreadable)?;
+    entries.get(given..).ok_or_else(|| Error::Invalid(Why::new("position.invalid", "the row this position was read up to is no longer in this list: read the list again from its start")))?;
+    let of = diffed(&from, &to, commit);
+    let items = scan::patches(&git, repo, of, &entries, given, limit as usize, PAGE_BYTES).map_err(unreadable)?;
     let reached = given + items.len();
+    let total = entries.len();
     let next = (reached < entries.len()).then(|| DiffAt { from: from.clone(), to: to.clone(), given: reached as u64 });
-    Ok(Diff { from, to, commit: commit.map(str::to_string), commits, more_commits, files: items, next })
+    let listed = match at {
+        Some(_) => None,
+        None => {
+            let mut commits = scan::newest(&git, repo, &from, &to, COMMITS_LISTED + 1).map_err(unreadable)?;
+            let more_commits = commits.len() > COMMITS_LISTED;
+            commits.truncate(COMMITS_LISTED);
+            let paths = listed(entries);
+            let more_paths = total - paths.len();
+            Some(Listed { commits, more_commits, paths, more_paths })
+        }
+    };
+    Ok(Diff { from, to, commit: commit.map(str::to_string), listed, files: items, next })
+}
+
+/// One changed file of a reading (`at`: its two commits, its files given ignored), with git's
+/// patch of it in which every line is context: the code view's "show" between hunks and its
+/// whole file (page.md 5.2), one read per file. R17 as [`line`]; a path that is not one of the
+/// reading's changed files, among the names that are git's bytes as they are, is not read; a
+/// side over the size limit of a text makes it `omitted` (`scan::whole`).
+#[allow(clippy::too_many_arguments)]
+pub fn whole(b: &Sqlite, c: &Caller<'_, Sqlite>, me: &MachineId, data: &Path, id: &LineId, commit: Option<&str>, at: &DiffAt, path: &str) -> Result<FilePatch, Error> {
+    let code = b.read(|v| code(b, v, c, me, data, id))?;
+    let git = Runner::Local;
+    let repo = code.repo.as_path();
+    let entries = changed(&git, repo, id, &at.from, &at.to, commit)?;
+    // Among the names as they are: a name that is not UTF-8 may read, its bytes replaced, as another's.
+    let k = entries.iter().position(|e| e.exact && e.path == path).ok_or_else(|| Error::Missing(Why::new("diff.not_changed", format!("{path:?} is not a changed file of line {id}'s reading")).with("line", id).with("path", &path)))?;
+    scan::whole(&git, repo, diffed(&at.from, &at.to, commit), &entries, k).map_err(|e| unreadable(id, e))
+}
+
+/// The first of `entries` that make at most [`TREE_ROWS`] rows of the tree: each a row, and
+/// each folder of its path not opened before it.
+fn listed(entries: Vec<scan::Raw>) -> Vec<(String, String)> {
+    let mut folders = std::collections::HashSet::new();
+    let mut rows = 0;
+    let mut out = Vec::new();
+    for e in entries {
+        let opened: Vec<&str> = e.path.match_indices('/').map(|(k, _)| &e.path[..=k]).filter(|f| !folders.contains(*f)).collect();
+        rows += opened.len() + 1;
+        if rows > TREE_ROWS {
+            break;
+        }
+        folders.extend(opened.into_iter().map(str::to_string));
+        out.push((e.path, e.status));
+    }
+    out
+}
+
+/// The refusal of a line's code git could not read here.
+fn unreadable(id: &LineId, e: scan::Error) -> Error {
+    tracing::warn!(line = %id, error = %e, "a line's code could not be read");
+    Error::Invalid(Why::new("diff.unreadable", format!("line {id}'s code cannot be read here: its repository, its branch or its base is not there")).with("line", id))
+}
+
+/// The changed files of a reading: from `from` to `to`, or the one `commit`'s own. A commit is
+/// of the line when it is in the line's range, however old: the range decides, not the
+/// commits listed. Its change is read as git reads one commit's.
+fn changed(git: &Runner, repo: &Path, id: &LineId, from: &str, to: &str, commit: Option<&str>) -> Result<Vec<scan::Raw>, Error> {
+    match commit {
+        None => scan::changed(git, repo, from, to),
+        Some(h) => {
+            if !scan::in_range(git, repo, from, to, h).map_err(|e| unreadable(id, e))? {
+                return Err(Error::Missing(Why::new("diff.not_in_line", format!("{h} is not one of line {id}'s commits")).with("line", id).with("commit", h)));
+            }
+            scan::changed_in(git, repo, h)
+        }
+    }
+    .map_err(|e| unreadable(id, e))
+}
+
+fn diffed<'a>(from: &'a str, to: &'a str, commit: Option<&'a str>) -> Diffed<'a> {
+    match commit {
+        None => Diffed::Range { from, to },
+        Some(h) => Diffed::Commit(h),
+    }
 }
 
 /// Where a line's code is read here, and against what.
