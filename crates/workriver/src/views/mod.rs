@@ -17,7 +17,7 @@ use workriver_unit::{Backend, Fault, FaultKind};
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-use workriver_chat::{Author, Message};
+use workriver_chat::{Author, Channel, Message};
 
 use crate::access::{Action, Caller, Error, Target, Why, authorize};
 use crate::agents::looks::Looks;
@@ -318,7 +318,23 @@ pub struct Messages {
 }
 
 pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, c: &Caller<'_, Sqlite>, messages: Vec<Message>) -> Result<Messages, Error> {
-    let names = names::of_texts(b, view, c, messages.iter().map(|m| m.text.as_str()))?;
+    // The ids in the texts, and each agent that wrote one and each intent whose conversation
+    // holds one: a list over several places ("needs you") has no conversation to name them by.
+    let also: Vec<String> = messages
+        .iter()
+        .flat_map(|m| {
+            let author = match &m.author {
+                Author::Agent(a) => Some(a.to_string()),
+                _ => None,
+            };
+            let intent = match &m.place.channel {
+                Channel::Intent(i) => Some(i.to_string()),
+                Channel::Project(_) => None,
+            };
+            author.into_iter().chain(intent)
+        })
+        .collect();
+    let names = names::of_texts(b, view, c, messages.iter().map(|m| m.text.as_str()).chain(also.iter().map(String::as_str)))?;
     let said = deliveries(b, view, c, &messages)?;
     let failed = failures(b, view, c, &messages)?;
     let files = files::of_messages(b, view, &messages.iter().map(|m| m.id.clone()).collect::<Vec<_>>())?;

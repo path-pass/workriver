@@ -3390,7 +3390,8 @@ fn waiting_for_the_user() -> Fx {
 }
 
 /// "Needs you" is the user's: the gates waiting, whole; the unread messages' first page, the
-/// rest by `GET /api/unread?after=`; one sign-in row per machine and harness.
+/// rest by `GET /api/unread?after=`, with their authors' and their intents' names; one sign-in
+/// row per machine and harness.
 #[test]
 fn what_waits_for_the_user_is_read_in_one_answer() {
     let (fx, s, user) = serve_fx(waiting_for_the_user());
@@ -3412,6 +3413,15 @@ fn what_waits_for_the_user_is_read_in_one_answer() {
     seen.extend(walk(&s, &format!("/api/unread?after={next}"), &user, 200));
     assert_eq!(seen, walk(&s, "/api/unread", &user, 200));
     assert!(texts(&seen).iter().filter(|t| t.starts_with("for the user")).count() == 3);
+    // An agent's message is named by its author too: the list is over several places, with no
+    // conversation's agents to name it by.
+    let whole = ok(get(s.port, "/api/needs", &user));
+    let author = whole["messages"]["items"].as_array().unwrap().iter().find_map(|m| m["author"]["agent"].as_str()).expect("the teamlead wrote some").to_owned();
+    let name = ok(get(s.port, &format!("/api/agents/{author}"), &user))["agent"]["name"].clone();
+    assert_eq!(whole["messages"]["names"][&author], json!({"kind": "agent", "name": name}), "{whole}");
+    // And by its place: the intent whose conversation holds it.
+    let i = fx.team.intent.as_str();
+    assert_eq!((whole["messages"]["names"][i]["kind"].clone(), whole["messages"]["names"][i]["name"].clone()), (json!("intent"), json!(format!("i{first}"))), "{whole}");
     // Sign-in: one row for the machine and `codex`, since the earliest; quota is not one.
     assert_eq!(needs["sign_in"], json!([{"machine": fx.w.n.me.as_str(), "harness": "codex", "since_ms": 1_767_225_600_000u64, "agents": 2}]));
     for token in [&fx.manager, &fx.worker] {
