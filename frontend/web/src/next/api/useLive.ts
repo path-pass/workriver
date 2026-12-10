@@ -38,20 +38,24 @@ export interface LiveRead<T> {
 
 /**
  * The read `read` for the view named `key` (null: no view), of `kinds`. A new key is a new view:
- * what the old one showed is not shown for it.
+ * what the old one showed is not shown for it. `whileHidden`: read in a hidden tab too while it
+ * says so (page.md 14.3's one exception).
  */
-export function useLive<T>(key: string | null, kinds: readonly Kind[], read: (life: Life) => Promise<T>): LiveRead<T> {
+export function useLive<T>(key: string | null, kinds: readonly Kind[], read: (life: Life) => Promise<T>, whileHidden?: () => boolean): LiveRead<T> {
   const live = useLiveContext()
   const [state, setState] = useState<{ key: string | null; data?: T; error?: unknown }>({ key: null })
   const reader = useRef<Reader | null>(null)
   const latest = useRef(read)
   latest.current = read
+  // Fixed for the view's life: whether it may read hidden is the view's kind, not a moment's.
+  const hiddenToo = useRef(whileHidden)
   const kindsKey = kinds.join(',')
   useEffect(() => {
     if (key === null) return
     let alive = true
     const r = live.open({
       kinds: kindsKey.split(',') as Kind[],
+      whileHidden: hiddenToo.current,
       read: async life => {
         try {
           const data = await latest.current(life)

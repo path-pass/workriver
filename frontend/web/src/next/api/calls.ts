@@ -2,7 +2,7 @@
 // services.md 4.3). One POST per act of the user, naming the exact target.
 import { http, type Receipt } from './client'
 import { withQuery } from './pages'
-import type { Agent, Approval, ChatPage, GateAnswer, Intent, IntentParts, Listed, Machine, Message, Model, Names, OutputItem, OutputPage, Processes, Project, Repository, RequestWhole, Resolved, SessionInfo, Source, Sweep, Task, TaskDetail, WaitingItem } from './types'
+import type { Agent, Approval, ChatPage, GateAnswer, Intent, IntentParts, Listed, Machine, Message, Model, Names, Needs, OutputItem, OutputPage, Processes, Project, Repository, RequestWhole, Resolved, SessionInfo, Source, Sweep, Task, TaskDetail, WaitingItem } from './types'
 
 const enc = encodeURIComponent
 
@@ -160,7 +160,13 @@ export type Verdict = { result: 'pass' } | { result: 'fail'; text: string }
 export const answerGate = (task: string, v: Verdict): Promise<Receipt<{ answer: GateAnswer; task: TaskDetail & { answers?: GateAnswer[] } }>> =>
   http().post(`/api/tasks/${enc(task)}/answer`, v)
 
-// --- a request: R11; W27 ---
+// --- "needs you" and a request: R1's needs, R15's unread list, R11; W27 ---
+
+/** What waits for the user (page.md 7.2): gates, approvals and sign-ins whole, the unread messages' first page. */
+export const needs = () => http().get<Needs>('/api/needs')
+
+/** The user's unread messages over every open place (R15 which, R14 each), a page from `after`. */
+export const unreadAll = (after?: string) => http().get<{ items: Message[]; next?: string; names?: Names }>(withQuery('/api/unread', { after }))
 
 /** A request whole, as its agent's file holds it; a file request's change (R11, R13). */
 export const approvalRequest = (id: string) => http().get<RequestWhole>(`/api/approvals/${enc(id)}/request`)

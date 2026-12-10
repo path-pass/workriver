@@ -15,6 +15,7 @@ export const VIEWS = {
   machines: 'P7',
   // Built: the channel's list (P2a), its messages, threads and box (P2b).
   conversation: 'P2b',
+  // Built: what needs you (attention/Needs.tsx).
   needs: 'P6',
 } as const
 

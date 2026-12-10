@@ -1,12 +1,13 @@
 // The right column (page.md 3.1, 7): the conversation of what is picked, and "needs you" as
 // a second choice on top, with no number on its label. The title line says whose conversation
-// it is; under it, the channel's list (chat/). "Needs you" is a later slice's (views.ts).
+// it is; under it, the channel's list (chat/). "Needs you" is over every project
+// (attention/Needs.tsx), so it is reached with nothing picked too.
 import { cn } from '@/lib/utils'
 import { contentLang } from '@/i18n'
 import * as calls from '../api/calls'
 import { useLive } from '../api/useLive'
 import type { Address, Right as RightChoice } from './address'
-import { FailedRead, isNotHere, Later, Placeholder } from './frames'
+import { FailedRead, isNotHere, Placeholder } from './frames'
 import { CHOICE } from './roles'
 import { go } from './route'
 import { useAppText } from './text'
@@ -14,6 +15,7 @@ import { useAgents } from '../chat/agents'
 import { RowContext } from '../chat/Message'
 import { useOutboxes } from '../chat/outbox'
 import { Conversation as Talking, TaskThread, Thread, type Back, type Talk } from '../chat/Thread'
+import { Needs } from '../attention/Needs'
 
 /** The place whose conversation the right column shows: a project's channel, an intent's. */
 export interface Conversation {
@@ -26,7 +28,7 @@ export function Right({ address, conversation }: { address: Address; conversatio
   const right: RightChoice = 'right' in address && address.right === 'needs' ? 'needs' : 'conversation'
   const message = 'message' in address ? address.message : undefined
   const pick = (r: RightChoice) => {
-    if (address.kind === 'home' || address.kind === 'unknown' || address.kind === 'sign-in') return
+    if (address.kind === 'unknown' || address.kind === 'sign-in') return
     go({ ...address, right: r === 'needs' ? 'needs' : undefined })
   }
   return (
@@ -46,7 +48,7 @@ export function Right({ address, conversation }: { address: Address; conversatio
         ))}
       </div>
       {right === 'needs' ? (
-        <Later what="needs" />
+        <Needs />
       ) : conversation === null ? (
         <p className="px-4 py-6 text-sm text-ink-2">{t('pickProject')}</p>
       ) : (

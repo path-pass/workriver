@@ -11,6 +11,8 @@ import { Middle, intentView } from './Middle'
 import { Right, type Conversation } from './Right'
 import { SharedAgents, useAgentsRead } from '../chat/agents'
 import { needsOverAll, SharedProjects, useProjectsRead } from '../projects/shared'
+import { SharedNeeds, useNeedsRead } from '../attention/shared'
+import { useNeedsNews } from '../attention/news'
 import { go, useAddress } from './route'
 import { remember } from '@/lib/storage'
 import { kept, record } from './kept'
@@ -61,6 +63,9 @@ export function App() {
   const agents = useAgentsRead(conversation)
   // The open projects with their numbers, read once for the left column and the narrow bar (projects/shared.ts).
   const projects = useProjectsRead()
+  // What waits for the user, read once for "needs you", its sound and its notification (attention/shared.ts).
+  const needs = useNeedsRead()
+  useNeedsNews(needs)
   const [folds, setFoldsState] = useState<Folds>(readFolds)
   const setFolds = (f: Folds) => {
     setFoldsState(f)
@@ -113,7 +118,7 @@ export function App() {
         pending = null
         const k = e.key.toLowerCase()
         if (k === 'm') go({ kind: 'machines' })
-        else if ((k === 'c' || k === 'n') && address.kind !== 'home' && address.kind !== 'unknown' && address.kind !== 'sign-in') go({ ...address, right: k === 'n' ? 'needs' : undefined })
+        else if ((k === 'c' || k === 'n') && address.kind !== 'unknown' && address.kind !== 'sign-in') go({ ...address, right: k === 'n' ? 'needs' : undefined })
         return
       }
       if (e.key.toLowerCase() === 'g') {
@@ -147,9 +152,11 @@ export function App() {
     <div className="next-page flex h-dvh flex-col bg-canvas text-ink">
       <ConnectionBar />
       <SharedProjects.Provider value={projects}>
-        <SharedAgents.Provider value={conversation && { ...conversation, agents }}>
-          <Columns width={width} folds={folds} setFolds={setFolds} left={left} middle={<Middle address={address} />} right={<Right address={address} conversation={conversation} />} needs={needsOverAll(projects)} />
-        </SharedAgents.Provider>
+        <SharedNeeds.Provider value={needs}>
+          <SharedAgents.Provider value={conversation && { ...conversation, agents }}>
+            <Columns width={width} folds={folds} setFolds={setFolds} left={left} middle={<Middle address={address} />} right={<Right address={address} conversation={conversation} />} needs={needsOverAll(projects)} />
+          </SharedAgents.Provider>
+        </SharedNeeds.Provider>
       </SharedProjects.Provider>
       <GoTo open={goTo} onOpenChange={setGoTo} />
     </div>

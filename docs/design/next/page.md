@@ -141,7 +141,7 @@ id) and names exactly what was looked at. Display numbers are only shown.
 | `…?agent=<agent id>` | The middle's agents view with that agent's output |
 | `…?thread=<message id>` | The right column on that thread |
 | `…#m-<message id>` | The conversation at that message (needs the anchored read of section 14.1) |
-| `…?right=needs` | The right column on "needs you" (decision 128) |
+| `…?right=needs` | The right column on "needs you" (decision 128); on `/` too, since "needs you" is over every project and is reached with nothing picked |
 | `/machines`, `/machines/<machine id>` | The machines in the middle, that machine's card open |
 
 An address of an intent that was superseded shows that attempt, marked "earlier attempt,
@@ -994,7 +994,24 @@ numbers are on the left's rows (section 4). Each group's head counts its rows in
   its project's line on the left and on its own line; an agent whose close cannot complete
   or that left processes, in orange on its line (5.3); leftover processes, on the
   machine's card (6.2), read only when asked (sidecar.md 6.3).
-- Sound and a desktop notification on a new row: as today (section 18).
+- Sound and a desktop notification on a new row: as today (section 18). The rows there
+  when the page loaded are not new; a row is new by its key (a gate, a request, a message,
+  a machine and harness), once per coming (a gate that waits again, a sign-in that expires
+  again, comes again); one that only changes is not; rows seen while a switch is off are
+  not new when it is turned on. The sound is shared by the open tabs (one plays); a
+  notification is one per row, and its click opens the row where it is.
+- **As built (P6).** One read for the page (`needs`, then the unread pages to the end, 21.2
+  rule 4), shared by the view, the sound and the notification, of the kinds `work`,
+  `inputs`, `deliveries`, `chat`, `agents` (14.3; its one exception for a hidden tab is
+  there). A row's head opens it where it is; under it, its action, the card's own: a gate's
+  "pass" / "fail…" (W26), a request's options or form (W27; hidden while an answer of it
+  waits or is in progress, as on its card), a message's "mark read" (W24), which marks it
+  and every earlier message to the user in its conversation read (read positions, chat.md
+  3.3). A request's row opens its card by reading the card's message once, on the click, for
+  its place. A message's author and place are named by the answer's `names` (R14: the
+  agents who wrote the messages and the intents that hold them), a project's place by its
+  title; a sign-in's machine by the machines' read, made only while there is such a row. A
+  plain list: bounded by what waits, it holds no place.
 
 ## 8. Cards
 
@@ -1376,7 +1393,10 @@ in a page carries `attachments`, each `{id, name, mime, size}`, in the order pos
   0.2 s, the first time at once, and never twice at once**; a notice during a read or within
   the 0.2 s makes one read when both are over, however many came. A hidden tab reads
   nothing; shown again it reads forward from its position until it reaches the end (21.2
-  rule 4).
+  rule 4). **The one exception** (the manager, 2026-12-10): the one read of "needs you"
+  (7.2) reads in a hidden tab too, while the sound or the notification is on, so either
+  can tell of a new row while the user looks elsewhere; with both off it is hidden as any
+  view. With nothing changing it reads nothing (the idle bound, 15).
 - **Read when asked, never polled**: processes, the whole request, a diff, a long message,
   `raw`.
 - **Read on a timer while visible**: load, every 15 s on an open machine card ([two-way]).

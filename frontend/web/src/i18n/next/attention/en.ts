@@ -1,0 +1,32 @@
+// "Needs you" (src/next/attention/, page.md 7.2): its groups, its rows, the notification.
+const en = {
+  nothing: 'Nothing needs you.',
+  // Each group's head counts its rows in words.
+  groups: {
+    gates_one: '{{count}} gate',
+    gates_other: '{{count}} gates',
+    approvals_one: '{{count}} request',
+    approvals_other: '{{count}} requests',
+    messages_one: '{{count}} message to you',
+    messages_other: '{{count}} messages to you',
+    signIn_one: '{{count}} expired sign-in',
+    signIn_other: '{{count}} expired sign-ins',
+  },
+  since: 'since {{when}}',
+  open: 'Open it where it is',
+  markRead: 'mark read',
+  markReadNote: 'Marks this message and every earlier one to you in its conversation as read.',
+  projectChannel: '{{project}}, its channel',
+  signIn: "{{harness}}'s sign-in expired on {{machine}}",
+  agents_one: '{{count}} agent',
+  agents_other: '{{count}} agents',
+  noControl: 'Sign in again on that machine.',
+  // A desktop notification of a new row.
+  notify: {
+    gate: 'A gate waits for you',
+    approval: '{{agent}} asks you',
+    message: 'A message to you',
+    signIn: 'A sign-in expired',
+  },
+}
+export default en

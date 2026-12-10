@@ -47,6 +47,8 @@ const zhCN: OneForm<typeof en> = {
     themes: { system: '跟随系统', light: '浅色', dark: '深色' },
     language: '语言',
     sound: '有新的事需要你时提示音',
+    notify: '有新的事需要你时发桌面通知',
+    notifyDenied: '浏览器不允许这个页面发通知。',
     session: '会话',
     signOut: '退出登录',
     signOutLead: '在 workriver 结束这个浏览器的会话。在别人也用的电脑上断开转发之前，先退出登录。',

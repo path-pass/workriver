@@ -63,8 +63,8 @@ function Answer({ a }: { a: GateAnswer }) {
   )
 }
 
-/** "pass", and "fail" with what happened (inputs.md 2.2: fail needs its text). */
-function Verdicts({ task }: { task: string }) {
+/** "pass", and "fail" with what happened (inputs.md 2.2: fail needs its text). The card's and its row's in "needs you". */
+export function Verdicts({ task }: { task: string }) {
   const { t } = useChatText()
   const act = useAct()
   const [failing, setFailing] = useState(false)
