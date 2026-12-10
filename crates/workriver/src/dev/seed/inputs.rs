@@ -285,11 +285,7 @@ impl Gen {
         tick();
         self.close(xc, &closing)?;
         let a = &self.machines[0];
-        let restarted = a.b.read(|v| -> Result<String, workriver_unit::Fault> {
-            v.conn()
-                .query_row("SELECT id FROM agent WHERE role = 'worker' AND generation > 1 AND closed_generation IS NULL ORDER BY id LIMIT 1", [], |r| r.get(0))
-                .map_err(crate::store::fault)
-        })?;
+        let restarted = crate::store::seed::a_restarted_worker(a.b)?;
         let restarted = a.agent(&AgentId::parse(&restarted).map_err(|_| anyhow!("{restarted} is no agent id"))?)?;
         tick();
         let ended = a.b.write(|u| agents::close_by_user(a.b, u, ThingId::new(), &restarted.id, restarted.generation - 1)).map_err(|e| anyhow!("close {}: {e}", restarted.id))?;

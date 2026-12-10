@@ -28,12 +28,16 @@
 pub mod access;
 pub mod agents;
 pub mod chat;
+#[cfg(feature = "dev")]
+pub mod clock;
 pub mod delivery;
 pub mod files;
 pub mod inputs;
 pub mod machine;
 pub mod merges;
 pub mod projects;
+#[cfg(feature = "dev")]
+pub mod seed;
 pub mod work;
 
 mod database;

@@ -21,7 +21,7 @@ use workriver_sidecar::file::{EntryKind, EntryResult, EntryWrite, FRAME, Row, Tx
 use workriver_sidecar::protocol::CloseOutcome;
 
 use super::words;
-use crate::dev::clock;
+use crate::store::clock;
 
 /// How the generation stands at the file's end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
