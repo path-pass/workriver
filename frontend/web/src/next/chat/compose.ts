@@ -31,10 +31,7 @@ export function typedNames(text: string, prose: Prose): Found[] {
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-/**
- * How an agent is named in the text. PROVISIONAL until the user says whether a bare name counts
- * (page.md 3.4 (b)): only "@" and its name; a bare name is a word. The one place to change.
- */
+/** How an agent is named in the text (page.md 3.4 (b)): only by "@" and its name; a bare name is ordinary text. */
 const naming = (name: string) => new RegExp(`(?<![\\w-])@${escape(name)}(?![\\w-])`, 'g')
 
 /** The agents named in the text's prose, in order. */

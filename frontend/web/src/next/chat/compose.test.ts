@@ -42,7 +42,7 @@ describe('names typed', () => {
     expect(sent('do i14#5 of i14, not i99')).toBe(`do <#task:${T}> of ${I}, not i99`)
   })
 
-  it('an agent is named by "@" and its name (for now: a bare name is text), the longer name first; never in code or a link', () => {
+  it('an agent is named only by "@" and its name (a bare name is text), the longer name first; never in code or a link', () => {
     expect(named('ask @worker-3 and @worker-12; not @worker-30, worker-3 or `@worker-3`')).toEqual(['@worker-3', '@worker-12'])
     expect(sent('ask @worker-3 about i14#5')).toBe(`ask <@agent:${W}> about <#task:${T}>`)
     expect(sent('see https://example.org/@worker-3 and https://example.org/worker-3')).toBe('see https://example.org/@worker-3 and https://example.org/worker-3')

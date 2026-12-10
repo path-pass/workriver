@@ -193,7 +193,7 @@ chip. An agent's output view draws none (below).
 **(b) Typing a name.** When the user types `i14#5` or `i14` in the input box, or picks one
 from the completion "#" opens, the page shows it as the chip it resolves to in the
 project, and **turns it into the full id when the message is sent**: a task into `<#task:ID>`, an agent
-named in the text (by "@" and its name, 7.1: a reference, never the recipient) into
+named in the text (only by "@" and its name, 7.1: a reference, never the recipient) into
 `<@agent:ID>`, an intent into its bare id (chat.md section 2 has no
 intent reference; the page draws the bare id back as `i14`). A name the page cannot
 resolve (no such intent or task in this project now) **stays text**, and the box says so
@@ -201,8 +201,8 @@ before sending, under the text: "i99 不是这个项目里的 intent，会按原
 text is sent as written otherwise. **Names are found in prose only**: the text of the
 Markdown parse outside links and code (fenced, indented or inline), by the same definition
 the renderer draws chips in (`content/inProse.ts`); a URL or a code block is sent as
-written. **PROVISIONAL until the user answers**: only "@" and its name names an agent; a bare
-name is a word (`chat/compose.ts` `naming`, the one place to change). **So when the user types `i14#9`, the agent receives
+written. **Only "@" and its name names an agent; a bare name is ordinary text** (the user,
+2026-12-10; `chat/compose.ts` `naming`). **So when the user types `i14#9`, the agent receives
 the task's full id and never sees the name** (the user's question, answered by decision
 133): the name is the page's drawing only, and nothing that reaches an agent carries it.
 
@@ -841,7 +841,7 @@ conversation stays the one that was open.
   says who gets it ("to the manager" / "to the teamlead"). A recipient that cannot take it
   is greyed with why ("closed"; for a blind worker outside its thread "not visible to it:
   it sees only its review's thread"); the agents are read again each time the picker opens. **An agent named in the text**, by "@" and
-  its name (3.4 (b): for now; a bare name is a word), is a reference only: drawn as its chip, sent as `<@agent:ID>` (3.4), it
+  its name (3.4 (b): a bare name is ordinary text), is a reference only: drawn as its chip, sent as `<@agent:ID>` (3.4), it
   prompts nobody and does not change the recipient; the line under the box says who gets
   the message ("发给 teamlead；正文里提到的 worker-3 不会收到"). (The user, 2026-12-03, answering PROPOSED 22:
   «ok».) The draft is kept per
