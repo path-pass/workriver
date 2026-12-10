@@ -8,7 +8,7 @@ use std::time::SystemTime;
 use workriver_unit::{Fault, FaultKind};
 
 use crate::agents::{Agent, AgentState};
-use crate::delivery::{Kind, State, Timed, reason};
+use crate::delivery::{Delivery, Kind, State, Timed, reason};
 use crate::ids::AgentId;
 use crate::inputs::{GateAnswer, Sweep};
 
@@ -106,20 +106,32 @@ pub fn said(t: &Timed, place: Option<u32>, agent: &Agent, own: bool, void: bool)
                 Kind::Stop | Kind::Answer | Kind::Close => None,
             };
             let take_back = own.then_some(if void { TakeBack::Asked } else { TakeBack::Offered });
-            (Word::NotDelivered, not_running.or(unusable).or(place), Some(t.created_at.clone()), take_back)
+            (word(d), not_running.or(unusable).or(place), Some(t.created_at.clone()), take_back)
         }
         // The state last stated, with the harness that cannot be used beside it in both states
         // (page.md section 9, decided by the user 2026-12-09).
-        State::Begun => (Word::InProgress, not_running.or(unusable), t.begun_at.clone(), late),
-        State::Effect => (Word::TookEffect, None, None, late),
-        State::NotDone => match d.reason.as_deref() {
-            Some(reason::REFUSED | reason::NO_OUTPUT) => (Word::DidNotTakeEffect, None, None, late),
-            _ => (Word::NotDeliveredEnded, None, None, late),
-        },
-        State::Unknown => (Word::CannotBeConfirmed, Some(Beside::Agent { state: agent.state, started: agent.generation > 0 }), t.begun_at.clone(), late),
-        State::TakenBack => (Word::TakenBack, None, None, None),
+        State::Begun => (word(d), not_running.or(unusable), t.begun_at.clone(), late),
+        State::Effect | State::NotDone => (word(d), None, None, late),
+        State::Unknown => (word(d), Some(Beside::Agent { state: agent.state, started: agent.generation > 0 }), t.begun_at.clone(), late),
+        State::TakenBack => (word(d), None, None, None),
     };
     Ok(Said { kind: d.kind, agent: d.agent.clone(), word, reason: d.reason.clone(), beside, since, take_back })
+}
+
+/// A delivery's words (section 9), from its state and its reason alone: what [`said`] says,
+/// and what an agent's line says of the user's stop and close (5.3).
+pub fn word(d: &Delivery) -> Word {
+    match d.state {
+        State::Waiting => Word::NotDelivered,
+        State::Begun => Word::InProgress,
+        State::Effect => Word::TookEffect,
+        State::NotDone => match d.reason.as_deref() {
+            Some(reason::REFUSED | reason::NO_OUTPUT) => Word::DidNotTakeEffect,
+            _ => Word::NotDeliveredEnded,
+        },
+        State::Unknown => Word::CannotBeConfirmed,
+        State::TakenBack => Word::TakenBack,
+    }
 }
 
 /// A gate answer's words (section 9): `confirmed`, it took effect ("answered: pass"); else

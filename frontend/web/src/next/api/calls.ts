@@ -2,7 +2,7 @@
 // services.md 4.3). One POST per act of the user, naming the exact target.
 import { http, type Receipt } from './client'
 import { withQuery } from './pages'
-import type { Agent, ChatPage, Intent, IntentParts, Machine, Message, Model, Project, Repository, SessionInfo, Source, Task } from './types'
+import type { Agent, ChatPage, Intent, IntentParts, Machine, Message, Model, OutputItem, OutputPage, Processes, Project, Repository, SessionInfo, Source, Sweep, Task, WaitingItem } from './types'
 
 const enc = encodeURIComponent
 
@@ -29,6 +29,24 @@ export const tasks = (intent: string) => http().get<{ items: Task[] }>(`/api/int
 export const liveAgents = (project: string, intent?: string) => http().get<{ items: Agent[] }>(withQuery('/api/agents', { project, intent, state: 'live' })).then(r => r.items)
 
 export const agent = (id: string) => http().get<{ agent: Agent }>(`/api/agents/${enc(id)}`).then(r => r.agent)
+
+/** A project's closed agents (or an intent's): read apart from the live ones (14.1). */
+export const closedAgents = (project: string, intent?: string) => http().get<{ items: Agent[] }>(withQuery('/api/agents', { project, intent, state: 'closed' })).then(r => r.items)
+
+/** What waits for an agent, in the order its sidecar takes it (R24). */
+export const waiting = (agent: string) => http().get<{ items: WaitingItem[] }>(`/api/agents/${enc(agent)}/waiting`).then(r => r.items)
+
+/** Which way a page of an output is read: its last rows (none), back from an `older`, or on from a `newer` or an `upto`. */
+export type OutputWay = { before?: string; after?: string }
+
+/** One page of an agent's output (R13), by rule 4. */
+export const output = (agent: string, way: OutputWay = {}, limit?: number) => http().get<OutputPage>(withQuery(`/api/agents/${enc(agent)}/output`, { ...way, limit: limit?.toString() }))
+
+/** One row of an agent's output with the harness's own frame. */
+export const outputRow = (agent: string, seq: number) => http().get<{ item: OutputItem }>(withQuery(`/api/agents/${enc(agent)}/output`, { row: String(seq) })).then(r => r.item)
+
+/** An agent's live processes, read from its machine now (R19). */
+export const agentProcesses = (agent: string) => http().get<Processes>(`/api/agents/${enc(agent)}/processes`)
 
 export const machines = () => http().get<{ items: Machine[]; this: string }>('/api/machines')
 
@@ -96,6 +114,9 @@ export const supersede = (id: string, i: NewIntent & { note?: string }): Promise
   http().post(`/api/intents/${enc(id)}/supersede`, i)
 export const split = (id: string, i: NewIntent): Promise<IntentReceipt> => http().post(`/api/intents/${enc(id)}/split`, i)
 export const done = (id: string, note?: string): Promise<IntentReceipt> => http().post(`/api/intents/${enc(id)}/done`, note ? { note } : {})
+
+/** One input with its state (R24): a sweep's receipt. */
+export const sweepState = (id: string) => http().get<{ input: { kind: 'sweep'; sweep: Sweep } }>(`/api/inputs/${enc(id)}`).then(r => r.input.sweep)
 
 /** Ends this session at the daemon and in this browser, then goes to the sign-in path. */
 export const signOut = () => http().signOut()

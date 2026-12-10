@@ -4,7 +4,8 @@ import { actsOf, agentFact, agentLine, managerStartable, rankFor, stateAct } fro
 
 const agent = (state: Agent['state'], more: Partial<Agent> = {}): Agent => ({
   id: 'a', machine: 'm', project: 'p', intent: null, role: 'manager', name: 'mgr', harness: 'codex', model: null, generation: 2, turn: null,
-  state, state_since_ms: 1000, unusable_reason: null, unusable_since_ms: null, started_by: { kind: 'user' }, start_error: null, ...more,
+  state, state_since_ms: 1000, unusable_reason: null, unusable_since_ms: null, started_by: { kind: 'user' }, start_error: null,
+  runs_model: null, runs_version: null, closed_generation: null, blind: null, situation: { row: 15 }, ...more,
 })
 const intent = (state: Intent['state'], more: Partial<Intent> = {}): Intent => ({
   id: 'i', project: 'p', no: 3, title: 't', goal: 'g', state, rank: 3, size: null, machine: null, brief: null, lead: { harness: 'codex', model: null },

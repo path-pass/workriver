@@ -3133,6 +3133,10 @@ fn the_user_stops_and_closes_an_agent_on_the_teamlead_s_routes_and_reads_its_ord
     let orders = ok(get(s.port, &one, &user))["agent"]["orders"].clone();
     let kinds: Vec<&str> = orders.as_array().unwrap().iter().map(|o| o["kind"].as_str().unwrap()).collect();
     assert!(kinds.contains(&"close") && orders.as_array().unwrap().iter().all(|o| o["generation"] == json!(g)), "{orders}");
+    // Each with section 9's word, the service's: the close waits, so it is not delivered.
+    let close = orders.as_array().unwrap().iter().find(|o| o["kind"] == json!("close")).unwrap();
+    assert_eq!((close["state"].clone(), close["word"].clone()), (json!("waiting"), json!("not_delivered")), "{orders}");
+    assert!(orders.as_array().unwrap().iter().all(|o| o["word"].is_string()), "{orders}");
     for (who, token) in [("the manager", &fx.manager), ("the teamlead", &fx.teamlead)] {
         let a = ok(get(s.port, &one, token));
         assert!(a["agent"].get("orders").is_none(), "{who}: {a}");
