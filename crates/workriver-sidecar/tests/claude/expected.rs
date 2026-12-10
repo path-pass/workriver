@@ -230,6 +230,11 @@ const V2_1_340: &[Entry] = &[
         "action 0: a permission_denied of the classifier, unavailable",
         Found,
     ),
+    (
+        "sa_auto_unchecked",
+        "action 0: the permission_denied names the tool and carries the model's message",
+        Found,
+    ),
     ("sa_auto_unchecked", "action 0: no request", Found),
     (
         "sa_auto_unchecked",
@@ -241,6 +246,11 @@ const V2_1_340: &[Entry] = &[
         "action 1: a permission_denied of the classifier, unavailable",
         Found,
     ),
+    (
+        "sa_auto_unchecked",
+        "action 1: the permission_denied names the tool and carries the model's message",
+        Found,
+    ),
     ("sa_auto_unchecked", "action 1: no request", Found),
     (
         "sa_auto_unchecked",
@@ -250,6 +260,11 @@ const V2_1_340: &[Entry] = &[
     (
         "sa_auto_unchecked",
         "action 2: a permission_denied of the classifier, unavailable",
+        Found,
+    ),
+    (
+        "sa_auto_unchecked",
+        "action 2: the permission_denied names the tool and carries the model's message",
         Found,
     ),
     ("sa_auto_unchecked", "action 2: no request", Found),
@@ -446,6 +461,21 @@ const V2_1_340: &[Entry] = &[
     (
         "s4_requests",
         "an answer of ours is echoed back once, as a control_response naming the request",
+        Found,
+    ),
+    (
+        "s4_requests",
+        "an answer's echo is a success control_response carrying the request's request_id",
+        Found,
+    ),
+    (
+        "s4_requests",
+        "a request's request_id is a string, never of our form wr-<n>",
+        Found,
+    ),
+    (
+        "s4_requests",
+        "a request comes after the assistant frame of the tool use it names",
         Found,
     ),
     (
