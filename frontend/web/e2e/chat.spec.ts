@@ -508,6 +508,35 @@ test('a_list_the_reader_brought_back_to_its_bottom_follows_a_new_message', async
   await expect.poll(() => scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeLessThanOrEqual(2)
 })
 
+// Open defect: waits for one writer of the list's place (lib/place.ts writes the real bottom, the list scrolls by its estimates).
+test.fixme('a_list_opened_at_its_bottom_is_never_short_of_it_once_it_has_been_there', async ({ page, d }) => {
+  // Each frame from the page's start, once the list's rows are taller than its view: how far the
+  // view is from the list's bottom. Nobody moves it: no reader input in this test.
+  await page.addInitScript(() => {
+    const w = window as unknown as { gaps: [number, boolean][] }
+    w.gaps = []
+    const frame = () => {
+      const s = document.querySelector<HTMLElement>('[data-conversation-list] [data-virtuoso-scroller]')
+      const rows = s?.querySelector<HTMLElement>('[data-testid="virtuoso-item-list"]')
+      if (s && rows && s.scrollHeight > s.clientHeight + 1) w.gaps.push([s.scrollHeight - s.clientHeight - s.scrollTop, getComputedStyle(rows).visibility !== 'hidden'])
+      requestAnimationFrame(frame)
+    }
+    requestAnimationFrame(frame)
+  })
+  const harbor = await project(d, 'harbor')
+  await signedIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}`)
+  await expect(list(page)).toHaveAttribute('data-end', '')
+  await settled(page)
+  // Rows measured taller than estimated while it puts itself there move nothing it shows: once
+  // the view has been at the bottom, it is at the bottom in every frame after.
+  const gaps = await page.evaluate(() => (window as unknown as { gaps: [number, boolean][] }).gaps)
+  const there = gaps.findIndex(([g]) => g <= 1)
+  expect(there, 'the view came to the bottom').toBeGreaterThanOrEqual(0)
+  const short = gaps.slice(there).filter(([g]) => g > 2)
+  expect({ shown: short.filter(([, v]) => v).map(([g]) => g), hidden: short.filter(([, v]) => !v).map(([g]) => g) }, 'frames short of the bottom after it').toEqual({ shown: [], hidden: [] })
+})
+
 test('a_list_at_its_bottom_follows_a_new_message_measured_late', async ({ page, d }) => {
   await measuredLate(page)
   const harbor = await project(d, 'harbor')
