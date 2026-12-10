@@ -208,3 +208,93 @@ test("W13 on a teamlead's line: start again where its row offers it; the service
   await expect(line(page, lead.id).getByRole('alert')).not.toBeEmpty()
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
+
+/** The output's list, and its rows by their first `seq`. */
+const output = (page: Page) => page.locator('[data-output-list]')
+const block = (page: Page, seq: number) => page.locator(`[data-output-list] [data-seq="${seq}"]`)
+
+/** Reads every output page of `limit` rows (so a short output still comes in pages). */
+async function smallPages(page: Page, limit: number) {
+  await page.route(u => /\/api\/agents\/[^/]+\/output$/.test(u.pathname) && !u.searchParams.has('row'), r => {
+    const u = new URL(r.request().url())
+    u.searchParams.set('limit', String(limit))
+    return r.continue({ url: u.toString() })
+  })
+}
+
+test('the output opens at its end, reads older pages above as it is scrolled up, and names its task', async ({ page, d }) => {
+  const i = await intentOf(d, 13)
+  const w = (await i.live()).find(a => a.name === 'worker-1')!
+  const all = (await d.api.get<{ items: { seq: number; kind: string }[] }>(`/api/agents/${w.id}/output?limit=500`)).items
+  const tasks = (await d.api.get<{ items: { id: string; no: number; agent: string | null; state: string }[] }>(`/api/intents/${i.id}/tasks`)).items
+  const doing = tasks.find(x => x.agent === w.id && x.state === 'doing')
+  await smallPages(page, 8)
+  const before: string[] = []
+  page.on('request', r => r.url().includes(`/api/agents/${w.id}/output`) && new URL(r.url()).searchParams.has('before') && before.push(r.url()))
+  await openAgents(page, d, i, w.id)
+  await expect(page.locator('[data-its-task]')).toHaveAttribute('data-its-task', doing?.id ?? '')
+  if (!doing) await expect(page.locator('[data-its-task]')).toHaveText('no task')
+  // At its end: the last row drawn, the view at the bottom.
+  const shown = all.filter(x => x.kind !== 'frame' && x.kind !== 'delta')
+  await expect(block(page, shown.at(-1)!.seq)).toBeVisible()
+  const scroller = output(page).locator('[data-virtuoso-scroller]')
+  expect(await scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeLessThanOrEqual(2)
+  // Scrolled up to its start, page by page: the launch row is the first.
+  await expect(async () => {
+    await scroller.evaluate(e => (e.scrollTop = 0))
+    await expect(block(page, all[0]!.seq)).toBeVisible({ timeout: 500 })
+  }).toPass({ timeout: 30_000 })
+  await expect(block(page, all[0]!.seq)).toHaveAttribute('data-kind', 'launch')
+  expect(before.length).toBeGreaterThan(2)
+})
+
+test("a row's own frame, read when asked and shown as text; a row with none says so", async ({ page, d }) => {
+  const i = await intentOf(d, 13)
+  const w = (await i.live()).find(a => a.name === 'worker-1')!
+  const all = (await d.api.get<{ items: { seq: number; kind: string; raw?: string }[] }>(`/api/agents/${w.id}/output?raw=1&limit=500`)).items
+  // On `small` the frames are the rows the harness's own frames came as: an `other`, a `frame` (not drawn).
+  const other = all.find(x => x.kind === 'other' && x.raw !== undefined)!
+  const none = all.find(x => x.kind === 'compacted' && x.raw === undefined)!
+  await openAgents(page, d, i, w.id)
+  const scroller = output(page).locator('[data-virtuoso-scroller]')
+  for (const [x, says] of [[other, other.raw!], [none, 'no frame of its own']] as const) {
+    await expect(async () => {
+      // Toward the row, half a view at a time, until it is drawn.
+      await scroller.evaluate((e, seq) => {
+        const b = e.querySelector(`[data-seq="${seq}"]`)
+        if (b) return b.scrollIntoView({ block: 'center' })
+        const first = Number(e.querySelector('[data-seq]')?.getAttribute('data-seq'))
+        e.scrollTop += (seq < first ? -1 : 1) * (e.clientHeight / 2)
+      }, x.seq)
+      await expect(block(page, x.seq)).toBeInViewport({ timeout: 500 })
+    }).toPass({ timeout: 30_000 })
+    await block(page, x.seq).hover()
+    await block(page, x.seq).locator('[data-raw-ask]').click()
+    await expect(block(page, x.seq).locator('[data-raw]')).toHaveText(says)
+  }
+})
+
+test("a reply comes into the open output on its notice, followed at the bottom, without reading the output again; its row's own frame read when asked", async ({ page, d }) => {
+  const i = await intentOf(d, 14)
+  // The teamlead once it has taken what waited for it and is idle.
+  const lead = await until(i, 'teamlead', a => a.situation.row === 15 && (a.waits?.waiting ?? 0) === 0, 60_000)
+  await openAgents(page, d, i, lead.id)
+  await expect(output(page)).toBeVisible()
+  const last = Number(await output(page).locator('[data-seq]').last().getAttribute('data-seq'))
+  const reads: string[] = []
+  page.on('request', r => r.url().includes(`/api/agents/${lead.id}/output`) && reads.push(new URL(r.url()).search))
+  const posted = await d.api.post('/api/chat/post', { place: `intent:${i.id}`, to: `agent:${lead.id}`, text: 'say hi, then reply' })
+  expect(posted.status).toBe(200)
+  const scroller = output(page).locator('[data-virtuoso-scroller]')
+  await expect(output(page).locator('[data-block="text"] [data-prose]').last()).toHaveText('hi', { timeout: 30_000 })
+  expect(Number(await output(page).locator('[data-seq]').last().getAttribute('data-seq'))).toBeGreaterThan(last)
+  await expect.poll(() => scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeLessThanOrEqual(2)
+  // Each read on the notice goes on from where the list stood: none reads the last rows again.
+  expect(reads.length).toBeGreaterThan(0)
+  for (const q of reads) expect(q).toContain('after=')
+  // The harness's own frame of the reply's message, as the service gives it, as text.
+  const hi = output(page).locator('[data-block="text"]').last()
+  await hi.hover()
+  await hi.locator('[data-raw-ask]').click()
+  await expect(hi.locator('[data-raw] [data-plain]')).toContainText('"hi"')
+})

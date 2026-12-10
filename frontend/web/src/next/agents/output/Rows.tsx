@@ -1,0 +1,237 @@
+// An output's blocks as page.md 5.3's second table draws them. Every text of a row is the
+// harness's: text nodes only (text.tsx), never markup.
+import { useState } from 'react'
+import { cn } from '@/lib/utils'
+import * as calls from '../../api/calls'
+import type { OutputItem } from '../../api/types'
+import { useRefusalWords } from '../../app/frames'
+import { TONE } from '../../app/roles'
+import { useMinute } from '../../lib/clock'
+import { useAgentsText } from '../text'
+import { promptMessage, type Block, type OwnRow } from './blocks'
+import { Diff } from './Diff'
+import { Folded, Plain, Prose } from './text'
+
+type Read = Extract<OutputItem, { body: Record<string, unknown> }>
+
+const str = (v: unknown): string => (typeof v === 'string' ? v : '')
+const num = (v: unknown): number | null => (typeof v === 'number' ? v : null)
+
+/** How many lines of a tool's output are shown before "show all". */
+const OUTPUT_LINES = 12
+
+export interface RowsProps {
+  agent: string
+  /** Opens a message in the conversation. */
+  onMessage: (message: string) => void
+}
+
+export function BlockRow({ b, agent, onMessage }: { b: Block } & RowsProps) {
+  const body = (() => {
+    switch (b.kind) {
+      case 'text':
+        return <Prose text={b.text} />
+      case 'tool':
+        return <Tool started={b.started} last={b.last} />
+      case 'large':
+        return <Large row={b.row} />
+      case 'unreadable':
+        return <Unreadable />
+      case 'row':
+        return <One row={b.row} onMessage={onMessage} />
+    }
+  })()
+  // "The harness's own frame" on a row: none for a block of deltas alone (decision 99).
+  const raw = b.kind === 'text' || b.kind === 'tool' ? b.raw : b.kind === 'row' ? b.row.seq : null
+  return (
+    <div className="group px-4 py-1.5" data-block={b.kind} data-kind={b.kind === 'row' || b.kind === 'large' ? b.row.kind : undefined} data-seq={b.from}>
+      {body}
+      {raw !== null && <Raw agent={agent} seq={raw} />}
+    </div>
+  )
+}
+
+/** One row of a kind drawn on its own line. */
+function One({ row, onMessage }: { row: OwnRow; onMessage: (message: string) => void }) {
+  const { t } = useAgentsText()
+  const b = row.body
+  const quiet = (text: string, tone?: string) => <p className={cn('text-xs', tone ?? 'text-ink-2')}>{text}</p>
+  switch (row.kind) {
+    case 'prompt': {
+      const m = promptMessage(b.id)
+      return (
+        <div className="flex flex-col gap-0.5">
+          <p className="flex gap-1.5 text-xs text-ink-2">
+            <span>{t('out.prompt')}</span>
+            {m && (
+              <button type="button" className="underline decoration-dotted underline-offset-2" onClick={() => onMessage(m)} data-message-link={m}>
+                {t('out.message')}
+              </button>
+            )}
+          </p>
+          <Plain text={str(b.text)} lines={3} />
+        </div>
+      )
+    }
+    case 'reasoning':
+      return (
+        <Folded label={t('out.thinking')}>
+          <Plain text={str(b.text)} />
+        </Folded>
+      )
+    case 'request':
+      return quiet(t('out.request', { kind: str(b.kind), summary: str(b.summary) }), TONE.you)
+    case 'settled':
+      return quiet(t(`out.settled.${str(b.how)}` as never))
+    case 'turn':
+      return <Turn row={row} />
+    case 'unusable':
+      return quiet(t(`out.unusable.${str(b.reason)}` as never), TONE.hold)
+    case 'usable':
+      return quiet(t('out.usable'))
+    case 'notice':
+      // Amber where its level says so (a warning, an error).
+      return quiet(str(b.text), b.level === 'warning' || b.level === 'error' ? TONE.amber : undefined)
+    case 'compacted':
+      return quiet(t('out.compacted'))
+    case 'stopped':
+      return quiet(b.reason ? t('out.stoppedWhy', { why: str(b.reason) }) : t('out.stopped'))
+    case 'closed':
+      return quiet(t('out.closed'))
+    case 'launch':
+      return quiet(t('out.launch', { harness: str(b.harness), version: str(b.version), model: str(b.model) }))
+    case 'state':
+      return quiet(t('out.state', { state: str(b.state) }))
+    case 'other':
+      return (
+        <Folded label={t('out.other')}>
+          <Plain text={JSON.stringify(b.native ?? b, null, 2)} />
+        </Folded>
+      )
+  }
+}
+
+/** A turn's divider: started, or ended with how, its usage and its diff when given. */
+function Turn({ row }: { row: Read }) {
+  const { t, num: n } = useAgentsText()
+  const b = row.body
+  const turn = row.turn ?? ''
+  if (b.phase === 'started')
+    return (
+      <p className="flex items-center gap-2 text-xs text-ink-2" data-turn="started">
+        <span className="h-px flex-1 bg-line" />
+        {t('out.turnStarted', { turn })}
+        <span className="h-px flex-1 bg-line" />
+      </p>
+    )
+  const how = b.why === 'failed' ? t('out.how.failed') : t(`out.how.${str(b.how)}` as never)
+  const usage = b.usage as { input_tokens?: number; output_tokens?: number } | undefined
+  return (
+    <div className="flex flex-col gap-1" data-turn="ended">
+      <p className="flex items-center gap-2 text-xs text-ink-2">
+        <span className="h-px flex-1 bg-line" />
+        {t('out.turnEnded', { turn, how })}
+        {usage && typeof usage.input_tokens === 'number' && typeof usage.output_tokens === 'number' && <span>· {t('out.usage', { input: n(usage.input_tokens), output: n(usage.output_tokens) })}</span>}
+        <span className="h-px flex-1 bg-line" />
+      </p>
+      {typeof b.diff === 'string' && b.diff && (
+        <Folded label={t('out.turnDiff')}>
+          <Diff text={b.diff} />
+        </Folded>
+      )}
+    </div>
+  )
+}
+
+/** A tool's item: its kind, title, started → completed with its exit; the command and where; its output folded; a file's diff. */
+function Tool({ started, last }: { started: Read | null; last: Read }) {
+  const { t } = useAgentsText()
+  const b = last.body
+  const done = b.phase === 'completed'
+  const exit = num(b.exit)
+  const input = b.input as Record<string, unknown> | string | undefined
+  const command = typeof input === 'string' ? input : input && (Array.isArray(input.command) ? input.command.join(' ') : str(input.command))
+  const cwd = typeof input === 'object' && input ? str(input.cwd) : ''
+  const kind = str(b.tool)
+  return (
+    <div className="flex flex-col gap-1 rounded-sm border border-line px-2.5 py-1.5" data-tool={kind}>
+      <p className="flex flex-wrap items-baseline gap-x-2 text-xs">
+        <span className="text-ink-2">{t(`out.tool.${kind}` as never)}</span>
+        <span className="min-w-0 font-mono break-all">{str(b.title)}</span>
+        {done ? (
+          <span className={cn(exit !== null && exit !== 0 ? TONE.hold : 'text-ink-2')} data-exit={exit ?? undefined}>
+            {exit !== null ? t('out.exit', { code: exit }) : t('out.completed')}
+          </span>
+        ) : (
+          <Running since={Date.parse((started ?? last).at)} />
+        )}
+      </p>
+      {command && <Plain text={cwd ? `${cwd} $ ${command}` : command} />}
+      {typeof b.output === 'string' && b.output && <Plain text={b.output} lines={OUTPUT_LINES} />}
+      {typeof b.diff === 'string' && b.diff && <Diff text={b.diff} />}
+    </div>
+  )
+}
+
+/** A running command's time, counted on the page in minutes (the manager's decision: the page's one clock). */
+function Running({ since }: { since: number }) {
+  const { t, waited } = useAgentsText()
+  const now = useMinute(true)
+  return <span className={TONE.amber}>{now - since < 60_000 ? t('out.runningNow') : t('out.running', { time: waited(since) })}</span>
+}
+
+/** A row too large for a page: its kind and its sizes. */
+function Large({ row }: { row: Extract<OutputItem, { large: unknown }> }) {
+  const { t } = useAgentsText()
+  const bytes = useBytes()
+  return <p className="text-xs text-ink-2">{t('out.large', { kind: row.kind, body: bytes(row.large.body), raw: bytes(row.large.raw) })}</p>
+}
+
+function Unreadable() {
+  const { t } = useAgentsText()
+  return <p className="text-xs text-ink-2">{t('out.unreadable')}</p>
+}
+
+/** "The harness's own frame" of a row: read from the agent's machine when asked, shown as text. */
+function Raw({ agent, seq }: { agent: string; seq: number }) {
+  const { t } = useAgentsText()
+  const words = useRefusalWords()
+  const bytes = useBytes()
+  const [got, setGot] = useState<{ item?: OutputItem; error?: unknown } | null>(null)
+  const read = () => {
+    setGot({})
+    calls.outputRow(agent, seq).then(
+      item => setGot({ item }),
+      error => setGot({ error }),
+    )
+  }
+  if (got === null)
+    return (
+      <button type="button" className="text-[11px] text-ink-2 opacity-0 group-hover:opacity-100 focus-visible:opacity-100" onClick={read} data-raw-ask="">
+        {t('out.raw')}
+      </button>
+    )
+  const { item, error } = got
+  return (
+    <div className="mt-1 rounded-sm bg-sunken px-2 py-1" data-raw="">
+      {error !== undefined ? (
+        <p className="text-xs text-ink-2">{words(error)}</p>
+      ) : item === undefined ? null : 'large' in item ? (
+        <p className="text-xs text-ink-2">{t('out.large', { kind: item.kind, body: bytes(item.large.body), raw: bytes(item.large.raw) })}</p>
+      ) : 'raw' in item && item.raw !== undefined ? (
+        <Plain text={item.raw} />
+      ) : (
+        <p className="text-xs text-ink-2">{t('out.noRaw')}</p>
+      )}
+    </div>
+  )
+}
+
+/** A size in bytes, in the page's language. */
+function useBytes() {
+  const { lang } = useAgentsText()
+  return (n: number) => {
+    const [unit, by] = n >= 1 << 20 ? (['megabyte', 1 << 20] as const) : n >= 1 << 10 ? (['kilobyte', 1 << 10] as const) : (['byte', 1] as const)
+    return new Intl.NumberFormat(lang, { style: 'unit', unit, unitDisplay: 'short', maximumFractionDigits: 1 }).format(n / by)
+  }
+}

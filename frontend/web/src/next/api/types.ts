@@ -221,10 +221,15 @@ export interface Sweep {
   word: Word
 }
 
+/** The kinds of an output's rows (sidecar.md 4.3). */
+export type OutputKind =
+  | 'launch' | 'state' | 'prompt' | 'message' | 'delta' | 'reasoning' | 'tool' | 'request' | 'settled' | 'turn'
+  | 'unusable' | 'usable' | 'notice' | 'compacted' | 'stopped' | 'closed' | 'other' | 'frame'
+
 /** One row of an agent's output (sidecar.md 4.3), or what stands for one that is too large or cannot be read. */
 export type OutputItem =
-  | { seq: number; generation: number; turn: number | null; kind: string; at: string; body: Record<string, unknown>; raw?: string }
-  | { seq: number; generation: number; turn: number | null; kind: string; at: string; large: { body: number; raw: number } }
+  | { seq: number; generation: number; turn: number | null; kind: OutputKind; at: string; body: Record<string, unknown>; raw?: string }
+  | { seq: number; generation: number; turn: number | null; kind: OutputKind; at: string; large: { body: number; raw: number } }
   | { seq: number; unreadable: true }
 
 /** `GET /api/agents/{id}/output`: a page by rule 4. */

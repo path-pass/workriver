@@ -5,7 +5,7 @@
 // any row: what waits for it, the user's stops and closes, its previous run's leftovers.
 // Words are keys of the `next.agents` dictionary; a time value is milliseconds, written out
 // where it is drawn.
-import type { Agent, Order, TeamState } from '../api/types'
+import type { Agent, Order, Task, TeamState } from '../api/types'
 import type { Tone } from '../projects/words'
 
 export interface Words {
@@ -145,4 +145,13 @@ export function orderWords(o: Order): { reason: string | null; word: string } {
   const word = o.word === 'took_effect' ? `order.${o.kind === 'stop' ? 'stopped' : 'closed'}.took_effect` : `order.word.${o.word}`
   const ended = o.word === 'not_delivered_ended' || o.word === 'did_not_take_effect'
   return { reason: ended && o.reason ? `order.reason.${o.reason}` : null, word }
+}
+
+/**
+ * The task an agent's output names at its top (the manager's decision E): a blind worker's one
+ * task whatever its state; else the intent's task this agent is doing; else none.
+ */
+export function itsTask(a: Agent, tasks: Task[]): Task | null {
+  if (a.blind) return tasks.find(x => x.id === a.blind) ?? null
+  return tasks.find(x => x.agent === a.id && x.state === 'doing') ?? null
 }

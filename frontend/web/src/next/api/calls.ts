@@ -40,7 +40,7 @@ export const waiting = (agent: string) => http().get<{ items: WaitingItem[] }>(`
 export type OutputWay = { before?: string; after?: string }
 
 /** One page of an agent's output (R13), by rule 4. */
-export const output = (agent: string, way: OutputWay = {}, limit?: number) => http().get<OutputPage>(withQuery(`/api/agents/${enc(agent)}/output`, { ...way, limit: limit?.toString() }))
+export const output = (agent: string, way: OutputWay = {}) => http().get<OutputPage>(withQuery(`/api/agents/${enc(agent)}/output`, way))
 
 /** One row of an agent's output with the harness's own frame. */
 export const outputRow = (agent: string, seq: number) => http().get<{ item: OutputItem }>(withQuery(`/api/agents/${enc(agent)}/output`, { row: String(seq) })).then(r => r.item)

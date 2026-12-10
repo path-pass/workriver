@@ -11,6 +11,7 @@ import { FailedRead, Placeholder } from '../app/frames'
 import { go } from '../app/route'
 import { AgentLine } from './AgentLine'
 import { listed } from './line'
+import { Output } from './output/Output'
 import { useAgentsText } from './text'
 
 type IntentAddress = Extract<Address, { kind: 'intent' }>
@@ -27,6 +28,7 @@ export function AgentsView({ address, parts }: { address: IntentAddress; parts: 
   if (live.data === undefined) return <Placeholder />
   const all = [...live.data.agents, ...(closed.data ?? [])]
   const nameOf = (id: string) => all.find(a => a.id === id)?.name ?? id.slice(0, 8)
+  const picked = all.find(a => a.id === address.agent)
   const pick = (a: Agent) => go({ ...address, view: 'agents', agent: a.id })
   const lines = (agents: Agent[], tasks: Task[]) =>
     listed(agents).map(a => (
@@ -52,7 +54,11 @@ export function AgentsView({ address, parts }: { address: IntentAddress; parts: 
           ))}
       </section>
       <section className="min-w-0 flex-1" data-output-pane="">
-        {address.agent === undefined && <p className="px-6 py-8 text-sm text-ink-2">{t('pick')}</p>}
+        {picked ? (
+          <Output key={picked.id} agent={picked} tasks={live.data.tasks} intentNo={parts.intent.no} onMessage={m => go({ ...address, right: 'conversation', message: m })} />
+        ) : (
+          <p className="px-6 py-8 text-sm text-ink-2">{address.agent === undefined ? t('pick') : t('notListed')}</p>
+        )}
       </section>
     </div>
   )
