@@ -1366,3 +1366,27 @@ fn a_look_leaves_no_temporary_file() {
         assert!(!Path::new(path).exists(), "{path} left");
     }
 }
+
+/// The look runs every round among the work trees of the user's machines: it removes nothing
+/// but its own temporary files, by their names, which the shell keeps from being set again.
+#[test]
+fn the_look_removes_only_its_own_files() {
+    let script = crate::files::LOOK;
+    for never in ["rm -r", "rm -fr", "rm -rf", "rm -R", "rmdir", "-delete", "unlink"] {
+        assert!(!script.contains(never), "{never}");
+    }
+    let readonly: Vec<&str> = script.lines().filter_map(|l| l.strip_prefix("readonly ")).collect();
+    let mut removals = 0;
+    for (k, _) in script.match_indices("rm") {
+        let before = script[..k].chars().next_back();
+        let after = script[k + 2..].chars().next();
+        if before.is_some_and(|c| c.is_alphanumeric() || c == '-' || c == '_') || after.is_some_and(|c| c.is_alphanumeric() || c == '-' || c == '_') {
+            continue;
+        }
+        let line = script[k..].split(['\'', '\n']).next().unwrap();
+        let names = line.strip_prefix("rm -f -- ").unwrap_or_else(|| panic!("{line}"));
+        assert!(names.split(' ').all(|n| n.strip_prefix("\"$").and_then(|n| n.strip_suffix('"')).is_some_and(|n| readonly.contains(&n))), "{line}");
+        removals += 1;
+    }
+    assert!(removals > 0);
+}

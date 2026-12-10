@@ -7,8 +7,9 @@ use super::{FileChange, GONE, LINK, NULL, raw, split0};
 use crate::*;
 
 /// The script `look` runs, in POSIX sh with git, `xargs -0` and `readlink`. It comes on stdin
-/// behind a launcher of one line (`LAUNCHER`), which a login shell of any kind passes as it is;
-/// the paths follow it on stdin, never in its text: one a line, `R` for a repository or `T` for
+/// behind a launcher of one line (`launcher`), which a login shell of any kind passes as it is;
+/// the paths follow it on stdin, which it reads as it goes (every command in it reads another
+/// input), never in its text: one a line, `R` for a repository or `T` for
 /// a work tree, a space, and the path with each byte but `[A-Za-z0-9/._-]` written `\0ooo` for
 /// `printf %b`. It prints `workriver-look 1`, then for each repository its refs, its work trees
 /// and its HEAD, for each work tree its HEAD, its `diff HEAD --raw`, its untracked files and
@@ -21,11 +22,19 @@ use crate::*;
 /// their paths once as a list in batches, in order: the ids `git add` would give them (what a
 /// read shows of a binary file), which tell a file's content, whatever its size or times, and
 /// change with the attributes that filter it.
-const LOOK: &str = r#"set -u
-scratch=$(mktemp -d) || exit 1
-trap 'rm -rf "$scratch"' EXIT
-t=$scratch/t n=$scratch/n p=$scratch/p r=$scratch/r
-cat >"$p"
+/// It runs every round among the work trees of the user's machines: it removes nothing but its
+/// temporary files, each by its name, set once and read-only, so a later reuse of the name is
+/// the shell's error and never a removal; never a folder.
+pub(crate) const LOOK: &str = r#"set -u
+t=$(mktemp) || exit 1
+readonly t
+trap 'rm -f -- "$t"' EXIT
+n=$(mktemp) || exit 1
+readonly n
+trap 'rm -f -- "$t" "$n"' EXIT
+r=$(mktemp) || exit 1
+readonly r
+trap 'rm -f -- "$t" "$n" "$r"' EXIT
 g() { git --no-optional-locks "$@"; }
 sec() { "$@" >"$t" 2>/dev/null </dev/null; c=$?; printf '%d %d\n' "$c" "$(($(wc -c <"$t")))"; cat "$t"; }
 at() { case $1 in /*) d=$1 ;; *) d=./$1 ;; esac; }
@@ -55,7 +64,7 @@ while IFS= read -r l; do
     sec ids "$w"
     ;;
   esac
-done <"$p"
+done
 printf 'end\n'
 exit 0
 "#;
