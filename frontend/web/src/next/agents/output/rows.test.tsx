@@ -44,7 +44,7 @@ const codex = {
   message: (item: string, text: string) => ({ item, text, phase: 'final_answer' }),
   thinkDelta: (item: string, text: string) => ({ item, of: 'reasoning', text }),
   reasoning: (item: string, text: string) => ({ item, text }),
-  outDelta: (item: string, text: string) => ({ item, of: 'tool', text }),
+  outDelta: (item: string, text: string) => ({ item, of: 'output', text }),
   command: (item: string, phase: 'started' | 'completed', more: Record<string, unknown> = {}) => ({ item, tool: 'command', phase, title: 'echo hi', input: 'echo hi', ...more }),
 }
 
@@ -71,7 +71,7 @@ describe('blocks (5.3: one block per item of a turn)', () => {
     ])
     expect(b.map(x => x.kind)).toEqual(['thinking', 'tool'])
     expect(b[0]).toMatchObject({ text: 'plan it', raw: 6 })
-    expect(b[1]).toMatchObject({ streamed: '# not-a-heading\n[x](https://evil.invalid)', raw: 3 })
+    expect(b[1]).toMatchObject({ streamed: { input: '', output: '# not-a-heading\n[x](https://evil.invalid)' }, raw: 3 })
   })
 
   it('keys an item by its start and turn: the same item id in two turns is two blocks, each in its place', () => {
@@ -183,6 +183,13 @@ describe('the harness text drawn as text', () => {
     await act(async () => root.render(<>{blocks([row('tool', { item: 'f', tool: 'file', phase: 'completed', title: 'src/a.rs, src/b.rs', diff: two })]).map(b => <BlockRow key={b.from} b={b} agent="a1" onMessage={() => {}} />)}</>))
     await act(() => new Promise(r => setTimeout(r, 50)))
     expect([...host.querySelectorAll('[data-diff-file]')].map(x => x.textContent)).toEqual(['src/a.rs', 'src/b.rs'])
+    expect([...host.querySelectorAll('[data-line]')].map(x => [x.getAttribute('data-line'), x.textContent])).toEqual([['delete', '-old'], ['insert', '+new'], ['insert', '+one']])
+    // A line is text: markup in it draws nothing.
+    const evil = '--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+<img src=x onerror=alert(1)>\u202e\n'
+    await act(async () => root.render(<>{blocks([row('tool', { item: 'h', tool: 'file', phase: 'completed', title: 'x', diff: evil })]).map(b => <BlockRow key={b.from} b={b} agent="a1" onMessage={() => {}} />)}</>))
+    await act(() => new Promise(r => setTimeout(r, 50)))
+    expect(host.querySelector('[data-diff] img')).toBeNull()
+    expect(host.querySelector('[data-line="insert"]')!.textContent).toBe('+<img src=x onerror=alert(1)>⟨U+202E⟩')
     const huge = `--- a/x\n+++ b/x\n@@ -1 +1 @@\n-${'o'.repeat(LARGE)}\n+n\n`
     await act(async () => root.render(<>{blocks([row('tool', { item: 'g', tool: 'file', phase: 'completed', title: 'x', diff: huge })]).map(b => <BlockRow key={b.from} b={b} agent="a1" onMessage={() => {}} />)}</>))
     expect(host.querySelector('[data-diff]')).toBeNull()
@@ -222,6 +229,24 @@ describe('the harness text drawn as text', () => {
     expect(host.querySelectorAll('[data-block]')).toHaveLength(1)
     expect(host.querySelector('h1, a, [data-prose]')).toBeNull()
     expect(host.querySelector('[data-tool]')!.textContent).toContain('# not-a-heading\n[x](https://evil.invalid)')
+  })
+
+  // Rows shaped exactly as the Claude adapter writes them (its items.rs, and tests/claude.rs's
+  // three blocks of one message): a tool use's input streams as JSON before its started row.
+  it("a tool use's streamed input is its input, never its output; its started row's input replaces it", () => {
+    const delta = row('delta', { item: 'msg_3:2', of: 'input', text: '{"file_path":"a"}' })
+    draw([delta])
+    expect(host.querySelector('[data-tool] [data-input]')!.textContent).toBe('{"file_path":"a"}')
+    expect(host.querySelector('[data-tool] [data-output]')).toBeNull()
+    draw([
+      delta,
+      row('tool', { item: 'msg_3:2', call: 'toolu_1', tool: 'other', phase: 'started', title: 'Read', input: { file_path: 'a' } }),
+      row('tool', { item: 'msg_3:2', call: 'toolu_1', tool: 'other', phase: 'completed', output: 'the text', error: false }),
+    ])
+    expect(host.querySelectorAll('[data-block]')).toHaveLength(1)
+    expect(host.querySelector('[data-tool] [data-input]')!.textContent).toBe('{\n  "file_path": "a"\n}')
+    expect(host.querySelector('[data-tool] [data-output]')!.textContent).toContain('the text')
+    expect(host.querySelector('[data-tool] [data-output]')!.textContent).not.toContain('file_path')
   })
 
   it("a reasoning's deltas are folded as thinking, never drawn open", () => {

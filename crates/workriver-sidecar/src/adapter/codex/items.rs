@@ -1,6 +1,6 @@
 //! Items (sidecar.md 4.3): Codex's items as `message`, `reasoning` and `tool` rows; their
-//! streamed deltas as `delta` rows, which keep no frame (4.1, decision 99) and say of which of
-//! those kinds their item is (`of`). A file change's changes are one unified diff. A `tool` row has
+//! streamed deltas as `delta` rows, which keep no frame (4.1, decision 99) and say what their
+//! text is a piece of (`of`). A file change's changes are one unified diff. A `tool` row has
 //! no `pid`: Codex's `processId` names no process (M6, "The command's process"). An
 //! asynchronous question is an agent message, and is the `message` row it is (5.5).
 
@@ -14,16 +14,16 @@ use crate::adapter::{Fact, row};
 /// own item.
 const MODEL: &[&str] = &["agentMessage", "plan", "reasoning", "commandExecution", "fileChange", "mcpToolCall", "dynamicToolCall"];
 
-/// The streamed deltas, each a piece of the text of the item it names, with the kind of row
-/// that item is: a plan is a `message` (its `phase` says plan), a command's and a file
-/// change's output are their `tool`'s.
+/// The streamed deltas, each a piece of the text of the item it names, with what that text is
+/// (4.3 `of`): a plan's is a `message`'s (its `phase` says plan), a command's and a file
+/// change's are their tool's `output`.
 const DELTAS: &[(&str, &str)] = &[
     ("item/agentMessage/delta", "message"),
     ("item/plan/delta", "message"),
     ("item/reasoning/summaryTextDelta", "reasoning"),
     ("item/reasoning/textDelta", "reasoning"),
-    ("item/commandExecution/outputDelta", "tool"),
-    ("item/fileChange/outputDelta", "tool"),
+    ("item/commandExecution/outputDelta", "output"),
+    ("item/fileChange/outputDelta", "output"),
 ];
 
 /// A delta line: it keeps no frame, and gives its piece as a `delta` row. None for any other.

@@ -1,8 +1,8 @@
 // An output's rows as the page draws them (page.md 5.3's second table): one block per row, but
 // the rows of one item: a message's deltas joined into one growing block (a whole `message` of
 // that item is its text), a reasoning's likewise (folded), a tool's `started` and `completed`
-// one block with its streamed output. A delta joins the block of the kind of row it names
-// (sidecar.md 4.3: `of`). An item is the harness's own name, never taken to be unique beyond its
+// one block with its streamed input and output. A delta joins the block, and the part of it,
+// its text is a piece of (sidecar.md 4.3: `of`). An item is the harness's own name, never taken to be unique beyond its
 // turn: a block is one item of one turn of one start. `frame` rows are not drawn. A row too
 // large for a page, or one that cannot be read, is a block of its own.
 import type { OutputItem, OutputKind } from '../../api/types'
@@ -14,8 +14,8 @@ export type OwnRow = Read & { kind: Exclude<OutputKind, 'message' | 'delta' | 'r
 
 /** An agent's text (a message, Markdown) or its thinking (folded): its deltas joined, or its whole row. */
 type Text = { kind: 'text' | 'thinking'; from: number; text: string; raw: number | null }
-/** A tool's item: its first and last rows, its output as it streamed, its turn, and whether that turn is still open. */
-type Tool = { kind: 'tool'; from: number; started: Read | null; last: Read | null; streamed: string; raw: number | null; turn: string; open: boolean }
+/** A tool's item: its first and last rows, its input and output as they streamed, its turn, and whether that turn is still open. */
+type Tool = { kind: 'tool'; from: number; started: Read | null; last: Read | null; streamed: { input: string; output: string }; raw: number | null; turn: string; open: boolean }
 
 export type Block =
   | Text
@@ -48,7 +48,7 @@ export function blocks(items: OutputItem[]): Block[] {
   const tool = (x: Read, key: string) => {
     let b = tools.get(key)
     if (!b) {
-      b = { kind: 'tool', from: x.seq, started: null, last: null, streamed: '', raw: null, open: true, turn: turnOf(x) }
+      b = { kind: 'tool', from: x.seq, started: null, last: null, streamed: { input: '', output: '' }, raw: null, open: true, turn: turnOf(x) }
       tools.set(key, b)
       out.push(b)
     }
@@ -72,7 +72,7 @@ export function blocks(items: OutputItem[]): Block[] {
         continue
       case 'delta': {
         // A delta adds what came since; it has no frame of its own (decision 99).
-        if (x.body.of === 'tool') tool(x, key).streamed += str(x.body.text)
+        if (x.body.of === 'input' || x.body.of === 'output') tool(x, key).streamed[x.body.of] += str(x.body.text)
         else text(x, x.body.of === 'reasoning' ? 'thinking' : 'text', key).text += str(x.body.text)
         continue
       }

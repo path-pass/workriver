@@ -177,8 +177,8 @@ function Tool({ b: { started, last, streamed, open } }: { b: Extract<Block, { ki
   const b = last?.body ?? {}
   const done = b.phase === 'completed'
   const exit = num(b.exit)
-  const input = shown(b.input ?? started?.body.input)
-  const output = shown(b.output) ?? (streamed || null)
+  const input = shown(b.input ?? started?.body.input) ?? (streamed.input || null)
+  const output = shown(b.output) ?? (streamed.output || null)
   const kind = str(b.tool ?? started?.body.tool)
   return (
     <div className="flex flex-col gap-1 rounded-sm border border-line px-2.5 py-1.5" data-tool={kind}>
@@ -195,8 +195,16 @@ function Tool({ b: { started, last, streamed, open } }: { b: Extract<Block, { ki
           first && <Running since={Date.parse(first.at)} />
         )}
       </p>
-      {input && <Plain text={input} />}
-      {output && <Plain text={output} lines={OUTPUT_LINES} />}
+      {input && (
+        <div data-input="">
+          <Plain text={input} />
+        </div>
+      )}
+      {output && (
+        <div data-output="">
+          <Plain text={output} lines={OUTPUT_LINES} />
+        </div>
+      )}
       {typeof b.diff === 'string' && b.diff && <Diff text={b.diff} />}
     </div>
   )

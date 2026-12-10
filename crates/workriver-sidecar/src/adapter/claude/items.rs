@@ -1,7 +1,8 @@
 //! Items (sidecar.md 5B.3): one content block of a turn of ours is one item, named
 //! `<message id>:<index>`, the message's id from `message_start` and the index from the
 //! block's start. A block's start is the model's output (`ModelOutput`); its deltas are `delta`
-//! rows that keep no frame (4.1, decision 99); its `assistant` frame, which comes while the
+//! rows that keep no frame (4.1, decision 99), each saying what its text is a piece of (`of`: a
+//! text block's `message`, a thinking's `reasoning`, a tool use's `input`, as JSON); its `assistant` frame, which comes while the
 //! block is open (5A.3 row 7), is its `message`, `reasoning` or `tool` row. A tool's result is
 //! its `tool` row completed. What these hold belongs to the turn and ends with it. An
 //! `assistant` frame with an `error` field is the CLI's own word on a failed call, never the
@@ -70,8 +71,9 @@ impl Claude {
             (Some("content_block_delta"), Some(index)) if items.block == Some(index) => {
                 let d = event.get("delta").unwrap_or(&Value::Null);
                 let mut facts = vec![Fact::Streamed];
-                if let (Some(item), Some(text)) = (items.open(), d.get("text").or_else(|| d.get("thinking")).or_else(|| d.get("partial_json"))) {
-                    facts.push(row("delta", json!({"item": item, "text": text})));
+                let piece = [("text", "message"), ("thinking", "reasoning"), ("partial_json", "input")].into_iter().find_map(|(field, of)| Some((d.get(field)?, of)));
+                if let (Some(item), Some((text, of))) = (items.open(), piece) {
+                    facts.push(row("delta", json!({"item": item, "of": of, "text": text})));
                 }
                 facts
             }

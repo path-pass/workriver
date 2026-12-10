@@ -1039,8 +1039,8 @@ fn t9_a_delta_names_the_kind_of_its_item() {
         ("item/plan/delta", "plan_1", "message"),
         ("item/reasoning/summaryTextDelta", "rs_1", "reasoning"),
         ("item/reasoning/textDelta", "rs_1", "reasoning"),
-        ("item/commandExecution/outputDelta", "call_1", "tool"),
-        ("item/fileChange/outputDelta", "call_2", "tool"),
+        ("item/commandExecution/outputDelta", "call_1", "output"),
+        ("item/fileChange/outputDelta", "call_2", "output"),
     ];
     for (method, id, _) in deltas {
         l.line(nf(method, json!({"threadId": "th1", "turnId": "t1", "itemId": id, "delta": "x"})));
