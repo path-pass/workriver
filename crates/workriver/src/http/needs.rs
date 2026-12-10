@@ -32,7 +32,7 @@ async fn needs(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) ->
         let gates: Vec<Value> = got
             .gates
             .iter()
-            .map(|g| json!({"task": g.task.id.as_str(), "name": g.name, "title": g.task.title, "intent": g.task.intent.as_str(), "project": g.project.as_str(), "line": g.line.as_ref().map(wire::line), "since": g.since}))
+            .map(|g| json!({"task": g.task.id.as_str(), "name": g.name, "title": g.task.title, "intent": g.task.intent.as_str(), "project": g.project.as_str(), "line": g.line.as_ref().map(wire::line), "since": g.since, "card": g.card.as_str()}))
             .collect();
         let approvals: Vec<Value> = got
             .approvals

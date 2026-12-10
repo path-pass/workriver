@@ -277,6 +277,8 @@ pub struct Note {
 pub struct WaitingGate {
     pub task: Task,
     pub since: String,
+    /// The message that shows it to the user (its card, page.md 8.2).
+    pub card: MessageId,
 }
 
 /// `work`'s port: its reads and writes, in its own terms. Only `work` names it.

@@ -3401,6 +3401,9 @@ fn what_waits_for_the_user_is_read_in_one_answer() {
     assert_eq!(gates.len(), 1, "{needs}");
     assert_eq!((gates[0]["task"].as_str(), gates[0]["name"].clone(), gates[0]["intent"].as_str(), gates[0]["project"].as_str()), (Some(fx.gate.as_str()), json!(format!("i{first}#{gate_no}")), Some(fx.team.intent.as_str()), Some(fx.w.project.as_str())));
     assert!(gates[0]["since"].is_string());
+    // Its card: the gate's message where it waits, by the card's own id.
+    let card = store(&fx).query_row("SELECT id FROM message WHERE record_kind = 'gate' AND record_id = ?1", [fx.gate.as_str()], |r| r.get::<_, String>(0)).unwrap();
+    assert_eq!(gates[0]["card"].as_str(), Some(card.as_str()), "{needs}");
     // The messages: a page of the unread list over every place; going on is that list's.
     let page = &needs["messages"];
     let mut seen = page["items"].as_array().unwrap().clone();

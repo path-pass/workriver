@@ -507,7 +507,8 @@ const IMPLEMENTATIONS: &str = "SELECT id, intent_id, no, line_id, kind, title, t
 /// Every gate waiting for the user, oldest first: those of intents under way in the projects
 /// of the list `?1`.
 const WAITING_GATES: &str = "SELECT t.id, t.intent_id, t.no, t.line_id, t.kind, t.title, t.text, t.state, t.agent_id, t.blind, t.thread_root, t.reviews,
-            t.reviewed_sha, t.cause, t.asked_harness, t.asked_model, t.ran_model, t.delivery_message_id, t.result, t.answer_id, t.updated_at
+            t.reviewed_sha, t.cause, t.asked_harness, t.asked_model, t.ran_model, t.delivery_message_id, t.result, t.answer_id, t.updated_at,
+            (SELECT m.id FROM message m WHERE m.record_kind = 'gate' AND m.record_id = t.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1)
      FROM task t INDEXED BY task_gate_waiting JOIN intent i ON i.id = t.intent_id
      WHERE t.kind = 'gate' AND t.state = 'waiting' AND i.state IN ('draft', 'delegated')
        AND i.project_id IN (SELECT value FROM json_each(?1)) ORDER BY t.updated_at, t.id";
@@ -539,12 +540,16 @@ fn task_by_no_sql() -> String {
     format!("SELECT {TASK_COLUMNS} FROM task WHERE intent_id = ?1 AND no = ?2")
 }
 
-fn gate_row(r: &Row<'_>) -> SqlResult<(TaskRow, String)> {
-    Ok((task_row(r)?, r.get(20)?))
+fn gate_row(r: &Row<'_>) -> SqlResult<(TaskRow, String, Option<String>)> {
+    Ok((task_row(r)?, r.get(20)?, r.get(21)?))
 }
 
-fn waiting_gate(r: (TaskRow, String)) -> Result<WaitingGate, Fault> {
-    Ok(WaitingGate { task: task(r.0)?, since: r.1 })
+/// A gate waiting and its card: the card is posted in the unit that makes it wait, so one
+/// waiting without one is a fault.
+fn waiting_gate(r: (TaskRow, String, Option<String>)) -> Result<WaitingGate, Fault> {
+    let task = task(r.0)?;
+    let card = r.2.ok_or_else(|| Fault::new(FaultKind::Broken, format!("gate {} waits with no card", task.id)))?;
+    Ok(WaitingGate { card: id("message", &card, MessageId::parse)?, task, since: r.1 })
 }
 
 fn count_row(r: &Row<'_>) -> SqlResult<(String, i64)> {
@@ -998,10 +1003,11 @@ impl Port for Sqlite {
 mod tests {
     use super::*;
 
-    /// The query plan of `sql`: its detail lines.
+    /// The query plan of `sql`: its detail lines (with chat's tables: a gate's card is a message).
     fn plan(sql: &str, args: &[&dyn rusqlite::ToSql]) -> Vec<String> {
         let conn = Connection::open_in_memory().unwrap();
         v1(&conn).unwrap();
+        super::super::chat::v1(&conn).unwrap();
         let mut st = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
         st.query_map(args, |r| r.get::<_, String>(3)).unwrap().collect::<SqlResult<Vec<_>>>().unwrap()
     }
@@ -1037,6 +1043,8 @@ mod tests {
         // in the order they are read; each one's intent by its key.
         let plan_of_gates = plan(WAITING_GATES, &[&one]);
         assert_eq!(plan_of_gates[..2], ["SCAN t USING INDEX task_gate_waiting", "SEARCH i USING INDEX sqlite_autoindex_intent_1 (id=?)"], "{plan_of_gates:?}");
+        // Each one's card: one search of the gates' cards, newest first, no sort.
+        assert!(plan_of_gates.iter().any(|l| l.starts_with("SEARCH m USING") && l.ends_with("INDEX message_gate (record_id=?)")) && !plan_of_gates.iter().any(|l| l.contains("TEMP B-TREE")), "{plan_of_gates:?}");
     }
 
     #[test]

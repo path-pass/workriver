@@ -15,7 +15,7 @@ use workriver_unit::{Backend, Fault, FaultKind};
 use super::Messages;
 use crate::access::{self, Action, Caller, Error, Target, authorize};
 use crate::agents::{self, Agent};
-use crate::ids::{AgentId, IntentId, MachineId, ProjectId, TaskId};
+use crate::ids::{AgentId, IntentId, MachineId, MessageId, ProjectId, TaskId};
 use crate::inputs;
 use crate::projects;
 use crate::work::{self, Intent, Line, Phase, Task};
@@ -29,6 +29,8 @@ pub struct Gate {
     pub project: ProjectId,
     pub line: Option<Line>,
     pub since: String,
+    /// Its card's message (page.md 7.2: the row opens it where it is).
+    pub card: MessageId,
 }
 
 /// An approval pending (page.md 7.2): the request with its answers (R10), its agent's name,
@@ -126,7 +128,7 @@ pub fn needs(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, cha
             Some(l) => Some(work::line(b, view, l)?.ok_or_else(|| Fault::new(FaultKind::Broken, format!("gate {} names line {l}, which is not here", g.task.id)))?),
             None => None,
         };
-        gates.push(Gate { name: super::names::task_name(intent.no, g.task.no), project: intent.project.clone(), line, since: g.since, task: g.task });
+        gates.push(Gate { name: super::names::task_name(intent.no, g.task.no), project: intent.project.clone(), line, since: g.since, card: g.card, task: g.task });
     }
     let approvals = approvals(b, view, c, &open)?;
     let unread = chat.unread_messages(view, &scope, Within::Projects(open), None, limit)?;
