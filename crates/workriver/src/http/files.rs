@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::{Path, State};
-use axum::http::{HeaderValue, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use workriver_unit::Backend;
@@ -22,17 +22,29 @@ pub(super) fn routes() -> Router<Arc<Entry>> {
 
 /// `GET /api/attachments/{id}` (R16): the bytes, when the caller may read the file's message
 /// (R14). The row's type, its size; nothing a browser would sniff or run (page.md 14.1): the
-/// guard sets `nosniff`, and the sandbox gives a document opened from it no origin. A file's
-/// bytes never change under its id, so the browser's own cache may keep them, for the browser
-/// that read them alone (`private`): the page reads a picture again each time it is drawn.
-async fn attachment(State(e): State<Arc<Entry>>, called: Called, Path(a): Path<String>) -> Result<Response, Refusal> {
+/// guard sets `nosniff`, and the sandbox gives a document opened from it no origin. The
+/// browser may keep the bytes, for itself alone (`private`), but never uses them without
+/// asking (`no-cache`): the page reads a picture again each time it is drawn, and a right that
+/// ended ends the bytes too. The tag is the bytes' hash; a read naming it is answered with no
+/// body, and only after the right was checked as for the bytes.
+async fn attachment(State(e): State<Arc<Entry>>, called: Called, Path(a): Path<String>, asked: HeaderMap) -> Result<Response, Refusal> {
     let a = id(&a, AttachmentId::parse, "attachment id")?;
     blocking(move || {
         let p = &e.parts;
         let row = p.b.read(|v| Ok::<_, Refusal>(files::read(p.b, v, p.chat, &called.caller, &a)?))?;
+        let tag = format!("\"{}\"", row.sha256);
+        let kept = [(header::ETAG, HeaderValue::from_str(&tag).expect("a hash is a header")), (header::CACHE_CONTROL, HeaderValue::from_static("private, no-cache"))];
+        if holds(&asked, &tag) {
+            return Ok((StatusCode::NOT_MODIFIED, kept).into_response());
+        }
         let bytes = files::bytes(&files::dir(p.data), &row)?;
         let mime = HeaderValue::from_str(&row.mime).map_err(|_| Refusal::from(workriver_unit::Fault::new(workriver_unit::FaultKind::Broken, format!("attachment {a}: its type {:?} is no header", row.mime))))?;
-        Ok(([(header::CONTENT_TYPE, mime), (header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("sandbox")), (header::CACHE_CONTROL, HeaderValue::from_static("private, max-age=31536000, immutable"))], bytes).into_response())
+        Ok(([(header::CONTENT_TYPE, mime), (header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("sandbox"))], kept, bytes).into_response())
     })
     .await
+}
+
+/// Whether the reader's `If-None-Match` names `tag` (RFC 9110 13.1.2: a weak comparison).
+fn holds(asked: &HeaderMap, tag: &str) -> bool {
+    asked.get_all(header::IF_NONE_MATCH).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(',')).map(str::trim).any(|t| t == "*" || t.trim_start_matches("W/") == tag)
 }
