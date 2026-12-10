@@ -106,7 +106,7 @@ fn chat_is_told_of_a_message_and_not_of_others() {
     holds(
         &notices,
         &commits,
-        &workriver_chat::sqlite::part().versions[0].tables,
+        &workriver_store::chat::part().versions[0].tables,
         || {
             k.post(&crew, lead.clone(), Recipient::Agent(crew.x.id.clone()), "in the channel");
         },

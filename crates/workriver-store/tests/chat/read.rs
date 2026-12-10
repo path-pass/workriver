@@ -2,7 +2,7 @@
 //! unread counts, the subscription (chat.md
 //! 3.1, 3.3, 4; perf.md 3).
 
-mod common;
+use crate::common;
 
 
 use common::*;

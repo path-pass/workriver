@@ -1,5 +1,5 @@
-//! Chat's port for the SQLite backend: the one file of the crate that names
-//! `workriver-store`, `rusqlite`, SQL, a table or a column (code.md 4.5). It creates and
+//! Chat's port for the SQLite backend, in the store with every other port's (code.md 4.1
+//! rule 2): what of chat names `rusqlite`, SQL, a table or a column (code.md 4.5). It creates and
 //! registers chat's two tables (data.md 6; chat.md 2, 3.1, 3.3).
 //!
 //! A message gets its `pos` in the unit that writes it: one above the highest of its
@@ -11,13 +11,13 @@
 //! Chat keeps no delivery state: what became of a message sent to an agent is `delivery`'s
 //! (delivery.md), which writes its row in the unit of the post from what `post` returns.
 
-use workriver_store::rusqlite::types::Value;
-use workriver_store::rusqlite::{self, Connection, OptionalExtension, Row, params, params_from_iter};
-use workriver_store::{Part, Sqlite, Table, Unit, Version, View, fault};
+use rusqlite::types::Value;
+use rusqlite::{self, Connection, OptionalExtension, Row, params, params_from_iter};
+use crate::{Part, Sqlite, Table, Unit, Version, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
-use crate::model::{Addressed, AgentId, Author, Channel, IntentId, Kind, Message, MessageId, Place, Pos, ProjectId, Recipient, RecordRef};
-use crate::store::{ChannelKey, ChatChanged, Cut, MentionFrom, MentionPlace, NewMessage, Own, Port};
+use workriver_chat::{Addressed, AgentId, Author, Channel, IntentId, Kind, Message, MessageId, Place, Pos, ProjectId, Recipient, RecordRef};
+use workriver_chat::store::{ChannelKey, ChatChanged, Cut, MentionFrom, MentionPlace, NewMessage, Own, Port};
 
 const MESSAGE: Table = Table {
     name: "message",
@@ -37,7 +37,7 @@ const READ: Table = Table {
 const TABLES: &[Table] = &[MESSAGE, READ];
 
 /// Chat's whole share of the store's schema, in one value so that none of it can be left out
-/// ([`workriver_store::Schema::with_part`]): its tables at each version with the step that
+/// ([`crate::Schema::with_part`]): its tables at each version with the step that
 /// makes them (version 1 creates every table and index). Nothing is derived from them.
 pub fn part() -> Part {
     Part { versions: vec![Version { tables: TABLES.to_vec(), step: create }] }
@@ -535,7 +535,7 @@ mod tests {
     //! Bounds on the 60,000-message channel, counted in SQLite's VM steps (what a query
     //! visits, whatever the machine's speed), and the query plans of perf.md 3.
 
-    use workriver_store::rusqlite::StatementStatus;
+    use rusqlite::StatementStatus;
 
     use super::*;
 

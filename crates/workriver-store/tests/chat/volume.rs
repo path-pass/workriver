@@ -2,7 +2,7 @@
 //! user's to a worker, `pos` 1 to 60,000. The bounds are on what each call does, not on time;
 //! the adapter's unit tests bound the queries the same way in SQLite's VM steps.
 
-mod common;
+use crate::common;
 
 use common::*;
 use workriver_chat::*;

@@ -1,7 +1,7 @@
 //! `beginnings`: several messages by id, each as a page gives it, the scope checked for each
 //! on its own (chat.md 4).
 
-mod common;
+use crate::common;
 
 use common::*;
 use workriver_chat::*;

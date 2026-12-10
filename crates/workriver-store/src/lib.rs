@@ -19,6 +19,11 @@
 //!
 //! The adapters use SQLite through [`rusqlite`], re-exported here, so that all use the same
 //! one.
+//!
+//! [`chat`] is chat's port for this backend (code.md 4.1 rule 2: every port's SQLite
+//! implementation, chat's included, is in the store).
+
+pub mod chat;
 
 mod error;
 mod guard;

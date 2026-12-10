@@ -1,7 +1,7 @@
 //! Posting: the one recipient, threads, scope as a rule, the text, and one unit
 //! with the caller's own record (chat.md sections 1, 2, 4, 5).
 
-mod common;
+use crate::common;
 
 use common::*;
 use workriver_chat::*;

@@ -100,7 +100,7 @@ pub fn v1(conn: &workriver_store::rusqlite::Connection) -> workriver_store::rusq
 /// The modules' schema: each module's tables, chat's part and delivery's.
 pub fn schema() -> Schema {
     Schema::new(vec![Version { tables: tables(), step: v1 }])
-        .and_then(|s| s.with_part(workriver_chat::sqlite::part()))
+        .and_then(|s| s.with_part(workriver_store::chat::part()))
         .and_then(|s| s.with_part(delivery::sqlite::part()))
         .expect("the modules' schema is well formed")
 }

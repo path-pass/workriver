@@ -3,7 +3,7 @@
 //! reads it by id (`addressed_one`), the one form a message is handed in (`form`), and a
 //! message's place for a post that names none (`place_of`).
 
-mod common;
+use crate::common;
 
 use common::*;
 use workriver_chat::*;

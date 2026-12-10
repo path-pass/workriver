@@ -5,7 +5,7 @@
 //! One machine writes everything (one writer): the worker's posts, the user's inputs and the
 //! system's notices, each in a unit its caller opens.
 
-mod common;
+use crate::common;
 
 use common::*;
 use workriver_chat::*;

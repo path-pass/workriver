@@ -2693,9 +2693,6 @@ dependencies = [
 name = "workriver-chat"
 version = "0.1.0"
 dependencies = [
- "fastrand",
- "tempfile",
- "workriver-store",
  "workriver-unit",
 ]
 
@@ -2758,9 +2755,11 @@ dependencies = [
 name = "workriver-store"
 version = "0.1.0"
 dependencies = [
+ "fastrand",
  "rusqlite",
  "tempfile",
  "thiserror",
+ "workriver-chat",
  "workriver-unit",
 ]
 

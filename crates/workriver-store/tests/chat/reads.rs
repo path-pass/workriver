@@ -2,7 +2,7 @@
 //! cursor, the user's unread messages as rows, and a root's reply count; each page with
 //! `older`, `newer` and `upto`.
 
-mod common;
+use crate::common;
 
 use common::*;
 use workriver_chat::*;
