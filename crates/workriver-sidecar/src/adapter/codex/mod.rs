@@ -28,7 +28,7 @@ mod wire;
 
 use serde_json::{Value, json};
 
-use super::{Adapter, Command, Environment, Event, Fact, HarnessRequest, Out, Requests, Span};
+use super::{Adapter, Command, Environment, Fact, HarnessRequest, Out, Requests, Span, other};
 use crate::launch::{Guide, Launch};
 use wire::{Call, Frame};
 
@@ -94,11 +94,6 @@ impl Codex {
             _ => vec![other(native.clone())],
         }
     }
-}
-
-/// An `other` row: a frame this adapter has no kind for, whole (4.3).
-fn other(native: Value) -> Fact {
-    Fact::Output(Event { kind: "other".into(), body: json!({"native": native}) })
 }
 
 impl Adapter for Codex {

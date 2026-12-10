@@ -105,6 +105,13 @@ pub(crate) enum Ws {
 /// (14.1.3): the one value the harness is started with.
 pub type Make<'a> = &'a dyn Fn(&Launch, &Environment) -> Result<Box<dyn Adapter>, String>;
 
+/// The launch as the file lets it resume: a session created here and never given a prompt
+/// holds no conversation, so it is not resumed and the harness starts a new one (5.1). The
+/// core and the adapter are made from what this returns, so "up" says `resumed: false`.
+pub fn resumable(launch: Launch, loaded: &crate::file::Loaded) -> Launch {
+    if loaded.fresh { Launch { resume: None, ..launch } } else { launch }
+}
+
 /// Runs the sidecar of the instance directory `dir` and returns its exit status. `lock_fd`:
 /// the descriptor of the instance lock it was born holding (`--lock-fd`, 2.2); none when it
 /// was started by hand, and then it opens the lock itself.
@@ -160,6 +167,7 @@ pub fn run(dir: &Path, lock_fd: Option<std::os::fd::RawFd>, make: Make) -> i32 {
             return EXIT_FILE;
         }
     };
+    let launch = resumable(launch, &loaded);
     // "One sidecar process per generation, and never a second. [...] A sidecar that dies is a
     // dead generation; recovery is a new generation that resumes the session." (section 1,
     // rule 1.) A close of this generation in the file, in any state, was read by a sidecar of

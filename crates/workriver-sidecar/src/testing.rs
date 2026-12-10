@@ -607,8 +607,21 @@ impl Rig {
 
     /// The same, with any adapter (a harness's own, made directly).
     pub fn adapted(path: &Path, l: Launch, adapter: Box<dyn crate::adapter::Adapter>) -> Rig {
+        let (writer, loaded): (Writer, Loaded) = Writer::resuming(path, l.generation, l.resume.as_deref()).unwrap();
+        Rig::opened(path, l, adapter, writer, loaded)
+    }
+
+    /// In the host's order (`host::run`): the file opened, the launch as the file lets it
+    /// resume ([`crate::host::resumable`]), and the adapter made from that launch.
+    pub fn hosted(path: &Path, l: Launch, make: impl FnOnce(&Launch) -> Box<dyn crate::adapter::Adapter>) -> Rig {
+        let (writer, loaded): (Writer, Loaded) = Writer::resuming(path, l.generation, l.resume.as_deref()).unwrap();
+        let l = crate::host::resumable(l, &loaded);
+        let adapter = make(&l);
+        Rig::opened(path, l, adapter, writer, loaded)
+    }
+
+    fn opened(path: &Path, l: Launch, adapter: Box<dyn crate::adapter::Adapter>, writer: Writer, loaded: Loaded) -> Rig {
         let generation = l.generation;
-        let (writer, loaded): (Writer, Loaded) = Writer::resuming(path, generation, l.resume.as_deref()).unwrap();
         let loaded_head = loaded.head;
         Rig {
             core: Core::new(l, adapter, loaded),

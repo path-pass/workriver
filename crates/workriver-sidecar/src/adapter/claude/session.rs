@@ -1,0 +1,80 @@
+//! The session (sidecar.md 5B.1): the command line, the handshake, and "up" at the handshake's
+//! answer, which comes before any input (5A.3 row 2). `system/init` comes only with an input
+//! and is read for nothing.
+
+use std::ffi::OsString;
+
+use serde_json::Value;
+
+use super::Claude;
+use super::wire::Call;
+use crate::adapter::{Fact, Out};
+use crate::launch::Launch;
+
+/// The flags of every start and resume, before the model, the guide and the session (5A.3
+/// row 1: the whole line is taken). Every agent runs under `auto` (the user's decision).
+const LINE: [&str; 12] = [
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--replay-user-messages",
+    "--permission-prompt-tool",
+    "stdio",
+    "--permission-mode",
+    "auto",
+];
+
+impl Claude {
+    /// The arguments: [`LINE`], the model, then for a resume `--resume <session>` alone (a
+    /// guide given with a resume is sent nowhere, and a resumed session keeps its own: 5A.3 row
+    /// 17), for a start the guide and `--session-id <ours>` (never both: the CLI refuses
+    /// `--session-id` with `--resume`).
+    pub(super) fn args(&self, launch: &Launch) -> Vec<OsString> {
+        let mut a: Vec<OsString> = LINE.iter().map(Into::into).collect();
+        if let Some(m) = &launch.model {
+            a.extend(["--model".into(), m.into()]);
+        }
+        match &launch.resume {
+            Some(session) => a.extend(["--resume".into(), session.into()]),
+            None => {
+                if let Some(g) = &launch.guide {
+                    a.extend(["--append-system-prompt".into(), g.text.clone().into()]);
+                }
+                a.extend(["--session-id".into(), self.session.clone().into()]);
+            }
+        }
+        a
+    }
+
+    pub(super) fn handshake(&mut self, out: &mut Out) {
+        self.calls.call("initialize", Call::Initialize, out);
+    }
+
+    /// The handshake's answer: "up", with the session of the command line, the version, the
+    /// model the launch names as the handshake resolves it, and the guide's hash for a new
+    /// session. An error answer is the launch's failure in Claude's own words.
+    pub(super) fn initialized(&mut self, result: Result<&Value, String>) -> Vec<Fact> {
+        let hello = match result {
+            Ok(h) => h,
+            Err(reason) => return vec![Fact::Failed { reason }],
+        };
+        let version = hello.get("claude_code_version").and_then(Value::as_str).map(str::to_owned);
+        let resolved = |value: &str| {
+            hello.get("models").and_then(Value::as_array).into_iter().flatten().find(|m| m.get("value").and_then(Value::as_str) == Some(value)).and_then(|m| m.get("resolvedModel")).and_then(Value::as_str).map(str::to_owned)
+        };
+        // A model no entry names (a full model id) is the launch's, as given.
+        let model = match &self.launch.model {
+            Some(m) => resolved(m).or_else(|| Some(m.clone())),
+            None => resolved("default"),
+        };
+        let guide = match self.launch.resume {
+            Some(_) => None,
+            None => self.launch.guide.as_ref().map(|g| g.hash.clone()),
+        };
+        vec![Fact::Up { session: self.session.clone(), model, version, guide }]
+    }
+}

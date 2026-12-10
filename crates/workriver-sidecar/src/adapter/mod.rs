@@ -4,6 +4,7 @@
 //! and nowhere else. An adapter does no I/O: what it writes goes into [`Out`], which the core
 //! hands to the loop in order with the record's steps.
 
+pub mod claude;
 pub mod codex;
 
 use std::ffi::OsString;
@@ -256,11 +257,29 @@ impl std::fmt::Debug for Environment {
     }
 }
 
+/// One frame of ours: the value and a newline.
+pub(crate) fn line(v: &Value) -> Vec<u8> {
+    let mut b = v.to_string().into_bytes();
+    b.push(b'\n');
+    b
+}
+
+/// An event row of `kind`.
+pub(crate) fn row(kind: &str, body: Value) -> Fact {
+    Fact::Output(Event { kind: kind.into(), body })
+}
+
+/// An `other` row: a frame the adapter has no kind for, whole (4.3).
+pub(crate) fn other(native: Value) -> Fact {
+    row("other", serde_json::json!({"native": native}))
+}
+
 /// Which adapter runs: one table, harness name to adapter (14.1.3). The fake is not in it
 /// (the tests add it).
 pub fn make(harness: &str, launch: &Launch, environment: &Environment) -> Result<Box<dyn Adapter>, String> {
     match harness {
         "codex" => Ok(Box::new(codex::Codex::new(launch, environment))),
+        "claude" => Ok(Box::new(claude::Claude::new(launch))),
         _ => Err(format!("no adapter for the harness {harness:?}")),
     }
 }

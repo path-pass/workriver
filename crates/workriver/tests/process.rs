@@ -4390,11 +4390,11 @@ fn v9() {
     }
 }
 
-/// V5: a launch's worker held, then released after a later start of the same session, on the
+/// V5: a launch's worker held, then released after a later start of the same agent, on the
 /// manager. The sweep before its recovery's generation is held before it takes the lock; the
 /// launch deadline passes: the launch fails once, on time, its worker still held. Then:
-/// - the user starts it again; the next generation comes up on the same session and starts a
-///   `second`; the old worker is released while that generation lives: put aside, nothing
+/// - the user starts it again; the next generation comes up on a new session (the first was
+///   never given a message) and starts a `second`; the old worker is released while that generation lives: put aside, nothing
 ///   sent, `second` alive; then that generation stopped (its own recovery held in turn), and
 ///   the old worker, with the lock, ends `superseded` with nothing sent, its `Swept` changing
 ///   no row and starting nothing;
@@ -4444,7 +4444,12 @@ fn v5() {
                         c.start_manager(&["second"])
                     };
                     assert_eq!(g3, g + 2);
-                    assert_eq!(c.agent(&m).session.as_deref(), Some(session.as_str()), "the same session");
+                    // Its session was never given a message: it is not resumed, and the next
+                    // generation comes up on a new one (sidecar.md 5B.2).
+                    let next = c.agent(&m).session.clone();
+                    assert!(next.is_some() && next.as_deref() != Some(session.as_str()), "a new session: {next:?}, was {session}");
+                    let up = rows(&c, &m).into_iter().find(|r| r.kind == "launch" && r.generation == g3).map(|r| r.body);
+                    assert_eq!(up.as_ref().map(|b| (&b["session"], &b["resumed"])), Some((&serde_json::json!(next), &serde_json::json!(false))), "its launch row: {up:?}");
                     std::fs::write(&go, "").unwrap();
                     c.holds("put aside while it lives", || taps.swept_of(&old).is_empty() && s3.alive("second"));
                     assert_eq!(guard(&held.sends).len(), sends, "nothing sent");

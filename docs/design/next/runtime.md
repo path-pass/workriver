@@ -401,17 +401,19 @@ is told then; the messages still to do go on ([delivery.md](delivery.md) R7).
 
 Kept from revision 2, with the review's narrowing (P2-7):
 
-- The command: `claude -p --input-format stream-json --output-format stream-json --verbose
-  --include-partial-messages --replay-user-messages --permission-prompt-tool stdio
-  --permission-mode … --model … [--resume …]`, the user's own `claude` and login.
-- **What the handshake can check**: `initialize` succeeds; the version, model, mode and
-  session in `system/init`; the one capability relied on (`interrupt_receipt_v1`). **It
-  cannot check** that `can_use_tool` callbacks come, that hook and rule asks reach the host,
-  that the classifier falls back to asking, or that resume works. No version allow-list.
-  Ahead of N3 (2.1.336): in two starts left 2 s without an input, the session id the
-  caller chose was in no frame; whether `system/init` itself comes before an input was
-  not looked at. What "up", a resume that took and the session rest on for Claude is
-  open for N3 (sidecar.md 10.1).
+- The command (sidecar.md 5B.1): `claude -p --input-format stream-json --output-format
+  stream-json --verbose --include-partial-messages --replay-user-messages
+  --permission-prompt-tool stdio --permission-mode auto [--model …]`, then at a start
+  `[--append-system-prompt <guide>] --session-id <a UUID of the adapter's>`, at a resume
+  `--resume <session>` alone; the user's own `claude` and login. The mode is `auto` always.
+- **What the handshake can check** (sidecar.md 5B.1): `initialize` succeeds, before any
+  input; its answer has the version and the models, and "up" takes the session given, the
+  version and the launch's model resolved by that list. `system/init` comes only with an
+  input and is read for nothing; no capability is read. **It cannot check** that
+  `can_use_tool` callbacks come, that hook and rule asks reach the host, that the
+  classifier falls back to asking, or that resume works. No version allow-list. A session
+  never given an input cannot be resumed (its resume fails before the handshake): the
+  sidecar does not resume one it started and never prompted (sidecar.md 5B.2).
 - **A `result` is not quiet**: an approval may come after it, the harness may start a turn
   by itself, an empty result may come while input closes. The sidecar keeps reading, keeps
   several requests pending at once, and counts turns itself.
