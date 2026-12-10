@@ -1,0 +1,210 @@
+// The conversation (page.md 7.1, 21.7's P2b): each action this slice puts on the page, once,
+// on a daemon of made-up data: W22 post, W25 take back, W32 attach, W24 what counts as read;
+// threads in place of the channel; a name typed sent as its id and drawn as its chip. The
+// reader moves the view by real input (the wheel), never by a set scrollTop.
+import type { Page } from '@playwright/test'
+import { project, signIn, type Daemon } from './daemon'
+import { expect, test } from './fixtures'
+
+interface Agent {
+  id: string
+  intent: string | null
+  role: string
+  state: string
+}
+interface Message {
+  id: string
+  pos: number
+  text: string
+  draft: string | null
+  recipient: string | null
+  place: { channel: { kind: string; id: string }; root: string | null }
+  delivery?: { word: string; take_back: string | null }
+  attachments: { name: string }[]
+}
+
+/** An intent of harbor's whose teamlead is idle, once the daemon has started it again (`small`: each live intent has one). */
+async function busy(d: Daemon) {
+  const harbor = await project(d, 'harbor')
+  let lead: Agent | undefined
+  await expect
+    .poll(async () => {
+      const agents = await d.api.get<{ items: Agent[] }>(`/api/agents?project=${harbor.id}&state=live`)
+      lead = agents.items.find(a => a.role === 'teamlead' && a.state === 'idle')
+      return lead !== undefined
+    }, { timeout: 30_000 })
+    .toBe(true)
+  return { project: harbor.id, intent: lead!.intent!, lead: lead!.id }
+}
+
+async function open(page: Page, d: Daemon, at: string) {
+  await signIn(page, d)
+  await expect(page.locator('[data-level="one"]')).toBeVisible()
+  await page.goto(`${new URL(page.url()).origin}${at}`)
+  await expect(page.locator('[data-conversation-list]')).toBeVisible()
+}
+
+/** The newest messages of a conversation, read back as the user reads them. */
+async function newest(d: Daemon, place: string, root?: string): Promise<Message[]> {
+  const q = new URLSearchParams({ place, limit: '20', ...(root ? { root } : {}) })
+  return (await d.api.get<{ messages: Message[] }>(`/api/chat?${q}`)).messages
+}
+
+const box = (page: Page) => page.locator('[data-box]')
+/** A row of the conversation (React Flow's attribution carries a `data-message` too). */
+const row = (page: Page, text: string) => page.locator('[data-conversation-list] [data-message]', { hasText: text }).last()
+
+test('W22_and_W25_a_post_shows_at_once_waits_its_turn_and_is_taken_back', async ({ page, d }) => {
+  const b = await busy(d)
+  await open(page, d, `/p/${b.project}/i/${b.intent}`)
+  // The fake harness holds a turn open on a message that ends in "hold" (its script).
+  await box(page).fill('keep this turn open: hold')
+  await box(page).press('Enter')
+  // The box is free at once, and the message is drawn from the draft before the service answers.
+  await expect(box(page)).toHaveValue('')
+  const held = row(page, 'keep this turn open')
+  await expect(held.locator('[data-state="in_progress"]')).toBeVisible({ timeout: 15_000 })
+  await box(page).fill('first of two')
+  await box(page).press('Enter')
+  await box(page).fill('second of two')
+  await box(page).press('Enter')
+  const first = row(page, 'first of two')
+  const second = row(page, 'second of two')
+  // Each is replaced by its written row (its draft id) and waits its turn behind the held one.
+  await expect(first).not.toHaveAttribute('data-message', /^draft:/)
+  await expect(second).not.toHaveAttribute('data-message', /^draft:/)
+  await expect(first.locator('[data-state]')).toContainText('not delivered · 1st in line')
+  await expect(second.locator('[data-state]')).toContainText('not delivered · 2nd in line')
+  // Sent once each, under its draft id.
+  const sent = (await newest(d, `intent:${b.intent}`)).filter(m => m.text.endsWith('of two'))
+  expect(sent.map(m => [m.text, m.draft !== null])).toEqual([
+    ['first of two', true],
+    ['second of two', true],
+  ])
+  // Take back: on the user's own waiting message; then "take-back asked" until it ends.
+  await second.locator('[data-take-back="offered"]').click()
+  await expect(second.locator('[data-state="taken_back"]')).toBeVisible({ timeout: 15_000 })
+  await expect(second.locator('[data-state]')).toHaveClass(/line-through/)
+  await expect(first.locator('[data-take-back="offered"]')).toBeVisible()
+})
+
+test('W32_files_go_with_their_message_and_open_without_running', async ({ page, d }) => {
+  const b = await busy(d)
+  await open(page, d, `/p/${b.project}/i/${b.intent}`)
+  const opened: string[] = []
+  page.context().on('page', p => opened.push(p.url()))
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
+  await page.locator('[data-attach]').setInputFiles([
+    { name: 'dot.png', mimeType: 'image/png', buffer: png },
+    { name: 'page.html', mimeType: 'text/html', buffer: Buffer.from('<script>document.title="ran"</script>') },
+  ])
+  await expect(page.locator('[data-attached]')).toContainText('dot.png')
+  // A post always has a text: the files alone are refused, and stay.
+  await box(page).press('Enter')
+  await expect(page.locator('[data-problem="noText"]')).toBeVisible()
+  await box(page).fill('two files')
+  await box(page).press('Enter')
+  const r = row(page, 'two files')
+  await expect(r).not.toHaveAttribute('data-message', /^draft:/)
+  await expect(r.locator('[data-files] img')).toHaveAttribute('src', /^blob:/)
+  // The HTML is shown as text in the viewer, never run.
+  await r.locator('[data-files] button', { hasText: 'page.html' }).click()
+  await expect(page.locator('[data-viewer] pre')).toHaveText('<script>document.title="ran"</script>')
+  expect(await page.title()).not.toBe('ran')
+  // "Download" gives the bytes under the file's name.
+  const download = page.waitForEvent('download')
+  await page.locator('[data-viewer]').getByRole('button', { name: 'Download' }).click()
+  expect((await download).suggestedFilename()).toBe('page.html')
+  await expect(page.locator('[data-viewer] iframe')).toHaveCount(0)
+  expect(opened).toEqual([])
+})
+
+test('W24_a_place_is_read_only_up_to_what_has_been_on_screen', async ({ page, d }) => {
+  // The channel of the project with the most unread messages to the user.
+  const harbor = await project(d, 'harbor')
+  const unread = async () => (await d.api.get<{ items: Message[] }>(`/api/unread?place=project:${harbor.id}`)).items
+  const before = await unread()
+  test.skip(before.length < 2, `small has ${before.length} unread messages in harbor's channel`)
+  const marks: number[] = []
+  page.on('request', r => r.url().endsWith('/api/chat/read') && marks.push(JSON.parse(r.postData()!).upto))
+  const oldest = before.reduce((a, m) => (m.pos < a.pos ? m : a))
+  await open(page, d, `/p/${harbor.id}`)
+  const list = page.locator('[data-conversation-list]')
+  await expect(list).toHaveAttribute('data-end', '')
+  // Opened at the newest: while the oldest unread one has not been on screen, nothing at or
+  // past it is marked read.
+  await page.waitForTimeout(500)
+  expect(marks.every(u => u < oldest.pos)).toBe(true)
+  // The reader turns the wheel up until the oldest unread one is wholly on screen.
+  await list.locator('[data-virtuoso-scroller]').hover()
+  const target = page.locator(`[data-message="${oldest.id}"]`)
+  await expect
+    .poll(async () => {
+      if ((await target.count()) > 0) {
+        const [t, l] = await Promise.all([target.boundingBox(), list.boundingBox()])
+        if (t && l && t.y >= l.y && t.y + t.height <= l.y + l.height) return true
+      }
+      await page.mouse.wheel(0, -300)
+      return false
+    })
+    .toBe(true)
+  // Every unread one has now been on screen: the place is read up to the newest of them (or
+  // past it, when a newer one came to the user meanwhile and was on screen too).
+  const last = before.reduce((a, m) => (m.pos > a.pos ? m : a))
+  await expect.poll(() => Math.max(-1, ...marks)).toBeGreaterThanOrEqual(last.pos)
+  await expect.poll(async () => (await unread()).length).toBe(0)
+})
+
+test('a_thread_replaces_the_channel_and_Esc_goes_back', async ({ page, d }) => {
+  const b = await busy(d)
+  await open(page, d, `/p/${b.project}/i/${b.intent}`)
+  await box(page).fill('a root for a thread')
+  await box(page).press('Enter')
+  const root = row(page, 'a root for a thread')
+  await expect(root).not.toHaveAttribute('data-message', /^draft:/)
+  const id = (await root.getAttribute('data-message'))!
+  await root.locator('[data-reply]').click()
+  await expect(page).toHaveURL(new RegExp(`thread=${id}`))
+  await expect(page.locator('[data-back]')).toHaveText(/^← i\d+ channel$/)
+  await expect(page.locator('[data-conversation-list] [data-message]').first()).toHaveAttribute('data-message', id)
+  await box(page).fill('a reply in it')
+  await box(page).press('Enter')
+  await expect(row(page, 'a reply in it')).not.toHaveAttribute('data-message', /^draft:/)
+  const replies = await newest(d, `intent:${b.intent}`, id)
+  expect(replies.map(m => [m.text, m.place.root])).toEqual([
+    ['a root for a thread', null],
+    ['a reply in it', id],
+  ])
+  // Esc outside a field goes back to the channel, where the root counts its reply.
+  await page.locator('[data-back]').focus()
+  await page.keyboard.press('Escape')
+  await expect(page).not.toHaveURL(/thread=/)
+  await expect(row(page, 'a root for a thread').locator('[data-reply]')).toHaveText('1 reply')
+})
+
+test('a_task_thread_has_its_head_and_a_name_typed_is_sent_as_its_id', async ({ page, d }) => {
+  const b = await busy(d)
+  const tasks = await d.api.get<{ items: { id: string; no: number; title: string }[] }>(`/api/intents/${b.intent}/tasks`)
+  test.skip(tasks.items.length === 0, 'the intent at work has no task in small')
+  const task = tasks.items[0]!
+  const { intent } = await d.api.get<{ intent: { no: number } }>(`/api/intents/${b.intent}`)
+  const name = `i${intent.no}#${task.no}`
+  await open(page, d, `/p/${b.project}/i/${b.intent}?task=${task.id}`)
+  await expect(page.locator(`[data-task-head="${task.id}"]`)).toContainText(`${name} ${task.title}`)
+  await page.keyboard.press('Escape')
+  await expect(page.locator('[data-task-head]')).toHaveCount(0)
+  // "#" offers the intent's tasks; the name picked is sent as the task's id and drawn as its chip.
+  await box(page).fill('look at #')
+  await page.locator('[data-completion] [role="option"]', { hasText: name }).first().click()
+  await expect(box(page)).toHaveValue(`look at ${name} `)
+  await box(page).press('End')
+  await box(page).pressSequentially('and i99999')
+  await expect(page.locator('[data-unresolved="i99999"]')).toBeVisible()
+  await box(page).press('Enter')
+  const sent = (await newest(d, `intent:${b.intent}`)).find(m => m.text.startsWith('look at'))!
+  expect(sent.text).toBe(`look at <#task:${task.id}> and i99999`)
+  const r = page.locator(`[data-message="${sent.id}"]`)
+  await expect(r.locator('[data-chip="task"]')).toHaveText(`${name} ${task.title}`)
+  await r.locator('[data-chip="task"]').click()
+  await expect(page).toHaveURL(new RegExp(`task=${task.id}`))
+})
