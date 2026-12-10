@@ -13,6 +13,7 @@ import { NotHere, RefsContext } from '../refs'
 import { SaidLine } from '../StateLine'
 import { useChatText } from '../text'
 import { CardPlace, type Carded } from './Card'
+import { Gate } from './Gate'
 
 /** The address of a message `id` in `m`'s place (its thread when it is in one). */
 export function placeOf(m: Message, id: string): Address {
@@ -105,9 +106,9 @@ export function Shown({ m, kind }: { m: Carded; kind: RecordKind }) {
       )
     case 'delivery_failed':
       return r.failed ? <Failed m={m} said={r.failed.said} card={r.failed.card} /> : <Hidden m={m} />
-    // Their own cards (gate.tsx, approval.tsx) come with their writes; until then, one line.
     case 'gate':
-      return <Head>{t('card.gateWaits')}</Head>
+      return r.task ? <Gate m={m} task={r.task} /> : <Hidden m={m} />
+    // Its own card comes with its write; until then, one line.
     case 'approval':
       return <Head>{t('card.asks')}</Head>
   }

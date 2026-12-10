@@ -2,7 +2,7 @@
 // services.md 4.3). One POST per act of the user, naming the exact target.
 import { http, type Receipt } from './client'
 import { withQuery } from './pages'
-import type { Agent, ChatPage, Intent, IntentParts, Listed, Machine, Message, Model, Names, OutputItem, OutputPage, Processes, Project, Repository, Resolved, SessionInfo, Source, Sweep, Task, TaskDetail, WaitingItem } from './types'
+import type { Agent, ChatPage, GateAnswer, Intent, IntentParts, Listed, Machine, Message, Model, Names, OutputItem, OutputPage, Processes, Project, Repository, Resolved, SessionInfo, Source, Sweep, Task, TaskDetail, WaitingItem } from './types'
 
 const enc = encodeURIComponent
 
@@ -149,3 +149,13 @@ export const takeBack = (message: string): Promise<Receipt<{ message: Message; n
 
 /** Ends this session at the daemon and in this browser, then goes to the sign-in path. */
 export const signOut = () => http().signOut()
+
+
+// --- writes: W26 (a gate) ---
+
+/** A gate's verdict: pass, or fail with what happened. */
+export type Verdict = { result: 'pass' } | { result: 'fail'; text: string }
+
+/** W26: the gate the card showed, answered: the answer with its receipt (not accepted is a receipt, not a refusal) and the gate as read now. */
+export const answerGate = (task: string, v: Verdict): Promise<Receipt<{ answer: GateAnswer; task: TaskDetail & { answers?: GateAnswer[] } }>> =>
+  http().post(`/api/tasks/${enc(task)}/answer`, v)
