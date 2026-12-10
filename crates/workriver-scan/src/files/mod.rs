@@ -441,12 +441,6 @@ pub(crate) fn change(r: Raw, before: Option<Vec<u8>>, after: Option<Vec<u8>>) ->
     Some(FileChange { add, del, before, after, path, status, before_mode, before_id, after_mode, after_id, before_binary, after_binary, uncounted: false, stamp: None })
 }
 
-/// Whether bytes can be shown as they are: binary (git's rule: a NUL in the first bytes),
-/// which shows no text, or UTF-8.
-pub(crate) fn shown(b: &[u8]) -> bool {
-    b[..b.len().min(FIRST_FEW)].contains(&0) || std::str::from_utf8(b).is_ok()
-}
-
 pub(crate) fn split0(out: &[u8]) -> impl Iterator<Item = String> + '_ {
     out.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|s| String::from_utf8_lossy(s).into_owned())
 }

@@ -1143,36 +1143,6 @@ fn a_stored_ref_is_never_an_option() {
     assert_eq!(merge_base(&at, repo, "main", "f").unwrap(), Some(resolve(&at, repo, "main").unwrap()));
 }
 
-/// A diff is listed by its entries first, with no text read, and only a window's texts are
-/// read: as many files as asked within a byte budget, at least one. A change with a side over
-/// the size limit keeps its path and state, without texts or counts (`uncounted`).
-#[test]
-fn a_window_of_a_diff_reads_only_its_own_texts() {
-    let tmp = tempfile::tempdir().unwrap();
-    let repo = tmp.path();
-    sh(repo, &["init", "-q", "-b", "main"]);
-    write(repo, "a.txt", "one\n");
-    sh(repo, &["add", "."]);
-    sh(repo, &["commit", "-q", "-m", "base"]);
-    write(repo, "a.txt", "one\ntwo\n");
-    std::fs::write(repo.join("big.txt"), vec![b'a'; 512 * 1024 + 1]).unwrap();
-    write(repo, "c.txt", "0123456789");
-    sh(repo, &["add", "."]);
-    sh(repo, &["commit", "-q", "-m", "three"]);
-    let at = Runner::Local;
-    let (from, to) = (resolve(&at, repo, "HEAD~1").unwrap(), resolve(&at, repo, "HEAD").unwrap());
-    let list = changed(&at, repo, &from, &to).unwrap();
-    assert_eq!(list.iter().map(|r| r.path.as_str()).collect::<Vec<_>>(), ["a.txt", "big.txt", "c.txt"]);
-    let all = window(&at, repo, &list, 10, 1 << 20).unwrap();
-    let shape: Vec<_> = all.iter().map(|f| (f.path.as_str(), f.status.as_str(), f.uncounted, f.before.as_deref(), f.after.as_deref(), f.add)).collect();
-    assert_eq!(shape, [("a.txt", "M", false, Some("one\n"), Some("one\ntwo\n"), 1), ("big.txt", "A", true, None, None, 0), ("c.txt", "A", false, None, Some("0123456789"), 1)]);
-    assert_eq!(window(&at, repo, &list, 2, 1 << 20).unwrap().len(), 2, "as many files as asked");
-    assert_eq!(window(&at, repo, &list[2..], 10, 1).unwrap().len(), 1, "at least one");
-    // a.txt's sides are 4 and 8 bytes, big.txt's are not read, c.txt's 10 would pass 15.
-    assert_eq!(window(&at, repo, &list, 10, 15).unwrap().iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["a.txt", "big.txt"]);
-    assert_eq!(window(&at, repo, &list, 10, 0).unwrap().len(), 1);
-}
-
 /// A commit's own change is against its first parent, a root commit's against nothing; the
 /// newest commits of a range, newest first, at most as many as asked.
 #[test]
@@ -1274,27 +1244,6 @@ fn objects_are_read_as_they_are() {
     assert_eq!(resolve(&at, repo, &to).unwrap(), to);
 }
 
-/// A bound counts what is returned: a text that is not valid UTF-8 is not shown as text (its
-/// path and state, omitted), never converted with losses.
-#[test]
-fn a_text_that_is_not_utf8_is_omitted() {
-    let tmp = tempfile::tempdir().unwrap();
-    let repo = tmp.path();
-    sh(repo, &["init", "-q", "-b", "main"]);
-    write(repo, "a.txt", "one\n");
-    sh(repo, &["add", "."]);
-    sh(repo, &["commit", "-q", "-m", "base"]);
-    std::fs::write(repo.join("latin1.txt"), [b'c', b'a', b'f', 0xe9, b'\n']).unwrap();
-    write(repo, "a.txt", "one\ntwo\n");
-    sh(repo, &["add", "."]);
-    sh(repo, &["commit", "-q", "-m", "two"]);
-    let at = Runner::Local;
-    let (from, to) = (resolve(&at, repo, "HEAD~1").unwrap(), resolve(&at, repo, "HEAD").unwrap());
-    let got = window(&at, repo, &changed(&at, repo, &from, &to).unwrap(), 10, 1 << 20).unwrap();
-    let shape: Vec<_> = got.iter().map(|f| (f.path.as_str(), f.status.as_str(), f.uncounted, f.after.as_deref())).collect();
-    assert_eq!(shape, [("a.txt", "M", false, Some("one\ntwo\n")), ("latin1.txt", "A", true, None)]);
-}
-
 /// An upstream that does not resolve is no upstream: a tracking branch pruned since, and the
 /// squash is still found on the local base.
 #[test]
@@ -1323,7 +1272,7 @@ fn a_pruned_upstream_is_no_upstream() {
 }
 
 /// A failed read is never an answer: an object the diff needs that is not there fails the
-/// window, instead of a file shown as too large or as empty.
+/// page and the whole file, instead of a file shown as too large or as empty.
 #[test]
 fn a_missing_object_fails_the_read() {
     let tmp = tempfile::tempdir().unwrap();
@@ -1339,33 +1288,8 @@ fn a_missing_object_fails_the_read() {
     let list = changed(&at, repo, &from, &to).unwrap();
     let id = &list[0].ids[1];
     std::fs::remove_file(repo.join(".git/objects").join(&id[..2]).join(&id[2..])).unwrap();
-    assert!(window(&at, repo, &list, 10, 1 << 20).is_err());
-}
-
-/// The bound is on what is read, not only on what is returned: a window asks git for the
-/// texts of its own files and no other, and never for a side over the size limit.
-#[test]
-fn a_window_reads_only_its_own_blobs() {
-    let tmp = tempfile::tempdir().unwrap();
-    let repo = tmp.path().join("r");
-    std::fs::create_dir(&repo).unwrap();
-    sh(&repo, &["init", "-q", "-b", "main"]);
-    write(&repo, "a.txt", "one\n");
-    sh(&repo, &["add", "."]);
-    sh(&repo, &["commit", "-q", "-m", "base"]);
-    write(&repo, "a.txt", "one\ntwo\n");
-    std::fs::write(repo.join("big.txt"), vec![b'a'; 512 * 1024 + 1]).unwrap();
-    write(&repo, "c.txt", "c\n");
-    write(&repo, "d.txt", "d\n");
-    sh(&repo, &["add", "."]);
-    sh(&repo, &["commit", "-q", "-m", "four"]);
-    let (at, _, read) = watching(tmp.path());
-    let (from, to) = (resolve(&at, &repo, "HEAD~1").unwrap(), resolve(&at, &repo, "HEAD").unwrap());
-    let list = changed(&at, &repo, &from, &to).unwrap();
-    let got = window(&at, &repo, &list, 3, 1 << 20).unwrap();
-    assert_eq!(got.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["a.txt", "big.txt", "c.txt"]);
-    let want: Vec<String> = [&list[0].ids[0], &list[0].ids[1], &list[2].ids[1]].into_iter().cloned().collect();
-    assert_eq!(lines(&read), want, "the texts of a.txt and c.txt, nothing of big.txt or d.txt");
+    assert!(patches(&at, repo, Diffed::Range { from: &from, to: &to }, &list, 0, 50, 4 << 20).is_err());
+    assert!(whole(&at, repo, Diffed::Range { from: &from, to: &to }, &list, 0).is_err());
 }
 
 /// Whether a commit is of a range is the range's answer however old the commit is, read as
