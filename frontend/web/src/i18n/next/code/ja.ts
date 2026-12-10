@@ -36,7 +36,7 @@ const ja: OneForm<typeof en> = {
   showDown: '次の 20 行を表示',
   showUp: '前の 20 行を表示',
   readingWhole: 'ファイル全体を読み込んでいます…',
-  tooLarge: '大きすぎるか、すべてがテキストではないため、全体を表示できません。',
+  notAllText: 'すべてがテキストではないため、全体は表示しません。',
   changes: '変更',
   wholeFile: 'ファイル全体',
   view: '表示',

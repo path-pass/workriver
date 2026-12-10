@@ -85,7 +85,9 @@ function GapRow({ row, code, shown }: { row: Extract<Row, { kind: 'gap' }>; code
       </div>
     )
   if (read?.state === 'reading') return <p className={band} data-gap={row.gap}>{t('readingWhole')}</p>
-  if (read?.state === 'read' && read.whole === null) return <p className={band} data-gap={row.gap}>{t('tooLarge')}</p>
+  // A file with hunks was within the size limit of a text, and its whole is read within the same:
+  // a whole not given is one whose text is not all UTF-8 (outside its hunks).
+  if (read?.state === 'read' && read.whole === null) return <p className={band} data-gap={row.gap}>{t('notAllText')}</p>
   const go = (how: 'all' | 'top' | 'bottom') => () => {
     if (how === 'all') shown()
     code.show(row.file, row.gap, how)

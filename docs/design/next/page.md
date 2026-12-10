@@ -546,9 +546,10 @@ The present code view, reused for a line:
   file": the whole file is every line with the changes where they are, and "changes" gives
   back what was shown. **One read per file**: the first "show" or "whole file" of a file
   reads it whole in the reading's snapshot (14.1, `lines/{id}/whole`); every later one draws
-  more of what it holds, with no read. A file whose lines are not all text, or over the size
-  limit of a text, says so where its lines would be ("too large to show whole, or not all
-  text"); a failed read says why with "read again". Revealed lines have both numbers and are
+  more of what it holds, with no read. A file whose lines are not all text says so where its
+  lines would be ("not all text: not shown whole"): a file with hunks is within the size limit
+  of a text, and its whole is read within the same, so a whole not given is one whose text
+  outside its hunks is not UTF-8; a failed read says why with "read again". Revealed lines have both numbers and are
   picked, added and copied as a hunk's are; a pick may span a hunk and revealed lines, and
   stays on its lines when more is shown. An added or deleted file is whole already: no gap,
   no choice on its head.

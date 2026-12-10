@@ -38,7 +38,7 @@ const en = {
   showDown: 'Show the next 20 lines',
   showUp: 'Show the 20 lines before',
   readingWhole: 'Reading the whole file…',
-  tooLarge: 'Too large to show whole, or not all text.',
+  notAllText: 'Not all text: not shown whole.',
   changes: 'changes',
   wholeFile: 'whole file',
   view: 'Show',

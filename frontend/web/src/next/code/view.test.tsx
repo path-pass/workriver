@@ -472,7 +472,7 @@ describe("lines not shown, and a file whole (5.2), fed the route's whole.json", 
     await reading()
     await click(button(gaps('latin.txt')[0]!, 'all'))
     await settle()
-    expect(gaps('latin.txt').map(g => g.textContent)).toEqual(['Too large to show whole, or not all text.'])
+    expect(gaps('latin.txt').map(g => g.textContent)).toEqual(['Not all text: not shown whole.'])
   })
 
   it('a pick spans a hunk and the lines shown below it, and stays on its lines when more is shown or the file is shown whole', async () => {

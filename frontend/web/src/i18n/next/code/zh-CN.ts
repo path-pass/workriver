@@ -36,7 +36,7 @@ const zhCN: OneForm<typeof en> = {
   showDown: '显示接下来的 20 行',
   showUp: '显示前面的 20 行',
   readingWhole: '正在读取整个文件…',
-  tooLarge: '太大或不全是文本，无法整个显示。',
+  notAllText: '不全是文本，不整个显示。',
   changes: '改动',
   wholeFile: '整个文件',
   view: '显示',
