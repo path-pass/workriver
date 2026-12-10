@@ -99,9 +99,9 @@ pub fn line(b: &Sqlite, c: &Caller<'_, Sqlite>, me: &MachineId, data: &Path, id:
     let entries = changed(&git, repo, id, &from, &to, commit)?;
     let given = at.map_or(0, |p| p.given) as usize;
     // A position past the end of the list it names is not one of its places (rule 4).
-    let rest = entries.get(given..).ok_or_else(|| Error::Invalid(Why::new("position.invalid", "the row this position was read up to is no longer in this list: read the list again from its start")))?;
+    entries.get(given..).ok_or_else(|| Error::Invalid(Why::new("position.invalid", "the row this position was read up to is no longer in this list: read the list again from its start")))?;
     let of = diffed(&from, &to, commit);
-    let items = scan::patches(&git, repo, of, rest, limit as usize, PAGE_BYTES).map_err(unreadable)?;
+    let items = scan::patches(&git, repo, of, &entries, given, limit as usize, PAGE_BYTES).map_err(unreadable)?;
     let reached = given + items.len();
     let next = (reached < entries.len()).then(|| DiffAt { from: from.clone(), to: to.clone(), given: reached as u64 });
     let listed = match at {
@@ -127,8 +127,8 @@ pub fn whole(b: &Sqlite, c: &Caller<'_, Sqlite>, me: &MachineId, data: &Path, id
     let git = Runner::Local;
     let repo = code.repo.as_path();
     let entries = changed(&git, repo, id, &at.from, &at.to, commit)?;
-    let f = entries.iter().find(|e| e.path == path).ok_or_else(|| Error::Missing(Why::new("diff.not_changed", format!("{path:?} is not a changed file of line {id}'s reading")).with("line", id).with("path", &path)))?;
-    scan::whole(&git, repo, diffed(&at.from, &at.to, commit), f).map_err(|e| unreadable(id, e))
+    let k = entries.iter().position(|e| e.path == path).ok_or_else(|| Error::Missing(Why::new("diff.not_changed", format!("{path:?} is not a changed file of line {id}'s reading")).with("line", id).with("path", &path)))?;
+    scan::whole(&git, repo, diffed(&at.from, &at.to, commit), &entries, k).map_err(|e| unreadable(id, e))
 }
 
 /// The refusal of a line's code git could not read here.

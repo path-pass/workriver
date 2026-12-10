@@ -4,6 +4,9 @@
 // File names are text another wrote: git is given them as literal pathspecs after `--`, and
 // the revisions as full ids after `--end-of-options`; nothing of a name is read back out of
 // the patch (a file's patch is found by its place in git's order, which is the entries').
+// A pathspec names a folder's files too, so every other entry under an asked path is excluded
+// by name: git writes the files asked and nothing more (a file deleted and a folder of its
+// name added is an ordinary change).
 use std::path::Path;
 
 use serde::Serialize;
@@ -37,24 +40,25 @@ pub enum Diffed<'a> {
     Commit(&'a str),
 }
 
-/// The first of `entries` (listed by [`changed`] or [`changed_in`] for `of`), up to
+/// The entries of `listed` (by [`changed`] or [`changed_in`] for `of`) from place `from`, up to
 /// `most_files` of them and as many as their texts fit in `most_bytes` (at least one), each
 /// with git's patch. **What git reads is bounded before it runs**: each blob's size is asked
-/// first, a file with a side over the size limit of a text, or whose path is not git's bytes
-/// as they are (not UTF-8: git cannot be asked by it), is listed without a patch (`omitted`)
-/// and costs nothing, and the others' sides count against `most_bytes`; a page's
+/// first, a file with a side over the size limit of a text, or whose path, or an entry's under
+/// it, is not git's bytes as they are (not UTF-8: git cannot be asked by it, nor told to leave
+/// it out), is listed without a patch (`omitted`) and costs nothing, and the others' sides
+/// count against `most_bytes`; git is asked for exactly those files; a page's
 /// patch is then at most about its texts' bytes and a byte a line. Two git calls: the sizes,
 /// then one patch of the window's files.
-pub fn patches(at: &Runner, repo: &Path, of: Diffed<'_>, entries: &[Raw], most_files: usize, most_bytes: u64) -> Result<Vec<FilePatch>> {
-    let entries = &entries[..entries.len().min(most_files)];
+pub fn patches(at: &Runner, repo: &Path, of: Diffed<'_>, listed: &[Raw], from: usize, most_files: usize, most_bytes: u64) -> Result<Vec<FilePatch>> {
+    let entries = &listed[from..listed.len().min(from + most_files)];
     let specs: Vec<String> = entries.iter().flat_map(texted_ids).collect();
     let sizes: std::collections::HashMap<String, Option<u64>> = specs.iter().cloned().zip(blob_sizes(at, repo, &specs)?).collect();
     let mut taken = Vec::new();
     let mut bytes = 0u64;
     for f in entries {
         let sides = texted_ids(f).iter().map(|id| sizes.get(id).copied().flatten().ok_or_else(|| Error::Git(format!("object {id} is not in the repository")))).collect::<Result<Vec<u64>>>()?;
-        // Not read: a side over the size limit of a text, or a path git cannot be asked by.
-        let unread = !f.exact || sides.iter().any(|n| *n > MAX_TEXT as u64);
+        // Not read: a side over the size limit of a text, or a path git cannot be asked by alone.
+        let unread = !askable(listed, f) || sides.iter().any(|n| *n > MAX_TEXT as u64);
         let cost = if unread { 0 } else { sides.iter().sum() };
         if !taken.is_empty() && bytes + cost > most_bytes {
             break;
@@ -63,21 +67,22 @@ pub fn patches(at: &Runner, repo: &Path, of: Diffed<'_>, entries: &[Raw], most_f
         taken.push((f, unread));
     }
     let asked: Vec<&str> = taken.iter().filter(|(_, unread)| !unread).map(|(f, _)| f.path.as_str()).collect();
-    let mut read = split(&patch_of(at, repo, of, &asked, None)?).into_iter();
+    let mut read = split(&patch_of(at, repo, of, &asked, listed, None)?).into_iter();
     if read.len() != asked.len() {
         return Err(Error::Git(format!("git's patch has {} files where {} were asked", read.len(), asked.len())));
     }
     Ok(taken.into_iter().map(|(f, unread)| with_patch(f, if unread { None } else { read.next() })).collect())
 }
 
-/// `f` (listed by [`changed`] or [`changed_in`] for `of`) with git's patch of it in which every
+/// Entry `k` of `listed` (by [`changed`] or [`changed_in`] for `of`) with git's patch of it in which every
 /// line of the file is context: one hunk of the whole file, its changes marked as in its patch
 /// (the code view's expanded context and whole file). **Bounded as a page's file is**: its
-/// sides' sizes are asked first, a side over the size limit of a text makes it `omitted` and
-/// costs nothing more; the context asked is the larger side's size in bytes and one, never
+/// sides' sizes are asked first, a side over the size limit of a text, or a path git cannot be
+/// asked by alone, makes it `omitted` and costs nothing more; the context asked is the larger side's size in bytes and one, never
 /// fewer than its lines. Two git calls.
-pub fn whole(at: &Runner, repo: &Path, of: Diffed<'_>, f: &Raw) -> Result<FilePatch> {
-    if !f.exact {
+pub fn whole(at: &Runner, repo: &Path, of: Diffed<'_>, listed: &[Raw], k: usize) -> Result<FilePatch> {
+    let f = &listed[k];
+    if !askable(listed, f) {
         return Ok(with_patch(f, None));
     }
     let specs = texted_ids(f);
@@ -86,7 +91,7 @@ pub fn whole(at: &Runner, repo: &Path, of: Diffed<'_>, f: &Raw) -> Result<FilePa
         return Ok(with_patch(f, None));
     }
     let context = sides.iter().max().copied().unwrap_or(0) + 1;
-    let mut read = split(&patch_of(at, repo, of, &[f.path.as_str()], Some(context))?);
+    let mut read = split(&patch_of(at, repo, of, &[f.path.as_str()], listed, Some(context))?);
     if read.len() != 1 {
         return Err(Error::Git(format!("git's patch has {} files where one was asked", read.len())));
     }
@@ -105,23 +110,40 @@ fn texted_ids(f: &Raw) -> Vec<String> {
     (0..2).filter(|&k| f.texted(k)).map(|k| f.ids[k].clone()).collect()
 }
 
-/// git's patch of `paths` (in git's order) for `of`: no renames, no external diff or text
-/// conversion, no colour, names as they are (`core.quotePath` off: git still quotes a name it
-/// cannot write plainly, which is never read back), each path a literal pathspec; with
-/// `context` lines of context around each change (git's three otherwise).
-fn patch_of(at: &Runner, repo: &Path, of: Diffed<'_>, paths: &[&str], context: Option<u64>) -> Result<Vec<u8>> {
+/// The entries of `listed` under `f`'s path, as a folder of that name.
+fn under<'a>(listed: &'a [Raw], f: &'a Raw) -> impl Iterator<Item = &'a Raw> {
+    listed.iter().filter(|e| e.path.len() > f.path.len() && e.path.starts_with(f.path.as_str()) && e.path.as_bytes()[f.path.len()] == b'/')
+}
+
+/// Whether git can be asked for `f` alone: its path is git's bytes, and so is every entry's
+/// under it (each is excluded by name).
+fn askable(listed: &[Raw], f: &Raw) -> bool {
+    f.exact && under(listed, f).all(|e| e.exact)
+}
+
+/// git's patch of `paths` (in git's order; entries of `listed`) for `of`: no renames, no
+/// external diff or text conversion, no colour, names as they are (`core.quotePath` off: git
+/// still quotes a name it cannot write plainly, which is never read back), each path a literal
+/// pathspec and every other entry of `listed` under one of them excluded; with `context` lines
+/// of context around each change (git's three otherwise).
+fn patch_of(at: &Runner, repo: &Path, of: Diffed<'_>, paths: &[&str], listed: &[Raw], context: Option<u64>) -> Result<Vec<u8>> {
     if paths.is_empty() {
         return Ok(Vec::new());
     }
+    let asked: std::collections::HashSet<&str> = paths.iter().copied().collect();
+    let mut specs: Vec<String> = paths.iter().map(|p| format!(":(literal){p}")).collect();
+    for f in listed.iter().filter(|f| asked.contains(f.path.as_str())) {
+        specs.extend(under(listed, f).filter(|e| !asked.contains(e.path.as_str())).map(|e| format!(":(exclude,literal){}", e.path)));
+    }
     let unified = context.map(|n| format!("-U{n}"));
-    let mut args = vec!["--literal-pathspecs", "-c", "core.quotePath=false", "diff-tree", "-r", "-p", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/"];
+    let mut args = vec!["-c", "core.quotePath=false", "diff-tree", "-r", "-p", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/"];
     args.extend(unified.as_deref());
     match of {
         Diffed::Range { from, to } => args.extend(["--end-of-options", from, to]),
         Diffed::Commit(hash) => args.extend(["--root", "--no-commit-id", "--diff-merges=first-parent", "--end-of-options", hash]),
     }
     args.push("--");
-    args.extend_from_slice(paths);
+    args.extend(specs.iter().map(String::as_str));
     run(at, repo, &args, &[])
 }
 

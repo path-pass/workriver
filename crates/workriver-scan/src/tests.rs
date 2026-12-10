@@ -1482,8 +1482,8 @@ fn patched(base: &[(&str, &[u8])], change: impl FnOnce(&Path)) -> Vec<FilePatch>
     sh(repo, &["commit", "-q", "-m", "change"]);
     let at = Runner::Local;
     let (from, to) = (resolve(&at, repo, "HEAD~1").unwrap(), resolve(&at, repo, "HEAD").unwrap());
-    let range = patches(&at, repo, Diffed::Range { from: &from, to: &to }, &changed(&at, repo, &from, &to).unwrap(), 50, 4 << 20).unwrap();
-    let own = patches(&at, repo, Diffed::Commit(&to), &changed_in(&at, repo, &to).unwrap(), 50, 4 << 20).unwrap();
+    let range = patches(&at, repo, Diffed::Range { from: &from, to: &to }, &changed(&at, repo, &from, &to).unwrap(), 0, 50, 4 << 20).unwrap();
+    let own = patches(&at, repo, Diffed::Commit(&to), &changed_in(&at, repo, &to).unwrap(), 0, 50, 4 << 20).unwrap();
     assert_eq!(range, own, "a commit's own change is the range from its parent");
     range
 }
@@ -1538,7 +1538,7 @@ fn a_submodules_pointer_moves_as_its_commit_lines() {
     let at = Runner::Local;
     let own = |rev: &str| {
         let c = resolve(&at, repo, rev).unwrap();
-        patches(&at, repo, Diffed::Commit(&c), &changed_in(&at, repo, &c).unwrap(), 50, 4 << 20).unwrap()
+        patches(&at, repo, Diffed::Commit(&c), &changed_in(&at, repo, &c).unwrap(), 0, 50, 4 << 20).unwrap()
     };
     let added = own("HEAD~1");
     let (_, status, add, del, patch) = one(&added);
@@ -1626,11 +1626,11 @@ fn names_are_taken_as_they_are_and_a_window_is_cut() {
     let at = Runner::Local;
     let to = resolve(&at, repo, "HEAD").unwrap();
     let list = changed_in(&at, repo, &to).unwrap();
-    let paths = |most: usize, bytes: u64| patches(&at, repo, Diffed::Commit(&to), &list, most, bytes).unwrap().into_iter().map(|f| f.path).collect::<Vec<_>>();
+    let paths = |most: usize, bytes: u64| patches(&at, repo, Diffed::Commit(&to), &list, 0, most, bytes).unwrap().into_iter().map(|f| f.path).collect::<Vec<_>>();
     assert_eq!(paths(2, 1 << 20), ["a.txt", "b.txt"]);
     assert_eq!(paths(50, 22), ["a.txt", "b.txt"], "11 bytes a text");
     assert_eq!(paths(50, 0), ["a.txt"], "at least one");
-    assert_eq!(patches(&at, repo, Diffed::Commit(&to), &list[2..], 50, 1 << 20).unwrap()[0].path, "c.txt");
+    assert_eq!(patches(&at, repo, Diffed::Commit(&to), &list, 2, 50, 1 << 20).unwrap()[0].path, "c.txt");
 }
 
 /// One file's patch with every line as context (the code view's "show" and "whole file",
@@ -1649,9 +1649,9 @@ fn wholed(base: &[(&str, &[u8])], change: impl FnOnce(&Path), path: &str) -> Fil
     sh(repo, &["commit", "-q", "-m", "change"]);
     let at = Runner::Local;
     let (from, to) = (resolve(&at, repo, "HEAD~1").unwrap(), resolve(&at, repo, "HEAD").unwrap());
-    let entry = |list: Vec<Raw>| list.into_iter().find(|e| e.path == path).unwrap();
-    let range = whole(&at, repo, Diffed::Range { from: &from, to: &to }, &entry(changed(&at, repo, &from, &to).unwrap())).unwrap();
-    let own = whole(&at, repo, Diffed::Commit(&to), &entry(changed_in(&at, repo, &to).unwrap())).unwrap();
+    let read = |of: Diffed<'_>, list: Vec<Raw>| whole(&at, repo, of, &list, list.iter().position(|e| e.path == path).unwrap()).unwrap();
+    let range = read(Diffed::Range { from: &from, to: &to }, changed(&at, repo, &from, &to).unwrap());
+    let own = read(Diffed::Commit(&to), changed_in(&at, repo, &to).unwrap());
     assert_eq!(range, own, "a commit's own change is the range from its parent");
     range
 }
@@ -1717,9 +1717,67 @@ fn a_path_that_is_not_utf8_is_listed_and_not_read() {
     let (from, to) = (resolve(&at, repo, "HEAD~1").unwrap(), resolve(&at, repo, "HEAD").unwrap());
     for (of, list) in [(Diffed::Range { from: &from, to: &to }, changed(&at, repo, &from, &to).unwrap()), (Diffed::Commit(&to), changed_in(&at, repo, &to).unwrap())] {
         assert_eq!(list.iter().map(|e| (e.path.as_str(), e.exact)).collect::<Vec<_>>(), vec![("ok.txt", true), ("same\u{fffd}.txt", false)]);
-        let files = patches(&at, repo, of, &list, 50, 4 << 20).unwrap();
+        let files = patches(&at, repo, of, &list, 0, 50, 4 << 20).unwrap();
         assert_eq!(files.iter().map(|f| (f.path.as_str(), f.omitted, f.patch.is_some())).collect::<Vec<_>>(), vec![("ok.txt", false, true), ("same\u{fffd}.txt", true, false)]);
-        let whole = whole(&at, repo, of, &list[1]).unwrap();
+        let whole = whole(&at, repo, of, &list, 1).unwrap();
         assert_eq!((whole.omitted, whole.patch), (true, None));
     }
+}
+
+/// A pathspec names a folder's files too: a file deleted and a folder of its name added (or
+/// the reverse) would give git's patch of every file under it, those the size bound left out
+/// included. Each other entry under an asked path is excluded by name, so git writes exactly the
+/// files asked, on a page, at a window's end between the file and its folder, and whole; one
+/// whose name cannot be given to git (not UTF-8) cannot be left out so, and the path above it is
+/// not asked.
+#[test]
+fn a_file_and_a_folder_of_one_name_give_only_what_is_asked() {
+    use std::os::unix::ffi::OsStrExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path();
+    sh(repo, &["init", "-q", "-b", "main"]);
+    write(repo, "a", "file a\n");
+    write(repo, "a.txt", "one\n");
+    write(repo, "b/x", "in b\n");
+    sh(repo, &["add", "-A"]);
+    sh(repo, &["commit", "-q", "-m", "base"]);
+    std::fs::remove_file(repo.join("a")).unwrap();
+    std::fs::remove_dir_all(repo.join("b")).unwrap();
+    std::fs::create_dir(repo.join("a")).unwrap();
+    std::fs::write(repo.join("a/big"), "x".repeat(700_000)).unwrap();
+    write(repo, "a/small", "small\n");
+    write(repo, "a.txt", "two\n");
+    write(repo, "b", "now a file\n");
+    sh(repo, &["add", "-A"]);
+    sh(repo, &["commit", "-q", "-m", "change"]);
+    let at = Runner::Local;
+    let (from, to) = (resolve(&at, repo, "HEAD~1").unwrap(), resolve(&at, repo, "HEAD").unwrap());
+    for (of, list) in [(Diffed::Range { from: &from, to: &to }, changed(&at, repo, &from, &to).unwrap()), (Diffed::Commit(&to), changed_in(&at, repo, &to).unwrap())] {
+        let names: Vec<(&str, &str)> = list.iter().map(|e| (e.path.as_str(), e.status.as_str())).collect();
+        assert_eq!(names, vec![("a", "D"), ("a.txt", "M"), ("a/big", "A"), ("a/small", "A"), ("b", "A"), ("b/x", "D")]);
+        let files = patches(&at, repo, of, &list, 0, 50, 4 << 20).unwrap();
+        let read: Vec<(&str, bool)> = files.iter().map(|f| (f.path.as_str(), f.omitted)).collect();
+        assert_eq!(read, vec![("a", false), ("a.txt", false), ("a/big", true), ("a/small", false), ("b", false), ("b/x", false)]);
+        // What git wrote: each file's own patch, the 700,000 bytes nowhere.
+        let wrote: usize = files.iter().filter_map(|f| f.patch.as_ref()).map(String::len).sum();
+        assert!(wrote < 2_000, "{wrote} bytes of patch");
+        assert!(files[0].patch.as_ref().unwrap().contains("-file a") && !files[0].patch.as_ref().unwrap().contains("small"));
+        // A window that ends between a file and its folder, and one that begins inside it.
+        assert_eq!(patches(&at, repo, of, &list, 0, 1, 4 << 20).unwrap().iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), vec!["a"]);
+        assert_eq!(patches(&at, repo, of, &list, 3, 2, 4 << 20).unwrap().iter().map(|f| (f.path.as_str(), f.omitted)).collect::<Vec<_>>(), vec![("a/small", false), ("b", false)]);
+        for k in [0, 4] {
+            let w = whole(&at, repo, of, &list, k).unwrap();
+            assert!(!w.omitted && w.patch.as_ref().unwrap().matches("diff --git").count() == 1, "{w:?}");
+        }
+    }
+    // A name under `a` git cannot be asked by: `a` itself is then not read.
+    let blob = Command::new("git").current_dir(repo).args(["hash-object", "-w", "a.txt"]).output().unwrap();
+    let info = [format!("100644,{},", String::from_utf8(blob.stdout).unwrap().trim()).as_bytes(), b"a/\xff"].concat();
+    assert!(Command::new("git").current_dir(repo).args(["update-index", "--add", "--cacheinfo"]).arg(std::ffi::OsStr::from_bytes(&info)).status().unwrap().success());
+    sh(repo, &["commit", "-q", "-m", "a name not UTF-8"]);
+    let (from, to) = (resolve(&at, repo, "HEAD~2").unwrap(), resolve(&at, repo, "HEAD").unwrap());
+    let list = changed(&at, repo, &from, &to).unwrap();
+    let files = patches(&at, repo, Diffed::Range { from: &from, to: &to }, &list, 0, 50, 4 << 20).unwrap();
+    assert_eq!(files.iter().map(|f| (f.path.as_str(), f.omitted)).collect::<Vec<_>>(), vec![("a", true), ("a.txt", false), ("a/big", true), ("a/small", false), ("a/\u{fffd}", true), ("b", false), ("b/x", false)]);
+    assert!(whole(&at, repo, Diffed::Range { from: &from, to: &to }, &list, 0).unwrap().omitted);
 }
