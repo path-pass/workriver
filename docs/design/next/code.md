@@ -303,9 +303,11 @@ creates and registers the owner's tables (rule 2 of 4.1) and writes their migrat
 `pub struct Own(pub(super) ());` in the chat crate. The store's implementation receives it
 and never makes one, so a call of a port method compiles only inside its owner: a port
 method writes the owner's records without the owner's rules (no scope, no state check, no
-receipt rule). The witness and the visibility of a port are static constraints, kept where
-they compile simply; where one would keep the SQL from being gathered into the store, it
-gives way, and nothing is added to keep it. An owner's tests go through its functions, not
+receipt rule). Every owner has one. The visibility of a port is a static constraint too,
+kept where it compiles simply; where it would keep the SQL from being gathered into the
+store (chat's port is implemented in the store, outside its crate), it gives way, and
+nothing is added to keep it. The witness never gives way: it is what holds the port to its
+owner wherever the port's implementation is. An owner's tests go through its functions, not
 its port.
 
 So an owner's logic has one type parameter and holds no port object: `fn answer<B:

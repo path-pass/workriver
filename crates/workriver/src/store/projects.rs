@@ -6,7 +6,7 @@ use rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
 use crate::store::{Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
-use crate::projects::store::{AddedBy, Machine, MachineState, Model, Project, ProjectState, ProjectsStore, Repository, RepositoryState, Size, Source, Todo, TodoState};
+use crate::projects::store::{AddedBy, Machine, MachineState, Model, Own, Port, Project, ProjectState, Repository, RepositoryState, Size, Source, Todo, TodoState};
 use crate::ids::{AgentId, IntentId, MachineId, ProjectId, RepositoryId, TodoId};
 
 const MACHINE: Table = Table { name: "machine", columns: &["id", "created_at", "updated_at", "name", "state"], key: &["id"] };
@@ -244,8 +244,8 @@ fn todos_in(view: &View<'_>, sql: &str, project: &ProjectId) -> Result<Vec<Todo>
     rows.into_iter().map(todo).collect()
 }
 
-impl ProjectsStore for Sqlite {
-    fn insert_project(&self, unit: &mut Unit<'_>, p: &Project) -> Result<(), Fault> {
+impl Port for Sqlite {
+    fn insert_project(&self, _: Own, unit: &mut Unit<'_>, p: &Project) -> Result<(), Fault> {
         unit.conn()
             .execute(
                 &format!(
@@ -269,7 +269,7 @@ impl ProjectsStore for Sqlite {
         Ok(())
     }
 
-    fn update_project(&self, unit: &mut Unit<'_>, p: &Project) -> Result<(), Fault> {
+    fn update_project(&self, _: Own, unit: &mut Unit<'_>, p: &Project) -> Result<(), Fault> {
         let n = unit
             .conn()
             .execute(
@@ -293,18 +293,18 @@ impl ProjectsStore for Sqlite {
         one(n, "project")
     }
 
-    fn project(&self, view: &View<'_>, id: &ProjectId) -> Result<Option<Project>, Fault> {
+    fn project(&self, _: Own, view: &View<'_>, id: &ProjectId) -> Result<Option<Project>, Fault> {
         let row = view.conn().query_row(&format!("SELECT {PROJECT_COLUMNS} FROM project WHERE id = ?1"), [id.as_str()], project_row).optional().map_err(fault)?;
         row.map(project).transpose()
     }
 
-    fn open_projects(&self, view: &View<'_>) -> Result<Vec<Project>, Fault> {
+    fn open_projects(&self, _: Own, view: &View<'_>) -> Result<Vec<Project>, Fault> {
         let mut st = view.conn().prepare_cached(&format!("SELECT {PROJECT_COLUMNS} FROM project WHERE state = 'open' ORDER BY created_at, id")).map_err(fault)?;
         let rows = st.query_map([], project_row).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
         rows.into_iter().map(project).collect()
     }
 
-    fn insert_repository(&self, unit: &mut Unit<'_>, r: &Repository) -> Result<(), Fault> {
+    fn insert_repository(&self, _: Own, unit: &mut Unit<'_>, r: &Repository) -> Result<(), Fault> {
         let (kind, source, source_machine) = source(&r.source);
         unit.conn()
             .execute(
@@ -318,7 +318,7 @@ impl ProjectsStore for Sqlite {
         Ok(())
     }
 
-    fn update_repository(&self, unit: &mut Unit<'_>, r: &Repository) -> Result<(), Fault> {
+    fn update_repository(&self, _: Own, unit: &mut Unit<'_>, r: &Repository) -> Result<(), Fault> {
         let (kind, source, source_machine) = source(&r.source);
         let n = unit
             .conn()
@@ -330,18 +330,18 @@ impl ProjectsStore for Sqlite {
         one(n, "repository")
     }
 
-    fn repository(&self, view: &View<'_>, id: &RepositoryId) -> Result<Option<Repository>, Fault> {
+    fn repository(&self, _: Own, view: &View<'_>, id: &RepositoryId) -> Result<Option<Repository>, Fault> {
         let row = view.conn().query_row(&format!("SELECT {REPOSITORY_COLUMNS} FROM repository WHERE id = ?1"), [id.as_str()], repository_row).optional().map_err(fault)?;
         row.map(repository).transpose()
     }
 
-    fn repositories(&self, view: &View<'_>, project: &ProjectId) -> Result<Vec<Repository>, Fault> {
+    fn repositories(&self, _: Own, view: &View<'_>, project: &ProjectId) -> Result<Vec<Repository>, Fault> {
         let mut st = view.conn().prepare_cached(&format!("SELECT {REPOSITORY_COLUMNS} FROM repository WHERE project_id = ?1 ORDER BY created_at, id")).map_err(fault)?;
         let rows = st.query_map([project.as_str()], repository_row).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
         rows.into_iter().map(repository).collect()
     }
 
-    fn insert_machine(&self, unit: &mut Unit<'_>, m: &Machine) -> Result<(), Fault> {
+    fn insert_machine(&self, _: Own, unit: &mut Unit<'_>, m: &Machine) -> Result<(), Fault> {
         unit.conn()
             .execute(
                 &format!("INSERT INTO machine(id, created_at, updated_at, name, state) VALUES (?1, {NOW}, {NOW}, ?2, ?3)"),
@@ -351,7 +351,7 @@ impl ProjectsStore for Sqlite {
         Ok(())
     }
 
-    fn update_machine(&self, unit: &mut Unit<'_>, m: &Machine) -> Result<(), Fault> {
+    fn update_machine(&self, _: Own, unit: &mut Unit<'_>, m: &Machine) -> Result<(), Fault> {
         let n = unit
             .conn()
             .execute(&format!("UPDATE machine SET updated_at = {NOW}, name = ?2, state = ?3 WHERE id = ?1"), params![m.id.as_str(), m.name, machine_state(m.state)])
@@ -359,18 +359,18 @@ impl ProjectsStore for Sqlite {
         one(n, "machine")
     }
 
-    fn machine(&self, view: &View<'_>, id: &MachineId) -> Result<Option<Machine>, Fault> {
+    fn machine(&self, _: Own, view: &View<'_>, id: &MachineId) -> Result<Option<Machine>, Fault> {
         let row = view.conn().query_row("SELECT id, name, state FROM machine WHERE id = ?1", [id.as_str()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().map_err(fault)?;
         row.map(machine).transpose()
     }
 
-    fn machines(&self, view: &View<'_>) -> Result<Vec<Machine>, Fault> {
+    fn machines(&self, _: Own, view: &View<'_>) -> Result<Vec<Machine>, Fault> {
         let mut st = view.conn().prepare_cached("SELECT id, name, state FROM machine ORDER BY name, id").map_err(fault)?;
         let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
         rows.into_iter().map(machine).collect()
     }
 
-    fn insert_todo(&self, unit: &mut Unit<'_>, t: &Todo) -> Result<(), Fault> {
+    fn insert_todo(&self, _: Own, unit: &mut Unit<'_>, t: &Todo) -> Result<(), Fault> {
         unit.conn()
             .execute(
                 &format!(
@@ -393,7 +393,7 @@ impl ProjectsStore for Sqlite {
         Ok(())
     }
 
-    fn update_todo(&self, unit: &mut Unit<'_>, t: &Todo) -> Result<(), Fault> {
+    fn update_todo(&self, _: Own, unit: &mut Unit<'_>, t: &Todo) -> Result<(), Fault> {
         let n = unit
             .conn()
             .execute(
@@ -404,67 +404,32 @@ impl ProjectsStore for Sqlite {
         one(n, "todo")
     }
 
-    fn todo(&self, view: &View<'_>, id: &TodoId) -> Result<Option<Todo>, Fault> {
+    fn todo(&self, _: Own, view: &View<'_>, id: &TodoId) -> Result<Option<Todo>, Fault> {
         let row = view.conn().query_row(&format!("SELECT {TODO_COLUMNS} FROM todo WHERE id = ?1"), [id.as_str()], todo_row).optional().map_err(fault)?;
         row.map(todo).transpose()
     }
 
-    fn last_open_rank(&self, view: &View<'_>, project: &ProjectId) -> Result<Option<i64>, Fault> {
+    fn last_open_rank(&self, _: Own, view: &View<'_>, project: &ProjectId) -> Result<Option<i64>, Fault> {
         view.conn().query_row("SELECT max(rank) FROM todo WHERE project_id = ?1 AND state = 'open'", [project.as_str()], |r| r.get(0)).map_err(fault)
     }
 
-    fn open_todos(&self, view: &View<'_>, project: &ProjectId) -> Result<Vec<Todo>, Fault> {
+    fn open_todos(&self, _: Own, view: &View<'_>, project: &ProjectId) -> Result<Vec<Todo>, Fault> {
         todos_in(view, &format!("SELECT {TODO_COLUMNS} FROM todo WHERE project_id = ?1 AND state = 'open' ORDER BY rank, id"), project)
     }
 
-    fn archived_todos(&self, view: &View<'_>, project: &ProjectId) -> Result<Vec<Todo>, Fault> {
+    fn archived_todos(&self, _: Own, view: &View<'_>, project: &ProjectId) -> Result<Vec<Todo>, Fault> {
         todos_in(view, &format!("SELECT {TODO_COLUMNS} FROM todo WHERE project_id = ?1 AND state = 'archived' ORDER BY updated_at DESC, id DESC"), project)
     }
 
-    fn archived_count(&self, view: &View<'_>, project: &ProjectId) -> Result<i64, Fault> {
+    fn archived_count(&self, _: Own, view: &View<'_>, project: &ProjectId) -> Result<i64, Fault> {
         view.conn().query_row("SELECT count(*) FROM todo WHERE project_id = ?1 AND state = 'archived'", [project.as_str()], |r| r.get(0)).map_err(fault)
     }
 
-    fn watch(&self, f: Box<dyn Fn() + Send + Sync>) {
+    fn watch(&self, _: Own, f: Box<dyn Fn() + Send + Sync>) {
         self.on_commit(move |tables, _| {
             if Table::any_changed(V1, tables) {
                 f();
             }
         });
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::store::{Schema, Sqlite, Version};
-    use workriver_unit::{Backend, MachineId};
-
-    use super::*;
-    use crate::ids::Fresh;
-
-    fn store(dir: &std::path::Path) -> Sqlite {
-        let schema = Schema::new(vec![Version { tables: V1.to_vec(), step: v1 }]).unwrap();
-        Sqlite::open(&dir.join("db.sqlite"), &schema).unwrap()
-    }
-
-    /// services.md 11.3 step 1: a project's machine is its `machine_id`, written as given.
-    #[test]
-    fn a_projects_machine_is_its_column() {
-        let dir = tempfile::TempDir::new().unwrap();
-        let b = store(dir.path());
-        let other = MachineId::parse("0193a000-0000-7000-8000-00000000000b").unwrap();
-        let p = Project {
-            id: ProjectId::new(),
-            title: "p".into(),
-            state: ProjectState::Open,
-            manager: Model { harness: "claude".into(), model: None },
-            lead: Model { harness: "claude".into(), model: None },
-            start_try: 0,
-            machine: other.clone(),
-        };
-        b.write(|u| b.insert_project(u, &p)).unwrap();
-        b.write(|u| b.update_project(u, &Project { title: "q".into(), ..p.clone() })).unwrap();
-        let read = b.read(|v| b.project(v, &p.id)).unwrap().unwrap();
-        assert_eq!((read.machine, read.title.as_str()), (other, "q"));
     }
 }

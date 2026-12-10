@@ -15,7 +15,7 @@ use node::deliver::thing;
 use node::world::*;
 use workriver::access::Role;
 use workriver::merges::Way;
-use workriver::projects::{self, ProjectsStore, Source};
+use workriver::projects::{self, Source};
 use workriver::work::Kind;
 use workriver_chat::{Recipient, Who};
 use workriver::store::{Sqlite, Table};
@@ -165,7 +165,7 @@ fn projects_are_told_of_a_repository_and_a_machine_and_not_of_others() {
     let task = w.task(&t, Kind::Implement, None);
     let (x, _) = w.worker(&t, &model("codex", None));
     let commits = Commits::new(w.n.b);
-    let notices = heard(|f| ProjectsStore::watch(w.n.b, f));
+    let notices = heard(|f| projects::watch(w.n.b, f));
     holds(
         &notices,
         &commits,
@@ -210,7 +210,7 @@ fn deliveries_are_told_of_a_message_s_end_and_not_of_others() {
 #[test]
 fn a_unit_that_matches_no_row_brings_no_notice() {
     let w = World::new();
-    let notices = heard(|f| ProjectsStore::watch(w.n.b, f));
+    let notices = heard(|f| projects::watch(w.n.b, f));
     w.n.b
         .write(|u| {
             u.conn().execute("UPDATE repository SET name = name WHERE id = 'none'", []).map_err(workriver::store::fault)?;
@@ -239,7 +239,7 @@ fn a_refused_command_brings_no_notice() {
 #[test]
 fn the_same_command_twice_brings_two_notices() {
     let w = World::new();
-    let notices = heard(|f| ProjectsStore::watch(w.n.b, f));
+    let notices = heard(|f| projects::watch(w.n.b, f));
     for name in ["docs", "site"] {
         projects::add_repository(w.n.b, &w.user, &w.project, name, &Source::Remote { url: format!("https://example.org/{name}.git") }).unwrap();
     }

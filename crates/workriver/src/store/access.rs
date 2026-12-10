@@ -6,7 +6,7 @@ use rusqlite::{Connection, OptionalExtension, Result as SqlResult, params};
 use crate::store::{Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
-use crate::access::store::{AccessChanged, AccessStore, Bound, Standing, Token};
+use crate::access::store::{AccessChanged, Bound, Own, Port, Standing, Token};
 use crate::ids::AgentId;
 
 /// The tables `access` registers at schema version 1: none.
@@ -38,8 +38,8 @@ fn kind(bound: &Bound) -> (&'static str, Option<&str>, Option<u32>) {
     }
 }
 
-impl AccessStore for Sqlite {
-    fn put_token(&self, unit: &mut Unit<'_>, secret: &str, bound: &Bound) -> Result<(), Fault> {
+impl Port for Sqlite {
+    fn put_token(&self, _: Own, unit: &mut Unit<'_>, secret: &str, bound: &Bound) -> Result<(), Fault> {
         let (kind, agent, generation) = kind(bound);
         unit.conn()
             .execute(&format!("INSERT INTO token(secret, kind, agent_id, generation, created_at) VALUES (?1, ?2, ?3, ?4, {NOW})"), params![secret, kind, agent, generation])
@@ -47,7 +47,7 @@ impl AccessStore for Sqlite {
         Ok(())
     }
 
-    fn token(&self, view: &View<'_>, secret: &str) -> Result<Option<Token>, Fault> {
+    fn token(&self, _: Own, view: &View<'_>, secret: &str) -> Result<Option<Token>, Fault> {
         let row = view
             .conn()
             .query_row("SELECT kind, agent_id, generation, end_reason, ended_at FROM token WHERE secret = ?1", [secret], |r| {
@@ -70,7 +70,7 @@ impl AccessStore for Sqlite {
         Ok(Some(Token { bound, ended }))
     }
 
-    fn standing(&self, view: &View<'_>, kind: Standing) -> Result<Option<String>, Fault> {
+    fn standing(&self, _: Own, view: &View<'_>, kind: Standing) -> Result<Option<String>, Fault> {
         let kind = match kind {
             Standing::User => "user",
         };
@@ -80,7 +80,7 @@ impl AccessStore for Sqlite {
             .map_err(fault)
     }
 
-    fn end_tokens(&self, unit: &mut Unit<'_>, agent: &AgentId, before: Option<u32>, reason: &str) -> Result<usize, Fault> {
+    fn end_tokens(&self, _: Own, unit: &mut Unit<'_>, agent: &AgentId, before: Option<u32>, reason: &str) -> Result<usize, Fault> {
         unit.conn()
             .execute(
                 &format!(
@@ -93,7 +93,7 @@ impl AccessStore for Sqlite {
             .map_err(fault)
     }
 
-    fn end_session(&self, unit: &mut Unit<'_>, secret: &str, reason: &str) -> Result<bool, Fault> {
+    fn end_session(&self, _: Own, unit: &mut Unit<'_>, secret: &str, reason: &str) -> Result<bool, Fault> {
         let n = unit
             .conn()
             .execute(&format!("UPDATE token SET ended_at = {NOW}, end_reason = ?2 WHERE secret = ?1 AND kind = 'session' AND ended_at IS NULL"), params![secret, reason])
@@ -101,11 +101,11 @@ impl AccessStore for Sqlite {
         Ok(n == 1)
     }
 
-    fn end_sessions(&self, unit: &mut Unit<'_>, reason: &str) -> Result<usize, Fault> {
+    fn end_sessions(&self, _: Own, unit: &mut Unit<'_>, reason: &str) -> Result<usize, Fault> {
         unit.conn().execute(&format!("UPDATE token SET ended_at = {NOW}, end_reason = ?1 WHERE kind = 'session' AND ended_at IS NULL"), [reason]).map_err(fault)
     }
 
-    fn watch(&self, f: Box<dyn Fn(AccessChanged) + Send + Sync>) {
+    fn watch(&self, _: Own, f: Box<dyn Fn(AccessChanged) + Send + Sync>) {
         self.on_commit(move |tables, _| {
             if let Some(notice) = notice(tables) {
                 f(notice);

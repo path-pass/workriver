@@ -28,9 +28,35 @@ use workriver_unit::{Backend, Fault, FaultKind};
 pub use inventory::{Action, AgentRef, Reaction, Row, Scope, Section, TaskRef, Target, authorize, rows};
 /// An agent's role, as its row says: chat's, one type for both.
 pub use workriver_chat::Role;
-pub use store::{AccessChanged, AccessStore, Bound, Standing, Token};
+pub use store::{AccessChanged, Bound, Standing, Token};
+
+use store::{Own, Port};
 
 use crate::ids::{self, AgentId, IntentId, MessageId, ProjectId, TaskId};
+
+/// `access`' storage port, as a bound: every backend that implements the port has it. Its
+/// methods are not reachable through it (code.md 4.5 item 2): each takes a witness whose
+/// constructor is visible only inside `access`, so neither a sibling module nor another crate
+/// can make one.
+///
+/// ```compile_fail,E0277
+/// // A generic caller holding the bound cannot make the witness a port method takes.
+/// fn around<B: workriver::access::AccessStore>(b: &B) {
+///     b.watch(Default::default(), Box::new(|_| {}));
+/// }
+/// ```
+///
+/// ```compile_fail
+/// // Nor can code outside implement the port: the trait with its methods has no name there.
+/// struct Elsewhere;
+/// impl workriver::access::store::Port for Elsewhere {}
+/// ```
+pub trait AccessStore: Port {}
+
+impl<B: Port> AccessStore for B {}
+
+/// The witness every port call carries.
+const O: Own = Own(());
 
 /// Why an operation did not happen. A refusal says which kind it was (permissions.md
 /// section 1 rule 6) and why ([`Why`]); a storage fault is never replaced by a value.
@@ -508,12 +534,23 @@ pub fn authenticate<B: AccessStore>(b: &B, given: &str) -> Result<Credential, Er
     if given.len() != 64 || !given.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)) {
         return Err(Error::NotAuthenticated(Why::new("access.not_a_token", "not a token")));
     }
-    let token = b.read(|view| b.token(view, given).map_err(Error::from))?;
+    let token = b.read(|view| b.token(O, view, given).map_err(Error::from))?;
     match token {
         None => Err(Error::NotAuthenticated(Why::new("access.unknown_token", "an unknown token"))),
         Some(Token { ended: Some(reason), .. }) => Err(Error::NotAuthenticated(Why::new("access.token_ended", format!("the token has ended: {reason}")))),
         Some(Token { bound, ended: None }) => Ok(Credential(bound, Secret(given.to_string()))),
     }
+}
+
+/// Whether the token with this secret is here and has not ended, read in `view`: the fact
+/// [`Facts::live_token`] answers.
+pub fn live_token<B: AccessStore>(b: &B, view: &B::View<'_>, secret: &str) -> Result<bool, Fault> {
+    Ok(b.token(O, view, secret)?.is_some_and(|t| t.ended.is_none()))
+}
+
+/// Calls `f` after every committed change to `access`' records, outside the unit.
+pub fn watch<B: AccessStore>(b: &B, f: Box<dyn Fn(AccessChanged) + Send + Sync>) {
+    b.watch(O, f)
 }
 
 /// Issues a token for an agent's or a sidecar's generation, in the caller's unit. The agent's
@@ -523,7 +560,7 @@ pub fn issue<B: AccessStore>(b: &B, unit: &mut B::Unit<'_>, bound: &Bound) -> Re
         return Err(Error::Invalid(Why::new("access.standing_token", "the user's tokens are standing tokens")));
     }
     let secret = Secret::new();
-    b.put_token(unit, secret.expose(), bound)?;
+    b.put_token(O, unit, secret.expose(), bound)?;
     Ok(secret)
 }
 
@@ -532,14 +569,14 @@ pub fn issue<B: AccessStore>(b: &B, unit: &mut B::Unit<'_>, bound: &Bound) -> Re
 /// the daemon's.
 pub fn standing<B: AccessStore>(b: &B, kind: Standing) -> Result<Secret, Error> {
     b.write(|unit| {
-        if let Some(secret) = b.standing(B::view(unit), kind)? {
+        if let Some(secret) = b.standing(O, B::view(unit), kind)? {
             return Ok(Secret(secret));
         }
         let secret = Secret::new();
         let bound = match kind {
             Standing::User => Bound::User,
         };
-        b.put_token(unit, secret.expose(), &bound)?;
+        b.put_token(O, unit, secret.expose(), &bound)?;
         Ok(secret)
     })
 }
@@ -549,7 +586,7 @@ pub fn standing<B: AccessStore>(b: &B, kind: Standing) -> Result<Secret, Error> 
 pub fn sign_in<B: AccessStore>(b: &B) -> Result<Secret, Error> {
     b.write(|unit| {
         let secret = Secret::new();
-        b.put_token(unit, secret.expose(), &Bound::Session)?;
+        b.put_token(O, unit, secret.expose(), &Bound::Session)?;
         Ok(secret)
     })
 }
@@ -558,12 +595,12 @@ pub fn sign_in<B: AccessStore>(b: &B) -> Result<Secret, Error> {
 /// ended; a token that is not a session (the standing token) is refused.
 pub fn sign_out<B: AccessStore>(b: &B, secret: &str) -> Result<bool, Error> {
     b.write(|unit| {
-        if let Some(t) = b.token(B::view(unit), secret)?
+        if let Some(t) = b.token(O, B::view(unit), secret)?
             && t.bound != Bound::Session
         {
             return Err(Error::Invalid(Why::new("access.not_a_session", "only a session of the page is signed out")));
         }
-        Ok(b.end_session(unit, secret, "signed out")?)
+        Ok(b.end_session(O, unit, secret, "signed out")?)
     })
 }
 
@@ -573,7 +610,7 @@ pub fn sign_out<B: AccessStore>(b: &B, secret: &str) -> Result<bool, Error> {
 /// back. Returns how many ended.
 pub fn end_sessions<B: AccessStore>(b: &B) -> Result<usize, Error> {
     b.write(|unit| {
-        Ok(b.end_sessions(unit, "the daemon started again")?)
+        Ok(b.end_sessions(O, unit, "the daemon started again")?)
     })
 }
 
@@ -597,7 +634,7 @@ pub fn end<B: AccessStore>(b: &B, unit: &mut B::Unit<'_>, agent: &AgentId, why: 
         End::Reissued(g) => (Some(g.saturating_add(1)), format!("a new pair was issued for generation {g}")),
         End::Closed => (None, "the agent was closed".to_string()),
     };
-    Ok(b.end_tokens(unit, agent, before, &reason)?)
+    Ok(b.end_tokens(O, unit, agent, before, &reason)?)
 }
 
 /// How much of a thing a principal sees once its read is authorized.

@@ -720,7 +720,7 @@ impl<B: AgentsStore + WorkStore + ProjectsStore + AccessStore> access::Facts<B> 
     }
 
     fn live_token(&self, view: &B::View<'_>, secret: &str) -> Result<bool, Fault> {
-        Ok(AccessStore::token(self.b, view, secret)?.is_some_and(|t| t.ended.is_none()))
+        access::live_token(self.b, view, secret)
     }
 }
 
@@ -871,7 +871,7 @@ where
     work::watch(b, Box::new(move || w()));
     let w = std::sync::Arc::clone(&wake);
     inputs::watch(b, Box::new(move || w()));
-    ProjectsStore::watch(b, Box::new(move || wake()));
+    projects::watch(b, Box::new(move || wake()));
 }
 
 

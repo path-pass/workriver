@@ -220,7 +220,7 @@ impl Node {
     pub fn project_notices(&self) -> Notices {
         let seen = Notices::default();
         let s = seen.clone();
-        projects::ProjectsStore::watch(self.b, Box::new(move || s.heard()));
+        projects::watch(self.b, Box::new(move || s.heard()));
         seen
     }
 }
