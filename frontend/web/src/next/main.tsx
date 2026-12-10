@@ -23,6 +23,7 @@ import { browserStream, connect } from './api/stream'
 import { LiveContext } from './api/useLive'
 import { App } from './app/App'
 import { SignInPage, type Failed } from './app/SignInPage'
+import { Outboxes, OutboxesContext } from './chat/outbox'
 
 applyTheme(readTheme())
 
@@ -52,18 +53,26 @@ function run() {
     { hidden: () => document.visibilityState === 'hidden' },
     () => Date.now(),
   )
+  // What the user sent and the list has not shown written yet: the page's, sent again when the
+  // stream is back.
+  const outboxes = new Outboxes()
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') live.shown()
   })
   connect(browserStream(), {
-    first: () => live.first(),
+    first: () => {
+      live.first()
+      outboxes.release()
+    },
     notice: n => live.notice(n),
     lost: () => live.lost(),
     signedOut: () => window.location.assign(SIGN_IN),
   })
   show(
     <LiveContext.Provider value={live}>
-      <App />
+      <OutboxesContext.Provider value={outboxes}>
+        <App />
+      </OutboxesContext.Provider>
     </LiveContext.Provider>,
   )
 }

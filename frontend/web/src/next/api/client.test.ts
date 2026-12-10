@@ -89,3 +89,30 @@ describe('a 401 acts only on the session it was sent with (page.md 21.2 rule 2)'
     stop()
   })
 })
+
+describe('bytes and a multipart post carry the session as every request does', () => {
+  it('a file is read as bytes with the token', async () => {
+    const t = rig('fixture token')
+    const got = t.c.bytes('/api/attachments/f1')
+    t.answer(new Response(new Uint8Array([1, 2, 3]), { status: 200 }))
+    expect(new Uint8Array(await got)).toEqual(new Uint8Array([1, 2, 3]))
+    expect(t.sent).toEqual([{ path: '/api/attachments/f1', method: 'GET', token: 'fixture token' }])
+  })
+
+  it('a refused read of bytes is the refusal', async () => {
+    const t = rig('fixture token')
+    const got = t.c.bytes('/api/attachments/f1')
+    t.answer(json(404, { refused: { kind: 'not_here', code: 'files.not_here', params: {}, message: 'no' } }))
+    await expect(got).rejects.toMatchObject({ status: 404, refusal: { code: 'files.not_here' } })
+  })
+
+  it('a multipart post is a POST with the token and the form as its body', async () => {
+    const t = rig('fixture token')
+    const form = new FormData()
+    form.append('post', '{}')
+    const sent = t.c.postForm('/api/chat/post', form)
+    t.answer(json(200, { message: { id: 'm' } }))
+    expect(await sent).toEqual({ message: { id: 'm' } })
+    expect(t.sent).toEqual([{ path: '/api/chat/post', method: 'POST', token: 'fixture token' }])
+  })
+})

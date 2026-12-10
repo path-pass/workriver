@@ -16,6 +16,7 @@ import { AgentsView } from '../agents/View'
 import { Flow } from '../intents/Flow'
 import { AddProject, IntentAct } from '../projects/acts'
 import { presentAttempt } from '../projects/sources'
+import type { TaskState } from '../api/types'
 import type { Address, IntentView, ProjectView } from './address'
 import { FailedRead, isNotHere, Later, NotHere, Placeholder } from './frames'
 import { CHOICE } from './roles'
@@ -72,6 +73,21 @@ function TitleLine({ children, choices, picked, pick }: { children: React.ReactN
         </div>
       )}
     </div>
+  )
+}
+
+/** The order the flow's counts are read in: what moves first, what ended last. */
+const COUNTED: readonly TaskState[] = ['doing', 'waiting', 'todo', 'delivered', 'answered', 'dropped']
+
+/** The flow's counts by state (page.md 15 item 2): those there are, in a quiet line. */
+export function Counts({ counts }: { counts: Partial<Record<TaskState, number>> }) {
+  const { t } = useAppText()
+  const shown = COUNTED.filter(s => (counts[s] ?? 0) > 0)
+  if (shown.length === 0) return null
+  return (
+    <span className="ml-auto min-w-0 shrink-[9] truncate text-xs text-ink-2 tabular-nums" data-counts="">
+      {shown.map(s => t(`counts.${s}`, { count: counts[s] })).join(' · ')}
+    </span>
   )
 }
 
@@ -159,6 +175,7 @@ function IntentMiddle({ address }: { address: Extract<Address, { kind: 'intent' 
               <span className="flex-none text-xs text-ink-2 italic">{t('noMachine')}</span>
             )}
             {/* absent-part: the machine's state on the title line, "在线" / "离线，自 14:02" (GET /api/machines, R3: connection; N5) */}
+            {view === 'flow' && d!.parts.task_counts && <Counts counts={d!.parts.task_counts} />}
           </>
         )}
       </TitleLine>

@@ -5,9 +5,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/ui/primit
 import { contentLang, useT } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { Icon } from '@/ui/Icon'
-
-/** Web links in plain text, cut before trailing punctuation. */
-const LINK = /https?:\/\/[^\s<>"'）。，、]+[^\s<>"'）。，、.,;:!?)]/g
+import { bareLinks } from './links'
 
 /** Quiet text on the dark rail or on the page. */
 const QUIET = { rail: 'text-rail-ink-2 [&_:is(a,button):hover]:text-rail-ink', page: 'text-ink-2 [&_:is(a,button):hover]:text-ink' }
@@ -28,10 +26,11 @@ export function IntentNote({ text, tone }: { text: string; tone: 'rail' | 'page'
   }, [text, all])
   const parts: ReactNode[] = []
   let last = 0
-  for (const m of text.matchAll(LINK)) {
-    parts.push(text.slice(last, m.index))
-    parts.push(<a key={m.index} href={m[0]} target="_blank" rel="noreferrer" className="underline underline-offset-2">{m[0]}</a>)
-    last = m.index + m[0].length
+  // The links of plain text by the one detector of rendered Markdown (links.ts).
+  for (const f of bareLinks(text)) {
+    parts.push(text.slice(last, f.start))
+    parts.push(<a key={f.start} href={f.url} target="_blank" rel="noreferrer" className="underline underline-offset-2">{text.slice(f.start, f.end)}</a>)
+    last = f.end
   }
   parts.push(text.slice(last))
   return (

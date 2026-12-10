@@ -579,6 +579,9 @@
   .md li + li { margin-top: 4px; }
   .md a { color: var(--you-ink); text-decoration: underline; text-underline-offset: 3px; }
   .md code { padding: 1px 4px; border-radius: 4px; background: var(--sunken); font: 12px var(--font-mono); }
+  .md-code { position: relative; }
+  .md-code .md-copy { position: absolute; top: 4px; right: 4px; }
+  .md-code pre { padding-right: 32px; }
   .md pre { overflow-x: auto; padding: 8px 12px; border-radius: 6px; background: var(--sunken); scrollbar-width: thin; }
   .md pre code { padding: 0; background: none; white-space: pre; overflow-wrap: normal; }
   .md blockquote { padding-left: 12px; border-left: 3px solid var(--line-2); color: var(--ink-2); }

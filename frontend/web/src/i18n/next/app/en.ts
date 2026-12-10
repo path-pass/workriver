@@ -43,5 +43,6 @@ const en = {
   },
   lost: 'Not connected: what is shown may be old. Trying again…',
   lostSince: 'Not connected since {{time}}: what is shown may be old. Trying again…',
+  counts: { doing: '{{count}} doing', waiting: '{{count}} waiting for you', todo: '{{count}} to do', delivered: '{{count}} delivered', answered: '{{count}} answered', dropped: '{{count}} dropped' },
 }
 export default en

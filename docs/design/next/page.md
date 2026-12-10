@@ -51,7 +51,8 @@ contract (section 17 collects them); **[two-way]** a name, a number, a placement
   their receipt in the same words ([inputs.md](inputs.md) section 1.2).
 - **Cards** are system messages drawn as cards, in the conversation: a gate, an approval, a
   model's question, a denial with "approve one retry", a task's delivery, a finding, a
-  handoff, and the notice that something did not get through.
+  handoff, and the notice that something did not get through. Until P6 draws them, a
+  system message is a quiet line of its text.
 - **The look is today's** (section 18): the dark left column, the river colours, the
   system font, the sizes and radii of [presentation.md](../ui/presentation.md).
 
@@ -66,14 +67,14 @@ The present page is `frontend/web` ([DESIGN.md](../../../DESIGN.md), `docs/desig
 |---|---|---|
 | `index.css` tokens, `theme.ts` (system, light, dark), the colour roles, type, space and shape of `presentation.md` | **Kept** (section 18). **Two roles change meaning.** Orange (`--hold`, "an agent waits in its terminal") becomes "look at this: it cannot be confirmed, cannot complete or cannot be reached" (a machine cut off is orange everywhere, section 4). Violet (`--you`, "waiting for you, and what you picked") changes only in "picked": **violet marks where you act**: what waits for you, and the primary action (the primary button, a link). What is picked (a row, a node's ring, a file, picked lines, a switch's picked choice) and the focus ring take the ink mark (`--ink`; on the dark left column its own ink), section 4. `presentation.md` changes with N4 (section 19, item 13) | No terminal; colour means state, violet where you act (the user, 2026-12-03) |
 | `ui/primitives/` (shadcn on Radix), `ui/Icon`, `ui/Tip`, `ui/CopyButton`, `ui/DraftField` | **Kept** | Material |
-| `content/` (Markdown, Prose, Chips, the Mermaid diagram) | **Kept**; Mermaid loaded only when a message has a diagram. **A bare URL's end** (decision 136) is the earlier of the present CJK boundary rule and a library's answer, with no URL pattern of our own (21.4) | Messages are Markdown |
-| `attachments/` (Thumbs, Viewer) | **Kept**, reading through R16 | A file belongs to its message |
+| `content/` (Markdown, Prose, Chips, the Mermaid diagram) | **Kept**; Mermaid loaded only when a message has a diagram. **A bare URL's end** (decision 136) is the earlier of the present CJK boundary rule and a library's answer, with no URL pattern of our own (21.4); "copy" on every code block (decision 150). Both pages alike (one copy of `content/`) | Messages are Markdown |
+| `attachments/` (Thumbs, Viewer) | **Not kept**: the page's own `next/attachments/` (a message's files, the viewer) reads through R16 and runs nothing it holds (the row of `GET /api/attachments/{id}`, section 14); its viewer has no "open in a new tab" and no "ask" | A file belongs to its message; the old viewer opens a document from a blob of the stored type |
 | `i18n/` with English, Chinese, Japanese | **Kept**, all three in step (CLAUDE.md) | Rule |
 | `lib/` (`useResize`, `storage`, `text-drafts`) | **Kept** | Column widths; drafts survive a reload |
 | `session/` (sign-in) | **Kept**, as the page's sign-in form: an account and a password ([services.md](services.md) 4.2; 21.2 rule 2) | The user signs in on the page only |
 | `api/http.ts`, the page-load performance log | **Kept and re-pointed** to the new calls (perf.md section 5) | The mechanism stays |
 | `code/` (CodeLayer: the file tree beside the diff, "only show changed", the filter; FileDiff with diff2html) | **Kept as the middle's code view** (section 5.2), fed by R17 per line; the whole repository's tree (the switch "only show changed" off) is not in N4 | The user asked for code in the middle; R17 gives a diff, not a tree |
-| `conversations/Turns.tsx` (bubbles, the status line under a message), the input box | **Changed** into `chat/`: the right column's conversation, windowed with `react-virtuoso` (chat.md section 9), the @ picker in the existing `popover`; the status line draws a delivery's state (section 9) | One mechanism for all conversation |
+| `conversations/Turns.tsx` (bubbles, the status line under a message), the input box | **Replaced** by `chat/`, built new (the old page keeps its own until Z): the right column's conversation, windowed with `react-virtuoso` (chat.md section 9), the @ picker in the existing `popover`; the status line draws a delivery's state (section 9) | One mechanism for all conversation |
 | `content/Chips` | **Kept and widened**: a task's chip (its name and title) and an agent's chip, drawn from a reference in a message | Section 3.4 |
 | `work/` (nodes, layout, findings, the gate's form, evidence) | **Changed** into `intents/`: one DAG drawn top to bottom, laid out by `@antv/layout`'s dagre as today; the line on the node; the task's facts head its thread | Decision 101; the user's input on the flow |
 | `planning/Rail.tsx` | **Changed** into `projects/` (the left column): two levels, the projects, then one project's intents with a way back; "machines" at the bottom; the intents' actions on their rows | No workspace, no unit; the user's input on the third draft |
@@ -191,13 +192,19 @@ chip. An agent's output view draws none (below).
 
 **(b) Typing a name.** When the user types `i14#5` or `i14` in the input box, or picks one
 from the completion "#" opens, the page shows it as the chip it resolves to in the
-project, and **turns it into the full id at sending**: a task into `<#task:ID>`, an agent
-named in the text (by "@" or by its name, 7.1: a reference, never the recipient) into
+project, and **turns it into the full id when the message is sent**: a task into `<#task:ID>`, an agent
+named in the text (only by "@" and its name, 7.1: a reference, never the recipient) into
 `<@agent:ID>`, an intent into its bare id (chat.md section 2 has no
 intent reference; the page draws the bare id back as `i14`). A name the page cannot
 resolve (no such intent or task in this project now) **stays text**, and the box says so
 before sending, under the text: "i99 不是这个项目里的 intent，会按原文发送". The user's own
-text is sent as written otherwise. **So when the user types `i14#9`, the agent receives
+text is sent as written otherwise. **Names are found in prose only**: the text of the
+Markdown parse outside links and code (fenced, indented or inline), by the renderer's own
+parse (`content/syntax.ts`: CommonMark with GFM's extensions) and the same definition it draws
+chips in (`content/inProse.ts`); a URL or a code block is sent as written. The limit: a
+mention glued to a URL with no space between (`https://x.org/a@worker-3`) is part of the link
+and is sent as typed. **Only "@" and its name names an agent; a bare name is ordinary text** (the user,
+2026-12-10; `chat/compose.ts` `naming`). **So when the user types `i14#9`, the agent receives
 the task's full id and never sees the name** (the user's question, answered by decision
 133): the name is the page's drawing only, and nothing that reaches an agent carries it.
 
@@ -212,8 +219,8 @@ messages, names to ids for the input box. **Nothing in the data service's rules,
   ids by one scan of the page's texts and resolves them with batched named reads, a fixed
   number per kind (the rows; for intents and tasks also what follows their intents, for
   the attempt); **there is no request per id**. Typed names are resolved by one read for the
-  names in the box at sending (`GET /api/names`), and the completion by the same read as
-  the user types. Section 19, item 8.
+  names in the box as the user types (`GET /api/names`, for the line under the box), and
+  by one more for those not resolved yet when the message is sent. Section 19, item 8.
 - **An agent's output** (section 5.3) shows everything as the agent wrote and ran it:
   full ids stay as they are, as text, **with no chip anywhere in it**: not in a command,
   its arguments or its output, and not in the agent's own text or its thinking. The output
@@ -793,9 +800,9 @@ conversation stays the one that was open.
 - **A task's thread** is the same mechanism: its root is the system message posted when
   the task was made (chat.md section 1), and only a task's thread has a head. It starts with the task's facts: its name `i14#5`, kind, title, state,
   its line (its branch), its agent (a chip), its dependencies, what it was started with and what the harness
-  reported it ran ("not reported"), its evidence, **each piece with the commit it was
-  delivered at** (a short id, a link to that commit's diff; no word says who reported it, and
-  none says it is stale when the line has moved on). Then the root (the task made), and the
+  reported it ran ("not reported"), its evidence (no word says who reported it). A task the
+  caller cannot read, or one of another intent, has a head that says "not here" and nothing
+  of it. Then the root (the task made), and the
   replies: the worker's questions, the delivery card (its note **expanded whole** by
   default here: perf.md 3.4's "a task's detail shows delivery notes whole" is met in the
   thread), the findings' cards, the gate's card, the approvals' cards. A blind review's
@@ -812,6 +819,12 @@ conversation stays the one that was open.
   starts with none of it, and an answer is checked and used in one step; an ask made of a
   list drawn before the last page came reads nothing. A notice that comes while a list that
   does not reach the newest goes on is kept, and read once a page reaches the newest.
+- **A notice of chat, deliveries or agents** reads the list as its reader does (catching up,
+  or kept as above), and then **the rows it draws again by id, in one request**
+  (`GET /api/messages?ids=`): a delivery's word, a place in the line, a root's count of
+  replies change with no new message. A held message is replaced whole by a later reading
+  of it, whichever read it came by. A notice that comes while a read is in flight makes that
+  read stale: the view reads once more when it returns (the reader's rule, 14.3).
 - **When a page comes above**, its rows have their real heights before they are put above
   the view: they are drawn first, hidden, inside the list's scroller above its rows (the same
   layout, so the same width, fractions and scrollbar included), measured once (once their
@@ -865,13 +878,23 @@ conversation stays the one that was open.
   teamlead, the intent's workers, each with its state; one at most; with none the chip
   says who gets it ("to the manager" / "to the teamlead"). A recipient that cannot take it
   is greyed with why ("closed"; for a blind worker outside its thread "not visible to it:
-  it sees only its review's thread"). **An agent named in the text**, by "@" or by
-  its name, is a reference only: drawn as its chip, sent as `<@agent:ID>` (3.4), it
+  it sees only its review's thread"); the agents are read again each time the picker opens. **An agent named in the text**, by "@" and
+  its name (3.4 (b): a bare name is ordinary text), is a reference only: drawn as its chip, sent as `<@agent:ID>` (3.4), it
   prompts nobody and does not change the recipient; the line under the box says who gets
   the message ("发给 teamlead；正文里提到的 worker-3 不会收到"). (The user, 2026-12-03, answering PROPOSED 22:
   «ok».) The draft is kept per
-  place across a reload. Sending draws the message at once as "not delivered" (perf.md
-  item 6).
+  place across a reload. **Enter hands the text over and the box is empty at once**: the
+  message is drawn at once as "not delivered" (perf.md item 6), and its names are resolved
+  before it is posted (the agents too, when the box has not read them: a list not read is
+  not an empty one, and a post whose names cannot be read is not posted with them as typed,
+  but held, and made again when sent again; a text with no "@" waits on no list); a second Enter finds only what was typed since, and nothing clears
+  the box later. **What is sent and not written yet is the page's**, not the channel's shown:
+  leaving a place loses none of it, and it is sent again when the stream is back. Once one is
+  posted, what made it (its text, its files) is let go: its row keeps only what it shows
+  until the list draws it written. A post
+  held while the service cannot be reached ("not sent yet") or refused (its refusal) offers
+  the same two acts: send again, remove. An unsent post does not survive a reload; the
+  browser's leave warning asks first (section 11).
 - **Several messages in a row** (the user's input of 2026-12-02). Sending never waits for
   an earlier message: the box is free again at once, and the user can send the next. Each
   message shows at once at the bottom with its own state line. They are handled **one per
@@ -906,7 +929,7 @@ conversation stays the one that was open.
   It is one mechanism, the message's text: there is no "context" field on a message and
   no reference form for a file or for lines. **A task is named by typing**, not by a
   button: "#" opens the completion (the tasks of the open intent, then the project's
-  intents), or the user types `i14#9`; either is drawn as the task's chip and sent as its
+  intents; a bare Enter or Tab picks, Shift+Enter is a new line), or the user types `i14#9`; either is drawn as the task's chip and sent as its
   full id (section 3.4). A node and a thread's head have no "add to message" (5.1). A
   finding gets no reference form either: it is a card in its task's thread, and to talk
   about it the user replies in that thread, or names the task.
@@ -917,7 +940,10 @@ conversation stays the one that was open.
 3.3), and moving it marks every earlier message to the user there as read. So the page
 moves `upto` only up to the last message to the user **below which every message to the
 user in that place has been on screen** (the page knows them from the unread list of
-section 14.1); an unseen one keeps the position behind it. "Mark read" on a row of "needs
+section 14.1: one page, the oldest; marking them read is a chat notice, which reads the
+next); an unseen one keeps the position behind it. A message has been on screen
+when its whole row was inside the list's visible box, no pixel out (a row taller than the
+box: its top edge, observed on its own) while the page was visible. "Mark read" on a row of "needs
 you" marks that place up to that message and says so: "marks this and every earlier
 message to you in this place as read".
 
@@ -1183,7 +1209,7 @@ on the page. The user asks the teamlead in its channel.
 | An intent with no lines yet | Flow: "the teamlead has made no line yet" |
 | Loading a view | The view's frame at once (title line, switch, input box), a quiet placeholder where the list will be; never a spinner over the page. A list keeps what it shows while it reads again |
 | Loading a page of history | A thin line at the top of the list; the anchor holds |
-| The page service cannot be reached | A bar across the top: "workriver is not reachable; trying again", the time of the last change seen. What is shown stays; input boxes keep their drafts; sending is held "not sent yet" until back; then every open view reads again. The session is still good ([services.md](services.md) 4). In the client, the client's own bar at the window's bottom also says so; the client neither replaces the page nor loads it again ([client.md](client.md) 2) |
+| The page service cannot be reached | A bar across the top: "workriver is not reachable; trying again", the time of the last change seen. What is shown stays; input boxes keep their drafts; sending is held "not sent yet" until back; then every open view reads again. **A post held or sending does not survive a reload, and nothing is stored for it; while there is one, the page asks for the browser's own leave warning (`beforeunload`), registered only then and removed when there is none** (the user, 2026-12-10, "for now"). The session is still good ([services.md](services.md) 4). In the client, the client's own bar at the window's bottom also says so; the client neither replaces the page nor loads it again ([client.md](client.md) 2) |
 | Not signed in, or the session ended | The sign-in form: the account's name and password ([services.md](services.md) 4.2) |
 | A machine cut off | On the machine's card, its intents' rows and beside each of its agents: "cut off since 14:02"; after 2 minutes with agents not closed, a row of "needs you" (7.2); its inputs "not delivered: <machine> cut off"; its reads (6.2, a diff, a raw frame) "the machine is cut off" ([services.md](services.md) 6.3, 6.4) |
 | A refusal of a write | In place, in the service's words from the dictionaries; the code kept for "copy details" |
@@ -1272,7 +1298,7 @@ not designs of this file.
 | `GET /api/agents/{id}/output?before=\|after=&limit=&raw=`, `…?row=<seq>` | R13 | A page of output rows and the position read up to (the file and its `seq`, [services.md](services.md) 8.1); `raw` on request. **As built (A4)**: rule 4's one protocol, as a conversation's: no position is the last rows; `older`, `newer` and `upto` are positions the service gave (tagged; the file and `seq` inside, the reader works nothing out of them), `older` and `newer` only when more remains that way, `upto` always; `limit=` as every list's; `file_changed` when the position named another file than the present one; a row too large for a page is `large`, its header and the sizes of its body and its frame, one that cannot be read is `unreadable`. One row's frame is asked by the `seq` its item carries (`row=`, the row with its frame; none there is `output.no_row`); a row whose body and frame together are over the bound is answered there too as `large`, its header and sizes, and no bytes of it: they are read in pieces at step 6 (`part`), not before. No file yet is an empty page; the file the agent comes to have is read from its start. The file is read only as a regular file of the agent's directory, after the store's view is closed | 500 rows or 4 MiB | The rows: the data service's output file. `raw`: the agent's machine, while it can be reached, else "the machine is cut off" ([services.md](services.md) 6.4) |
 | `GET /api/agents/{id}/processes` | R19 | Its live processes, when its output view opens. **As built (A4)**: `items` (each entry whole, as a sweep takes it), `complete` (whether the read could read all it looked at) and, for the user alone, `incomplete` (what it could not, line by line: a line names any agent of the machine and pids, so another reader is told only that the list is not complete) | One agent | The agent's machine, while it can be reached ([services.md](services.md) 6.4) |
 | `GET /api/lines/{id}/diff?commit=` | R17 | The line's change against its base, or one commit's, in its repository: changed files and their diffs; the line's commits. **As built (A5a)**: `from` (where the branch meets its base: `base...head`, where **the base is the line's base or its upstream, whichever the branch forked from**, so the commits a stale local base lacks of its upstream are the base's, not the line's; a line with no base is against its repository's `HEAD`), `to` (the branch's tip), `commit` when asked (a full id), `commits` (`from..to`, first parent, newest first, the newest 200; `more_commits` says older ones are not listed; any of the line's commits can be asked for, however old: its range decides, read as a stream), `files` as `{ items, next }`, each file with its texts, or `omitted` (no texts, no counts) when a side is over the size limit of a text (512 KiB) or is neither UTF-8 nor binary (a text is shown as it is or not at all); a commit's own change is against its first parent, a root commit's as git reads a root. A commit that is not of the line's range is not here (`diff.not_in_line`); a `commit=` that is not a full id is `http.bad_commit`; a line with no repository and branch has none (`diff.no_code`); while the machine that holds the checkout is cut off it is not read ("the machine is cut off"); a branch that never meets its base, `diff.no_base`; what git cannot read there, an object a change names that the repository lacks included, is `diff.unreadable`, in the service's words (git's go to the log). Git reads in the repository's place and nowhere above it (bound to the place: its own `.git`, or the place itself when bare; anything else is no repository), objects as they are (replacement refs off), and a stored branch or base reaches git only as the commit id it resolves to, the name used for nothing after | Paged by file in one snapshot: at most 50 files and 4 MiB of text a page (one file at least), each blob's size asked before it is read and only a page's own texts read; the files are listed first without texts. What is counted is what is returned. A position carries `from`, `to` and how many files were given, so going on reads the same list however the branch moved | The machine that holds the checkout, while it can be reached ([services.md](services.md) 6.4). **Requirement**: the commits' list of a line |
-| `GET /api/attachments/{id}` | R16 | **As built (A5b)**: the bytes, with the row's `mime` as `Content-Type`, its size as `Content-Length`, `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox`; no name (the page has the row from the message's page, and makes a download from the bytes and the row's name: it fetches with its credential, so it never opens the route as a link). The row's message is read through the caller's chat scope first (R14), and a message the caller may not read refuses as that read does; an id of no row is not here (`files.not_here`). **For P2b**: the route never runs a stored file with the page's session (no credential the browser sends by itself), so the page, which fetches the bytes with its token and holds them, keeps them from running: a `blob:` URL has the page's origin and none of the route's headers. A picture is shown only in `<img>` (an SVG there runs nothing); the text kinds are shown as text the page renders itself; anything opened or downloaded is a blob of type `application/octet-stream` with `download`; never a document from a blob of the stored type | — | The data service ([services.md](services.md) 6.4, U22) |
+| `GET /api/attachments/{id}` | R16 | **As built (A5b)**: the bytes, with the row's `mime` as `Content-Type`, its size as `Content-Length`, `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox`; `Cache-Control: private, no-cache` and `ETag` the bytes' SHA-256, quoted (P2b: the browser's own cache keeps what the page read, no cache of the page's own, but never uses it without asking; a read whose `If-None-Match` names the tag is answered `304` with no body, **only after the reader's right was checked** as for the bytes, so a session that ended or a right that went gets no bytes and no `304`); no name (the page has the row from the message's page, and makes a download from the bytes and the row's name: it fetches with its credential, so it never opens the route as a link). The row's message is read through the caller's chat scope first (R14), and a message the caller may not read refuses as that read does; an id of no row is not here (`files.not_here`). **For P2b**: the route never runs a stored file with the page's session (no credential the browser sends by itself), so the page, which fetches the bytes with its token and holds them, keeps them from running: a `blob:` URL has the page's origin and none of the route's headers. A picture is shown only in `<img>` (an SVG there runs nothing), **and its URL is let go as soon as the image has loaded or failed** (the picture stays drawn): a URL of the stored type that lived on could be opened by the browser itself ("open image in a new tab") as a document of the page's origin, an SVG's script with the user's session. The rule for every blob, a `Content-Security-Policy` on the page itself, is the service's; the text kinds are shown as text the page renders itself; anything opened or downloaded is a blob of type `application/octet-stream` with `download`; never a document from a blob of the stored type | — | The data service ([services.md](services.md) 6.4, U22) |
 | `GET /api/machines` | R3 | Machines, versions, connection (cut off since when), harness rows, quota, and per harness the agents whose sign-in expired (`unusable_reason` `sign_in`), since when | Whole | `projects`, `agents` |
 | `GET /api/machines/{id}/processes` | R19 | The machine's agents' processes and leftovers, its output files' sizes, and its sweeps that are not final with their five states. **As built (A4)**: an entry of an agent the reader may not read under R19 is left out, a file's size under R13 likewise (`files`: agent and bytes, its journal counted; `total`), `sweeps` only for the user (R24); `complete` and `incomplete` as for `agents/{id}/processes` | One machine | The machine, while it can be reached ([services.md](services.md) 6.4); sweeps: **requirement**, `sweep` by machine |
 | `GET /api/machines/{id}/load` | R20 | Samples. **As built (A4)**: `step_seconds` (5), `samples` oldest first (`at` in ms, `cpu` in percent of the whole machine since the reading before, none on the first, `mem_used`, `mem_total`, `swap_used`, `swap_total`, in bytes, and `disks`: the home folder's filesystem, then `/`'s when it is another, each `path`, `free` and `total`), `error`: why the last reading failed, or null; a failed reading keeps no sample. The service reads its own machine in its own process, no child spawned (sysinfo for CPU, memory and swap, `statvfs` for the filesystems), and keeps the hour in memory, as its last 720 samples (a ring: no clock time decides what is kept, `at` is only shown, so a clock set back keeps nothing longer): no file, no alert, no threshold (the user, 2026-12-10) | The last hour | The machine, while it can be reached. **In N4** each machine's service answers for itself: another machine's is `machine.elsewhere` (422), here and for `processes`, `raw` and `request`; asking it (O6) and "the machine is cut off" are N5's |
@@ -1315,7 +1341,8 @@ in a page carries `attachments`, each `{id, name, mime, size}`, in the order pos
   repositories, machines, to-dos) and `output` (an agent's output grew: a sidecar's `head`
   moved). **A view names every kind of what
   it draws and reads again on a notice of one**: what only grows (a conversation, an output)
-  after the last position it has; a bounded list whole. **A view reads at most once per
+  after the last position it has, a conversation its rows drawn by id as well (7.1); a
+  bounded list whole. **A view reads at most once per
   0.2 s, the first time at once, and never twice at once**; a notice during a read or within
   the 0.2 s makes one read when both are over, however many came. A hidden tab reads
   nothing; shown again it reads forward from its position until it reaches the end (21.2
@@ -1818,7 +1845,7 @@ graph, tested there, and deleting the old folders breaks no build.
 | | |
 |---|---|
 | As is | `ui/`, `lib/`, `theme.ts`, `index.css`'s tokens, `attachments/`, `content/diagram/`, `code/{files,load,select}.ts` and `FileDiff`, `agents/Mark.tsx`, `attention/{sound,notice}.ts`, `machines/format.tsx`, `api/http.ts` and the load log |
-| Adapted | `session/` and `content/Chips` (above); `content/{Markdown,Prose}` (the chips of 3.4; the bare URL, below), `conversations/Turns.tsx` → `chat/`, `work/{Nodes,layout,Findings,GateForm}` → `intents/` and `chat/cards/`, `code/{CodeLayer,Commits,useCode}`, `agents/Agents.tsx`, `machines/{Machines,Settings}`, `attention/NeedsBar` |
+| Adapted | `session/` and `content/Chips` (above); `content/{Markdown,Prose}` (the chips of 3.4; the bare URL, below), `work/{Nodes,layout,Findings,GateForm}` → `intents/` and `chat/cards/`, `code/{CodeLayer,Commits,useCode}`, `agents/Agents.tsx`, `machines/{Machines,Settings}`, `attention/NeedsBar` |
 | Dropped at the cutover | Section 2's list, and `mock/`, `api/{actions,terminal,session}.ts`'s old calls, `app/App.tsx`, every `select.ts` over the old whole-state snapshot. `@xterm/xterm` leaves this package: it is the client's ([client.md](client.md)) |
 | New dependencies | `react-virtuoso` 4.18.24 (MIT; chat.md 9; patched for rows put above: `frontend/web/patches/README.md`); `linkify-it` 6.1.0 (MIT, +4.4 KB gzip; decision 147); `eventsource-parser` (MIT; the stream is read by `fetch` with the session's request header (21.2 rule 2), since the browser's `EventSource` sets no header); `@playwright/test` (Apache-2.0, development only). **`package.json` and the lock file have one writer at a time**: P1's first commit adds them; P0's result, if it is another layout library, is added by P3 |
 
@@ -1827,9 +1854,11 @@ graph, tested there, and deleting the old folders breaks no build.
   view: after it, slices built at once edit no file together. The test that the three
   languages are in step runs over all of them.
 - **A bare URL** (decision 136): where it ends is the earlier of two answers, the present
-  CJK boundary rule (`cjkAutolinks`) and the library's; no URL pattern of our own; plain
-  text that is not Markdown uses the same detector. Built in P2b, on `linkify-it`
-  (decision 147).
+  CJK boundary rule (`content/links.ts`, which keeps a link's host whole) and the library's;
+  no URL pattern of our own; plain text that is not Markdown uses the same detector. Built
+  in P2b, on `linkify-it` (decision 147) with its default options but two: a URL needs a
+  scheme of the web (`www.example.com/docs` alone is text; no `ftp:` link, no
+  scheme-relative `//host`), and a scheme right after a letter starts no link.
 - **Idle cost is designed in, not tuned afterwards** (the present page idles at about a
   third of a core in WKWebView; the report could not name one cause). Nothing runs while
   nothing on screen changes: no animation without a thing in progress on screen (the

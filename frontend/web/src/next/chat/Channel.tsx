@@ -1,25 +1,27 @@
 // A conversation's list (page.md 3.4, 21.4's P2a): its messages, windowed (chat.md 9), opened
 // at the newest and aligned to the bottom, or around the message the address jumps to (3.3);
 // near the top it pages up, near the bottom of a list that does not reach the newest it goes
-// on, and a list that reaches the newest catches up by the reader (reads.ts). Messages are
-// drawn plain: what a message shows beyond its author, time and text (its state line, its
-// thread, its chips) is P2b's.
+// on, and a list that reaches the newest catches up by the reader (reads.ts). Each row is a
+// message as Message.tsx draws it, its chips looked up in the names its pages came with and in
+// the conversation's agents (agents.ts).
 //
 // The page's marks (perf.md 5, `?perf=1`): `chat:mount` when the list first draws messages,
 // `chat:bottom` when it is first aligned to the bottom, `chat:at` when the message jumped to is
 // drawn, `chat:older` when an older page is drawn above.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Virtuoso, type ListItem, type VirtuosoHandle } from 'react-virtuoso'
-import { cn } from '@/lib/utils'
-import { contentLang } from '@/i18n'
 import * as calls from '../api/calls'
 import type { Reader } from '../api/live'
 import type { Message } from '../api/types'
-import { useLiveContext } from '../api/useLive'
+import { useLive, useLiveContext } from '../api/useLive'
 import { FailedRead, isNotHere, NotHere, Placeholder } from '../app/frames'
 import { perfMark } from '../app/perf'
-import { PICKED } from '../app/roles'
+import type { Agents } from './agents'
 import type { Held } from './list'
+import { MessageRow, PendingContext, SeenContext } from './Message'
+import { Seen } from './seen'
+import { usePending, type Outbox } from './outbox'
+import { RefsContext, type Lookup } from './refs'
 import { Reads } from './reads'
 import { useChatText } from './text'
 
@@ -29,45 +31,106 @@ const NEAR = 10
 /** The keys that scroll a list that has the focus. */
 const SCROLLING_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '])
 
-/** The place whose channel is shown: a project's, or an intent's. */
+/** The conversation shown: a project's channel or an intent's, or a thread of it (`root`). */
 export interface ChannelOf {
   project: string
   intent?: string
+  root?: string
 }
 
-/** The list of `of`'s channel, opened around `at` when the address names a message. */
-export function Channel({ of, at }: { of: ChannelOf; at?: string }) {
+/**
+ * The list of `of`, opened around `at` when the address names a message; a thread's `head` above
+ * it. What the user sent from here and the list does not show written yet (`outbox`) is drawn
+ * at its bottom once the list reaches the newest.
+ */
+export function Channel({ of, at, head, agents, outbox }: { of: ChannelOf; at?: string; head?: ReactNode; agents: Agents; outbox: Outbox }) {
   const live = useLiveContext()
   const [shown, setShown] = useState<{ held?: Held; error?: unknown; made?: number }>({})
   const reads = useRef<Reads | null>(null)
   const reader = useRef<Reader | null>(null)
+  const place: calls.Conversation = useMemo(
+    () => (of.intent ? { channel: 'intent', id: of.intent, root: of.root } : { channel: 'project', id: of.project, root: of.root }),
+    [of.project, of.intent, of.root],
+  )
   useEffect(() => {
     let alive = true
-    const conversation: calls.Conversation = of.intent ? { channel: 'intent', id: of.intent } : { channel: 'project', id: of.project }
     const r = new Reads(
-      { read: way => calls.chat(conversation, way), again: () => reader.current?.poke() },
+      { read: way => calls.chat(place, way), byId: calls.beginnings, again: () => reader.current?.poke() },
       at,
       (held, error, made) => alive && setShown({ held, error, made }),
     )
     reads.current = r
-    reader.current = live.open({ kinds: ['chat'], read: life => r.read(life) })
+    // What a row shows changes with a message (chat), a delivery or an agent's state.
+    reader.current = live.open({ kinds: ['chat', 'deliveries', 'agents'], read: life => r.read(life) })
     return () => {
       alive = false
       r.close()
       live.closeView(reader.current!)
       reader.current = null
     }
-  }, [live, of.project, of.intent, at])
-  const { held, error, made } = shown
+  }, [live, place, at])
+  const { held: read, error, made } = shown
+  // What counts as read (seen.ts): the user's unread messages here, read on each chat notice.
+  const [markFailed, setMarkFailed] = useState<unknown>(undefined)
+  const seen = useMemo(() => new Seen(place, setMarkFailed), [place])
+  useEffect(() => {
+    seen.open()
+    return () => seen.close()
+  }, [seen])
+  // One page, the oldest unread: the place is read up to them first, and marking them read is a
+  // chat notice that reads the next.
+  const unread = useLive(`unread:${place.channel}:${place.id}:${place.root ?? ''}`, ['chat'], async () => (await calls.unread(place)).items)
+  useEffect(() => {
+    if (unread.data) seen.setUnread(unread.data)
+  }, [unread.data, seen])
+  const pending = usePending(outbox)
+  useEffect(() => {
+    if (read) outbox.written(read.items)
+  }, [read, outbox])
+  const held = useMemo(() => {
+    if (read === undefined || !read.end) return read
+    const drafts = new Set(read.items.map(m => m.draft))
+    const drawn = pending.filter(p => !drafts.has(p.draft)).map(p => p.message)
+    return drawn.length === 0 ? read : { ...read, items: [...read.items, ...drawn] }
+  }, [read, pending])
+  const byDraft = useMemo(() => ({ outbox, get: (draft: string) => pending.find(p => p.draft === draft) }), [outbox, pending])
+  const lookup = useMemo<Lookup>(() => ({ project: of.project, names: held?.names, agents: agents.byId }), [of.project, held?.names, agents.byId])
   if (held === undefined) {
     if (error === undefined) return <Placeholder />
     return isNotHere(error) ? <NotHere /> : <FailedRead error={error} retry={() => reader.current?.poke()} />
   }
   // A list read anew (from the newest, after a position was refused) is drawn anew.
-  return <List key={made} held={held} at={at} older={first => void reads.current?.older(first)} onward={last => void reads.current?.onward(last)} />
+  return (
+    <RefsContext.Provider value={lookup}>
+      <PendingContext.Provider value={byDraft}>
+      <SeenContext.Provider value={seen}>
+      {head}
+      {agents.error !== undefined && <FailedRead error={agents.error} retry={agents.retry} />}
+      {unread.error !== undefined && <FailedRead error={unread.error} retry={unread.retry} />}
+      {markFailed !== undefined && (
+        <FailedRead
+          error={markFailed}
+          retry={() => {
+            setMarkFailed(undefined)
+            seen.retry()
+          }}
+        />
+      )}
+      <List
+        key={made}
+        held={held}
+        at={at}
+        older={first => void reads.current?.older(first)}
+        onward={last => void reads.current?.onward(last)}
+        drawn={ids => reads.current?.drawn(ids)}
+      />
+      </SeenContext.Provider>
+      </PendingContext.Provider>
+    </RefsContext.Provider>
+  )
 }
 
-function List({ held, at, older, onward }: { held: Held; at?: string; older: (first: string) => void; onward: (last: string) => void }) {
+function List({ held, at, older, onward, drawn: drew }: { held: Held; at?: string; older: (first: string) => void; onward: (last: string) => void; drawn: (ids: string[]) => void }) {
   const { t } = useChatText()
   // The marks of the list's opening and of each older page drawn (perf.md 5).
   const marked = useRef({ mount: false, bottom: false, at: false, older: false })
@@ -172,6 +235,7 @@ function List({ held, at, older, onward }: { held: Held; at?: string; older: (fi
   const rendered = (drawn: ListItem<Message>[]) => {
     const m = marked.current
     if (drawn.length === 0) return
+    drew(drawn.map(i => i.data!.id))
     // A page is read when the list draws a row within NEAR of either of its ends: older at the
     // top; newer at the bottom of a list that does not reach the newest (the reads ignore the
     // ask when there is nothing that way or a read of it is on its way). Not by the list's own
@@ -216,7 +280,7 @@ function List({ held, at, older, onward }: { held: Held; at?: string; older: (fi
             perfMark('chat:bottom')
           }
         }}
-        itemContent={(_, m) => <Row m={m} at={m.id === at} />}
+        itemContent={(_, m) => <MessageRow m={m} at={m.id === at} />}
       />
     </div>
   )
@@ -233,25 +297,8 @@ function Measure({ context: { of, coming, at, took } }: { context: { of: Held; c
   return (
     <div ref={box} className="invisible h-0 overflow-hidden" aria-hidden>
       {coming.map(m => (
-        <Row key={m.id} m={m} at={m.id === at} />
+        <MessageRow key={m.id} m={m} at={m.id === at} />
       ))}
-    </div>
-  )
-}
-
-/** A message, plain: its author, its time, its text. */
-function Row({ m, at }: { m: Message; at: boolean }) {
-  const { t, date } = useChatText()
-  const who = m.author.kind === 'user' ? t('you') : m.author.kind === 'system' ? t('workriver') : m.author.agent
-  return (
-    <div className={cn('px-4 py-2', at && PICKED)} data-message={m.id} data-at={at ? '' : undefined}>
-      <div className="flex items-baseline gap-2 text-xs text-ink-2">
-        <b className={cn('font-[600] text-ink', m.author.kind === 'agent' && 'font-mono')}>{who}</b>
-        <span>{date(m.created_at)}</span>
-      </div>
-      <p className="text-sm break-words whitespace-pre-wrap" lang={contentLang(m.text)}>
-        {m.text}
-      </p>
     </div>
   )
 }

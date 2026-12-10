@@ -2,7 +2,7 @@
 // services.md 4.3). One POST per act of the user, naming the exact target.
 import { http, type Receipt } from './client'
 import { withQuery } from './pages'
-import type { Agent, ChatPage, Intent, IntentParts, Listed, Machine, Message, Model, OutputItem, OutputPage, Processes, Project, Repository, SessionInfo, Source, Sweep, Task, WaitingItem } from './types'
+import type { Agent, ChatPage, Intent, IntentParts, Listed, Machine, Message, Model, Names, OutputItem, OutputPage, Processes, Project, Repository, Resolved, SessionInfo, Source, Sweep, Task, TaskDetail, WaitingItem } from './types'
 
 const enc = encodeURIComponent
 
@@ -28,10 +28,27 @@ export const tasks = (intent: string) => http().get<{ items: Task[] }>(`/api/int
 /** A project's live agents (or an intent's). */
 export const liveAgents = (project: string, intent?: string) => http().get<{ items: Agent[] }>(withQuery('/api/agents', { project, intent, state: 'live' })).then(r => r.items)
 
-export const agent = (id: string) => http().get<{ agent: Agent }>(`/api/agents/${enc(id)}`).then(r => r.agent)
-
-/** A project's closed agents (or an intent's): read apart from the live ones (14.1). */
+/** A project's closed agents (or an intent's). */
 export const closedAgents = (project: string, intent?: string) => http().get<{ items: Agent[] }>(withQuery('/api/agents', { project, intent, state: 'closed' })).then(r => r.items)
+
+/** A thread's head: a task's facts (R7). */
+export const task = (id: string) => http().get<{ task: TaskDetail }>(`/api/tasks/${enc(id)}`).then(r => r.task)
+
+/** The names typed in the input box (`i14`, `i14#5`), each as it resolves now in the project. */
+export const names = (project: string, typed: string[]) =>
+  http().get<{ items: Resolved[] }>(withQuery('/api/names', { project, names: typed.join(',') })).then(r => r.items)
+
+/** One message whole (R14): a long message's rest, read when asked. */
+export const message = (id: string) => http().get<{ message: Message; names?: Names }>(`/api/messages/${enc(id)}`)
+
+/** A file's bytes (R16), read with the session's header: never the route opened as a link. */
+export const attachment = (id: string) => http().bytes(`/api/attachments/${enc(id)}`)
+
+/** The user's unread messages of one conversation (R15 which, R14 each), a page from `after`. */
+export const unread = (c: Conversation, after?: string) =>
+  http().get<{ items: Message[]; next?: string }>(withQuery('/api/unread', { place: `${c.channel}:${c.id}`, root: c.root, after }))
+
+export const agent = (id: string) => http().get<{ agent: Agent }>(`/api/agents/${enc(id)}`).then(r => r.agent)
 
 /** What waits for an agent, in the order its sidecar takes it (R24). */
 export const waiting = (agent: string) => http().get<{ items: WaitingItem[] }>(`/api/agents/${enc(agent)}/waiting`).then(r => r.items)
@@ -115,7 +132,7 @@ export const supersede = (id: string, i: NewIntent & { note?: string }): Promise
 export const split = (id: string, i: NewIntent): Promise<IntentReceipt> => http().post(`/api/intents/${enc(id)}/split`, i)
 export const done = (id: string, note?: string): Promise<IntentReceipt> => http().post(`/api/intents/${enc(id)}/done`, note ? { note } : {})
 
-// --- writes: W28 to W30 (an agent) ---
+// --- writes: W25 (a message), W28 to W30 (an agent) ---
 
 type AgentReceipt = Receipt<{ agent: Agent }>
 /** W28: stop the turn the line showed. */
@@ -126,8 +143,8 @@ export const closeAgent = (agent: string, generation: number): Promise<AgentRece
 export const sweep = (machine: string, processes: Listed[]) => http().post<{ sweep: Sweep }>(`/api/machines/${enc(machine)}/sweep`, { processes }) as Promise<{ sweep: Sweep }>
 /** One input with its state (R24): a sweep's receipt. */
 export const sweepState = (id: string) => http().get<{ input: { kind: 'sweep'; sweep: Sweep } }>(`/api/inputs/${enc(id)}`).then(r => r.input.sweep)
-/** W25: take back a waiting message of the user's. */
-export const takeBack = (message: string) => http().post<{ message: Message }>(`/api/messages/${enc(message)}/take-back`)
+/** W25: the user's own waiting message taken back; the message as the user reads it now. */
+export const takeBack = (message: string): Promise<Receipt<{ message: Message; names?: Names }>> => http().post(`/api/messages/${enc(message)}/take-back`)
 
 /** Ends this session at the daemon and in this browser, then goes to the sign-in path. */
 export const signOut = () => http().signOut()

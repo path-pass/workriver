@@ -115,8 +115,8 @@ export interface Agent {
   runs_version: string | null
   /** The start number its close was accepted at, if any. */
   closed_generation: number | null
-  /** A blind worker's one task. */
-  blind: string | null
+  /** A blind worker's one task (R8): it sees only that task's thread. */
+  blind?: string | null
   /** Page.md 5.3's row, decided by the service. */
   situation: Situation
   /** What its last close found, null when none was accounted for (R19: the user; a teamlead for its intent's). */
@@ -158,9 +158,6 @@ export interface Waits {
   /** How many deliveries wait for it. */
   waiting: number
 }
-
-/** Section 9's words, the service's (views/said.rs). */
-export type Word = 'not_delivered' | 'not_delivered_ended' | 'in_progress' | 'took_effect' | 'did_not_take_effect' | 'cannot_be_confirmed' | 'taken_back'
 
 export type DeliveryState = 'waiting' | 'begun' | 'effect' | 'not_done' | 'unknown' | 'taken_back'
 
@@ -260,6 +257,8 @@ export interface IntentParts {
   team?: Team | null
   lines?: Line[]
   merge_requests?: MergeRequest[]
+  /** Its tasks counted by state (R7): each state it has. */
+  task_counts?: Partial<Record<TaskState, number>>
 }
 
 export type TaskKind = 'implement' | 'review' | 'gate' | 'research'
@@ -309,6 +308,78 @@ export interface Message {
   /** The page's draft id it was posted under (page.md P5), by which the page replaces what it
    * drew at send. */
   draft: string | null
+  /** Its files, in the order posted (R16, by the message's own right). */
+  attachments: Attachment[]
+  /** Its delivery as section 9's words, as codes (R24: the user's alone). */
+  delivery?: Said
+}
+
+/** A file of a message: its row. Its bytes are read by `attachments/{id}` when shown. */
+export interface Attachment {
+  id: string
+  name: string
+  mime: string
+  size: number
+}
+
+/** Section 9's words, one per state of a delivery (views/said.rs `Word`). */
+export type Word = 'not_delivered' | 'not_delivered_ended' | 'in_progress' | 'took_effect' | 'did_not_take_effect' | 'cannot_be_confirmed' | 'taken_back'
+
+/** What stands beside the words, the first that holds (section 9). */
+export type Beside =
+  | { kind: 'agent'; state: AgentState; started: boolean }
+  | { kind: 'unusable'; reason: string; since_ms: number }
+  | { kind: 'place'; place: number }
+
+/** What a delivery says on the page (page.md section 9), as codes: the dictionaries hold the words. */
+export interface Said {
+  kind: 'message' | 'answer' | 'stop' | 'close'
+  /** The agent it is delivered to. */
+  agent: string
+  word: Word
+  /** A `not_done`'s reason, as the sidecar stated it. */
+  reason: string | null
+  beside: Beside | null
+  /** Since when it waits, is in progress, or (cannot be confirmed) since when it was begun. */
+  since: string | null
+  /** On the user's own message: "take back" offered, asked, or asked too late. */
+  take_back: 'offered' | 'asked' | 'too_late' | null
+}
+
+/** What an id in a page's texts names (page.md 3.4): its page name and title, or not here. */
+export type Named =
+  | { kind: 'intent'; name: string; title: string; earlier: boolean }
+  | { kind: 'task'; name: string; title: string; intent: string; earlier: boolean }
+  | { kind: 'agent'; name: string }
+  | { kind: 'not_here' }
+
+/** The names of the ids in a list of messages' texts, by id; absent for a reader who gets none. */
+export type Names = Record<string, Named>
+
+/** A typed name as it resolved now in a project (`GET /api/names`). */
+export type Resolved = { name: string; kind: 'intent' | 'task'; id: string; title: string } | { name: string; kind: 'not_here' }
+
+/** A check run on a task's work (R7). */
+export interface Evidence {
+  id: string
+  task: string
+  by: string
+  command: string
+  result: string
+}
+
+/** A thread's head: a task's facts as `GET /api/tasks/{id}` gives them (R7). */
+export interface TaskDetail extends Omit<Task, 'after'> {
+  text: string
+  thread_root: string
+  reviews: string | null
+  reviewed_sha: string | null
+  /** What it was started with, and what the harness reported it ran. */
+  asked: Model | null
+  ran_model: string | null
+  after: string[]
+  delivery_note: string | null
+  evidence: Evidence[]
 }
 
 /**
@@ -318,6 +389,7 @@ export interface Message {
  */
 export interface ChatPage {
   messages: Message[]
+  names?: Names
   upto: string
   older?: string
   newer?: string

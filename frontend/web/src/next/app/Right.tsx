@@ -10,7 +10,10 @@ import { FailedRead, isNotHere, Later, Placeholder } from './frames'
 import { CHOICE } from './roles'
 import { go } from './route'
 import { useAppText } from './text'
-import { Channel } from '../chat/Channel'
+import { useAgents } from '../chat/agents'
+import { RowContext } from '../chat/Message'
+import { useOutboxes } from '../chat/outbox'
+import { Conversation as Talking, TaskThread, Thread, type Back, type Talk } from '../chat/Thread'
 
 /** The place whose conversation the right column shows: a project's channel, an intent's. */
 export interface Conversation {
@@ -47,19 +50,20 @@ export function Right({ address, conversation }: { address: Address; conversatio
       ) : conversation === null ? (
         <p className="px-4 py-6 text-sm text-ink-2">{t('pickProject')}</p>
       ) : (
-        <Picked key={`${conversation.project}/${conversation.intent ?? ''}`} conversation={conversation} message={message} />
+        <Picked key={`${conversation.project}/${conversation.intent ?? ''}`} address={address} conversation={conversation} message={message} />
       )}
     </div>
   )
 }
 
 /**
- * The title line and the channel's list. An intent's channel is usable once it is delegated
+ * The title line and the channel's list, or a thread in its place (the address's `thread`, or
+ * the thread of its `task`). An intent's channel is usable once it is delegated
  * (chat.md 1): the list is read when the intent read says it has a machine, with the list's
  * placeholder until that read answers; a draft says it has none yet, and its list comes when
  * the intent's notice says it was delegated. A project's channel is read at once.
  */
-function Picked({ conversation, message }: { conversation: Conversation; message?: string }) {
+function Picked({ address, conversation, message }: { address: Address; conversation: Conversation; message?: string }) {
   const { t } = useAppText()
   const key = conversation.intent ? `intent:${conversation.intent}` : `project:${conversation.project}`
   const live = useLive(
@@ -102,7 +106,13 @@ function Picked({ conversation, message }: { conversation: Conversation; message
       </div>
       {/* A jump (the address names a message) opens the list anew, around it. */}
       {channel ? (
-        <Channel key={message ?? ''} of={conversation} at={message} />
+        <Shown
+          address={address}
+          conversation={conversation}
+          intentNo={d?.kind === 'intent' ? `i${d.intent.no}` : undefined}
+          open={d?.kind !== 'intent' || d.intent.state === 'delegated'}
+          message={message}
+        />
       ) : d === undefined && live.error === undefined ? (
         // The list's placeholder (page.md 11) while the intent's read waits.
         <Placeholder />
@@ -115,5 +125,26 @@ function Picked({ conversation, message }: { conversation: Conversation; message
         )
       )}
     </>
+  )
+}
+
+/**
+ * The channel's list, or one of its threads in its place, each with its box (none in an ended
+ * intent's channel: it is read only). What is not written yet is the page's (outbox.ts).
+ */
+function Shown({ address, conversation, intentNo, open, message }: { address: Address; conversation: Conversation; intentNo?: string; open: boolean; message?: string }) {
+  const agents = useAgents(conversation.project, conversation.intent)
+  const outboxes = useOutboxes()
+  if (address.kind !== 'project' && address.kind !== 'intent') return null
+  const talk: Talk = { agents, outboxes, open }
+  const task = address.kind === 'intent' ? address.task : undefined
+  const channel: Address = address.kind === 'intent' ? { ...address, thread: undefined, task: undefined, message: undefined } : { ...address, thread: undefined, message: undefined }
+  const back: Back = { intent: intentNo, go: () => go(channel) }
+  if (task !== undefined && conversation.intent !== undefined) return <TaskThread key={task} of={{ ...conversation, intent: conversation.intent }} task={task} at={message} back={back} talk={talk} />
+  if (address.thread !== undefined) return <Thread of={conversation} root={address.thread} at={message} back={back} talk={talk} />
+  return (
+    <RowContext.Provider value={{ openThread: root => go({ ...address, thread: root, message: undefined }) }}>
+      <Talking of={conversation} at={message} talk={talk} intentNo={intentNo} />
+    </RowContext.Provider>
   )
 }

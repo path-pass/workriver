@@ -387,11 +387,11 @@ impl<B: ChatStore, P> Chat<B, P> {
     }
 
     /// Several messages by id, each as a page gives it: a long text as its beginning, marked
-    /// long (chat.md 4, `beginnings`). The scope is checked for each message on its own: one
-    /// it may not read and an id that names no message are left out alike, and neither is an
-    /// error: the page asks again when chat's records change. In
-    /// the order asked. One read for the batch, and `team_of` once per channel; at most
-    /// [`MOST_PER_PAGE`] ids.
+    /// long, a root with its count of replies (chat.md 4, `beginnings`). The scope is checked
+    /// for each message on its own: one it may not read and an id that names no message are
+    /// left out alike, and neither is an error: the page asks again when chat's records change.
+    /// In the order asked. One read for the batch, and `team_of` and the count of replies once
+    /// per channel; at most [`MOST_PER_PAGE`] ids.
     pub fn beginnings(&self, read: &B::View<'_>, scope: &Scope, messages: &[MessageId]) -> Result<Vec<Message>> {
         if messages.len() > MOST_PER_PAGE as usize {
             return refuse(Refusal::TooMany);
@@ -400,8 +400,8 @@ impl<B: ChatStore, P> Chat<B, P> {
             return Ok(Vec::new());
         }
         let mut channels: Vec<(Channel, Option<ChannelKey>)> = Vec::new();
-        let mut seen: Vec<Message> = Vec::new();
-        for mut m in self.b.messages_in(OWN, read, messages, CUT)? {
+        let mut kept: Vec<(ChannelKey, Vec<Message>)> = Vec::new();
+        for m in self.b.messages_in(OWN, read, messages, CUT)? {
             let key = match channels.iter().find(|(c, _)| *c == m.place.channel) {
                 Some((_, key)) => key.clone(),
                 None => {
@@ -414,10 +414,14 @@ impl<B: ChatStore, P> Chat<B, P> {
             if !Self::holds(&scope.read, &key, Holds::Message(&m.id, &m.place)) {
                 continue;
             }
-            if m.long {
-                m.text = text::beginning(&m.text);
+            match kept.iter_mut().find(|(k, _)| *k == key) {
+                Some((_, ms)) => ms.push(m),
+                None => kept.push((key, vec![m])),
             }
-            seen.push(m);
+        }
+        let mut seen: Vec<Message> = Vec::new();
+        for (key, ms) in kept {
+            seen.extend(self.finish(read, &key, ms)?);
         }
         Ok(messages.iter().filter_map(|id| seen.iter().find(|m| &m.id == id).cloned()).collect())
     }
