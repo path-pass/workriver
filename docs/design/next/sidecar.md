@@ -935,7 +935,7 @@ change. The frame itself is beside the body, in `raw` (4.1).
 | `delta` | `item`, `text`: what was added since this item's last row | — |
 | `reasoning` | `item`, `text` | — |
 | `tool` | `item`, `tool` (`command` / `file` / `mcp` / `web` / `other`), `phase` (`started` / `completed`), `title`, `input?`, `output?`, `exit?`, `diff?`. For Codex an MCP call's `output` is its `result`, or its `error` when the result is null: a call that failed keeps why | — |
-| `request` | `request`, `kind`, `item?`, `summary`, `why?`, `why_kind?`, `source?`, `options` (each `id`, `label?`, `payload`: the harness's own answer for it, kept as it came) or `form` (the one that is not there is null), `native`: the whole request as the harness sent it, `expires?`: the time at which the sidecar settles it if nobody has answered (4.5; only a request with a time limit has it) | `pending_added` |
+| `request` | `request`, `kind`, `item?`, `summary`, `why?`, `why_kind?`, `source?`, `options` (each `id`, `label?`, `payload`: the harness's own answer for it, kept as parsed: an integer beyond 64 bits comes back as a float, `serde_json` without `arbitrary_precision`, for both harnesses; no request measured has one) or `form` (the one that is not there is null), `native`: the whole request as the harness sent it, `expires?`: the time at which the sidecar settles it if nobody has answered (4.5; only a request with a time limit has it) | `pending_added` |
 | `settled` | `request`, `how`. Which option was answered is not here: it is the answer's delivery, in the database | `pending_settled` |
 | `turn` | `phase` (`started` / `ended`), `how?`, `why?` (`failed`, 3.3), `usage?`, `diff?` | `turn_ended`, for `ended` |
 | `unusable` | `reason`, `text?`: the harness cannot be used now (8.2) | `unusable` (and `hello.unusable` while it holds) |
@@ -1294,6 +1294,7 @@ the `seq` of its `request` event** **[one-way]** (it is in `approval.request`).
 | `item/commandExecution/requestApproval` | `command` | The request's `availableDecisions`, as it lists them. The list comes with `experimentalApi` set and without it (M1). 0.174.0, for a command the sandbox sends for approval: `accept`, an exec-policy amendment object, `cancel`, and **neither `decline` nor `acceptForSession`** (M13). Absent or null (not seen on 0.174.0; the schema's word alone): the four of a file; there and not a list: refused (below) | `{decision: <the option's payload, as it came>}` |
 | `item/fileChange/requestApproval` | `file` | `accept`, `acceptForSession`, `decline`, `cancel` (each answered once, M14). The diff is stored once, in the `tool` row of the `fileChange` item the request names (its `item`); nothing of it is added to the `request` row or to `pending_added`. Reading it for the card is the page's (N4: A4, P6) | `{decision: …}` |
 | `item/permissions/requestApproval` | `permissions` | `grant_turn`, `grant_session` (the permissions asked, with that scope), `deny` (M15). It comes only with Codex's `features.request_permissions_tool` set, which workriver does not set: a user's own configuration may | `{permissions: <asked>, scope}`; deny is `{permissions: {}, scope: "turn"}` |
+| Claude's `can_use_tool` (5B.7) | `tool` | `accept`, `decline`, `cancel` (s4) | Claude's own `PermissionResult` (5B.7) |
 
 - The request is kept whole (`native`) and shown as it is; what the options are is what
   Codex offers (the user's decision of 2026-11-29). **An option's `id` is workriver's
@@ -1362,9 +1363,10 @@ the `seq` of its `request` event** **[one-way]** (it is in `approval.request`).
   choice), so adding it later is a mapping in the adapter and more kinds of field on the
   same card, not a new record or frame.
 - **A model's question, as a request** (decision 91). `kind` `question`; `form` is
-  `{questions: [{id, header?, text, options?: [{label, description?}], other}]}` in place
-  of `options`: **a flat form**, each question a text, its choices if it has any, and
-  whether another answer may be typed (`other`). The answer is
+  `{questions: [{id, header?, text, options?: [{label, description?}], other, multi?}]}` in
+  place of `options`: **a flat form**, each question a text, its choices if it has any,
+  whether another answer may be typed (`other`), and whether it takes several choices
+  (`multi`; Claude's says so, Codex's does not, 5B.7). The answer is
   `{<question id>: [text, …]}`, written as `{answers: {<id>: {answers: […]}}}`.
   **The adapter gives it as a request the harness waits on** (`holds: true`, 4.5),
   like an approval. **That is a cautious choice, not a measured fact.** What was seen:
@@ -1842,19 +1844,17 @@ them), what names a turn, and every model but the two named in 5A.1.
 
 The N3 plan's proposed changes to the design text were **not applied** here. N3.1 (5B)
 took three: `--session-id` and the mode in runtime.md 8; Claude's removal list (none, 5B.1);
-"For Claude: refuse the open requests" in section 10's first table is marked, not removed,
-for N3.2. A `multi` field of a question's form and the kind `tool` in 5.5 are N3.2's.
+N3.2 (5B.7) settled the rest: "For Claude: refuse the open requests" in section 10's first
+table is not taken, and the kind `tool` and a question's `multi` are in 5.5.
 
-## 5B. The Claude adapter (N3.1)
+## 5B. The Claude adapter (N3.1, N3.2)
 
 `crates/workriver-sidecar/src/adapter/claude/` (`wire.rs`, `session.rs`, `turns.rs`,
-`items.rs`, `mod.rs`), in the adapters' table under `claude`. Every rule here rests on a
+`items.rs`, `requests.rs`, `mod.rs`), in the adapters' table under `claude`. Every rule here rests on a
 verdict of 5A on 2.1.340, on the vendor's schema where it says so, or on a product case of
-5B.6; nothing else. Requests (approvals, questions, the denied card) are N3.2 and N3.3: until
-then a `control_request` and a `control_cancel_request` of the CLI are `other` rows, no
-request is reported, and `answer` is never called (it is `unreachable!`). Under
-`--permission-mode auto` the CLI asked a request in what 5A measured only for a rule's `ask`,
-an MCP server's form and a question (5A.3 rows 8 and 9).
+5B.6; nothing else. Requests (approvals, questions, refusals, denials) are 5B.7, built by
+N3.2. Under `--permission-mode auto` the CLI asked a request in what 5A measured only for a
+rule's `ask`, an MCP server's form and a question (5A.3 rows 8 and 9).
 
 ### 5B.1 Launch, handshake, turns
 
@@ -1869,7 +1869,7 @@ an MCP server's form and a question (5A.3 rows 8 and 9).
 | A turn the CLI starts by itself (s9: a background command ending after the answer) | Opens nothing: no prompt of ours names it, and its first frame is not pinned. Its `result` finds no turn of ours open and gives nothing; its frames are `other` rows (no turn of ours is open to name them, 5B.3). **The manager's decision (N3.1)**: accepted as it is; the agent shows idle while that turn runs, what it writes is in the agent's output, no message counts it as its effect. **It cannot be stopped**: no span names it, and an interrupt meeting it is not shown (5A.3 row 11). A span for it waits for a case that pins its first frame | 5A.3 rows 4, 11 |
 | The model's first output | `ModelOutput` at a `content_block_start` while a turn of ours is open: the message's evidence (5.2). Every block's start comes before its `assistant` frame (s1), and the line always has `--include-partial-messages`: one source. An `assistant` frame with `error` is never output (5B.3) | 5A.3 rows 4, 5 |
 | A stop | `interrupt` (`control_request`), marked on the open turn; its receipt (`{still_queued: []}`) gives nothing. The turn's end is its `result` (5.2). An interrupt that meets a turn's end stops neither that turn nor the next (s14: both end `success`), so the mark ends with the turn it was written in and nothing carries it to the next. **No prompt of ours is in the CLI's queue when an interrupt is written**, so s14's order (the next prompt written after the turn's `result`) is the only one: the core writes a prompt only when the agent is free (`core/entries.rs`, the first message begun under `free()`), and free needs no harness turn running and no message begun (`core/mod.rs`, `under_way`); the turn runs from its `TurnStarted` to its `TurnEnded` (`core/facts.rs`), that is, from `started` to the `result` here, and the interrupt is written only while it runs (`core/entries.rs`, `stop`). A prompt written while a turn the CLI started by itself runs waits in the CLI's queue (`later`), but no turn of ours runs then and no interrupt is written: its stop waits for its `started` | 5A.3 row 11 |
-| The turn's end | A `result` is read by the fields the vendor's schema requires of its subtype (`SDKResultSuccess`, `SDKResultError` of `@anthropic-ai/claude-agent-sdk` 0.3.337: `is_error`, `usage`, `modelUsage`, `total_cost_usd`; `result` of `success`, `errors` of an error), for the two subtypes measured, `success` and `error_during_execution`; one that does not decode is an `other` row and ends nothing. It ends the turn of ours that is open. `how`: `Interrupted` when it is `error_during_execution` after our interrupt in that turn (s5); else `Failed` when `is_error` (a boolean in both subtypes; an `error_during_execution` with no interrupt of ours is not shown, 5A.3 row 6); else `Completed`. A failed turn's words are the result's alone, a shown `notice` (level `error`): its `errors`, one a line, else its `result` (the table in 5B.3). `usage`: `{usage, modelUsage, total_cost_usd}` as they came. A `result` with no turn of ours open gives nothing | 5A.3 rows 4, 6, 12 |
+| The turn's end | A `result` is read by the fields the vendor's schema requires of its subtype (`SDKResultSuccess`, `SDKResultError` of `@anthropic-ai/claude-agent-sdk` 0.3.337: `is_error`, `usage`, `modelUsage`, `total_cost_usd`; `result` of `success`, `errors` of an error), for the two subtypes measured, `success` and `error_during_execution`; one that does not decode is an `other` row and ends nothing. It ends the turn of ours that is open. `how`: `Interrupted` when it is `error_during_execution` after our interrupt in that turn (s5), or after our deny with `interrupt` (s4; 5B.7); else `Failed` when `is_error` (a boolean in both subtypes; an `error_during_execution` with no interrupt of ours is not shown, 5A.3 row 6); else `Completed`. A failed turn's words are the result's alone, a shown `notice` (level `error`): its `errors`, one a line, else its `result` (the table in 5B.3). `usage`: `{usage, modelUsage, total_cost_usd}` as they came. A `result` with no turn of ours open gives nothing | 5A.3 rows 4, 6, 12 |
 | Compaction | `system` `compact_boundary`: `Compacted` | 5A.3 row 15 |
 | `leave` | The trait's default: nothing written; the closed input, then the host's TERM and KILL (6.1). A command Claude runs is in a session of its own and can outlive the CLI: the close follows the host's rule as it stands (the user's decision); nothing is added | 5A.3 row 16 |
 
@@ -1941,7 +1941,7 @@ limit, a refused key, overloaded): the message ends not done with Claude's words
 sender is told once, nothing is tried again by itself, and no wait for quota is shown for
 Claude. 8.2's note, the minute's look and `hello.unusable` stay Codex's.
 
-### 5B.5 What N3.1 changed in what the user sees
+### 5B.5 What N3.1 and N3.2 changed in what the user sees
 
 1. A stop while Claude waits for the model's first words takes effect at once (5B.1, the
    turn begun).
@@ -1952,15 +1952,35 @@ Claude. 8.2's note, the minute's look and `hello.unusable` stay Codex's.
    conversation is not on this machine is resumed as before (5B.2).
 6. A turn Claude marks as an error is a failed turn with Claude's words, also when the model
    answered in it (its message still took effect).
-7. A Claude agent that meets an approval or a question waits for N3.2: nobody can answer
-   it before. No product start runs an adapter before the cutover.
+7. A Claude approval is a card of a new kind, `tool`, with three actions: run it, decline,
+   stop the turn: the same ids, and so the same words, as Codex's approval where they mean
+   the same. No "always allow" and no "for this session" (5B.7; the manager's decision).
+8. When the user declines or stops, the model is told "The user declined this action.",
+   the same for both (the manager's decision).
+9. A question card says whether a question takes several choices (`multi`) and always
+   allows a typed answer; several answers reach Claude joined by ", ". The card offers one
+   choice where `multi` is false; the data service's check is unchanged (the manager's
+   decision).
+10. An MCP server's form is refused with the same shown notice as Codex's, and its server
+    is told `cancel`, where Codex's is told `decline` (the manager's decision).
+11. A denial Claude reports is a shown warning in Claude's words; no card and no retry (the
+    manager's decision).
+12. Under `auto` a Claude agent asks only for an ask rule of the user's or the project's
+    settings, a question, or an MCP form; a command the prompt asked for runs with no card
+    (5A.3 row 8). A user who wants a card before some commands puts ask rules in their own
+    Claude settings (s4). Said in the getting-started text at the cutover, not before (the
+    manager's decision).
+13. A request Claude withdraws (at a stop) closes its card as withdrawn by the harness, the
+    general sentence of 5.5.
+
+No product start runs an adapter before the cutover.
 
 ### 5B.6 The evidence
 
 - **Lines** (`tests/claude.rs`): the adapter and the real core a step at a time, each line
   in a shape a checked point of 5A showed, or the vendor's schema where its case says so.
   Evidence of the adapter's rule, never of Claude.
-- **Real, the product** (`tests/claude/product.rs`, `p1` to `p6`, ignored, run by name with
+- **Real, the product** (`tests/claude/product.rs`, `p1` to `p9`, ignored, run by name with
   `CLAUDE_BIN`): the adapter from the table and the real core over a real file, made in the
   host's order (`Rig::hosted`), on the real binary's pipes, against the stand-in, under the
   rule of 5A.2 with a temporary `HOME` and `CLAUDE_CONFIG_DIR`. Their verdicts are in
@@ -1970,7 +1990,57 @@ Claude. 8.2's note, the minute's look and `hello.unusable` stay Codex's.
   (the command, "up" resumed, the conversation reaches the model); p4 a session never given a
   message is not resumed (5B.2); p5 a failed call (529, overloaded): a failed turn, no
   output, the CLI's words once, from the `result`; p6 `auto` unable to check an action: a failed turn with
-  Claude's words, no request.
+  Claude's words, no request, and the denial a shown notice; p7 an ask rule's request
+  answered accept, decline and cancel; p8 a question of two, one a multi-select; p9 a
+  request open at a stop (5B.7).
+
+### 5B.7 Requests (N3.2)
+
+`src/adapter/claude/requests.rs`. The shapes are the vendor's schema,
+`@anthropic-ai/claude-agent-sdk` 0.3.337 (`SDKControlRequest`, `SDKControlPermissionRequest`,
+`PermissionResult`, `SDKControlCancelRequest`, `ControlErrorResponse`,
+`SDKPermissionDeniedMessage`; `AskUserQuestionInput`, `AskUserQuestionOutput` in
+`sdk-tools.d.ts`), quoted in the module, as the cases of 5A showed them on 2.1.340.
+
+**When a request reaches workriver at all, under `auto`** (5A.3 rows 7 to 10). Measured: a
+tool call that matches an ask rule of the user's or the project's settings (s4); the model's
+`AskUserQuestion`, with no rule (s4, s8); an MCP server's form (s12). Measured to give **no**
+request: an action the classifier must check, with no classifier reachable (sa: a
+`permission_denied` notice); a deny rule (l2: an error tool result alone); commands the user's
+prompt asked for, also destructive ones (l1, l4, l4b: they ran). The schema names other
+`can_use_tool`s that were not measured (the classifier handing a call to a person; the request
+at auto mode's limit of blocks in a row; a hook's `ask`; a sub-agent's): each would arrive as a
+`can_use_tool` and is read as every one is, whatever its `decision_reason_type`; nothing of its
+own is built for any of them.
+
+| The CLI's frame | The adapter | Rests on |
+|---|---|---|
+| `control_request` `can_use_tool`, any tool but `AskUserQuestion` | A request of kind `tool`: `item` the tool use's (its `assistant` frame came before it, s4), `turn` the open turn of ours, `summary` the command (`Bash`: s4); for a tool of kind file its `file_path` when the input has one (`Write`: s4; `NotebookEdit`'s is `notebook_path` in 0.3.337, so its summary is the tool's name); else the tool's name; `why` `decision_reason`, `why_kind` `decision_reason_type`; `native` the frame; `holds` (the CLI waits: s5, s8). Options `accept`, `decline`, `cancel`, the same ids and so the same words as Codex's approval where they mean the same (the manager's decision): accept runs it; decline does not, and the turn goes on; cancel does not, and stops the turn (s4) | s4, s5 |
+| `can_use_tool` of `AskUserQuestion` | A request of kind `question` with the flat form of 5.5: each question by its position from `"1"` (Claude gives none; the schema's one to four), its `header`, its text, its choices with their descriptions, `other: true` (the schema: "There should be no 'Other' option, that will be provided automatically"; s8 took a typed text), and `multi` from `multiSelect`. `summary` the texts joined by " / " | s4, s8 |
+| A `can_use_tool` the schema's types do not read in, decoded in one place: `tool_name`, `input`, `tool_use_id`; for `AskUserQuestion`, one to four questions (`@minItems 1`, `@maxItems 4`), each `question`, `header`, two to four `options` (`@minItems 2`, `@maxItems 4`) with `label` and `description`, `multiSelect`, and the questions' texts distinct, since the answers go back keyed by text ("question text -> answer string", `AskUserQuestionOutput`; the schema says nothing more of equal texts) | Denied at once, the measured refusal of a tool: `{behavior: "deny", message: "workriver: not supported"}` in a success reply (s4: a deny is not run, and the turn goes on), its frame an `other` row, the shown notice of the next row. No card that the schema excludes or that would lose an answer, and nothing unmeasured written at a tool's gate | s4; the schema |
+| `control_request` of any other subtype (s12: `elicitation`, an MCP server's form) | Refused at once: an error reply (only here: s12 measured it for `elicitation` alone) (`{subtype: "error", request_id, error: "workriver: not supported"}`), the frame an `other` row, a shown notice "the agent asked for something workriver cannot show: <subtype>" (Codex's words, one function). No request. s12: such a reply reached the server as `{action: "cancel"}`, and the turn completed. **The manager's decision**: Codex declines an MCP form in the server's own words (5.5); Claude's measured refusal is the error reply, which its server reads as a cancel; a `decline` reply was not measured, and is measured only when MCP forms are built | s12; the schema's `ControlErrorResponse` |
+| A `control_request` with no string `request_id` | Its frame, an `other` row; nothing can be addressed to it | the schema |
+| The answer | One `control_response` `{subtype: "success", request_id, response}`. `accept`: `{behavior: "allow", updatedInput: <the request's input as parsed>}`; `decline`: `{behavior: "deny", message: "The user declined this action."}`; `cancel`: the same with `interrupt: true` (the sentence the manager's decision; s4 also took an empty one). The record keeps the option's payload without the input; the adapter adds the input it kept. A question: `{behavior: "allow", updatedInput: {questions: <as parsed>, answers: {<question text>: <its texts joined by ", ">}}}` (s4, s8; the schema: "multi-select answers are comma-separated"). It is a reply with none to come: the core settles it at its write done (5.5, rule E). A cancel's deny with `interrupt` marks the turn stopped by us, so its `error_during_execution` is `Interrupted` | s4, s8 |
+| `control_cancel_request` | `Resolved` for the request it names (5.5's tables: `withdrawn` with no answer begun; the answer `effect` when one is begun). One that names no request of ours: its frame row alone | s5, s8 |
+| A success `control_response` naming a request of the CLI's (our answer, echoed back once, s4) | `Resolved` for it: the frame that ends it (rule E's `Requests`, as Codex's `serverRequest/resolved`); the core finds it settled at the write and moves nothing. Matched after our own control ids, which the CLI's ids never take (s4). An error `control_response` naming one was never measured and ends nothing: its frame, an `other` row | s4 |
+| `system` `permission_denied` | A shown notice (`warning`) in Claude's words: `<tool_name>: <decision_reason>`, else the `message` the model got. No request and no card: nothing waits on it, and no operation allows a retry (section 10). One that does not read in: its frame, an `other` row | sa; the schema |
+
+Not built, and why: an "always allow" or "for the session" option (`permission_suggestions`,
+`updatedPermissions`: none offered in what was measured under `auto`); an MCP form's card
+(decision 91); a card or a retry for a denial; reading `requires_user_interaction`,
+`default_to_no`, `classifier_approvable`, `suppress_always_allow_rule`, `title`,
+`display_name`, `description`, `blocked_path` (not measured; kept in `native`); a sub-agent's
+`agent_id` as `source`; `AnswerRefused` (nothing replies to a reply). `decision_reason` may
+carry ANSI escapes (the schema); it is passed as it came, and the page shows it as text (the
+manager's decision). A stop of a span that holds requests only stays to do (4.5): on 2.1.340
+every request measured came inside a turn of ours, and an interrupt cancels the open requests
+itself (s5, s8).
+
+**What the page gets** (P6's card): a `request` of kind `tool` with the three options, or of
+kind `question` with a form whose questions carry `multi`; a `notice` for a denial and for a
+refused request. The data service's check of a form's answer is unchanged (it takes one text
+or more for any question); the card offers one choice where `multi` is false (the manager's
+decision).
 
 ## 6. Close, sweep and leftovers
 
@@ -3031,9 +3101,9 @@ nothing else:
 |---|---|
 | An approval arrives after `result`; a turn starts with no prompt; an empty result comes while input closes | Turns are spans (4.5); several requests open at once; a harness turn that ends with nothing in it changes nothing |
 | An interrupt's receipt succeeds though the turn had finished | A stop is `effect` when the interrupt was written or the turn has ended; nothing is said of whether it stopped the turn |
-| A span can hold only open requests, with no harness turn (the approval after `result`) | A stop is the adapter's to carry out (4.5): the core never assumes a harness turn to interrupt. For Claude: refuse the open requests. **N3.1 (5B): not taken; it contradicts 4.5 (a stop of a span that holds requests only stays to do). N3.2 decides** |
+| A span can hold only open requests, with no harness turn (the approval after `result`) | A stop is the adapter's to carry out (4.5): the core never assumes a harness turn to interrupt. For Claude: refuse the open requests. **Not taken (N3.1 and N3.2, 5B.7)**: it contradicts 4.5 (a stop of a span that holds requests only stays to do), and on 2.1.340 every request measured came inside a turn of ours, whose interrupt cancels its open requests itself (s5, s8) |
 | Options a person reads | A known option travels as its id and the page writes the text (3.3); the adapter makes no text of the interface |
-| A single classifier refusal has no request; the third in a row is one | `notice` with `show`: S8 and X9's message. A request is a request, whatever its reason (`why_kind`). **N0's, 2.1.329 to 2.1.332; not seen on 2.1.340 (5A.3 row 8, l2): N3.2's** |
+| A single classifier refusal has no request; the third in a row is one | `notice` with `show`: S8 and X9's message. A request is a request, whatever its reason (`why_kind`). **N0's, 2.1.329 to 2.1.332; not seen on 2.1.340 (5A.3 row 8, l2). N3.2 (5B.7): such a request would be a `can_use_tool` and a request of kind `tool`; nothing of its own** |
 | Tool children are not in `claude`'s group; MCP servers are | The close is the snapshot (parent, session, the marker), then the normal exit, the group, and what is tied (6.1). Which of the ties holds a harness's processes is each adapter's to measure: for Codex the tool shell is tied by its parent alone |
 | The model asks the user a question (`AskUserQuestion`) | A request of kind `question` with the flat `form` of 5.5; the card is the same |
 | A single classifier refusal has no request (above) | If Claude offers a way to allow one retry, it is a request that holds nothing, with a time limit, as Codex's `denied` (4.5, 5.5); if not, the `notice` stands. **The probe ahead of N3 found none in the two places it looked** (the CLI's help and the handshake's capabilities; an API key, 2.1.336; 10.1, row 9) |
@@ -3056,7 +3126,7 @@ probe ahead of N3 measured something of a question, the row says so and 10.1 has
 |---|---|
 | Claude's interrupt names no turn. When the sidecar's view lags, it can hit the next turn Claude started by itself. What is reported then? **Measured (10.1, row 4): four interrupts had a receipt; no field naming a turn was found at the top level of three requests, and the top-level fields of the main `result` whose name holds "turn" were counts. The fields were picked by name. Open** | A stop's delivery claims no turn's end: it is done at the interrupt's write (4.5) |
 | A new Claude session's id may not be known before its first turn. How is `session` given at "up"? (Claude takes a `--session-id` of the caller's choosing.) **Measured (10.1, row 7): in two starts left 2 s without an input, the id the caller chose was in no frame. Open, with what shows that a resume took. Answered (5B.1): `--session-id` of ours, and "up" is the handshake's answer** | X11 completes a launch on the first `state` with the session; "up" must not have to wait for a turn |
-| What completes an answer's exchange, what says that a request is over, and what refuses an answer's write (5.5, for Claude). **Measured (10.1, row 5): a tool result that names the tool use came for a command that was not allowed; a cancellation carried the request's id. Open** | The same rule: the harness's own word that the request is over, and nothing concluded about what it did with an answer (the decision of 2026-12-06 on answers) |
+| What completes an answer's exchange, what says that a request is over, and what refuses an answer's write (5.5, for Claude). **Measured (10.1, row 5): a tool result that names the tool use came for a command that was not allowed; a cancellation carried the request's id. Answered (5B.7)**: the answer is a reply, complete at its write; `control_cancel_request` and the CLI's echo of our answer say that the request is over; nothing refuses a reply | The same rule: the harness's own word that the request is over, and nothing concluded about what it did with an answer (the decision of 2026-12-06 on answers) |
 | How the guide reaches a resumed session (5.1's table, for Claude). **Measured (10.1, row 8): in three resumes the answers did not follow a guide given with the resume. Open** | A resumed session may hold an old guide |
 | Which of Claude's errors mean that it cannot be used now, and whether it has a read for any of them (8.2). **Not tested** (10.1) | The note, the once-a-minute look and `hello.unusable` are the core's; the reason and the read are the adapter's |
 | What names Claude's turn, so that a stop can be carried out (4.5)? Can Claude end a span that holds requests only, with no turn of its own running? | When a stop is begun is the core's, from the fact "the harness's turn, by its id", which is the adapter's. Until the adapter gives it a stop stays to do. If Claude can end a span with no turn of its own, the adapter says so by one more fact; nothing of N2 needs it. **Measured (10.1, row 4): no field naming a turn at the top level of three requests; the main `result`'s top-level fields whose name holds "turn" were counts; the fields were picked by name, and nothing else was looked at. Open** |

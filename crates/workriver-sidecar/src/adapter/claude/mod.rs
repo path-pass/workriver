@@ -7,12 +7,15 @@
 //! - [`session`]: the command line, the handshake, "up".
 //! - [`turns`]: prompts, the adapter's own turn names, the interrupt, the turn's end.
 //! - [`items`]: content blocks of a turn as event rows, their deltas, tool results.
+//! - [`requests`]: the CLI's requests: a tool's use and a question opened, the rest refused at
+//!   once; `Resolved` at the frame that ends one; a denial as a shown notice (5B.7).
 //!
-//! No request is reported (N3.2), and no error is "cannot be used now" (the user's decision:
-//! a sign-in limit or an expired sign-in is an ordinary failed message; 5B.4). Nothing reads
-//! the version: it is recorded and shown.
+//! No error is "cannot be used now" (the user's decision: a sign-in limit or an expired
+//! sign-in is an ordinary failed message; 5B.4). Nothing reads the version: it is recorded and
+//! shown.
 
 mod items;
+mod requests;
 mod session;
 mod turns;
 mod wire;
@@ -20,7 +23,7 @@ mod wire;
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::{Adapter, Command, Fact, HarnessRequest, Out, Span, other};
+use super::{Adapter, Command, Fact, HarnessRequest, Out, Requests, Span, other};
 use crate::launch::{Guide, Launch};
 use wire::Call;
 
@@ -31,6 +34,8 @@ pub struct Claude {
     session: String,
     calls: wire::Calls,
     turns: turns::Turns,
+    /// The requests reported, by the adapter's number (14.1.3, rule E).
+    requests: Requests<requests::Kept>,
 }
 
 impl Claude {
@@ -42,23 +47,30 @@ impl Claude {
             session: launch.resume.clone().unwrap_or_else(|| Uuid::now_v7().to_string()),
             calls: wire::Calls::default(),
             turns: turns::Turns::default(),
+            requests: Requests::default(),
         }
     }
 
     /// A `control_response`: to `initialize`, "up" or the failure; to an interrupt, nothing
-    /// (it proves the write and nothing more, 5.2). To no request of ours: the frame, whole.
+    /// (it proves the write and nothing more, 5.2). To no request of ours: the CLI's success
+    /// echo of our answer to one of its requests (s4), which ends it ([`requests`]); else the
+    /// frame, whole (an error naming a request of the CLI's was never measured, and ends none).
     fn response(&mut self, frame: &Value) -> Vec<Fact> {
         let Some((id, result)) = wire::response(frame) else { return vec![other(frame.clone())] };
         match self.calls.answered(id) {
             Some(Call::Initialize) => self.initialized(result),
             Some(Call::Interrupt) => Vec::new(),
-            None => vec![other(frame.clone())],
+            None => match result.map(|_| self.ended(id)) {
+                Ok(facts) if !facts.is_empty() => facts,
+                _ => vec![other(frame.clone())],
+            },
         }
     }
 
     fn system(&mut self, frame: &Value) -> Vec<Fact> {
         match frame.get("subtype").and_then(Value::as_str) {
             Some("compact_boundary") => vec![Fact::Compacted],
+            Some("permission_denied") => self.denied(frame),
             // Read for nothing: the frame row keeps them (4.1).
             Some("init" | "status" | "api_retry") => Vec::new(),
             _ => vec![other(frame.clone())],
@@ -85,16 +97,21 @@ impl Adapter for Claude {
         self.interrupt(out);
     }
 
-    fn answer(&mut self, _request: &HarnessRequest, _payload: &Value, _out: &mut Out) -> bool {
-        unreachable!("the Claude adapter reports no request before N3.2")
+    fn answer(&mut self, request: &HarnessRequest, payload: &Value, out: &mut Out) -> bool {
+        self.reply_to(request, payload, out)
     }
 
-    fn read(&mut self, line: &[u8], _out: &mut Out) -> Vec<Fact> {
+    fn read(&mut self, line: &[u8], out: &mut Out) -> Vec<Fact> {
         let Ok(frame) = serde_json::from_slice::<Value>(line) else {
             return vec![other(Value::String(String::from_utf8_lossy(line).into_owned()))];
         };
         match frame.get("type").and_then(Value::as_str) {
             Some("control_response") => self.response(&frame),
+            Some("control_request") => self.request(&frame, out),
+            Some("control_cancel_request") => match frame.get("request_id").and_then(Value::as_str) {
+                Some(id) => self.ended(id),
+                None => vec![other(frame.clone())],
+            },
             Some("command_lifecycle") => self.lifecycle(&frame),
             Some("stream_event") => self.stream(&frame),
             Some("assistant") => self.assistant(&frame),
