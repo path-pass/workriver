@@ -83,7 +83,7 @@ const MODULES: &[(&[Table], crate::store::Step)] = &[
     (crate::merges::sqlite::V1, crate::merges::sqlite::v1),
     (agents::sqlite::V1, agents::sqlite::v1),
     (crate::inputs::sqlite::V1, crate::inputs::sqlite::v1),
-    (crate::files::sqlite::V1, crate::files::sqlite::v1),
+    (crate::store::files::V1, crate::store::files::v1),
 ];
 
 /// The tables the modules register at version 1.

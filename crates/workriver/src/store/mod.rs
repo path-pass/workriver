@@ -27,6 +27,7 @@
 
 pub mod access;
 pub mod chat;
+pub mod files;
 
 mod error;
 mod guard;

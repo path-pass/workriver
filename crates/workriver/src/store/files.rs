@@ -1,11 +1,11 @@
-//! The SQLite adapter of `files`: the only code of `files` that names the store, SQL, a table
-//! or a column. It creates and registers `attachment` (data.md 6.1).
+//! The SQLite adapter of `files`' port, in the store (code.md 4.1 rule 2): what of `files`
+//! names SQL, a table or a column. It creates and registers `attachment` (data.md 6.1).
 
 use crate::store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
 use crate::store::{Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
-use super::store::{Attachment, Own, Port};
+use crate::files::store::{Attachment, Own, Port};
 use crate::ids::{AttachmentId, MessageId};
 
 const ATTACHMENT: Table = Table { name: "attachment", columns: &["id", "created_at", "message_id", "no", "sha256", "name", "mime", "size"], key: &["id"] };
@@ -91,9 +91,24 @@ impl Port for Sqlite {
     }
 }
 
+/// A store of `files`' table alone, in a directory of its own, for the tests of `files`.
+#[cfg(test)]
+pub(crate) fn with_files() -> (tempfile::TempDir, Sqlite) {
+    let d = tempfile::tempdir().unwrap();
+    let s = Sqlite::open(&d.path().join("s.sqlite"), &crate::store::Schema::new(vec![crate::store::Version { tables: V1.to_vec(), step: v1 }]).unwrap()).unwrap();
+    (d, s)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::files::{Posted, attach, of_messages, store};
+    use with_files as store_with_files;
+    use workriver_unit::Backend;
+
+    fn message() -> MessageId {
+        MessageId::parse(&workriver_unit::new_id()).unwrap()
+    }
 
     /// A page's rows are read on the index `(message_id, no)`, in its order: no scan of the
     /// table and no sort.
@@ -110,5 +125,40 @@ mod tests {
             .collect();
         assert!(plan.iter().any(|l| l.contains("SEARCH attachment USING INDEX attachment_message")), "{plan:?}");
         assert!(!plan.iter().any(|l| l.starts_with("SCAN attachment") || l.contains("TEMP B-TREE")), "{plan:?}");
+    }
+
+    /// A page's rows are one statement, whatever its messages (page.md 14.1, like chat's and
+    /// delivery's reads by ids): counted by SQLite's statement trace on the read's own
+    /// connection.
+    #[test]
+    fn a_pages_rows_are_one_read_by_its_ids() {
+        use std::os::raw::{c_int, c_uint, c_void};
+        use crate::store::rusqlite::ffi;
+        unsafe extern "C" fn counted(_: c_uint, n: *mut c_void, _: *mut c_void, _: *mut c_void) -> c_int {
+            unsafe { *(n as *mut u64) += 1 };
+            0
+        }
+        let (d, s) = store_with_files();
+        let dir = d.path().join("attachments");
+        let messages: Vec<MessageId> = (0..5).map(|_| message()).collect();
+        for (k, m) in messages.iter().enumerate().take(4) {
+            let f = store(&dir, format!("file {k}").as_bytes()).unwrap();
+            s.write(|u| attach(&s, u, m, &[Posted { name: "a.txt".into(), stored: f.clone() }, Posted { name: "b.txt".into(), stored: f.clone() }])).unwrap();
+        }
+        let (rows, statements) = s
+            .read(|v| {
+                let mut n: u64 = 0;
+                let db = unsafe { v.conn().handle() };
+                unsafe { ffi::sqlite3_trace_v2(db, ffi::SQLITE_TRACE_STMT as c_uint, Some(counted), &mut n as *mut u64 as *mut c_void) };
+                let rows = of_messages(&s, v, &messages);
+                unsafe { ffi::sqlite3_trace_v2(db, 0, None, std::ptr::null_mut()) };
+                Ok::<_, Fault>((rows?, n))
+            })
+            .unwrap();
+        assert_eq!(statements, 1, "one statement for {} messages", messages.len());
+        assert_eq!(rows.len(), 4, "the message with none has no entry");
+        for m in &messages[..4] {
+            assert_eq!(rows[m].iter().map(|a| (a.no, a.name.as_str())).collect::<Vec<_>>(), [(0, "a.txt"), (1, "b.txt")]);
+        }
     }
 }
