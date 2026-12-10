@@ -16,6 +16,7 @@ import type { Message } from '../api/types'
 import { useLive, useLiveContext } from '../api/useLive'
 import { FailedRead, isNotHere, NotHere, Placeholder } from '../app/frames'
 import { perfMark } from '../app/perf'
+import { usePlace, type Place } from '../lib/place'
 import type { Agents } from './agents'
 import type { Held } from './list'
 import { MessageRow, PendingContext, SeenContext } from './Message'
@@ -27,9 +28,6 @@ import { useChatText } from './text'
 
 /** How near either end of the list a drawn row reads the next page that way. */
 const NEAR = 10
-
-/** The keys that scroll a list that has the focus. */
-const SCROLLING_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '])
 
 /** The conversation shown: a project's channel or an intent's, or a thread of it (`root`). */
 export interface ChannelOf {
@@ -155,76 +153,30 @@ function List({ held, at, older, onward, drawn: drew }: { held: Held; at?: strin
   // messages; any other are a page read on.
   const news = given.current.end && shown.end
   const jumped = at === undefined ? -1 : items.findIndex(m => m.id === at)
-  // The list holds the place it was put (page.md 3.3, 3.4): its bottom, or the message jumped
-  // to. Whenever its rows or its view change size (rows that came, rows measured, however late)
-  // it is put there again: at its real bottom (the scroller's own height, not the virtual list's
-  // estimate of it), or with the message in the middle (the virtual list's own scroll to it,
-  // by the sizes measured by then). Opened at the newest it holds its bottom; opened at a
-  // message, that message. The reader moving the view lets go, and that is read from the
-  // reader's input alone: a move of the view away from its place is the reader's when it
-  // follows a turn of the wheel or a touch moving on the list, or a key in the list, until that
-  // move or the list put at its place again; or while a pointer is held on it (its bar). Any
-  // other move is the page's or the virtual list's and lets nothing go. The view at the bottom
-  // of a list that reaches the newest takes its bottom again. A page read
-  // on below a list that did not reach the newest lets go of a bottom: following it would draw
-  // its last rows and read on again, down to the newest, without the reader.
-  const place = useRef<'bottom' | 'message' | null>(jumped < 0 ? 'bottom' : 'message')
-  const reaches = useRef(news)
-  const index = useRef(jumped)
+  // The list holds the place it was put (page.md 3.3, 3.4; lib/place.ts): its bottom, or the
+  // message jumped to, with the message in the middle (the virtual list's own scroll to it, by
+  // the sizes measured by then). Opened at the newest it holds its bottom; opened at a message,
+  // that message. A page read on below a list that did not reach the newest lets go of a
+  // bottom: following it would draw its last rows and read on again, down to the newest,
+  // without the reader.
   const virtuoso = useRef<VirtuosoHandle>(null)
+  const index = useRef(jumped)
+  const place = useRef<Place>({
+    at: jumped < 0 ? 'bottom' : 'message',
+    reaches: news,
+    toMessage: () => {
+      if (index.current >= 0) virtuoso.current?.scrollToIndex({ index: index.current, align: 'center' })
+    },
+  })
   const [scroller, setScroller] = useState<HTMLElement | null>(null)
   useLayoutEffect(() => {
     given.current = shown
     if (coming.length > 0 && known && !known.put) setAbove({ ...known, put: true })
-    reaches.current = news
+    place.current.reaches = news
     index.current = jumped
-    if (!news && place.current === 'bottom') place.current = null
+    if (!news && place.current.at === 'bottom') place.current.at = null
   })
-  useEffect(() => {
-    if (!scroller) return
-    let moved = false
-    let held = false
-    const input = () => (moved = true)
-    const key = (e: KeyboardEvent) => {
-      if (SCROLLING_KEYS.has(e.key)) moved = true
-    }
-    const down = () => (held = true)
-    const up = () => (held = false)
-    const scrolled = () => {
-      if (scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 1 && reaches.current) place.current = 'bottom'
-      else if (moved || held) {
-        place.current = null
-        moved = false
-      }
-    }
-    const sized = new ResizeObserver(() => {
-      if (place.current === null) return
-      moved = false
-      if (place.current === 'bottom') scroller.scrollTop = scroller.scrollHeight
-      else if (index.current >= 0) virtuoso.current?.scrollToIndex({ index: index.current, align: 'center' })
-    })
-    // The rows' box by its border: rows not drawn yet are the virtual list's padding.
-    sized.observe(scroller)
-    const rows = scroller.querySelector('[data-testid="virtuoso-item-list"]')
-    if (rows) sized.observe(rows, { box: 'border-box' })
-    scroller.addEventListener('scroll', scrolled, { passive: true })
-    scroller.addEventListener('wheel', input, { passive: true })
-    scroller.addEventListener('touchmove', input, { passive: true })
-    scroller.addEventListener('keydown', key)
-    scroller.addEventListener('pointerdown', down)
-    window.addEventListener('pointerup', up)
-    window.addEventListener('pointercancel', up)
-    return () => {
-      sized.disconnect()
-      scroller.removeEventListener('scroll', scrolled)
-      scroller.removeEventListener('wheel', input)
-      scroller.removeEventListener('touchmove', input)
-      scroller.removeEventListener('keydown', key)
-      scroller.removeEventListener('pointerdown', down)
-      window.removeEventListener('pointerup', up)
-      window.removeEventListener('pointercancel', up)
-    }
-  }, [scroller])
+  usePlace(scroller, place)
   if (items.length === 0) {
     return (
       <p className="px-4 py-6 text-sm text-ink-2" data-conversation-list="" data-count={0}>
