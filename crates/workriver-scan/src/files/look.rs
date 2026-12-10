@@ -17,8 +17,9 @@ use crate::*;
 /// `ids` gives, in git's order, for each changed or untracked file a mark, a line break, its
 /// path and a NUL: the mark `F` for a regular file, `L` and the id of where a symlink points,
 /// `-` for anything else (a submodule's folder); then the regular files' ids, from git, given
-/// their paths once as a list in batches, in order: what tells a file's content, whatever its
-/// size or times.
+/// their paths once as a list in batches, in order: the ids `git add` would give them (what a
+/// read shows of a binary file), which tell a file's content, whatever its size or times, and
+/// change with the attributes that filter it.
 const LOOK: &str = r#"set -u
 t=$(mktemp) && n=$(mktemp) && p=$(mktemp) && r=$(mktemp) || exit 1
 trap 'rm -f "$t" "$n" "$p" "$r"' EXIT
@@ -32,7 +33,7 @@ ids() (
   [ -s "$n" ] || exit 0
   cd "$d" && : >"$r" || exit 1
   xargs -0 sh -c 'r=$1; shift; for f do if [ -L "$f" ]; then printf "L "; readlink -- "$f" | git hash-object --stdin || exit 1; elif [ -f "$f" ]; then printf "F\n"; printf "%s\000" "$f" >>"$r"; else printf "%s\n" -; fi; printf "%s\000" "$f"; done' sh "$r" <"$n" || exit 1
-  [ ! -s "$r" ] || xargs -0 git hash-object --no-filters -- <"$r"
+  [ ! -s "$r" ] || xargs -0 git hash-object -- <"$r"
 )
 printf 'workriver-look 1\n'
 while IFS= read -r l; do
@@ -106,7 +107,9 @@ impl TreeLook {
     /// Whether `files`, a read of this work tree (`live_in`), is what this look saw, worked out
     /// from what was read: the same files with the same git entries, and each file's id as git
     /// would give what was read of it (its text, or a symlink's; a binary file's id as read),
-    /// the look's. A read that changed under it (a file A, B, then A again) does not agree.
+    /// the look's. A read that changed under it (a file A, B, then A again) does not agree, nor
+    /// does a text file that git's filters change (its look's id is not its bytes'): such a work
+    /// tree is read every round.
     pub fn agrees(&self, files: &[FileChange]) -> bool {
         let [_, diff, untracked, ids] = &self.0[..] else { return false };
         let Some(marks) = marks(ids) else { return false };
