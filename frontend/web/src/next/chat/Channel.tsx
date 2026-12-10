@@ -8,7 +8,7 @@
 // The page's marks (perf.md 5, `?perf=1`): `chat:mount` when the list first draws messages,
 // `chat:bottom` when it is first aligned to the bottom, `chat:at` when the message jumped to is
 // drawn, `chat:older` when an older page is drawn above.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Virtuoso, type ListItem, type VirtuosoHandle } from 'react-virtuoso'
 import * as calls from '../api/calls'
 import type { Reader } from '../api/live'
@@ -29,21 +29,22 @@ const NEAR = 10
 /** The keys that scroll a list that has the focus. */
 const SCROLLING_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '])
 
-/** The place whose channel is shown: a project's, or an intent's. */
+/** The conversation shown: a project's channel or an intent's, or a thread of it (`root`). */
 export interface ChannelOf {
   project: string
   intent?: string
+  root?: string
 }
 
-/** The list of `of`'s channel, opened around `at` when the address names a message. */
-export function Channel({ of, at }: { of: ChannelOf; at?: string }) {
+/** The list of `of`, opened around `at` when the address names a message; a thread's `head` above it. */
+export function Channel({ of, at, head }: { of: ChannelOf; at?: string; head?: ReactNode }) {
   const live = useLiveContext()
   const [shown, setShown] = useState<{ held?: Held; error?: unknown; made?: number }>({})
   const reads = useRef<Reads | null>(null)
   const reader = useRef<Reader | null>(null)
   useEffect(() => {
     let alive = true
-    const conversation: calls.Conversation = of.intent ? { channel: 'intent', id: of.intent } : { channel: 'project', id: of.project }
+    const conversation: calls.Conversation = of.intent ? { channel: 'intent', id: of.intent, root: of.root } : { channel: 'project', id: of.project, root: of.root }
     const r = new Reads(
       { read: way => calls.chat(conversation, way), again: () => reader.current?.poke() },
       at,
@@ -57,7 +58,7 @@ export function Channel({ of, at }: { of: ChannelOf; at?: string }) {
       live.closeView(reader.current!)
       reader.current = null
     }
-  }, [live, of.project, of.intent, at])
+  }, [live, of.project, of.intent, of.root, at])
   const agents = useAgents(of.project, of.intent)
   const { held, error, made } = shown
   const lookup = useMemo<Lookup>(() => ({ project: of.project, names: held?.names, agents: agents.byId }), [of.project, held?.names, agents.byId])
@@ -68,6 +69,7 @@ export function Channel({ of, at }: { of: ChannelOf; at?: string }) {
   // A list read anew (from the newest, after a position was refused) is drawn anew.
   return (
     <RefsContext.Provider value={lookup}>
+      {head}
       {agents.error !== undefined && <FailedRead error={agents.error} retry={agents.retry} />}
       <List key={made} held={held} at={at} older={first => void reads.current?.older(first)} onward={last => void reads.current?.onward(last)} />
     </RefsContext.Provider>
