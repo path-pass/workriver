@@ -67,11 +67,11 @@ test.afterAll(async () => t.stop())
 
 const scroller = '[data-output-list] [data-virtuoso-scroller]'
 
-/** The page signed in, at `agent`'s output in its intent's agents view, opened at its end. */
-async function output(page: Page, agent: Agent) {
+/** The page signed in, at `agent`'s output in its intent's agents view, opened at its end (`shown`: its rows, or an empty output's list). */
+async function output(page: Page, agent: Agent, shown = scroller) {
   const u = new URL(t.d.code())
   await page.goto(`${u.origin}/p/${agent.project}/i/${agent.intent}?view=agents&agent=${agent.id}${u.hash}`)
-  await expect(page.locator(scroller)).toBeVisible({ timeout: 60_000 })
+  await expect(page.locator(shown)).toBeVisible({ timeout: 60_000 })
   await settledPage(page)
 }
 
@@ -141,14 +141,16 @@ test('item 12 on the longest output: 10 s of scrolling up from its end', async (
     samples: runs.length,
     blocks_read_on_the_way: stats(runs.map(r => r.came)),
     older_pages_on_the_way: stats(runs.map(r => r.older)),
-    rows_moved: { runs: runs.length - still.length, of: runs.length, first: runs[0] && { top_at_start: runs[0].from, top_at_end: runs[0].to } },
+    runs_whose_rows_moved: runs.filter(r => r.to < r.from).length,
+    runs_that_read_older_pages: runs.filter(r => r.older > 0).length,
+    first_run: runs[0] && { top_at_start: runs[0].from, top_at_end: runs[0].to },
     longest_frame_ms: stats(runs.map(r => r.longest)),
     fewest_frames_in_1s: stats(runs.map(r => r.fewest)),
     frames_over_17_5ms: stats(runs.map(r => r.over17)),
     frames_over_25ms: stats(runs.map(r => r.over25)),
     worst: { fewest_frames_in_1s: fewest, longest_frame_ms: Math.round(longest * 10) / 10 },
     tiers: { aim: 'no dropped frame', blocking: 'never under 30 fps over any 1 s window; no frame over 100 ms' },
-    met: !fullYear ? 'not measured' : still.length > 0 ? 'not rated: rows did not move' : fewest >= 30 && longest <= 100 ? (runs.every(r => r.over25 === 0) ? 'aim (no interval over 1.5 frames)' : 'blocking') : 'missed',
+    met: !fullYear ? 'not measured' : still.length > 0 ? 'not rated: a run moved no rows or read no older page' : fewest >= 30 && longest <= 100 ? (runs.every(r => r.over25 === 0) ? 'aim (no interval over 1.5 frames)' : 'blocking') : 'missed',
   })
   test.skip(!fullYear, yearRequired)
   expect(still, 'every run moved its rows and read older pages on the way').toEqual([])
@@ -233,23 +235,25 @@ test('idle CPU on the agents view with the longest output open (decision 148, We
 test('while a reply streams: the output’s redraws per second and their cost (no tier)', async ({ page, browserName }) => {
   test.setTimeout(15 * 60_000)
   const a = await idleAgent()
-  await output(page, a)
+  // An idle agent's output may be empty until the reply comes.
+  await output(page, a, '[data-output-list]')
   const runs: { seconds: number; redraws_per_s: number; frames: number; longest_frame_ms: number; frames_over_25ms: number; long_tasks_ms: number | null; deltas_drawn: number }[] = []
   for (let k = 0; k < 3; k++) {
     const watched = page.evaluate(
       sel =>
         new Promise<(typeof runs)[number]>(ok => {
-          const list = document.querySelector<HTMLElement>(sel)!
+          // The list is read anew each time: an empty output's is replaced by its rows' once the reply comes; its parent stays.
+          const list = () => document.querySelector<HTMLElement>(sel)!
           let changed = false
-          new MutationObserver(() => (changed = true)).observe(list, { subtree: true, childList: true, characterData: true })
+          new MutationObserver(() => (changed = true)).observe(list().parentElement!, { subtree: true, childList: true, characterData: true })
           let long: number | null = null
           if (PerformanceObserver.supportedEntryTypes.includes('longtask')) {
             long = 0
             new PerformanceObserver(l => l.getEntries().forEach(e => (long! += e.duration))).observe({ type: 'longtask' })
           }
           // The words of this reply: of the text blocks that were not there when it was asked.
-          const seen = new Set([...list.querySelectorAll('[data-seq]')].map(b => b.getAttribute('data-seq')))
-          const text = () => [...list.querySelectorAll('[data-block="text"]')].filter(b => !seen.has(b.getAttribute('data-seq'))).map(b => b.textContent ?? '').join(' ')
+          const seen = new Set([...list().querySelectorAll('[data-seq]')].map(b => b.getAttribute('data-seq')))
+          const text = () => [...list().querySelectorAll('[data-block="text"]')].filter(b => !seen.has(b.getAttribute('data-seq'))).map(b => b.textContent ?? '').join(' ')
           const words = () => (text().match(/word\d+/g) ?? []).length
           const before = 0
           let first: number | null = null
