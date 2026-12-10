@@ -6,7 +6,7 @@ import type { Post } from '../api/conversation'
 import type { Message, Resolved } from '../api/types'
 import { proseSpans } from '@/content/proseSpans'
 import { namedAgents, outgoing, problem, typedNames } from './compose'
-import { Outbox, pendingId } from './outbox'
+import { Outbox, Outboxes, pendingId } from './outbox'
 
 const T = 'aaaaaaaa-0000-7000-8000-000000000001'
 const I = 'bbbbbbbb-0000-7000-8000-000000000002'
@@ -150,5 +150,38 @@ describe('the outbox', () => {
     o.add(item('b'))
     o.written([{ id: 'm9', draft: 'a' } as Message])
     expect(o.snapshot().map(p => p.draft)).toEqual(['b'])
+  })
+
+  it("asks for the browser's leave warning only while a post is held or sending; nothing is stored, nothing runs otherwise", async () => {
+    const leaving = () => {
+      const e = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(e)
+      return e.defaultPrevented
+    }
+    const added = vi.spyOn(window, 'addEventListener')
+    const removed = vi.spyOn(window, 'removeEventListener')
+    const answers: { ok: (v: unknown) => void; no: (e: unknown) => void }[] = []
+    const all = new Outboxes(() => new Promise((ok, no) => answers.push({ ok, no })))
+    const o = all.of({ project: 'p', intent: 'i' })
+    const beforeunload = (s: typeof added) => s.mock.calls.filter(c => c[0] === 'beforeunload').length
+    expect(beforeunload(added)).toBe(0)
+    expect(leaving()).toBe(false)
+    o.add(item('a'))
+    o.add(item('b'))
+    await settle()
+    expect(leaving()).toBe(true)
+    answers[0]!.no(new Unreachable())
+    answers[1]!.ok({})
+    await settle()
+    // One held, none sending: still asked.
+    expect(leaving()).toBe(true)
+    all.release()
+    await settle()
+    answers[2]!.ok({})
+    await settle()
+    expect(leaving()).toBe(false)
+    expect([beforeunload(added), beforeunload(removed)]).toEqual([1, 1])
+    expect(localStorage.length).toBe(0)
+    vi.restoreAllMocks()
   })
 })

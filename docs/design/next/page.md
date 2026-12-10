@@ -851,8 +851,8 @@ conversation stays the one that was open.
   the box later. **What is sent and not written yet is the page's**, not the channel's shown:
   leaving a place loses none of it, and it is sent again when the stream is back. A post
   held while the service cannot be reached ("not sent yet") or refused (its refusal) offers
-  the same two acts: send again, remove. Whether an unsent post survives a reload: asked of
-  the user, not built.
+  the same two acts: send again, remove. An unsent post does not survive a reload; the
+  browser's leave warning asks first (section 11).
 - **Several messages in a row** (the user's input of 2026-12-02). Sending never waits for
   an earlier message: the box is free again at once, and the user can send the next. Each
   message shows at once at the bottom with its own state line. They are handled **one per
@@ -1167,7 +1167,7 @@ on the page. The user asks the teamlead in its channel.
 | An intent with no lines yet | Flow: "the teamlead has made no line yet" |
 | Loading a view | The view's frame at once (title line, switch, input box), a quiet placeholder where the list will be; never a spinner over the page. A list keeps what it shows while it reads again |
 | Loading a page of history | A thin line at the top of the list; the anchor holds |
-| The page service cannot be reached | A bar across the top: "workriver is not reachable; trying again", the time of the last change seen. What is shown stays; input boxes keep their drafts; sending is held "not sent yet" until back; then every open view reads again. The session is still good ([services.md](services.md) 4). In the client, the client's own bar at the window's bottom also says so; the client neither replaces the page nor loads it again ([client.md](client.md) 2) |
+| The page service cannot be reached | A bar across the top: "workriver is not reachable; trying again", the time of the last change seen. What is shown stays; input boxes keep their drafts; sending is held "not sent yet" until back; then every open view reads again. **A post held or sending does not survive a reload, and nothing is stored for it; while there is one, the page asks for the browser's own leave warning (`beforeunload`), registered only then and removed when there is none** (the user, 2026-12-10, "for now"). The session is still good ([services.md](services.md) 4). In the client, the client's own bar at the window's bottom also says so; the client neither replaces the page nor loads it again ([client.md](client.md) 2) |
 | Not signed in, or the session ended | The sign-in form: the account's name and password ([services.md](services.md) 4.2) |
 | A machine cut off | On the machine's card, its intents' rows and beside each of its agents: "cut off since 14:02"; after 2 minutes with agents not closed, a row of "needs you" (7.2); its inputs "not delivered: <machine> cut off"; its reads (6.2, a diff, a raw frame) "the machine is cut off" ([services.md](services.md) 6.3, 6.4) |
 | A refusal of a write | In place, in the service's words from the dictionaries; the code kept for "copy details" |
