@@ -6,8 +6,7 @@
 //! request in the intent's channel. Whether a commit was reviewed is shown, never enforced.
 
 mod posts;
-pub mod sqlite;
-mod store;
+pub(crate) mod store;
 
 pub use posts::ChatPosts;
 pub use store::{MergeRequest, MergeResult, Outcome, RequestState, Way};
@@ -23,10 +22,10 @@ use crate::ids::{IntentId, LineId, MergeRequestId, MessageId, ProjectId, TaskId}
 use crate::projects::{Here, Model, ProjectsStore};
 use crate::work::{self, FindingState, Intent, LineState, WorkStore};
 
-/// `merges`' storage port, as a bound: every backend that implements the port, inside
-/// `merges`, has it. Its methods are not reachable through it (code.md 4.5 item 2): each
-/// takes a witness whose constructor is visible only inside `merges`, in a module no other
-/// module of the crate can name, so neither a sibling module nor another crate can make one.
+/// `merges`' storage port, as a bound: every backend that implements the port has it. Its
+/// methods are not reachable through it (code.md 4.5 item 2): each takes a witness whose
+/// constructor is visible only inside `merges`, so neither a sibling module nor another crate
+/// can make one.
 ///
 /// ```compile_fail,E0277
 /// // A generic caller holding the bound cannot make the witness a port method takes.

@@ -150,8 +150,8 @@ fn x9_a_blind_reviewer_s_card_is_in_its_review_s_thread_before_its_task_starts()
 }
 
 /// The SQLite VM steps of `f` on the view's connection.
-fn steps(v: &workriver_store::View<'_>, f: impl FnOnce()) -> u64 {
-    use workriver_store::rusqlite::ffi;
+fn steps(v: &workriver::store::View<'_>, f: impl FnOnce()) -> u64 {
+    use workriver::store::rusqlite::ffi;
     unsafe extern "C" fn tick(n: *mut std::ffi::c_void) -> std::ffi::c_int {
         unsafe { *(n as *mut u64) += 1 };
         0

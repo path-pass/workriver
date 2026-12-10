@@ -240,7 +240,7 @@ impl Sim {
         let (agent, g) = (r.agent.clone(), r.generation.expect("a close names its start"));
         // As the consumer does: a sweep for an open close accounts for its start (R8).
         let open = self.k.on(|d, u| {
-            let open = d.swept(workriver_store::Sqlite::view(u), &agent, &ThingId::parse(&t).unwrap())?;
+            let open = d.swept(workriver::store::Sqlite::view(u), &agent, &ThingId::parse(&t).unwrap())?;
             if open {
                 d.start_over(u, &agent, g)?;
             }

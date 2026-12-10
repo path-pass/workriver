@@ -3,7 +3,7 @@
 //! gives. Each takes the raw connection a test opened on the store's file.
 #![allow(dead_code)]
 
-use workriver_store::rusqlite::{Connection, OptionalExtension, params};
+use workriver::store::rusqlite::{Connection, OptionalExtension, params};
 
 /// The time the store writes, in SQL.
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";

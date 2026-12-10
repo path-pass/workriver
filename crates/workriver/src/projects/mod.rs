@@ -10,10 +10,11 @@
 //! line in a repository, whether a manager is closed) are asked of the caller as a function
 //! of the same view.
 
-pub mod sqlite;
-mod store;
+pub(crate) mod store;
 
-pub use store::{AddedBy, Machine, MachineState, Model, Project, ProjectState, ProjectsStore, Repository, RepositoryState, Size, Source, Todo, TodoState};
+pub use store::{AddedBy, Machine, MachineState, Model, Project, ProjectState, Repository, RepositoryState, Size, Source, Todo, TodoState};
+
+use store::{Own, Port};
 
 use std::path::{Path, PathBuf};
 
@@ -21,6 +22,30 @@ use workriver_unit::{Backend, Fault};
 
 use crate::access::{Action, Caller, Error, Principal, Row, Target, Who, Why, authorize};
 use crate::ids::{Fresh, IntentId, MachineId, MessageId, ProjectId, RepositoryId, TodoId};
+
+/// `projects`' storage port, as a bound: every backend that implements the port has it. Its
+/// methods are not reachable through it (code.md 4.5 item 2): each takes a witness whose
+/// constructor is visible only inside `projects`, so neither a sibling module nor another crate
+/// can make one.
+///
+/// ```compile_fail,E0277
+/// // A generic caller holding the bound cannot make the witness a port method takes.
+/// fn around<B: workriver::projects::ProjectsStore>(b: &B) {
+///     b.watch(Default::default(), Box::new(|_| {}));
+/// }
+/// ```
+///
+/// ```compile_fail
+/// // Nor can code outside implement the port: the trait with its methods has no name there.
+/// struct Elsewhere;
+/// impl workriver::projects::store::Port for Elsewhere {}
+/// ```
+pub trait ProjectsStore: Port {}
+
+impl<B: Port> ProjectsStore for B {}
+
+/// The witness every port call carries.
+const O: Own = Own(());
 
 /// What `node` tells `projects` of this machine.
 pub struct Here {
@@ -72,7 +97,7 @@ pub fn add_project<B: ProjectsStore>(b: &B, here: &Here, caller: &Caller<'_, B>,
             start_try: 0,
             machine: here.me.clone(),
         };
-        b.insert_project(unit, &project)?;
+        b.insert_project(O, unit, &project)?;
         roles.project_made(unit, &project.id, &project.machine)?;
         Ok(project.id)
     })
@@ -90,7 +115,7 @@ pub struct ProjectEdit {
 pub fn edit_project<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &ProjectId, edit: &ProjectEdit) -> Result<(), Error> {
     b.write(|unit| {
         let p = &caller.principal(B::view(unit))?;
-        let mut project = found("project", id, b.project(B::view(unit), id)?)?;
+        let mut project = found("project", id, b.project(O, B::view(unit), id)?)?;
         authorize(p, Action::ProjectEdit, &Target::project(id))?;
         if project.state == ProjectState::Archived {
             return Err(Error::Invalid(Why::new("projects.archived", format!("project {id} is archived")).with("project", &id)));
@@ -107,7 +132,7 @@ pub fn edit_project<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &Projec
             model("the teamlead", m)?;
             project.lead = m.clone();
         }
-        b.update_project(unit, &project)?;
+        b.update_project(O, unit, &project)?;
         Ok(())
     })
 }
@@ -116,13 +141,13 @@ pub fn edit_project<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &Projec
 pub fn archive_project<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &ProjectId) -> Result<(), Error> {
     b.write(|unit| {
         let p = &caller.principal(B::view(unit))?;
-        let mut project = found("project", id, b.project(B::view(unit), id)?)?;
+        let mut project = found("project", id, b.project(O, B::view(unit), id)?)?;
         authorize(p, Action::ProjectArchive, &Target::project(id))?;
         if project.state != ProjectState::Open {
             return Err(Error::Invalid(Why::new("projects.not_open", format!("project {id} is not open")).with("project", &id)));
         }
         project.state = ProjectState::Archived;
-        b.update_project(unit, &project)?;
+        b.update_project(O, unit, &project)?;
         Ok(())
     })
 }
@@ -138,13 +163,13 @@ pub fn start_manager_again<B: ProjectsStore>(
 ) -> Result<i64, Error> {
     b.write(|unit| {
         let p = &caller.principal(B::view(unit))?;
-        let mut project = found("project", id, b.project(B::view(unit), id)?)?;
+        let mut project = found("project", id, b.project(O, B::view(unit), id)?)?;
         authorize(p, Action::ProjectStartManager, &Target::project(id))?;
         if !manager_ended(B::view(unit))? {
             return Err(Error::Invalid(Why::new("projects.manager_not_ended", format!("the manager of project {id} is neither closed nor stopped")).with("project", &id)));
         }
         project.start_try += 1;
-        b.update_project(unit, &project)?;
+        b.update_project(O, unit, &project)?;
         Ok(project.start_try)
     })
 }
@@ -201,7 +226,7 @@ fn check_source<B: ProjectsStore>(b: &B, view: &B::View<'_>, source: &Source) ->
 }
 
 fn registered<B: ProjectsStore>(b: &B, view: &B::View<'_>, machine: &MachineId) -> Result<(), Error> {
-    match b.machine(view, machine)? {
+    match b.machine(O, view, machine)? {
         Some(m) if m.state == MachineState::Active => Ok(()),
         _ => Err(Error::Invalid(Why::new("projects.machine_not_registered", format!("machine {machine} is not registered")).with("machine", &machine))),
     }
@@ -214,17 +239,17 @@ pub fn add_repository<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, project: 
     b.write(|unit| {
         let p = &caller.principal(B::view(unit))?;
         let view = B::view(unit);
-        found("project", project, b.project(view, project)?)?;
+        found("project", project, b.project(O, view, project)?)?;
         authorize(p, Action::ProjectRepository, &Target::project(project))?;
         if let Some(why) = bad_name(name) {
             return Err(Error::Invalid(Why::new("projects.repository_name", format!("{name:?} cannot name a repository: {why}")).with("name", &name)));
         }
-        if b.repositories(view, project)?.iter().any(|r| r.name.eq_ignore_ascii_case(name)) {
+        if b.repositories(O, view, project)?.iter().any(|r| r.name.eq_ignore_ascii_case(name)) {
             return Err(Error::Invalid(Why::new("projects.repository_name_taken", format!("project {project} already has a repository named {name:?}, in some case")).with("name", &name)));
         }
         check_source(b, view, source)?;
         let repository = Repository { id: RepositoryId::new(), project: project.clone(), name: name.to_string(), source: source.clone(), state: RepositoryState::Active };
-        b.insert_repository(unit, &repository)?;
+        b.insert_repository(O, unit, &repository)?;
         Ok(repository.id)
     })
 }
@@ -253,12 +278,12 @@ pub fn edit_repository<B: ProjectsStore>(
     b.write(|unit| {
         let p = &caller.principal(B::view(unit))?;
         let view = B::view(unit);
-        let mut r = found("repository", id, b.repository(view, id)?)?;
+        let mut r = found("repository", id, b.repository(O, view, id)?)?;
         authorize(p, Action::ProjectRepository, &Target::project(&r.project))?;
         closable::<B>(view, &r, &open_line)?;
         check_source(b, view, source)?;
         r.source = source.clone();
-        b.update_repository(unit, &r)?;
+        b.update_repository(O, unit, &r)?;
         Ok(())
     })
 }
@@ -268,11 +293,11 @@ pub fn remove_repository<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &R
     b.write(|unit| {
         let p = &caller.principal(B::view(unit))?;
         let view = B::view(unit);
-        let mut r = found("repository", id, b.repository(view, id)?)?;
+        let mut r = found("repository", id, b.repository(O, view, id)?)?;
         authorize(p, Action::ProjectRepository, &Target::project(&r.project))?;
         closable::<B>(view, &r, &open_line)?;
         r.state = RepositoryState::Removed;
-        b.update_repository(unit, &r)?;
+        b.update_repository(O, unit, &r)?;
         Ok(())
     })
 }
@@ -325,9 +350,9 @@ pub fn add_machine<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &Machine
         authorize(p, Action::MachineRegister, &Target::none())?;
         nonempty("the machine's name", name)?;
         let machine = Machine { id: id.clone(), name: name.to_string(), state: MachineState::Active };
-        match b.machine(B::view(unit), id)? {
-            None => b.insert_machine(unit, &machine)?,
-            Some(m) if m.state == MachineState::Removed => b.update_machine(unit, &machine)?,
+        match b.machine(O, B::view(unit), id)? {
+            None => b.insert_machine(O, unit, &machine)?,
+            Some(m) if m.state == MachineState::Removed => b.update_machine(O, unit, &machine)?,
             Some(_) => return Err(Error::Invalid(Why::new("projects.machine_registered", format!("machine {id} is registered already")).with("machine", &id))),
         }
         Ok(())
@@ -338,13 +363,13 @@ pub fn add_machine<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &Machine
 pub fn remove_machine<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &MachineId) -> Result<(), Error> {
     b.write(|unit| {
         let p = &caller.principal(B::view(unit))?;
-        let mut m = found("machine", id, b.machine(B::view(unit), id)?)?;
+        let mut m = found("machine", id, b.machine(O, B::view(unit), id)?)?;
         authorize(p, Action::MachineRegister, &Target::none())?;
         if m.state != MachineState::Active {
             return Err(Error::Invalid(Why::new("projects.machine_removed", format!("machine {id} is removed")).with("machine", &id)));
         }
         m.state = MachineState::Removed;
-        b.update_machine(unit, &m)?;
+        b.update_machine(O, unit, &m)?;
         Ok(())
     })
 }
@@ -399,12 +424,12 @@ fn after_last(last: Option<i64>, what: &str) -> Result<i64, Error> {
 
 /// A to-do's place at the end of its project's open to-dos.
 fn at_the_end<B: ProjectsStore>(b: &B, view: &B::View<'_>, project: &ProjectId) -> Result<i64, Error> {
-    after_last(b.last_open_rank(view, project)?, "the to-dos' rank")
+    after_last(b.last_open_rank(O, view, project)?, "the to-dos' rank")
 }
 
 /// W18's and W18a's state that every to-do write shares: the project open.
 fn project_open<B: ProjectsStore>(b: &B, view: &B::View<'_>, row: &Row, project: &ProjectId) -> Result<(), Error> {
-    let proj = found("project", project, b.project(view, project)?)?;
+    let proj = found("project", project, b.project(O, view, project)?)?;
     if proj.state != ProjectState::Open {
         return Err(Error::Invalid(Why::new("projects.not_open", format!("{row}: project {project} is not open")).with("row", row.id).with("project", &project)));
     }
@@ -432,7 +457,7 @@ pub fn add_todo<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, project: &Proje
     b.write(|unit| {
         let view = B::view(unit);
         let p = &caller.principal(view)?;
-        found("project", project, b.project(view, project)?)?;
+        found("project", project, b.project(O, view, project)?)?;
         let row = authorize(p, Action::TodoWrite, &Target::project(project))?;
         project_open(b, view, row, project)?;
         nonempty("the title", &new.title)?;
@@ -450,7 +475,7 @@ pub fn add_todo<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, project: &Proje
             created_at: String::new(),
             updated_at: String::new(),
         };
-        b.insert_todo(unit, &todo)?;
+        b.insert_todo(O, unit, &todo)?;
         Ok(todo.id)
     })
 }
@@ -461,11 +486,11 @@ fn todo_write<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &TodoId, f: i
     b.write(|unit| {
         let view = B::view(unit);
         let p = &caller.principal(view)?;
-        let mut todo = found("to-do", id, b.todo(view, id)?)?;
+        let mut todo = found("to-do", id, b.todo(O, view, id)?)?;
         let row = authorize(p, Action::TodoWrite, &Target::project(&todo.project))?;
         project_open(b, view, row, &todo.project)?;
         f(view, row, &mut todo)?;
-        b.update_todo(unit, &todo)?;
+        b.update_todo(O, unit, &todo)?;
         Ok(())
     })
 }
@@ -553,7 +578,7 @@ pub fn start_todo<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &TodoId, 
     b.write(|unit| {
         let view = B::view(unit);
         let p = &caller.principal(view)?;
-        let mut todo = found("to-do", id, b.todo(view, id)?)?;
+        let mut todo = found("to-do", id, b.todo(O, view, id)?)?;
         let row = authorize(p, Action::TodoStart, &Target::project(&todo.project))?;
         in_state(row, &todo, TodoState::Open)?;
         project_open(b, view, row, &todo.project)?;
@@ -564,7 +589,7 @@ pub fn start_todo<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &TodoId, 
         let (intent, no) = starts.draft(unit, &todo.project, &todo.title, &todo.text, todo.size)?;
         todo.state = TodoState::Started;
         todo.intent = Some(intent.clone());
-        b.update_todo(unit, &todo)?;
+        b.update_todo(O, unit, &todo)?;
         let text = format!("{who} started the to-do \u{201c}{}\u{201d} as intent {no}.", todo.title);
         let card = starts.card(unit, &todo.project, &todo.id, &text)?;
         Ok(Started { intent, no, card })
@@ -595,13 +620,13 @@ impl From<Project> for ProjectView {
 /// R1, the projects of the sidebar: the open projects. The user only.
 pub fn open_projects<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Caller<'_, B>) -> Result<Vec<ProjectView>, Error> {
     authorize(&caller.principal(view)?, Action::ReadSidebar, &Target::none())?;
-    Ok(b.open_projects(view)?.into_iter().map(ProjectView::from).collect())
+    Ok(b.open_projects(O, view)?.into_iter().map(ProjectView::from).collect())
 }
 
 /// R2 a project: the user; its manager.
 pub fn show_project<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Caller<'_, B>, id: &ProjectId) -> Result<ProjectView, Error> {
     let p = caller.principal(view)?;
-    let project = found("project", id, b.project(view, id)?)?;
+    let project = found("project", id, b.project(O, view, id)?)?;
     authorize(&p, Action::ReadProject, &Target::project(id))?;
     Ok(project.into())
 }
@@ -610,27 +635,27 @@ pub fn show_project<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Caller
 /// of it.
 pub fn repositories<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Caller<'_, B>, project: &ProjectId) -> Result<Vec<Repository>, Error> {
     let p = caller.principal(view)?;
-    found("project", project, b.project(view, project)?)?;
+    found("project", project, b.project(O, view, project)?)?;
     authorize(&p, Action::ReadRepositories, &Target::project(project))?;
-    Ok(b.repositories(view, project)?)
+    Ok(b.repositories(O, view, project)?)
 }
 
 /// R3, its machines part: every registered machine (the harness rows are `agents`').
 pub fn machines<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Caller<'_, B>) -> Result<Vec<Machine>, Error> {
     authorize(&caller.principal(view)?, Action::ReadMachines, &Target::none())?;
-    Ok(b.machines(view)?)
+    Ok(b.machines(O, view)?)
 }
 
 /// R3 one machine (a write's receipt reads only the row it wrote).
 pub fn show_machine<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Caller<'_, B>, id: &MachineId) -> Result<Machine, Error> {
     authorize(&caller.principal(view)?, Action::ReadMachines, &Target::none())?;
-    found("machine", id, b.machine(view, id)?)
+    found("machine", id, b.machine(O, view, id)?)
 }
 
 /// R21's readers: the user; the project's manager.
 fn todos_of<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Caller<'_, B>, project: &ProjectId) -> Result<(), Error> {
     let p = caller.principal(view)?;
-    found("project", project, b.project(view, project)?)?;
+    found("project", project, b.project(O, view, project)?)?;
     authorize(&p, Action::ReadTodos, &Target::project(project))?;
     Ok(())
 }
@@ -646,19 +671,19 @@ pub struct OpenTodos {
 /// archived ones; the user; its manager.
 pub fn open_todos<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Caller<'_, B>, project: &ProjectId) -> Result<OpenTodos, Error> {
     todos_of(b, view, caller, project)?;
-    Ok(OpenTodos { items: b.open_todos(view, project)?, archived: b.archived_count(view, project)? })
+    Ok(OpenTodos { items: b.open_todos(O, view, project)?, archived: b.archived_count(O, view, project)? })
 }
 
 /// R21 a project's `archived` to-dos, newest first (decision 135); the user; its manager.
 pub fn archived_todos<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Caller<'_, B>, project: &ProjectId) -> Result<Vec<Todo>, Error> {
     todos_of(b, view, caller, project)?;
-    Ok(b.archived_todos(view, project)?)
+    Ok(b.archived_todos(O, view, project)?)
 }
 
 /// R21 one to-do, in any state; the user; its project's manager.
 pub fn show_todo<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Caller<'_, B>, id: &TodoId) -> Result<Todo, Error> {
     let p = caller.principal(view)?;
-    let todo = found("to-do", id, b.todo(view, id)?)?;
+    let todo = found("to-do", id, b.todo(O, view, id)?)?;
     authorize(&p, Action::ReadTodos, &Target::project(&todo.project))?;
     Ok(todo)
 }
@@ -667,22 +692,28 @@ pub fn show_todo<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Caller<'_
 
 /// A project, for a module that has authorized its own row.
 pub fn project<B: ProjectsStore>(b: &B, view: &B::View<'_>, id: &ProjectId) -> Result<Option<Project>, Fault> {
-    b.project(view, id)
+    b.project(O, view, id)
 }
 
 /// The open projects, for a module that has authorized its own row (`agents`' X12).
 pub fn open_projects_here<B: ProjectsStore>(b: &B, view: &B::View<'_>) -> Result<Vec<Project>, Fault> {
-    b.open_projects(view)
+    b.open_projects(O, view)
 }
 
 /// A repository, for a module that has authorized its own row (`line add` checks it is
 /// active and, for a local path, on this machine).
 pub fn repository<B: ProjectsStore>(b: &B, view: &B::View<'_>, id: &RepositoryId) -> Result<Option<Repository>, Fault> {
-    b.repository(view, id)
+    b.repository(O, view, id)
 }
 
 /// A machine, for a module that has authorized its own row (`intent delegate` checks it is
 /// registered and active).
 pub fn machine<B: ProjectsStore>(b: &B, view: &B::View<'_>, id: &MachineId) -> Result<Option<Machine>, Fault> {
-    b.machine(view, id)
+    b.machine(O, view, id)
+}
+
+/// Calls `f` after every committed change to `projects`' records, outside the unit: `node`
+/// connects the reactions and the page service once.
+pub fn watch<B: ProjectsStore>(b: &B, f: Box<dyn Fn() + Send + Sync>) {
+    b.watch(O, f)
 }

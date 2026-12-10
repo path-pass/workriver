@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use workriver_store::Sqlite;
+use crate::store::Sqlite;
 use workriver_unit::Backend;
 
 use crate::access::{Caller, Error};

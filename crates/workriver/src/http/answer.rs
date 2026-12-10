@@ -12,7 +12,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use serde_json::{Map, Value, json};
-use workriver_store::Sqlite;
+use crate::store::Sqlite;
 use workriver_unit::{Fault, FaultKind};
 
 use super::Entry;

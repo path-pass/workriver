@@ -482,7 +482,7 @@ impl There {
         There { here: workriver::projects::Here { me }, data: tempfile::TempDir::new().unwrap() }
     }
 
-    fn ag<'a>(&'a self, t: &'a T) -> agents::Agents<'a, workriver_store::Sqlite> {
+    fn ag<'a>(&'a self, t: &'a T) -> agents::Agents<'a, workriver::store::Sqlite> {
         agents::Agents { here: &self.here, data: self.data.path(), ..t.ag() }
     }
 
@@ -1630,8 +1630,8 @@ fn an_entry_is_taken_from_the_bound_connection_whatever_start_made_it() {
 /// with no wildcard, so a report kind added does not compile until it is asserted here.
 /// The state of `x`'s request `request` as `approval` holds it, and how it settled.
 fn approval(t: &T, request: u64) -> Option<(String, Option<String>)> {
-    use workriver_store::rusqlite::OptionalExtension;
-    t.k.w.n.raw().query_row("SELECT state, settled_how FROM approval WHERE agent_id = ?1 AND request = ?2", workriver_store::rusqlite::params![t.x().as_str(), request as i64], |r| Ok((r.get(0)?, r.get(1)?))).optional().unwrap()
+    use workriver::store::rusqlite::OptionalExtension;
+    t.k.w.n.raw().query_row("SELECT state, settled_how FROM approval WHERE agent_id = ?1 AND request = ?2", workriver::store::rusqlite::params![t.x().as_str(), request as i64], |r| Ok((r.get(0)?, r.get(1)?))).optional().unwrap()
 }
 
 #[test]

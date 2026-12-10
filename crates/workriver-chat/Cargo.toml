@@ -8,11 +8,3 @@ license.workspace = true
 
 [dependencies]
 workriver-unit.workspace = true
-# Named only by the module `sqlite`, the port's adapter for the SQLite backend.
-workriver-store.workspace = true
-
-[dev-dependencies]
-tempfile = "3"
-# The seeded generator of the randomized catching-up test (already in the lock file through
-# tempfile; the workspace's choice for seeded tests).
-fastrand = "2.5.0"

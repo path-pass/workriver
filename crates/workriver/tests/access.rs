@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use node::*;
 use workriver::access::chat::{self, Addressee, Channel, Place, PlaceFacts, Places, Quiet, Recipient, Routed, Scope};
-use workriver::access::{self, AccessChanged, AccessStore, AgentRow, BlindTask, Bound, Caller, Connection, End, Error, Principal, Role, Sight, Standing, Thing, Who};
+use workriver::access::{self, AccessChanged, AgentRow, BlindTask, Bound, Caller, Connection, End, Error, Principal, Role, Sight, Standing, Thing, Who};
 use workriver::ids::{AgentId, Fresh, IntentId, ProjectId, TaskId};
 use workriver_unit::Backend;
 
@@ -38,7 +38,7 @@ fn tokens_are_local_records_and_are_noticed() {
     let n = Node::new(A);
     let seen = Arc::new(Mutex::new(Vec::new()));
     let s = Arc::clone(&seen);
-    n.b.watch(Box::new(move |c: AccessChanged| s.lock().unwrap().push(c)));
+    access::watch(n.b, Box::new(move |c: AccessChanged| s.lock().unwrap().push(c)));
     access::standing(n.b, Standing::User).unwrap();
     n.agent_token(&agent(Role::Worker, &ProjectId::new(), Some(&IntentId::new()), &n.me));
     assert_eq!(*seen.lock().unwrap(), vec![AccessChanged { tokens: true }; 2]);

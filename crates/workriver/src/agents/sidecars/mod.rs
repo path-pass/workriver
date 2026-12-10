@@ -16,7 +16,7 @@
 //! removed and renamed inside an instance directory, `launch.json` and `sidecar.log`,
 //! `files.rs`'s; the list's one read of the table, `processes.rs`'s; the agent's lock, its
 //! one waiter and the executions in their turn, `hand.rs`'s (rule B); a sweep, `sweep.rs`'s;
-//! the record of the executions, `<data>/agents/machine.sqlite`, `record.rs`'s.
+//! the record of the executions, `<data>/agents/machine.sqlite`, the store's `machine`.
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -47,7 +47,6 @@ mod connection;
 mod files;
 mod hand;
 mod processes;
-mod record;
 #[cfg(all(test, feature = "stand-in"))]
 mod sweep_tests;
 mod sweep;
