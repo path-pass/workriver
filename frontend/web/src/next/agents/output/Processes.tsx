@@ -13,7 +13,7 @@ import { FailedRead, Placeholder } from '../../app/frames'
 import { TONE } from '../../app/roles'
 import { ActDialog } from '../../projects/forms'
 import { useAgentsText } from '../text'
-import { visible } from './text'
+import { visible } from '@/content/visible'
 
 export function Processes({ agent }: { agent: Agent }) {
   const { t } = useAgentsText()

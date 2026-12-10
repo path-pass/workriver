@@ -12,7 +12,8 @@ import { useMinute } from '../../lib/clock'
 import { useAgentsText, useSince } from '../text'
 import { promptMessage, type Block, type OwnRow } from './blocks'
 import { Diff } from './Diff'
-import { Folded, Plain, Prose, useBytes, visible } from './text'
+import { visible } from '@/content/visible'
+import { Folded, Plain, Prose, useBytes } from './text'
 
 type Read = Extract<OutputItem, { body: Record<string, unknown> }>
 
@@ -98,8 +99,12 @@ function One({ row, onMessage }: { row: OwnRow; onMessage: (message: string) => 
     case 'usable':
       return quiet(t('out.usable'))
     case 'notice':
-      // Amber where its level says so (a warning, an error).
-      return quiet(shownText(b.text), b.level === 'warning' || b.level === 'error' ? TONE.amber : undefined)
+      // Plain text, folded as any other; amber where its level says so (a warning, an error).
+      return (
+        <div className={b.level === 'warning' || b.level === 'error' ? TONE.amber : 'text-ink-2'}>
+          <Plain text={str(b.text)} />
+        </div>
+      )
     case 'compacted':
       return quiet(t('out.compacted'))
     case 'stopped':

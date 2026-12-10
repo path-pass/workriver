@@ -225,6 +225,12 @@ export type OutputKind =
   | 'launch' | 'state' | 'prompt' | 'message' | 'delta' | 'reasoning' | 'tool' | 'request' | 'settled' | 'turn'
   | 'unusable' | 'usable' | 'notice' | 'compacted' | 'stopped' | 'closed' | 'other' | 'frame'
 
+/**
+ * What a `delta` row's text is a piece of (sidecar.md 4.3 `of`): our own record, these four and
+ * no other. Each producer's test reads this line (the sidecar crate's `testing::page_delta_of`).
+ */
+export type DeltaOf = 'message' | 'reasoning' | 'input' | 'output'
+
 /** One row of an agent's output (sidecar.md 4.3), or what stands for one that is too large or cannot be read. */
 export type OutputItem =
   | { seq: number; generation: number; turn: number | null; kind: OutputKind; at: string; body: Record<string, unknown>; raw?: string }

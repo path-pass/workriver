@@ -470,6 +470,9 @@ fn three_blocks_of_one_message_are_three_items() {
     assert_eq!(text, "reading");
     // Each says what its text is a piece of (4.3): the thinking's, the text's, the tool use's input.
     let of: std::collections::BTreeSet<(String, String)> = deltas.iter().map(|r| (r.body["item"].as_str().unwrap().to_owned(), r.body["of"].as_str().unwrap_or_default().to_owned())).collect();
+    // Each of the page's type, whose reader fails at once on any other.
+    let page = workriver_sidecar::testing::page_delta_of();
+    assert!(of.iter().all(|(_, o)| page.contains(o)), "{of:?} against the page's DeltaOf {page:?}");
     assert_eq!(of.into_iter().collect::<Vec<_>>(), [("msg_3:0".into(), "reasoning".into()), ("msg_3:1".into(), "message".into()), ("msg_3:2".into(), "input".into())]);
     assert!(deltas.iter().all(|r| r.raw.is_none()), "a delta keeps no frame");
     assert!(!x.frames().iter().any(|f| f["event"]["type"] == "content_block_delta"));

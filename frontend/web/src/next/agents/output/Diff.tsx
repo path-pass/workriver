@@ -8,13 +8,15 @@
 import { memo, useEffect, useState } from 'react'
 import type { DiffFile } from 'diff2html/lib/types'
 import { cn } from '@/lib/utils'
-import { LARGE, Plain, visible } from './text'
+import { visible } from '@/content/visible'
+import { LARGE, Plain } from './text'
 
 const TINT = { insert: 'bg-[var(--add-row)]', delete: 'bg-[var(--del-row)]', context: '' } as const
 const MARK_TONE = { insert: 'text-[color:var(--add)]', delete: 'text-[color:var(--del)]', context: 'text-ink-2' } as const
 
-/** A file's name: its new name, its old one when it was deleted, both when it was moved. */
-const nameOf = (f: DiffFile) => (f.isRename ? `${f.oldName} → ${f.newName}` : f.newName === '/dev/null' ? f.oldName : f.newName)
+/** A file's name: both when they differ and neither is /dev/null (a move), else the one that is not. */
+const nameOf = ({ oldName, newName }: DiffFile) =>
+  oldName === '/dev/null' ? newName : newName === '/dev/null' || newName === oldName ? oldName : `${oldName} → ${newName}`
 
 export const Diff = memo(function Diff({ text }: { text: string }) {
   const large = text.length > LARGE

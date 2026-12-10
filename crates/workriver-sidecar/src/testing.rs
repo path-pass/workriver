@@ -230,6 +230,35 @@ pub mod fake {
             }]
         }
     }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// Every `delta` row the fake harness's adapter writes, one by one or joined, says an
+        /// `of` of the page's type (`page_delta_of`). Red: an `of` the page does not draw.
+        #[test]
+        fn its_deltas_are_of_the_page_s_type() {
+            let lines = [json!({"t": "delta", "text": "a"}), json!({"t": "delta", "text": "b"}), json!({"t": "mixed"}), json!({"t": "say", "text": "c"}), json!({"t": "delta", "text": "d"})];
+            let mut written = Vec::new();
+            for mut f in [Fake::default(), Fake::joining()] {
+                let mut out = Out::default();
+                for l in &lines {
+                    written.extend(f.read(&line(l.clone()), &mut out));
+                }
+                written.extend(f.flush(&mut out));
+            }
+            let of: Vec<Value> = written.into_iter().filter_map(|f| match f {
+                Fact::Output(e) if e.kind == "delta" => Some(e.body["of"].clone()),
+                _ => None,
+            }).collect();
+            assert!(of.len() >= 6, "{of:?}");
+            let page = crate::testing::page_delta_of();
+            for o in of {
+                assert!(o.as_str().is_some_and(|o| page.contains(o)), "{o} is not of the page's DeltaOf {page:?}");
+            }
+        }
+    }
 }
 
 
@@ -242,6 +271,17 @@ use crate::launch::Launch;
 use crate::protocol::{Added, Choice, CloseOutcome, Entry, EntryResult, EntryState, FromDaemon, Given, Hello, Live, Pending, Process, Settled, ToDaemon, TurnHow, Why};
 
 pub const AGENT: &str = "a7";
+
+/// What a `delta` row's `of` may be: the page's type `DeltaOf` (frontend/web/src/next/api/types.ts),
+/// read from its source, so each producer's test (both adapters, the fake harness, the seed)
+/// pins what it writes to what the page draws, which fails at once on any other.
+pub fn page_delta_of() -> std::collections::BTreeSet<String> {
+    const TYPES: &str = include_str!("../../../frontend/web/src/next/api/types.ts");
+    let line = TYPES.lines().find_map(|l| l.strip_prefix("export type DeltaOf = ")).expect("the page's types name DeltaOf on one line");
+    let of: std::collections::BTreeSet<String> = line.split('|').map(|v| v.trim().trim_matches('\'').to_owned()).collect();
+    assert!(!of.is_empty() && of.iter().all(|v| !v.is_empty() && v.chars().all(|c| c.is_ascii_lowercase())), "DeltaOf as the page writes it: {line}");
+    of
+}
 
 /// The one way a test signals a process that is not its own child: one it can neither reach
 /// through a child handle nor stop through a channel of its own (the present system's hosted

@@ -1049,6 +1049,9 @@ fn t9_a_delta_names_the_kind_of_its_item() {
     let got: Vec<(String, String)> = l.rows("delta").iter().map(|r| (r.body["item"].as_str().unwrap_or_default().to_owned(), r.body["of"].as_str().unwrap_or_default().to_owned())).collect();
     let want: Vec<(String, String)> = deltas.iter().map(|(_, id, of)| ((*id).to_owned(), (*of).to_owned())).collect();
     assert_eq!(got, want);
+    // Each `of` is of the page's type, whose reader fails at once on any other.
+    let page = workriver_sidecar::testing::page_delta_of();
+    assert!(got.iter().all(|(_, of)| page.contains(of)), "{got:?} against the page's DeltaOf {page:?}");
 }
 
 /// T9 (Lines; a file change's item as Codex's schema has it: each change its `path`, `kind` and

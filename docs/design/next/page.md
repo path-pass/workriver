@@ -646,7 +646,7 @@ the message's own place are how it shows.
   | Row kind | Drawn as |
   |---|---|
   | `prompt` | "prompt", its text folded to its first lines, and the message it came from (a link) |
-  | `message`, `delta` | The agent's text as Markdown, as it wrote it: a full id stays a full id, never a chip (section 3.4: the output is the record); deltas of one item joined into one growing block. A delta joins the block, and the part of it, its text is a piece of ([sidecar.md](sidecar.md) 4.3, `of`): a message's, a reasoning's (folded), a tool's output or a tool's input (plain; a tool's input as it streams until its started row gives it whole). An item is the harness's name and is not taken to be unique beyond its turn: a block is one item of one turn of one start |
+  | `message`, `delta` | The agent's text as Markdown, as it wrote it: a full id stays a full id, never a chip (section 3.4: the output is the record); deltas of one item joined into one growing block. A delta joins the block, and the part of it, its text is a piece of ([sidecar.md](sidecar.md) 4.3, `of`): a message's, a reasoning's (folded), a tool's output or a tool's input (plain; a tool's input as it streams until its started row gives it whole). An item is the harness's name and is not taken to be unique beyond its turn: a block is one item of one turn of one start. `of` is our own record, one of four (the page's `DeltaOf`); a delta of none or of another fails at once, and each producer's test (both adapters, the fake harness, the seed) reads the page's type |
   | `reasoning` | "thinking", folded, its deltas joined |
   | `tool` | One block per item: its kind (command, file, MCP, web, other), its title, `started` → `completed` with the exit code; its input (a command line as the harness gives it; any input that is not a text as its JSON text); the output folded to 12 lines with "show all", as it streams until its end gives it whole (an output that is not a text as its JSON text); a file change's diff by diff2html, or as raw text when it cannot be drawn (the user's decision of 2026-11-29); a running command: "running for 2 min" ("less than a minute" under one), counted on the page's one minute clock (the manager's decision D: no seconds timer); one whose turn ended without its end: "its end was not reported" |
   | `request`, `settled` | One line: the request's kind and summary, its state, a link to its card in the conversation (**as built, P5**: no link yet, the manager's decision 3) |
@@ -664,20 +664,25 @@ the message's own place are how it shows.
   row has none (decision 99); a row of the sidecar's own (`launch`, `state`) has none either,
   and says so.
 - **Every text of a row is the harness's and is drawn as text, never as markup** (the
-  manager's decision C): an agent's `message` and `delta` text is Markdown with raw HTML shown
-  as its text, no image fetched (its alt text and its address instead), no diagram drawn, no
-  chip, links opened apart (`noopener`); a link to the page itself (a footnote's) or to an
-  address the Markdown refuses (`javascript:`, `data:` and the like) is drawn as its text;
-  every other text is plain and preformatted. In every text a row gives (a notice, a tool's
+  manager's decision C): an agent's `message` and `delta` text is Markdown, drawn by the page's
+  one renderer (`content/Markdown.tsx`, with the conversation's links, images and text rules)
+  as written: raw HTML shown as its text and no diagram drawn are its only two differences
+  (`asWritten`); no chip; no image fetched (a link to its address, named by its alt text);
+  links by the one rule: a link to the page itself (a footnote's) or to an address the
+  Markdown refuses (`javascript:`, `data:` and the like) is drawn as its text, workriver's own
+  open in place, the others apart (`noopener`). Every other text is plain and preformatted,
+  a notice too, folded as any. In every text a row gives (a notice, a tool's
   title, a request's summary, a stop's reason, the launch's fields, a process's command line),
   a C0 control character (a terminal's escape) but tab and newline, and DEL, is drawn as its
   visible symbol (␛), and a direction-format character (Bidi_Control) as its code point
-  (`⟨U+202E⟩`, as [security.md](../../security.md) shows them). A code of the harness's the
+  (`⟨U+202E⟩`, as [security.md](../../security.md) shows them); in Markdown, on the text the
+  parse decoded (`&#x202E;` too), by the one renderer, so a conversation's message is drawn
+  so as well. A code of the harness's the
   dictionaries do not know (a tool's kind, how a turn ended) is drawn as the code.
 - **What one row costs is bounded**: a text is drawn again only when it changed; a folded
   text shows at most 12 lines (a tool's output) and 2,000 characters; **a text or a diff over
-  50,000 characters** is shown folded as plain text with its size and "show all", whatever
-  its kind. A diff names each file above its hunks, as text drawn by the page.
+  50,000 characters** (a notice's too) is shown folded as plain text with its size and "show all", whatever
+  its kind. A diff names each file above its hunks, as text drawn by the page: a moved one by both its names (when they differ and neither is `/dev/null`).
 - **As built (P5)**: the output is read by the page's one protocol (rule 4): the last rows
   when the view opens, `older` when the list nears its top, and on the output notice the
   reader catches up from the position held, page after page until no `newer`; a page with

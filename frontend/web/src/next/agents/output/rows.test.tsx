@@ -3,13 +3,15 @@
 // drawn as its symbol, a Markdown image fetches nothing.
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import '@/i18n'
 import '@/i18n/next'
+import MarkdownView from '@/content/Markdown'
 import type { OutputItem, OutputKind } from '../../api/types'
 import { blocks, promptMessage } from './blocks'
 import { BlockRow } from './Rows'
-import { FOLD_CHARS, LARGE, visible } from './text'
+import { visible } from '@/content/visible'
+import { FOLD_CHARS, LARGE, Prose } from './text'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -104,6 +106,10 @@ describe('blocks (5.3: one block per item of a turn)', () => {
     expect(b.map(x => x.kind)).toEqual(['unreadable', 'large'])
   })
 
+  it("a delta's `of` is one of four, our own record: an absent or unknown one fails at once, never drawn as a message", () => {
+    for (const body of [{ item: 'm', text: '# probe' }, { item: 'm', of: 'bogus', text: '# probe' }]) expect(() => blocks([row('delta', body)])).toThrow()
+  })
+
   it('names the message a prompt came from by its delivery', () => {
     expect(promptMessage('prompt:m42/agent:a1')).toBe('m42')
     expect(promptMessage('settle:3')).toBeNull()
@@ -112,6 +118,15 @@ describe('blocks (5.3: one block per item of a turn)', () => {
 
 describe('the harness text drawn as text', () => {
   let root: Root, host: HTMLDivElement
+  // The one Markdown renderer is loaded when a text is first shown, as on the page: loaded once
+  // here, so each case draws its Markdown at once.
+  beforeAll(async () => {
+    const at = document.createElement('div')
+    const r = createRoot(at)
+    act(() => r.render(<Prose text="**x**" />))
+    await vi.waitFor(() => expect(at.querySelector('.md strong')).not.toBeNull(), { timeout: 30_000 })
+    act(() => r.unmount())
+  })
   beforeEach(() => {
     host = document.createElement('div')
     document.body.append(host)
@@ -162,6 +177,39 @@ describe('the harness text drawn as text', () => {
     expect(host.querySelector('[data-plain]')!.textContent!.length).toBe(LARGE + 8)
   })
 
+  it("an agent's links are the conversation's: the one rule of content/'s renderer, nothing of its own", () => {
+    const text = '[r](/relative) [p](//example.invalid) [i](irc://example.invalid) [m](mailto:a@b.com) [w](/u1/3) http://127.0.0.1:8000/u1/3 [h](https://example.invalid/)'
+    const links = (root: ParentNode) => [...root.querySelectorAll('a')].map(a => [a.getAttribute('href'), a.getAttribute('target'), a.getAttribute('rel'), a.textContent])
+    draw([row('message', codex.message('msg_1', text))])
+    const one = document.createElement('div')
+    const shared = createRoot(one)
+    act(() => shared.render(<MarkdownView text={text} />))
+    expect(links(host.querySelector('[data-prose]')!)).toEqual(links(one))
+    act(() => shared.unmount())
+  })
+
+  it('draws a character reference the Markdown decoded with its controls visible: left&#x202E;right never reorders', () => {
+    draw([row('message', codex.message('msg_1', 'left&#x202E;right and \u001b[2J'))])
+    const shown = host.querySelector('[data-prose]')!.textContent!
+    expect(shown).not.toMatch(/[\u001b\u202e]/)
+    expect(shown).toContain('left⟨U+202E⟩right and ␛[2J')
+  })
+
+  it('a notice is folded as any plain text: one of 1 MiB on one line is not in the page whole', () => {
+    draw([row('notice', { text: 'n'.repeat(1 << 20), level: 'warning' })])
+    expect(host.textContent!.length).toBeLessThan(FOLD_CHARS + 100)
+    expect(host.querySelector('[data-plain]')!.textContent!.length).toBe(FOLD_CHARS)
+    expect(host.textContent).toMatch(/show all \(1 MB\)/)
+  })
+
+  it("a moved file's hunks are under both its names; an added or a deleted one's under its one", async () => {
+    // As the Codex adapter writes a move (its items.rs `unified`), then an add and a delete.
+    const diff = '--- a/src/b.rs\n+++ b/src/c.rs\n@@ -1 +1 @@\n-a\n+b\n--- /dev/null\n+++ b/src/d.rs\n@@ -0,0 +1,1 @@\n+d\n--- a/src/e.rs\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-e\n'
+    await act(async () => root.render(<>{blocks([row('tool', { item: 'f', tool: 'file', phase: 'completed', title: 'src/b.rs, src/c.rs', diff })]).map(b => <BlockRow key={b.from} b={b} agent="a1" onMessage={() => {}} />)}</>))
+    await act(() => new Promise(r => setTimeout(r, 50)))
+    expect([...host.querySelectorAll('[data-diff-file]')].map(x => x.textContent)).toEqual(['src/b.rs → src/c.rs', 'src/d.rs', 'src/e.rs'])
+  })
+
   it("an agent's Markdown is parsed again only when its text changed", () => {
     const m = row('message', codex.message('msg_1', '**a**'))
     const n0 = parsed.n
@@ -205,8 +253,11 @@ describe('the harness text drawn as text', () => {
     expect(md.querySelector('b, script, img')).toBeNull()
     expect(md.textContent).toContain('<b>raw</b>')
     expect(md.textContent).toContain('<script>window.ran=1</script>')
-    expect(md.querySelector('[data-image]')?.textContent).toBe('![cat](http://example.invalid/cat.png)')
-    expect(md.querySelector('a')?.getAttribute('rel')).toBe('noopener noreferrer')
+    // The one renderer's image: a link to where it points, named by its alt text, never fetched.
+    const image = md.querySelector('a[href="http://example.invalid/cat.png"]')
+    expect(image?.textContent).toBe('Image: cat')
+    expect(image?.getAttribute('rel')).toBe('noopener noreferrer')
+    expect(md.querySelector('a[href="http://example.invalid/"]')?.getAttribute('rel')).toBe('noopener noreferrer')
     expect(md.textContent).toContain('␛[0m')
     expect((window as { ran?: number }).ran).toBeUndefined()
     expect(fetched).not.toHaveBeenCalled()

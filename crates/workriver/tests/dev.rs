@@ -1163,6 +1163,31 @@ fn the_demo_has_inputs_of_every_kind() {
     assert_eq!(n(&format!("SELECT COUNT(*) FROM sweep WHERE progress = 'accepted' AND machine_id = '{first}'")), 0);
 }
 
+/// Every `delta` row the seed writes says an `of` of the page's type
+/// (`workriver_sidecar::testing::page_delta_of`), whose reader fails at once on any other.
+/// Red: an `of` the page does not draw, or none.
+#[test]
+fn the_seed_s_deltas_are_of_the_page_s_type() {
+    let tmp = TempDir::new().unwrap();
+    let data = tmp.path().join("demo");
+    seed(&data, "demo", 1);
+    let page = workriver_sidecar::testing::page_delta_of();
+    let mut seen = 0;
+    for e in std::fs::read_dir(data.join("agents")).unwrap() {
+        let at = e.unwrap().path();
+        if !node::procs::instance(&at) {
+            continue;
+        }
+        let c = rusqlite::Connection::open_with_flags(at.join("output.sqlite"), OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let of: Vec<Option<String>> = c.prepare("SELECT json_extract(body, '$.of') FROM event WHERE kind = 'delta'").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+        for o in of {
+            assert!(o.as_ref().is_some_and(|o| page.contains(o)), "{o:?} in {} is not of the page's DeltaOf {page:?}", at.display());
+            seen += 1;
+        }
+    }
+    assert!(seen > 0, "the demo streams messages");
+}
+
 /// The demo's attachments, for the page (page.md 21.3, A5b): posts with files in project and
 /// intent channels, of each kind the page shows, one or two files a post, none with a
 /// delivery; each file 1 to 50 KiB, on disk under the hash of its bytes, and no

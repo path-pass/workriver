@@ -5,7 +5,7 @@
 // its text is a piece of (sidecar.md 4.3: `of`). An item is the harness's own name, never taken to be unique beyond its
 // turn: a block is one item of one turn of one start. `frame` rows are not drawn. A row too
 // large for a page, or one that cannot be read, is a block of its own.
-import type { OutputItem, OutputKind } from '../../api/types'
+import type { DeltaOf, OutputItem, OutputKind } from '../../api/types'
 
 type Read = Extract<OutputItem, { body: Record<string, unknown> }>
 type Large = Extract<OutputItem, { large: unknown }>
@@ -72,9 +72,21 @@ export function blocks(items: OutputItem[]): Block[] {
         continue
       case 'delta': {
         // A delta adds what came since; it has no frame of its own (decision 99).
-        if (x.body.of === 'input' || x.body.of === 'output') tool(x, key).streamed[x.body.of] += str(x.body.text)
-        else text(x, x.body.of === 'reasoning' ? 'thinking' : 'text', key).text += str(x.body.text)
-        continue
+        const of = x.body.of as DeltaOf
+        switch (of) {
+          case 'input':
+          case 'output':
+            tool(x, key).streamed[of] += str(x.body.text)
+            continue
+          case 'message':
+            text(x, 'text', key).text += str(x.body.text)
+            continue
+          case 'reasoning':
+            text(x, 'thinking', key).text += str(x.body.text)
+            continue
+          default:
+            return notOurs(of, x.seq)
+        }
       }
       case 'message':
       case 'reasoning': {
@@ -102,6 +114,11 @@ export function blocks(items: OutputItem[]): Block[] {
   // A tool runs while its turn is open: one whose turn ended without its end does not.
   for (const b of tools.values()) b.open = !ended.has(b.turn)
   return out
+}
+
+/** A delta of no `of` of the four: our own record broken, which fails at once (no tolerant branch). */
+function notOurs(of: never, seq: number): never {
+  throw new Error(`the output's row ${seq} is a delta of ${JSON.stringify(of) ?? 'nothing'}: our own record has four (sidecar.md 4.3 \`of\`)`)
 }
 
 /** The message a prompt came from, by its delivery's id (`prompt:<message>/agent:<agent>`). */
