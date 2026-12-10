@@ -18,8 +18,9 @@ import { useAgentsText } from './text'
 export function LineActs({ agent: a, acts, onPick }: { agent: Agent; acts: Act[]; onPick: () => void }) {
   const { t } = useAgentsText()
   const w = useAct()
-  const [closing, setClosing] = useState(false)
-  if (acts.length === 0) return null
+  // The start the dialog was opened on: what is submitted, whatever the line shows by then.
+  const [closing, setClosing] = useState<Agent | null>(null)
+  if (acts.length === 0 && closing === null) return null
   const stop = (key?: string) => (
     <Button key={key} variant="outline" size="xs" disabled={w.busy} onClick={() => void w.run(() => calls.stopTurn(a.id, a.generation, a.turn!))} data-act="stop">
       {t('acts.stop')}
@@ -39,7 +40,7 @@ export function LineActs({ agent: a, acts, onPick }: { agent: Agent; acts: Act[]
               stop(x)
             )
           ) : x === 'close' ? (
-            <Button key={x} variant="outline" size="xs" onClick={() => setClosing(true)} data-act="close">
+            <Button key={x} variant="outline" size="xs" onClick={() => setClosing(a)} data-act="close">
               {t('acts.close')}
             </Button>
           ) : x === 'startAgain' ? (
@@ -58,12 +59,12 @@ export function LineActs({ agent: a, acts, onPick }: { agent: Agent; acts: Act[]
       {closing && (
         <ActDialog
           open
-          onOpenChange={o => !o && setClosing(false)}
-          title={t('acts.closeTitle', { name: a.name })}
-          ask={a.role === 'worker' ? t('acts.closeAskWorker', { name: a.name }) : t('acts.closeAsk')}
+          onOpenChange={o => !o && setClosing(null)}
+          title={t('acts.closeTitle', { name: closing.name })}
+          ask={closing.role === 'worker' ? t('acts.closeAskWorker', { name: closing.name }) : t('acts.closeAsk')}
           submit={t('acts.closeSubmit')}
           danger
-          onSubmit={() => calls.closeAgent(a.id, a.generation)}
+          onSubmit={() => calls.closeAgent(closing.id, closing.generation)}
         />
       )}
     </div>

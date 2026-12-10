@@ -1,0 +1,49 @@
+// An act with a confirmation is about one start (page.md 5.3, 10): what the user saw when the
+// confirmation opened is what is submitted, whatever the line shows by the time it is confirmed.
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import '@/i18n'
+import '@/i18n/next'
+import type { Agent } from '../api/types'
+import { LineActs } from './acts'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const sent = vi.hoisted(() => ({ close: [] as unknown[][] }))
+vi.mock('../api/calls', () => ({
+  closeAgent: async (...args: unknown[]) => {
+    sent.close.push(args)
+    return {}
+  },
+}))
+
+const agent = (generation: number): Agent => ({
+  id: 'a1', machine: 'm', project: 'p', intent: 'i', role: 'worker', name: 'worker-3', harness: 'codex', model: null, generation, turn: 7,
+  state: 'idle', state_since_ms: 1000, unusable_reason: null, unusable_since_ms: null, started_by: { kind: 'user' }, start_error: null,
+  runs_model: null, runs_version: null, closed_generation: null, blind: null, situation: { row: 15 },
+})
+
+let root: Root, host: HTMLDivElement
+beforeEach(() => {
+  sent.close = []
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+})
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+})
+
+const button = (text: string) => [...document.querySelectorAll('button')].find(b => b.textContent === text)!
+
+describe('close asks once, about the start it was opened on', () => {
+  it('submits the id and start number taken when the dialog opened, though the line moved on to the next start', async () => {
+    act(() => root.render(<LineActs agent={agent(4)} acts={['close']} onPick={() => {}} />))
+    act(() => host.querySelector<HTMLButtonElement>('[data-act="close"]')!.click())
+    act(() => root.render(<LineActs agent={agent(5)} acts={['close']} onPick={() => {}} />))
+    await act(async () => button('Close it').click())
+    expect(sent.close).toEqual([['a1', 4]])
+  })
+})
