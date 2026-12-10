@@ -3,7 +3,9 @@
 // what was there when the page loaded: not news. A row is new by its key; one that only
 // changes keeps it. A gate that waits again, or a sign-in that expires again, is a new coming
 // of its row (its `since`). The sound is shared by the open tabs (attention/sound.ts: one
-// plays); a notification by its tag (one per row).
+// plays); a notification by its tag (one per row). A notification is the browser's default
+// kind, never one that stays until clicked (an agent sets how many come), and it is closed
+// when its row leaves.
 import { useEffect, useRef } from 'react'
 import { notify, notifyWanted } from '@/attention/notice'
 import { rowPlayer, rowSound, soundWanted, useAllowSound, type Sounding } from '@/attention/sound'
@@ -37,7 +39,12 @@ export function newsOf(n: AllNeeds, t: T): News[] {
       once: `approval:${a.approval.id}`,
       title: t('notify.approval', { agent: visible(a.agent_name) }),
       body: visible(a.approval.summary),
-      open: () => void calls.message(a.approval.card).then(r => goTo(r.message)),
+      // Its card, where it is answered; when the card cannot be read, "needs you", where its row is.
+      open: () =>
+        void calls
+          .message(a.approval.card)
+          .then(r => goTo(r.message))
+          .catch(() => go({ kind: 'home', right: 'needs' })),
     })),
     ...n.messages.map(m => ({
       key: `message:${m.id}`,
@@ -61,12 +68,25 @@ export function useNeedsNews(read: LiveRead<AllNeeds>) {
   const { t } = useAttentionText()
   const play = useRef(rowPlayer())
   const shown = useRef(rowSound())
+  // The notifications shown, by their row's key: each is closed when its row leaves.
+  const open = useRef(new Map<string, Notification>())
   useEffect(() => {
     if (read.data === undefined) return
     const rows = newsOf(read.data, t)
     void play.current(rows, soundWanted())
     const fresh = new Set(shown.current(rows, notifyWanted()))
-    for (const r of rows) if (fresh.has(r.once)) notify(r.title, r.body, r.key, r.open)
+    const here = new Set(rows.map(r => r.key))
+    for (const [key, n] of open.current)
+      if (!here.has(key)) {
+        n.close()
+        open.current.delete(key)
+      }
+    for (const r of rows)
+      if (fresh.has(r.once)) {
+        // Not one that stays until clicked: an agent sets how many come (P6's review).
+        const n = notify(r.title, r.body, r.key, { open: r.open, stay: false })
+        if (n !== null) open.current.set(r.key, n)
+      }
     // The language changing is no news: `t` is left out on purpose.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [read.data])

@@ -29,7 +29,7 @@ const f = fx as unknown as {
 }
 
 const { svc, record } = vi.hoisted(() => {
-  const svc = { calls: [] as unknown[][], needs: null as unknown, pages: [] as unknown[] }
+  const svc = { calls: [] as unknown[][], needs: null as unknown, pages: [] as unknown[], messageFails: false }
   /** A call of the service the test answers, recorded with what it was asked. */
   const record =
     (name: string, answer: (...a: unknown[]) => unknown = () => ({})) =>
@@ -43,7 +43,10 @@ vi.mock('../api/calls', () => ({
   needs: record('needs', () => svc.needs),
   unreadAll: record('unreadAll', () => svc.pages.shift()),
   machines: record('machines', () => f.waits.machines),
-  message: record('message', () => f.asks.card),
+  message: record('message', () => {
+    if (svc.messageFails) throw new Error('not read')
+    return f.asks.card
+  }),
   answerGate: record('answerGate'),
   answerApproval: record('answerApproval'),
   approvalRequest: record('approvalRequest'),
@@ -51,8 +54,15 @@ vi.mock('../api/calls', () => ({
 vi.mock('../api/conversation', () => ({ markRead: record('markRead') }))
 const moved: unknown[] = []
 vi.mock('../app/route', () => ({ go: (a: unknown) => void moved.push(a) }))
-const told = vi.hoisted(() => ({ notified: [] as unknown[][], played: [] as unknown[][], wanted: true }))
-vi.mock('@/attention/notice', () => ({ notifyWanted: () => told.wanted, notify: (...a: unknown[]) => void told.notified.push(a) }))
+const told = vi.hoisted(() => ({ notified: [] as unknown[][], played: [] as unknown[][], closed: [] as string[], wanted: true }))
+vi.mock('@/attention/notice', () => ({
+  notifyWanted: () => told.wanted,
+  // A notification shown, as the browser's: it can be closed.
+  notify: (...a: unknown[]) => {
+    told.notified.push(a)
+    return { close: () => void told.closed.push(a[2] as string) }
+  },
+}))
 vi.mock('@/attention/sound', async orig => {
   const real = await orig<typeof import('@/attention/sound')>()
   // The real "which rows are new", without the sound itself.
@@ -76,9 +86,11 @@ beforeEach(() => {
   document.body.append(host)
   root = createRoot(host)
   svc.calls.splice(0)
+  svc.messageFails = false
   moved.splice(0)
   told.notified.splice(0)
   told.played.splice(0)
+  told.closed.splice(0)
   told.wanted = true
 })
 afterEach(() => {
@@ -311,6 +323,31 @@ describe('a new row sounds and notifies (7.2, 18)', () => {
     expect(told.notified.map(x => x.slice(0, 3))).toEqual([[`${a.agent_name} asks you`, a.approval.summary, `approval:${a.approval.id}`]])
     await tell({ ...more, approvals: [{ ...a, approval: { ...a.approval, answers: [] } }] })
     expect([told.played.length, told.notified.length]).toEqual([1, 1])
+  })
+
+  it('a notification does not stay until clicked; it is closed when its row leaves (P2-5)', async () => {
+    const before = waits()
+    await tell(before)
+    const a = asks().approvals[0]!
+    await tell({ ...before, approvals: [a] })
+    expect(told.notified).toHaveLength(1)
+    const [, , key, o] = told.notified[0]! as [string, string, string, { open: () => void; stay: boolean }]
+    expect(o.stay).toBe(false)
+    expect(told.closed).toEqual([])
+    // The request is answered (on its card): its row leaves, its notification goes.
+    await tell(before)
+    expect(told.closed).toEqual([key])
+  })
+
+  it("a click on a request's notification whose card cannot be read opens needs you, where its row is", async () => {
+    const before = waits()
+    await tell(before)
+    const a = asks().approvals[0]!
+    await tell({ ...before, approvals: [a] })
+    const [, , , o] = told.notified[0]! as [string, string, string, { open: () => void }]
+    svc.messageFails = true
+    o.open()
+    await vi.waitFor(() => expect(moved).toEqual([{ kind: 'home', right: 'needs' }]))
   })
 
   it('switched off: no sound, no notification, and the rows seen meanwhile are not news later', async () => {

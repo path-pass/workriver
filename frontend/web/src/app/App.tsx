@@ -174,7 +174,7 @@ export default function App() {
     if (before)
       for (const a of now.filter(a => keys(a).some(k => !before.has(k)))) {
         const body = [`${t(`metrics.level.${a.level}`)}: ${alertLimit(t, a)}`, topLine(t, lang, a)].filter(Boolean).join('\n')
-        notify(t('metrics.notice', { machine: a.here ? t('metrics.here') : a.machine, metric: t(`metrics.${a.metric}`), value: alertValue(t, lang, a) }), body, `alert:${key(a)}:${a.level}`)
+        notify(t('metrics.notice', { machine: a.here ? t('metrics.here') : a.machine, metric: t(`metrics.${a.metric}`), value: alertValue(t, lang, a) }), body, `alert:${key(a)}:${a.level}`, { stay: false })
       }
   }, [data, t, lang])
   const box = useMemo(() => ws && inbox(ws), [ws])
@@ -185,7 +185,7 @@ export default function App() {
   useEffect(() => {
     if (!box) return
     for (const { key, agent } of news.current(waiting))
-      notify(t('agents.notice', { agent: agent.name }), agent.topic, key, () => agentActions.answer(agent))
+      notify(t('agents.notice', { agent: agent.name }), agent.topic, key, { open: () => agentActions.answer(agent), stay: true })
   }, [box, waiting, t, agentActions])
   // A new row in Needs you: a short sound, if the user turned it on.
   useRowSound(box)

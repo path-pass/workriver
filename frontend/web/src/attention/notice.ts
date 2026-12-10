@@ -12,12 +12,14 @@ export async function wantNotify(on: boolean): Promise<boolean> {
   return ok
 }
 /**
- * One notification per `key`. Clicking brings this tab forward and does `open` when given.
- * An agent's terminal-wait notification with an `open` action stays until clicked (on macOS when the
- * browser's notification style is Alerts). Machine alerts use the browser's default.
+ * One notification per `key`; the one shown, or null when none is. Clicking brings this tab
+ * forward and does `open` when given. `stay`: it stays until clicked (on macOS when the
+ * browser's notification style is Alerts): the old page's agent waiting in its terminal; a
+ * machine alert and a row of the new page's "needs you" use the browser's default.
  */
-export function notify(title: string, body: string | undefined, key: string, open?: () => void) {
-  if (!notifyWanted() || typeof Notification === 'undefined' || Notification.permission !== 'granted') return
-  const n = new Notification(title, { body, tag: `workriver:${key}`, ...(open && { requireInteraction: true }) })
-  n.onclick = () => { window.focus(); open?.(); n.close() }
+export function notify(title: string, body: string | undefined, key: string, o: { open?: () => void; stay: boolean }): Notification | null {
+  if (!notifyWanted() || typeof Notification === 'undefined' || Notification.permission !== 'granted') return null
+  const n = new Notification(title, { body, tag: `workriver:${key}`, ...(o.stay && { requireInteraction: true }) })
+  n.onclick = () => { window.focus(); o.open?.(); n.close() }
+  return n
 }

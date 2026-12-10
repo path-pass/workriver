@@ -999,7 +999,10 @@ numbers are on the left's rows (section 4). Each group's head counts its rows in
   a machine and harness), once per coming (a gate that waits again, a sign-in that expires
   again, comes again); one that only changes is not; rows seen while a switch is off are
   not new when it is turned on. The sound is shared by the open tabs (one plays); a
-  notification is one per row, and its click opens the row where it is.
+  notification is one per row, and its click opens the row where it is (a request's card;
+  "needs you" when the card cannot be read). A notification does not stay until clicked
+  (an agent sets how many come: one a denied command) and is closed when its row leaves
+  (the manager, 2026-12-10, from the review of P6).
 - **As built (P6).** One read for the page (`needs`, then the unread pages to the end, 21.2
   rule 4), shared by the view, the sound and the notification, of the kinds `work`,
   `inputs`, `deliveries`, `chat`, `agents` (14.3; its one exception for a hidden tab is
