@@ -586,6 +586,7 @@ frontend/web/
     │                                 # order a terminal draws it), diagram/ (mermaid),
     │                                 # navigation.ts (the page's callback for following workriver links),
     │                                 # inProse.ts (what of a text is prose: chips and links go there),
+    │                                 # syntax.ts (the one parse configuration: GFM),
     │                                 # proseSpans.ts (its spans in a source, for the input box),
     │                                 # choice/ (a question's options: surface.ts Choice.tsx);
     │                                 # no api or domain UI imports

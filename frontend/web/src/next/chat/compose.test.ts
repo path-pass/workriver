@@ -49,6 +49,13 @@ describe('names typed', () => {
     expect(sent('~~~\n@worker-3\n~~~')).toBe('~~~\n@worker-3\n~~~')
   })
 
+  it("by the renderer's own parse (GFM's extensions too): a footnote's text is prose; a link written with an entity is a link", () => {
+    expect(sent('a[^1]\n\n[^1]: ask @worker-3 here')).toBe(`a[^1]\n\n[^1]: ask <@agent:${W}> here`)
+    // Without GFM this one is a link reference definition, with no text at all.
+    expect(sent('a[^1]\n\n[^1]: @worker-3')).toBe(`a[^1]\n\n[^1]: <@agent:${W}>`)
+    expect(sent('see https&#58;//x.org/@worker-3 now')).toBe('see https&#58;//x.org/@worker-3 now')
+  })
+
   it("a word that is an agent's name stays a word", () => {
     const words = [
       { id: 'A1', name: 'the' },

@@ -8,13 +8,13 @@
 // remark-gfm, about 50 kB gzip), so the main bundle does not carry it.
 import { useContext, type ComponentProps } from 'react'
 import Markdown, { type Components, type ExtraProps, type Options } from 'react-markdown'
-import remarkGfm from 'remark-gfm'
 import { contentLang, useT } from '@/i18n'
 import { CopyButton } from '@/ui/CopyButton'
 import { Diagram } from './diagram/Diagram'
 import { bareLinks } from './links'
 import { NavigateContext } from './navigation'
 import { notProse } from './inProse'
+import { SYNTAX } from './syntax'
 
 /** File paths in the text: the same pattern answers used before they were Markdown. */
 const PATH = /[\w-]+(?:\/[\w.-]+)+\.\w+/g
@@ -141,7 +141,7 @@ export default function MarkdownView({ text, compact = false, onFile, extend }: 
   return (
     <div className={compact ? 'md md-sm' : 'md'} lang={contentLang(text)}>
       <Markdown
-        remarkPlugins={[remarkGfm, bareUrls, ...(onFile ? [filePaths] : []), ...(extend?.remarkPlugins ?? [])]}
+        remarkPlugins={[...SYNTAX, bareUrls, ...(onFile ? [filePaths] : []), ...(extend?.remarkPlugins ?? [])]}
         skipHtml
         components={{
           ...extend?.components,

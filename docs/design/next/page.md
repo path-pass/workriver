@@ -199,9 +199,9 @@ intent reference; the page draws the bare id back as `i14`). A name the page can
 resolve (no such intent or task in this project now) **stays text**, and the box says so
 before sending, under the text: "i99 不是这个项目里的 intent，会按原文发送". The user's own
 text is sent as written otherwise. **Names are found in prose only**: the text of the
-Markdown parse outside links and code (fenced, indented or inline), by the same definition
-the renderer draws chips in (`content/inProse.ts`); a URL or a code block is sent as
-written. **Only "@" and its name names an agent; a bare name is ordinary text** (the user,
+Markdown parse outside links and code (fenced, indented or inline), by the renderer's own
+parse (`content/syntax.ts`: CommonMark with GFM's extensions) and the same definition it draws
+chips in (`content/inProse.ts`); a URL or a code block is sent as written. **Only "@" and its name names an agent; a bare name is ordinary text** (the user,
 2026-12-10; `chat/compose.ts` `naming`). **So when the user types `i14#9`, the agent receives
 the task's full id and never sees the name** (the user's question, answered by decision
 133): the name is the page's drawing only, and nothing that reaches an agent carries it.
