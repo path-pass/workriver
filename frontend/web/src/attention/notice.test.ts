@@ -1,6 +1,6 @@
 // The browser delivers workriver notifications only when the user has enabled them.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { notify } from './notice'
+import { notify, NOTICE_CHARS } from './notice'
 
 describe('a browser notification', () => {
   const made: { title: string; options: NotificationOptions }[] = []
@@ -21,6 +21,20 @@ describe('a browser notification', () => {
     notify('ja-impl is waiting for you', 'topic', 'agent:s1', { open, stay: true })
     notify('A message to you', 'first line', 'message:m1', { open, stay: false })
     expect(made.map(m => m.options.requireInteraction)).toEqual([true, undefined])
+  })
+
+  it('a title and a body are each cut to one bound, never a character split; a short one is whole (P2-4)', () => {
+    const long = 'x'.repeat(4096)
+    notify(long, long, 'message:m1', { stay: false })
+    const { title, options } = made[0]!
+    expect([[...title].length, [...options.body!].length]).toEqual([NOTICE_CHARS, NOTICE_CHARS])
+    expect([title.endsWith('x…'), options.body!.endsWith('x…')]).toEqual([true, true])
+    // A character outside the first plane at the bound is kept whole or left out, never halved.
+    const faces = '\u{1f600}'.repeat(4096)
+    notify('t', faces, 'message:m2', { stay: false })
+    expect(made[1]!.options.body).toBe('\u{1f600}'.repeat(NOTICE_CHARS - 1) + '…')
+    notify('short', 'first line', 'message:m3', { stay: false })
+    expect([made[2]!.title, made[2]!.options.body]).toEqual(['short', 'first line'])
   })
 
   it('is not shown while the user has not asked for it', () => {

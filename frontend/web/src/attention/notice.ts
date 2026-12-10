@@ -11,15 +11,24 @@ export async function wantNotify(on: boolean): Promise<boolean> {
   try { localStorage.setItem(NOTIFY, ok ? '1' : '0') } catch { /* not remembered; still applies now */ }
   return ok
 }
+/** The most characters (code points) a notification's title or body has: what is past it is cut to "…". */
+export const NOTICE_CHARS = 200
+
+/** `s` cut to NOTICE_CHARS code points, "…" the last when it is cut: never a character split. */
+function bounded(s: string): string {
+  const all = [...s]
+  return all.length <= NOTICE_CHARS ? s : all.slice(0, NOTICE_CHARS - 1).join('') + '…'
+}
+
 /**
- * One notification per `key`; the one shown, or null when none is. Clicking brings this tab
+ * One notification per `key`, its title and body each cut to one bound (NOTICE_CHARS); the one shown, or null when none is. Clicking brings this tab
  * forward and does `open` when given. `stay`: it stays until clicked (on macOS when the
  * browser's notification style is Alerts): the old page's agent waiting in its terminal; a
  * machine alert and a row of the new page's "needs you" use the browser's default.
  */
 export function notify(title: string, body: string | undefined, key: string, o: { open?: () => void; stay: boolean }): Notification | null {
   if (!notifyWanted() || typeof Notification === 'undefined' || Notification.permission !== 'granted') return null
-  const n = new Notification(title, { body, tag: `workriver:${key}`, ...(o.stay && { requireInteraction: true }) })
+  const n = new Notification(bounded(title), { body: body === undefined ? undefined : bounded(body), tag: `workriver:${key}`, ...(o.stay && { requireInteraction: true }) })
   n.onclick = () => { window.focus(); o.open?.(); n.close() }
   return n
 }
