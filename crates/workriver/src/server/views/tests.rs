@@ -869,3 +869,58 @@ fn a_put_back_file_is_compared_by_id_after_a_code_read() {
         board[0][0].after_id, board[0][0].after, cache.read_live,
     );
 }
+
+/// `units` read as a build reads them (refs and work trees read anew; `ready` per unit): the
+/// git calls it made, the units worked out again, and what each unit shows.
+fn build_of(units: &[(core::Unit, bool)], cache: &mut Cache) -> (u64, usize, Vec<Shown>) {
+    cache.refs.clear();
+    cache.worktrees.clear();
+    cache.read_live.clear();
+    (cache.recomputed, cache.reused) = (0, 0);
+    cache.take_marks();
+    let calls = scan::calls();
+    let shown = units.iter().map(|(u, ready)| seen(&super::code::read_unit(&scan::Runner::Local, u, cache, *ready))).collect();
+    (scan::calls() - calls, cache.recomputed, shown)
+}
+
+/// `n` units with a commit each on `feat/<k>` from `main` in a new repository `repo`.
+fn units_in(repo: &std::path::Path, n: usize) -> Vec<(core::Unit, bool)> {
+    std::fs::create_dir(repo).unwrap();
+    git_in(repo, &["init", "-qb", "main"]);
+    add_file(repo, "root.txt", "Base");
+    (1..=n)
+        .map(|k| {
+            git_in(repo, &["switch", "-qc", &format!("feat/{k}"), "main"]);
+            add_file(repo, &format!("{k}.txt"), &format!("Task: u{k}#1"));
+            git_in(repo, &["switch", "-q", "main"]);
+            (core::Unit { id: format!("u{k}"), branch: format!("feat/{k}"), ..unit_in(repo) }, false)
+        })
+        .collect()
+}
+
+/// A build when nothing changed since the last, of `n` units `made` in a fresh repository and
+/// then `changed`: its git calls, the units worked out again, and whether each unit shows
+/// what the build before showed.
+fn unchanged_build(n: usize, made: impl Fn(&std::path::Path, usize) -> Vec<(core::Unit, bool)>, changed: impl Fn(&std::path::Path)) -> (u64, usize) {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    let units = made(&repo, n);
+    let mut cache = Cache::default();
+    build_of(&units, &mut cache);
+    changed(&repo);
+    let (_, _, before) = build_of(&units, &mut cache);
+    let (git, again, now) = build_of(&units, &mut cache);
+    assert_eq!(now, before, "each unit shows what it showed");
+    (git, again)
+}
+
+/// Units whose repository cannot be read any more (its folder gone): a build when nothing
+/// changed asks git once for the repository, not again for each unit, and works none out
+/// again; each shows the commits it had.
+#[test]
+fn an_unreadable_repository_costs_no_git_per_unit() {
+    let gone = |repo: &std::path::Path| std::fs::remove_dir_all(repo).unwrap();
+    let (one, again) = unchanged_build(1, units_in, gone);
+    let (five, again5) = unchanged_build(5, units_in, gone);
+    assert_eq!((five, again5, again), (one, 0, 0), "git calls and units worked out again, 5 units against 1");
+}

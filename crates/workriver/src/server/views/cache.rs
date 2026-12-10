@@ -36,8 +36,9 @@ pub(in crate::server) struct Cache {
     /// one that does not takes what the background read last, from `shared`.
     pub(in crate::server) remote_reads: bool,
     pub(super) shared: std::sync::Arc<std::sync::Mutex<Shared>>,
-    /// Each repository's refs and work trees, read once per build.
-    pub(super) refs: HashMap<String, HashMap<String, String>>,
+    /// Each repository's refs and work trees, read once per build; None: its refs could not
+    /// be read (nothing else of it is asked of git in that build).
+    pub(super) refs: HashMap<String, Option<HashMap<String, String>>>,
     pub(super) worktrees: HashMap<String, HashMap<String, std::path::PathBuf>>,
     /// This build: the files each open code unit changes (`changed_paths`, `open_work`), by unit.
     pub(super) changed: HashMap<String, BTreeSet<String>>,
@@ -370,13 +371,15 @@ impl Cache {
         }
     }
 
-    /// A repository's refs, read once per build.
+    /// A repository's refs, read once per build, a failure too.
     pub(super) fn refs(&mut self, at: &scan::Runner, u: &core::Unit) -> Option<HashMap<String, String>> {
         let key = format!("{}\0{}", u.machine.as_deref().unwrap_or_default(), u.repo);
-        if !self.refs.contains_key(&key) {
-            let r = scan::refs(at, Path::new(&u.repo)).ok()?;
-            self.refs.insert(key.clone(), r);
-        }
-        self.refs.get(&key).cloned()
+        self.refs.entry(key).or_insert_with(|| scan::refs(at, Path::new(&u.repo)).ok()).clone()
+    }
+
+    /// Whether a unit's repository can be read in this build: its refs could (`refs`).
+    pub(super) fn readable(&mut self, at: &scan::Runner, u: &core::Unit) -> bool {
+        let key = format!("{}\0{}", u.machine.as_deref().unwrap_or_default(), u.repo);
+        self.refs.entry(key).or_insert_with(|| scan::refs(at, Path::new(&u.repo)).ok()).is_some()
     }
 }

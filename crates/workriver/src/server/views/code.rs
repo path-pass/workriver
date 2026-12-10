@@ -57,13 +57,24 @@ pub(in crate::server) fn unit_commits(at: &scan::Runner, u: &core::Unit, cache: 
 /// Which commits are the unit's, whether git shows it merged, and where it meets its base:
 /// as worked out last time while its branch, its base and what is recorded about it stay as
 /// they were (one `git for-each-ref` per repository tells); else worked out again
-/// (`unit_commits`).
+/// (`unit_commits`). A repository whose refs cannot be read is asked nothing more.
 fn unit_hashes(at: &scan::Runner, u: &core::Unit, cache: &mut Cache) -> scan::Result<(Vec<String>, bool, Option<String>)> {
     if u.merged.is_some() && !u.merged_commits.is_empty() {
         return Ok((u.merged_commits.clone(), false, met_before(at, u, cache)));
     }
+    // Its repository cannot be read: as when git cannot find its branch, what was seen last.
+    let Some(refs) = cache.refs(at, u) else {
+        let place = format!("{}|{}|{}", u.repo, u.branch, u.base);
+        let mut stored = cache.stored.lock().unwrap();
+        let list = stored.seen.get(&u.id).filter(|s| s.place == place).map(|s| s.commits.clone()).unwrap_or_default();
+        let hashes = list.iter().map(|c| c.hash.clone()).collect();
+        for c in list {
+            stored.dirty |= stored.meta.insert(c.hash.clone(), c).is_none();
+        }
+        return Ok((hashes, false, stored.seen.get(&u.id).and_then(|s| s.base_at.clone())));
+    };
     let fork = cache.stored.lock().unwrap().seen.get(&u.id).and_then(|s| s.fork.clone()).unwrap_or_default();
-    let key = cache.refs(at, u).and_then(|refs| {
+    let key = (|| {
         let base = scan::tip(&refs, &u.base)?.to_string();
         let tip = scan::tip(&refs, &u.branch).unwrap_or("-").to_string();
         // The base's remote copies too: a fetch can merge the branch upstream (`scan::since`).
@@ -74,7 +85,7 @@ fn unit_hashes(at: &scan::Runner, u: &core::Unit, cache: &mut Cache) -> scan::Re
         up.extend(tracked.as_deref());
         up.sort();
         Some(format!("{}|{}={tip}|{}={base}|{fork}|{}|{}|{}|{}", u.repo, u.branch, u.base, u.earlier.len(), u.links.len(), u.merged_commits.len(), up.join(",")))
-    });
+    })();
     let memo = cache.stored.lock().unwrap().memo.get(&u.id).filter(|m| m.based && key.as_ref() == Some(&m.key)).cloned();
     if let Some(m) = memo {
         cache.reused += 1;
@@ -111,6 +122,9 @@ fn met_before(at: &scan::Runner, u: &core::Unit, cache: &mut Cache) -> Option<St
     if let Some((_, b)) = cache.before.get(&u.id).filter(|(t, _)| *t == tip) {
         return b.clone();
     }
+    if !cache.readable(at, u) {
+        return None;
+    }
     let found = match scan::base_before(at, Path::new(&u.repo), &u.base, &tip) {
         Ok(b) => b,
         Err(e) => {
@@ -138,6 +152,9 @@ fn net(at: &scan::Runner, u: &core::Unit, cache: &mut Cache, hashes: &[String], 
     let from = base_at.map(str::to_string).unwrap_or_else(|| format!("{}^", hashes[0]));
     let id = format!("{from}..{tip}");
     if !cache.nets.contains_key(&id) {
+        if !cache.readable(at, u) {
+            return None;
+        }
         match scan::diff(at, Path::new(&u.repo), &from, tip) {
             Ok(files) => {
                 cache.nets.insert(id.clone(), files);
@@ -227,7 +244,7 @@ pub(super) fn read_unit(at: &scan::Runner, u: &core::Unit, cache: &mut Cache, re
         let stored = cache.stored.lock().unwrap();
         hashes.iter().filter(|h| !cache.commits.contains_key(*h) && (!cache.light || !stored.meta.contains_key(*h))).cloned().collect()
     };
-    if !missing.is_empty() {
+    if !missing.is_empty() && cache.readable(at, u) {
         match scan::commits(at, repo, &missing) {
             Ok(read) => {
                 let mut stored = cache.stored.lock().unwrap();
@@ -249,8 +266,9 @@ pub(super) fn read_unit(at: &scan::Runner, u: &core::Unit, cache: &mut Cache, re
     if let Some(b) = base_at.as_deref() {
         for c in commits.iter_mut().filter(|c| c.merge) {
             let key = format!("{}|{b}", c.hash);
-            c.base_merge = match cache.brings.get(&key) {
-                Some(x) => *x,
+            c.base_merge = match cache.brings.get(&key).copied() {
+                Some(x) => x,
+                None if !cache.readable(at, u) => false,
                 None => match scan::brings_base(at, repo, c, b) {
                     Ok(x) => *cache.brings.entry(key).or_insert(x),
                     Err(e) => {
