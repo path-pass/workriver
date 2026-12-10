@@ -1810,10 +1810,11 @@ graph, tested there, and deleting the old folders breaks no build.
   view: after it, slices built at once edit no file together. The test that the three
   languages are in step runs over all of them.
 - **A bare URL** (decision 136): where it ends is the earlier of two answers, the present
-  CJK boundary rule (`cjkAutolinks`) and the library's; no URL pattern of our own; plain
-  text that is not Markdown uses the same detector. Built in P2b, on `linkify-it`
-  (decision 147) with its default options: a URL needs its scheme (`www.example.com/docs`
-  alone is text), and a scheme right after a letter starts no link.
+  CJK boundary rule (`content/links.ts`, which keeps a link's host whole) and the library's;
+  no URL pattern of our own; plain text that is not Markdown uses the same detector. Built
+  in P2b, on `linkify-it` (decision 147) with its default options but two: a URL needs a
+  scheme of the web (`www.example.com/docs` alone is text; no `ftp:` link, no
+  scheme-relative `//host`), and a scheme right after a letter starts no link.
 - **Idle cost is designed in, not tuned afterwards** (the present page idles at about a
   third of a core in WKWebView; the report could not name one cause). Nothing runs while
   nothing on screen changes: no animation without a thing in progress on screen (the

@@ -47,6 +47,3 @@ export function useMinute(shows: boolean): number {
   const read = () => now
   return useSyncExternalStore(shows ? subscribe : still, read, read)
 }
-
-/** Whether the page's timer is running (for the tests of idle cost). */
-export const ticking = () => timer !== undefined

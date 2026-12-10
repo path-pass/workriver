@@ -8,7 +8,7 @@ import { Refused } from '../api/client'
 import '@/i18n'
 import '@/i18n/next'
 import type { Message, Said } from '../api/types'
-import { useMinute, ticking } from '../lib/clock'
+import { useMinute } from '../lib/clock'
 import { form } from './said'
 import { StateLine } from './StateLine'
 
@@ -167,6 +167,9 @@ describe('take back (W25, 7.1)', () => {
 
 describe('the one timer of shown times (21.4)', () => {
   it('runs only while something shows a time, and never while the page is hidden', async () => {
+    // The page's timers, counted: the clock's is the only one here.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const ticking = () => vi.getTimerCount() > 0
     const { act } = await import('react')
     const { createRoot } = await import('react-dom/client')
     function Shows({ on }: { on: boolean }) {
@@ -187,5 +190,6 @@ describe('the one timer of shown times (21.4)', () => {
     expect(ticking()).toBe(true)
     act(() => root.unmount())
     expect(ticking()).toBe(false)
+    vi.useRealTimers()
   })
 })
