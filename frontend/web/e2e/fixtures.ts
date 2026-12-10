@@ -121,3 +121,46 @@ export async function atFirstMeasured(
   return { measured, give: body => page.evaluate(b => (window as unknown as { __give(body: unknown): void }).__give(b), body) }
 }
 
+/**
+ * Resolves once the virtual list inside `scope` has put itself in place with `row` in it: shown,
+ * the row measured, and the scroller's place the same over two animation frames. Asked each frame.
+ */
+export async function positioned(page: Page, scope: string, row: string) {
+  await page.waitForFunction(
+    ([scope, row]) => {
+      const w = window as unknown as { positions?: Record<string, number[]> }
+      const seen = ((w.positions ??= {})[scope] ??= [])
+      const s = document.querySelector<HTMLElement>(`${scope} [data-virtuoso-scroller]`)
+      const rows = s?.querySelector<HTMLElement>('[data-testid="virtuoso-item-list"]')
+      const r = s?.querySelector(row)?.closest<HTMLElement>('[data-known-size]')
+      if (!s || !rows || rows.style.visibility === 'hidden' || !r || r.dataset.knownSize === '0') {
+        seen.length = 0
+        return false
+      }
+      seen.push(s.scrollTop)
+      if (seen.length > 3) seen.shift()
+      return seen.length === 3 && seen[0] === seen[1] && seen[1] === seen[2]
+    },
+    [scope, row] as const,
+    { polling: 'raf' },
+  )
+}
+
+/** Where `row` is in the scroller of the list inside `scope`: its edges and middle against the view's, the space left below the view, and how far the rows reach past the view. */
+export async function placeOf(page: Page, scope: string, row: string) {
+  return page.evaluate(
+    ([scope, row]) => {
+      const s = document.querySelector<HTMLElement>(`${scope} [data-virtuoso-scroller]`)!
+      const r = s.querySelector<HTMLElement>(row)!.getBoundingClientRect()
+      const v = s.getBoundingClientRect()
+      return {
+        above: r.top - v.top,
+        below: v.bottom - r.bottom,
+        middle: (r.top + r.bottom) / 2 - (v.top + v.bottom) / 2,
+        gap: s.scrollHeight - s.clientHeight - s.scrollTop,
+        overflow: s.scrollHeight - s.clientHeight,
+      }
+    },
+    [scope, row] as const,
+  )
+}

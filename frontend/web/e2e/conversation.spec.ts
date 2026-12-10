@@ -4,7 +4,7 @@
 // reader moves the view by real input (the wheel), never by a set scrollTop.
 import type { Page } from '@playwright/test'
 import { project, signIn, type Daemon } from './daemon'
-import { atFirstMeasured, expect, test } from './fixtures'
+import { atFirstMeasured, expect, placeOf, positioned, test } from './fixtures'
 
 interface Agent {
   id: string
@@ -113,13 +113,23 @@ test('the_users_own_message_sent_while_the_list_puts_itself_at_its_bottom_is_dra
     await r.continue().catch(() => {})
   })
   await page.goto(`${new URL(page.url()).origin}/p/${b.project}/i/${b.intent}`)
-  await box(page).fill('sent while the list opens: hold')
+  const text = 'sent while the list opens: hold'
+  await box(page).fill(text)
   release()
   await sent.measured
-  // Drawn at the bottom, in view: the list's first place is its bottom, whatever came meanwhile.
-  const scroller = page.locator('[data-conversation-list] [data-virtuoso-scroller]')
-  await expect(row(page, 'sent while the list opens')).toBeInViewport()
-  await expect.poll(() => scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeLessThanOrEqual(1)
+  // The message as written, by its id: its row is in the list.
+  let id: string | undefined
+  await expect.poll(async () => (id = (await newest(d, `intent:${b.intent}`)).find(m => m.text === text)?.id)).toBeDefined()
+  const at = `[data-message="${id}"]`
+  await expect(page.locator(`[data-conversation-list] ${at}`)).toHaveCount(1)
+  // Once the list has put itself in place with that row in it: the row whole in view, the view at
+  // the bottom of a list longer than the view.
+  await positioned(page, '[data-conversation-list]', at)
+  const p = await placeOf(page, '[data-conversation-list]', at)
+  expect(p.overflow).toBeGreaterThan(0)
+  expect(p.above).toBeGreaterThanOrEqual(-0.5)
+  expect(p.below).toBeGreaterThanOrEqual(-0.5)
+  expect(p.gap).toBeLessThan(1)
 })
 
 test('W32_files_go_with_their_message_and_open_without_running', async ({ page, d }) => {

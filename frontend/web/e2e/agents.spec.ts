@@ -4,7 +4,7 @@
 // through the API, the user's own acts are clicks and keys on the page.
 import type { Page } from '@playwright/test'
 import { project, signIn, type Daemon } from './daemon'
-import { atFirstMeasured, expect, rewrite, settled, test } from './fixtures'
+import { atFirstMeasured, expect, placeOf, positioned, rewrite, settled, test } from './fixtures'
 
 interface Agent {
   id: string
@@ -374,18 +374,22 @@ test('a reply that comes while the output puts itself at its end is drawn there,
   await expect.poll(async () => (await d.api.get<{ items: Row[] }>(`/api/agents/${lead.id}/output`)).items.some(said), { timeout: 30_000 }).toBe(true)
   await until(i, 'teamlead', a => a.state === 'idle')
   const after = await d.api.get<{ items: Row[] }>(`/api/agents/${lead.id}/output?after=${encodeURIComponent(opened.upto)}`)
+  // The reply's block, by its id: the first row of its text.
+  const reply = after.items.find(said)!.seq
   await on.give(after)
   giveFirst()
   expect((await on.measured).held).toBe(true)
-  const scroller = output(page).locator('[data-virtuoso-scroller]')
-  // At the end, with the reply drawn there, last, in view.
-  await expect.poll(() => scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeLessThanOrEqual(2)
-  const hi = output(page).locator('[data-block="text"]').last()
-  await expect(hi.locator('[data-prose]')).toHaveText('hi')
-  expect(Number(await hi.getAttribute('data-seq'))).toBeGreaterThan(last)
-  await expect(hi).toBeInViewport()
-  // The output is longer than its view: its end is a place to be put at.
-  expect(await scroller.evaluate(e => e.scrollHeight - e.clientHeight)).toBeGreaterThan(100)
+  const at = `[data-block="text"][data-seq="${reply}"]`
+  await expect(output(page).locator(at)).toHaveCount(1)
+  await expect(output(page).locator(`${at} [data-prose]`)).toHaveText('hi')
+  // Once the list has put itself in place with that block in it: the block whole in view, the
+  // view at the end of an output longer than the view.
+  await positioned(page, '[data-output-list]', at)
+  const p = await placeOf(page, '[data-output-list]', at)
+  expect(p.overflow).toBeGreaterThan(100)
+  expect(p.above).toBeGreaterThanOrEqual(-0.5)
+  expect(p.below).toBeGreaterThanOrEqual(-0.5)
+  expect(p.gap).toBeLessThan(1)
 })
 
 test('the waiting list: "N waiting" opens it unfolded, in the order of handling, no place numbers; take back a waiting message of yours', async ({ page, d }) => {
