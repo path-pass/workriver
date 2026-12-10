@@ -133,7 +133,8 @@ fn askable(listed: &[Raw], f: &Raw) -> bool {
 
 /// git's patch of `paths` (in git's order; entries of `listed`) for `of`: no renames, no
 /// external diff or text conversion, no colour, names as they are (`core.quotePath` off: git
-/// still quotes a name it cannot write plainly, which is never read back), each path a literal
+/// still quotes a name it cannot write plainly, which is never read back), a blank context line
+/// with its mark whatever git is set to (`diff.suppressBlankEmpty` off), each path a literal
 /// pathspec and every other entry of `listed` under one of them excluded; with `context` lines
 /// of context around each change (git's three otherwise).
 fn patch_of(at: &Runner, repo: &Path, of: Diffed<'_>, paths: &[&str], listed: &[Raw], context: Option<u64>) -> Result<Vec<u8>> {
@@ -146,7 +147,7 @@ fn patch_of(at: &Runner, repo: &Path, of: Diffed<'_>, paths: &[&str], listed: &[
         specs.extend(under(listed, f).filter(|e| !asked.contains(e.path.as_str())).map(|e| format!(":(exclude,literal){}", e.path)));
     }
     let unified = context.map(|n| format!("-U{n}"));
-    let mut args = vec!["-c", "core.quotePath=false", "diff-tree", "-r", "-p", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/"];
+    let mut args = vec!["-c", "core.quotePath=false", "-c", "diff.suppressBlankEmpty=false", "diff-tree", "-r", "-p", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/"];
     args.extend(unified.as_deref());
     match of {
         Diffed::Range { from, to } => args.extend(["--end-of-options", from, to]),

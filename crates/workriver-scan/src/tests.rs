@@ -1821,3 +1821,25 @@ fn a_type_change_is_both_of_its_sections() {
         }
     }
 }
+
+/// git's patch does not follow a repository's or the user's `diff.suppressBlankEmpty`: a blank
+/// context line keeps its mark (a space), as the page's reader and the counts expect.
+#[test]
+fn a_blank_context_line_keeps_its_mark_whatever_git_is_set_to() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path();
+    sh(repo, &["init", "-q", "-b", "main"]);
+    sh(repo, &["config", "diff.suppressBlankEmpty", "true"]);
+    write(repo, "f", "one\n\nthree\n");
+    sh(repo, &["add", "-A"]);
+    sh(repo, &["commit", "-q", "-m", "base"]);
+    write(repo, "f", "one\n\nthree now\n");
+    sh(repo, &["add", "-A"]);
+    sh(repo, &["commit", "-q", "-m", "change"]);
+    let at = Runner::Local;
+    let (from, to) = (resolve(&at, repo, "HEAD~1").unwrap(), resolve(&at, repo, "HEAD").unwrap());
+    let list = changed(&at, repo, &from, &to).unwrap();
+    for f in [patches(&at, repo, Diffed::Range { from: &from, to: &to }, &list, 0, 50, 4 << 20).unwrap().remove(0), whole(&at, repo, Diffed::Commit(&to), &list, 0).unwrap()] {
+        assert!(f.patch.as_deref().unwrap().contains("\n one\n \n-three\n+three now\n"), "{:?}", f.patch);
+    }
+}
