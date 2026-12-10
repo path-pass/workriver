@@ -38,7 +38,10 @@ Three things that used to share colour now have their own channel:
 Added and removed lines are green and red, the convention of every diff viewer; they
 appear only in the code layer, and as words in an intent's history and in the conflict of
 its edit dialog. The words that differ inside a changed line take the same hue, stronger
-(`--add-gut`, `--del-gut`), wherever a diff is drawn.
+(`--add-gut`, `--del-gut`), wherever a diff is drawn. Code in the code view is coloured by its own
+muted tokens (`--code-keyword`, `--code-string`, `--code-literal`, `--code-type`,
+`--code-def`; comments in the second ink), legible on those tints and meaning nothing
+outside a line of code.
 
 Colours are defined in OKLCH as semantic tokens. A theme remaps the tokens; components
 never name a raw colour.

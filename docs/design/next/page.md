@@ -513,6 +513,21 @@ The present code view, reused for a line:
   marks words with). jsdiff's word diff of the two lines, computed when a line is drawn and
   bounded by sizes alone: a line over 500 characters, or two lines more than 100 edits apart,
   get no marks, and two lines with no word in common none either.
+- **Colour**: a line's code is coloured by its file's extension, its tokens drawn as text
+  nodes in spans with Lezer's classes (`tok-keyword`, …), coloured by the code tokens of
+  presentation.md, light and dark. What is coloured, each loaded the first time a file of it
+  is read: `.js .mjs .cjs .jsx .ts .mts .cts .tsx` (@lezer/javascript 1.5.7), `.rs`
+  (@lezer/rust 1.0.3), `.json` (@lezer/json 1.0.3), `.css` (@lezer/css 1.3.9), `.html .htm`
+  (@lezer/html 1.3.13), `.py` (@lezer/python 1.1.21), `.go` (@lezer/go 1.0.2), `.yaml .yml`
+  (@lezer/yaml 1.0.4: keys, comments and punctuation; a plain value stays plain), `.md
+  .markdown` (@lezer/markdown 1.8.3), all through @lezer/highlight 1.2.5; `.toml` and `.sh
+  .bash .zsh` by CodeMirror's stream modes (@codemirror/legacy-modes 6.5.5, with
+  @codemirror/streamparser 6.0.0's StringStream: 5.5 KB minified, 2.2 KB gzipped, no clock),
+  their styles drawn with the same classes. All MIT. Anything else is plain. **A hunk's
+  colours may be wrong** where it starts inside a comment or a string: its old side and its
+  new side are each parsed alone, as one text; **a file read whole is parsed whole, and its
+  colours are right**, the lines shown between its hunks included. Bounded by sizes alone:
+  a side over 128 KiB is not coloured, nor a line over 1,000 characters.
 - **One file alone** (the user: «看单个文件»): a file picked in the tree is shown alone, read up
   to first when it is not read yet; its head (state, path, counts, "changes | whole file")
   stands above its lines with "n of N", "previous file / next file" (J / K, 13) and "all

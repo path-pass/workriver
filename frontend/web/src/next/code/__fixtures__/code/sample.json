@@ -1,0 +1,6 @@
+{
+  "name": "app",
+  "version": 3,
+  "private": true,
+  "files": ["dist", null]
+}

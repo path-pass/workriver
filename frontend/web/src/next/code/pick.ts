@@ -21,7 +21,7 @@ export function pathText(path: string): string {
 }
 
 /** A file's language for a fenced block: its extension, when it has one a fence can carry. */
-function language(path: string): string {
+export function language(path: string): string {
   const name = path.slice(path.lastIndexOf('/') + 1)
   const dot = name.lastIndexOf('.')
   const ext = dot > 0 ? name.slice(dot + 1).toLowerCase() : ''

@@ -1,0 +1,9 @@
+# A workflow.
+name: suite
+on:
+  push:
+    branches: [main]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
