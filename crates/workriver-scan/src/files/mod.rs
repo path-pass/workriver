@@ -6,8 +6,10 @@ use serde::Serialize;
 
 use crate::*;
 
+mod look;
 mod tree;
 
+pub use look::*;
 pub use tree::*;
 
 /// ponytail: a text file version larger than this is left out of the diff; stream or page when needed.
@@ -100,15 +102,18 @@ pub fn live(at: &Runner, repo: &Path, branch: &str) -> Result<Vec<FileChange>> {
 
 /// Every work tree of a repository, by the branch checked out there: one call.
 pub fn worktrees(at: &Runner, repo: &Path) -> Result<HashMap<String, PathBuf>> {
-    let list = git(at, repo, &["worktree", "list", "--porcelain"])?;
-    Ok(list
-        .split("\n\n")
+    Ok(worktrees_in(&git(at, repo, &["worktree", "list", "--porcelain"])?))
+}
+
+/// The work trees in `worktree list --porcelain`'s output, by branch.
+pub(crate) fn worktrees_in(list: &str) -> HashMap<String, PathBuf> {
+    list.split("\n\n")
         .filter_map(|b| {
             let dir = b.lines().next()?.strip_prefix("worktree ")?;
             let branch = b.lines().find_map(|l| l.strip_prefix("branch refs/heads/"))?;
             Some((branch.to_string(), PathBuf::from(dir)))
         })
-        .collect())
+        .collect()
 }
 
 /// Uncommitted changes in the work tree `dir`, against its last commit.

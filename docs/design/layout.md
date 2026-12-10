@@ -145,6 +145,8 @@ workriver/
 │           │   ├── mod.rs            # FileChange/counts, before/after, live/worktree reads (Known:
 │           │   │                     # a per-file cache by entry and stat; names only or texts;
 │           │   │                     # the size limit on both sides), ignored paths.
+│           │   ├── look.rs           # One process per machine: its repositories' refs, work trees
+│           │   │                     # and HEADs, and its work trees' looks (for the remote read).
 │           │   └── tree.rs           # Module tree and line counts.
 │           └── tests.rs              # Git fixture tests.
 ```

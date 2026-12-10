@@ -1102,3 +1102,110 @@ fn ignored_paths_are_what_gitignore_says() {
     assert_eq!(got, ["build/out.o", "run.log"]);
     assert!(ignored(&Runner::Local, &repo, &[repo.join("src/a.rs")]).unwrap().is_empty());
 }
+
+/// An ssh stand-in in `dir` that drops the options and the target, as ssh would, and runs the
+/// rest in a shell in `cwd` (where a relative path is taken from); `then`, if given, is what
+/// the output goes through on its way back (a line cut short, say).
+fn stand_in(dir: &Path, cwd: &Path, then: Option<&str>) -> Runner {
+    use std::os::unix::fs::PermissionsExt;
+    let fake = dir.join("fake-ssh");
+    let pipe = then.map(|t| format!(" | {t}")).unwrap_or_default();
+    let q = |p: &Path| format!("'{}'", p.display().to_string().replace('\'', "'\\''"));
+    std::fs::write(&fake, format!("#!/bin/sh\nwhile [ \"$1\" != \"--\" ]; do shift; done\nshift; shift\ncd {} && sh -c \"$1\"{pipe}\n", q(cwd))).unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    Runner::Ssh { program: fake.to_string_lossy().into_owned(), options: vec![], target: "box".into() }
+}
+
+/// A repository at `repo` with a commit on main and the branch `f` checked out.
+fn repo_on_f(repo: &Path) {
+    std::fs::create_dir_all(repo).unwrap();
+    sh(repo, &["init", "-q", "-b", "main"]);
+    write(repo, "a.txt", "one\n");
+    sh(repo, &["add", "."]);
+    sh(repo, &["commit", "-q", "-m", "base"]);
+    sh(repo, &["switch", "-q", "-c", "f"]);
+}
+
+/// One look over the stand-in reads each repository as `refs`, `worktrees` and `head` do, the
+/// paths given as data: a space, quotes, a line break, a leading '-'.
+#[test]
+fn a_look_reads_repositories_as_their_own_reads_do() {
+    let tmp = tempfile::tempdir().unwrap();
+    let odd = tmp.path().join("it's a \"repo\" $(x) `y`");
+    let broken = tmp.path().join("line\nbreak");
+    let dash = tmp.path().join("-dash");
+    for r in [&odd, &broken, &dash] {
+        repo_on_f(r);
+    }
+    let at = stand_in(tmp.path(), tmp.path(), None);
+    let asked = [odd.clone(), broken.clone(), "-dash".into(), tmp.path().join("no repo")];
+    for r in [&broken, &dash] {
+        write(r, "changed", "x");
+    }
+    let look = look(&at, &asked, &[broken.clone(), "-dash".into()]).unwrap();
+    assert!(look.trees.iter().all(Option::is_some), "work trees read: {:?}", look.trees);
+    for (k, r) in [&odd, &broken, &dash].into_iter().enumerate() {
+        assert_eq!(look.repos[k].refs.as_ref(), Some(&refs(&Runner::Local, r).unwrap()), "{r:?}");
+        assert_eq!(look.repos[k].head, head(&Runner::Local, r).unwrap());
+    }
+    assert_eq!(look.repos[0].worktrees, worktrees(&Runner::Local, &odd).unwrap());
+    assert_eq!(look.repos[0].worktrees.get("f"), Some(&odd));
+    let none = &look.repos[3];
+    assert!(none.refs.is_none() && none.worktrees.is_empty() && none.head.is_empty(), "{none:?}");
+}
+
+/// A work tree's look changes with what is in it, and only then: content rewritten in the same
+/// size with its times put back, a file added, a symlink pointed elsewhere. One with a changed
+/// submodule, or that git cannot read, has none (it is read as before).
+#[test]
+fn a_work_trees_look_changes_with_its_content() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("w t");
+    repo_on_f(&repo);
+    write(&repo, "a.txt", "two\n");
+    std::os::unix::fs::symlink("a.txt", repo.join("to a")).unwrap();
+    let at = stand_in(tmp.path(), tmp.path(), None);
+    let of = |p: &Path| look(&at, &[], &[p.to_path_buf()]).unwrap().trees.remove(0);
+    let first = of(&repo).expect("a look");
+    assert_eq!(of(&repo).as_ref(), Some(&first), "the same while nothing changed");
+    // Same size, its times as they were.
+    let times = std::fs::metadata(repo.join("a.txt")).unwrap();
+    write(&repo, "a.txt", "six\n");
+    std::fs::File::options().write(true).open(repo.join("a.txt")).unwrap().set_times(std::fs::FileTimes::new().set_modified(times.modified().unwrap()).set_accessed(times.accessed().unwrap())).unwrap();
+    let rewritten = of(&repo).expect("a look");
+    assert_ne!(rewritten, first, "content rewritten in place");
+    std::fs::remove_file(repo.join("to a")).unwrap();
+    std::os::unix::fs::symlink("b.txt", repo.join("to a")).unwrap();
+    let pointed = of(&repo).expect("a look");
+    assert_ne!(pointed, rewritten, "a symlink pointed elsewhere");
+    write(&repo, "new file", "x");
+    assert_ne!(of(&repo).expect("a look"), pointed, "an untracked file");
+    assert_eq!(of(&tmp.path().join("no repo")), None);
+    // A submodule whose checkout moved: never taken as unchanged.
+    let sub = tmp.path().join("sub");
+    repo_on_f(&sub);
+    sh(&repo, &["-c", "protocol.file.allow=always", "submodule", "add", "-q", sub.to_str().unwrap(), "sub"]);
+    sh(&repo, &["commit", "-qm", "sub"]);
+    sh(&repo.join("sub"), &["commit", "-q", "--allow-empty", "-m", "moved"]);
+    assert_eq!(of(&repo), None, "a submodule moved");
+}
+
+/// What is not the script's whole output fails the look, as a machine that cannot be reached
+/// does: something else answering, an answer cut short.
+#[test]
+fn a_look_not_in_its_form_fails() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("r");
+    repo_on_f(&repo);
+    let whole = look(&stand_in(tmp.path(), tmp.path(), None), std::slice::from_ref(&repo), std::slice::from_ref(&repo)).unwrap();
+    assert!(whole.repos[0].refs.is_some() && whole.trees[0].is_some());
+    for then in ["sed 's/^end$/more/'", "head -c 40", "sed 's/^0 /0 9/'", "(cat; echo extra)"] {
+        assert!(look(&stand_in(tmp.path(), tmp.path(), Some(then)), std::slice::from_ref(&repo), std::slice::from_ref(&repo)).is_err(), "{then}");
+    }
+    let other = tmp.path().join("other");
+    std::fs::create_dir(&other).unwrap();
+    let wrong = stand_in(&other, tmp.path(), None);
+    let Runner::Ssh { program, .. } = &wrong else { unreachable!() };
+    std::fs::write(program, "#!/bin/sh\necho 'Welcome to the box'\n").unwrap();
+    assert!(look(&wrong, std::slice::from_ref(&repo), &[]).is_err());
+}
