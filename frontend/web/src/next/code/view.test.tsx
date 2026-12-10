@@ -36,6 +36,12 @@ vi.mock('../api/calls', () => ({
   },
   project: async () => ({ project: { id: 'p' }, repositories: [{ id: 'r1', name: 'app' }] }),
 }))
+// The list's width, counted: it walks every character of every row, so it is worked out once a list of rows.
+const widest = vi.hoisted(() => ({ calls: 0 }))
+vi.mock('./rows', async real => {
+  const rows = await real<typeof import('./rows')>()
+  return { ...rows, widest: (r: Parameters<typeof rows.widest>[0]) => (widest.calls++, rows.widest(r)) }
+})
 
 const line = (id: string, more: Partial<Line>): Line => ({ id, intent: 'i', no: 1, title: id, repository: 'r1', branch: `feat/${id}`, state: 'open', handoff: null, ...more })
 const LINES = [line('l0', { repository: null, branch: null }), line('l1', { state: 'closed' }), line('l2', {}), line('l3', { state: 'dropped' })]
@@ -271,6 +277,16 @@ describe('picked lines (5.2, 7.1)', () => {
     await act(async () => $$('[data-pick-actions] button')[0]!.click())
     expect(added).toEqual(['`a.txt` L2-4\n```txt\ntwo\n3\n4\n```'])
     expect(picked()).toEqual([])
+  })
+
+  it('a pick draws the list again without measuring its rows again: their width is worked out once a list of rows', async () => {
+    await reading()
+    const before = widest.calls
+    await press(lineOf('two'))
+    await enter(lineOf('3'))
+    await release()
+    expect(picked()).toEqual(['two', '3'])
+    expect(widest.calls).toBe(before)
   })
 
   it('a drag over the numbers picks what it passes; a removed line keeps its mark in a diff block; removed lines alone are named by their old numbers', async () => {

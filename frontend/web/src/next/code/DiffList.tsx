@@ -241,7 +241,11 @@ const PARTS = { Footer: ({ context }: { context: Context }) => <Foot state={cont
 export function DiffList({ state, code, rows, paging, top = 0 }: { state: ReadingState & { more: () => void }; code: Expand; rows: Row[]; paging: boolean; top?: number }) {
   const { t } = useCodeText()
   const r = state.reading!
-  const width = `calc(${widest(rows)}ch + ${digits(rows)}ch * 2 + 5ch)`
+  // Every character of every row is walked: once a list of rows, not on every draw (a pick's included).
+  const { width, ln } = useMemo(() => {
+    const d = digits(rows)
+    return { width: `calc(${widest(rows)}ch + ${d}ch * 2 + 5ch)`, ln: `${d}ch` }
+  }, [rows])
   const pick = usePick(rows, r.first)
   const list = useRef<VirtuosoHandle>(null)
   const box = useRef<HTMLDivElement>(null)
@@ -274,7 +278,7 @@ export function DiffList({ state, code, rows, paging, top = 0 }: { state: Readin
   }
   const words = pick.last === null ? undefined : linesText(r.files[pick.file!]!.path, pick.lines(), t('removed'))
   return (
-    <div ref={box} className="min-h-0 min-w-0 flex-1" style={{ '--ln': `${digits(rows)}ch`, '--w': width, tabSize: TAB } as CSSProperties} data-diff-list="" data-rows={rows.length} role="region" aria-label={t('diff')}>
+    <div ref={box} className="min-h-0 min-w-0 flex-1" style={{ '--ln': ln, '--w': width, tabSize: TAB } as CSSProperties} data-diff-list="" data-rows={rows.length} role="region" aria-label={t('diff')}>
       <Virtuoso
         ref={list}
         style={{ height: '100%' }}
