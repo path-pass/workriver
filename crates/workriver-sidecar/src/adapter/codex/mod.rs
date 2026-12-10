@@ -96,7 +96,6 @@ impl Codex {
     }
 }
 
-
 impl Adapter for Codex {
     fn command(&self, launch: &Launch) -> Command {
         // The thread's id a Codex tool runs with (M5) is not passed on to the harness started

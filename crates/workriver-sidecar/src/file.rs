@@ -281,10 +281,10 @@ pub struct Loaded {
     /// the `launch` row, of that session, that has one (14.1.3). None with no session to
     /// resume. A row that cannot be read is none of them (B3).
     pub guide: Option<String>,
-    /// The session this generation was asked to resume was started by a generation of this
-    /// file and no generation that ran it wrote a `prompt` row: it holds no conversation, and
-    /// none is resumed (5B.2; a Claude session never given an input cannot be resumed, 5A.3
-    /// row 2). False for a session no `launch` row of this file names.
+    /// The session this generation was asked to resume was created by a generation of this
+    /// file (its `launch` row records `resumed: false`) and no generation that ran it wrote a
+    /// `prompt` row: it holds no conversation, and it is not resumed (5.1). False for a session
+    /// this file did not create.
     pub fresh: bool,
 }
 
@@ -483,13 +483,14 @@ fn load(conn: &Connection, generation: u32, resume: Option<&str>) -> rusqlite::R
     Ok(Loaded { head: head as u64, file, first: first.map(|f| f as u64), entries, rows, guide, fresh })
 }
 
-/// Whether `session` was started here and never given a prompt: some `launch` row of this
-/// file names it, and none of the generations those rows are of wrote a `prompt` row. A row
-/// that cannot be read names nothing (B3).
+/// Whether `session` was created here and never given a prompt: a `launch` row of this file
+/// that names it records `resumed: false` (a launch that resumed it, or says nothing of it,
+/// creates nothing), and none of the generations whose `launch` row names it wrote a `prompt`
+/// row. A row that cannot be read names nothing (B3).
 fn fresh(conn: &Connection, session: &str) -> rusqlite::Result<bool> {
     let mut launches = conn.prepare("SELECT seq, generation, turn, kind, at, body, NULL FROM event WHERE kind = 'launch' ORDER BY seq DESC")?;
     let mut prompted = conn.prepare("SELECT EXISTS(SELECT 1 FROM event WHERE kind = 'prompt' AND generation = ?1)")?;
-    let mut named = false;
+    let mut created = false;
     for row in launches.query_map([], row_of)? {
         let Some(row) = row? else { continue };
         if row.body.get("session").and_then(Value::as_str) != Some(session) {
@@ -498,9 +499,9 @@ fn fresh(conn: &Connection, session: &str) -> rusqlite::Result<bool> {
         if prompted.query_row([row.generation], |r| r.get::<_, bool>(0))? {
             return Ok(false);
         }
-        named = true;
+        created |= row.body.get("resumed") == Some(&Value::Bool(false));
     }
-    Ok(named)
+    Ok(created)
 }
 
 /// The rows [`guide`] reads, newest first: one arm a kind, each searched on `event_kind` and
@@ -916,13 +917,17 @@ mod tests {
         let insert = |generation: u32, kind: &str, body: Value| {
             conn.execute("INSERT INTO event (generation, turn, kind, at, body) VALUES (?1, 0, ?2, 't', ?3)", params![generation, kind, body.to_string()]).unwrap();
         };
-        insert(1, "launch", serde_json::json!({"session": "s1", "guide": "g1"}));
+        insert(1, "launch", serde_json::json!({"session": "s1", "guide": "g1", "resumed": false}));
         insert(1, "prompt", serde_json::json!({"id": "a", "text": "x"}));
-        insert(2, "launch", serde_json::json!({"session": "s1"}));
-        insert(3, "launch", serde_json::json!({"session": "s3", "guide": "g3"}));
-        insert(4, "launch", serde_json::json!({"session": "s3"}));
+        insert(2, "launch", serde_json::json!({"session": "s1", "resumed": true}));
+        insert(3, "launch", serde_json::json!({"session": "s3", "guide": "g3", "resumed": false}));
+        insert(4, "launch", serde_json::json!({"session": "s3", "resumed": true}));
         // A `launch` row whose body is no object names nothing.
         conn.execute("INSERT INTO event (generation, turn, kind, at, body) VALUES (5, 0, 'launch', 't', 'not json')", []).unwrap();
+        // A session that came from elsewhere: resumed here, never given a prompt here; and one
+        // whose row does not say how it began.
+        insert(6, "launch", serde_json::json!({"session": "moved", "resumed": true}));
+        insert(7, "launch", serde_json::json!({"session": "unsaid"}));
         let loaded = |resume: Option<&str>| Writer::resuming(&path, 9, resume).unwrap().1;
         let s3 = loaded(Some("s3"));
         assert!(s3.fresh);
@@ -931,6 +936,8 @@ mod tests {
         assert!(!s1.fresh, "a prompt in an older generation of the session");
         assert_eq!(s1.guide.as_deref(), Some("g1"));
         assert!(!loaded(Some("elsewhere")).fresh, "a session no launch row of this file names");
+        assert!(!loaded(Some("moved")).fresh, "a session this file only resumed was not created here");
+        assert!(!loaded(Some("unsaid")).fresh, "a row that does not say resumed: false creates nothing");
         assert!(!loaded(None).fresh);
     }
 

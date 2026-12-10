@@ -4441,6 +4441,8 @@ fn v5() {
                     // generation comes up on a new one (sidecar.md 5B.2).
                     let next = c.agent(&m).session.clone();
                     assert!(next.is_some() && next.as_deref() != Some(session.as_str()), "a new session: {next:?}, was {session}");
+                    let up = rows(&c, &m).into_iter().find(|r| r.kind == "launch" && r.generation == g3).map(|r| r.body);
+                    assert_eq!(up.as_ref().map(|b| (&b["session"], &b["resumed"])), Some((&serde_json::json!(next), &serde_json::json!(false))), "its launch row: {up:?}");
                     std::fs::write(&go, "").unwrap();
                     c.holds("put aside while it lives", || taps.swept_of(&old).is_empty() && s3.alive("second"));
                     assert_eq!(guard(&held.sends).len(), sends, "nothing sent");

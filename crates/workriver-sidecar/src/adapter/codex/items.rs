@@ -31,7 +31,6 @@ pub(super) fn delta(method: &str, params: &Value) -> Option<Vec<Fact>> {
     })
 }
 
-
 /// The texts of a list, joined: a reasoning's summary or its content.
 fn joined(v: Option<&Value>) -> String {
     v.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect()

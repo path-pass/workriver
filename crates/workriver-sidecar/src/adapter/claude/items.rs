@@ -1,16 +1,20 @@
-//! Items (sidecar.md 5B.3): one content block is one item, named `<message id>:<index>`, the
-//! message's id from `message_start` and the index from the block's events. A block's start is
-//! the model's output (`ModelOutput`); its deltas are `delta` rows that keep no frame (4.1,
-//! decision 99); its `assistant` frame, which comes while the block is open (5A.3 row 7), is
-//! its `message`, `reasoning` or `tool` row. A tool's result is its `tool` row completed. An
+//! Items (sidecar.md 5B.3): one content block of a turn of ours is one item, named
+//! `<message id>:<index>`, the message's id from `message_start` and the index from the
+//! block's start. A block's start is the model's output (`ModelOutput`); its deltas are `delta`
+//! rows that keep no frame (4.1, decision 99); its `assistant` frame, which comes while the
+//! block is open (5A.3 row 7), is its `message`, `reasoning` or `tool` row. A tool's result is
+//! its `tool` row completed. What these hold belongs to the turn and ends with it. An
 //! `assistant` frame with an `error` field is the CLI's own word on a failed call, never the
-//! model's (5A.3 row 5): a shown notice.
+//! model's (5A.3 row 5): its words are the turn's `result`'s, and the frame gives nothing. A
+//! frame that cannot be named from what was shown before it (no turn of ours open, no block
+//! open, a tool use not reported started) is the frame, whole.
 
 use std::collections::HashMap;
 
 use serde_json::{Value, json};
 
 use super::Claude;
+use super::turns::Turn;
 use crate::adapter::{Fact, other, row};
 
 #[derive(Debug, Default)]
@@ -18,9 +22,16 @@ pub(super) struct Items {
     /// The message being streamed, by its id.
     message: Option<String>,
     /// The index of its block open now.
-    open: Option<u64>,
-    /// Each tool use reported started and not yet completed, by its id: its item and its kind.
+    block: Option<u64>,
+    /// Each tool use of the turn reported started, by its id: its item and its kind.
     calls: HashMap<String, (String, &'static str)>,
+}
+
+impl Items {
+    /// The open block's item.
+    fn open(&self) -> Option<String> {
+        Some(format!("{}:{}", self.message.as_deref()?, self.block?))
+    }
 }
 
 /// The kind of a tool's row, by the tool's name.
@@ -34,88 +45,81 @@ fn tool_kind(name: &str) -> &'static str {
     }
 }
 
-/// A row with the frame's source, when it is a sub-agent's (the vendor's schema:
-/// `parent_tool_use_id`, `agent_id`).
-fn sourced(frame: &Value, kind: &str, mut body: Value) -> Fact {
-    let source = frame.get("agent_id").filter(|v| !v.is_null()).or_else(|| frame.get("parent_tool_use_id").filter(|v| !v.is_null()));
-    if let (Some(s), Some(b)) = (source, body.as_object_mut()) {
-        b.insert("source".into(), s.clone());
-    }
-    row(kind, body)
-}
-
 impl Claude {
-    fn item_name(&self) -> String {
-        format!("{}:{}", self.items.message.as_deref().unwrap_or_default(), self.items.open.unwrap_or_default())
-    }
-
-    /// A `stream_event`.
+    /// A `stream_event`, of the open turn.
     pub(super) fn stream(&mut self, frame: &Value) -> Vec<Fact> {
+        let Some(Turn { name, items, .. }) = self.turns.open.as_mut() else { return vec![other(frame.clone())] };
         let event = frame.get("event").unwrap_or(&Value::Null);
-        match event.get("type").and_then(Value::as_str) {
-            Some("message_start") => {
-                self.items.message = event.pointer("/message/id").and_then(Value::as_str).map(str::to_owned);
-                Vec::new()
+        match (event.get("type").and_then(Value::as_str), event.get("index").and_then(Value::as_u64)) {
+            (Some("message_start"), _) => match event.pointer("/message/id").and_then(Value::as_str) {
+                Some(id) => {
+                    items.message = Some(id.to_owned());
+                    Vec::new()
+                }
+                None => vec![other(frame.clone())],
+            },
+            (Some("content_block_start"), Some(index)) if items.message.is_some() => {
+                items.block = Some(index);
+                vec![Fact::ModelOutput { turn: name.clone() }]
             }
-            Some("content_block_start") => {
-                self.items.open = event.get("index").and_then(Value::as_u64);
-                self.turns.open.clone().map(|turn| Fact::ModelOutput { turn }).into_iter().collect()
-            }
-            Some("content_block_delta") => {
+            (Some("content_block_delta"), Some(index)) if items.block == Some(index) => {
                 let d = event.get("delta").unwrap_or(&Value::Null);
-                let piece = d.get("text").or_else(|| d.get("thinking")).or_else(|| d.get("partial_json"));
                 let mut facts = vec![Fact::Streamed];
-                if let Some(text) = piece {
-                    facts.push(row("delta", json!({"item": self.item_name(), "text": text})));
+                if let (Some(item), Some(text)) = (items.open(), d.get("text").or_else(|| d.get("thinking")).or_else(|| d.get("partial_json"))) {
+                    facts.push(row("delta", json!({"item": item, "text": text})));
                 }
                 facts
             }
-            Some("content_block_stop" | "message_delta" | "message_stop") => Vec::new(),
+            (Some("content_block_stop"), Some(index)) if items.block == Some(index) => {
+                items.block = None;
+                Vec::new()
+            }
+            (Some("message_delta" | "message_stop"), _) => Vec::new(),
             _ => vec![other(frame.clone())],
         }
     }
 
-    /// An `assistant` frame: the open block, as its row; one with `error`, a shown notice.
+    /// An `assistant` frame of the open turn: the open block, as its row. One with `error`
+    /// gives nothing (the turn's `result` says its words).
     pub(super) fn assistant(&mut self, frame: &Value) -> Vec<Fact> {
-        let blocks = frame.pointer("/message/content").and_then(Value::as_array).cloned().unwrap_or_default();
-        if frame.get("error").is_some_and(|e| !e.is_null()) {
-            let text: String = blocks.iter().filter_map(|b| b.get("text").and_then(Value::as_str)).collect();
-            return vec![Fact::Notice { text, level: "error".into(), show: true }];
+        if frame.get("error").is_some_and(|e| !e.is_null()) && self.turns.open.is_some() {
+            return Vec::new();
         }
-        let item = self.item_name();
-        blocks
-            .iter()
-            .map(|b| match b.get("type").and_then(Value::as_str) {
-                Some("text") => sourced(frame, "message", json!({"item": item, "text": b.get("text")})),
-                Some("thinking") => sourced(frame, "reasoning", json!({"item": item, "text": b.get("thinking")})),
-                Some("tool_use") => {
-                    let name = b.get("name").and_then(Value::as_str).unwrap_or_default();
+        let Some(Turn { items, .. }) = self.turns.open.as_mut() else { return vec![other(frame.clone())] };
+        let (Some(item), Some([b])) = (items.open(), frame.pointer("/message/content").and_then(Value::as_array).map(Vec::as_slice)) else {
+            return vec![other(frame.clone())];
+        };
+        match b.get("type").and_then(Value::as_str) {
+            Some("text") => vec![row("message", json!({"item": item, "text": b.get("text")}))],
+            Some("thinking") => vec![row("reasoning", json!({"item": item, "text": b.get("thinking")}))],
+            Some("tool_use") => match (b.get("id").and_then(Value::as_str), b.get("name").and_then(Value::as_str)) {
+                (Some(id), Some(name)) => {
                     let kind = tool_kind(name);
-                    if let Some(id) = b.get("id").and_then(Value::as_str) {
-                        self.items.calls.insert(id.to_owned(), (item.clone(), kind));
-                    }
-                    sourced(frame, "tool", json!({"item": item, "call": b.get("id"), "tool": kind, "phase": "started", "title": name, "input": b.get("input")}))
+                    items.calls.insert(id.to_owned(), (item.clone(), kind));
+                    vec![row("tool", json!({"item": item, "call": id, "tool": kind, "phase": "started", "title": name, "input": b.get("input")}))]
                 }
-                _ => other(frame.clone()),
-            })
-            .collect()
+                _ => vec![other(frame.clone())],
+            },
+            _ => vec![other(frame.clone())],
+        }
     }
 
-    /// A `user` frame that is not our echo: each tool result completes its tool's row; any
-    /// other content is the frame, whole.
+    /// A `user` frame of the open turn that is not our echo: each tool result completes its
+    /// tool's row. A frame with anything else, or a result of a tool use not reported started,
+    /// is the frame, whole.
     pub(super) fn tool_results(&mut self, frame: &Value) -> Vec<Fact> {
+        let Some(Turn { items, .. }) = self.turns.open.as_mut() else { return vec![other(frame.clone())] };
         let content = frame.pointer("/message/content").and_then(Value::as_array).cloned().unwrap_or_default();
-        let results: Vec<&Value> = content.iter().filter(|b| b.get("type").and_then(Value::as_str) == Some("tool_result")).collect();
-        if results.is_empty() {
-            return vec![other(frame.clone())];
-        }
-        results
-            .into_iter()
-            .map(|b| {
-                let call = b.get("tool_use_id").and_then(Value::as_str).unwrap_or_default();
-                let (item, kind) = self.items.calls.remove(call).unwrap_or_else(|| (call.to_owned(), "other"));
-                sourced(frame, "tool", json!({"item": item, "call": call, "tool": kind, "phase": "completed", "output": b.get("content"), "error": b.get("is_error")}))
+        let rows: Option<Vec<Fact>> = content
+            .iter()
+            .map(|b| match (b.get("type").and_then(Value::as_str), b.get("tool_use_id").and_then(Value::as_str)) {
+                (Some("tool_result"), Some(call)) => items.calls.get(call).map(|(item, kind)| row("tool", json!({"item": item, "call": call, "tool": kind, "phase": "completed", "output": b.get("content"), "error": b.get("is_error")}))),
+                _ => None,
             })
-            .collect()
+            .collect();
+        match rows {
+            Some(rows) if !rows.is_empty() => rows,
+            _ => vec![other(frame.clone())],
+        }
     }
 }

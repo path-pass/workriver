@@ -105,8 +105,8 @@ pub(crate) enum Ws {
 /// (14.1.3): the one value the harness is started with.
 pub type Make<'a> = &'a dyn Fn(&Launch, &Environment) -> Result<Box<dyn Adapter>, String>;
 
-/// The launch as the file lets it resume: a session started here and never given a prompt
-/// holds no conversation, so it is not resumed and the harness starts a new one (5B.2). The
+/// The launch as the file lets it resume: a session created here and never given a prompt
+/// holds no conversation, so it is not resumed and the harness starts a new one (5.1). The
 /// core and the adapter are made from what this returns, so "up" says `resumed: false`.
 pub fn resumable(launch: Launch, loaded: &crate::file::Loaded) -> Launch {
     if loaded.fresh { Launch { resume: None, ..launch } } else { launch }

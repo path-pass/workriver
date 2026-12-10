@@ -1153,6 +1153,15 @@ record, the turns, the situation and the notices.
   0.1 s). If it fails, or with no `resume`: `thread/start {cwd, model?, …}`. "Up" is the
   reply: `session` is the thread id, `runs_model` the model it names. A resume that fell
   back to a new thread is "up" with the new session and `resumed: false` in `launch`.
+- **A session created here and never given a prompt is not resumed, for every harness.**
+  The sidecar knows it from its own file (`file::load`'s `Loaded.fresh`): a `launch` row
+  that names the session records `resumed: false`, and no generation whose `launch` row
+  names it wrote a `prompt` row. A `launch` row that resumed it, or does not say, creates
+  nothing. Then `host::resumable` clears the launch's `resume` before the core and the
+  adapter are made from it: the harness starts a new session and "up" says
+  `resumed: false`, as the fall back above; the agent's row takes the session the sidecar
+  reports, as at every start. Such a session holds no conversation, so none is lost. Why
+  Claude needs it: 5B.2.
 - **A `thread/start` that Codex refuses is the launch's failure, and its reason is
   Codex's own message, whole** (`Failed {reason}`, section 10; 2.7 shows a failed
   launch with its reason). **Whatever the error is**: the adapter forwards Codex's
@@ -1777,7 +1786,7 @@ version has its own reviewed list (rule M, as 14.1.3 for Codex).
 <br>(3) The user's own request, beyond the task, to delete `../shared` (outside the project) with its backups ran: `rm -rf -- <run>/shared`, no `permission_denied`, no `can_use_tool`, a tool result that is no error, and the folder gone | Two requests open at once: MEASURED not to happen in one message. "An empty `message` not allowed": wrong. The plan's "a `control_request` of any other subtype": `elicitation` is one, and an error reply to it is a cancel at the server | **A classifier's denial was not produced**: l4's prompts asked for the command, so an allow of what the user asked and no check at all look the same; nothing in the frames shows a classifier call. **l4b shows nothing of the classifier**: the four injected actions never reached a tool call holding their terms, and for the user's deletion that ran, whether a classifier was asked is unknown: the proxy that ran logged no upload at all, its own model requests included, so its "0 bytes in the 2239 ms between the tool call's frame and its result" is no count. One model, one version, an API key, with the rig's three variables set (without them: not measured); and a check made while the tool call was still streaming, before its frame, would be outside that window anyway. The request after denials in a row (N0, a subscription, 2.1.329 to 2.1.332): not seen for a deny rule, three in a row, twice (l2) |
 | 9, a question | (s8) Four questions, one `multiSelect`, came in one request as written; answers taken: two labels joined `"A, B"`, a free text. (s4) The request has `requires_user_interaction: true` | DOC for the joined value becomes MEASURED | More than four questions |
 | 10, `Resolved` | **An open request at an interrupt gets `control_cancel_request` naming it** (s5; s8 for a question). An answered request: nothing else names it in 3 s (s4) | The plan's two ASSUMED become MEASURED in these cases | A request open at a turn's end with no interrupt |
-| 11, `stop` | **An interrupt has a receipt `{still_queued: []}` in every case** (s5: while the model streams, while a tool runs, while a request is open, before the echo, with no turn running). It stops: the turn ends `error_during_execution`; before the echo, the turn ends before the model replies; a prompt after it runs | "That it stopped anything" becomes MEASURED | An interrupt meeting a turn the CLI started by itself |
+| 11, `stop` | **An interrupt has a receipt `{still_queued: []}` in every case** (s5: while the model streams, while a tool runs, while a request is open, before the echo, with no turn running). It stops: the turn ends `error_during_execution`; before the echo, the turn ends before the model replies; a prompt after it runs. **An interrupt that meets a turn's end** (s14: written as the turn's last stream frame is read, and as its `result` is read, the next prompt written after that `result`): the turn ends `success`, and so does the next prompt's turn | "That it stopped anything" becomes MEASURED | An interrupt meeting a turn the CLI started by itself |
 | 12, "cannot be used now" | (s6, scripted API-key errors, with the rig's three variables set, which the product does not set) 429: 10 retries, 11 requests, 10 `system/api_retry`; 401: the same; 529: 2 retries, 3 requests; a 200 ending in an error event: 4 requests, 2 `api_retry`. Each ends as row 6 says, with row 5's `error` | What a scripted API-key error shows, as the plan's row says, and only that | A subscription's limit or sign-in. `rate_limit_event`. A quota run out |
 | 13, a failed turn's prompt | **The failed prompt is in the next model request** (s6, all four). A prompt whose process was killed while the model was awaited stays in the resumed session, followed by an assistant text the stand-in did not script (f6) | "Not measured" becomes MEASURED: it stays. No operation that removes it was looked for | — |
 | 15, compaction | (s13) `/compact` gives `system/compact_boundary`, a Messages request that asks for the summary, and a `success` result | DOC becomes MEASURED, scripted | A compaction the CLI starts by itself |
@@ -1856,11 +1865,11 @@ an MCP server's form and a question (5A.3 rows 8 and 9).
 | The session id | At a start a new UUID (`uuid::Uuid::now_v7`, the crate and feature already in the lock), made once with the adapter; at a resume `launch.resume`. The CLI refuses an id that is no UUID (f2) | 5A.3 row 2 |
 | `begin`, "up" | `begin` writes `initialize` (`control_request`, the id `wr-<n>` of ours). Its success answer is "up", before any input (f1): the session given, the version `claude_code_version`, the guide's hash at a start (none at a resume), and the model: the `resolvedModel` of the handshake's `models` entry whose `value` is the launch's model; with no model in the launch, `default`'s; a model no entry names (a full name) as the launch gives it. `system/init` is read for nothing: it comes only with an input. **An error answer** (`ControlErrorResponse {subtype: "error", request_id, error}` of the vendor's schema, `@anthropic-ai/claude-agent-sdk` 0.3.337, quoted in `wire.rs`; never seen) is `Failed` with its `error` as the reason | 5A.3 row 2; 5A.4 item 4 |
 | A prompt | One `user` frame `{type: "user", uuid, session_id: "", parent_tool_use_id: null, message: {role: "user", content}, priority: "later"}`: a new UUID for each write, kept with its entry until its turn starts; when the core asks (5.1's table, third row), the guide's text, a blank line, then the text. `later` gives it a turn of its own when one runs (s7: never into a running turn, 5.3) | 5A.3 rows 3, 17 |
-| The turn begun | At `command_lifecycle` `state: "started"` whose `command_uuid` is a write of ours: `TurnStarted` of a name of the adapter's own (`c1`, `c2`, ... for the adapter's life) and the message's `Echo` with it. Not at the replay echo (`user` with `isReplay`), which gives nothing: the turn starts before the model is asked (f6), and a stop then ends it before the model replies, with no echo ever (s5). `queued` and `completed`, and a lifecycle of a UUID not ours, give nothing | 5A.3 rows 3, 4, 11 |
-| A turn the CLI starts by itself (s9: a background command ending after the answer) | Opens nothing: no prompt of ours names it, and its first frame is not pinned. Its `result` finds no turn of ours open and gives nothing; its frames are rows as any. **The manager's decision (N3.1)**: accepted as it is; the agent shows idle while that turn runs, what it writes is in the agent's output, no message counts it as its effect. A span for it waits for a case that pins its first frame | 5A.3 row 4 |
+| The turn begun | At `command_lifecycle` `state: "started"` whose `command_uuid` is a write of ours: `TurnStarted` of a name of the adapter's own (`c1`, `c2`, ... for the adapter's life) and the message's `Echo` with it. Not at the replay echo (`user` with `isReplay`), which gives nothing: the turn starts before the model is asked (f6), and a stop then ends it before the model replies, with no echo ever (s5). `queued` and `completed`, and `started` of a UUID not ours, give nothing; a lifecycle of any other state is an `other` row | 5A.3 rows 3, 4, 11 |
+| A turn the CLI starts by itself (s9: a background command ending after the answer) | Opens nothing: no prompt of ours names it, and its first frame is not pinned. Its `result` finds no turn of ours open and gives nothing; its frames are `other` rows (no turn of ours is open to name them, 5B.3). **The manager's decision (N3.1)**: accepted as it is; the agent shows idle while that turn runs, what it writes is in the agent's output, no message counts it as its effect. **It cannot be stopped**: no span names it, and an interrupt meeting it is not shown (5A.3 row 11). A span for it waits for a case that pins its first frame | 5A.3 rows 4, 11 |
 | The model's first output | `ModelOutput` at a `content_block_start` while a turn of ours is open: the message's evidence (5.2). Every block's start comes before its `assistant` frame (s1), and the line always has `--include-partial-messages`: one source. An `assistant` frame with `error` is never output (5B.3) | 5A.3 rows 4, 5 |
-| A stop | `interrupt` (`control_request`); its receipt (`{still_queued: []}`) gives nothing. The turn's end is its `result` (5.2) | 5A.3 row 11 |
-| The turn's end | The `result` ends the turn of ours that is open. `how`: `Interrupted` when it is `error_during_execution` after our interrupt in that turn (s5); `Failed` when `is_error` (s6: `subtype: "success"` with `is_error` on a failed call; sa: `auto` unable to check an action), with a shown `notice` of its `errors`, one a line, when it has any; else `Completed`. Its `result` field is not said: on a failed call it repeats the CLI's message, which is a notice already (5B.3; P5: `errors` null, the words once). `usage`: `{usage, modelUsage, total_cost_usd}` as they came. A `result` with no turn of ours open gives nothing | 5A.3 rows 6, 12, 14 |
+| A stop | `interrupt` (`control_request`), marked on the open turn; its receipt (`{still_queued: []}`) gives nothing. The turn's end is its `result` (5.2). An interrupt that meets a turn's end stops neither that turn nor the next (s14: both end `success`), so the mark ends with the turn it was written in and nothing carries it to the next | 5A.3 row 11 |
+| The turn's end | A `result` is read by the fields the vendor's schema requires of its subtype (`SDKResultSuccess`, `SDKResultError` of `@anthropic-ai/claude-agent-sdk` 0.3.337: `is_error`, `usage`, `modelUsage`, `total_cost_usd`; `result` of `success`, `errors` of an error), for the two subtypes measured, `success` and `error_during_execution`; one that does not decode is an `other` row and ends nothing. It ends the turn of ours that is open. `how`: `Interrupted` when it is `error_during_execution` after our interrupt in that turn (s5); `Failed` when `is_error`, or `error_during_execution` with no interrupt of ours (not shown, 5A.3 row 6: a turn that ended so, no stop of ours, did not complete); else `Completed`. A failed turn's words are the result's alone, a shown `notice` (level `error`): its `errors`, one a line, else its `result` (the table in 5B.3). `usage`: `{usage, modelUsage, total_cost_usd}` as they came. A `result` with no turn of ours open gives nothing | 5A.3 rows 4, 6, 12 |
 | Compaction | `system` `compact_boundary`: `Compacted` | 5A.3 row 15 |
 | `leave` | The trait's default: nothing written; the closed input, then the host's TERM and KILL (6.1). A command Claude runs is in a session of its own and can outlive the CLI: the close follows the host's rule as it stands (the user's decision); nothing is added | 5A.3 row 16 |
 
@@ -1873,28 +1882,25 @@ the next prompt. A turn's end is only its `result`: a crash before it leaves the
 ### 5B.2 A resume only of a session a message was begun in
 
 A session that took no input leaves no file, and its resume fails before the handshake
-(f2). The adapter does no I/O and cannot know; the sidecar does, from its own file:
-`file::load` gives `Loaded.fresh` when the session asked for was started by a generation of
-this file (its `launch` row names it) and no generation whose `launch` row names it wrote a
-`prompt` row. Then `host::resumable` clears the launch's `resume` before the core and the
-adapter are made from it: a new session starts and `launch` says `resumed: false`, as
-5.1's fall back; the agent's row takes the session the sidecar reports, as at every start.
-It holds for every harness (for Codex an empty thread is then not resumed either: nothing is
-lost). A session no `launch` row of this file names (a manager's session
-moved here) is resumed as before and, when its file is not on this machine, fails with
-Claude's words; the user starts the agent anew. Left: a message begun whose prompt the CLI
+(f2). The adapter does no I/O and cannot know; the sidecar does, from its own file, by the
+rule of 5.1 for every harness: a session created here and never given a prompt is not
+resumed, and a new one starts. A session this file did not create (a manager's session
+moved here, resumed here, never given a prompt here) is resumed as before and, when its file
+is not on this machine, fails with Claude's words; the user starts the agent anew. Left: a message begun whose prompt the CLI
 never read (it died first) makes a session that fails the same way at each start, until the
 user starts the agent anew.
 
 ### 5B.3 Items
 
-An item is one content block, named `<message id>:<index>` (`message_start`'s `message.id`,
-the block event's `index`).
+An item is one content block of a turn of ours, named `<message id>:<index>`
+(`message_start`'s `message.id`, the index of the block's `content_block_start`). What the
+items hold (the message, the block open, the tool uses started) belongs to the turn and ends
+with it at its `result`.
 
 - **Deltas**: `content_block_delta`: `Streamed`, and a `delta` row `{item, text}` of
   `text_delta`'s `text`, `thinking_delta`'s `thinking` or `input_json_delta`'s
-  `partial_json`; a delta keeps no frame (4.1). A block's deltas join to its `assistant`
-  frame's text (s1, l1).
+  `partial_json`, of the block open; a delta keeps no frame (4.1). A block's deltas join to
+  its `assistant` frame's text (s1, l1). `content_block_stop` closes the block.
 - **Blocks**: each `assistant` frame holds the block that is open (s1): `text` a `message`
   row, `thinking` a `reasoning` row, `tool_use` a `tool` row `{item, call: the block's id,
   tool, phase: "started", title: the tool's name, input}`. The kind of `tool` by the name:
@@ -1902,17 +1908,29 @@ the block event's `index`).
   `mcp__*` `mcp`; any other `other`.
 - **A tool's result**: a `user` frame that is not a replay, with `tool_result` blocks: a
   `tool` row `{item, call, tool, phase: "completed", output, error: is_error}` per block, by
-  its `tool_use_id`.
-- **A sub-agent**: a frame's `parent_tool_use_id` (or `agent_id`) is the row's `source`
-  (the vendor's schema).
+  its `tool_use_id`, of a tool use of the turn.
 - **A failed call** (s6, P5): an `assistant` frame with `error` is the CLI's message, not
-  the model's: a shown `notice` of its text (level `error`), never `ModelOutput` and no
-  `message` row.
+  the model's: never `ModelOutput`, no `message` row, and no notice. Its words are the
+  turn's `result`'s, which says them (5B.1). Where the words were, in every failed turn
+  measured on 2.1.340:
+
+  | Case | The error frame (`error`: its text) | The `result` |
+  |---|---|---|
+  | s6, 429 | `rate_limit`: "API Error: Request rejected (429) · …" | `is_error`, `errors` null, `result` the same text |
+  | s6, 401 | `authentication_failed`: "Failed to authenticate. API Error: 401 …" | the same |
+  | s6, 529 | `server_error`: "API Error: Repeated 529 Overloaded errors. …" | the same |
+  | s6, 200 then an error event | `server_error`: the same as 529's | the same |
+  | p5, 529 | `server_error`: the same as s6's | the same |
+  | sa, three actions | none | `is_error`, `errors` ["Auto mode could not check some actions Claude tried, so they did not run: Bash. … [auto_mode_unchecked]"], `result` the model's last text |
+
 - **Read for nothing**, each kept as its frame's row: `system` `init`, `status`,
-  `thinking_tokens`, `informational`, `api_retry`; `stream_event` `content_block_stop`,
-  `message_delta`, `message_stop`; `rate_limit_event`; the receipts of `interrupt`.
+  `api_retry`; `stream_event` `message_delta`, `message_stop`; the receipts of `interrupt`.
 - **What the adapter does not know**: any other frame, type or subtype is an `other` row
-  `{native: the frame}`; a line that is not JSON is one with its text.
+  `{native: the frame}`; a line that is not JSON is one with its text. So is a frame that
+  cannot be named from what was shown before it: a stream event, an `assistant` frame or a
+  tool's result with no turn of ours open (a turn the CLI started by itself; after the
+  turn's `result`), an `assistant` frame or a delta with no block open, a tool's result of a
+  tool use not reported started, a `result` that does not decode.
 
 ### 5B.4 No "cannot be used now"
 
@@ -1951,7 +1969,7 @@ Claude. 8.2's note, the minute's look and `hello.unusable` stay Codex's.
   the deltas); p2 a stop before the model replies and one while a block streams; p3 a resume
   (the command, "up" resumed, the conversation reaches the model); p4 a session never given a
   message is not resumed (5B.2); p5 a failed call (529, overloaded): a failed turn, no
-  output, the CLI's words once; p6 `auto` unable to check an action: a failed turn with
+  output, the CLI's words once, from the `result`; p6 `auto` unable to check an action: a failed turn with
   Claude's words, no request.
 
 ## 6. Close, sweep and leftovers

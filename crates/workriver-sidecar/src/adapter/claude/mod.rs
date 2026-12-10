@@ -6,7 +6,7 @@
 //! - [`wire`]: our two control requests and their responses.
 //! - [`session`]: the command line, the handshake, "up".
 //! - [`turns`]: prompts, the adapter's own turn names, the interrupt, the turn's end.
-//! - [`items`]: content blocks as event rows, their deltas, tool results.
+//! - [`items`]: content blocks of a turn as event rows, their deltas, tool results.
 //!
 //! No request is reported (N3.2), and no error is "cannot be used now" (the user's decision:
 //! a sign-in limit or an expired sign-in is an ordinary failed message; 5B.4). Nothing reads
@@ -31,7 +31,6 @@ pub struct Claude {
     session: String,
     calls: wire::Calls,
     turns: turns::Turns,
-    items: items::Items,
 }
 
 impl Claude {
@@ -43,7 +42,6 @@ impl Claude {
             session: launch.resume.clone().unwrap_or_else(|| Uuid::now_v7().to_string()),
             calls: wire::Calls::default(),
             turns: turns::Turns::default(),
-            items: items::Items::default(),
         }
     }
 
@@ -62,7 +60,7 @@ impl Claude {
         match frame.get("subtype").and_then(Value::as_str) {
             Some("compact_boundary") => vec![Fact::Compacted],
             // Read for nothing: the frame row keeps them (4.1).
-            Some("init" | "status" | "thinking_tokens" | "informational" | "api_retry") => Vec::new(),
+            Some("init" | "status" | "api_retry") => Vec::new(),
             _ => vec![other(frame.clone())],
         }
     }
@@ -105,7 +103,6 @@ impl Adapter for Claude {
             Some("user") => self.tool_results(&frame),
             Some("result") => self.result(&frame),
             Some("system") => self.system(&frame),
-            Some("rate_limit_event") => Vec::new(),
             _ => vec![other(frame)],
         }
     }

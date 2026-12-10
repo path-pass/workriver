@@ -239,22 +239,27 @@ fn an_error_answer_to_the_handshake_fails_the_launch_in_its_words() {
     assert_eq!(x.notices(), vec![json!({"text": "the words", "level": "error"})]);
 }
 
-/// What the adapter does not know is an `other` row, whole; a line that is not JSON is one too.
-/// A known frame read for nothing (`system/init`, `command_lifecycle` of a UUID not ours, a
-/// `rate_limit_event`) keeps its frame row and gives nothing. Red: a frame dropped; a known
-/// frame read for something.
+/// What the adapter does not know is an `other` row, whole; a line that is not JSON is one too,
+/// and so is a frame no case showed (`rate_limit_event`), a lifecycle of a state not shown, and
+/// a frame of a turn when none of ours is open. A known frame read for nothing (`system/init`,
+/// `command_lifecycle` `started` of a UUID not ours) keeps its frame row and gives nothing.
+/// Red: a frame dropped; a known frame read for something.
 #[test]
 fn what_the_adapter_does_not_know_is_an_other_row() {
     let mut x = rig(launch(None, None, None));
     x.up();
     let unknown = json!({"type": "control_request", "request_id": "r1", "request": {"subtype": "can_use_tool", "tool_name": "Bash"}});
     let hook = json!({"type": "system", "subtype": "hook_started", "hook_name": "h"});
-    x.line(unknown.clone());
-    x.line(hook.clone());
+    let limit = json!({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed"}});
+    let state = json!({"type": "command_lifecycle", "state": "paused", "command_uuid": "u"});
+    let outside = ev(json!({"type": "message_start", "message": {"id": "m"}}));
+    for f in [&unknown, &hook, &limit, &state, &outside] {
+        x.line(f.clone());
+    }
     x.r.step(Input::Line(b"not json at all".to_vec()));
     let others: Vec<Value> = x.rows("other").into_iter().map(|r| r.body["native"].clone()).collect();
-    assert_eq!(others, vec![unknown, hook, json!("not json at all")]);
-    let quiet = [json!({"type": "system", "subtype": "init", "session_id": "s"}), json!({"type": "command_lifecycle", "state": "started", "command_uuid": "not-ours"}), json!({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed"}})];
+    assert_eq!(others, vec![unknown, hook, limit, state, outside, json!("not json at all")]);
+    let quiet = [json!({"type": "system", "subtype": "init", "session_id": "s"}), json!({"type": "command_lifecycle", "state": "started", "command_uuid": "not-ours"})];
     for f in &quiet {
         x.line(f.clone());
     }
@@ -327,7 +332,7 @@ fn a_stop_before_the_model_replies_interrupts_the_turn() {
     assert_eq!(interrupt.len(), 1, "written at once");
     let id = interrupt[0]["request_id"].clone();
     x.line(json!({"type": "control_response", "response": {"subtype": "success", "request_id": id, "response": {"still_queued": []}}}));
-    x.line(json!({"type": "result", "subtype": "error_during_execution", "is_error": true, "errors": [], "usage": {}}));
+    x.line(json!({"type": "result", "subtype": "error_during_execution", "is_error": true, "errors": [], "usage": {}, "modelUsage": {}, "total_cost_usd": 0}));
     assert_eq!(x.r.states("p1"), vec!["begun", "not_done:no_output"]);
     assert_eq!(x.r.states("s1").last().map(String::as_str), Some("effect"));
     assert_eq!(x.turn_rows().pop().unwrap()["how"], "interrupted");
@@ -360,10 +365,31 @@ fn a_result_marked_an_error_is_a_failed_turn_with_its_words() {
 fn a_result_with_no_turn_open_says_nothing() {
     let mut x = rig(launch(None, None, None));
     x.up();
-    let r = json!({"type": "result", "subtype": "success", "is_error": false, "num_turns": 1});
+    let r = result("success", false, json!(null));
     x.line(r.clone());
     assert!(x.rows("turn").is_empty());
     assert!(x.frames().contains(&r));
+}
+
+/// A `result` is read by the fields the vendor's schema requires of its subtype (`subtype`,
+/// `is_error`, `usage`, `modelUsage`, `total_cost_usd`; `result` of a success, `errors` of an
+/// error): one without them, or of a subtype no case showed, is an `other` row and ends
+/// nothing; the turn's genuine `result` after it ends it. Red: a frame of `type: "result"` alone
+/// ending the turn as completed.
+#[test]
+fn a_result_that_does_not_decode_ends_nothing() {
+    let mut x = rig(launch(None, None, None));
+    x.up();
+    x.prompt("p1", "hello");
+    x.begins();
+    let bare = json!({"type": "result"});
+    let unshown = json!({"type": "result", "subtype": "error_max_turns", "is_error": true, "errors": [], "usage": {}, "modelUsage": {}, "total_cost_usd": 0});
+    x.line(bare.clone());
+    x.line(unshown.clone());
+    assert!(x.turn_rows().is_empty());
+    assert_eq!(x.rows("other").into_iter().map(|r| r.body["native"].clone()).collect::<Vec<_>>(), vec![bare, unshown]);
+    x.line(result("success", false, json!(null)));
+    assert_eq!(x.turn_rows().pop().unwrap()["how"], "finished");
 }
 
 /// `compact_boundary` is a compaction (5A.3 row 15, s13). Red: it kept as a frame only.
@@ -435,12 +461,13 @@ fn a_tools_kind_is_read_from_its_name() {
     assert_eq!(kinds, ["command", "file", "file", "file", "mcp", "web", "web", "other"]);
 }
 
-/// A failed call (s6, and the product case P5 on 2.1.340: an `assistant` frame with `error`, then
-/// a `result` marked an error whose `errors` is null and whose `result` repeats the frame's
-/// words): the frame is the CLI's word, one shown notice, never the model's output; the turn
-/// ends failed and the message `no_output`; nothing is "cannot be used now" (the user's
-/// decision). Red: the error frame taken for output (`effect`); the words said twice; an
-/// `unusable` note for Claude.
+/// A failed call (s6's four errors and the product case P5 on 2.1.340: an `assistant` frame with
+/// `error`, then a `result` marked an error whose `errors` is null and whose `result` holds the
+/// same words): the words are the result's, one shown notice; the error frame is the CLI's,
+/// never the model's output, and gives nothing; the turn ends failed and the message
+/// `no_output`; nothing is "cannot be used now" (the user's decision). Red: the error frame
+/// taken for output (`effect`); the words said twice, or not at all when only the result
+/// has them; an `unusable` note for Claude.
 #[test]
 fn a_failed_call_is_no_output_and_says_why() {
     let mut x = rig(launch(None, None, None));
@@ -450,24 +477,47 @@ fn a_failed_call_is_no_output_and_says_why() {
     x.line(json!({"type": "system", "subtype": "api_retry", "attempt": 1, "error": "rate_limit"}));
     x.line(json!({"type": "assistant", "message": {"id": "e1", "role": "assistant", "content": [{"type": "text", "text": "API Error: rate limited"}]}, "parent_tool_use_id": null, "error": "rate_limit"}));
     assert_eq!(x.r.states("p1"), vec!["begun"]);
-    x.line(json!({"type": "result", "subtype": "success", "is_error": true, "errors": null, "result": "API Error: rate limited", "terminal_reason": "api_error", "usage": {}}));
+    assert!(x.notices().is_empty(), "the frame says nothing itself");
+    x.line(json!({"type": "result", "subtype": "success", "is_error": true, "errors": null, "result": "API Error: rate limited", "terminal_reason": "api_error", "usage": {}, "modelUsage": {}, "total_cost_usd": 0}));
     assert_eq!(x.r.states("p1"), vec!["begun", "not_done:no_output"]);
     assert_eq!(x.notices(), vec![json!({"text": "API Error: rate limited", "level": "error", "show": true})]);
     assert_eq!(x.turn_rows().pop().unwrap()["why"], "failed");
     assert!(x.rows("unusable").is_empty());
     assert!(x.rows("message").is_empty());
+    // With no error frame before it (an error whose words only the result holds), the same.
+    x.prompt("p2", "again");
+    x.begins();
+    x.line(json!({"type": "result", "subtype": "success", "is_error": true, "errors": null, "result": "Invalid API key", "usage": {}, "modelUsage": {}, "total_cost_usd": 0}));
+    assert_eq!(x.notices().last(), Some(&json!({"text": "Invalid API key", "level": "error", "show": true})));
 }
 
-/// A sub-agent's frames name it (the vendor's schema: `parent_tool_use_id`): its rows carry it
-/// as `source`. Red: a sub-agent's row read as the main loop's.
+/// What a turn's items hold ends with the turn, and what cannot be named from what was shown
+/// before it is the frame, whole: an `assistant` frame with no block open (after its block's
+/// stop, or of another message with no stream before it); after the turn's `result`, a delta
+/// and a tool's result of that turn's call. Red: a frame named by a block already closed, by
+/// a turn already ended, or `:0` of nothing.
 #[test]
-fn a_sub_agents_row_names_its_source() {
+fn a_turns_items_end_with_it() {
     let mut x = rig(launch(None, None, None));
     x.up();
-    let mut a = assistant("msg_9", json!({"type": "text", "text": "from the helper"}));
-    a["parent_tool_use_id"] = json!("toolu_agent");
-    x.line(a);
-    assert_eq!(x.rows("message")[0].body["source"], "toolu_agent");
+    x.prompt("p1", "go");
+    x.begins();
+    x.message_start("msg_1");
+    x.line(ev(json!({"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": "toolu_old", "name": "Bash", "input": {}}})));
+    x.line(assistant("msg_1", json!({"type": "tool_use", "id": "toolu_old", "name": "Bash", "input": {}})));
+    x.line(ev(json!({"type": "content_block_stop", "index": 0})));
+    let late = assistant("msg_2", json!({"type": "text", "text": "no block open"}));
+    x.line(late.clone());
+    x.line(result("success", false, json!(null)));
+    let delta = ev(json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "late"}}));
+    x.line(delta.clone());
+    x.prompt("p2", "again");
+    x.begins();
+    let old = json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_old", "content": "x", "is_error": false}]}, "parent_tool_use_id": null});
+    x.line(old.clone());
+    assert_eq!(x.rows("other").into_iter().map(|r| r.body["native"].clone()).collect::<Vec<_>>(), vec![late, delta, old]);
+    assert_eq!(x.rows("tool").len(), 1, "only the started row");
+    assert!(x.rows("message").is_empty());
 }
 
 /// The adapters' table has `claude` (5B): it is the Claude adapter, which starts with its
