@@ -1,6 +1,7 @@
 //! A line's code (page.md 5.2, 14.1 and 21.2's A5a row): `lines/{id}/diff`, R17, the line's
-//! change against its base or one commit's (`?commit=`), with the line's commits; its files
-//! paged in one snapshot (rule 4: a position carries the two commits the reading is between).
+//! change against its base or one commit's (`?commit=`); its files paged in one snapshot
+//! (rule 4: a position carries the two commits the reading is between). The first page also
+//! lists the line's commits and every changed file's path and state; a page after it does not.
 
 use std::sync::Arc;
 
@@ -54,7 +55,12 @@ async fn line(State(e): State<Arc<Entry>>, called: Called, Path(line): Path<Stri
         let p = &e.parts;
         let d = diff::line(p.b, &called.caller, p.me, p.data, &line, commit.as_deref(), after.as_ref(), limit)?;
         let files = wire::page(d.files.iter().map(wire::file_change).collect(), d.next.as_ref().map(|a| wire::position("diff", &place, at(a))));
-        let mut out = json!({"line": line.as_str(), "from": d.from, "to": d.to, "commits": d.commits.iter().map(wire::named).collect::<Vec<_>>(), "more_commits": d.more_commits, "files": files});
+        let mut out = json!({"line": line.as_str(), "from": d.from, "to": d.to, "files": files});
+        if let Some(l) = d.listed {
+            out["commits"] = json!(l.commits.iter().map(wire::named).collect::<Vec<_>>());
+            out["more_commits"] = json!(l.more_commits);
+            out["paths"] = json!(l.paths.into_iter().map(|(path, status)| json!({"path": path, "status": status})).collect::<Vec<_>>());
+        }
         if let Some(c) = d.commit {
             out["commit"] = json!(c);
         }

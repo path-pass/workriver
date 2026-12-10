@@ -13,6 +13,11 @@
 //! asked before it is read ([`FILES_PER_PAGE`], [`PAGE_BYTES`], and the size limit of one text
 //! in `workriver-scan`, over which a file keeps its path and state with its text omitted);
 //! the line's commits are listed up to [`COMMITS_LISTED`], newest first.
+//!
+//! **The first page names the whole reading, a page after it only its own files**: the
+//! first page lists the line's commits and every changed file's path and state (the list
+//! is made for the window anyway: no git call more), so the page's tree is whole from the
+//! start; a page read on from a position gives its files alone, and lists no commits.
 
 use std::path::{Path, PathBuf};
 
@@ -43,6 +48,14 @@ pub struct DiffAt {
     pub given: u64,
 }
 
+/// What the first page of a reading lists beside its files.
+pub struct Listed {
+    pub commits: Vec<Named>,
+    pub more_commits: bool,
+    /// `(path, state)` of every changed file, in the reading's order.
+    pub paths: Vec<(String, String)>,
+}
+
 /// A page of a line's diff.
 pub struct Diff {
     /// Where the line's branch meets its base (`base...head`), and the branch's tip.
@@ -50,10 +63,11 @@ pub struct Diff {
     pub to: String,
     /// The one commit read, when one was asked for.
     pub commit: Option<String>,
-    /// The line's newest commits between `from` and `to`, newest first, at most
-    /// [`COMMITS_LISTED`]; `more_commits` when older ones are not listed.
-    pub commits: Vec<Named>,
-    pub more_commits: bool,
+    /// The first page's: the line's newest commits between `from` and `to`, newest first,
+    /// at most [`COMMITS_LISTED`], and whether older ones are not listed; and every changed
+    /// file of the reading, in its order, by its path and state. None on a page read on from
+    /// a position.
+    pub listed: Option<Listed>,
     /// The changed files with their texts: from `from` to `to`, or the commit's own change.
     pub files: Vec<FileChange>,
     /// Where the next page goes on from; none at the end.
@@ -80,9 +94,6 @@ pub fn line(b: &Sqlite, c: &Caller<'_, Sqlite>, me: &MachineId, data: &Path, id:
             (from, to)
         }
     };
-    let mut commits = scan::newest(&git, repo, &from, &to, COMMITS_LISTED + 1).map_err(unreadable)?;
-    let more_commits = commits.len() > COMMITS_LISTED;
-    commits.truncate(COMMITS_LISTED);
     // A commit is of the line when it is in the line's range, however old: the range decides,
     // not the commits listed. Its change is read as git reads one commit's.
     let entries = match commit {
@@ -101,7 +112,16 @@ pub fn line(b: &Sqlite, c: &Caller<'_, Sqlite>, me: &MachineId, data: &Path, id:
     let items = scan::window(&git, repo, rest, limit as usize, PAGE_BYTES).map_err(unreadable)?;
     let reached = given + items.len();
     let next = (reached < entries.len()).then(|| DiffAt { from: from.clone(), to: to.clone(), given: reached as u64 });
-    Ok(Diff { from, to, commit: commit.map(str::to_string), commits, more_commits, files: items, next })
+    let listed = match at {
+        Some(_) => None,
+        None => {
+            let mut commits = scan::newest(&git, repo, &from, &to, COMMITS_LISTED + 1).map_err(unreadable)?;
+            let more_commits = commits.len() > COMMITS_LISTED;
+            commits.truncate(COMMITS_LISTED);
+            Some(Listed { commits, more_commits, paths: entries.into_iter().map(|e| (e.path, e.status)).collect() })
+        }
+    };
+    Ok(Diff { from, to, commit: commit.map(str::to_string), listed, files: items, next })
 }
 
 /// Where a line's code is read here, and against what.

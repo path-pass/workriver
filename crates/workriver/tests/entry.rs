@@ -2329,6 +2329,7 @@ fn a_lines_diff_is_base_to_head_in_its_repository() {
         let b = &d["files"]["items"][1];
         assert_eq!((b["status"].clone(), b["before"].clone(), b["after"].clone()), (json!("A"), Value::Null, json!("b\n")));
         assert_eq!(hashes(&d), vec![r.c2.clone(), r.c1.clone()], "newest first");
+        assert_eq!(d["paths"], json!([{"path": "a.txt", "status": "M"}, {"path": "b.txt", "status": "A"}]), "every changed file by its path and state");
         assert_eq!(d["commits"][1]["subject"], json!("c1: a second line"));
         assert_eq!(d["commits"][1]["task"], json!("u1#3"));
     }
@@ -2347,6 +2348,7 @@ fn one_commits_diff() {
     assert_eq!(paths(&d["files"]), vec!["a.txt"]);
     assert_eq!((d["files"]["items"][0]["before"].clone(), d["files"]["items"][0]["after"].clone()), (json!("1\n"), json!("1\n2\n")));
     assert_eq!(hashes(&d), vec![r.c2.clone(), r.c1.clone()]);
+    assert_eq!(d["paths"], json!([{"path": "a.txt", "status": "M"}]), "the commit's own files");
     for other in [r.on_main.as_str(), r.fork.as_str(), "0123456789012345678901234567890123456789"] {
         let a = get(s.port, &format!("{path}?commit={other}"), &user);
         assert_eq!((a.status, a.code().as_str()), (404, "diff.not_in_line"), "{other}: {}", a.body);
@@ -2398,6 +2400,7 @@ fn the_diff_pages_by_file_in_one_snapshot() {
     let path = format!("/api/lines/{}/diff", fx.line.as_str());
     let first = ok(get(s.port, &format!("{path}?limit=1"), &user));
     assert_eq!(paths(&first["files"]), vec!["a.txt"]);
+    assert_eq!(first["paths"], json!([{"path": "a.txt", "status": "M"}, {"path": "b.txt", "status": "A"}]), "the first page lists every file, its texts by pages");
     let next = first["files"]["next"].as_str().unwrap().to_string();
     git(&r.dir, &["switch", "-q", "feat/x"]);
     let c3 = commit(&r.dir, "b.txt", "b2\n", "c3: b again");
@@ -2407,7 +2410,9 @@ fn the_diff_pages_by_file_in_one_snapshot() {
     assert_eq!(paths(&second["files"]), vec!["b.txt"]);
     assert_eq!(second["files"]["items"][0]["after"], json!("b\n"));
     assert_eq!(second["files"].get("next"), None, "the end");
-    assert_eq!(hashes(&second), vec![r.c2.clone(), r.c1.clone()]);
+    for listed in ["commits", "more_commits", "paths"] {
+        assert_eq!(second.get(listed), None, "a page after the first lists no {listed}: {second}");
+    }
     let fresh = ok(get(s.port, &path, &user));
     assert_eq!((fresh["to"].clone(), hashes(&fresh).len()), (json!(c3), 3));
     let a = get(s.port, &format!("{path}?limit=1&after={next}&commit={}", r.c1), &user);
