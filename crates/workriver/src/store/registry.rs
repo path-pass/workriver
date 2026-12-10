@@ -112,17 +112,17 @@ impl Schema {
     }
 
     /// The steps the parts added to version `n`, after its own.
-    pub(crate) fn part_steps(&self, n: i64) -> &[Step] {
+    pub(super) fn part_steps(&self, n: i64) -> &[Step] {
         &self.part_steps[n as usize - 1]
     }
 
     /// The newest version this program knows.
-    pub(crate) fn latest(&self) -> i64 {
+    pub(super) fn latest(&self) -> i64 {
         self.versions.len() as i64
     }
 
     /// Version `n`, from 1 to [`Schema::latest`].
-    pub(crate) fn version(&self, n: i64) -> &Version {
+    pub(super) fn version(&self, n: i64) -> &Version {
         &self.versions[n as usize - 1]
     }
 }

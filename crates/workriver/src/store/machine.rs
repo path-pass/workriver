@@ -10,7 +10,7 @@
 //! of its own): the one code of the runtime's record that names SQL, a table or a column.
 
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -104,7 +104,7 @@ impl Record {
     }
 
     fn with<T>(&self, f: impl FnOnce(&mut Connection) -> rusqlite::Result<T>) -> Result<T, String> {
-        let mut c = crate::agents::sidecars::lock(&self.conn);
+        let mut c = self.conn.lock().unwrap_or_else(PoisonError::into_inner);
         f(&mut c).map_err(sql)
     }
 

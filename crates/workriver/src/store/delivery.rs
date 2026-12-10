@@ -11,7 +11,7 @@ use rusqlite::{self, Connection, Row, params};
 use crate::store::{Part, Sqlite, Table, Unit, Version, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
-use crate::delivery::row::{Kind, Sender, State};
+use crate::delivery::{Kind, Sender, State};
 use crate::delivery::store::{Change, Delivery, Origin, Own, Port, Timed};
 use crate::ids::{AgentId, ThingId};
 

@@ -22,7 +22,7 @@
 #[cfg(feature = "dev")]
 pub mod dev;
 mod posts;
-pub(crate) mod row;
+mod row;
 pub(crate) mod store;
 
 pub use posts::ChatNotices;

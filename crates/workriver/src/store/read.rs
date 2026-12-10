@@ -15,7 +15,7 @@ pub(crate) const BUSY: Duration = Duration::from_secs(5);
 /// Reads of one database, beside its write connection. `Send + Clone`, no lock inside.
 #[derive(Clone, Debug)]
 pub struct ReadHandle {
-    pub(crate) path: Arc<Path>,
+    pub(super) path: Arc<Path>,
 }
 
 impl ReadHandle {
