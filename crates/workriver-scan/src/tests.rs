@@ -1495,3 +1495,30 @@ fn the_look_lists_a_work_tree_once() {
     let at = with_tool(&tmp.path().join("cut"), tmp.path(), "xargs", &format!("for a do shift; [ \"$a\" = 200 ] && a=3; set -- \"$@\" \"$a\"; done\nexec {} \"$@\"", xargs.trim()));
     assert_eq!(look(&at, &[], std::slice::from_ref(&repo)).unwrap().trees[0], None);
 }
+
+/// A script that did not come whole (55 bytes, then the end of the input) is not run: nothing
+/// made, nothing left. The length is counted in bytes, which the script's being ASCII makes
+/// the shell's count too.
+#[test]
+fn a_script_cut_short_is_not_run() {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let script = crate::files::script();
+    assert!(script.is_ascii());
+    let made = tmp.path().join("made");
+    let real = String::from_utf8(std::process::Command::new("sh").args(["-c", "command -v mktemp"]).output().unwrap().stdout).unwrap();
+    std::fs::write(tmp.path().join("mktemp"), format!("#!/bin/sh\necho made >>'{}'\nexec {} \"$@\"\n", made.display(), real.trim())).unwrap();
+    std::fs::set_permissions(tmp.path().join("mktemp"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", tmp.path().display(), std::env::var("PATH").unwrap());
+    let run = |input: &[u8]| {
+        let mut child = std::process::Command::new("sh").args(["-c", &crate::files::launcher(&script)]).env("PATH", &path).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().unwrap();
+        child.stdin.take().unwrap().write_all(input).unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let cut = run(&script.as_bytes()[..55]);
+    assert!(!cut.status.success() && cut.stdout.is_empty(), "{cut:?}");
+    assert!(!made.exists(), "the cut script ran");
+    let whole = run(script.as_bytes());
+    assert!(whole.status.success() && whole.stdout.starts_with(b"workriver-look 1\n"), "{whole:?}");
+}

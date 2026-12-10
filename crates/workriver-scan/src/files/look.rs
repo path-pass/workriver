@@ -83,14 +83,16 @@ exit 0
 "#;
 
 /// The script as it runs, with the text bound.
-fn script() -> String {
+pub(crate) fn script() -> String {
     LOOK.replace("MAX_TEXT", &super::MAX_TEXT.to_string())
 }
 
 /// The one line a machine's login shell is given: `sh` takes exactly the script's bytes from
-/// stdin and runs them; what follows on stdin is the script's to read.
-fn launcher(script: &str) -> String {
-    format!("x=$(dd bs=1 count={} 2>/dev/null) && eval \"$x\"", script.len())
+/// stdin and runs them only when all came (an `x` after them keeps its last line breaks, and
+/// the script is ASCII, so the shell's count of characters is that of bytes); what follows on
+/// stdin is the script's to read.
+pub(crate) fn launcher(script: &str) -> String {
+    format!("x=$(dd bs=1 count={} 2>/dev/null; echo x) && [ ${{#x}} -eq {} ] && eval \"${{x%x}}\"", script.len(), script.len() + 1)
 }
 
 /// `path` as a line of the script's input after its kind: each byte but `[A-Za-z0-9/._-]`
