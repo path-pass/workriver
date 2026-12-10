@@ -61,18 +61,38 @@ pub fn patches(at: &Runner, repo: &Path, of: Diffed<'_>, entries: &[Raw], most_f
         taken.push((f, large));
     }
     let asked: Vec<&str> = taken.iter().filter(|(_, large)| !large).map(|(f, _)| f.path.as_str()).collect();
-    let mut read = split(&patch_of(at, repo, of, &asked)?).into_iter();
+    let mut read = split(&patch_of(at, repo, of, &asked, None)?).into_iter();
     if read.len() != asked.len() {
         return Err(Error::Git(format!("git's patch has {} files where {} were asked", read.len(), asked.len())));
     }
-    Ok(taken
-        .into_iter()
-        .map(|(f, large)| {
-            let text = if large { None } else { read.next().and_then(|p| String::from_utf8(p).ok()) };
-            let (add, del) = text.as_deref().map_or((0, 0), counted);
-            FilePatch { path: f.path.clone(), status: f.status.clone(), add, del, omitted: text.is_none(), patch: text }
-        })
-        .collect())
+    Ok(taken.into_iter().map(|(f, large)| with_patch(f, if large { None } else { read.next() })).collect())
+}
+
+/// `f` (listed by [`changed`] or [`changed_in`] for `of`) with git's patch of it in which every
+/// line of the file is context: one hunk of the whole file, its changes marked as in its patch
+/// (the code view's expanded context and whole file). **Bounded as a page's file is**: its
+/// sides' sizes are asked first, a side over the size limit of a text makes it `omitted` and
+/// costs nothing more; the context asked is the larger side's size in bytes and one, never
+/// fewer than its lines. Two git calls.
+pub fn whole(at: &Runner, repo: &Path, of: Diffed<'_>, f: &Raw) -> Result<FilePatch> {
+    let specs = texted_ids(f);
+    let sides = blob_sizes(at, repo, &specs)?.into_iter().zip(&specs).map(|(n, id)| n.ok_or_else(|| Error::Git(format!("object {id} is not in the repository")))).collect::<Result<Vec<u64>>>()?;
+    if sides.iter().any(|n| *n > MAX_TEXT as u64) {
+        return Ok(with_patch(f, None));
+    }
+    let context = sides.iter().max().copied().unwrap_or(0) + 1;
+    let mut read = split(&patch_of(at, repo, of, &[f.path.as_str()], Some(context))?);
+    if read.len() != 1 {
+        return Err(Error::Git(format!("git's patch has {} files where one was asked", read.len())));
+    }
+    Ok(with_patch(f, read.pop()))
+}
+
+/// `f` with its patch as git wrote it, counted; none, or one not UTF-8, makes it `omitted`.
+fn with_patch(f: &Raw, patch: Option<Vec<u8>>) -> FilePatch {
+    let text = patch.and_then(|p| String::from_utf8(p).ok());
+    let (add, del) = text.as_deref().map_or((0, 0), counted);
+    FilePatch { path: f.path.clone(), status: f.status.clone(), add, del, omitted: text.is_none(), patch: text }
 }
 
 /// The ids of `f`'s sides that have a text (it exists and is no submodule's pointer).
@@ -82,12 +102,15 @@ fn texted_ids(f: &Raw) -> Vec<String> {
 
 /// git's patch of `paths` (in git's order) for `of`: no renames, no external diff or text
 /// conversion, no colour, names as they are (`core.quotePath` off: git still quotes a name it
-/// cannot write plainly, which is never read back), each path a literal pathspec.
-fn patch_of(at: &Runner, repo: &Path, of: Diffed<'_>, paths: &[&str]) -> Result<Vec<u8>> {
+/// cannot write plainly, which is never read back), each path a literal pathspec; with
+/// `context` lines of context around each change (git's three otherwise).
+fn patch_of(at: &Runner, repo: &Path, of: Diffed<'_>, paths: &[&str], context: Option<u64>) -> Result<Vec<u8>> {
     if paths.is_empty() {
         return Ok(Vec::new());
     }
+    let unified = context.map(|n| format!("-U{n}"));
     let mut args = vec!["--literal-pathspecs", "-c", "core.quotePath=false", "diff-tree", "-r", "-p", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/"];
+    args.extend(unified.as_deref());
     match of {
         Diffed::Range { from, to } => args.extend(["--end-of-options", from, to]),
         Diffed::Commit(hash) => args.extend(["--root", "--no-commit-id", "--diff-merges=first-parent", "--end-of-options", hash]),

@@ -87,10 +87,7 @@ pub fn line(b: &Sqlite, c: &Caller<'_, Sqlite>, me: &MachineId, data: &Path, id:
     let code = b.read(|v| code(b, v, c, me, data, id))?;
     let git = Runner::Local;
     let repo = code.repo.as_path();
-    let unreadable = |e: scan::Error| {
-        tracing::warn!(line = %id, error = %e, "a line's code could not be read");
-        Error::Invalid(Why::new("diff.unreadable", format!("line {id}'s code cannot be read here: its repository, its branch or its base is not there")).with("line", id))
-    };
+    let unreadable = |e: scan::Error| unreadable(id, e);
     let (from, to) = match at {
         Some(a) => (a.from.clone(), a.to.clone()),
         None => {
@@ -99,25 +96,11 @@ pub fn line(b: &Sqlite, c: &Caller<'_, Sqlite>, me: &MachineId, data: &Path, id:
             (from, to)
         }
     };
-    // A commit is of the line when it is in the line's range, however old: the range decides,
-    // not the commits listed. Its change is read as git reads one commit's.
-    let entries = match commit {
-        None => scan::changed(&git, repo, &from, &to),
-        Some(h) => {
-            if !scan::in_range(&git, repo, &from, &to, h).map_err(unreadable)? {
-                return Err(Error::Missing(Why::new("diff.not_in_line", format!("{h} is not one of line {id}'s commits")).with("line", id).with("commit", h)));
-            }
-            scan::changed_in(&git, repo, h)
-        }
-    }
-    .map_err(unreadable)?;
+    let entries = changed(&git, repo, id, &from, &to, commit)?;
     let given = at.map_or(0, |p| p.given) as usize;
     // A position past the end of the list it names is not one of its places (rule 4).
     let rest = entries.get(given..).ok_or_else(|| Error::Invalid(Why::new("position.invalid", "the row this position was read up to is no longer in this list: read the list again from its start")))?;
-    let of = match commit {
-        None => Diffed::Range { from: &from, to: &to },
-        Some(h) => Diffed::Commit(h),
-    };
+    let of = diffed(&from, &to, commit);
     let items = scan::patches(&git, repo, of, rest, limit as usize, PAGE_BYTES).map_err(unreadable)?;
     let reached = given + items.len();
     let next = (reached < entries.len()).then(|| DiffAt { from: from.clone(), to: to.clone(), given: reached as u64 });
@@ -131,6 +114,50 @@ pub fn line(b: &Sqlite, c: &Caller<'_, Sqlite>, me: &MachineId, data: &Path, id:
         }
     };
     Ok(Diff { from, to, commit: commit.map(str::to_string), listed, files: items, next })
+}
+
+/// One changed file of a reading (`at`: its two commits, its files given ignored), with git's
+/// patch of it in which every line is context: the code view's "show" between hunks and its
+/// whole file (page.md 5.2), one read per file. R17 as [`line`]; a path that is not one of the
+/// reading's changed files is not read; a side over the size limit of a text makes it
+/// `omitted` (`scan::whole`).
+#[allow(clippy::too_many_arguments)]
+pub fn whole(b: &Sqlite, c: &Caller<'_, Sqlite>, me: &MachineId, data: &Path, id: &LineId, commit: Option<&str>, at: &DiffAt, path: &str) -> Result<FilePatch, Error> {
+    let code = b.read(|v| code(b, v, c, me, data, id))?;
+    let git = Runner::Local;
+    let repo = code.repo.as_path();
+    let entries = changed(&git, repo, id, &at.from, &at.to, commit)?;
+    let f = entries.iter().find(|e| e.path == path).ok_or_else(|| Error::Missing(Why::new("diff.not_changed", format!("{path:?} is not a changed file of line {id}'s reading")).with("line", id).with("path", &path)))?;
+    scan::whole(&git, repo, diffed(&at.from, &at.to, commit), f).map_err(|e| unreadable(id, e))
+}
+
+/// The refusal of a line's code git could not read here.
+fn unreadable(id: &LineId, e: scan::Error) -> Error {
+    tracing::warn!(line = %id, error = %e, "a line's code could not be read");
+    Error::Invalid(Why::new("diff.unreadable", format!("line {id}'s code cannot be read here: its repository, its branch or its base is not there")).with("line", id))
+}
+
+/// The changed files of a reading: from `from` to `to`, or the one `commit`'s own. A commit is
+/// of the line when it is in the line's range, however old: the range decides, not the
+/// commits listed. Its change is read as git reads one commit's.
+fn changed(git: &Runner, repo: &Path, id: &LineId, from: &str, to: &str, commit: Option<&str>) -> Result<Vec<scan::Raw>, Error> {
+    match commit {
+        None => scan::changed(git, repo, from, to),
+        Some(h) => {
+            if !scan::in_range(git, repo, from, to, h).map_err(|e| unreadable(id, e))? {
+                return Err(Error::Missing(Why::new("diff.not_in_line", format!("{h} is not one of line {id}'s commits")).with("line", id).with("commit", h)));
+            }
+            scan::changed_in(git, repo, h)
+        }
+    }
+    .map_err(|e| unreadable(id, e))
+}
+
+fn diffed<'a>(from: &'a str, to: &'a str, commit: Option<&'a str>) -> Diffed<'a> {
+    match commit {
+        None => Diffed::Range { from, to },
+        Some(h) => Diffed::Commit(h),
+    }
 }
 
 /// Where a line's code is read here, and against what.

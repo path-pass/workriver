@@ -1,0 +1,36 @@
+{
+  "files": [
+    {
+      "add": 0,
+      "del": 0,
+      "omitted": true,
+      "path": "big.txt",
+      "status": "M"
+    },
+    {
+      "add": 3,
+      "del": 3,
+      "omitted": false,
+      "patch": "diff --git a/long.ts b/long.ts\nindex 2b57d00..6876789 100644\n--- a/long.ts\n+++ b/long.ts\n@@ -1,5 +1,5 @@\n let v1 = 1\n-let v2 = 2\n+let v2 = 2 // now\n let v3 = 3\n let v4 = 4\n let v5 = 5\n@@ -27,7 +27,7 @@ let v26 = 26\n let v27 = 27\n let v28 = 28\n let v29 = 29\n-let v30 = 30\n+let v30 = 30 // now\n let v31 = 31\n let v32 = 32\n let v33 = 33\n@@ -56,5 +56,5 @@ let v55 = 55\n let v56 = 56\n let v57 = 57\n let v58 = 58\n-let v59 = 59\n+let v59 = 59 // now\n let v60 = 60\n",
+      "path": "long.ts",
+      "status": "M"
+    }
+  ],
+  "whole": {
+    "big.txt": {
+      "add": 0,
+      "del": 0,
+      "omitted": true,
+      "path": "big.txt",
+      "status": "M"
+    },
+    "long.ts": {
+      "add": 3,
+      "del": 3,
+      "omitted": false,
+      "patch": "diff --git a/long.ts b/long.ts\nindex 2b57d00..6876789 100644\n--- a/long.ts\n+++ b/long.ts\n@@ -1,60 +1,60 @@\n let v1 = 1\n-let v2 = 2\n+let v2 = 2 // now\n let v3 = 3\n let v4 = 4\n let v5 = 5\n let v6 = 6\n let v7 = 7\n let v8 = 8\n let v9 = 9\n let v10 = 10\n let v11 = 11\n let v12 = 12\n let v13 = 13\n let v14 = 14\n let v15 = 15\n let v16 = 16\n let v17 = 17\n let v18 = 18\n let v19 = 19\n let v20 = 20\n let v21 = 21\n let v22 = 22\n let v23 = 23\n let v24 = 24\n let v25 = 25\n let v26 = 26\n let v27 = 27\n let v28 = 28\n let v29 = 29\n-let v30 = 30\n+let v30 = 30 // now\n let v31 = 31\n let v32 = 32\n let v33 = 33\n let v34 = 34\n let v35 = 35\n let v36 = 36\n let v37 = 37\n let v38 = 38\n let v39 = 39\n let v40 = 40\n let v41 = 41\n let v42 = 42\n let v43 = 43\n let v44 = 44\n let v45 = 45\n let v46 = 46\n let v47 = 47\n let v48 = 48\n let v49 = 49\n let v50 = 50\n let v51 = 51\n let v52 = 52\n let v53 = 53\n let v54 = 54\n let v55 = 55\n let v56 = 56\n let v57 = 57\n let v58 = 58\n-let v59 = 59\n+let v59 = 59 // now\n let v60 = 60\n",
+      "path": "long.ts",
+      "status": "M"
+    }
+  }
+}

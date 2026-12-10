@@ -2427,6 +2427,75 @@ fn the_diff_pages_by_file_in_one_snapshot() {
     assert_eq!((a.status, a.code().as_str()), (422, "position.invalid"));
 }
 
+/// A file shown whole (page.md 5.2: "show" between hunks, "whole file"): its patch with
+/// every line as context, read in the snapshot of the reading the first page named
+/// (`reading`), so a branch that moved since changes nothing; of the one commit read too; a
+/// path that is not one of the reading's changed files is not read; a position of another
+/// reading is refused.
+#[test]
+fn a_file_is_read_whole_in_its_readings_snapshot() {
+    let (fx, s, user) = served();
+    let r = repo(&fx);
+    let diff = format!("/api/lines/{}/diff", fx.line.as_str());
+    let whole = format!("/api/lines/{}/whole", fx.line.as_str());
+    let first = ok(get(s.port, &diff, &user));
+    let reading = first["reading"].as_str().unwrap().to_string();
+    git(&r.dir, &["switch", "-q", "feat/x"]);
+    commit(&r.dir, "a.txt", "1\n2\n3\n", "c3: a third line");
+    git(&r.dir, &["switch", "-q", "main"]);
+    let a = ok(get(s.port, &format!("{whole}?reading={reading}&path=a.txt"), &user));
+    assert_eq!((a["from"].clone(), a["to"].clone()), (json!(r.fork), json!(r.c2)), "the reading's snapshot: {a}");
+    assert_eq!((a["file"]["path"].clone(), a["file"]["status"].clone(), a["file"]["add"].clone(), a["file"]["del"].clone()), (json!("a.txt"), json!("M"), json!(1), json!(0)));
+    assert!(patch(&a["file"]).ends_with("@@ -1 +1,2 @@\n 1\n+2\n"), "{a}");
+    let one = ok(get(s.port, &format!("{diff}?commit={}", r.c1), &user));
+    let of_one = one["reading"].as_str().unwrap();
+    let a1 = ok(get(s.port, &format!("{whole}?commit={}&reading={of_one}&path=a.txt", r.c1), &user));
+    assert_eq!(a1["commit"], json!(r.c1));
+    let not = get(s.port, &format!("{whole}?reading={reading}&path=b.txt%20"), &user);
+    assert_eq!((not.status, not.code().as_str()), (404, "diff.not_changed"), "{}", not.body);
+    let other = get(s.port, &format!("{whole}?commit={}&reading={reading}&path=a.txt", r.c1), &user);
+    assert_eq!((other.status, other.code().as_str()), (422, "position.invalid"));
+    let none = get(s.port, &format!("{whole}?path=a.txt"), &user);
+    assert_eq!((none.status, none.code().as_str()), (422, "http.no_reading"));
+}
+
+/// The route's whole-file answers the page's tests are fed (`whole.json` beside route.json):
+/// a file changed at its start and its end with lines between (the page's gaps and "show"),
+/// a file over the size limit of a text. Written again when `UPDATE_FIXTURES` is set.
+#[test]
+fn whole_files_through_the_route() {
+    let (fx, s, user) = served();
+    let dir = projects::project_dir(&fx.data, &fx.w.project).join("app");
+    std::fs::create_dir_all(&dir).unwrap();
+    let lines = |changed: &[usize]| (1..=60).map(|k| if changed.contains(&k) { format!("let v{k} = {k} // now\n") } else { format!("let v{k} = {k}\n") }).collect::<String>();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    std::fs::write(dir.join("long.ts"), lines(&[])).unwrap();
+    std::fs::write(dir.join("big.txt"), vec![b'a'; 512 * 1024 + 1]).unwrap();
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-q", "-m", "the base"]);
+    git(&dir, &["switch", "-q", "-c", "feat/x"]);
+    std::fs::write(dir.join("long.ts"), lines(&[2, 30, 59])).unwrap();
+    std::fs::write(dir.join("big.txt"), vec![b'b'; 512 * 1024 + 1]).unwrap();
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-q", "-m", "three lines"]);
+    git(&dir, &["switch", "-q", "main"]);
+    let first = ok(get(s.port, &format!("/api/lines/{}/diff", fx.line.as_str()), &user));
+    let reading = first["reading"].as_str().unwrap();
+    let read = |path: &str| ok(get(s.port, &format!("/api/lines/{}/whole?reading={reading}&path={path}", fx.line.as_str()), &user))["file"].clone();
+    let long = read("long.ts");
+    assert_eq!(patch(&long).matches("\n@@ ").count(), 1, "{long}");
+    assert!(patch(&long).contains("\n@@ -1,60 +1,60 @@\n"), "{long}");
+    let big = read("big.txt");
+    assert_eq!((big["omitted"].clone(), big.get("patch")), (json!(true), None));
+    let got = json!({"files": first["files"]["items"], "whole": {"long.ts": long, "big.txt": big}});
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../frontend/web/src/next/code/__fixtures__/whole.json");
+    if std::env::var_os("UPDATE_FIXTURES").is_some() {
+        std::fs::write(&file, format!("{}\n", serde_json::to_string_pretty(&got).unwrap())).unwrap();
+    }
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap_or_default()).unwrap_or(Value::Null);
+    assert_eq!(kept, got, "the page's fixture is not the route's answer: run this test with UPDATE_FIXTURES=1 and look at the change");
+}
+
 /// Where the page's tests read the route's answer for every kind of change: what this test
 /// reads, as it is (lesson of the slices: a component is fed what the service writes).
 fn route_fixture() -> PathBuf {

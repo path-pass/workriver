@@ -1632,3 +1632,64 @@ fn names_are_taken_as_they_are_and_a_window_is_cut() {
     assert_eq!(paths(50, 0), ["a.txt"], "at least one");
     assert_eq!(patches(&at, repo, Diffed::Commit(&to), &list[2..], 50, 1 << 20).unwrap()[0].path, "c.txt");
 }
+
+/// One file's patch with every line as context (the code view's "show" and "whole file",
+/// page.md 5.2), read both ways a change is read (a range, a commit's own), which must agree.
+fn wholed(base: &[(&str, &[u8])], change: impl FnOnce(&Path), path: &str) -> FilePatch {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path();
+    sh(repo, &["init", "-q", "-b", "main"]);
+    for (p, bytes) in base {
+        std::fs::write(repo.join(p), bytes).unwrap();
+    }
+    sh(repo, &["add", "-A"]);
+    sh(repo, &["commit", "-q", "--allow-empty", "-m", "base"]);
+    change(repo);
+    sh(repo, &["add", "-A"]);
+    sh(repo, &["commit", "-q", "-m", "change"]);
+    let at = Runner::Local;
+    let (from, to) = (resolve(&at, repo, "HEAD~1").unwrap(), resolve(&at, repo, "HEAD").unwrap());
+    let entry = |list: Vec<Raw>| list.into_iter().find(|e| e.path == path).unwrap();
+    let range = whole(&at, repo, Diffed::Range { from: &from, to: &to }, &entry(changed(&at, repo, &from, &to).unwrap())).unwrap();
+    let own = whole(&at, repo, Diffed::Commit(&to), &entry(changed_in(&at, repo, &to).unwrap())).unwrap();
+    assert_eq!(range, own, "a commit's own change is the range from its parent");
+    range
+}
+
+fn numbered(n: usize, changed: &[usize]) -> String {
+    (1..=n).map(|k| if changed.contains(&k) { format!("line {k} now\n") } else { format!("line {k}\n") }).collect()
+}
+
+#[test]
+fn a_whole_file_is_one_hunk_of_every_line_with_the_same_counts() {
+    let f = wholed(&[("a.txt", numbered(30, &[]).as_bytes())], |r| write(r, "a.txt", &numbered(30, &[2, 28])), "a.txt");
+    let patch = f.patch.as_deref().unwrap();
+    assert_eq!((f.status.as_str(), f.add, f.del, f.omitted), ("M", 2, 2, false));
+    assert_eq!(patch.matches("\n@@ ").count(), 1, "{patch}");
+    assert!(patch.contains("\n@@ -1,30 +1,30 @@\n line 1\n-line 2\n+line 2 now\n line 3\n"), "{patch}");
+    assert!(patch.ends_with(" line 27\n-line 28\n+line 28 now\n line 29\n line 30\n"), "{patch}");
+}
+
+#[test]
+fn a_whole_file_of_short_lines_is_whole_too() {
+    // More lines than a byte each would be, if the context were counted in lines too few.
+    let f = wholed(&[("e.txt", b"\n\n\n\n\n\n\n\n\n\nx\n")], |r| write(r, "e.txt", "\n\n\n\n\n\n\n\n\n\ny\n"), "e.txt");
+    assert!(f.patch.as_deref().unwrap().contains("\n@@ -1,11 +1,11 @@\n"), "{f:?}");
+}
+
+#[test]
+fn an_added_or_deleted_file_whole_is_its_patch() {
+    let added = wholed(&[], |r| write(r, "n.txt", "a\nb\n"), "n.txt");
+    assert!(added.patch.as_deref().unwrap().ends_with("@@ -0,0 +1,2 @@\n+a\n+b\n"), "{added:?}");
+    let gone = wholed(&[("g.txt", b"a\nb\n")], |r| std::fs::remove_file(r.join("g.txt")).unwrap(), "g.txt");
+    assert!(gone.patch.as_deref().unwrap().ends_with("@@ -1,2 +0,0 @@\n-a\n-b\n"), "{gone:?}");
+}
+
+#[test]
+fn a_whole_file_over_the_size_limit_or_binary_is_said_so() {
+    let big = vec![b'a'; MAX_TEXT + 1];
+    let f = wholed(&[("big.txt", &big[..])], |r| std::fs::write(r.join("big.txt"), [&big[..], b"\n"].concat()).unwrap(), "big.txt");
+    assert_eq!((f.omitted, f.patch.is_none(), f.add, f.del), (true, true, 0, 0));
+    let b = wholed(&[("bin.dat", b"a\0b")], |r| std::fs::write(r.join("bin.dat"), b"a\0c").unwrap(), "bin.dat");
+    assert!(b.patch.as_deref().unwrap().contains("\nBinary files a/bin.dat and b/bin.dat differ\n"), "{b:?}");
+}
