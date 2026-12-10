@@ -211,6 +211,28 @@ pub fn line<B: DeliveryStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Res
     Ok(Line::new(b.not_ended(O, view, agent)?))
 }
 
+/// What waits for `agent` (page.md 5.3; R24 widened): its rows not ended, in R4's order (the
+/// order number, then the written number), the order its sidecar takes them in.
+pub fn waiting<B: DeliveryStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Result<Vec<Timed>, Fault> {
+    b.not_ended(O, view, agent)
+}
+
+/// What an agent's rows not ended say of it (page.md 5.3, "what waits for the agent"): the
+/// message it is held at, `begun` and its evidence not come (delivery.md 5: a free agent has
+/// none, so there is one at most), and how many rows wait.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hold {
+    pub held: Option<Timed>,
+    pub waiting: u32,
+}
+
+impl Hold {
+    pub fn of(rows: &[Timed]) -> Hold {
+        let held = rows.iter().find(|t| t.row.kind == Kind::Message && t.row.state == State::Begun).cloned();
+        Hold { held, waiting: rows.iter().filter(|t| t.row.state == State::Waiting).count() as u32 }
+    }
+}
+
 /// R8: every close of `agent`'s start `generation` not ended is `effect`, what it asks being
 /// so; an ended one takes nothing (R6). Called in the unit that accounts for that start, and
 /// in the unit that writes a close of a start already over (`agents::close_by_user`): no

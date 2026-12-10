@@ -1835,3 +1835,97 @@ fn w30_an_empty_sweep_another_caller_and_no_machine_are_refused_and_nothing_is_w
     assert!(t.sweeps.borrow().is_empty(), "no sweep asked");
     t.no_failures();
 }
+
+// ---- what the machine shows of a start with no binding, for the page (page.md 5.3) ----------
+
+/// The consumer notes each look's answer at the loop's time: `lost` and its lock held for 45 s
+/// is row 8, a process of the start running row 9, a close owed over either row 1 or 2; a
+/// binding again, or the start known dead, forgets it.
+#[test]
+fn the_looks_at_a_start_with_no_binding_give_rows_8_9_1_and_2() {
+    use workriver::agents::Unknown;
+    use workriver::agents::looks::SILENCE;
+    use workriver::views::agent::{Situation as S, situation};
+    let t = up();
+    let x = t.x();
+    let line = |now: std::time::Instant| {
+        let b = t.k.w.n.b;
+        let a = t.agent(&x);
+        let closes = b.read(|v| agents::closes(b, v, &a)).unwrap();
+        situation(&a, &closes, None, &t.looks.of(&x, a.generation), now)
+    };
+    t.m.shows.lock().unwrap().insert((x.clone(), 1), Unknown::Held);
+    let cut_at = t.clock.get();
+    t.cut(&x);
+    assert_eq!(t.agent(&x).state, AgentState::Lost);
+    assert_eq!(line(cut_at + SILENCE - std::time::Duration::from_millis(1)), S::Lost, "not yet for the bound");
+    // Looked at again later: the stretch is counted from its first look.
+    t.clock.set(cut_at + std::time::Duration::from_secs(30));
+    t.deadline(&x);
+    assert_eq!(line(cut_at + SILENCE), S::Unanswered);
+    t.order(&x, 1, delivery::Order::Close);
+    assert_eq!(line(cut_at + SILENCE), S::CloseUnanswered);
+    // Its sidecar gone and its harness running.
+    t.m.shows.lock().unwrap().insert((x.clone(), 1), Unknown::Runs);
+    t.deadline(&x);
+    assert_eq!(line(t.clock.get()), S::CloseHarnessRuns);
+    // Known dead: what was seen goes; the close is carried out.
+    t.m.dead.lock().unwrap().insert((x.clone(), 1));
+    t.deadline(&x);
+    assert_eq!(t.looks.of(&x, 1), agents::looks::Look::default());
+    assert!(matches!(line(t.clock.get()), S::Closed(_) | S::ClosedRunning(_)), "{:?}", line(t.clock.get()));
+    t.no_failures();
+}
+
+/// A look that moves an agent's line is told (the kind `agents`, no record changing), a look
+/// that does not is not; while the lock is held the look at the silence bound is asked of the
+/// queue, and at it the line moves to row 8 (P2-1).
+#[test]
+fn a_look_that_moves_an_agents_line_is_told_and_the_bounds_look_is_asked() {
+    use std::time::Duration;
+    use workriver::agents::Unknown;
+    use workriver::agents::looks::SILENCE;
+    use workriver::views::agent::{Situation as S, situation};
+    let t = up();
+    let x = t.x();
+    let line = || {
+        let b = t.k.w.n.b;
+        let a = t.agent(&x);
+        let closes = b.read(|v| agents::closes(b, v, &a)).unwrap();
+        situation(&a, &closes, None, &t.looks.of(&x, a.generation), t.clock.get())
+    };
+    t.m.shows.lock().unwrap().insert((x.clone(), 1), Unknown::Held);
+    let cut_at = t.clock.get();
+    t.cut(&x);
+    assert_eq!((line(), t.agents_told.get()), (S::Lost, 0), "lost is a record of its own; the held lock not yet a move");
+    assert_eq!(t.looks_asked.borrow().last(), Some(&(x.clone(), SILENCE)), "the look at the bound");
+    t.clock.set(cut_at + Duration::from_secs(30));
+    t.deadline(&x);
+    assert_eq!((line(), t.agents_told.get()), (S::Lost, 0), "still within the bound");
+    assert_eq!(t.looks_asked.borrow().last(), Some(&(x.clone(), SILENCE - Duration::from_secs(30))));
+    // The look asked, at the bound: the line moves, and is told.
+    t.clock.set(cut_at + SILENCE);
+    t.deadline(&x);
+    assert_eq!((line(), t.agents_told.get()), (S::Unanswered, 1));
+    t.deadline(&x);
+    assert_eq!(t.agents_told.get(), 1, "a look that moves nothing is not told");
+    t.m.shows.lock().unwrap().insert((x.clone(), 1), Unknown::Runs);
+    t.deadline(&x);
+    assert_eq!((line(), t.agents_told.get()), (S::HarnessRuns, 2));
+    t.no_failures();
+}
+
+/// A binding again forgets what the looks saw.
+#[test]
+fn a_binding_again_forgets_what_the_looks_saw() {
+    let t = up();
+    let x = t.x();
+    t.m.shows.lock().unwrap().insert((x.clone(), 1), workriver::agents::Unknown::Runs);
+    t.cut(&x);
+    assert!(t.looks.of(&x, 1).harness_runs());
+    t.connect(&x);
+    t.run();
+    assert!(t.consumer.borrow().bound(&x).is_some());
+    assert_eq!(t.looks.of(&x, 1), agents::looks::Look::default());
+    t.no_failures();
+}

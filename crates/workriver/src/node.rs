@@ -227,7 +227,8 @@ impl Node {
         let notices: &'static delivery::ChatNotices<'static, Sqlite> = leak(delivery::ChatNotices { b, chat, facts, things });
         let deliveries: &'static Deliveries<'static, Sqlite> = leak(Deliveries { b, chat, things, notices, facts });
         let runtime: &'static dyn Runtime = &**rt;
-        let agents = Agents { b, here, data, runtime, chat, delivery: deliveries };
+        let looks: &'static agents::looks::Looks = leak(agents::looks::Looks::default());
+        let agents = Agents { b, here, data, runtime, chat, delivery: deliveries, looks };
         let others: &'static WorkFacts<'static, Sqlite> = leak(WorkFacts { b, chat, data });
         let work: &'static Work<'static, Sqlite> = leak(Work { b, here, others, posts: leak(work::ChatPosts { b, chat }) });
         let merges: &'static Merges<'static, Sqlite> = leak(Merges { b, here, posts: leak(crate::merges::ChatPosts { b, chat }) });
@@ -250,7 +251,8 @@ impl Opened {
         &self.handle
     }
 
-    /// The listener's runtime, the consumer's thread, then `http` on the bound listener.
+    /// The listener's runtime, the consumer's thread, this machine's sampling, then `http` on
+    /// the bound listener.
     pub fn start(self) -> anyhow::Result<Node> {
         let Opened { parts, handle, runtime: rt, listener, instance, timings, lock } = self;
         let server = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().thread_name("workriver-http").build().context("the listener's runtime cannot start")?;
@@ -260,7 +262,10 @@ impl Opened {
         };
         let addr = listener.local_addr()?;
         let daemon = Daemon::start_on(handle.clone(), parts.agents, timings);
-        let entry = Arc::new(crate::http::Entry::new(parts, Arc::clone(rt), instance.0, addr.port()));
+        let load = Arc::new(crate::metrics::Load::default());
+        server.spawn(crate::metrics::sample(Arc::clone(&load)));
+        let entry = Arc::new(crate::http::Entry::new(parts, Arc::clone(rt), instance.0, addr.port(), load));
+        entry.changes.on_consumer(&handle);
         let (tx, rx) = tokio::sync::oneshot::channel::<()>();
         server.spawn(crate::http::serve(listener, entry, rx));
         Ok(Node { parts, handle, daemon, server: Some(server), shutdown: Some(tx), addr, _lock: lock })

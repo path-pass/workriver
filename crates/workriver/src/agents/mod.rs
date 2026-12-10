@@ -42,6 +42,8 @@
 
 #[cfg(feature = "dev")]
 pub mod dev;
+pub mod looks;
+pub mod output;
 pub mod runtime;
 pub mod sidecars;
 pub mod sqlite;
@@ -55,7 +57,7 @@ use std::time::{Duration, SystemTime};
 
 pub use consumer::{Consumer, Handled, PASS_AGAIN};
 pub use daemon::{Daemon, Handle, Queue, SHARE, Timings};
-pub use runtime::{ActionId, ChildId, CloseOutcome, Conn, DirSeen, Entry, Event, Fail, Found, Killed, Launch, ListedAs, Listed, Listing, Observed, Process, ProcessOutcome, Runtime, Seen, SeenBy, SweepTarget, Swept};
+pub use runtime::{ActionId, ChildId, CloseOutcome, Conn, DirSeen, Entry, Event, Fail, Found, Killed, Launch, ListedAs, Listed, Listing, Observed, Process, ProcessOutcome, Runtime, Seen, SeenBy, SweepTarget, Swept, Unknown};
 pub use store::{Agent, AgentState, By, Harness, Position, Reminder, ReminderKind, RoleScope, Stage, Start};
 
 use store::{Own, Port};
@@ -258,6 +260,8 @@ pub struct Agents<'a, B: ChatStore> {
     pub chat: &'a Chat<B>,
     /// The delivery module, over [`AgentThings`] of this machine.
     pub delivery: &'a Deliveries<'a, B>,
+    /// What the machine last showed of each start with no binding, for the page.
+    pub looks: &'a looks::Looks,
 }
 
 impl<B: ChatStore> Clone for Agents<'_, B> {
@@ -913,7 +917,7 @@ struct Due {
 }
 
 impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore> Agents<'_, B> {
-    fn me(&self) -> &MachineId {
+    pub fn me(&self) -> &MachineId {
         &self.here.me
     }
 

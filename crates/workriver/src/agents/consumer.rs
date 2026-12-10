@@ -97,6 +97,15 @@ pub struct Handled {
     pub remind_at: Option<SystemTime>,
     /// What failed in this handling (logged, and left for the next event).
     pub failures: Vec<String>,
+    /// A bound sidecar said its output grew (its `head`, in a frame or at its `hello`): the
+    /// page is told (page.md 14.3, the kind `output`).
+    pub output: bool,
+    /// A look moved what an agent's line reads (page.md 5.3 rows 1 to 3, 8 and 9): the page is
+    /// told (the kind `agents`).
+    pub agents: bool,
+    /// The looks asked of the queue's look timer, each after its wait: an agent whose lock is
+    /// held, looked at again when its silence bound passes ([`looks::Saw::silent_in`]).
+    pub looks: Vec<(AgentId, std::time::Duration)>,
 }
 
 /// What a launch deadline came to.
@@ -135,7 +144,7 @@ impl Consumer {
     /// A consumer begun as at the daemon's start (runtime.md 12.7): it reads the rows of the
     /// agents whose close is not accounted for, takes every `starting` generation as one to
     /// observe before any spawn, observes each, and runs a pass.
-    pub fn begin<B>(ag: &Agents<'_, B>) -> Result<(Consumer, Handled), Error>
+    pub fn begin<B>(ag: &Agents<'_, B>, now: Instant) -> Result<(Consumer, Handled), Error>
     where
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
@@ -160,7 +169,7 @@ impl Consumer {
             }
         }
         for id in &read {
-            let r = c.observe(ag, id, &mut out);
+            let r = c.observe(ag, id, now, &mut out);
             c.failed(ag, id, r, &mut out);
         }
         c.pass(ag, &mut out);
@@ -215,6 +224,7 @@ impl Consumer {
         let mut out = Handled::default();
         match event {
             Event::Connected { conn, agent, generation, hello } => {
+                out.output = true;
                 let r = self.connected(ag, conn, &agent, generation, &hello, &mut out);
                 self.failed(ag, &agent, r, &mut out);
             }
@@ -227,6 +237,7 @@ impl Consumer {
                     ag.runtime.hang_up(conn);
                     return out;
                 };
+                out.output = matches!(frame, ToDaemon::Head { .. });
                 let r = self.apply(ag, &agent, b.generation, &b.file, &frame);
                 self.failed(ag, &agent, r, &mut out);
             }
@@ -234,7 +245,7 @@ impl Consumer {
                 let Some(agent) = self.conns.remove(&conn) else { return out };
                 let Some(e) = self.agents.get_mut(&agent).filter(|e| e.bound.as_ref().map(|b| b.conn) == Some(conn)) else { return out };
                 e.bound = None;
-                let r = self.observe(ag, &agent, &mut out);
+                let r = self.observe(ag, &agent, now, &mut out);
                 self.failed(ag, &agent, r, &mut out);
                 self.retire(ag, &agent);
             }
@@ -242,13 +253,13 @@ impl Consumer {
                 let held = self.agents.get(&agent).and_then(|e| e.child);
                 if held == Some((child, generation)) {
                     self.entry(&agent).child = None;
-                    let r = self.exited(ag, &agent, generation, error, &mut out);
+                    let r = self.exited(ag, &agent, generation, error, now, &mut out);
                     self.failed(ag, &agent, r, &mut out);
                 } else if held.is_none() && self.bound(&agent).is_none() {
                     // A child it does not hold (spawned before a consumer's panic): observed
                     // when the generation is the row's and no sidecar is bound.
                     let r = match self.read(ag, &agent) {
-                        Ok(Some(a)) if a.generation == generation && !a.accounted() => self.observe(ag, &agent, &mut out),
+                        Ok(Some(a)) if a.generation == generation && !a.accounted() => self.observe(ag, &agent, now, &mut out),
                         Ok(_) => Ok(()),
                         Err(e) => Err(e),
                     };
@@ -258,7 +269,7 @@ impl Consumer {
             }
             Event::Changed => self.pass(ag, &mut out),
             Event::Look { agent } => {
-                let r = self.observe(ag, &agent, &mut out);
+                let r = self.observe(ag, &agent, now, &mut out);
                 self.failed(ag, &agent, r, &mut out);
             }
             Event::LaunchDue { agent, generation } => {
@@ -465,6 +476,7 @@ impl Consumer {
             }
         };
         self.entry(id).bound = Some(Binding { conn, generation, file: hello.file.clone() });
+        ag.looks.forget(id);
         self.conns.insert(conn, id.clone());
         ag.runtime.publish(conn, seam::give(&given));
         // sidecar.md 3.5: the cursor is always given, from its position.
@@ -652,7 +664,7 @@ impl Consumer {
 
     /// With no sidecar bound (12.2): what the machine shows of the agent's generation, and
     /// what follows. A death writes nothing of a delivery (runtime.md 12.4).
-    fn observe<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, out: &mut Handled) -> Result<(), Error>
+    fn observe<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, now: Instant, out: &mut Handled) -> Result<(), Error>
     where
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
@@ -684,7 +696,10 @@ impl Consumer {
                 }
                 Ok(())
             }
-            Observed::NotKnown => {
+            Observed::NotKnown(u) => {
+                let saw = ag.looks.saw(id, g, u, now);
+                out.agents |= saw.moved;
+                out.looks.extend(saw.silent_in.map(|wait| (id.clone(), wait)));
                 // The runtime arranged the next look (sidecar.md 2.6): no timer here.
                 if a.state.running() {
                     ag.lost(id, g)?;
@@ -692,6 +707,7 @@ impl Consumer {
                 Ok(())
             }
             Observed::Dead => {
+                ag.looks.forget(id);
                 // S2's "known dead" is written, from any state but a launch of its own the
                 // consumer settles below (runtime.md 12.2).
                 ag.dead(id, g)?;
@@ -890,6 +906,7 @@ impl Consumer {
             tracing::info!(agent = %id, generation = g, "the launch deadline: its sidecar child is ended");
             if let Killed::NotNow(why) = ag.runtime.kill(id, g) {
                 // The child is held and could not be signalled now: the kill stays owed.
+                out.agents |= ag.looks.cannot_end(id, g);
                 tracing::warn!(agent = %id, generation = g, why, "the launch deadline's kill cannot be done now; asked again after the pause");
                 return Ok(Due::Again);
             }
@@ -911,7 +928,7 @@ impl Consumer {
     /// The child it spawned exited: before its harness was reported up the launch fails
     /// (X11), once the machine shows that generation dead; else what the machine shows is
     /// observed, unless a sidecar is still bound.
-    fn exited<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, generation: u32, error: Option<String>, out: &mut Handled) -> Result<(), Error>
+    fn exited<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, generation: u32, error: Option<String>, now: Instant, out: &mut Handled) -> Result<(), Error>
     where
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
@@ -924,7 +941,7 @@ impl Consumer {
             let why = error.unwrap_or_else(|| "the sidecar exited before its harness came up".to_string());
             self.entry(id).failed_launch = Some(FailedLaunch { generation, why, missing: false });
         }
-        self.observe(ag, id, out)
+        self.observe(ag, id, now, out)
     }
 }
 

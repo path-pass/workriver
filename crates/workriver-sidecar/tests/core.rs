@@ -25,6 +25,7 @@ fn rows_of(r: &Rig, raw: bool) -> Vec<workriver_sidecar::file::Row> {
     let rd = Reader::open(&r.path).unwrap();
     rd.read(&workriver_sidecar::file::Read { raw, ..workriver_sidecar::file::Read::page(workriver_sidecar::file::Page::After(0), 500) })
         .unwrap()
+        .items
         .into_iter()
         .map(|i| i.row().unwrap().clone())
         .collect()
@@ -1450,7 +1451,7 @@ fn a_refusal_closes_at_once() {
     assert_eq!(r.exited, Some(0));
     assert_eq!(kept(&r, M1), "unknown");
     let rd = Reader::open(&r.path).unwrap();
-    assert!(rd.page(workriver_sidecar::file::Page::End, 10).unwrap().iter().any(|i| i.row().is_some_and(|row| row.kind == "closed")));
+    assert!(rd.page(workriver_sidecar::file::Page::End, 10).unwrap().items.iter().any(|i| i.row().is_some_and(|row| row.kind == "closed")));
 }
 
 #[test]

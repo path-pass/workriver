@@ -27,7 +27,7 @@ use node::world::World;
 use serde_json::json;
 use workriver::access::{self, Bound, Role};
 use workriver::agents::sidecars::{self, Attach, Authenticate, Bounds, Sidecars};
-use workriver::agents::{self, ActionId, AgentState, ChildId, Conn, Detected, Event, Fail, Handle, Killed, Launch, NewWorker, OBSERVE_AGAIN, Observed, Runtime, SweepTarget, Timings};
+use workriver::agents::{self, ActionId, AgentState, ChildId, Conn, Detected, Event, Fail, Handle, Killed, Launch, NewWorker, OBSERVE_AGAIN, Observed, Runtime, SweepTarget, Timings, Unknown};
 use workriver::delivery::{Delivery, Kind, State, reason};
 use workriver::ids::{AgentId, IntentId, MessageId, ThingId};
 use workriver::node::{self as daemon_node, Opened, Settings};
@@ -996,6 +996,11 @@ impl Spy {
         guard(&self.observed).iter().filter(|s| &s.0 == a && s.2 == o).count()
     }
 
+    /// How many looks at `a` answered `NotKnown`, whatever they saw.
+    fn not_known_of(&self, a: &AgentId) -> usize {
+        guard(&self.observed).iter().filter(|s| &s.0 == a && matches!(s.2, Observed::NotKnown(_))).count()
+    }
+
     fn kills_of(&self, a: &AgentId) -> usize {
         guard(&self.kills).iter().filter(|k| &k.0 == a).count()
     }
@@ -1510,7 +1515,7 @@ fn rows(c: &Case, a: &AgentId) -> Vec<workriver_sidecar::file::Row> {
 fn file_rows(dir: &Path) -> Vec<workriver_sidecar::file::Row> {
     use workriver_sidecar::file::{Page, Read, Reader};
     let Ok(rd) = Reader::open(&dir.join("output.sqlite")) else { return Vec::new() };
-    rd.read(&Read { raw: false, ..Read::page(Page::After(0), 500) }).map(|r| r.into_iter().filter_map(|i| i.row().cloned()).collect()).unwrap_or_default()
+    rd.read(&Read { raw: false, ..Read::page(Page::After(0), 500) }).map(|r| r.items.into_iter().filter_map(|i| i.row().cloned()).collect()).unwrap_or_default()
 }
 
 /// E3: a teamlead's stop of a turn that runs.
@@ -1848,7 +1853,7 @@ fn k1x() {
     freeze(&dir, g);
     c.until("the row lost", || c.state(&lead) == AgentState::Lost);
     c.until("its connection ended by the silence bound", || c.rt.connections() == 1);
-    c.until("looked at: not known, the runtime holds the child", || c.spy.observed_of(&lead, Observed::NotKnown) > 0);
+    c.until("looked at: not known, the runtime holds the child", || c.spy.not_known_of(&lead) > 0);
     // A sidecar that hangs has not exited: the runtime still holds it, and its exit is the
     // event.
     assert_eq!(c.rt.child_pid(&lead, g), Some(sidecar.0), "a sidecar that hangs is still the runtime's child");
@@ -1906,7 +1911,7 @@ fn k3() {
     let (p, gx) = (sidecar_of(&c.dir(&x)).unwrap(), c.agent(&x).generation);
     freeze(&c.dir(&x), gx);
     c.until("the row lost", || c.state(&x) == AgentState::Lost);
-    c.until("looked at: the lock held, not known", || c.spy.observed_of(&x, Observed::NotKnown) > 0);
+    c.until("looked at: the lock held, not known", || c.spy.not_known_of(&x) > 0);
     assert!(alive(p.0, p.1), "the same sidecar, holding its lock");
     crash(&c.dir(&x), gx);
     // No timer brings it within the bound: the consumer's own is 30 s (`OBSERVE_AGAIN`).
@@ -2044,7 +2049,7 @@ fn s2() {
         h.changed();
         h.begun() > begun
     });
-    c.until("looked at: not known", || c.spy.observed_of(&x, Observed::NotKnown) > 0);
+    c.until("looked at: not known", || c.spy.not_known_of(&x) > 0);
     c.holds("no launch fails, nothing claimed", || c.state(&x) == AgentState::Starting && c.agent(&x).start_error.is_none() && c.spy.spawns_of(&x) == 1 && alive(p.0, p.1));
     std::fs::remove_file(&hold).unwrap();
     c.until("it comes up", || c.state(&x) == AgentState::Idle);
@@ -2385,7 +2390,7 @@ fn n1() {
         let sidecar = until("the sidecar before its loop", || sidecar_of(&xdir));
         assert!(held(&xdir), "(b) before the sidecar's first instruction");
         let c = Case::again(&data, port, Some(owner), &Opts::default(), false);
-        c.until("(a) the new daemon looked", || c.spy.observed_of(&x, Observed::NotKnown) > 0);
+        c.until("(a) the new daemon looked", || c.spy.not_known_of(&x) > 0);
         assert!(matches!(sidecars::holding(&xdir), Holding::Nothing(_)), "(a) held, by nothing identified");
         c.holds("(a) nothing claimed", || c.agent(&x).generation == 1 && c.spy.spawns_of(&x) == 0 && held(&xdir));
         assert_eq!(std::fs::read(xdir.join("launch.json")).unwrap(), launch, "(a) no launch.json replaced");
@@ -2800,6 +2805,8 @@ fn deadline_kill_not_now() {
     c.names.x = Some(x.clone());
     c.until("its sidecar is started", || sidecar_of(&c.dir(&x)).is_some());
     let p = sidecar_of(&c.dir(&x)).unwrap();
+    // Until the deadline comes again, the page's row 3: its machine cannot end the sidecar.
+    c.until("noted: its machine cannot end it now", || c.parts().agents.looks.of(&x, 1).cannot_end);
     c.until("the launch failed", || c.state(&x) == AgentState::Stopped);
     assert_eq!(c.spy.kills_of(&x), 2, "the first kill could not be done; the deadline came again");
     c.until("the sidecar gone", || !alive(p.0, p.1));
@@ -4871,10 +4878,10 @@ fn h2() {
         let cases = [
             ("a live process with another start", 1, file(1, pid, start + 1, Some(&boot)), false, Observed::Dead),
             ("the same numbers under another boot", 1, file(1, pid, start, Some("another boot")), false, Observed::Dead),
-            ("no boot", 1, file(1, pid, start, None), false, Observed::NotKnown),
+            ("no boot", 1, file(1, pid, start, None), false, Observed::NotKnown(Unknown::Unsure)),
             ("a generation other than launch.json's", 2, file(2, pid, start, Some(&boot)), false, Observed::Dead),
-            ("the daemon itself", 1, file(1, me, my_start, Some(&boot)), false, Observed::NotKnown),
-            ("the boot's read failing", 1, file(1, pid, start, Some(&boot)), true, Observed::NotKnown),
+            ("the daemon itself", 1, file(1, me, my_start, Some(&boot)), false, Observed::NotKnown(Unknown::Runs)),
+            ("the boot's read failing", 1, file(1, pid, start, Some(&boot)), true, Observed::NotKnown(Unknown::Unsure)),
         ];
         for (what, g, h, boot_fails, answer) in cases {
             held.boot_fails.store(boot_fails, Ordering::SeqCst);
@@ -4932,7 +4939,7 @@ fn h3() {
         std::thread::sleep(past.duration_since(std::time::SystemTime::now()).unwrap_or_default());
         c.holds("NotKnown while it shows its marker, no generation claimed", || {
             let now = (alive(harness.0, harness.1), c.rt.observe(&x, 2), dead_2(), c.agent(&x).generation, c.spy.spawns_of(&x));
-            let want = (true, Observed::NotKnown, 0, 2, spawns + 1);
+            let want = (true, Observed::NotKnown(Unknown::Runs), 0, 2, spawns + 1);
             if now != want {
                 eprintln!("H3: {now:?}, not {want:?}");
             }

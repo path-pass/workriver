@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use workriver::access::Role;
 use workriver::agents::sidecars::{Bounds, Settings, Sidecars};
-use workriver::agents::{ActionId, Fail, Handle, Killed, Launch, Observed, Runtime, SweepTarget};
+use workriver::agents::{ActionId, Fail, Handle, Killed, Launch, Observed, Runtime, SweepTarget, Unknown};
 use workriver::ids::{AgentId, Fresh, ProjectId};
 use workriver::node::login_path_of;
 
@@ -107,12 +107,12 @@ fn observe_answers_dead_only_on_evidence() {
     fs::write(&file, r#"{"generation":2}"#).unwrap();
     assert_eq!(rt.observe(&agent, 1), Observed::Dead, "another generation's");
     fs::write(&file, r#"{"generation":1}"#).unwrap();
-    assert_eq!(rt.observe(&agent, 1), Observed::NotKnown, "a young file with no process yet");
+    assert_eq!(rt.observe(&agent, 1), Observed::NotKnown(Unknown::Unsure), "a young file with no process yet");
     fs::write(&file, b"{").unwrap();
-    assert_eq!(rt.observe(&agent, 1), Observed::NotKnown, "a damaged file is no evidence");
+    assert_eq!(rt.observe(&agent, 1), Observed::NotKnown(Unknown::Unsure), "a damaged file is no evidence");
     fs::remove_file(&file).unwrap();
     fs::create_dir(&file).unwrap();
-    assert_eq!(rt.observe(&agent, 1), Observed::NotKnown, "a file that cannot be read is no evidence");
+    assert_eq!(rt.observe(&agent, 1), Observed::NotKnown(Unknown::Unsure), "a file that cannot be read is no evidence");
     fs::remove_dir(&file).unwrap();
     // A whole identity is everything the sidecar records: pid, start, pgid, sid and boot. Anything
     // less, or the start an older sidecar wrote when it could not read one (0), identifies
@@ -128,16 +128,16 @@ fn observe_answers_dead_only_on_evidence() {
     ] {
         fs::write(&file, body.to_string()).unwrap();
         age(&file);
-        assert_eq!(rt.observe(&agent, 1), Observed::NotKnown, "{what}");
+        assert_eq!(rt.observe(&agent, 1), Observed::NotKnown(Unknown::Unsure), "{what}");
     }
     let boot = workriver_sidecar::process::boot().unwrap();
     fs::write(&file, serde_json::json!({"generation": 1, "pid": me, "start": my_start, "pgid": pgid, "sid": sid}).to_string()).unwrap();
     age(&file);
-    assert_eq!(rt.observe(&agent, 1), Observed::NotKnown, "no boot: not whole (2.6)");
+    assert_eq!(rt.observe(&agent, 1), Observed::NotKnown(Unknown::Unsure), "no boot: not whole (2.6)");
     fs::write(&file, serde_json::json!({"generation": 1, "pid": me, "start": my_start, "pgid": pgid, "sid": sid, "boot": "another"}).to_string()).unwrap();
     assert_eq!(rt.observe(&agent, 1), Observed::Dead, "the same numbers under another boot name nothing");
     fs::write(&file, serde_json::json!({"generation": 1, "pid": me, "start": my_start, "pgid": pgid, "sid": sid, "boot": boot}).to_string()).unwrap();
-    assert_eq!(rt.observe(&agent, 1), Observed::NotKnown, "a whole identity of a process that runs");
+    assert_eq!(rt.observe(&agent, 1), Observed::NotKnown(Unknown::Runs), "a whole identity of a process that runs");
     let (mut child, pid, start) = exited_unreaped();
     fs::write(&file, serde_json::json!({"generation": 1, "pid": pid, "start": start, "pgid": pid, "sid": pid, "boot": boot}).to_string()).unwrap();
     assert_eq!(rt.observe(&agent, 1), Observed::Dead, "a recorded process that exited, not reaped yet, is not running");
@@ -149,7 +149,7 @@ fn observe_answers_dead_only_on_evidence() {
     for (body, what) in [(serde_json::json!({"generation": 1, "pid": 1}), "a pid with no start"), (serde_json::json!({"generation": 1, "start": 5}), "a start with no pid")] {
         fs::write(&file, body.to_string()).unwrap();
         age(&file);
-        assert_eq!(rt.observe(&agent, 1), Observed::NotKnown, "{what}");
+        assert_eq!(rt.observe(&agent, 1), Observed::NotKnown(Unknown::Unsure), "{what}");
     }
     fs::write(&file, r#"{"generation":1}"#).unwrap();
     age(&file);
@@ -157,17 +157,17 @@ fn observe_answers_dead_only_on_evidence() {
     // Not a small regular file: never read.
     fs::write(&file, format!("{{\"generation\":1{}}}", " ".repeat(1 << 20))).unwrap();
     age(&file);
-    assert_eq!(rt.observe(&agent, 1), Observed::NotKnown, "a file too large for what it is");
+    assert_eq!(rt.observe(&agent, 1), Observed::NotKnown(Unknown::Unsure), "a file too large for what it is");
     fs::remove_file(&file).unwrap();
     fifo(&file);
-    assert_eq!(within(Duration::from_secs(3), &file, || rt.observe(&agent, 1)), Some(Observed::NotKnown), "a named pipe: no wait");
+    assert_eq!(within(Duration::from_secs(3), &file, || rt.observe(&agent, 1)), Some(Observed::NotKnown(Unknown::Unsure)), "a named pipe: no wait");
     fs::remove_file(&file).unwrap();
     // A directory that cannot be looked into: its parent shut.
     let agents = dir.parent().unwrap().to_owned();
     fs::set_permissions(&agents, fs::Permissions::from_mode(0o000)).unwrap();
     let seen = rt.observe(&agent, 1);
     fs::set_permissions(&agents, fs::Permissions::from_mode(0o700)).unwrap();
-    assert_eq!(seen, Observed::NotKnown, "a directory that cannot be looked at is no evidence");
+    assert_eq!(seen, Observed::NotKnown(Unknown::Unsure), "a directory that cannot be looked at is no evidence");
 }
 
 /// The file's time set an hour back.

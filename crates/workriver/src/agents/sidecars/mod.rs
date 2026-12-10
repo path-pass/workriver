@@ -39,7 +39,7 @@ use workriver_sidecar::host::lock;
 use workriver_sidecar::launch::{self as wl, HarnessFile};
 use workriver_sidecar::protocol::{FromDaemon, ToDaemon};
 
-use super::runtime::{ActionId, ChildId, Conn, Event, Fail, Killed, Launch, Observed, Runtime, Seen, SweepTarget};
+use super::runtime::{ActionId, ChildId, Conn, Event, Fail, Killed, Launch, Observed, Runtime, Seen, SweepTarget, Unknown};
 use super::daemon::Handle;
 use crate::ids::AgentId;
 
@@ -92,7 +92,7 @@ impl Default for Bounds {
         Bounds {
             first: Duration::from_secs(10),
             ping: Duration::from_secs(15),
-            silence: Duration::from_secs(45),
+            silence: crate::agents::looks::SILENCE,
             buffer: 256,
             frame: 64 * 1024 * 1024,
             young: Duration::from_secs(5),
@@ -530,7 +530,8 @@ impl Sidecars {
     /// A start that left no record of its harness (2.4; 14.1.2 H3): the record made before the
     /// harness's start, and none since. Within a close's forced end it may still be written;
     /// past it, a process that shows this generation's exact marker is the harness that start
-    /// left, and while one does, or the processes cannot be read, the answer is `NotKnown`.
+    /// left: while one does, the answer is `NotKnown(Runs)`; while none does and the processes
+    /// cannot all be read, `NotKnown(Unsure)`.
     fn unrecorded(&self, agent: &AgentId, generation: u32, dir: &Path, table: &dyn process::Table) -> Observed {
         let key = (agent.clone(), generation);
         let age = match std::fs::symlink_metadata(dir.join(wl::HARNESS_FILE)).and_then(|m| m.modified()) {
@@ -538,13 +539,13 @@ impl Sidecars {
             Err(e) => {
                 tracing::warn!(agent = %agent, generation, error = %e, "what the machine shows cannot be read; looked at again");
                 self.look_again(agent, generation, Look::Uncertain);
-                return Observed::NotKnown;
+                return Observed::NotKnown(Unknown::Unsure);
             }
         };
         if age < self.s.bounds.young {
             lock(&self.pauses).remove(&key);
             self.look_after(agent, self.s.bounds.young - age);
-            return Observed::NotKnown;
+            return Observed::NotKnown(Unknown::Unsure);
         }
         let marker = format!("{agent}/{generation}/{}", self.s.tag);
         match Set::read(table, sweep::look(&self.s, vec![marker])) {
@@ -552,16 +553,22 @@ impl Sidecars {
                 lock(&self.pauses).remove(&key);
                 Observed::Dead
             }
+            // Nothing shows its marker, and something could not be read: not known to run.
+            Ok(set) if set.entries().is_empty() => {
+                tracing::warn!(agent = %agent, generation, incomplete = ?set.incomplete, "a start that recorded no harness: nothing shows its marker, and the processes were not all read; looked at again");
+                self.look_again(agent, generation, Look::Uncertain);
+                Observed::NotKnown(Unknown::Unsure)
+            }
             Ok(set) => {
                 let pids: Vec<u32> = set.entries().iter().map(|e| e.id().pid).collect();
-                tracing::warn!(agent = %agent, generation, ?pids, incomplete = ?set.incomplete, "a start that recorded no harness: what shows its marker, or could not be read");
+                tracing::warn!(agent = %agent, generation, ?pids, incomplete = ?set.incomplete, "a start that recorded no harness: what shows its marker");
                 self.look_again(agent, generation, Look::Running);
-                Observed::NotKnown
+                Observed::NotKnown(Unknown::Runs)
             }
             Err(why) => {
                 tracing::warn!(agent = %agent, generation, why, "what the machine shows cannot be read; looked at again");
                 self.look_again(agent, generation, Look::Uncertain);
-                Observed::NotKnown
+                Observed::NotKnown(Unknown::Unsure)
             }
         }
     }
@@ -721,7 +728,7 @@ impl Runtime for Sidecars {
         let not_known = |why: &str| {
             tracing::warn!(agent = %agent, generation, why, "what the machine shows cannot be read; looked at again");
             self.look_again(agent, generation, Look::Uncertain);
-            Observed::NotKnown
+            Observed::NotKnown(Unknown::Unsure)
         };
         let dead = || {
             lock(&self.pauses).remove(&key);
@@ -743,7 +750,7 @@ impl Runtime for Sidecars {
         // An execution of this runtime has the agent's turn: the look comes again at its end.
         let Some(mut turn) = self.exec.hands.look_turn(agent) else {
             fresh();
-            return Observed::NotKnown;
+            return Observed::NotKnown(Unknown::Unsure);
         };
         // The look, in the agent's turn, whatever this runtime did: the lock is held from
         // before `launch.json` (6.0, B1), so a sidecar it started is found by it. The turn
@@ -763,7 +770,7 @@ impl Runtime for Sidecars {
                     // No waiter could start: the repeated look takes its place.
                     self.look_again(agent, generation, Look::Uncertain);
                 }
-                return Observed::NotKnown;
+                return Observed::NotKnown(Unknown::Held);
             }
             hand::Tried::Failed(e) => return not_known(&e),
         }
@@ -784,7 +791,7 @@ impl Runtime for Sidecars {
         // 6.5, under this lock.
         self.grace(agent, generation, &id, &*table);
         self.look_again(agent, generation, Look::Running);
-        Observed::NotKnown
+        Observed::NotKnown(Unknown::Runs)
     }
 
     fn processes(&self) -> Result<Seen, String> {
@@ -923,7 +930,7 @@ mod tests {
         let l = wl::Launch { protocol: 1, agent: agent.as_str().into(), generation: 1, role: "worker".into(), name: "w".into(), harness: "codex".into(), harness_path: "/bin/echo".into(), model: None, dir: "/".into(), resume: None, daemon: "ws://127.0.0.1:0/api/sidecar".into(), home: "/".into(), port: 0, path: String::new(), marker: String::new(), guide: None };
         std::fs::write(dir.join(wl::LAUNCH_FILE), serde_json::to_vec(&l).unwrap()).unwrap();
         std::fs::write(dir.join(wl::HARNESS_FILE), r#"{"generation":1}"#).unwrap();
-        assert_eq!(rt.observe(&agent, 1), Observed::NotKnown, "a young record before the start");
+        assert_eq!(rt.observe(&agent, 1), Observed::NotKnown(Unknown::Unsure), "a young record before the start");
         assert!(!lock(&rt.pauses).contains_key(&(agent.clone(), 1)), "its pause went");
     }
 
@@ -962,7 +969,7 @@ mod tests {
         NO_THREADS.with(|n| n.set(true));
         let seen = rt.observe(&agent, 1);
         NO_THREADS.with(|n| n.set(false));
-        assert_eq!(seen, Observed::NotKnown);
+        assert_eq!(seen, Observed::NotKnown(Unknown::Held));
         assert!(!rt.exec.hands.waiting(&agent), "no thread waits on the lock: no mark says one does");
         assert!(h.look_pending(&agent), "the next look is arranged");
         drop(held);
