@@ -11,7 +11,7 @@
 // diff is one tab stop among them (the last one moved to, else the first line shown); the
 // arrows move between lines, Enter or Space picks, Shift with either extends, Esc clears, and
 // the pick's buttons are the next tab stops after its last line's.
-import { forwardRef, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
+import { forwardRef, memo, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso'
 import { ChevronDown, ChevronUp } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -20,14 +20,15 @@ import { Button } from '@/ui/primitives/button'
 import { CopyButton } from '@/ui/CopyButton'
 import { useRefusalWords } from '../app/frames'
 import { useOpenBox } from '../chat/openBox'
-import { MARK_TONE, TINT } from '../lib/diffTone'
+import { MARK_TONE, TINT, WORD_TONE } from '../lib/diffTone'
 import type { FilePatch } from '../api/types'
 import type { ReadingState } from './reading'
 import { LONG_GAP, STEP, type Expand } from './expand'
 import { linesText } from './pick'
 import { usePick } from './picking'
-import { lineKey, TAB, widest, type Row } from './rows'
+import { lineKey, TAB, widest, type LineType, type Row } from './rows'
 import { useCodeText } from './text'
+import { marks, type Words } from './words'
 
 /** One row's height: one line of 12 px monospace at a line height of 20 px. */
 export const ROW_PX = 20
@@ -110,6 +111,25 @@ function GapRow({ row, code, shown }: { row: Extract<Row, { kind: 'gap' }>; code
   )
 }
 
+/** A line's code; in a removed or added line paired with another, the words that differ marked. */
+const LineText = memo(function LineText({ words, type, text, pair }: { words: Words; type: LineType; text: string; pair?: string }) {
+  const parts = useMemo(() => (type === 'context' || pair === undefined ? null : marks(words, type, text, pair)), [words, type, text, pair])
+  if (parts === null) return <span>{visible(text)}</span>
+  return (
+    <span>
+      {parts.map((p, k) =>
+        p.marked ? (
+          <span key={k} className={cn('rounded-[2px]', WORD_TONE[type as 'insert' | 'delete'])} data-word="">
+            {visible(p.text)}
+          </span>
+        ) : (
+          visible(p.text)
+        ),
+      )}
+    </span>
+  )
+})
+
 /** The pick's two buttons, at the right end of its last line, kept in view when the diff scrolls sideways. */
 function PickActions({ text, done }: { text: string; done: () => void }) {
   const { t } = useCodeText()
@@ -140,7 +160,7 @@ interface Picking {
   done: () => void
 }
 
-function RowView({ row, files, code, picking, shown }: { row: Row; files: readonly FilePatch[]; code: Expand; picking: Picking; shown: () => void }) {
+function RowView({ row, files, code, words, picking, shown }: { row: Row; files: readonly FilePatch[]; code: Expand; words: Words; picking: Picking; shown: () => void }) {
   const { t } = useCodeText()
   switch (row.kind) {
     case 'file':
@@ -188,7 +208,7 @@ function RowView({ row, files, code, picking, shown }: { row: Row; files: readon
             <span className="w-[calc(var(--ln)+1ch)] pr-[1ch] text-right text-ink-2">{row.new ?? ''}</span>
             <span className={cn('w-[2ch]', MARK_TONE[row.type])}>{MARK[row.type]}</span>
           </button>
-          <span>{visible(row.text)}</span>
+          <LineText words={words} type={row.type} text={row.text} pair={row.pair} />
           {picking.actions !== undefined && <PickActions text={picking.actions} done={picking.done} />}
         </p>
       )
@@ -276,6 +296,7 @@ export const DiffList = forwardRef<VirtuosoHandle, { state: ReadingState & { mor
               row={row}
               files={r.files}
               code={code}
+              words={r.words}
               // "Show" all of a gap: its first line takes the focus when it is drawn, as the gap's button goes.
               shown={() => {
                 focusing.current = k

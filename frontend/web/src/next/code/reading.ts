@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import * as calls from '../api/calls'
 import type { FilePatch, LineDiff } from '../api/types'
 import { viewOf, type FileView, type Parse } from './rows'
+import type { Words } from './words'
 
 export interface Reading {
   /** The first page: where it was read between, the line's commits, every changed path, the reading's position. */
@@ -18,8 +19,9 @@ export interface Reading {
   next?: string
   /** When the first page came. */
   at: number
-  /** diff2html's reading of a patch, loaded with the first page. */
+  /** diff2html's reading of a patch and jsdiff's word diff, loaded with the first page. */
   parse: Parse
+  words: Words
 }
 
 export interface ReadingState {
@@ -47,10 +49,10 @@ export function useReading(line: string, commit: string | undefined, asked: numb
     const of = `${line}:${commit ?? ''}:${asked}`
     void (async () => {
       try {
-        const [first, { parse }] = await Promise.all([calls.lineDiff(line, { commit }), import('diff2html')])
+        const [first, { parse }, { diffWordsWithSpace: words }] = await Promise.all([calls.lineDiff(line, { commit }), import('diff2html'), import('diff')])
         if (!alive) return
         const views = first.files.items.map(f => viewOf(f, parse))
-        setState({ of, paging: false, reading: { first, files: first.files.items, views, next: first.files.next, at: Date.now(), parse } })
+        setState({ of, paging: false, reading: { first, files: first.files.items, views, next: first.files.next, at: Date.now(), parse, words } })
       } catch (error) {
         if (alive) setState({ of, paging: false, error })
       }

@@ -422,6 +422,13 @@ describe("lines not shown, and a file whole (5.2), fed the route's whole.json", 
     expect(fileRows('big.txt')[0]!.querySelector('[data-whole]')).toBeNull()
   })
 
+  it('a changed line paired with its removed one: the words that differ are marked, as text', async () => {
+    await reading()
+    const words = (text: string) => [...lineOf(text)!.querySelectorAll('[data-word]')].map(w => w.textContent)
+    expect([words('let v2 = 2 // now'), words('let v2 = 2')]).toEqual([[' // now'], []])
+    expect(lineOf('let v2 = 2 // now')!.children[1]!.textContent).toBe('let v2 = 2 // now')
+  })
+
   it('a file whose lines are not all text is not shown whole, and says so where its lines would be', async () => {
     await reading()
     await click(button(gaps('latin.txt')[0]!, 'all'))

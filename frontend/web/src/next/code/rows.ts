@@ -25,6 +25,8 @@ export interface Line {
   text: string
   old: number | null
   new: number | null
+  /** A removed line's added line, or an added line's removed one, whose words are compared (words.ts). */
+  pair?: string
 }
 
 export interface Hunk {
@@ -56,10 +58,30 @@ export type Row =
 
 const HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
 
-/** The lines of one of diff2html's blocks, numbered on both sides. */
+/** The lines of one of diff2html's blocks, numbered on both sides, paired. */
 const linesOf = (d: DiffFile['blocks'][number]): Line[] =>
   // A line's content as diff2html reads it begins with its mark (+, -, a space).
-  d.lines.map(l => ({ type: l.type as LineType, text: l.content.slice(1), old: l.oldNumber ?? null, new: l.newNumber ?? null }))
+  paired(d.lines.map(l => ({ type: l.type as LineType, text: l.content.slice(1), old: l.oldNumber ?? null, new: l.newNumber ?? null })))
+
+/**
+ * `lines` with each removed line of a run directly followed by a run of added lines paired with
+ * the added line in the same place of its run (the k-th with the k-th); the rest of the longer
+ * run is paired with none.
+ */
+export function paired(lines: Line[]): Line[] {
+  for (let k = 0; k < lines.length; ) {
+    let d = k
+    while (d < lines.length && lines[d]!.type === 'delete') d++
+    let i = d
+    while (i < lines.length && lines[i]!.type === 'insert') i++
+    for (let n = 0; n < Math.min(d - k, i - d); n++) {
+      lines[k + n]!.pair = lines[d + n]!.text
+      lines[d + n]!.pair = lines[k + n]!.text
+    }
+    k = i > k ? i : k + 1
+  }
+  return lines
+}
 
 /** File `f` as its patch gives it. */
 export function viewOf(f: FilePatch, parse: Parse): FileView {

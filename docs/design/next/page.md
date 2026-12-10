@@ -507,6 +507,12 @@ The present code view, reused for a line:
   the tree, is read up to a page at a time; the next page is read as the list nears its end.
   Every text of the repository (names, subjects, lines) is drawn as text nodes through
   `visible`.
+- **Words that differ**: a removed line and the added line it pairs with (inside a hunk, a
+  run of removed lines directly followed by a run of added lines, the k-th with the k-th)
+  have the words that differ marked in their line's hue, stronger (the tone an output's diff
+  marks words with). jsdiff's word diff of the two lines, computed when a line is drawn and
+  bounded by sizes alone: a line over 500 characters, or two lines more than 100 edits apart,
+  get no marks, and two lines with no word in common none either.
 - **One file alone** (the user: «看单个文件»): a file picked in the tree is shown alone, read up
   to first when it is not read yet; its head (state, path, counts, "changes | whole file")
   stands above its lines with "n of N", "previous file / next file" (J / K, 13) and "all
