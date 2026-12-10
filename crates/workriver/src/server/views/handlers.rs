@@ -74,6 +74,17 @@ pub(in crate::server) async fn workspace(State(app): State<Shared>, Extension(ca
     .await
 }
 
+/// The messages of the workspace, as `/api/workspace` gives them to the same reader, without
+/// the rest: from the records alone, no git and no snapshot waited for. The page reads them
+/// whenever something changed, so a message is shown before the whole workspace is read again.
+pub(in crate::server) async fn messages_get(State(app): State<Shared>, Extension(caller): Extension<Caller>, Query(r): Query<Reader>) -> Result<Json<serde_json::Value>, ApiError> {
+    blocking(move || {
+        let (_, state) = app.view(&caller, &r)?;
+        Ok(Json(json!({ "messages": views::messages_of(&state, app.live().as_deref().unwrap_or_default()) })))
+    })
+    .await
+}
+
 /// One unit's file texts, which the snapshot leaves out: what the page's code layer shows.
 /// Scoped like `/api/workspace`. Not on a machine's listener: no CLI reads it.
 pub(in crate::server) async fn unit_code(State(app): State<Shared>, Extension(caller): Extension<Caller>, UrlPath(id): UrlPath<String>, Query(r): Query<Reader>) -> Result<Json<views::Code>, ApiError> {

@@ -275,6 +275,11 @@ const LIVE: &str = "uncommitted";
 struct Names(HashMap<String, String>);
 
 impl Names {
+    /// The names `state` and the runtime's `live` agents give sessions.
+    fn known(state: &core::State, live: &[RuntimeAgent]) -> Names {
+        Names(state.agents.iter().map(|a| (a.session.clone(), a.name.clone())).chain(live.iter().map(|a| (a.session.clone(), a.name.clone()))).collect())
+    }
+
     fn of(&self, session: &str) -> String {
         self.0.get(session).cloned().unwrap_or_else(|| session.to_string())
     }
@@ -303,7 +308,7 @@ pub(super) fn build(state: &core::State, cache: &mut Cache, live: Option<&[Runti
     (cache.recomputed, cache.reused) = (0, 0);
     cache.take_marks();
     let machines = cache.machines.as_ref().map(|m| m.states()).unwrap_or_default();
-    let names = Names(state.agents.iter().map(|a| (a.session.clone(), a.name.clone())).chain(live.iter().map(|a| (a.session.clone(), a.name.clone()))).collect());
+    let names = Names::known(state, live);
     let repos: BTreeSet<(Option<&str>, &str)> = state.units.iter().filter(|u| u.has_code()).map(|u| (u.machine.as_deref(), u.repo.as_str())).collect();
     let repos = repos.into_iter().map(|(m, r)| repo(m, r, cache)).collect();
     let repos: Vec<Repo> = repos;
@@ -455,8 +460,14 @@ pub(super) fn build(state: &core::State, cache: &mut Cache, live: Option<&[Runti
         .filter(|c| c.intent.is_empty())
         .map(|c| chore(c, &names, Some(state.project_of(&c.project).map(|p| p.path.clone()).unwrap_or_default())))
         .collect();
-    let messages = messages(state, live, &names);
+    let messages = messages_of(state, live);
     Workspace { git_pending: cache.records_only, repos, projects: projects(state), backlog, built_at: core::now(), runtime: crate::runtime::words::NAME, intents, sessions, workspaces, machines, chores, alerts: vec![], messages, runs: vec![], templates: state.library() }
+}
+
+/// The messages of `state` as `build` shows them, worked out alone: from the records and the
+/// runtime's `live` agents, no git and no cache (`/api/messages`).
+pub(super) fn messages_of(state: &core::State, live: &[RuntimeAgent]) -> Vec<MessageOut> {
+    messages(state, live, &Names::known(state, live))
 }
 
 /// Unit `id` as a light `build` shows it, worked out alone (`task show`): no other unit is

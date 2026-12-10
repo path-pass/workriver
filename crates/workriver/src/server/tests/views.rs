@@ -555,6 +555,60 @@ fn task_show_reads_its_own_unit_alone() {
     assert_eq!(kept["memo"].as_object().unwrap().keys().collect::<Vec<_>>(), ["u2"], "{kept}");
 }
 
+/// Set while `hold_for_messages` holds the snapshots' cache; it lets go once `MESSAGES_READ`.
+static CACHE_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static MESSAGES_READ: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A job that holds the snapshots' cache, as a long build does, until the test lets go.
+fn hold_for_messages(app: &crate::server::app::App) -> crate::server::schedule::Report {
+    use std::sync::atomic::Ordering::SeqCst;
+    {
+        let _building = app.cache.lock().unwrap();
+        CACHE_HELD.store(true, SeqCst);
+        while !MESSAGES_READ.load(SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+    (crate::server::files::lifecycle::JOB.run)(app)
+}
+
+/// The messages read waits for no snapshot: it answers while one holds the cache, with the
+/// message just written.
+#[test]
+fn messages_are_read_while_a_snapshot_builds() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    std::fs::create_dir(&home).unwrap();
+    let job = crate::server::schedule::Job { run: hold_for_messages, ..held_job() };
+    let fake = std::sync::Arc::new(Fake::default());
+    *fake.agents.lock().unwrap() = vec![("p1".into(), live("s-boss", "boss", "chat", workriver_core::runtime::AgentState::Idle))];
+    let (port, kernel, _aging) = aged_over(fake, None, &home.join("w.db"), vec![job], Default::default());
+    let (user, boss) = (kernel.client(port, &home), kernel.daemon(port, Some("p1".into()), None));
+    wait_until("the service", || http(port, "GET", "/api/status", &[], None).0 == 200);
+    seat_at(&user, &boss);
+    // Lets the job go however the test ends, or a failure here would wait for it for good.
+    struct Free;
+    impl Drop for Free {
+        fn drop(&mut self) {
+            MESSAGES_READ.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+    let (held, said, read) = std::thread::scope(|sc| {
+        let free = Free;
+        let held = sc.spawn(|| as_user(&user, "POST", "/api/settings/attachments/run", Some(&json!({}))));
+        wait_until("the snapshots' cache held", || CACHE_HELD.load(SeqCst));
+        let said = boss.append("", "message.said", json!({ "text": "Seen at once" }));
+        let read = user.get("/api/messages");
+        drop(free);
+        (held.join().unwrap(), said, read)
+    });
+    said.expect("said while a snapshot held the cache");
+    assert_eq!(held.0, 200, "{held:?}");
+    let read = read.expect("answered while a snapshot held the cache");
+    assert_eq!(read["messages"][0]["text"], "Seen at once", "{read}");
+}
+
 /// The repository and the timing log of `snapshot_behind_git`'s job.
 static BEHIND: std::sync::Mutex<Option<(std::path::PathBuf, std::path::PathBuf)>> = std::sync::Mutex::new(None);
 

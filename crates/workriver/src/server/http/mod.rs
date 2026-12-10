@@ -13,7 +13,7 @@ use workriver_core as core;
 use workriver_core::ports::DataError;
 
 use crate::server::access::auth;
-use crate::server::views::{events, intent_history, metrics, metrics_history, stall_get, state, status, unit_code, workspace};
+use crate::server::views::{events, intent_history, messages_get, metrics, metrics_history, stall_get, state, status, unit_code, workspace};
 use crate::server::access::*;
 use crate::server::app::*;
 
@@ -56,6 +56,7 @@ pub(super) fn router(app: Shared, via: Via) -> Router {
         .route("/api/settings/attachments", get(rule_get).post(rule_set))
         .route("/api/settings/attachments/run", post(rule_run))
         .route("/api/workspace", get(workspace))
+        .route("/api/messages", get(messages_get))
         .route("/api/unit/{id}/code", get(unit_code))
         .route("/api/intent/{id}/history", get(intent_history))
         .route("/api/state", get(state))
