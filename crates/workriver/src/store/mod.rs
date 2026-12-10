@@ -29,6 +29,7 @@ pub mod access;
 pub mod chat;
 pub mod delivery;
 pub mod files;
+pub mod inputs;
 pub mod merges;
 
 mod error;

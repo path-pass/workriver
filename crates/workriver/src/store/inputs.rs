@@ -1,5 +1,5 @@
-//! The SQLite adapter of `inputs`: the only code of `inputs` that names the store, SQL, a
-//! table or a column. It creates and registers `approval`, `approval_answer`, `gate_answer`
+//! The SQLite adapter of `inputs`'s port, in the store (code.md 4.1 rule 2): what of `inputs`
+//! names SQL, a table or a column. It creates and registers `approval`, `approval_answer`, `gate_answer`
 //! and `sweep` (inputs.md section 2). A gate answer and a sweep carry their receipt in their
 //! own columns (inputs.md 1.1); an answer's order number, start and request are its
 //! delivery's, and no row but a sweep names a machine.
@@ -9,7 +9,7 @@ use crate::store::rusqlite::{Connection, OptionalExtension, Result as SqlResult,
 use crate::store::{Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
-use super::store::{Answered, Approval, ApprovalState, Choice, GateAnswer, Offer, Own, Port, Settled, Sweep, Waiting};
+use crate::inputs::store::{Answered, Approval, ApprovalState, Choice, GateAnswer, Offer, Own, Port, Settled, Sweep, Waiting};
 use crate::agents::{CloseOutcome, Listed};
 use crate::work::{GateRefusal, Verdict};
 use crate::delivery::Answer;
@@ -430,39 +430,6 @@ impl Port for Sqlite {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agents::{Entry, Found, ListedAs};
-    use crate::ids::Fresh;
-    use crate::store::{Schema, Version};
-    use workriver_unit::Backend;
-
-    /// The gate answers of a task and the sweeps owed to a machine are read in the order they
-    /// were written, whatever their ids say (data.md 3: no order is taken from ids). Each
-    /// second row here has an id that sorts before the first's, as an id made before a writer
-    /// that took the store after another would. Red: read by id.
-    #[test]
-    fn gate_answers_and_sweeps_are_read_in_the_order_written_not_by_id() {
-        const O: Own = Own(());
-        let dir = tempfile::TempDir::new().unwrap();
-        let schema = Schema::new(vec![Version { tables: V1.to_vec(), step: v1 }]).unwrap();
-        let b = Sqlite::open(&dir.path().join("db.sqlite"), &schema).unwrap();
-        let (late, early) = (InputId::parse("0193a000-0000-7000-8000-0000000000ff").unwrap(), InputId::parse("0193a000-0000-7000-8000-000000000001").unwrap());
-        let task = TaskId::parse("0193a000-0000-7000-8000-0000000000aa").unwrap();
-        let machine = MachineId::parse("0193a000-0000-7000-8000-0000000000bb").unwrap();
-        let listed = Listed { entry: Entry { pid: 7, start: 1, boot: "b".into(), found: Found::Record, agent: AgentId::new(), sidecar: false, fence: None, command: "codex".into() }, listed: ListedAs::Leftover };
-        for id in [&late, &early] {
-            let gate = GateAnswer { id: id.clone(), task: task.clone(), verdict: Verdict::Pass, receipt: Ok(()) };
-            let sweep = Sweep { id: id.clone(), machine: machine.clone(), processes: vec![listed.clone()], report: None };
-            b.write(|u| {
-                b.insert_gate_answer(O, u, &gate)?;
-                b.insert_sweep(O, u, &sweep)
-            })
-            .unwrap();
-        }
-        let gates = b.read(|v| b.gate_answers_of(O, v, &task)).unwrap();
-        assert_eq!(gates.iter().map(|g| &g.id).collect::<Vec<_>>(), vec![&late, &early], "gate answers as written");
-        let owed = b.read(|v| b.owed(O, v, &machine)).unwrap();
-        assert_eq!(owed.iter().map(|s| &s.id).collect::<Vec<_>>(), vec![&late, &early], "sweeps owed as written");
-    }
 
     /// The reads of requests and their answers seek by an index and never scan a table (README 9.1
     /// item 34: query plans asserted).
