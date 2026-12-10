@@ -3,7 +3,7 @@
 // when shown again (rule 4: page after page, until a page has no `newer`).
 import type { Page } from '@playwright/test'
 import { project, signIn, type Daemon } from './daemon'
-import { atFirstMeasured, expect, settled, test } from './fixtures'
+import { atFirstMeasured, expect, placeOf, positioned, settled, test } from './fixtures'
 
 interface Message {
   id: string
@@ -219,6 +219,7 @@ test('a_jump_lands_on_its_message_when_a_page_comes_above_while_the_list_puts_it
       return r.fulfill({ response: res, json: body })
     },
   )
+  // A message in the middle of the channel: rows on both sides to put it in the middle of the view.
   const m = messages[Math.floor(messages.length / 2)]!
   await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${i1.id}#m-${m.id}`)
   // The read above had come when the list measured its first row, and its page is the list's top.
@@ -226,8 +227,11 @@ test('a_jump_lands_on_its_message_when_a_page_comes_above_while_the_list_puts_it
   await expect(list(page)).toHaveAttribute('data-first', above!.messages[0]!.id)
   const at = `[data-message="${m.id}"]`
   await expect(page.locator(at)).toHaveAttribute('data-at', '')
+  // Once every row has come and the list has put itself in place: the message in the middle.
   await settled(page)
-  await expect(page.locator(at)).toBeInViewport()
+  await positioned(page, '[data-conversation-list]', at)
+  const p = await placeOf(page, '[data-conversation-list]', at)
+  expect(Math.abs(p.middle)).toBeLessThanOrEqual(2)
 })
 
 test('a_tab_hidden_over_three_pages_catches_up_to_the_newest', async ({ page, d }) => {
