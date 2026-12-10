@@ -13,7 +13,7 @@
 
 use rusqlite::types::Value;
 use rusqlite::{self, Connection, OptionalExtension, Row, params, params_from_iter};
-use super::{Part, Sqlite, Table, Unit, Version, View, fault, json};
+use super::{Sqlite, Table, Unit, View, fault, json};
 use workriver_unit::{Fault, FaultKind};
 
 use workriver_chat::{Addressed, AgentId, Author, Channel, IntentId, Kind, Message, MessageId, Place, Pos, ProjectId, Recipient, RecordRef};
@@ -33,15 +33,8 @@ const READ: Table = Table {
     key: &["project_id", "intent_id", "thread_root"],
 };
 
-/// Chat's registered tables: what its notice is of.
-const TABLES: &[Table] = &[MESSAGE, READ];
-
-/// Chat's whole share of the store's schema, in one value so that none of it can be left out
-/// ([`super::Schema::with_part`]): its tables at each version with the step that
-/// makes them (version 1 creates every table and index). Nothing is derived from them.
-pub fn part() -> Part {
-    Part { versions: vec![Version { tables: TABLES.to_vec(), step: create }] }
-}
+/// The tables chat registers at schema version 1: what its notice is of.
+pub const V1: &[Table] = &[MESSAGE, READ];
 
 /// Chat's tables and their indexes (the step of schema version 1).
 ///
@@ -52,7 +45,7 @@ pub fn part() -> Part {
 ///   for the next post. A project's channel has no intent, and a unique index takes NULLs as
 ///   distinct: the key is the intent as text, empty when absent.
 /// - `message_draft`: one message per author and draft (page.md P5), and the read of it.
-fn create(c: &Connection) -> rusqlite::Result<()> {
+pub fn v1(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch(
         "CREATE TABLE message(
              id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL,
@@ -421,7 +414,7 @@ impl Port for Sqlite {
 
     fn watch(&self, _: Own, f: Box<dyn Fn(ChatChanged) + Send + Sync>) {
         self.on_commit(move |tables, _| {
-            if Table::any_changed(TABLES, tables) {
+            if Table::any_changed(V1, tables) {
                 f(ChatChanged { messages: tables.iter().any(|t| t.eq_ignore_ascii_case(MESSAGE.name)) });
             }
         });
@@ -537,7 +530,7 @@ mod tests {
 
     fn db() -> Connection {
         let c = Connection::open_in_memory().unwrap();
-        create(&c).unwrap();
+        v1(&c).unwrap();
         c
     }
 

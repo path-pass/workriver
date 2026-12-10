@@ -87,7 +87,7 @@ fn json<T: std::fmt::Display>(items: &[T]) -> String {
 
 pub use error::{Error, Result, SchemaFault, fault};
 pub use read::ReadHandle;
-pub use registry::{Part, Schema, Step, Table, Version};
+pub use registry::{Schema, Step, Table, Version};
 pub use schema::schema;
 pub use sqlite::{Raised, Sqlite, Unit, View};
 

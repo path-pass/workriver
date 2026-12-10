@@ -60,12 +60,13 @@ const TASK: Table = Table { name: "task", columns: &["id", "thread_root"], key: 
 fn step(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch(
         "CREATE TABLE task(id TEXT NOT NULL PRIMARY KEY, thread_root TEXT);",
-    )
+    )?;
+    workriver::store::chat::v1(c)
 }
 
-/// The other owners' tables, with chat's whole share, as `node` assembles them.
+/// The other owners' tables with chat's, as the store assembles them: one line each.
 pub fn schema() -> Schema {
-    Schema::new(vec![Version { tables: vec![TASK], step }]).unwrap().with_part(workriver::store::chat::part()).unwrap()
+    Schema::new(vec![Version { tables: [&[TASK], workriver::store::chat::V1].concat(), step }]).unwrap()
 }
 
 /// One machine: its data directory, its backend, and chat over it, whose `deliver` records

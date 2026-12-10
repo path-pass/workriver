@@ -89,10 +89,7 @@ impl Store {
 fn migrate(conn: &Connection, guard: &Guard, schema: &Schema, n: i64) -> Result<()> {
     let version = schema.version(n);
     let tx = local::begin(conn)?;
-    guard.without_rollback(|| {
-        (version.step)(conn)?;
-        schema.part_steps(n).iter().try_for_each(|step| step(conn))
-    }.map_err(Error::from))?;
+    guard.without_rollback(|| (version.step)(conn).map_err(Error::from))?;
     if conn.is_autocommit() {
         return Err(Error::TransactionLost);
     }

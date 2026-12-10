@@ -106,7 +106,7 @@ fn chat_is_told_of_a_message_and_not_of_others() {
     holds(
         &notices,
         &commits,
-        &workriver::store::chat::part().versions[0].tables,
+        workriver::store::chat::V1,
         || {
             k.post(&crew, lead.clone(), Recipient::Agent(crew.x.id.clone()), "in the channel");
         },
@@ -195,7 +195,7 @@ fn deliveries_are_told_of_a_message_s_end_and_not_of_others() {
     holds(
         &notices,
         &commits,
-        &workriver::store::delivery::part().versions[0].tables,
+        workriver::store::delivery::V1,
         || {
             k.on(|d, u| d.stated(u, &manager, &end));
         },

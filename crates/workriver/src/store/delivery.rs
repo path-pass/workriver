@@ -8,7 +8,7 @@
 //! `counter` holds one row, `delivery`: the written numbers (code.md 4.3, `delivery`'s state).
 
 use rusqlite::{self, Connection, Row, params};
-use crate::store::{NOW, Part, Sqlite, Table, Unit, Version, View, fault};
+use crate::store::{NOW, Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
 use crate::delivery::{Kind, Sender, State};
@@ -23,21 +23,15 @@ const DELIVERY: Table = Table {
 
 const COUNTER: Table = Table { name: "counter", columns: &["name", "next"], key: &["name"] };
 
-/// `delivery`'s registered tables: what its notice is of.
-const TABLES: &[Table] = &[DELIVERY, COUNTER];
+/// The tables `delivery` registers at schema version 1: what its notice is of.
+pub const V1: &[Table] = &[DELIVERY, COUNTER];
 
 /// What a unit raises for a thing that is given after the commit: its type is the kind, and
 /// the listener gets the thing as it was raised.
 struct Give(ThingId);
 
-/// `delivery`'s whole share of the store's schema: its tables at version 1 with the step
-/// that makes them.
-pub fn part() -> Part {
-    Part { versions: vec![Version { tables: TABLES.to_vec(), step: create }] }
-}
-
 /// Creates the tables and indexes (the step of schema version 1; data.md 6.1).
-fn create(c: &Connection) -> rusqlite::Result<()> {
+pub fn v1(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch(
         "CREATE TABLE delivery(
              thing_id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
@@ -234,7 +228,7 @@ impl Port for Sqlite {
 
     fn watch(&self, _: Own, f: Box<dyn Fn() + Send + Sync>) {
         self.on_commit(move |tables, _| {
-            if Table::any_changed(TABLES, tables) {
+            if Table::any_changed(V1, tables) {
                 f();
             }
         });
@@ -262,7 +256,7 @@ mod tests {
 
     fn plan(sql: &str) -> String {
         let c = Connection::open_in_memory().unwrap();
-        create(&c).unwrap();
+        v1(&c).unwrap();
         let mut st = c.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
         let unbound = vec![rusqlite::types::Value::Null; st.parameter_count()];
         let rows: Vec<String> = st.query_map(rusqlite::params_from_iter(unbound), |r| r.get::<_, String>(3)).unwrap().map(Result::unwrap).collect();
@@ -289,7 +283,7 @@ mod tests {
     fn the_user_s_orders_of_an_agent_cost_the_same_whatever_its_history() {
         let measure = |ended: usize| {
             let c = Connection::open_in_memory().unwrap();
-            create(&c).unwrap();
+            v1(&c).unwrap();
             let agent = AgentId::new();
             let put = |no: usize, kind: &str, state: &str| {
                 c.execute(
