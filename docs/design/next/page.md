@@ -873,7 +873,10 @@ conversation stays the one that was open.
   bottom or the message jumped to, whatever the virtual list estimated: whenever its rows or
   its view change size (rows that came, rows measured however late) it is put there again;
   no time ends it. A list opened at the newest holds its bottom; one opened at a message,
-  that message in the middle. The reader moving the view lets go, and that is read from the
+  that message in the middle. The bottom is given to the virtual list as its own last row
+  (`'LAST'`), not as a row's number: it reads it at each of its scrolls to its first place,
+  so a row that comes while it puts itself there (the user's own message, an agent's reply)
+  is where it scrolls to, not below the view. The reader moving the view lets go, and that is read from the
   reader's input alone (a turn of the wheel, a touch moving, a key in the list, a pointer
   held on it or its bar): a move of the view that follows none of these is the page's or the
   virtual list's and lets go of nothing. The view back at the bottom of a list that reaches

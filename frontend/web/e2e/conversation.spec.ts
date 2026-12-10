@@ -4,7 +4,7 @@
 // reader moves the view by real input (the wheel), never by a set scrollTop.
 import type { Page } from '@playwright/test'
 import { project, signIn, type Daemon } from './daemon'
-import { expect, test } from './fixtures'
+import { atFirstMeasured, expect, test } from './fixtures'
 
 interface Agent {
   id: string
@@ -86,6 +86,36 @@ test('W22_and_W25_a_post_shows_at_once_waits_its_turn_and_is_taken_back', async 
   await expect(second.locator('[data-state="taken_back"]')).toBeVisible({ timeout: 15_000 })
   await expect(second.locator('[data-state]')).toHaveClass(/line-through/)
   await expect(first.locator('[data-take-back="offered"]')).toBeVisible()
+})
+
+test('the_users_own_message_sent_while_the_list_puts_itself_at_its_bottom_is_drawn_there', async ({ page, d }) => {
+  const b = await busy(d)
+  await signIn(page, d)
+  await expect(page.locator('[data-level="one"]')).toBeVisible()
+  // The channel's first read is held while the message is typed; once it is let go, the message
+  // is sent as the list measures its first row, while it is putting itself at its bottom. It ends
+  // in "hold": the turn it starts stays open, so nothing comes after it to move the list again.
+  const sent = await atFirstMeasured(page, '[data-conversation-list]', { enter: '[data-box]' })
+  let release!: () => void
+  const held = new Promise<void>(ok => (release = ok))
+  let first = true
+  await page.route('**/api/chat?place=*', async r => {
+    const url = r.request().url()
+    if (first && !url.includes('after=') && !url.includes('root=')) {
+      first = false
+      await held
+    }
+    await r.continue().catch(() => {})
+  })
+  await page.goto(`${new URL(page.url()).origin}/p/${b.project}/i/${b.intent}`)
+  await box(page).fill('sent while the list opens: hold')
+  release()
+  await sent.measured
+  // Drawn at the bottom, in view: the list's first place is its bottom, whatever came meanwhile.
+  const scroller = page.locator('[data-conversation-list] [data-virtuoso-scroller]')
+  await expect(row(page, 'sent while the list opens')).toBeInViewport()
+  await expect.poll(() => scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeLessThanOrEqual(1)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
 test('W32_files_go_with_their_message_and_open_without_running', async ({ page, d }) => {

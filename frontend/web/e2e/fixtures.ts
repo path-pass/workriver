@@ -66,3 +66,42 @@ export async function rewrite(r: Route, change: (body: any) => void) {
     }
   }
 }
+
+/**
+ * Watches for the virtual list inside `scope` to measure its first row while it is still hidden:
+ * the library has then taken the row it puts itself at, scrolls there a few frames later, and
+ * again while its rows change; it shows the list once there. `measured` resolves then. In the
+ * page in the same moment, so that no trip to the test comes between: `enter` presses Enter on
+ * that element (a synthetic key); `release` lets the page have the answers of its reads whose
+ * address contains it, held until then. Set before the page is opened.
+ */
+export async function atFirstMeasured(page: Page, scope: string, act: { enter: string } | { release: string }): Promise<{ measured: Promise<void> }> {
+  let told!: () => void
+  const measured = new Promise<void>(ok => (told = ok))
+  await page.exposeBinding('__firstMeasured', () => told())
+  await page.addInitScript(
+    ([scope, enter, release]) => {
+      let open!: () => void
+      const gate = new Promise<void>(ok => (open = ok))
+      if (release !== null) {
+        const fetch = window.fetch
+        window.fetch = async (...a: Parameters<typeof fetch>) => {
+          const answer = await fetch(...a)
+          if (String(a[0] instanceof Request ? a[0].url : a[0]).includes(release)) await gate
+          return answer
+        }
+      }
+      const seen = new MutationObserver(() => {
+        const rows = document.querySelector<HTMLElement>(`${scope} [data-testid="virtuoso-item-list"]`)
+        if (rows === null || rows.style.visibility !== 'hidden' || rows.querySelector('[data-known-size]:not([data-known-size="0"])') === null) return
+        seen.disconnect()
+        if (enter !== null) document.querySelector(enter)?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+        open()
+        ;(window as unknown as { __firstMeasured(): void }).__firstMeasured()
+      })
+      seen.observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['style', 'data-known-size'] })
+    },
+    [scope, 'enter' in act ? act.enter : null, 'release' in act ? act.release : null] as const,
+  )
+  return { measured }
+}
