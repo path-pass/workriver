@@ -11,7 +11,7 @@
 // diff is one tab stop among them (the last one moved to, else the first line shown); the
 // arrows move between lines, Enter or Space picks, Shift with either extends, Esc clears, and
 // the pick's buttons are the next tab stops after its last line's.
-import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
+import { memo, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso'
 import { ChevronDown, ChevronUp } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -29,8 +29,6 @@ import { usePick } from './picking'
 import { lineKey, TAB, widest, type LineType, type Row } from './rows'
 import { useCodeText } from './text'
 import { marks, type Words } from './words'
-import { colourer, colouredBy, colourLines, MOST_STEPS, numbers, pieces, type Colourer, type Span } from './colour'
-import type { FileView } from './rows'
 
 /** One row's height: one line of 12 px monospace at a line height of 20 px. */
 export const ROW_PX = 20
@@ -113,25 +111,15 @@ function GapRow({ row, code, shown }: { row: Extract<Row, { kind: 'gap' }>; code
   )
 }
 
-/** A line's code, coloured; in a removed or added line paired with another, the words that differ marked. */
-const LineText = memo(function LineText({ words, type, text, pair, spans }: { words: Words; type: LineType; text: string; pair?: string; spans?: Span[] }) {
-  const cut = useMemo(() => {
-    const parts = type === 'context' || pair === undefined ? null : marks(words, type, text, pair)
-    if (parts === null && spans === undefined) return null
-    const marked: { from: number; to: number }[] = []
-    let at = 0
-    for (const p of parts ?? []) {
-      if (p.marked) marked.push({ from: at, to: at + p.text.length })
-      at += p.text.length
-    }
-    return pieces(text, spans, marked)
-  }, [words, type, text, pair, spans])
-  if (cut === null) return <span>{visible(text)}</span>
+/** A line's code (not coloured: decided 2026-12-11); in a removed or added line paired with another, the words that differ marked. */
+const LineText = memo(function LineText({ words, type, text, pair }: { words: Words; type: LineType; text: string; pair?: string }) {
+  const parts = useMemo(() => (type === 'context' || pair === undefined ? null : marks(words, type, text, pair)), [words, type, text, pair])
+  if (parts === null) return <span>{visible(text)}</span>
   return (
     <span>
-      {cut.map((p, k) =>
-        p.cls || p.marked ? (
-          <span key={k} className={cn(p.cls, p.marked && cn('rounded-[2px]', WORD_TONE[type as 'insert' | 'delete']))} data-word={p.marked || undefined}>
+      {parts.map((p, k) =>
+        p.marked ? (
+          <span key={k} className={cn('rounded-[2px]', WORD_TONE[type as 'insert' | 'delete'])} data-word="">
             {visible(p.text)}
           </span>
         ) : (
@@ -141,40 +129,6 @@ const LineText = memo(function LineText({ words, type, text, pair, spans }: { wo
     </span>
   )
 })
-
-/**
- * The colours of each file read, by its lines' numbers, once its extension's colourer is loaded
- * (each loaded when a file of it is first read): a file read whole is coloured whole, any other
- * hunk by hunk. Kept per file as it is shown (its hunks, or its whole), worked out when it is
- * first drawn.
- */
-function useColours(files: readonly FilePatch[], views: readonly FileView[], wholes: Expand['wholes']) {
-  const [ready, setReady] = useState<Record<string, Colourer>>({})
-  const wanted = [...new Set(files.map(f => colouredBy(f.path)).filter(e => e !== null))].sort().join(' ')
-  useEffect(() => {
-    let alive = true
-    for (const ext of wanted ? wanted.split(' ') : []) void colourer(ext).then(c => alive && setReady(r => (r[ext] ? r : { ...r, [ext]: c })))
-    return () => {
-      alive = false
-    }
-  }, [wanted])
-  const kept = useRef(new WeakMap<object, Map<string, Span[]>>())
-  return (file: number): Map<string, Span[]> | undefined => {
-    const ext = colouredBy(files[file]!.path)
-    const colour = ext === null ? undefined : ready[ext]
-    if (!colour) return undefined
-    const w = wholes[file]
-    const whole = w?.state === 'read' ? w.whole : null
-    const of: object = whole ?? views[file]!
-    let m = kept.current.get(of)
-    if (!m) {
-      const budget = { steps: MOST_STEPS }
-      m = whole ? colourLines(colour, whole.lines, budget) : views[file]!.hunks.reduce((into, h) => colourLines(colour, h.lines, budget, into), new Map<string, Span[]>())
-      kept.current.set(of, m)
-    }
-    return m
-  }
-}
 
 /** The pick's two buttons, at the right end of its last line, kept in view when the diff scrolls sideways. */
 function PickActions({ text, done }: { text: string; done: () => void }) {
@@ -206,7 +160,7 @@ interface Picking {
   done: () => void
 }
 
-function RowView({ row, files, code, words, colours, picking, shown }: { row: Row; files: readonly FilePatch[]; code: Expand; words: Words; colours: (file: number) => Map<string, Span[]> | undefined; picking: Picking; shown: () => void }) {
+function RowView({ row, files, code, words, picking, shown }: { row: Row; files: readonly FilePatch[]; code: Expand; words: Words; picking: Picking; shown: () => void }) {
   const { t } = useCodeText()
   switch (row.kind) {
     case 'file':
@@ -254,7 +208,7 @@ function RowView({ row, files, code, words, colours, picking, shown }: { row: Ro
             <span className="w-[calc(var(--ln)+1ch)] pr-[1ch] text-right text-ink-2">{row.new ?? ''}</span>
             <span className={cn('w-[2ch]', MARK_TONE[row.type])}>{MARK[row.type]}</span>
           </button>
-          <LineText words={words} type={row.type} text={row.text} pair={row.pair} spans={colours(row.file)?.get(numbers(row))} />
+          <LineText words={words} type={row.type} text={row.text} pair={row.pair} />
           {picking.actions !== undefined && <PickActions text={picking.actions} done={picking.done} />}
         </p>
       )
@@ -289,7 +243,6 @@ export function DiffList({ state, code, rows, paging, top = 0 }: { state: Readin
   const r = state.reading!
   const width = `calc(${widest(rows)}ch + ${digits(rows)}ch * 2 + 5ch)`
   const pick = usePick(rows, r.first)
-  const colours = useColours(r.files, r.views, code.wholes)
   const list = useRef<VirtuosoHandle>(null)
   const box = useRef<HTMLDivElement>(null)
   const first = useMemo(() => rows.findIndex(x => x.kind === 'line'), [rows])
@@ -344,7 +297,6 @@ export function DiffList({ state, code, rows, paging, top = 0 }: { state: Readin
               files={r.files}
               code={code}
               words={r.words}
-              colours={colours}
               // "Show" all of a gap: its first line takes the focus when it is drawn, as the gap's button goes.
               shown={() => {
                 focusing.current = k

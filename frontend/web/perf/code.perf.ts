@@ -1,6 +1,6 @@
 // A file of a line's change opened whole in the code view (page.md 5.2): src/big.ts, just under
-// the 512 KiB the service reads whole (coloured as far as a file's steps reach), and src/mid.ts,
-// whose two sides' steps a file's colouring holds (coloured whole; e2e/code.ts makes both). Each sample is a fresh reading ("read again"),
+// the 512 KiB the service reads whole, and src/mid.ts, just under 128 KiB (e2e/code.ts makes
+// both; neither is coloured: decided 2026-12-11). Each sample is a fresh reading ("read again"),
 // the file shown alone, then "whole file" pressed: the service's answer (its time to the first
 // byte and to the last, its size), the time from the press until every line of the file is a
 // row and drawn, the time to draw its last line after a jump to its end, and in Chromium the
@@ -11,11 +11,11 @@ import { BIG, MID, codeLine, makeRepository } from '../e2e/code'
 import { report, samples, stats, target } from './measure'
 
 const FILES = [
-  { path: 'src/big.ts', file: BIG, coloured: 'coloured in part' },
-  { path: 'src/mid.ts', file: MID, coloured: 'coloured whole' },
+  { path: 'src/big.ts', file: BIG },
+  { path: 'src/mid.ts', file: MID },
 ]
 
-for (const { path, file, coloured } of FILES)
+for (const { path, file } of FILES)
   test(`a file opened whole: ${path}`, async ({ page, browserName }) => {
     const t = await target()
     try {
@@ -70,7 +70,7 @@ for (const { path, file, coloured } of FILES)
       })
       const counted = (xs: number[]) => stats(xs.slice(-5))
       report({
-        item: `code view: a file opened whole (${path}, ${coloured})`,
+        item: `code view: a file opened whole (${path})`,
         browser: browserName,
         data: t.data,
         rows,

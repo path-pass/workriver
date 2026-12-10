@@ -1,7 +1,7 @@
 // An intent's code (page.md 5.2, 21.7's P4), on `small` with a git repository made for one of
 // its lines (code.ts): the line is read once when shown and again only on "read again"; the
 // tree and the diff; a long line scrolls the diff sideways; a commit picked; a file alone;
-// lines between hunks and a file whole from one read; colours and word marks; picked lines
+// lines between hunks and a file whole from one read; word marks; picked lines
 // into the conversation's box, by the pointer and by the keyboard.
 import type { Page } from '@playwright/test'
 import { signIn, type Daemon } from './daemon'
@@ -21,7 +21,7 @@ async function openCode(page: Page, d: Daemon): Promise<{ c: CodeLine; reads: st
   return { c, reads, wholes }
 }
 
-/** The diff's first line whose code (its second child, coloured spans inside) is `text`. */
+/** The diff's first line whose code (its second child) is `text`. */
 const lineOf = (page: Page, text: string) =>
   page
     .locator('[data-line]')
@@ -63,7 +63,7 @@ test('a commit picked shows its own change; the tree shows a file alone, "all fi
   await expect(page.locator('[data-diff-list] [data-diff-file="src/new.ts"]')).toBeInViewport()
 })
 
-test('a file alone: lines between hunks from one read, "show 20", the whole file, colours and word marks; J / K to the next and previous file', async ({ page, d }) => {
+test('a file alone: lines between hunks from one read, "show 20", the whole file, word marks; J / K to the next and previous file', async ({ page, d }) => {
   const { wholes } = await openCode(page, d)
   await page.locator('[data-file-row="src/long.ts"] button').first().click()
   const alone = page.locator('[data-alone="src/long.ts"]')
@@ -90,10 +90,9 @@ test('a file alone: lines between hunks from one read, "show 20", the whole file
   await expect(alone.locator('[data-diff-list]')).toHaveAttribute('data-rows', '602')
   expect(wholes).toHaveLength(1)
   expect(wholes[0]).toContain('path=src%2Flong.ts')
-  // Coloured as TypeScript, the changed words marked, all as text.
+  // The changed words marked, all as text; the code is not coloured (decided 2026-12-11).
   await scroller.evaluate(s => (s.scrollTop = 0))
   const changed = lineOf(page, 'export const v3 = 3 // now')
-  await expect(changed.locator('span.tok-keyword').first()).toHaveText('export')
   await expect.poll(() => changed.locator('[data-word]').allTextContents().then(t => t.join(''))).toBe(' // now')
   await page.keyboard.press('j')
   await expect(page.locator('[data-alone="src/mid.ts"]')).toBeVisible()

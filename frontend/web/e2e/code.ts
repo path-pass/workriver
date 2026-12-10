@@ -54,9 +54,9 @@ export function numbered(n: number, changed: number[], pad = 0, most = Infinity)
   return text
 }
 
-/** The largest text the service reads whole (512 KiB), and a size src/mid.ts stays under (its two sides, 25,302 steps each, within a file's colouring: coloured whole). */
+/** The largest text the service reads whole (512 KiB), and the size src/mid.ts stays under (a file of the middle size). */
 export const MOST_WHOLE = 512 * 1024
-export const MOST_COLOURED = 128 * 1024
+export const MOST_MID = 128 * 1024
 /** The changed lines of the files read whole in the tests (src/long.ts, src/mid.ts, src/big.ts). */
 export const LONG = { lines: 600, changed: [3, 500] }
 export const MID = { lines: 2_300, changed: [10, 2_200], pad: 54 }
@@ -65,7 +65,7 @@ export const BIG = { lines: 9_400, changed: [10, 9_300], pad: 54 }
 /**
  * The line's repository: `main` with six files, and the line's branch on it with two commits:
  * a file changed through (a line of 400 characters in it); three changed at two lines each
- * (`src/long.ts`, 600 lines; `src/mid.ts`, just under 128 KiB, coloured whole; `src/big.ts`,
+ * (`src/long.ts`, 600 lines; `src/mid.ts`, just under 128 KiB; `src/big.ts`,
  * just under the 512 KiB read whole); one added, one deleted, a binary one changed. Made once:
  * a folder already there is kept as it is.
  */
@@ -91,7 +91,7 @@ export function makeRepository(c: CodeLine) {
   put('src/app.ts', source(300, 400, 'now'))
   put('src/new.ts', 'export const added = 1\n')
   put('src/long.ts', numbered(LONG.lines, LONG.changed))
-  put('src/mid.ts', numbered(MID.lines, MID.changed, MID.pad, MOST_COLOURED))
+  put('src/mid.ts', numbered(MID.lines, MID.changed, MID.pad, MOST_MID))
   put('src/big.ts', numbered(BIG.lines, BIG.changed, BIG.pad, MOST_WHOLE))
   git('add', '-A')
   git('commit', '-q', '-m', 'the app now')

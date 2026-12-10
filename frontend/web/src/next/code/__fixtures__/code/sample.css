@@ -1,6 +1,0 @@
-/* The page's frame. */
-.frame {
-  display: grid;
-  margin: 0 auto;
-  max-width: 72rem;
-}

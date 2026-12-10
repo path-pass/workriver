@@ -510,14 +510,13 @@ The present code view, reused for a line:
   drawn as text nodes through `visible`.
 - **Measured** (perf/code.perf.ts, perf/idle.perf.ts): a file opened whole, five fresh
   readings each after three not counted, in alone, `small` data, the service a debug build;
-  the median and the most. A file just under 512 KiB (9,400 lines, too large to colour; the
-  answer 536 KB): the service's answer in 111 / 178 ms in Chromium and 154 / 168 ms in
+  the median and the most (measured while the code was coloured: the figures below are
+  measured again without it). A file just under 512 KiB (9,400 lines; the answer 536 KB): the service's answer in 111 / 178 ms in Chromium and 154 / 168 ms in
   WebKit; the press to every line a row and drawn 151 / 217 ms and 202 / 212 ms; a jump to
   its end drawn in 33 and 45 ms; no task over 50 ms (Chromium; WebKit does not report
-  them); load 84 and 68. A file just under 128 KiB, coloured whole (2,300 lines, 25,302 steps a side): 57 / 65 and
-  75 / 79 ms; 123 / 138 and 159 / 162 ms; the longest task 51 / 58 ms, its colouring on
-  first draw; load 79 and 66. Left idle in WebKit with that file shown whole and coloured
-  and lines picked: 0.2 % of one core (the method's floor, a blank page 0 %, an animation
+  them); load 84 and 68. A file just under 128 KiB (2,300 lines): 57 / 65 and
+  75 / 79 ms; 123 / 138 and 159 / 162 ms; the longest task 51 / 58 ms; load 79 and 66. Left
+  idle in WebKit with that file shown whole and lines picked: 0.2 % of one core (the method's floor, a blank page 0 %, an animation
   8.1 %), no request; load 57 to 7.
 - **Words that differ**: a removed line and the added line it pairs with (inside a hunk, a
   run of removed lines directly followed by a run of added lines, the k-th with the k-th)
@@ -525,32 +524,14 @@ The present code view, reused for a line:
   marks words with). jsdiff's word diff of the two lines, computed when a line is drawn and
   bounded by sizes alone: a line over 500 characters, or two lines more than 100 edits apart,
   get no marks, and two lines with no word in common none either.
-- **Colour**: a line's code is coloured by its file's extension, its tokens drawn as text
-  nodes in spans with Lezer's classes (`tok-keyword`, …), coloured by the code tokens of
-  presentation.md, light and dark. What is coloured, each loaded the first time a file of it
-  is read: `.js .mjs .cjs .jsx .ts .mts .cts .tsx` (@lezer/javascript 1.5.7), `.rs`
-  (@lezer/rust 1.0.3), `.json` (@lezer/json 1.0.3), `.css` (@lezer/css 1.3.9), `.html .htm`
-  (@lezer/html 1.3.13), `.py` (@lezer/python 1.1.21), `.go` (@lezer/go 1.0.2), all through
-  @lezer/highlight 1.2.5; `.toml` and `.sh
-  .bash .zsh` by CodeMirror's stream modes (@codemirror/legacy-modes 6.5.5, with
-  @codemirror/streamparser 6.0.0's StringStream: 5.5 KB minified, 2.2 KB gzipped, no clock),
-  their styles drawn with the same classes. All MIT. Anything else is plain. **A hunk's
-  colours may be wrong** where it starts inside a comment or a string: its old side and its
-  new side are each parsed alone, as one text; **a file read whole is parsed whole, and its
-  colours are right** as far as it is coloured, the lines shown between its hunks included.
-  **Its work is bounded by a count of steps, never by a clock nor by bytes** (a file's text
-  is an agent's, and a parser's work follows nesting and error recovery, not size): a file's
-  texts share 60,000 steps, a Lezer parse's `advance()` and a stream mode's token a step each,
-  the new side first; when they are spent the parse is closed where it got to and the rest of
-  the file is plain. An ordinary file takes about a step a byte or fewer (measured 0.07 to 1:
-  the e2e's 126 KB `src/mid.ts` 25,302 a side, both coloured in a 51-58 ms task in Chromium); a
-  step of error recovery costs up to some forty ordinary ones (Python's, in node), so such a
-  file holds the page about as long as forty ordinary ones would. A parser that throws on a
-  text (a nesting deeper than the stack: the reviewer's Rust and HTML inputs) leaves it plain.
-  **YAML and Markdown are not coloured**: their parsers' work is not bounded by their steps
-  (measured in node: Lezer's YAML at a step a byte grows fourfold a doubling, 44.7 s for
-  120 KB of `- `; Markdown's step is a block, and inside one paragraph its work grows the same
-  way, 11.8 s for 120 KB of `**_`). A line over 1,000 characters is not coloured.
+- **Colour**: **not coloured; decided 2026-12-11.** A line's code is its text, one text node,
+  in the ink on its line's tint; the words that differ are marked (above). Colouring by a
+  file's language was built and removed: a parser's work on a file an agent wrote is not
+  bounded by any count of its steps (measured, 10 cores: a step's cost grows with nesting,
+  and one step can scan the rest of the text, so an unclosed opener repeated, `/*` over
+  50 KB of JavaScript, took 96 s within 60,000 steps; Lezer's parsers and CodeMirror's stream
+  modes alike), and colouring is drawn with the rows. It is looked at again after the
+  cutover.
 - **One file alone** (the user: «看单个文件»): a file picked in the tree is shown alone, read up
   to first when it is not read yet; its head (state, path, counts, "changes | whole file")
   stands above its lines with "n of N", "previous file / next file" (J / K, 13) and "all
@@ -1458,7 +1439,7 @@ in a page carries `attachments`, each `{id, name, mime, size}`, in the order pos
 | 9 Someone's message shown, one machine | 300 ms / 1 s | The same; the list appends without moving the reader |
 | 11 Paging up 50 | 300 ms / 1 s | `firstItemIndex` lowered by the page's count in one update (the spike: 33 ms, no displacement) |
 | 12 Scrolling 10 s | No dropped frame / ≥ 30 fps, no frame over 100 ms | Windowed lists everywhere (left column, conversation, output, waiting list, merges); the flow draws only the nodes in view (React Flow's `onlyRenderVisibleElements`); Markdown only for drawn rows; images sized before they load |
-| 13 First open to usable | 2.5 / 5 s | The left column and the current view's reads first; Mermaid, jsdiff and the colouring of code, the layout library loaded when first needed; no task on open over 50 ms |
+| 13 First open to usable | 2.5 / 5 s | The left column and the current view's reads first; Mermaid, jsdiff and the layout library loaded when first needed; no task on open over 50 ms |
 | 14 Agent output, one machine | 500 ms / 2 s | The output notice, then a read after the last position (the file and its `seq`) |
 | 15 Partial refresh | as 9 | The notice of its kind, then the open views of that kind read again (14.3); the script counts the requests each change makes |
 | 16 Flow's first layout, large intent | 1 / 1.5 s | One DAG of 1,500 nodes laid out in a Web Worker (`@antv/layout`'s dagre, top to bottom); a placeholder where the graph will be until then. To measure first in N4: dagre on 1,500 nodes in one graph, which the per-line columns of the second draft avoided |

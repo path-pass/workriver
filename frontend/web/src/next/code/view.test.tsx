@@ -439,20 +439,17 @@ describe("lines not shown, and a file whole (5.2), fed the route's whole.json", 
     expect(lineOf('let v2 = 2 // now')!.children[1]!.textContent).toBe('let v2 = 2 // now')
   })
 
-  it('a line is coloured by its file’s language, its tokens as text nodes in spans with Lezer’s classes', async () => {
+  it('a line is its text, not coloured (decided 2026-12-11): one text node, no span, between hunks too', async () => {
     await reading()
     await settle()
-    const code = lineOf('let v2 = 2 // now')!.children[1]!
-    const coloured = [...code.querySelectorAll('span')].map(s => [s.textContent, s.className])
-    expect(coloured).toContainEqual(['let', 'tok-keyword'])
-    expect(coloured).toContainEqual(['// now', expect.stringContaining('tok-comment')])
-    expect([...code.querySelectorAll('span')].every(s => [...s.childNodes].every(n => n.nodeType === Node.TEXT_NODE))).toBe(true)
-    // A file of no language coloured is drawn plain.
-    expect(lineOf('1')!.children[1]!.querySelectorAll('span').length).toBe(0)
-    // Lines shown between hunks are coloured too: the file read whole is parsed whole.
+    const plain = (text: string) => {
+      const code = lineOf(text)!.children[1]!
+      return code.querySelectorAll('span').length === 0 && [...code.childNodes].every(n => n.nodeType === Node.TEXT_NODE)
+    }
+    expect(plain('let v1 = 1')).toBe(true)
     await act(async () => gaps('long.ts')[0]!.querySelector<HTMLButtonElement>('[data-show="all"]')!.click())
     await settle()
-    expect(lineOf('let v6 = 6')!.children[1]!.querySelector('span')!.className).toBe('tok-keyword')
+    expect(plain('let v6 = 6')).toBe(true)
   })
 
   it('a file whose lines are not all text is not shown whole, and says so where its lines would be', async () => {

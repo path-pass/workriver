@@ -53,13 +53,6 @@
   --add-gut: light-dark(oklch(90% 0.08 150), oklch(31% 0.07 150));
   --del-row: light-dark(oklch(95.5% 0.03 26), oklch(26% 0.05 26));
   --del-gut: light-dark(oklch(90% 0.06 26), oklch(31% 0.07 26));
-  /* Code's own words (the code view's colouring, by Lezer's classes): muted hues, legible on
-     the added and removed tints, meaning nothing outside a line of code. */
-  --code-keyword: light-dark(oklch(47% 0.15 290), oklch(77% 0.11 290));
-  --code-string: light-dark(oklch(47% 0.1 65), oklch(79% 0.09 75));
-  --code-literal: light-dark(oklch(48% 0.12 235), oklch(77% 0.1 235));
-  --code-type: light-dark(oklch(46% 0.09 195), oklch(78% 0.08 195));
-  --code-def: light-dark(oklch(44% 0.13 255), oklch(80% 0.09 255));
   /* A unit's branch in the commit graph: its own tone, picked from its id, telling branches
      apart and nothing else. Three hue families none of the state colours use (blue, rose,
      olive), each dark and light; the base is neutral. */
@@ -662,18 +655,6 @@
     color: var(--ink);
     scrollbar-color: var(--line-2) transparent;
   }
-  /* A token of code (the code view, colour.ts): Lezer's classes, a stream mode's mapped to them. */
-  .tok-keyword, .tok-operator.tok-keyword { color: var(--code-keyword); }
-  .tok-string, .tok-string2, .tok-url { color: var(--code-string); }
-  .tok-number, .tok-atom, .tok-bool, .tok-literal { color: var(--code-literal); }
-  .tok-typeName, .tok-className, .tok-namespace { color: var(--code-type); }
-  .tok-definition, .tok-macroName, .tok-variableName2, .tok-labelName { color: var(--code-def); }
-  .tok-comment, .tok-meta { color: var(--ink-2); font-style: italic; }
-  .tok-meta { font-style: normal; }
-  .tok-heading, .tok-strong { font-weight: 600; }
-  .tok-emphasis { font-style: italic; }
-  .tok-link { text-decoration: underline; }
-  .tok-invalid { color: var(--del); }
   .diff .d2h-file-header { display: none; }
   .diff .d2h-file-wrapper { border: 0; border-radius: 0; margin: 0; }
   .diff .d2h-file-diff { overflow-x: auto; }
