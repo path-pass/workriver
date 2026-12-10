@@ -1204,13 +1204,17 @@ fn remote_units_reused_read_as_anew() {
     b.round();
     b.round();
     std::fs::write(b.tree(2).join("root.txt"), "Edited again\n").unwrap();
-    let (_, _, _, kept) = b.round();
-    let (_, _, _, kept) = (b.round().0, 0, 0, kept);
-    let mut fresh = on_box(0);
-    fresh.state = b.state.clone();
-    fresh.cache.machines.as_ref().unwrap().set_runner("box", scan::Runner::Ssh { program: b.program.clone(), options: vec![], target: "box".into() });
-    let (_, _, _, anew) = fresh.round();
-    assert_eq!(anew, kept);
+    let anew = |b: &OnBox| {
+        let mut fresh = Cache::default();
+        (fresh.machines, fresh.remote_reads) = (b.cache.machines.clone(), true);
+        shared_after(&b.state, &mut fresh)
+    };
+    let (_, _, _, edited) = b.round();
+    assert!(edited.iter().any(|u| u.contains("Edited again")), "{edited:?}");
+    assert_eq!(anew(&b), edited, "the round after the edit");
+    let (ssh, _, _, reused) = b.round();
+    assert_eq!(ssh, 1, "a round that reused all");
+    assert_eq!(anew(&b), reused, "the round that reused it");
 }
 
 /// A machine whose answer is not the look's own is not read, as one that cannot be reached:
