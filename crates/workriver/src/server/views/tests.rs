@@ -1012,6 +1012,44 @@ fn after_pruning(n: usize, made: impl Fn(&std::path::Path, usize) -> Vec<(core::
     (git, again, now)
 }
 
+/// `n` units merged on another machine: each one's commit is on `feat/<k>` in a repository
+/// `origin` beside `repo`, and `repo` is a clone of `origin`'s main alone, so it has none of
+/// them until it fetches.
+fn units_elsewhere(repo: &std::path::Path, n: usize) -> Vec<(core::Unit, bool)> {
+    let origin = repo.with_file_name("origin");
+    let units = units_in(&origin, n);
+    git_in(repo.parent().unwrap(), &["clone", "-q", "--no-local", "--single-branch", "-b", "main", origin.to_str().unwrap(), repo.to_str().unwrap()]);
+    units
+        .into_iter()
+        .map(|(u, ready)| {
+            let hash = git_in(&origin, &["rev-parse", &u.branch]).trim().to_string();
+            (core::Unit { repo: repo.to_str().unwrap().into(), merged: Some("2026-01-01T00:00:00Z".into()), merged_commits: vec![hash], ..u }, ready)
+        })
+        .collect()
+}
+
+/// A unit merged on another machine, its commit not fetched here yet: builds ask git nothing
+/// for it while the repository's refs stand; once a fetch brings the commit (a ref moves),
+/// the next build shows it with its files, and the other unit's still asks nothing.
+#[test]
+fn a_commit_not_fetched_yet_is_read_once_the_repository_changes() {
+    let (one, again) = unchanged_build(1, units_elsewhere, |_| ());
+    let (five, again5) = unchanged_build(5, units_elsewhere, |_| ());
+    assert_eq!((five, again5, again), (one, 0, 0), "git calls and units worked out again, 5 units against 1");
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    let units = units_elsewhere(&repo, 2);
+    let mut cache = Cache::default();
+    build_of(&units, &mut cache);
+    let (_, _, before) = build_of(&units, &mut cache);
+    assert!(before.iter().all(|s| s.0.iter().all(|c| c.2.is_empty())), "nothing to show files of: {before:?}");
+    git_in(&repo, &["fetch", "-q", "origin", "feat/1:refs/remotes/origin/feat/1"]);
+    let (_, _, now) = build_of(&units, &mut cache);
+    let files = |s: &Shown| s.0.iter().map(|c| c.2.clone()).collect::<Vec<_>>();
+    assert_eq!((files(&now[0]), now[0].1.clone()), (vec![vec!["1.txt".to_string()]], vec!["1.txt".to_string()]), "fetched: its commit with its file, and its net change");
+    assert_eq!(now[1], before[1], "the other as it was");
+}
+
 /// Units recorded merged whose commits git no longer has (squash-merged, the branch deleted,
 /// pruned): a build when nothing changed asks git nothing for each; each shows its commits as
 /// they were named, without their files.

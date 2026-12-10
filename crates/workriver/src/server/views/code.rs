@@ -145,15 +145,17 @@ fn symbolic(rev: &str) -> bool {
 /// when neither tells.
 fn met_before(at: &scan::Runner, u: &core::Unit, cache: &mut Cache) -> Option<String> {
     let tip = u.merged_commits.last()?.clone();
+    // First the refs: if they moved, what was not known for want of the tip is asked again.
+    let readable = cache.readable(at, u);
     if let Some((_, b)) = cache.before.get(&u.id).filter(|(t, _)| *t == tip) {
         return b.clone();
     }
-    // Not in the repository any more: git cannot tell.
-    if cache.gone.contains(&tip) {
+    // Not in the repository (yet): git cannot tell.
+    if cache.is_gone(u, &tip) {
         cache.before.insert(u.id.clone(), (tip, None));
         return None;
     }
-    if !cache.readable(at, u) {
+    if !readable {
         return None;
     }
     let found = match scan::base_before(at, Path::new(&u.repo), &u.base, &tip) {
@@ -183,7 +185,7 @@ fn net(at: &scan::Runner, u: &core::Unit, cache: &mut Cache, hashes: &[String], 
     let from = base_at.map(str::to_string).unwrap_or_else(|| format!("{}^", hashes[0]));
     let id = format!("{from}..{tip}");
     if !cache.nets.contains_key(&id) {
-        if cache.gone.contains(tip) || !cache.readable(at, u) {
+        if !cache.readable(at, u) || cache.is_gone(u, tip) {
             return None;
         }
         match scan::diff(at, Path::new(&u.repo), &from, tip) {
@@ -271,15 +273,17 @@ pub(super) fn read_unit(at: &scan::Runner, u: &core::Unit, cache: &mut Cache, re
     };
     // Light: what each commit says is enough. Else their texts, those not read yet at once.
     let named = |h: &String, cache: &Cache| cache.stored.lock().unwrap().meta.get(h).map(|n| scan::Commit { id: h.chars().take(9).collect(), hash: h.clone(), subject: n.subject.clone(), date: n.date.clone(), author: n.author.clone(), task: n.task.clone(), merge: false, parents: vec![], base_merge: false, files: vec![] });
+    let readable = cache.readable(at, u);
     let missing: Vec<String> = {
         let stored = cache.stored.lock().unwrap();
-        hashes.iter().filter(|h| !cache.commits.contains_key(*h) && !cache.gone.contains(*h) && (!cache.light || !stored.meta.contains_key(*h))).cloned().collect()
+        hashes.iter().filter(|h| !cache.commits.contains_key(*h) && !cache.is_gone(u, h) && (!cache.light || !stored.meta.contains_key(*h))).cloned().collect()
     };
-    if !missing.is_empty() && cache.readable(at, u) {
+    if !missing.is_empty() && readable {
         match scan::commits(at, repo, &missing) {
             Ok(read) => {
                 let had: BTreeSet<&String> = read.iter().map(|c| &c.hash).collect();
-                cache.gone.extend(missing.iter().filter(|h| !had.contains(h)).cloned());
+                let lost: Vec<String> = missing.iter().filter(|h| !had.contains(h)).cloned().collect();
+                cache.found_gone(u, lost);
                 let mut stored = cache.stored.lock().unwrap();
                 for c in read {
                     stored.meta.entry(c.hash.clone()).or_insert_with(|| scan::Named { hash: c.hash.clone(), subject: c.subject.clone(), author: c.author.clone(), date: c.date.clone(), task: c.task.clone() });
