@@ -2,8 +2,8 @@
 //! a table or a column. It creates and registers the project stream's tables `machine`,
 //! `project`, `repository` and `todo` (data.md 6.1).
 
-use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
-use workriver_store::{Sqlite, Table, Unit, View, fault};
+use crate::store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
+use crate::store::{Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
 use super::store::{AddedBy, Machine, MachineState, Model, Project, ProjectState, ProjectsStore, Repository, RepositoryState, Size, Source, Todo, TodoState};
@@ -436,7 +436,7 @@ impl ProjectsStore for Sqlite {
 
 #[cfg(test)]
 mod tests {
-    use workriver_store::{Schema, Sqlite, Version};
+    use crate::store::{Schema, Sqlite, Version};
     use workriver_unit::{Backend, MachineId};
 
     use super::*;

@@ -30,7 +30,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::{anyhow, bail};
 use fastrand::Rng;
 use serde_json::json;
-use workriver_store::Sqlite;
+use crate::store::Sqlite;
 use workriver_unit::{Backend, seeded};
 
 use super::{BEGIN, Gen, m};
@@ -288,7 +288,7 @@ impl Gen {
         let restarted = a.b.read(|v| -> Result<String, workriver_unit::Fault> {
             v.conn()
                 .query_row("SELECT id FROM agent WHERE role = 'worker' AND generation > 1 AND closed_generation IS NULL ORDER BY id LIMIT 1", [], |r| r.get(0))
-                .map_err(workriver_store::fault)
+                .map_err(crate::store::fault)
         })?;
         let restarted = a.agent(&AgentId::parse(&restarted).map_err(|_| anyhow!("{restarted} is no agent id"))?)?;
         tick();

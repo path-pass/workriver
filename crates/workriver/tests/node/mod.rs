@@ -15,8 +15,8 @@ use workriver::delivery;
 use workriver::ids::{AgentId, Fresh, IntentId, MachineId, MessageId, ProjectId, TaskId};
 use workriver_chat::{Chat, TeamOf};
 use workriver::projects::{self, Here, Machine, ProjectView, Repository, Todo};
-use workriver_store::rusqlite;
-use workriver_store::{Schema, Sqlite, View};
+use workriver::store::rusqlite;
+use workriver::store::{Schema, Sqlite, View};
 use workriver_unit::{Backend, Fault, FaultKind};
 
 pub const A: &str = "0193a000-0000-7000-8000-00000000000a";
@@ -70,7 +70,7 @@ impl Facts<Sqlite> for TestFacts {
 
     /// The token table as the store holds it: the tests make real tokens.
     fn live_token(&self, v: &View<'_>, secret: &str) -> Result<bool, Fault> {
-        use workriver_store::rusqlite::OptionalExtension;
+        use workriver::store::rusqlite::OptionalExtension;
         let ended: Option<Option<String>> = v.conn().query_row("SELECT ended_at FROM token WHERE secret = ?1", [secret], |r| r.get(0)).optional().map_err(|e| Fault::new(workriver_unit::FaultKind::Broken, e.to_string()))?;
         Ok(matches!(ended, Some(None)))
     }

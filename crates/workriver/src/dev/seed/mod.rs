@@ -46,7 +46,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, anyhow, bail};
 use fastrand::Rng;
 use workriver_chat::{Addressee, Channel, Chat, Place, Quiet, Recipient};
-use workriver_store::Sqlite;
+use crate::store::Sqlite;
 use workriver_unit::Backend;
 
 use crate::access::chat::Routed;
@@ -136,7 +136,7 @@ impl Mach {
 
     /// A message posted in the caller's unit, as a route posts one; chat writes its delivery
     /// row. No daemon runs while the generator writes: no sidecar is there to be told `more`.
-    fn post(&self, u: &mut workriver_store::Unit<'_>, scope: &workriver_chat::Scope, place: Place, text: &str, routed: Routed) -> anyhow::Result<()> {
+    fn post(&self, u: &mut crate::store::Unit<'_>, scope: &workriver_chat::Scope, place: Place, text: &str, routed: Routed) -> anyhow::Result<()> {
         routed.post(self.chat, u, scope, place, text, None, None).map_err(|e| anyhow!("post: {e}"))?;
         Ok(())
     }
@@ -284,17 +284,17 @@ pub fn run(data: &Path, p: Profile, seed: u64) -> anyhow::Result<Report> {
 fn count(b: &Sqlite) -> anyhow::Result<Vec<(String, i64)>> {
     Ok(b.read(|v| -> Result<Vec<(String, i64)>, workriver_unit::Fault> {
         let names: Vec<String> = {
-            let mut st = v.conn().prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").map_err(workriver_store::fault)?;
-            st.query_map([], |r| r.get(0)).map_err(workriver_store::fault)?.collect::<Result<_, _>>().map_err(workriver_store::fault)?
+            let mut st = v.conn().prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").map_err(crate::store::fault)?;
+            st.query_map([], |r| r.get(0)).map_err(crate::store::fault)?.collect::<Result<_, _>>().map_err(crate::store::fault)?
         };
-        names.into_iter().map(|n| Ok((n.clone(), v.conn().query_row(&format!("SELECT COUNT(*) FROM \"{n}\""), [], |r| r.get(0)).map_err(workriver_store::fault)?))).collect()
+        names.into_iter().map(|n| Ok((n.clone(), v.conn().query_row(&format!("SELECT COUNT(*) FROM \"{n}\""), [], |r| r.get(0)).map_err(crate::store::fault)?))).collect()
     })?)
 }
 
 fn generate(data: &Path, me: MachineId, p: Profile, seed: u64, at: SystemTime) -> anyhow::Result<(Profile, usize, usize, Vec<(String, i64)>, Spent)> {
     let shared = std::sync::Arc::new(Sqlite::open(&data.join("workriver.sqlite"), &crate::node::schema()).context("the store cannot be opened")?);
     // The seeded clock on the store's one write connection.
-    shared.write(|u| super::clock::install(u.conn()).map_err(workriver_store::fault))?;
+    shared.write(|u| super::clock::install(u.conn()).map_err(crate::store::fault))?;
     let mut machines = Vec::new();
     for i in 0..p.machines {
         let me = if i == 0 { me.clone() } else { MachineId::parse(&workriver_unit::new_id()).expect("a UUIDv7 is a machine id") };
@@ -381,7 +381,7 @@ fn met(b: &Sqlite, p: &Profile) -> anyhow::Result<()> {
     ];
     let mut missed = Vec::new();
     for (what, sql, n) in want {
-        let have: i64 = b.read(|v| v.conn().query_row(&sql, [], |r| r.get(0)).map_err(workriver_store::fault))?;
+        let have: i64 = b.read(|v| v.conn().query_row(&sql, [], |r| r.get(0)).map_err(crate::store::fault))?;
         if have != n as i64 {
             missed.push(format!("{what} {have}, not {n}"));
         }
@@ -1110,7 +1110,7 @@ impl Gen {
         let managers: Vec<(ProjectId, AgentId)> = self.projects.iter().map(|p| (p.0.clone(), p.2.a.id.clone())).collect();
         let a = &self.machines[0];
         let user = &self.user;
-        let scope = |u: &mut workriver_store::Unit<'_>| -> anyhow::Result<workriver_chat::Scope> { Ok(access::chat::scope(&user.principal(<Sqlite as Backend>::view(u))?)?) };
+        let scope = |u: &mut crate::store::Unit<'_>| -> anyhow::Result<workriver_chat::Scope> { Ok(access::chat::scope(&user.principal(<Sqlite as Backend>::view(u))?)?) };
         let mut k = 0;
         for (project, manager) in &managers {
             let generation = a.agent(manager)?.generation;
@@ -1148,7 +1148,7 @@ impl Gen {
         // and never closed (the inputs' kind closes it, the user's close of a start that is
         // over).
         let (project, intent) = a.b.read(|v| -> Result<(String, String), workriver_unit::Fault> {
-            v.conn().query_row("SELECT project_id, id FROM intent WHERE state = 'delegated' AND machine_id = ?1 ORDER BY id LIMIT 1", [a.me.as_str()], |r| Ok((r.get(0)?, r.get(1)?))).map_err(workriver_store::fault)
+            v.conn().query_row("SELECT project_id, id FROM intent WHERE state = 'delegated' AND machine_id = ?1 ORDER BY id LIMIT 1", [a.me.as_str()], |r| Ok((r.get(0)?, r.get(1)?))).map_err(crate::store::fault)
         })?;
         let project = ProjectId::parse(&project).map_err(|_| anyhow!("intent {intent} names no project id"))?;
         let intent = IntentId::parse(&intent).map_err(|_| anyhow!("{intent} is no intent id"))?;
@@ -1186,7 +1186,7 @@ impl Gen {
 
     /// The managers' words in their project channels, up to the profile's messages.
     fn top_up(&mut self) -> anyhow::Result<()> {
-        let have = self.page().b.read(|v| -> Result<i64, workriver_unit::Fault> { v.conn().query_row("SELECT COUNT(*) FROM message", [], |r| r.get(0)).map_err(workriver_store::fault) })? as usize;
+        let have = self.page().b.read(|v| -> Result<i64, workriver_unit::Fault> { v.conn().query_row("SELECT COUNT(*) FROM message", [], |r| r.get(0)).map_err(crate::store::fault) })? as usize;
         let mut left = self.p.messages.saturating_sub(have);
         let mut k = 0;
         while left > 0 {

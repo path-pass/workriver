@@ -209,7 +209,7 @@ pub fn remove_unnamed<B: FilesStore>(b: &B, dir: &Path) -> Result<u32, Fault> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use workriver_store::{Schema, Sqlite, Version};
+    use crate::store::{Schema, Sqlite, Version};
     use workriver_unit::Backend;
 
     fn message() -> MessageId {
@@ -360,7 +360,7 @@ mod tests {
     #[test]
     fn a_pages_rows_are_one_read_by_its_ids() {
         use std::os::raw::{c_int, c_uint, c_void};
-        use workriver_store::rusqlite::ffi;
+        use crate::store::rusqlite::ffi;
         unsafe extern "C" fn counted(_: c_uint, n: *mut c_void, _: *mut c_void, _: *mut c_void) -> c_int {
             unsafe { *(n as *mut u64) += 1 };
             0

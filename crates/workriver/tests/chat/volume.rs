@@ -6,7 +6,7 @@ use crate::common;
 
 use common::*;
 use workriver_chat::*;
-use workriver_store::rusqlite::params;
+use workriver::store::rusqlite::params;
 
 const N: i64 = 60_000;
 

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags};
 
-use crate::error::Result;
+use super::error::Result;
 
 /// How long any connection waits for a lock before it gives up.
 pub(crate) const BUSY: Duration = Duration::from_secs(5);

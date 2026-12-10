@@ -11,7 +11,7 @@ pub mod names;
 pub mod needs;
 pub mod said;
 
-use workriver_store::Sqlite;
+use crate::store::Sqlite;
 use workriver_unit::{Backend, Fault, FaultKind};
 
 use std::collections::BTreeMap;

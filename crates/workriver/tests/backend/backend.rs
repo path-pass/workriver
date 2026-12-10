@@ -1,8 +1,8 @@
 //! code.md 4.5: the SQLite backend behind ports. Two example owners (`port::notes`,
 //! `port::tally`) write and read through their ports only; their adapter is `port::sqlite`.
 
-mod common;
-mod port;
+use crate::common;
+use crate::port;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -13,8 +13,8 @@ use common::*;
 use port::notes::{self, NotesStore, note};
 use port::tally::{self, TallyStore};
 use tempfile::TempDir;
-use workriver_store::rusqlite::{Connection, Row, ToSql};
-use workriver_store::{Error, Raised, Schema, Sqlite, Version, fault};
+use workriver::store::rusqlite::{Connection, Row, ToSql};
+use workriver::store::{Error, Raised, Schema, Sqlite, Version, fault};
 use workriver_unit::{Backend, Fault, FaultKind};
 
 /// Every call of the hook, as the table names it got, sorted.
@@ -278,7 +278,7 @@ fn a_write_of_a_table_that_is_not_registered_is_reported_by_name() {
 }
 
 /// A string from a row, as one adapter decodes it.
-type Decode = fn(&Row<'_>) -> workriver_store::rusqlite::Result<String>;
+type Decode = fn(&Row<'_>) -> workriver::store::rusqlite::Result<String>;
 
 #[test]
 fn a_read_of_a_damaged_local_table_is_broken() {

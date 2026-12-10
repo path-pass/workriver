@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::SystemTime;
 
 use workriver_chat::{Channel, Chat, Scope, UnreadAt, Within};
-use workriver_store::Sqlite;
+use crate::store::Sqlite;
 use workriver_unit::{Backend, Fault, FaultKind};
 
 use super::Messages;

@@ -3,7 +3,7 @@
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 
-use crate::error::Result;
+use super::error::Result;
 
 pub(crate) const OWN_TABLES: [&str; 1] = ["meta"];
 

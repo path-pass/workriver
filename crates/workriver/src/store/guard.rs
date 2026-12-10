@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use rusqlite::Connection;
 
-use crate::error::{Error, Result};
+use super::error::{Error, Result};
 
 /// Installed once on the write connection; on only while a write's closure runs.
 pub(crate) struct Guard {

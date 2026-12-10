@@ -1,11 +1,11 @@
 //! An owner's whole share of the schema, added in one call: its tables join each version, and
 //! its steps run after the version's own, all or nothing.
 
-mod common;
+use crate::common;
 
 use common::*;
-use workriver_store::rusqlite::{self, Connection};
-use workriver_store::{Error, Part, Schema, Version};
+use workriver::store::rusqlite::{self, Connection};
+use workriver::store::{Error, Part, Schema, Version};
 
 fn note_only(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch(NOTE_DDL)

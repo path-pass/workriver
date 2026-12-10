@@ -5,12 +5,12 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 
-use crate::error::{Error, Result};
-use crate::guard::Guard;
-use crate::local::{self, VERSION_KEY};
-use crate::read::{BUSY, ReadHandle};
-use crate::registry::Schema;
-use crate::shape::check_database;
+use super::error::{Error, Result};
+use super::guard::Guard;
+use super::local::{self, VERSION_KEY};
+use super::read::{BUSY, ReadHandle};
+use super::registry::Schema;
+use super::shape::check_database;
 
 /// The main database, open for writing. There is one per database file: a second open while
 /// this one lives is refused. It writes; reads that run beside it go through its

@@ -254,7 +254,7 @@ enum Binding<'a> {
 ///
 /// ```compile_fail
 /// use workriver::access::{Action, Caller, Target, authorize};
-/// use workriver_store::Sqlite;
+/// use workriver::store::Sqlite;
 /// use workriver_unit::Backend;
 ///
 /// fn decide_later(b: &Sqlite, caller: &Caller<'_, Sqlite>) {
@@ -267,7 +267,7 @@ enum Binding<'a> {
 ///
 /// ```no_run
 /// use workriver::access::{Action, Caller, Error, Target, authorize};
-/// use workriver_store::Sqlite;
+/// use workriver::store::Sqlite;
 /// use workriver_unit::Backend;
 ///
 /// fn decide_in_view(b: &Sqlite, caller: &Caller<'_, Sqlite>) -> bool {

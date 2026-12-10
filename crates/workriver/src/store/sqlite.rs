@@ -16,10 +16,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 use workriver_unit::{Backend, Fault, FaultKind};
 
-use crate::error::{Error, Result};
-use crate::read::ReadHandle;
-use crate::registry::Schema;
-use crate::store::Store;
+use super::error::{Error, Result};
+use super::read::ReadHandle;
+use super::registry::Schema;
+use super::database::Store;
 
 type Listener = dyn Fn(&[&str], &Raised) + Send + Sync;
 
@@ -205,7 +205,7 @@ impl Sqlite {
         let tables: Vec<&str> = tables.iter().map(String::as_str).collect();
         for listener in listeners {
             if let Err(payload) = catch_unwind(AssertUnwindSafe(|| listener(&tables, raised))) {
-                let _ = writeln!(std::io::stderr().lock(), "workriver-store: a post-commit listener panicked");
+                let _ = writeln!(std::io::stderr().lock(), "the store: a post-commit listener panicked");
                 // A listener can panic with its own type. Its destructor is listener code too.
                 if let Err(second) = catch_unwind(AssertUnwindSafe(|| drop(payload))) {
                     std::mem::forget(second);

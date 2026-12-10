@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 
 use tempfile::TempDir;
 use workriver_chat::*;
-use workriver_store::rusqlite::{self, Connection, params};
-use workriver_store::{Schema, Sqlite, Table, Version, fault};
+use workriver::store::rusqlite::{self, Connection, params};
+use workriver::store::{Schema, Sqlite, Table, Version, fault};
 use workriver_unit::{Backend, Fault, FaultKind};
 
 pub const X: &str = "0193a000-0000-7000-8000-0000000000bb";
@@ -65,7 +65,7 @@ fn step(c: &Connection) -> rusqlite::Result<()> {
 
 /// The other owners' tables, with chat's whole share, as `node` assembles them.
 pub fn schema() -> Schema {
-    Schema::new(vec![Version { tables: vec![TASK], step }]).unwrap().with_part(workriver_store::chat::part()).unwrap()
+    Schema::new(vec![Version { tables: vec![TASK], step }]).unwrap().with_part(workriver::store::chat::part()).unwrap()
 }
 
 /// One machine: its data directory, its backend, and chat over it, whose `deliver` records

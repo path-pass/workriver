@@ -21,8 +21,8 @@ use workriver::ids::IntentId;
 use workriver::dev::seed::profile::{self, Profile};
 use workriver::projects::{self, Here, Model, NewProject};
 use workriver_chat::{Channel, Place, Reader};
-use workriver_store::Sqlite;
-use workriver_store::rusqlite::{self, OpenFlags};
+use workriver::store::Sqlite;
+use workriver::store::rusqlite::{self, OpenFlags};
 use workriver_unit::Backend;
 
 const EXE: &str = env!("CARGO_BIN_EXE_workriver-next");
@@ -1217,7 +1217,7 @@ fn the_store_opens_what_seed_wrote() {
         let shown = b.read(|v| workriver::work::intent(&b, v, &intent)).unwrap().expect("its intent");
         assert_eq!(shown.id, intent);
         let b = Arc::new(b);
-        let chat = Reader::<Sqlite>::reader(Arc::clone(&b), |b: &Sqlite, v: &workriver_store::View<'_>, i: &IntentId| workriver::work::team_of(b, v, i).map(|t| t.map(|(project, _)| project)));
+        let chat = Reader::<Sqlite>::reader(Arc::clone(&b), |b: &Sqlite, v: &workriver::store::View<'_>, i: &IntentId| workriver::work::team_of(b, v, i).map(|t| t.map(|(project, _)| project)));
         let page = b
             .read(|v| {
                 let scope = access::chat::scope(&user.principal(v).unwrap()).unwrap();
@@ -1560,7 +1560,7 @@ fn chats_reads_on_the_longest_channel() {
     let facts = TestFacts::default();
     let user = user(&b, &facts);
     let b = Arc::new(b);
-    let chat = Reader::<Sqlite>::reader(Arc::clone(&b), |b: &Sqlite, v: &workriver_store::View<'_>, i: &IntentId| workriver::work::team_of(b, v, i).map(|t| t.map(|(project, _)| project)));
+    let chat = Reader::<Sqlite>::reader(Arc::clone(&b), |b: &Sqlite, v: &workriver::store::View<'_>, i: &IntentId| workriver::work::team_of(b, v, i).map(|t| t.map(|(project, _)| project)));
     let scope: Scope = b.read(|v| Ok::<_, workriver_unit::Fault>(access::chat::scope(&user.principal(v).unwrap()).unwrap())).unwrap();
     let place = Place { channel: Channel::Intent(IntentId::parse(&longest).unwrap()), root: None };
     let median = |f: &dyn Fn() -> usize| -> (Duration, usize) {
@@ -1574,7 +1574,7 @@ fn chats_reads_on_the_longest_channel() {
         runs.sort();
         runs[3]
     };
-    let read = |f: &dyn Fn(&workriver_store::View<'_>) -> workriver_chat::Result<usize>| -> usize { b.read(|v| f(v)).unwrap() };
+    let read = |f: &dyn Fn(&workriver::store::View<'_>) -> workriver_chat::Result<usize>| -> usize { b.read(|v| f(v)).unwrap() };
     eprintln!("longest channel: {messages} messages, {main} on its main line; longest thread: {replies} replies");
     let first = median(&|| read(&|v| Ok(chat.read(v, &scope, place.clone(), None, 50)?.messages.len())));
     eprintln!("first page (read from the newest, 50): {:?} for {} messages", first.0, first.1);
@@ -1652,7 +1652,7 @@ fn chats_reads_on_the_longest_channel() {
     long_threads_beside(&data, &thread_root, 20, 320);
     let b = open(&data);
     let b = Arc::new(b);
-    let chat = Reader::<Sqlite>::reader(Arc::clone(&b), |b: &Sqlite, v: &workriver_store::View<'_>, i: &IntentId| workriver::work::team_of(b, v, i).map(|t| t.map(|(project, _)| project)));
+    let chat = Reader::<Sqlite>::reader(Arc::clone(&b), |b: &Sqlite, v: &workriver::store::View<'_>, i: &IntentId| workriver::work::team_of(b, v, i).map(|t| t.map(|(project, _)| project)));
     let thread_place = Place { channel: Channel::Intent(IntentId::parse(&thread_intent).unwrap()), root: None };
     let page = median(&|| {
         b.read(|v| {

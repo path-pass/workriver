@@ -1,5 +1,6 @@
-//! The store of the next model: the one SQLite database of the daemon (docs/design/next/
-//! data.md), and the SQLite backend of the owners' storage ports over it
+//! The store of the next model, the store package of services.md U6 (a module tree of the
+//! binary, not a crate of its own): the one SQLite database of the daemon
+//! (docs/design/next/data.md), and the SQLite backend of the owners' storage ports over it
 //! (docs/design/next/code.md section 4.5).
 //!
 //! What it owns: the database file and its one write connection; its own table `meta`
@@ -31,8 +32,8 @@ mod local;
 mod read;
 mod registry;
 mod shape;
+mod database;
 mod sqlite;
-mod store;
 
 pub use rusqlite;
 

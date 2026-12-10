@@ -2673,6 +2673,7 @@ dependencies = [
  "subtle",
  "sysinfo",
  "tempfile",
+ "thiserror",
  "tokio",
  "tokio-stream",
  "tokio-tungstenite",
@@ -2685,7 +2686,6 @@ dependencies = [
  "workriver-data",
  "workriver-scan",
  "workriver-sidecar",
- "workriver-store",
  "workriver-unit",
 ]
 
@@ -2749,18 +2749,6 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "workriver-sidecar",
-]
-
-[[package]]
-name = "workriver-store"
-version = "0.1.0"
-dependencies = [
- "fastrand",
- "rusqlite",
- "tempfile",
- "thiserror",
- "workriver-chat",
- "workriver-unit",
 ]
 
 [[package]]

@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow};
 use workriver_chat::{Chat, TeamOf};
-use workriver_store::{Schema, Sqlite, Table, Version};
+use crate::store::{Schema, Sqlite, Table, Version};
 
 use crate::access;
 use crate::agents::sidecars::Attach;
@@ -77,7 +77,7 @@ impl Instance {
 
 /// The modules' tables at schema version 1, one line a module: what each registers with the
 /// store and its step. Chat's and delivery's are parts of their own ([`schema`]).
-const MODULES: &[(&[Table], workriver_store::Step)] = &[
+const MODULES: &[(&[Table], crate::store::Step)] = &[
     (access::sqlite::V1, access::sqlite::v1),
     (projects::sqlite::V1, projects::sqlite::v1),
     (work::sqlite::V1, work::sqlite::v1),
@@ -93,14 +93,14 @@ pub fn tables() -> Vec<Table> {
 }
 
 /// Version 1's step of every module, in [`MODULES`]' order.
-pub fn v1(conn: &workriver_store::rusqlite::Connection) -> workriver_store::rusqlite::Result<()> {
+pub fn v1(conn: &crate::store::rusqlite::Connection) -> crate::store::rusqlite::Result<()> {
     MODULES.iter().try_for_each(|(_, step)| step(conn))
 }
 
 /// The modules' schema: each module's tables, chat's part and delivery's.
 pub fn schema() -> Schema {
     Schema::new(vec![Version { tables: tables(), step: v1 }])
-        .and_then(|s| s.with_part(workriver_store::chat::part()))
+        .and_then(|s| s.with_part(crate::store::chat::part()))
         .and_then(|s| s.with_part(delivery::sqlite::part()))
         .expect("the modules' schema is well formed")
 }

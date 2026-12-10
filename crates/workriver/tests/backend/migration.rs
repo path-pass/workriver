@@ -1,10 +1,10 @@
 //! README 9.1 item 6 and data.md 5.5: a schema change is one transaction; a step that ends
 //! it leaves the store at the version before.
 
-mod common;
+use crate::common;
 
 use common::*;
-use workriver_store::{Error, Schema, Sqlite, Version};
+use workriver::store::{Error, Schema, Sqlite, Version};
 
 #[test]
 fn a_cancelled_migration_keeps_the_previous_version() {

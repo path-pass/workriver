@@ -4,8 +4,8 @@
 use std::path::{Path, PathBuf};
 
 use tempfile::TempDir;
-use workriver_store::rusqlite::{self, Connection};
-use workriver_store::{Error, Schema, Sqlite, Table, Version, fault};
+use workriver::store::rusqlite::{self, Connection};
+use workriver::store::{Error, Schema, Sqlite, Table, Version, fault};
 use workriver_unit::{Backend, Fault};
 
 /// A note: keyed by its id.

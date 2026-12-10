@@ -13,7 +13,7 @@
 
 use rusqlite::types::Value;
 use rusqlite::{self, Connection, OptionalExtension, Row, params, params_from_iter};
-use crate::{Part, Sqlite, Table, Unit, Version, View, fault};
+use super::{Part, Sqlite, Table, Unit, Version, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
 use workriver_chat::{Addressed, AgentId, Author, Channel, IntentId, Kind, Message, MessageId, Place, Pos, ProjectId, Recipient, RecordRef};
@@ -37,7 +37,7 @@ const READ: Table = Table {
 const TABLES: &[Table] = &[MESSAGE, READ];
 
 /// Chat's whole share of the store's schema, in one value so that none of it can be left out
-/// ([`crate::Schema::with_part`]): its tables at each version with the step that
+/// ([`super::Schema::with_part`]): its tables at each version with the step that
 /// makes them (version 1 creates every table and index). Nothing is derived from them.
 pub fn part() -> Part {
     Part { versions: vec![Version { tables: TABLES.to_vec(), step: create }] }

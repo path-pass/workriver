@@ -17,7 +17,7 @@
 use std::path::{Path, PathBuf};
 
 use workriver_scan::{self as scan, FileChange, Named, Runner};
-use workriver_store::Sqlite;
+use crate::store::Sqlite;
 use workriver_unit::Backend;
 
 use super::View;

@@ -1,8 +1,8 @@
 //! The SQLite adapter of `files`: the only code of `files` that names the store, SQL, a table
 //! or a column. It creates and registers `attachment` (data.md 6.1).
 
-use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
-use workriver_store::{Sqlite, Table, Unit, View, fault};
+use crate::store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
+use crate::store::{Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
 use super::store::{Attachment, Own, Port};

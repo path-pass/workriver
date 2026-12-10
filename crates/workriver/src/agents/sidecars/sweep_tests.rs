@@ -430,7 +430,7 @@ fn a_spawn_without_the_kept_lock_ends_no_turn_it_does_not_hold() {
 
 /// How many rows `machine.sqlite` keeps of the action `id`, in its table and beside it.
 fn rows(data: &Path, id: &str) -> (i64, i64) {
-    let c = workriver_store::rusqlite::Connection::open(data.join("agents").join(super::record::MACHINE_FILE)).unwrap();
+    let c = crate::store::rusqlite::Connection::open(data.join("agents").join(super::record::MACHINE_FILE)).unwrap();
     let n = |t: &str| c.query_row(&format!("SELECT COUNT(*) FROM {t} WHERE id = ?1"), [id], |r| r.get::<_, i64>(0)).unwrap();
     (n("action"), n("beside"))
 }

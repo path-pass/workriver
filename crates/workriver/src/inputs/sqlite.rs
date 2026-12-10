@@ -5,8 +5,8 @@
 //! delivery's, and no row but a sweep names a machine.
 
 use serde_json::{Value, json};
-use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
-use workriver_store::{Sqlite, Table, Unit, View, fault};
+use crate::store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
+use crate::store::{Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
 use super::store::{Answered, Approval, ApprovalState, Choice, GateAnswer, Offer, Own, Port, Settled, Sweep, Waiting};
@@ -432,7 +432,7 @@ mod tests {
     use super::*;
     use crate::agents::{Entry, Found, ListedAs};
     use crate::ids::Fresh;
-    use workriver_store::{Schema, Version};
+    use crate::store::{Schema, Version};
     use workriver_unit::Backend;
 
     /// The gate answers of a task and the sweeps owed to a machine are read in the order they

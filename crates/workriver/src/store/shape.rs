@@ -4,8 +4,8 @@
 
 use rusqlite::{Connection, OptionalExtension};
 
-use crate::error::{Error, Result, SchemaFault};
-use crate::registry::Table;
+use super::error::{Error, Result, SchemaFault};
+use super::registry::Table;
 
 /// Every registered table of `main`:
 /// - has the registered name exactly, exactly the registered columns in order, and the

@@ -4,8 +4,8 @@
 //! `machine_id` (data.md 2; services.md 11.3 step 1).
 //! `commit_link` is not in N1.
 
-use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
-use workriver_store::{Sqlite, Table, Unit, View, fault};
+use crate::store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
+use crate::store::{Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
 use super::store::{Evidence, Finding, FindingState, GateResult, Intent, IntentState, Phase, Kind, Level, Line, LineState, Note, Own, Port, StartBy, Task, TaskState, Team, TeamState, WaitingGate};
@@ -197,13 +197,13 @@ const LEVELS: &[(Level, &str)] = &[(Level::P1, "P1"), (Level::P2, "P2"), (Level:
 const FINDING_STATES: &[(FindingState, &str)] = &[(FindingState::Open, "open"), (FindingState::Accepted, "accepted"), (FindingState::Rejected, "rejected"), (FindingState::Deferred, "deferred")];
 
 /// Reads the rows `sql` selects with `args`, each as `row` makes it, then converts them.
-fn all<R, T>(view: &View<'_>, sql: &str, args: impl workriver_store::rusqlite::Params, row: fn(&Row<'_>) -> SqlResult<R>, convert: fn(R) -> Result<T, Fault>) -> Result<Vec<T>, Fault> {
+fn all<R, T>(view: &View<'_>, sql: &str, args: impl crate::store::rusqlite::Params, row: fn(&Row<'_>) -> SqlResult<R>, convert: fn(R) -> Result<T, Fault>) -> Result<Vec<T>, Fault> {
     let mut st = view.conn().prepare_cached(sql).map_err(fault)?;
     let rows = st.query_map(args, row).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
     rows.into_iter().map(convert).collect()
 }
 
-fn first<R, T>(view: &View<'_>, sql: &str, args: impl workriver_store::rusqlite::Params, row: fn(&Row<'_>) -> SqlResult<R>, convert: fn(R) -> Result<T, Fault>) -> Result<Option<T>, Fault> {
+fn first<R, T>(view: &View<'_>, sql: &str, args: impl crate::store::rusqlite::Params, row: fn(&Row<'_>) -> SqlResult<R>, convert: fn(R) -> Result<T, Fault>) -> Result<Option<T>, Fault> {
     view.conn().query_row(sql, args, row).optional().map_err(fault)?.map(convert).transpose()
 }
 
@@ -460,7 +460,7 @@ fn note(r: (String, String, Option<String>, String, String)) -> Result<Note, Fau
     Ok(Note { id: id(T, &id_, NoteId::parse)?, intent: id(T, &intent, IntentId::parse)?, task: opt(T, task, TaskId::parse)?, by: id(T, &by, AgentId::parse)?, text })
 }
 
-fn five<A: workriver_store::rusqlite::types::FromSql, B: workriver_store::rusqlite::types::FromSql, C: workriver_store::rusqlite::types::FromSql, D: workriver_store::rusqlite::types::FromSql, E: workriver_store::rusqlite::types::FromSql>(
+fn five<A: crate::store::rusqlite::types::FromSql, B: crate::store::rusqlite::types::FromSql, C: crate::store::rusqlite::types::FromSql, D: crate::store::rusqlite::types::FromSql, E: crate::store::rusqlite::types::FromSql>(
     r: &Row<'_>,
 ) -> SqlResult<(A, B, C, D, E)> {
     Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
@@ -1024,7 +1024,7 @@ mod tests {
     #[test]
     fn what_follows_a_list_of_intents_is_one_read() {
         use crate::ids::Fresh;
-        use workriver_store::{Schema, Version};
+        use crate::store::{Schema, Version};
         use workriver_unit::Backend;
         const O: Own = Own(());
         let dir = tempfile::TempDir::new().unwrap();
@@ -1070,7 +1070,7 @@ mod tests {
     #[test]
     fn a_teams_machine_is_its_intents_column() {
         use crate::ids::Fresh;
-        use workriver_store::{Schema, Version};
+        use crate::store::{Schema, Version};
         use workriver_unit::Backend;
         const O: Own = Own(());
         let (a, b_) = (MachineId::parse("0193a000-0000-7000-8000-00000000000a").unwrap(), MachineId::parse("0193a000-0000-7000-8000-00000000000b").unwrap());
@@ -1111,7 +1111,7 @@ mod tests {
     }
 
     /// The query plan of `sql`: its detail lines.
-    fn plan(sql: &str, args: &[&dyn workriver_store::rusqlite::ToSql]) -> Vec<String> {
+    fn plan(sql: &str, args: &[&dyn crate::store::rusqlite::ToSql]) -> Vec<String> {
         let conn = Connection::open_in_memory().unwrap();
         v1(&conn).unwrap();
         let mut st = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
@@ -1124,7 +1124,7 @@ mod tests {
     fn the_reads_of_a_list_seek_and_never_scan_a_table() {
         let one = json(&["a"]);
         let (intents_in, tasks_in, task_by_no) = (intents_in_sql(), tasks_in_sql(), task_by_no_sql());
-        type Args<'a> = Vec<&'a dyn workriver_store::rusqlite::ToSql>;
+        type Args<'a> = Vec<&'a dyn crate::store::rusqlite::ToSql>;
         let cases: Vec<(&str, &str, Args<'_>, bool)> = vec![
             ("reviews_of", REVIEWS_OF, vec![&r#"[["a","b"]]"#], false),
             ("finding_counts", FINDING_COUNTS, vec![&one], false),

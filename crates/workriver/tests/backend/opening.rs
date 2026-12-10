@@ -2,13 +2,13 @@
 //! are not the registered ones or break the rules of the check at open; the same check runs
 //! before and after each migration step. The registry itself and `meta` are checked too.
 
-mod common;
+use crate::common;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use common::*;
-use workriver_store::rusqlite::{self, Connection};
-use workriver_store::{Error, Schema, SchemaFault, Sqlite, Table, Version};
+use workriver::store::rusqlite::{self, Connection};
+use workriver::store::{Error, Schema, SchemaFault, Sqlite, Table, Version};
 
 /// Makes a good database, damages it behind the store's back, and opens it again.
 fn fault(damage: &str) -> (String, SchemaFault) {

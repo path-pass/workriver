@@ -2,9 +2,9 @@
 //! depends only on workriver-unit. These examples exercise the generic port API and
 //! propagate a backend failure through their rules.
 
-#[path = "../../workriver-store/tests/port/notes.rs"]
+#[path = "../../workriver/tests/backend/port/notes.rs"]
 mod notes;
-#[path = "../../workriver-store/tests/port/tally.rs"]
+#[path = "../../workriver/tests/backend/port/tally.rs"]
 mod tally;
 
 use notes::{Note, NotesStore};

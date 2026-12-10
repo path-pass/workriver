@@ -2,8 +2,8 @@
 //! table or a column. Its one table, `token` (data.md 6.1), is created here and is not
 //! registered.
 
-use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, params};
-use workriver_store::{Sqlite, Table, Unit, View, fault};
+use crate::store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, params};
+use crate::store::{Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
 use super::store::{AccessChanged, AccessStore, Bound, Standing, Token};

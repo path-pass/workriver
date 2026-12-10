@@ -5,8 +5,8 @@
 
 use rusqlite::Connection;
 
-use crate::error::{Error, Result};
-use crate::local::OWN_TABLES;
+use super::error::{Error, Result};
+use super::local::OWN_TABLES;
 
 /// The registered shape of one table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,7 +19,7 @@ pub struct Table {
 }
 
 impl Table {
-    /// Whether a commit that changed the tables named `changed` (as [`crate::Sqlite::on_commit`]
+    /// Whether a commit that changed the tables named `changed` (as [`super::Sqlite::on_commit`]
     /// gives them) changed one of `tables`: an owner's notice, read from its registration.
     pub fn any_changed(tables: &[Table], changed: &[&str]) -> bool {
         changed.iter().any(|c| tables.iter().any(|t| t.name.eq_ignore_ascii_case(c)))

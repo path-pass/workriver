@@ -10,7 +10,7 @@ use workriver::agents::AgentThings;
 use workriver::delivery::{self, Answer, Deliveries, Delivery, State, Things};
 use workriver::ids::{AgentId, MessageId, ThingId};
 use workriver_chat::{Place, Recipient};
-use workriver_store::{Sqlite, Unit, View};
+use workriver::store::{Sqlite, Unit, View};
 use workriver_unit::{Backend, Fault};
 
 use super::world::World;

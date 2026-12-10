@@ -12,7 +12,7 @@ use workriver::access::{BlindTask, Caller, Error, Role};
 use workriver::ids::{Fresh, IntentId, ProjectId, RepositoryId, TaskId, TodoId};
 use workriver::projects::TodoStarts;
 use workriver::projects::{self, *};
-use workriver_store::Sqlite;
+use workriver::store::Sqlite;
 use workriver_unit::{Backend, Fault};
 
 fn model(h: &str) -> Model {
@@ -38,7 +38,7 @@ fn invalid<T: std::fmt::Debug>(r: Result<T, Error>, says: &str) {
     }
 }
 
-fn no_line(_: &<workriver_store::Sqlite as workriver_unit::Backend>::View<'_>, _: &RepositoryId) -> Result<bool, Fault> {
+fn no_line(_: &<workriver::store::Sqlite as workriver_unit::Backend>::View<'_>, _: &RepositoryId) -> Result<bool, Fault> {
     Ok(false)
 }
 
@@ -158,7 +158,7 @@ fn w5_archives_an_open_project_once() {
 #[test]
 fn w6_starts_the_manager_again_only_when_it_is_closed_or_stopped() {
     let w = world();
-    let ended = |yes: bool| move |_: &<workriver_store::Sqlite as workriver_unit::Backend>::View<'_>| Ok::<_, Fault>(yes);
+    let ended = |yes: bool| move |_: &<workriver::store::Sqlite as workriver_unit::Backend>::View<'_>| Ok::<_, Fault>(yes);
     invalid(projects::start_manager_again(w.n.b, &w.user, &w.project, ended(false)), "neither closed nor stopped");
     // What the user closed the manager cannot start again (README 9.1 item 25).
     for p in w.others() {
@@ -221,7 +221,7 @@ fn w3_a_local_path_is_absolute_and_on_a_registered_machine() {
 fn w3_a_source_is_edited_and_a_repository_removed_only_with_no_open_line_in_it() {
     let w = world();
     let app = projects::add_repository(w.n.b, &w.user, &w.project, "app", &remote("https://example.org/old.git")).unwrap();
-    let open = |_: &<workriver_store::Sqlite as workriver_unit::Backend>::View<'_>, r: &RepositoryId| Ok::<_, Fault>(r == &app);
+    let open = |_: &<workriver::store::Sqlite as workriver_unit::Backend>::View<'_>, r: &RepositoryId| Ok::<_, Fault>(r == &app);
     invalid(projects::edit_repository(w.n.b, &w.user, &app, &remote("https://example.org/new.git"), open), "open");
     invalid(projects::remove_repository(w.n.b, &w.user, &app, open), "open");
     for p in w.others() {

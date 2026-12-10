@@ -9,7 +9,7 @@
 use std::path::Path;
 use std::sync::Mutex;
 
-use workriver_store::rusqlite::{Connection, OptionalExtension, params};
+use crate::store::rusqlite::{Connection, OptionalExtension, params};
 
 use crate::agents::runtime::ActionId;
 use crate::ids::AgentId;
@@ -100,7 +100,7 @@ impl Record {
         Ok(Record { conn: Mutex::new(conn) })
     }
 
-    fn with<T>(&self, f: impl FnOnce(&mut Connection) -> workriver_store::rusqlite::Result<T>) -> Result<T, String> {
+    fn with<T>(&self, f: impl FnOnce(&mut Connection) -> crate::store::rusqlite::Result<T>) -> Result<T, String> {
         let mut c = super::lock(&self.conn);
         f(&mut c).map_err(sql)
     }

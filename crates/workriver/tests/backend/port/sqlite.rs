@@ -1,8 +1,8 @@
 //! The SQLite adapter of both example owners: the only test code that names the store,
 //! SQL, a table or a column. Their tables are `note` and `counter` of the tests' schema.
 
-use workriver_store::rusqlite::{OptionalExtension, params};
-use workriver_store::{Sqlite, Unit, View, fault};
+use workriver::store::rusqlite::{OptionalExtension, params};
+use workriver::store::{Sqlite, Unit, View, fault};
 use workriver_unit::Fault;
 
 use super::notes::{Note, NotesStore};

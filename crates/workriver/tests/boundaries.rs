@@ -198,11 +198,11 @@ fn key_names_and_own_words_do_not_count() {
 }
 
 /// The next code (services.md 11.3): this crate's sources but the old system's `server/`,
-/// `cli/` and `runtime/`, its tests, and the chat, store and unit crates.
+/// `cli/` and `runtime/`, its tests, and the chat and unit crates.
 fn next_code(root: &Path) -> Vec<(String, String)> {
     let mut files = sources(&root.join("crates/workriver/src"), &["rs"]);
     files.retain(|f| !["server", "cli", "runtime"].iter().any(|d| f.starts_with(root.join("crates/workriver/src").join(d))));
-    for dir in ["crates/workriver/tests", "crates/workriver-chat", "crates/workriver-store", "crates/workriver-unit"] {
+    for dir in ["crates/workriver/tests", "crates/workriver-chat", "crates/workriver-unit"] {
         files.extend(sources(&root.join(dir), &["rs"]));
     }
     files.into_iter().map(|f| (f.strip_prefix(root).unwrap().to_string_lossy().into_owned(), std::fs::read_to_string(&f).unwrap())).collect()

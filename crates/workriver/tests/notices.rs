@@ -3,7 +3,7 @@
 //! SQLite backend, the records made through the owners' own functions. The tables a commit
 //! changed are taken from the store's own hook, the owner's from its registration. The
 //! joining of notices on the stream is tested in `http::changes`; a commit reaching the hook
-//! in workriver-store's `backend` tests.
+//! in the store's `backend` tests (tests/backend/).
 
 mod node;
 
@@ -18,7 +18,7 @@ use workriver::merges::Way;
 use workriver::projects::{self, ProjectsStore, Source};
 use workriver::work::Kind;
 use workriver_chat::{Recipient, Who};
-use workriver_store::{Sqlite, Table};
+use workriver::store::{Sqlite, Table};
 use workriver_unit::Backend;
 
 /// Counts the notices `watch` gives from now on.
@@ -106,7 +106,7 @@ fn chat_is_told_of_a_message_and_not_of_others() {
     holds(
         &notices,
         &commits,
-        &workriver_store::chat::part().versions[0].tables,
+        &workriver::store::chat::part().versions[0].tables,
         || {
             k.post(&crew, lead.clone(), Recipient::Agent(crew.x.id.clone()), "in the channel");
         },
@@ -213,8 +213,8 @@ fn a_unit_that_matches_no_row_brings_no_notice() {
     let notices = heard(|f| ProjectsStore::watch(w.n.b, f));
     w.n.b
         .write(|u| {
-            u.conn().execute("UPDATE repository SET name = name WHERE id = 'none'", []).map_err(workriver_store::fault)?;
-            u.conn().execute("DELETE FROM machine WHERE id = 'none'", []).map_err(workriver_store::fault)
+            u.conn().execute("UPDATE repository SET name = name WHERE id = 'none'", []).map_err(workriver::store::fault)?;
+            u.conn().execute("DELETE FROM machine WHERE id = 'none'", []).map_err(workriver::store::fault)
         })
         .unwrap();
     assert_eq!(notices.take(), 0);
@@ -227,7 +227,7 @@ fn a_refused_command_brings_no_notice() {
     let t = w.team("one");
     let notices = heard(|f| workriver::work::watch(w.n.b, f));
     let refused: Result<(), workriver_unit::Fault> = w.n.b.write(|u| {
-        u.conn().execute("UPDATE intent SET title = 'changed' WHERE id = ?1", [t.intent.as_str()]).map_err(workriver_store::fault)?;
+        u.conn().execute("UPDATE intent SET title = 'changed' WHERE id = ?1", [t.intent.as_str()]).map_err(workriver::store::fault)?;
         Err(workriver_unit::Fault::new(workriver_unit::FaultKind::Refused, "refused after it wrote"))
     });
     assert!(refused.is_err());
