@@ -208,7 +208,9 @@ workriver task deliver u1#4 --evidence 'npm test => passed: 6 passed'
 
 要求：那台机器上的运行时正在运行（Herdr 要什么版本：[runtimes/herdr.zh-CN.md](runtimes/herdr.zh-CN.md#其他机器)）；
 在这边 `ssh -o BatchMode=yes <目标> true` 不用任何输入就能成功（密钥在 ssh-agent 里，或者你自己
-在 `~/.ssh/config` 里配了 ControlMaster）；那台机器的 sshd 允许转发（默认允许）；那边有 `git`。
+在 `~/.ssh/config` 里配了 ControlMaster）；那台机器的 sshd 允许转发（默认允许）；那边有 `git`，
+以及 POSIX `sh` 和 `xargs`、`stat`（GNU 或 BSD 的都行）、`readlink`、`dd`、`mktemp`
+（Linux 和 macOS 都自带），登录 shell 是什么都可以。
 
 ```sh
 workriver machine add box --ssh me@box        # 你起的名字，加上 ssh 能用的目标

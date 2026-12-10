@@ -146,7 +146,8 @@ workriver/
 │           │   │                     # a per-file cache by entry and stat; names only or texts;
 │           │   │                     # the size limit on both sides), ignored paths.
 │           │   ├── look.rs           # One process per machine: its repositories' refs, work trees
-│           │   │                     # and HEADs, and its work trees' looks (for the remote read).
+│           │   │                     # and HEADs, and its work trees' looks (for the remote read);
+│           │   │                     # script and paths on stdin; TreeLook::agrees binds a read.
 │           │   └── tree.rs           # Module tree and line counts.
 │           └── tests.rs              # Git fixture tests.
 ```

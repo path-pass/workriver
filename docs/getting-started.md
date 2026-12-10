@@ -250,7 +250,9 @@ and gives the `workriver` CLI over there a way back to this service.
 Requirements: the runtime running on the other machine (for Herdr, which version:
 [runtimes/herdr.md](runtimes/herdr.md#other-machines)); `ssh -o BatchMode=yes <target>
 true` works from here without a prompt (a key in ssh-agent, or your own ControlMaster in
-`~/.ssh/config`); the other machine's sshd allows forwarding (the default); `git` there.
+`~/.ssh/config`); the other machine's sshd allows forwarding (the default); `git` there,
+and a POSIX `sh` with `xargs`, `stat` (GNU's or BSD's), `readlink`, `dd` and `mktemp`
+(any Linux or macOS has them), whatever the login shell is.
 
 ```sh
 workriver machine add box --ssh me@box        # a name of yours, and what ssh takes
