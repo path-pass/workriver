@@ -68,6 +68,7 @@ A "small" set (today's two weeks) is the control: it tells "slow because of volu
 | 16 | **The workflow graph's first layout** of the large intent; a placeholder shows until then | The data arrives → laid out | 1 s | 1.5 s |
 
 - "Usable" means the expected elements are in the DOM with their content and take a click.
+- With the lists measuring their first row at the requested position, item 2 on `year` in WebKit takes about 500–530 ms p95 against the 500 ms limit. The user accepted this on 2026-12-10 pending the performance unit's investigation.
 - **The mark in 7 and 8 changes when the delivery is `begun`** ([delivery.md](delivery.md)),
   not when the message is written. The path measured is: the unit that writes the message
   and its delivery, `give`, the sidecar's durable "begun", its `entry`, the unit that

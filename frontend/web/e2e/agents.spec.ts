@@ -255,6 +255,36 @@ test('the output opens at its end, reads older pages above as it is scrolled up,
   expect(before.length).toBeGreaterThan(2)
 })
 
+test('the output is first drawn at its end and reads no page above until the reader goes up', async ({ page, d }) => {
+  // The places in the list of its first drawing's rows (the list's indexes: a row it draws only
+  // to measure one holds its first block at the place it is going to).
+  await page.addInitScript(() => {
+    new MutationObserver((_, o) => {
+      const rows = [...document.querySelectorAll<HTMLElement>('[data-output-list] [data-index]')]
+      if (rows.length === 0) return
+      ;(window as unknown as { first: string[] }).first = rows.map(r => r.dataset.index!)
+      o.disconnect()
+    }).observe(document, { subtree: true, childList: true })
+  })
+  const i = await intentOf(d, 13)
+  const w = (await i.live()).find(a => a.name === 'worker-1')!
+  const all = (await d.api.get<{ items: { seq: number; kind: string }[] }>(`/api/agents/${w.id}/output?limit=500`)).items
+  // More rows than a page: there is a page above the one it opens with.
+  await smallPages(page, 30)
+  expect(all.length).toBeGreaterThan(30)
+  const before: string[] = []
+  page.on('request', r => r.url().includes(`/api/agents/${w.id}/output`) && new URL(r.url()).searchParams.has('before') && before.push(r.url()))
+  await openAgents(page, d, i, w.id)
+  const shown = all.filter(x => x.kind !== 'frame' && x.kind !== 'delta')
+  const seq = shown.at(-1)!.seq
+  await expect(block(page, seq)).toBeVisible()
+  // First drawn at its end, not at its top: so the page above is not asked for by itself.
+  const place = await output(page).locator('[data-index]', { has: page.locator(`[data-seq="${seq}"]`) }).getAttribute('data-index')
+  expect(await page.evaluate(() => (window as unknown as { first: string[] }).first)).toContain(place)
+  await settled(page)
+  expect(before).toEqual([])
+})
+
 test("a row's own frame, read when asked and shown as text; a row with none says so", async ({ page, d }) => {
   const i = await intentOf(d, 13)
   const w = (await i.live()).find(a => a.name === 'worker-1')!
