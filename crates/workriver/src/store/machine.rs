@@ -5,6 +5,9 @@
 //! the first signal, with the outcome the execution has if its worker is never heard of
 //! again** (B4); ending such an execution is one update of its state. One connection, one
 //! writer: this daemon, under the data directory's lock.
+//!
+//! In the store (code.md 4.3: the store holds the machine service's `machine.sqlite`, a schema
+//! of its own): the one code of the runtime's record that names SQL, a table or a column.
 
 use std::path::Path;
 use std::sync::Mutex;
@@ -15,7 +18,7 @@ use crate::agents::runtime::ActionId;
 use crate::ids::AgentId;
 
 /// The record's file, in `<data>/agents/`.
-pub(super) const MACHINE_FILE: &str = "machine.sqlite";
+pub(crate) const MACHINE_FILE: &str = "machine.sqlite";
 
 /// The action record's table (sidecar.md 4.1): one row per request and generation, in the
 /// three states of inputs.md 1.3.
@@ -36,7 +39,7 @@ CREATE TABLE IF NOT EXISTS beside(id TEXT NOT NULL PRIMARY KEY,
 
 /// Where an execution's record stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Stage {
+pub(crate) enum Stage {
     /// Asked for; nothing read under the lock yet.
     Accepted,
     /// Marked before its first signal, with the outcome it has if it is never heard of
@@ -47,7 +50,7 @@ pub(super) enum Stage {
 
 /// One execution's record as it was read: the action, whatever a later request names.
 #[derive(Clone, Debug)]
-pub(super) struct Rec {
+pub(crate) struct Rec {
     pub stage: Stage,
     /// `marker`, `launch` or `processes`.
     pub kind: String,
@@ -62,12 +65,12 @@ pub(super) struct Rec {
 
 /// The launch's deadline: a boot and a time on that boot's own clock, in nanoseconds.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Deadline {
+pub(crate) struct Deadline {
     pub boot: String,
     pub at: u64,
 }
 
-pub(super) struct Record {
+pub(crate) struct Record {
     conn: Mutex<Connection>,
 }
 
@@ -101,7 +104,7 @@ impl Record {
     }
 
     fn with<T>(&self, f: impl FnOnce(&mut Connection) -> crate::store::rusqlite::Result<T>) -> Result<T, String> {
-        let mut c = super::lock(&self.conn);
+        let mut c = crate::agents::sidecars::lock(&self.conn);
         f(&mut c).map_err(sql)
     }
 
@@ -236,4 +239,13 @@ mod tests {
         set(None, Some(7));
         assert!(r.deadline(&a, 1).is_err(), "the time alone");
     }
+}
+
+/// How many rows `machine.sqlite` keeps of the action `id`, in its table and beside it: the
+/// sweep's tests' look behind the record.
+#[cfg(test)]
+pub(crate) fn rows(data: &Path, id: &str) -> (i64, i64) {
+    let c = Connection::open(data.join("agents").join(MACHINE_FILE)).unwrap();
+    let n = |t: &str| c.query_row(&format!("SELECT COUNT(*) FROM {t} WHERE id = ?1"), [id], |r| r.get::<_, i64>(0)).unwrap();
+    (n("action"), n("beside"))
 }

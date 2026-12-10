@@ -31,18 +31,19 @@ pub mod chat;
 pub mod delivery;
 pub mod files;
 pub mod inputs;
+pub mod machine;
 pub mod merges;
 pub mod projects;
 pub mod work;
 
+mod database;
 mod error;
 mod guard;
 mod local;
 mod read;
 mod registry;
-mod shape;
-mod database;
 mod schema;
+mod shape;
 mod sqlite;
 
 pub use rusqlite;
