@@ -1107,11 +1107,16 @@ fn ignored_paths_are_what_gitignore_says() {
 /// rest in a shell in `cwd` (where a relative path is taken from); `then`, if given, is what
 /// the output goes through on its way back (a line cut short, say).
 fn stand_in(dir: &Path, cwd: &Path, then: Option<&str>) -> Runner {
+    stand_in_shell(dir, cwd, then, "sh -c")
+}
+
+/// The same, the command line taken by `shell` (`/bin/csh -f -c`: a login shell of csh's).
+fn stand_in_shell(dir: &Path, cwd: &Path, then: Option<&str>, shell: &str) -> Runner {
     use std::os::unix::fs::PermissionsExt;
     let fake = dir.join("fake-ssh");
     let pipe = then.map(|t| format!(" | {t}")).unwrap_or_default();
     let q = |p: &Path| format!("'{}'", p.display().to_string().replace('\'', "'\\''"));
-    std::fs::write(&fake, format!("#!/bin/sh\nwhile [ \"$1\" != \"--\" ]; do shift; done\nshift; shift\ncd {} && sh -c \"$1\"{pipe}\n", q(cwd))).unwrap();
+    std::fs::write(&fake, format!("#!/bin/sh\nwhile [ \"$1\" != \"--\" ]; do shift; done\nshift; shift\ncd {} && {shell} \"$1\"{pipe}\n", q(cwd))).unwrap();
     std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
     Runner::Ssh { program: fake.to_string_lossy().into_owned(), options: vec![], target: "box".into() }
 }
@@ -1208,4 +1213,26 @@ fn a_look_not_in_its_form_fails() {
     let Runner::Ssh { program, .. } = &wrong else { unreachable!() };
     std::fs::write(program, "#!/bin/sh\necho 'Welcome to the box'\n").unwrap();
     assert!(look(&wrong, std::slice::from_ref(&repo), &[]).is_err());
+}
+
+/// A machine whose login shell is csh, which parses the command line again its own way: the
+/// look crosses it, odd paths and all.
+#[test]
+fn a_look_crosses_a_csh_login_shell() {
+    let tmp = tempfile::tempdir().unwrap();
+    let odd = tmp.path().join("it's a \"repo\" $(x) `y` !1");
+    let broken = tmp.path().join("line\nbreak");
+    for r in [&odd, &broken] {
+        repo_on_f(r);
+        write(r, "changed", "x");
+    }
+    let at = stand_in_shell(tmp.path(), tmp.path(), None, "/bin/csh -f -c");
+    let seen = look(&at, &[odd.clone(), broken.clone()], &[odd.clone(), broken.clone()]).unwrap();
+    for (k, r) in [&odd, &broken].into_iter().enumerate() {
+        assert_eq!(seen.repos[k].refs.as_ref(), Some(&refs(&Runner::Local, r).unwrap()), "{r:?}");
+        assert_eq!(seen.repos[k].head, head(&Runner::Local, r).unwrap());
+    }
+    assert!(seen.trees.iter().all(Option::is_some), "{:?}", seen.trees);
+    let here = look(&stand_in(tmp.path(), tmp.path(), None), &[odd.clone()], &[odd.clone(), broken.clone()]).unwrap();
+    assert_eq!(here.trees, seen.trees, "the same as through sh");
 }

@@ -5,20 +5,23 @@ use std::path::PathBuf;
 
 use crate::*;
 
-/// The script `look` runs, in POSIX sh with git, `xargs -0` and `readlink`. Its arguments
-/// are the number of repositories, the repositories, then the work trees: paths are data, never
-/// part of its text. It prints `workriver-look 1`, then for each repository its refs, its work
-/// trees and its HEAD, for each work tree its HEAD, its `diff HEAD --raw`, its untracked files
-/// and what each changed or untracked file holds (`ids`), each as a section: the command's exit
+/// The script `look` runs, in POSIX sh with git, `xargs -0` and `readlink`. It comes on stdin
+/// behind a launcher of one line (`LAUNCHER`), which a login shell of any kind passes as it is;
+/// the paths follow it on stdin, never in its text: one a line, `R` for a repository or `T` for
+/// a work tree, a space, and the path with each byte but `[A-Za-z0-9/._-]` written `\0ooo` for
+/// `printf %b`. It prints `workriver-look 1`, then for each repository its refs, its work trees
+/// and its HEAD, for each work tree its HEAD, its `diff HEAD --raw`, its untracked files and
+/// what each changed or untracked file holds (`ids`), each as a section: the command's exit
 /// code and its output's length in bytes on a line, then the output; then `end`.
 /// `ids` gives, in git's order, `F` for a regular file, `L` and the id of where a symlink points,
 /// `-` for anything else (a submodule's folder), then the regular files' ids, from git: what
 /// tells a file's content, whatever its size or times.
 const LOOK: &str = r#"set -u
-t=$(mktemp) && n=$(mktemp) || exit 1
-trap 'rm -f "$t" "$n"' EXIT
+t=$(mktemp) && n=$(mktemp) && p=$(mktemp) || exit 1
+trap 'rm -f "$t" "$n" "$p"' EXIT
+cat >"$p"
 g() { git --no-optional-locks "$@"; }
-sec() { "$@" >"$t" 2>/dev/null; c=$?; printf '%d %d\n' "$c" "$(($(wc -c <"$t")))"; cat "$t"; }
+sec() { "$@" >"$t" 2>/dev/null </dev/null; c=$?; printf '%d %d\n' "$c" "$(($(wc -c <"$t")))"; cat "$t"; }
 at() { case $1 in /*) d=$1 ;; *) d=./$1 ;; esac; }
 ids() (
   at "$1"
@@ -27,26 +30,48 @@ ids() (
   cd "$d" && xargs -0 sh -c 'k=$#; while [ "$k" -gt 0 ]; do f=$1; shift; k=$((k - 1)); if [ -L "$f" ]; then printf "L "; readlink -- "$f" | git hash-object --stdin || exit 1; elif [ -f "$f" ]; then printf "F\n"; set -- "$@" "$f"; else printf "%s\n" -; fi; done; [ $# -eq 0 ] || git hash-object --no-filters -- "$@"' sh <"$n"
 )
 printf 'workriver-look 1\n'
-k=$1
-shift
-while [ "$k" -gt 0 ]; do
-  at "$1"
-  sec g -C "$d" for-each-ref '--format=%(objectname) %(refname) %(upstream)'
-  sec g -C "$d" worktree list --porcelain
-  sec g -C "$d" rev-parse HEAD
-  shift
-  k=$((k - 1))
-done
-for w in "$@"; do
+while IFS= read -r l; do
+  w=$(printf '%b' "${l#? }"; echo x)
+  w=${w%x}
   at "$w"
-  sec g -C "$d" rev-parse HEAD
-  sec g -C "$d" diff HEAD --no-renames -z --raw --no-abbrev
-  sec g -C "$d" ls-files --others --exclude-standard -z
-  sec ids "$w"
-done
+  case $l in
+  R*)
+    sec g -C "$d" for-each-ref '--format=%(objectname) %(refname) %(upstream)'
+    sec g -C "$d" worktree list --porcelain
+    sec g -C "$d" rev-parse HEAD
+    ;;
+  T*)
+    sec g -C "$d" rev-parse HEAD
+    sec g -C "$d" diff HEAD --no-renames -z --raw --no-abbrev
+    sec g -C "$d" ls-files --others --exclude-standard -z
+    sec ids "$w"
+    ;;
+  esac
+done <"$p"
 printf 'end\n'
 exit 0
 "#;
+
+/// The one line a machine's login shell is given: `sh` takes exactly the script's bytes from
+/// stdin and runs them; what follows on stdin is the script's to read.
+fn launcher() -> String {
+    format!("x=$(dd bs=1 count={} 2>/dev/null) && eval \"$x\"", LOOK.len())
+}
+
+/// `path` as a line of the script's input after its kind: each byte but `[A-Za-z0-9/._-]`
+/// written `\0ooo`, which `printf %b` turns back into it.
+fn escaped(kind: u8, path: &std::path::Path) -> Vec<u8> {
+    let mut line = vec![kind, b' '];
+    for &b in path.as_os_str().as_encoded_bytes() {
+        if b.is_ascii_alphanumeric() || b"/._-".contains(&b) {
+            line.push(b);
+        } else {
+            line.extend(format!("\\0{b:03o}").bytes());
+        }
+    }
+    line.push(b'\n');
+    line
+}
 
 /// A machine's repositories and work trees as `look` found them, in the order asked.
 #[derive(Debug, Default)]
@@ -76,13 +101,16 @@ pub struct TreeLook(Vec<Vec<u8>>);
 /// (one ssh call to another machine). Output that is not the script's own is an error, as a
 /// machine that cannot be reached is: nothing of it is taken.
 pub fn look(at: &Runner, repos: &[PathBuf], trees: &[PathBuf]) -> Result<Look> {
-    let count = repos.len().to_string();
-    let paths: Vec<String> = repos.iter().chain(trees).map(|p| p.to_string_lossy().into_owned()).collect();
-    let mut words = vec!["sh", "-c", LOOK, "sh", &count];
-    words.extend(paths.iter().map(String::as_str));
+    let mut input = LOOK.as_bytes().to_vec();
+    input.extend(repos.iter().flat_map(|p| escaped(b'R', p)).chain(trees.iter().flat_map(|p| escaped(b'T', p))));
+    let launcher = launcher();
     let started = std::time::Instant::now();
     count_call();
-    let out = at.command(&words).output()?;
+    let mut child = at.command(&["sh", "-c", &launcher]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn()?;
+    let mut stdin = child.stdin.take().expect("piped");
+    let writer = std::thread::spawn(move || std::io::Write::write_all(&mut stdin, &input));
+    let out = child.wait_with_output()?;
+    let _ = writer.join();
     tracing::debug!(target: "perf", kind = "git", via = if matches!(at, Runner::Local) { "local" } else { "ssh" }, args = "look", ms = started.elapsed().as_millis() as u64, code = out.status.code().unwrap_or(-1), bytes = out.stdout.len());
     if !out.status.success() {
         return Err(Error::Git(format!("look: {}", String::from_utf8_lossy(&out.stderr).trim())));
