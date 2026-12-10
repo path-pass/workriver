@@ -2,7 +2,7 @@
 // on a daemon of made-up data: W22 post, W25 take back, W32 attach, W24 what counts as read;
 // threads in place of the channel; a name typed sent as its id and drawn as its chip. The
 // reader moves the view by real input (the wheel), never by a set scrollTop.
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { project, signIn, type Daemon } from './daemon'
 import { atFirstMeasured, expect, placeOf, positioned, test } from './fixtures'
 
@@ -53,6 +53,22 @@ async function open(page: Page, d: Daemon, at: string) {
 async function newest(d: Daemon, place: string, root?: string): Promise<Message[]> {
   const q = new URLSearchParams({ place, limit: '20', ...(root ? { root } : {}) })
   return (await d.api.get<{ messages: Message[] }>(`/api/chat?${q}`)).messages
+}
+
+/**
+ * The boxes of message `id`'s row and of the list, read together in one step of the page; none
+ * while the row is not drawn. Two reads (a count, then the row's box) let the list take the row
+ * away between them (a row measured above the view, then out of the drawn range), and a box of
+ * a row that is gone waits for it without end.
+ */
+async function boxes(list: Locator, id: string) {
+  return list.evaluate((l, id) => {
+    const t = l.querySelector(`[data-message="${CSS.escape(id)}"]`)
+    if (!t) return undefined
+    const a = t.getBoundingClientRect()
+    const b = l.getBoundingClientRect()
+    return { t: { y: a.top, height: a.height }, l: { y: b.top, height: b.height } }
+  }, id)
 }
 
 const box = (page: Page) => page.locator('[data-box]')
@@ -210,13 +226,10 @@ test('W24_a_place_is_read_only_up_to_what_has_been_on_screen', async ({ page, d 
   expect(marks.every(u => u < oldest.pos)).toBe(true)
   // The reader turns the wheel up until the oldest unread one is wholly on screen.
   await list.locator('[data-virtuoso-scroller]').hover()
-  const target = page.locator(`[data-message="${oldest.id}"]`)
   await expect
     .poll(async () => {
-      if ((await target.count()) > 0) {
-        const [t, l] = await Promise.all([target.boundingBox(), list.boundingBox()])
-        if (t && l && t.y >= l.y && t.y + t.height <= l.y + l.height) return true
-      }
+      const b = await boxes(list, oldest.id)
+      if (b && b.t.y >= b.l.y && b.t.y + b.t.height <= b.l.y + b.l.height) return true
       await page.mouse.wheel(0, -300)
       return false
     })
@@ -253,19 +266,16 @@ test.describe('a row taller than the list', () => {
     await expect(list).toHaveAttribute('data-end', '')
     // The reader turns the wheel up until the tall row's top edge is inside the list.
     await list.locator('[data-virtuoso-scroller]').hover()
-    const target = page.locator(`[data-message="${tall.id}"]`)
     await expect
       .poll(async () => {
-        if ((await target.count()) > 0) {
-          const [t, l] = await Promise.all([target.boundingBox(), list.boundingBox()])
-          if (t && l && t.y >= l.y && t.y < l.y + l.height) return true
-        }
+        const b = await boxes(list, tall.id)
+        if (b && b.t.y >= b.l.y && b.t.y < b.l.y + b.l.height) return true
         await page.mouse.wheel(0, -300)
         return false
       }, { intervals: [100], timeout: 30_000 })
       .toBe(true)
-    const [t, l] = await Promise.all([target.boundingBox(), list.boundingBox()])
-    expect(t!.height).toBeGreaterThan(4 * l!.height)
+    const b = await boxes(list, tall.id)
+    expect(b!.t.height).toBeGreaterThan(4 * b!.l.height)
     // The tall one has been on screen by its top: the place is read past it. (Whether a row
     // below it was ever whole on screen depends on how the wheel passed it: W24's test above.)
     await expect.poll(async () => (await unread()).some(m => m.id === tall.id)).toBe(false)
