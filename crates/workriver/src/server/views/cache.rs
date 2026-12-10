@@ -14,6 +14,9 @@ pub(in crate::server) struct Cache {
     /// A unit's net change with its texts, by "from..tip" (`code::net`).
     // ponytail: unbounded, as `commits`.
     pub(super) nets: HashMap<String, Vec<scan::FileChange>>,
+    /// Commits git does not have (pruned since a squash merge, say): shown as they were named,
+    /// never asked of git again.
+    pub(super) gone: std::collections::HashSet<String>,
     /// Where a merged unit met its base before it merged, when nothing recorded it: by unit,
     /// with the tip it was worked out for.
     pub(super) before: HashMap<String, (String, Option<String>)>,

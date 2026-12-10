@@ -976,3 +976,78 @@ fn a_symbolic_base_follows_what_it_names() {
     let (_, again, _) = build_of(&units, &mut cache);
     assert_eq!((again, cache.merged_now.iter().map(|(u, _)| u.as_str()).collect::<Vec<_>>()), (1, vec!["u1"]), "found merged into what HEAD names now");
 }
+
+/// `units_in`, each squash-merged, its branch deleted and its commits pruned since, recorded
+/// merged with them; what it said kept (as `Stored::meta` keeps it across restarts).
+fn units_pruned(repo: &std::path::Path, n: usize) -> Vec<(core::Unit, bool)> {
+    units_in(repo, n)
+        .into_iter()
+        .map(|(u, ready)| {
+            let hash = git_in(repo, &["rev-parse", &u.branch]).trim().to_string();
+            git_in(repo, &["merge", "-q", "--squash", &u.branch]);
+            git_in(repo, &["commit", "-qm", &format!("Squash {}", u.id)]);
+            git_in(repo, &["branch", "-qD", &u.branch]);
+            (core::Unit { merged: Some("2026-01-01T00:00:00Z".into()), merged_commits: vec![hash], ..u }, ready)
+        })
+        .collect()
+}
+
+/// Unchanged builds of `units` (made by `made` in a fresh repository, `prune`d after the
+/// commits were read once): the git calls of the last, the units worked out again, and what
+/// each shows, which is what the one before showed.
+fn after_pruning(n: usize, made: impl Fn(&std::path::Path, usize) -> Vec<(core::Unit, bool)>) -> (u64, usize, Vec<Shown>) {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    let units = made(&repo, n);
+    // What the commits said, read before they were pruned; then a restart: nothing in memory.
+    let mut first = Cache::default();
+    build_of(&units, &mut first);
+    git_in(&repo, &["reflog", "expire", "--expire=now", "--all"]);
+    git_in(&repo, &["gc", "-q", "--prune=now"]);
+    let mut cache = Cache::default().keeping(first.stored.clone());
+    build_of(&units, &mut cache);
+    let (_, _, before) = build_of(&units, &mut cache);
+    let (git, again, now) = build_of(&units, &mut cache);
+    assert_eq!(now, before, "each unit shows what it showed");
+    (git, again, now)
+}
+
+/// Units recorded merged whose commits git no longer has (squash-merged, the branch deleted,
+/// pruned): a build when nothing changed asks git nothing for each; each shows its commits as
+/// they were named, without their files.
+#[test]
+fn pruned_commits_cost_no_git_per_unit() {
+    let (one, again, shown) = after_pruning(1, units_pruned);
+    let (five, again5, _) = after_pruning(5, units_pruned);
+    assert_eq!((five, again5, again), (one, 0, 0), "git calls and units worked out again, 5 units against 1");
+    assert_eq!((shown[0].0.len(), shown[0].0[0].2.len()), (1, 0), "its commit named, no files: {shown:?}");
+}
+
+/// A unit with one commit git still has (merged into the base) and one it pruned: the one it
+/// has is read with its files, once; the other named.
+#[test]
+fn a_unit_with_some_commits_pruned_reads_the_others() {
+    let half = |repo: &std::path::Path, n: usize| -> Vec<(core::Unit, bool)> {
+        let units = units_in(repo, n);
+        units
+            .into_iter()
+            .map(|(u, ready)| {
+                let kept = git_in(repo, &["rev-parse", &u.branch]).trim().to_string();
+                git_in(repo, &["merge", "-q", "--no-ff", "-m", "Bring in the first", &u.branch]);
+                git_in(repo, &["switch", "-q", &u.branch]);
+                add_file(repo, &format!("{}-more.txt", u.id), &format!("Task: {}#1", u.id));
+                let lost = git_in(repo, &["rev-parse", "HEAD"]).trim().to_string();
+                git_in(repo, &["switch", "-q", "main"]);
+                git_in(repo, &["merge", "-q", "--squash", &u.branch]);
+                git_in(repo, &["commit", "-qm", "Squash the rest"]);
+                git_in(repo, &["branch", "-qD", &u.branch]);
+                (core::Unit { merged: Some("2026-01-01T00:00:00Z".into()), merged_commits: vec![kept, lost], ..u }, ready)
+            })
+            .collect()
+    };
+    let (one, again, shown) = after_pruning(1, half);
+    let (five, _, _) = after_pruning(5, half);
+    assert_eq!((five, again), (one, 0));
+    let files: Vec<Vec<String>> = shown[0].0.iter().map(|c| c.2.clone()).collect();
+    assert_eq!(files, [vec!["1.txt".to_string()], vec![]], "the first with its file, the pruned one named");
+}

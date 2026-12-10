@@ -76,7 +76,8 @@ pub(crate) fn blob_sizes(at: &Runner, dir: &Path, specs: &[String]) -> Result<Ve
 
 /// Many commits with their files' texts before and after, in two git calls whatever their
 /// number (`git log --raw` for what changed, `git cat-file --batch` for the texts); a merge
-/// against its first parent. Falls back to one at a time where git is too old for that.
+/// against its first parent. Those git does not have (pruned) are left out. Falls back to one
+/// at a time where git is too old for that.
 pub fn commits(at: &Runner, repo: &Path, hashes: &[String]) -> Result<Vec<Commit>> {
     if hashes.is_empty() {
         return Ok(vec![]);
@@ -85,7 +86,14 @@ pub fn commits(at: &Runner, repo: &Path, hashes: &[String]) -> Result<Vec<Commit
     let args: Vec<&str> = ["log", "--no-walk=unsorted", "--diff-merges=first-parent", "--root", "--no-renames", "--raw", "-z", "--no-abbrev", fmt].into_iter().chain(hashes.iter().map(String::as_str)).chain(["--"]).collect();
     let out = match run(at, repo, &args, &[]) {
         Ok(o) => o,
-        Err(_) => return hashes.iter().map(|h| commit(at, repo, h)).collect(),
+        Err(_) => {
+            // One git does not have fails them all: which it has, in one call, and those read.
+            let had: Vec<String> = hashes.iter().zip(blob_sizes(at, repo, hashes)?).filter(|(_, size)| size.is_some()).map(|(h, _)| h.clone()).collect();
+            if had.len() < hashes.len() {
+                return commits(at, repo, &had);
+            }
+            return hashes.iter().map(|h| commit(at, repo, h)).collect();
+        }
     };
     let mut raws = vec![];
     for chunk in out.split(|b| *b == 1).filter(|c| !c.is_empty()) {
