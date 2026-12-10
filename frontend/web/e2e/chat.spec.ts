@@ -358,8 +358,9 @@ test('a_row_put_above_at_a_fractional_width_has_the_height_it_is_drawn_at', asyn
   // The older page is read and held, to choose the width before it is put above.
   let release!: () => void
   const held = new Promise<void>(ok => (release = ok))
-  let older!: (m: { id: string; text: string }[]) => void
-  const read = new Promise<{ id: string; text: string }[]>(ok => (older = ok))
+  type Row = { id: string; text: string; author: { kind: string } }
+  let older!: (m: Row[]) => void
+  const read = new Promise<Row[]>(ok => (older = ok))
   let asked = false
   await page.route('**/api/chat?*before=*', async r => {
     asked = true
@@ -372,8 +373,9 @@ test('a_row_put_above_at_a_fractional_width_has_the_height_it_is_drawn_at', asyn
   const scroller = list(page).locator('[data-virtuoso-scroller]')
   // The reader turns the wheel up until the older page is asked for.
   await wheelUntil(page, -2000, () => asked)
-  // Nearest the view first.
-  const coming = (await read).slice().reverse()
+  // Nearest the view first; those drawn as their one paragraph (a sentence, not a system line's
+  // smaller text nor a note in Markdown's lines), as the model row below is.
+  const coming = (await read).filter(m => m.author.kind !== 'system' && !m.text.includes('\n')).reverse()
   // A width with a fraction at which one of the rows coming breaks a line otherwise than at that
   // width rounded (as a box given a copied clientWidth would), the list set to it, and that
   // row's sizes watched.
@@ -383,7 +385,10 @@ test('a_row_put_above_at_a_fractional_width_has_the_height_it_is_drawn_at', asyn
     const probe = document.createElement('div')
     probe.style.cssText = 'position:absolute;visibility:hidden;left:0;top:0'
     outer.append(probe)
-    const model = s.querySelector<HTMLElement>('[data-message]')!.cloneNode(true) as HTMLElement
+    // A row drawn as one paragraph: which rows are drawn first depends on how far the wheel went.
+    const like = [...s.querySelectorAll<HTMLElement>('[data-message]')].find(r => r.dataset.author !== 'system' && r.querySelector('[data-text] p:only-child'))
+    if (!like) throw new Error('no row drawn as one paragraph to measure the rows coming by')
+    const model = like.cloneNode(true) as HTMLElement
     probe.append(model)
     const high = (text: string, w: number) => {
       probe.style.width = `${w}px`
