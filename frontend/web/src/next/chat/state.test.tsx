@@ -1,13 +1,19 @@
 // A message's state line, against page.md section 9's tables row by row, and 7.1's rule of
 // where it is drawn.
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { Refused } from '../api/client'
 import '@/i18n'
 import '@/i18n/next'
 import type { Message, Said } from '../api/types'
 import { useMinute, ticking } from './clock'
 import { form } from './said'
 import { StateLine } from './StateLine'
+
+const takeBack = vi.hoisted(() => vi.fn())
+vi.mock('../api/calls', () => ({ takeBack }))
 
 const T0 = Date.parse('2026-12-10T08:00:00Z')
 
@@ -123,6 +129,39 @@ describe('where a state line is drawn (7.1)', () => {
   it('a message with no delivery (to the user, or a reader R24 does not allow) has none', () => {
     expect(line(message(user))).toBeNull()
     expect(line(message(agent))).toBeNull()
+  })
+})
+
+describe('take back (W25, 7.1)', () => {
+  const waiting = (take_back: Said['take_back'], author: Message['author'] = user) => message(author, { word: 'not_delivered', beside: { kind: 'place', place: 1 }, take_back })
+
+  it("offered on the user's own waiting message; one press at a time, its refusal shown in place", async () => {
+    let answer!: (v: unknown) => void
+    takeBack.mockReset().mockReturnValueOnce(new Promise(r => (answer = r))).mockRejectedValueOnce(new Refused(409, { code: 'chat.not_waiting', message: 'it is no longer waiting' } as never))
+    const host = document.createElement('div')
+    const root = createRoot(host)
+    act(() => root.render(<StateLine m={waiting('offered')} />))
+    const button = host.querySelector('[data-take-back="offered"]') as HTMLButtonElement
+    expect(button.textContent).toBe('take back')
+    await act(async () => button.click())
+    expect(button.disabled).toBe(true)
+    await act(async () => button.click())
+    expect(takeBack).toHaveBeenCalledTimes(1)
+    await act(async () => answer({}))
+    await act(async () => button.click())
+    expect(takeBack.mock.calls).toEqual([['m1'], ['m1']])
+    expect(host.querySelector('[role="alert"]')!.textContent).toContain('it is no longer waiting')
+    act(() => root.unmount())
+  })
+
+  it('then "take-back asked" until the row ends; "came too late" beside its own state', () => {
+    expect(line(waiting('asked'))!.text).toBe('not delivered · 1st in line· take-back asked')
+    expect(line(message(user, { word: 'took_effect', take_back: 'too_late' }))!.text).toBe('took effect· came too late')
+  })
+
+  it("never on another's message, nor in the quiet form", () => {
+    expect(line(waiting(null, agent))!.html).not.toContain('take back')
+    expect(line(waiting('offered', agent))!.html).not.toContain('data-take-back')
   })
 })
 

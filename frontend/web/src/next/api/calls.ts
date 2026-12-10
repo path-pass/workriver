@@ -117,5 +117,10 @@ export const supersede = (id: string, i: NewIntent & { note?: string }): Promise
 export const split = (id: string, i: NewIntent): Promise<IntentReceipt> => http().post(`/api/intents/${enc(id)}/split`, i)
 export const done = (id: string, note?: string): Promise<IntentReceipt> => http().post(`/api/intents/${enc(id)}/done`, note ? { note } : {})
 
+// --- writes: W25 (a message) ---
+
+/** W25: the user's own waiting message taken back; the message as the user reads it now. */
+export const takeBack = (message: string): Promise<Receipt<{ message: Message; names?: Names }>> => http().post(`/api/messages/${enc(message)}/take-back`)
+
 /** Ends this session at the daemon and in this browser, then goes to the sign-in path. */
 export const signOut = () => http().signOut()

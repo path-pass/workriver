@@ -81,6 +81,7 @@ const zhCN: OneForm<typeof en> = {
     other: '它的 harness 现在用不了：{{reason}}，自 {{since}}',
   },
   place: { one: '排第 {{n}} 位', two: '排第 {{n}} 位', few: '排第 {{n}} 位', other: '排第 {{n}} 位' },
+  takeBack: { do: '撤回', asked: '已请求撤回', tooLate: '撤回晚了一步' },
   begun: '开始于 {{time}}',
   waiting: '写于 {{time}}',
   output: '看它此后的输出',

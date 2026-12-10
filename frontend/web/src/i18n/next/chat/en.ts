@@ -85,6 +85,7 @@ const en = {
   },
   // A waiting message's place among its agent's waiting messages, by the language's ordinal.
   place: { one: '{{n}}st in line', two: '{{n}}nd in line', few: '{{n}}rd in line', other: '{{n}}th in line' },
+  takeBack: { do: 'take back', asked: 'take-back asked', tooLate: 'came too late' },
   begun: 'begun {{time}}',
   waiting: 'written {{time}}',
   output: 'its output since',

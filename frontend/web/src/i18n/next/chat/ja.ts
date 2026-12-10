@@ -81,6 +81,7 @@ const ja: OneForm<typeof en> = {
     other: 'ハーネスが使えません：{{reason}}、{{since}} から',
   },
   place: { one: '{{n}} 番目', two: '{{n}} 番目', few: '{{n}} 番目', other: '{{n}} 番目' },
+  takeBack: { do: '取り消す', asked: '取り消しを依頼済み', tooLate: '取り消しが間に合いませんでした' },
   begun: '{{time}} に開始',
   waiting: '{{time}} に送信',
   output: 'それ以降の出力を見る',

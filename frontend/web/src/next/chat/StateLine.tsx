@@ -4,6 +4,9 @@
 // while it has not ended or when it ended in a failure (said.ts `form`).
 import { cn } from '@/lib/utils'
 import type { Beside, Message, Said } from '../api/types'
+import * as calls from '../api/calls'
+import { useAct } from '../api/act'
+import { RefusalLine } from '../app/frames'
 import { go } from '../app/route'
 import { useMinute } from './clock'
 import { form, known, LOOK, timed, type Look } from './said'
@@ -55,6 +58,9 @@ function Line({ m, s, quiet }: { m: Message; s: Said; quiet: boolean }) {
           {t('output')}
         </button>
       )}
+      {!quiet && s.take_back === 'offered' && <TakeBack m={m} />}
+      {!quiet && s.take_back === 'asked' && <span data-take-back="asked">· {t('takeBack.asked')}</span>}
+      {!quiet && s.take_back === 'too_late' && <span data-take-back="too_late">· {t('takeBack.tooLate')}</span>}
     </div>
   )
 
@@ -72,6 +78,20 @@ function Line({ m, s, quiet }: { m: Message; s: Said; quiet: boolean }) {
       }
     }
   }
+}
+
+/** W25 on the user's own waiting message: one at a time, its refusal shown in place. */
+function TakeBack({ m }: { m: Message }) {
+  const { t } = useChatText()
+  const w = useAct()
+  return (
+    <>
+      <button type="button" className="text-ink-2 underline underline-offset-2 hover:text-ink disabled:opacity-50" disabled={w.busy} onClick={() => void w.run(() => calls.takeBack(m.id))} data-take-back="offered">
+        {t('takeBack.do')}
+      </button>
+      {w.error !== null && <RefusalLine error={w.error} />}
+    </>
+  )
 }
 
 /** Where an agent's output is: its intent's agents view, or a manager's in its project. */
