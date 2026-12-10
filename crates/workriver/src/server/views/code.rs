@@ -203,7 +203,7 @@ pub(in crate::server) fn refresh_remote(state: &core::State, cache: &mut Cache) 
 /// `ready`: the unit is ready to merge, so whether it looks squash-merged is looked at too.
 pub(super) fn read_unit(at: &scan::Runner, u: &core::Unit, cache: &mut Cache, ready: bool) -> (Vec<scan::Commit>, Vec<scan::FileChange>, Option<NetRead>) {
     let started = std::time::Instant::now();
-    let calls = scan::CALLS.load(std::sync::atomic::Ordering::Relaxed);
+    let calls = scan::calls();
     let repo = Path::new(&u.repo);
     let (hashes, base_at) = match unit_hashes(at, u, cache) {
         Ok((hashes, merged, base_at)) => {
@@ -315,7 +315,7 @@ pub(super) fn read_unit(at: &scan::Runner, u: &core::Unit, cache: &mut Cache, re
         }
     };
     let ms = started.elapsed().as_millis() as u64;
-    tracing::info!(target: "perf", kind = "unit", unit = %u.id, machine = u.machine.as_deref().unwrap_or("local"), ms, git = scan::CALLS.load(std::sync::atomic::Ordering::Relaxed) - calls, commits = commits.len(), light = cache.light, slow = ms >= crate::common::config::defaults::SLOW_MS);
+    tracing::info!(target: "perf", kind = "unit", unit = %u.id, machine = u.machine.as_deref().unwrap_or("local"), ms, git = scan::calls() - calls, commits = commits.len(), light = cache.light, slow = ms >= crate::common::config::defaults::SLOW_MS);
     (commits, files, net)
 }
 

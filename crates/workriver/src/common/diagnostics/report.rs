@@ -121,6 +121,12 @@ pub fn summary(home: &Path, since: Option<std::time::Duration>, top: usize) -> S
         t.sort();
         let sum = |f: &str| of(kind).map(|v| v[f].as_u64().unwrap_or(0)).sum::<u64>();
         let _ = writeln!(out, "\n{title}: {} times, p50 {} ms, p95 {} ms, max {} ms; units worked out again {}, reused {}; uncommitted work read again {}; git calls {}", t.len(), pct(&t, 0.5), pct(&t, 0.95), t.last().unwrap_or(&0), sum("recomputed"), sum("reused"), sum("live"), sum("git"));
+        // A snapshot's time includes its wait for the one before it to let go of the cache.
+        let mut waits: Vec<u64> = of(kind).filter_map(|v| v["wait_ms"].as_u64()).collect();
+        if !waits.is_empty() {
+            waits.sort();
+            let _ = writeln!(out, "  of which waiting for the snapshot before: p50 {} ms, p95 {} ms, max {} ms", pct(&waits, 0.5), pct(&waits, 0.95), waits.last().unwrap_or(&0));
+        }
     }
     // Units.
     let mut units: BTreeMap<String, Vec<(u64, u64)>> = BTreeMap::new();

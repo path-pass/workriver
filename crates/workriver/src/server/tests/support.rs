@@ -1132,3 +1132,18 @@ pub(super) fn aged_over(runtime: std::sync::Arc<dyn workriver_core::runtime::Run
     std::thread::spawn(move || rt.block_on(crate::server::serve_over(listener, Box::new(store), home, runtime, options)));
     (port, kernel, aging)
 }
+
+/// Runs `f` with the timing lines this thread logs (the git calls' too) written to `log`, one
+/// JSON object a line. Tracing keeps, for every place a line is logged, whether anyone wants
+/// it; a place first reached on another thread while this is the only reader registered would
+/// be kept as unwanted (that thread's reader is asked alone), so a second reader stays
+/// registered meanwhile and what was kept is worked out again first.
+pub(super) fn timing_lines<T>(log: &std::path::Path, f: impl FnOnce() -> T) -> T {
+    let file = std::fs::File::create(log).unwrap();
+    let lines = tracing_subscriber::fmt().json().flatten_event(true).with_max_level(tracing::Level::DEBUG).with_writer(std::sync::Mutex::new(file)).finish();
+    let _other = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    tracing::subscriber::with_default(lines, || {
+        tracing::callsite::rebuild_interest_cache();
+        f()
+    })
+}

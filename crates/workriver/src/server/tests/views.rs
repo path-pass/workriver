@@ -555,6 +555,74 @@ fn task_show_reads_its_own_unit_alone() {
     assert_eq!(kept["memo"].as_object().unwrap().keys().collect::<Vec<_>>(), ["u2"], "{kept}");
 }
 
+/// The repository and the timing log of `snapshot_behind_git`'s job.
+static BEHIND: std::sync::Mutex<Option<(std::path::PathBuf, std::path::PathBuf)>> = std::sync::Mutex::new(None);
+
+/// A job that builds a snapshot while another thread holds the snapshots' cache and runs git
+/// meanwhile, as the background read of other machines does: its timing lines in a log of its
+/// own (this thread's alone); then the attachment run, for its report.
+fn snapshot_behind_git(app: &crate::server::app::App) -> crate::server::schedule::Report {
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+    let (repo, log) = BEHIND.lock().unwrap().clone().unwrap();
+    let state = app.store.lock().unwrap().recorded().unwrap();
+    let (held, asked) = (AtomicBool::new(false), AtomicBool::new(false));
+    std::thread::scope(|sc| {
+        sc.spawn(|| {
+            let _building = app.cache.lock().unwrap();
+            held.store(true, SeqCst);
+            while !asked.load(SeqCst) {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            // Git elsewhere, all the while the snapshot waits for the cache.
+            let until = std::time::Instant::now() + std::time::Duration::from_millis(500);
+            while std::time::Instant::now() < until {
+                workriver_scan::refs(&workriver_scan::Runner::Local, &repo).unwrap();
+            }
+        });
+        while !held.load(SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        timing_lines(&log, || {
+            asked.store(true, SeqCst);
+            app.snapshot(&state, crate::server::views::Snapshot::Full, "test");
+        });
+    });
+    (crate::server::files::lifecycle::JOB.run)(app)
+}
+
+/// A snapshot's timing line counts its own git calls, not those other threads make meanwhile,
+/// and says how long it waited for the cache apart from its time in all.
+#[test]
+fn a_snapshot_counts_its_own_git_and_its_wait() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    std::fs::create_dir(&home).unwrap();
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "Base"]);
+    git(&repo, &["switch", "-q", "-c", "feat/one"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "Work\n\nTask: u1#1"]);
+    let log = tmp.path().join("timing.log");
+    *BEHIND.lock().unwrap() = Some((repo.clone(), log.clone()));
+    let job = crate::server::schedule::Job { run: snapshot_behind_git, ..held_job() };
+    let (user, _aging) = aged_service(&home.join("w.db"), vec![job], Default::default());
+    wait_until("the service", || http(user.port, "GET", "/api/status", &[], None).0 == 200);
+    user.append("", "intent.created", json!({ "title": "One", "state": "planned" })).unwrap();
+    user.append("", "unit.created", json!({ "template": "bare", "intent": "i1", "title": "One", "repo": repo.to_string_lossy(), "branch": "feat/one", "base": "main" })).unwrap();
+
+    assert_eq!(as_user(&user, "POST", "/api/settings/attachments/run", Some(&json!({}))).0, 200);
+    let lines: Vec<serde_json::Value> = std::fs::read_to_string(&log).unwrap().lines().map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{e}: {l}"))).collect();
+    let snapshot = lines.iter().find(|l| l["kind"] == "snapshot").expect("a snapshot line");
+    let own = lines.iter().filter(|l| l["kind"] == "git").count() as u64;
+    assert!(own > 0, "it read the unit's git: {lines:?}");
+    assert_eq!(snapshot["git"].as_u64(), Some(own), "its own git calls only: {snapshot}");
+    let unit = lines.iter().find(|l| l["kind"] == "unit").expect("a unit line");
+    assert!(unit["git"].as_u64().is_some_and(|g| g > 0 && g < own), "the unit's, a part of the snapshot's: {unit}");
+    let (ms, wait) = (snapshot["ms"].as_u64().unwrap(), snapshot["wait_ms"].as_u64().expect("its wait, apart"));
+    assert!(wait >= 100 && wait <= ms, "{snapshot}");
+}
+
 /// A file attached to a gate is in what the page reads while the gate waits, before the user
 /// answers it, and stays after; a blind agent's view still has none of it.
 #[test]
