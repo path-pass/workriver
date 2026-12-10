@@ -117,10 +117,13 @@ function opening(page: Page, intent: string, no: number) {
       const t0 = performance.now()
       row.click()
       // Usable: the first frame from which the newest message stays drawn at the bottom for five
-      // frames (the list may say it is at its bottom before it is: the DOM decides).
+      // frames (the list may say it is at its bottom before it is: the DOM decides), at the moment
+      // its callback sees it so: not the frame's own time, its start, which comes before work the
+      // page did in that frame before the callback ran (the list's drawing and its mark among it).
       let aligned = NaN
       for (let still = 0; still < 5; ) {
-        const now = await new Promise<number>(ok => requestAnimationFrame(ok))
+        await new Promise<number>(ok => requestAnimationFrame(ok))
+        const now = performance.now()
         if (off() <= 2) {
           if (still++ === 0) aligned = now - t0
         } else still = 0
@@ -141,13 +144,9 @@ test('item 3: open the long channel (a click on its intent → usable), mount an
   // The row to click: on level two while the intent is under way, else in the ended fold.
   const row = page.locator(`[data-level="two"] [data-intent="i${long.no}"] .row-main`)
   if (!['draft', 'delegated'].includes(long.state)) {
+    // The ended ones, read whole when unfolded.
     await page.locator('[data-intents] button[aria-expanded]').click()
-    // Its page of the ended ones: "more" until the row is there.
-    const more = page.locator('[data-ended] > button')
-    while ((await row.count()) === 0) {
-      await more.click()
-      await page.waitForTimeout(300)
-    }
+    await expect(row).toBeAttached({ timeout: 60_000 })
   }
   await row.scrollIntoViewIfNeeded()
   await expect(row).toBeVisible()
