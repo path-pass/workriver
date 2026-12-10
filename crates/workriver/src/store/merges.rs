@@ -260,7 +260,7 @@ mod tests {
     fn the_reads_of_requests_seek_and_never_scan_a_table() {
         let conn = Connection::open_in_memory().unwrap();
         v1(&conn).unwrap();
-        crate::work::sqlite::v1(&conn).unwrap();
+        crate::store::work::v1(&conn).unwrap();
         let one = json(&["a"]);
         type Args<'a> = Vec<&'a dyn crate::store::rusqlite::ToSql>;
         let cases: Vec<(&str, &str, Args<'_>)> = vec![

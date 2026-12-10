@@ -33,6 +33,7 @@ pub mod files;
 pub mod inputs;
 pub mod merges;
 pub mod projects;
+pub mod work;
 
 mod error;
 mod guard;

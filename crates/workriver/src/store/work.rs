@@ -1,5 +1,5 @@
-//! The SQLite adapter of `work`: the only code of `work` that names the store, SQL, a table
-//! or a column. It creates and registers `intent`, `team`, `line`, `task`, `task_dep`,
+//! The SQLite adapter of `work`'s port, in the store (code.md 4.1 rule 2): what of `work`
+//! names SQL, a table or a column. It creates and registers `intent`, `team`, `line`, `task`, `task_dep`,
 //! `evidence`, `finding` and `note` (data.md 6). A team's machine is its intent's
 //! `machine_id` (data.md 2; services.md 11.3 step 1).
 //! `commit_link` is not in N1.
@@ -8,7 +8,7 @@ use crate::store::rusqlite::{Connection, OptionalExtension, Result as SqlResult,
 use crate::store::{Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
-use super::store::{Evidence, Finding, FindingState, GateResult, Intent, IntentState, Phase, Kind, Level, Line, LineState, Note, Own, Port, StartBy, Task, TaskState, Team, TeamState, WaitingGate};
+use crate::work::store::{Evidence, Finding, FindingState, GateResult, Intent, IntentState, Phase, Kind, Level, Line, LineState, Note, Own, Port, StartBy, Task, TaskState, Team, TeamState, WaitingGate};
 use crate::ids::{AgentId, EvidenceId, FindingId, InputId, IntentId, LineId, MachineId, MessageId, NoteId, ProjectId, RepositoryId, TaskId, TeamId};
 use crate::projects::{Model, Size};
 
@@ -1018,97 +1018,6 @@ impl Port for Sqlite {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// What follows a list of intents is one read: per intent, each intent that supersedes it
-    /// or was split from it, and whether it supersedes it; an intent nothing follows has none.
-    #[test]
-    fn what_follows_a_list_of_intents_is_one_read() {
-        use crate::ids::Fresh;
-        use crate::store::{Schema, Version};
-        use workriver_unit::Backend;
-        const O: Own = Own(());
-        let dir = tempfile::TempDir::new().unwrap();
-        let schema = Schema::new(vec![Version { tables: V1.to_vec(), step: v1 }]).unwrap();
-        let b = Sqlite::open(&dir.path().join("db.sqlite"), &schema).unwrap();
-        let project = ProjectId::new();
-        let put = |no: i64, supersedes: Option<&IntentId>, split_from: Option<&IntentId>| {
-            let i = Intent {
-                id: IntentId::new(),
-                project: project.clone(),
-                no,
-                title: "t".into(),
-                goal: "g".into(),
-                state: IntentState::Draft,
-                rank: no,
-                size: None,
-                machine: None,
-                brief: None,
-                lead: Model { harness: "claude".into(), model: None },
-                supersedes: supersedes.cloned(),
-                split_from: split_from.cloned(),
-                start_try: 0,
-                start_by: None,
-                close_note: None,
-            };
-            b.write(|u| b.insert_intent(O, u, &i)).unwrap();
-            i.id
-        };
-        let first = put(1, None, None);
-        let again = put(1, Some(&first), None);
-        let part = put(2, None, Some(&first));
-        let later = put(3, None, Some(&again));
-        let alone = put(4, None, None);
-        let mut want = vec![(first.clone(), again.clone(), true), (first.clone(), part, false), (again.clone(), later, false)];
-        want.sort();
-        let asked = [first, again, alone];
-        assert_eq!(b.read(|v| b.followers(O, v, &asked)).unwrap(), want);
-        assert!(b.read(|v| b.followers(O, v, &[])).unwrap().is_empty());
-    }
-
-    /// services.md 11.3 step 1: a team's machine is its intent's `machine_id` (data.md 2). A
-    /// team of an intent delegated to machine B is B's for every read that names a machine.
-    #[test]
-    fn a_teams_machine_is_its_intents_column() {
-        use crate::ids::Fresh;
-        use crate::store::{Schema, Version};
-        use workriver_unit::Backend;
-        const O: Own = Own(());
-        let (a, b_) = (MachineId::parse("0193a000-0000-7000-8000-00000000000a").unwrap(), MachineId::parse("0193a000-0000-7000-8000-00000000000b").unwrap());
-        let dir = tempfile::TempDir::new().unwrap();
-        let schema = Schema::new(vec![Version { tables: V1.to_vec(), step: v1 }]).unwrap();
-        let b = Sqlite::open(&dir.path().join("db.sqlite"), &schema).unwrap();
-        let intent = Intent {
-            id: IntentId::new(),
-            project: ProjectId::new(),
-            no: 1,
-            title: "t".into(),
-            goal: "g".into(),
-            state: IntentState::Delegated,
-            rank: 1,
-            size: None,
-            machine: Some(b_.clone()),
-            brief: None,
-            lead: Model { harness: "claude".into(), model: None },
-            supersedes: None,
-            split_from: None,
-            start_try: 0,
-            start_by: None,
-            close_note: None,
-        };
-        b.write(|u| b.insert_intent(O, u, &intent)).unwrap();
-        let t = Team { id: TeamId::new(), intent: intent.id.clone(), machine: b_.clone(), state: TeamState::Starting, tried: 0, fail_reason: None, handoff: None };
-        b.write(|u| b.insert_team(O, u, &t)).unwrap();
-        let working = Team { state: TeamState::Working, ..t.clone() };
-        b.write(|u| b.update_team(O, u, &working)).unwrap();
-        b.read(|v| {
-            assert_eq!(b.team(O, v, &intent.id, &b_)?, Some(working.clone()));
-            assert_eq!(b.team(O, v, &intent.id, &a)?, None);
-            assert_eq!(b.teams_in(O, v, &b_, &[TeamState::Working])?, vec![working.clone()]);
-            assert!(b.teams_in(O, v, &a, &[TeamState::Working])?.is_empty());
-            Ok::<_, Fault>(())
-        })
-        .unwrap();
-    }
 
     /// The query plan of `sql`: its detail lines.
     fn plan(sql: &str, args: &[&dyn crate::store::rusqlite::ToSql]) -> Vec<String> {

@@ -74,7 +74,7 @@ fn work_is_told_of_its_tables_and_not_of_others() {
     holds(
         &notices,
         &commits,
-        workriver::work::sqlite::V1,
+        workriver::store::work::V1,
         || {
             let _ = w.work().assign(&t.tl, &task, &x.id).unwrap();
             let _ = w.work().start_task(&xc, &task).unwrap();

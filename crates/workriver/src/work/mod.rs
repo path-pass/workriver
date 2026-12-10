@@ -28,8 +28,7 @@
 //! implement `Others` where `node` puts the backend together; until then the tests stand in.
 
 mod posts;
-pub mod sqlite;
-mod store;
+pub(crate) mod store;
 
 pub use posts::ChatPosts;
 pub use store::{Evidence, Finding, FindingState, GateRefusal, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Phase, StartBy, Task, TaskState, Team, TeamState, Verdict, WaitingGate};
