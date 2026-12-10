@@ -742,8 +742,9 @@ the message's own place are how it shows.
   a notice too, folded as any. In every text a row gives (a notice, a tool's
   title, a request's summary, a stop's reason, the launch's fields, a process's command line),
   a C0 control character (a terminal's escape) but tab and newline, and DEL, is drawn as its
-  visible symbol (␛), and a direction-format character (Bidi_Control) as its code point
-  (`⟨U+202E⟩`, as [security.md](../../security.md) shows them); in Markdown, on the text the
+  visible symbol (␛), and an invisible or reordering character (Default_Ignorable_Code_Point,
+  which holds every Bidi_Control: a zero-width joiner between two letters too) as its code
+  point (`⟨U+202E⟩`, as [security.md](../../security.md) shows them); in Markdown, on the text the
   parse decoded (`&#x202E;` too), by the one renderer, so a conversation's message is drawn
   so as well. A code of the harness's the
   dictionaries do not know (a tool's kind, how a turn ended) is drawn as the code.
