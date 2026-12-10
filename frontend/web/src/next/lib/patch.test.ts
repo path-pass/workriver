@@ -196,3 +196,15 @@ describe('a name is its bytes: decoded only when they are UTF-8, a binary line�
     expect(readPatch('diff --git a/p b/q\nsimilarity index 90%\nrename from p\nrename to q\nindex 1..2 100644\nBinary files a/p and b/z differ\n')).toBeNull()
   })
 })
+
+describe('a patch framed with CR LF is not read: its frame is not its names', () => {
+  it('a head ending in CR: not read (the review’s case, and git’s heads); a hunk head’s function text from a CR LF file is kept', () => {
+    const h = '--- a/x\n+++ b/x\n'
+    expect(readPatch(h.replaceAll('\n', '\r\n') + '@@ -1 +1 @@\r\n-x\r\n+y\r\n')).toBeNull()
+    expect(readPatch('diff --git a/x b/x\r\nold mode 100644\r\nnew mode 100755\r\n')).toBeNull()
+    expect(readPatch(h + '@@ -1 +1 @@\r\n-x\r\n+y\r\n')).toBeNull()
+    const [f] = readPatch(h + '@@ -1,2 +1,2 @@ fn main() {\r\n a\r\n-x\r\n+y\r\n')!
+    expect(f!.hunks.map(k => k.header)).toEqual(['@@ -1,2 +1,2 @@ fn main() {\r'])
+    expect(f!.hunks[0]!.lines.map(l => l.text)).toEqual(['a\r', 'x\r', 'y\r'])
+  })
+})

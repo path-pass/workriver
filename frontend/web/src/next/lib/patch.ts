@@ -14,7 +14,7 @@
 // "\ No newline at end of file" right after one (kept on that line: drawn after it). A name is
 // decoded from git's C-quoting only when its bytes are UTF-8 (a name is its bytes), and git's
 // names of one file must agree, a binary file's line's too (as git apply requires). Anything
-// else, a binary patch's data among it, is not read.
+// else, a binary patch's data among it, is not read; so is a patch framed with CR LF.
 
 export type LineType = 'insert' | 'delete' | 'context'
 
@@ -51,7 +51,8 @@ export interface PatchFile {
   hunks: PatchHunk[]
 }
 
-const HEAD = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
+/** A hunk's head: its counts, then the end or a space before a function's text (which may end in a CR LF file's CR). */
+const HEAD = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?: |$)/
 /** git's line about a missing newline, as git writes it: drawn after the line it follows. */
 export const NO_EOL = '\\ No newline at end of file'
 const MODE = /^(old mode|new mode|deleted file mode|new file mode) ([0-7]{6})$/
@@ -180,6 +181,8 @@ export function readPatch(text: string): PatchFile[] | null {
   }
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!
+    // A patch framed with CR LF: its frame's CR would be read into a name or a head.
+    if (line.endsWith('\r') && !line.startsWith('@@')) return null
     if (line.startsWith('diff --git ')) {
       if (!start(line.slice('diff --git '.length))) return null
       continue
