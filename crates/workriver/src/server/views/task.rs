@@ -11,10 +11,11 @@ fn who(state: &State, s: &str) -> String {
     if s == "user" { "the user".into() } else { state.name_of(s).unwrap_or(s).to_string() }
 }
 
-/// `unit`'s task `n` as `state` (already scoped to the reader) shows it. `ws`: the snapshot
-/// of the same state, for commits. `file`: what an attachment id is to the reader (a path
-/// on this machine, a link on another).
-pub(in crate::server) fn task(state: &State, ws: &serde_json::Value, unit: &str, n: u32, file: &dyn Fn(&str) -> Option<String>) -> Result<TaskShow, core::Rejected> {
+/// `unit`'s task `n` as `state` (already scoped to the reader) shows it. `shown`: the unit as
+/// the page shows it, of the same state (`views::one_unit`), for commits; `machines`: the
+/// followed machines. `file`: what an attachment id is to the reader (a path on this
+/// machine, a link on another).
+pub(in crate::server) fn task(state: &State, shown: Option<&super::Unit>, machines: &[MachineState], unit: &str, n: u32, file: &dyn Fn(&str) -> Option<String>) -> Result<TaskShow, core::Rejected> {
     let t = state.task(unit, n)?;
     let files = |ids: &[String]| ids.iter().filter_map(|id| file(id)).collect::<Vec<_>>();
     let finding = |f: &core::Finding, by: &str| FindingShow {
@@ -113,20 +114,15 @@ pub(in crate::server) fn task(state: &State, ws: &serde_json::Value, unit: &str,
             }
             all
         });
-    // Commits come from git, through the snapshot the page reads too.
-    let shown = ws["intents"].as_array().into_iter().flatten().flat_map(|i| i["units"].as_array().into_iter().flatten()).find(|x| x["id"] == unit);
-    let mine = shown.and_then(|x| x["tasks"].as_array()?.iter().find(|y| y["taskId"].as_str() == Some(&n.to_string()) || y["id"].as_str() == Some(&n.to_string())));
-    let ids = |v: Option<&serde_json::Value>| v.and_then(|v| v.as_array()).into_iter().flatten().filter_map(|c| c.as_str().map(str::to_string)).collect::<Vec<_>>();
-    let commits = ids(mine.map(|m| &m["output"]["commits"]))
+    // Commits come from git, as the page shows them.
+    let mine = shown.and_then(|x| x.tasks.iter().find(|y| y.task_id.as_deref() == Some(&n.to_string()) || y.id == n.to_string()));
+    let commits = mine
+        .and_then(|m| m.output.commits.clone())
+        .unwrap_or_default()
         .into_iter()
         .map(|id| {
-            let c = shown.and_then(|x| x["commits"].as_array()?.iter().find(|c| c["id"] == id.as_str()));
-            CommitShow {
-                subject: c.and_then(|c| c["subject"].as_str()).unwrap_or_default().to_string(),
-                linked: c.is_some_and(|c| c["linked"] == true),
-                rebased_from: c.and_then(|c| c["rebasedFrom"].as_str()).map(str::to_string),
-                hash: id,
-            }
+            let c = shown.and_then(|x| x.commits.iter().find(|c| c.id == id));
+            CommitShow { subject: c.map(|c| c.subject.clone()).unwrap_or_default(), linked: c.is_some_and(|c| c.linked), rebased_from: c.and_then(|c| c.rebased_from.clone()), hash: id }
         })
         .collect();
     let done = t.state == core::TaskState::Done || t.done.is_some();
@@ -142,13 +138,13 @@ pub(in crate::server) fn task(state: &State, ws: &serde_json::Value, unit: &str,
             title: u.title.clone(),
             about: u.purpose.clone(),
             note: String::new(),
-            progress: Some(shown.and_then(|x| x["progress"].as_str()).map(str::to_string).unwrap_or_else(|| name(&state.progress(u)))),
+            progress: Some(name(&shown.map_or_else(|| state.progress(u), |x| x.progress))),
         }),
         place: u.filter(|u| !u.branch.is_empty()).map(|u| Place {
             machine: u.machine.clone(),
             disconnected_since: u.machine.as_deref().and_then(|m| {
-                let x = ws["machines"].as_array()?.iter().find(|x| x["label"] == m)?;
-                (x["tunnel"] != true).then(|| x["downSince"].as_str().unwrap_or("now").to_string())
+                let x = machines.iter().find(|x| x.label == m)?;
+                (!x.tunnel).then(|| x.down_since.clone().unwrap_or_else(|| "now".into()))
             }),
             repo: u.repo.clone(),
             branch: u.branch.clone(),
@@ -177,7 +173,7 @@ pub(in crate::server) fn task(state: &State, ws: &serde_json::Value, unit: &str,
             selected: t.selected.clone(),
         }),
         commits,
-        lost_commits: ids(mine.map(|m| &m["lostCommits"])),
+        lost_commits: mine.map(|m| m.lost_commits.clone()).unwrap_or_default(),
         questions: state
             .questions
             .iter()
@@ -185,7 +181,7 @@ pub(in crate::server) fn task(state: &State, ws: &serde_json::Value, unit: &str,
             .map(|q| QuestionShow { id: q.id.clone(), question: q.text.clone(), asked_by: who(state, &q.by), at: q.at.clone(), answer: q.answer.clone(), answered_by: q.answered_by.as_deref().map(|a| who(state, a)) })
             .collect(),
         dropped: t.dropped.clone().map(|d| core::Closed { by: who(state, &d.by), ..d }),
-        stalled: mine.and_then(|m| serde_json::from_value(m["stalled"].clone()).ok()),
+        stalled: mine.and_then(|m| m.stalled.clone()),
         trace: None,
         step: t.placed.as_ref().zip(u).map(|(p, u)| StepShow { id: p.id.clone(), template: u.template.clone(), users: u.revision.is_some(), description: p.description.clone(), to_fill: !p.filled && t.dropped.is_none() }),
         template_steps: state.gate_steps(unit, n).map(|g| {

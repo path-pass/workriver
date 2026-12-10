@@ -459,6 +459,21 @@ pub(super) fn build(state: &core::State, cache: &mut Cache, live: Option<&[Runti
     Workspace { git_pending: cache.records_only, repos, projects: projects(state), backlog, built_at: core::now(), runtime: crate::runtime::words::NAME, intents, sessions, workspaces, machines, chores, alerts: vec![], messages, runs: vec![], templates: state.library() }
 }
 
+/// Unit `id` as a light `build` shows it, worked out alone (`task show`): no other unit is
+/// read. `stalls` as `build` takes them.
+pub(super) fn one_unit(state: &core::State, cache: &mut Cache, id: &str, stalls: &HashMap<(String, u32), crate::common::wire::Stall>) -> Option<Unit> {
+    let u = state.units.iter().find(|u| u.id == id)?;
+    let names = Names(state.agents.iter().map(|a| (a.session.clone(), a.name.clone())).collect());
+    let mut shown = if u.kind.is_code() { unit(state, &[], u, cache, &names, state.manager_of(&u.intent)) } else { branchless(state, &[], u, &names) };
+    for t in &mut shown.tasks {
+        t.stalled = t.id.parse().ok().and_then(|n| stalls.get(&(u.id.clone(), n))).cloned();
+    }
+    if state.reduced {
+        hide_unit(&mut shown);
+    }
+    Some(shown)
+}
+
 /// Whether a unit is work to coordinate with: not merged, not closed, and its intent neither
 /// done nor dropped (dropping an intent leaves its units as they were).
 fn open_work(state: &core::State, u: &core::Unit) -> bool {
@@ -597,7 +612,10 @@ fn unit(state: &core::State, live: &[RuntimeAgent], u: &core::Unit, cache: &mut 
             None => Default::default(),
             Some(at) => {
                 let (c, f, n) = read_unit(&at, u, cache, state.progress(u) == core::Progress::Ready);
-                let p: HashMap<String, String> = c.iter().map(|x| &x.hash).chain(u.earlier.iter().flat_map(|e| &e.commits).map(|x| &x.hash)).filter_map(|h| cache.stored.patch.get(h).map(|p| (h.clone(), p.clone()))).collect();
+                let p: HashMap<String, String> = {
+                    let stored = cache.stored.lock().unwrap();
+                    c.iter().map(|x| &x.hash).chain(u.earlier.iter().flat_map(|e| &e.commits).map(|x| &x.hash)).filter_map(|h| stored.patch.get(h).map(|p| (h.clone(), p.clone()))).collect()
+                };
                 if u.machine.is_some() {
                     cache.shared.lock().unwrap().units.insert(u.id.clone(), (c.clone(), f.clone(), p.clone(), n.clone()));
                 }

@@ -39,6 +39,9 @@ pub(super) struct App {
     /// What keeps the work, as core's data port: the service knows nothing else of it.
     pub(super) store: Mutex<Box<dyn WorkStore>>,
     pub(super) cache: Mutex<Cache>,
+    /// What `cache` keeps across restarts, under its own lock: what a build of one unit
+    /// (`task show`) learns into, without waiting for the snapshots' builds.
+    pub(super) stored: Arc<Mutex<views::Stored>>,
     /// The first full Git read requested by the board.
     pub(super) browser_git: Mutex<views::BrowserGit>,
     /// Wakes the background read of repositories on other machines.

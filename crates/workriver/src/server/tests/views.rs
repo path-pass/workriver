@@ -494,6 +494,67 @@ fn a_task_shown_in_full() {
     assert_eq!(http(port, "GET", "/api/task?task=u1%233", &[], None).0, 401);
 }
 
+/// Set while `hold_snapshots` holds the snapshots' cache; it lets go once `SNAPSHOTS_FREE`.
+static SNAPSHOTS_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static SNAPSHOTS_FREE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A job that holds the cache the page's snapshots build with, as a long whole-workspace
+/// build does, until the test lets go; then the attachment run, for its report.
+fn hold_snapshots(app: &crate::server::app::App) -> crate::server::schedule::Report {
+    use std::sync::atomic::Ordering::SeqCst;
+    {
+        let _building = app.cache.lock().unwrap();
+        SNAPSHOTS_HELD.store(true, SeqCst);
+        while !SNAPSHOTS_FREE.load(SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+    (crate::server::files::lifecycle::JOB.run)(app)
+}
+
+/// `workriver task show` works out its own unit alone: it answers while a whole-workspace
+/// snapshot holds the cache, and what it read of git is its unit's, none of the others'.
+#[test]
+fn task_show_reads_its_own_unit_alone() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    std::fs::create_dir(&home).unwrap();
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "Base"]);
+    for k in 1..=3 {
+        git(&repo, &["switch", "-q", "-c", &format!("feat/{k}"), "main"]);
+        git(&repo, &["commit", "-q", "--allow-empty", "-m", &format!("Work {k}\n\nTask: u{k}#1")]);
+    }
+    git(&repo, &["switch", "-q", "main"]);
+    let job = crate::server::schedule::Job { run: hold_snapshots, ..held_job() };
+    let (user, _aging) = aged_service(&home.join("w.db"), vec![job], Default::default());
+    wait_until("the service", || http(user.port, "GET", "/api/status", &[], None).0 == 200);
+    user.append("", "intent.created", json!({ "title": "Three", "state": "planned" })).unwrap();
+    for k in 1..=3 {
+        user.append("", "unit.created", json!({ "template": "bare", "intent": "i1", "title": format!("Unit {k}"), "repo": repo.to_string_lossy(), "branch": format!("feat/{k}"), "base": "main" })).unwrap();
+        user.append("", "task.created", json!({ "unit": format!("u{k}"), "kind": "implement", "title": format!("Work {k}") })).unwrap();
+    }
+
+    let (held, shown) = std::thread::scope(|sc| {
+        let held = sc.spawn(|| as_user(&user, "POST", "/api/settings/attachments/run", Some(&json!({}))));
+        wait_until("the snapshots' cache held", || SNAPSHOTS_HELD.load(SeqCst));
+        let shown = user.get("/api/task?task=u2%231");
+        SNAPSHOTS_FREE.store(true, SeqCst);
+        (held.join().unwrap(), shown)
+    });
+    assert_eq!(held.0, 200, "{held:?}");
+    let shown: crate::common::wire::TaskShow = serde_json::from_value(shown.expect("answered while a snapshot held the cache")).unwrap();
+    assert_eq!(shown.commits.iter().map(|c| c.subject.as_str()).collect::<Vec<_>>(), ["Work 2"]);
+    assert_eq!(shown.unit.map(|u| u.progress), Some(Some("working".to_string())));
+
+    // What it worked out and kept: its own unit's commits, no other unit's.
+    let kept: serde_json::Value = serde_json::from_slice(&std::fs::read(home.join(crate::common::home::SCAN_CACHE).join(crate::common::home::SCAN_CACHE_LOCAL)).unwrap()).unwrap();
+    assert_eq!(kept["memo"].as_object().unwrap().keys().collect::<Vec<_>>(), ["u2"], "{kept}");
+}
+
 /// A file attached to a gate is in what the page reads while the gate waits, before the user
 /// answers it, and stays after; a blind agent's view still has none of it.
 #[test]

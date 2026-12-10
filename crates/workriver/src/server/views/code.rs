@@ -25,7 +25,7 @@ pub(super) fn code(state: &core::State, cache: &mut Cache, live: Option<&[Runtim
 /// where they met while it was not, else as the base stood before the merge that took it.
 pub(in crate::server) fn unit_commits(at: &scan::Runner, u: &core::Unit, cache: &mut Cache) -> scan::Result<(Vec<scan::Named>, bool)> {
     let place = format!("{}|{}|{}", u.repo, u.branch, u.base);
-    let seen = cache.stored.seen.get(&u.id).filter(|s| s.place == place).cloned();
+    let seen = cache.stored.lock().unwrap().seen.get(&u.id).filter(|s| s.place == place).cloned();
     let fork = seen.as_ref().and_then(|s| s.fork.clone());
     let ours = |c: &scan::Named| c.task.as_deref().and_then(parse_task_ref).is_some_and(|(x, _)| x == u.id) || u.links.iter().any(|l| l.hash == c.hash);
     let (commits, fork, merged) = match scan::branch(at, Path::new(&u.repo), &u.base, &u.branch, fork.as_deref(), &ours)? {
@@ -47,8 +47,9 @@ pub(in crate::server) fn unit_commits(at: &scan::Runner, u: &core::Unit, cache: 
     };
     let now = Seen { place, fork, commits: commits.clone(), base_at };
     if seen.as_ref() != Some(&now) {
-        cache.stored.seen.insert(u.id.clone(), now);
-        cache.dirty = true;
+        let mut stored = cache.stored.lock().unwrap();
+        stored.seen.insert(u.id.clone(), now);
+        stored.dirty = true;
     }
     Ok((commits, merged))
 }
@@ -61,7 +62,7 @@ fn unit_hashes(at: &scan::Runner, u: &core::Unit, cache: &mut Cache) -> scan::Re
     if u.merged.is_some() && !u.merged_commits.is_empty() {
         return Ok((u.merged_commits.clone(), false, met_before(at, u, cache)));
     }
-    let fork = cache.stored.seen.get(&u.id).and_then(|s| s.fork.clone()).unwrap_or_default();
+    let fork = cache.stored.lock().unwrap().seen.get(&u.id).and_then(|s| s.fork.clone()).unwrap_or_default();
     let key = cache.refs(at, u).and_then(|refs| {
         let base = scan::tip(&refs, &u.base)?.to_string();
         let tip = scan::tip(&refs, &u.branch).unwrap_or("-").to_string();
@@ -74,14 +75,16 @@ fn unit_hashes(at: &scan::Runner, u: &core::Unit, cache: &mut Cache) -> scan::Re
         up.sort();
         Some(format!("{}|{}={tip}|{}={base}|{fork}|{}|{}|{}|{}", u.repo, u.branch, u.base, u.earlier.len(), u.links.len(), u.merged_commits.len(), up.join(",")))
     });
-    if let Some(m) = cache.stored.memo.get(&u.id).filter(|m| m.based && key.as_ref() == Some(&m.key)) {
+    let memo = cache.stored.lock().unwrap().memo.get(&u.id).filter(|m| m.based && key.as_ref() == Some(&m.key)).cloned();
+    if let Some(m) = memo {
         cache.reused += 1;
         return Ok((m.hashes.clone(), m.merged, m.base_at.clone()));
     }
     cache.recomputed += 1;
     let (list, merged) = unit_commits(at, u, cache)?;
     // Under the fork as now known: what the next read finds unchanged.
-    let fork = cache.stored.seen.get(&u.id).and_then(|s| s.fork.clone()).unwrap_or_default();
+    let mut stored = cache.stored.lock().unwrap();
+    let fork = stored.seen.get(&u.id).and_then(|s| s.fork.clone()).unwrap_or_default();
     let key = key.map(|k| {
         let mut parts: Vec<&str> = k.split('|').collect();
         parts[3] = &fork;
@@ -89,13 +92,13 @@ fn unit_hashes(at: &scan::Runner, u: &core::Unit, cache: &mut Cache) -> scan::Re
     });
     let hashes: Vec<String> = list.iter().map(|c| c.hash.clone()).collect();
     for c in list {
-        cache.stored.meta.insert(c.hash.clone(), c);
+        stored.meta.insert(c.hash.clone(), c);
     }
-    let base_at = cache.stored.seen.get(&u.id).and_then(|s| s.base_at.clone());
+    let base_at = stored.seen.get(&u.id).and_then(|s| s.base_at.clone());
     if let Some(key) = key {
-        cache.stored.memo.insert(u.id.clone(), Memo { key, hashes: hashes.clone(), merged, base_at: base_at.clone(), based: true });
+        stored.memo.insert(u.id.clone(), Memo { key, hashes: hashes.clone(), merged, base_at: base_at.clone(), based: true });
     }
-    cache.dirty = true;
+    stored.dirty = true;
     Ok((hashes, merged, base_at))
 }
 
@@ -115,7 +118,7 @@ fn met_before(at: &scan::Runner, u: &core::Unit, cache: &mut Cache) -> Option<St
             return None;
         }
     };
-    let b = found.or_else(|| cache.stored.seen.get(&u.id).and_then(|s| recorded_at(s, &tip)));
+    let b = found.or_else(|| cache.stored.lock().unwrap().seen.get(&u.id).and_then(|s| recorded_at(s, &tip)));
     cache.before.insert(u.id.clone(), (tip, b.clone()));
     b
 }
@@ -161,18 +164,22 @@ pub(in crate::server) fn refresh_remote(state: &core::State, cache: &mut Cache) 
         let Some(at) = cache.runner(u.machine.as_deref()) else {
             skipped = true;
             // Not reachable (yet): what was read before the last restart, without texts.
-            let known = cache.stored.memo.get(&u.id).map(|m| m.hashes.clone()).unwrap_or_else(|| u.merged_commits.clone());
+            let stored = cache.stored.lock().unwrap();
+            let known = stored.memo.get(&u.id).map(|m| m.hashes.clone()).unwrap_or_else(|| u.merged_commits.clone());
             let mut shared = cache.shared.lock().unwrap();
             if !shared.units.contains_key(&u.id) && !known.is_empty() {
-                let commits = known.iter().filter_map(|h| cache.stored.meta.get(h).map(|n| scan::Commit { id: h.chars().take(9).collect(), hash: h.clone(), subject: n.subject.clone(), date: n.date.clone(), author: n.author.clone(), task: n.task.clone(), merge: false, parents: vec![], base_merge: false, files: vec![] })).collect();
-                let patch = cache.stored.patch.iter().filter(|(h, _)| known.contains(h)).map(|(h, p)| (h.clone(), p.clone())).collect();
+                let commits = known.iter().filter_map(|h| stored.meta.get(h).map(|n| scan::Commit { id: h.chars().take(9).collect(), hash: h.clone(), subject: n.subject.clone(), date: n.date.clone(), author: n.author.clone(), task: n.task.clone(), merge: false, parents: vec![], base_merge: false, files: vec![] })).collect();
+                let patch = stored.patch.iter().filter(|(h, _)| known.contains(h)).map(|(h, p)| (h.clone(), p.clone())).collect();
                 shared.units.insert(u.id.clone(), (commits, vec![], patch, None));
                 changed = true;
             }
             continue;
         };
         let (c, f, n) = read_unit(&at, u, cache, state.progress(u) == core::Progress::Ready);
-        let p: HashMap<String, String> = c.iter().map(|x| &x.hash).chain(u.earlier.iter().flat_map(|e| &e.commits).map(|x| &x.hash)).filter_map(|h| cache.stored.patch.get(h).map(|p| (h.clone(), p.clone()))).collect();
+        let p: HashMap<String, String> = {
+            let stored = cache.stored.lock().unwrap();
+            c.iter().map(|x| &x.hash).chain(u.earlier.iter().flat_map(|e| &e.commits).map(|x| &x.hash)).filter_map(|h| stored.patch.get(h).map(|p| (h.clone(), p.clone()))).collect()
+        };
         let mut shared = cache.shared.lock().unwrap();
         // The same commits, read against the same base: which merges brought it in and the net change's ends too.
         let same = shared.units.get(&u.id).is_some_and(|(oc, of, op, on)| oc.iter().map(|x| (&x.hash, x.base_merge)).eq(c.iter().map(|x| (&x.hash, x.base_merge))) && *of == f && *op == p && on.as_ref().map(|x| &x.0) == n.as_ref().map(|x| &x.0));
@@ -215,16 +222,20 @@ pub(super) fn read_unit(at: &scan::Runner, u: &core::Unit, cache: &mut Cache, re
         }
     };
     // Light: what each commit says is enough. Else their texts, those not read yet at once.
-    let named = |h: &String, cache: &Cache| cache.stored.meta.get(h).map(|n| scan::Commit { id: h.chars().take(9).collect(), hash: h.clone(), subject: n.subject.clone(), date: n.date.clone(), author: n.author.clone(), task: n.task.clone(), merge: false, parents: vec![], base_merge: false, files: vec![] });
-    let missing: Vec<String> = hashes.iter().filter(|h| !cache.commits.contains_key(*h) && (!cache.light || !cache.stored.meta.contains_key(*h))).cloned().collect();
+    let named = |h: &String, cache: &Cache| cache.stored.lock().unwrap().meta.get(h).map(|n| scan::Commit { id: h.chars().take(9).collect(), hash: h.clone(), subject: n.subject.clone(), date: n.date.clone(), author: n.author.clone(), task: n.task.clone(), merge: false, parents: vec![], base_merge: false, files: vec![] });
+    let missing: Vec<String> = {
+        let stored = cache.stored.lock().unwrap();
+        hashes.iter().filter(|h| !cache.commits.contains_key(*h) && (!cache.light || !stored.meta.contains_key(*h))).cloned().collect()
+    };
     if !missing.is_empty() {
         match scan::commits(at, repo, &missing) {
             Ok(read) => {
+                let mut stored = cache.stored.lock().unwrap();
                 for c in read {
-                    cache.stored.meta.entry(c.hash.clone()).or_insert_with(|| scan::Named { hash: c.hash.clone(), subject: c.subject.clone(), author: c.author.clone(), date: c.date.clone(), task: c.task.clone() });
+                    stored.meta.entry(c.hash.clone()).or_insert_with(|| scan::Named { hash: c.hash.clone(), subject: c.subject.clone(), author: c.author.clone(), date: c.date.clone(), task: c.task.clone() });
                     cache.commits.insert(c.hash.clone(), c);
                 }
-                cache.dirty = true;
+                stored.dirty = true;
             }
             Err(e) => tracing::warn!("unit {}: {e}", u.id),
         }
@@ -256,14 +267,18 @@ pub(super) fn read_unit(at: &scan::Runner, u: &core::Unit, cache: &mut Cache, re
     let stale = u.links.iter().any(|l| !commits.iter().any(|c| c.hash == l.hash));
     if stale || !u.earlier.is_empty() {
         let old = u.earlier.iter().flat_map(|e| &e.commits).filter(|c| c.patch_id.is_empty()).map(|c| &c.hash);
-        let want: Vec<String> = commits.iter().map(|c| &c.hash).chain(old).filter(|h| !cache.stored.patch.contains_key(*h)).cloned().collect::<BTreeSet<_>>().into_iter().collect();
+        let want: Vec<String> = {
+            let stored = cache.stored.lock().unwrap();
+            commits.iter().map(|c| &c.hash).chain(old).filter(|h| !stored.patch.contains_key(*h)).cloned().collect::<BTreeSet<_>>().into_iter().collect()
+        };
         if !want.is_empty() {
             let found = scan::patch_ids(at, repo, &want).unwrap_or_default();
+            let mut stored = cache.stored.lock().unwrap();
             for h in want {
                 let id = found.get(&h).cloned().unwrap_or_default();
-                cache.stored.patch.insert(h, id);
+                stored.patch.insert(h, id);
             }
-            cache.dirty = true;
+            stored.dirty = true;
         }
     }
     // Merged: its work tree's work is no longer the unit's; what was held of it goes.
@@ -381,13 +396,17 @@ fn live_work(at: &scan::Runner, u: &core::Unit, dir: &Path, cache: &mut Cache, e
 /// worked out once per state of its branch and base (the key of its commits), and kept in
 /// `Shared::squash`, where the page and the service's reminder read it.
 fn squash_check(at: &scan::Runner, u: &core::Unit, cache: &mut Cache) {
-    let Some(key) = cache.stored.memo.get(&u.id).map(|m| m.key.clone()) else { return };
-    let found = match cache.stored.squash.get(&u.id) {
-        Some((k, f)) if *k == key => f.clone(),
+    let (key, known) = {
+        let stored = cache.stored.lock().unwrap();
+        (stored.memo.get(&u.id).map(|m| m.key.clone()), stored.squash.get(&u.id).cloned())
+    };
+    let Some(key) = key else { return };
+    let found = match known {
+        Some((k, f)) if k == key => f,
         _ => {
             // Its branch gone, or where its commits start not known: nothing to compare.
             let tip = cache.refs(at, u).and_then(|r| scan::tip(&r, &u.branch).map(str::to_string));
-            let fork = cache.stored.seen.get(&u.id).and_then(|s| s.fork.clone());
+            let fork = cache.stored.lock().unwrap().seen.get(&u.id).and_then(|s| s.fork.clone());
             let (Some(tip), Some(fork)) = (tip, fork) else { return };
             let found = match scan::squashed(at, Path::new(&u.repo), &u.base, &u.branch, &fork) {
                 Ok(f) => f.map(|(into, commit)| Squash { tip, into, commit }),
@@ -396,8 +415,9 @@ fn squash_check(at: &scan::Runner, u: &core::Unit, cache: &mut Cache) {
                     return;
                 }
             };
-            cache.stored.squash.insert(u.id.clone(), (key, found.clone()));
-            cache.dirty = true;
+            let mut stored = cache.stored.lock().unwrap();
+            stored.squash.insert(u.id.clone(), (key, found.clone()));
+            stored.dirty = true;
             found
         }
     };

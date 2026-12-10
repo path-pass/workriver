@@ -143,6 +143,7 @@ pub(super) async fn serve_over(listener: tokio::net::TcpListener, store: Box<dyn
         attachments: Mutex::default(),
         store: Mutex::new(store),
         marks: cache.marks.clone(),
+        stored: cache.stored.clone(),
         browser_git: Mutex::default(),
         remote_kick: kick,
         machines,
