@@ -1,12 +1,12 @@
-//! The SQLite adapter of `projects`: the only code of `projects` that names the store, SQL,
-//! a table or a column. It creates and registers the project stream's tables `machine`,
+//! The SQLite adapter of `projects`' port, in the store (code.md 4.1 rule 2): what of
+//! `projects` names SQL, a table or a column. It creates and registers the project stream's tables `machine`,
 //! `project`, `repository` and `todo` (data.md 6.1).
 
 use crate::store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
 use crate::store::{Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
-use super::store::{AddedBy, Machine, MachineState, Model, Project, ProjectState, ProjectsStore, Repository, RepositoryState, Size, Source, Todo, TodoState};
+use crate::projects::store::{AddedBy, Machine, MachineState, Model, Project, ProjectState, ProjectsStore, Repository, RepositoryState, Size, Source, Todo, TodoState};
 use crate::ids::{AgentId, IntentId, MachineId, ProjectId, RepositoryId, TodoId};
 
 const MACHINE: Table = Table { name: "machine", columns: &["id", "created_at", "updated_at", "name", "state"], key: &["id"] };
@@ -147,10 +147,10 @@ fn repository(row: RepositoryRow) -> Result<Repository, Fault> {
         _ => return Err(broken("repository", "a state")),
     };
     // A stored name or source that W3 would refuse is damage: it would become a path.
-    if super::bad_name(&name).is_some() {
+    if crate::projects::bad_name(&name).is_some() {
         return Err(broken("repository", "a name"));
     }
-    if super::bad_source(&source).is_some() {
+    if crate::projects::bad_source(&source).is_some() {
         return Err(broken("repository", "a source"));
     }
     Ok(Repository { id: id("repository", id_, RepositoryId::parse)?, project: id("repository", project, ProjectId::parse)?, name, source, state })

@@ -10,8 +10,7 @@
 //! line in a repository, whether a manager is closed) are asked of the caller as a function
 //! of the same view.
 
-pub mod sqlite;
-mod store;
+pub(crate) mod store;
 
 pub use store::{AddedBy, Machine, MachineState, Model, Project, ProjectState, ProjectsStore, Repository, RepositoryState, Size, Source, Todo, TodoState};
 

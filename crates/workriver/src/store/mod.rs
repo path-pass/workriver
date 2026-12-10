@@ -31,6 +31,7 @@ pub mod delivery;
 pub mod files;
 pub mod inputs;
 pub mod merges;
+pub mod projects;
 
 mod error;
 mod guard;

@@ -34,7 +34,7 @@ use crate::agents::sidecars::Attach;
 use crate::agents::{self, AccessFacts, AgentThings, Agents, Daemon, Handle, Runtime, Timings, WorkFacts};
 use crate::delivery::{self, Deliveries};
 use crate::ids::MachineId;
-use crate::projects::{self, Here};
+use crate::projects::Here;
 use crate::merges::Merges;
 use crate::work::{self, Work};
 
@@ -78,7 +78,7 @@ impl Instance {
 /// store and its step. Chat's and delivery's are parts of their own ([`schema`]).
 const MODULES: &[(&[Table], crate::store::Step)] = &[
     (crate::store::access::V1, crate::store::access::v1),
-    (projects::sqlite::V1, projects::sqlite::v1),
+    (crate::store::projects::V1, crate::store::projects::v1),
     (work::sqlite::V1, work::sqlite::v1),
     (crate::store::merges::V1, crate::store::merges::v1),
     (agents::sqlite::V1, agents::sqlite::v1),

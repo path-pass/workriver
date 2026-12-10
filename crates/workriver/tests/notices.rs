@@ -169,7 +169,7 @@ fn projects_are_told_of_a_repository_and_a_machine_and_not_of_others() {
     holds(
         &notices,
         &commits,
-        workriver::projects::sqlite::V1,
+        workriver::store::projects::V1,
         || {
             projects::add_repository(w.n.b, &w.user, &w.project, "docs", &Source::Remote { url: "https://example.org/docs.git".into() }).unwrap();
             projects::add_machine(w.n.b, &w.user, &node::mid("0193a000-0000-7000-8000-00000000000c"), "c").unwrap();
