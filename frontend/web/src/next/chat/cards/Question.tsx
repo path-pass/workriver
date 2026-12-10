@@ -16,8 +16,10 @@ interface Given {
 
 export function QuestionForm({ form, busy, send }: { form: Form; busy: boolean; send: (answer: Record<string, string[]>) => void }) {
   const { t } = useChatText()
-  const [given, setGiven] = useState<Record<string, Given>>({})
-  const of = (q: Question): Given => given[q.id] ?? { picked: [], typed: '' }
+  // By the question's id, a Map: an id is the harness's text, and one named as an object's own
+  // property (`constructor`) is a question as any other.
+  const [given, setGiven] = useState<ReadonlyMap<string, Given>>(new Map())
+  const of = (q: Question): Given => given.get(q.id) ?? { picked: [], typed: '' }
   const answer = (q: Question) => {
     const g = of(q)
     const typed = g.typed.trim()
@@ -29,7 +31,7 @@ export function QuestionForm({ form, busy, send }: { form: Form; busy: boolean; 
   return (
     <div className="flex flex-col gap-3" data-form="">
       {form.questions.map(q => (
-        <One key={q.id} q={q} g={of(q)} set={g => setGiven({ ...given, [q.id]: g })} />
+        <One key={q.id} q={q} g={of(q)} set={g => setGiven(new Map(given).set(q.id, g))} />
       ))}
       <Button size="sm" className="self-start" disabled={busy || !ready} onClick={() => send(Object.fromEntries(form.questions.map(q => [q.id, answer(q)])))}>
         {t('ask.send')}

@@ -358,6 +358,18 @@ describe("a model's question (8.4)", () => {
     expect(svc.answers).toEqual([[approvalOf(m).id, { answer: { shade: ['Blue'] } }]])
   })
 
+  it('a question whose id is a name every object has (constructor) is asked and answered as any other (P2-1)', async () => {
+    const a = approvalOf(cardOf('question'))
+    const form = { ...a.form!, questions: a.form!.questions.map(q => ({ ...q, id: 'constructor' })) }
+    await draw(withApproval(cardOf('question'), { ...a, form }))
+    expect(text()).toContain('Which shade?')
+    expect(button('send')!.disabled).toBe(true)
+    await act(async () => card().querySelector<HTMLInputElement>('input[type="radio"]')!.click())
+    expect(button('send')!.disabled).toBe(false)
+    await press('send')
+    expect(svc.answers).toEqual([[a.id, { answer: { constructor: ['Blue'] } }]])
+  })
+
   it("Claude's: positions as ids, one choice or several, a typed answer; settled, what was given", async () => {
     const m = cardOf('choose')
     await draw(m)
