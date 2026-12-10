@@ -30,10 +30,11 @@ function Dot({ look }: { look: Look }) {
 export function StateLine({ m }: { m: Message }) {
   const how = form(m)
   if (how === 'none') return null
-  return <Line m={m} s={m.delivery!} quiet={how === 'quiet'} />
+  return <SaidLine m={m} s={m.delivery!} quiet={how === 'quiet'} />
 }
 
-function Line({ m, s, quiet }: { m: Message; s: Said; quiet: boolean }) {
+/** A delivery's words (section 9), of `m` or of something on it (an answer on its card). */
+export function SaidLine({ m, s, quiet }: { m: Message; s: Said; quiet: boolean }) {
   const { t, lang, waited, when } = useChatText()
   useMinute(timed(s))
   const look = LOOK[s.word]

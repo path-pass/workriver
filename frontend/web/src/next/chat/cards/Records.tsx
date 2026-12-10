@@ -1,0 +1,194 @@
+// The cards that are only shown (page.md 8.1), each by its record's kind, with what the record
+// carries. Text another wrote (a title, a handoff, a note, a finding) goes through the one
+// Markdown renderer (MessageText) or `visible`. Where what happened is only in the service's
+// sentence (an intent ended, a merge, an agent's event, a to-do started) that sentence is the
+// line, its ids drawn as chips.
+import { useContext, type ReactNode } from 'react'
+import { visible } from '@/content/visible'
+import type { Address } from '../../app/address'
+import { go } from '../../app/route'
+import type { Message, RecordKind, Said, TaskDetail } from '../../api/types'
+import { MessageText } from '../Message'
+import { NotHere, RefsContext } from '../refs'
+import { SaidLine } from '../StateLine'
+import { useChatText } from '../text'
+import { CardPlace, type Carded } from './Card'
+
+/** The address of a message `id` in `m`'s place (its thread when it is in one). */
+export function placeOf(m: Message, id: string): Address {
+  const c = m.place.channel
+  const thread = m.place.root ?? undefined
+  return c.kind === 'intent' ? { kind: 'intent', project: m.project, intent: c.id, thread, message: id } : { kind: 'project', project: m.project, thread, message: id }
+}
+
+/** A task's page name (`i14#12`), with the conversation's intent number when it has one. */
+export function useTaskName(task: { no: number }): string {
+  const { intentNo } = useContext(CardPlace)
+  return `${intentNo ?? ''}#${task.no}`
+}
+
+/** An agent by its name in this conversation, or "not here". */
+function AgentName({ id }: { id: string }) {
+  const lookup = useContext(RefsContext)!
+  const a = lookup.agents?.get(id)
+  return a ? <b className="font-mono font-[600] text-ink">{a.name}</b> : <NotHere id={id} />
+}
+
+function Head({ children }: { children: ReactNode }) {
+  return <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-xs text-ink-2">{children}</div>
+}
+
+function Link({ to, children }: { to: Address; children: ReactNode }) {
+  return (
+    <button type="button" className="self-start text-xs text-you-ink underline underline-offset-2" onClick={() => go(to)}>
+      {children}
+    </button>
+  )
+}
+
+export function Shown({ m, kind }: { m: Carded; kind: RecordKind }) {
+  const { t } = useChatText()
+  const r = m.record
+  switch (kind) {
+    case 'task':
+    case 'assigned':
+    case 'delivered':
+    case 'gate_answered':
+      return r.task ? <TaskEvent m={m} kind={kind} task={r.task} /> : <Hidden m={m} />
+    case 'finding':
+      return r.finding ? (
+        <>
+          <Head>
+            <span className="font-mono">{r.finding.level.toUpperCase()}</span>
+            <span>{t('card.finding.head', { no: r.finding.no })}</span>
+            <span>· {t(`card.finding.state.${r.finding.state}`)}</span>
+          </Head>
+          <MessageText m={{ ...m, text: r.finding.text, long: false }} />
+          {r.finding.decided_note !== null && <p className="text-xs whitespace-pre-wrap text-ink-2">{t('card.finding.decided', { note: visible(r.finding.decided_note) })}</p>}
+        </>
+      ) : (
+        <Hidden m={m} />
+      )
+    case 'line':
+    case 'team':
+      return (
+        <>
+          <Head>{t(`card.${kind}`)}</Head>
+          <MessageText m={m} />
+        </>
+      )
+    // One line each, the service's sentence: its ids (the successor, the agent) are chips.
+    case 'intent':
+      return <MessageText m={m} />
+    case 'todo':
+      return (
+        <>
+          <MessageText m={m} />
+          {r.todo && r.todo.intent !== null && <Link to={{ kind: 'intent', project: m.project, intent: r.todo.intent }}>{t('card.openIntent')}</Link>}
+        </>
+      )
+    case 'merge_request':
+    case 'merge_result':
+      return (
+        <>
+          <Head>{t(`card.${kind}`)}</Head>
+          <MessageText m={m} />
+          <Link to={{ kind: 'project', project: m.project, view: 'merges' }}>{t('card.merges')}</Link>
+        </>
+      )
+    case 'agent':
+      return (
+        <>
+          <MessageText m={m} />
+          <Link to={agentAddress(m, r.id)}>{t('card.openAgent')}</Link>
+        </>
+      )
+    case 'delivery_failed':
+      return r.failed ? <Failed m={m} said={r.failed.said} card={r.failed.card} /> : <Hidden m={m} />
+    // Their own cards (gate.tsx, approval.tsx) come with their writes; until then, one line.
+    case 'gate':
+      return <Head>{t('card.gateWaits')}</Head>
+    case 'approval':
+      return <Head>{t('card.asks')}</Head>
+  }
+}
+
+/** A record the reader may not read: its kind's words and its id, "not here". */
+function Hidden({ m }: { m: Carded }) {
+  const { t } = useChatText()
+  return (
+    <Head>
+      <span>{t(`card.kind.${m.record.kind}`)}</span>
+      <NotHere id={m.record.id} />
+    </Head>
+  )
+}
+
+function agentAddress(m: Message, agent: string): Address {
+  const c = m.place.channel
+  return c.kind === 'intent' ? { kind: 'intent', project: m.project, intent: c.id, view: 'agents', agent } : { kind: 'project', project: m.project, view: 'manager' }
+}
+
+/** A task's event: made (a thread's root), assigned, delivered, a gate answered. */
+function TaskEvent({ m, kind, task }: { m: Carded; kind: 'task' | 'assigned' | 'delivered' | 'gate_answered'; task: TaskDetail }) {
+  const { t } = useChatText()
+  const name = useTaskName(task)
+  const title = visible(task.title)
+  switch (kind) {
+    case 'task':
+      return (
+        <Head>
+          <span className="font-mono text-ink">{name}</span>
+          <span>
+            {t(`head.kinds.${task.kind}`)}: <span className="text-ink">{title}</span>
+          </span>
+          <span>· {task.agent === null ? t('card.notAssigned') : <>{t('card.assignedTo')} <AgentName id={task.agent} /></>}</span>
+        </Head>
+      )
+    case 'assigned':
+      return (
+        <Head>
+          <span className="font-mono text-ink">{name}</span>
+          {task.agent === null ? <span>{t('card.notAssigned')}</span> : <span>{t('card.assignedTo')} <AgentName id={task.agent} /></span>}
+        </Head>
+      )
+    case 'delivered':
+      return (
+        <>
+          <Head>
+            <span className="font-mono text-ink">{name}</span>
+            {task.agent !== null && <span>{t('card.deliveredBy')} <AgentName id={task.agent} /></span>}
+            {task.kind === 'review' && task.reviewed_sha !== null && <span className="font-mono">· {task.reviewed_sha.slice(0, 8)}</span>}
+            {task.kind === 'review' && <span>· {t('card.findings', { count: task.findings.length })}</span>}
+          </Head>
+          <MessageText m={m} />
+        </>
+      )
+    case 'gate_answered':
+      return (
+        <>
+          <Head>
+            <span className="font-mono text-ink">{name}</span>
+          </Head>
+          <MessageText m={m} />
+        </>
+      )
+  }
+}
+
+/** Something sent that did not get through (8.1): what it was, how it ended (section 9), and where it is. */
+function Failed({ m, said, card }: { m: Carded; said: Said; card: string | null }) {
+  const { t } = useChatText()
+  const at = said.kind === 'message' ? m.record.id : said.kind === 'answer' ? card : null
+  return (
+    <>
+      <Head>
+        <span>
+          {t(`card.failed.${said.kind}`)} <AgentName id={said.agent} />
+        </span>
+      </Head>
+      <SaidLine m={m} s={said} quiet={m.recipient !== 'human'} />
+      {at !== null && <Link to={placeOf(m, at)}>{t('card.goTo')}</Link>}
+    </>
+  )
+}

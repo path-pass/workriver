@@ -7,6 +7,7 @@ import * as calls from '../api/calls'
 import { useLive } from '../api/useLive'
 import { FailedRead, isNotHere, NotHere, Placeholder } from '../app/frames'
 import type { Agents } from './agents'
+import { CardPlace } from './cards/Card'
 import { Channel, type ChannelOf } from './Channel'
 import { Composer } from './Composer'
 import type { Outboxes } from './outbox'
@@ -32,10 +33,10 @@ export interface Talk {
 export function Conversation({ of, at, head, talk, intentNo, task }: { of: ChannelOf; at?: string; head?: ReactNode; talk: Talk; intentNo?: string; task?: string }) {
   const outbox = talk.outboxes.of(of)
   return (
-    <>
+    <CardPlace.Provider value={{ intentNo }}>
       <Channel key={`${of.root ?? ''}/${at ?? ''}`} of={of} at={at} head={head} agents={talk.agents} outbox={outbox} />
       {talk.open && <Composer key={of.root ?? ''} place={{ ...of, intentNo, task }} agents={talk.agents} outbox={outbox} />}
-    </>
+    </CardPlace.Provider>
   )
 }
 

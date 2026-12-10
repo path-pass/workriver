@@ -1,0 +1,2916 @@
+{
+ "_": "Captured from the service's own tests (wire form, http::wire::message and the routes): the cards of a task's events, of a line, a merge, a team, an intent, a to-do, an agent, a notice, and the five requests the fake harness raises as the Codex and Claude adapters write them (testing::asks).",
+ "threads": {
+  "done": [
+   {
+    "attachments": [],
+    "author": {
+     "kind": "system"
+    },
+    "created_at": "2026-12-10T12:15:42.505Z",
+    "draft": null,
+    "id": "01a25fe1-7ba9-7331-8dce-99abf0dff8d6",
+    "kind": "system",
+    "long": false,
+    "place": {
+     "channel": {
+      "id": "01a25fe1-7b8b-7392-8999-d07b6e3ac55c",
+      "kind": "intent"
+     },
+     "root": null
+    },
+    "pos": 1,
+    "project": "01a25fe1-7b74-73f6-991f-1cf761a95b7b",
+    "recipient": null,
+    "record": {
+     "id": "01a25fe1-7ba8-7473-a31f-ce76e8eeaaf0",
+     "kind": "task",
+     "task": {
+      "after": [],
+      "agent": "01a25fe1-7ba0-7465-aa54-e52ff2be0b31",
+      "asked": {
+       "harness": "codex",
+       "model": null
+      },
+      "blind": false,
+      "cause": null,
+      "delivery": "01a25fe1-7bae-71fb-a3e4-8e07e72cc9a8",
+      "delivery_note": "done",
+      "evidence": [],
+      "findings": [],
+      "id": "01a25fe1-7ba8-7473-a31f-ce76e8eeaaf0",
+      "intent": "01a25fe1-7b8b-7392-8999-d07b6e3ac55c",
+      "kind": "implement",
+      "line": null,
+      "no": 1,
+      "notes": [],
+      "predecessor_dropped": false,
+      "ran_model": null,
+      "result": null,
+      "reviewed_sha": null,
+      "reviews": null,
+      "state": "delivered",
+      "text": "do a task",
+      "thread_root": "01a25fe1-7ba9-7331-8dce-99abf0dff8d6",
+      "title": "a task"
+     }
+    },
+    "replies": 2,
+    "text": "a task"
+   },
+   {
+    "attachments": [],
+    "author": {
+     "agent": "01a25fe1-7b8b-7392-8999-d07c0d70cf64",
+     "kind": "agent"
+    },
+    "created_at": "2026-12-10T12:15:42.507Z",
+    "delivery": {
+     "agent": "01a25fe1-7ba0-7465-aa54-e52ff2be0b31",
+     "beside": {
+      "kind": "place",
+      "place": 1
+     },
+     "kind": "message",
+     "reason": null,
+     "since": "2026-12-10T12:15:42.508Z",
+     "take_back": null,
+     "word": "not_delivered"
+    },
+    "draft": null,
+    "id": "01a25fe1-7bab-747f-bca4-20e34e91c397",
+    "kind": "system",
+    "long": false,
+    "place": {
+     "channel": {
+      "id": "01a25fe1-7b8b-7392-8999-d07b6e3ac55c",
+      "kind": "intent"
+     },
+     "root": "01a25fe1-7ba9-7331-8dce-99abf0dff8d6"
+    },
+    "pos": 2,
+    "project": "01a25fe1-7b74-73f6-991f-1cf761a95b7b",
+    "recipient": "agent:01a25fe1-7ba0-7465-aa54-e52ff2be0b31",
+    "record": {
+     "id": "01a25fe1-7ba8-7473-a31f-ce76e8eeaaf0",
+     "kind": "assigned",
+     "task": {
+      "after": [],
+      "agent": "01a25fe1-7ba0-7465-aa54-e52ff2be0b31",
+      "asked": {
+       "harness": "codex",
+       "model": null
+      },
+      "blind": false,
+      "cause": null,
+      "delivery": "01a25fe1-7bae-71fb-a3e4-8e07e72cc9a8",
+      "delivery_note": "done",
+      "evidence": [],
+      "findings": [],
+      "id": "01a25fe1-7ba8-7473-a31f-ce76e8eeaaf0",
+      "intent": "01a25fe1-7b8b-7392-8999-d07b6e3ac55c",
+      "kind": "implement",
+      "line": null,
+      "no": 1,
+      "notes": [],
+      "predecessor_dropped": false,
+      "ran_model": null,
+      "result": null,
+      "reviewed_sha": null,
+      "reviews": null,
+      "state": "delivered",
+      "text": "do a task",
+      "thread_root": "01a25fe1-7ba9-7331-8dce-99abf0dff8d6",
+      "title": "a task"
+     }
+    },
+    "replies": null,
+    "text": "Assigned to you."
+   },
+   {
+    "attachments": [],
+    "author": {
+     "agent": "01a25fe1-7ba0-7465-aa54-e52ff2be0b31",
+     "kind": "agent"
+    },
+    "created_at": "2026-12-10T12:15:42.510Z",
+    "delivery": {
+     "agent": "01a25fe1-7b8b-7392-8999-d07c0d70cf64",
+     "beside": {
+      "kind": "place",
+      "place": 2
+     },
+     "kind": "message",
+     "reason": null,
+     "since": "2026-12-10T12:15:42.511Z",
+     "take_back": null,
+     "word": "not_delivered"
+    },
+    "draft": null,
+    "id": "01a25fe1-7bae-71fb-a3e4-8e07e72cc9a8",
+    "kind": "system",
+    "long": false,
+    "place": {
+     "channel": {
+      "id": "01a25fe1-7b8b-7392-8999-d07b6e3ac55c",
+      "kind": "intent"
+     },
+     "root": "01a25fe1-7ba9-7331-8dce-99abf0dff8d6"
+    },
+    "pos": 3,
+    "project": "01a25fe1-7b74-73f6-991f-1cf761a95b7b",
+    "recipient": "teamlead",
+    "record": {
+     "id": "01a25fe1-7ba8-7473-a31f-ce76e8eeaaf0",
+     "kind": "delivered",
+     "task": {
+      "after": [],
+      "agent": "01a25fe1-7ba0-7465-aa54-e52ff2be0b31",
+      "asked": {
+       "harness": "codex",
+       "model": null
+      },
+      "blind": false,
+      "cause": null,
+      "delivery": "01a25fe1-7bae-71fb-a3e4-8e07e72cc9a8",
+      "delivery_note": "done",
+      "evidence": [],
+      "findings": [],
+      "id": "01a25fe1-7ba8-7473-a31f-ce76e8eeaaf0",
+      "intent": "01a25fe1-7b8b-7392-8999-d07b6e3ac55c",
+      "kind": "implement",
+      "line": null,
+      "no": 1,
+      "notes": [],
+      "predecessor_dropped": false,
+      "ran_model": null,
+      "result": null,
+      "reviewed_sha": null,
+      "reviews": null,
+      "state": "delivered",
+      "text": "do a task",
+      "thread_root": "01a25fe1-7ba9-7331-8dce-99abf0dff8d6",
+      "title": "a task"
+     }
+    },
+    "replies": null,
+    "text": "done"
+   }
+  ],
+  "review": [
+   {
+    "attachments": [],
+    "author": {
+     "kind": "system"
+    },
+    "created_at": "2026-12-10T12:15:42.512Z",
+    "draft": null,
+    "id": "01a25fe1-7bb0-7592-9fa7-45db5069c139",
+    "kind": "system",
+    "long": false,
+    "place": {
+     "channel": {
+      "id": "01a25fe1-7b8b-7392-8999-d07b6e3ac55c",
+      "kind": "intent"
+     },
+     "root": null
+    },
+    "pos": 4,
+    "project": "01a25fe1-7b74-73f6-991f-1cf761a95b7b",
+    "recipient": null,
+    "record": {
+     "id": "01a25fe1-7baf-77a6-ba0e-45d330f2b38b",
+     "kind": "task",
+     "task": {
+      "after": [],
+      "agent": "01a25fe1-7ba0-7465-aa54-e52ff2be0b31",
+      "asked": {
+       "harness": "codex",
+       "model": null
+      },
+      "blind": false,
+      "cause": null,
+      "delivery": "01a25fe1-7bb4-712b-9c54-c862e3aa3acf",
+      "delivery_note": "seen",
+      "evidence": [],
+      "findings": [
+       {
+        "decided_note": null,
+        "fix_task": null,
+        "id": "01a25fe1-7bb5-70a7-b913-ae685a2ba2a3",
+        "level": "p1",
+        "no": 1,
+        "state": "open",
+        "task": "01a25fe1-7baf-77a6-ba0e-45d330f2b38b",
+        "text": "it breaks"
+       }
+      ],
+      "id": "01a25fe1-7baf-77a6-ba0e-45d330f2b38b",
+      "intent": "01a25fe1-7b8b-7392-8999-d07b6e3ac55c",
+      "kind": "review",
+      "line": null,
+      "no": 2,
+      "notes": [],
+      "predecessor_dropped": false,
+      "ran_model": null,
+      "result": null,
+      "reviewed_sha": "a1b2c3d4e5",
+      "reviews": null,
+      "state": "delivered",
+      "text": "do a task",
+      "thread_root": "01a25fe1-7bb0-7592-9fa7-45db5069c139",
+      "title": "a task"
+     }
+    },
+    "replies": 3,
+    "text": "a task"
+   },
+   {
+    "attachments": [],
+    "author": {
+     "agent": "01a25fe1-7b8b-7392-8999-d07c0d70cf64",
+     "kind": "agent"
+    },
+    "created_at": "2026-12-10T12:15:42.514Z",
+    "delivery": {
+     "agent": "01a25fe1-7ba0-7465-aa54-e52ff2be0b31",
+     "beside": {
+      "kind": "place",
+      "place": 2
+     },
+     "kind": "message",
+     "reason": null,
+     "since": "2026-12-10T12:15:42.514Z",
+     "take_back": null,
+     "word": "not_delivered"
+    },
+    "draft": null,
+    "id": "01a25fe1-7bb1-7280-9356-ff7ad8929345",
+    "kind": "system",
+    "long": false,
+    "place": {
+     "channel": {
+      "id": "01a25fe1-7b8b-7392-8999-d07b6e3ac55c",
+      "kind": "intent"
+     },
+     "root": "01a25fe1-7bb0-7592-9fa7-45db5069c139"
+    },
+    "pos": 5,
+    "project": "01a25fe1-7b74-73f6-991f-1cf761a95b7b",
+    "recipient": "agent:01a25fe1-7ba0-7465-aa54-e52ff2be0b31",
+    "record": {
+     "id": "01a25fe1-7baf-77a6-ba0e-45d330f2b38b",
+     "kind": "assigned",
+     "task": {
+      "after": [],
+      "agent": "01a25fe1-7ba0-7465-aa54-e52ff2be0b31",
+      "asked": {
+       "harness": "codex",
+       "model": null
+      },
+      "blind": false,
+      "cause": null,
+      "delivery": "01a25fe1-7bb4-712b-9c54-c862e3aa3acf",
+      "delivery_note": "seen",
+      "evidence": [],
+      "findings": [
+       {
+        "decided_note": null,
+        "fix_task": null,
+        "id": "01a25fe1-7bb5-70a7-b913-ae685a2ba2a3",
+        "level": "p1",
+        "no": 1,
+        "state": "open",
+        "task": "01a25fe1-7baf-77a6-ba0e-45d330f2b38b",
+        "text": "it breaks"
+       }
+      ],
+      "id": "01a25fe1-7baf-77a6-ba0e-45d330f2b38b",
+      "intent": "01a25fe1-7b8b-7392-8999-d07b6e3ac55c",
+      "kind": "review",
+      "line": null,
+      "no": 2,
+      "notes": [],
+      "predecessor_dropped": false,
+      "ran_model": null,
+      "result": null,
+      "reviewed_sha": "a1b2c3d4e5",
+      "reviews": null,
+      "state": "delivered",
+      "text": "do a task",
+      "thread_root": "01a25fe1-7bb0-7592-9fa7-45db5069c139",
+      "title": "a task"
+     }
+    },
+    "replies": null,
+    "text": "Assigned to you."
+   },
+   {
+    "attachments": [],
+    "author": {
+     "agent": "01a25fe1-7ba0-7465-aa54-e52ff2be0b31",
+     "kind": "agent"
+    },
+    "created_at": "2026-12-10T12:15:42.516Z",
+    "delivery": {
+     "agent": "01a25fe1-7b8b-7392-8999-d07c0d70cf64",
+     "beside": {
+      "kind": "place",
+      "place": 3
+     },
+     "kind": "message",
+     "reason": null,
+     "since": "2026-12-10T12:15:42.517Z",
+     "take_back": null,
+     "word": "not_delivered"
+    },
+    "draft": null,
+    "id": "01a25fe1-7bb4-712b-9c54-c862e3aa3acf",
+    "kind": "system",
+    "long": false,
+    "place": {
+     "channel": {
+      "id": "01a25fe1-7b8b-7392-8999-d07b6e3ac55c",
+      "kind": "intent"
+     },
+     "root": "01a25fe1-7bb0-7592-9fa7-45db5069c139"
+    },
+    "pos": 6,
+    "project": "01a25fe1-7b74-73f6-991f-1cf761a95b7b",
+    "recipient": "teamlead",
+    "record": {
+     "id": "01a25fe1-7baf-77a6-ba0e-45d330f2b38b",
+     "kind": "delivered",
+     "task": {
+      "after": [],
+      "agent": "01a25fe1-7ba0-7465-aa54-e52ff2be0b31",
+      "asked": {
+       "harness": "codex",
+       "model": null
+      },
+      "blind": false,
+      "cause": null,
+      "delivery": "01a25fe1-7bb4-712b-9c54-c862e3aa3acf",
+      "delivery_note": "seen",
+      "evidence": [],
+      "findings": [
+       {
+        "decided_note": null,
+        "fix_task": null,
+        "id": "01a25fe1-7bb5-70a7-b913-ae685a2ba2a3",
+        "level": "p1",
+        "no": 1,
+        "state": "open",
+        "task": "01a25fe1-7baf-77a6-ba0e-45d330f2b38b",
+        "text": "it breaks"
+       }
+      ],
+      "id": "01a25fe1-7baf-77a6-ba0e-45d330f2b38b",
+      "intent": "01a25fe1-7b8b-7392-8999-d07b6e3ac55c",
+      "kind": "review",
+      "line": null,
+      "no": 2,
+      "notes": [],
+      "predecessor_dropped": false,
+      "ran_model": null,
+      "result": null,
+      "reviewed_sha": "a1b2c3d4e5",
+      "reviews": null,
+      "state": "delivered",
+      "text": "do a task",
+      "thread_root": "01a25fe1-7bb0-7592-9fa7-45db5069c139",
+      "title": "a task"
+     }
+    },
+    "replies": null,
+    "text": "seen"
+   },
+   {
+    "attachments": [],
+    "author": {
+     "agent": "01a25fe1-7ba0-7465-aa54-e52ff2be0b31",
+     "kind": "agent"
+    },
+    "created_at": "2026-12-10T12:15:42.517Z",
+    "draft": null,
+    "id": "01a25fe1-7bb5-70a7-b913-ae691b023bd5",
+    "kind": "system",
+    "long": false,
+    "place": {
+     "channel": {
+      "id": "01a25fe1-7b8b-7392-8999-d07b6e3ac55c",
+      "kind": "intent"
+     },
+     "root": "01a25fe1-7bb0-7592-9fa7-45db5069c139"
+    },
+    "pos": 7,
+    "project": "01a25fe1-7b74-73f6-991f-1cf761a95b7b",
+    "recipient": null,
+    "record": {
+     "finding": {
+      "decided_note": null,
+      "fix_task": null,
+      "id": "01a25fe1-7bb5-70a7-b913-ae685a2ba2a3",
+      "level": "p1",
+      "no": 1,
+      "state": "open",
+      "task": "01a25fe1-7baf-77a6-ba0e-45d330f2b38b",
+      "text": "it breaks"
+     },
+     "id": "01a25fe1-7bb5-70a7-b913-ae685a2ba2a3",
+     "kind": "finding"
+    },
+    "replies": null,
+    "text": "it breaks"
+   }
+  ],
+  "gate": [
+   {
+    "attachments": [],
+    "author": {
+     "kind": "system"
+    },
+    "created_at": "2026-12-10T12:15:42.518Z",
+    "draft": null,
+    "id": "01a25fe1-7bb6-7563-976d-b0ec72eb4db1",
+    "kind": "system",
+    "long": false,
+    "place": {
+     "channel": {
+      "id": "01a25fe1-7b8b-7392-8999-d07b6e3ac55c",
+      "kind": "intent"
+     },
+     "root": null
+    },
+    "pos": 8,
+    "project": "01a25fe1-7b74-73f6-991f-1cf761a95b7b",
+    "recipient": null,
+    "record": {
+     "id": "01a25fe1-7bb6-7563-976d-b0ebea141fad",
+     "kind": "task",
+     "task": {
+      "after": [],
+      "agent": null,
+      "answers": [
+       {
+        "id": "01a25fe1-7bb8-715c-a8ae-a3e04e20a820",
+        "progress": "confirmed",
+        "reason": null,
+        "result": "fail",
+        "task": "01a25fe1-7bb6-7563-976d-b0ebea141fad",
+        "text": "the page is blank",
+        "word": "took_effect"
+       }
+      ],
+      "asked": null,
+      "blind": false,
+      "cause": null,
+      "delivery": null,
+      "delivery_note": null,
+      "evidence": [],
+      "findings": [],
+      "id": "01a25fe1-7bb6-7563-976d-b0ebea141fad",
+      "intent": "01a25fe1-7b8b-7392-8999-d07b6e3ac55c",
+      "kind": "gate",
+      "line": null,
+      "no": 3,
+      "notes": [],
+      "predecessor_dropped": false,
+      "ran_model": null,
+      "result": "fail",
+      "reviewed_sha": null,
+      "reviews": null,
+      "state": "answered",
+      "text": "do a task",
+      "thread_root": "01a25fe1-7bb6-7563-976d-b0ec72eb4db1",
+      "title": "a task"
+     }
+    },
+    "replies": 2,
+    "text": "a task"
+   },
+   {
+    "attachments": [],
+    "author": {
+     "kind": "system"
+    },
+    "created_at": "2026-12-10T12:15:42.520Z",
+    "draft": null,
+    "id": "01a25fe1-7bb8-715c-a8ae-a3df7136caa4",
+    "kind": "system",
+    "long": false,
+    "place": {
+     "channel": {
+      "id": "01a25fe1-7b8b-7392-8999-d07b6e3ac55c",
+      "kind": "intent"
+     },
+     "root": "01a25fe1-7bb6-7563-976d-b0ec72eb4db1"
+    },
+    "pos": 9,
+    "project": "01a25fe1-7b74-73f6-991f-1cf761a95b7b",
+    "recipient": "human",
+    "record": {
+     "id": "01a25fe1-7bb6-7563-976d-b0ebea141fad",
+     "kind": "gate",
+     "task": {
+      "after": [],
+      "agent": null,
+      "answers": [
+       {
+        "id": "01a25fe1-7bb8-715c-a8ae-a3e04e20a820",
+        "progress": "confirmed",
+        "reason": null,
+        "result": "fail",
+        "task": "01a25fe1-7bb6-7563-976d-b0ebea141fad",
+        "text": "the page is blank",
+        "word": "took_effect"
+       }
+      ],
+      "asked": null,
+      "blind": false,
+      "cause": null,
+      "delivery": null,
+      "delivery_note": null,
+      "evidence": [],
+      "findings": [],
+      "id": "01a25fe1-7bb6-7563-976d-b0ebea141fad",
+      "intent": "01a25fe1-7b8b-7392-8999-d07b6e3ac55c",
+      "kind": "gate",
+      "line": null,
+      "no": 3,
+      "notes": [],
+      "predecessor_dropped": false,
+      "ran_model": null,
+      "result": "fail",
+      "reviewed_sha": null,
+      "reviews": null,
+      "state": "answered",
+      "text": "do a task",
+      "thread_root": "01a25fe1-7bb6-7563-976d-b0ec72eb4db1",
+      "title": "a task"
+     }
+    },
+    "replies": null,
+    "text": "A gate waits for you."
+   },
+   {
+    "attachments": [],
+    "author": {
+     "kind": "system"
+    },
+    "created_at": "2026-12-10T12:15:42.521Z",
+    "delivery": {
+     "agent": "01a25fe1-7b8b-7392-8999-d07c0d70cf64",
+     "beside": {
+      "kind": "place",
+      "place": 1
+     },
+     "kind": "message",
+     "reason": null,
+     "since": "2026-12-10T12:15:42.521Z",
+     "take_back": null,
+     "word": "not_delivered"
+    },
+    "draft": null,
+    "id": "01a25fe1-7bb9-72a4-b77e-94e5bca816d8",
+    "kind": "system",
+    "long": false,
+    "place": {
+     "channel": {
+      "id": "01a25fe1-7b8b-7392-8999-d07b6e3ac55c",
+      "kind": "intent"
+     },
+     "root": "01a25fe1-7bb6-7563-976d-b0ec72eb4db1"
+    },
+    "pos": 10,
+    "project": "01a25fe1-7b74-73f6-991f-1cf761a95b7b",
+    "recipient": "teamlead",
+    "record": {
+     "id": "01a25fe1-7bb6-7563-976d-b0ebea141fad",
+     "kind": "gate_answered",
+     "task": {
+      "after": [],
+      "agent": null,
+      "answers": [
+       {
+        "id": "01a25fe1-7bb8-715c-a8ae-a3e04e20a820",
+        "progress": "confirmed",
+        "reason": null,
+        "result": "fail",
+        "task": "01a25fe1-7bb6-7563-976d-b0ebea141fad",
+        "text": "the page is blank",
+        "word": "took_effect"
+       }
+      ],
+      "asked": null,
+      "blind": false,
+      "cause": null,
+      "delivery": null,
+      "delivery_note": null,
+      "evidence": [],
+      "findings": [],
+      "id": "01a25fe1-7bb6-7563-976d-b0ebea141fad",
+      "intent": "01a25fe1-7b8b-7392-8999-d07b6e3ac55c",
+      "kind": "gate",
+      "line": null,
+      "no": 3,
+      "notes": [],
+      "predecessor_dropped": false,
+      "ran_model": null,
+      "result": "fail",
+      "reviewed_sha": null,
+      "reviews": null,
+      "state": "answered",
+      "text": "do a task",
+      "thread_root": "01a25fe1-7bb6-7563-976d-b0ec72eb4db1",
+      "title": "a task"
+     }
+    },
+    "replies": null,
+    "text": "The user answered the gate: fail.\n\nthe page is blank"
+   }
+  ],
+  "waits": [
+   {
+    "attachments": [],
+    "author": {
+     "kind": "system"
+    },
+    "created_at": "2026-12-10T12:15:42.522Z",
+    "draft": null,
+    "id": "01a25fe1-7bba-7142-b4aa-f77150e9a355",
+    "kind": "system",
+    "long": false,
+    "place": {
+     "channel": {
+      "id": "01a25fe1-7b8b-7392-8999-d07b6e3ac55c",
+      "kind": "intent"
+     },
+     "root": null
+    },
+    "pos": 11,
+    "project": "01a25fe1-7b74-73f6-991f-1cf761a95b7b",
+    "recipient": null,
+    "record": {
+     "id": "01a25fe1-7bba-7142-b4aa-f770ae5a0f47",
+     "kind": "task",
+     "task": {
+      "after": [],
+      "agent": null,
+      "answers": [],
+      "asked": null,
+      "blind": false,
+      "cause": null,
+      "delivery": null,
+      "delivery_note": null,
+      "evidence": [],
+      "findings": [],
+      "id": "01a25fe1-7bba-7142-b4aa-f770ae5a0f47",
+      "intent": "01a25fe1-7b8b-7392-8999-d07b6e3ac55c",
+      "kind": "gate",
+      "line": null,
+      "no": 4,
+      "notes": [],
+      "predecessor_dropped": false,
+      "ran_model": null,
+      "result": null,
+      "reviewed_sha": null,
+      "reviews": null,
+      "state": "waiting",
+      "text": "do a task",
+      "thread_root": "01a25fe1-7bba-7142-b4aa-f77150e9a355",
+      "title": "a task"
+     }
+    },
+    "replies": 1,
+    "text": "a task"
+   },
+   {
+    "attachments": [],
+    "author": {
+     "kind": "system"
+    },
+    "created_at": "2026-12-10T12:15:42.524Z",
+    "draft": null,
+    "id": "01a25fe1-7bbc-70fd-8cf7-c15ee024ef2d",
+    "kind": "system",
+    "long": false,
+    "place": {
+     "channel": {
+      "id": "01a25fe1-7b8b-7392-8999-d07b6e3ac55c",
+      "kind": "intent"
+     },
+     "root": "01a25fe1-7bba-7142-b4aa-f77150e9a355"
+    },
+    "pos": 12,
+    "project": "01a25fe1-7b74-73f6-991f-1cf761a95b7b",
+    "recipient": "human",
+    "record": {
+     "id": "01a25fe1-7bba-7142-b4aa-f770ae5a0f47",
+     "kind": "gate",
+     "task": {
+      "after": [],
+      "agent": null,
+      "answers": [],
+      "asked": null,
+      "blind": false,
+      "cause": null,
+      "delivery": null,
+      "delivery_note": null,
+      "evidence": [],
+      "findings": [],
+      "id": "01a25fe1-7bba-7142-b4aa-f770ae5a0f47",
+      "intent": "01a25fe1-7b8b-7392-8999-d07b6e3ac55c",
+      "kind": "gate",
+      "line": null,
+      "no": 4,
+      "notes": [],
+      "predecessor_dropped": false,
+      "ran_model": null,
+      "result": null,
+      "reviewed_sha": null,
+      "reviews": null,
+      "state": "waiting",
+      "text": "do a task",
+      "thread_root": "01a25fe1-7bba-7142-b4aa-f77150e9a355",
+      "title": "a task"
+     }
+    },
+    "replies": null,
+    "text": "A gate waits for you."
+   }
+  ],
+  "second": [
+   {
+    "attachments": [],
+    "author": {
+     "agent": "01a25fe1-7be6-769a-9552-a45e12d4a448",
+     "kind": "agent"
+    },
+    "created_at": "2026-12-10T12:15:42.583Z",
+    "delivery": {
+     "agent": "01a25fe1-7b75-76d7-897b-761450f59772",
+     "beside": {
+      "kind": "place",
+      "place": 1
+     },
+     "kind": "message",
+     "reason": null,
+     "since": "2026-12-10T12:15:42.584Z",
+     "take_back": null,
+     "word": "not_delivered"
+    },
+    "draft": null,
+    "id": "01a25fe1-7bf7-7133-91ac-92d324f352d1",
+    "kind": "system",
+    "long": false,
+    "place": {
+     "channel": {
+      "id": "01a25fe1-7be5-71f5-9760-714f761b52b8",
+      "kind": "intent"
+     },
+     "root": null
+    },
+    "pos": 1,
+    "project": "01a25fe1-7b74-73f6-991f-1cf761a95b7b",
+    "recipient": "manager",
+    "record": {
+     "id": "01a25fe1-7bf6-7603-a839-8d51e7d8a6b5",
+     "kind": "line"
+    },
+    "replies": 0,
+    "text": "the line's handoff"
+   },
+   {
+    "attachments": [],
+    "author": {
+     "agent": "01a25fe1-7be6-769a-9552-a45e12d4a448",
+     "kind": "agent"
+    },
+    "created_at": "2026-12-10T12:15:42.585Z",
+    "delivery": {
+     "agent": "01a25fe1-7b75-76d7-897b-761450f59772",
+     "beside": {
+      "kind": "place",
+      "place": 2
+     },
+     "kind": "message",
+     "reason": null,
+     "since": "2026-12-10T12:15:42.586Z",
+     "take_back": null,
+     "word": "not_delivered"
+    },
+    "draft": null,
+    "id": "01a25fe1-7bf9-742c-9e87-cc2c02f4fa77",
+    "kind": "system",
+    "long": false,
+    "place": {
+     "channel": {
+      "id": "01a25fe1-7be5-71f5-9760-714f761b52b8",
+      "kind": "intent"
+     },
+     "root": null
+    },
+    "pos": 2,
+    "project": "01a25fe1-7b74-73f6-991f-1cf761a95b7b",
+    "recipient": "manager",
+    "record": {
+     "id": "01a25fe1-7bf9-742c-9e87-cc2bacd91e0a",
+     "kind": "merge_request"
+    },
+    "replies": 0,
+    "text": "Merge request: branch feat/x at aaa111."
+   },
+   {
+    "attachments": [],
+    "author": {
+     "agent": "01a25fe1-7be6-769a-9552-a45e12d4a448",
+     "kind": "agent"
+    },
+    "created_at": "2026-12-10T12:15:42.587Z",
+    "delivery": {
+     "agent": "01a25fe1-7b75-76d7-897b-761450f59772",
+     "beside": {
+      "kind": "place",
+      "place": 3
+     },
+     "kind": "message",
+     "reason": null,
+     "since": "2026-12-10T12:15:42.588Z",
+     "take_back": null,
+     "word": "not_delivered"
+    },
+    "draft": null,
+    "id": "01a25fe1-7bfb-7231-b053-cabaef2ea77b",
+    "kind": "system",
+    "long": false,
+    "place": {
+     "channel": {
+      "id": "01a25fe1-7be5-71f5-9760-714f761b52b8",
+      "kind": "intent"
+     },
+     "root": null
+    },
+    "pos": 3,
+    "project": "01a25fe1-7b74-73f6-991f-1cf761a95b7b",
+    "recipient": "manager",
+    "record": {
+     "id": "01a25fe1-7bf9-742c-9e87-cc2bacd91e0a",
+     "kind": "merge_result"
+    },
+    "replies": 0,
+    "text": "Merged branch feat/x as bbb222."
+   },
+   {
+    "attachments": [],
+    "author": {
+     "agent": "01a25fe1-7be6-769a-9552-a45e12d4a448",
+     "kind": "agent"
+    },
+    "created_at": "2026-12-10T12:15:42.590Z",
+    "delivery": {
+     "agent": "01a25fe1-7b75-76d7-897b-761450f59772",
+     "beside": {
+      "kind": "place",
+      "place": 4
+     },
+     "kind": "message",
+     "reason": null,
+     "since": "2026-12-10T12:15:42.590Z",
+     "take_back": null,
+     "word": "not_delivered"
+    },
+    "draft": null,
+    "id": "01a25fe1-7bfe-7466-9d95-6d39ac5ab69a",
+    "kind": "system",
+    "long": false,
+    "place": {
+     "channel": {
+      "id": "01a25fe1-7be5-71f5-9760-714f761b52b8",
+      "kind": "intent"
+     },
+     "root": null
+    },
+    "pos": 4,
+    "project": "01a25fe1-7b74-73f6-991f-1cf761a95b7b",
+    "recipient": "manager",
+    "record": {
+     "id": "01a25fe1-7be8-758e-ba39-87462bf0629d",
+     "kind": "team"
+    },
+    "replies": 0,
+    "text": "the team's handoff"
+   }
+  ],
+  "third": [
+   {
+    "attachments": [],
+    "author": {
+     "agent": "01a25fe1-7b75-76d7-897b-761450f59772",
+     "kind": "agent"
+    },
+    "created_at": "2026-12-10T12:15:42.618Z",
+    "delivery": {
+     "agent": "01a25fe1-7c07-70cf-ba24-4493ad5b613b",
+     "beside": {
+      "kind": "place",
+      "place": 1
+     },
+     "kind": "message",
+     "reason": null,
+     "since": "2026-12-10T12:15:42.619Z",
+     "take_back": null,
+     "word": "not_delivered"
+    },
+    "draft": null,
+    "id": "01a25fe1-7c1a-768e-a341-5ef0cc65ebe3",
+    "kind": "system",
+    "long": false,
+    "place": {
+     "channel": {
+      "id": "01a25fe1-7c06-7411-9c3a-349ebf15c061",
+      "kind": "intent"
+     },
+     "root": null
+    },
+    "pos": 1,
+    "project": "01a25fe1-7b74-73f6-991f-1cf761a95b7b",
+    "recipient": "teamlead",
+    "record": {
+     "id": "01a25fe1-7c06-7411-9c3a-349ebf15c061",
+     "kind": "intent"
+    },
+    "replies": 0,
+    "text": "The intent is abandoned."
+   }
+  ],
+  "failed": [
+   {
+    "attachments": [],
+    "author": {
+     "kind": "user"
+    },
+    "created_at": "2026-12-10T12:21:10.495Z",
+    "delivery": {
+     "agent": "01a25fe6-7cd4-722f-9371-0794ee21e6c3",
+     "beside": null,
+     "kind": "message",
+     "reason": "refused",
+     "since": null,
+     "take_back": null,
+     "word": "did_not_take_effect"
+    },
+    "draft": null,
+    "id": "01a25fe6-7cdf-7486-9e56-8a55e2da1bc4",
+    "kind": "text",
+    "long": false,
+    "place": {
+     "channel": {
+      "id": "01a25fe6-7cc3-75d9-a940-2acb3fbfb60e",
+      "kind": "intent"
+     },
+     "root": null
+    },
+    "pos": 1,
+    "project": "01a25fe6-7cba-75c5-98bd-83847f8e970b",
+    "recipient": "agent:01a25fe6-7cd4-722f-9371-0794ee21e6c3",
+    "record": null,
+    "replies": 0,
+    "text": "a message"
+   },
+   {
+    "attachments": [],
+    "author": {
+     "kind": "system"
+    },
+    "created_at": "2026-12-10T12:21:10.497Z",
+    "draft": null,
+    "id": "01a25fe6-7ce1-778e-bee2-86a80fcd3b93",
+    "kind": "system",
+    "long": false,
+    "place": {
+     "channel": {
+      "id": "01a25fe6-7cc3-75d9-a940-2acb3fbfb60e",
+      "kind": "intent"
+     },
+     "root": null
+    },
+    "pos": 2,
+    "project": "01a25fe6-7cba-75c5-98bd-83847f8e970b",
+    "recipient": "human",
+    "record": {
+     "failed": {
+      "card": null,
+      "said": {
+       "agent": "01a25fe6-7cd4-722f-9371-0794ee21e6c3",
+       "beside": null,
+       "kind": "message",
+       "reason": "refused",
+       "since": null,
+       "take_back": null,
+       "word": "did_not_take_effect"
+      }
+     },
+     "id": "01a25fe6-7cdf-7486-9e56-8a55e2da1bc4",
+     "kind": "delivery_failed"
+    },
+    "replies": 0,
+    "text": "Your message 01a25fe6-7cdf-7486-9e56-8a55e2da1bc4 did not take effect: refused."
+   },
+   {
+    "attachments": [],
+    "author": {
+     "kind": "system"
+    },
+    "created_at": "2026-12-10T12:21:10.498Z",
+    "draft": null,
+    "id": "01a25fe6-7ce2-73a9-a952-ab9b8f23fbe6",
+    "kind": "system",
+    "long": false,
+    "place": {
+     "channel": {
+      "id": "01a25fe6-7cc3-75d9-a940-2acb3fbfb60e",
+      "kind": "intent"
+     },
+     "root": null
+    },
+    "pos": 3,
+    "project": "01a25fe6-7cba-75c5-98bd-83847f8e970b",
+    "recipient": "human",
+    "record": {
+     "failed": {
+      "card": null,
+      "said": {
+       "agent": "01a25fe6-7cd4-722f-9371-0794ee21e6c3",
+       "beside": null,
+       "kind": "stop",
+       "reason": "turn_ended",
+       "since": null,
+       "take_back": null,
+       "word": "not_delivered_ended"
+      }
+     },
+     "id": "01a25fe6-7ce2-73a9-a952-ab9a08f2e4cd",
+     "kind": "delivery_failed"
+    },
+    "replies": 0,
+    "text": "Your stop 01a25fe6-7ce2-73a9-a952-ab9a08f2e4cd was not delivered: turn ended."
+   },
+   {
+    "attachments": [],
+    "author": {
+     "kind": "system"
+    },
+    "created_at": "2026-12-10T12:21:10.500Z",
+    "draft": null,
+    "id": "01a25fe6-7ce3-70e2-9fe6-8236a2c93a78",
+    "kind": "system",
+    "long": false,
+    "place": {
+     "channel": {
+      "id": "01a25fe6-7cc3-75d9-a940-2acb3fbfb60e",
+      "kind": "intent"
+     },
+     "root": null
+    },
+    "pos": 4,
+    "project": "01a25fe6-7cba-75c5-98bd-83847f8e970b",
+    "recipient": "human",
+    "record": {
+     "approval": {
+      "agent": "01a25fe6-7cd4-722f-9371-0794ee21e6c3",
+      "answers": [
+       {
+        "delivery": {
+         "reason": "request_ended",
+         "state": "not_done"
+        },
+        "id": "01a25fe6-7d18-7143-b3af-a10104242a5c",
+        "option": "accept",
+        "said": {
+         "agent": "01a25fe6-7cd4-722f-9371-0794ee21e6c3",
+         "beside": null,
+         "kind": "answer",
+         "reason": "request_ended",
+         "since": null,
+         "take_back": null,
+         "word": "not_delivered_ended"
+        }
+       }
+      ],
+      "card": "01a25fe6-7ce3-70e2-9fe6-8236a2c93a78",
+      "generation": 1,
+      "id": "01a25fe6-7ce3-70e2-9fe6-823528959ba2",
+      "kind": "command",
+      "options": [
+       {
+        "id": "accept",
+        "label": null
+       },
+       {
+        "id": "decline",
+        "label": null
+       }
+      ],
+      "request": 9,
+      "settled_how": null,
+      "source": null,
+      "state": "pending",
+      "summary": "run request 9",
+      "turn": 1,
+      "why": null,
+      "why_kind": null
+     },
+     "id": "01a25fe6-7ce3-70e2-9fe6-823528959ba2",
+     "kind": "approval"
+    },
+    "replies": 0,
+    "text": "Waiting for your answer: run request 9"
+   },
+   {
+    "attachments": [],
+    "author": {
+     "kind": "system"
+    },
+    "created_at": "2026-12-10T12:21:10.553Z",
+    "draft": null,
+    "id": "01a25fe6-7d19-7591-ae8e-92d2e00bd51c",
+    "kind": "system",
+    "long": false,
+    "place": {
+     "channel": {
+      "id": "01a25fe6-7cc3-75d9-a940-2acb3fbfb60e",
+      "kind": "intent"
+     },
+     "root": null
+    },
+    "pos": 5,
+    "project": "01a25fe6-7cba-75c5-98bd-83847f8e970b",
+    "recipient": "human",
+    "record": {
+     "failed": {
+      "card": "01a25fe6-7ce3-70e2-9fe6-8236a2c93a78",
+      "said": {
+       "agent": "01a25fe6-7cd4-722f-9371-0794ee21e6c3",
+       "beside": null,
+       "kind": "answer",
+       "reason": "request_ended",
+       "since": null,
+       "take_back": null,
+       "word": "not_delivered_ended"
+      }
+     },
+     "id": "01a25fe6-7d18-7143-b3af-a10104242a5c",
+     "kind": "delivery_failed"
+    },
+    "replies": 0,
+    "text": "Your answer 01a25fe6-7d18-7143-b3af-a10104242a5c was not delivered: request ended."
+   }
+  ]
+ },
+ "asks": {
+  "file": {
+   "card": {
+    "attachments": [],
+    "author": {
+     "kind": "system"
+    },
+    "created_at": "2026-12-10T12:20:39.531Z",
+    "draft": null,
+    "id": "01a25fe6-03eb-7457-8852-a07fbb7b25c8",
+    "kind": "system",
+    "long": false,
+    "place": {
+     "channel": {
+      "id": "01a25fe5-d9a7-745c-bf38-7adc1336781a",
+      "kind": "intent"
+     },
+     "root": null
+    },
+    "pos": 15,
+    "project": "01a25fe5-d992-7657-965d-e901172f01a6",
+    "recipient": "human",
+    "record": {
+     "approval": {
+      "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+      "answers": [],
+      "card": "01a25fe6-03eb-7457-8852-a07fbb7b25c8",
+      "generation": 2,
+      "id": "01a25fe6-03ea-740f-abf8-ddb665f581ed",
+      "kind": "file",
+      "options": [
+       {
+        "id": "accept",
+        "label": null
+       },
+       {
+        "id": "accept_session",
+        "label": null
+       },
+       {
+        "id": "decline",
+        "label": null
+       },
+       {
+        "id": "cancel",
+        "label": null
+       }
+      ],
+      "request": 41,
+      "settled_how": null,
+      "source": null,
+      "state": "pending",
+      "summary": "write approved.txt",
+      "turn": 5,
+      "why": "write approved.txt",
+      "why_kind": null
+     },
+     "id": "01a25fe6-03ea-740f-abf8-ddb665f581ed",
+     "kind": "approval"
+    },
+    "replies": null,
+    "text": "Waiting for your answer: write approved.txt"
+   },
+   "request": {
+    "item": {
+     "at": "2026-12-10T12:20:39.459Z",
+     "body": {
+      "diff": "--- /dev/null\n+++ b/approved.txt\n@@ -0,0 +1,1 @@\n+approved\n",
+      "item": "call_file",
+      "phase": "started",
+      "title": "approved.txt",
+      "tool": "file"
+     },
+     "generation": 2,
+     "seq": 40,
+     "turn": 5
+    },
+    "request": {
+     "approval": "01a25fe6-03ea-740f-abf8-ddb665f581ed",
+     "at": "2026-12-10T12:20:39.460Z",
+     "body": {
+      "form": null,
+      "item": "call_file",
+      "kind": "file",
+      "native": {
+       "id": 105,
+       "method": "item/fileChange/requestApproval",
+       "params": {
+        "itemId": "call_file",
+        "reason": "write approved.txt",
+        "startedAtMs": 1,
+        "threadId": "th1",
+        "turnId": "h5"
+       }
+      },
+      "options": [
+       {
+        "id": "accept",
+        "label": null,
+        "payload": "accept"
+       },
+       {
+        "id": "accept_session",
+        "label": null,
+        "payload": "acceptForSession"
+       },
+       {
+        "id": "decline",
+        "label": null,
+        "payload": "decline"
+       },
+       {
+        "id": "cancel",
+        "label": null,
+        "payload": "cancel"
+       }
+      ],
+      "request": 41,
+      "source": null,
+      "summary": "write approved.txt",
+      "why": "write approved.txt",
+      "why_kind": null
+     },
+     "generation": 2,
+     "seq": 41,
+     "turn": 5
+    }
+   },
+   "answered": {
+    "answer": "01a25fe6-047c-7652-93c4-9b744768f67e",
+    "approval": {
+     "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+     "answers": [
+      {
+       "delivery": {
+        "reason": null,
+        "state": "waiting"
+       },
+       "id": "01a25fe6-047c-7652-93c4-9b744768f67e",
+       "option": "decline",
+       "said": {
+        "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+        "beside": null,
+        "kind": "answer",
+        "reason": null,
+        "since": "2026-12-10T12:20:39.676Z",
+        "take_back": null,
+        "word": "not_delivered"
+       }
+      }
+     ],
+     "card": "01a25fe6-03eb-7457-8852-a07fbb7b25c8",
+     "generation": 2,
+     "id": "01a25fe6-03ea-740f-abf8-ddb665f581ed",
+     "kind": "file",
+     "options": [
+      {
+       "id": "accept",
+       "label": null
+      },
+      {
+       "id": "accept_session",
+       "label": null
+      },
+      {
+       "id": "decline",
+       "label": null
+      },
+      {
+       "id": "cancel",
+       "label": null
+      }
+     ],
+     "request": 41,
+     "settled_how": null,
+     "source": null,
+     "state": "pending",
+     "summary": "write approved.txt",
+     "turn": 5,
+     "why": "write approved.txt",
+     "why_kind": null
+    }
+   },
+   "settled": {
+    "attachments": [],
+    "author": {
+     "kind": "system"
+    },
+    "created_at": "2026-12-10T12:20:39.531Z",
+    "draft": null,
+    "id": "01a25fe6-03eb-7457-8852-a07fbb7b25c8",
+    "kind": "system",
+    "long": false,
+    "place": {
+     "channel": {
+      "id": "01a25fe5-d9a7-745c-bf38-7adc1336781a",
+      "kind": "intent"
+     },
+     "root": null
+    },
+    "pos": 15,
+    "project": "01a25fe5-d992-7657-965d-e901172f01a6",
+    "recipient": "human",
+    "record": {
+     "approval": {
+      "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+      "answers": [
+       {
+        "delivery": {
+         "reason": null,
+         "state": "effect"
+        },
+        "id": "01a25fe6-047c-7652-93c4-9b744768f67e",
+        "option": "decline",
+        "said": {
+         "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+         "beside": null,
+         "kind": "answer",
+         "reason": null,
+         "since": null,
+         "take_back": null,
+         "word": "took_effect"
+        }
+       }
+      ],
+      "card": "01a25fe6-03eb-7457-8852-a07fbb7b25c8",
+      "generation": 2,
+      "id": "01a25fe6-03ea-740f-abf8-ddb665f581ed",
+      "kind": "file",
+      "options": [
+       {
+        "id": "accept",
+        "label": null
+       },
+       {
+        "id": "accept_session",
+        "label": null
+       },
+       {
+        "id": "decline",
+        "label": null
+       },
+       {
+        "id": "cancel",
+        "label": null
+       }
+      ],
+      "request": 41,
+      "settled_how": "answered",
+      "source": null,
+      "state": "settled",
+      "summary": "write approved.txt",
+      "turn": 5,
+      "why": "write approved.txt",
+      "why_kind": null
+     },
+     "id": "01a25fe6-03ea-740f-abf8-ddb665f581ed",
+     "kind": "approval"
+    },
+    "replies": null,
+    "text": "Waiting for your answer: write approved.txt"
+   }
+  },
+  "permissions": {
+   "card": {
+    "attachments": [],
+    "author": {
+     "kind": "system"
+    },
+    "created_at": "2026-12-10T12:20:40.794Z",
+    "draft": null,
+    "id": "01a25fe6-08da-7677-9452-97ce3247c2b8",
+    "kind": "system",
+    "long": false,
+    "place": {
+     "channel": {
+      "id": "01a25fe5-d9a7-745c-bf38-7adc1336781a",
+      "kind": "intent"
+     },
+     "root": null
+    },
+    "pos": 17,
+    "project": "01a25fe5-d992-7657-965d-e901172f01a6",
+    "recipient": "human",
+    "record": {
+     "approval": {
+      "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+      "answers": [],
+      "card": "01a25fe6-08da-7677-9452-97ce3247c2b8",
+      "generation": 2,
+      "id": "01a25fe6-08d9-7559-8ef0-2e76da8b9369",
+      "kind": "permissions",
+      "options": [
+       {
+        "id": "grant_turn",
+        "label": null
+       },
+       {
+        "id": "grant_session",
+        "label": null
+       },
+       {
+        "id": "deny",
+        "label": null
+       }
+      ],
+      "request": 53,
+      "settled_how": null,
+      "source": null,
+      "state": "pending",
+      "summary": "Read the directory",
+      "turn": 6,
+      "why": "Read the directory",
+      "why_kind": null
+     },
+     "id": "01a25fe6-08d9-7559-8ef0-2e76da8b9369",
+     "kind": "approval"
+    },
+    "replies": null,
+    "text": "Waiting for your answer: Read the directory"
+   },
+   "request": {
+    "request": {
+     "approval": "01a25fe6-08d9-7559-8ef0-2e76da8b9369",
+     "at": "2026-12-10T12:20:40.638Z",
+     "body": {
+      "form": null,
+      "item": "call_perm",
+      "kind": "permissions",
+      "native": {
+       "id": 106,
+       "method": "item/permissions/requestApproval",
+       "params": {
+        "cwd": "/work",
+        "itemId": "call_perm",
+        "permissions": {
+         "file_system": {
+          "read": [
+           "/work"
+          ]
+         }
+        },
+        "reason": "Read the directory",
+        "startedAtMs": 1,
+        "threadId": "th1",
+        "turnId": "h6"
+       }
+      },
+      "options": [
+       {
+        "id": "grant_turn",
+        "label": null,
+        "payload": {
+         "permissions": {
+          "file_system": {
+           "read": [
+            "/work"
+           ]
+          }
+         },
+         "scope": "turn"
+        }
+       },
+       {
+        "id": "grant_session",
+        "label": null,
+        "payload": {
+         "permissions": {
+          "file_system": {
+           "read": [
+            "/work"
+           ]
+          }
+         },
+         "scope": "session"
+        }
+       },
+       {
+        "id": "deny",
+        "label": null,
+        "payload": {
+         "permissions": {},
+         "scope": "turn"
+        }
+       }
+      ],
+      "request": 53,
+      "source": null,
+      "summary": "Read the directory",
+      "why": "Read the directory",
+      "why_kind": null
+     },
+     "generation": 2,
+     "seq": 53,
+     "turn": 6
+    }
+   },
+   "answered": {
+    "answer": "01a25fe6-0946-74fc-994f-6e73e0e62f6a",
+    "approval": {
+     "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+     "answers": [
+      {
+       "delivery": {
+        "reason": null,
+        "state": "waiting"
+       },
+       "id": "01a25fe6-0946-74fc-994f-6e73e0e62f6a",
+       "option": "grant_turn",
+       "said": {
+        "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+        "beside": null,
+        "kind": "answer",
+        "reason": null,
+        "since": "2026-12-10T12:20:40.902Z",
+        "take_back": null,
+        "word": "not_delivered"
+       }
+      }
+     ],
+     "card": "01a25fe6-08da-7677-9452-97ce3247c2b8",
+     "generation": 2,
+     "id": "01a25fe6-08d9-7559-8ef0-2e76da8b9369",
+     "kind": "permissions",
+     "options": [
+      {
+       "id": "grant_turn",
+       "label": null
+      },
+      {
+       "id": "grant_session",
+       "label": null
+      },
+      {
+       "id": "deny",
+       "label": null
+      }
+     ],
+     "request": 53,
+     "settled_how": null,
+     "source": null,
+     "state": "pending",
+     "summary": "Read the directory",
+     "turn": 6,
+     "why": "Read the directory",
+     "why_kind": null
+    }
+   },
+   "settled": {
+    "attachments": [],
+    "author": {
+     "kind": "system"
+    },
+    "created_at": "2026-12-10T12:20:40.794Z",
+    "draft": null,
+    "id": "01a25fe6-08da-7677-9452-97ce3247c2b8",
+    "kind": "system",
+    "long": false,
+    "place": {
+     "channel": {
+      "id": "01a25fe5-d9a7-745c-bf38-7adc1336781a",
+      "kind": "intent"
+     },
+     "root": null
+    },
+    "pos": 17,
+    "project": "01a25fe5-d992-7657-965d-e901172f01a6",
+    "recipient": "human",
+    "record": {
+     "approval": {
+      "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+      "answers": [
+       {
+        "delivery": {
+         "reason": null,
+         "state": "effect"
+        },
+        "id": "01a25fe6-0946-74fc-994f-6e73e0e62f6a",
+        "option": "grant_turn",
+        "said": {
+         "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+         "beside": null,
+         "kind": "answer",
+         "reason": null,
+         "since": null,
+         "take_back": null,
+         "word": "took_effect"
+        }
+       }
+      ],
+      "card": "01a25fe6-08da-7677-9452-97ce3247c2b8",
+      "generation": 2,
+      "id": "01a25fe6-08d9-7559-8ef0-2e76da8b9369",
+      "kind": "permissions",
+      "options": [
+       {
+        "id": "grant_turn",
+        "label": null
+       },
+       {
+        "id": "grant_session",
+        "label": null
+       },
+       {
+        "id": "deny",
+        "label": null
+       }
+      ],
+      "request": 53,
+      "settled_how": "answered",
+      "source": null,
+      "state": "settled",
+      "summary": "Read the directory",
+      "turn": 6,
+      "why": "Read the directory",
+      "why_kind": null
+     },
+     "id": "01a25fe6-08d9-7559-8ef0-2e76da8b9369",
+     "kind": "approval"
+    },
+    "replies": null,
+    "text": "Waiting for your answer: Read the directory"
+   }
+  },
+  "question": {
+   "card": {
+    "attachments": [],
+    "author": {
+     "kind": "system"
+    },
+    "created_at": "2026-12-10T12:20:41.305Z",
+    "draft": null,
+    "id": "01a25fe6-0ad9-74f4-9506-66a7ba94cb4e",
+    "kind": "system",
+    "long": false,
+    "place": {
+     "channel": {
+      "id": "01a25fe5-d9a7-745c-bf38-7adc1336781a",
+      "kind": "intent"
+     },
+     "root": null
+    },
+    "pos": 19,
+    "project": "01a25fe5-d992-7657-965d-e901172f01a6",
+    "recipient": "human",
+    "record": {
+     "approval": {
+      "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+      "answers": [],
+      "card": "01a25fe6-0ad9-74f4-9506-66a7ba94cb4e",
+      "form": {
+       "questions": [
+        {
+         "header": "Shade",
+         "id": "shade",
+         "options": [
+          {
+           "description": "A blue sample.",
+           "label": "Blue"
+          },
+          {
+           "description": "A green sample.",
+           "label": "Green"
+          }
+         ],
+         "other": true,
+         "text": "Which shade?"
+        }
+       ]
+      },
+      "generation": 2,
+      "id": "01a25fe6-0ad9-74f4-9506-66a6f8f7b837",
+      "kind": "question",
+      "request": 65,
+      "settled_how": null,
+      "source": null,
+      "state": "pending",
+      "summary": "Which shade?",
+      "turn": 7,
+      "why": null,
+      "why_kind": null
+     },
+     "id": "01a25fe6-0ad9-74f4-9506-66a6f8f7b837",
+     "kind": "approval"
+    },
+    "replies": null,
+    "text": "Waiting for your answer: Which shade?"
+   },
+   "request": {
+    "request": {
+     "approval": "01a25fe6-0ad9-74f4-9506-66a6f8f7b837",
+     "at": "2026-12-10T12:20:41.237Z",
+     "body": {
+      "form": {
+       "questions": [
+        {
+         "header": "Shade",
+         "id": "shade",
+         "options": [
+          {
+           "description": "A blue sample.",
+           "label": "Blue"
+          },
+          {
+           "description": "A green sample.",
+           "label": "Green"
+          }
+         ],
+         "other": true,
+         "text": "Which shade?"
+        }
+       ]
+      },
+      "item": "call_q",
+      "kind": "question",
+      "native": {
+       "id": 107,
+       "method": "item/tool/requestUserInput",
+       "params": {
+        "autoResolutionMs": null,
+        "isBlocking": false,
+        "itemId": "call_q",
+        "questions": [
+         {
+          "header": "Shade",
+          "id": "shade",
+          "isOther": true,
+          "isSecret": false,
+          "options": [
+           {
+            "description": "A blue sample.",
+            "label": "Blue"
+           },
+           {
+            "description": "A green sample.",
+            "label": "Green"
+           }
+          ],
+          "question": "Which shade?"
+         }
+        ],
+        "threadId": "th1",
+        "turnId": "h7"
+       }
+      },
+      "options": null,
+      "request": 65,
+      "source": null,
+      "summary": "Which shade?",
+      "why": null,
+      "why_kind": null
+     },
+     "generation": 2,
+     "seq": 65,
+     "turn": 7
+    }
+   },
+   "answered": {
+    "answer": "01a25fe6-0b61-7604-86a1-6958521a4b2b",
+    "approval": {
+     "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+     "answers": [
+      {
+       "answer": {
+        "shade": [
+         "Blue"
+        ]
+       },
+       "delivery": {
+        "reason": null,
+        "state": "waiting"
+       },
+       "id": "01a25fe6-0b61-7604-86a1-6958521a4b2b",
+       "said": {
+        "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+        "beside": null,
+        "kind": "answer",
+        "reason": null,
+        "since": "2026-12-10T12:20:41.442Z",
+        "take_back": null,
+        "word": "not_delivered"
+       }
+      }
+     ],
+     "card": "01a25fe6-0ad9-74f4-9506-66a7ba94cb4e",
+     "form": {
+      "questions": [
+       {
+        "header": "Shade",
+        "id": "shade",
+        "options": [
+         {
+          "description": "A blue sample.",
+          "label": "Blue"
+         },
+         {
+          "description": "A green sample.",
+          "label": "Green"
+         }
+        ],
+        "other": true,
+        "text": "Which shade?"
+       }
+      ]
+     },
+     "generation": 2,
+     "id": "01a25fe6-0ad9-74f4-9506-66a6f8f7b837",
+     "kind": "question",
+     "request": 65,
+     "settled_how": null,
+     "source": null,
+     "state": "pending",
+     "summary": "Which shade?",
+     "turn": 7,
+     "why": null,
+     "why_kind": null
+    }
+   },
+   "settled": {
+    "attachments": [],
+    "author": {
+     "kind": "system"
+    },
+    "created_at": "2026-12-10T12:20:41.305Z",
+    "draft": null,
+    "id": "01a25fe6-0ad9-74f4-9506-66a7ba94cb4e",
+    "kind": "system",
+    "long": false,
+    "place": {
+     "channel": {
+      "id": "01a25fe5-d9a7-745c-bf38-7adc1336781a",
+      "kind": "intent"
+     },
+     "root": null
+    },
+    "pos": 19,
+    "project": "01a25fe5-d992-7657-965d-e901172f01a6",
+    "recipient": "human",
+    "record": {
+     "approval": {
+      "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+      "answers": [
+       {
+        "answer": {
+         "shade": [
+          "Blue"
+         ]
+        },
+        "delivery": {
+         "reason": null,
+         "state": "effect"
+        },
+        "id": "01a25fe6-0b61-7604-86a1-6958521a4b2b",
+        "said": {
+         "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+         "beside": null,
+         "kind": "answer",
+         "reason": null,
+         "since": null,
+         "take_back": null,
+         "word": "took_effect"
+        }
+       }
+      ],
+      "card": "01a25fe6-0ad9-74f4-9506-66a7ba94cb4e",
+      "form": {
+       "questions": [
+        {
+         "header": "Shade",
+         "id": "shade",
+         "options": [
+          {
+           "description": "A blue sample.",
+           "label": "Blue"
+          },
+          {
+           "description": "A green sample.",
+           "label": "Green"
+          }
+         ],
+         "other": true,
+         "text": "Which shade?"
+        }
+       ]
+      },
+      "generation": 2,
+      "id": "01a25fe6-0ad9-74f4-9506-66a6f8f7b837",
+      "kind": "question",
+      "request": 65,
+      "settled_how": "answered",
+      "source": null,
+      "state": "settled",
+      "summary": "Which shade?",
+      "turn": 7,
+      "why": null,
+      "why_kind": null
+     },
+     "id": "01a25fe6-0ad9-74f4-9506-66a6f8f7b837",
+     "kind": "approval"
+    },
+    "replies": null,
+    "text": "Waiting for your answer: Which shade?"
+   }
+  },
+  "choose": {
+   "card": {
+    "attachments": [],
+    "author": {
+     "kind": "system"
+    },
+    "created_at": "2026-12-10T12:20:42.191Z",
+    "draft": null,
+    "id": "01a25fe6-0e4f-71f4-91ed-ef035a74083b",
+    "kind": "system",
+    "long": false,
+    "place": {
+     "channel": {
+      "id": "01a25fe5-d9a7-745c-bf38-7adc1336781a",
+      "kind": "intent"
+     },
+     "root": null
+    },
+    "pos": 21,
+    "project": "01a25fe5-d992-7657-965d-e901172f01a6",
+    "recipient": "human",
+    "record": {
+     "approval": {
+      "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+      "answers": [],
+      "card": "01a25fe6-0e4f-71f4-91ed-ef035a74083b",
+      "form": {
+       "questions": [
+        {
+         "header": "Colour",
+         "id": "1",
+         "multi": false,
+         "options": [
+          {
+           "description": "warm",
+           "label": "Red"
+          },
+          {
+           "description": "cold",
+           "label": "Blue"
+          }
+         ],
+         "other": true,
+         "text": "Q1 colour?"
+        },
+        {
+         "header": "Parts",
+         "id": "2",
+         "multi": true,
+         "options": [
+          {
+           "description": "first",
+           "label": "A"
+          },
+          {
+           "description": "second",
+           "label": "B"
+          }
+         ],
+         "other": true,
+         "text": "Q2 which parts?"
+        }
+       ]
+      },
+      "generation": 2,
+      "id": "01a25fe6-0e4e-7709-8215-1e264f3d868b",
+      "kind": "question",
+      "request": 78,
+      "settled_how": null,
+      "source": null,
+      "state": "pending",
+      "summary": "Q1 colour? / Q2 which parts?",
+      "turn": 8,
+      "why": null,
+      "why_kind": "rule"
+     },
+     "id": "01a25fe6-0e4e-7709-8215-1e264f3d868b",
+     "kind": "approval"
+    },
+    "replies": null,
+    "text": "Waiting for your answer: Q1 colour? / Q2 which parts?"
+   },
+   "request": {
+    "request": {
+     "approval": "01a25fe6-0e4e-7709-8215-1e264f3d868b",
+     "at": "2026-12-10T12:20:41.915Z",
+     "body": {
+      "form": {
+       "questions": [
+        {
+         "header": "Colour",
+         "id": "1",
+         "multi": false,
+         "options": [
+          {
+           "description": "warm",
+           "label": "Red"
+          },
+          {
+           "description": "cold",
+           "label": "Blue"
+          }
+         ],
+         "other": true,
+         "text": "Q1 colour?"
+        },
+        {
+         "header": "Parts",
+         "id": "2",
+         "multi": true,
+         "options": [
+          {
+           "description": "first",
+           "label": "A"
+          },
+          {
+           "description": "second",
+           "label": "B"
+          }
+         ],
+         "other": true,
+         "text": "Q2 which parts?"
+        }
+       ]
+      },
+      "item": "msg_1:0",
+      "kind": "question",
+      "native": {
+       "request": {
+        "decision_reason_rule_source": "projectSettings",
+        "decision_reason_type": "rule",
+        "input": {
+         "questions": [
+          {
+           "header": "Colour",
+           "multiSelect": false,
+           "options": [
+            {
+             "description": "warm",
+             "label": "Red"
+            },
+            {
+             "description": "cold",
+             "label": "Blue"
+            }
+           ],
+           "question": "Q1 colour?"
+          },
+          {
+           "header": "Parts",
+           "multiSelect": true,
+           "options": [
+            {
+             "description": "first",
+             "label": "A"
+            },
+            {
+             "description": "second",
+             "label": "B"
+            }
+           ],
+           "question": "Q2 which parts?"
+          }
+         ]
+        },
+        "subtype": "can_use_tool",
+        "tool_name": "AskUserQuestion",
+        "tool_use_id": "toolu_q"
+       },
+       "request_id": "r-108",
+       "type": "control_request"
+      },
+      "options": null,
+      "request": 78,
+      "source": null,
+      "summary": "Q1 colour? / Q2 which parts?",
+      "why": null,
+      "why_kind": "rule"
+     },
+     "generation": 2,
+     "seq": 78,
+     "turn": 8
+    }
+   },
+   "answered": {
+    "answer": "01a25fe6-0ecd-77e3-848b-d385e5641204",
+    "approval": {
+     "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+     "answers": [
+      {
+       "answer": {
+        "1": [
+         "my own words"
+        ],
+        "2": [
+         "A",
+         "B"
+        ]
+       },
+       "delivery": {
+        "reason": null,
+        "state": "waiting"
+       },
+       "id": "01a25fe6-0ecd-77e3-848b-d385e5641204",
+       "said": {
+        "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+        "beside": null,
+        "kind": "answer",
+        "reason": null,
+        "since": "2026-12-10T12:20:42.317Z",
+        "take_back": null,
+        "word": "not_delivered"
+       }
+      }
+     ],
+     "card": "01a25fe6-0e4f-71f4-91ed-ef035a74083b",
+     "form": {
+      "questions": [
+       {
+        "header": "Colour",
+        "id": "1",
+        "multi": false,
+        "options": [
+         {
+          "description": "warm",
+          "label": "Red"
+         },
+         {
+          "description": "cold",
+          "label": "Blue"
+         }
+        ],
+        "other": true,
+        "text": "Q1 colour?"
+       },
+       {
+        "header": "Parts",
+        "id": "2",
+        "multi": true,
+        "options": [
+         {
+          "description": "first",
+          "label": "A"
+         },
+         {
+          "description": "second",
+          "label": "B"
+         }
+        ],
+        "other": true,
+        "text": "Q2 which parts?"
+       }
+      ]
+     },
+     "generation": 2,
+     "id": "01a25fe6-0e4e-7709-8215-1e264f3d868b",
+     "kind": "question",
+     "request": 78,
+     "settled_how": null,
+     "source": null,
+     "state": "pending",
+     "summary": "Q1 colour? / Q2 which parts?",
+     "turn": 8,
+     "why": null,
+     "why_kind": "rule"
+    }
+   },
+   "settled": {
+    "attachments": [],
+    "author": {
+     "kind": "system"
+    },
+    "created_at": "2026-12-10T12:20:42.191Z",
+    "draft": null,
+    "id": "01a25fe6-0e4f-71f4-91ed-ef035a74083b",
+    "kind": "system",
+    "long": false,
+    "place": {
+     "channel": {
+      "id": "01a25fe5-d9a7-745c-bf38-7adc1336781a",
+      "kind": "intent"
+     },
+     "root": null
+    },
+    "pos": 21,
+    "project": "01a25fe5-d992-7657-965d-e901172f01a6",
+    "recipient": "human",
+    "record": {
+     "approval": {
+      "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+      "answers": [
+       {
+        "answer": {
+         "1": [
+          "my own words"
+         ],
+         "2": [
+          "A",
+          "B"
+         ]
+        },
+        "delivery": {
+         "reason": null,
+         "state": "effect"
+        },
+        "id": "01a25fe6-0ecd-77e3-848b-d385e5641204",
+        "said": {
+         "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+         "beside": null,
+         "kind": "answer",
+         "reason": null,
+         "since": null,
+         "take_back": null,
+         "word": "took_effect"
+        }
+       }
+      ],
+      "card": "01a25fe6-0e4f-71f4-91ed-ef035a74083b",
+      "form": {
+       "questions": [
+        {
+         "header": "Colour",
+         "id": "1",
+         "multi": false,
+         "options": [
+          {
+           "description": "warm",
+           "label": "Red"
+          },
+          {
+           "description": "cold",
+           "label": "Blue"
+          }
+         ],
+         "other": true,
+         "text": "Q1 colour?"
+        },
+        {
+         "header": "Parts",
+         "id": "2",
+         "multi": true,
+         "options": [
+          {
+           "description": "first",
+           "label": "A"
+          },
+          {
+           "description": "second",
+           "label": "B"
+          }
+         ],
+         "other": true,
+         "text": "Q2 which parts?"
+        }
+       ]
+      },
+      "generation": 2,
+      "id": "01a25fe6-0e4e-7709-8215-1e264f3d868b",
+      "kind": "question",
+      "request": 78,
+      "settled_how": "answered",
+      "source": null,
+      "state": "settled",
+      "summary": "Q1 colour? / Q2 which parts?",
+      "turn": 8,
+      "why": null,
+      "why_kind": "rule"
+     },
+     "id": "01a25fe6-0e4e-7709-8215-1e264f3d868b",
+     "kind": "approval"
+    },
+    "replies": null,
+    "text": "Waiting for your answer: Q1 colour? / Q2 which parts?"
+   }
+  },
+  "tool": {
+   "card": {
+    "attachments": [],
+    "author": {
+     "kind": "system"
+    },
+    "created_at": "2026-12-10T12:20:43.044Z",
+    "draft": null,
+    "id": "01a25fe6-11a4-7409-98eb-e2d0796d165a",
+    "kind": "system",
+    "long": false,
+    "place": {
+     "channel": {
+      "id": "01a25fe5-d9a7-745c-bf38-7adc1336781a",
+      "kind": "intent"
+     },
+     "root": null
+    },
+    "pos": 23,
+    "project": "01a25fe5-d992-7657-965d-e901172f01a6",
+    "recipient": "human",
+    "record": {
+     "approval": {
+      "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+      "answers": [],
+      "card": "01a25fe6-11a4-7409-98eb-e2d0796d165a",
+      "generation": 2,
+      "id": "01a25fe6-11a3-7177-80e3-ed358383c0a0",
+      "kind": "tool",
+      "options": [
+       {
+        "id": "accept",
+        "label": null
+       },
+       {
+        "id": "decline",
+        "label": null
+       },
+       {
+        "id": "cancel",
+        "label": null
+       }
+      ],
+      "request": 91,
+      "settled_how": null,
+      "source": null,
+      "state": "pending",
+      "summary": "echo ask-me > a1.txt",
+      "turn": 9,
+      "why": null,
+      "why_kind": "rule"
+     },
+     "id": "01a25fe6-11a3-7177-80e3-ed358383c0a0",
+     "kind": "approval"
+    },
+    "replies": null,
+    "text": "Waiting for your answer: echo ask-me > a1.txt"
+   },
+   "request": {
+    "request": {
+     "approval": "01a25fe6-11a3-7177-80e3-ed358383c0a0",
+     "at": "2026-12-10T12:20:43.015Z",
+     "body": {
+      "form": null,
+      "item": "msg_1:0",
+      "kind": "tool",
+      "native": {
+       "request": {
+        "decision_reason_rule_source": "projectSettings",
+        "decision_reason_type": "rule",
+        "input": {
+         "command": "echo ask-me > a1.txt",
+         "description": "Write a file"
+        },
+        "subtype": "can_use_tool",
+        "tool_name": "Bash",
+        "tool_use_id": "toolu_k1"
+       },
+       "request_id": "r-109",
+       "type": "control_request"
+      },
+      "options": [
+       {
+        "id": "accept",
+        "label": null,
+        "payload": {
+         "behavior": "allow"
+        }
+       },
+       {
+        "id": "decline",
+        "label": null,
+        "payload": {
+         "behavior": "deny",
+         "message": "The user declined this action."
+        }
+       },
+       {
+        "id": "cancel",
+        "label": null,
+        "payload": {
+         "behavior": "deny",
+         "interrupt": true,
+         "message": "The user declined this action."
+        }
+       }
+      ],
+      "request": 91,
+      "source": null,
+      "summary": "echo ask-me > a1.txt",
+      "why": null,
+      "why_kind": "rule"
+     },
+     "generation": 2,
+     "seq": 91,
+     "turn": 9
+    }
+   },
+   "answered": {
+    "answer": "01a25fe6-11f3-704a-83f8-c0febee5c9b1",
+    "approval": {
+     "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+     "answers": [
+      {
+       "delivery": {
+        "reason": null,
+        "state": "waiting"
+       },
+       "id": "01a25fe6-11f3-704a-83f8-c0febee5c9b1",
+       "option": "accept",
+       "said": {
+        "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+        "beside": null,
+        "kind": "answer",
+        "reason": null,
+        "since": "2026-12-10T12:20:43.124Z",
+        "take_back": null,
+        "word": "not_delivered"
+       }
+      }
+     ],
+     "card": "01a25fe6-11a4-7409-98eb-e2d0796d165a",
+     "generation": 2,
+     "id": "01a25fe6-11a3-7177-80e3-ed358383c0a0",
+     "kind": "tool",
+     "options": [
+      {
+       "id": "accept",
+       "label": null
+      },
+      {
+       "id": "decline",
+       "label": null
+      },
+      {
+       "id": "cancel",
+       "label": null
+      }
+     ],
+     "request": 91,
+     "settled_how": null,
+     "source": null,
+     "state": "pending",
+     "summary": "echo ask-me > a1.txt",
+     "turn": 9,
+     "why": null,
+     "why_kind": "rule"
+    }
+   },
+   "settled": {
+    "attachments": [],
+    "author": {
+     "kind": "system"
+    },
+    "created_at": "2026-12-10T12:20:43.044Z",
+    "draft": null,
+    "id": "01a25fe6-11a4-7409-98eb-e2d0796d165a",
+    "kind": "system",
+    "long": false,
+    "place": {
+     "channel": {
+      "id": "01a25fe5-d9a7-745c-bf38-7adc1336781a",
+      "kind": "intent"
+     },
+     "root": null
+    },
+    "pos": 23,
+    "project": "01a25fe5-d992-7657-965d-e901172f01a6",
+    "recipient": "human",
+    "record": {
+     "approval": {
+      "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+      "answers": [
+       {
+        "delivery": {
+         "reason": null,
+         "state": "effect"
+        },
+        "id": "01a25fe6-11f3-704a-83f8-c0febee5c9b1",
+        "option": "accept",
+        "said": {
+         "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+         "beside": null,
+         "kind": "answer",
+         "reason": null,
+         "since": null,
+         "take_back": null,
+         "word": "took_effect"
+        }
+       }
+      ],
+      "card": "01a25fe6-11a4-7409-98eb-e2d0796d165a",
+      "generation": 2,
+      "id": "01a25fe6-11a3-7177-80e3-ed358383c0a0",
+      "kind": "tool",
+      "options": [
+       {
+        "id": "accept",
+        "label": null
+       },
+       {
+        "id": "decline",
+        "label": null
+       },
+       {
+        "id": "cancel",
+        "label": null
+       }
+      ],
+      "request": 91,
+      "settled_how": "answered",
+      "source": null,
+      "state": "settled",
+      "summary": "echo ask-me > a1.txt",
+      "turn": 9,
+      "why": null,
+      "why_kind": "rule"
+     },
+     "id": "01a25fe6-11a3-7177-80e3-ed358383c0a0",
+     "kind": "approval"
+    },
+    "replies": null,
+    "text": "Waiting for your answer: echo ask-me > a1.txt"
+   }
+  }
+ },
+ "needs": {
+  "approvals": [
+   {
+    "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+    "agent_name": "teamlead",
+    "approval": {
+     "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+     "answers": [],
+     "card": "01a25fe6-03eb-7457-8852-a07fbb7b25c8",
+     "generation": 2,
+     "id": "01a25fe6-03ea-740f-abf8-ddb665f581ed",
+     "kind": "file",
+     "options": [
+      {
+       "id": "accept",
+       "label": null
+      },
+      {
+       "id": "accept_session",
+       "label": null
+      },
+      {
+       "id": "decline",
+       "label": null
+      },
+      {
+       "id": "cancel",
+       "label": null
+      }
+     ],
+     "request": 41,
+     "settled_how": null,
+     "source": null,
+     "state": "pending",
+     "summary": "write approved.txt",
+     "turn": 5,
+     "why": "write approved.txt",
+     "why_kind": null
+    },
+    "intent": "01a25fe5-d9a7-745c-bf38-7adc1336781a",
+    "project": "01a25fe5-d992-7657-965d-e901172f01a6",
+    "since": "2026-12-10T12:20:39.531Z",
+    "task": null
+   }
+  ],
+  "gates": [
+   {
+    "card": "01a25fe5-da0e-7790-8d16-767f25849a98",
+    "intent": "01a25fe5-d9a7-745c-bf38-7adc1336781a",
+    "line": null,
+    "name": "i1#3",
+    "project": "01a25fe5-d992-7657-965d-e901172f01a6",
+    "since": "2026-12-10T12:20:28.815Z",
+    "task": "01a25fe5-da0c-77c9-a97b-8a29940387f3",
+    "title": "a task"
+   }
+  ],
+  "messages": {
+   "items": [
+    {
+     "attachments": [],
+     "author": {
+      "kind": "system"
+     },
+     "created_at": "2026-12-10T12:20:31.287Z",
+     "draft": null,
+     "id": "01a25fe5-e3b7-745c-bdbb-1fd086736a8a",
+     "kind": "system",
+     "long": false,
+     "place": {
+      "channel": {
+       "id": "01a25fe5-d992-7657-965d-e901172f01a6",
+       "kind": "project"
+      },
+      "root": null
+     },
+     "pos": 1,
+     "project": "01a25fe5-d992-7657-965d-e901172f01a6",
+     "recipient": "human",
+     "record": {
+      "id": "01a25fe5-d992-7657-965d-e902b5bea056",
+      "kind": "agent"
+     },
+     "replies": 0,
+     "text": "Agent 01a25fe5-d992-7657-965d-e902b5bea056 (01a25fe5-d992-7657-965d-e902b5bea056) stopped: its process is gone."
+    },
+    {
+     "attachments": [],
+     "author": {
+      "kind": "system"
+     },
+     "created_at": "2026-12-10T12:20:31.317Z",
+     "draft": null,
+     "id": "01a25fe5-e3d5-75c5-94e9-a78e68636512",
+     "kind": "system",
+     "long": false,
+     "place": {
+      "channel": {
+       "id": "01a25fe5-d992-7657-965d-e901172f01a6",
+       "kind": "project"
+      },
+      "root": null
+     },
+     "pos": 2,
+     "project": "01a25fe5-d992-7657-965d-e901172f01a6",
+     "recipient": "human",
+     "record": {
+      "id": "01a25fe5-d992-7657-965d-e902b5bea056",
+      "kind": "agent"
+     },
+     "replies": 0,
+     "text": "Agent 01a25fe5-d992-7657-965d-e902b5bea056 (01a25fe5-d992-7657-965d-e902b5bea056) stopped and is being started again (generation 2)."
+    },
+    {
+     "attachments": [],
+     "author": {
+      "kind": "system"
+     },
+     "created_at": "2026-12-10T12:20:39.531Z",
+     "draft": null,
+     "id": "01a25fe6-03eb-7457-8852-a07fbb7b25c8",
+     "kind": "system",
+     "long": false,
+     "place": {
+      "channel": {
+       "id": "01a25fe5-d9a7-745c-bf38-7adc1336781a",
+       "kind": "intent"
+      },
+      "root": null
+     },
+     "pos": 15,
+     "project": "01a25fe5-d992-7657-965d-e901172f01a6",
+     "recipient": "human",
+     "record": {
+      "approval": {
+       "agent": "01a25fe5-d9a7-745c-bf38-7add40708093",
+       "answers": [],
+       "card": "01a25fe6-03eb-7457-8852-a07fbb7b25c8",
+       "generation": 2,
+       "id": "01a25fe6-03ea-740f-abf8-ddb665f581ed",
+       "kind": "file",
+       "options": [
+        {
+         "id": "accept",
+         "label": null
+        },
+        {
+         "id": "accept_session",
+         "label": null
+        },
+        {
+         "id": "decline",
+         "label": null
+        },
+        {
+         "id": "cancel",
+         "label": null
+        }
+       ],
+       "request": 41,
+       "settled_how": null,
+       "source": null,
+       "state": "pending",
+       "summary": "write approved.txt",
+       "turn": 5,
+       "why": "write approved.txt",
+       "why_kind": null
+      },
+      "id": "01a25fe6-03ea-740f-abf8-ddb665f581ed",
+      "kind": "approval"
+     },
+     "replies": 0,
+     "text": "Waiting for your answer: write approved.txt"
+    },
+    {
+     "attachments": [],
+     "author": {
+      "kind": "system"
+     },
+     "created_at": "2026-12-10T12:20:28.814Z",
+     "draft": null,
+     "id": "01a25fe5-da0e-7790-8d16-767f25849a98",
+     "kind": "system",
+     "long": false,
+     "place": {
+      "channel": {
+       "id": "01a25fe5-d9a7-745c-bf38-7adc1336781a",
+       "kind": "intent"
+      },
+      "root": "01a25fe5-da0d-729c-bb38-9da5974589dc"
+     },
+     "pos": 7,
+     "project": "01a25fe5-d992-7657-965d-e901172f01a6",
+     "recipient": "human",
+     "record": {
+      "id": "01a25fe5-da0c-77c9-a97b-8a29940387f3",
+      "kind": "gate",
+      "task": {
+       "after": [],
+       "agent": null,
+       "answers": [],
+       "asked": null,
+       "blind": false,
+       "cause": null,
+       "delivery": null,
+       "delivery_note": null,
+       "evidence": [],
+       "findings": [],
+       "id": "01a25fe5-da0c-77c9-a97b-8a29940387f3",
+       "intent": "01a25fe5-d9a7-745c-bf38-7adc1336781a",
+       "kind": "gate",
+       "line": null,
+       "no": 3,
+       "notes": [],
+       "predecessor_dropped": false,
+       "ran_model": null,
+       "result": null,
+       "reviewed_sha": null,
+       "reviews": null,
+       "state": "waiting",
+       "text": "do a task",
+       "thread_root": "01a25fe5-da0d-729c-bb38-9da5974589dc",
+       "title": "a task"
+      }
+     },
+     "replies": null,
+     "text": "A gate waits for you."
+    }
+   ],
+   "names": {
+    "01a25fe5-d992-7657-965d-e902b5bea056": {
+     "kind": "agent",
+     "name": "01a25fe5-d992-7657-965d-e902b5bea056"
+    }
+   }
+  },
+  "sign_in": []
+ },
+ "todo": {
+  "attachments": [],
+  "author": {
+   "kind": "system"
+  },
+  "created_at": "2026-12-10T12:20:43.390Z",
+  "draft": null,
+  "id": "01a25fe6-12fe-73f3-83f9-7c0ce4f0b31f",
+  "kind": "system",
+  "long": false,
+  "place": {
+   "channel": {
+    "id": "01a25fe5-d992-7657-965d-e901172f01a6",
+    "kind": "project"
+   },
+   "root": null
+  },
+  "pos": 3,
+  "project": "01a25fe5-d992-7657-965d-e901172f01a6",
+  "recipient": null,
+  "record": {
+   "id": "01a25fe6-12f8-71d9-8a0d-4b9d5ebbac2f",
+   "kind": "todo",
+   "todo": {
+    "added_by": {
+     "kind": "user"
+    },
+    "created_at": "2026-12-10T12:20:43.384Z",
+    "id": "01a25fe6-12f8-71d9-8a0d-4b9d5ebbac2f",
+    "intent": "01a25fe6-12fe-73f3-83f9-7c0a37b9f4ca",
+    "project": "01a25fe5-d992-7657-965d-e901172f01a6",
+    "rank": 1,
+    "size": "S",
+    "state": "started",
+    "text": "",
+    "title": "share notes",
+    "updated_at": "2026-12-10T12:20:43.390Z"
+   }
+  },
+  "replies": null,
+  "text": "<@human> started the to-do “share notes” as intent 4."
+ }
+}

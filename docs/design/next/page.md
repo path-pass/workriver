@@ -51,8 +51,8 @@ contract (section 17 collects them); **[two-way]** a name, a number, a placement
   their receipt in the same words ([inputs.md](inputs.md) section 1.2).
 - **Cards** are system messages drawn as cards, in the conversation: a gate, an approval, a
   model's question, a denial with "approve one retry", a task's delivery, a finding, a
-  handoff, and the notice that something did not get through. Until P6 draws them, a
-  system message is a quiet line of its text.
+  handoff, and the notice that something did not get through. A system message is a card by
+  its record's kind (section 8); one with no record is a quiet line of its text.
 - **The look is today's** (section 18): the dark left column, the river colours, the
   system font, the sizes and radii of [presentation.md](../ui/presentation.md).
 
@@ -1003,6 +1003,17 @@ A card is a system message drawn by its record, in its place in the conversation
 "copy id".
 
 ### 8.1 Records that are only shown
+
+A card is drawn by its record's kind, which names the event the service posted (a task made,
+assigned, delivered, a gate waiting, a gate answered, a finding, a line closed, a team
+finished, an intent ended, a to-do started, a merge asked, a merge ended, an agent's event, a
+request, a notice), one kind to one drawing, whoever is its author. Where what happened is only
+in the service's sentence (an intent ended, a merge, an agent's event, a to-do started), that
+sentence is the line, its ids drawn as chips. A record the reader may not read is its kind's
+words and its id, "not here". A conversation reads its page again on a `work` notice too: a card
+shows its task and finding as they are now. A notice to the user that something did not get
+through is read when it is seen, as any message to the user (7.1); "mark read" is its row's in
+"needs you" (7.2).
 
 | Record | The card |
 |---|---|
